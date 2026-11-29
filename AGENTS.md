@@ -35,7 +35,7 @@
 - 工具定义或协议版本升级必须先取得用户对具体升级的明确确认；Agent 不得因普通实现、性能或展示调整自行递增版本。常规工具名称不附加版本号，内部历史与格式识别信息不得仅为隐藏界面版本号而删除。
 
 - 客户端测试专用的调试入口、诊断展示和辅助控件只允许由隔离测试夹具或明确测试制品开启。dev 与 prod 客户端必须关闭，公开启动参数、环境变量、URL 或环境名不得开启，也不得以传入组件参数绕过构建时的关闭值。真实失败、结果未知、必要恢复和用户已授权的业务检查入口按产品要求保留；测试便利不能成为普通客户端新增入口的理由。
-- `packages/agent-kernel/` 不得依赖其他 workspace、I/O runtime 或 TUI 展示类型。
+- 执行核心保持纯依赖：`packages/trajectory/` 只依赖相对路径与 `zod`；`packages/ai/` 不依赖 agent／client／ui 与 session 实现；`packages/agent/src/loop.ts` 不依赖基础设施 I/O（SQLite／HTTP／文件系统）或 tools／skills／mcp／storage 实现。由 `bun run check:unified-agent-boundary` 强制。
 - 用户行为变化同步对应手册；实现边界变化同步 owner 文档；跨包、安全、恢复、发布或运维变化同步相关 active。行为不变时核对并说明，不制造无意义文档 diff。
 - 对代码库有持久影响的重要取舍，按 [Agent Notes 规范](.agents/notes/README.md)新增或更新对应 Note，并同步当前负责文档。按实施状态维护 `proposed`、`implemented` 或 `rejected`；部分替代须保留仍适用的理由并交叉链接。归档和删除不得丢失仍需指导实现的理由，也不得放宽实际安全或发布约束。
 - 不覆盖或清理无关用户改动，不使用 `git add -A` 吸收其他任务文件。
