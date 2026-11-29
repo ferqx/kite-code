@@ -110,7 +110,7 @@ async function fixture() {
       latest = environment;
       commits.push({
         paused,
-        busy: host.querySelector('[aria-label="环境信息"]')?.getAttribute('aria-busy') === 'true',
+        busy: host.querySelector('[aria-label="会话摘要"]')?.getAttribute('aria-busy') === 'true',
         childRead: environment.childReadAvailable,
         approvalOwners: environment.approvalOwners.length,
         text: host.textContent ?? '',
@@ -119,7 +119,7 @@ async function fixture() {
     });
     return (
       <>
-        {environment.card}
+        {environment.card()}
         <output data-child-state="">{environment.child?.loading ? 'loading' : ''}</output>
       </>
     );
@@ -176,7 +176,7 @@ const stops = (host: HTMLElement) => [
 
 test('a cold environment distinguishes loading and failed reads from a confirmed empty directory', async () => {
   const f = await fixture();
-  const card = () => f.host.querySelector('[aria-label="环境信息"]')!;
+  const card = () => f.host.querySelector('[aria-label="会话摘要"]')!;
   const headings = () => [...card().querySelectorAll('h3')].map((heading) => heading.textContent);
   try {
     await f.render({ nextRead: 'hold' });

@@ -247,6 +247,7 @@ export type NativeExecutionObservation = {
   readonly compressionProgress?: SessionView['compressionProgress'];
 };
 export type NativeSelection = {
+  readonly workspaceGit?: import('./workspace-changes-bridge').NativeWorkspaceGitStatus;
   readonly canReadInputQueue?: boolean;
   readonly canReadExtensions?: boolean;
   readonly canInvokeExtensions?: boolean;

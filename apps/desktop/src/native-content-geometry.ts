@@ -36,6 +36,7 @@ export interface NativeBrowserFrame {
   readonly bottom: number;
   readonly width: number;
   readonly color: readonly [number, number, number, number];
+  /** Retained in the accepted layout shape. The seam is the only painted decoration. */
   readonly grip: {
     readonly left: number;
     readonly width: number;

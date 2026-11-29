@@ -43,6 +43,7 @@ import {
 } from './components/ui/dropdown-menu';
 import { Spinner } from './components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { type ContextUsage, describeContextUsage } from './context-usage';
 import { useErrorFeedback } from './error-feedback';
 import {
   FullPermissionConfirmationDialog,
@@ -54,14 +55,8 @@ import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './Mo
 import { PromptEditor, type PromptEditorHandle } from './PromptEditor';
 import { QueuedMessages, type QueuedMessagesProps } from './QueuedMessages';
 import { ReadGate } from './ReadGate';
+import { formatTokenQuantity } from './token-quantity';
 import { Button } from './ui';
-
-const capacityNumberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
-function formatTokenQuantity(tokens: number): string {
-  if (tokens >= 1024 * 1024) return `${capacityNumberFormat.format(tokens / (1024 * 1024))}M`;
-  if (tokens >= 1024) return `${capacityNumberFormat.format(tokens / 1024)}K`;
-  return capacityNumberFormat.format(tokens);
-}
 
 const ShieldTerminalIcon: ComponentProps<typeof HugeiconsIcon>['icon'] = [
   ...Shield01Icon,
@@ -206,10 +201,7 @@ export interface ComposerProps {
   permissionDisabled?: boolean;
   permissionPending?: boolean;
   sessionLoading?: boolean;
-  contextUsage?: {
-    readonly totalInputTokens?: number;
-    readonly contextWindowTokens?: number;
-  };
+  contextUsage?: ContextUsage;
   cacheMetrics?: {
     readonly cacheHitTokens: number;
     readonly cacheMissTokens: number;
@@ -550,21 +542,11 @@ export function Composer(props: ComposerProps) {
     cacheTokenTotal > 0
       ? Math.round(((props.cacheMetrics?.cacheHitTokens ?? 0) / cacheTokenTotal) * 100)
       : undefined;
-  const contextTokens = props.contextUsage?.totalInputTokens;
-  const contextWindowTokens = props.contextUsage?.contextWindowTokens;
-  const contextPercentage =
-    contextTokens !== undefined &&
-    Number.isSafeInteger(contextTokens) &&
-    contextTokens >= 0 &&
-    contextWindowTokens !== undefined &&
-    Number.isSafeInteger(contextWindowTokens) &&
-    contextWindowTokens > 0
-      ? Math.round((contextTokens / contextWindowTokens) * 100)
-      : undefined;
   const contextUsageLoading = props.contextUsageLoading ?? props.metricsLoading;
+  const context = describeContextUsage(props.contextUsage, contextUsageLoading);
   const cacheMetricsLoading = props.cacheMetricsLoading ?? props.metricsLoading;
   const canInspectUsage =
-    !contextUsageLoading || contextWindowTokens !== undefined || cacheHitPercentage !== undefined;
+    !contextUsageLoading || context.capacity !== undefined || cacheHitPercentage !== undefined;
   const canSend =
     !!props.onSend &&
     !props.promptHidden &&
@@ -998,8 +980,8 @@ export function Composer(props: ComposerProps) {
                         role="img"
                         tabIndex={canInspectUsage ? 0 : undefined}
                         aria-label={
-                          contextPercentage !== undefined
-                            ? `上下文占用约 ${contextPercentage}%`
+                          context.percentage !== undefined
+                            ? `上下文占用${context.percentage}`
                             : contextUsageLoading
                               ? '正在读取上下文占用'
                               : '上下文占用未知'
@@ -1007,17 +989,17 @@ export function Composer(props: ComposerProps) {
                         aria-description={
                           !canInspectUsage
                             ? undefined
-                            : `上下文估算 ${contextTokens ?? '未知'} / ${contextWindowTokens ?? '未知'} tokens；${cacheDescription}`
+                            : `上下文估算 ${context.exactTokens}；${cacheDescription}`
                         }
                       >
                         <circle className="composer-context-track" cx="8" cy="8" r="6" />
-                        {contextPercentage !== undefined && contextPercentage > 0 && (
+                        {context.fillPercentage !== undefined && context.fillPercentage > 0 && (
                           <circle
                             cx="8"
                             cy="8"
                             r="6"
                             pathLength="100"
-                            strokeDasharray={`${Math.min(contextPercentage, 100)} 100`}
+                            strokeDasharray={`${context.fillPercentage} 100`}
                             transform="rotate(-90 8 8)"
                           />
                         )}
@@ -1033,30 +1015,14 @@ export function Composer(props: ComposerProps) {
                         <div className="composer-context-section">
                           <div className="composer-context-heading">
                             <span>上下文占用</span>
-                            <strong>
-                              {contextPercentage === undefined
-                                ? contextUsageLoading
-                                  ? '读取中'
-                                  : '未知'
-                                : `约 ${contextPercentage}%`}
-                            </strong>
+                            <strong>{context.label}</strong>
                           </div>
-                          {contextPercentage !== undefined && (
+                          {context.fillPercentage !== undefined && (
                             <div className="composer-context-meter" aria-hidden="true">
-                              <span style={{ width: `${Math.min(contextPercentage, 100)}%` }} />
+                              <span style={{ width: `${context.fillPercentage}%` }} />
                             </div>
                           )}
-                          <div className="composer-context-detail">
-                            估算{' '}
-                            {contextTokens === undefined
-                              ? '未知'
-                              : formatTokenQuantity(contextTokens)}
-                            {' / 总量 '}
-                            {contextWindowTokens === undefined
-                              ? '未知'
-                              : formatTokenQuantity(contextWindowTokens)}
-                            {' tokens'}
-                          </div>
+                          <div className="composer-context-detail">{context.details}</div>
                         </div>
                         <div className="composer-context-section">
                           <div className="composer-context-heading">

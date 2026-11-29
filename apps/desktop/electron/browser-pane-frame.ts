@@ -3,11 +3,11 @@ import type { NativeBrowserBounds, NativeBrowserLayout } from '../src/native-bro
 import { addNativeWindowView } from './native-overlay-layer';
 import type { NativeRootWindow } from './native-root-window';
 
-/** Native seam inside the sidebar; native grip paints only after Root captures a drag. */
+/** Keep the Windows separator aligned to the integer browser edge during a drag. */
 export function createBrowserPaneFrame(window: NativeRootWindow) {
-  let layers: readonly [View, View] | undefined;
+  let seam: View | undefined;
   const hide = () => {
-    for (const layer of layers ?? []) if (layer.getVisible()) layer.setVisible(false);
+    if (seam?.getVisible()) seam.setVisible(false);
   };
   return {
     hide,
@@ -17,67 +17,39 @@ export function createBrowserPaneFrame(window: NativeRootWindow) {
         hide();
         return;
       }
-      if (!layers) {
-        layers = [new View(), new View()];
-        for (const layer of layers) {
-          layer.setVisible(false);
-          // The public zero-blur setting creates an independent native paint
-          // layer, without a blur filter or another WebContents.
-          layer.setBackgroundBlur(0);
-          addNativeWindowView(window, layer);
-        }
+      if (!seam) {
+        seam = new View();
+        seam.setVisible(false);
+        // Zero blur creates an independent paint layer without adding WebContents.
+        seam.setBackgroundBlur(0);
+        addNativeWindowView(window, seam);
       }
       const zoom = window.webContents.getZoomFactor(),
         [width = 0, height = 0] = window.getContentSize(),
-        // Anchor decoration offsets to the same integer page edge. Independent
-        // floor/ceil of fractional flex allocations otherwise adds a one-DIP
-        // jump, even when both layers are committed together.
+        // Anchor the seam to the same integer page edge as the committed browser bounds.
         left = Math.ceil(bounds.x * zoom) - Math.floor(layout.insetLeft * zoom),
         top = Math.ceil(frame.top * zoom),
         bottom = Math.floor(height - frame.bottom * zoom);
-      const paint = (
-        view: View,
-        rect: Electron.Rectangle,
-        color: readonly [number, number, number, number],
-        visible: boolean,
-      ) => {
-        const previous = view.getBounds();
-        if ((['x', 'y', 'width', 'height'] as const).some((key) => previous[key] !== rect[key]))
-          view.setBounds(rect);
-        view.setBackgroundColor(`rgba(${color.join(',')})`);
-        // Electron's generic View clip path is unsuitable for these sub-32px
-        // strips. Leave them unclipped, including the square page seam.
-        if (view.getVisible() !== visible) view.setVisible(visible);
+      const lineWidth = Math.ceil(frame.width * zoom);
+      const extraWidth = Math.max(0, lineWidth - Math.ceil(zoom));
+      const rect = {
+        x: Math.max(0, Math.min(width, left - extraWidth)),
+        y: top,
+        width: lineWidth,
+        height: Math.max(0, bottom - top),
       };
-      paint(
-        layers[0],
-        {
-          x: Math.max(0, Math.min(width, left)),
-          y: top,
-          width: Math.ceil(frame.width * zoom),
-          height: Math.max(0, bottom - top),
-        },
-        frame.color,
-        bottom > top && frame.width > 0,
-      );
-      const grip = frame.grip;
-      paint(
-        layers[1],
-        {
-          x: Math.max(0, Math.min(width, left + Math.round(grip.left * zoom))),
-          y: Math.round((top + bottom - grip.height * zoom) / 2),
-          width: Math.ceil(grip.width * zoom),
-          height: Math.ceil(grip.height * zoom),
-        },
-        grip.color,
-        grip.visible && bottom > top && grip.width > 0 && grip.height > 0,
-      );
+      const previous = seam.getBounds();
+      if ((['x', 'y', 'width', 'height'] as const).some((key) => previous[key] !== rect[key]))
+        seam.setBounds(rect);
+      seam.setBackgroundColor(`rgba(${frame.color.join(',')})`);
+      // Leave the square seam unclipped; Electron's small View clip path can erase it.
+      const paint = bottom > top && frame.width > 0;
+      if (seam.getVisible() !== paint) seam.setVisible(paint);
     },
     dispose() {
       hide();
-      if (!window.isDestroyed())
-        for (const layer of layers ?? []) window.contentView.removeChildView(layer);
-      layers = undefined;
+      if (seam && !window.isDestroyed()) window.contentView.removeChildView(seam);
+      seam = undefined;
     },
   };
 }

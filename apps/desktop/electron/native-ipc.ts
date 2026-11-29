@@ -1146,7 +1146,10 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       method === 'toolMessages.contextUsage') &&
     (!Array.isArray(input.messageIds) ||
       input.messageIds.length <
-        (method === 'toolMessages.list' && input.executionIds !== undefined ? 0 : 1) ||
+        (method === 'toolMessages.contextUsage' ||
+        (method === 'toolMessages.list' && input.executionIds !== undefined)
+          ? 0
+          : 1) ||
       input.messageIds.length > 32 ||
       !input.messageIds.every(resourceId) ||
       new Set(input.messageIds).size !== input.messageIds.length)
@@ -1163,7 +1166,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       new Set(input.executionIds).size !== input.executionIds.length)
   )
     throw Error('invalid_native_request');
-  if (method === 'toolMessages.contextUsage' && (input.messageIds as unknown[]).length !== 1)
+  if (method === 'toolMessages.contextUsage' && (input.messageIds as unknown[]).length > 1)
     throw Error('invalid_native_request');
   if (method === 'toolMessages.list' && input.commandOffsets !== undefined) {
     const offsets = input.commandOffsets;

@@ -22,6 +22,7 @@ import {
   type SessionChildTarget,
   SessionPage,
   type SessionPageProps,
+  SessionSummaryOverview,
   type TrajectoryViewState,
   WebLinkContext,
 } from '@kite-ai/ui/desktop';
@@ -187,7 +188,11 @@ import {
   NativeWebSearchToolDetails,
 } from './native-web-search-evidence';
 import { NativeWindowFrame } from './native-window-frame';
-import { NativeWorkspaceChanges, type WorkspaceChangeSelection } from './native-workspace-changes';
+import {
+  NativeWorkspaceChanges,
+  useNativeWorkspaceChangeObservation,
+  type WorkspaceChangeSelection,
+} from './native-workspace-changes';
 import { NativeWorkspaceNameDialog } from './native-workspace-name';
 import {
   isNativeWorktreeExitCommand,
@@ -198,6 +203,7 @@ import { outputDraftLabel, outputDraftUri } from './output-files-bridge';
 import { promptTextForSend } from './prompt-text';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
+import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
 
 const imageScope = (storeId: string | undefined, sessionId: string) =>
   JSON.stringify([storeId, sessionId]);
@@ -311,6 +317,10 @@ type CachedComposer = NativeModelDisplay & {
   queueItems?: NonNullable<NonNullable<SessionPageProps['composer']>['queue']>['items'];
   cacheMetrics?: NonNullable<SessionPageProps['composer']>['cacheMetrics'];
   contextUsage?: NonNullable<SessionPageProps['composer']>['contextUsage'];
+  workspaceGit?: {
+    registeredRootUri: string;
+    status: NativeWorkspaceGitStatus;
+  };
 };
 
 type DirectorySessionTarget = {
@@ -349,6 +359,19 @@ function nativeHistoryScope(state: NativeState | undefined): string | undefined 
         state.historyEpoch ?? 0,
       ])
     : undefined;
+}
+
+function summaryWorkspacePath(rootUri: string | undefined): string | undefined {
+  if (!rootUri) return;
+  try {
+    const uri = new URL(rootUri);
+    if (uri.protocol !== 'file:') return;
+    const path = decodeURIComponent(uri.pathname);
+    if (uri.hostname && uri.hostname !== 'localhost') return `//${uri.hostname}${path}`;
+    return /^\/[a-z]:/i.test(path) ? path.slice(1).replaceAll('/', '\\') : path;
+  } catch {
+    return;
+  }
 }
 
 type PermissionMode = 'accept_edits' | 'auto' | 'full';
@@ -2989,6 +3012,37 @@ function NativeDesktopContent({
     !state?.backgroundUnavailable &&
     !(state?.selection?.permissionUnavailable && !state.selection.viewLoading) &&
     historyState.phase !== 'unavailable';
+  const displayedContextUsage = cachedComposer ? cachedComposer.contextUsage : contextUsage.metrics;
+  const contextUsageLoading = cachedComposer
+    ? !cachedComposer.cacheMetrics && !cachedComposer.contextUsage
+    : usageLoadingAvailable &&
+      (contextUsage.pending || (!contextUsage.metrics && historyState.phase === 'loading'));
+  const [workspaceChangesVisible, setWorkspaceChangesVisible] = useState(false);
+  const summaryScope =
+    cachedComposer ??
+    (usageSelection && {
+      storeId: usageSelection.storeId,
+      workspaceId: usageSelection.session.workspaceId,
+    });
+  const summaryWorkspace =
+    summaryScope && directory?.storeId === summaryScope.storeId && !directory.unavailable
+      ? directory.workspaces.find(({ id }) => id === summaryScope.workspaceId)
+      : undefined;
+  const workspaceChanges = useNativeWorkspaceChangeObservation({
+    bridge,
+    generation: state?.generation ?? generation.current,
+    selection: usageSelection,
+    enabled: workspaceChangesVisible,
+    verifiedRoot: usageSelection?.workspaceGit,
+    refreshKey: `${state?.historyEpoch ?? 0}:${messages.at(-1)?.id ?? ''}:${messages.at(-1)?.status ?? ''}`,
+  });
+  const workspaceGit =
+    summaryWorkspace &&
+    (cachedComposer
+      ? cachedComposer.workspaceGit?.registeredRootUri === summaryWorkspace.rootUri
+        ? cachedComposer.workspaceGit?.status
+        : undefined
+      : usageSelection?.workspaceGit);
   // File targets gate reads only. Run/Tool facts also determine the first history layout.
   const historyMetadataLoading = runMessages.loading || toolMessages.loading || fileTargets.loading;
   const conversationDomScope = JSON.stringify([
@@ -4936,6 +4990,13 @@ function NativeDesktopContent({
       queueItems: inputQueue.queue?.items,
       cacheMetrics: cacheMetrics.metrics,
       contextUsage: contextUsage.metrics,
+      workspaceGit:
+        summaryWorkspace && workspaceGit
+          ? {
+              registeredRootUri: summaryWorkspace.rootUri,
+              status: workspaceGit,
+            }
+          : undefined,
     });
   }, [
     state,
@@ -4956,6 +5017,8 @@ function NativeDesktopContent({
     inputQueue.queue?.items,
     cacheMetrics.metrics,
     contextUsage.metrics,
+    summaryWorkspace,
+    workspaceGit,
   ]);
   const worktreeExitTarget = resolveNativeWorktreeExit(directory, selection);
   const retainedComposer =
@@ -7783,11 +7846,11 @@ function NativeDesktopContent({
       fileChangesContent={
         !preparing && !scheduledTasksView && selection ? (
           <NativeWorkspaceChanges
-            refreshKey={`${state?.historyEpoch ?? 0}:${messages.at(-1)?.id ?? ''}:${messages.at(-1)?.status ?? ''}`}
             bridge={bridge}
             generation={state?.generation ?? generation.current}
             selection={selection}
             fileSelection={workspaceChangeSelection}
+            observation={workspaceChanges}
           />
         ) : undefined
       }
@@ -7811,8 +7874,36 @@ function NativeDesktopContent({
         );
       }}
       focusMessage={planFocus && planFocus.scope === planFocusScope ? planFocus.request : undefined}
-      environmentInformation={environment.card}
+      environmentInformation={
+        usageSelection || cachedComposer
+          ? (openChanges) =>
+              environment.card(
+                <SessionSummaryOverview
+                  environment={
+                    summaryWorkspace
+                      ? {
+                          location: state?.localFileReferences ? '本机' : undefined,
+                          project: summaryWorkspace.name,
+                          path: summaryWorkspacePath(
+                            workspaceGit?.executionRootUri ?? summaryWorkspace.rootUri,
+                          ),
+                          branch:
+                            workspaceGit?.branch ??
+                            (workspaceGit?.detached ? '分离 HEAD' : undefined),
+                        }
+                      : undefined
+                  }
+                  context={displayedContextUsage}
+                  contextPending={contextUsageLoading}
+                  changes={workspaceGit}
+                  changesError={workspaceGit?.stale}
+                  onOpenChanges={cachedComposer ? undefined : openChanges}
+                />,
+              )
+          : environment.card()
+      }
       onEnvironmentVisibilityChange={planProgress.onEnvironmentVisibilityChange}
+      onWorkspaceChangesVisibilityChange={setWorkspaceChangesVisible}
       connected={generation.current > 0}
       connectionLabel={
         diagnostics
@@ -8101,7 +8192,8 @@ function NativeDesktopContent({
                 </div>
               ),
               cacheMetrics: cachedComposer.cacheMetrics,
-              contextUsage: cachedComposer.contextUsage,
+              contextUsage: displayedContextUsage,
+              contextUsageLoading,
               metricsLoading: !cachedComposer.cacheMetrics && !cachedComposer.contextUsage,
               stopping: cachedComposer.stopping,
               preferStop: cachedComposer.waitingForAskUser,
@@ -8310,11 +8402,8 @@ function NativeDesktopContent({
                   onCancel: () => void write(stopCurrentRun),
                   active: !!activeExecutionRun && !executionUnconfirmed,
                   cacheMetrics: cacheMetrics.metrics,
-                  contextUsage: contextUsage.metrics,
-                  contextUsageLoading:
-                    usageLoadingAvailable &&
-                    (contextUsage.pending ||
-                      (!contextUsage.metrics && historyState.phase === 'loading')),
+                  contextUsage: displayedContextUsage,
+                  contextUsageLoading,
                   cacheMetricsLoading:
                     usageLoadingAvailable && cacheMetrics.pending && !cacheMetrics.metrics,
                   stopping: activeExecutionRun?.status === 'cancelling',

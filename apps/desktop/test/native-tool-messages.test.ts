@@ -2294,6 +2294,20 @@ test('current context uses the original request forecast and full window, indepe
   } as Execution);
   const reads: unknown[] = [];
   let failure: ClientError | undefined;
+  let legacy = false;
+  const breakdown = {
+    mcpTools: 4,
+    systemTools: 6,
+    systemPrompt: 10,
+    skills: 0,
+    messages: 5,
+    projectFiles: 0,
+    other: 0,
+    mcpToolCount: 1,
+    mcpToolNames: ['lookup'],
+    projectFileCount: 0,
+    projectFileNames: [],
+  };
   const matchingModel = { id: 'route', modelCapabilities: { contextWindowTokens: 500 } };
   let fallbackRun = {
     id: 'run',
@@ -2304,9 +2318,10 @@ test('current context uses the original request forecast and full window, indepe
   const runReads: string[] = [];
   const stateReads: string[] = [];
   Object.assign(f.client, {
-    getContextEstimate: async (sessionId: string, query: unknown) => {
+    getContextEstimate: async (sessionId: string, query: { includeBreakdown?: 'true' }) => {
       reads.push([sessionId, query]);
       if (failure) throw failure;
+      if (legacy && query.includeBreakdown) throw new ClientError('invalid_request');
       return {
         storeId: 'store',
         sessionId: 's',
@@ -2319,6 +2334,7 @@ test('current context uses the original request forecast and full window, indepe
         usableInputTokens: 100,
         utilization: 3.4,
         cumulativeUsage: { inputTokens: 1000000, cachedInputTokens: 990000 },
+        ...(query.includeBreakdown ? { breakdown } : {}),
       };
     },
     getRun: async (id: string) => {
@@ -2345,20 +2361,26 @@ test('current context uses the original request forecast and full window, indepe
     messageIds: [message.id],
   };
   const result = await f.manager.contextUsage({ ...request, messageIds: [...request.messageIds] });
-  expect(reads).toEqual([['s', { storeId: 'store', executionId: 'model' }]]);
+  expect(reads).toEqual([
+    ['s', { storeId: 'store', executionId: 'model', includeBreakdown: 'true' }],
+  ]);
   expect(stateReads).toEqual(['s']);
   expect(result.context).toEqual({
     modelId: 'route',
     contextSelectionId: 'selected',
     totalInputTokens: 340,
     contextWindowTokens: 500,
+    breakdown,
   });
   expect(JSON.stringify(result)).not.toContain('cachedInputTokens');
   expect(JSON.stringify(result)).not.toContain('answer');
   expect(runReads).toEqual([]);
   expect(decodeNativeRequest(request)).toEqual(request);
+  expect(decodeNativeRequest({ ...request, messageIds: [] })).toEqual({
+    ...request,
+    messageIds: [],
+  });
   for (const invalid of [
-    { ...request, messageIds: [] },
     { ...request, messageIds: ['a', 'b'] },
     { ...request, viewSelection: 0 },
     { ...request, historyEpoch: -1 },
@@ -2367,6 +2389,9 @@ test('current context uses the original request forecast and full window, indepe
     expect(() => decodeNativeRequest(invalid)).toThrow();
 
   const read = () => f.manager.contextUsage(request);
+  legacy = true;
+  expect((await read()).context?.totalInputTokens).toBe(340);
+  expect((await read()).context?.breakdown).toBeUndefined();
   failure = new ClientError('context_estimate_unavailable');
   expect((await read()).context).toEqual({
     modelId: 'route',
@@ -2385,6 +2410,83 @@ test('current context uses the original request forecast and full window, indepe
   failure = new ClientError('network_outcome_unknown');
   await expect(read()).rejects.toMatchObject({ code: 'network_outcome_unknown' });
   expect(runReads).toEqual(['run', 'run', 'run']);
+});
+
+test('a context forecast can use the latest saved reply without waiting for the full history read', async () => {
+  const f = fixture();
+  const message: Message = {
+    id: 'tail-reply',
+    sessionId: 's',
+    runId: 'run',
+    seq: '399',
+    role: 'assistant',
+    status: 'complete',
+    content: 'answer',
+    sourceIds: ['model'],
+  };
+  f.executions.set('model', {
+    id: 'model',
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'run',
+    kind: 'model',
+    definitionId: 'route',
+    definitionVersion: '1',
+    resultRevision: '1',
+    cancelRequestedAt: null,
+    status: 'succeeded',
+    result: { content: 'answer' },
+  } as Execution);
+  const state = {
+    storeId: 'store',
+    snapshotCursor: '42',
+    session: {
+      id: 's',
+      workspaceId: 'w',
+      contextSelectionId: 'selected',
+      deletedAt: null,
+      nextSeq: '400',
+    },
+  };
+  let snapshotCursor = state.snapshotCursor;
+  Object.assign(f.client, {
+    getSessionState: async () => ({ ...state, snapshotCursor }),
+    listMessages: async (
+      sessionId: string,
+      options: { upperSeq: string; newestFirst: boolean; limit: number },
+    ) => {
+      expect(sessionId).toBe('s');
+      expect(options).toMatchObject({ upperSeq: '400', newestFirst: true, limit: 24 });
+      return [{ ...message, id: 'latest-user', seq: '400', role: 'user' }, message];
+    },
+    getContextEstimate: async () => ({
+      storeId: 'store',
+      sessionId: 's',
+      runId: 'run',
+      modelId: 'route',
+      modelInputExecutionId: 'model',
+      contextSelectionId: 'selected',
+      snapshotCursor: '42',
+      totalInputTokens: 340,
+      contextWindowTokens: 500,
+    }),
+  });
+  const read = () =>
+    f.manager.contextUsage({
+      method: 'toolMessages.contextUsage',
+      generation: 1,
+      viewSelection: 2,
+      historyEpoch: 0,
+      readId: 'latest-context',
+      messageIds: [],
+    });
+  expect(f.messages.size).toBe(0);
+  expect(await read()).toMatchObject({
+    latest: { upperSeq: '400', snapshotCursor: '42' },
+    context: { totalInputTokens: 340, contextWindowTokens: 500 },
+  });
+  snapshotCursor = '43';
+  await expect(read()).rejects.toMatchObject({ code: 'context_selection_changed' });
 });
 
 test('context forecasts reject changed selections, departed reads, foreign receipts and invented counts', async () => {

@@ -13,12 +13,26 @@ export type NativeWorkspaceChange = {
   worktreeStatus: string;
   untracked: boolean;
 };
+export type NativeWorkspaceGitStatus = {
+  executionRootUri: string;
+  executionRootRevision?: string;
+  repository: boolean;
+  branch?: string;
+  detached?: true;
+  count?: number;
+  truncated: boolean;
+  stale?: true;
+};
 export type NativeWorkspaceChangePage = {
   kind: 'workspaceChanges.page';
   readId: string;
   scope: NativeWorkspaceChangeScope;
   repository: boolean;
   repositoryIdentity?: string;
+  executionRootUri?: string;
+  executionRootRevision?: string;
+  branch?: string;
+  detached?: true;
   entries: NativeWorkspaceChange[];
   truncated: boolean;
 };

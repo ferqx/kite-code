@@ -21,6 +21,8 @@ Status: implemented
 
 统计结构及既有metadata键不变，不修改原数据或消费统计。相同事实在运行结束、冷读和重启后采用同一口径。只读过程不运行工具、不装配动态能力、不增加Provider调用。缺原请求、损坏Artifact、非终态或来源不符仍明确未知；本地预测不伪装成Provider实测或账单。
 
+桌面长历史允许用一小页最新消息核实原回复，正文分页期间即可发布同一口径的估算。Main 以前后相同的持久游标和原执行回执为依据。近期证据不足或游标变化时回到完整历史路径。Core 只复用分块的数字词元计数，保留原请求与所选历史的核验过程。
+
 ## Evidence and limits
 
 [Core冷读](../../../../packages/agent/test/isolated/context/result-presentation-estimate.test.ts)与[子Loop](../../../../apps/service/test/isolated/child-configuration.test.ts)两个完整文件13项／123断言通过，核metadata字段不变、冷读前后计数相等、当前格式器不运行、终态／正文／来源冲突拒绝及子Loop自己的工具预算。[HTTP／压缩](../../../../apps/service/test/isolated/context-token-estimate.test.ts)4项／64断言通过，含205次本地模型调用及冷读。

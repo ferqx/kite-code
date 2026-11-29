@@ -266,7 +266,7 @@ try {
     (value) => value.heldChecks.length === 2 && value.titleCalls === 1,
     'both real automatic checks and title model observed',
   );
-  await page.getByRole('button', { name: '显示环境信息', exact: true }).click();
+  await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
   // Native group sections are labelled through aria-label rather than an inferred role.
   const group = page.locator('.background-execution-group[aria-label="子智能体"]');
   await until(
@@ -287,7 +287,7 @@ try {
   assert.equal((await state()).selection!.session.title, '协作审批测试');
   await page.screenshot({ path: join(home, '00-two-children-checks-title.png') });
   log('two_children_with_checks_title', { childIds: [a.id, b.id], count: 2 });
-  await page.getByRole('button', { name: '隐藏环境信息', exact: true }).click();
+  await page.getByRole('button', { name: '隐藏会话摘要', exact: true }).click();
   await fetch(`${control}/release-checks`);
   const pending = await until(
     state,
@@ -312,7 +312,7 @@ try {
   assert.equal(existsSync(join(home, 'workspace', 'child-b.txt')), false);
   await page.screenshot({ path: join(home, '01-dual-child-pending.png') });
   log('dual_child_pending', { a: a.id, b: b.id, aRun: oldA.runId, bRun: oldB.runId });
-  await page.getByRole('button', { name: '显示环境信息', exact: true }).click();
+  await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
   await page
     .locator(`li[data-execution-id="${a.id}"]`)
     .getByRole('button', { name: /^查看子 Agent 详情：/ })
@@ -323,7 +323,7 @@ try {
     .first()
     .waitFor();
   await page.getByRole('button', { name: '标签页', exact: true }).click();
-  await page.getByRole('button', { name: '隐藏环境信息', exact: true }).click();
+  await page.getByRole('button', { name: '隐藏会话摘要', exact: true }).click();
   await (await showApproval(oldA.id))
     .getByRole('button', { name: '更多批准方式', exact: true })
     .click();

@@ -1046,7 +1046,9 @@ test('retained browser requests, new browser and ordinary details open without a
 });
 
 /** Real Group/Panel rendering with controlled notifications, not a pointer-drag simulation. */
-function collapseNotificationFixture() {
+function collapseNotificationFixture(
+  environmentInformation?: SessionPageProps['environmentInformation'],
+) {
   const host = document.getElementById('root')!;
   const root = createRoot(host);
   let groupWidth = 0;
@@ -1096,6 +1098,7 @@ function collapseNotificationFixture() {
             connectionLabel=""
             loading={false}
             actions={{}}
+            environmentInformation={environmentInformation}
             renderBrowser={({ id, visible }) => (
               <div data-collapse-browser={id} data-visible={visible} />
             )}
@@ -1200,6 +1203,27 @@ test('automatic collapse preserves open intent and repeated positive Group notic
     await f.notify(true);
     expect(browser.dataset.visible).toBe('true'); // invalid hidden Group retains last valid result
     expect(f.closed).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the summary reconciles docking with each committed right-sidebar split', async () => {
+  const f = collapseNotificationFixture(<aside className="environment-information">Summary</aside>);
+  const mode = () =>
+    f.host.querySelector<HTMLElement>('.client-main-panel')?.dataset.environmentMode;
+  try {
+    await f.open();
+    f.setWidth(1460);
+    await f.notify(true);
+    expect(mode()).toBe('docked');
+    await f.notify(false);
+    expect(mode()).toBe('closed');
+    await f.notify(true);
+    expect(mode()).toBe('docked');
+    f.setWidth(2280);
+    await f.notify(false);
+    expect(mode()).toBe('docked');
   } finally {
     await f.close();
   }

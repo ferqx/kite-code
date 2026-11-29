@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
@@ -5857,6 +5858,67 @@ test('workspace changes resolve the selected session root and reset only its roo
     ]);
     expect(caller.state().selection?.session.workspaceId).toBe('w');
   } finally {
+    await caller.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the initial selected state carries the verified branch from a cold project directory', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-caller-project-git-')));
+  const rootUri = pathToFileURL(root).href;
+  const connection = client();
+  const rootRequested = Promise.withResolvers<void>();
+  const allowRoot = Promise.withResolvers<void>();
+  let rootReads = 0;
+  Object.assign(connection, {
+    async listAllWorkspaces() {
+      return [{ id: 'w', rootUri }];
+    },
+    async getSessionExecutionRoot(sessionId: string, { signal }: { signal: AbortSignal }) {
+      signal.throwIfAborted();
+      rootReads++;
+      rootRequested.resolve();
+      await allowRoot.promise;
+      signal.throwIfAborted();
+      return { storeId: 'store', sessionId, workspaceId: 'w', rootUri, revision: '0' };
+    },
+  });
+  const caller = new NativeCaller(
+    connection,
+    () => {},
+    undefined,
+    [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'first-frame'], { cwd: root });
+    const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+    let published = false;
+    const selection = caller.invoke({ method: 'select', generation, sessionId: 's' });
+    void selection.then(
+      () => {
+        published = true;
+      },
+      () => {},
+    );
+    await rootRequested.promise;
+    expect(published).toBe(false);
+    allowRoot.resolve();
+    expect(((await selection) as NativeState).selection?.workspaceGit).toMatchObject({
+      repository: true,
+      branch: 'first-frame',
+      executionRootUri: rootUri,
+      executionRootRevision: '0',
+    });
+    await caller.invoke({ method: 'directory', generation });
+    expect(rootReads).toBe(1);
+  } finally {
+    allowRoot.resolve();
     await caller.close();
     await rm(root, { recursive: true, force: true });
   }

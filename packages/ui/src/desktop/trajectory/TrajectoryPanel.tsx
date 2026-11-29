@@ -1528,7 +1528,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             >
               {list}
             </InitialPanel>
-            <ResizableHandle aria-label="调整轨迹详情宽度" withHandle />
+            <ResizableHandle aria-label="调整轨迹详情宽度" />
             <InitialPanel
               id={`${id}-trajectory-detail`}
               defaultSize={`${state.detailWidth ?? 40}%`}

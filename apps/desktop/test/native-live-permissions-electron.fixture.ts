@@ -694,7 +694,7 @@ async function assertApprovalGroup(cards: Record<(typeof roles)[number], string>
   );
 }
 async function openChild(carrierId: string, final = false) {
-  const show = page!.getByRole('button', { name: '显示环境信息', exact: true });
+  const show = page!.getByRole('button', { name: '显示会话摘要', exact: true });
   if (await show.isVisible()) await show.click();
   await page!
     .locator(`li[data-execution-id="${carrierId}"]`)
@@ -722,7 +722,7 @@ async function openChild(carrierId: string, final = false) {
 }
 async function returnFromChild() {
   await page!.getByRole('button', { name: '标签页', exact: true }).click();
-  const hide = page!.getByRole('button', { name: '隐藏环境信息', exact: true });
+  const hide = page!.getByRole('button', { name: '隐藏会话摘要', exact: true });
   if (await hide.isVisible()) await hide.click();
 }
 function sameActors(value: LivePermissionFacts, original: ReturnType<typeof actors>) {

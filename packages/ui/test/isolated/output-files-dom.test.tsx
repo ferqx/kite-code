@@ -227,7 +227,7 @@ test('file descriptions and icons use the same format, with MIME fallback', asyn
   }
   expect(document.querySelectorAll('.output-file-open')).toHaveLength(files.length);
 });
-test('empty file lists stay hidden and scrolling toward the end requests one next page', async () => {
+test('empty file lists stay hidden and reaching the output end requests one next page', async () => {
   mount();
   const callbacks = { onOpen() {}, onSave() {} };
   let pages = 0;
@@ -240,34 +240,58 @@ test('empty file lists stay hidden and scrolling toward the end requests one nex
     ),
   );
   expect(document.querySelector('section')).toBeNull();
-  await act(() =>
-    root!.render(
-      <OutputReferences
-        items={Array.from({ length: 6 }, (_, i) => file(String(i)))}
-        onOpen={callbacks.onOpen}
-        onMore={() => pages++}
-      />,
-    ),
-  );
-  expect(document.querySelectorAll('.output-reference-link')).toHaveLength(6);
-  expect(document.querySelector('.output-references > h3')?.textContent).toBe('输出');
-  expect(document.querySelector('.output-references')?.textContent).not.toContain('加载更多');
-  const viewport = document.querySelector<HTMLDivElement>(
-    '.output-references [data-slot="scroll-area-viewport"]',
-  )!;
-  Object.defineProperties(viewport, {
-    clientHeight: { value: 128 },
-    scrollHeight: { value: 320 },
+  const onMore = () => pages++;
+  const render = (moreDisabled: boolean) =>
+    act(() =>
+      root!.render(
+        <OutputReferences
+          items={Array.from({ length: 6 }, (_, i) => file(String(i)))}
+          onOpen={callbacks.onOpen}
+          onMore={onMore}
+          moreDisabled={moreDisabled}
+        />,
+      ),
+    );
+  let notify: ((isIntersecting: boolean) => void) | undefined;
+  let target: Element | undefined;
+  let disconnects = 0;
+  class Observer {
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      notify = (isIntersecting) => callback([{ isIntersecting }]);
+    }
+    observe(element: Element) {
+      target = element;
+    }
+    disconnect() {
+      disconnects++;
+    }
+    takeRecords() {
+      return [];
+    }
+  }
+  Object.defineProperty(dom.window, 'IntersectionObserver', {
+    configurable: true,
+    value: Observer,
   });
-  await act(() => viewport.dispatchEvent(new dom.window.Event('scroll')));
-  expect(pages).toBe(0);
-  await act(() => {
-    viewport.scrollTop = 160;
-    viewport.dispatchEvent(new dom.window.Event('scroll'));
-    viewport.dispatchEvent(new dom.window.Event('scroll'));
-  });
-  expect(pages).toBe(1);
-  expect(document.querySelector('[role="status"], [role="alert"]')).toBeNull();
+  try {
+    await render(true);
+    expect(notify).toBeUndefined();
+    await render(false);
+    expect(document.querySelectorAll('.output-references > ul > li')).toHaveLength(6);
+    expect(document.querySelector('.output-references > h3')?.textContent).toBe('输出');
+    expect(target).toBe(
+      document.querySelector('.output-references > ul')?.nextElementSibling ?? undefined,
+    );
+    notify!(false);
+    expect(pages).toBe(0);
+    notify!(true);
+    notify!(true);
+    expect(pages).toBe(1);
+    expect(disconnects).toBe(1);
+    expect(document.querySelector('[role="status"], [role="alert"]')).toBeNull();
+  } finally {
+    Reflect.deleteProperty(dom.window, 'IntersectionObserver');
+  }
 });
 
 test('duplicate names show exact millisecond collection times and size, ordinary cards stay quiet', async () => {
@@ -322,7 +346,7 @@ test('environment shows count-free headings and file links for populated groups'
       ),
     );
   await render([]);
-  const environment = document.querySelector('[aria-label="环境信息"]')!;
+  const environment = document.querySelector('[aria-label="会话摘要"]')!;
   const headings = () =>
     [...environment.querySelectorAll('h3')].map((section) => section.textContent);
   const references = environment.querySelector('[aria-label="输出"]')!;

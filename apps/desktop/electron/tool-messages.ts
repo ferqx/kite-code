@@ -6,6 +6,7 @@ import {
   type Run,
 } from '@kite-ai/client';
 import {
+  contextUsageCandidate,
   modelUsageMessageKey,
   type NativeContextUsagePage,
   type NativeModelUsagePage,
@@ -134,7 +135,7 @@ export class NativeToolMessages {
         ? input.executionIds
         : input.messageIds;
     if (
-      ids.length < 1 ||
+      (ids.length < 1 && input.method !== 'toolMessages.contextUsage') ||
       ids.length > 32 ||
       new Set(ids).size !== ids.length ||
       ('executionIds' in input && input.executionIds !== undefined && input.messageIds.length !== 0)
@@ -206,7 +207,7 @@ export class NativeToolMessages {
   async contextUsage(
     input: Extract<NativeToolMessageRequest, { method: 'toolMessages.contextUsage' }>,
   ): Promise<NativeContextUsagePage> {
-    if (input.messageIds.length !== 1) throw new ClientError('invalid_native_request');
+    if (input.messageIds.length > 1) throw new ClientError('invalid_native_request');
     const lease = this.open(input),
       { scope } = lease;
     try {
@@ -217,22 +218,50 @@ export class NativeToolMessages {
       };
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
-      const message = this.messages().get(input.messageIds[0]!);
+      const readLatest = input.messageIds.length === 0;
+      const options = { signal: lease.abort.signal };
+      const before = readLatest
+        ? await this.client.getSessionState(scope.sessionId, options)
+        : undefined;
+      this.check(lease);
+      if (
+        before &&
+        (before.storeId !== scope.storeId ||
+          before.session.id !== scope.sessionId ||
+          before.session.workspaceId !== scope.workspaceId ||
+          before.session.deletedAt !== null)
+      )
+        throw new ClientError('native_selection_changed');
+      if (before && !before.snapshotCursor) return page;
+      const tail =
+        before &&
+        (await this.client.listMessages(scope.sessionId, {
+          ...options,
+          newestFirst: true,
+          upperSeq: before.session.nextSeq,
+          previews: true,
+          limit: 24,
+        }));
+      this.check(lease);
+      if (tail && before) {
+        let upper = BigInt(before.session.nextSeq) + 1n;
+        for (const entry of tail) {
+          const seq = BigInt(entry.seq);
+          if (entry.sessionId !== scope.sessionId || seq >= upper)
+            throw new ClientError('model_usage_identity_mismatch');
+          upper = seq;
+        }
+      }
+      const message = tail
+        ? tail.find(contextUsageCandidate)
+        : this.messages().get(input.messageIds[0]!);
+      if (!message && before) return page;
       if (!message || message.sessionId !== scope.sessionId)
         throw new ClientError('tool_message_unavailable');
-      if (
-        message.role !== 'assistant' ||
-        message.status !== 'complete' ||
-        message.originMessage ||
-        message.compression ||
-        message.contentFormat === 'unsupported' ||
-        !message.runId ||
-        message.sourceIds?.length !== 1
-      )
-        return page;
+      if (!contextUsageCandidate(message)) return page;
       const key = modelUsageMessageKey(message),
         content = message.content;
-      const execution = await this.client.getExecution(message.sourceIds[0]!, {
+      const execution = await this.client.getExecution(message.sourceIds[0], {
         signal: lease.abort.signal,
       });
       this.check(lease);
@@ -252,9 +281,18 @@ export class NativeToolMessages {
       const estimate = await this.client
         .getContextEstimate(
           scope.sessionId,
-          { storeId: scope.storeId, executionId: execution.id },
+          { storeId: scope.storeId, executionId: execution.id, includeBreakdown: 'true' },
           { signal: lease.abort.signal },
         )
+        .catch((error: unknown) => {
+          if (!(error instanceof ClientError) || error.code !== 'invalid_request') throw error;
+          this.check(lease);
+          return this.client.getContextEstimate(
+            scope.sessionId,
+            { storeId: scope.storeId, executionId: execution.id },
+            { signal: lease.abort.signal },
+          );
+        })
         .catch((error: unknown) => {
           // An older sealed request may not contain newly completed image evidence.
           // Its frozen model window still belongs to the exact observed request.
@@ -282,9 +320,24 @@ export class NativeToolMessages {
       });
       await this.client.verifyConnection({ signal: lease.abort.signal });
       this.check(lease);
-      const current = this.messages().get(message.id);
-      if (!current || modelUsageMessageKey(current) !== key || current.content !== content)
-        throw new ClientError('native_selection_changed');
+      if (before) {
+        if (
+          before.session.nextSeq !== view.session.nextSeq ||
+          before.session.contextSelectionId !== view.session.contextSelectionId ||
+          before.snapshotCursor !== view.snapshotCursor ||
+          (estimate && estimate.snapshotCursor !== view.snapshotCursor)
+        )
+          throw new ClientError('context_selection_changed');
+        page.latest = {
+          upperSeq: view.session.nextSeq,
+          snapshotCursor: before.snapshotCursor!,
+          messageKey: key,
+        };
+      } else {
+        const current = this.messages().get(message.id);
+        if (!current || modelUsageMessageKey(current) !== key || current.content !== content)
+          throw new ClientError('native_selection_changed');
+      }
       if (
         view.storeId !== scope.storeId ||
         view.session.id !== scope.sessionId ||
@@ -311,8 +364,11 @@ export class NativeToolMessages {
         modelId: execution.definitionId,
         contextSelectionId: view.session.contextSelectionId,
         ...(estimate ? { totalInputTokens: estimate.totalInputTokens } : {}),
+        ...(estimate?.breakdown ? { breakdown: estimate.breakdown } : {}),
         ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
       };
+      if (view.snapshotCursor && estimate?.snapshotCursor === view.snapshotCursor)
+        page.revision = { upperSeq: view.session.nextSeq, snapshotCursor: view.snapshotCursor };
       return page;
     } finally {
       this.close(input.readId);

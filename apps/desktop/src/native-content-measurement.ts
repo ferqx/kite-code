@@ -207,9 +207,13 @@ export function measuredLayout(
         if (document.documentElement.dataset.platform !== 'windows') return {};
         const sidebar = leaf.querySelector<HTMLElement>('.right-sidebar');
         const separator = leaf.previousElementSibling;
-        const grip = separator?.querySelector<HTMLElement>('.resizable-grip');
-        if (!sidebar || !grip || !fills(sidebar.getBoundingClientRect(), box)) return {};
-        const color = (value: string, opacity = 1): NativeBrowserFrame['color'] | undefined => {
+        if (
+          !sidebar ||
+          separator?.getAttribute('data-slot') !== 'resizable-handle' ||
+          !fills(sidebar.getBoundingClientRect(), box)
+        )
+          return {};
+        const color = (value: string): NativeBrowserFrame['color'] | undefined => {
           const match = /^rgba?\(([^)]+)\)$/.exec(value);
           const channels = match?.[1]
             ?.split(/[,\s/]+/)
@@ -219,30 +223,22 @@ export function measuredLayout(
             return;
           const [r, g, b, a = 1] = channels;
           if ([r!, g!, b!].some((value) => value < 0 || value > 255) || a < 0 || a > 1) return;
-          return [r!, g!, b!, a * opacity];
+          return [r!, g!, b!, a];
         };
-        const style = getComputedStyle(sidebar),
-          gripStyle = getComputedStyle(grip),
-          border = Number.parseFloat(style.borderLeftWidth),
-          borderColor = color(style.borderLeftColor),
-          gripColor = color(gripStyle.backgroundColor, 0.55),
-          gripBox = grip.getBoundingClientRect();
-        if (!borderColor || !gripColor || border < 0 || border > 4) return {};
+        // Once the separator captures a drag, the native seam paints the full highlight.
+        const dragging = separator.getAttribute('data-separator') === 'active';
+        const style = getComputedStyle(dragging ? separator : sidebar);
+        const width = Number.parseFloat(
+          dragging ? style.getPropertyValue('--resize-handle-line-width') : style.borderLeftWidth,
+        );
+        const lineColor = color(dragging ? style.backgroundColor : style.borderLeftColor);
+        if (!lineColor || !Number.isFinite(width) || width < 0 || width > 4) return {};
         const frame: NativeBrowserFrame = {
           top: Math.max(0, box.top),
           bottom: Math.max(0, height - box.bottom),
-          width: border,
-          color: borderColor,
-          grip: {
-            left: gripBox.left - box.left,
-            width: gripBox.width,
-            height: gripBox.height,
-            color: gripColor,
-            // A generic native View participates in hit testing. Paint the grip
-            // only once the real DOM separator has captured this drag; idle
-            // hover/focus keeps the original interactive DOM grip.
-            visible: separator?.getAttribute('data-separator') === 'active',
-          },
+          width,
+          color: lineColor,
+          grip: { left: 0, width: 0, height: 0, color: [0, 0, 0, 0], visible: false },
         };
         return { frame };
       })(),

@@ -40,9 +40,12 @@ import {
 } from './context';
 import {
   type ContextTokenBaseline,
+  createContextObservationCounter,
+  estimateContextBreakdown,
   estimateModelContext,
   frozenModelInputLimit,
   frozenTokenModel,
+  modelInputCapacity,
   projectModelContext,
 } from './context-estimate';
 import {
@@ -677,6 +680,7 @@ export type RuntimeShutdownResult =
 
 export class AgentRuntime {
   private readonly lifecycleObservers = new LifecycleObservers();
+  private readonly countContextObservationChunk = createContextObservationCounter();
   readonly supportsSelectedSkills: boolean;
   readonly supportsInputImages: boolean;
   readonly supportsInputFiles: boolean;
@@ -4667,9 +4671,11 @@ export class AgentRuntime {
     sessionId: string;
     subjectId: string;
     executionId: string;
+    includeBreakdown?: boolean;
     signal?: AbortSignal;
   }) {
-    const saved = await this.readModelInput(input);
+    const { includeBreakdown, ...modelInput } = input;
+    const saved = await this.readModelInput(modelInput);
     if (!saved.metadata.context) throw new AgentError('context_estimate_unavailable');
     const execution = await this.options.store.getExecution(input.executionId);
     const run = execution?.runId && (await this.options.store.getRun(execution.runId));
@@ -4809,8 +4815,7 @@ export class AgentRuntime {
     };
     const config = frozenTokenModel(run.configuration, saved.request.modelId);
     const capabilities = config?.modelCapabilities;
-    const capacity = estimateModelContext(
-      { messages: [], tools: [] },
+    const capacity = modelInputCapacity(
       capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)
         ? capabilities
         : {},
@@ -4821,7 +4826,11 @@ export class AgentRuntime {
     const projection = projectModelContext(
       request,
       this.inputTokenBaseline(execution, saved.request),
+      this.countContextObservationChunk,
     );
+    const session = includeBreakdown
+      ? await this.options.store.getSession(input.sessionId)
+      : undefined;
     return {
       storeId: input.expectedStoreId,
       sessionId: input.sessionId,
@@ -4832,6 +4841,18 @@ export class AgentRuntime {
       highWaterSeq: before.highWaterSeq,
       snapshotCursor: before.snapshotCursor,
       ...projection,
+      ...(session && saved.metadata.assembly
+        ? {
+            breakdown: estimateContextBreakdown(
+              request,
+              sourceIds,
+              saved.metadata.assembly.tools,
+              session.workspaceId,
+              saved.metadata.context.transformationVersion === '2',
+              this.countContextObservationChunk,
+            ),
+          }
+        : {}),
       cumulativeUsage: await this.options.store.getSessionTokenUsage({
         expectedStoreId: input.expectedStoreId,
         sessionId: input.sessionId,

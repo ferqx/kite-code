@@ -3,6 +3,10 @@
 @import "./spinner.css";
 @reference "shadcn/tailwind.css";
 
+:root {
+  --ui-scrollbar-width: 8px;
+}
+
 [data-slot="file-tree-icon"] {
   width: 16px;
   height: 16px;
@@ -71,6 +75,8 @@ body {
   --control-gap: 4px;
   --message-meta-offset: 2px;
   --resize-handle-width: 1px;
+  --resize-handle-highlight: #2684ed;
+  --resize-handle-highlight-width: 3px;
   --sidebar-motion-duration: 180ms;
   --sidebar-motion-easing: ease-out;
   --sidebar-inline-padding: 12px;
@@ -123,10 +129,12 @@ body {
   --markdown-inline-code-radius: 4px;
   --markdown-link-color: var(--info-foreground);
   --conversation-inline-padding: 28px;
+  --conversation-bottom-inset: 24px;
+  --environment-inline-gap: 16px;
   --conversation-marker-inset: 16px;
   --conversation-marker-width: 8px;
   --conversation-marker-content-gap: 16px;
-  --conversation-scrollbar-width: 10px;
+  --conversation-scrollbar-width: var(--ui-scrollbar-width);
   --scrollbar-thumb: color-mix(in srgb, var(--foreground) 10%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 18%, transparent);
   --navigation-foreground: #484848;
@@ -146,11 +154,18 @@ body {
   --error-border: color-mix(in srgb, var(--destructive) 75%, var(--card));
   --error-foreground: var(--destructive);
 }
+
+@media (forced-colors: active) {
+  :root {
+    --resize-handle-highlight: Highlight;
+  }
+}
+
 .kite-client::-webkit-scrollbar,
 .kite-client ::-webkit-scrollbar,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--ui-scrollbar-width);
+  height: var(--ui-scrollbar-width);
 }
 .kite-client::-webkit-scrollbar-track,
 .kite-client ::-webkit-scrollbar-track,
@@ -373,16 +388,66 @@ body {
     width: var(--resize-handle-width);
     flex: 0 0 var(--resize-handle-width);
     cursor: col-resize;
-    background: var(--border);
+    outline: none;
+  }
+  [data-slot="resizable-handle"]::before,
+  #details-resize::before {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: calc(
+      var(--resize-handle-width) -
+      var(--resize-handle-line-width, var(--resize-handle-width))
+    );
+    width: var(--resize-handle-line-width, var(--resize-handle-width));
+    background: var(--resize-handle-line-color, var(--resize-handle-idle-color, var(--border)));
+    pointer-events: none;
+    content: "";
+  }
+  [data-slot="resizable-handle"]:not([aria-disabled="true"]):is(
+      :hover:where(:not(#details-resize)),
+      :active:where(:not(#details-resize)),
+      [data-separator="hover"],
+      [data-separator="active"],
+      :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+    ) {
+    --resize-handle-line-color: var(--resize-handle-highlight);
+
+    &:is(
+        :active:where(:not(#details-resize)),
+        [data-separator="active"],
+        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+      ) {
+      --resize-handle-line-width: var(--resize-handle-highlight-width);
+    }
   }
   [data-slot="resizable-handle"]::after {
     position: absolute;
     inset: 0 -3px;
     content: "";
   }
-  [data-slot="resizable-handle"]:focus-visible {
-    outline: 2px solid var(--ring, var(--input));
-    outline-offset: -2px;
+  [data-slot="resizable-handle"][aria-orientation="horizontal"] {
+    width: 100%;
+    height: var(--resize-handle-width);
+    cursor: row-resize;
+  }
+  [data-slot="resizable-handle"][aria-orientation="horizontal"]::before {
+    inset-inline: 0;
+    inset-block: calc(
+        var(--resize-handle-width) -
+        var(--resize-handle-line-width, var(--resize-handle-width))
+      )
+      auto;
+    width: auto;
+    height: var(--resize-handle-line-width, var(--resize-handle-width));
+  }
+  [data-slot="resizable-handle"][aria-orientation="horizontal"]::after {
+    inset: -3px 0;
+  }
+  @media (forced-colors: active) {
+    [data-slot="resizable-handle"] {
+      --resize-handle-idle-color: GrayText;
+      forced-color-adjust: none;
+    }
   }
   .collapsible-sidebar-handle {
     transition:
@@ -404,35 +469,10 @@ body {
     width: 0;
     flex-basis: 0;
     transition: none;
-  }
-  #details-resize::before {
-    position: absolute;
-    inset-block: 0;
-    left: 0;
-    width: var(--resize-handle-width);
-    background: var(--border);
-    content: "";
+    background-color: var(--resize-handle-line-color, transparent);
   }
   #details-resize::after {
     right: calc(-3px - var(--resize-handle-width));
-  }
-  .resizable-grip {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 3px;
-    height: 28px;
-    border-radius: 999px;
-    background: var(--muted-foreground);
-    opacity: 0;
-    transform: translate(-50%, -50%);
-    transition: opacity 120ms;
-  }
-  [data-slot="resizable-handle"]:is(:hover, :focus-visible) .resizable-grip {
-    opacity: 0.55;
-  }
-  #details-resize .resizable-grip {
-    left: calc(var(--resize-handle-width) / 2);
   }
   .sidebar {
     display: flex;
@@ -786,9 +826,12 @@ body {
     position: relative;
   }
   .reading-column {
+    --message-copy-inline-inset: calc((var(--icon-button-size-sm) - var(--ui-icon-size)) / 2);
+    /* Allow the icon button and its keyboard focus ring to extend past the text edge. */
+    --conversation-clip-margin: 12px;
     min-width: 0;
     overflow: clip;
-    overflow-clip-margin: 5px;
+    overflow-clip-margin: var(--conversation-clip-margin);
     padding-bottom: 24px;
   }
   .conversation-entry {
@@ -797,6 +840,8 @@ body {
   .reading-column[data-large-history] > .conversation-entry {
     content-visibility: auto;
     contain-intrinsic-block-size: auto 160px;
+    overflow: clip;
+    overflow-clip-margin: var(--conversation-clip-margin);
   }
   .reading-column[data-large-history] > .conversation-entry[data-entry-kind="user"] {
     contain-intrinsic-block-size: auto 64px;
@@ -960,6 +1005,9 @@ body {
     color: var(--muted-foreground);
     transition: background-color 120ms;
   }
+  .message.assistant > .message-meta > .message-copy {
+    margin-inline-start: calc(-1 * var(--message-copy-inline-inset));
+  }
   .message:has(> .message-meta),
   .agent-turn-final .message.assistant:has(> .message-meta),
   .agent-turn-process-messages .message.assistant:has(> .message-meta),
@@ -1115,7 +1163,7 @@ body {
     }
   }
   .conversation-footer {
-    padding: 0 var(--conversation-inline-padding) 24px;
+    padding: 0 var(--conversation-inline-padding) var(--conversation-bottom-inset);
     flex-shrink: 0;
   }
   .conversation-footer:has(> .bottom-controls:empty) {
@@ -1681,7 +1729,6 @@ body {
     max-height: min(12vh, 4.5em);
     padding-block: 2px;
     overflow-y: auto;
-    scrollbar-width: thin;
     font-size: 15px;
     font-weight: var(--font-weight-semibold);
     line-height: 20px;
@@ -4623,8 +4670,9 @@ body {
 .kite-client[data-native-scrollbars] ::-webkit-scrollbar,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar {
   display: block;
-  width: 8px;
-  height: 8px;
+}
+.kite-client :where(.file-diff-sides, .questionnaire-header h3) {
+  scrollbar-width: thin;
 }
 [data-slot="scroll-area-viewport"][data-native-scrollbars] {
   color-scheme: light;
@@ -4656,7 +4704,7 @@ body {
   max-height: inherit;
   /* At a detail boundary, continue scrolling its aggregate and conversation. */
   overscroll-behavior: contain auto;
-  border-inline-end: 10px solid transparent;
+  border-inline-end: var(--ui-scrollbar-width) solid transparent;
 }
 .kite-client
   :is(
@@ -5885,61 +5933,69 @@ body {
 .background-executions.environment-information {
   --environment-row-height: 32px;
   --environment-row-padding: 4px;
+  --environment-block-gap: 16px;
+  --environment-top-inset: calc(
+    var(--environment-overlay-block-start, 0px) +
+    var(--environment-block-gap)
+  );
+  --environment-bottom-inset: max(
+    var(--conversation-bottom-inset),
+    var(--conversation-composer-top-inset, 0px) +
+    var(--environment-block-gap)
+  );
   position: absolute;
   z-index: 2;
-  top: 0;
-  right: 0;
-  margin: 16px 16px 0 0;
-  width: min(300px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
+  inset-block-start: var(--environment-top-inset);
+  inset-inline-end: var(--environment-inline-gap);
+  margin: 0;
+  inline-size: min(var(--environment-width), calc(100% - 2 * var(--environment-inline-gap)));
+  max-block-size: calc(100% - var(--environment-top-inset) - var(--environment-bottom-inset));
   padding: 12px 14px;
   border-radius: var(--radius);
-  background: var(--card);
+  background: var(--page-background);
   font-size: 14px;
   line-height: 20px;
-  overflow: auto;
-  opacity: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
   visibility: hidden;
   pointer-events: none;
-  transform: translateX(calc(100% + 16px));
-  transition:
-    opacity var(--sidebar-motion-duration) var(--sidebar-motion-easing),
-    transform var(--sidebar-motion-duration) var(--sidebar-motion-easing),
-    visibility 0s linear var(--sidebar-motion-duration);
 }
 .background-executions.environment-information:empty {
   display: none;
 }
-.kite-client .session-view:has(> .environment-information) {
+.kite-client .client-main-panel:has(> .environment-information) {
   --environment-information-safe-area: var(--conversation-inline-padding);
+  position: relative;
   overflow-x: clip;
 }
-.kite-client .session-view.environment-information-docked {
-  /* 1560px = 28px + 844px + 2 * 344px; reuse the centered column's right gutter. */
-  --environment-information-safe-area: clamp(28px, calc(1560px - 100%), 344px);
-}
 .kite-client
-  .session-view:is(.environment-information-docked, .environment-information-overlay)
+  .client-main-panel:is([data-environment-mode="docked"], [data-environment-mode="overlay"])
   > .environment-information {
-  opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: translateX(0);
 }
 .kite-client
-  .session-view:is(.environment-information-docked, .environment-information-overlay)
+  .client-main-panel[data-environment-mode="docked"]:has(> .environment-information:not(:empty)) {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) var(--environment-width);
+
+  > .session-header {
+    grid-area: 1 / 1;
+  }
+  > main {
+    grid-area: 2 / 1;
+  }
   > .environment-information {
-  transition:
-    opacity var(--sidebar-motion-duration) var(--sidebar-motion-easing),
-    transform var(--sidebar-motion-duration) var(--sidebar-motion-easing),
-    visibility 0s;
-}
-@starting-style {
-  .kite-client
-    .session-view:is(.environment-information-docked, .environment-information-overlay)
-    > .environment-information {
-    opacity: 0;
-    transform: translateX(calc(100% + 16px));
+    position: relative;
+    grid-area: 1 / 2 / 3;
+    inset: auto;
+    inline-size: auto;
+    min-height: 0;
+    max-block-size: none;
+    border-block: 0;
+    border-inline-end: 0;
+    border-radius: 0;
   }
 }
 .kite-client .environment-information-toggle[aria-expanded="true"],
@@ -5951,34 +6007,211 @@ body {
   background: var(--control-selected);
 }
 .kite-client
-  .session-view:has(> .environment-information)
+  .client-main-panel:has(> .environment-information)
   :is(.conversation-viewport, .conversation-jump) {
   padding-right: var(--environment-information-safe-area);
 }
-.kite-client .session-view:has(> .environment-information) .conversation-footer {
+.kite-client .client-main-panel:has(> .environment-information) .conversation-footer {
   padding-right: var(--environment-information-safe-area);
 }
-.kite-client
-  .session-view.environment-information-animated:has(> .environment-information)
-  :is(.conversation-viewport, .conversation-jump) {
-  transition: padding-right var(--sidebar-motion-duration) var(--sidebar-motion-easing);
-}
-.kite-client
-  .session-view.environment-information-animated:has(> .environment-information)
-  .conversation-footer {
-  transition: padding-right var(--sidebar-motion-duration) var(--sidebar-motion-easing);
-}
-.kite-client .session-view:has(> .environment-information) .history-panel > .notice {
+.kite-client .client-main-panel:has(> .environment-information) .history-panel > .notice {
   margin-right: var(--environment-information-safe-area);
-}
-.kite-client
-  .session-view.environment-information-animated:has(> .environment-information)
-  .history-panel
-  > .notice {
-  transition: margin-right var(--sidebar-motion-duration) var(--sidebar-motion-easing);
 }
 .kite-client .environment-information > .background-stale {
   margin: 0 0 6px;
+}
+.kite-client .session-summary-overview {
+  --summary-mcp-color: #4697ef;
+  --summary-tools-color: #df8348;
+  --summary-prompt-color: #3ca69e;
+  --summary-skills-color: #c1963c;
+  --summary-messages-color: #ce6596;
+  --summary-project-color: #63aa70;
+
+  .summary-overview-section {
+    padding-block: 12px;
+  }
+  .summary-overview-section:not(:last-child),
+  &:has(~ .background-execution-group) > .summary-overview-section:last-child {
+    border-block-end: 1px solid var(--border);
+  }
+  .summary-overview-section:first-child {
+    padding-block-start: 2px;
+  }
+  .summary-secondary {
+    color: var(--muted-foreground);
+  }
+  .summary-environment-rows {
+    display: grid;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .summary-environment-rows > li,
+  .summary-change-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 13px;
+  }
+  .summary-environment-rows > li > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .summary-environment-rows svg,
+  .summary-change-row > svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    color: var(--muted-foreground);
+  }
+  .summary-context-total {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .summary-context-total > strong {
+    flex: none;
+    white-space: nowrap;
+  }
+  .summary-context-total > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .summary-context-meter {
+    height: 7px;
+    margin-block: 5px 8px;
+    border-radius: 999px;
+    background: var(--control-hover);
+  }
+  .summary-context-meter > meter {
+    display: block;
+    width: 100%;
+    height: 100%;
+    appearance: none;
+    accent-color: var(--summary-mcp-color);
+  }
+  .summary-context-meter > meter::-webkit-meter-bar {
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+  }
+  .summary-context-meter > meter::-webkit-meter-optimum-value {
+    border-radius: 999px;
+    background: var(--summary-mcp-color);
+  }
+  .summary-context-tokens {
+    display: grid;
+    margin: 0;
+    gap: 3px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .summary-context-tokens > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7ch 7ch;
+    align-items: start;
+    gap: 8px;
+  }
+  .summary-context-tokens dt {
+    display: flex;
+    align-items: start;
+    gap: 7px;
+    color: var(--muted-foreground);
+  }
+  .summary-context-tokens dt::before {
+    width: 7px;
+    height: 7px;
+    margin-block-start: calc((1lh - 7px) / 2);
+    border-radius: 2px;
+    flex: none;
+    background: var(--summary-group-color, var(--border));
+    content: "";
+  }
+  .summary-context-tokens dd {
+    margin: 0;
+    text-align: right;
+  }
+  .summary-context-tokens dt > span,
+  .summary-context-items > summary,
+  .summary-context-tokens dd {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .summary-context-tokens dd + dd {
+    color: var(--muted-foreground);
+  }
+  .summary-context-tokens [data-kind="mcpTools"] {
+    --summary-group-color: var(--summary-mcp-color);
+  }
+  .summary-context-tokens [data-kind="systemTools"] {
+    --summary-group-color: var(--summary-tools-color);
+  }
+  .summary-context-tokens [data-kind="systemPrompt"] {
+    --summary-group-color: var(--summary-prompt-color);
+  }
+  .summary-context-tokens [data-kind="skills"] {
+    --summary-group-color: var(--summary-skills-color);
+  }
+  .summary-context-tokens [data-kind="messages"] {
+    --summary-group-color: var(--summary-messages-color);
+  }
+  .summary-context-tokens [data-kind="projectFiles"] {
+    --summary-group-color: var(--summary-project-color);
+  }
+  .summary-detail-overflow {
+    margin: 3px 0 5px;
+    color: var(--muted-foreground);
+    font-size: 11px;
+  }
+  .summary-context-items > summary {
+    display: list-item;
+    cursor: pointer;
+  }
+  .summary-context-items {
+    min-width: 0;
+  }
+  .summary-context-items ul {
+    margin: 0 0 4px;
+    padding-inline-start: 18px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .summary-change-row {
+    min-height: 28px;
+  }
+  button.summary-change-row {
+    --change-row-inset: var(--environment-row-padding, 4px);
+    inline-size: calc(100% + 2 * var(--change-row-inset));
+    margin-inline: calc(-1 * var(--change-row-inset));
+    padding-block: 0;
+    padding-inline: var(--change-row-inset);
+    border: 0;
+    border-radius: var(--button-radius);
+    background: transparent;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+    &:hover {
+      background: var(--control-hover);
+    }
+    &:focus-visible {
+      outline: 1px solid var(--foreground);
+      outline-offset: -1px;
+    }
+  }
+}
+.session-summary-overview + .background-execution-group {
+  margin-block-start: 12px;
 }
 .kite-client .environment-information button {
   font-weight: 400;
@@ -5999,33 +6232,18 @@ body {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+.kite-client .session-summary-overview .summary-overview-section > h3,
 .kite-client .environment-information .background-execution-group > h3 {
-  display: flex;
-  align-items: center;
-  margin: 0;
-  min-height: 20px;
-  color: var(--muted-foreground);
+  margin: 0 0 8px;
+  color: var(--foreground);
   font-size: 13px;
   line-height: inherit;
-  font-weight: 500;
+  font-weight: var(--font-weight-semibold);
 }
-.kite-client .environment-list-scroll {
-  --scroll-fade-reveal: var(--environment-row-height, 32px);
-  --scrollbar-thumb: transparent;
-  --scrollbar-thumb-hover: transparent;
-  margin-block-start: 4px;
-}
-.kite-client .environment-list-scroll:hover {
-  --scrollbar-thumb: color-mix(in srgb, var(--foreground) 30%, transparent);
-  --scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 42%, transparent);
-}
-.kite-client .environment-list-scroll > [data-slot="scroll-area-viewport"] {
-  max-height: calc(4 * var(--environment-row-height));
-}
-.kite-client .environment-information .environment-list-scroll ul {
+.kite-client .environment-information .background-execution-group > ul {
   margin: 0;
 }
-.kite-client .environment-information .environment-list-scroll ul > li {
+.kite-client .environment-information .background-execution-group > ul > li {
   gap: 4px;
   min-width: 0;
   min-height: var(--environment-row-height);
@@ -6178,11 +6396,7 @@ body {
   padding: 0 4px;
   list-style: none;
 }
-.kite-client .native-plan-steps-scroll > [data-slot="scroll-area-viewport"] {
-  max-height: 200px;
-}
-.kite-client .native-plan-steps-scroll .native-plan-steps {
-  margin: 0;
+.kite-client .environment-information .native-plan-steps {
   padding-inline: 0;
 }
 .kite-client .native-plan-steps > li {
@@ -6194,7 +6408,7 @@ body {
   font-size: 12px;
   line-height: 18px;
 }
-.kite-client .environment-information .native-plan-steps-scroll .native-plan-steps > li {
+.kite-client .environment-information .native-plan-steps > li {
   padding-inline: var(--environment-row-padding);
 }
 .kite-client .native-plan-step-title {
@@ -6255,15 +6469,6 @@ body {
     height: 44px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .background-executions.environment-information,
-  .kite-client .session-view:has(> .environment-information) .conversation-viewport,
-  .kite-client .session-view:has(> .environment-information) .conversation-footer,
-  .kite-client .session-view:has(> .environment-information) .history-panel > .notice {
-    transition: none;
-  }
-}
-
 /* The accepted gemstone treatment extends the installed shadcn Slider;
    dragging, stepping, keyboard input and accessibility stay with Radix. */
 .effort-value {
@@ -6839,7 +7044,6 @@ body {
 }
 .kite-client .message-attachments-list::-webkit-scrollbar {
   display: block;
-  height: 6px;
 }
 .kite-client .message-attachments-list > .composer-attachment {
   border-radius: 12px;
@@ -7304,15 +7508,6 @@ body {
     :is(.kite-client, .kite-client *, [data-slot="scroll-area-viewport"][data-native-scrollbars]) {
       scrollbar-color: auto;
       scrollbar-width: auto;
-    }
-    /* Match Chromium's thin native track so changing the paint path keeps its gutter. */
-    .kite-client[data-native-scrollbars] ::-webkit-scrollbar,
-    [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
-    }
-    .kite-client .message-attachments-list::-webkit-scrollbar {
-      height: 10px;
     }
   }
 }

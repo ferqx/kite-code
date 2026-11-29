@@ -1,4 +1,4 @@
-import type { Execution, Message, Run } from '@kite-ai/client';
+import type { ContextEstimate, Execution, Message, Run } from '@kite-ai/client';
 import { nativeToolRequestTarget } from './tool-request-target';
 
 /** Budget for added command fragments; existing metadata retains the original IPC response cap. */
@@ -153,12 +153,15 @@ export type NativeContextUsage = {
   /** Absent when the sealed request cannot account for the current selected history. */
   totalInputTokens?: number;
   contextWindowTokens?: number;
+  breakdown?: ContextEstimate['breakdown'];
 };
 export type NativeContextUsagePage = {
   kind: 'toolMessages.contextUsage';
   readId: string;
   scope: NativeToolMessageScope;
   context?: NativeContextUsage;
+  revision?: { upperSeq: string; snapshotCursor: string };
+  latest?: { messageKey: string; upperSeq: string; snapshotCursor: string };
 };
 export type NativeModelUsageFact = {
   messageId: string;
@@ -173,6 +176,19 @@ export type NativeModelUsagePage = {
   scope: NativeToolMessageScope;
   entries: NativeModelUsageFact[];
 };
+export function contextUsageCandidate(
+  message: Message,
+): message is Message & { runId: string; sourceIds: [string] } {
+  return (
+    message.role === 'assistant' &&
+    message.status === 'complete' &&
+    !message.originMessage &&
+    !message.compression &&
+    message.contentFormat !== 'unsupported' &&
+    !!message.runId &&
+    message.sourceIds?.length === 1
+  );
+}
 export function modelUsageMessageKey(message: Message): string {
   return JSON.stringify([
     message.id,

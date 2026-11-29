@@ -1,6 +1,6 @@
 import { ArrowRight01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ButtonGroup } from './components/ui/button-group';
 import {
   DropdownMenu,
@@ -9,7 +9,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
-import { ScrollArea } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
 import { FileTypeIcon } from './FileTypeIcon';
 import { outputFileFormat } from './output-file-format';
@@ -211,67 +210,59 @@ export function OutputReferences(
   },
 ) {
   const { onMore, moreDisabled } = props;
-  const viewport = useRef<HTMLDivElement>(null);
+  const listEnd = useRef<HTMLDivElement>(null);
   const requested = useRef<typeof onMore>(undefined);
-  const loadNearEnd = useCallback(
-    ({ clientHeight, scrollHeight, scrollTop }: HTMLDivElement) => {
-      if (
-        onMore &&
-        !moreDisabled &&
-        requested.current !== onMore &&
-        clientHeight > 0 &&
-        scrollHeight - scrollTop - clientHeight <= 64
-      ) {
-        requested.current = onMore;
-        onMore();
-      }
-    },
-    [onMore, moreDisabled],
-  );
   useEffect(() => {
-    const node = viewport.current;
-    // Keep loading across a page handoff if the reader already reached the end, or the list cannot scroll yet.
-    if (node && (node.scrollTop > 0 || node.scrollHeight <= node.clientHeight)) loadNearEnd(node);
-  }, [loadNearEnd]);
+    const end = listEnd.current;
+    const Observer = end?.ownerDocument.defaultView?.IntersectionObserver;
+    if (!end || !Observer || !onMore || moreDisabled || requested.current === onMore) return;
+
+    // The summary clips the list end until the reader reaches it with the panel's scrollbar.
+    const observer = new Observer((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting) || requested.current === onMore) return;
+      requested.current = onMore;
+      observer.disconnect();
+      onMore();
+    });
+    observer.observe(end);
+    return () => {
+      observer.disconnect();
+      observer.takeRecords();
+    };
+  }, [onMore, moreDisabled]);
   if (!props.items.length && !onMore) return null;
   const repeated = duplicateNames(props.items);
   return (
-    <section className="output-references background-execution-group" aria-label="输出">
+    <section
+      className="output-references background-execution-group"
+      aria-label="输出"
+      aria-busy={(onMore && moreDisabled) || undefined}
+    >
       <h3>输出</h3>
-      <ScrollArea
-        className="environment-list-scroll"
-        fade="y"
-        nativeScrollbars
-        viewportRef={viewport}
-        viewportProps={{
-          'aria-busy': (onMore && moreDisabled) || undefined,
-          onScroll: (event) => loadNearEnd(event.currentTarget),
-        }}
-      >
-        <ul>
-          {props.items.map((file) => (
-            <li key={fileIdentity(file)}>
-              <button
-                type="button"
-                className="output-reference-link"
-                title={[file.name, file.sourceLabel].filter(Boolean).join(' · ')}
-                aria-label={`打开 ${file.name}${file.sourceLabel ? `，${file.sourceLabel}` : ''}${repeated.has(file.name) ? `，${collectionTime(file.publishedAt)}，${file.size} 字节` : ''}`}
-                onClick={() => props.onOpen(file)}
-              >
-                <FileTypeIcon format={outputFileFormat(file.name, file.mediaType)} />
-                <span className="output-reference-name">
-                  <FileNameParts name={file.name} />
-                  {file.sourceLabel && (
-                    <span className="output-reference-source">{` · ${file.sourceLabel}`}</span>
-                  )}
-                </span>
-                {!props.onReveal && <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />}
-              </button>
-              {props.onReveal && <OutputFileMenu file={file} onReveal={props.onReveal} />}
-            </li>
-          ))}
-        </ul>
-      </ScrollArea>
+      <ul>
+        {props.items.map((file) => (
+          <li key={fileIdentity(file)}>
+            <button
+              type="button"
+              className="output-reference-link"
+              title={[file.name, file.sourceLabel].filter(Boolean).join(' · ')}
+              aria-label={`打开 ${file.name}${file.sourceLabel ? `，${file.sourceLabel}` : ''}${repeated.has(file.name) ? `，${collectionTime(file.publishedAt)}，${file.size} 字节` : ''}`}
+              onClick={() => props.onOpen(file)}
+            >
+              <FileTypeIcon format={outputFileFormat(file.name, file.mediaType)} />
+              <span className="output-reference-name">
+                <FileNameParts name={file.name} />
+                {file.sourceLabel && (
+                  <span className="output-reference-source">{` · ${file.sourceLabel}`}</span>
+                )}
+              </span>
+              {!props.onReveal && <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />}
+            </button>
+            {props.onReveal && <OutputFileMenu file={file} onReveal={props.onReveal} />}
+          </li>
+        ))}
+      </ul>
+      {onMore && <div ref={listEnd} aria-hidden="true" />}
     </section>
   );
 }

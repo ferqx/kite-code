@@ -2784,7 +2784,11 @@ export type ResultContextSource = {
   inclusion: 'automatic' | 'explicit';
   result: ResultContextSource___schema0;
 };
-export type ContextEstimateQuery = { storeId: string; executionId: string };
+export type ContextEstimateQuery = {
+  storeId: string;
+  executionId: string;
+  includeBreakdown?: 'true';
+};
 export type ContextQuery = {
   storeId: string;
   contextSelectionId?: string;
@@ -4676,6 +4680,19 @@ export type ContextEstimate = {
   measuredInputTokens: number;
   estimatedInputTokens: number;
   totalInputTokens: number;
+  breakdown?: {
+    mcpTools: number;
+    systemTools: number;
+    systemPrompt: number;
+    skills: number;
+    messages: number;
+    projectFiles: number;
+    other: number;
+    mcpToolCount: number;
+    mcpToolNames: Array<string>;
+    projectFileCount: number;
+    projectFileNames: Array<string>;
+  };
   baselineExecutionId?: string;
   contextWindowTokens?: number;
   usableInputTokens?: number;

@@ -103,8 +103,8 @@ export async function verifyOfficePreviewTheme(
       assert.deepEqual(darkTrack, track);
       assert.equal(track.track, 'rgba(0, 0, 0, 0)');
       assert.equal(track.corner, 'rgba(0, 0, 0, 0)');
-      assert.equal(track.width, '10px');
-      assert.equal(track.height, '10px');
+      assert.equal(track.width, '8px');
+      assert.equal(track.height, '8px');
       assert.ok(thumb[0]! < 80 && darkThumb[0]! > 180);
       assert.ok(
         [thumb[3]!, darkThumb[3]!].every(

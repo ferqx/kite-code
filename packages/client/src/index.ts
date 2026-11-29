@@ -2740,7 +2740,7 @@ export class AgentClient {
   }
   async getContextEstimate(
     sessionId: string,
-    input: { storeId: string; executionId: string },
+    input: { storeId: string; executionId: string; includeBreakdown?: 'true' },
     options: { signal?: AbortSignal } = {},
   ) {
     this.requireCapability('context');
@@ -2756,6 +2756,10 @@ export class AgentClient {
       result.sessionId !== sessionId ||
       result.modelInputExecutionId !== query.executionId ||
       result.totalInputTokens !== result.measuredInputTokens + result.estimatedInputTokens ||
+      (result.breakdown !== undefined &&
+        (query.includeBreakdown !== 'true' ||
+          result.breakdown.mcpToolNames.length > result.breakdown.mcpToolCount ||
+          result.breakdown.projectFileNames.length > result.breakdown.projectFileCount)) ||
       result.cumulativeUsage.missingInputCount > result.cumulativeUsage.executionCount ||
       result.cumulativeUsage.missingOutputCount > result.cumulativeUsage.executionCount ||
       (result.cumulativeUsage.cachedInputTokens !== undefined &&

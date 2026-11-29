@@ -32,7 +32,7 @@ const loaded = (id = 'page', token = 'page-document-1'): NativeBrowserState => (
   pageToken: token,
 });
 
-test('Windows hands seam paint to Native only after admission and updates grip interaction without a resize', async () => {
+test('Windows hands seam paint to Native and highlights the full separator only during drag', async () => {
   const f = await fixture(loaded(), 'windows', true);
   const paint = () =>
     act(async () => {
@@ -47,7 +47,7 @@ test('Windows hands seam paint to Native only after admission and updates grip i
       bottom: 6,
       width: 1,
       color: [255, 255, 255, 0.08],
-      grip: { left: -1.5, width: 3, height: 28, visible: false },
+      grip: { left: 0, width: 0, height: 0, visible: false },
     });
     expect(
       document.querySelector('.native-browser-viewport')?.getAttribute('data-native-browser-frame'),
@@ -59,18 +59,24 @@ test('Windows hands seam paint to Native only after admission and updates grip i
       expect(handle.matches(':focus-visible')).toBe(true);
     });
     await f.remeasure();
-    expect(f.layouts.at(-1)?.layout?.frame?.grip.visible).toBe(false);
+    expect(f.layouts.at(-1)?.layout?.frame?.width).toBe(1);
     await f.flush(() =>
       document.querySelector('#panel-handle')!.setAttribute('data-separator', 'active'),
     );
     await paint();
-    expect(f.layouts.at(-1)?.layout?.frame?.grip.visible).toBe(true);
+    expect(f.layouts.at(-1)?.layout?.frame).toMatchObject({
+      top: 38,
+      bottom: 6,
+      width: 3,
+      color: [38, 132, 237, 1],
+      grip: { visible: false },
+    });
     await f.resize(550, 444);
     expect(f.syncLayouts.at(-1)?.bounds?.x).toBe(550);
-    expect(f.syncLayouts.at(-1)?.layout?.frame?.grip.visible).toBe(true);
+    expect(f.syncLayouts.at(-1)?.layout?.frame?.color).toEqual([38, 132, 237, 1]);
     await f.flush(() => document.querySelector('#panel-handle')!.removeAttribute('data-separator'));
     await paint();
-    expect(f.layouts.at(-1)?.layout?.frame?.grip.visible).toBe(false);
+    expect(f.layouts.at(-1)?.layout?.frame?.width).toBe(1);
     await f.show({ visible: false });
     expect(document.querySelector('[data-native-browser-frame]')).toBeNull();
     expect(f.withdrawals.at(-1)?.bounds).toBeNull();
@@ -101,7 +107,13 @@ async function fixture(
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const restore = prepareDesktopDom(dom);
-  if (nativeFrame) document.documentElement.dataset.platform = 'windows';
+  if (nativeFrame) {
+    document.documentElement.dataset.platform = 'windows';
+    const style = document.createElement('style');
+    style.textContent =
+      '#panel-handle[data-separator="active"] { --resize-handle-line-width: 3px; background-color: rgb(38, 132, 237); }';
+    document.head.append(style);
+  }
   Object.assign(dom.window, { innerWidth: 1000, innerHeight: 800 });
   const windowsPanels = panels === 'windows' || panels === 'windows-shell';
   const shellInset = panels === 'windows-shell' ? 6 : 0;
@@ -113,8 +125,6 @@ async function fixture(
     if (windowsPanels) {
       if (this.classList.contains('right-sidebar'))
         return new dom.window.DOMRect(x, 38, width, 756);
-      if (this.classList.contains('resizable-grip'))
-        return new dom.window.DOMRect(x - 1.5, 402, 3, 28);
       if (this.id === 'navigation')
         return new dom.window.DOMRect(shellInset, 32 + shellInset, 200, 768 - shellInset * 2);
       if (this.id === 'navigation-handle')
@@ -297,11 +307,7 @@ async function fixture(
           style={{ display: 'flex', flexDirection: 'row' }}
         >
           <div id="panel-left" data-panel data-native-browser-layout={policy} />
-          <div id="panel-handle" data-slot="resizable-handle">
-            {nativeFrame && (
-              <span className="resizable-grip" style={{ backgroundColor: 'rgb(181, 181, 181)' }} />
-            )}
-          </div>
+          <div id="panel-handle" data-slot="resizable-handle" />
           <div id="panel-right" data-panel data-native-browser-layout={policy}>
             {nativeFrame ? (
               <aside

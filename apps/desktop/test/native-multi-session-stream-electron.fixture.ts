@@ -258,10 +258,10 @@ try {
           }
         }, kind);
     }
-    const environment = page.getByRole('region', { name: '环境信息', exact: true });
+    const environment = page.getByRole('region', { name: '会话摘要', exact: true });
     async function open(index: number, child: number) {
       if (!(await environment.isVisible()))
-        await page.getByRole('button', { name: '显示环境信息', exact: true }).click();
+        await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
       const target = jobs.get(index)![child]!;
       await environment
         .locator(`[data-execution-id="${target.id}"]`)
@@ -654,7 +654,7 @@ try {
           'ordinary transcript renders the actual Shell tool call',
         );
         if (!(await environment.isVisible()))
-          await page.getByRole('button', { name: '显示环境信息', exact: true }).click();
+          await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
         await until(
           () =>
             environment
@@ -1536,7 +1536,7 @@ try {
     phase = 'accurate-child-stop';
     await select(1);
     if (!(await environment.isVisible()))
-      await page.getByRole('button', { name: '显示环境信息', exact: true }).click();
+      await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
     await environment.waitFor({ state: 'visible' });
     const stoppedChild = jobs.get(1)![0]!;
     const childRow = environment.locator(`[data-execution-id="${stoppedChild.id}"]`);

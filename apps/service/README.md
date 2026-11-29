@@ -1115,7 +1115,7 @@ SQLite 增量恢复证明由 Agent Store 的正常事务维护，公开 HTTP 保
 
 ## 上下文统计观察
 
-`GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...` 以原 Model 输入的主体、Store、Session 权限读取所选历史和已封存来源布局，返回预测和本会话累计实际用量。查询为只读。默认自动压缩使用当次实际工具和可复用的实测输入基线加新增估算，按本次模型的有效维护水位判断。摘要记录保留触发投影和同口径的替换估算。 [Core 用量规则](../../packages/agent/src/context-estimate.README.md) · [冷读取回归](test/isolated/context-token-estimate.test.ts)
+`GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...` 以原 Model 输入的主体、Store、Session 权限读取所选历史和已封存来源布局，返回预测和本会话累计实际用量。显式传入 `includeBreakdown=true` 时，响应附带按原封存来源归类的本地估算与有界名称列表。原查询继续返回原字段。查询为只读，多次观察可复用 Core 的有界分词计数。同一快照游标用于客户端匹配已核实的显示结果。默认自动压缩使用当次实际工具和可复用的实测输入基线加新增估算，按本次模型的有效维护水位判断。摘要记录保留触发投影和同口径的替换估算。 [Core 用量规则](../../packages/agent/src/context-estimate.README.md) · [冷读取回归](test/isolated/context-token-estimate.test.ts)
 
 
 ## 普通输入与旧处理记录

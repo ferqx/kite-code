@@ -30,44 +30,42 @@ export const isolatedPreviewChromeCss = `
     --office-pressed: color-mix(in srgb, var(--office-foreground) 13%, transparent);
   }
 }
-`;
-
-// The iframe has its own viewport and scroll containers. Match the desktop thumb and gutter.
-export const isolatedOfficeDocumentCss = `${isolatedPreviewChromeCss}
-:root.kite-office-preview-document {
-  background: var(--office-background);
-  color: #000;
-}
 @media (forced-colors: none) {
-  .kite-office-preview-document::-webkit-scrollbar,
-  .kite-office-preview-document ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
     background: transparent;
   }
-  .kite-office-preview-document::-webkit-scrollbar-track,
-  .kite-office-preview-document ::-webkit-scrollbar-track,
-  .kite-office-preview-document::-webkit-scrollbar-corner,
-  .kite-office-preview-document ::-webkit-scrollbar-corner {
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar-track,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar-track,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar-corner,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar-corner {
     background: transparent;
   }
-  .kite-office-preview-document::-webkit-scrollbar-button,
-  .kite-office-preview-document ::-webkit-scrollbar-button {
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar-button,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar-button {
     display: none;
   }
-  .kite-office-preview-document::-webkit-scrollbar-thumb,
-  .kite-office-preview-document ::-webkit-scrollbar-thumb {
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar-thumb,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar-thumb {
     border: 1px solid transparent;
     border-radius: 9999px;
     background: color-mix(in srgb, var(--office-foreground) 10%, transparent);
     background-clip: padding-box;
   }
-  .kite-office-preview-document::-webkit-scrollbar-thumb:hover,
-  .kite-office-preview-document ::-webkit-scrollbar-thumb:hover,
-  .kite-office-preview-document::-webkit-scrollbar-thumb:active,
-  .kite-office-preview-document ::-webkit-scrollbar-thumb:active {
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar-thumb:hover,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar-thumb:hover,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome)::-webkit-scrollbar-thumb:active,
+  :is(.kite-office-preview-document, .kite-file-preview-chrome) ::-webkit-scrollbar-thumb:active {
     background: color-mix(in srgb, var(--office-foreground) 18%, transparent);
     background-clip: padding-box;
   }
+}
+`;
+export const isolatedOfficeDocumentCss = `${isolatedPreviewChromeCss}
+:root.kite-office-preview-document {
+  background: var(--office-background);
+  color: #000;
 }
 `;

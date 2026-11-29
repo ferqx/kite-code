@@ -276,9 +276,9 @@ try {
     'reliable completed-child report accepted and its ordinary parent turn settled',
   );
   const beforeEnvironment = (await count()).count;
-  const showEnvironment = page.getByRole('button', { name: '显示环境信息', exact: true });
+  const showEnvironment = page.getByRole('button', { name: '显示会话摘要', exact: true });
   if (await showEnvironment.isVisible()) await showEnvironment.click();
-  const environment = page.getByRole('region', { name: '环境信息', exact: true });
+  const environment = page.getByRole('region', { name: '会话摘要', exact: true });
   await environment.locator(`[data-execution-id="${completed.id}"]`).getByRole('button').click();
   await page.getByRole('region', { name: '子 Agent 详情', exact: true }).waitFor();
   await page.getByText(/^已完整读取子日志至固定序号 /).waitFor();

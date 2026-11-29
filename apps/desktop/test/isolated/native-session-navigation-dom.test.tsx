@@ -161,6 +161,7 @@ function fixture(
     viewLoading = false,
     permissionUnavailable = false;
   let directoryObservation: NativeDirectory | undefined;
+  let workspaceGit: NonNullable<NativeState['selection']>['workspaceGit'];
   let requiredParent = false;
   let holdDirectory = false;
   let releaseDirectory: (() => void) | undefined;
@@ -191,6 +192,7 @@ function fixture(
       viewSelection: 1,
       canReadModelOutput: false,
       session: item.rootSession,
+      workspaceGit,
       viewLoading,
       permissionUnavailable,
       compressionProgress:
@@ -556,6 +558,9 @@ function fixture(
     requests,
     listeners,
     click,
+    setWorkspaceGit(value: typeof workspaceGit) {
+      workspaceGit = value;
+    },
     observedRun: () => structuredClone(item.run),
     settleParent: (status: 'interrupted' | 'completed') => {
       item.run!.status = status;
@@ -760,6 +765,35 @@ test('first exact child visit uses its verified carrier before a pending directo
   }
 });
 
+test('reopening the summary uses the initialized project Git status without opening the file reader', async () => {
+  const f = fixture();
+  try {
+    f.setWorkspaceGit({
+      repository: true,
+      branch: 'main',
+      executionRootUri: 'file:///workspace',
+      count: 65,
+      truncated: false,
+    });
+    await f.render();
+    await f.click('Original');
+    if (f.host.querySelector('button[aria-label="显示会话摘要"]')) await f.click('显示会话摘要');
+    const row = () => f.host.querySelector<HTMLButtonElement>('button.summary-change-row');
+    const summaryMode = () =>
+      f.host.querySelector<HTMLElement>('.client-main-panel')?.dataset.environmentMode;
+    expect(row()?.textContent).toBe('65 个变更文件');
+    await f.click('隐藏会话摘要');
+    expect(summaryMode()).toBe('closed');
+    await f.click('显示会话摘要');
+    expect(summaryMode()).not.toBe('closed');
+    expect(row()?.textContent).toBe('65 个变更文件');
+    expect(f.requests.some((request) => request.method === 'workspaceChanges.list')).toBe(false);
+    expect(f.host.textContent).toContain('Parent transcript');
+  } finally {
+    await f.close();
+  }
+});
+
 test('ordinary sessions hide background aggregates for live, unknown and unavailable observations', async () => {
   const f = fixture();
   try {
@@ -772,7 +806,7 @@ test('ordinary sessions hide background aggregates for live, unknown and unavail
       expect(f.host.textContent).not.toContain('后台状态：');
       expect(f.host.textContent).not.toContain('历史已完整读取至固定高水位');
       expect(f.host.textContent).toContain('Parent transcript');
-      expect(f.host.querySelector('[aria-label="环境信息"]')).not.toBeNull();
+      expect(f.host.querySelector('[aria-label="会话摘要"]')).not.toBeNull();
     }
     await f.backgroundUnavailable(true);
     expect(f.host.querySelector('[aria-label="当前会话后台状态"]') === null).toBe(true);
@@ -904,7 +938,7 @@ test('a renderer compiled without diagnostics cannot expose aggregates or child 
     await f.open();
     await f.waitForText('Child prefix');
     expect(f.host.textContent).toContain('Child prefix');
-    const environmentIcon = f.host.querySelector('[aria-label="环境信息"] [data-child-icon]')!;
+    const environmentIcon = f.host.querySelector('[aria-label="会话摘要"] [data-child-icon]')!;
     const tabIcon = f.host.querySelector('[role="tab"] [data-child-icon]')!;
     expect(tabIcon.getAttribute('data-child-icon')).toBe(
       environmentIcon.getAttribute('data-child-icon'),

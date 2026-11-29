@@ -286,7 +286,7 @@
 }
 
 .kite-client .file-diff[data-scope="workspace"][data-layout="split"] .file-diff-sides {
-  border-inline-end: 10px solid transparent;
+  border-inline-end: var(--ui-scrollbar-width) solid transparent;
 }
 
 .kite-client
@@ -297,7 +297,6 @@
   border-inline-end: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
 }
 
 .kite-client .file-diff[data-scope="workspace"] .file-diff-hunk-separator {

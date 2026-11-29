@@ -4,9 +4,10 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Composer } from '../../../../packages/ui/src/desktop/Composer';
+import { SessionSummaryOverview } from '../../../../packages/ui/src/desktop/SessionSummaryOverview';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
 import { useNativeContextUsage } from '../../src/native-context-usage';
-import type { NativeContextUsagePage } from '../../src/tool-messages-bridge';
+import { modelUsageMessageKey, type NativeContextUsagePage } from '../../src/tool-messages-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 const selected = (id = 's', viewSelection = 2) =>
@@ -61,6 +62,7 @@ function Harness({
   modelRevision,
   cached = 99,
   observeLoading = false,
+  showSummary = false,
 }: {
   bridge: NativeBridge;
   selection?: NativeSelection;
@@ -72,6 +74,7 @@ function Harness({
   modelRevision?: number;
   cached?: number;
   observeLoading?: boolean;
+  showSummary?: boolean;
 }) {
   const facts = useNativeContextUsage({
     bridge,
@@ -85,6 +88,9 @@ function Harness({
   });
   return (
     <div className="kite-client">
+      {showSummary && (
+        <SessionSummaryOverview context={facts.metrics} contextPending={facts.pending} />
+      )}
       <Composer
         draft=""
         onChange={() => {}}
@@ -163,6 +169,153 @@ test('the context ring uses current input over the full window, independently of
     expect(
       requests.filter((request) => request.method === 'toolMessages.contextUsage'),
     ).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a new session fills the existing summary rows after its first saved reply', async () => {
+  const f = fixture();
+  const first = message();
+  const reading = Promise.withResolvers<NativeContextUsagePage>();
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return reading.promise;
+    },
+  } as NativeBridge;
+  const render = (messages: readonly Message[], complete: boolean) =>
+    act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} messages={messages} complete={complete} showSummary />,
+      ),
+    );
+  const summary = () => f.host.querySelector('.session-summary-overview')!;
+  const messageCount = () => summary().querySelector('[data-kind="messages"] > dd');
+  try {
+    await render([], false);
+    const total = summary().querySelector('.summary-context-total');
+    const track = summary().querySelector('.summary-context-meter');
+    const breakdown = summary().querySelector('.summary-context-tokens');
+    const initialCount = messageCount();
+    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(7);
+    expect(initialCount?.textContent).toBe('—');
+    expect(track?.querySelector('meter')).toBeNull();
+
+    await render([{ ...first, status: 'incomplete', content: 'first fragment' }], true);
+    expect(requests).toHaveLength(0);
+    expect(summary().querySelector('.summary-context-total')).toBe(total);
+    expect(summary().querySelector('.summary-context-meter')).toBe(track);
+    expect(messageCount()).toBe(initialCount);
+
+    await render([first], true);
+    expect(requests.map((request) => request.messageIds)).toEqual([[first.id]]);
+    expect(initialCount?.textContent).toBe('—');
+    const result = page(requests[0]!, 's');
+    await act(async () =>
+      reading.resolve({
+        ...result,
+        context: {
+          ...result.context!,
+          breakdown: {
+            mcpTools: 12,
+            systemTools: 40,
+            systemPrompt: 53,
+            skills: 0,
+            messages: 215,
+            projectFiles: 20,
+            other: 0,
+            mcpToolCount: 1,
+            mcpToolNames: ['lookup'],
+            projectFileCount: 0,
+            projectFileNames: [],
+          },
+        },
+      }),
+    );
+    expect(summary().querySelector('.summary-context-total')).toBe(total);
+    expect(summary().querySelector('.summary-context-meter')).toBe(track);
+    expect(summary().querySelector('.summary-context-tokens')).toBe(breakdown);
+    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(7);
+    expect(messageCount()).toBe(initialCount);
+    expect(initialCount?.textContent).toBe('215');
+    expect(track?.querySelector('meter')?.getAttribute('value')).toBe('340');
+    expect(breakdown?.querySelector('[data-kind="mcpTools"] summary')?.textContent).toContain(
+      'MCP 工具',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a verified recent reply populates context before a long history finishes without estimating twice', async () => {
+  const f = fixture();
+  const original = message('s', '400');
+  const selection: NativeSelection = {
+    ...selected(),
+    session: { ...selected().session, nextSeq: '400' },
+    canReadHistoryPreviews: true,
+    historyCursor: '42',
+  };
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return request.messageIds.length === 0
+        ? {
+            ...page(request, 's', 39_731, 271_974),
+            latest: {
+              messageKey: modelUsageMessageKey(original),
+              upperSeq: '400',
+              snapshotCursor: '42',
+            },
+          }
+        : page(request, 's', 400);
+    },
+  } as NativeBridge;
+  const render = (complete: boolean, current = selection, messages: readonly Message[] = []) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          selection={current}
+          complete={complete}
+          messages={messages}
+          showSummary
+        />,
+      ),
+    );
+  const meter = () => f.host.querySelector('.session-summary-overview meter');
+  try {
+    await render(false);
+    expect(requests.map(({ messageIds }) => messageIds)).toEqual([[]]);
+    expect(meter()?.getAttribute('value')).toBe('39731');
+    expect(meter()?.getAttribute('aria-valuetext')).toBe('约 14.6%');
+    expect(f.host.querySelector('.summary-context-total strong')?.textContent).toBe('约 14.6%');
+    expect(f.host.querySelector('.summary-context-total span')?.textContent).toBe(
+      '估算 38.8K / 总量 265.6K tokens',
+    );
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 14.6%',
+    );
+    await render(true, selection, [original]);
+    expect(meter()?.getAttribute('value')).toBe('39731');
+    expect(requests).toHaveLength(1);
+
+    const next = {
+      ...selection,
+      session: { ...selection.session, nextSeq: '401' },
+      historyTargetCursor: '43',
+    };
+    await render(false, next, [original]);
+    expect(meter()?.getAttribute('value')).toBe('39731');
+    const newer = { ...original, id: 'later-reply', seq: '401' };
+    await render(true, next, [original, newer]);
+    expect(requests.map(({ messageIds }) => messageIds)).toEqual([[], ['later-reply']]);
+    expect(meter()?.getAttribute('value')).toBe('400');
   } finally {
     await f.close();
   }
@@ -341,17 +494,39 @@ test('image evidence waits for a new completed model receipt while keeping the o
   }
 });
 
-test('same-scope advances share the original pending read, keep the verified window and follow only the newest watermark', async () => {
+test('same-scope context refresh keeps the visible estimate and disclosure while stale replies are discarded', async () => {
   const f = fixture();
   const reads: Request[] = [];
   const closed: string[] = [];
   const inflight = new Map<string, (result: NativeContextUsagePage) => void>();
+  const estimate = (request: Request, count = 340, window = 500): NativeContextUsagePage => {
+    const reading = page(request, 's', count, window);
+    return {
+      ...reading,
+      context: {
+        ...reading.context!,
+        breakdown: {
+          mcpTools: 10,
+          systemTools: 10,
+          systemPrompt: 10,
+          skills: 0,
+          messages: count,
+          projectFiles: 0,
+          other: 0,
+          mcpToolCount: 1,
+          mcpToolNames: ['example-tool'],
+          projectFileCount: 0,
+          projectFileNames: [],
+        },
+      },
+    };
+  };
   const bridge = {
     request: async (request: NativeRequest) => {
       if (request.method === 'toolMessages.close') closed.push(request.readId);
       if (request.method !== 'toolMessages.contextUsage') return null;
       reads.push(request);
-      if (reads.length === 1) return page(request, 's');
+      if (reads.length === 1) return estimate(request);
       return new Promise<NativeContextUsagePage>((resolve) =>
         inflight.set(request.readId, resolve),
       );
@@ -378,14 +553,23 @@ test('same-scope advances share the original pending read, keep the verified win
           selection={selection}
           modelRevision={modelRevision}
           observeLoading
+          showSummary
         />,
       ),
     );
   const complete = (request: Request, count: number, window = 500) =>
-    act(async () => inflight.get(request.readId)!(page(request, 's', count, window)));
+    act(async () => inflight.get(request.readId)!(estimate(request, count, window)));
   try {
     await render([first]);
     const ring = f.host.querySelector('.composer-context-usage')!;
+    const meter = () => f.host.querySelector('.session-summary-overview meter');
+    const breakdown = () => f.host.querySelector('.summary-context-tokens');
+    const disclosure = () => f.host.querySelector<HTMLDetailsElement>('.summary-context-items');
+    const initialMeter = meter();
+    const initialBreakdown = breakdown();
+    const initialDisclosure = disclosure()!;
+    await act(async () => initialDisclosure.querySelector('summary')!.click());
+    expect(initialDisclosure.open).toBe(true);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
     await render([first, tool(2)]);
     const originalRead = reads[1]!;
@@ -396,21 +580,31 @@ test('same-scope advances share the original pending read, keep the verified win
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
     expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
-    expect(ring.getAttribute('aria-label')).toBe('正在读取上下文占用');
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 500 tokens');
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(meter()).toBe(initialMeter);
+    expect(meter()?.getAttribute('value')).toBe('340');
+    expect(breakdown()).toBe(initialBreakdown);
+    expect(disclosure()).toBe(initialDisclosure);
+    expect(initialDisclosure.open).toBe(true);
     expect(ring.getAttribute('aria-description')).toContain('缓存命中率 99%');
     expect(ring.getAttribute('tabindex')).toBe('0');
 
     await complete(originalRead, 1, 10);
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 500 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
     await render([first, next, tool(8)]);
     expect(reads).toHaveLength(3);
     expect(reads[2]?.messageIds).toEqual([next.id]);
-    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 500 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
     await complete(reads[2]!, 420);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
+    expect(meter()).toBe(initialMeter);
+    expect(meter()?.getAttribute('value')).toBe('420');
+    expect(breakdown()).toBe(initialBreakdown);
+    expect(disclosure()).toBe(initialDisclosure);
+    expect(initialDisclosure.open).toBe(true);
 
     await render([first, next, tool(9)]);
     const revokedRead = reads[3]!;

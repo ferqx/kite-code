@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,11 +39,16 @@ async function fixture() {
   };
   let selected = { rootUri: pathToFileURL(source).href, revision: '0' };
   let read: (signal: AbortSignal) => Promise<typeof selected> = async () => selected;
-  const processes = new NativeProcessOwner();
+  let statusReads = 0;
+  let hasSelection = true;
+  const processes = new NativeProcessOwner((command, args, options) => {
+    if (args.includes('--porcelain=v1')) statusReads++;
+    return spawn(command, [...args], options);
+  });
   cleanup.push(() => processes.close());
   const events: NativeWorkspaceChangeEvent[] = [];
   const owner = new NativeWorkspaceChanges(
-    () => scope,
+    () => (hasSelection ? { ...scope } : undefined),
     () => ({ rootUri: pathToFileURL(source).href }) as Workspace,
     [],
     processes,
@@ -54,7 +59,10 @@ async function fixture() {
       return read(signal);
     },
   );
-  cleanup.push(async () => owner.release());
+  cleanup.push(async () => {
+    owner.releaseProjects();
+    owner.release();
+  });
   return {
     owner,
     events,
@@ -62,6 +70,10 @@ async function fixture() {
     source,
     target,
     current: () => selected,
+    statusReads: () => statusReads,
+    showSelection(value: boolean) {
+      hasSelection = value;
+    },
     list: (readId = 'list') => owner.list({ generation: 1, viewSelection: 1, readId }),
     select(path: string, revision: string, notify = true) {
       selected = { rootUri: pathToFileURL(path).href, revision };
@@ -72,6 +84,63 @@ async function fixture() {
     },
   };
 }
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 15000;
+  while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(check()).toBe(true);
+}
+
+test('project initialization reads Git before a session exists and shares status across sessions', async () => {
+  const f = await fixture();
+  const rootUri = pathToFileURL(f.source).href;
+  f.showSelection(false);
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri }]);
+  await until(() => f.statusReads() === 1);
+  expect(f.owner.selectedOverview()).toBeUndefined();
+
+  f.showSelection(true);
+  await until(() => f.owner.selectedOverview()?.count === 1);
+  expect(f.owner.selectedOverview()).toMatchObject({ repository: true, executionRootUri: rootUri });
+  f.scope.sessionId = 'another-session';
+  f.scope.viewSelection++;
+  await until(() => f.owner.selectedOverview()?.count === 1);
+  expect(f.statusReads()).toBe(1);
+
+  await writeFile(join(f.source, 'second-source.txt'), 'source\n');
+  await until(() => f.owner.selectedOverview()?.count === 2);
+  await writeFile(join(f.target, 'only-in-linked.txt'), 'linked\n');
+  f.select(f.target, '1');
+  expect(f.owner.selectedOverview()).toBeUndefined();
+  await until(() => {
+    const status = f.owner.selectedOverview();
+    return status?.executionRootUri === pathToFileURL(f.target).href && status.count === 2;
+  });
+  expect(f.owner.selectedOverview()).toMatchObject({ repository: true, count: 2, detached: true });
+  expect(f.statusReads()).toBeGreaterThanOrEqual(3);
+  f.owner.releaseProjects();
+  expect(f.owner.selectedOverview()).toBeUndefined();
+}, 30000);
+
+test('Git branch publishes before status and a visible list supplies the project count', async () => {
+  const f = await fixture();
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri: f.current().rootUri }]);
+  await f.owner.prepareSelectedBranch();
+  expect(f.owner.selectedOverview()?.branch).toBeDefined();
+  expect(f.owner.selectedOverview()?.count).toBeUndefined();
+  expect(f.statusReads()).toBe(0);
+  await until(() => f.owner.selectedOverview()?.count === 1);
+
+  const initial = await f.list('visible');
+  expect(initial.entries).toHaveLength(1);
+  const reads = f.statusReads();
+  await writeFile(join(f.source, 'visible-tree-update.txt'), 'new\n');
+  await until(() => f.events.some((event) => event.readId === 'visible' && !event.reset));
+  const refreshed = await f.list('visible-refresh');
+  expect(refreshed.entries).toHaveLength(2);
+  expect(f.owner.selectedOverview()).toMatchObject({ count: 2, executionRootRevision: '0' });
+  expect(f.statusReads()).toBe(reads + 1);
+}, 30000);
 
 test('session use and exit read the selected worktree while workspace membership stays fixed', async () => {
   const f = await fixture();
@@ -85,6 +154,8 @@ test('session use and exit read the selected worktree while workspace membership
   );
   const worktree = await f.list('worktree-list');
   expect(worktree.scope).toEqual(initial.scope);
+  expect(initial.executionRootUri).toBe(pathToFileURL(f.source).href);
+  expect(worktree.executionRootUri).toBe(pathToFileURL(f.target).href);
   const targetText = (await f.owner.detail('target-detail', worktree.entries[0]!.changeId)).text;
   expect(targetText).toContain('+target content');
   expect(targetText).not.toContain('+source content');

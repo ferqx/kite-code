@@ -13297,6 +13297,10 @@
         "minLength": 1,
         "maxLength": 128,
         "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "includeBreakdown": {
+        "type": "string",
+        "const": "true"
       }
     },
     "required": ["storeId", "executionId"],
@@ -24140,6 +24144,88 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 9007199254740991
+      },
+      "breakdown": {
+        "type": "object",
+        "properties": {
+          "mcpTools": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "systemTools": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "systemPrompt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "skills": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "messages": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "projectFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "other": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mcpToolCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "mcpToolNames": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "projectFileCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "projectFileNames": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          }
+        },
+        "required": [
+          "mcpTools",
+          "systemTools",
+          "systemPrompt",
+          "skills",
+          "messages",
+          "projectFiles",
+          "other",
+          "mcpToolCount",
+          "mcpToolNames",
+          "projectFileCount",
+          "projectFileNames"
+        ],
+        "additionalProperties": false
       },
       "baselineExecutionId": {
         "type": "string",

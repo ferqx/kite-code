@@ -831,6 +831,50 @@ html[data-native-window][data-platform="windows"] .native-window-titlebar {
   content: "";
 }
 
+/* Continue the body divider through the titlebar while its resize handle is highlighted. */
+html[data-native-window][data-platform="windows"]
+.native-window-frame:has(
+  #navigation-resize:is(
+      :active,
+      [data-separator="active"],
+      :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+    )
+) {
+  --native-titlebar-resize-line-width: var(--resize-handle-highlight-width);
+}
+
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    #navigation-resize[data-open="true"]:not([aria-disabled="true"], [aria-valuenow="0"]):is(
+        :hover,
+        :active,
+        [data-separator="hover"],
+        [data-separator="active"],
+        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+      )
+  )
+  > .native-window-titlebar:has(> .native-window-session)::after {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: calc(
+    var(--native-titlebar-navigation-edge) -
+    (
+      var(--native-titlebar-resize-line-width, var(--resize-handle-width)) -
+      var(--resize-handle-width)
+    ) *
+    var(--native-titlebar-page-zoom, 1)
+  );
+  width: calc(
+    var(--native-titlebar-resize-line-width, var(--resize-handle-width)) *
+    var(--native-titlebar-page-zoom, 1)
+  );
+  background: var(--resize-handle-highlight);
+  forced-color-adjust: none;
+  pointer-events: none;
+  content: "";
+}
+
 @supports (left: anchor(--native-workspace-navigation right, 0px)) {
   /* Paint through the top row from the same panels' edge, even during width animation. */
   html[data-native-window][data-platform="windows"]
@@ -1034,11 +1078,17 @@ html[data-native-window] .kite-client .client-content-frame {
   box-shadow: none;
 }
 
-/* The right rail owns the single seam; borders must not change the allocated panel width. */
 html[data-native-window] .kite-client #navigation-resize {
-  background: var(--native-sidebar-border);
+  --resize-handle-idle-color: var(--native-sidebar-border);
 }
 
+@media (forced-colors: active) {
+  html[data-native-window] .kite-client #navigation-resize {
+    --resize-handle-idle-color: GrayText;
+  }
+}
+
+/* The right rail owns the idle seam without changing the allocated panel width. */
 html[data-native-window] .kite-client .right-sidebar {
   border: 0;
   border-left: 1px solid var(--native-sidebar-border);
@@ -1050,7 +1100,7 @@ html[data-native-window] .kite-client .client-content-panels > #details {
 }
 
 html[data-native-window] .kite-client #details-resize::before {
-  background: transparent;
+  background: var(--resize-handle-line-color, transparent);
 }
 
 html[data-native-window]:is([data-platform="windows"], [data-window-material="vibrancy"])
@@ -1087,21 +1137,6 @@ html[data-native-window][data-platform="windows"] .kite-client
   #navigation-resize[aria-valuenow="0"] {
   width: 0;
   transition: none;
-}
-
-html[data-native-window]:is([data-platform="windows"], [data-window-material="vibrancy"])
-  .kite-client
-  #navigation-resize {
-  outline: none;
-  box-shadow: none;
-}
-
-html[data-native-window]:is([data-platform="windows"], [data-window-material="vibrancy"])
-  .kite-client
-  #navigation-resize:focus-visible:where(:root:not([data-input-modality="pointer"]) *)
-  .resizable-grip {
-  opacity: 1;
-  box-shadow: 0 0 0 2px var(--input);
 }
 
 html[data-native-window]:is(
@@ -1413,7 +1448,7 @@ html[data-native-window][data-platform="macos"]
   background: var(--page-background);
 }
 
-/* Keep the visible seam and grip in the native page's geometry commit on Windows.
+/* Keep the dragged divider in the native page's geometry commit on Windows.
  * The real DOM separator still owns pointer capture, keyboard input and semantics. */
 html[data-native-window][data-platform="windows"] .kite-client
   .client-content-panels:has(> #details [data-native-browser-frame="true"])
@@ -1424,7 +1459,6 @@ html[data-native-window][data-platform="windows"] .kite-client
 html[data-native-window][data-platform="windows"]
   .kite-client
   .client-content-panels:has(> #details [data-native-browser-frame="true"])
-  > #details-resize[data-separator="active"]
-  .resizable-grip {
+  > #details-resize[data-separator="active"]::before {
   visibility: hidden;
 }

@@ -833,7 +833,11 @@ export const schemas = {
     inclusion: z.enum(['automatic', 'explicit']),
     result: json,
   }),
-  ContextEstimateQuery: z.strictObject({ storeId: id, executionId: id }),
+  ContextEstimateQuery: z.strictObject({
+    storeId: id,
+    executionId: id,
+    includeBreakdown: z.literal('true').optional(),
+  }),
   ContextQuery: z.strictObject({
     storeId: id,
     contextSelectionId: id.optional(),
@@ -2096,6 +2100,21 @@ export const apiSchemas = {
     measuredInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     estimatedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     totalInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    breakdown: z
+      .strictObject({
+        mcpTools: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        systemTools: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        systemPrompt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        skills: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        messages: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        projectFiles: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        other: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        mcpToolCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        mcpToolNames: z.array(z.string().min(1).max(4096)).max(100),
+        projectFileCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+        projectFileNames: z.array(z.string().min(1).max(4096)).max(100),
+      })
+      .optional(),
     baselineExecutionId: id.optional(),
     contextWindowTokens: z.number().int().positive().optional(),
     usableInputTokens: z.number().int().nonnegative().optional(),

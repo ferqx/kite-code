@@ -426,7 +426,7 @@ test('retained environment card separates Shell and named children, exact stop, 
       </section>
     ) : (
       <>
-        {environment.card}
+        {environment.card()}
         <input
           aria-label="父草稿"
           value={draft}
@@ -439,7 +439,7 @@ test('retained environment card separates Shell and named children, exact stop, 
     async (host, render) => {
       // The shared fixture mounts the real hook and retained card; no effect is created by navigation.
       await render(port);
-      const region = host.querySelector('[aria-label="环境信息"]')!;
+      const region = host.querySelector('[aria-label="会话摘要"]')!;
       expect(region.querySelector('[aria-label="后台 Shell"] h3')?.textContent).toBe('后台 Shell');
       const startingShell = region.querySelector(`[data-execution-id="${shell.execution.id}"]`);
       expect(!!startingShell).toBe(true);
@@ -785,7 +785,7 @@ test('environment updates one row per child while exact historical details remai
       </>
     ) : (
       <>
-        {environment.card}
+        {environment.card()}
         <button type="button" onClick={() => setRevision((value) => value + 1)}>
           刷新目录
         </button>

@@ -942,7 +942,7 @@ export function useNativeEnvironment({
           visibleChild.executionId ?? visibleChild.facts?.item.execution.id,
         );
     },
-    card:
+    card: (overview?: ReactNode) =>
       scope || previewKey ? (
         <>
           <BackgroundExecutions
@@ -967,6 +967,7 @@ export function useNativeEnvironment({
               })) ?? []
             }
             references={references}
+            overview={overview}
             plan={plan}
             currentOnly
             stale={stale}

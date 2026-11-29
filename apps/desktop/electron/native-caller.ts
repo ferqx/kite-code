@@ -36,6 +36,7 @@ import type {
 } from '../src/native-bridge';
 import type { NativeBrowserRestoreScope } from '../src/native-browser-bridge';
 import { nativePlanProgress } from '../src/native-plan-progress-bridge';
+import { nativeReadDeadline } from '../src/native-read-deadline';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
 import type { OutputDraftFile } from '../src/output-files-bridge';
 import { nativeShellExitCode } from '../src/tool-messages-bridge';
@@ -616,6 +617,7 @@ export class NativeCaller {
           workspaceId: scope.workspaceId,
           signal,
         }),
+      () => this.changed(),
     );
     this.fileChanges = new NativeFileChanges(
       client,
@@ -881,6 +883,31 @@ export class NativeCaller {
     this.selectionActivation = { key, reading };
     return reading;
   }
+  private prepareWorkspaceBranch(
+    generation: number,
+    sessionId: string,
+    view: number,
+  ): Promise<void> {
+    if (!this.localFileReferences || this.controller.snapshot?.workspaceUnavailable)
+      return Promise.resolve();
+    return nativeReadDeadline(
+      (async () => {
+        const workspaceId = this.controller.snapshot?.view.session.workspaceId;
+        if (
+          this.directoryUnavailable ||
+          !this.workspaceObservation?.workspaces.some((workspace) => workspace.id === workspaceId)
+        )
+          await this.readDirectory();
+        if (
+          this.generation === generation &&
+          this.selection === view &&
+          this.selected === sessionId
+        )
+          await this.workspaceChanges.prepareSelectedBranch();
+      })(),
+      2500,
+    ).catch(() => {});
+  }
   private writableScope(sessionId: string) {
     const snapshot = this.selectScope(sessionId);
     if (snapshot.view.session.parentSessionId !== null)
@@ -965,6 +992,7 @@ export class NativeCaller {
     this.observedMessages.clear();
   }
   private invalidateDirectory(clear = false) {
+    this.workspaceChanges.releaseProjects();
     this.directoryEpoch++;
     this.sessions.release('directory');
     this.directoryRead?.abort.abort();
@@ -1101,6 +1129,10 @@ export class NativeCaller {
       }
       this.directoryUnavailable = false;
       this.workspaceObservation = { generation, storeId, workspaces };
+      if (this.localFileReferences) {
+        this.workspaceChanges.initializeProjects(workspaces);
+        this.workspaceChanges.selectedOverview();
+      }
       return this.directory;
     })().catch((error) => {
       if (generation === this.generation && epoch === this.directoryEpoch)
@@ -1602,8 +1634,10 @@ export class NativeCaller {
               if (
                 change.sessionId === this.selected &&
                 change.type === 'session.execution_root.changed'
-              )
+              ) {
                 this.workspaceChanges.invalidateExecutionRoot();
+                if (this.localFileReferences) this.changed();
+              }
               const outputDisplayChanged = this.outputDisplayVersions.changed(change, outputRecord);
               const outputSourceChanged =
                 (change.sessionId === this.selected ||
@@ -1811,6 +1845,7 @@ export class NativeCaller {
   }
   state(): NativeState {
     const { snapshot, unavailable, viewLoading } = this.observedSelection();
+    const workspaceGit = this.workspaceChanges.selectedOverview();
     const selection =
       snapshot && this.selected === snapshot.sessionId
         ? {
@@ -1836,6 +1871,7 @@ export class NativeCaller {
               this.client.serverInfo!.capabilities.includes('pending_input_queue'),
             viewGeneration: snapshot.generation,
             viewSelection: this.selection,
+            workspaceGit,
             historyCursor: this.client.serverInfo!.capabilities.includes('message_changes')
               ? snapshot.view.snapshotCursor
               : undefined,
@@ -3318,6 +3354,8 @@ export class NativeCaller {
           }
           check();
           this.permissionUnavailable = false;
+          await this.prepareWorkspaceBranch(generation, request.sessionId, this.selection);
+          check();
           const snapshot = this.selectScope(request.sessionId);
           this.contextWorkspace = {
             sessionId: request.sessionId,
@@ -3341,10 +3379,13 @@ export class NativeCaller {
                 selection: this.selection,
               };
         const view = this.selection;
+        let branchPreparation: Promise<void> | undefined;
         const reading = this.activateSelectedSession(request.sessionId)
           .then(() => {
-            if (this.selected === request.sessionId && this.selection === view)
+            if (this.selected === request.sessionId && this.selection === view) {
               this.permissionUnavailable = false;
+              branchPreparation = this.prepareWorkspaceBranch(generation, request.sessionId, view);
+            }
           })
           .catch((error) => {
             if (this.selected === request.sessionId && this.selection === view)
@@ -3359,6 +3400,8 @@ export class NativeCaller {
           if (this.refreshRequested && this.observer) this.scheduleRefresh(this.observer.signal);
         }
         await this.drainRefresh(true);
+        await branchPreparation;
+        this.assertGeneration(generation);
         if (this.selected !== request.sessionId || view !== this.selection)
           throw new ClientError('native_selection_changed');
         const snapshot = this.selectScope(request.sessionId);

@@ -1189,6 +1189,13 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
       return modes;
     });
   const verifyLayout = async (width: number) => {
+    // The native titlebar updates its divider offset on the next layout frame.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
     const modes = await measure();
     const mica = modes[0]!;
     assert.deepEqual(mica.layout[0], [0, 0, width, 40]);
@@ -1213,7 +1220,10 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
       const underline = getComputedStyle(toolbar.nextElementSibling!, '::after');
       const heading = node.querySelector('.session-header-heading')!;
       const divider = getComputedStyle(heading, '::before');
-      const resizeGrip = getComputedStyle(document.querySelector('#navigation-resize')!);
+      const resizeGrip = getComputedStyle(
+        document.querySelector('#navigation-resize')!,
+        '::before',
+      );
       const contentLeft = panel.getBoundingClientRect().left;
       const navigationRight = document.querySelector('#navigation')!.getBoundingClientRect().right;
       return {
@@ -1241,6 +1251,22 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
     assert.deepEqual(headerGeometry.divider, ['0px', '0px', '40px', '1px']);
     assert.ok(Math.abs(headerGeometry.dividerOffset) < 0.05, JSON.stringify(headerGeometry));
     assert.equal(headerGeometry.dividerMatchesResizeGrip, true);
+    const navigationResize = page.locator('#navigation-resize');
+    const handle = (await navigationResize.boundingBox())!;
+    await page.mouse.move(handle.x + 0.5, handle.y + 60);
+    await expect
+      .poll(() =>
+        navigationResize.evaluate((node) => {
+          const body = getComputedStyle(node, '::before');
+          const titlebar = getComputedStyle(
+            document.querySelector('.native-window-titlebar')!,
+            '::after',
+          );
+          return [body.width, body.backgroundColor, titlebar.width, titlebar.backgroundColor];
+        }),
+      )
+      .toEqual(['1px', 'rgb(38, 132, 237)', '1px', 'rgb(38, 132, 237)']);
+    await page.mouse.move(100, 125);
     assert.ok(Math.abs(headerGeometry.titleInset - 16) < 0.05);
     assert.equal(headerGeometry.underline[1], '810px');
     assert.equal(headerGeometry.underline[2], '1px');
@@ -1397,6 +1423,81 @@ async function verifyWorkspaceName(page: Page, url: string, artifact: string, th
   await expect(draft).toBeFocused();
 }
 
+async function verifyLeftDividerResize(page: Page) {
+  const divider = page.locator('#navigation-resize');
+  const drag = async (delta: number) => {
+    const box = (await divider.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + 100;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + delta, y, { steps: 6 });
+    await page.mouse.up();
+  };
+  const initial = (await divider.boundingBox())!;
+  await drag(48);
+  const resized = (await divider.boundingBox())!;
+  assert.ok(resized.x > initial.x + 30);
+  await page.mouse.dblclick(resized.x + resized.width / 2, resized.y + 100);
+  await expect(page.getByRole('button', { name: '收起侧栏', exact: true })).toBeVisible();
+  assert.equal((await divider.boundingBox())?.x, resized.x);
+  await drag(initial.x - resized.x);
+  assert.ok(Math.abs((await divider.boundingBox())!.x - initial.x) < 1);
+}
+
+async function verifyRightDividerFeedback(page: Page) {
+  const tabs = page.getByRole('button', { name: '标签页', exact: true });
+  await tabs.click();
+  await page.waitForFunction(
+    () => (document.querySelector('#details')?.getBoundingClientRect().width ?? 0) >= 280,
+  );
+  const divider = page.locator('#details-resize');
+  const line = () =>
+    divider.evaluate((node) => {
+      const { backgroundColor, width } = getComputedStyle(node, '::before');
+      return { backgroundColor, width };
+    });
+  await page.mouse.move(100, 125);
+  const idle = await line();
+  const hover = { backgroundColor: 'rgb(38, 132, 237)', width: '1px' };
+  const dragging = { ...hover, width: '3px' };
+  assert.notEqual(idle.backgroundColor, hover.backgroundColor);
+  const box = (await divider.boundingBox())!;
+  const x = box.x + 0.5;
+  const y = box.y + 60;
+  await page.mouse.move(x, y);
+  await expect.poll(line).toEqual(hover);
+  await page.mouse.move(x, -10);
+  await expect.poll(line).toEqual(idle);
+
+  await page.mouse.move(x, y);
+  await expect.poll(line).toEqual(hover);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(line).toEqual(idle);
+  await page.mouse.move(x, y + 1);
+  await expect.poll(line).toEqual(hover);
+  await page.mouse.down();
+  await page.mouse.move(x - 44, y);
+  await expect(divider).toHaveAttribute('data-separator', 'active');
+  await expect.poll(line).toEqual(dragging);
+  await divider.dispatchEvent('pointercancel', { pointerType: 'mouse', pointerId: 1 });
+  await expect.poll(line).toEqual(idle);
+  await page.mouse.up();
+
+  const resized = (await divider.boundingBox())!;
+  assert.ok(resized.x < box.x - 30);
+  const tabsStrip = page.getByRole('tablist', { name: '右侧栏标签页' });
+  await page.mouse.dblclick(resized.x + 0.5, y);
+  await expect(tabsStrip).toBeVisible();
+  assert.equal((await divider.boundingBox())?.x, resized.x);
+  await page.mouse.move(resized.x + 0.5, y);
+  await expect.poll(line).toEqual(hover);
+  await page.mouse.move(resized.x + 40, y);
+  await expect.poll(line).toEqual(idle);
+  await tabs.click();
+  await expect(divider).toHaveAttribute('aria-disabled', 'true');
+}
+
 /** Exercise Native pending transitions with actual Sidebar controls and production CSS. */
 export async function verifySidebarActions(browser: Browser, url: string, artifact: string) {
   const cases = [];
@@ -1413,6 +1514,8 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         const model = document.querySelector<HTMLButtonElement>('[data-model-trigger]');
         return model && !model.disabled;
       });
+      await verifyLeftDividerResize(page);
+      await verifyRightDividerFeedback(page);
       const sessionLoading = await verifySessionRowLoading(page);
       await page.evaluate(() => window.sessionShellFixture.setActive(false));
       await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).waitFor();

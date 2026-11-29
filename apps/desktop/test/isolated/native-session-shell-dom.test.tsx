@@ -743,13 +743,13 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
     expect(ring.getAttribute('aria-description')).toBe(
       '上下文估算 12000 / 272000 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
     );
-    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 4%');
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 4.4%');
     expect(promptValue(editor)).toBe('Draft B');
     expect(new Set(changes)).toEqual(
       new Set([
         JSON.stringify([
           '上下文估算 5700 / 272000 tokens；缓存命中率 70%，缓存命中 70 / 100 tokens',
-          '上下文占用约 2%',
+          '上下文占用约 2.1%',
         ]),
         JSON.stringify([null, '正在读取上下文占用']),
         JSON.stringify([
@@ -758,7 +758,7 @@ test('a cold Session keeps metric nodes mounted and adopts each reading without 
         ]),
         JSON.stringify([
           '上下文估算 12000 / 272000 tokens；缓存命中率 30%，缓存命中 30 / 100 tokens',
-          '上下文占用约 4%',
+          '上下文占用约 4.4%',
         ]),
       ]),
     );
@@ -806,7 +806,7 @@ test('failed cold usage reads end the loading state without borrowing another Se
           ?.getAttribute('aria-description')
           ?.includes('缓存命中率 30%'),
     );
-    expect(f.query('.composer-context-usage').getAttribute('aria-label')).toBe('上下文占用约 4%');
+    expect(f.query('.composer-context-usage').getAttribute('aria-label')).toBe('上下文占用约 4.4%');
     expect(f.requests.filter((input) => businessMethods.has(input.method))).toHaveLength(0);
   } finally {
     await f.close();
@@ -1216,6 +1216,50 @@ test('prepared cold sessions using the same model still publish their own ready 
     await f.until(() => !f.query<HTMLButtonElement>('.composer-actions button').disabled);
     expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
     expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the summary shows the selected branch before cold history and during a cached return', async () => {
+  const f = fixture({ active: false, workspaceGit: true });
+  const branch = () => f.query('.summary-environment-rows [title^="branch-"]')?.textContent;
+  const showSummary = async () => {
+    const button = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
+    if (button) await act(async () => button.click());
+  };
+  try {
+    await f.render();
+    await showSummary();
+    expect(branch()).toBe('branch-a');
+
+    f.hold();
+    await f.click('b');
+    await f.until(() => f.pending('selection') > 0);
+    expect(branch()).toBeUndefined();
+    await act(async () => f.publish());
+    expect(branch()).toBeUndefined();
+    await f.release('selection');
+    await f.until(() => f.pending('models') > 0);
+    expect(branch()).toBeUndefined();
+    await f.release('models');
+    await f.until(() => f.pending('history') > 0);
+    await showSummary();
+    expect(branch()).toBe('branch-b');
+    await f.resume();
+    await f.ready('b');
+    expect(branch()).toBe('branch-b');
+
+    f.hold();
+    await f.click('a');
+    await f.until(() => f.pending('selection') > 0);
+    await showSummary();
+    expect(branch()).toBe('branch-a');
+    await act(async () => f.publish());
+    expect(branch()).toBe('branch-a');
+    await f.resume();
+    await f.ready('a');
+    expect(branch()).toBe('branch-a');
   } finally {
     await f.close();
   }

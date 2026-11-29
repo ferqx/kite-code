@@ -80,6 +80,7 @@ export function NativeWindowFrame({
       const dividerOffset = (dividerLeft - headerLeft) * zoom;
       const titleInset = Math.max(0, (dividerLeft + dividerWidth - headerLeft) * zoom + 16);
       element.style.setProperty('--native-titlebar-border-left', `${contentLeft * zoom}px`);
+      element.style.setProperty('--native-titlebar-navigation-edge', `${right * zoom}px`);
       element.style.setProperty('--native-titlebar-divider-offset', `${dividerOffset}px`);
       element.style.setProperty(
         '--native-titlebar-divider-width',

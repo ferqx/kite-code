@@ -412,6 +412,13 @@ test('real Runtime keeps internal dispatch authority and cold public snapshots w
     expect(
       await runtime.readContextEstimate({ ...scope, executionId: model.requests[1]!.requestId }),
     ).toMatchObject({ source: 'reported_baseline', measuredInputTokens: 1 });
+    const detailedEstimate = await runtime.readContextEstimate({
+      ...scope,
+      executionId: model.requests[1]!.requestId,
+      includeBreakdown: true,
+    });
+    expect(detailedEstimate.breakdown?.systemTools).toBeGreaterThan(0);
+    expect(detailedEstimate.breakdown?.mcpToolCount).toBe(0);
     const executions = await store.listExecutions('s');
     const tool = executions.find((row) => row.kind === 'tool' && row.callId === 'valid')!;
     expect(tool.definitionId).toBe('fixture.edit');

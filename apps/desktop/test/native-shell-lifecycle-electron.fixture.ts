@@ -456,10 +456,10 @@ try {
     .getByRole('status', { name: '当前会话后台状态', exact: true })
     .filter({ hasText: /^后台状态：2 项未结束，0 项未知$/ })
     .waitFor();
-  const showEnvironment = page.getByRole('button', { name: '显示环境信息', exact: true });
+  const showEnvironment = page.getByRole('button', { name: '显示会话摘要', exact: true });
   if (await showEnvironment.isVisible()) await showEnvironment.click();
   await page
-    .getByRole('region', { name: '环境信息', exact: true })
+    .getByRole('region', { name: '会话摘要', exact: true })
     .locator(`[data-execution-id="${exact.id}"]`)
     .getByRole('button', { name: '停止', exact: true })
     .click();

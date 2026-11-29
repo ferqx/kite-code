@@ -33,6 +33,7 @@ import type {
   NativeWorkspaceChange,
   NativeWorkspaceChangeDetail,
   NativeWorkspaceChangePage,
+  NativeWorkspaceGitStatus,
 } from './workspace-changes-bridge';
 import './native-workspace-changes.css';
 
@@ -475,6 +476,7 @@ type WorkspaceChangesProps = {
   selection: NativeSelection;
   refreshKey?: string;
   fileSelection?: { current: WorkspaceChangeSelection | undefined };
+  observation?: WorkspaceChangeObservation;
 };
 
 export type WorkspaceChangeSelection = {
@@ -484,51 +486,86 @@ export type WorkspaceChangeSelection = {
 };
 
 /** The visible Git tab owns a bounded read, independent of saved tool receipts. */
-export function NativeWorkspaceChanges(props: WorkspaceChangesProps) {
-  const { generation, selection } = props;
-  const scope = JSON.stringify([
+function workspaceChangesScope(generation: number, selection: NativeSelection) {
+  return JSON.stringify([
     generation,
     selection.viewSelection ?? selection.viewGeneration,
     selection.storeId,
     selection.session.id,
     selection.session.workspaceId,
   ]);
-  return <WorkspaceChangesView key={scope} {...props} scope={scope} />;
 }
 
-function WorkspaceChangesView({
+export function NativeWorkspaceChanges(props: WorkspaceChangesProps) {
+  const scope = workspaceChangesScope(props.generation, props.selection);
+  return props.observation ? (
+    <WorkspaceChangesView
+      key={scope}
+      {...props}
+      scope={scope}
+      observation={
+        props.observation.scope === scope
+          ? props.observation
+          : { bridge: props.bridge, loading: true }
+      }
+    />
+  ) : (
+    <ObservedWorkspaceChanges key={scope} {...props} scope={scope} />
+  );
+}
+
+function ObservedWorkspaceChanges(props: WorkspaceChangesProps & { scope: string }) {
+  const observation = useNativeWorkspaceChangeObservation(props);
+  return <WorkspaceChangesView {...props} observation={observation} />;
+}
+
+type WorkspaceChangeObservation = {
+  bridge: NativeBridge;
+  scope?: string;
+  page?: NativeWorkspaceChangePage;
+  error?: string;
+  loading: boolean;
+  resetId?: string;
+  retained?: true;
+};
+
+/** Observe the detailed Git view while its tab is visible. */
+export function useNativeWorkspaceChangeObservation({
   bridge,
   generation,
   selection,
-  scope,
   refreshKey = '',
-  fileSelection,
-}: WorkspaceChangesProps & { scope: string }) {
-  const viewSelection = selection.viewSelection ?? selection.viewGeneration;
-  const storeId = selection.storeId;
-  const sessionId = selection.session.id;
-  const workspaceId = selection.session.workspaceId;
-  const [selectedFile, setSelectedFile] = useState(() => {
-    const remembered = fileSelection?.current;
-    return remembered?.repositoryIdentity && remembered.scope === scope ? remembered : undefined;
+  enabled = true,
+  verifiedRoot,
+}: Pick<WorkspaceChangesProps, 'bridge' | 'generation' | 'refreshKey'> & {
+  selection?: NativeSelection;
+  enabled?: boolean;
+  verifiedRoot?: Pick<NativeWorkspaceGitStatus, 'executionRootUri' | 'executionRootRevision'>;
+}) {
+  const viewSelection = selection?.viewSelection ?? selection?.viewGeneration;
+  const storeId = selection?.storeId;
+  const sessionId = selection?.session.id;
+  const workspaceId = selection?.session.workspaceId;
+  const scope = selection && workspaceChangesScope(generation, selection);
+  const [state, setState] = useState<WorkspaceChangeObservation>({
+    bridge,
+    scope,
+    loading: !!scope,
   });
-  useLayoutEffect(() => {
-    if (fileSelection) fileSelection.current = selectedFile;
-  }, [fileSelection, selectedFile]);
-  const [layout, setLayout] = useState<'split' | 'unified'>('split');
-  const [query, setQuery] = useState('');
-  const currentQuery = useRef(query);
-  useLayoutEffect(() => {
-    currentQuery.current = query;
-  }, [query]);
-  const [state, setState] = useState<{
-    bridge: NativeBridge;
-    page?: NativeWorkspaceChangePage;
-    error?: string;
-    loading: boolean;
-  }>({ bridge, loading: true });
   const refreshRequest = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
+    if (!scope || viewSelection === undefined) {
+      setState({ bridge, loading: false });
+      return;
+    }
+    if (!enabled) {
+      setState((previous) =>
+        previous.bridge === bridge && previous.scope === scope && previous.page
+          ? { ...previous, retained: true, loading: true, error: undefined }
+          : { bridge, scope, loading: true },
+      );
+      return;
+    }
     let active = true;
     let pending = false;
     let queued = false;
@@ -581,8 +618,9 @@ function WorkspaceChangesView({
       const ownReadId = crypto.randomUUID();
       readId = ownReadId;
       setState((previous) => ({
-        ...(previous.bridge === bridge ? previous : {}),
+        ...(previous.bridge === bridge && previous.scope === scope ? previous : {}),
         bridge,
+        scope,
         loading: true,
         error: undefined,
       }));
@@ -609,24 +647,18 @@ function WorkspaceChangesView({
           throw Error('workspace_change_identity_mismatch');
         failures = 0;
         const bounded = boundedWorkspaceChanges(value.entries);
-        setSelectedFile((previous) => {
-          const selected =
-            previous &&
-            previous.repositoryIdentity === value.repositoryIdentity &&
-            bounded.entries.find((entry) => entry.path === previous.path);
-          return selected && filterWorkspaceChanges([selected], currentQuery.current).length
-            ? previous
-            : undefined;
-        });
-        setState({
+        setState((previous) => ({
+          ...previous,
           bridge,
+          scope,
           page: {
             ...value,
             entries: bounded.entries,
             truncated: value.truncated || bounded.truncated,
           },
           loading: false,
-        });
+          retained: undefined,
+        }));
       } catch (cause) {
         if (active && ownEpoch === epoch) {
           const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
@@ -677,8 +709,7 @@ function WorkspaceChangesView({
         ++epoch;
         pending = false;
         close();
-        setSelectedFile(undefined);
-        setState({ bridge, loading: true });
+        setState({ bridge, scope, loading: true, resetId: event.readId });
         schedule(0);
         return;
       }
@@ -698,15 +729,56 @@ function WorkspaceChangesView({
       unwatch();
       close();
     };
-  }, [bridge, generation, viewSelection, storeId, sessionId, workspaceId]);
+  }, [bridge, enabled, generation, viewSelection, storeId, sessionId, workspaceId, scope]);
   const previousRefreshKey = useRef(refreshKey);
   useEffect(() => {
     if (previousRefreshKey.current === refreshKey) return;
     previousRefreshKey.current = refreshKey;
     refreshRequest.current?.();
   }, [refreshKey]);
-  const current =
-    state.bridge === bridge ? state : { bridge, loading: true, page: undefined, error: undefined };
+  if (state.bridge !== bridge || state.scope !== scope) return { bridge, scope, loading: !!scope };
+  if (
+    state.retained &&
+    (!verifiedRoot?.executionRootRevision ||
+      state.page?.executionRootUri !== verifiedRoot.executionRootUri ||
+      state.page?.executionRootRevision !== verifiedRoot.executionRootRevision)
+  )
+    return { ...state, page: undefined };
+  return state;
+}
+
+function WorkspaceChangesView({
+  bridge,
+  generation,
+  scope,
+  fileSelection,
+  observation: current,
+}: WorkspaceChangesProps & { scope: string; observation: WorkspaceChangeObservation }) {
+  const [selectedFile, setSelectedFile] = useState(() => {
+    const remembered = fileSelection?.current;
+    return remembered?.repositoryIdentity && remembered.scope === scope ? remembered : undefined;
+  });
+  const [layout, setLayout] = useState<'split' | 'unified'>('split');
+  const [query, setQuery] = useState('');
+  const previousReset = useRef(current.resetId);
+  useLayoutEffect(() => {
+    if (previousReset.current === current.resetId) return;
+    previousReset.current = current.resetId;
+    setSelectedFile(undefined);
+  }, [current.resetId]);
+  const page = current.page;
+  useLayoutEffect(() => {
+    if (!page) return;
+    setSelectedFile((previous) => {
+      const selected =
+        previous?.repositoryIdentity === page.repositoryIdentity &&
+        page.entries.find((entry) => entry.path === previous?.path);
+      return selected && filterWorkspaceChanges([selected], query).length ? previous : undefined;
+    });
+  }, [page, query]);
+  useLayoutEffect(() => {
+    if (fileSelection) fileSelection.current = selectedFile;
+  }, [fileSelection, selectedFile]);
   return (
     <div className="workspace-changes" aria-busy={current.loading || undefined}>
       <header className="workspace-changes-toolbar">

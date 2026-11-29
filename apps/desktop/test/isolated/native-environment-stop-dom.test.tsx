@@ -134,7 +134,7 @@ function fixture(options: { diagnostics?: boolean; childTitle?: string } = {}) {
     });
     // Retain the previously actionable event handler, exercising an event accepted
     // before React commits the pending-directory disabled state.
-    const card = environment.card as React.ReactElement<{
+    const card = environment.card() as React.ReactElement<{
       children: React.ReactElement<{
         onStop?: (row: BackgroundExecutionSummary) => void;
         busy?: boolean;
@@ -144,7 +144,7 @@ function fixture(options: { diagnostics?: boolean; childTitle?: string } = {}) {
     if (handler && !card.props.children[0]?.props.busy)
       click = () =>
         handler({ executionId: item.execution.id, canStop: true } as BackgroundExecutionSummary);
-    return environment.card;
+    return environment.card();
   }
   return {
     host: dom.window.document,
@@ -252,7 +252,7 @@ test('routine environment refresh retains card text and controls while blocking 
   let held: ReturnType<typeof deferred> | undefined;
   try {
     await f.render();
-    const card = f.host.querySelector('[aria-label="环境信息"]')!;
+    const card = f.host.querySelector('[aria-label="会话摘要"]')!;
     const text = card.textContent;
     const stop = card.querySelector<HTMLButtonElement>('.background-execution-stop')!;
     expect(stop).not.toBeNull();
@@ -260,7 +260,7 @@ test('routine environment refresh retains card text and controls while blocking 
     expect(card.querySelector('.background-execution-status')).toBeNull();
     held = f.holdDirectory();
     await f.render();
-    expect(f.host.querySelector('[aria-label="环境信息"]')).toBe(card);
+    expect(f.host.querySelector('[aria-label="会话摘要"]')).toBe(card);
     expect(card.textContent).toBe(text);
     expect(card.querySelector('.background-stale')).toBeNull();
     expect(card.querySelector('.background-execution-stop')).toBe(stop);
@@ -299,7 +299,7 @@ test('a running child keeps its read-only row through repeated observation gaps 
   const stopSelector = '.background-execution-stop';
   try {
     await f.render();
-    const card = f.host.querySelector('[aria-label="环境信息"]')!;
+    const card = f.host.querySelector('[aria-label="会话摘要"]')!;
     const row = card.querySelector('[data-execution-id="job-1"]')!;
     const detail = row.querySelector('.background-execution-detail')!;
     const text = card.textContent;
@@ -343,7 +343,7 @@ test('a verified empty environment does not insert loading text during a backgro
   try {
     f.emptyDirectory();
     await f.render();
-    const card = f.host.querySelector('[aria-label="环境信息"]')!;
+    const card = f.host.querySelector('[aria-label="会话摘要"]')!;
     const text = card.textContent;
     expect(card.childElementCount).toBe(0);
     held = f.holdDirectory();

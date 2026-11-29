@@ -77,6 +77,7 @@ test('HEAD to final workspace includes staged, unstaged, untracked, deletion and
   await writeFile(join(f.root, oddName), 'untracked\n');
   const page = await f.list();
   expect(page.repository).toBe(true);
+  expect(page.branch).toBe(f.git('symbolic-ref', '--short', 'HEAD').trim());
   expect(page.truncated).toBe(false);
   const mixed = page.entries.find((e) => e.path === 'mixed')!;
   expect(mixed.indexStatus).toBe('M');

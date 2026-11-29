@@ -55,9 +55,9 @@ const SESSION_CONTENT_MIN_WIDTH = 360;
 // The content Group's right resize handle has zero layout width (its seam is painted).
 const SESSION_DOCK_MIN_WIDTH = SESSION_CONTENT_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH;
 const NAVIGATION_WIDTH_STORAGE_KEY = 'kite.client.navigationWidth';
-// Match the centered column and gutters in the docked safe-area CSS. Automatic
-// opening must fit in the right gutter without narrowing or shifting the input.
-const ENVIRONMENT_INFORMATION_MIN_WIDTH = 844 + 2 * 344 + 28;
+const SESSION_SUMMARY_WIDTH = 320;
+// Leave the conversation column's usual horizontal padding and scrollbar room.
+const CONVERSATION_INLINE_RESERVE = 80;
 const MemoizedSidebar = memo(Sidebar);
 
 function SidebarToggleIcon({ side, expanded }: { side: 'left' | 'right'; expanded: boolean }) {
@@ -237,6 +237,10 @@ function PrepareConversationLayout({ prepare }: { prepare: () => void }) {
   return null;
 }
 
+function composerInFooter(footer: HTMLElement | null) {
+  return footer?.querySelector(':scope > .bottom-controls > form.composer');
+}
+
 export interface SessionPageProps {
   /** Opt in only when the host reads the full directory, never a loaded prefix. */
   sessionSearch?: Parameters<typeof Sidebar>[0]['sessionSearch'];
@@ -300,8 +304,9 @@ export interface SessionPageProps {
   /** Ephemeral parent-run wait indicator supplied by a host; never a transcript message. */
 
   beforeConversation?: ReactNode;
-  environmentInformation?: ReactNode;
+  environmentInformation?: ReactNode | ((openChanges?: () => void) => ReactNode);
   onEnvironmentVisibilityChange?: (visible: boolean) => void;
+  onWorkspaceChangesVisibilityChange?: (visible: boolean) => void;
   detailPanel?: { label: string; content: ReactNode; onClose: () => void };
   /** A host-owned workspace tab uses the existing tab strip and bounded tab model. */
   workspaceTab?: {
@@ -422,24 +427,21 @@ function SessionPageContent({
     task?: ScheduledTaskSummary;
   }>();
   const [sessionViewElement, setSessionViewElement] = useState<HTMLDivElement | null>(null);
+  const hasSummary = !!props.environmentInformation;
+  const welcoming = !!(
+    props.newConversation &&
+    props.composer &&
+    !messages.length &&
+    !props.hideEmptyWelcome
+  );
+  const summaryDockMinWidth =
+    SESSION_SUMMARY_WIDTH + (welcoming ? 836 : 740) + CONVERSATION_INLINE_RESERVE;
   const [environmentPreference, setEnvironmentPreference] = useState<'default' | 'open' | 'closed'>(
     'default',
   );
   const [environmentFits, setEnvironmentFits] = useState(false);
-  const environmentMeasured = useRef(false);
-  const [environmentAnimationKey, setEnvironmentAnimationKey] = useState<string>();
-  const lastAnimationReadingKey = useRef(props.readingKey);
-  const environmentAnimationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const startEnvironmentAnimation = useCallback(() => {
-    if (environmentAnimationTimer.current !== undefined)
-      clearTimeout(environmentAnimationTimer.current);
-    setEnvironmentAnimationKey(props.readingKey);
-    environmentAnimationTimer.current = setTimeout(() => {
-      environmentAnimationTimer.current = undefined;
-      setEnvironmentAnimationKey(undefined);
-    }, 200);
-  }, [props.readingKey]);
-  const environmentMode = !props.environmentInformation
+  const environmentToggle = useRef<HTMLButtonElement>(null);
+  const environmentMode = !hasSummary
     ? 'closed'
     : environmentFits
       ? environmentPreference === 'closed'
@@ -449,6 +451,20 @@ function SessionPageContent({
         ? 'overlay'
         : 'closed';
   const environmentVisible = environmentMode !== 'closed';
+  useEffect(() => {
+    const panel = mainPanelElement.current;
+    if (environmentMode !== 'overlay' || !panel) return;
+    const dismissOnOutsideClick = (event: MouseEvent) => {
+      const path = event.composedPath();
+      const summary = panel.querySelector(':scope > .environment-information');
+      const toggle = environmentToggle.current;
+      if ((summary && path.includes(summary)) || (toggle && path.includes(toggle))) return;
+      setEnvironmentPreference('default');
+    };
+    const document = panel.ownerDocument;
+    document.addEventListener('click', dismissOnOutsideClick, true);
+    return () => document.removeEventListener('click', dismissOnOutsideClick, true);
+  }, [environmentMode]);
   const lastMessageFocus = useRef(props.focusMessage);
   useLayoutEffect(() => {
     if (
@@ -463,7 +479,6 @@ function SessionPageContent({
   useLayoutEffect(() => {
     onEnvironmentVisibilityChange?.(environmentVisible);
   }, [environmentVisible, onEnvironmentVisibilityChange]);
-  const animateEnvironment = environmentAnimationKey === props.readingKey;
   const previousEnvironmentFits = useRef(environmentFits);
   const previousEnvironmentMode = useRef(environmentMode);
   const hostDetailsOpen = !!props.detailPanel;
@@ -945,6 +960,13 @@ function SessionPageContent({
     (tab) => tab.id === tabModel.active && tab.kind === 'changes',
   );
   const hasChangesWorkspace = !!props.fileChangesContent;
+  const onWorkspaceChangesVisibilityChange = props.onWorkspaceChangesVisibilityChange;
+  const workspaceChangesVisible =
+    activeChanges && tabsVisible && tabReaders.current.ready && !props.covered && !hostDetailsOpen;
+  useLayoutEffect(() => {
+    onWorkspaceChangesVisibilityChange?.(workspaceChangesVisible);
+    return () => onWorkspaceChangesVisibilityChange?.(false);
+  }, [onWorkspaceChangesVisibilityChange, workspaceChangesVisible]);
   useEffect(() => {
     if (
       !hasChangesWorkspace ||
@@ -1084,19 +1106,9 @@ function SessionPageContent({
       if (navigationPanelFrame.current !== undefined)
         cancelAnimationFrame(navigationPanelFrame.current);
       if (detailsPanelFrame.current !== undefined) cancelAnimationFrame(detailsPanelFrame.current);
-      if (environmentAnimationTimer.current !== undefined)
-        clearTimeout(environmentAnimationTimer.current);
     },
     [],
   );
-  useLayoutEffect(() => {
-    if (lastAnimationReadingKey.current === props.readingKey) return;
-    lastAnimationReadingKey.current = props.readingKey;
-    if (environmentAnimationTimer.current !== undefined)
-      clearTimeout(environmentAnimationTimer.current);
-    environmentAnimationTimer.current = undefined;
-    if (environmentAnimationKey !== undefined) setEnvironmentAnimationKey(undefined);
-  }, [props.readingKey, environmentAnimationKey]);
   useLayoutEffect(() => {
     const changedScope = detailsScope.current.scope !== tabsScopeKey;
     const settled = !detailsPending && detailsScope.current.pending;
@@ -1160,20 +1172,22 @@ function SessionPageContent({
   }, [sidebarOpen]);
   useLayoutEffect(() => {
     const element = sessionViewElement;
-    if (!element) return;
-    const update = (width: number) => {
-      if (width <= 0) return;
-      const fits = width >= ENVIRONMENT_INFORMATION_MIN_WIDTH;
-      // The first painted layout uses its final docking space. Later width
-      // changes retain the normal transition for navigation and window resizing.
-      if (environmentMeasured.current && fits !== previousEnvironmentFits.current)
-        startEnvironmentAnimation();
-      environmentMeasured.current = true;
-      setEnvironmentFits(fits);
+    const panel = mainPanelElement.current;
+    if (!element || !panel) return;
+    const update = () => {
+      if (!hasSummary) return;
+      const bounds = panel.getBoundingClientRect();
+      if (bounds.width <= 0) return;
+      panel.style.setProperty(
+        '--environment-overlay-block-start',
+        `${element.getBoundingClientRect().top - bounds.top}px`,
+      );
+      // Measure the undivided main area so showing the summary cannot revoke its own space.
+      setEnvironmentFits(Math.round(bounds.width) >= summaryDockMinWidth);
     };
     const measure = () => {
       syncConversationScrollbarGutter(element);
-      update(element.getBoundingClientRect().width);
+      update();
     };
     let frame: number | undefined;
     const measureAfterLayout = () => {
@@ -1192,17 +1206,18 @@ function SessionPageContent({
             if (entry?.contentRect.width) {
               if (!element.style.getPropertyValue('--conversation-scrollbar-width'))
                 syncConversationScrollbarGutter(element);
-              update(entry.contentRect.width);
+              update();
             } else measureAfterLayout();
           });
     observer?.observe(element);
+    if (hasSummary) observer?.observe(panel);
     window.addEventListener('resize', measureAfterLayout);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', measureAfterLayout);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [sessionViewElement, startEnvironmentAnimation]);
+  }, [sessionViewElement, hasSummary, summaryDockMinWidth]);
   useLayoutEffect(() => {
     const previouslyFit = previousEnvironmentFits.current;
     const previousMode = previousEnvironmentMode.current;
@@ -1345,12 +1360,6 @@ function SessionPageContent({
     retainedRightSidebarPanel.current = rightSidebarPanel;
   else if (props.detailPanel || props.fileChangesContent) retainedRightSidebarPanel.current = null;
   const historyVisible = !props.scheduledTasks && !props.workbench && !props.diagnosticView;
-  const welcoming = !!(
-    props.newConversation &&
-    props.composer &&
-    !messages.length &&
-    !props.hideEmptyWelcome
-  );
   const visiblePresentationIdentity = historyVisible
     ? JSON.stringify([props.conversationCache?.scope, props.readingKey])
     : undefined;
@@ -1420,6 +1429,11 @@ function SessionPageContent({
     ? { visibility: 'hidden', opacity: 0 }
     : undefined;
   const hasComposer = !!props.composer;
+  const promptHidden = !!(
+    props.composer?.promptHidden ||
+    (props.interaction && props.interactionHidesPrompt !== false)
+  );
+  const alignSummaryToComposer = !!props.environmentInformation && hasComposer && !promptHidden;
   const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const headerInWindow = sessionHeaderHost !== undefined;
@@ -1430,13 +1444,21 @@ function SessionPageContent({
     if (!panel) return;
     const height = headerElement.current?.getBoundingClientRect().height ?? 0;
     const footer = historyVisible ? footerElement.current : null;
+    const footerBounds = footer?.getBoundingClientRect();
     if (headerInWindow || height > 0)
       panel.style.setProperty('--session-header-height', `${headerInWindow ? 0 : height}px`);
-    panel.style.setProperty(
-      '--conversation-footer-height',
-      `${footer?.getBoundingClientRect().height ?? 0}px`,
-    );
-  }, [historyVisible, props.readingKey, hasComposer, headerInWindow]);
+    panel.style.setProperty('--conversation-footer-height', `${footerBounds?.height ?? 0}px`);
+    const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
+    if (composer && footerBounds) {
+      // The footer ends at the bottom of the session view in both layouts.
+      panel.style.setProperty(
+        '--conversation-composer-top-inset',
+        `${footerBounds.bottom - composer.getBoundingClientRect().top}px`,
+      );
+    } else {
+      panel.style.removeProperty('--conversation-composer-top-inset');
+    }
+  }, [historyVisible, props.readingKey, hasComposer, headerInWindow, alignSummaryToComposer]);
   useLayoutEffect(() => {
     const header = headerElement.current;
     const footer = historyVisible ? footerElement.current : null;
@@ -1445,8 +1467,10 @@ function SessionPageContent({
     const observer = new ResizeObserver(prepareConversationLayout);
     if (header) observer.observe(header, { box: 'border-box' });
     if (footer) observer.observe(footer, { box: 'border-box' });
+    const composer = alignSummaryToComposer ? composerInFooter(footer) : undefined;
+    if (composer) observer.observe(composer, { box: 'border-box' });
     return () => observer.disconnect();
-  }, [historyVisible, prepareConversationLayout]);
+  }, [historyVisible, prepareConversationLayout, alignSummaryToComposer]);
   const keepAlive = !!props.conversationCache && typeof document !== 'undefined';
   const conversation = (
     <Conversation
@@ -1532,16 +1556,14 @@ function SessionPageContent({
       {props.headerActions}
       {props.environmentInformation && (
         <Button
+          ref={environmentToggle}
           className="ghost environment-information-toggle"
           size="icon-sm"
           aria-expanded={environmentVisible}
           aria-controls="session-environment-information"
-          aria-label={environmentVisible ? '隐藏环境信息' : '显示环境信息'}
-          title={environmentVisible ? '隐藏环境信息' : '显示环境信息'}
-          onClick={() => {
-            startEnvironmentAnimation();
-            setEnvironmentPreference(environmentVisible ? 'closed' : 'open');
-          }}
+          aria-label={environmentVisible ? '隐藏会话摘要' : '显示会话摘要'}
+          title={environmentVisible ? '隐藏会话摘要' : '显示会话摘要'}
+          onClick={() => setEnvironmentPreference(environmentVisible ? 'closed' : 'open')}
         >
           <HugeiconsIcon icon={ListIcon} />
         </Button>
@@ -1633,9 +1655,9 @@ function SessionPageContent({
           id="navigation-resize"
           aria-label="项目侧栏宽度"
           disabled={!sidebarOpen}
+          disableDoubleClick
           className="collapsible-sidebar-handle"
           data-open={sidebarOpen ? 'true' : 'false'}
-          withHandle
         />
         {props.windowNavigationHosts ? (
           props.windowNavigationHosts.sidebar &&
@@ -1662,10 +1684,18 @@ function SessionPageContent({
               className="client-content-panels"
               onLayoutChange={(layout) => {
                 const collapsed = (layout.details ?? 0) === 0;
-                if (collapsed === detailsCollapsed) return;
+                if (!hasSummary && collapsed === detailsCollapsed) return;
                 const group = contentGroupElement.current;
-                if (group && group.offsetWidth > 0 && group.getBoundingClientRect().width > 0)
-                  setDetailsCollapsed(collapsed);
+                if (!group || group.offsetWidth <= 0) return;
+                const width = group.getBoundingClientRect().width;
+                if (width <= 0) return;
+                // Match the measured fit at whole-pixel precision; split percentages are rounded.
+                // Apply it with the split so the next observer notification cannot shift the column again.
+                if (hasSummary && layout.content !== undefined)
+                  setEnvironmentFits(
+                    Math.round((width * layout.content) / 100) >= summaryDockMinWidth,
+                  );
+                if (collapsed !== detailsCollapsed) setDetailsCollapsed(collapsed);
               }}
               onLayoutChanged={(layout, meta) => {
                 const groupWidth = contentGroupElement.current?.getBoundingClientRect().width ?? 0;
@@ -1695,7 +1725,13 @@ function SessionPageContent({
                 <div
                   ref={mainPanelElement}
                   className="client-main-panel"
+                  style={
+                    hasSummary
+                      ? ({ '--environment-width': `${SESSION_SUMMARY_WIDTH}px` } as CSSProperties)
+                      : undefined
+                  }
                   data-header-overlay={headerOverlay || undefined}
+                  data-environment-mode={hasSummary ? environmentMode : undefined}
                 >
                   {headerInWindow
                     ? sessionHeaderHost &&
@@ -1716,12 +1752,11 @@ function SessionPageContent({
                     {props.notices}
                     <div className="session-body">
                       <div
-                        className={`session-view environment-information-${environmentMode}${animateEnvironment ? ' environment-information-animated' : ''}`}
+                        className="session-view"
                         ref={setSessionViewElement}
                         data-presentation-pending={presentationPending || undefined}
                         aria-busy={presentationPending || undefined}
                       >
-                        {props.environmentInformation}
                         {props.beforeConversation}
                         {props.scheduledTasks ? (
                           <ScheduledTasks
@@ -1796,10 +1831,7 @@ function SessionPageContent({
                                   {...props.composer}
                                   hideContextWhenUnavailable={!!props.newConversation}
                                   scopeKey={props.composer.scopeKey ?? props.readingKey}
-                                  promptHidden={
-                                    props.composer.promptHidden ||
-                                    (!!props.interaction && props.interactionHidesPrompt !== false)
-                                  }
+                                  promptHidden={promptHidden}
                                   inputRef={composerInput}
                                   context={
                                     <>
@@ -1832,6 +1864,21 @@ function SessionPageContent({
                       </div>
                     </div>
                   </main>
+                  {typeof props.environmentInformation === 'function'
+                    ? props.environmentInformation(
+                        hasTabs &&
+                          canShowDetails &&
+                          !props.covered &&
+                          !detailsPending &&
+                          props.fileChangesContent
+                          ? () => {
+                              tabModel.openChanges();
+                              detailClose.current?.();
+                              changeTabsOpen(true);
+                            }
+                          : undefined,
+                      )
+                    : props.environmentInformation}
                 </div>
               </ResizablePanel>
               {rightSidebarFormOpen ? (
@@ -1850,7 +1897,7 @@ function SessionPageContent({
                   className="collapsible-sidebar-handle"
                   data-open={rightSidebarOpen ? 'true' : 'false'}
                   disabled={!rightSidebarOpen}
-                  withHandle
+                  disableDoubleClick
                 />
               )}
               <ResizablePanel

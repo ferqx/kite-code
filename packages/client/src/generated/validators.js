@@ -11303,6 +11303,44 @@ var schema41 = {
     measuredInputTokens: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     estimatedInputTokens: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
     totalInputTokens: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+    breakdown: {
+      type: 'object',
+      properties: {
+        mcpTools: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        systemTools: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        systemPrompt: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        skills: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        messages: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        projectFiles: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        other: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        mcpToolCount: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        mcpToolNames: {
+          maxItems: 100,
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 4096 },
+        },
+        projectFileCount: { type: 'integer', minimum: 0, maximum: 9007199254740991 },
+        projectFileNames: {
+          maxItems: 100,
+          type: 'array',
+          items: { type: 'string', minLength: 1, maxLength: 4096 },
+        },
+      },
+      required: [
+        'mcpTools',
+        'systemTools',
+        'systemPrompt',
+        'skills',
+        'messages',
+        'projectFiles',
+        'other',
+        'mcpToolCount',
+        'mcpToolNames',
+        'projectFileCount',
+        'projectFileNames',
+      ],
+      additionalProperties: true,
+    },
     baselineExecutionId: {
       type: 'string',
       minLength: 1,
@@ -12394,64 +12432,992 @@ function validate30(
                                   var valid0 = true;
                                 }
                                 if (valid0) {
-                                  if (data.baselineExecutionId !== undefined) {
-                                    let data19 = data.baselineExecutionId;
+                                  if (data.breakdown !== undefined) {
+                                    let data19 = data.breakdown;
                                     const _errs41 = errors;
                                     if (errors === _errs41) {
-                                      if (typeof data19 === 'string') {
-                                        if (func1(data19) > 128) {
+                                      if (
+                                        data19 &&
+                                        typeof data19 == 'object' &&
+                                        !Array.isArray(data19)
+                                      ) {
+                                        let missing2;
+                                        if (
+                                          (data19.mcpTools === undefined &&
+                                            (missing2 = 'mcpTools')) ||
+                                          (data19.systemTools === undefined &&
+                                            (missing2 = 'systemTools')) ||
+                                          (data19.systemPrompt === undefined &&
+                                            (missing2 = 'systemPrompt')) ||
+                                          (data19.skills === undefined && (missing2 = 'skills')) ||
+                                          (data19.messages === undefined &&
+                                            (missing2 = 'messages')) ||
+                                          (data19.projectFiles === undefined &&
+                                            (missing2 = 'projectFiles')) ||
+                                          (data19.other === undefined && (missing2 = 'other')) ||
+                                          (data19.mcpToolCount === undefined &&
+                                            (missing2 = 'mcpToolCount')) ||
+                                          (data19.mcpToolNames === undefined &&
+                                            (missing2 = 'mcpToolNames')) ||
+                                          (data19.projectFileCount === undefined &&
+                                            (missing2 = 'projectFileCount')) ||
+                                          (data19.projectFileNames === undefined &&
+                                            (missing2 = 'projectFileNames'))
+                                        ) {
                                           validate30.errors = [
                                             {
-                                              instancePath: instancePath + '/baselineExecutionId',
-                                              schemaPath:
-                                                '#/properties/baselineExecutionId/maxLength',
-                                              keyword: 'maxLength',
-                                              params: { limit: 128 },
-                                              message: 'must NOT have more than 128 characters',
+                                              instancePath: instancePath + '/breakdown',
+                                              schemaPath: '#/properties/breakdown/required',
+                                              keyword: 'required',
+                                              params: { missingProperty: missing2 },
+                                              message:
+                                                "must have required property '" + missing2 + "'",
                                             },
                                           ];
                                           return false;
                                         } else {
-                                          if (func1(data19) < 1) {
-                                            validate30.errors = [
-                                              {
-                                                instancePath: instancePath + '/baselineExecutionId',
-                                                schemaPath:
-                                                  '#/properties/baselineExecutionId/minLength',
-                                                keyword: 'minLength',
-                                                params: { limit: 1 },
-                                                message: 'must NOT have fewer than 1 characters',
-                                              },
-                                            ];
-                                            return false;
-                                          } else {
-                                            if (!pattern33.test(data19)) {
+                                          if (data19.mcpTools !== undefined) {
+                                            let data20 = data19.mcpTools;
+                                            const _errs44 = errors;
+                                            if (
+                                              !(
+                                                typeof data20 == 'number' &&
+                                                !(data20 % 1) &&
+                                                !isNaN(data20) &&
+                                                isFinite(data20)
+                                              )
+                                            ) {
                                               validate30.errors = [
                                                 {
                                                   instancePath:
-                                                    instancePath + '/baselineExecutionId',
+                                                    instancePath + '/breakdown/mcpTools',
                                                   schemaPath:
-                                                    '#/properties/baselineExecutionId/pattern',
-                                                  keyword: 'pattern',
-                                                  params: { pattern: '^[A-Za-z0-9_-]+$' },
-                                                  message:
-                                                    'must match pattern "' +
-                                                    '^[A-Za-z0-9_-]+$' +
-                                                    '"',
+                                                    '#/properties/breakdown/properties/mcpTools/type',
+                                                  keyword: 'type',
+                                                  params: { type: 'integer' },
+                                                  message: 'must be integer',
                                                 },
                                               ];
                                               return false;
+                                            }
+                                            if (errors === _errs44) {
+                                              if (typeof data20 == 'number' && isFinite(data20)) {
+                                                if (data20 > 9007199254740991 || isNaN(data20)) {
+                                                  validate30.errors = [
+                                                    {
+                                                      instancePath:
+                                                        instancePath + '/breakdown/mcpTools',
+                                                      schemaPath:
+                                                        '#/properties/breakdown/properties/mcpTools/maximum',
+                                                      keyword: 'maximum',
+                                                      params: {
+                                                        comparison: '<=',
+                                                        limit: 9007199254740991,
+                                                      },
+                                                      message: 'must be <= 9007199254740991',
+                                                    },
+                                                  ];
+                                                  return false;
+                                                } else {
+                                                  if (data20 < 0 || isNaN(data20)) {
+                                                    validate30.errors = [
+                                                      {
+                                                        instancePath:
+                                                          instancePath + '/breakdown/mcpTools',
+                                                        schemaPath:
+                                                          '#/properties/breakdown/properties/mcpTools/minimum',
+                                                        keyword: 'minimum',
+                                                        params: { comparison: '>=', limit: 0 },
+                                                        message: 'must be >= 0',
+                                                      },
+                                                    ];
+                                                    return false;
+                                                  }
+                                                }
+                                              }
+                                            }
+                                            var valid2 = _errs44 === errors;
+                                          } else {
+                                            var valid2 = true;
+                                          }
+                                          if (valid2) {
+                                            if (data19.systemTools !== undefined) {
+                                              let data21 = data19.systemTools;
+                                              const _errs46 = errors;
+                                              if (
+                                                !(
+                                                  typeof data21 == 'number' &&
+                                                  !(data21 % 1) &&
+                                                  !isNaN(data21) &&
+                                                  isFinite(data21)
+                                                )
+                                              ) {
+                                                validate30.errors = [
+                                                  {
+                                                    instancePath:
+                                                      instancePath + '/breakdown/systemTools',
+                                                    schemaPath:
+                                                      '#/properties/breakdown/properties/systemTools/type',
+                                                    keyword: 'type',
+                                                    params: { type: 'integer' },
+                                                    message: 'must be integer',
+                                                  },
+                                                ];
+                                                return false;
+                                              }
+                                              if (errors === _errs46) {
+                                                if (typeof data21 == 'number' && isFinite(data21)) {
+                                                  if (data21 > 9007199254740991 || isNaN(data21)) {
+                                                    validate30.errors = [
+                                                      {
+                                                        instancePath:
+                                                          instancePath + '/breakdown/systemTools',
+                                                        schemaPath:
+                                                          '#/properties/breakdown/properties/systemTools/maximum',
+                                                        keyword: 'maximum',
+                                                        params: {
+                                                          comparison: '<=',
+                                                          limit: 9007199254740991,
+                                                        },
+                                                        message: 'must be <= 9007199254740991',
+                                                      },
+                                                    ];
+                                                    return false;
+                                                  } else {
+                                                    if (data21 < 0 || isNaN(data21)) {
+                                                      validate30.errors = [
+                                                        {
+                                                          instancePath:
+                                                            instancePath + '/breakdown/systemTools',
+                                                          schemaPath:
+                                                            '#/properties/breakdown/properties/systemTools/minimum',
+                                                          keyword: 'minimum',
+                                                          params: { comparison: '>=', limit: 0 },
+                                                          message: 'must be >= 0',
+                                                        },
+                                                      ];
+                                                      return false;
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                              var valid2 = _errs46 === errors;
+                                            } else {
+                                              var valid2 = true;
+                                            }
+                                            if (valid2) {
+                                              if (data19.systemPrompt !== undefined) {
+                                                let data22 = data19.systemPrompt;
+                                                const _errs48 = errors;
+                                                if (
+                                                  !(
+                                                    typeof data22 == 'number' &&
+                                                    !(data22 % 1) &&
+                                                    !isNaN(data22) &&
+                                                    isFinite(data22)
+                                                  )
+                                                ) {
+                                                  validate30.errors = [
+                                                    {
+                                                      instancePath:
+                                                        instancePath + '/breakdown/systemPrompt',
+                                                      schemaPath:
+                                                        '#/properties/breakdown/properties/systemPrompt/type',
+                                                      keyword: 'type',
+                                                      params: { type: 'integer' },
+                                                      message: 'must be integer',
+                                                    },
+                                                  ];
+                                                  return false;
+                                                }
+                                                if (errors === _errs48) {
+                                                  if (
+                                                    typeof data22 == 'number' &&
+                                                    isFinite(data22)
+                                                  ) {
+                                                    if (
+                                                      data22 > 9007199254740991 ||
+                                                      isNaN(data22)
+                                                    ) {
+                                                      validate30.errors = [
+                                                        {
+                                                          instancePath:
+                                                            instancePath +
+                                                            '/breakdown/systemPrompt',
+                                                          schemaPath:
+                                                            '#/properties/breakdown/properties/systemPrompt/maximum',
+                                                          keyword: 'maximum',
+                                                          params: {
+                                                            comparison: '<=',
+                                                            limit: 9007199254740991,
+                                                          },
+                                                          message: 'must be <= 9007199254740991',
+                                                        },
+                                                      ];
+                                                      return false;
+                                                    } else {
+                                                      if (data22 < 0 || isNaN(data22)) {
+                                                        validate30.errors = [
+                                                          {
+                                                            instancePath:
+                                                              instancePath +
+                                                              '/breakdown/systemPrompt',
+                                                            schemaPath:
+                                                              '#/properties/breakdown/properties/systemPrompt/minimum',
+                                                            keyword: 'minimum',
+                                                            params: { comparison: '>=', limit: 0 },
+                                                            message: 'must be >= 0',
+                                                          },
+                                                        ];
+                                                        return false;
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                                var valid2 = _errs48 === errors;
+                                              } else {
+                                                var valid2 = true;
+                                              }
+                                              if (valid2) {
+                                                if (data19.skills !== undefined) {
+                                                  let data23 = data19.skills;
+                                                  const _errs50 = errors;
+                                                  if (
+                                                    !(
+                                                      typeof data23 == 'number' &&
+                                                      !(data23 % 1) &&
+                                                      !isNaN(data23) &&
+                                                      isFinite(data23)
+                                                    )
+                                                  ) {
+                                                    validate30.errors = [
+                                                      {
+                                                        instancePath:
+                                                          instancePath + '/breakdown/skills',
+                                                        schemaPath:
+                                                          '#/properties/breakdown/properties/skills/type',
+                                                        keyword: 'type',
+                                                        params: { type: 'integer' },
+                                                        message: 'must be integer',
+                                                      },
+                                                    ];
+                                                    return false;
+                                                  }
+                                                  if (errors === _errs50) {
+                                                    if (
+                                                      typeof data23 == 'number' &&
+                                                      isFinite(data23)
+                                                    ) {
+                                                      if (
+                                                        data23 > 9007199254740991 ||
+                                                        isNaN(data23)
+                                                      ) {
+                                                        validate30.errors = [
+                                                          {
+                                                            instancePath:
+                                                              instancePath + '/breakdown/skills',
+                                                            schemaPath:
+                                                              '#/properties/breakdown/properties/skills/maximum',
+                                                            keyword: 'maximum',
+                                                            params: {
+                                                              comparison: '<=',
+                                                              limit: 9007199254740991,
+                                                            },
+                                                            message: 'must be <= 9007199254740991',
+                                                          },
+                                                        ];
+                                                        return false;
+                                                      } else {
+                                                        if (data23 < 0 || isNaN(data23)) {
+                                                          validate30.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath + '/breakdown/skills',
+                                                              schemaPath:
+                                                                '#/properties/breakdown/properties/skills/minimum',
+                                                              keyword: 'minimum',
+                                                              params: {
+                                                                comparison: '>=',
+                                                                limit: 0,
+                                                              },
+                                                              message: 'must be >= 0',
+                                                            },
+                                                          ];
+                                                          return false;
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                  var valid2 = _errs50 === errors;
+                                                } else {
+                                                  var valid2 = true;
+                                                }
+                                                if (valid2) {
+                                                  if (data19.messages !== undefined) {
+                                                    let data24 = data19.messages;
+                                                    const _errs52 = errors;
+                                                    if (
+                                                      !(
+                                                        typeof data24 == 'number' &&
+                                                        !(data24 % 1) &&
+                                                        !isNaN(data24) &&
+                                                        isFinite(data24)
+                                                      )
+                                                    ) {
+                                                      validate30.errors = [
+                                                        {
+                                                          instancePath:
+                                                            instancePath + '/breakdown/messages',
+                                                          schemaPath:
+                                                            '#/properties/breakdown/properties/messages/type',
+                                                          keyword: 'type',
+                                                          params: { type: 'integer' },
+                                                          message: 'must be integer',
+                                                        },
+                                                      ];
+                                                      return false;
+                                                    }
+                                                    if (errors === _errs52) {
+                                                      if (
+                                                        typeof data24 == 'number' &&
+                                                        isFinite(data24)
+                                                      ) {
+                                                        if (
+                                                          data24 > 9007199254740991 ||
+                                                          isNaN(data24)
+                                                        ) {
+                                                          validate30.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath +
+                                                                '/breakdown/messages',
+                                                              schemaPath:
+                                                                '#/properties/breakdown/properties/messages/maximum',
+                                                              keyword: 'maximum',
+                                                              params: {
+                                                                comparison: '<=',
+                                                                limit: 9007199254740991,
+                                                              },
+                                                              message:
+                                                                'must be <= 9007199254740991',
+                                                            },
+                                                          ];
+                                                          return false;
+                                                        } else {
+                                                          if (data24 < 0 || isNaN(data24)) {
+                                                            validate30.errors = [
+                                                              {
+                                                                instancePath:
+                                                                  instancePath +
+                                                                  '/breakdown/messages',
+                                                                schemaPath:
+                                                                  '#/properties/breakdown/properties/messages/minimum',
+                                                                keyword: 'minimum',
+                                                                params: {
+                                                                  comparison: '>=',
+                                                                  limit: 0,
+                                                                },
+                                                                message: 'must be >= 0',
+                                                              },
+                                                            ];
+                                                            return false;
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                    var valid2 = _errs52 === errors;
+                                                  } else {
+                                                    var valid2 = true;
+                                                  }
+                                                  if (valid2) {
+                                                    if (data19.projectFiles !== undefined) {
+                                                      let data25 = data19.projectFiles;
+                                                      const _errs54 = errors;
+                                                      if (
+                                                        !(
+                                                          typeof data25 == 'number' &&
+                                                          !(data25 % 1) &&
+                                                          !isNaN(data25) &&
+                                                          isFinite(data25)
+                                                        )
+                                                      ) {
+                                                        validate30.errors = [
+                                                          {
+                                                            instancePath:
+                                                              instancePath +
+                                                              '/breakdown/projectFiles',
+                                                            schemaPath:
+                                                              '#/properties/breakdown/properties/projectFiles/type',
+                                                            keyword: 'type',
+                                                            params: { type: 'integer' },
+                                                            message: 'must be integer',
+                                                          },
+                                                        ];
+                                                        return false;
+                                                      }
+                                                      if (errors === _errs54) {
+                                                        if (
+                                                          typeof data25 == 'number' &&
+                                                          isFinite(data25)
+                                                        ) {
+                                                          if (
+                                                            data25 > 9007199254740991 ||
+                                                            isNaN(data25)
+                                                          ) {
+                                                            validate30.errors = [
+                                                              {
+                                                                instancePath:
+                                                                  instancePath +
+                                                                  '/breakdown/projectFiles',
+                                                                schemaPath:
+                                                                  '#/properties/breakdown/properties/projectFiles/maximum',
+                                                                keyword: 'maximum',
+                                                                params: {
+                                                                  comparison: '<=',
+                                                                  limit: 9007199254740991,
+                                                                },
+                                                                message:
+                                                                  'must be <= 9007199254740991',
+                                                              },
+                                                            ];
+                                                            return false;
+                                                          } else {
+                                                            if (data25 < 0 || isNaN(data25)) {
+                                                              validate30.errors = [
+                                                                {
+                                                                  instancePath:
+                                                                    instancePath +
+                                                                    '/breakdown/projectFiles',
+                                                                  schemaPath:
+                                                                    '#/properties/breakdown/properties/projectFiles/minimum',
+                                                                  keyword: 'minimum',
+                                                                  params: {
+                                                                    comparison: '>=',
+                                                                    limit: 0,
+                                                                  },
+                                                                  message: 'must be >= 0',
+                                                                },
+                                                              ];
+                                                              return false;
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                      var valid2 = _errs54 === errors;
+                                                    } else {
+                                                      var valid2 = true;
+                                                    }
+                                                    if (valid2) {
+                                                      if (data19.other !== undefined) {
+                                                        let data26 = data19.other;
+                                                        const _errs56 = errors;
+                                                        if (
+                                                          !(
+                                                            typeof data26 == 'number' &&
+                                                            !(data26 % 1) &&
+                                                            !isNaN(data26) &&
+                                                            isFinite(data26)
+                                                          )
+                                                        ) {
+                                                          validate30.errors = [
+                                                            {
+                                                              instancePath:
+                                                                instancePath + '/breakdown/other',
+                                                              schemaPath:
+                                                                '#/properties/breakdown/properties/other/type',
+                                                              keyword: 'type',
+                                                              params: { type: 'integer' },
+                                                              message: 'must be integer',
+                                                            },
+                                                          ];
+                                                          return false;
+                                                        }
+                                                        if (errors === _errs56) {
+                                                          if (
+                                                            typeof data26 == 'number' &&
+                                                            isFinite(data26)
+                                                          ) {
+                                                            if (
+                                                              data26 > 9007199254740991 ||
+                                                              isNaN(data26)
+                                                            ) {
+                                                              validate30.errors = [
+                                                                {
+                                                                  instancePath:
+                                                                    instancePath +
+                                                                    '/breakdown/other',
+                                                                  schemaPath:
+                                                                    '#/properties/breakdown/properties/other/maximum',
+                                                                  keyword: 'maximum',
+                                                                  params: {
+                                                                    comparison: '<=',
+                                                                    limit: 9007199254740991,
+                                                                  },
+                                                                  message:
+                                                                    'must be <= 9007199254740991',
+                                                                },
+                                                              ];
+                                                              return false;
+                                                            } else {
+                                                              if (data26 < 0 || isNaN(data26)) {
+                                                                validate30.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/breakdown/other',
+                                                                    schemaPath:
+                                                                      '#/properties/breakdown/properties/other/minimum',
+                                                                    keyword: 'minimum',
+                                                                    params: {
+                                                                      comparison: '>=',
+                                                                      limit: 0,
+                                                                    },
+                                                                    message: 'must be >= 0',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                        var valid2 = _errs56 === errors;
+                                                      } else {
+                                                        var valid2 = true;
+                                                      }
+                                                      if (valid2) {
+                                                        if (data19.mcpToolCount !== undefined) {
+                                                          let data27 = data19.mcpToolCount;
+                                                          const _errs58 = errors;
+                                                          if (
+                                                            !(
+                                                              typeof data27 == 'number' &&
+                                                              !(data27 % 1) &&
+                                                              !isNaN(data27) &&
+                                                              isFinite(data27)
+                                                            )
+                                                          ) {
+                                                            validate30.errors = [
+                                                              {
+                                                                instancePath:
+                                                                  instancePath +
+                                                                  '/breakdown/mcpToolCount',
+                                                                schemaPath:
+                                                                  '#/properties/breakdown/properties/mcpToolCount/type',
+                                                                keyword: 'type',
+                                                                params: { type: 'integer' },
+                                                                message: 'must be integer',
+                                                              },
+                                                            ];
+                                                            return false;
+                                                          }
+                                                          if (errors === _errs58) {
+                                                            if (
+                                                              typeof data27 == 'number' &&
+                                                              isFinite(data27)
+                                                            ) {
+                                                              if (
+                                                                data27 > 9007199254740991 ||
+                                                                isNaN(data27)
+                                                              ) {
+                                                                validate30.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/breakdown/mcpToolCount',
+                                                                    schemaPath:
+                                                                      '#/properties/breakdown/properties/mcpToolCount/maximum',
+                                                                    keyword: 'maximum',
+                                                                    params: {
+                                                                      comparison: '<=',
+                                                                      limit: 9007199254740991,
+                                                                    },
+                                                                    message:
+                                                                      'must be <= 9007199254740991',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              } else {
+                                                                if (data27 < 0 || isNaN(data27)) {
+                                                                  validate30.errors = [
+                                                                    {
+                                                                      instancePath:
+                                                                        instancePath +
+                                                                        '/breakdown/mcpToolCount',
+                                                                      schemaPath:
+                                                                        '#/properties/breakdown/properties/mcpToolCount/minimum',
+                                                                      keyword: 'minimum',
+                                                                      params: {
+                                                                        comparison: '>=',
+                                                                        limit: 0,
+                                                                      },
+                                                                      message: 'must be >= 0',
+                                                                    },
+                                                                  ];
+                                                                  return false;
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                          var valid2 = _errs58 === errors;
+                                                        } else {
+                                                          var valid2 = true;
+                                                        }
+                                                        if (valid2) {
+                                                          if (data19.mcpToolNames !== undefined) {
+                                                            let data28 = data19.mcpToolNames;
+                                                            const _errs60 = errors;
+                                                            if (errors === _errs60) {
+                                                              if (Array.isArray(data28)) {
+                                                                if (data28.length > 100) {
+                                                                  validate30.errors = [
+                                                                    {
+                                                                      instancePath:
+                                                                        instancePath +
+                                                                        '/breakdown/mcpToolNames',
+                                                                      schemaPath:
+                                                                        '#/properties/breakdown/properties/mcpToolNames/maxItems',
+                                                                      keyword: 'maxItems',
+                                                                      params: { limit: 100 },
+                                                                      message:
+                                                                        'must NOT have more than 100 items',
+                                                                    },
+                                                                  ];
+                                                                  return false;
+                                                                } else {
+                                                                  var valid3 = true;
+                                                                  const len0 = data28.length;
+                                                                  for (
+                                                                    let i0 = 0;
+                                                                    i0 < len0;
+                                                                    i0++
+                                                                  ) {
+                                                                    let data29 = data28[i0];
+                                                                    const _errs62 = errors;
+                                                                    if (errors === _errs62) {
+                                                                      if (
+                                                                        typeof data29 === 'string'
+                                                                      ) {
+                                                                        if (func1(data29) > 4096) {
+                                                                          validate30.errors = [
+                                                                            {
+                                                                              instancePath:
+                                                                                instancePath +
+                                                                                '/breakdown/mcpToolNames/' +
+                                                                                i0,
+                                                                              schemaPath:
+                                                                                '#/properties/breakdown/properties/mcpToolNames/items/maxLength',
+                                                                              keyword: 'maxLength',
+                                                                              params: {
+                                                                                limit: 4096,
+                                                                              },
+                                                                              message:
+                                                                                'must NOT have more than 4096 characters',
+                                                                            },
+                                                                          ];
+                                                                          return false;
+                                                                        } else {
+                                                                          if (func1(data29) < 1) {
+                                                                            validate30.errors = [
+                                                                              {
+                                                                                instancePath:
+                                                                                  instancePath +
+                                                                                  '/breakdown/mcpToolNames/' +
+                                                                                  i0,
+                                                                                schemaPath:
+                                                                                  '#/properties/breakdown/properties/mcpToolNames/items/minLength',
+                                                                                keyword:
+                                                                                  'minLength',
+                                                                                params: {
+                                                                                  limit: 1,
+                                                                                },
+                                                                                message:
+                                                                                  'must NOT have fewer than 1 characters',
+                                                                              },
+                                                                            ];
+                                                                            return false;
+                                                                          }
+                                                                        }
+                                                                      } else {
+                                                                        validate30.errors = [
+                                                                          {
+                                                                            instancePath:
+                                                                              instancePath +
+                                                                              '/breakdown/mcpToolNames/' +
+                                                                              i0,
+                                                                            schemaPath:
+                                                                              '#/properties/breakdown/properties/mcpToolNames/items/type',
+                                                                            keyword: 'type',
+                                                                            params: {
+                                                                              type: 'string',
+                                                                            },
+                                                                            message:
+                                                                              'must be string',
+                                                                          },
+                                                                        ];
+                                                                        return false;
+                                                                      }
+                                                                    }
+                                                                    var valid3 = _errs62 === errors;
+                                                                    if (!valid3) {
+                                                                      break;
+                                                                    }
+                                                                  }
+                                                                }
+                                                              } else {
+                                                                validate30.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/breakdown/mcpToolNames',
+                                                                    schemaPath:
+                                                                      '#/properties/breakdown/properties/mcpToolNames/type',
+                                                                    keyword: 'type',
+                                                                    params: { type: 'array' },
+                                                                    message: 'must be array',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              }
+                                                            }
+                                                            var valid2 = _errs60 === errors;
+                                                          } else {
+                                                            var valid2 = true;
+                                                          }
+                                                          if (valid2) {
+                                                            if (
+                                                              data19.projectFileCount !== undefined
+                                                            ) {
+                                                              let data30 = data19.projectFileCount;
+                                                              const _errs64 = errors;
+                                                              if (
+                                                                !(
+                                                                  typeof data30 == 'number' &&
+                                                                  !(data30 % 1) &&
+                                                                  !isNaN(data30) &&
+                                                                  isFinite(data30)
+                                                                )
+                                                              ) {
+                                                                validate30.errors = [
+                                                                  {
+                                                                    instancePath:
+                                                                      instancePath +
+                                                                      '/breakdown/projectFileCount',
+                                                                    schemaPath:
+                                                                      '#/properties/breakdown/properties/projectFileCount/type',
+                                                                    keyword: 'type',
+                                                                    params: { type: 'integer' },
+                                                                    message: 'must be integer',
+                                                                  },
+                                                                ];
+                                                                return false;
+                                                              }
+                                                              if (errors === _errs64) {
+                                                                if (
+                                                                  typeof data30 == 'number' &&
+                                                                  isFinite(data30)
+                                                                ) {
+                                                                  if (
+                                                                    data30 > 9007199254740991 ||
+                                                                    isNaN(data30)
+                                                                  ) {
+                                                                    validate30.errors = [
+                                                                      {
+                                                                        instancePath:
+                                                                          instancePath +
+                                                                          '/breakdown/projectFileCount',
+                                                                        schemaPath:
+                                                                          '#/properties/breakdown/properties/projectFileCount/maximum',
+                                                                        keyword: 'maximum',
+                                                                        params: {
+                                                                          comparison: '<=',
+                                                                          limit: 9007199254740991,
+                                                                        },
+                                                                        message:
+                                                                          'must be <= 9007199254740991',
+                                                                      },
+                                                                    ];
+                                                                    return false;
+                                                                  } else {
+                                                                    if (
+                                                                      data30 < 0 ||
+                                                                      isNaN(data30)
+                                                                    ) {
+                                                                      validate30.errors = [
+                                                                        {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/breakdown/projectFileCount',
+                                                                          schemaPath:
+                                                                            '#/properties/breakdown/properties/projectFileCount/minimum',
+                                                                          keyword: 'minimum',
+                                                                          params: {
+                                                                            comparison: '>=',
+                                                                            limit: 0,
+                                                                          },
+                                                                          message: 'must be >= 0',
+                                                                        },
+                                                                      ];
+                                                                      return false;
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                              var valid2 = _errs64 === errors;
+                                                            } else {
+                                                              var valid2 = true;
+                                                            }
+                                                            if (valid2) {
+                                                              if (
+                                                                data19.projectFileNames !==
+                                                                undefined
+                                                              ) {
+                                                                let data31 =
+                                                                  data19.projectFileNames;
+                                                                const _errs66 = errors;
+                                                                if (errors === _errs66) {
+                                                                  if (Array.isArray(data31)) {
+                                                                    if (data31.length > 100) {
+                                                                      validate30.errors = [
+                                                                        {
+                                                                          instancePath:
+                                                                            instancePath +
+                                                                            '/breakdown/projectFileNames',
+                                                                          schemaPath:
+                                                                            '#/properties/breakdown/properties/projectFileNames/maxItems',
+                                                                          keyword: 'maxItems',
+                                                                          params: { limit: 100 },
+                                                                          message:
+                                                                            'must NOT have more than 100 items',
+                                                                        },
+                                                                      ];
+                                                                      return false;
+                                                                    } else {
+                                                                      var valid4 = true;
+                                                                      const len1 = data31.length;
+                                                                      for (
+                                                                        let i1 = 0;
+                                                                        i1 < len1;
+                                                                        i1++
+                                                                      ) {
+                                                                        let data32 = data31[i1];
+                                                                        const _errs68 = errors;
+                                                                        if (errors === _errs68) {
+                                                                          if (
+                                                                            typeof data32 ===
+                                                                            'string'
+                                                                          ) {
+                                                                            if (
+                                                                              func1(data32) > 4096
+                                                                            ) {
+                                                                              validate30.errors = [
+                                                                                {
+                                                                                  instancePath:
+                                                                                    instancePath +
+                                                                                    '/breakdown/projectFileNames/' +
+                                                                                    i1,
+                                                                                  schemaPath:
+                                                                                    '#/properties/breakdown/properties/projectFileNames/items/maxLength',
+                                                                                  keyword:
+                                                                                    'maxLength',
+                                                                                  params: {
+                                                                                    limit: 4096,
+                                                                                  },
+                                                                                  message:
+                                                                                    'must NOT have more than 4096 characters',
+                                                                                },
+                                                                              ];
+                                                                              return false;
+                                                                            } else {
+                                                                              if (
+                                                                                func1(data32) < 1
+                                                                              ) {
+                                                                                validate30.errors =
+                                                                                  [
+                                                                                    {
+                                                                                      instancePath:
+                                                                                        instancePath +
+                                                                                        '/breakdown/projectFileNames/' +
+                                                                                        i1,
+                                                                                      schemaPath:
+                                                                                        '#/properties/breakdown/properties/projectFileNames/items/minLength',
+                                                                                      keyword:
+                                                                                        'minLength',
+                                                                                      params: {
+                                                                                        limit: 1,
+                                                                                      },
+                                                                                      message:
+                                                                                        'must NOT have fewer than 1 characters',
+                                                                                    },
+                                                                                  ];
+                                                                                return false;
+                                                                              }
+                                                                            }
+                                                                          } else {
+                                                                            validate30.errors = [
+                                                                              {
+                                                                                instancePath:
+                                                                                  instancePath +
+                                                                                  '/breakdown/projectFileNames/' +
+                                                                                  i1,
+                                                                                schemaPath:
+                                                                                  '#/properties/breakdown/properties/projectFileNames/items/type',
+                                                                                keyword: 'type',
+                                                                                params: {
+                                                                                  type: 'string',
+                                                                                },
+                                                                                message:
+                                                                                  'must be string',
+                                                                              },
+                                                                            ];
+                                                                            return false;
+                                                                          }
+                                                                        }
+                                                                        var valid4 =
+                                                                          _errs68 === errors;
+                                                                        if (!valid4) {
+                                                                          break;
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  } else {
+                                                                    validate30.errors = [
+                                                                      {
+                                                                        instancePath:
+                                                                          instancePath +
+                                                                          '/breakdown/projectFileNames',
+                                                                        schemaPath:
+                                                                          '#/properties/breakdown/properties/projectFileNames/type',
+                                                                        keyword: 'type',
+                                                                        params: { type: 'array' },
+                                                                        message: 'must be array',
+                                                                      },
+                                                                    ];
+                                                                    return false;
+                                                                  }
+                                                                }
+                                                                var valid2 = _errs66 === errors;
+                                                              } else {
+                                                                var valid2 = true;
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
                                             }
                                           }
                                         }
                                       } else {
                                         validate30.errors = [
                                           {
-                                            instancePath: instancePath + '/baselineExecutionId',
-                                            schemaPath: '#/properties/baselineExecutionId/type',
+                                            instancePath: instancePath + '/breakdown',
+                                            schemaPath: '#/properties/breakdown/type',
                                             keyword: 'type',
-                                            params: { type: 'string' },
-                                            message: 'must be string',
+                                            params: { type: 'object' },
+                                            message: 'must be object',
                                           },
                                         ];
                                         return false;
@@ -12462,83 +13428,90 @@ function validate30(
                                     var valid0 = true;
                                   }
                                   if (valid0) {
-                                    if (data.contextWindowTokens !== undefined) {
-                                      let data20 = data.contextWindowTokens;
-                                      const _errs43 = errors;
-                                      if (
-                                        !(
-                                          typeof data20 == 'number' &&
-                                          !(data20 % 1) &&
-                                          !isNaN(data20) &&
-                                          isFinite(data20)
-                                        )
-                                      ) {
-                                        validate30.errors = [
-                                          {
-                                            instancePath: instancePath + '/contextWindowTokens',
-                                            schemaPath: '#/properties/contextWindowTokens/type',
-                                            keyword: 'type',
-                                            params: { type: 'integer' },
-                                            message: 'must be integer',
-                                          },
-                                        ];
-                                        return false;
-                                      }
-                                      if (errors === _errs43) {
-                                        if (typeof data20 == 'number' && isFinite(data20)) {
-                                          if (data20 > 9007199254740991 || isNaN(data20)) {
+                                    if (data.baselineExecutionId !== undefined) {
+                                      let data33 = data.baselineExecutionId;
+                                      const _errs70 = errors;
+                                      if (errors === _errs70) {
+                                        if (typeof data33 === 'string') {
+                                          if (func1(data33) > 128) {
                                             validate30.errors = [
                                               {
-                                                instancePath: instancePath + '/contextWindowTokens',
+                                                instancePath: instancePath + '/baselineExecutionId',
                                                 schemaPath:
-                                                  '#/properties/contextWindowTokens/maximum',
-                                                keyword: 'maximum',
-                                                params: {
-                                                  comparison: '<=',
-                                                  limit: 9007199254740991,
-                                                },
-                                                message: 'must be <= 9007199254740991',
+                                                  '#/properties/baselineExecutionId/maxLength',
+                                                keyword: 'maxLength',
+                                                params: { limit: 128 },
+                                                message: 'must NOT have more than 128 characters',
                                               },
                                             ];
                                             return false;
                                           } else {
-                                            if (data20 <= 0 || isNaN(data20)) {
+                                            if (func1(data33) < 1) {
                                               validate30.errors = [
                                                 {
                                                   instancePath:
-                                                    instancePath + '/contextWindowTokens',
+                                                    instancePath + '/baselineExecutionId',
                                                   schemaPath:
-                                                    '#/properties/contextWindowTokens/exclusiveMinimum',
-                                                  keyword: 'exclusiveMinimum',
-                                                  params: { comparison: '>', limit: 0 },
-                                                  message: 'must be > 0',
+                                                    '#/properties/baselineExecutionId/minLength',
+                                                  keyword: 'minLength',
+                                                  params: { limit: 1 },
+                                                  message: 'must NOT have fewer than 1 characters',
                                                 },
                                               ];
                                               return false;
+                                            } else {
+                                              if (!pattern33.test(data33)) {
+                                                validate30.errors = [
+                                                  {
+                                                    instancePath:
+                                                      instancePath + '/baselineExecutionId',
+                                                    schemaPath:
+                                                      '#/properties/baselineExecutionId/pattern',
+                                                    keyword: 'pattern',
+                                                    params: { pattern: '^[A-Za-z0-9_-]+$' },
+                                                    message:
+                                                      'must match pattern "' +
+                                                      '^[A-Za-z0-9_-]+$' +
+                                                      '"',
+                                                  },
+                                                ];
+                                                return false;
+                                              }
                                             }
                                           }
+                                        } else {
+                                          validate30.errors = [
+                                            {
+                                              instancePath: instancePath + '/baselineExecutionId',
+                                              schemaPath: '#/properties/baselineExecutionId/type',
+                                              keyword: 'type',
+                                              params: { type: 'string' },
+                                              message: 'must be string',
+                                            },
+                                          ];
+                                          return false;
                                         }
                                       }
-                                      var valid0 = _errs43 === errors;
+                                      var valid0 = _errs70 === errors;
                                     } else {
                                       var valid0 = true;
                                     }
                                     if (valid0) {
-                                      if (data.usableInputTokens !== undefined) {
-                                        let data21 = data.usableInputTokens;
-                                        const _errs45 = errors;
+                                      if (data.contextWindowTokens !== undefined) {
+                                        let data34 = data.contextWindowTokens;
+                                        const _errs72 = errors;
                                         if (
                                           !(
-                                            typeof data21 == 'number' &&
-                                            !(data21 % 1) &&
-                                            !isNaN(data21) &&
-                                            isFinite(data21)
+                                            typeof data34 == 'number' &&
+                                            !(data34 % 1) &&
+                                            !isNaN(data34) &&
+                                            isFinite(data34)
                                           )
                                         ) {
                                           validate30.errors = [
                                             {
-                                              instancePath: instancePath + '/usableInputTokens',
-                                              schemaPath: '#/properties/usableInputTokens/type',
+                                              instancePath: instancePath + '/contextWindowTokens',
+                                              schemaPath: '#/properties/contextWindowTokens/type',
                                               keyword: 'type',
                                               params: { type: 'integer' },
                                               message: 'must be integer',
@@ -12546,14 +13519,15 @@ function validate30(
                                           ];
                                           return false;
                                         }
-                                        if (errors === _errs45) {
-                                          if (typeof data21 == 'number' && isFinite(data21)) {
-                                            if (data21 > 9007199254740991 || isNaN(data21)) {
+                                        if (errors === _errs72) {
+                                          if (typeof data34 == 'number' && isFinite(data34)) {
+                                            if (data34 > 9007199254740991 || isNaN(data34)) {
                                               validate30.errors = [
                                                 {
-                                                  instancePath: instancePath + '/usableInputTokens',
+                                                  instancePath:
+                                                    instancePath + '/contextWindowTokens',
                                                   schemaPath:
-                                                    '#/properties/usableInputTokens/maximum',
+                                                    '#/properties/contextWindowTokens/maximum',
                                                   keyword: 'maximum',
                                                   params: {
                                                     comparison: '<=',
@@ -12564,16 +13538,16 @@ function validate30(
                                               ];
                                               return false;
                                             } else {
-                                              if (data21 < 0 || isNaN(data21)) {
+                                              if (data34 <= 0 || isNaN(data34)) {
                                                 validate30.errors = [
                                                   {
                                                     instancePath:
-                                                      instancePath + '/usableInputTokens',
+                                                      instancePath + '/contextWindowTokens',
                                                     schemaPath:
-                                                      '#/properties/usableInputTokens/minimum',
-                                                    keyword: 'minimum',
-                                                    params: { comparison: '>=', limit: 0 },
-                                                    message: 'must be >= 0',
+                                                      '#/properties/contextWindowTokens/exclusiveMinimum',
+                                                    keyword: 'exclusiveMinimum',
+                                                    params: { comparison: '>', limit: 0 },
+                                                    message: 'must be > 0',
                                                   },
                                                 ];
                                                 return false;
@@ -12581,44 +13555,109 @@ function validate30(
                                             }
                                           }
                                         }
-                                        var valid0 = _errs45 === errors;
+                                        var valid0 = _errs72 === errors;
                                       } else {
                                         var valid0 = true;
                                       }
                                       if (valid0) {
-                                        if (data.utilization !== undefined) {
-                                          let data22 = data.utilization;
-                                          const _errs47 = errors;
-                                          if (errors === _errs47) {
-                                            if (typeof data22 == 'number' && isFinite(data22)) {
-                                              if (data22 < 0 || isNaN(data22)) {
+                                        if (data.usableInputTokens !== undefined) {
+                                          let data35 = data.usableInputTokens;
+                                          const _errs74 = errors;
+                                          if (
+                                            !(
+                                              typeof data35 == 'number' &&
+                                              !(data35 % 1) &&
+                                              !isNaN(data35) &&
+                                              isFinite(data35)
+                                            )
+                                          ) {
+                                            validate30.errors = [
+                                              {
+                                                instancePath: instancePath + '/usableInputTokens',
+                                                schemaPath: '#/properties/usableInputTokens/type',
+                                                keyword: 'type',
+                                                params: { type: 'integer' },
+                                                message: 'must be integer',
+                                              },
+                                            ];
+                                            return false;
+                                          }
+                                          if (errors === _errs74) {
+                                            if (typeof data35 == 'number' && isFinite(data35)) {
+                                              if (data35 > 9007199254740991 || isNaN(data35)) {
+                                                validate30.errors = [
+                                                  {
+                                                    instancePath:
+                                                      instancePath + '/usableInputTokens',
+                                                    schemaPath:
+                                                      '#/properties/usableInputTokens/maximum',
+                                                    keyword: 'maximum',
+                                                    params: {
+                                                      comparison: '<=',
+                                                      limit: 9007199254740991,
+                                                    },
+                                                    message: 'must be <= 9007199254740991',
+                                                  },
+                                                ];
+                                                return false;
+                                              } else {
+                                                if (data35 < 0 || isNaN(data35)) {
+                                                  validate30.errors = [
+                                                    {
+                                                      instancePath:
+                                                        instancePath + '/usableInputTokens',
+                                                      schemaPath:
+                                                        '#/properties/usableInputTokens/minimum',
+                                                      keyword: 'minimum',
+                                                      params: { comparison: '>=', limit: 0 },
+                                                      message: 'must be >= 0',
+                                                    },
+                                                  ];
+                                                  return false;
+                                                }
+                                              }
+                                            }
+                                          }
+                                          var valid0 = _errs74 === errors;
+                                        } else {
+                                          var valid0 = true;
+                                        }
+                                        if (valid0) {
+                                          if (data.utilization !== undefined) {
+                                            let data36 = data.utilization;
+                                            const _errs76 = errors;
+                                            if (errors === _errs76) {
+                                              if (typeof data36 == 'number' && isFinite(data36)) {
+                                                if (data36 < 0 || isNaN(data36)) {
+                                                  validate30.errors = [
+                                                    {
+                                                      instancePath: instancePath + '/utilization',
+                                                      schemaPath:
+                                                        '#/properties/utilization/minimum',
+                                                      keyword: 'minimum',
+                                                      params: { comparison: '>=', limit: 0 },
+                                                      message: 'must be >= 0',
+                                                    },
+                                                  ];
+                                                  return false;
+                                                }
+                                              } else {
                                                 validate30.errors = [
                                                   {
                                                     instancePath: instancePath + '/utilization',
-                                                    schemaPath: '#/properties/utilization/minimum',
-                                                    keyword: 'minimum',
-                                                    params: { comparison: '>=', limit: 0 },
-                                                    message: 'must be >= 0',
+                                                    schemaPath: '#/properties/utilization/type',
+                                                    keyword: 'type',
+                                                    params: { type: 'number' },
+                                                    message: 'must be number',
                                                   },
                                                 ];
                                                 return false;
                                               }
-                                            } else {
-                                              validate30.errors = [
-                                                {
-                                                  instancePath: instancePath + '/utilization',
-                                                  schemaPath: '#/properties/utilization/type',
-                                                  keyword: 'type',
-                                                  params: { type: 'number' },
-                                                  message: 'must be number',
-                                                },
-                                              ];
-                                              return false;
                                             }
+                                            var valid0 = _errs76 === errors;
+                                          } else {
+                                            var valid0 = true;
                                           }
-                                          var valid0 = _errs47 === errors;
-                                        } else {
-                                          var valid0 = true;
                                         }
                                       }
                                     }
@@ -304578,7 +305617,7 @@ function validate303(
       } else {
         const _errs1 = errors;
         for (const key0 in data) {
-          if (!(key0 === 'storeId' || key0 === 'executionId')) {
+          if (!(key0 === 'storeId' || key0 === 'executionId' || key0 === 'includeBreakdown')) {
             validate303.errors = [
               {
                 instancePath,
@@ -304713,6 +305752,39 @@ function validate303(
               var valid0 = _errs4 === errors;
             } else {
               var valid0 = true;
+            }
+            if (valid0) {
+              if (data.includeBreakdown !== undefined) {
+                let data2 = data.includeBreakdown;
+                const _errs6 = errors;
+                if (typeof data2 !== 'string') {
+                  validate303.errors = [
+                    {
+                      instancePath: instancePath + '/includeBreakdown',
+                      schemaPath: '#/properties/includeBreakdown/type',
+                      keyword: 'type',
+                      params: { type: 'string' },
+                      message: 'must be string',
+                    },
+                  ];
+                  return false;
+                }
+                if (data2 !== 'true') {
+                  validate303.errors = [
+                    {
+                      instancePath: instancePath + '/includeBreakdown',
+                      schemaPath: '#/properties/includeBreakdown/const',
+                      keyword: 'const',
+                      params: { allowedValue: 'true' },
+                      message: 'must be equal to constant',
+                    },
+                  ];
+                  return false;
+                }
+                var valid0 = _errs6 === errors;
+              } else {
+                var valid0 = true;
+              }
             }
           }
         }

@@ -1,5 +1,35 @@
-import type { Json, ModelMessage, ModelRequest } from '@kite-ai/ai';
+import { createHash } from 'node:crypto';
+import type { Json, ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
 import { canonicalJson } from './json';
+
+type CountTokenChunk = (text: string) => number;
+let tokenizer: CountTokenChunk | undefined;
+
+function countTokenChunk(text: string) {
+  // Keep vocabulary initialization off the startup path and out of capacity-only reads.
+  tokenizer ??= (
+    require('gpt-tokenizer/encoding/cl100k_base') as typeof import('gpt-tokenizer/encoding/cl100k_base')
+  ).countTokens;
+  return tokenizer(text);
+}
+
+/** A bounded Runtime-local cache of numeric counts, keyed without retaining input text. */
+export function createContextObservationCounter(): CountTokenChunk {
+  const counts = new Map<string, number>();
+  return (text) => {
+    const key = createHash('sha256').update(text, 'utf16le').digest('base64url');
+    const previous = counts.get(key);
+    if (previous !== undefined) {
+      counts.delete(key);
+      counts.set(key, previous);
+      return previous;
+    }
+    const count = countTokenChunk(text);
+    if (counts.size === 4096) counts.delete(counts.keys().next().value!);
+    counts.set(key, count);
+    return count;
+  };
+}
 
 /** A measured original input, supplied only after its route and scope have been verified. */
 export interface ContextTokenBaseline {
@@ -20,9 +50,11 @@ export interface ContextTokenProjection {
 export function projectModelContext(
   request: Pick<ModelRequest, 'modelId' | 'messages' | 'tools'>,
   baseline?: ContextTokenBaseline,
+  countChunk?: CountTokenChunk,
 ): ContextTokenProjection {
   const fallback = (): ContextTokenProjection => {
-    const tokens = estimateModelContext(request).estimate.totalInputTokens;
+    const tokens = estimateModelContext(request, undefined, undefined, countChunk).estimate
+      .totalInputTokens;
     return {
       source: 'local_estimate',
       measuredInputTokens: 0,
@@ -61,7 +93,12 @@ export function projectModelContext(
   }
   // Deletions, edits, rewinds and compaction cannot inherit the old measured count.
   if (matched !== baseline.request.messages.length) return fallback();
-  const estimated = estimateModelContext({ messages: added, tools: [] }).estimate.totalInputTokens;
+  const estimated = estimateModelContext(
+    { messages: added, tools: [] },
+    undefined,
+    undefined,
+    countChunk,
+  ).estimate.totalInputTokens;
   const total = baseline.inputTokens + estimated;
   if (!Number.isSafeInteger(total)) return fallback();
   return {
@@ -88,6 +125,98 @@ export interface ModelContextEstimate {
   providerSafetyMarginTokens: number;
   usableInputTokens?: number;
   utilization?: number;
+}
+
+/** Local token accounting by the provenance recorded with the selected request. */
+export function estimateContextBreakdown(
+  request: Pick<ModelRequest, 'messages' | 'tools'>,
+  sourceIds: ReadonlySet<string>,
+  toolBindings: readonly { id: string; definitionVersion: string; extensionId: string }[],
+  workspaceId: string,
+  publicToolOrder = false,
+  countChunk?: CountTokenChunk,
+) {
+  type Group =
+    | 'mcpTools'
+    | 'systemTools'
+    | 'systemPrompt'
+    | 'skills'
+    | 'messages'
+    | 'projectFiles'
+    | 'other';
+  const groups: Record<Group, { messages: ModelMessage[]; tools: ModelTool[] }> = {
+    mcpTools: { messages: [], tools: [] },
+    systemTools: { messages: [], tools: [] },
+    systemPrompt: { messages: [], tools: [] },
+    skills: { messages: [], tools: [] },
+    messages: { messages: [], tools: [] },
+    projectFiles: { messages: [], tools: [] },
+    other: { messages: [], tools: [] },
+  };
+  const projectPrefix = `project:${workspaceId}:`;
+  const projectFiles = new Set<string>();
+  for (const message of request.messages) {
+    const ids = message.sourceIds ?? [];
+    const id = ids.length === 1 && sourceIds.has(ids[0]!) ? ids[0] : undefined;
+    if (id?.startsWith(projectPrefix) && id.length > projectPrefix.length) {
+      groups.projectFiles.messages.push(message);
+      projectFiles.add(id.slice(projectPrefix.length));
+    } else if (
+      id === 'skills.catalogue' ||
+      id?.startsWith('skill.body:') ||
+      id?.startsWith('skill.resource:')
+    ) {
+      groups.skills.messages.push(message);
+    } else if (message.role === 'system') {
+      groups.systemPrompt.messages.push(message);
+    } else if (ids.length > 0 && ids.every((source) => sourceIds.has(source))) {
+      groups.other.messages.push(message);
+    } else {
+      groups.messages.messages.push(message);
+    }
+  }
+  const remotePrefix = 'builtin.mcp.remote.';
+  const bindingById = new Map(toolBindings.map((binding) => [binding.id, binding]));
+  // The public projection preserves order but may omit hidden definitions. Pair
+  // aliases by position only when every sealed definition was presented.
+  const sameOrder =
+    publicToolOrder &&
+    request.tools.length === toolBindings.length &&
+    request.tools.every(
+      (tool, index) => tool.definitionVersion === toolBindings[index]?.definitionVersion,
+    );
+  const onlySystemTools =
+    toolBindings.length > 0 &&
+    toolBindings.every((binding) => !binding.extensionId.startsWith(remotePrefix));
+  const mcpToolNames: string[] = [];
+  for (const [index, tool] of request.tools.entries()) {
+    const bound = sameOrder ? toolBindings[index] : bindingById.get(tool.id);
+    const binding = bound?.definitionVersion === tool.definitionVersion ? bound : undefined;
+    if (binding?.extensionId.startsWith(remotePrefix)) {
+      const server = binding.extensionId.slice(remotePrefix.length);
+      const namePrefix = `mcp.${server}.`;
+      groups.mcpTools.tools.push(tool);
+      if (binding.id.startsWith(namePrefix) && binding.id.length > namePrefix.length)
+        mcpToolNames.push(binding.id.slice(namePrefix.length));
+    } else {
+      groups[binding || onlySystemTools ? 'systemTools' : 'other'].tools.push(tool);
+    }
+  }
+  const count = (group: keyof typeof groups) =>
+    estimateModelContext(groups[group], undefined, undefined, countChunk).estimate.totalInputTokens;
+  return {
+    mcpTools: count('mcpTools'),
+    systemTools: count('systemTools'),
+    systemPrompt: count('systemPrompt'),
+    skills: count('skills'),
+    messages: count('messages'),
+    projectFiles: count('projectFiles'),
+    other: count('other'),
+    mcpToolCount: groups.mcpTools.tools.length,
+    mcpToolNames: mcpToolNames.slice(0, 100),
+    projectFileCount: projectFiles.size,
+    projectFileNames: [...projectFiles].slice(0, 100),
+  };
 }
 const positive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
@@ -147,10 +276,8 @@ export function estimateModelContext(
   request: Pick<ModelRequest, 'messages' | 'tools'>,
   capabilities: { contextWindowTokens?: unknown; maxOutputTokens?: unknown } = {},
   requestMaxOutputTokens?: number,
+  countChunk = countTokenChunk,
 ): ModelContextEstimate {
-  // Preserve the original lazy vocabulary: ordinary startup does not initialize it.
-  const { countTokens } =
-    require('gpt-tokenizer/encoding/cl100k_base') as typeof import('gpt-tokenizer/encoding/cl100k_base');
   // BPE on one multi-megabyte word can grow quadratically. Display accounting
   // includes every character, but bounds each tokenizer input. Counts at long
   // chunk seams are approximate; short strings retain the original tokenization.
@@ -165,7 +292,7 @@ export function estimateModelContext(
       const chunk = text.slice(start, end);
       let count = counts.get(chunk);
       if (count === undefined) {
-        count = countTokens(chunk);
+        count = countChunk(chunk);
         if (counts.size === 128) counts.delete(counts.keys().next().value!);
         counts.set(chunk, count);
       }

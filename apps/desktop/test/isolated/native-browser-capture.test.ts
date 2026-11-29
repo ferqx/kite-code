@@ -1660,7 +1660,7 @@ test('Main routes only the pending native popup Escape sequence and restores ord
 });
 
 test.skipIf(process.platform !== 'win32')(
-  'Windows paints the seam and grip with the accepted page geometry without adding an input surface',
+  'Windows keeps a single full-height highlighted seam aligned to the accepted page geometry',
   async () => {
     const f = fixture();
     f.state.phase = 'human';
@@ -1710,16 +1710,15 @@ test.skipIf(process.platform !== 'win32')(
       );
     try {
       await f.show(bounds, layout);
-      const [seam, grip] = decorations();
-      expect(decorations()).toHaveLength(2);
+      const [seam] = decorations();
+      expect(decorations()).toHaveLength(1);
       expect(seam!.visible).toBe(true);
       expect(seam!.bounds).toEqual({ x: 600, y: 38, width: 1, height: 1156 });
-      expect(grip!.bounds.x).toBe(599);
-      expect(grip!.visible).toBe(true);
       expect(seam!.radiusWrites).toEqual([]); // Tiny native strips must not be clipped away.
       const retired = f.layoutRequest('page', bounds, layout);
       const nextLayout = {
         ...layout,
+        frame: { ...layout.frame!, width: 3, color: [38, 132, 237, 1] as const },
         groups: [
           {
             ...layout.groups[0]!,
@@ -1734,15 +1733,15 @@ test.skipIf(process.platform !== 'win32')(
         f.sync(f.layoutRequest('page', { ...bounds, x: 551, width: 1048 }, nextLayout)),
       ).toMatchObject({ ok: true });
       expect(Math.abs(f.view.bounds.x - 551)).toBeLessThanOrEqual(1);
-      expect([seam!.bounds.x, grip!.bounds.x]).toEqual([f.view.bounds.x - 1, f.view.bounds.x - 2]);
-      const accepted = [seam!.bounds.x, grip!.bounds.x, f.view.bounds.x];
+      expect(seam!.bounds).toEqual({ x: f.view.bounds.x - 3, y: 38, width: 3, height: 1156 });
+      expect(seam!.backgrounds.at(-1)).toBe('rgba(38,132,237,1)');
+      const accepted = [seam!.bounds.x, f.view.bounds.x];
       f.sync(retired);
-      expect([seam!.bounds.x, grip!.bounds.x, f.view.bounds.x]).toEqual(accepted);
+      expect([seam!.bounds.x, f.view.bounds.x]).toEqual(accepted);
       f.contentSize[0] = 1800;
       f.window.emit('resize');
-      expect(f.view.bounds.x - seam!.bounds.x).toBeGreaterThanOrEqual(1);
-      expect(f.view.bounds.x - seam!.bounds.x).toBeLessThanOrEqual(2);
-      expect(grip!.bounds.x).toBe(seam!.bounds.x - 1);
+      expect(f.view.bounds.x - seam!.bounds.x).toBeGreaterThanOrEqual(3);
+      expect(f.view.bounds.x - seam!.bounds.x).toBeLessThanOrEqual(4);
       expect(views).toHaveLength(1);
       expect(f.contents.loads).toBe(1);
       expect(f.contents.captureCalls).toBe(0);

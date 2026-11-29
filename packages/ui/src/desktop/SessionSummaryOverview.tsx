@@ -1,0 +1,182 @@
+import {
+  ComputerIcon,
+  FileDiffIcon,
+  Folder01Icon,
+  GitBranchIcon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { type ContextUsage, describeContextUsage, formatContextPercentage } from './context-usage';
+import { formatTokenQuantity } from './token-quantity';
+
+const tokenGroups = [
+  ['mcpTools', 'MCP 工具'],
+  ['systemTools', '系统工具'],
+  ['systemPrompt', '系统提示词'],
+  ['skills', '技能'],
+  ['messages', '会话消息'],
+  ['projectFiles', '项目指令文件'],
+  ['other', '其他上下文'],
+] as const;
+
+function ContextItems({
+  label,
+  count,
+  names,
+}: {
+  label: string;
+  count: number;
+  names: readonly string[];
+}) {
+  if (!names.length)
+    return (
+      <span title={`${label} · ${count}`}>
+        {label} · {count}
+      </span>
+    );
+  return (
+    <details className="summary-context-items">
+      <summary title={`${label} · ${count}`}>
+        {label} · {count}
+      </summary>
+      <ul>
+        {names.map((name, index) => (
+          <li key={`${index}-${name}`} title={name}>
+            {name}
+          </li>
+        ))}
+      </ul>
+      {count > names.length && (
+        <div className="summary-detail-overflow">已列出 {names.length} 项</div>
+      )}
+    </details>
+  );
+}
+
+/** Read-only session facts supplied by the same authorized readers as the composer and Git tab. */
+export function SessionSummaryOverview({
+  environment,
+  context,
+  contextPending,
+  changes,
+  changesError,
+  onOpenChanges,
+}: {
+  environment?: { location?: string; project?: string; path?: string; branch?: string };
+  context?: ContextUsage;
+  contextPending?: boolean;
+  changes?: { repository: boolean; count?: number; truncated: boolean };
+  changesError?: boolean;
+  onOpenChanges?: () => void;
+}) {
+  const ChangeRow = onOpenChanges ? 'button' : 'div';
+  const usage = describeContextUsage(context);
+  const { capacity, meterValue } = usage;
+  const breakdown = context?.breakdown;
+  return (
+    <div className="session-summary-overview">
+      {environment && (
+        <section className="summary-overview-section">
+          <h3>环境</h3>
+          <ul className="summary-environment-rows">
+            {environment.location && (
+              <li>
+                <HugeiconsIcon icon={ComputerIcon} aria-hidden="true" />
+                <span>{environment.location}</span>
+              </li>
+            )}
+            {environment.project && (
+              <li>
+                <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
+                <span
+                  title={
+                    environment.path
+                      ? `${environment.project} · ${environment.path}`
+                      : environment.project
+                  }
+                >
+                  {environment.project}
+                  {environment.path && (
+                    <span className="summary-secondary"> · {environment.path}</span>
+                  )}
+                </span>
+              </li>
+            )}
+            {environment.branch && (
+              <li>
+                <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
+                <span title={environment.branch}>{environment.branch}</span>
+              </li>
+            )}
+          </ul>
+        </section>
+      )}
+      <section className="summary-overview-section" aria-busy={contextPending || undefined}>
+        <h3>上下文</h3>
+        <div className="summary-context-total">
+          <strong>{usage.label}</strong>
+          <span className="summary-secondary" title={usage.exactTokens}>
+            {usage.details}
+          </span>
+        </div>
+        <div className="summary-context-meter">
+          {meterValue !== undefined && (
+            <meter
+              aria-label="上下文占用"
+              aria-valuetext={usage.percentage}
+              min={0}
+              max={capacity}
+              value={meterValue}
+            />
+          )}
+        </div>
+        <dl className="summary-context-tokens">
+          {tokenGroups.map(([key, label]) => {
+            const tokens = breakdown?.[key];
+            const percentage =
+              tokens === undefined || capacity === undefined
+                ? undefined
+                : formatContextPercentage(tokens / capacity);
+            return (
+              <div key={key} data-kind={key}>
+                <dt>
+                  {key === 'mcpTools' && breakdown?.mcpToolCount ? (
+                    <ContextItems
+                      label={label}
+                      count={breakdown.mcpToolCount}
+                      names={breakdown.mcpToolNames}
+                    />
+                  ) : (
+                    <span title={label}>{label}</span>
+                  )}
+                </dt>
+                <dd title={tokens === undefined ? undefined : `${tokens} tokens`}>
+                  {tokens === undefined ? '—' : formatTokenQuantity(tokens)}
+                </dd>
+                <dd title={percentage}>{percentage ?? '—'}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      </section>
+      {changes?.repository && changes.count !== undefined && (
+        <section className="summary-overview-section">
+          <h3>变更</h3>
+          <ChangeRow
+            className="summary-change-row"
+            type={onOpenChanges ? 'button' : undefined}
+            onClick={onOpenChanges}
+          >
+            <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
+            <span className={changes.count ? undefined : 'summary-secondary'}>
+              {changesError
+                ? '变更待核实'
+                : changes.count > 0
+                  ? `${changes.count}${changes.truncated ? '+' : ''} 个变更文件`
+                  : '暂无变更'}
+            </span>
+          </ChangeRow>
+        </section>
+      )}
+    </div>
+  );
+}

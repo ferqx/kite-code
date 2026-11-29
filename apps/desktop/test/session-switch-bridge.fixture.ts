@@ -28,6 +28,7 @@ export function sessionSwitchBridge(
     readTurns?: Map<string, string>;
     cacheMetrics?: boolean;
     contextUsage?: boolean;
+    workspaceGit?: boolean;
     initialSelection?: boolean;
     holdDraft?: boolean;
     worktreeNavigation?: boolean;
@@ -181,6 +182,17 @@ export function sessionSwitchBridge(
               workspaceId: options.worktreeNavigation && selected === 'b' ? 'worktree' : 'w',
             },
             ...(unavailableWorkspaces.has(selected) ? { workspaceUnavailable: true } : {}),
+            ...(options.workspaceGit
+              ? {
+                  workspaceGit: {
+                    repository: true,
+                    branch: `branch-${selected}`,
+                    executionRootUri: `file:///checkout-${selected}`,
+                    executionRootRevision: selected,
+                    truncated: false,
+                  },
+                }
+              : {}),
             runs: [run()],
             executions: [],
             interactions: [],

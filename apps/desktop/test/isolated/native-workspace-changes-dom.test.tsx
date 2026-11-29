@@ -11,6 +11,7 @@ import type {
 } from '../../src/native-bridge';
 import {
   NativeWorkspaceChanges,
+  useNativeWorkspaceChangeObservation,
   type WorkspaceChangeSelection,
 } from '../../src/native-workspace-changes';
 import type {
@@ -29,7 +30,10 @@ function change(index: number, path = `src/${index}.txt`): NativeWorkspaceChange
   };
 }
 
-async function fixture(entries = Array.from({ length: 65 }, (_, index) => change(index))) {
+async function fixture(
+  entries = Array.from({ length: 65 }, (_, index) => change(index)),
+  shared = false,
+) {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
     pretendToBeVisual: true,
@@ -58,6 +62,7 @@ async function fixture(entries = Array.from({ length: 65 }, (_, index) => change
     sessionId: 'one',
     viewSelection: 1,
     repositoryIdentity: 'repository-a',
+    rootRevision: '0',
     listMode: 'normal' as 'normal' | 'held' | 'failure' | 'nonrepo' | 'mismatch' | 'filters',
     detailMode: 'normal' as 'normal' | 'held' | 'failure' | 'mismatch',
     detailReason: undefined as NativeWorkspaceChangeDetail['reason'],
@@ -66,6 +71,7 @@ async function fixture(entries = Array.from({ length: 65 }, (_, index) => change
     detailTruncated: false,
     refreshKey: '',
     detailVersion: '',
+    showSummary: false,
   };
   const bridge: NativeBridge = {
     watch: (listener) => {
@@ -91,6 +97,8 @@ async function fixture(entries = Array.from({ length: 65 }, (_, index) => change
           },
           repository: state.listMode !== 'nonrepo',
           repositoryIdentity: state.repositoryIdentity,
+          executionRootUri: 'file:///repo',
+          executionRootRevision: state.rootRevision,
           truncated: state.truncated,
           entries: state.listMode === 'nonrepo' ? [] : state.entries,
         };
@@ -126,20 +134,21 @@ async function fixture(entries = Array.from({ length: 65 }, (_, index) => change
     });
   }
   async function render(visible = true, wait = true) {
+    const selection = {
+      storeId: 'store',
+      viewGeneration: 1,
+      viewSelection: state.viewSelection,
+      session: { id: state.sessionId, workspaceId: 'w' },
+    } as NativeSelection;
     await act(async () => {
       root.render(
-        visible ? (
+        shared ? (
+          <SharedChanges selection={selection} showTab={visible} showSummary={state.showSummary} />
+        ) : visible ? (
           <NativeWorkspaceChanges
             bridge={bridge}
             generation={1}
-            selection={
-              {
-                storeId: 'store',
-                viewGeneration: 1,
-                viewSelection: state.viewSelection,
-                session: { id: state.sessionId, workspaceId: 'w' },
-              } as NativeSelection
-            }
+            selection={selection}
             refreshKey={state.refreshKey}
             fileSelection={fileSelection}
           />
@@ -147,6 +156,36 @@ async function fixture(entries = Array.from({ length: 65 }, (_, index) => change
       );
     });
     if (wait) await settle();
+  }
+  function SharedChanges({
+    selection,
+    showTab,
+    showSummary,
+  }: {
+    selection: NativeSelection;
+    showTab: boolean;
+    showSummary: boolean;
+  }) {
+    const observation = useNativeWorkspaceChangeObservation({
+      bridge,
+      generation: 1,
+      selection,
+      enabled: showTab,
+      verifiedRoot: { executionRootUri: 'file:///repo', executionRootRevision: state.rootRevision },
+    });
+    return (
+      <>
+        {showSummary && <output>1 个变更文件</output>}
+        {showTab && (
+          <NativeWorkspaceChanges
+            bridge={bridge}
+            generation={1}
+            selection={selection}
+            observation={observation}
+          />
+        )}
+      </>
+    );
   }
   async function clickButton(text: string) {
     await act(async () => {
@@ -238,6 +277,51 @@ async function fixture(entries = Array.from({ length: 65 }, (_, index) => change
 function requestCount(requests: NativeRequest[], method: NativeRequest['method']) {
   return requests.filter((item) => item.method === method).length;
 }
+
+test('the changes tab releases its scoped list while the project count remains visible', async () => {
+  const f = await fixture([change(0)], true);
+  try {
+    f.state.showSummary = true;
+    await f.render(false);
+    expect(f.host.textContent).toContain('1 个变更文件');
+    expect(requestCount(f.requests, 'workspaceChanges.list')).toBe(0);
+    await f.render(true);
+    expect(f.host.querySelector('[data-change-id="change-0"]')).not.toBeNull();
+    expect(requestCount(f.requests, 'workspaceChanges.list')).toBe(1);
+    expect(requestCount(f.requests, 'workspaceChanges.close')).toBe(0);
+    await f.render(false);
+    expect(requestCount(f.requests, 'workspaceChanges.close')).toBe(1);
+    expect(f.host.textContent).toContain('1 个变更文件');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('reopening shows the last tree during verification only for the same execution root revision', async () => {
+  const f = await fixture([change(0)], true);
+  try {
+    await f.render();
+    await f.render(false);
+    f.state.listMode = 'held';
+    f.state.entries = [change(1)];
+    await f.render();
+    expect(f.host.querySelector('[data-change-id="change-0"]') !== null).toBe(true);
+    await f.select(0);
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(0);
+    await act(async () => f.heldLists.shift()!());
+    expect(f.host.querySelector('[data-change-id="change-1"]') !== null).toBe(true);
+
+    await f.render(false);
+    f.state.rootRevision = '1';
+    f.state.entries = [change(2)];
+    await f.render();
+    expect(f.host.querySelector('[data-change-id="change-1"]') !== null).toBe(false);
+    await act(async () => f.heldLists.shift()!());
+    expect(f.host.querySelector('[data-change-id="change-2"]') !== null).toBe(true);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test('reopening changes revalidates the selected path and uses only an ID from the new list', async () => {
   const f = await fixture([change(0)]);

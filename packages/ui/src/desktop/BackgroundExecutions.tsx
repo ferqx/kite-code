@@ -2,7 +2,6 @@ import { ArrowRight01Icon, BotIcon, StopIcon, Tick02Icon } from '@hugeicons/core
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
-import { ScrollArea } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
 import { useDesktopDiagnostics } from './diagnostics';
 import { Button } from './ui';
@@ -43,6 +42,7 @@ export interface BackgroundExecutionsProps {
   readonly stale?: boolean;
   readonly busy?: boolean;
   readonly currentOnly?: boolean;
+  readonly overview?: ReactNode;
   readonly plan?: ReactNode;
   readonly references?: ReactNode;
   readonly stoppingExecutionId?: string;
@@ -62,6 +62,7 @@ export function BackgroundExecutions({
   stale,
   busy = false,
   currentOnly,
+  overview,
   plan,
   references,
   stoppingExecutionId,
@@ -82,9 +83,10 @@ export function BackgroundExecutions({
         className="background-executions environment-information"
         id={id}
         data-stale={stale || undefined}
-        aria-label="环境信息"
+        aria-label="会话摘要"
         aria-busy={busy || subagentDetails?.loading || undefined}
       >
+        {overview}
         {diagnostics && stale && <p className="background-stale">上次状态 · 待核实</p>}
         <ExecutionGroup
           label="后台 Shell"
@@ -184,110 +186,108 @@ function ExecutionGroup({
       aria-busy={busy || subagentDetails?.loading || undefined}
     >
       <h3>{label}</h3>
-      <ScrollArea className="environment-list-scroll" fade="y" nativeScrollbars>
-        <ul>
-          {executions.map((execution) => {
-            const childSessionId = subagentDetails?.sessionIdsByExecutionId.get(
-              execution.executionId,
-            );
-            const name =
-              execution.displayName ??
-              (diagnostics && execution.kind !== 'shell'
-                ? execution.executionId
-                : kindLabel(execution.kind));
-            const status = execution.activity ?? statusLabel(execution.status);
-            const stopping = stoppingExecutionId === execution.executionId;
-            const childIcon =
-              execution.kind === 'subagent' ? (
-                execution.childAgentIdentity ? (
-                  <ChildAgentIcon identity={execution.childAgentIdentity} />
-                ) : (
-                  <HugeiconsIcon icon={BotIcon} aria-hidden="true" />
-                )
-              ) : null;
-            const row = (
-              <>
-                <span className="background-execution-identity">
-                  {childIcon}
-                  {execution.kind === 'shell' ||
-                  childSessionId ||
-                  execution.displayName ||
-                  !diagnostics ? (
-                    <span
-                      className="background-execution-name"
-                      title={childSessionId ? undefined : name}
-                    >
-                      {name}
-                    </span>
-                  ) : (
-                    <code title={name}>{name}</code>
-                  )}
-                </span>
-                {(execution.kind === 'subagent' ||
-                  (execution.continued && execution.status !== 'running')) && (
-                  <span className="background-execution-status" title={status}>
-                    {execution.status === 'completed' && (
-                      <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
-                    )}
-                    {execution.status === 'running' && (
-                      <span className="background-execution-running" aria-hidden="true" />
-                    )}
-                    {status}
+      <ul>
+        {executions.map((execution) => {
+          const childSessionId = subagentDetails?.sessionIdsByExecutionId.get(
+            execution.executionId,
+          );
+          const name =
+            execution.displayName ??
+            (diagnostics && execution.kind !== 'shell'
+              ? execution.executionId
+              : kindLabel(execution.kind));
+          const status = execution.activity ?? statusLabel(execution.status);
+          const stopping = stoppingExecutionId === execution.executionId;
+          const childIcon =
+            execution.kind === 'subagent' ? (
+              execution.childAgentIdentity ? (
+                <ChildAgentIcon identity={execution.childAgentIdentity} />
+              ) : (
+                <HugeiconsIcon icon={BotIcon} aria-hidden="true" />
+              )
+            ) : null;
+          const row = (
+            <>
+              <span className="background-execution-identity">
+                {childIcon}
+                {execution.kind === 'shell' ||
+                childSessionId ||
+                execution.displayName ||
+                !diagnostics ? (
+                  <span
+                    className="background-execution-name"
+                    title={childSessionId ? undefined : name}
+                  >
+                    {name}
                   </span>
-                )}
-              </>
-            );
-            return (
-              <li
-                key={execution.childAgentIdentity ?? execution.executionId}
-                data-execution-id={execution.executionId}
-              >
-                {childSessionId ? (
-                  <Button
-                    variant="ghost"
-                    type="button"
-                    className="background-execution-detail background-execution-row"
-                    title={name}
-                    aria-label={`查看子 Agent 详情：${name}`}
-                    aria-description={status}
-                    onClick={() => subagentDetails?.onOpen(childSessionId, execution.executionId)}
-                  >
-                    {row}
-                    <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
-                  </Button>
                 ) : (
-                  <span className="background-execution-row">{row}</span>
+                  <code title={name}>{name}</code>
                 )}
-                {onStop && execution.status === 'running' && execution.canStop !== false && (
-                  <Button
-                    className="background-execution-stop"
-                    variant="ghost"
-                    size="icon-xs"
-                    readOnly={stopReadOnly}
-                    disabled={stopping}
-                    aria-busy={stopping || undefined}
-                    aria-label={stopping ? '停止中' : '停止'}
-                    aria-description={name}
-                    title={stopping ? '停止中' : `停止 ${name}`}
-                    onClick={() => onStop(execution)}
-                  >
-                    {stopping ? (
-                      <Spinner aria-hidden="true" />
-                    ) : (
-                      <HugeiconsIcon
-                        icon={StopIcon}
-                        fill="currentColor"
-                        strokeWidth={0}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </ScrollArea>
+              </span>
+              {(execution.kind === 'subagent' ||
+                (execution.continued && execution.status !== 'running')) && (
+                <span className="background-execution-status" title={status}>
+                  {execution.status === 'completed' && (
+                    <HugeiconsIcon icon={Tick02Icon} aria-hidden="true" />
+                  )}
+                  {execution.status === 'running' && (
+                    <span className="background-execution-running" aria-hidden="true" />
+                  )}
+                  {status}
+                </span>
+              )}
+            </>
+          );
+          return (
+            <li
+              key={execution.childAgentIdentity ?? execution.executionId}
+              data-execution-id={execution.executionId}
+            >
+              {childSessionId ? (
+                <Button
+                  variant="ghost"
+                  type="button"
+                  className="background-execution-detail background-execution-row"
+                  title={name}
+                  aria-label={`查看子 Agent 详情：${name}`}
+                  aria-description={status}
+                  onClick={() => subagentDetails?.onOpen(childSessionId, execution.executionId)}
+                >
+                  {row}
+                  <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
+                </Button>
+              ) : (
+                <span className="background-execution-row">{row}</span>
+              )}
+              {onStop && execution.status === 'running' && execution.canStop !== false && (
+                <Button
+                  className="background-execution-stop"
+                  variant="ghost"
+                  size="icon-xs"
+                  readOnly={stopReadOnly}
+                  disabled={stopping}
+                  aria-busy={stopping || undefined}
+                  aria-label={stopping ? '停止中' : '停止'}
+                  aria-description={name}
+                  title={stopping ? '停止中' : `停止 ${name}`}
+                  onClick={() => onStop(execution)}
+                >
+                  {stopping ? (
+                    <Spinner aria-hidden="true" />
+                  ) : (
+                    <HugeiconsIcon
+                      icon={StopIcon}
+                      fill="currentColor"
+                      strokeWidth={0}
+                      aria-hidden="true"
+                    />
+                  )}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

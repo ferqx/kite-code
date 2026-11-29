@@ -627,13 +627,19 @@ test('the title toggle and sidebar state change in the panel animation frame wit
   }
 });
 
-test('environment only auto-opens with enough right gutter, keeps late content stable and respects manual toggles', async () => {
+test('the summary uses the undivided main width to dock and respects manual toggles', async () => {
   const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
-  let width = 1560;
+  let width = 1140;
   dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
-    return this.classList.contains('session-view')
-      ? new dom.window.DOMRect(0, 0, width, 800)
-      : originalRect.call(this);
+    if (this.classList.contains('client-main-panel'))
+      return new dom.window.DOMRect(0, 0, width, 800);
+    if (this.classList.contains('session-view')) {
+      const panel = this.closest<HTMLElement>('.client-main-panel')!;
+      const docked = panel.dataset.environmentMode === 'docked';
+      const summaryWidth = Number.parseFloat(panel.style.getPropertyValue('--environment-width'));
+      return new dom.window.DOMRect(0, 48, width - (docked ? summaryWidth : 0), 752);
+    }
+    return originalRect.call(this);
   };
   const card = (text: string) => <aside className="environment-information">{text}</aside>;
   const sessionView = () => document.querySelector<HTMLElement>('.session-view')!;
@@ -651,48 +657,98 @@ test('environment only auto-opens with enough right gutter, keeps late content s
   };
   try {
     await render({ environmentInformation: card('') });
-    expect(sessionView().classList.contains('environment-information-docked')).toBe(true);
-    expect(sessionView().classList.contains('environment-information-animated')).toBe(false);
+    const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
+    expect(panel.dataset.environmentMode).toBe('docked');
+    expect(panel.style.getPropertyValue('--environment-width')).toBe('320px');
+    expect(panel.style.getPropertyValue('--environment-overlay-block-start')).toBe('48px');
     const originalCard = document.querySelector('.environment-information');
-    await render({ environmentInformation: card('已读取环境信息') });
+    await render({ environmentInformation: card('已读取会话摘要') });
     expect(document.querySelector('.environment-information')).toBe(originalCard);
-    expect(sessionView().classList.contains('environment-information-docked')).toBe(true);
-    expect(sessionView().classList.contains('environment-information-animated')).toBe(false);
+    expect(panel.dataset.environmentMode).toBe('docked');
 
-    await resizeView(1559);
-    expect(sessionView().classList.contains('environment-information-closed')).toBe(true);
-    expect(sessionView().classList.contains('environment-information-animated')).toBe(true);
-    await resizeView(1560);
-    expect(sessionView().classList.contains('environment-information-docked')).toBe(true);
-    await resizeView(1200);
-    expect(sessionView().classList.contains('environment-information-closed')).toBe(true);
-    await click('显示环境信息');
-    expect(sessionView().classList.contains('environment-information-overlay')).toBe(true);
-    await click('隐藏环境信息');
-    expect(sessionView().classList.contains('environment-information-closed')).toBe(true);
-    await resizeView(1560);
-    expect(sessionView().classList.contains('environment-information-closed')).toBe(true);
-    await click('显示环境信息');
-    expect(sessionView().classList.contains('environment-information-docked')).toBe(true);
-    expect(sessionView().classList.contains('environment-information-animated')).toBe(true);
+    await resizeView(1140);
+    expect(panel.dataset.environmentMode).toBe('docked');
+    expect(sessionView().getBoundingClientRect().width).toBe(820);
+
+    await resizeView(1139);
+    expect(panel.dataset.environmentMode).toBe('closed');
+    await resizeView(1140);
+    expect(panel.dataset.environmentMode).toBe('docked');
+    await resizeView(1000);
+    expect(panel.dataset.environmentMode).toBe('closed');
+    await click('显示会话摘要');
+    expect(panel.dataset.environmentMode).toBe('overlay');
+    await click('隐藏会话摘要');
+    expect(panel.dataset.environmentMode).toBe('closed');
+    await resizeView(1140);
+    expect(panel.dataset.environmentMode).toBe('closed');
+    await click('显示会话摘要');
+    expect(panel.dataset.environmentMode).toBe('docked');
+
+    await resizeView(1000);
+    await click('显示会话摘要');
+    expect(panel.dataset.environmentMode).toBe('overlay');
+    await act(() => document.querySelector<HTMLElement>('.environment-information')!.click());
+    expect(panel.dataset.environmentMode).toBe('overlay');
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    let outsideClicks = 0;
+    outside.addEventListener('click', () => outsideClicks++);
+    await act(() => outside.click());
+    expect(outsideClicks).toBe(1);
+    expect(panel.dataset.environmentMode).toBe('closed');
+    await resizeView(1140);
+    await act(() => outside.click());
+    expect(panel.dataset.environmentMode).toBe('docked');
+    outside.remove();
   } finally {
     dom.window.HTMLElement.prototype.getBoundingClientRect = originalRect;
   }
 });
 
-test('new conversations start with environment closed unless the full right gutter fits', async () => {
+test('the session summary ends at the actual composer top as the composer changes height', async () => {
+  const props = {
+    environmentInformation: <aside className="environment-information">会话摘要</aside>,
+    interaction: <div>Interaction above the composer</div>,
+    interactionHidesPrompt: false,
+    composer: { draft: '', onChange() {}, active: false, stopping: false, disabled: false },
+  } satisfies Partial<SessionPageProps>;
+  await render(props);
+  const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
+  const footer = panel.querySelector<HTMLElement>('.conversation-footer')!;
+  const composer = footer.querySelector<HTMLFormElement>('form.composer')!;
+  const inset = () => panel.style.getPropertyValue('--conversation-composer-top-inset');
+  let height = 112;
+  footer.getBoundingClientRect = () => new DOMRect(0, 500, 800, 300);
+  composer.getBoundingClientRect = () => new DOMRect(0, 776 - height, 740, height);
+
+  const resize = TestResizeObserver.observed.get(composer)!;
+  await act(() => resize([], {} as ResizeObserver));
+  expect(inset()).toBe('136px');
+  expect(panel.style.getPropertyValue('--conversation-footer-height')).toBe('300px');
+  height = 200;
+  await act(() => resize([], {} as ResizeObserver));
+  expect(inset()).toBe('224px');
+
+  await render({ ...props, composer: { ...props.composer, promptHidden: true } });
+  expect(inset()).toBe('');
+  expect(TestResizeObserver.observed.has(composer)).toBe(false);
+});
+
+test('new conversations start with the summary closed unless both columns fit', async () => {
   const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
   let width = 1200;
   dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
-    return this.classList.contains('session-view')
-      ? new dom.window.DOMRect(0, 0, width, 800)
-      : originalRect.call(this);
+    if (this.matches('.client-main-panel, .session-view'))
+      return new dom.window.DOMRect(0, 0, width, 800);
+    return originalRect.call(this);
   };
   try {
-    for (width of [390, 1092, 1200, 1559, 1560, 1800]) {
+    for (width of [390, 1092, 1200, 1235, 1236, 1800]) {
       await render({
         readingKey: 'new-conversation',
         selected: undefined,
+        composer: { draft: '', onChange() {}, active: false, stopping: false, disabled: false },
         newConversation: {
           projects: [],
           workspace: '',
@@ -702,12 +758,10 @@ test('new conversations start with environment closed unless the full right gutt
           onBranch: () => {},
           onRefreshBranch: () => {},
         },
-        environmentInformation: <aside className="environment-information">环境信息</aside>,
+        environmentInformation: <aside className="environment-information">会话摘要</aside>,
       });
-      const view = document.querySelector('.session-view')!;
-      expect(view.classList.contains('environment-information-docked')).toBe(width >= 1560);
-      expect(view.classList.contains('environment-information-closed')).toBe(width < 1560);
-      expect(view.classList.contains('environment-information-animated')).toBe(false);
+      const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
+      expect(panel.dataset.environmentMode).toBe(width >= 1236 ? 'docked' : 'closed');
       await act(() => root!.unmount());
       root = undefined;
     }

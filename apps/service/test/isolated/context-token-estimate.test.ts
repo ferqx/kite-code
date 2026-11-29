@@ -170,6 +170,27 @@ for (const mode of ['high', 'zero', 'missing', 'many'] as const)
       await client.connect();
       const cursor = (await runtime.getMetadata()).lastChangeCursor;
       const projected = await client.getContextEstimate('s', query);
+      expect(projected.breakdown).toBeUndefined();
+      if (mode === 'high') {
+        const state = await client.getSessionState('s');
+        const tail = await client.listMessages('s', {
+          newestFirst: true,
+          upperSeq: state.session.nextSeq,
+          previews: true,
+          limit: 24,
+        });
+        expect(
+          tail.find((message) => message.role === 'assistant' && !message.compression)?.sourceIds,
+        ).toEqual([latest.id]);
+        const detailed = await client.getContextEstimate('s', {
+          ...query,
+          includeBreakdown: 'true',
+        });
+        expect(detailed.totalInputTokens).toBe(projected.totalInputTokens);
+        expect(detailed.snapshotCursor).toBe(state.snapshotCursor);
+        expect(detailed.breakdown?.messages).toBeGreaterThan(0);
+        expect(detailed.breakdown?.systemTools).toBeGreaterThan(0);
+      }
       expect(projected.measuredInputTokens).toBe(5);
       expect(projected.totalInputTokens).toBeGreaterThan(5);
       expect(projected.totalInputTokens).toBeLessThan(1000);

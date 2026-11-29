@@ -11,6 +11,7 @@ import type {
   NativeWorkspaceChangeEvent,
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeScope,
+  NativeWorkspaceGitStatus,
 } from '../src/workspace-changes-bridge';
 import { NativeProcessOwner } from './native-processes';
 import { canonicalProtectedPath } from './protected-path';
@@ -28,11 +29,11 @@ function retireSnapshot(snapshot: GitSnapshot) {
   if (snapshot.active === 0)
     void rm(snapshot.path, { recursive: true, force: true }).catch(() => {});
 }
-type Lease = {
+type RepositoryRead = {
+  checkScope?: () => void;
   stopWatching?: () => void;
   observationReady?: () => void;
   snapshot?: GitSnapshot;
-  scope: NativeWorkspaceChangeScope;
   abort: AbortController;
   root?: string;
   index?: string;
@@ -42,6 +43,35 @@ type Lease = {
   identity?: string;
   entries: Map<string, NativeWorkspaceChange>;
 };
+type Lease = RepositoryRead & {
+  scope: NativeWorkspaceChangeScope;
+  project?: ProjectGit;
+  projectStatusReady?: boolean;
+};
+type ProjectGit = {
+  workspaceId: string;
+  rootUri: string;
+  branchReady: ReturnType<typeof Promise.withResolvers<void>>;
+  status?: NativeWorkspaceGitStatus;
+  read?: RepositoryRead;
+  watchedPaths?: [root: string, gitDir: string, common: string];
+  lastRead?: number;
+  completedAt?: number;
+  refreshDeferred?: boolean;
+};
+type OverviewSelection = {
+  scope: NativeWorkspaceChangeScope;
+  abort: AbortController;
+  bound: Promise<void>;
+  project?: ProjectGit;
+  rootRevision?: string;
+  failedAt?: number;
+};
+type RepositoryStatus = Pick<
+  NativeWorkspaceChangePage,
+  'repository' | 'repositoryIdentity' | 'branch' | 'detached' | 'entries' | 'truncated'
+>;
+type RepositoryBranch = Pick<RepositoryStatus, 'branch' | 'detached'>;
 
 type WatchOptions = {
   watch?: typeof watch;
@@ -50,6 +80,16 @@ type WatchOptions = {
   maxWaitMs?: number;
   fallbackMs?: number;
 };
+function sameChangeScope(left: NativeWorkspaceChangeScope, right: NativeWorkspaceChangeScope) {
+  return (
+    left.generation === right.generation &&
+    left.viewSelection === right.viewSelection &&
+    left.storeId === right.storeId &&
+    left.sessionId === right.sessionId &&
+    left.workspaceId === right.workspaceId
+  );
+}
+
 type ExecutionRootReader = (
   scope: NativeWorkspaceChangeScope,
   signal: AbortSignal,
@@ -58,6 +98,14 @@ type ExecutionRootReader = (
 /** Read-only, main-owned repository observations. No renderer supplied paths. */
 export class NativeWorkspaceChanges {
   private lease?: { readId: string; value: Lease };
+  private readonly projects = new Map<string, ProjectGit>();
+  private readonly projectQueue = new Set<ProjectGit>();
+  private readingProject?: ProjectGit;
+  private linkedProject?: ProjectGit;
+  private overviewSelection?: OverviewSelection;
+  private activeProject?: ProjectGit;
+  private stopProjectWatch?: () => void;
+  private projectRefresh?: ReturnType<typeof setTimeout>;
   private observedExecutionRoot?: {
     scope: NativeWorkspaceChangeScope;
     rootUri: string;
@@ -71,6 +119,7 @@ export class NativeWorkspaceChanges {
   private readonly changed?: (event: NativeWorkspaceChangeEvent) => void;
   private readonly watchOptions: WatchOptions;
   private readonly executionRoot?: ExecutionRootReader;
+  private readonly overviewChanged?: () => void;
   constructor(
     current: () => NativeWorkspaceChangeScope | undefined,
     workspace: (id: string) => Workspace | undefined,
@@ -79,25 +128,286 @@ export class NativeWorkspaceChanges {
     changed?: (event: NativeWorkspaceChangeEvent) => void,
     watchOptions: WatchOptions = {},
     executionRoot?: ExecutionRootReader,
+    overviewChanged?: () => void,
   ) {
     this.changed = changed;
     this.watchOptions = watchOptions;
     this.executionRoot = executionRoot;
+    this.overviewChanged = overviewChanged;
     this.current = current;
     this.workspace = workspace;
     this.processes = processes;
     this.protectedRoots = protectedRoots.map(canonicalProtectedPath);
   }
-  release() {
-    this.lease?.value.stopWatching?.();
-    this.lease?.value.abort.abort();
-    if (this.lease?.value.snapshot) retireSnapshot(this.lease.value.snapshot);
+  /** Warm registered projects without keeping a file-detail lease or blocking directory admission. */
+  initializeProjects(workspaces: readonly Pick<Workspace, 'id' | 'rootUri'>[]) {
+    const roots = new Map(workspaces.map(({ id, rootUri }) => [id, rootUri]));
+    for (const [id, project] of this.projects) {
+      if (roots.get(id) === project.rootUri) continue;
+      this.projects.delete(id);
+      this.discardProject(project);
+      if (this.linkedProject?.workspaceId === id) {
+        this.discardProject(this.linkedProject);
+        this.linkedProject = undefined;
+      }
+      if (this.overviewSelection?.scope.workspaceId === id) this.resetOverviewSelection();
+    }
+    for (const { id, rootUri } of workspaces) {
+      if (this.projects.has(id)) continue;
+      const project = { workspaceId: id, rootUri, branchReady: Promise.withResolvers<void>() };
+      this.projects.set(id, project);
+      this.queueProjectRead(project);
+    }
+  }
+  releaseProjects() {
+    this.resetOverviewSelection();
+    this.initializeProjects([]);
+  }
+  /** Only the execution-root lookup depends on session identity. Git data is keyed by directory. */
+  selectedOverview(): NativeWorkspaceGitStatus | undefined {
+    const overview = this.observeSelectedOverview();
+    const status = overview?.project?.status;
+    return status && { ...status, executionRootRevision: overview?.rootRevision };
+  }
+  /** Await branch metadata only. Repository status and file contents are prepared separately. */
+  async prepareSelectedBranch(): Promise<void> {
+    const scope = this.current();
+    if (!scope) return;
+    for (
+      let current = this.current();
+      current && sameChangeScope(scope, current);
+      current = this.current()
+    ) {
+      const observation = this.observeSelectedOverview();
+      if (!observation || observation.project?.status) return;
+      const cancelled = Promise.withResolvers<void>();
+      const cancel = () => cancelled.resolve();
+      observation.abort.signal.addEventListener('abort', cancel, { once: true });
+      try {
+        await Promise.race([
+          observation.bound.then(() => observation.project?.branchReady.promise),
+          cancelled.promise,
+        ]);
+      } finally {
+        observation.abort.signal.removeEventListener('abort', cancel);
+      }
+      if (this.overviewSelection === observation) return;
+    }
+  }
+  private observeSelectedOverview(): OverviewSelection | undefined {
+    const scope = this.current();
+    const registered = scope && this.projects.get(scope.workspaceId);
+    if (
+      !scope ||
+      !registered ||
+      this.workspace(scope.workspaceId)?.rootUri !== registered.rootUri
+    ) {
+      if (this.overviewSelection) this.resetOverviewSelection();
+      return undefined;
+    }
+    const previous = this.overviewSelection;
+    if (
+      previous &&
+      sameChangeScope(previous.scope, scope) &&
+      (!previous.failedAt || Date.now() - previous.failedAt < 1000)
+    )
+      return previous;
+    previous?.abort.abort();
+    const abort = new AbortController();
+    const resolved = this.executionRoot
+      ? this.executionRoot(scope, abort.signal)
+      : Promise.resolve({ rootUri: registered.rootUri, revision: undefined });
+    const bound = resolved.then(
+      ({ rootUri, revision }) => {
+        const selection = this.overviewSelection;
+        const current = this.current();
+        if (selection?.abort !== abort || !current || !sameChangeScope(scope, current)) return;
+        let project = registered;
+        if (rootUri !== registered.rootUri) {
+          if (
+            this.linkedProject?.rootUri !== rootUri ||
+            this.linkedProject.workspaceId !== scope.workspaceId
+          ) {
+            if (this.linkedProject) this.discardProject(this.linkedProject);
+            this.linkedProject = {
+              workspaceId: scope.workspaceId,
+              rootUri,
+              branchReady: Promise.withResolvers<void>(),
+            };
+          }
+          project = this.linkedProject;
+        }
+        selection.project = project;
+        selection.rootRevision = revision;
+        if (this.activeProject !== project) {
+          this.stopWatchingProject();
+          this.activeProject = project;
+          this.watchProject(project);
+          const warming = this.readingProject;
+          if (!project.status && warming && warming !== project && warming.read) {
+            if (this.projects.get(warming.workspaceId) === warming) this.projectQueue.add(warming);
+            warming.read.abort.abort();
+          }
+          if (!project.read && (!project.completedAt || Date.now() - project.completedAt >= 1000))
+            this.queueProjectRead(project);
+        }
+        if (project.status) this.overviewChanged?.();
+      },
+      () => {
+        const selection = this.overviewSelection;
+        if (selection?.abort === abort) {
+          selection.failedAt = Date.now();
+          this.stopWatchingProject();
+        }
+      },
+    );
+    const observation = { scope, abort, bound };
+    this.overviewSelection = observation;
+    return observation;
+  }
+  private resetOverviewSelection() {
+    this.overviewSelection?.abort.abort();
+    this.overviewSelection = undefined;
+    this.stopWatchingProject();
+  }
+  private stopWatchingProject() {
+    this.activeProject = undefined;
+    this.stopProjectWatch?.();
+    this.stopProjectWatch = undefined;
+    clearTimeout(this.projectRefresh);
+    this.projectRefresh = undefined;
+  }
+  private discardProject(project: ProjectGit) {
+    if (this.activeProject === project) this.stopWatchingProject();
+    this.projectQueue.delete(project);
+    project.read?.abort.abort();
+    project.branchReady.resolve();
+  }
+  private watchProject(project: ProjectGit) {
+    if (this.activeProject !== project || !project.watchedPaths || this.stopProjectWatch) return;
+    const observation: RepositoryRead = { abort: new AbortController(), entries: new Map() };
+    this.observe(observation, ...project.watchedPaths, () => {
+      this.projectRefresh ??= setTimeout(
+        () => {
+          this.projectRefresh = undefined;
+          this.queueProjectRead(project);
+        },
+        Math.max(0, (project.lastRead ?? 0) + 1000 - Date.now()),
+      );
+      this.projectRefresh.unref?.();
+    });
+    this.stopProjectWatch = observation.stopWatching;
+    observation.observationReady?.();
+  }
+  private queueProjectRead(project: ProjectGit) {
+    if (this.lease?.value.project === project) {
+      project.refreshDeferred = true;
+      return;
+    }
+    this.projectQueue.add(project);
+    if (!this.readingProject) void this.readProjects();
+  }
+  private projectFor(workspaceId: string, rootUri: string) {
+    const registered = this.projects.get(workspaceId);
+    if (registered?.rootUri === rootUri) return registered;
+    const linked = this.linkedProject;
+    return linked?.workspaceId === workspaceId && linked.rootUri === rootUri ? linked : undefined;
+  }
+  private publishProjectStatus(
+    project: ProjectGit,
+    status: Omit<NativeWorkspaceGitStatus, 'executionRootUri' | 'executionRootRevision'>,
+  ) {
+    const previous = project.status;
+    project.status = { executionRootUri: project.rootUri, ...status };
+    project.branchReady.resolve();
+    if (
+      this.overviewSelection?.project === project &&
+      JSON.stringify(previous) !== JSON.stringify(project.status)
+    )
+      this.overviewChanged?.();
+  }
+  private publishProjectBranch(project: ProjectGit, branch: RepositoryBranch) {
+    const previous = project.status;
+    if (
+      previous?.repository &&
+      previous.branch === branch.branch &&
+      previous.detached === branch.detached
+    )
+      return;
+    this.publishProjectStatus(project, { repository: true, ...branch, truncated: false });
+  }
+  private publishProjectList(project: ProjectGit, status: RepositoryStatus) {
+    project.completedAt = Date.now();
+    this.publishProjectStatus(project, {
+      repository: status.repository,
+      branch: status.branch,
+      detached: status.detached,
+      count: status.entries.length,
+      truncated: status.truncated,
+    });
+  }
+  private async readProjects() {
+    try {
+      while (this.projectQueue.size) {
+        const active = this.activeProject;
+        const project =
+          active && this.projectQueue.has(active)
+            ? active
+            : this.projectQueue.values().next().value!;
+        this.projectQueue.delete(project);
+        this.readingProject = project;
+        const read: RepositoryRead = { abort: new AbortController(), entries: new Map() };
+        project.read = read;
+        project.lastRead = Date.now();
+        try {
+          const status = await this.readRepository(
+            read,
+            project.rootUri,
+            (root, gitDir, common) => {
+              project.watchedPaths = [root, gitDir, common];
+              this.watchProject(project);
+            },
+            (branch) => this.publishProjectBranch(project, branch),
+          );
+          this.check(read);
+          this.publishProjectList(project, status);
+        } catch {
+          if (!read.abort.signal.aborted) {
+            if (project.status?.count !== undefined)
+              this.publishProjectStatus(project, { ...project.status, stale: true });
+            project.branchReady.resolve();
+          }
+        } finally {
+          if (read.snapshot) retireSnapshot(read.snapshot);
+          project.read = undefined;
+        }
+      }
+    } finally {
+      this.readingProject = undefined;
+    }
+  }
+  release(resumeProject = true) {
+    const lease = this.lease?.value;
+    lease?.stopWatching?.();
+    lease?.abort.abort();
+    if (lease?.snapshot) retireSnapshot(lease.snapshot);
     this.lease = undefined;
     for (const detail of this.details.values()) detail.abort.abort();
     this.details.clear();
+    if (resumeProject) this.resumeProjectRead(lease);
+  }
+  private resumeProjectRead(lease?: Lease) {
+    const project = lease?.project;
+    if (
+      project &&
+      project === this.activeProject &&
+      (project.refreshDeferred || !lease?.projectStatusReady)
+    )
+      this.queueProjectRead(project);
   }
   /** A durable session root change retires bytes and IDs from the preceding root. */
   invalidateExecutionRoot() {
+    this.resetOverviewSelection();
     const previous = this.lease;
     if (previous) this.observedExecutionRoot = undefined;
     this.release();
@@ -118,8 +428,13 @@ export class NativeWorkspaceChanges {
     }
   }
   /** Notifications contain no paths or bytes and never run Git themselves. */
-  private observe(lease: Lease, readId: string, root: string, gitDir: string, common: string) {
-    if (!this.changed) return;
+  private observe(
+    lease: RepositoryRead,
+    root: string,
+    gitDir: string,
+    common: string,
+    invalidated: () => void,
+  ) {
     const watchers: ReturnType<typeof watch>[] = [];
     let quiet: ReturnType<typeof setTimeout> | undefined;
     let maximum: ReturnType<typeof setTimeout> | undefined;
@@ -149,12 +464,7 @@ export class NativeWorkspaceChanges {
         return;
       }
       dirty = false;
-      this.changed?.({
-        kind: 'workspaceChanges.changed',
-        generation: lease.scope.generation,
-        readId,
-        scope: { ...lease.scope },
-      });
+      invalidated();
     };
     const invalidate = () => {
       if (stopped) return;
@@ -204,19 +514,18 @@ export class NativeWorkspaceChanges {
       if (dirty) invalidate();
     };
   }
-  private check(lease: Lease) {
+  private check(read: RepositoryRead) {
+    if (read.abort.signal.aborted) throw Error('workspace_changes_stale');
+    read.checkScope?.();
+  }
+  private checkSessionScope(lease: Lease) {
     const now = this.current();
     if (
-      lease.abort.signal.aborted ||
       !now ||
       (!this.executionRoot &&
         lease.rootUri !== undefined &&
         this.workspace(lease.scope.workspaceId)?.rootUri !== lease.rootUri) ||
-      Object.keys(lease.scope).some(
-        (key) =>
-          now[key as keyof NativeWorkspaceChangeScope] !==
-          lease.scope[key as keyof NativeWorkspaceChangeScope],
-      )
+      !sameChangeScope(lease.scope, now)
     )
       throw Error('workspace_changes_stale');
   }
@@ -240,7 +549,7 @@ export class NativeWorkspaceChanges {
     }
   }
   private async git(
-    lease: Lease,
+    lease: RepositoryRead,
     cwd: string,
     args: string[],
     limit = STATUS_BYTES,
@@ -337,7 +646,7 @@ export class NativeWorkspaceChanges {
       truncated,
     };
   }
-  private async checkFilters(lease: Lease, root: string) {
+  private async checkFilters(lease: RepositoryRead, root: string) {
     const filters = await this.git(
       lease,
       root,
@@ -370,7 +679,7 @@ export class NativeWorkspaceChanges {
   }
 
   /** Git for Windows registers LFS system-wide. Check usage with the isolated Git config. */
-  private async checkSystemLfs(lease: Lease, root: string, paths?: string[]) {
+  private async checkSystemLfs(lease: RepositoryRead, root: string, paths?: string[]) {
     const result = paths
       ? await this.git(lease, root, ['check-attr', '-z', 'filter', '--', ...paths])
       : await this.git(
@@ -397,7 +706,7 @@ export class NativeWorkspaceChanges {
       throw Error('workspace_changes_filters_unsupported');
     if (result.code !== 0) throw Error('workspace_changes_metadata_unavailable');
   }
-  private async checkAttributes(lease: Lease, root: string) {
+  private async checkAttributes(lease: RepositoryRead, root: string) {
     const info = await this.git(
       lease,
       root,
@@ -466,7 +775,7 @@ export class NativeWorkspaceChanges {
     }
   }
   /** Never load source config or info/attributes in a command that inspects worktree bytes. */
-  private async snapshotGit(lease: Lease, root: string) {
+  private async snapshotGit(lease: RepositoryRead, root: string) {
     const discover = async (args: string[]) => {
       const value = await this.git(lease, root, ['rev-parse', ...args], 4096);
       if (value.code !== 0 || value.truncated)
@@ -592,7 +901,8 @@ export class NativeWorkspaceChanges {
       scope.viewSelection !== input.viewSelection
     )
       throw Error('workspace_changes_stale');
-    this.release();
+    const previousLease = this.lease?.value;
+    this.release(false);
     const lease: Lease = {
       scope: {
         generation: scope.generation,
@@ -604,6 +914,7 @@ export class NativeWorkspaceChanges {
       abort: new AbortController(),
       entries: new Map(),
     };
+    lease.checkScope = () => this.checkSessionScope(lease);
     this.lease = { readId: input.readId, value: lease };
     try {
       const workspace = this.workspace(scope.workspaceId);
@@ -618,158 +929,198 @@ export class NativeWorkspaceChanges {
         const previous = this.observedExecutionRoot;
         if (
           previous &&
-          Object.keys(previous.scope).every(
-            (key) =>
-              previous.scope[key as keyof NativeWorkspaceChangeScope] ===
-              scope[key as keyof NativeWorkspaceChangeScope],
-          ) &&
+          sameChangeScope(previous.scope, scope) &&
           (previous.rootUri !== selected.rootUri || previous.revision !== selected.revision)
         ) {
           this.invalidateExecutionRoot();
           throw Error('workspace_changes_stale');
         }
       }
-      const uri = new URL(selected.rootUri);
-      if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost'))
-        throw Error('workspace_changes_unavailable');
-      const path = fileURLToPath(uri);
-      if ((await realpath(path)) !== path) throw Error('workspace_changes_path_changed');
-      let marker: string | undefined;
-      for (let dir = path; ; dir = dirname(dir)) {
-        try {
-          await lstat(join(dir, '.git'));
-          marker = dir;
-          break;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        }
-        if (dirname(dir) === dir) break;
+      const project = this.projectFor(scope.workspaceId, selected.rootUri);
+      if (project) {
+        lease.project = project;
+        project.refreshDeferred = false;
+        this.projectQueue.delete(project);
+        project.read?.abort.abort();
       }
-      const page: NativeWorkspaceChangePage = {
-        kind: 'workspaceChanges.page',
-        readId: input.readId,
-        scope: lease.scope,
-        repository: false,
-        entries: [],
-        truncated: false,
-      };
-      this.check(lease);
-      if (!marker) {
-        await this.checkExecutionRoot(lease);
-        this.rememberExecutionRoot(lease);
-        return page;
-      }
-      // Refuse broad roots containing private data, even when a selected project is a subdirectory.
-      if (this.protectedRoots.some((p) => inside(marker!, p) || inside(p, marker!)))
-        throw Error('workspace_changes_protected_root');
-      const markerPath = await realpath(join(marker, '.git'));
-      if (this.protectedRoots.some((p) => inside(p, markerPath)))
-        throw Error('workspace_changes_protected_root');
-      let worktreeMetadata = markerPath;
-      const markerStat = await lstat(markerPath);
-      if (markerStat.isFile()) {
-        if (markerStat.size > 4096) throw Error('workspace_changes_unsafe_root');
-        const handle = await open(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-        let pointer: string;
-        try {
-          const data = Buffer.alloc(4097);
-          const { bytesRead } = await handle.read(data, 0, data.length, 0);
-          if (bytesRead > 4096) throw Error('workspace_changes_unsafe_root');
-          pointer = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, bytesRead));
-        } finally {
-          await handle.close();
-        }
-        if (!pointer.startsWith('gitdir: ')) throw Error('workspace_changes_unsafe_root');
-        const metadata = await realpath(resolve(marker, pointer.slice(8).replace(/\r?\n$/, '')));
-        worktreeMetadata = metadata;
-        if (this.protectedRoots.some((p) => inside(p, metadata)))
-          throw Error('workspace_changes_protected_root');
-      } else if (!markerStat.isDirectory()) throw Error('workspace_changes_unsafe_root');
-      const rootResult = await this.git(lease, path, ['rev-parse', '--show-toplevel']);
-      if (rootResult.code !== 0 || rootResult.truncated)
-        throw Error('workspace_changes_unavailable');
-      const root = normalize(rootResult.text.replace(/\r?\n$/, ''));
-      if (root !== marker || (await realpath(root)) !== root || !inside(root, path))
-        throw Error('workspace_changes_unsafe_root');
-      const gitDir = await this.git(lease, root, [
-        'rev-parse',
-        '--path-format=absolute',
-        '--git-common-dir',
-      ]);
-      if (gitDir.code !== 0 || gitDir.truncated) throw Error('workspace_changes_unavailable');
-      const metadataRoot = await realpath(gitDir.text.replace(/\r?\n$/, ''));
-      if (this.protectedRoots.some((p) => inside(p, metadataRoot)))
-        throw Error('workspace_changes_protected_root');
-      lease.root = root;
-      this.observe(lease, input.readId, root, worktreeMetadata, metadataRoot);
-      const identity = await lstat(root, { bigint: true });
-      lease.identity = `${identity.dev}:${identity.ino}`;
-      const head = await this.git(lease, root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-      if (head.code === 0 && /^[a-f0-9]{40,64}\n?$/.test(head.text)) lease.head = head.text.trim();
-      else if (head.code !== 1) throw Error('workspace_changes_head_unavailable');
-      await this.snapshotGit(lease, root);
-      const status = await this.git(lease, root, [
-        'status',
-        '--porcelain=v1',
-        '-z',
-        '--untracked-files=all',
-        '--ignore-submodules=all',
-      ]);
-      if (status.code !== 0 && !status.truncated) throw Error('workspace_changes_unavailable');
-      const records = status.text.split('\0');
-      records.pop();
-      for (let i = 0; i < records.length && page.entries.length < 1000; i++) {
-        const record = records[i]!;
-        if (record.length < 4 || record[2] !== ' ') throw Error('workspace_changes_invalid_status');
-        const entry: NativeWorkspaceChange = {
-          changeId: randomUUID(),
-          path: record.slice(3),
-          indexStatus: record[0]!,
-          worktreeStatus: record[1]!,
-          untracked: record.startsWith('??'),
-        };
-        if (/[RC]/.test(record.slice(0, 2))) {
-          entry.oldPath = records[++i];
-          if (!entry.oldPath) {
-            page.truncated = true;
-            break;
+      const status = await this.readRepository(
+        lease,
+        selected.rootUri,
+        (root, gitDir, common) => {
+          if (project) {
+            project.watchedPaths = [root, gitDir, common];
+            this.watchProject(project);
           }
-        }
-        if (
-          ![entry.path, ...(entry.oldPath ? [entry.oldPath] : [])].every(
-            (p) =>
-              p && !isAbsolute(p) && inside(root, join(root, p)) && !p.split('/').includes('.git'),
-          )
-        )
-          throw Error('workspace_changes_invalid_path');
-        const removed = entry.untracked
-          ? page.entries.find(
-              (previous) => previous.path === entry.path && previous.indexStatus === 'D',
-            )
-          : undefined;
-        if (removed) {
-          removed.untracked = true;
-          removed.worktreeStatus = '?';
-          continue;
-        }
-        lease.entries.set(entry.changeId, entry);
-        page.entries.push(entry);
-      }
-      if (await this.checkFilters(lease, root)) await this.checkSystemLfs(lease, root);
-      await this.checkAttributes(lease, root);
-      page.repository = true;
-      page.repositoryIdentity = createHash('sha256')
-        .update(JSON.stringify([lease.rootUri, lease.rootRevision, root, lease.identity]))
-        .digest('hex');
-      page.truncated ||= status.truncated || records.length > 1000;
+          if (this.changed)
+            this.observe(lease, root, gitDir, common, () =>
+              this.changed?.({
+                kind: 'workspaceChanges.changed',
+                generation: scope.generation,
+                readId: input.readId,
+                scope: lease.scope,
+              }),
+            );
+        },
+        project && ((branch) => this.publishProjectBranch(project, branch)),
+      );
       await this.checkExecutionRoot(lease);
       this.rememberExecutionRoot(lease);
       lease.observationReady?.();
-      return page;
+      if (project) {
+        lease.projectStatusReady = true;
+        this.publishProjectList(project, status);
+      }
+      return {
+        ...status,
+        kind: 'workspaceChanges.page',
+        readId: input.readId,
+        scope: lease.scope,
+        executionRootUri: selected.rootUri,
+        executionRootRevision: lease.rootRevision,
+      };
     } catch (error) {
       if (this.lease?.value === lease) this.release();
       throw error;
+    } finally {
+      if (previousLease?.project !== lease.project) this.resumeProjectRead(previousLease);
     }
+  }
+  private async readRepository(
+    lease: RepositoryRead,
+    rootUri: string,
+    watchRepository?: (root: string, gitDir: string, common: string) => void,
+    showBranch?: (branch: RepositoryBranch) => void,
+  ): Promise<RepositoryStatus> {
+    const uri = new URL(rootUri);
+    if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost'))
+      throw Error('workspace_changes_unavailable');
+    const path = fileURLToPath(uri);
+    if ((await realpath(path)) !== path) throw Error('workspace_changes_path_changed');
+    let marker: string | undefined;
+    for (let dir = path; ; dir = dirname(dir)) {
+      try {
+        await lstat(join(dir, '.git'));
+        marker = dir;
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      if (dirname(dir) === dir) break;
+    }
+    const page: RepositoryStatus = { repository: false, entries: [], truncated: false };
+    this.check(lease);
+    if (!marker) return page;
+    // Refuse broad roots containing private data, even when a selected project is a subdirectory.
+    if (this.protectedRoots.some((p) => inside(marker!, p) || inside(p, marker!)))
+      throw Error('workspace_changes_protected_root');
+    const markerPath = await realpath(join(marker, '.git'));
+    if (this.protectedRoots.some((p) => inside(p, markerPath)))
+      throw Error('workspace_changes_protected_root');
+    let worktreeMetadata = markerPath;
+    const markerStat = await lstat(markerPath);
+    if (markerStat.isFile()) {
+      if (markerStat.size > 4096) throw Error('workspace_changes_unsafe_root');
+      const handle = await open(markerPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      let pointer: string;
+      try {
+        const data = Buffer.alloc(4097);
+        const { bytesRead } = await handle.read(data, 0, data.length, 0);
+        if (bytesRead > 4096) throw Error('workspace_changes_unsafe_root');
+        pointer = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, bytesRead));
+      } finally {
+        await handle.close();
+      }
+      if (!pointer.startsWith('gitdir: ')) throw Error('workspace_changes_unsafe_root');
+      const metadata = await realpath(resolve(marker, pointer.slice(8).replace(/\r?\n$/, '')));
+      worktreeMetadata = metadata;
+      if (this.protectedRoots.some((p) => inside(p, metadata)))
+        throw Error('workspace_changes_protected_root');
+    } else if (!markerStat.isDirectory()) throw Error('workspace_changes_unsafe_root');
+    const rootResult = await this.git(lease, path, ['rev-parse', '--show-toplevel']);
+    if (rootResult.code !== 0 || rootResult.truncated) throw Error('workspace_changes_unavailable');
+    const root = normalize(rootResult.text.replace(/\r?\n$/, ''));
+    if (root !== marker || (await realpath(root)) !== root || !inside(root, path))
+      throw Error('workspace_changes_unsafe_root');
+    const gitDir = await this.git(lease, root, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ]);
+    if (gitDir.code !== 0 || gitDir.truncated) throw Error('workspace_changes_unavailable');
+    const metadataRoot = await realpath(gitDir.text.replace(/\r?\n$/, ''));
+    if (this.protectedRoots.some((p) => inside(p, metadataRoot)))
+      throw Error('workspace_changes_protected_root');
+    lease.root = root;
+    watchRepository?.(root, worktreeMetadata, metadataRoot);
+    const identity = await lstat(root, { bigint: true });
+    lease.identity = `${identity.dev}:${identity.ino}`;
+    const [head, branch] = await Promise.all([
+      this.git(lease, root, ['rev-parse', '--verify', '--quiet', 'HEAD']),
+      this.git(lease, root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], 4096),
+    ]);
+    if (head.code === 0 && /^[a-f0-9]{40,64}\n?$/.test(head.text)) lease.head = head.text.trim();
+    else if (head.code !== 1) throw Error('workspace_changes_head_unavailable');
+    if (branch.code === 0 && !branch.truncated && branch.text.trim())
+      page.branch = branch.text.trim();
+    else if (branch.code === 1 && lease.head) page.detached = true;
+    this.check(lease);
+    showBranch?.({ branch: page.branch, detached: page.detached });
+    await this.snapshotGit(lease, root);
+    const status = await this.git(lease, root, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--ignore-submodules=all',
+    ]);
+    if (status.code !== 0 && !status.truncated) throw Error('workspace_changes_unavailable');
+    const records = status.text.split('\0');
+    records.pop();
+    for (let i = 0; i < records.length && page.entries.length < 1000; i++) {
+      const record = records[i]!;
+      if (record.length < 4 || record[2] !== ' ') throw Error('workspace_changes_invalid_status');
+      const entry: NativeWorkspaceChange = {
+        changeId: randomUUID(),
+        path: record.slice(3),
+        indexStatus: record[0]!,
+        worktreeStatus: record[1]!,
+        untracked: record.startsWith('??'),
+      };
+      if (/[RC]/.test(record.slice(0, 2))) {
+        entry.oldPath = records[++i];
+        if (!entry.oldPath) {
+          page.truncated = true;
+          break;
+        }
+      }
+      if (
+        ![entry.path, ...(entry.oldPath ? [entry.oldPath] : [])].every(
+          (p) =>
+            p && !isAbsolute(p) && inside(root, join(root, p)) && !p.split('/').includes('.git'),
+        )
+      )
+        throw Error('workspace_changes_invalid_path');
+      const removed = entry.untracked
+        ? page.entries.find(
+            (previous) => previous.path === entry.path && previous.indexStatus === 'D',
+          )
+        : undefined;
+      if (removed) {
+        removed.untracked = true;
+        removed.worktreeStatus = '?';
+        continue;
+      }
+      lease.entries.set(entry.changeId, entry);
+      page.entries.push(entry);
+    }
+    if (await this.checkFilters(lease, root)) await this.checkSystemLfs(lease, root);
+    await this.checkAttributes(lease, root);
+    page.repository = true;
+    page.repositoryIdentity = createHash('sha256')
+      .update(JSON.stringify([lease.rootUri, lease.rootRevision, root, lease.identity]))
+      .digest('hex');
+    page.truncated ||= status.truncated || records.length > 1000;
+    return page;
   }
   async detail(readId: string, changeId: string): Promise<NativeWorkspaceChangeDetail> {
     const source = this.lease?.value;
@@ -786,6 +1137,7 @@ export class NativeWorkspaceChanges {
       await this.checkExecutionRoot(lease);
       return result;
     } finally {
+      lease.abort.abort();
       if (this.details.get(readId) === lease) this.details.delete(readId);
       if (lease.index) await rm(lease.index, { force: true });
     }
@@ -819,15 +1171,11 @@ export class NativeWorkspaceChanges {
     const identity = await lstat(lease.root, { bigint: true });
     if (`${identity.dev}:${identity.ino}` !== lease.identity)
       throw Error('workspace_changes_path_changed');
-    const systemLfs = await this.checkFilters(lease, lease.root);
-    await this.checkAttributes(lease, lease.root);
-    const head = await this.git(
-      lease,
-      lease.root,
-      ['rev-parse', '--verify', '--quiet', 'HEAD'],
-      128,
-      true,
-    );
+    const [systemLfs, , head] = await Promise.all([
+      this.checkFilters(lease, lease.root),
+      this.checkAttributes(lease, lease.root),
+      this.git(lease, lease.root, ['rev-parse', '--verify', '--quiet', 'HEAD'], 128, true),
+    ]);
     if (
       (lease.head && (head.code !== 0 || head.text.trim() !== lease.head)) ||
       (!lease.head && head.code !== 1)

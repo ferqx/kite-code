@@ -321,9 +321,9 @@ try {
       input: parentWait.toolInput,
     }),
   );
-  const environment = page.getByRole('region', { name: '环境信息', exact: true });
+  const environment = page.getByRole('region', { name: '会话摘要', exact: true });
   if (!(await environment.isVisible()))
-    await page.getByRole('button', { name: '显示环境信息', exact: true }).click();
+    await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
   const parentContent = () => page.locator('.history-panel .conversation').innerText();
   const content = async () =>
     (await page.locator('.session-tab-child .conversation').count())
