@@ -47,9 +47,17 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'planning.write': [['1'], '编写计划'],
   'planning.review': [['1'], '请求计划审阅'],
   [PLAN_PROGRESS_TOOL]: [['1'], '更新计划'],
+  'mcp.source.register': [['1'], '添加 MCP 服务'],
+  'mcp.sources.list': [['1'], '查看 MCP 服务'],
+  'mcp.connect': [['1'], '连接 MCP 服务'],
+  'mcp.catalogue.refresh': [['1'], '刷新 MCP 工具'],
+  'mcp.reconnection': [['1'], '查看 MCP 重连记录'],
   'mcp.tools.search': [['1'], '搜索 MCP 工具'],
   'mcp.resources.list': [['1'], '列出 MCP 资源'],
   'mcp.resources.read': [['1'], '读取 MCP 资源'],
+  'mcp.prompts.list': [['1'], '查看 MCP 提示词'],
+  'mcp.prompts.get': [['1'], '读取 MCP 提示词'],
+  'skills.register.github': [['1'], '注册技能'],
   'skills.load': [['1'], '加载技能'],
   'skills.resource': [['1'], '读取技能资料'],
   'browser.execute': [['1'], '浏览器操作'],
@@ -68,11 +76,22 @@ const labels: Record<string, readonly [readonly string[], string]> = {
 };
 const exploration = new Set(['files.read']);
 const standalone = new Set(['task.spawn', 'planning.review']);
+// Request targets are also used to validate a saved call. Only filter the displayed value.
+const hiddenMcpTargets = new Set([
+  'mcp.sources.list',
+  'mcp.connect',
+  'mcp.catalogue.refresh',
+  'mcp.reconnection',
+  'mcp.resources.list',
+  'mcp.resources.read',
+  'mcp.prompts.list',
+  'mcp.prompts.get',
+]);
 
 /** Names follow stable IDs; structured presentation still requires a supported version. */
 export function desktopToolPresentation(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &
-    Pick<Partial<NativeToolMessageFact>, 'label'>,
+    Pick<Partial<NativeToolMessageFact>, 'label' | 'mcpConnection' | 'status'>,
 ): Pick<
   DesktopMessage,
   'toolName' | 'toolSummaryCategory' | 'webSearchReceipt' | 'title' | 'presentation' | 'shell'
@@ -80,6 +99,8 @@ export function desktopToolPresentation(
   const label = labels[fact.definitionId];
   const known = label?.[0].includes(fact.definitionVersion);
   const mcp = /^mcp\.([A-Za-z0-9_-]{1,128})\.[a-f0-9]{32}$/.test(fact.definitionId);
+  const server = mcp && /^MCP · ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) · /u.exec(fact.label ?? '')?.[1];
+  const namedMcp = server && !/^mcp-[a-f0-9]{64}$/.test(server);
   return {
     ...(known && fact.definitionId === 'web.search' ? { webSearchReceipt: true as const } : {}),
     // Classification follows the original definition, not a remote display name.
@@ -114,7 +135,21 @@ export function desktopToolPresentation(
           ? 'browser_execute'
           : fact.definitionId))
       : undefined,
-    title: label ? label[1] : mcp ? (fact.label ?? 'MCP 工具') : fact.definitionId,
+    title:
+      known &&
+      fact.definitionId === 'mcp.connect' &&
+      fact.status === 'succeeded' &&
+      fact.mcpConnection?.connected
+        ? ['连接 MCP 服务', fact.mcpConnection.name, '已连接'].filter(Boolean).join(' · ')
+        : label
+          ? label[1]
+          : mcp
+            ? namedMcp
+              ? `调用 MCP 工具 · ${server}`
+              : '调用 MCP 工具'
+            : fact.definitionId.startsWith('mcp.')
+              ? 'MCP 操作'
+              : fact.definitionId,
     ...(known && fact.definitionId.startsWith('shell.')
       ? {
           shell: {
@@ -370,6 +405,7 @@ export function desktopToolMessage(
       | 'shellJobExecutionId'
       | 'shellJobSettlement'
       | 'worktreeFailure'
+      | 'mcpConnection'
       | 'label'
     >,
   id: string,
@@ -417,7 +453,10 @@ export function desktopToolMessage(
     id,
     role: 'tool',
     text:
-      planRead || webFetchBatch || fact.fileEditBatchRejectedMember
+      planRead ||
+      webFetchBatch ||
+      fact.fileEditBatchRejectedMember ||
+      (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
         : (waitText ??
           (messageAccepted
@@ -430,7 +469,7 @@ export function desktopToolMessage(
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
-    target: fact.target,
+    target: hiddenMcpTargets.has(fact.definitionId) ? undefined : fact.target,
     ...(shell ? { shell } : {}),
     ...(worktreeIssue ? { toolResult: { ok: false, stderr: worktreeIssue } } : {}),
     ...(fact.ask ? { ask: fact.ask } : {}),
@@ -594,7 +633,9 @@ export function liveToolMessages(
         ) ?? [];
       const approval = cards.find((card) => card.kind === 'approval');
       const question =
-        execution.definitionId === 'ask_user' && cards.find((card) => card.kind === 'question');
+        (execution.definitionId === 'ask_user' ||
+          (execution.definitionId === 'skills.register.github' && execution.definitionVersion === '1')) &&
+        cards.find((card) => card.kind === 'question');
       return {
         execution,
         message: {

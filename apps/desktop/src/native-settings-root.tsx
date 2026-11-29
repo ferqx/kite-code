@@ -97,6 +97,14 @@ export function NativeSettingsRoot({
           port.reply(instanceId, action.requestId, { ok: false, code: 'store_identity_mismatch' });
           return;
         }
+        if (
+          request.method === 'settings.workspaceMcp.read' &&
+          (request.sessionId !== current.props.workspaceMcpScope?.sessionId ||
+            request.workspaceId !== current.props.workspaceMcpScope?.workspaceId)
+        ) {
+          port.reply(instanceId, action.requestId, { ok: false, code: 'mcp_scope_unavailable' });
+          return;
+        }
         const g = request.generation;
         if (request.method === 'settings.providers.read')
           settingsReaders.set('providers', { method: 'settings.providers.close', generation: g });

@@ -11,6 +11,7 @@ import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
+import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
 import { NativeMcpSettings } from './native-mcp-settings';
 import { NativeToast } from './native-message';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
@@ -198,15 +199,24 @@ export function NativeSettingsWorkspace({
                 storeId={storeId}
               />
             ) : page === 'mcp' ? (
-              <NativeMcpSettings
-                panelHost={editorHost}
-                editorControl={editorControl}
-                onRequestEditorClose={closeEditor}
-                bridge={bridge}
-                generation={generation}
-                storeId={storeId}
-                submissions={state.userMcpSubmissions ?? []}
-              />
+              <>
+                {storeId && state.workspaceMcpScope && (
+                  <NativeWorkspaceMcpDirectoryView
+                    key={JSON.stringify([generation, storeId, state.workspaceMcpScope])}
+                    scope={{ generation, expectedStoreId: storeId, ...state.workspaceMcpScope }}
+                    bridge={bridge}
+                  />
+                )}
+                <NativeMcpSettings
+                  panelHost={editorHost}
+                  editorControl={editorControl}
+                  onRequestEditorClose={closeEditor}
+                  bridge={bridge}
+                  generation={generation}
+                  storeId={storeId}
+                  submissions={state.userMcpSubmissions ?? []}
+                />
+              </>
             ) : (
               <NativeProviderModelSettings
                 key={JSON.stringify([

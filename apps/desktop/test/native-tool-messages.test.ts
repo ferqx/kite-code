@@ -764,7 +764,7 @@ test('plan and MCP display names retain exact versions and generic MCP fallback'
   }
   const definitionId = `mcp.docs.${'a'.repeat(32)}`;
   expect(desktopToolPresentation({ definitionId, definitionVersion: 'digest' }).title).toBe(
-    'MCP 工具',
+    '调用 MCP 工具',
   );
   expect(
     desktopToolMessage(
@@ -772,7 +772,7 @@ test('plan and MCP display names retain exact versions and generic MCP fallback'
       'mcp',
       'actual failure',
     ),
-  ).toMatchObject({ title: 'MCP · search_docs', status: 'failed', text: 'actual failure' });
+  ).toMatchObject({ title: '调用 MCP 工具', status: 'failed', text: 'actual failure' });
 });
 
 test('plan reads project the saved document location without its body', async () => {
@@ -3377,6 +3377,132 @@ test('live Shell request reads use only exact observed Tools and bounded command
     manager.release();
     f.manager.release();
   }
+});
+
+test('MCP operation headers hide internal routing data without changing real returned text', () => {
+  const cases = [
+    ['mcp.sources.list', '查看 MCP 服务'],
+    ['mcp.catalogue.refresh', '刷新 MCP 工具'],
+    ['mcp.reconnection', '查看 MCP 重连记录'],
+    ['mcp.resources.list', '列出 MCP 资源'],
+    ['mcp.resources.read', '读取 MCP 资源'],
+    ['mcp.prompts.list', '查看 MCP 提示词'],
+    ['mcp.prompts.get', '读取 MCP 提示词'],
+  ] as const;
+  for (const [definitionId, title] of cases) {
+    const fact = {
+      definitionId,
+      definitionVersion: '1',
+      status: 'succeeded' as const,
+      target: `mcp-${'b'.repeat(64)} · secret-internal-uri`,
+    };
+    const display = desktopToolMessage(fact, 'result', 'real returned data');
+    expect(display.title).toBe(title);
+    expect(display.target).toBeUndefined();
+    expect(display.text).toBe('real returned data');
+  }
+  expect(
+    desktopToolMessage(
+      {
+        definitionId: 'mcp.tools.search',
+        definitionVersion: '1',
+        status: 'running',
+        target: 'release notes',
+      },
+      'search',
+      '',
+    ).target,
+  ).toBe('release notes');
+  expect(
+    desktopToolPresentation({
+      definitionId: `mcp.service.${'a'.repeat(32)}`,
+      definitionVersion: 'digest',
+      label: 'MCP · Docs · snake_case',
+    }).title,
+  ).toBe('调用 MCP 工具 · Docs');
+});
+
+test('MCP connection hides the opaque target and reports only a verified completion and name', () => {
+  const f = fixture();
+  const id = 'mcp-connect';
+  const serverId = `mcp-${'b'.repeat(64)}`;
+  const configDigest = 'a'.repeat(64);
+  f.add(id, 'succeeded', 'run', 'mcp.connect');
+  const call = f.messages.get(`call-${id}`)!;
+  call.toolCalls![0]!.arguments = JSON.stringify({ serverId });
+  const execution = f.executions.get(`execution-${id}`)!;
+  execution.toolInput = { serverId };
+  execution.result = {
+    outcome: 'succeeded',
+    content: `original-${id}`,
+    details: {
+      serverId,
+      configDigest,
+      operationRef: {
+        originStoreId: 'store',
+        sessionId: 's',
+        extensionId: 'builtin.mcp',
+        executionId: 'connection-job',
+      },
+    },
+  };
+  const original = structuredClone(execution.result);
+  const run = {
+    id: 'run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: {
+      snapshot: {
+        mcp: {
+          servers: [{ id: serverId, configDigest }],
+          sources: {
+            version: 1,
+            selection: { serverIds: [serverId] },
+            servers: [{ id: serverId, name: 'Docs', configDigest }],
+          },
+        },
+      },
+    },
+  } as unknown as Run;
+  const message = f.messages.get(id)!;
+  const fact = (run?: Run) =>
+    nativeToolMessageFact({
+      execution,
+      run,
+      message,
+      messages: f.messages.values(),
+      sessionId: 's',
+    })!;
+  const confirmed = desktopToolMessage(fact(run), id, message.content);
+  expect(confirmed).toMatchObject({ title: '连接 MCP 服务 · Docs · 已连接', text: '' });
+  expect(confirmed.target).toBeUndefined();
+  expect(execution.result).toEqual(original);
+  expect(desktopToolMessage(fact({ ...run, id: 'other' }), id, message.content).title).toBe(
+    '连接 MCP 服务 · 已连接',
+  );
+  expect(
+    desktopToolMessage(
+      {
+        ...fact(run),
+        status: 'running',
+        mcpConnection: undefined,
+        target: serverId,
+      },
+      id,
+      '',
+    ).title,
+  ).toBe('连接 MCP 服务');
+  execution.result = {
+    ...execution.result,
+    details: {
+      serverId,
+      configDigest,
+      operationRef: { originStoreId: 'foreign', executionId: 'connection-job' },
+    },
+  };
+  const unverified = desktopToolMessage(fact(run), id, message.content);
+  expect(unverified.title).toBe('连接 MCP 服务');
+  expect(unverified.target).toBeUndefined();
 });
 
 test('MCP provider labels use one exact frozen declaration, never source hashes, live settings or nested secrets', () => {

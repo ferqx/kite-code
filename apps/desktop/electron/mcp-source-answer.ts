@@ -6,6 +6,12 @@ import {
   validateMcpCommandRequest,
 } from '@kite-ai/client';
 
+import {
+  nativeMcpRegistrationDefinition,
+  nativeMcpRegistrationKind,
+  nativeMcpRegistrationSubject,
+} from '../src/native-mcp-registration-question';
+
 const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -22,6 +28,21 @@ export function verifyNativeMcpSourceAnswer(
   const q = object(card.request),
     credential = q.kind === 'mcp_credential_binding';
   const answers = object(object(answer).answers);
+  if (
+    q.kind === nativeMcpRegistrationKind ||
+    (card.kind === 'question' && card.definitionId === nativeMcpRegistrationDefinition)
+  ) {
+    if (
+      !nativeMcpRegistrationSubject(card, storeId, card.sessionId) ||
+      !closed(answer, ['kind', 'answers']) ||
+      answer.kind !== 'question' ||
+      !closed(answers, ['decision']) ||
+      typeof answers.decision !== 'string' ||
+      !['approved', 'rejected', 'cancel'].includes(answers.decision)
+    )
+      throw new ClientError('mcp_source_question_invalid');
+    return;
+  }
   if (
     q.kind !== 'mcp_source_approval' &&
     q.kind !== 'mcp_credential_binding' &&

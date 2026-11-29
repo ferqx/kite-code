@@ -364,3 +364,125 @@ test('failed Trash operation retains the installation and reinstall waits for a 
   expect(await readFile(join(target, document.path), 'utf8')).toBe(document.contents);
   expect(downloads).toBe(2);
 });
+
+const githubSource = {
+  repository: 'example/skills',
+  ref: 'feature/skill',
+  directory: 'skillset/first-skill',
+  name: 'first-skill',
+};
+const githubRevision = 'a'.repeat(40);
+const githubDocument =
+  '---\nname: first-skill\ndescription: An example skill\n---\n\nStatus format.\n';
+const skillFiles = () =>
+  new Map([
+    ['skillset/first-skill/SKILL.md', Buffer.from(githubDocument)],
+    ['skillset/first-skill/references/guide.md', Buffer.from('guide')],
+    ['skillset/second-skill/SKILL.md', Buffer.from('do not copy')],
+  ]);
+
+function githubInstaller(userSkillRoot: string, files = skillFiles()) {
+  return createSkillMarketplace({
+    userSkillRoot,
+    github: {
+      async acquire(repository, ref) {
+        expect(repository).toBe(githubSource.repository);
+        expect(ref).toBe(githubSource.ref);
+        return { source: repository, revision: githubRevision, files };
+      },
+      validateDocument(name, bytes) {
+        expect(name).toBe('first-skill');
+        expect(Buffer.from(bytes).toString()).toBe(githubDocument);
+        return 'An example skill';
+      },
+    },
+  });
+}
+
+test('GitHub skill is written only after approval and publishes the exact inspected subtree', async () => {
+  const at = await root();
+  const files = skillFiles();
+  const installer = githubInstaller(at, files);
+  const result = await installer.registerGithub(
+    githubSource,
+    async (preview) => {
+      expect(preview).toEqual({
+        ...githubSource,
+        revision: githubRevision,
+        description: 'An example skill',
+        snapshotSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect(Object.isFrozen(preview)).toBe(true);
+      await expect(lstat(at)).rejects.toMatchObject({ code: 'ENOENT' });
+      // A moving upstream or mutated acquisition buffer cannot change the approved content.
+      files.get('skillset/first-skill/SKILL.md')!.fill(0);
+      return true;
+    },
+    () => {},
+  );
+  expect(result).toEqual({
+    status: 'installed',
+    name: 'first-skill',
+    documentSha256: createHash('sha256').update(githubDocument).digest('hex'),
+  });
+  expect(await readFile(join(at, 'first-skill/SKILL.md'), 'utf8')).toBe(githubDocument);
+  expect(await readFile(join(at, 'first-skill/references/guide.md'), 'utf8')).toBe('guide');
+  expect(await readdir(at)).toEqual(['first-skill']);
+});
+
+test('GitHub skill rejection and stale scope do not write any Skill state', async () => {
+  const at = await root();
+  const installer = githubInstaller(at);
+  let current = true;
+  const check = () => {
+    if (!current) throw Error('stale_scope');
+  };
+  expect(await installer.registerGithub(githubSource, async () => false, check)).toEqual({
+    status: 'not-approved',
+  });
+  await expect(
+    installer.registerGithub(
+      githubSource,
+      async () => {
+        current = false;
+        return true;
+      },
+      check,
+    ),
+  ).rejects.toThrow('stale_scope');
+  await expect(lstat(at)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('unsafe GitHub selections or archive paths cannot reach approval', async () => {
+  const at = await root();
+  let approval = 0;
+  const confirm = async () => {
+    approval++;
+    return true;
+  };
+  await expect(
+    githubInstaller(at).registerGithub(
+      { ...githubSource, directory: 'skillset/../first-skill' },
+      confirm,
+      () => {},
+    ),
+  ).rejects.toMatchObject({ code: 'invalid_skill_marketplace_selection' });
+  const files = skillFiles();
+  files.set('skillset/first-skill/../escape.txt', Buffer.from('bad'));
+  await expect(
+    githubInstaller(at, files).registerGithub(githubSource, confirm, () => {}),
+  ).rejects.toMatchObject({ code: 'skill_marketplace_invalid_snapshot' });
+  expect(approval).toBe(0);
+  await expect(lstat(at)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('GitHub registration cannot mistake an occupied name for the approved source', async () => {
+  const at = await root();
+  const installer = githubInstaller(at);
+  const approve = async () => true;
+  await installer.registerGithub(githubSource, approve, () => {});
+  await expect(installer.registerGithub(githubSource, approve, () => {})).rejects.toMatchObject({
+    code: 'skill_marketplace_target_occupied',
+  });
+  expect(await readFile(join(at, 'first-skill/SKILL.md'), 'utf8')).toBe(githubDocument);
+});

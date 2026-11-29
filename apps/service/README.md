@@ -946,6 +946,8 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 ## HTTP OAuth 与原认证结果
 
+会话内 OAuth Job 确认成功后，原 HTTP 连接只在下一次独立准入的请求前重新绑定该工作区凭据。原调用不重放；新绑定仍复核原 Store、Session、连接 Execution、Server 与配置，绑定失败不发送请求。用户级管理凭据不从会话登录结果借用。
+
 当前 Service 的复跑入口见[MCP OAuth 会话](test/isolated/mcp-oauth-session.test.ts)、[用户 MCP 管理](test/isolated/user-mcp-management.test.ts)。
 
 2026-11-02 Windows x64／Bun1.4.3，按用户最新要求以 MCP 主流程收尾：添加、实际 OAuth 协议与回跳、独立审批、连接／重连、工具调用、取消／停止和冷启动／备份恢复沿本机隔离 Service、Node 与真实 PTY 的已完成完整文件验证。原37份失败文件均已取得定向完整文件通过证据。修复包括自有私有 TEMP、普通 Workspace scope 发布、Node Windows access 资产、真实 ACL／reparse 反例和平台原生进程证据；测试等待沿实测成本设置，未改产品时限、工具／协议版本或原权限门禁。
@@ -971,6 +973,9 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 2026-11-01 Windows／Bun1.4.3，`bun test ./apps/service/test/isolated/user-mcp-management.test.ts --timeout 20000`运行26项：24项通过，含5项新增真实回环 HTTP 错误、元数据、精确取消、停止／配置失效清理及 OAuth 登录／刷新／清除／撤销。隔离夹具的 Windows 正常授权期限由1秒改为有界5秒；原1秒条件在未修改的 HEAD 管理器中同样返回 `mcp_oauth_timeout`，生产授权期限未变。两项 real connection Jobs 分别在 credential／oauth 的 `connect-one` 上触及原5000ms `waitForCommand` 期限；替换回 HEAD 管理器、保留当前夹具后两项同样超时，本轮没有改 Agent Run／Job 路径或放宽该断言，这两项 Windows 资格仍未取得；有限设置错误分类与明确停止的上述24项结果不替代它们。本机原始证据已缺失。
 
 Native 用户级设置使用独立 [user-mcp-management](src/user-mcp-management.ts) owner 与 `user_mcp_settings` capability。`GET/POST /v1/config/user/mcp` 读取和管理用户来源；`GET /v1/config/user/mcp/operations/:commandId` 只查原操作，`POST .../:commandId/cancel` 取消准确原操作；`GET /v1/config/user/mcp/tools` 读取当前用户连接的固定 generation 工具 metadata。闭合 schema 拒绝 Session、Workspace、范围切换及秘密。请求绑定真实 Store／认证 subject，来源固定 user，不读取项目配置、Workspace 或 trust，也不创建隐式实体。原 Session MCP Actions 与运行时项目来源保留。
+
+会话注册只接受名称与无凭据的 HTTPS 地址，核当前工作区与全局名称及工作区规范化地址是否已存在。精确用户答复绑定 Store、主体、会话、工作区、Run、Execution 和来源 read-set；漂移、取消或拒绝不发布。确认只经专用嵌套分派调用现有工作区 Add Action。子 Action 分别验证原命令输入和已准备输入摘要，并沿原 Tool/Run 核实际自动审核配置，不从父工具或确认卡借用审批；配置 CAS 仍负责发布边界。保存不连接、登录或继承来源批准。工作区的其他会话重读可见，精确删除和重新添加产生新的来源代次。[运行时测试](test/isolated/mcp-source-default-configuration.test.ts)。
+
 
 该 owner 管理来源增删／启停、已有引用绑定、认证状态与四项 OAuth 操作，以及设置连接／刷新／重连／断开。全局连接只允许 initialize、工具目录和必要协议控制，不执行 `tools/call`、资源读取或 Task。HTTP 复用正式网络边界，stdio 使用明确 user binding 的原 guardian；不是伪造 Session／Execution。服务结束时等待已启动操作并停止准确所属连接，停止未知保 unknown。设置页关闭仅释放 metadata reader，不停止连接或取消操作。正常有限操作直接返回结算结果，长认证按原 ID 查询与取消。
 
@@ -1211,3 +1216,8 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 ## 网页搜索与模型配置
 
 每个 Run 优先选择有资格且获准的原生路由。普通搜索从用户层官方 DeepSeek 配置派生，在实际请求时从模型凭据库解析原提供商的凭据。搜索只接受明确选用的模型连接、明确声明的默认连接或唯一可用连接。普通模型的列表顺序回退不作为搜索账户选择。配置读取、保存和恢复不探测提供商。旧独立搜索条目保留在本地，不能成为新的派发依据；账户来源变化时也不能重绑旧 Run。[选择规则](src/web-search-configuration.ts) · [路由与恢复验证](test/isolated/web-search-routing.test.ts)
+
+
+### 会话内注册用户技能
+
+桌面主会话的 [注册技能工具](src/conversation-skill-registration.ts) 对模型公开为 `register_skill`，保持既有持久定义 `skills.register.github` v1。它接受固定版本的 GitHub 目录、相对当前执行工作树的本地目录和无跳转的公开 HTTPS 技能文档。GitHub 只读取目标目录；本地来源经过工作树与保护路径校验；直接 HTTPS 使用独立联网确认及绑定调用的 DNS/TLS 准入。注册确认绑定 Store、Session、Run、Execution、尝试序号及精确快照摘要。拒绝不写用户目录，批准后同名不覆盖。安装后使用常规技能读取规则校验已批准文档摘要，并把正文通过工具执行专属制品交给模型，不将正文附到简短工具提示，也不自动执行或提升能力。

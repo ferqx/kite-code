@@ -62,13 +62,7 @@ export function executionBehaviorManifest(
     seen.add(String(current.id));
     const parent = db.row('SELECT * FROM execution WHERE id=?', current.parent_execution_id);
     if (!parent || !scope(current, parent)) return fail();
-    if (
-      !same(
-        parse(current.decision_source_json).executionRoot,
-        parse(parent.decision_source_json).executionRoot,
-      )
-    )
-      return fail();
+    const source = parse(current.decision_source_json);
     const command = db.row('SELECT * FROM command WHERE id=?', current.origin_command_id!);
     if (
       !command ||
@@ -76,15 +70,55 @@ export function executionBehaviorManifest(
       command.origin_store_id !== current.origin_store_id
     )
       return fail();
-    if (current.origin_command_id !== parent.origin_command_id) {
+    if (command.kind === 'extension.invoke' && source.nestedAction !== undefined) {
+      // A prepared Action is not its raw command input. Verify both digests
+      // independently and follow only the parent sealed by planAction.
       const request = parse(command.request_json);
+      const receipt = parse(command.receipt_json);
+      const requestDigest = createHash('sha256').update(canonicalJson(request)).digest('hex');
+      const preparedDigest = createHash('sha256')
+        .update(canonicalJson(JSON.parse(String(current.intent_json))))
+        .digest('hex');
       if (
-        request.parentExecutionId !== parent.id ||
-        request.definitionId !== current.adapter_id ||
+        current.kind !== 'job' ||
+        current.run_id !== null ||
+        parent.kind !== 'tool' ||
+        !parent.run_id ||
+        current.origin_command_id === parent.origin_command_id ||
+        command.status !== 'applied' ||
+        command.root_work_command_id !== current.root_work_command_id ||
+        command.root_work_seq !== current.root_work_seq ||
+        receipt.executionId !== current.id ||
+        request.kind !== 'extension.invoke' ||
+        typeof request.extensionId !== 'string' ||
+        typeof request.actionId !== 'string' ||
+        current.adapter_id !== `${request.extensionId}/${request.actionId}` ||
         request.definitionVersion !== current.definition_version ||
-        !same(request.input, JSON.parse(String(current.intent_json)))
+        command.request_digest !== requestDigest ||
+        source.kind !== 'action_decision' ||
+        source.commandId !== command.id ||
+        source.extensionId !== request.extensionId ||
+        source.actionId !== request.actionId ||
+        source.definitionVersion !== current.definition_version ||
+        source.preparedDigest !== preparedDigest ||
+        (source.executionRoot !== undefined &&
+          !same(source.executionRoot, parse(parent.decision_source_json).executionRoot)) ||
+        !same(source.nestedAction, { parentExecutionId: parent.id, requestDigest })
       )
         return fail();
+    } else {
+      if (!same(source.executionRoot, parse(parent.decision_source_json).executionRoot))
+        return fail();
+      if (current.origin_command_id !== parent.origin_command_id) {
+        const request = parse(command.request_json);
+        if (
+          request.parentExecutionId !== parent.id ||
+          request.definitionId !== current.adapter_id ||
+          request.definitionVersion !== current.definition_version ||
+          !same(request.input, JSON.parse(String(current.intent_json)))
+        )
+          return fail();
+      }
     }
     current = parent;
   }

@@ -84,6 +84,8 @@ export type NativeToolMessageFact = Pick<
   target?: string;
   /** Original request presentation is still being verified; never publish a partial tool row. */
   inputPending?: boolean;
+  /** Display-only proof from the original completed connection. */
+  mcpConnection?: { connected: true; name?: string };
   /** Name verified against original saved MCP metadata; display only. */
   label?: string;
   shellInput?: NativeShellInput;

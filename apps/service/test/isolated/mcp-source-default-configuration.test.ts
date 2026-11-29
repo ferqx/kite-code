@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +15,7 @@ import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { Json } from '@kite-ai/agent/extensions';
 import { mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
+import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import {
@@ -31,7 +40,16 @@ async function until<T>(read: () => Promise<T | null>) {
   }
 }
 async function fixture(
-  options: { ask?: boolean; broken?: boolean; disabled?: boolean; stoppedStdio?: boolean } = {},
+  options: {
+    ask?: boolean;
+    broken?: boolean;
+    disabled?: boolean;
+    stoppedStdio?: boolean;
+    register?: boolean;
+    registrationMode?: 'accept_edits' | 'auto' | 'full';
+    validRegistrationReview?: boolean;
+    registrationProposal?: { name: string; url: string };
+  } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-default-raw-mcp-')));
   const workspace = join(root, 'workspace');
@@ -127,7 +145,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       },
     },
   };
-  writeFileSync(sourcePath, options.broken ? '{ invalid' : JSON.stringify(source));
+  if (!options.register)
+    writeFileSync(sourcePath, options.broken ? '{ invalid' : JSON.stringify(source));
   const bodies: Record<string, unknown>[] = [];
   let step = 0;
   let workId = 'connect';
@@ -139,10 +158,32 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     async fetch(request): Promise<Response> {
       const body = (await request.json()) as Record<string, unknown>;
       bodies.push(body);
-      const actualStep = step++;
+      let review = false;
+      if (options.register) {
+        try {
+          const messages = body.messages as { role: string; content: string }[];
+          const last = messages
+            .slice()
+            .reverse()
+            .find((message) => message.role === 'user');
+          review = JSON.parse(last?.content ?? '').purpose === 'authorization_check';
+        } catch {}
+      }
+      const actualStep = review ? -1 : step++;
       const tools = (body.tools ?? []) as { function: { name: string; parameters: unknown } }[];
       let call: ToolCall = null;
-      if (useExisting) {
+      if (options.register) {
+        if (actualStep === 0 && workId.startsWith('register')) {
+          expect(tools.some((t) => t.function.name === 'propose_mcp_source')).toBe(true);
+          call = {
+            name: 'propose_mcp_source',
+            input: options.registrationProposal ?? {
+              name: 'fresh',
+              url: 'https://example.test/mcp',
+            },
+          };
+        }
+      } else if (useExisting) {
         if (actualStep === 0) {
           const tool = tools.find((tool) => tool.function.name.startsWith('mcp_mcp_'));
           expect(tool).toBeDefined();
@@ -182,7 +223,15 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
                     },
                   ],
                 }
-              : { content: 'done' },
+              : {
+                  content:
+                    review && options.validRegistrationReview
+                      ? JSON.stringify({
+                          decision: 'approve_once',
+                          reason: 'Test permits the exact proposal only',
+                        })
+                      : 'done',
+                },
             finish_reason: null,
           },
         ],
@@ -197,7 +246,8 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     kind: 'temporary' as const,
     put: async () => {},
     remove: async () => {},
-    resolve: async () => {
+    resolve: async (id: string) => {
+      if (options.register && id.startsWith('owned-credential:')) return null;
       modelCredentialReads++;
       return 'owned-model-secret';
     },
@@ -220,35 +270,41 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     }),
   );
   // No static server registration or programmatic transport substitutes for the default factory.
-  const host = createDefaultProcessConfiguration({
-    userConfigurationPath: profile.profilePath + '/config.jsonc',
-    profile,
-    credentialBackend,
-    mcpSources: {
-      http: { allowLoopbackForTests: true },
-      ...(guardian
-        ? { stdio: { guardianPath: guardian.outputs[0]!.path, bunExecutable: process.execPath } }
-        : {}),
-    },
-    permissionPolicy: {
-      readPolicy: (request) => ({
-        mode: options.ask ? 'accept_edits' : 'full',
-        workspaceTrust: true,
-        revision: 'owned-host-policy',
-        allowed: [
-          {
-            kind: request.kind,
-            definitionId: request.definitionId,
-            definitionVersion: request.definitionVersion,
-          },
-        ],
-      }),
-    },
-  });
+  const makeHost = () =>
+    createDefaultProcessConfiguration({
+      userConfigurationPath: profile.profilePath + '/config.jsonc',
+      profile,
+      credentialBackend,
+      ...(options.register ? { observerSubjectId: 'user' } : {}),
+      mcpSources: {
+        http: { allowLoopbackForTests: true },
+        ...(guardian
+          ? { stdio: { guardianPath: guardian.outputs[0]!.path, bunExecutable: process.execPath } }
+          : {}),
+      },
+      permissionPolicy: {
+        readPolicy: (request) => ({
+          mode: options.registrationMode ?? (options.ask ? 'accept_edits' : 'full'),
+          workspaceTrust: true,
+          revision: 'owned-host-policy',
+          allowed: [
+            {
+              kind: request.kind,
+              definitionId: request.definitionId,
+              definitionVersion: request.definitionVersion,
+            },
+          ],
+        }),
+      },
+    });
+  const host = makeHost();
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const expectedStoreId = (await store.getMetadata()).storeId;
+  const workspaceSerialLocks = options.register ? createWorkspaceSerialLocks(profile) : undefined;
+  if (workspaceSerialLocks) host.bindWorkspaceSerialLocks!(workspaceSerialLocks);
   const runtime = createRuntime({
     store,
+    ...(workspaceSerialLocks ? { workspaceSerialLocks } : {}),
     ...(options.stoppedStdio ? { artifacts: createArtifactStore({ profile, store }) } : {}),
     permissions: host.permissions!,
     extensions: host.extensions,
@@ -299,9 +355,10 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
     subjectId: 'user',
     sessionId: 's',
     workspaceId: 'w',
-    mode: options.ask ? 'accept_edits' : 'full',
+    mode: options.registrationMode ?? (options.ask ? 'accept_edits' : 'full'),
     trusted: true,
   });
+  let serviceClosed = false;
   const f = {
     root,
     workspace,
@@ -364,8 +421,59 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result})+'\\n');}})
       await runtime.waitForCommand(workId, { timeoutMs: 8000 });
       return (await store.getView('s')).runs.find((run) => run.originCommandId === workId)!;
     },
-    async close() {
+    async queryAfterColdRestart(sessionIds: string[]) {
       await service.close();
+      serviceClosed = true;
+      const coldStore = await openSqliteStore({
+        dataRoot: profile.dataRoot,
+        profile: profile.profile,
+      });
+      const coldHost = makeHost();
+      const coldLocks = createWorkspaceSerialLocks(profile);
+      coldHost.bindWorkspaceSerialLocks!(coldLocks);
+      const coldRuntime = createRuntime({
+        store: coldStore,
+        permissions: coldHost.permissions!,
+        extensions: coldHost.extensions,
+        workspaceSerialLocks: coldLocks,
+        supportsExtensionInputs: coldHost.supportsExtensionInputs,
+        resolveRunConfiguration: coldHost.resolveRunConfiguration,
+        resolveRecoveryRunConfiguration: coldHost.resolveRecoveryRunConfiguration,
+      });
+      coldHost.permissionManagement?.(coldRuntime);
+      const coldService = await startService({
+        runtime: coldRuntime,
+        profile: serverProfile,
+        subjectId: 'user',
+        buildId: 'cold-mcp-registration',
+      });
+      try {
+        expect((await coldStore.getMetadata()).storeId).toBe(expectedStoreId);
+        const coldClient = createClient({
+          endpoint: coldService.endpoint,
+          token: coldService.bootstrap.token,
+          bootstrap: coldService.bootstrap,
+          expected: {
+            profile: serverProfile,
+            apiMajor: 1,
+            requiredCapabilities: ['extension_queries'],
+          },
+        });
+        await coldClient.connect();
+        return await Promise.all(
+          sessionIds.map(
+            async (sessionId) =>
+              (
+                await coldClient.queryExtension(sessionId, 'builtin.mcp.sources', 'mcp.sources', {})
+              )[0]!.payload,
+          ),
+        );
+      } finally {
+        await coldService.close();
+      }
+    },
+    async close() {
+      if (!serviceClosed) await service.close();
       provider.stop(true);
       remote.stop(true);
       rmSync(root, { recursive: true, force: true });
@@ -664,3 +772,320 @@ test('bad optional raw source and explicit resolved empty MCP selection preserve
     }
   },
 );
+
+for (const mode of ['accept_edits', 'auto', 'full'] as const) {
+  test(`conversation registers an HTTPS source after exact confirmation (${mode})`, async () => {
+    const f = await fixture({
+      register: true,
+      registrationMode: mode,
+      validRegistrationReview: true,
+    });
+    const file = join(f.workspace, '.kite-code', 'mcp.json');
+    try {
+      await f.submit('register');
+      const card = await until(async () => {
+        const cards = (
+          await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
+        ).interactions;
+        const ordinary = cards.find(
+          (row) => row.kind === 'approval' && row.definitionId === 'mcp.source.register',
+        );
+        if (ordinary) await f.approve(ordinary);
+        return (
+          cards.find(
+            (row) => row.kind === 'question' && row.definitionId === 'mcp.source.register',
+          ) ?? null
+        );
+      });
+      expect(card.request).toMatchObject({
+        kind: 'mcp_source_registration',
+        name: 'fresh',
+        url: 'https://example.test/mcp',
+        scope: 'workspace',
+      });
+      expect(existsSync(file)).toBe(false);
+      await f.client.answerInteraction('s', card.id, {
+        expectedStoreId: f.expectedStoreId,
+        commandId: 'confirm-owned-registration',
+        expectedRevision: card.revision,
+        answer: { kind: 'question', answers: { decision: 'approved' } },
+      });
+      let additionalApprovals = 0;
+      await until(async () => {
+        const cards = (
+          await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
+        ).interactions;
+        const extra = cards.find(
+          (row) =>
+            row.kind === 'approval' && row.definitionId === 'builtin.mcp.sources/mcp.source.add',
+        );
+        if (extra) {
+          expect(existsSync(file)).toBe(false);
+          additionalApprovals++;
+          await f.approve(extra);
+        }
+        const run = (await f.store.getView('s')).runs.find(
+          (row) => row.originCommandId === 'register',
+        );
+        return run?.status === 'completed' ? true : null;
+      });
+      expect(additionalApprovals).toBe(0);
+      const rows = await f.store.listExecutions('s');
+      expect(
+        rows
+          .filter((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')
+          .map((row) => [row.status, row.parentExecutionId]),
+      ).toEqual([['succeeded', card.executionId]]);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({
+        mcpServers: { fresh: { type: 'http', url: 'https://example.test/mcp' } },
+      });
+      expect(f.rpc).toEqual([]);
+      expect(existsSync(f.sourcePath)).toBe(false);
+      expect(JSON.stringify(await f.query())).toContain('fresh');
+      await f.submit('next');
+      await f.done();
+      const nextTools = f.bodies.at(-1)?.tools as { function: { name: string } }[];
+      expect(nextTools.some((t) => t.function.name === 'connect_mcp_server')).toBe(false);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('conversation rejection leaves no source or child action', async () => {
+  const f = await fixture({ register: true });
+  try {
+    await f.submit('register');
+    const card = await until(
+      async () =>
+        (
+          await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
+        ).interactions.find(
+          (row) => row.kind === 'question' && row.definitionId === 'mcp.source.register',
+        ) ?? null,
+    );
+    await f.client.answerInteraction('s', card.id, {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'reject-owned-registration',
+      expectedRevision: card.revision,
+      answer: { kind: 'question', answers: { decision: 'rejected' } },
+    });
+    expect((await f.done()).status).toBe('completed');
+    const rows = await f.store.listExecutions('s');
+    expect(rows.some((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')).toBe(
+      false,
+    );
+    expect(existsSync(join(f.workspace, '.kite-code', 'mcp.json'))).toBe(false);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('conversation registration fails closed when the automatic reviewer gives an invalid result', async () => {
+  const f = await fixture({ register: true, registrationMode: 'auto' });
+  try {
+    await f.submit('register');
+    expect((await f.done()).status).toBe('completed');
+    const rows = await f.store.listExecutions('s');
+    expect(rows.some((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')).toBe(
+      false,
+    );
+    expect(rows.find((row) => row.definitionId === 'mcp.source.register')?.result).toMatchObject({
+      outcome: 'failed',
+      details: { code: 'authorization_check_unavailable', dispatchCommitted: false },
+    });
+    expect(existsSync(join(f.workspace, '.kite-code', 'mcp.json'))).toBe(false);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('conversation stops before confirmation for a same-name global source or same-workspace endpoint', async () => {
+  for (const scenario of ['global-name', 'workspace-endpoint'] as const) {
+    const f = await fixture({ register: true });
+    const workspaceFile = join(f.workspace, '.kite-code', 'mcp.json');
+    const expected = scenario === 'global-name' ? f.sourcePath : workspaceFile;
+    const bytes =
+      scenario === 'global-name'
+        ? JSON.stringify({
+            mcpServers: { fresh: { type: 'http', url: 'https://different.test/mcp' } },
+          })
+        : JSON.stringify({
+            mcpServers: {
+              existing: { type: 'http', url: 'https://EXAMPLE.test:443/mcp', enabled: false },
+            },
+          });
+    try {
+      if (scenario !== 'global-name') mkdirSync(join(f.workspace, '.kite-code'));
+      writeFileSync(expected, bytes, { mode: 0o600 });
+      await f.submit('register');
+      expect((await f.done()).status).toBe('completed');
+      const rows = await f.store.listExecutions('s');
+      expect(rows.find((row) => row.definitionId === 'mcp.source.register')?.result).toMatchObject({
+        outcome: 'failed',
+        content: expect.stringContaining(
+          scenario === 'global-name' ? 'user-level' : 'endpoint already exists',
+        ),
+      });
+      expect(rows.some((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')).toBe(
+        false,
+      );
+      expect(
+        (await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' }))
+          .interactions,
+      ).toEqual([]);
+      expect(readFileSync(expected, 'utf8')).toBe(bytes);
+      if (scenario === 'global-name') expect(existsSync(workspaceFile)).toBe(false);
+      expect(f.rpc).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test('conversation MCP registration is shared within its workspace and exact removal is visible across sessions', async () => {
+  const f = await fixture({ register: true });
+  const file = join(f.workspace, '.kite-code', 'mcp.json');
+  const query = async (sessionId: string) =>
+    (await f.client.queryExtension(sessionId, 'builtin.mcp.sources', 'mcp.sources', {}))[0]!
+      .payload as {
+      readSet: Json;
+      items: { id: string; name: string; reason: string }[];
+    };
+  const createSession = (id: string, workspaceId: string) =>
+    f.client.createSession({
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'create-' + id,
+      sessionId: id,
+      workspaceId,
+      title: id,
+    });
+  const confirm = async (commandId: string) => {
+    await f.submit(commandId);
+    const card = await until(
+      async () =>
+        (
+          await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
+        ).interactions.find(
+          (row) => row.kind === 'question' && row.definitionId === 'mcp.source.register',
+        ) ?? null,
+    );
+    expect(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).mcpServers : {}).toEqual({});
+    await f.client.answerInteraction('s', card.id, {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'confirm-' + commandId,
+      expectedRevision: card.revision,
+      answer: { kind: 'question', answers: { decision: 'approved' } },
+    });
+    expect((await f.done()).status).toBe('completed');
+  };
+  try {
+    const independent = join(f.root, 'independent');
+    mkdirSync(independent);
+    await f.client.createWorkspace({
+      expectedStoreId: f.expectedStoreId,
+      id: 'independent',
+      name: 'independent',
+      rootUri: pathToFileURL(independent).href,
+    });
+    await createSession('same', 'w');
+    await createSession('other', 'independent');
+    await confirm('register');
+    const written = JSON.parse(readFileSync(file, 'utf8')).mcpServers.fresh as {
+      _kiteSourceCreation: { operationId: string };
+    };
+    const same = await query('same');
+    expect(same.items).toMatchObject([{ name: 'fresh', reason: 'mcp_project_approval_pending' }]);
+    expect((await query('other')).items).toEqual([]);
+    const id = same.items[0]!.id;
+    const original = await query('s');
+    const preview = (
+      await f.client.queryExtension('s', 'builtin.mcp.sources', 'mcp.source.entry.preview', {
+        scope: 'workspace',
+        serverId: id,
+        expectedReadSet: original.readSet,
+      })
+    )[0]!.payload as { preview: { target: { rawEntryDigest: string }; fallback: null } };
+    expect(preview.preview.fallback).toBeNull();
+    await f.client.invokeExtension('s', {
+      kind: 'extension.invoke',
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'remove-owned-registration',
+      extensionId: 'builtin.mcp.sources',
+      actionId: 'mcp.source.remove',
+      definitionVersion: '1',
+      input: {
+        scope: 'workspace',
+        serverId: id,
+        expectedReadSet: original.readSet,
+        expectedRawEntryDigest: preview.preview.target.rawEntryDigest,
+      },
+    });
+    await f.runtime.waitForCommand('remove-owned-registration', { timeoutMs: 8000 });
+    expect((await query('same')).items).toEqual([]);
+    expect((await query('other')).items).toEqual([]);
+    await confirm('register-again');
+    expect((await query('same')).items).toMatchObject([
+      { name: 'fresh', reason: 'mcp_project_approval_pending' },
+    ]);
+    const recreated = JSON.parse(readFileSync(file, 'utf8')).mcpServers.fresh as {
+      _kiteSourceCreation: { operationId: string };
+    };
+    expect(recreated._kiteSourceCreation.operationId).not.toBe(
+      written._kiteSourceCreation.operationId,
+    );
+    const cold = await f.queryAfterColdRestart(['s', 'same', 'other']);
+    expect(cold).toMatchObject([
+      { items: [{ name: 'fresh', reason: 'mcp_project_approval_pending' }] },
+      { items: [{ name: 'fresh', reason: 'mcp_project_approval_pending' }] },
+      { items: [] },
+    ]);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('conversation approval cannot publish a competing declaration that arrived while waiting', async () => {
+  const f = await fixture({ register: true });
+  const directory = join(f.workspace, '.kite-code');
+  const file = join(directory, 'mcp.json');
+  try {
+    await f.submit('register');
+    const card = await until(
+      async () =>
+        (
+          await f.client.listInteractions('s', { storeId: f.expectedStoreId, state: 'pending' })
+        ).interactions.find(
+          (row) => row.kind === 'question' && row.definitionId === 'mcp.source.register',
+        ) ?? null,
+    );
+    expect(existsSync(file)).toBe(false);
+    mkdirSync(directory, { mode: 0o700 });
+    const competing = JSON.stringify({
+      mcpServers: { existing: { type: 'http', url: 'https://example.test/mcp' } },
+    });
+    writeFileSync(file, competing, { mode: 0o600 });
+    await f.client.answerInteraction('s', card.id, {
+      expectedStoreId: f.expectedStoreId,
+      commandId: 'confirm-stale-registration',
+      expectedRevision: card.revision,
+      answer: { kind: 'question', answers: { decision: 'approved' } },
+    });
+    expect((await f.done()).status).toBe('completed');
+    const rows = await f.store.listExecutions('s');
+    expect(rows.find((row) => row.definitionId === 'mcp.source.register')?.result).toMatchObject({
+      outcome: 'failed',
+      content: 'mcp_source_registration_stale',
+    });
+    expect(rows.some((row) => row.definitionId === 'builtin.mcp.sources/mcp.source.add')).toBe(
+      false,
+    );
+    expect(readFileSync(file, 'utf8')).toBe(competing);
+    expect(f.rpc).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});

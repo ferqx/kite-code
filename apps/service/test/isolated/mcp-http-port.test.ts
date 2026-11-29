@@ -6,7 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
-import { createMcpAdapter, createMcpLifecycle } from '@kite-ai/agent/mcp';
+import {
+  createMcpAdapter,
+  createMcpCredentialBroker,
+  createMcpLifecycle,
+} from '@kite-ai/agent/mcp';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -25,7 +29,7 @@ async function network() {
   let requestCount = 0,
     rpcCount = 0,
     calls = 0;
-  let mode: 'normal' | 'redirect' | 'large' | 'wait' = 'normal';
+  let mode: 'normal' | 'redirect' | 'large' | 'wait' | 'oauth' = 'normal';
   let release!: () => void;
   const server = createServer(async (req, res) => {
     requestCount++;
@@ -60,6 +64,10 @@ async function network() {
       };
     else {
       calls++;
+      if (mode === 'oauth' && req.headers.authorization !== 'Bearer owned-test-oauth-token') {
+        res.writeHead(401, { 'www-authenticate': 'Bearer' }).end();
+        return;
+      }
       if (mode === 'wait') await new Promise<void>((resolve) => (release = resolve));
       result = { content: [{ type: 'text', text: 'actual protocol result' }] };
     }
@@ -114,6 +122,105 @@ function binding(url: string, executionId = 'actual-job') {
       .configDigest,
   };
 }
+
+test('a new owned OAuth revision binds before the next admitted call without replaying the 401', async () => {
+  const n = await network();
+  n.mode = 'oauth';
+  const original = binding(n.url);
+  const broker = createMcpCredentialBroker({
+    vault: {
+      async resolve() {
+        throw Error('not used');
+      },
+    },
+  });
+  let revision = 0;
+  let bindCount = 0;
+  let wrongOwner = false;
+  let sourceRemoved = false;
+  const port = createMcpHttpTransportPort({
+    servers: [
+      {
+        id: 'local',
+        url: n.url,
+        credential: {
+          broker,
+          canWriteOwned: true,
+          authorizationRevision: () => revision,
+          async bind() {
+            bindCount++;
+            if (!revision) return null;
+            const identity = {
+              profileId: 'test-profile',
+              originalStoreId: original.originalStoreId,
+              workspaceId: 'test-workspace',
+              workspaceIdentity: 'owned-workspace',
+              sessionId: wrongOwner ? 'another-session' : original.sessionId,
+              connectionExecutionId: original.executionId,
+              source: { kind: 'workspace' as const, id: 'source', revision: 'source-revision' },
+              serverId: original.serverId,
+              configDigest: original.configDigest,
+              authProfileId: 'oauth',
+              policyRevision: String(revision),
+            };
+            const ref = broker.issueOwned({
+              identity,
+              purpose: 'mcp.http',
+              expiresAt: Date.now() + 60_000,
+              revocationRevision: 0,
+              async resolve() {
+                return 'owned-test-oauth-token';
+              },
+            });
+            return { ref, identity, revocationRevision: 0 };
+          },
+        },
+        onUnauthorized: () => {},
+      },
+    ],
+    allowLoopbackForTests: true,
+    admit: async () => {},
+    assertFresh(current) {
+      expect(current).toEqual(original);
+      if (sourceRemoved) throw Error('mcp_source_removed');
+    },
+    resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+  });
+  const owned = await port.open(original, { signal: new AbortController().signal });
+  const client = new Client({ name: 'test', version: '1' });
+  try {
+    await client.connect(owned.transport);
+    await expect(client.callTool({ name: 'effect' })).rejects.toThrow();
+    expect(n.calls).toBe(1);
+    expect(bindCount).toBe(1);
+    revision++;
+    expect(n.calls).toBe(1);
+    const result = await client.callTool({ name: 'effect' });
+    expect(result.content).toEqual([{ type: 'text', text: 'actual protocol result' }]);
+    expect(n.calls).toBe(2);
+    expect(bindCount).toBe(2);
+    expect(n.headers.at(-1)?.authorization).toBe('Bearer owned-test-oauth-token');
+    await client.listTools();
+    expect(bindCount).toBe(2);
+
+    // The authenticated socket must not remain usable after the owning source disappears.
+    const requestsBeforeRemoval = n.requestCount;
+    sourceRemoved = true;
+    await expect(client.callTool({ name: 'effect' })).rejects.toThrow('mcp_source_removed');
+    expect(n.requestCount).toBe(requestsBeforeRemoval);
+    expect(n.calls).toBe(2);
+    expect(bindCount).toBe(2);
+
+    sourceRemoved = false;
+    wrongOwner = true;
+    revision++;
+    await expect(client.callTool({ name: 'effect' })).rejects.toThrow();
+    expect(n.calls).toBe(2);
+  } finally {
+    await owned.stop();
+    await n.close();
+  }
+});
 
 test('real HTTP sockets stay pinned across hostile resolver change, retain original Host and private header, and stop confirms only the owned transport', async () => {
   const n = await network();

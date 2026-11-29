@@ -216,6 +216,7 @@ function originalExecution(
   command: CommandRecord,
   execution: ExecutionRecord,
   operation: 'add' | 'remove',
+  nestedParent?: string,
 ) {
   return (
     id(execution.id) &&
@@ -228,9 +229,13 @@ function originalExecution(
     execution.rootWorkCommandId === command.rootWorkCommandId &&
     execution.rootWorkSeq === command.rootWorkSeq &&
     equal(execution.input, object(command.request).input) &&
-    // These are independent ordinary Actions, with no Run or detached Job producer.
-    execution.parentExecutionId === null &&
-    execution.runId === null
+    // Ordinary settings Actions cannot inherit a parent. Only the exact in-flight
+    // host-approved registration bridge can supply a nested parent for an add.
+    (nestedParent
+      ? operation === 'add' &&
+        execution.parentExecutionId === nestedParent &&
+        execution.cancelWithParent
+      : execution.parentExecutionId === null && execution.runId === null)
   );
 }
 function sourceRead(readSet: McpSourceReadSet, scope: 'user' | 'workspace') {
@@ -355,6 +360,7 @@ export function createMcpSourceEntryMutations(options: {
   profileAccessKey: string;
   observerSubjectId?: string;
   readSetSchema: JsonSchema;
+  registrationParent?(command: CommandRecord, execution: ExecutionRecord): string | undefined;
   scope(sessionId: string): Promise<McpSourceEntryMutationScope>;
 }): { actions: ActionDefinition[]; queries: QueryDefinition[] } {
   const subjectId = options.observerSubjectId;
@@ -407,6 +413,10 @@ export function createMcpSourceEntryMutations(options: {
         const command = own ? await host.getCommand(own.originCommandId) : null;
         const original = command && originalInput(command);
         const current = await host.getSession(context.sessionId);
+        const nestedParent =
+          own && command && original?.mutation.scope === 'workspace'
+            ? options.registrationParent?.(command, own)
+            : undefined;
         if (
           !subjectId ||
           !current ||
@@ -419,7 +429,7 @@ export function createMcpSourceEntryMutations(options: {
           command.subjectId !== subjectId ||
           command.sessionId !== context.sessionId ||
           object(command.receipt).executionId !== own.id ||
-          !originalExecution(command, own, operation) ||
+          !originalExecution(command, own, operation, nestedParent) ||
           !['dispatching', 'running'].includes(own.status) ||
           !equal(input, own.input)
         )
@@ -482,7 +492,7 @@ export function createMcpSourceEntryMutations(options: {
         if (
           !actual ||
           !actualCommand ||
-          !originalExecution(actualCommand, actual, operation) ||
+          !originalExecution(actualCommand, actual, operation, nestedParent) ||
           !equal(actualCommand.request, command.request) ||
           actualCommand.requestDigest !== command.requestDigest ||
           actualCommand.subjectId !== subjectId ||

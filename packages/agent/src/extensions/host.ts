@@ -1220,6 +1220,14 @@ export class ExtensionHost {
           actionId: definition.id,
           definitionVersion: definition.version,
           preparedDigest: await semanticDigest(prepared),
+          ...(parent
+            ? {
+                nestedAction: {
+                  parentExecutionId: parent.executionId,
+                  requestDigest: await semanticDigest(command.request),
+                },
+              }
+            : {}),
           sources: json(captured),
           reads: stamps.map((stamp) => stamp.digest),
           ...(reviewer ? { continuation: structuredClone(reviewer.context) } : {}),

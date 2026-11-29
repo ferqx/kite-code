@@ -376,3 +376,83 @@ test('artifact output uses the original Model terminal call manifest and validat
     await f.close();
   }
 });
+
+test('a prepared nested Action inherits the exact parent Step without substituting raw input for prepared input', async () => {
+  const f = await fixture();
+  try {
+    await f.dispatch('target');
+    const request = {
+      kind: 'extension.invoke' as const,
+      extensionId: 'fixture',
+      actionId: 'job',
+      definitionVersion: '1',
+      input: { value: 'raw request' },
+    };
+    await f.store.acceptNestedAction({
+      ...f.owned,
+      sessionId: 's',
+      subjectId: 'owner',
+      commandId: 'action',
+      parentExecutionId: 'target',
+      request,
+    });
+    const prepared = { value: 'prepared input' };
+    const decisionSource = {
+      kind: 'action_decision',
+      commandId: 'action',
+      extensionId: 'fixture',
+      actionId: 'job',
+      definitionVersion: '1',
+      preparedDigest: await semanticDigest(prepared),
+      nestedAction: {
+        parentExecutionId: 'target',
+        requestDigest: await semanticDigest(request),
+      },
+    };
+    const plan = {
+      ...f.owned,
+      commandId: 'action',
+      executionId: 'nested-action',
+      parentExecutionId: 'target',
+      extensionId: 'fixture',
+      definitionId: 'fixture/job',
+      definitionVersion: '1',
+      input: prepared,
+      decisionSource,
+    };
+    await f.store.planAction(plan);
+    const row = () => f.db.row('SELECT * FROM execution WHERE id=?', plan.executionId)!;
+    verifyAuthorizationBehaviorBinding(f.db, row(), selectedJob, {});
+    expect(executionBehaviorManifest(f.db, row()).bindings).toEqual([selected, selectedJob]);
+    for (const [table, id, column, value] of [
+      ['execution', plan.executionId, 'root_work_seq', 999],
+      ['execution', plan.executionId, 'parent_execution_id', 'model'],
+      [
+        'execution',
+        plan.executionId,
+        'decision_source_json',
+        JSON.stringify({
+          ...decisionSource,
+          nestedAction: { ...decisionSource.nestedAction, requestDigest: 'a'.repeat(64) },
+        }),
+      ],
+      ['execution', plan.executionId, 'intent_json', '{"value":"changed prepared data"}'],
+      ['command', 'action', 'receipt_json', '{"executionId":"foreign"}'],
+      [
+        'command',
+        'action',
+        'request_json',
+        JSON.stringify({ ...request, input: { value: 'changed raw data' } }),
+      ],
+    ] as const) {
+      const original = f.db.row(`SELECT * FROM ${table} WHERE id=?`, id)![column]!;
+      f.physical.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, [value, id]);
+      expect(() => verifyAuthorizationBehaviorBinding(f.db, row(), selectedJob, {})).toThrow(
+        'authorization_check_binding_invalid',
+      );
+      f.physical.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, [original, id]);
+    }
+  } finally {
+    await f.close();
+  }
+});

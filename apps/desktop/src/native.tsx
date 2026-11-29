@@ -203,6 +203,7 @@ import { outputDraftLabel, outputDraftUri } from './output-files-bridge';
 import { promptTextForSend } from './prompt-text';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
+import { nativeMcpRegistrationQuestionCopy } from './native-mcp-registration-question';
 import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
 
 const imageScope = (storeId: string | undefined, sessionId: string) =>
@@ -5829,7 +5830,11 @@ function NativeDesktopContent({
             : undefined
         }
         key={draftKey}
-        interaction={interaction}
+        interaction={nativeMcpRegistrationQuestionCopy(
+          interaction,
+          selection.storeId,
+          selection.session.id,
+        )}
         renderApproval={(props) => (
           <NativeApproval
             {...props}
@@ -8732,6 +8737,14 @@ function NativeDesktopContent({
             session: { id: selection.session.id },
             viewSelection: selection.viewSelection,
           }
+        : undefined,
+    workspaceMcpScope:
+      !preparing &&
+      !directory?.unavailable &&
+      selection?.storeId &&
+      selection.storeId === directory?.storeId &&
+      !selection.workspaceUnavailable
+        ? { workspaceId: selection.session.workspaceId, sessionId: selection.session.id }
         : undefined,
     webSearchSessionId:
       !preparing && selection?.storeId === directory?.storeId ? selection?.session.id : undefined,

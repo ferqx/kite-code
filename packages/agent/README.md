@@ -146,6 +146,8 @@ MCP强制重连的建立失败收尾由[MCP leaf](src/mcp/README.md#强制重连
 
 所有实际审批模型调用统一使用[有界重试](src/execution/authorization-retry.ts)，包含 Shell、Files 与 MCP，不改变业务模型或标题模型的重试策略。只有明确超时／断连证据可在同一持久检查内最多重试两次，总计至多三次；单次上限由 `autoApproval.timeoutMs` 配置，默认8秒，含准备、排队与 Provider 的检查总预算为其三倍。取消、明确拒绝、人工决定、非法输出及无法证明为传输故障的异常不重试。各次独立缓冲，只解释完整成功输出，`reviewAttempts` 保留脱敏类别和可得 usage。耗尽或其他技术失败均未派发结束，不产生 `timeout_continue`，也不重放原工具或冷检查。任务、参数、材料、当前策略和原批准证明仍须复核；准确父 Tool→自身 Job 的复用和独立人工上限保持。完整身份、期限及事务边界归[权限 owner](src/permissions/README.md#有界审批模型重试)。
 
+自动审批定位嵌套扩展 Action 时，原始调用和准备后的参数分别由独立摘要绑定。Runtime 只沿经校验的原父 Tool 查找行为清单，并核对 Store、Session、原命令与派发回执；父子关系或任一摘要不符时仍拒绝。这个关联不替代 Action 本身的审批，也不允许借用其他 Run 的授权。
+
 ## 生命周期扩展
 
 生命周期入口只有一层 `Extension.lifecycle: LifecycleHooks`。`Run` 指一次持久任务执行，`Model` 指其中一次模型尝试；Agent 实例可以经历多次 Run，每个 Run 可以调用多次 Model。命名区分两种合同：`before*` 选择由 Runtime 等待的普通业务 Action，`on*Start/on*End` 订阅只读事件。用词参考 [OpenAI RunHooks](https://openai.github.io/openai-agents-python/ref/lifecycle/) 的 start/end 事件与 [LangChain middleware](https://docs.langchain.com/oss/javascript/langchain/middleware/custom) 的执行阶段；两者并非统一行业协议，不把异步通知冒充可修改状态的 before/after middleware。

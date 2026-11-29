@@ -81,6 +81,7 @@ import {
   createSummaryCompressor,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from './compression-configuration';
+import { conversationSkillToolId, createConversationSkillRegistration } from './conversation-skill-registration';
 import { defaultConfiguration, ordinaryHostConfigurationDefaults } from './configuration-defaults';
 import { createConfigurationManagement } from './configuration-management';
 import type { DesktopBrowserEndpoint } from './desktop-browser';
@@ -92,6 +93,7 @@ import { createMcpConfiguration } from './mcp-configuration';
 import { createMcpManagement } from './mcp-management';
 import {
   createMcpSourceConfiguration,
+  mcpSourceRegistrationToolId,
   type McpSourceConfigurationOptions,
 } from './mcp-source-configuration';
 import { parseModelPreset } from './model-options';
@@ -129,6 +131,7 @@ import {
   createWebFetchConfiguration,
   type WebFetchConfigurationOptions,
 } from './web-fetch-configuration';
+import { acquireRemoteSkillDocument } from './remote-skill-document';
 import { resolveWebTransport } from './web-fetch-proxy';
 import { createSearchBindings } from './web-search-bindings';
 import {
@@ -626,9 +629,66 @@ export function createDefaultProcessConfiguration(options: {
       return policyRuntime;
     },
   });
+  const conversationSkillRegistration = options.desktopBrowser
+    ? createConversationSkillRegistration({
+        userSkillRoot: join(dirname(userConfiguration.path), 'skills'),
+        bindLocalRead: files.bindSkillRead,
+        async readAvailableCapabilities(context) {
+          const runtime = policyRuntime;
+          if (!runtime || !context.runId) return [];
+          const tool = await runtime.getExecution(context.executionId);
+          if (!tool || tool.kind !== 'tool' || tool.sessionId !== context.sessionId ||
+              tool.runId !== context.runId || tool.definitionId !== conversationSkillToolId)
+            return [];
+          const source = tool.decisionSource;
+          if (!source || typeof source !== 'object' || Array.isArray(source) ||
+              source.kind !== 'model_decision' || typeof source.modelExecutionId !== 'string')
+            return [];
+          const command = await runtime.getCommand(tool.originCommandId);
+          const model = await runtime.getExecution(source.modelExecutionId);
+          if (!command || !model || model.kind !== 'model' || model.status !== 'succeeded' ||
+              model.originCommandId !== command.id || command.originStoreId !== tool.originStoreId ||
+              command.sessionId !== tool.sessionId || model.originStoreId !== tool.originStoreId ||
+              model.sessionId !== tool.sessionId || model.runId !== tool.runId)
+            return [];
+          const snapshot = await runtime.readModelInput({
+            expectedStoreId: tool.originStoreId, sessionId: tool.sessionId, subjectId: command.subjectId,
+            executionId: model.id, signal: context.signal,
+          });
+          if (snapshot.confirmation !== 'succeeded' || snapshot.runId !== tool.runId) return [];
+          const selected = new Set(snapshot.metadata.assembly?.tools.map(({ id }) => id) ?? []);
+          return [...new Set([
+            ...(options.allowedToolCapabilities ?? []),
+            ...(browser.structuredAvailable ? ['browser.execute'] : []),
+          ])].filter((id) => selected.has(id));
+        },
+        async remote(url, binding, scoped) {
+          const explicit = options.webFetch?.network;
+          if (options.webFetch?.unavailableReason) throw new WebFetchError(options.webFetch.unavailableReason);
+          const transport = explicit ?? await resolveWebTransport(userConfiguration.read().value.webFetch);
+          if ('unavailableReason' in transport && typeof transport.unavailableReason === 'string')
+            throw new WebFetchError(transport.unavailableReason);
+          return acquireRemoteSkillDocument(url, binding, {
+            ...scoped,
+            network: { ...transport, policy: explicit?.policy ?? { mode: 'public' } },
+            async admitHop(hop, request) {
+              const owner = await scoped.admitHop(hop, request);
+              if (!owner.allowed || !explicit) return owner;
+              const host = await explicit.admitHop(hop, request);
+              return { allowed: host.allowed === true && !!host.revision, revision: owner.revision };
+            },
+          });
+        },
+        runtime: () => {
+          if (!policyRuntime) throw new AgentError('execution_scope_unavailable');
+          return policyRuntime;
+        },
+      })
+    : undefined;
   const fileTools = new Map(files.tools.map((tool) => [tool.id, tool]));
   const builtinExtensions = [
     askUser,
+    ...(conversationSkillRegistration ? [conversationSkillRegistration] : []),
     planning.extension,
     files.extension,
     browser.extension,
@@ -1338,11 +1398,27 @@ export function createDefaultProcessConfiguration(options: {
               sourceSelection,
             )
         : mcpSources.unboundSelection({ command, session, workspace }, sourceSelection);
+      if (
+        policyRuntime &&
+        !selection?.toolIds &&
+        !selection?.readOnlyTask &&
+        !effective.tools?.some(
+          (tool) => tool.id === mcpSourceRegistrationToolId && tool.enabled === false,
+        ) &&
+        !toolIds.includes(mcpSourceRegistrationToolId)
+      )
+        toolIds.push(mcpSourceRegistrationToolId);
       if (selectedSources.servers.length) {
         for (const id of [selectedSources.directoryToolId, 'mcp.connect'])
           if (!toolIds.includes(id) && (!selection?.toolIds || selection.toolIds.includes(id)))
             toolIds.push(id);
       }
+      if (
+        conversationSkillRegistration && !selection?.toolIds && !requirePlan &&
+        !selection?.readOnlyTask &&
+        !effective.tools?.some((tool) => tool.id === conversationSkillToolId && tool.enabled === false) &&
+        !toolIds.includes(conversationSkillToolId)
+      ) toolIds.push(conversationSkillToolId);
       const selectedMcp = mcp.select(
         effective.mcp?.filter(
           (server) =>
@@ -1432,6 +1508,7 @@ export function createDefaultProcessConfiguration(options: {
           externallyRegisteredFileTools: files.tools,
           externallyRegisteredExtensions: [
             askUser,
+            ...(conversationSkillRegistration ? [conversationSkillRegistration] : []),
             browser.extension,
             ...(searchBinding.extension ? [searchBinding.extension] : []),
           ],
@@ -1451,6 +1528,7 @@ export function createDefaultProcessConfiguration(options: {
             ...browser.toolIds,
             ...mcp.tools.keys(),
             selectedSources.directoryToolId,
+            mcpSourceRegistrationToolId,
           ],
           allowedCapabilities: [
             ...(options.allowedToolCapabilities ?? []),

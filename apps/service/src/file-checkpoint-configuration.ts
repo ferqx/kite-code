@@ -945,6 +945,34 @@ export function createDefaultFileCheckpointConfiguration(options: {
     },
   };
   return {
+    async bindSkillRead(context: ToolContext) {
+      const bound = await scope(context);
+      if (!bound.executionRoot.identity) fail('checkpoint_scope_unavailable');
+      const protectedRoots = await protectedPaths(bound.root, options.profile, options.runtimeAssets());
+      const assertCurrent = async () => {
+        context.signal.throwIfAborted();
+        const current = await scope(context);
+        if (current.storeId !== bound.storeId || current.workspace.id !== bound.workspace.id ||
+            current.root !== bound.root || current.rootRevision !== bound.rootRevision ||
+            canonical(current.executionRoot as unknown as Json) !==
+              canonical(bound.executionRoot as unknown as Json))
+          fail('checkpoint_scope_conflict');
+        context.signal.throwIfAborted();
+      };
+      const fold = (value: string) => process.platform === 'linux' ? value : value.normalize('NFC').toLowerCase();
+      return {
+        workspaceRoot: bound.root,
+        assertCurrent,
+        async protectRead(absolute: string) {
+          await assertCurrent();
+          const path = relative(bound.root, absolute).split(/[\\/]/u).join('/');
+          const parts = fold(path).split('/');
+          if (!path || isAbsolute(path) || parts.includes('..') || parts.includes('.kite-inputs') ||
+              protectedRoots.some((root) => fold(path) === fold(root) || fold(path).startsWith(fold(root) + '/')))
+            fail('file_path_protected');
+        },
+      };
+    },
     // Keep registered historical output queries/records without enabling the retired
     // Files delivery tools, authorization adapter or model context. New deliveries
     // are produced exclusively by the Shell output collector.

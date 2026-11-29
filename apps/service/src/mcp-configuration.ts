@@ -337,6 +337,11 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
           request.definitionId.startsWith('mcp.') &&
           !tools.has(request.definitionId) &&
           request.definitionId !== 'mcp.sources.list' &&
+          !(
+            request.kind === 'tool' &&
+            request.definitionId === 'mcp.source.register' &&
+            request.definitionVersion === '1'
+          ) &&
           request.definitionId !== mcpSourceConnectionJobId &&
           !request.definitionId.startsWith('mcp.connection.') &&
           !dynamic.has(key(request.kind, request.definitionId, request.definitionVersion))

@@ -26,6 +26,7 @@ export type NativeSettingsState = {
   readonly generation: number;
   readonly storeId?: string;
   readonly selection?: NativeSettingsSelection;
+  readonly workspaceMcpScope?: { readonly workspaceId: string; readonly sessionId: string };
   readonly webSearchSessionId?: string;
   readonly canReadWebSearch: boolean;
   readonly windowsShell: boolean;
@@ -84,6 +85,7 @@ const methodNames = [
   'settings.models.default',
   'settings.models.lookup',
   'settings.userMcp.read',
+  'settings.workspaceMcp.read',
   'settings.userMcp.close',
   'settings.userMcp.submit',
   'settings.userMcp.lookup',
@@ -123,6 +125,7 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.userMcp',
   'settings.userMcp.submission',
   'settings.userMcp.tools',
+  'settings.workspaceMcp.directory',
   'settings.skills.page',
   'settings.skills.document',
   'settings.skills.search',
@@ -180,6 +183,7 @@ function data(value: unknown, limit: number) {
   };
   return check(value, 0);
 }
+const scopeId = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 const selection = (v: unknown) =>
   record(v) &&
   keys(v, ['storeId', 'session', 'viewSelection']) &&
@@ -261,6 +265,7 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       'generation',
       'storeId',
       'selection',
+      'workspaceMcpScope',
       'webSearchSessionId',
       'canReadWebSearch',
       'windowsShell',
@@ -277,6 +282,13 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     (v.storeId === undefined || text(v.storeId)) &&
     (v.selection === undefined ||
       (selection(v.selection) && (v.selection as NativeSettingsSelection).storeId === v.storeId)) &&
+    (v.workspaceMcpScope === undefined ||
+      (record(v.workspaceMcpScope) &&
+        keys(v.workspaceMcpScope, ['workspaceId', 'sessionId']) &&
+        scopeId(v.workspaceMcpScope.workspaceId) &&
+        scopeId(v.workspaceMcpScope.sessionId) &&
+        (v.selection as NativeSettingsSelection | undefined)?.session.id ===
+          v.workspaceMcpScope.sessionId)) &&
     (v.webSearchSessionId === undefined ||
       (text(v.webSearchSessionId) &&
         (v.selection as NativeSettingsSelection | undefined)?.session.id ===
@@ -300,7 +312,12 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
     text(value.method) &&
     methods.has(value.method) &&
     count(value.generation) &&
-    (value.method !== 'state' || keys(value, ['method', 'generation']))
+    (value.method !== 'state' || keys(value, ['method', 'generation'])) &&
+    (value.method !== 'settings.workspaceMcp.read' ||
+      (keys(value, ['method', 'generation', 'expectedStoreId', 'sessionId', 'workspaceId']) &&
+        scopeId(value.expectedStoreId) &&
+        scopeId(value.sessionId) &&
+        scopeId(value.workspaceId)))
   );
 }
 export const isNativeSettingsRelease = (request: NativeRequest) =>
@@ -364,6 +381,32 @@ function recovery(v: Record<string, unknown>) {
   );
 }
 
+function isWorkspaceMcpDirectory(value: Record<string, unknown>) {
+  const scope = value.directoryScope;
+  return (
+    keys(value, ['kind', 'directoryScope', 'sources']) &&
+    record(scope) &&
+    keys(scope, ['generation', 'expectedStoreId', 'workspaceId', 'sessionId']) &&
+    count(scope.generation) &&
+    scopeId(scope.expectedStoreId) &&
+    scopeId(scope.workspaceId) &&
+    scopeId(scope.sessionId) &&
+    Array.isArray(value.sources) &&
+    value.sources.length <= 64 * 25 &&
+    value.sources.every(
+      (source: unknown) =>
+        record(source) &&
+        keys(source, ['name', 'state']) &&
+        typeof source.name === 'string' &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(source.name) &&
+        (source.state === 'configured' ||
+          source.state === 'needs_approval' ||
+          source.state === 'disabled' ||
+          source.state === 'unavailable'),
+    )
+  );
+}
+
 export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v) || !data(v, 4_194_304)) return false;
   if (v.ok === false)
@@ -377,6 +420,7 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
-        (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value))
+        (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value)) &&
+        (v.value.kind !== 'settings.workspaceMcp.directory' || isWorkspaceMcpDirectory(v.value))
     : recovery(v.value);
 }

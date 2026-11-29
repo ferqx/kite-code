@@ -31,6 +31,8 @@ import type {
   NativeMcpSources,
   NativeMcpSubmission,
   NativeMcpTools,
+  NativeWorkspaceMcpDirectory,
+  NativeWorkspaceMcpRequest,
 } from '../src/mcp-bridge';
 import { parseNativeMcpOperation } from './mcp-input';
 import {
@@ -256,6 +258,90 @@ export class NativeMcpSettings {
         previews: new Map(),
       };
       return structuredClone(facts);
+    });
+  }
+  /** Projects only the selected session's custom workspace directory. No shared
+   * settings observation, connection, or journal is opened by this read. */
+  async workspaceDirectory(
+    request: NativeWorkspaceMcpRequest,
+  ): Promise<NativeWorkspaceMcpDirectory> {
+    const scope = this.scope();
+    if (
+      scope.storeId !== request.expectedStoreId ||
+      scope.generation !== request.generation ||
+      scope.sessionId !== request.sessionId
+    )
+      throw new ClientError('mcp_scope_unavailable');
+    return this.reading(scope, async (signal) => {
+      const view = await this.client.getView(scope.sessionId, { signal });
+      if (
+        view.storeId !== scope.storeId ||
+        view.session.id !== scope.sessionId ||
+        view.session.workspaceId !== request.workspaceId ||
+        view.session.deletedAt !== null
+      )
+        throw new ClientError('mcp_scope_unavailable');
+      const sources: NativeWorkspaceMcpDirectory['sources'][number][] = [];
+      let afterId: string | null = null,
+        first: McpSourcesPage | undefined;
+      for (let index = 0; index < 64; index++) {
+        const page: McpSourcesPage = decodeMcpSourcesPage(
+          await this.query(
+            scope,
+            'builtin.mcp.sources',
+            'mcp.sources',
+            { limit: 25, ...(afterId ? { afterId } : {}) },
+            signal,
+          ),
+        );
+        if (
+          !page.readSet?.workspace ||
+          !page.registryRevision ||
+          ('workspace' in page.errors && page.errors.workspace !== null) ||
+          (afterId && page.items.some((item) => item.id <= afterId!))
+        )
+          throw new ClientError('mcp_workspace_directory_unavailable');
+        if (
+          first &&
+          !equal(
+            [page.readSet, page.registryRevision, page.errors],
+            [first.readSet, first.registryRevision, first.errors],
+          )
+        )
+          throw new ClientError('mcp_workspace_directory_changed');
+        first ??= page;
+        for (const item of page.items) {
+          if (
+            item.source.kind !== 'workspace' ||
+            !equal(item.source, page.readSet.workspace.identity) ||
+            item.id !== 'mcp-' + mcpSha(JSON.stringify({ name: item.name }))
+          )
+            continue;
+          sources.push({
+            name: item.name,
+            state: !item.enabled
+              ? 'disabled'
+              : item.admitted
+                ? 'configured'
+                : item.reason === 'mcp_project_approval_pending'
+                  ? 'needs_approval'
+                  : 'unavailable',
+          });
+        }
+        afterId = page.nextAfterId;
+        if (!afterId)
+          return {
+            kind: 'settings.workspaceMcp.directory',
+            directoryScope: {
+              generation: request.generation,
+              expectedStoreId: request.expectedStoreId,
+              sessionId: request.sessionId,
+              workspaceId: request.workspaceId,
+            },
+            sources: sources.sort((left, right) => left.name.localeCompare(right.name)),
+          };
+      }
+      throw new ClientError('mcp_workspace_directory_limit');
     });
   }
   async sources(observationId: number, afterId: string): Promise<NativeMcpSources> {

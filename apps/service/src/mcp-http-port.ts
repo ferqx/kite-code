@@ -48,6 +48,8 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
       broker: McpCredentialBroker;
       /** Private owned OAuth resume may publish tokens; never detach it on a read timeout. */
       canWriteOwned?: true;
+      /** Advances only after the host confirms OAuth for this exact connection owner. */
+      authorizationRevision?: () => number;
       bind(
         binding: B,
         options: { signal: AbortSignal },
@@ -212,6 +214,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 broker: server.credential.broker,
                 bind: server.credential.bind,
                 canWriteOwned: server.credential.canWriteOwned,
+                authorizationRevision: server.credential.authorizationRevision,
               }
             : undefined,
           onUnauthorized: server.onUnauthorized,
@@ -277,75 +280,82 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       }
       if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
       assertFresh?.(binding, { signal });
-      let credential:
-        | Exclude<Awaited<ReturnType<NonNullable<typeof server.credential>['bind']>>, null>
-        | undefined;
-      if (server.credential) {
-        try {
-          if (server.credential.canWriteOwned) {
-            const deadline = new AbortController(),
-              ownedSignal = AbortSignal.any([signal, deadline.signal]);
-            let timedOut = false;
-            const timer = setTimeout(() => {
-              timedOut = true;
-              deadline.abort();
-            }, timeout);
-            try {
-              // A native write already in progress cannot be atomically cancelled. Its lease stays owned until it settles.
-              credential =
-                (await server.credential.bind(binding, { signal: ownedSignal })) ?? undefined;
-              if (timedOut) throw new McpAdapterError('mcp_oauth_publication_unknown');
-            } catch (error) {
-              if (
-                timedOut &&
-                !(
-                  (error instanceof McpCredentialError || error instanceof McpAdapterError) &&
-                  error.code.endsWith('_unknown')
+      const bindCredential = async (signal: AbortSignal) => {
+        assertFresh?.(binding, { signal });
+        let credential:
+          | Exclude<Awaited<ReturnType<NonNullable<typeof server.credential>['bind']>>, null>
+          | undefined;
+        if (server.credential) {
+          try {
+            if (server.credential.canWriteOwned) {
+              const deadline = new AbortController(),
+                ownedSignal = AbortSignal.any([signal, deadline.signal]);
+              let timedOut = false;
+              const timer = setTimeout(() => {
+                timedOut = true;
+                deadline.abort();
+              }, timeout);
+              try {
+                // A native write already in progress cannot be atomically cancelled. Its lease stays owned until it settles.
+                credential =
+                  (await server.credential.bind(binding, { signal: ownedSignal })) ?? undefined;
+                if (timedOut) throw new McpAdapterError('mcp_oauth_publication_unknown');
+              } catch (error) {
+                if (
+                  timedOut &&
+                  !(
+                    (error instanceof McpCredentialError || error instanceof McpAdapterError) &&
+                    error.code.endsWith('_unknown')
+                  )
                 )
-              )
-                throw new McpAdapterError('mcp_oauth_publication_unknown');
-              throw error;
-            } finally {
-              clearTimeout(timer);
-            }
-          } else
-            credential =
-              (await bounded(() => server.credential!.bind(binding, { signal }), signal)) ??
-              undefined;
-        } catch (error) {
-          if (
-            (error instanceof McpAdapterError || error instanceof McpCredentialError) &&
-            [
-              'mcp_credential_store_locked',
-              'mcp_credential_store_unavailable',
-              'mcp_oauth_reauth_required',
-              'mcp_oauth_scope_changed',
-              'mcp_oauth_publication_unknown',
-              'mcp_oauth_cleanup_unknown',
-            ].includes(error.code)
-          )
-            throw new McpAdapterError(error.code);
-          throw new McpHttpPortError('mcp_http_credential_unavailable');
+                  throw new McpAdapterError('mcp_oauth_publication_unknown');
+                throw error;
+              } finally {
+                clearTimeout(timer);
+              }
+            } else
+              credential =
+                (await bounded(() => server.credential!.bind(binding, { signal }), signal)) ??
+                undefined;
+          } catch (error) {
+            if (
+              (error instanceof McpAdapterError || error instanceof McpCredentialError) &&
+              [
+                'mcp_credential_store_locked',
+                'mcp_credential_store_unavailable',
+                'mcp_oauth_reauth_required',
+                'mcp_oauth_scope_changed',
+                'mcp_oauth_publication_unknown',
+                'mcp_oauth_cleanup_unknown',
+              ].includes(error.code)
+            )
+              throw new McpAdapterError(error.code);
+            throw new McpHttpPortError('mcp_http_credential_unavailable');
+          }
+          if (credential) {
+            const identity = credential.identity;
+            if (
+              identity.originalStoreId !== binding.originalStoreId ||
+              isUserMcpTransportBinding(binding) ||
+              identity.sessionId !== binding.sessionId ||
+              identity.connectionExecutionId !== binding.executionId ||
+              identity.serverId !== binding.serverId ||
+              identity.configDigest !== binding.configDigest
+            )
+              throw new McpHttpPortError('mcp_http_credential_binding_invalid');
+            if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
+            credential = {
+              ref: Object.freeze({ ...credential.ref }),
+              identity: structuredClone(identity),
+              revocationRevision: credential.revocationRevision,
+            };
+          }
         }
-        if (credential) {
-          const identity = credential.identity;
-          if (
-            identity.originalStoreId !== binding.originalStoreId ||
-            isUserMcpTransportBinding(binding) ||
-            identity.sessionId !== binding.sessionId ||
-            identity.connectionExecutionId !== binding.executionId ||
-            identity.serverId !== binding.serverId ||
-            identity.configDigest !== binding.configDigest
-          )
-            throw new McpHttpPortError('mcp_http_credential_binding_invalid');
-          if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
-          credential = {
-            ref: Object.freeze({ ...credential.ref }),
-            identity: structuredClone(identity),
-            revocationRevision: credential.revocationRevision,
-          };
-        }
-      }
+        assertFresh?.(binding, { signal });
+        return credential;
+      };
+      let boundRevision = server.credential?.authorizationRevision?.();
+      let credential = await bindCredential(signal);
       const hostname = server.url.hostname.replace(/^\[|\]$/g, '');
       let addresses: readonly { address: string; family: 4 | 6 }[];
       try {
@@ -393,6 +403,22 @@ function createHostMcpHttpTransportPort<B extends Binding>(
         ]);
         if (requestSignal?.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
         assertFresh?.(binding, { signal: requestSignal });
+        const authorizationRevision = server.credential?.authorizationRevision?.();
+        if (authorizationRevision !== boundRevision) {
+          // Only a subsequent request can acquire the newly published binding.
+          // The request that received the 401 is never replayed by the transport.
+          const updated = await bindCredential(requestSignal);
+          if (
+            requestSignal.aborted ||
+            authorizationRevision !== server.credential?.authorizationRevision?.() ||
+            !updated
+          )
+            throw new McpHttpPortError('mcp_http_credential_unavailable');
+          credential = updated;
+          boundRevision = authorizationRevision;
+        }
+        // Do not let a concurrent login swap the credential of an already admitted request.
+        const requestCredential = credential;
         const body = init?.body;
         let bytes: Uint8Array | undefined;
         if (body !== undefined && body !== null) {
@@ -453,7 +479,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
               (incoming) => {
                 if (incoming.statusCode === 401 && server.onUnauthorized) {
                   let code =
-                    credential || managementAuthenticated
+                    requestCredential || managementAuthenticated
                       ? 'mcp_oauth_reauth_required'
                       : 'mcp_oauth_login_required';
                   try {
@@ -477,7 +503,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                       );
                     server.onUnauthorized(binding, {
                       signal: requestSignal,
-                      authenticated: !!credential || managementAuthenticated,
+                      authenticated: !!requestCredential || managementAuthenticated,
                       ...(challenge.resourceMetadataUrl
                         ? { resourceMetadataUrl: challenge.resourceMetadataUrl.href }
                         : {}),
@@ -650,15 +676,15 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           assertFresh?.(binding, { signal: requestSignal });
           return send();
         }
-        if (credential && server.credential) {
+        if (requestCredential && server.credential) {
           try {
             assertFresh?.(binding, { signal: requestSignal });
             return await server.credential.broker.withHeaders(
-              credential.ref,
+              requestCredential.ref,
               {
-                identity: credential.identity,
+                identity: requestCredential.identity,
                 purpose: 'mcp.http',
-                revocationRevision: credential.revocationRevision,
+                revocationRevision: requestCredential.revocationRevision,
                 signal: requestSignal,
               },
               (material) => {

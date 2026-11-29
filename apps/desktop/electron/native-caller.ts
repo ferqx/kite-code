@@ -2986,6 +2986,8 @@ export class NativeCaller {
           request.connectionGeneration,
           request.afterIndex,
         );
+      case 'settings.workspaceMcp.read':
+        return this.mcp.workspaceDirectory(request);
       case 'settings.mcp.read':
         result = await this.mcp.read();
         break;

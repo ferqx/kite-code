@@ -536,11 +536,13 @@ test.each([
     { serverId: 'project-docs', uri: 'docs://project/说明 文档' },
     'docs://project/说明 文档',
   ],
-] as const)('%s target survives omitted Model tool calls and readonly child projection', async (id, version, input, expected) => {
+] as const)('%s retains verification target but hides routing details from the row', async (id, version, input, expected) => {
   await fixture(async ({ host, render }) => {
     const tool = execution(id, version, input);
     await render(live({ ...tool, status: 'running' }, true));
-    expect(host.querySelector('.tool-step-target')?.textContent).toContain(expected);
+    if (id === 'mcp.tools.search')
+      expect(host.querySelector('.tool-step-target')?.textContent).toContain(expected);
+    else expect(host.querySelector('.tool-step-target')).toBeNull();
     const { model, receipt, saved } = history(tool);
     const fact = nativeToolMessageFact({
       execution: saved,
@@ -550,7 +552,9 @@ test.each([
     })!;
     expect(fact.target).toContain(expected);
     await render(desktopToolMessage(fact, receipt.id, receipt.content));
-    expect(host.querySelector('.tool-step-target')?.textContent).toContain(expected);
+    if (id === 'mcp.tools.search')
+      expect(host.querySelector('.tool-step-target')?.textContent).toContain(expected);
+    else expect(host.querySelector('.tool-step-target')).toBeNull();
     expect(host.querySelector('.file-link')).toBeNull();
   });
 });

@@ -119,6 +119,7 @@ export type NativeMcpDescriptorChunk = {
 };
 
 export type NativeMcpRequest =
+  | NativeWorkspaceMcpRequest
   | { method: 'settings.mcp.read' | 'settings.mcp.close'; generation: number }
   | { method: 'settings.mcp.sources'; generation: number; observationId: number; afterId: string }
   | {
@@ -169,7 +170,23 @@ export type NativeMcpRequest =
       limit: number;
     }
   | { method: 'settings.mcp.descriptor.close'; generation: number; readId: string };
+export type NativeWorkspaceMcpRequest = {
+  method: 'settings.workspaceMcp.read';
+  generation: number;
+  expectedStoreId: string;
+  workspaceId: string;
+  sessionId: string;
+};
+export type NativeWorkspaceMcpDirectory = {
+  directoryScope: Omit<NativeWorkspaceMcpRequest, 'method'>;
+  kind: 'settings.workspaceMcp.directory';
+  sources: readonly {
+    name: string;
+    state: 'configured' | 'needs_approval' | 'disabled' | 'unavailable';
+  }[];
+};
 export type NativeMcpResult =
+  | NativeWorkspaceMcpDirectory
   | NativeMcpFacts
   | NativeMcpSources
   | NativeMcpSnapshots

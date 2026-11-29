@@ -211,6 +211,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'jobOutput.next': ['readId'],
   'jobOutput.close': ['readId'],
   'settings.userMcp.read': [],
+  'settings.workspaceMcp.read': ['expectedStoreId', 'sessionId', 'workspaceId'],
   'settings.userMcp.close': [],
   'settings.userMcp.submit': ['observationId', 'operation'],
   'settings.userMcp.lookup': ['commandId'],
@@ -851,6 +852,13 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
         (!Number.isSafeInteger(input.afterIndex) ||
           Number(input.afterIndex) < 0 ||
           Number(input.afterIndex) > 16383)))
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'settings.workspaceMcp.read' &&
+    [input.expectedStoreId, input.sessionId, input.workspaceId].some(
+      (part) => typeof part !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(part),
+    )
   )
     throw Error('invalid_native_request');
   if (method.startsWith('settings.mcp.')) {

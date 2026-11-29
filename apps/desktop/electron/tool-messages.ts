@@ -620,7 +620,13 @@ export class NativeToolMessages {
             ['succeeded', 'failed'].includes(execution.status)) ||
             (execution.definitionId === 'task.message' && execution.status === 'succeeded'));
         const optionalReceipt =
-          taskReceipt || worktreeIssue || creatingFile || nativeWebFetchBatchCandidate(execution);
+          taskReceipt ||
+          worktreeIssue ||
+          creatingFile ||
+          nativeWebFetchBatchCandidate(execution) ||
+          (execution.definitionId === 'mcp.connect' &&
+            execution.definitionVersion === '1' &&
+            execution.status === 'succeeded');
         if (
           execution.runId &&
           (legacyShellOutput ||

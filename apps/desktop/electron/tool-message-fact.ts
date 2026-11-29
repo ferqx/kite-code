@@ -11,6 +11,7 @@ import {
   nativeShellCommandChunkBytes,
 } from '../src/tool-messages-bridge';
 import { nativeToolRequestTarget } from '../src/tool-request-target';
+import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeToolImages } from './tool-images';
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
@@ -913,6 +914,28 @@ export function nativeToolMessageFact({
     execution.definitionId,
     execution.definitionVersion,
   );
+  const mcpServerId = object(call)?.serverId;
+  const connection = object(details?.operationRef);
+  const mcpConnected =
+    execution.definitionId === 'mcp.connect' &&
+    execution.definitionVersion === '1' &&
+    execution.status === 'succeeded' &&
+    result.outcome === 'succeeded' &&
+    typeof mcpServerId === 'string' &&
+    mcpServerId === object(execution.toolInput)?.serverId &&
+    details?.serverId === mcpServerId &&
+    typeof details.configDigest === 'string' &&
+    /^[a-f0-9]{64}$/.test(details.configDigest) &&
+    connection?.sessionId === execution.sessionId &&
+    connection?.originStoreId === execution.originStoreId &&
+    connection?.extensionId === 'builtin.mcp' &&
+    typeof connection.executionId === 'string' &&
+    connection.executionId.length > 0
+      ? {
+          connected: true as const,
+          name: nativeMcpServerName(run, execution, mcpServerId, details.configDigest),
+        }
+      : undefined;
   const planPath = details?.filePath;
   const planLocation =
     typeof planPath === 'string' &&
@@ -950,6 +973,7 @@ export function nativeToolMessageFact({
     ...(agentMessageAccepted ? { agentMessageAccepted: true } : {}),
     ...(agentWait ? { agentWait } : {}),
     ...(webBatch ? { webFetchBatch: webBatch } : {}),
+    ...(mcpConnected ? { mcpConnection: mcpConnected } : {}),
     target: planReadTarget ?? requestTarget,
     ...(expectedTarget !== undefined && requestTarget === undefined ? { inputPending: true } : {}),
     ...(shell ? { shellInput: shell } : {}),
