@@ -15,6 +15,9 @@ function Command({ className, ...props }: React.ComponentProps<typeof CommandPri
     />
   );
 }
+function CommandInput(props: React.ComponentProps<typeof CommandPrimitive.Input>) {
+  return <CommandPrimitive.Input data-slot="command-input" {...props} />;
+}
 function CommandList({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.List>) {
   return (
     <CommandPrimitive.List
@@ -52,4 +55,4 @@ function CommandItem({ className, ...props }: React.ComponentProps<typeof Comman
   );
 }
 
-export { Command, CommandGroup, CommandItem, CommandList };
+export { Command, CommandGroup, CommandInput, CommandItem, CommandList };

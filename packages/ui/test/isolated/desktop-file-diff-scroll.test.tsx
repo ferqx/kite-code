@@ -447,7 +447,7 @@ test('split diff aligns replacements, preserves plain markup and switches to gen
     expect(host.querySelector('.file-diff')?.getAttribute('data-layout')).toBe('split');
     expect(host.querySelectorAll('.file-diff-sides span')).toHaveLength(2);
     expect(host.querySelector('.file-diff-path')?.textContent).toBe('src/renamed file.ts');
-    expect(host.querySelector('.file-diff-counts')?.textContent).toBe('预览 +2 -1');
+    expect(host.querySelector('.file-diff-counts')?.textContent).toBe('+2 -1');
     expect(host.querySelector('.file-diff-meta')).toBeNull();
     expect(host.querySelectorAll('script, img')).toHaveLength(0);
     expect(host.querySelectorAll('.file-diff-empty')).toHaveLength(1);

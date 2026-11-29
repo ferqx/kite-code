@@ -1,10 +1,37 @@
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useConversationActivity } from '../conversation-activity';
 import { MessageContent } from './MessageContent';
 import { useReadGate } from './ReadGate';
 import { Button } from './ui';
+
+function completeLineTrim(content: Element, cutoff: number) {
+  const document = content.ownerDocument;
+  const range = document.createRange();
+  const fragments: DOMRect[] = [];
+  for (const block of content.children) {
+    const { top, bottom } = block.getBoundingClientRect();
+    if (top >= cutoff) break;
+    if (bottom <= cutoff) continue;
+
+    const walker = document.createTreeWalker(block, document.defaultView!.NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent?.trim()) continue;
+      range.selectNodeContents(text);
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 0 && rect.top < cutoff) fragments.push(rect);
+      }
+    }
+  }
+
+  // Inline formatting can put portions of the same visual line at different heights.
+  let end = cutoff;
+  for (const { top, bottom } of fragments.sort((a, b) => b.bottom - a.bottom)) {
+    if (top < end && bottom > end) end = top;
+  }
+  return cutoff - end;
+}
 
 /** Submitted prompts share the complete renderer used by Agent replies. */
 export const PromptMarkdown = memo(function PromptMarkdown({
@@ -20,7 +47,8 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   const blocked = useReadGate();
   const root = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
+  const [lineTrim, setLineTrim] = useState<number>();
+  const overflow = lineTrim !== undefined;
   const [expanded, setExpanded] = useState(false);
   const collapsing = useRef(false);
   const revealing = useRef<HTMLElement | undefined>(undefined);
@@ -28,16 +56,30 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   useLayoutEffect(() => {
     const element = root.current;
     const content = element?.querySelector('.typeset-chat');
+    const viewport = content?.parentElement;
     const toggle = controls.current;
-    if (!readActive || !element || !content || !toggle) return;
+    if (!readActive || !element || !content || !viewport || !toggle) return;
     if (!text) {
-      setOverflow(false);
+      setLineTrim(undefined);
       return;
     }
     const measure = (height: number) => {
       // The controls retain the CSS crop limit even while the prose is expanded.
-      const limit = Number.parseFloat(getComputedStyle(toggle).maxHeight);
-      setOverflow(height > limit + 1);
+      const style = getComputedStyle(toggle);
+      const limit = Number.parseFloat(style.maxHeight);
+      if (!(height > limit + 1)) {
+        setLineTrim(undefined);
+        return;
+      }
+      const button = Number.parseFloat(style.getPropertyValue('--prompt-toggle-height')) || 0;
+      const gap = Number.parseFloat(style.getPropertyValue('--prompt-toggle-gap')) || 0;
+      const available = limit - button - gap;
+      setLineTrim(
+        Math.min(
+          available,
+          completeLineTrim(content, viewport.getBoundingClientRect().top + available),
+        ),
+      );
     };
     const resize = () => {
       if (content.checkVisibility?.({ contentVisibilityAuto: true }) === false) return;
@@ -73,11 +115,12 @@ export const PromptMarkdown = memo(function PromptMarkdown({
       <div
         id={id}
         className="prompt-markdown-viewport"
+        style={overflow ? ({ '--prompt-line-trim': `${lineTrim}px` } as CSSProperties) : undefined}
         onFocusCapture={(event) => {
           // Keyboard navigation must reveal a link or code action hidden by the crop.
           if (!readActive || blocked || expanded || !overflow) return;
           const target = event.target.getBoundingClientRect();
-          if (target.bottom > event.currentTarget.getBoundingClientRect().bottom - 48) {
+          if (target.bottom > event.currentTarget.getBoundingClientRect().bottom) {
             revealing.current = event.target;
             setExpanded(true);
           }

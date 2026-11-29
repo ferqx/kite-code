@@ -5,13 +5,16 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Workspace } from '@kite-ai/client';
-import type {
-  NativeWorkspaceChange,
-  NativeWorkspaceChangeDetail,
-  NativeWorkspaceChangeEvent,
-  NativeWorkspaceChangePage,
-  NativeWorkspaceChangeScope,
-  NativeWorkspaceGitStatus,
+import {
+  type NativeWorkspaceChange,
+  type NativeWorkspaceChangeDetail,
+  type NativeWorkspaceChangeEvent,
+  type NativeWorkspaceChangePage,
+  type NativeWorkspaceChangeScope,
+  type NativeWorkspaceGitStatus,
+  type NativeWorkspaceReview,
+  type NativeWorkspaceReviewRequest,
+  WORKSPACE_HISTORY_LIMIT,
 } from '../src/workspace-changes-bridge';
 import { NativeProcessOwner } from './native-processes';
 import { canonicalProtectedPath } from './protected-path';
@@ -19,10 +22,13 @@ import { canonicalProtectedPath } from './protected-path';
 const STATUS_BYTES = 512 * 1024;
 const FILE_BYTES = 1024 * 1024;
 const PATCH_BYTES = 64 * 1024;
+const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const inside = (root: string, path: string) => {
   const part = relative(root, path);
   return part === '' || (!isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`));
 };
+const validChangePath = (root: string, path: string) =>
+  path && !isAbsolute(path) && inside(root, join(root, path)) && !path.split('/').includes('.git');
 type GitSnapshot = { path: string; objects: string; active: number; retired: boolean };
 function retireSnapshot(snapshot: GitSnapshot) {
   snapshot.retired = true;
@@ -47,6 +53,7 @@ type Lease = RepositoryRead & {
   scope: NativeWorkspaceChangeScope;
   project?: ProjectGit;
   projectStatusReady?: boolean;
+  comparison?: { base: string; commit?: string } | { base?: string; commit: string };
 };
 type ProjectGit = {
   workspaceId: string;
@@ -577,6 +584,7 @@ export class NativeWorkspaceChanges {
           GIT_TERMINAL_PROMPT: '0',
           GIT_OPTIONAL_LOCKS: '0',
           GIT_NO_LAZY_FETCH: '1',
+          GIT_NO_REPLACE_OBJECTS: '1',
           HOME: sourceConfig ? process.env.HOME : undefined,
           USERPROFILE: sourceConfig ? process.env.USERPROFILE : undefined,
           XDG_CONFIG_HOME: sourceConfig ? process.env.XDG_CONFIG_HOME : undefined,
@@ -893,6 +901,7 @@ export class NativeWorkspaceChanges {
     generation: number;
     viewSelection: number;
     readId: string;
+    review?: NativeWorkspaceReviewRequest;
   }): Promise<NativeWorkspaceChangePage> {
     const scope = this.current();
     if (
@@ -965,13 +974,19 @@ export class NativeWorkspaceChanges {
       );
       await this.checkExecutionRoot(lease);
       this.rememberExecutionRoot(lease);
-      lease.observationReady?.();
       if (project) {
         lease.projectStatusReady = true;
         this.publishProjectList(project, status);
       }
+      const comparison =
+        input.review && status.repository
+          ? await this.readReview(lease, status, input.review)
+          : undefined;
+      if (comparison) await this.checkExecutionRoot(lease);
+      lease.observationReady?.();
       return {
         ...status,
+        ...comparison,
         kind: 'workspaceChanges.page',
         readId: input.readId,
         scope: lease.scope,
@@ -1094,9 +1109,8 @@ export class NativeWorkspaceChanges {
         }
       }
       if (
-        ![entry.path, ...(entry.oldPath ? [entry.oldPath] : [])].every(
-          (p) =>
-            p && !isAbsolute(p) && inside(root, join(root, p)) && !p.split('/').includes('.git'),
+        ![entry.path, ...(entry.oldPath ? [entry.oldPath] : [])].every((p) =>
+          validChangePath(root, p),
         )
       )
         throw Error('workspace_changes_invalid_path');
@@ -1121,6 +1135,201 @@ export class NativeWorkspaceChanges {
       .digest('hex');
     page.truncated ||= status.truncated || records.length > 1000;
     return page;
+  }
+
+  private async readReview(
+    lease: Lease,
+    workspace: RepositoryStatus,
+    { comparison, historyLimit }: NativeWorkspaceReviewRequest,
+  ): Promise<Pick<NativeWorkspaceChangePage, 'review' | 'entries' | 'truncated'>> {
+    const root = lease.root!;
+    const [refs, log] = await Promise.all([
+      this.git(
+        lease,
+        root,
+        [
+          'for-each-ref',
+          '--format=%(objectname)%09%(refname)%09%(symref)',
+          'refs/heads',
+          'refs/remotes',
+        ],
+        STATUS_BYTES,
+        true,
+      ),
+      lease.head
+        ? this.git(
+            lease,
+            root,
+            [
+              'log',
+              '--no-decorate',
+              '--no-notes',
+              '--no-show-signature',
+              '--no-color',
+              '--encoding=UTF-8',
+              `--max-count=${historyLimit + 1}`,
+              '-z',
+              '--format=%H%x00%ct%x00%an%x00%s',
+              lease.head,
+              '--',
+            ],
+            STATUS_BYTES,
+            true,
+          )
+        : undefined,
+    ]);
+    if ((refs.code !== 0 && !refs.truncated) || (log && log.code !== 0 && !log.truncated))
+      throw Error('workspace_changes_history_unavailable');
+    const refsByName = new Map<string, string>();
+    let branchesTruncated = refs.truncated;
+    const refLines = refs.text.split('\n');
+    refLines.pop();
+    for (const line of refLines) {
+      const [id, ref, symbolic] = line.replace(/\r$/, '').split('\t');
+      if (id && ref && !symbolic && objectId.test(id) && ref.length <= 1024) {
+        if (refsByName.size === 1000) {
+          branchesTruncated = true;
+          break;
+        }
+        refsByName.set(ref, id);
+      }
+    }
+    const records = log ? log.text.split('\0') : [];
+    records.pop();
+    const commits: NativeWorkspaceReview['commits'] = [];
+    for (let i = 0; i + 3 < records.length && commits.length < historyLimit; i += 4) {
+      const [id, seconds, author, subject] = records.slice(i, i + 4) as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      const timestamp = Number(seconds) * 1000;
+      if (!objectId.test(id) || !Number.isSafeInteger(timestamp) || Math.abs(timestamp) > 8.64e15)
+        throw Error('workspace_changes_history_unavailable');
+      commits.push({ id, author: author.slice(0, 240), subject: subject.slice(0, 512), timestamp });
+    }
+    const hasMore = records.length > historyLimit * 4;
+    const review: NativeWorkspaceReview = {
+      comparison,
+      branches: [...refsByName.keys()].map((ref) => ({
+        ref,
+        name: ref.replace(/^refs\/(heads|remotes)\//, ''),
+      })),
+      commits,
+      historyHasMore: hasMore && !log?.truncated && historyLimit < WORKSPACE_HISTORY_LIMIT,
+      historyTruncated:
+        !!log && (log.truncated || (hasMore && historyLimit >= WORKSPACE_HISTORY_LIMIT)),
+      branchesTruncated,
+    };
+    const failure = (error: NonNullable<NativeWorkspaceReview['error']>) => ({
+      review: { ...review, error },
+      entries: [],
+      truncated: false,
+    });
+    if (comparison.kind === 'worktree')
+      return { review, entries: workspace.entries, truncated: workspace.truncated };
+    lease.entries.clear();
+    if (comparison.kind === 'branch') {
+      const target = refsByName.get(comparison.ref);
+      if (!target) return failure('branch_unavailable');
+      if (!lease.head) return failure('no_common_base');
+      const base = await this.git(lease, root, ['merge-base', lease.head, target], 128, true);
+      if (base.code === 1) return failure('no_common_base');
+      if (base.code !== 0 || base.truncated || !objectId.test(base.text.trim()))
+        return failure('comparison_unavailable');
+      lease.comparison = { base: base.text.trim() };
+    } else {
+      if (!commits.some(({ id }) => id === comparison.id)) return failure('commit_unavailable');
+      const parents = await this.git(
+        lease,
+        root,
+        [
+          'show',
+          '--no-patch',
+          '--no-notes',
+          '--no-show-signature',
+          '--format=%P',
+          comparison.id,
+          '--',
+        ],
+        STATUS_BYTES,
+      );
+      const base = parents.text.trim().split(' ')[0] || undefined;
+      if (parents.code !== 0 || parents.truncated || (base && !objectId.test(base)))
+        return failure('comparison_unavailable');
+      lease.comparison = { base, commit: comparison.id };
+    }
+    const diff = await this.reviewDiff(lease, ['--name-status', '-z', '--find-renames', '-l1000']);
+    if (diff.code !== 0 && !diff.truncated) return failure('comparison_unavailable');
+    const fields = diff.text.split('\0');
+    fields.pop();
+    const untracked = new Map(
+      workspace.entries.filter((entry) => entry.untracked).map((entry) => [entry.path, entry]),
+    );
+    const entries: NativeWorkspaceChange[] = [];
+    let truncated = diff.truncated || (comparison.kind === 'branch' && workspace.truncated);
+    for (let i = 0; i < fields.length; ) {
+      const status = fields[i++] ?? '';
+      const renamed = /^[RC]/.test(status);
+      const oldPath = renamed ? fields[i++] : undefined;
+      const path = fields[i++];
+      if (entries.length >= 1000 || (!path && diff.truncated)) {
+        truncated = true;
+        break;
+      }
+      if (
+        !/^[ACDMRTUXB]\d*$/.test(status) ||
+        !path ||
+        !validChangePath(root, path) ||
+        (renamed && (!oldPath || !validChangePath(root, oldPath)))
+      )
+        throw Error('workspace_changes_invalid_status');
+      const replacement = comparison.kind === 'branch' && status === 'D' && untracked.has(path);
+      entries.push({
+        changeId: randomUUID(),
+        path,
+        oldPath,
+        indexStatus: replacement ? 'D' : ' ',
+        worktreeStatus: replacement ? '?' : ' ',
+        untracked: replacement,
+        comparisonStatus: replacement ? 'M' : status[0],
+      });
+      untracked.delete(path);
+    }
+    if (comparison.kind === 'branch') {
+      for (const entry of untracked.values()) {
+        if (entries.length >= 1000) {
+          truncated = true;
+          break;
+        }
+        // The merge base may predate a staged deletion. In that case the current file is an addition.
+        entries.push({ ...entry, indexStatus: '?', comparisonStatus: 'A' });
+      }
+    }
+    for (const entry of entries) lease.entries.set(entry.changeId, entry);
+    return { review, entries, truncated };
+  }
+
+  private reviewDiff(lease: Lease, options: string[], paths: string[] = [], limit = STATUS_BYTES) {
+    const { base, commit } = lease.comparison!;
+    return this.git(
+      lease,
+      lease.root!,
+      [
+        ...(base ? ['diff'] : ['diff-tree', '--root', '-r', '--no-commit-id']),
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-color',
+        '--ignore-submodules=all',
+        ...options,
+        ...(base ? [base] : []),
+        ...(commit ? [commit] : []),
+        '--',
+        ...paths,
+      ],
+      limit,
+    );
   }
   async detail(readId: string, changeId: string): Promise<NativeWorkspaceChangeDetail> {
     const source = this.lease?.value;
@@ -1164,6 +1373,7 @@ export class NativeWorkspaceChanges {
     if (
       entry.indexStatus === 'U' ||
       entry.worktreeStatus === 'U' ||
+      entry.comparisonStatus === 'U' ||
       ['AA', 'DD'].includes(entry.indexStatus + entry.worktreeStatus)
     )
       return omit('unsupported');
@@ -1171,6 +1381,40 @@ export class NativeWorkspaceChanges {
     const identity = await lstat(lease.root, { bigint: true });
     if (`${identity.dev}:${identity.ino}` !== lease.identity)
       throw Error('workspace_changes_path_changed');
+    const comparison = lease.comparison;
+    if (comparison?.commit) {
+      const status = entry.comparisonStatus;
+      const revisions = [
+        ...(comparison.base && status !== 'A'
+          ? [[comparison.base, entry.oldPath ?? entry.path]]
+          : []),
+        ...(status !== 'D' ? [[comparison.commit, entry.path]] : []),
+      ] as [string, string][];
+      for (const [revision, path] of revisions) {
+        const item = await this.git(
+          lease,
+          lease.root,
+          ['ls-tree', '-z', revision, '--', path],
+          8192,
+        );
+        if (item.code !== 0 || item.truncated) return omit('unavailable');
+        const blob = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(item.text)?.[1];
+        if (!blob || !objectId.test(blob)) return omit('unsupported');
+        const size = await this.git(lease, lease.root, ['cat-file', '-s', blob], 128);
+        if (size.code !== 0 || !/^\d+\r?\n$/.test(size.text)) return omit('unavailable');
+        if (size.truncated || Number(size.text) > FILE_BYTES) return omit('too_large');
+      }
+      const paths = entry.oldPath ? [entry.path, entry.oldPath] : [entry.path];
+      const diff = await this.reviewDiff(
+        lease,
+        ['--no-renames', '--unified=3'],
+        paths,
+        PATCH_BYTES,
+      );
+      if (diff.code !== 0 && !diff.truncated) return omit('unavailable');
+      if (/^Binary files /m.test(diff.text)) return omit('binary');
+      return { ...result, text: diff.text, truncated: diff.truncated };
+    }
     const [systemLfs, , head] = await Promise.all([
       this.checkFilters(lease, lease.root),
       this.checkAttributes(lease, lease.root),
@@ -1182,6 +1426,7 @@ export class NativeWorkspaceChanges {
     )
       throw Error('workspace_changes_stale');
     const path = join(lease.root, entry.path);
+    const baseline = comparison?.base ?? lease.head;
     let exists = true;
     // Check both rename paths and every existing parent before Git reads worktree content.
     const paths = entry.oldPath ? [entry.path, entry.oldPath] : [entry.path];
@@ -1203,11 +1448,11 @@ export class NativeWorkspaceChanges {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         if (name === entry.path) exists = false;
       }
-      if (lease.head) {
+      if (baseline) {
         const size = await this.git(
           lease,
           lease.root,
-          ['cat-file', '-s', `${lease.head}:${name}`],
+          ['cat-file', '-s', `${baseline}:${name}`],
           128,
         );
         if (size.truncated) return omit('too_large');
@@ -1217,13 +1462,14 @@ export class NativeWorkspaceChanges {
         if (
           size.code !== 0 &&
           !['A', '?', 'R', 'C'].includes(entry.indexStatus) &&
+          !['A', 'R', 'C'].includes(entry.comparisonStatus ?? '') &&
           entry.worktreeStatus !== 'A'
         )
           throw Error('workspace_changes_baseline_unavailable');
       }
     }
     if (systemLfs) await this.checkSystemLfs(lease, lease.root, paths);
-    if (!lease.head || (entry.untracked && entry.indexStatus !== 'D')) {
+    if (!baseline || (entry.untracked && entry.indexStatus !== 'D')) {
       if (!exists) {
         this.check(lease);
         return { ...result, text: '' };
@@ -1264,14 +1510,14 @@ export class NativeWorkspaceChanges {
         // `git rm --cached` leaves an index deletion and an untracked copy. A private
         // detail index restores HEAD membership so diff compares the actual remaining
         // bytes rather than reporting the file as deleted. Never modify the source index.
-        const baseline = await this.git(
+        const original = await this.git(
           lease,
           lease.root,
-          ['ls-tree', '-z', lease.head, '--', entry.path],
+          ['ls-tree', '-z', baseline, '--', entry.path],
           8192,
         );
-        const match = /^(100644|100755) blob ([a-f0-9]{40,64})\t/.exec(baseline.text);
-        if (baseline.code !== 0 || baseline.truncated || !match || !lease.snapshot)
+        const match = /^(100644|100755) blob ([a-f0-9]{40,64})\t/.exec(original.text);
+        if (original.code !== 0 || original.truncated || !match || !lease.snapshot)
           return omit('unsupported');
         lease.index = join(lease.snapshot.path, `detail-index-${randomUUID()}`);
         await copyFile(join(lease.snapshot.path, 'index'), lease.index);
@@ -1294,7 +1540,7 @@ export class NativeWorkspaceChanges {
           '--no-color',
           '--ignore-submodules=all',
           '--unified=3',
-          lease.head,
+          baseline,
           '--',
           entry.path,
           ...(entry.oldPath ? [entry.oldPath] : []),

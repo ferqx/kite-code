@@ -38,6 +38,7 @@ async function fixture(
     url: 'http://localhost',
     pretendToBeVisual: true,
   });
+  Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   const restore = prepareDesktopDom(dom);
   const previous = {
     window: globalThis.window,
@@ -189,7 +190,11 @@ async function fixture(
   }
   async function clickButton(text: string) {
     await act(async () => {
-      [...host.querySelectorAll('button')].find((button) => button.textContent === text)!.click();
+      [...host.querySelectorAll('button')]
+        .find(
+          (button) => button.textContent === text || button.getAttribute('aria-label') === text,
+        )!
+        .click();
     });
     await settle();
   }
@@ -198,8 +203,24 @@ async function fixture(
       host.querySelector<HTMLButtonElement>(`[data-change-id="change-${index}"]`)!.click();
     });
   }
+  async function searchInput() {
+    const selector = 'input[role="combobox"]';
+    if (!host.querySelector(selector)) await clickButton('搜索变更文件');
+    return host.querySelector<HTMLInputElement>(selector)!;
+  }
+  function results() {
+    return [...host.querySelectorAll<HTMLElement>('[data-slot="command-item"]')];
+  }
+  async function chooseResult(path: string) {
+    await act(async () =>
+      results()
+        .find((item) => item.title === path)!
+        .click(),
+    );
+    await settle();
+  }
   async function filter(value: string) {
-    const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const input = await searchInput();
     await act(async () => {
       // Native input event exercises the controlled field, not a test-only component prop.
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(
@@ -219,6 +240,8 @@ async function fixture(
   }
   async function cleanup() {
     await act(async () => root.unmount());
+    // Radix restores focus on a timer after the search popover unmounts.
+    await settle(0);
     restore();
     Object.assign(globalThis, previous);
     dom.window.close();
@@ -235,6 +258,9 @@ async function fixture(
     clickButton,
     select,
     filter,
+    searchInput,
+    results,
+    chooseResult,
     key,
     cleanup,
     async focusWindow() {
@@ -367,7 +393,7 @@ test('workspace tree shows every loaded file and selects details on demand', asy
     await f.render(false);
     expect(f.requests).toHaveLength(0);
     await f.render();
-    expect(f.host.textContent).toContain('当前内容 ↔ HEAD');
+    expect(f.host.querySelector('.workspace-changes-toolbar')?.textContent).toBe('未提交变更');
     expect(f.host.textContent).not.toContain('范围说明');
     expect(f.host.textContent).not.toContain('不代表 Agent 的贡献');
     expect(f.host.querySelectorAll('[data-change-id]')).toHaveLength(65);
@@ -391,9 +417,9 @@ test('workspace tree shows every loaded file and selects details on demand', asy
       ),
     ).toBe(true);
     expect(f.host.querySelectorAll('.workspace-change-preview')).toHaveLength(1);
-    expect(f.host.querySelector('.workspace-change-file-meta span:last-child')?.textContent).toBe(
-      '已暂存修改 · 未暂存修改',
-    );
+    expect(
+      f.host.querySelector('[data-change-id="change-0"]')?.getAttribute('aria-label'),
+    ).toContain('已暂存修改 · 未暂存修改');
     expect(
       f.host.querySelector('[data-change-id="change-0"] .workspace-change-tree-status')
         ?.textContent,
@@ -412,7 +438,7 @@ test('workspace tree shows every loaded file and selects details on demand', asy
   }
 });
 
-test('filtering and directory folding keep selection distinct, cancel hidden reads and preserve rename/status metadata', async () => {
+test('search opens a file from a folded directory and preserves rename and status metadata', async () => {
   const entries = [
     change(0, 'src/alpha.ts'),
     {
@@ -423,6 +449,7 @@ test('filtering and directory folding keep selection distinct, cancel hidden rea
     },
     { ...change(2, 'notes/new.md'), untracked: true },
     { ...change(3, 'src/conflict.ts'), indexStatus: 'U', worktreeStatus: 'U' },
+    change(4, 'docs/beta.ts'),
   ];
   const f = await fixture(entries);
   try {
@@ -438,34 +465,31 @@ test('filtering and directory folding keep selection distinct, cancel hidden rea
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(1);
     expect(f.host.querySelector('[data-change-id="change-0"]') === null).toBe(true);
     await f.filter('OLD.TS');
-    expect(f.host.querySelectorAll('[data-change-id]')).toHaveLength(1);
-    expect(f.host.querySelector('[data-change-id="change-1"]') !== null).toBe(true);
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
-    await f.select(1);
+    expect(f.results().map((item) => item.title)).toEqual(['src/beta.ts']);
+    expect(src.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.textContent).toContain('current-change-0');
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(1);
+    await f.filter('beta.ts');
+    expect(f.results().map((item) => item.title)).toEqual(['src/beta.ts', 'docs/beta.ts']);
+    await f.chooseResult('src/beta.ts');
+    const heading = f.host.querySelector('.workspace-change-file-heading');
+    expect(heading?.textContent).toBe('beta.ts');
+    expect(heading?.getAttribute('title')).toBe('src/beta.ts\n原路径 legacy/old.ts');
+    await f.filter('missing');
+    expect(f.host.textContent).toContain('没有匹配的变更文件');
     expect(f.host.querySelector('.workspace-change-file-heading strong')?.textContent).toBe(
       'beta.ts',
     );
-    expect(f.host.querySelector('.workspace-change-rename')?.textContent).toBe(
-      '原路径 legacy/old.ts',
-    );
-    expect(f.host.querySelector('.workspace-change-file-meta span:last-child')?.textContent).toBe(
-      '已暂存重命名',
-    );
-    await f.filter('missing');
-    expect(f.host.textContent).toContain('没有匹配的变更文件');
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
-    await f.filter('');
     expect(
       f.host.querySelector('[data-change-id="change-2"]')?.getAttribute('aria-label'),
     ).toContain('未跟踪');
-    expect(
-      f.host.querySelector('[data-change-id="change-3"]')?.getAttribute('aria-label'),
-    ).toContain('冲突 · 双方均修改');
+    await f.filter('conflict.ts');
+    expect(f.results()[0]?.getAttribute('aria-label')).toContain('冲突 · 双方均修改');
     expect(
       f.host.querySelector('[data-change-id="change-2"] .workspace-change-tree-status')
         ?.textContent,
     ).toBe('U');
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(2);
   } finally {
     await f.cleanup();
   }
@@ -513,9 +537,9 @@ test('rapid selection, filter, refresh, scope replacement and closing ignore lat
     await act(async () => stale.release());
     expect(f.host.textContent).not.toContain('current-change-0');
     await f.filter('2.txt');
+    await f.chooseResult('src/2.txt');
     await act(async () => f.heldDetails[1]!.release());
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
-    await f.select(2);
+    expect(f.host.textContent).not.toContain('current-change-1');
     const filteredRead = f.heldDetails[2]!;
     f.state.refreshKey = 'new-message';
     await f.render(true, false);
@@ -670,17 +694,19 @@ test('huge metadata and long/deep paths keep a bounded tree and original detail 
     expect(row.textContent).toContain('…/');
     expect(f.host.textContent).toContain('部分目录已简化为相对路径');
     await f.select(0);
+    expect(f.host.querySelector('.workspace-change-file-heading')?.getAttribute('title')).toBe(
+      long,
+    );
     expect(
       [...f.requests].reverse().find((item) => item.method === 'workspaceChanges.detail'),
     ).toMatchObject({
       changeId: 'change-0',
     });
     await f.filter('files/1003.ts');
-    expect(f.host.querySelector('[data-change-id="change-1004"]') === null).toBe(true);
+    expect(f.results()).toHaveLength(0);
     expect(f.host.textContent).toContain('没有匹配的变更文件');
     await f.filter('files/998.ts');
-    expect(f.host.querySelector('[data-change-id="change-999"]') !== null).toBe(true);
-    expect(f.host.querySelectorAll('[role="treeitem"]')).toHaveLength(2);
+    expect(f.results().map((item) => item.title)).toEqual(['files/998.ts']);
   } finally {
     await f.cleanup();
   }
@@ -691,10 +717,10 @@ test('refresh revalidates only the selected path and keeps layout; missing paths
   try {
     await f.render();
     await f.select(64);
-    await f.clickButton('统一');
-    expect(
-      f.host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.textContent,
-    ).toBe('统一');
+    await f.clickButton('单栏');
+    expect(f.host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.ariaLabel).toBe(
+      '单栏',
+    );
     f.state.entries = f.state.entries.map((entry) => ({
       ...entry,
       changeId: `fresh-${entry.changeId}`,
@@ -712,9 +738,9 @@ test('refresh revalidates only the selected path and keeps layout; missing paths
     expect(
       f.host.querySelector('[data-change-id="fresh-change-64"][aria-selected="true"]') !== null,
     ).toBe(true);
-    expect(
-      f.host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.textContent,
-    ).toBe('统一');
+    expect(f.host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.ariaLabel).toBe(
+      '单栏',
+    );
     expect(f.host.textContent).toContain('current-fresh-change-64');
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(2);
     f.state.listMode = 'normal';
@@ -729,9 +755,9 @@ test('refresh revalidates only the selected path and keeps layout; missing paths
     expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(3);
     await f.select(0);
-    expect(
-      f.host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.textContent,
-    ).toBe('双栏');
+    expect(f.host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.ariaLabel).toBe(
+      '双栏',
+    );
     await f.render(false);
     await f.render();
     expect(f.host.textContent).toContain('current-change-0');
@@ -741,21 +767,22 @@ test('refresh revalidates only the selected path and keeps layout; missing paths
   }
 });
 
-test('same-scope filter survives file invalidation, focus and message refresh without restoring a filtered-out detail', async () => {
+test('open search refreshes results in the same scope while preserving the selected diff', async () => {
   const f = await fixture();
-  const query = () => f.host.querySelector<HTMLInputElement>('input[type="search"]')!.value;
+  const query = async () => (await f.searchInput()).value;
   try {
     await f.render();
-    await f.filter('64.txt');
     await f.select(64);
+    await f.filter('64.txt');
     await f.invalidate();
     await f.settle(1_100);
-    expect(query()).toBe('64.txt');
-    expect(f.host.querySelectorAll('[data-change-id]')).toHaveLength(1);
+    expect(await query()).toBe('64.txt');
+    expect(f.results().map((item) => item.title)).toEqual(['src/64.txt']);
+    expect(f.host.querySelectorAll('[data-change-id]')).toHaveLength(65);
     expect(f.host.textContent).toContain('current-change-64');
     await act(async () => f.dom.window.dispatchEvent(new f.dom.window.Event('focus')));
     await f.settle();
-    expect(query()).toBe('64.txt');
+    expect(await query()).toBe('64.txt');
     expect(
       f.host.querySelector('[data-change-id="change-64"][aria-selected="true"]') !== null,
     ).toBe(true);
@@ -763,47 +790,47 @@ test('same-scope filter survives file invalidation, focus and message refresh wi
     await f.render(true, false);
     expect(f.host.textContent).toContain('current-change-64');
     await f.settle(1_100);
-    expect(query()).toBe('64.txt');
+    expect(await query()).toBe('64.txt');
     expect(f.host.textContent).toContain('current-change-64');
-    await f.filter('63.txt');
     const detailCount = requestCount(f.requests, 'workspaceChanges.detail');
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
+    await f.filter('63.txt');
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(detailCount);
+    expect(f.host.textContent).toContain('current-change-64');
     f.state.refreshKey = 'another-message';
     await f.render(true, false);
     await f.settle(1_100);
-    expect(query()).toBe('63.txt');
-    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(detailCount);
-    expect(f.host.querySelector('[data-change-id="change-63"]') !== null).toBe(true);
+    expect(await query()).toBe('63.txt');
+    expect(f.results().map((item) => item.title)).toEqual(['src/63.txt']);
+    expect(f.host.textContent).toContain('current-change-64');
     f.state.sessionId = 'other';
     f.state.viewSelection = 2;
     await f.render(true, false);
     await f.settle(1_100);
-    expect(query()).toBe('');
+    expect(await query()).toBe('');
     expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
   } finally {
     await f.cleanup();
   }
 });
 
-test('refreshed rename metadata clears a selection that no longer matches the retained filter', async () => {
+test('refreshed rename metadata updates search results while retaining the same file selection', async () => {
   const f = await fixture([{ ...change(0, 'src/current.ts'), oldPath: 'legacy/previous.ts' }]);
   try {
     await f.render();
-    await f.filter('previous.ts');
     await f.select(0);
+    await f.filter('previous.ts');
+    expect(f.results().map((item) => item.title)).toEqual(['src/current.ts']);
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(1);
     f.state.entries = [change(0, 'src/current.ts')];
     await f.focusWindow();
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
+    expect(f.host.textContent).toContain('current-change-0');
     expect(f.host.textContent).toContain('没有匹配的变更文件');
     f.state.entries = [{ ...change(0, 'src/current.ts'), oldPath: 'legacy/previous.ts' }];
     await f.focusWindow();
-    expect(f.host.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe(
-      'previous.ts',
-    );
+    expect((await f.searchInput()).value).toBe('previous.ts');
+    expect(f.results().map((item) => item.title)).toEqual(['src/current.ts']);
     expect(f.host.querySelector('[data-change-id="change-0"]') !== null).toBe(true);
-    expect(f.host.querySelector('.workspace-change-preview') === null).toBe(true);
-    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(1);
+    expect(f.host.textContent).toContain('current-change-0');
   } finally {
     await f.cleanup();
   }
@@ -814,7 +841,7 @@ test('workspace invalidations synchronize selected content without remounting th
   try {
     await f.render();
     await f.select(0);
-    await f.clickButton('统一');
+    await f.clickButton('单栏');
     const reader = f.host.querySelector<HTMLElement>('.file-diff')!;
     const scroll = f.host.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]')!;
     if (scroll) {
@@ -842,7 +869,7 @@ test('workspace invalidations synchronize selected content without remounting th
     expect(f.host.textContent).toContain('current-change-0-updated');
     expect(f.host.querySelector('.file-diff')).toBe(reader);
     expect(directory.getAttribute('aria-expanded')).toBe('false');
-    expect(f.host.querySelector('button[aria-pressed="true"]')?.textContent).toBe('统一');
+    expect(f.host.querySelector('button[aria-pressed="true"]')?.ariaLabel).toBe('单栏');
     if (scroll) {
       expect(scroll.scrollTop).toBe(64);
       expect(scroll.scrollLeft).toBe(21);

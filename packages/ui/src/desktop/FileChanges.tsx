@@ -1,4 +1,12 @@
-import { type CSSProperties, type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ButtonGroup } from './components/ui/button-group';
 import { CodeBlockCopyButton } from './components/ui/code-block';
 import { ScrollArea } from './components/ui/scroll-area';
@@ -105,20 +113,24 @@ export function FileDiff({
   scope = 'operation',
   layout,
   onLayoutChange,
+  showLayoutControl = true,
   inline = false,
   openFile,
   fileOpenBlocked,
   header,
+  sides,
 }: {
   message: Message;
   path?: string;
   scope?: 'operation' | 'workspace';
   layout?: 'split' | 'unified';
   onLayoutChange?: (layout: 'split' | 'unified') => void;
+  showLayoutControl?: boolean;
   inline?: boolean;
   openFile?: (path: string) => void;
   fileOpenBlocked?: boolean;
   header?: { title: ReactNode; action: ReactNode };
+  sides?: { before: string; after: string };
 }) {
   const source =
     message.toolResult?.stdout || message.toolResult?.stderr || '工具没有返回可读差异。';
@@ -131,10 +143,12 @@ export function FileDiff({
       scope={scope}
       layout={layout}
       onLayoutChange={onLayoutChange}
+      showLayoutControl={showLayoutControl}
       copyText={inline ? source : undefined}
       openFile={openFile}
       fileOpenBlocked={fileOpenBlocked}
       header={header}
+      sides={sides}
     />
   );
 }
@@ -198,20 +212,24 @@ function DiffReader({
   scope,
   layout: controlledLayout,
   onLayoutChange,
+  showLayoutControl,
   copyText,
   openFile,
   fileOpenBlocked,
   header,
+  sides,
 }: {
   model: DiffModel;
   path?: string;
   scope: 'operation' | 'workspace';
   layout?: 'split' | 'unified';
   onLayoutChange?: (layout: 'split' | 'unified') => void;
+  showLayoutControl: boolean;
   copyText?: string;
   openFile?: (path: string) => void;
   fileOpenBlocked?: boolean;
   header?: { title: ReactNode; action: ReactNode };
+  sides?: { before: string; after: string };
 }) {
   const inline = copyText !== undefined;
   const singleUnifiedGutter = inline || scope === 'workspace';
@@ -219,13 +237,15 @@ function DiffReader({
   const compactMetadata = inline || workspaceGit;
   const [localLayout, setLayout] = useState<'split' | 'unified'>('split');
   const layout = inline ? 'unified' : (controlledLayout ?? localLayout);
-  const [folds, setFolds] = useState<{ model: DiffModel; expanded: Set<number> }>({
+  const [folds, setFolds] = useState({
     model,
-    expanded: new Set(),
+    layout,
+    expanded: new Set<number>(),
   });
-  // Clear changed body state during render, not in an effect after an old frame was shown.
-  if (folds.model !== model) setFolds({ model, expanded: new Set() });
-  const expanded = folds.model === model ? folds.expanded : new Set<number>();
+  // Clear invalid folds before rendering a changed body or layout.
+  const foldsCurrent = folds.model === model && folds.layout === layout;
+  if (!foldsCurrent) setFolds({ model, layout, expanded: new Set() });
+  const expanded = foldsCurrent ? folds.expanded : new Set<number>();
   const rows = useMemo(() => {
     const result = fileDiffRows(model[layout], expanded);
     if (!compactMetadata || model.format === 'plain') return result;
@@ -241,6 +261,12 @@ function DiffReader({
     });
   }, [model, layout, expanded, compactMetadata, workspaceGit]);
   const viewport = useRef<HTMLDivElement>(null);
+  const previousLayout = useRef(layout);
+  useLayoutEffect(() => {
+    if (previousLayout.current === layout) return;
+    previousLayout.current = layout;
+    if (viewport.current) viewport.current.scrollLeft = 0;
+  }, [layout]);
   const bodyId = useId();
   const hasContext = model.split.some(
     (row, index, all) =>
@@ -284,8 +310,6 @@ function DiffReader({
     if (next === layout) return;
     setLayout(next);
     onLayoutChange?.(next);
-    setFolds({ model, expanded: new Set() });
-    if (viewport.current) viewport.current.scrollLeft = 0;
   };
   return (
     <div
@@ -317,11 +341,15 @@ function DiffReader({
           </span>
         )}
         {model.format !== 'plain' && (
-          <FileDiffCounts added={model.added} removed={model.removed} preview={!inline} />
+          <FileDiffCounts
+            added={model.added}
+            removed={model.removed}
+            preview={!inline && scope !== 'workspace'}
+          />
         )}
         {inline ? (
           <CodeBlockCopyButton value={copyText} contentLabel="差异" />
-        ) : (
+        ) : showLayoutControl ? (
           <ButtonGroup className="file-diff-layout" aria-label="差异布局">
             <Button
               variant="ghost"
@@ -340,7 +368,7 @@ function DiffReader({
               统一
             </Button>
           </ButtonGroup>
-        )}
+        ) : null}
         {!inline && hasContext && (
           <Button
             variant="ghost"
@@ -348,7 +376,7 @@ function DiffReader({
             className="file-diff-collapse"
             disabled={!expanded.size}
             onClick={() => {
-              setFolds({ model, expanded: new Set() });
+              setFolds({ model, layout, expanded: new Set() });
               viewport.current?.focus({ preventScroll: true });
             }}
             aria-label="折叠未变更行"
@@ -374,8 +402,12 @@ function DiffReader({
               <span>统一差异 · 旧行 / 新行 · 本次操作前 → 操作后</span>
             ) : (
               <>
-                <span>{scope === 'workspace' ? '修改前 · HEAD' : '修改前 · 本次操作前'}</span>
-                <span>{scope === 'workspace' ? '修改后 · 当前文件' : '修改后 · 本次操作后'}</span>
+                <span>
+                  修改前 · {sides?.before ?? (scope === 'workspace' ? 'HEAD' : '本次操作前')}
+                </span>
+                <span>
+                  修改后 · {sides?.after ?? (scope === 'workspace' ? '当前文件' : '本次操作后')}
+                </span>
               </>
             )}
           </div>
@@ -417,7 +449,7 @@ function DiffReader({
                   aria-expanded="false"
                   aria-controls={bodyId}
                   onClick={() => {
-                    setFolds({ model, expanded: new Set([...expanded, row.id]) });
+                    setFolds({ model, layout, expanded: new Set([...expanded, row.id]) });
                     viewport.current?.focus({ preventScroll: true });
                   }}
                 >

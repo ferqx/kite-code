@@ -1,18 +1,46 @@
 import {
   Badge,
   Button,
+  ButtonGroup,
+  Command,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
   FileDiff,
   FileTree,
   FileTreeFile,
+  FileTreeFileIcon,
   FileTreeFolder,
   Input,
+  PillSelectTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  type ResizableGroupHandle,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  ScrollArea,
   Spinner,
 } from '@kite-ai/ui/desktop';
 import {
+  type ComponentProps,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -29,13 +57,21 @@ import {
   workspaceChangeTree,
   workspacePathLabel,
 } from './native-workspace-change-tree';
-import type {
-  NativeWorkspaceChange,
-  NativeWorkspaceChangeDetail,
-  NativeWorkspaceChangePage,
-  NativeWorkspaceGitStatus,
+import {
+  type NativeWorkspaceChange,
+  type NativeWorkspaceChangeDetail,
+  type NativeWorkspaceChangePage,
+  type NativeWorkspaceComparison,
+  type NativeWorkspaceGitStatus,
+  type NativeWorkspaceReview,
+  type NativeWorkspaceReviewRequest,
+  WORKSPACE_HISTORY_LIMIT,
+  WORKSPACE_HISTORY_PAGE,
 } from './workspace-changes-bridge';
 import './native-workspace-changes.css';
+
+const WORKSPACE_CHANGES_NARROW_WIDTH = 620;
+const DEFAULT_NAVIGATION_SIZE = { horizontal: 29, vertical: 42 };
 
 function workspaceReadError(cause: unknown, fallback: string): string {
   const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
@@ -61,8 +97,8 @@ function WorkspaceChangeDetail({
   generation,
   entry,
   layout,
-  onLayoutChange,
   observationId,
+  comparison,
   refreshing,
   listFailed,
   onClose,
@@ -71,8 +107,8 @@ function WorkspaceChangeDetail({
   generation: number;
   entry: NativeWorkspaceChange;
   layout: 'split' | 'unified';
-  onLayoutChange: (layout: 'split' | 'unified') => void;
   observationId: string;
+  comparison?: NativeWorkspaceComparison;
   refreshing: boolean;
   listFailed: boolean;
   onClose: () => void;
@@ -122,38 +158,33 @@ function WorkspaceChangeDetail({
     };
   }, [bridge, generation, entry.changeId, observationId, refreshing, listFailed]);
   const separator = entry.path.lastIndexOf('/');
-  const folder = separator === -1 ? '' : entry.path.slice(0, separator);
+  const pathHint = entry.oldPath ? `${entry.path}\n原路径 ${entry.oldPath}` : entry.path;
   const header = {
     title: (
-      <div className="workspace-change-file-heading" title={workspacePathLabel(entry.path, 1_024)}>
-        <span className="workspace-change-file-icon" aria-hidden="true" />
-        <div className="workspace-change-file-label">
-          <strong>{workspacePathLabel(entry.path.slice(separator + 1))}</strong>
-          <div className="workspace-change-file-meta">
-            {folder && <span>{workspacePathLabel(folder)}</span>}
-            <span>{workspaceChangeStatus(entry)}</span>
-          </div>
-          {entry.oldPath && (
-            <span
-              className="workspace-change-rename"
-              title={workspacePathLabel(entry.oldPath, 1_024)}
-            >
-              原路径 {workspacePathLabel(entry.oldPath)}
-            </span>
-          )}
-        </div>
+      <div className="workspace-change-file-heading" title={pathHint}>
+        <FileTreeFileIcon path={entry.path} />
+        <strong>{workspacePathLabel(entry.path.slice(separator + 1))}</strong>
       </div>
     ),
     action: (
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon-xs"
         className="workspace-change-clear"
         aria-label="关闭当前文件差异"
         title="关闭当前文件差异"
         onClick={onClose}
       >
-        ×
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.7}
+          strokeLinecap="round"
+        >
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
       </Button>
     ),
   };
@@ -218,8 +249,15 @@ function WorkspaceChangeDetail({
             path={entry.path}
             scope="workspace"
             layout={layout}
-            onLayoutChange={onLayoutChange}
+            showLayoutControl={false}
             header={header}
+            sides={
+              comparison?.kind === 'branch'
+                ? { before: '共同基点', after: '当前工作区' }
+                : comparison?.kind === 'commit'
+                  ? { before: '提交前', after: '所选提交' }
+                  : undefined
+            }
             message={{
               id: entry.path,
               role: 'tool',
@@ -240,38 +278,132 @@ function WorkspaceChangeDetail({
   );
 }
 
+function WorkspaceChangeStatusBadge({ entry }: { entry: NativeWorkspaceChange }) {
+  const indexMarker =
+    entry.comparisonStatus ??
+    (entry.untracked && entry.indexStatus !== 'D' ? '' : entry.indexStatus.trim());
+  const worktreeMarker = entry.comparisonStatus
+    ? ''
+    : entry.untracked
+      ? 'U'
+      : entry.worktreeStatus.trim();
+  return (
+    <Badge
+      className="workspace-change-tree-status"
+      aria-hidden="true"
+      title={workspaceChangeStatus(entry)}
+    >
+      {indexMarker && <span data-git-status={indexMarker}>{indexMarker}</span>}
+      {indexMarker && worktreeMarker && ', '}
+      {worktreeMarker && (
+        <span data-git-status={entry.untracked ? 'untracked' : worktreeMarker}>
+          {worktreeMarker}
+        </span>
+      )}
+    </Badge>
+  );
+}
+
+function WorkspaceNavigationSection({
+  className,
+  title,
+  label = title,
+  count,
+  open,
+  onOpenChange,
+  children,
+}: {
+  className: string;
+  title: string;
+  label?: string;
+  count?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  const contentId = useId();
+  const countId = `${contentId}-count`;
+  return (
+    <section className={className} aria-label={label}>
+      <h3 className="workspace-change-section-header">
+        <Button
+          className="workspace-change-section-toggle"
+          variant="ghost"
+          aria-label={title}
+          aria-describedby={count ? countId : undefined}
+          aria-expanded={open}
+          aria-controls={contentId}
+          onClick={() => onOpenChange(!open)}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+          {title}
+          {count && (
+            <span id={countId} className="workspace-change-section-count">
+              {count}
+            </span>
+          )}
+        </Button>
+      </h3>
+      <div id={contentId} className="workspace-change-section-content" hidden={!open} inert={!open}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 function WorkspaceChangeBrowser({
   bridge,
   generation,
   page,
-  query,
-  onQueryChange,
   selectedPath,
   onSelectPath,
   layout,
-  onLayoutChange,
   refreshing,
   listFailed,
+  waitingForComparison,
+  history,
 }: {
   bridge: NativeBridge;
   generation: number;
   page: NativeWorkspaceChangePage;
-  query: string;
-  onQueryChange: (query: string) => void;
   selectedPath?: string;
   onSelectPath: (path: string | undefined) => void;
   layout: 'split' | 'unified';
-  onLayoutChange: (layout: 'split' | 'unified') => void;
   refreshing: boolean;
   listFailed: boolean;
+  waitingForComparison: boolean;
+  history?: Omit<ComponentProps<typeof WorkspaceCommitHistory>, 'open' | 'onOpenChange'>;
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [filesOpen, setFilesOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [navigationMotion, setNavigationMotion] = useState(0);
+  const navigationAnimating = navigationMotion !== 0;
   const [focusedId, setFocusedId] = useState<string>();
+  const [stacked, setStacked] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const splitGroup = useRef<ResizableGroupHandle>(null);
+  const savedSplitSizes = useRef({ ...DEFAULT_NAVIGATION_SIZE });
+  const paneId = useId();
+  const diffPaneId = `${paneId}-diff`;
+  const navigationPaneId = `${paneId}-navigation`;
+  const orientation = stacked ? 'vertical' : 'horizontal';
+  const navigationClosed = !filesOpen && (!history || !historyOpen);
+  const compactNavigation = stacked && navigationClosed;
+  const constrainNavigation = !navigationClosed && !navigationAnimating;
   const treeRef = useRef<HTMLDivElement>(null);
-  const boundedPage = useMemo(() => boundedWorkspaceChanges(page.entries), [page.entries]);
-  const entries = boundedPage.entries;
-  const filtered = useMemo(() => filterWorkspaceChanges(entries, query), [entries, query]);
-  const tree = useMemo(() => workspaceChangeTree(filtered), [filtered]);
+  const { entries, truncated } = page;
+  const tree = useMemo(() => workspaceChangeTree(entries), [entries]);
   const rows = useMemo(() => visibleWorkspaceTreeRows(tree.nodes, collapsed), [tree, collapsed]);
   const rowsByParent = useMemo(() => {
     const groups = new Map<string | undefined, WorkspaceChangeTreeRow[]>();
@@ -284,13 +416,58 @@ function WorkspaceChangeBrowser({
     return groups;
   }, [rows]);
   const activeFocus = rows.some(({ node }) => node.id === focusedId) ? focusedId : rows[0]?.node.id;
-  const selected = filtered.find((entry) => entry.path === selectedPath);
-  const truncated = page.truncated || boundedPage.truncated;
+  const selected = entries.find((entry) => entry.path === selectedPath);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const updateLayout = () => {
+      const { width } = body.getBoundingClientRect();
+      if (width > 0) setStacked(width <= WORKSPACE_CHANGES_NARROW_WIDTH);
+    };
+    updateLayout();
+    const observer = new ResizeObserver(updateLayout);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (!bodyRef.current?.clientWidth) return;
+    // A resize through the breakpoint can temporarily clamp the other orientation's size.
+    const navigationSize = savedSplitSizes.current[orientation];
+    splitGroup.current?.setLayout({
+      [diffPaneId]: 100 - navigationSize,
+      [navigationPaneId]: navigationSize,
+    });
+  }, [diffPaneId, navigationPaneId, orientation]);
   useLayoutEffect(() => {
     treeRef.current
       ?.querySelector('[role="treeitem"][aria-selected="true"]')
       ?.scrollIntoView({ block: 'nearest' });
   }, []);
+  useLayoutEffect(() => {
+    if (!navigationMotion) return;
+    let current = true;
+    const frame = requestAnimationFrame(() => {
+      const transitions = (bodyRef.current?.getAnimations?.({ subtree: true }) ?? []).filter(
+        (animation) =>
+          'transitionProperty' in animation &&
+          (animation.transitionProperty === 'flex-grow' ||
+            animation.transitionProperty === 'flex-basis'),
+      );
+      void Promise.allSettled(transitions.map((transition) => transition.finished)).then(() => {
+        if (current) setNavigationMotion(0);
+      });
+    });
+    return () => {
+      current = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [navigationMotion]);
+
+  function changeNavigationSection(section: 'files' | 'history', open: boolean) {
+    setNavigationMotion((revision) => revision + 1);
+    if (section === 'files') setFilesOpen(open);
+    else setHistoryOpen(open);
+  }
   function focusRow(index: number) {
     const row = rows[Math.max(0, Math.min(index, rows.length - 1))];
     if (!row) return;
@@ -327,15 +504,6 @@ function WorkspaceChangeBrowser({
     } else return;
     event.preventDefault();
   }
-  function changeFilter(value: string) {
-    const nextQuery = value.slice(0, WORKSPACE_FILTER_LIMIT);
-    onQueryChange(nextQuery);
-    if (treeRef.current) treeRef.current.scrollTop = 0;
-    setFocusedId(undefined);
-    // Search results are immediately reachable even if their parent was previously folded.
-    setCollapsed(new Set());
-    if (selected && !filterWorkspaceChanges([selected], nextQuery).length) onSelectPath(undefined);
-  }
   function renderTreeRows(parentId?: string): ReactNode {
     return rowsByParent.get(parentId)?.map(({ node, level, position, size }) => {
       const rowProps = {
@@ -365,9 +533,6 @@ function WorkspaceChangeBrowser({
         );
       const { entry } = node;
       const status = workspaceChangeStatus(entry);
-      const indexMarker =
-        entry.untracked && entry.indexStatus !== 'D' ? '' : entry.indexStatus.trim();
-      const worktreeMarker = entry.untracked ? 'U' : entry.worktreeStatus.trim();
       return (
         <FileTreeFile
           key={node.id}
@@ -378,94 +543,146 @@ function WorkspaceChangeBrowser({
           aria-label={`${node.title}，${status}`}
           onClick={() => onSelectPath(entry.path)}
         >
-          <Badge className="workspace-change-tree-status" aria-hidden="true" title={status}>
-            {indexMarker && <span data-git-status={indexMarker}>{indexMarker}</span>}
-            {indexMarker && worktreeMarker && ', '}
-            {worktreeMarker && (
-              <span data-git-status={entry.untracked ? 'untracked' : worktreeMarker}>
-                {worktreeMarker}
-              </span>
-            )}
-          </Badge>
+          <WorkspaceChangeStatusBadge entry={entry} />
         </FileTreeFile>
       );
     });
   }
   return (
-    <div className="workspace-changes-body">
-      <section className="workspace-change-editor" aria-label="选中文件差异">
-        {selected ? (
-          <div className="workspace-change-preview">
-            <WorkspaceChangeDetail
-              key={selected.path}
-              bridge={bridge}
-              generation={generation}
-              entry={selected}
-              layout={layout}
-              onLayoutChange={onLayoutChange}
-              observationId={page.readId}
-              refreshing={refreshing}
-              listFailed={listFailed}
-              onClose={() => onSelectPath(undefined)}
-            />
-          </div>
-        ) : (
-          <div className="workspace-change-empty">
-            <p>
-              {entries.length
-                ? '选择文件查看差异'
-                : truncated
-                  ? '未取得可展示文件，请在本地 Git 工具中查看。'
-                  : '本次读取未发现已暂存、未暂存或未跟踪文件。'}
-            </p>
-          </div>
-        )}
-      </section>
-      <aside className="workspace-change-files" aria-label="变更文件导航">
-        <div className="workspace-change-files-header">
-          <div className="workspace-change-filter">
-            <span className="workspace-change-search-icon" aria-hidden="true" />
-            <Input
-              type="search"
-              aria-label="筛选文件"
-              placeholder="筛选文件…"
-              value={query}
-              maxLength={WORKSPACE_FILTER_LIMIT}
-              onInput={(event) => changeFilter(event.currentTarget.value)}
-            />
-          </div>
-          <div className="workspace-change-files-title">
-            <span>
-              {query.trim() ? `${filtered.length} / ` : ''}
-              {entries.length}
-              {truncated ? '+' : ''} 个文件
-            </span>
-          </div>
-        </div>
-        <FileTree
-          className="workspace-change-tree"
-          aria-label="变更文件"
-          ref={treeRef}
-          onKeyDown={handleKeyDown}
+    <div
+      className="workspace-changes-body"
+      ref={bodyRef}
+      data-stacked={stacked || undefined}
+      data-navigation-animating={navigationAnimating || undefined}
+    >
+      <ResizablePanelGroup
+        className="workspace-changes-layout"
+        groupRef={splitGroup}
+        orientation={orientation}
+        onLayoutChanged={(sizes, { isUserInteraction }) => {
+          const navigationSize = sizes[navigationPaneId];
+          if (isUserInteraction && navigationSize !== undefined) {
+            savedSplitSizes.current[orientation] = navigationSize;
+          }
+        }}
+      >
+        <ResizablePanel id={diffPaneId} minSize={stacked ? 160 : 240}>
+          <section className="workspace-change-editor" aria-label="选中文件差异">
+            {selected ? (
+              <div className="workspace-change-preview">
+                <WorkspaceChangeDetail
+                  key={selected.path}
+                  bridge={bridge}
+                  generation={generation}
+                  entry={selected}
+                  layout={layout}
+                  observationId={page.readId}
+                  comparison={page.review?.comparison}
+                  refreshing={refreshing}
+                  listFailed={listFailed}
+                  onClose={() => onSelectPath(undefined)}
+                />
+              </div>
+            ) : waitingForComparison ? (
+              <div className="workspace-change-empty" role="status" aria-label="正在读取比较结果">
+                <Spinner aria-hidden="true" size={16} />
+              </div>
+            ) : (
+              <div className="workspace-change-empty">
+                {!listFailed && (
+                  <p>
+                    {entries.length
+                      ? '选择文件查看差异'
+                      : truncated
+                        ? '未取得可展示文件，请在本地 Git 工具中查看。'
+                        : !page.review || page.review.comparison.kind === 'worktree'
+                          ? '本次读取未发现已暂存、未暂存或未跟踪文件。'
+                          : '当前比较范围没有文件变更。'}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        </ResizablePanel>
+        <ResizableHandle
+          aria-label={stacked ? '调整差异区和导航区的高度' : '调整差异区和导航区的宽度'}
+          disabled={compactNavigation || navigationAnimating}
+          disableDoubleClick
+        />
+        <ResizablePanel
+          id={navigationPaneId}
+          defaultSize={`${DEFAULT_NAVIGATION_SIZE[orientation]}%`}
+          minSize={stacked ? 190 : 208}
+          data-navigation-collapsed={compactNavigation ? (history ? 'both' : 'files') : undefined}
         >
-          {renderTreeRows()}
-          {!filtered.length && entries.length > 0 && (
-            <p className="workspace-change-no-match" role="status">
-              没有匹配的变更文件
-            </p>
-          )}
-        </FileTree>
-        {tree.simplified && (
-          <p className="workspace-change-tree-notice" role="status">
-            部分目录已简化为相对路径，所有已加载文件仍可筛选和查看。
-          </p>
-        )}
-        {truncated && (
-          <p className="workspace-change-tree-notice" role="status">
-            仓库变更列表已截断；请在本地 Git 工具中查看全部文件。
-          </p>
-        )}
-      </aside>
+          <aside className="workspace-change-navigation" aria-label="变更导航">
+            <ResizablePanelGroup orientation="vertical">
+              <ResizablePanel
+                defaultSize={history ? '60%' : '100%'}
+                minSize={constrainNavigation ? 96 : 0}
+                data-section-collapsed={!filesOpen || undefined}
+              >
+                <WorkspaceNavigationSection
+                  className="workspace-change-files"
+                  title="变更文件"
+                  label="变更文件导航"
+                  count={
+                    !waitingForComparison && !(listFailed && !entries.length)
+                      ? `${entries.length}${truncated ? '+' : ''} 个文件`
+                      : undefined
+                  }
+                  open={filesOpen}
+                  onOpenChange={(open) => changeNavigationSection('files', open)}
+                >
+                  <FileTree
+                    className="workspace-change-tree scroll-fade-y"
+                    aria-label="变更文件"
+                    ref={treeRef}
+                    onKeyDown={handleKeyDown}
+                  >
+                    {renderTreeRows()}
+                  </FileTree>
+                  {tree.simplified && (
+                    <p className="workspace-change-tree-notice" role="status">
+                      部分目录已简化为相对路径，所有已加载文件仍可筛选和查看。
+                    </p>
+                  )}
+                  {truncated && (
+                    <p className="workspace-change-tree-notice" role="status">
+                      仓库变更列表已截断；请在本地 Git 工具中查看全部文件。
+                    </p>
+                  )}
+                </WorkspaceNavigationSection>
+              </ResizablePanel>
+              {history && (
+                <>
+                  <ResizableHandle
+                    aria-label="调整文件列表和提交历史的高度"
+                    disabled={!filesOpen || !historyOpen || navigationAnimating}
+                    disableDoubleClick
+                  />
+                  <ResizablePanel
+                    defaultSize="40%"
+                    minSize={constrainNavigation ? 80 : 0}
+                    data-section-collapsed={!historyOpen || undefined}
+                  >
+                    <WorkspaceCommitHistory
+                      {...history}
+                      open={historyOpen}
+                      onOpenChange={(open) => changeNavigationSection('history', open)}
+                    />
+                  </ResizablePanel>
+                </>
+              )}
+              <div
+                className="workspace-change-navigation-spacer"
+                data-fill={navigationClosed || undefined}
+                aria-hidden="true"
+              />
+            </ResizablePanelGroup>
+          </aside>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </div>
   );
 }
@@ -524,10 +741,25 @@ type WorkspaceChangeObservation = {
   scope?: string;
   page?: NativeWorkspaceChangePage;
   error?: string;
+  errorComparison?: string;
   loading: boolean;
   resetId?: string;
   retained?: true;
+  requestedComparison?: NativeWorkspaceComparison;
+  chooseComparison?: (comparison: NativeWorkspaceComparison) => void;
+  loadOlder?: () => void;
 };
+
+const defaultReview: NativeWorkspaceReviewRequest = {
+  comparison: { kind: 'worktree' },
+  historyLimit: WORKSPACE_HISTORY_PAGE,
+};
+
+function comparisonKey(comparison: NativeWorkspaceComparison = defaultReview.comparison): string {
+  if (comparison.kind === 'branch') return `branch:${comparison.ref}`;
+  if (comparison.kind === 'commit') return `commit:${comparison.id}`;
+  return 'worktree';
+}
 
 /** Observe the detailed Git view while its tab is visible. */
 export function useNativeWorkspaceChangeObservation({
@@ -547,6 +779,23 @@ export function useNativeWorkspaceChangeObservation({
   const sessionId = selection?.session.id;
   const workspaceId = selection?.session.workspaceId;
   const scope = selection && workspaceChangesScope(generation, selection);
+  const [reviewSelection, setReviewSelection] = useState<
+    NativeWorkspaceReviewRequest & { scope?: string }
+  >();
+  const review =
+    reviewSelection?.scope === scope && reviewSelection ? reviewSelection : defaultReview;
+  const { comparison, historyLimit } = review;
+  const reviewActions = {
+    requestedComparison: comparison,
+    chooseComparison: (target: NativeWorkspaceComparison) =>
+      setReviewSelection({ scope, comparison: target, historyLimit }),
+    loadOlder: () =>
+      setReviewSelection({
+        scope,
+        comparison,
+        historyLimit: Math.min(WORKSPACE_HISTORY_LIMIT, historyLimit + WORKSPACE_HISTORY_PAGE),
+      }),
+  };
   const [state, setState] = useState<WorkspaceChangeObservation>({
     bridge,
     scope,
@@ -630,6 +879,7 @@ export function useNativeWorkspaceChangeObservation({
           generation,
           viewSelection,
           readId: ownReadId,
+          review: { comparison, historyLimit },
         });
         if (!active || ownEpoch !== epoch) return;
         if (
@@ -642,7 +892,9 @@ export function useNativeWorkspaceChangeObservation({
           value.scope.viewSelection !== viewSelection ||
           value.scope.storeId !== storeId ||
           value.scope.sessionId !== sessionId ||
-          value.scope.workspaceId !== workspaceId
+          value.scope.workspaceId !== workspaceId ||
+          (value.repository &&
+            comparisonKey(value.review?.comparison) !== comparisonKey(comparison))
         )
           throw Error('workspace_change_identity_mismatch');
         failures = 0;
@@ -671,6 +923,7 @@ export function useNativeWorkspaceChangeObservation({
             bridge,
             loading: false,
             error: workspaceReadError(cause, '无法确认工作区变更，请重新打开「变更」重试。'),
+            errorComparison: comparisonKey(comparison),
           }));
         }
       } finally {
@@ -729,22 +982,380 @@ export function useNativeWorkspaceChangeObservation({
       unwatch();
       close();
     };
-  }, [bridge, enabled, generation, viewSelection, storeId, sessionId, workspaceId, scope]);
+  }, [
+    bridge,
+    enabled,
+    generation,
+    viewSelection,
+    storeId,
+    sessionId,
+    workspaceId,
+    scope,
+    comparison,
+    historyLimit,
+  ]);
   const previousRefreshKey = useRef(refreshKey);
   useEffect(() => {
     if (previousRefreshKey.current === refreshKey) return;
     previousRefreshKey.current = refreshKey;
     refreshRequest.current?.();
   }, [refreshKey]);
-  if (state.bridge !== bridge || state.scope !== scope) return { bridge, scope, loading: !!scope };
+  if (state.bridge !== bridge || state.scope !== scope)
+    return { bridge, scope, loading: !!scope, ...reviewActions };
   if (
     state.retained &&
     (!verifiedRoot?.executionRootRevision ||
       state.page?.executionRootUri !== verifiedRoot.executionRootUri ||
       state.page?.executionRootRevision !== verifiedRoot.executionRootRevision)
   )
-    return { ...state, page: undefined };
-  return state;
+    return { ...state, page: undefined, ...reviewActions };
+  return { ...state, ...reviewActions };
+}
+
+const reviewErrors: Record<NonNullable<NativeWorkspaceReview['error']>, string> = {
+  branch_unavailable: '所选分支在当前仓库中不可用，请重新选择分支。',
+  no_common_base: '当前 HEAD 与所选分支没有可读取的共同提交。',
+  commit_unavailable: '当前历史中已找不到该提交，请重新选择。',
+  comparison_unavailable: '无法读取这个比较范围的差异，请改选范围或重新打开「变更」。',
+};
+
+function comparisonLabel(comparison: NativeWorkspaceComparison, baseName?: string) {
+  if (comparison.kind === 'branch') return `全部变更 · ${baseName}`;
+  if (comparison.kind === 'commit') return `提交 ${comparison.id.slice(0, 8)}`;
+  return '未提交变更';
+}
+
+function WorkspaceComparisonMenu({
+  comparison,
+  review,
+  preferredBaseRef,
+  choose,
+}: {
+  comparison: NativeWorkspaceComparison;
+  review?: NativeWorkspaceReview;
+  preferredBaseRef?: string;
+  choose: (comparison: NativeWorkspaceComparison) => void;
+}) {
+  const branches = review?.branches ?? [];
+  const requestedRef = comparison.kind === 'branch' ? comparison.ref : preferredBaseRef;
+  const base =
+    branches.find(({ ref }) => ref === requestedRef) ??
+    (comparison.kind === 'branch'
+      ? { ref: comparison.ref, name: comparison.ref.replace(/^refs\/(heads|remotes)\//, '') }
+      : (branches.find(({ ref }) => ref === 'refs/heads/main') ??
+        branches.find(({ ref }) => ref === 'refs/remotes/origin/main') ??
+        branches.find(({ ref }) => ref === 'refs/heads/master') ??
+        branches[0]));
+  const label = comparisonLabel(comparison, base?.name);
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <PillSelectTrigger
+          className="workspace-change-range"
+          title={label}
+          aria-label={`变更范围：${label}`}
+        >
+          {label}
+        </PillSelectTrigger>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="workspace-change-comparison-menu">
+        <DropdownMenuRadioGroup
+          aria-label="工作区范围"
+          value={comparison.kind}
+          onValueChange={(kind) => {
+            if (kind === 'worktree') choose({ kind: 'worktree' });
+            else if (base) choose({ kind: 'branch', ref: base.ref });
+          }}
+        >
+          <DropdownMenuRadioItem
+            value="branch"
+            indicatorPosition="end"
+            showIndicator={comparison.kind === 'branch'}
+            disabled={!base}
+          >
+            <span className="shrink-0">全部变更</span>
+            {base && (
+              <span className="workspace-change-comparison-value" title={base.name}>
+                相对 {base.name}
+              </span>
+            )}
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="worktree" indicatorPosition="end">
+            未提交变更
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger
+            className="workspace-change-compare-trigger"
+            disabled={!branches.length}
+          >
+            <span className="shrink-0">比较基准</span>
+            {base && (
+              <span className="workspace-change-comparison-value" title={base.name}>
+                {base.name}
+              </span>
+            )}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="workspace-change-submenu">
+            <ScrollArea type="auto" viewportClassName="workspace-change-submenu-viewport">
+              <DropdownMenuLabel>选择比较分支</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                aria-label="比较分支"
+                value={base?.ref ?? ''}
+                onValueChange={(ref) => choose({ kind: 'branch', ref })}
+              >
+                {branches.map(({ ref, name }) => (
+                  <DropdownMenuRadioItem key={ref} value={ref} title={ref} indicatorPosition="end">
+                    <span className="min-w-0 truncate">{name}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              {review?.branchesTruncated && (
+                <DropdownMenuLabel>仅显示已加载的分支</DropdownMenuLabel>
+              )}
+            </ScrollArea>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const shortCommitDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+function WorkspaceCommitHistory({
+  review,
+  comparison,
+  choose,
+  pending,
+  loadOlder,
+  open,
+  onOpenChange,
+}: {
+  review: NativeWorkspaceReview;
+  comparison: NativeWorkspaceComparison;
+  choose: (comparison: NativeWorkspaceComparison) => void;
+  pending: boolean;
+  loadOlder?: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <WorkspaceNavigationSection
+      className="workspace-change-history"
+      title="提交历史"
+      count={`${review.commits.length}${review.historyHasMore || review.historyTruncated ? '+' : ''}`}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <div className="workspace-change-history-scroll scroll-fade-y">
+        {!review.commits.length && <p className="workspace-change-no-match">当前分支没有提交。</p>}
+        <ul>
+          {review.commits.map(({ id, subject, author, timestamp }) => {
+            const shortId = id.slice(0, 8);
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  className="workspace-change-commit"
+                  aria-pressed={comparison.kind === 'commit' && comparison.id === id}
+                  aria-label={`${subject || '无提交说明'}，提交 ${shortId}`}
+                  title={`${subject}\n${id}`}
+                  onClick={() => choose({ kind: 'commit', id })}
+                >
+                  <span className="workspace-change-commit-subject">{subject || '无提交说明'}</span>
+                  <span className="workspace-change-commit-meta">
+                    <code>{shortId}</code>
+                    <span>{author}</span>
+                    <time dateTime={new Date(timestamp).toISOString()}>
+                      {shortCommitDate.format(timestamp)}
+                    </time>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {review.historyHasMore && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="workspace-change-history-more"
+            disabled={pending}
+            onClick={loadOlder}
+          >
+            显示更早提交
+          </Button>
+        )}
+        {review.historyTruncated && (
+          <p className="workspace-change-tree-notice">提交历史已达到读取上限。</p>
+        )}
+      </div>
+    </WorkspaceNavigationSection>
+  );
+}
+
+function WorkspaceChangePicker({
+  entries,
+  inputRef,
+  onSelect,
+}: {
+  entries: readonly NativeWorkspaceChange[];
+  inputRef: RefObject<HTMLInputElement | null>;
+  onSelect: (path: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const results = useMemo(() => filterWorkspaceChanges(entries, query), [entries, query]);
+  return (
+    <Command label="搜索文件名或路径" shouldFilter={false} vimBindings={false}>
+      <div className="workspace-change-search-field">
+        <CommandInput
+          asChild
+          ref={inputRef}
+          value={query}
+          maxLength={WORKSPACE_FILTER_LIMIT}
+          placeholder="搜索文件名或路径"
+          onInput={(event) => setQuery(event.currentTarget.value.slice(0, WORKSPACE_FILTER_LIMIT))}
+        >
+          <Input />
+        </CommandInput>
+      </div>
+      <CommandList className="workspace-change-search-results" label="变更文件搜索结果">
+        {results.map((entry) => {
+          const slash = entry.path.lastIndexOf('/');
+          const name = workspacePathLabel(entry.path.slice(slash + 1));
+          const directory = slash < 0 ? '' : workspacePathLabel(entry.path.slice(0, slash));
+          const path = workspacePathLabel(entry.path);
+          return (
+            <CommandItem
+              key={entry.changeId}
+              value={entry.changeId}
+              title={path}
+              aria-label={`${path}，${workspaceChangeStatus(entry)}`}
+              onSelect={() => onSelect(entry.path)}
+            >
+              <FileTreeFileIcon path={entry.path} />
+              <span className="workspace-change-result-label">
+                <span>{name}</span>
+                {directory && (
+                  <span className="workspace-change-result-directory">{directory}</span>
+                )}
+              </span>
+              <WorkspaceChangeStatusBadge entry={entry} />
+            </CommandItem>
+          );
+        })}
+      </CommandList>
+      {!results.length && (
+        <p className="workspace-change-no-match" role="status">
+          {query.trim() ? '没有匹配的变更文件' : '当前范围没有变更文件'}
+        </p>
+      )}
+    </Command>
+  );
+}
+
+function WorkspaceChangeTools({
+  layout,
+  setLayout,
+  entries,
+  onSelectPath,
+  searchDisabled,
+}: {
+  layout: 'split' | 'unified';
+  setLayout: (layout: 'split' | 'unified') => void;
+  entries: readonly NativeWorkspaceChange[];
+  onSelectPath: (path: string) => void;
+  searchDisabled: boolean;
+}) {
+  const [searchOpen, setSearchOpen] = useState(false);
+  const tools = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const portal =
+    tools.current?.closest<HTMLElement>('.kite-client') ??
+    tools.current?.closest<HTMLElement>('.workspace-changes');
+  return (
+    <div className="workspace-change-tools" ref={tools}>
+      <ButtonGroup className="workspace-change-layout-options" aria-label="差异布局">
+        {(['split', 'unified'] as const).map((option) => {
+          const label = option === 'split' ? '双栏' : '单栏';
+          return (
+            <Button
+              key={option}
+              size="icon-sm"
+              variant={layout === option ? 'secondary' : 'ghost'}
+              title={label}
+              aria-label={label}
+              aria-pressed={layout === option}
+              onClick={() => setLayout(option)}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              >
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path
+                  d={option === 'split' ? 'M12 4v16M6 9h3m6 0h3M6 13h3m6 0h3' : 'M6 9h12M6 13h12'}
+                />
+              </svg>
+            </Button>
+          );
+        })}
+      </ButtonGroup>
+      <Popover open={searchOpen && !searchDisabled} onOpenChange={setSearchOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            size="icon-sm"
+            variant={searchOpen ? 'secondary' : 'ghost'}
+            aria-label="搜索变更文件"
+            title="搜索变更文件"
+            disabled={searchDisabled}
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            >
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="m15.5 15.5 4.5 4.5" />
+            </svg>
+          </Button>
+        </PopoverTrigger>
+        {searchOpen && !searchDisabled && (
+          <PopoverContent
+            aria-label="搜索变更文件"
+            align="end"
+            className="workspace-change-search"
+            container={portal}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              searchInput.current?.focus({ preventScroll: true });
+            }}
+            onEscapeKeyDown={(event) => {
+              if (event.isComposing || event.keyCode === 229) event.preventDefault();
+            }}
+          >
+            <WorkspaceChangePicker
+              entries={entries}
+              inputRef={searchInput}
+              onSelect={(path) => {
+                onSelectPath(path);
+                setSearchOpen(false);
+              }}
+            />
+          </PopoverContent>
+        )}
+      </Popover>
+    </div>
+  );
 }
 
 function WorkspaceChangesView({
@@ -759,33 +1370,87 @@ function WorkspaceChangesView({
     return remembered?.repositoryIdentity && remembered.scope === scope ? remembered : undefined;
   });
   const [layout, setLayout] = useState<'split' | 'unified'>('split');
-  const [query, setQuery] = useState('');
+  const [preferredBaseRef, setPreferredBaseRef] = useState<string>();
+  const selectFirst = useRef(false);
   const previousReset = useRef(current.resetId);
   useLayoutEffect(() => {
     if (previousReset.current === current.resetId) return;
     previousReset.current = current.resetId;
     setSelectedFile(undefined);
+    setPreferredBaseRef(undefined);
   }, [current.resetId]);
-  const page = current.page;
+  const comparison = current.requestedComparison ?? defaultReview.comparison;
+  const observedPage = current.page;
+  const review = observedPage?.review;
+  const comparisonCurrent = comparisonKey(review?.comparison) === comparisonKey(comparison);
+  const page = comparisonCurrent ? observedPage : undefined;
+  const displayPage = useMemo(() => {
+    if (!observedPage) return undefined;
+    const bounded = boundedWorkspaceChanges(page?.entries ?? []);
+    return {
+      ...observedPage,
+      entries: bounded.entries,
+      truncated: !!page?.truncated || bounded.truncated,
+    };
+  }, [observedPage, page]);
+  const requestError =
+    current.errorComparison === comparisonKey(comparison) ? current.error : undefined;
+  const waitingForComparison = !comparisonCurrent && !requestError;
+  const message = requestError ?? (page?.review?.error && reviewErrors[page.review.error]);
+  function chooseComparison(target: NativeWorkspaceComparison) {
+    if (comparisonKey(target) === comparisonKey(comparison)) return;
+    if (target.kind === 'branch') setPreferredBaseRef(target.ref);
+    else if (comparison.kind === 'branch') setPreferredBaseRef(comparison.ref);
+    selectFirst.current = target.kind !== 'worktree';
+    setSelectedFile(undefined);
+    current.chooseComparison?.(target);
+  }
   useLayoutEffect(() => {
-    if (!page) return;
-    setSelectedFile((previous) => {
-      const selected =
-        previous?.repositoryIdentity === page.repositoryIdentity &&
-        page.entries.find((entry) => entry.path === previous?.path);
-      return selected && filterWorkspaceChanges([selected], query).length ? previous : undefined;
-    });
-  }, [page, query]);
+    if (!page || !displayPage) return;
+    const { entries } = displayPage;
+    if (selectFirst.current) {
+      selectFirst.current = false;
+      const first = entries[0];
+      if (first) {
+        setSelectedFile({ scope, repositoryIdentity: page.repositoryIdentity, path: first.path });
+        return;
+      }
+    }
+    setSelectedFile((previous) =>
+      previous?.repositoryIdentity === page.repositoryIdentity &&
+      entries.some((entry) => entry.path === previous?.path)
+        ? previous
+        : undefined,
+    );
+  }, [displayPage, page, scope]);
   useLayoutEffect(() => {
     if (fileSelection) fileSelection.current = selectedFile;
   }, [fileSelection, selectedFile]);
+  function selectPath(path: string | undefined) {
+    setSelectedFile(
+      path && page ? { scope, repositoryIdentity: page.repositoryIdentity, path } : undefined,
+    );
+  }
   return (
     <div className="workspace-changes" aria-busy={current.loading || undefined}>
       <header className="workspace-changes-toolbar">
-        <strong>工作区变更</strong>
-        <span className="workspace-changes-baseline">当前内容 ↔ HEAD</span>
+        <WorkspaceComparisonMenu
+          comparison={comparison}
+          review={review}
+          preferredBaseRef={preferredBaseRef}
+          choose={chooseComparison}
+        />
+        {displayPage?.repository && (
+          <WorkspaceChangeTools
+            layout={layout}
+            setLayout={setLayout}
+            entries={displayPage.entries}
+            onSelectPath={selectPath}
+            searchDisabled={!page}
+          />
+        )}
       </header>
-      {current.loading && !current.page && (
+      {current.loading && !observedPage && (
         <div
           className="workspace-change-empty"
           role="status"
@@ -795,10 +1460,10 @@ function WorkspaceChangesView({
           <Spinner aria-hidden="true" size={16} />
         </div>
       )}
-      {current.error && (
+      {message && (
         <p className="workspace-change-notice" role="alert">
-          {current.error}
-          {current.page && ' 当前显示上次读取的结果，尚未确认最新内容。'}
+          {message}
+          {requestError && page && ' 当前显示上次读取的结果，尚未确认最新内容。'}
         </p>
       )}
       {current.page && !current.page.repository && (
@@ -806,29 +1471,30 @@ function WorkspaceChangesView({
           当前项目不在 Git 仓库中。每次文件工具的历史差异仍可在会话中展开。
         </p>
       )}
-      {current.page?.repository && (
+      {displayPage?.repository && (
         <WorkspaceChangeBrowser
           bridge={bridge}
           generation={generation}
-          page={current.page}
-          query={query}
-          onQueryChange={setQuery}
+          page={displayPage}
           selectedPath={
-            selectedFile?.repositoryIdentity === current.page.repositoryIdentity
+            page && selectedFile?.repositoryIdentity === page.repositoryIdentity
               ? selectedFile?.path
               : undefined
           }
-          onSelectPath={(path) =>
-            setSelectedFile(
-              path
-                ? { scope, repositoryIdentity: current.page?.repositoryIdentity, path }
-                : undefined,
-            )
-          }
+          onSelectPath={selectPath}
           layout={layout}
-          onLayoutChange={setLayout}
-          refreshing={current.loading}
-          listFailed={!!current.error}
+          refreshing={current.loading || !comparisonCurrent}
+          listFailed={!!message}
+          waitingForComparison={waitingForComparison}
+          history={
+            review && {
+              review,
+              comparison,
+              choose: chooseComparison,
+              pending: current.loading || waitingForComparison,
+              loadOlder: current.loadOlder,
+            }
+          }
         />
       )}
     </div>

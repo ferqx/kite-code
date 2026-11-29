@@ -9,7 +9,10 @@ import { pathToFileURL } from 'node:url';
 import type { Workspace } from '@kite-ai/client';
 import { NativeProcessOwner } from '../electron/native-processes';
 import { NativeWorkspaceChanges } from '../electron/workspace-changes';
-import type { NativeWorkspaceChangeEvent } from '../src/workspace-changes-bridge';
+import type {
+  NativeWorkspaceChangeEvent,
+  NativeWorkspaceComparison,
+} from '../src/workspace-changes-bridge';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -54,11 +57,103 @@ async function setup(
     git,
     owner,
     list,
+    review: (comparison: NativeWorkspaceComparison, historyLimit = 100) =>
+      owner.list({
+        generation: 1,
+        viewSelection: 1,
+        readId: 'review',
+        review: { comparison, historyLimit },
+      }),
     changeSelection: () => {
       scope = { ...scope, viewSelection: 2 };
     },
   };
 }
+
+test('review compares the selected branch from its common base and pins each historical diff', async () => {
+  const f = await setup();
+  f.git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  await writeFile(join(f.root, 'shared.txt'), 'common base\n');
+  f.git('add', '.');
+  f.git('commit', '-m', 'Root commit');
+  const root = f.git('rev-parse', 'HEAD').trim();
+  f.git('checkout', '-b', 'feature');
+  await writeFile(join(f.root, 'shared.txt'), 'feature commit\n');
+  f.git('commit', '-am', 'Feature change');
+  const feature = f.git('rev-parse', 'HEAD').trim();
+  f.git('checkout', 'main');
+  await writeFile(join(f.root, 'base-only.txt'), 'main only\n');
+  f.git('add', '.');
+  f.git('commit', '-m', 'Main moved');
+  f.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  f.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  f.git('checkout', 'feature');
+  await writeFile(join(f.root, 'shared.txt'), 'current working copy\n');
+  await writeFile(join(f.root, 'scratch.txt'), 'untracked\n');
+
+  const working = await f.review({ kind: 'worktree' });
+  expect(working.review?.branches.map(({ ref }) => ref)).toEqual([
+    'refs/heads/feature',
+    'refs/heads/main',
+    'refs/remotes/origin/main',
+  ]);
+  expect(working.review?.commits.map(({ id, subject }) => [id, subject])).toEqual([
+    [feature, 'Feature change'],
+    [root, 'Root commit'],
+  ]);
+  const branch = await f.review({ kind: 'branch', ref: 'refs/remotes/origin/main' });
+  expect(branch.entries.map(({ path, comparisonStatus }) => [path, comparisonStatus])).toEqual([
+    ['shared.txt', 'M'],
+    ['scratch.txt', 'A'],
+  ]);
+  const branchDiff = await f.owner.detail('branch-detail', branch.entries[0]!.changeId);
+  expect(branchDiff.text).toContain('-common base');
+  expect(branchDiff.text).toContain('+current working copy');
+  expect((await f.owner.detail('new-file', branch.entries[1]!.changeId)).text).toContain(
+    '+untracked',
+  );
+
+  const committed = await f.review({ kind: 'commit', id: feature });
+  expect(committed.entries.map(({ path }) => path)).toEqual(['shared.txt']);
+  const commitDiff = await f.owner.detail('commit-detail', committed.entries[0]!.changeId);
+  expect(commitDiff.text).toContain('-common base');
+  expect(commitDiff.text).toContain('+feature commit');
+  expect(commitDiff.text).not.toContain('current working copy');
+  await expect(f.owner.detail('old-branch', branch.entries[0]!.changeId)).rejects.toThrow('stale');
+
+  const first = await f.review({ kind: 'commit', id: root });
+  expect(first.entries[0]?.comparisonStatus).toBe('A');
+  expect((await f.owner.detail('root-detail', first.entries[0]!.changeId)).text).toContain(
+    '+common base',
+  );
+  const missingBranch = await f.review({ kind: 'branch', ref: 'refs/heads/missing' });
+  expect(missingBranch.review?.error).toBe('branch_unavailable');
+  expect(missingBranch.entries).toEqual([]);
+  expect((await f.review({ kind: 'commit', id: 'f'.repeat(40) })).review?.error).toBe(
+    'commit_unavailable',
+  );
+}, 45_000);
+
+test('review compares merge commits with their first parent', async () => {
+  const f = await setup();
+  f.git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  f.git('commit', '--allow-empty', '-m', 'Root');
+  f.git('checkout', '-b', 'side');
+  await writeFile(join(f.root, 'side.txt'), 'from second parent\n');
+  f.git('add', '.');
+  f.git('commit', '-m', 'Side');
+  f.git('checkout', 'main');
+  await writeFile(join(f.root, 'main.txt'), 'already in first parent\n');
+  f.git('add', '.');
+  f.git('commit', '-m', 'Main');
+  f.git('merge', '--no-ff', '-m', 'Merge', 'side');
+  const commit = f.git('rev-parse', 'HEAD').trim();
+  const page = await f.review({ kind: 'commit', id: commit });
+  expect(page.entries.map(({ path }) => path)).toEqual(['side.txt']);
+  expect((await f.owner.detail('merge-detail', page.entries[0]!.changeId)).text).toContain(
+    '+from second parent',
+  );
+}, 30_000);
 test('HEAD to final workspace includes staged, unstaged, untracked, deletion and rename', async () => {
   const f = await setup();
   for (const name of ['mixed', 'deleted', 'renamed', 'cancelled'])

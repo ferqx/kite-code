@@ -429,7 +429,11 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
   try {
     await page.goto(server.url.toString());
     await input.waitFor();
-    const source = `# 长消息\n\n${'需要完整保留的正文。\n\n'.repeat(25)}`;
+    const paragraph =
+      width === 1280
+        ? '需要完整保留的正文。'
+        : '这里有**加粗的文字**、`行内代码`和普通正文。'.repeat(4);
+    const source = `# 长消息\n\n${`${paragraph}\n\n`.repeat(25)}`;
     await input.fill(source);
     if (width === 1280) await input.press('Enter');
     else await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
@@ -454,12 +458,49 @@ async function verifySendFeedback(theme: 'light' | 'dark', width: number) {
     );
     await page.setViewportSize({ width, height: 560 });
     await page.waitForFunction(() => {
-      const crop = document.querySelector('.message.user .prompt-markdown-viewport');
-      return crop?.getBoundingClientRect().height === 264;
+      const bubble = document.querySelector('.message.user .user-message-body');
+      return bubble?.getBoundingClientRect().height === 280;
+    });
+    const collapsed = await page
+      .locator('.message.user .prompt-markdown-viewport')
+      .evaluate((crop) => {
+        const cutoff = crop.getBoundingClientRect().bottom;
+        const range = document.createRange();
+        const lines: DOMRect[] = [];
+        const walker = document.createTreeWalker(crop, NodeFilter.SHOW_TEXT);
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          if (!text.textContent?.trim()) continue;
+          range.selectNodeContents(text);
+          lines.push(...range.getClientRects());
+        }
+        const toggle = crop.parentElement!.querySelector('.prompt-markdown-toggle')!;
+        return {
+          fullLineVisible: lines.some((line) => line.bottom <= cutoff),
+          partialLineVisible: lines.some((line) => line.top < cutoff && line.bottom > cutoff),
+          buttonBelowProse: toggle.getBoundingClientRect().top > cutoff,
+          backgroundImage: getComputedStyle(toggle.parentElement!).backgroundImage,
+        };
+      });
+    assert.deepEqual(collapsed, {
+      fullLineVisible: true,
+      partialLineVisible: false,
+      buttonBelowProse: true,
+      backgroundImage: 'none',
     });
     const statusBounds = await alert.boundingBox();
     assert.ok(statusBounds && statusBounds.y >= 0 && statusBounds.y + statusBounds.height <= 560);
     await page.screenshot({ path: path.join(artifact, `${theme}-${width}-collapsed-unknown.png`) });
+    const expand = page.getByRole('button', { name: '展开用户消息', exact: true });
+    await expand.press('Enter');
+    const collapse = page.getByRole('button', { name: '收起用户消息', exact: true });
+    await collapse.waitFor();
+    assert.ok((await page.locator('.message.user .user-message-body').boundingBox())!.height > 280);
+    await collapse.press('Enter');
+    await expand.waitFor();
+    assert.equal(
+      (await page.locator('.message.user .user-message-body').boundingBox())?.height,
+      280,
+    );
     await page.getByRole('button', { name: '确认受理', exact: true }).click();
     await alert.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: '保存用户消息', exact: true }).click();
@@ -924,12 +965,22 @@ async function verifyPromptScenarios() {
       const expand = page.getByRole('button', { name: '展开用户消息', exact: true });
       await expand.waitFor();
       assert.equal(await expand.getAttribute('aria-expanded'), 'false');
-      assert.notEqual(
-        await page
-          .locator('.message.user .prompt-markdown-controls')
-          .evaluate((e) => getComputedStyle(e).boxShadow),
-        'none',
-      );
+      const collapsed = await expand.evaluate((button) => {
+        const controls = button.parentElement!;
+        const viewport = controls.previousElementSibling!;
+        const style = getComputedStyle(controls);
+        return {
+          backgroundImage: style.backgroundImage,
+          boxShadow: style.boxShadow,
+          buttonBelowProse:
+            button.getBoundingClientRect().top > viewport.getBoundingClientRect().bottom,
+        };
+      });
+      assert.deepEqual(collapsed, {
+        backgroundImage: 'none',
+        boxShadow: 'none',
+        buttonBelowProse: true,
+      });
       await page.screenshot({ path: path.join(artifact, `${label}-collapsed.png`) });
       await expand.click();
       assert.ok((await userBody.boundingBox())!.height > 360);

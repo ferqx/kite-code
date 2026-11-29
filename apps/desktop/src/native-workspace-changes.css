@@ -25,39 +25,182 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 48px;
   padding: 6px 14px;
   border-bottom: 1px solid var(--border);
 }
 
-.workspace-changes-toolbar strong {
-  font-size: 14px;
-  font-weight: 600;
+.kite-client .workspace-changes-toolbar .workspace-change-range {
+  min-inline-size: 0;
+  flex-shrink: 1;
+}
+
+.workspace-change-comparison-menu {
+  inline-size: min(224px, var(--radix-dropdown-menu-content-available-width, 224px));
+}
+
+.workspace-change-comparison-value {
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  padding-inline-start: 8px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.workspace-changes-baseline {
-  color: var(--muted-foreground);
-  font-size: 11px;
+.workspace-change-compare-trigger > svg {
+  margin-inline-start: 0;
+}
+
+.workspace-change-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.workspace-change-layout-options {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--button-radius, 8px) + 1px);
+}
+
+.kite-client .workspace-change-layout-options > .button {
+  border: 0;
+}
+
+.workspace-change-search {
+  inline-size: min(360px, var(--radix-popover-content-available-width, 360px));
+  padding: 0;
+  overflow: clip;
+}
+
+.workspace-change-search-field {
+  flex: none;
+  padding: 6px;
+  border-block-end: 1px solid var(--border);
+}
+
+.workspace-change-search-results {
+  max-block-size: min(
+    320px,
+    max(0px, calc(var(--radix-popover-content-available-height, 370px) - 50px))
+  );
+  padding: 4px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.workspace-change-result-label {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.workspace-change-result-label > span {
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workspace-change-result-label:has(.workspace-change-result-directory) > :first-child {
+  flex: none;
+  max-inline-size: 76%;
+}
+
+.workspace-change-result-directory {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.workspace-change-submenu {
+  max-inline-size: min(320px, 90vw);
+  overflow: clip;
+}
+
+.workspace-change-submenu-viewport {
+  max-block-size: max(
+    0px,
+    calc(min(360px, var(--radix-dropdown-menu-content-available-height, 360px)) - 0.5rem - 2px)
+  );
+  scrollbar-width: thin;
 }
 
 .workspace-changes-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(208px, 29%, 334px);
+  --workspace-change-section-height: 36px;
+  --workspace-change-title-size: 12px;
+  --workspace-change-count-size: 11px;
   flex: 1;
-  min-width: 0;
-  min-height: 0;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+/* Leave enough room for both navigation panes and their divider in a short window. */
+.workspace-changes-layout {
+  min-block-size: 177px;
+}
+
+.workspace-changes-body[data-stacked] .workspace-changes-layout {
+  min-block-size: 351px;
 }
 
 .workspace-change-editor,
-.workspace-change-files {
+.workspace-change-files,
+.workspace-change-history {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  block-size: 100%;
   overflow: hidden;
+}
+
+.workspace-change-navigation {
+  min-inline-size: 0;
+  block-size: 100%;
+  background: var(--workspace-panel);
+}
+
+/* With the splitter disabled, the closed pane fits only its heading. Its saved flex ratio is
+   still owned by the panel group and takes effect again on reopening. */
+.workspace-changes-layout [data-panel]:is([data-section-collapsed], [data-navigation-collapsed]) {
+  flex: 0 0 var(--workspace-change-section-height) !important;
+}
+
+.workspace-changes-layout > [data-panel][data-navigation-collapsed="both"] {
+  flex-basis: calc(
+    2 *
+    var(--workspace-change-section-height) +
+    var(--resize-handle-width)
+  ) !important;
+}
+
+.workspace-changes-layout [data-slot="resizable-handle"][aria-disabled="true"] {
+  cursor: default;
+}
+
+.workspace-change-navigation-spacer {
+  flex: 0 0 0;
+}
+
+.workspace-change-navigation-spacer[data-fill] {
+  flex-grow: 100;
+}
+
+.workspace-changes-body[data-navigation-animating]
+  :is(.workspace-change-navigation [data-panel], .workspace-change-navigation-spacer),
+.workspace-changes-body[data-stacked][data-navigation-animating]
+  > .workspace-changes-layout
+  > [data-panel] {
+  transition:
+    flex-grow var(--sidebar-motion-duration) var(--sidebar-motion-easing),
+    flex-basis var(--sidebar-motion-duration) var(--sidebar-motion-easing);
 }
 
 .workspace-change-file-bar {
@@ -65,62 +208,46 @@
   flex: none;
   align-items: center;
   gap: 10px;
-  min-height: 56px;
-  padding: 7px 12px;
+  padding-inline: 12px;
   border-bottom: 1px solid var(--border);
   background: var(--workspace-panel);
 }
 
+.kite-client .workspace-change-editor .file-diff[data-scope="workspace"] {
+  border-block-start: 0;
+}
+
+.workspace-change-file-bar,
+.kite-client .workspace-change-editor .file-diff[data-scope="workspace"] > .file-diff-toolbar {
+  min-block-size: var(--workspace-change-section-height);
+  padding-block: 0;
+  flex-wrap: nowrap;
+}
+
+.kite-client .workspace-change-editor .file-diff[data-scope="workspace"] .file-diff-counts {
+  font-size: var(--workspace-change-count-size);
+}
+
 .workspace-change-file-heading {
   display: flex;
-  flex: 1 1 120px;
+  flex: 1;
   align-items: center;
   gap: 9px;
   min-inline-size: 0;
 }
 
-.workspace-change-file-label {
-  display: grid;
-  gap: 1px;
-  min-inline-size: 0;
-}
-
-.workspace-change-file-label strong,
-.workspace-change-file-meta > :first-child,
-.workspace-change-rename {
+.workspace-change-file-heading strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.workspace-change-file-label strong {
   color: var(--foreground);
-  font-size: 13px;
+  font-size: var(--workspace-change-title-size);
   font-weight: 600;
-}
-
-.workspace-change-file-meta {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
-}
-
-.workspace-change-file-meta > span + span {
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--border);
-}
-
-.workspace-change-file-meta,
-.workspace-change-rename {
-  color: var(--muted-foreground);
-  font-size: 11px;
 }
 
 .kite-client .button.workspace-change-clear {
   flex: none;
   color: var(--muted-foreground);
-  font-size: 16px;
 }
 
 .workspace-change-preview {
@@ -132,64 +259,148 @@
   overflow: hidden;
 }
 
-.workspace-change-files {
-  border-left: 1px solid var(--border);
-  background: var(--workspace-panel);
+.workspace-change-section-header {
+  flex: 0 0 var(--workspace-change-section-height);
+  margin: 0;
 }
 
-.workspace-change-files-header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 9px;
-  padding: 10px 10px 5px;
+.kite-client .button.workspace-change-section-toggle {
+  --control-hover: transparent;
+  --control-pressed: transparent;
+  inline-size: 100%;
+  block-size: var(--workspace-change-section-height);
+  justify-content: flex-start;
+  gap: 6px;
+  padding-inline: 10px 12px;
+  color: var(--foreground);
+  font-size: var(--workspace-change-title-size);
+  font-weight: 600;
 }
 
-.workspace-change-filter {
-  position: relative;
-  flex: 1;
-  min-inline-size: 0;
-}
-
-.workspace-change-search-icon {
-  position: absolute;
-  inset-inline-start: 10px;
-  inset-block-start: 50%;
-  width: 10px;
-  height: 10px;
+.workspace-change-section-count {
+  margin-inline-start: auto;
   color: var(--muted-foreground);
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  transform: translateY(-60%);
-  pointer-events: none;
-}
-
-.workspace-change-search-icon::after {
-  position: absolute;
-  inset-inline-end: -4px;
-  inset-block-end: -1px;
-  width: 5px;
-  border-top: 1px solid currentColor;
-  transform: rotate(45deg);
-  content: "";
-}
-
-.kite-client .workspace-change-filter input {
-  padding-inline-start: 29px;
-  font-size: 12px;
-}
-
-.workspace-change-files-title {
-  flex: none;
-  color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: var(--workspace-change-count-size);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.kite-client .button.workspace-change-section-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.workspace-change-section-toggle > svg {
+  transition: transform var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+
+.workspace-change-section-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.workspace-change-section-content {
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.workspace-change-section-content:not([hidden]) {
+  display: flex;
+}
+
+.workspace-changes-body[data-navigation-animating] .workspace-change-section-content {
+  transition:
+    opacity var(--sidebar-motion-duration) var(--sidebar-motion-easing),
+    display var(--sidebar-motion-duration) allow-discrete;
+}
+
+.workspace-change-section-content[hidden] {
+  opacity: 0;
+}
+
+@starting-style {
+  .workspace-changes-body[data-navigation-animating]
+    .workspace-change-section-content:not([hidden]) {
+    opacity: 0;
+  }
+}
+
+.workspace-change-history-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  padding: 3px 5px 9px;
+}
+
+.workspace-change-history-scroll ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-change-commit {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+  inline-size: 100%;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workspace-change-commit-subject,
+.workspace-change-commit-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-change-commit-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.workspace-change-commit-meta > time {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.workspace-change-commit:hover {
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
+.workspace-change-commit[aria-pressed="true"] {
+  background: color-mix(in oklch, var(--workspace-selection) 14%, var(--workspace-panel));
+}
+
+.workspace-change-commit:focus-visible {
+  outline: 2px solid var(--ring, #5687b4);
+  outline-offset: -2px;
+}
+
+.kite-client .button.workspace-change-history-more {
+  inline-size: 100%;
+  margin-block-start: 3px;
 }
 
 .workspace-change-tree {
   flex: 1;
   overflow: auto;
+  overscroll-behavior: contain;
   min-height: 0;
   padding: 3px 5px 9px;
   scrollbar-width: thin;
@@ -211,29 +422,6 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-}
-
-.workspace-change-file-icon {
-  position: relative;
-  flex: none;
-  width: 10px;
-  height: 13px;
-  border: 1px solid currentColor;
-  border-radius: 2px;
-  color: var(--muted-foreground);
-}
-
-.workspace-change-file-heading > .workspace-change-file-icon {
-  width: 13px;
-  height: 16px;
-}
-
-.workspace-change-file-icon::after {
-  position: absolute;
-  inset: 4px 2px auto;
-  height: 4px;
-  border-block: 1px solid currentColor;
-  content: "";
 }
 
 .workspace-change-tree-status {
@@ -307,32 +495,8 @@
   border-bottom: 1px solid var(--border);
 }
 
-/* Narrow existing sidebars retain file access rather than hiding the tree. */
-@container workspace-changes (width <= 620px) {
-  .workspace-changes-body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(160px, 1fr) minmax(128px, 34%);
-    overflow: auto;
-  }
-
-  .workspace-change-files {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-  }
-
-  .workspace-change-files-header {
-    padding-block: 8px 4px;
-  }
-}
-
 @container workspace-changes (width <= 310px) {
-  .workspace-changes-baseline {
-    flex: 1 1 90px;
-  }
-
   .workspace-changes-toolbar {
-    flex-wrap: wrap;
-    gap: 3px 8px;
     padding-inline: 10px;
   }
 }

@@ -39,6 +39,7 @@ export {
 export { Attachment, AttachmentMedia, AttachmentTitle } from './components/ui/attachment';
 export { Badge } from './components/ui/badge';
 export { ButtonGroup } from './components/ui/button-group';
+export { Command, CommandInput, CommandItem, CommandList } from './components/ui/command';
 export {
   Dialog,
   DialogClose,
@@ -58,15 +59,29 @@ export {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu';
-export { FileTree, FileTreeFile, FileTreeFolder } from './components/ui/file-tree';
+export {
+  FileTree,
+  FileTreeFile,
+  FileTreeFileIcon,
+  FileTreeFolder,
+} from './components/ui/file-tree';
 export { Input } from './components/ui/input';
 export {
   PillSelectTrigger,
   type PillSelectTriggerProps,
 } from './components/ui/pill-select-trigger';
 export { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover';
+export {
+  type ResizableGroupHandle,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from './components/ui/resizable';
 export { ScrollArea, ScrollBar } from './components/ui/scroll-area';
 export {
   Select,

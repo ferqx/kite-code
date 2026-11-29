@@ -56,6 +56,7 @@ import {
   isSkillMarketplaceSelection,
   isSkillMarketplaceUninstallSelection,
 } from '../src/skill-marketplace-contract';
+import { WORKSPACE_HISTORY_LIMIT, WORKSPACE_HISTORY_PAGE } from '../src/workspace-changes-bridge';
 import { LocalFilePreview } from './local-file-preview';
 import { LocalPreviewSubmissions, localPdfRequestContent } from './local-preview-submit';
 import { parseNativeMcpOperation, parseNativeUserMcpOperation } from './mcp-input';
@@ -175,7 +176,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'interactionHistory.attachment.close': ['readId'],
   'fileChanges.list': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
   'fileTargets.list': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
-  'workspaceChanges.list': ['readId', 'viewSelection'],
+  'workspaceChanges.list': ['readId', 'viewSelection', 'review'],
   'workspaceChanges.detail': ['readId', 'changeId'],
   'workspaceChanges.close': ['readId'],
   'fileChanges.detail': ['readId', 'changeId', 'offset', 'view'],
@@ -1131,6 +1132,43 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     (!Number.isSafeInteger(input.viewSelection) || Number(input.viewSelection) < 1)
   )
     throw Error('invalid_native_request');
+  if (method === 'workspaceChanges.list' && input.review !== undefined) {
+    const review = record(input.review);
+    exact(review, ['comparison', 'historyLimit']);
+    const limit = review.historyLimit;
+    if (
+      typeof limit !== 'number' ||
+      limit < WORKSPACE_HISTORY_PAGE ||
+      limit > WORKSPACE_HISTORY_LIMIT ||
+      limit % WORKSPACE_HISTORY_PAGE !== 0
+    )
+      throw Error('invalid_native_request');
+    const comparison = record(review.comparison);
+    switch (comparison.kind) {
+      case 'worktree':
+        exact(comparison, ['kind']);
+        break;
+      case 'branch':
+        exact(comparison, ['kind', 'ref']);
+        if (
+          typeof comparison.ref !== 'string' ||
+          comparison.ref.length > 1024 ||
+          !/^refs\/(heads|remotes)\/[!-~\u0080-\uffff]+$/.test(comparison.ref)
+        )
+          throw Error('invalid_native_request');
+        break;
+      case 'commit':
+        exact(comparison, ['kind', 'id']);
+        if (
+          typeof comparison.id !== 'string' ||
+          !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(comparison.id)
+        )
+          throw Error('invalid_native_request');
+        break;
+      default:
+        throw Error('invalid_native_request');
+    }
+  }
   if (
     method === 'fileChanges.detail' &&
     input.view !== undefined &&

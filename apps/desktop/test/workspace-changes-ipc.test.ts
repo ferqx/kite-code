@@ -17,6 +17,15 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
   } as const;
   for (const request of [
     list,
+    { ...list, review: { comparison: { kind: 'worktree' }, historyLimit: 100 } },
+    {
+      ...list,
+      review: {
+        comparison: { kind: 'branch', ref: 'refs/remotes/origin/main' },
+        historyLimit: 200,
+      },
+    },
+    { ...list, review: { comparison: { kind: 'commit', id: 'a'.repeat(40) }, historyLimit: 100 } },
     detail,
     { method: 'workspaceChanges.close', generation: 1, readId: 'read' },
   ] as const)
@@ -29,6 +38,14 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     { ...detail, changeId: '/tmp/file' },
     { ...detail, path: '/tmp/file' },
     { ...detail, generation: 0 },
+    {
+      ...list,
+      review: { comparison: { kind: 'branch', ref: '--output=/private' }, historyLimit: 100 },
+    },
+    { ...list, review: { comparison: { kind: 'commit', id: 'HEAD~1' }, historyLimit: 100 } },
+    { ...list, review: { comparison: { kind: 'worktree', cwd: '/other' }, historyLimit: 100 } },
+    { ...list, review: { comparison: { kind: 'worktree' }, historyLimit: 1100 } },
+    { ...list, review: { comparison: { kind: 'worktree' }, historyLimit: 0 } },
   ])
     expect(() => decodeNativeRequest(request)).toThrow();
 });

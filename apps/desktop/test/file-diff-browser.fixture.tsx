@@ -36,6 +36,26 @@ const workspacePatch = [
   `-const prior = "${'keep both versions readable '.repeat(10)}";`,
   `+const next = "${'长行仍在各自的栏内换行 '.repeat(10)}";`,
 ].join('\n');
+const commitHistory = [
+  {
+    id: '1'.repeat(40),
+    subject: 'Refine workspace review',
+    author: 'Kite Fixture',
+    timestamp: 1795872000000,
+  },
+  {
+    id: '2'.repeat(40),
+    subject: 'Add workspace reader',
+    author: 'Kite Fixture',
+    timestamp: 1795785600000,
+  },
+  {
+    id: '3'.repeat(40),
+    subject: 'Initial commit',
+    author: 'Kite Fixture',
+    timestamp: 1795699200000,
+  },
+];
 const bridge: NativeBridge = {
   watch: () => () => {},
   async request(request): Promise<NativeResult> {
@@ -65,9 +85,15 @@ const bridge: NativeBridge = {
           readId: request.readId,
           text: request.changeId.startsWith('new-')
             ? '@@ -0,0 +1 @@\n+NEW FILE CONTENT'
-            : workspacePatch,
+            : request.changeId.startsWith('branch-')
+              ? '@@ -1 +1 @@\n-BASE BRANCH\n+BRANCH COMPARISON'
+              : request.changeId.startsWith('commit-')
+                ? '@@ -1 +1 @@\n-FIRST PARENT\n+SELECTED COMMIT'
+                : workspacePatch,
           truncated: false,
         };
+      const comparison = request.review?.comparison ?? { kind: 'worktree' };
+      const moreHistory = (request.review?.historyLimit ?? 100) > 100;
       return {
         kind: 'workspaceChanges.page',
         readId: request.readId,
@@ -80,50 +106,76 @@ const bridge: NativeBridge = {
         },
         repository: true,
         truncated: false,
-        entries: [
-          {
-            changeId: `git-${request.viewSelection}-${request.readId}`,
-            path: 'src/example.ts',
-            indexStatus: 'M',
-            worktreeStatus: 'M',
-            untracked: false,
-          },
-          {
-            changeId: `new-${request.viewSelection}-${request.readId}`,
-            path: 'new.txt',
-            indexStatus: '?',
-            worktreeStatus: '?',
-            untracked: true,
-          },
-          ...[
-            'src/components/WorkspaceFileList.tsx',
-            'src/components/WorkspaceFileRow.tsx',
-            'src/styles/workspace.css',
-            'src/styles/tokens.css',
-            'docs/notes/workspace-diff-behavior.md',
-            'test/fixtures/example-repository/config.json',
-            'test/workspace-refresh.test.ts',
-            'Dockerfile',
-            'bun.lock',
-            '.gitignore',
-            '.config/graphqlrc.json',
-            '.github/workflows/ci.yml',
-            'notes/roadmap.pdf',
-            'src/types.d.ts',
-            'scripts/release.go',
-            'src/backend.rs',
-            'photo.png',
-            'archive.zip',
-            'unknown.kite-fixture',
-            ...Array.from({ length: 56 }, (_, index) => `fixtures/file-${index}.ts`),
-          ].map((path, index) => ({
-            changeId: `other-${index}-${request.readId}`,
-            path,
-            indexStatus: index === 0 ? 'A' : ' ',
-            worktreeStatus: index === 6 ? 'D' : 'M',
-            untracked: false,
-          })),
-        ],
+        review: {
+          comparison,
+          branches: [
+            { ref: 'refs/heads/main', name: 'main' },
+            ...Array.from({ length: 40 }, (_, index) => ({
+              ref: `refs/remotes/origin/feature-${index + 1}`,
+              name: `origin/feature-${index + 1}`,
+            })),
+          ],
+          commits: moreHistory ? commitHistory : commitHistory.slice(0, 2),
+          historyHasMore: !moreHistory,
+          historyTruncated: false,
+          branchesTruncated: false,
+        },
+        entries:
+          comparison.kind !== 'worktree'
+            ? [
+                {
+                  changeId: `${comparison.kind}-${request.readId}`,
+                  path: 'src/example.ts',
+                  indexStatus: ' ',
+                  worktreeStatus: ' ',
+                  untracked: false,
+                  comparisonStatus: 'M',
+                },
+              ]
+            : [
+                {
+                  changeId: `git-${request.viewSelection}-${request.readId}`,
+                  path: 'src/example.ts',
+                  indexStatus: 'M',
+                  worktreeStatus: 'M',
+                  untracked: false,
+                },
+                {
+                  changeId: `new-${request.viewSelection}-${request.readId}`,
+                  path: 'new.txt',
+                  indexStatus: '?',
+                  worktreeStatus: '?',
+                  untracked: true,
+                },
+                ...[
+                  'src/components/WorkspaceFileList.tsx',
+                  'src/components/WorkspaceFileRow.tsx',
+                  'src/styles/workspace.css',
+                  'src/styles/tokens.css',
+                  'docs/notes/workspace-diff-behavior.md',
+                  'test/fixtures/example-repository/config.json',
+                  'test/workspace-refresh.test.ts',
+                  'Dockerfile',
+                  'bun.lock',
+                  '.gitignore',
+                  '.config/graphqlrc.json',
+                  '.github/workflows/ci.yml',
+                  'notes/roadmap.pdf',
+                  'src/types.d.ts',
+                  'scripts/release.go',
+                  'src/backend.rs',
+                  'photo.png',
+                  'archive.zip',
+                  'unknown.kite-fixture',
+                  ...Array.from({ length: 56 }, (_, index) => `fixtures/file-${index}.ts`),
+                ].map((path, index) => ({
+                  changeId: `other-${index}-${request.readId}`,
+                  path,
+                  indexStatus: index === 0 ? 'A' : ' ',
+                  worktreeStatus: index === 6 ? 'D' : 'M',
+                  untracked: false,
+                })),
+              ],
       };
     }
     return null;

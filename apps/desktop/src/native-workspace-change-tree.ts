@@ -37,6 +37,7 @@ export function boundedWorkspaceChanges(entries: readonly NativeWorkspaceChange[
       entry.oldPath ?? '',
       entry.indexStatus,
       entry.worktreeStatus,
+      entry.comparisonStatus ?? '',
     ]) {
       if (value.length > remaining - bytes) {
         bytes = remaining + 1;
@@ -72,6 +73,11 @@ const conflictStatusLabels = new Map([
 ]);
 
 export function workspaceChangeStatus(entry: NativeWorkspaceChange): string {
+  if (entry.comparisonStatus)
+    return (
+      changeStatusLabels.get(entry.comparisonStatus) ??
+      (entry.comparisonStatus === 'U' ? '冲突' : '变更')
+    );
   if (entry.untracked) return entry.indexStatus === 'D' ? '已暂存删除 · 当前文件未跟踪' : '未跟踪';
   const conflict = conflictStatusLabels.get(entry.indexStatus + entry.worktreeStatus);
   if (conflict) return `冲突 · ${conflict}`;

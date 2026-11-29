@@ -19,4 +19,5 @@ const ResizableHandle = (props: React.ComponentProps<typeof ResizablePrimitive.S
   <ResizablePrimitive.Separator data-slot="resizable-handle" {...props} />
 );
 
+export type { GroupImperativeHandle as ResizableGroupHandle } from 'react-resizable-panels';
 export { ResizableHandle, ResizablePanel, ResizablePanelGroup };

@@ -47,6 +47,10 @@ export function FileTree(props: ComponentProps<'div'>) {
   return <div {...props} role="tree" data-slot="file-tree" />;
 }
 
+export function FileTreeFileIcon({ path, className }: { path: string; className?: string }) {
+  return <FileTreeIcon icons={fileTreeFileIcon(path)} className={className} />;
+}
+
 export function FileTreeFolder({
   label,
   path = label,
@@ -106,7 +110,7 @@ export function FileTreeFile({
       {...props}
       role="treeitem"
     >
-      <FileTreeIcon icons={fileTreeFileIcon(path)} className="ms-4" />
+      <FileTreeFileIcon path={path} className="ms-4" />
       <span className="min-w-0 truncate" data-slot="file-tree-name">
         {label}
       </span>

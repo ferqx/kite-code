@@ -268,7 +268,7 @@
 }
 
 .kite-client .file-diff[data-scope="workspace"] .file-diff-toolbar {
-  min-height: 56px;
+  min-height: 44px;
   padding: 7px 12px;
   gap: 8px;
   flex-wrap: wrap;
