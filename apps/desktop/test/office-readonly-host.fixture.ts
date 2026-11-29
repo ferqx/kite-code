@@ -944,10 +944,11 @@ void app
       assert.equal(narrowBoundary.selectedPage, 3);
       checks.push('pdf-wide-rail-and-compact-breakpoint');
       await setFrameWidth('');
-      window.setContentSize(520, 620);
+      const compactWindowWidth = 520;
+      window.setContentSize(compactWindowWidth, 620);
       const compactRail = await until(
         pdfRail,
-        (rail) => rail.viewportWidth < 600 && rail.width === 32,
+        (rail) => Math.abs(rail.viewportWidth - compactWindowWidth) <= 1 && rail.width === 32,
       );
       assert.ok(compactRail.scrollWidth <= compactRail.clientWidth, 'compact PDF rail fits');
       const railMiddle = compactRail.y + compactRail.height / 2;
