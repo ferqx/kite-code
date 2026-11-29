@@ -639,7 +639,10 @@ test('a newly disabled file capability affects the next Run while an admitted wa
       rootWorkCommandId: 'future',
     });
     expect(future.configuration).toMatchObject({
-      tools: [{ id: 'ask_user', version: '1' }],
+      tools: [
+        { id: 'ask_user', version: '1' },
+        { id: 'mcp.source.register', version: '1' },
+      ],
     });
     expect(future.status).toBe('completed');
     const actual = await f.store.getView('session');
@@ -693,6 +696,10 @@ test('a newly disabled file capability affects the next Run while an admitted wa
       expect.objectContaining({
         type: 'function',
         function: expect.objectContaining({ name: 'ask_user' }),
+      }),
+      expect.objectContaining({
+        type: 'function',
+        function: expect.objectContaining({ name: 'propose_mcp_source' }),
       }),
     ]);
     expect(provider.requests[0]!.tools).toContainEqual(
