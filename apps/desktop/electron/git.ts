@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { NativeProcessOwner } from './native-processes';
 export interface BranchSnapshot {
   workspace: string;
@@ -19,9 +19,10 @@ async function runGit(
   path: string,
   args: readonly string[],
   processes: NativeProcessOwner,
+  localExecutable?: string,
 ): Promise<[boolean, string]> {
   const running = processes.start(
-    'git',
+    localExecutable ?? 'git',
     ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
     {
       cwd: path,
@@ -29,6 +30,7 @@ async function runGit(
         PATH: process.env.PATH ?? '/usr/bin:/bin',
         GIT_TERMINAL_PROMPT: '0',
         GIT_OPTIONAL_LOCKS: '0',
+        ...(localExecutable ? { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -64,6 +66,62 @@ async function runGit(
     throw new Error('Git 输出编码不可用。');
   }
   return [code === 0, text];
+}
+
+/** Link only a regular file recorded in a locally known GitHub remote-tracking revision. */
+export async function githubFileUrl(path: string, processes: NativeProcessOwner) {
+  const cwd = dirname(path);
+  if (!findGitMarker(cwd)) return;
+  const executable = (process.env.PATH ?? '/usr/bin:/bin')
+    .split(delimiter)
+    .filter(isAbsolute)
+    .map((directory) => join(directory, process.platform === 'win32' ? 'git.exe' : 'git'))
+    .find(existsSync);
+  if (!executable) return;
+  const git = (args: string[]) => runGit(cwd, args, processes, executable);
+  const [rootOk, root] = await git(['rev-parse', '--show-toplevel']);
+  if (!rootOk) return;
+  const file = relative(realpathSync.native(root.trimEnd()), path);
+  if (!file || file === '..' || file.startsWith(`..${sep}`) || isAbsolute(file)) return;
+  const gitPath = file.split(sep).join('/');
+  const [upstreamOk, upstream] = await git(['rev-parse', '--symbolic-full-name', '@{upstream}']);
+  const ref = upstream.trimEnd();
+  const tracking = upstreamOk && ref.startsWith('refs/remotes/') ? ref : 'refs/remotes/origin/HEAD';
+  const remote = tracking.slice('refs/remotes/'.length).split('/', 1)[0];
+  if (!remote || !/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(remote)) return;
+  const [remoteOk, address] = await git(['remote', 'get-url', remote]);
+  const repository =
+    remoteOk &&
+    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+?)\/?$/.exec(
+      address.trimEnd(),
+    );
+  if (!repository) return;
+  const name = repository[2]!.replace(/\.git$/, '');
+  if (!name || name === '.' || name === '..') return;
+  const [commitOk, revision] = await git([
+    'rev-parse',
+    '--verify',
+    '--end-of-options',
+    `${tracking}^{commit}`,
+  ]);
+  const commit = revision.trimEnd();
+  if (!commitOk || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(commit)) return;
+  const [treeOk, entry] = await git([
+    '--literal-pathspecs',
+    'ls-tree',
+    '-z',
+    '--full-tree',
+    commit,
+    '--',
+    gitPath,
+  ]);
+  if (
+    !treeOk ||
+    !/^100(?:644|755) blob [a-f0-9]+\t/.test(entry) ||
+    entry.slice(entry.indexOf('\t') + 1) !== `${gitPath}\0`
+  )
+    return;
+  return `https://github.com/${repository[1]}/${name}/blob/${commit}/${gitPath.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 export async function queryBranch(

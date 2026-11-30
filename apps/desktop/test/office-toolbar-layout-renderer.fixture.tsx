@@ -17,6 +17,7 @@ function Fixture() {
         <NativeOfficeToolbar
           name={`非常长的办公文件名称用于确保工具条不会因标题而挤出窗口.${kind}`}
           source="来源：布局测试"
+          pdf={kind === 'pdf'}
           powerpoint={kind === 'pptx'}
           excel={
             kind === 'xlsx'

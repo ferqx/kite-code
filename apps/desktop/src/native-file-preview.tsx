@@ -11,6 +11,7 @@ import {
 import { NativeImageZoom } from './native-image-zoom';
 import { createOfficePreviewFrame } from './native-office-frame';
 import { NativeOfficeToolbar, NativePreviewToolbar } from './native-office-toolbar';
+import type { NativePreviewActions } from './native-preview-file-actions';
 import { presentNativePreview } from './native-preview-presentation';
 import type {
   OfficeEditContext,
@@ -23,7 +24,8 @@ type Props = {
   bridge?: NativeBridge;
   generation: number;
   target: OutputFileTarget;
-  onSave: (file: OutputFileSummary) => void;
+  onSave: (file: OutputFileSummary) => unknown;
+  onError?: (message: string) => void;
   onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => void;
   onRequestEdit?: (
     file: OutputFileSummary,
@@ -54,6 +56,24 @@ function FilePreview(props: Props) {
   const mediaType = previewMediaType ?? file?.mediaType;
   const office = file && previewOfficeKind(file.name, mediaType);
   const selectionReady = status === 'ready' && !interaction?.requestOpen;
+  const bridge = props.bridge;
+  const actions: NativePreviewActions | undefined =
+    bridge && file
+      ? {
+          disabled: typeof status === 'object' && status.sourceUnavailable,
+          onAction: async (action) => {
+            if (action === 'save') return props.onSave(file);
+            if (action === 'github') return;
+            return bridge.request({
+              method: 'outputs.openWith',
+              generation: props.generation,
+              target: props.target,
+              action,
+            });
+          },
+          onError: props.onError,
+        }
+      : undefined;
   // Only this attempt’s verified output can become a whole-file draft.
   const failedOfficeFile =
     office &&
@@ -323,6 +343,7 @@ function FilePreview(props: Props) {
         <NativeOfficeToolbar
           name={file.name}
           source={`来源：Run ${file.ownerRunId}`}
+          pdf={office === 'pdf'}
           powerpoint={office === 'powerpoint'}
           excel={
             office === 'excel'
@@ -340,6 +361,7 @@ function FilePreview(props: Props) {
           onZoom={(value) => void control({ kind: 'zoom', value })}
           onPresentation={() => void control({ kind: 'presentation', value: !presentation })}
           onSave={() => props.onSave(file)}
+          actions={actions}
         />
       ) : file ? (
         <NativePreviewToolbar
@@ -357,6 +379,7 @@ function FilePreview(props: Props) {
           editLabel="继续修改"
           onEdit={() => props.onEdit(file)}
           onSave={() => props.onSave(file)}
+          actions={actions}
         />
       ) : null}
       {status === 'ready' && issue && (

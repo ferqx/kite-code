@@ -154,6 +154,12 @@ test.each([
     expect(document.querySelector('fieldset')?.getAttribute('aria-label')).toBe(
       `${name} 预览工具栏`,
     );
+    if (name.endsWith('.pdf')) {
+      const toolbar = document.querySelector('.native-preview-toolbar');
+      expect(toolbar?.getAttribute('title')).toMatch(/^来源：Run .+。PDF 只读预览。$/);
+      expect(toolbar?.getAttribute('aria-description')).toBe('PDF 只读预览。');
+    }
+    expect(button('打开文件')).toBeDefined();
     if (paged) {
       expect(zoom().disabled).toBe(true);
       expect(button('请求修改')).toBeUndefined();
@@ -167,12 +173,13 @@ test.each([
         [...document.querySelectorAll('.native-preview-file-actions button')].map((item) =>
           item.getAttribute('aria-label'),
         ),
-      ).toEqual(['继续修改', '另存为']);
+      ).toEqual(['继续修改', '打开文件', '另存为']);
     }
     await act(async () => failPreview!(Error('render_failed')));
     expect(loader()).toHaveLength(0);
     expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe('预览失败');
-    await act(() => button('另存为')!.click());
+    expect(button('打开文件')?.getAttribute('aria-disabled')).toBe('false');
+    await act(async () => button('另存为')!.click());
     expect(saves).toEqual([name]);
     if (!paged) {
       await act(() => button('继续修改')!.click());
@@ -203,6 +210,7 @@ test.each([
       await act(async () => failPreview!(Error('output_source_unavailable')));
       expect(button('继续修改整个文件')).toBeUndefined();
       expect(document.body.textContent).toContain('无法读取文件信息');
+      expect(button('打开文件')?.getAttribute('aria-disabled')).toBe('true');
       await act(() => button('重试')!.click());
     }
     await act(async () => finishInfo!(info));

@@ -5,14 +5,19 @@ export const previewMenuStateChannel = 'kite:native:preview-menu-state';
 export const previewMenuEventChannel = 'kite:native:preview-menu-event';
 
 export type PreviewMenuOption = { value: string; label: string; disabled?: boolean };
+export type PreviewApplicationIcons = Partial<Record<'vscode' | 'terminal' | 'wsl', string>>;
 export type PreviewMenu = {
   id: string;
   anchor: { x: number; y: number; width: number; height: number };
   label: string;
-  value: string;
   options: readonly PreviewMenuOption[];
-};
-export type PreviewMenuState = (PreviewMenu & { theme: 'light' | 'dark' }) | null;
+} & ({ value: string; keyboard?: never } | { value?: never; keyboard: boolean });
+export type PreviewMenuState =
+  | (PreviewMenu & {
+      theme: 'light' | 'dark';
+      applicationIcons?: PreviewApplicationIcons;
+    })
+  | null;
 
 export type PreviewMenuBridge = {
   open(menu: PreviewMenu): Promise<string | null>;

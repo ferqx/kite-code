@@ -11,7 +11,7 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
         ? error.message
         : undefined;
   if (typeof code === 'string' && code.startsWith('local_preview_'))
-    return { message: '文件或访问权限已变化，请关闭后重新打开' };
+    return { message: '文件或访问权限已变化，请关闭后重新打开', sourceUnavailable: true };
   switch (code) {
     case 'output_file_not_found':
     case 'output_source_unavailable':
@@ -19,7 +19,7 @@ export function filePreviewFailure(error?: unknown): PreviewFailure {
     case 'output_source_observation_changed':
       return { message: '无法读取文件信息', retry: true, sourceUnavailable: true };
     case 'preview_format_unavailable':
-      return { message: '二进制文件无法打开' };
+      return { message: '暂不支持预览二进制文件' };
     case 'preview_text_budget':
       return { message: '文本过大，无法预览' };
     case 'preview_text_encoding_unavailable':

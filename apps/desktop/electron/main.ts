@@ -86,6 +86,7 @@ import {
 import { spawnNodePairedChild } from './node-process';
 import { ignoreOfficePreviewMenuShortcut } from './office-preview-zoom';
 import { registerOutputPreviewScheme } from './output-preview';
+import { readPreviewApplicationIcons } from './preview-application-icons';
 import { openPrivateData, type PrivateData } from './private-data';
 import { acquireDesktopProfileAccess, type DesktopProfileAccess } from './profile-access';
 import { ensureDesktopProfilePermissions } from './profile-permissions';
@@ -870,6 +871,7 @@ void app
       url: new URL('preview-menu.html', rendererUrl).href,
       theme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       createView: () => createModalView('preview-menu'),
+      applicationIcons: readPreviewApplicationIcons(),
       higherModalActive: () =>
         globalDialog.active() ||
         imageGallery.active() ||
@@ -1099,6 +1101,15 @@ void app
       window: () => window,
       assertSender: (event) => assertNativeSender(event, window, rendererUrl),
     });
+    const previewFiles = {
+      downloadsDirectory: () => app.getPath('downloads'),
+      showItemInFolder: (path: string) => shell.showItemInFolder(path),
+      openPath: (path: string) => shell.openPath(path),
+      openExternal: (url: string) => shell.openExternal(url),
+      async vscodeExecutable() {
+        return (await app.getApplicationInfoForProtocol('vscode://')).path;
+      },
+    };
     registerNativeIpc({
       ipcMain,
       window: () => window,
@@ -1129,15 +1140,10 @@ void app
           throw Error('native_draining');
       },
       openEditorUrl: (url) => shell.openExternal(url),
-      outputFiles: {
-        downloadsDirectory: () => app.getPath('downloads'),
-        showItemInFolder: (path) => shell.showItemInFolder(path),
-        openPath: (path) => shell.openPath(path),
-      },
+      previewFiles,
       ...(process.platform === 'win32'
         ? {
-            vscodeExecutable: async () =>
-              (await app.getApplicationInfoForProtocol('vscode://')).path,
+            vscodeExecutable: previewFiles.vscodeExecutable,
             desktopShell(host, preference) {
               if (host !== caller || quitting || switchingService || !paired?.desktopShell)
                 throw Error('desktop_shell_settings_unavailable');

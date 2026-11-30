@@ -921,9 +921,7 @@ export function Composer(props: ComposerProps) {
             <DropdownMenuGroup>
               {permissionModes.map((mode) => (
                 <Fragment key={mode.value}>
-                  {mode.value === 'full' && (
-                    <DropdownMenuSeparator className="permission-menu-divider" />
-                  )}
+                  {mode.value === 'full' && <DropdownMenuSeparator />}
                   <DropdownMenuRadioItem
                     value={mode.value}
                     disabled={

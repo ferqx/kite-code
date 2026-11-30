@@ -19,7 +19,7 @@ export async function submitLocalOfficeRequest(options: {
     const intent = nativeTextIntent(
       options.selection,
       crypto.randomUUID(),
-      'PDF 标注请求',
+      '文件修改请求',
       false,
       options.modelChoice,
     );

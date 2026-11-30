@@ -43,7 +43,6 @@ export function NativeSettingsSelect({
         collisionBoundary={container ?? undefined}
         collisionPadding={8}
         container={container}
-        className="native-settings-select-content"
       >
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value} disabled={option.disabled}>

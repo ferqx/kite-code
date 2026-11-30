@@ -47,13 +47,11 @@ export function SelectContent({
         data-slot="select-content"
         position="popper"
         sideOffset={4}
-        className={cn(
-          'z-50 max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md',
-          className,
-        )}
+        collisionPadding={8}
+        className={cn('selection-popup z-50', className)}
         {...props}
       >
-        <SelectPrimitive.Viewport>{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport data-slot="select-viewport">{children}</SelectPrimitive.Viewport>
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );
@@ -67,14 +65,15 @@ export function SelectItem({
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
+      data-selection-indicator="end"
       className={cn(
-        'relative flex cursor-default select-none items-center gap-2 rounded-[var(--form-control-radius,8px)] py-1.5 pr-8 pl-2 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none',
+        'selection-option relative flex cursor-default select-none items-center gap-2 data-[disabled]:pointer-events-none',
         className,
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      <span className="absolute right-2 flex items-center justify-center">
+      <SelectPrimitive.ItemText className="min-w-0">{children}</SelectPrimitive.ItemText>
+      <span className="selection-option-indicator">
         <SelectPrimitive.ItemIndicator asChild>
           <HugeiconsIcon
             className="block size-[var(--ui-icon-size,14px)] shrink-0"

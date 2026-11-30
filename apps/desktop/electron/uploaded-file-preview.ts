@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 
-/** An uploaded original can supply a preview snapshot but has no local path or edit authority. */
+export type UploadedPreviewRequestSource = {
+  name: string;
+  sourceHash: string;
+  size: string;
+  mediaType: string;
+  read: () => Promise<Uint8Array>;
+};
+
+/** An uploaded original can be read or referenced as input through its existing attachment. */
 export class NativeUploadedFilePreview {
   readonly id = randomUUID();
   private readonly abort = new AbortController();
@@ -9,6 +17,7 @@ export class NativeUploadedFilePreview {
     key: string;
     name: string;
     reference: { size: string; hash: string; mediaType: string };
+    inputFile?: boolean;
     check: () => void;
     verify: (signal: AbortSignal) => Promise<void>;
     read: (signal: AbortSignal) => Promise<Uint8Array>;
@@ -25,6 +34,22 @@ export class NativeUploadedFilePreview {
   }
   get mediaType() {
     return this.source.reference.mediaType;
+  }
+  get supportsEditRequests() {
+    return !!this.source.inputFile;
+  }
+
+  async reference(expectedHash: string): Promise<UploadedPreviewRequestSource> {
+    await this.verifyAccess();
+    if (!this.supportsEditRequests || this.source.reference.hash !== expectedHash)
+      throw Error('local_preview_changed');
+    return {
+      name: this.name,
+      sourceHash: expectedHash,
+      size: this.source.reference.size,
+      mediaType: this.mediaType,
+      read: () => this.read(),
+    };
   }
 
   check() {
@@ -48,9 +73,9 @@ export class NativeUploadedFilePreview {
     return bytes;
   }
 
-  async materialize(destination: string, signal?: AbortSignal) {
+  async materialize(destination: string, signal?: AbortSignal, flush = false) {
     const bytes = await this.read(signal);
-    await writeFile(destination, bytes, { flag: 'wx', mode: 0o600, signal });
+    await writeFile(destination, bytes, { flag: 'wx', mode: 0o600, signal, flush });
     this.check();
     return {
       name: this.name,

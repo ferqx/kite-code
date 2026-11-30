@@ -118,7 +118,7 @@ export class NativeOutputPreview {
     generation: number;
     target?: OutputFileTarget;
     localHandleId?: string;
-    localPdfRequests?: boolean;
+    localEditRequests?: boolean;
     bounds: Bounds;
     nativeBounds?: Bounds;
     presentationRevision: number;
@@ -164,7 +164,7 @@ export class NativeOutputPreview {
     generation: number;
     target?: OutputFileTarget;
     localHandleId?: string;
-    localPdfRequests?: boolean;
+    localEditRequests?: boolean;
     bounds: Bounds;
     initialControls?: OfficePreviewControl[];
     window: NativeRootWindow;
@@ -188,7 +188,7 @@ export class NativeOutputPreview {
       abort: new AbortController(),
       window: input.window,
       localHandleId: input.localHandleId,
-      localPdfRequests: input.localPdfRequests ?? !!input.localHandleId,
+      localEditRequests: !!input.localHandleId && input.localEditRequests === true,
       pending: true,
       presentationRevision: 0,
       check: input.check,
@@ -232,7 +232,7 @@ export class NativeOutputPreview {
         if (BigInt(file.size) > BigInt(officePreviewSourceLimit))
           throw Error('preview_office_source_budget');
         const html = Buffer.from(
-          `<!doctype html><html lang="zh-CN" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-editable="${Boolean(active.target)}"></div></body></html>`,
+          `<!doctype html><html lang="zh-CN" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-editable="${!!active.target || active.localEditRequests}"></div></body></html>`,
         );
         const path = join(active.directory, 'index.html');
         await writeFile(path, html, { flag: 'wx' });
@@ -1001,7 +1001,7 @@ export class NativeOutputPreview {
       active.pending
     )
       throw Error('local_preview_readonly');
-    if (!active.pdf) {
+    if (!active.localEditRequests && !active.pdf) {
       const evidence = await this.runPreview(active, officeInteractionPeekScript);
       if (this.active !== active || active.abort.signal.aborted) throw Error('preview_replaced');
       const { zoom } = readOfficeDescription(evidence, active.officeKind, active.sourceHash);
@@ -1017,7 +1017,7 @@ export class NativeOutputPreview {
     const { target: _target, ...result } = await this.readInteractionState(
       id,
       generation,
-      consumeRequest,
+      active.localEditRequests && consumeRequest,
     );
     if (this.active !== active) throw Error('preview_replaced');
     return { ...result, handleId };
@@ -1036,7 +1036,8 @@ export class NativeOutputPreview {
       active.generation !== generation ||
       active.localHandleId !== handleId ||
       active.sourceHash !== sourceHash ||
-      active.target
+      active.target ||
+      !active.localEditRequests
     )
       throw Error('local_preview_replaced');
     if (selection.scope === 'text') return undefined;
@@ -1310,7 +1311,14 @@ export class NativeOutputPreview {
     }
     if (active.hostedImage !== undefined) throw Error('preview_control_invalid');
     const code = officeInteractionControlScript(command);
-    if (!active.target && !(active.pdf && active.localPdfRequests) && command.kind !== 'zoom')
+    if (
+      !active.target &&
+      command.kind !== 'zoom' &&
+      !(
+        active.localEditRequests &&
+        (command.kind === 'request-edit' || command.kind === 'locate-selection')
+      )
+    )
       throw Error('local_preview_readonly');
     if (active.pdf && !['zoom', 'request-edit'].includes(command.kind))
       throw Error('preview_control_invalid');

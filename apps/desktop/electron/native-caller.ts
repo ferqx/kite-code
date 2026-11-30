@@ -8,6 +8,7 @@ import {
   type AppliedCursor,
   ClientError,
   type CreateWorkspaceRequest,
+  type InputFileReference,
   interactionAttachment,
   type Message,
   requiresInteractionAttachment,
@@ -23,6 +24,7 @@ import {
   permissionChangeAffectsView,
 } from '../src/controller';
 import type { DesktopEditor } from '../src/file-changes-bridge';
+import type { FilePreviewCopyAction } from '../src/file-preview-actions';
 import {
   DesktopInput,
   type InputMetadata,
@@ -70,7 +72,9 @@ import { NativeConversation } from './conversation';
 import { type EditorHandoff, openEditor } from './editor';
 import { NativeExtensions } from './extensions';
 import { NativeFileChanges } from './file-changes';
+import { openPreviewFile, type PreviewFileHost } from './file-preview-actions';
 import { NativeFileRecovery } from './file-recovery';
+import { githubFileUrl } from './git';
 import { NativeInputFiles } from './input-files';
 import { NativeInputImageReads } from './input-image-reads';
 import { NativeInputImages } from './input-images';
@@ -101,12 +105,17 @@ import type { createSkillMarketplace } from './skill-marketplace';
 import { NativeToolMessages } from './tool-messages';
 import { invokeNativeTrace } from './trace-extensions';
 import { NativeTrajectory } from './trajectory';
-import { NativeUploadedFilePreview } from './uploaded-file-preview';
+import {
+  NativeUploadedFilePreview,
+  type UploadedPreviewRequestSource,
+} from './uploaded-file-preview';
 import { NativeUserMcpSettings } from './user-mcp-settings';
 import { VisitedSiteIcons } from './visited-site-icons';
 import { NativeWebSearch } from './web-search';
 import { NativeWorkspaceChanges } from './workspace-changes';
 import { NativeWorkspaceRemovalPort } from './workspace-removal';
+
+type PreviewRequestInputs = { image?: Buffer; upload?: UploadedPreviewRequestSource };
 
 /** Share this allocator across replacement Callers owned by the same Main. */
 export function createNativeCallerGenerationOwner(): () => number {
@@ -2466,7 +2475,7 @@ export class NativeCaller {
     request: Extract<NativeRequest, { method: 'localPreview.submit' }>,
     content: string,
     check: () => Promise<void>,
-    image?: Buffer,
+    inputs: PreviewRequestInputs,
   ): Promise<NativeResult> {
     if (request.intent.files?.length || request.intent.images?.length)
       throw new ClientError('local_preview_request_invalid');
@@ -2478,13 +2487,13 @@ export class NativeCaller {
         intent: { ...request.intent, content },
       },
       check,
-      image,
+      inputs,
     );
   }
   async invoke(
     request: NativeRequest,
     localSourceCheck?: () => Promise<void>,
-    localSelectionImage?: Buffer,
+    previewInputs?: PreviewRequestInputs,
   ): Promise<NativeResult> {
     if (request.method === 'attach') {
       if (this.closed) throw new ClientError('native_closed');
@@ -2801,9 +2810,11 @@ export class NativeCaller {
       case 'outputs.save':
       case 'outputs.reveal':
       case 'outputs.openInApp':
+      case 'outputs.openWith':
       case 'localPreview.open':
       case 'localPreview.release':
       case 'localPreview.check':
+      case 'localPreview.action':
       case 'localPreview.interaction':
       case 'localPreview.request.result':
       case 'localPreview.submit':
@@ -4329,14 +4340,14 @@ export class NativeCaller {
         if (localSourceCheck) await localSourceCheck();
         let intent = request.intent;
         try {
-          if (localSelectionImage) {
+          if (previewInputs?.image) {
             const id = createHash('sha256').update(intent.commandId).digest('hex');
             const image = await this.client.uploadInputImage(request.sessionId, {
               expectedStoreId: snapshot.view.storeId,
               id: `local-pdf-${id}`,
               name: 'PDF 选区.png',
               mediaType: 'image/png',
-              data: localSelectionImage.toString('base64'),
+              data: previewInputs.image.toString('base64'),
             });
             intent = { ...intent, images: [image] };
           }
@@ -4352,14 +4363,37 @@ export class NativeCaller {
               throw new ClientError('native_selection_changed');
             intent = { ...request.intent, images };
           }
+          const upload = previewInputs?.upload;
+          let files: InputFileReference[] | undefined;
           if (request.fileIds?.length) {
-            const files = await this.inputFiles.publish(
+            files = await this.inputFiles.publish(
               this.client,
               snapshot.view.storeId,
               request.sessionId,
               request.fileIds,
               (target) => this.admitOutputTarget(generation, target),
             );
+          } else if (upload) {
+            // Input imports are bound to one command. Create a fresh reference to the
+            // already verified bytes, then use the normal working-copy preparation.
+            const id = createHash('sha256')
+              .update(`preview-upload:${intent.commandId}`)
+              .digest('hex');
+            const file = await this.client.uploadInputFile(
+              request.sessionId,
+              {
+                expectedStoreId: snapshot.view.storeId,
+                id,
+                name: upload.name,
+                mediaType: upload.mediaType,
+                size: upload.size,
+                hash: upload.sourceHash,
+              },
+              await upload.read(),
+            );
+            files = [file];
+          }
+          if (files?.length) {
             this.assertGeneration(generation);
             if (originalSelection !== this.selection || this.selected !== request.sessionId)
               throw new ClientError('native_selection_changed');
@@ -4828,6 +4862,7 @@ export class NativeCaller {
       ]),
       name: file.name,
       reference,
+      inputFile: 'uri' in file,
       check,
       verify: async (signal) => {
         const current = await this.client.getSessionState(scope.sessionId, { signal });
@@ -5091,7 +5126,7 @@ export class NativeCaller {
     request: { generation: number; target: OutputFileTarget },
     pick: (name: string) => Promise<string | undefined>,
     checkSender: () => void,
-    onSaved?: (path: string) => void | Promise<void>,
+    onSaved?: (path: string, current: () => void) => void | Promise<void>,
   ) {
     const resolved = await this.admitOutputTarget(request.generation, request.target);
     const access = this.outputTargetCheck(request.generation, request.target);
@@ -5106,18 +5141,14 @@ export class NativeCaller {
     await saveOutputFile(this.client, request.target, destination, current);
     if (onSaved) {
       current();
-      await onSaved(destination);
+      await onSaved(destination, current);
     }
     return { kind: 'outputs.saved' as const, cancelled: false };
   }
   async operateOutputCopy(
     request: { generation: number; target: OutputFileTarget },
-    host: {
-      downloadsDirectory: () => string;
-      showItemInFolder: (path: string) => void;
-      openPath: (path: string) => Promise<string>;
-    },
-    action: 'reveal' | 'openInApp',
+    host: PreviewFileHost,
+    action: FilePreviewCopyAction,
     checkSender: () => void,
   ) {
     let destination: string | undefined;
@@ -5125,20 +5156,14 @@ export class NativeCaller {
       await this.saveOutput(
         request,
         async (name) => {
-          if (action === 'openInApp' && !canOpenOutputInApp(name)) {
+          if (action === 'default' && !canOpenOutputInApp(name)) {
             throw Error('output_open_in_app_unsupported');
           }
           destination = await createOutputCopyPath(host.downloadsDirectory(), name);
           return destination;
         },
         checkSender,
-        async (path) => {
-          if (action === 'reveal') {
-            host.showItemInFolder(path);
-          } else if (await host.openPath(path)) {
-            throw Error('output_open_in_app_failed');
-          }
-        },
+        (path, current) => this.openPreviewApplication(action, path, host, current),
       );
     } catch (error) {
       if (destination) {
@@ -5147,6 +5172,17 @@ export class NativeCaller {
       }
       throw error;
     }
+  }
+  openPreviewApplication(
+    action: FilePreviewCopyAction,
+    path: string,
+    host: PreviewFileHost,
+    check: () => void,
+  ) {
+    return openPreviewFile(action, path, host, this.processes, check);
+  }
+  githubPreviewUrl(path: string) {
+    return githubFileUrl(path, this.processes);
   }
   detach() {
     if (this.selected && this.client.serverInfo?.storeId)

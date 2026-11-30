@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   LocalPreviewSubmissions,
   localPdfRegionPixels,
-  localPdfRequestContent,
+  localPreviewRequestContent,
 } from '../electron/local-preview-submit';
 
 test('local annotation ownership never dispatches twice after lost or rejected result', async () => {
@@ -32,18 +32,15 @@ test('local annotation scopes are independent and bounded', async () => {
   expect(await submissions.run('new', 'command', async () => 'accepted')).toBe('accepted');
 });
 test('local PDF content represents original reference and untrusted selection, not output authority', () => {
-  const content = localPdfRequestContent(
+  const content = localPreviewRequestContent(
     '调整这里',
     { path: '/tmp/a\n"b.pdf', name: 'a.pdf', sourceHash: 'a'.repeat(64) },
     {
-      sourceHash: 'a'.repeat(64),
-      selection: {
-        kind: 'pdf',
-        page: 2,
-        pageBasis: 'pdf-rendered',
-        scope: 'region',
-        rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.4 }],
-      },
+      kind: 'pdf',
+      page: 2,
+      pageBasis: 'pdf-rendered',
+      scope: 'region',
+      rects: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.4 }],
     },
   );
   expect(content).toContain('文件未上传');
@@ -51,6 +48,25 @@ test('local PDF content represents original reference and untrusted selection, n
   expect(content).toContain('不覆盖原件');
   expect(content).toContain('a\\n\\"b.pdf');
   expect(content).not.toContain('fileId');
+});
+
+test('local Excel request includes the original digest and exact range with formulas', () => {
+  const source = {
+    path: 'D:\\project\\sales.xlsx',
+    name: 'sales.xlsx',
+    sourceHash: 'b'.repeat(64),
+  };
+  const selection = {
+    kind: 'excel' as const,
+    sheet: '销售',
+    range: 'A1',
+    cells: [{ path: '/销售/A1', address: 'A1', value: '3', formula: 'SUM(B1:C1)' }],
+  };
+  const content = localPreviewRequestContent('调整汇总', source, selection);
+  expect(content).toStartWith('调整汇总\n\nExcel 修改范围');
+  expect(JSON.parse(content.split('\n')[3]!)).toEqual({ ...source, selection });
+  expect(content).toContain('另存新文件，不覆盖原件');
+  expect(content).not.toContain('随本条消息附上的图片');
 });
 
 test('local PDF visual selection crops inward at the rendered page boundary', () => {

@@ -70,6 +70,22 @@ export function windowsVsCodeArgs(target: string, line?: number): string[] {
     : ['--reuse-window', '--goto', '--', `${target}:${line}:1`];
 }
 
+export async function launchDesktopProcess(executable: string, args: string[], cwd: string) {
+  const child = spawn(executable, args, {
+    cwd,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  await new Promise<void>((accept, reject) => {
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      accept();
+    });
+  });
+}
+
 export async function openEditor(
   editor: DesktopEditor,
   target: string,
@@ -85,19 +101,7 @@ export async function openEditor(
     if (basename(executable).toLowerCase() !== 'code.exe' || !statSync(executable).isFile())
       throw Error('文件编辑器不可用。');
     // With no existing window this process can become the editor itself.
-    const child = spawn(executable, windowsVsCodeArgs(target, line), {
-      cwd: dirname(executable),
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    await new Promise<void>((accept, reject) => {
-      child.once('error', reject);
-      child.once('spawn', () => {
-        child.unref();
-        accept();
-      });
-    });
+    await launchDesktopProcess(executable, windowsVsCodeArgs(target, line), dirname(executable));
     return;
   }
   if (process.platform === 'darwin' && editor === 'vscode' && line !== undefined && handoff) {

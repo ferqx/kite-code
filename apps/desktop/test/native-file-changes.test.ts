@@ -957,7 +957,7 @@ test('verified edit summaries count saved preview rows without sending the diff 
   }
 });
 
-test('clicked txt returns scoped local preview handle and never launches external editor', async () => {
+test('clicked txt returns a local handle and explicit actions recheck its original', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kite-txt-preview-'));
   const path = join(root, 'space 雪.txt');
   writeFileSync(path, 'plain text');
@@ -967,8 +967,20 @@ test('clicked txt returns scoped local preview handle and never launches externa
   const event = { sender: contents, senderFrame: frame } as unknown as IpcMainInvokeEvent;
   let handler!: (event: IpcMainInvokeEvent, payload: unknown) => Promise<NativeReply>,
     launches = 0;
+  const revealed: string[] = [];
   const caller = {
     messagePreviewScope: () => ({ storeId: 'store', sessionId: 'session' }),
+    checkOutputGeneration: (generation: number) => expect(generation).toBe(1),
+    async openPreviewApplication(
+      action: string,
+      path: string,
+      host: { showItemInFolder(path: string): void },
+      check: () => void,
+    ) {
+      expect(action).toBe('reveal');
+      check();
+      host.showItemInFolder(path);
+    },
     openMessageFile: async (
       _request: unknown,
       perform: (editor: 'vscode', path: string) => Promise<void>,
@@ -986,6 +998,19 @@ test('clicked txt returns scoped local preview handle and never launches externa
     caller: async () => caller,
     openEditor: async () => {
       launches++;
+    },
+    previewFiles: {
+      downloadsDirectory: () => root,
+      showItemInFolder: (target) => revealed.push(target),
+      async openPath() {
+        throw Error('unexpected_default_app');
+      },
+      async openExternal() {
+        throw Error('unexpected_external_url');
+      },
+      async vscodeExecutable() {
+        throw Error('unexpected_application_lookup');
+      },
     },
   });
   try {
@@ -1010,6 +1035,18 @@ test('clicked txt returns scoped local preview handle and never launches externa
     expect(reply.ok && reply.value).toHaveProperty('handleId');
     expect(reply.ok && reply.value).not.toHaveProperty('path');
     expect(launches).toBe(0);
+    if (!reply.ok || !reply.value || !('handleId' in reply.value)) throw Error('missing preview');
+    const action = {
+      method: 'localPreview.action',
+      generation: 1,
+      handleId: reply.value.handleId,
+      action: 'reveal',
+    };
+    expect(await handler(event, action)).toEqual({ ok: true, value: null });
+    expect(revealed).toEqual([path]);
+    writeFileSync(path, 'replacement text');
+    expect(await handler(event, action)).toEqual({ ok: false, code: 'local_preview_changed' });
+    expect(revealed).toEqual([path]);
   } finally {
     stop();
     rmSync(root, { recursive: true, force: true });

@@ -3,11 +3,18 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { app, ipcMain, Menu, nativeImage, webContents } from 'electron';
+import { pathToFileURL } from 'node:url';
+import { app, ipcMain, Menu, nativeImage, WebContentsView, webContents } from 'electron';
+import { desktopContentSecurityPolicy } from '../electron/development';
+import type { NativeCaller } from '../electron/native-caller';
+import { registerNativeIpc } from '../electron/native-ipc';
+import { createNativePreviewMenuHost } from '../electron/native-preview-menu-host';
 import { createNativeRootWindow } from '../electron/native-root-window';
 import { nativeWindowMenuTemplate } from '../electron/native-window-menu';
 import { ignoreOfficePreviewMenuShortcut } from '../electron/office-preview-zoom';
 import { NativeOutputPreview, registerOutputPreviewScheme } from '../electron/output-preview';
+import { readPreviewApplicationIcons } from '../electron/preview-application-icons';
+import { NativeUploadedFilePreview } from '../electron/uploaded-file-preview';
 import { parseNativePreviewLayout } from '../src/native-preview-layout-bridge';
 import type { NativeOutputRequest } from '../src/output-files-bridge';
 import { verifyOfficePreviewTheme } from './office-preview-theme.fixture';
@@ -94,6 +101,10 @@ void app
     let currentGeneration = 1;
     let initialAttempts = 0;
     let releaseOpen: (success: boolean) => void;
+    let menuView: WebContentsView | undefined;
+    let actionMenuTheme: 'dark' | 'light' = 'dark';
+    let releaseAction: (success: boolean) => void;
+    let actions = 0;
     const bytes = await readFile(join(root, 'fixture.xlsx'));
     const notes = await readFile(join(root, 'fixture.docx'));
     const pdfSource = Buffer.from('%PDF-1.4\n% view fixture');
@@ -106,8 +117,17 @@ void app
       })
       .toPNG()
       .toString('base64');
-    const original = (id: string) => (id === 'notes' ? notes : id === 'pdf' ? pdfSource : bytes);
+    const binary = Buffer.from([0, 1, 2, 255]);
+    const original = (id: string) =>
+      id === 'notes' ? notes : id === 'pdf' ? pdfSource : id === 'binary' ? binary : bytes;
     const sourceHash = hash(bytes);
+    const replyPath = join(root, 'reply-sales.bin');
+    const replySubmissions: {
+      content: string;
+      upload?: Parameters<NativeCaller['submitLocalPreview']>[3]['upload'];
+    }[] = [];
+    const replyReceipt = Promise.withResolvers<void>();
+    let stopNativeIpc: (() => void) | undefined;
     const target = {
       storeId: 'store',
       sessionId: 'session',
@@ -118,7 +138,14 @@ void app
       ...target,
       fileId: id,
       locator: { kind: 'delivery' as const, key: `delivery/${id}` },
-      name: id === 'notes' ? 'notes.docx' : id === 'pdf' ? 'fixture.pdf' : `${id}.xlsx`,
+      name:
+        id === 'notes'
+          ? 'notes.docx'
+          : id === 'pdf'
+            ? 'fixture.pdf'
+            : id === 'binary'
+              ? 'installer.exe'
+              : `${id}.xlsx`,
       ownerRunId: 'fixture',
       mediaType: 'application/octet-stream',
       size: String(original(id).length),
@@ -164,6 +191,18 @@ void app
               return null;
             case 'outputs.info':
               return { kind: 'outputs.info', file: info(request.target.fileId) };
+            case 'outputs.openWith': {
+              assert.deepEqual(
+                [request.generation, request.target.fileId, request.action],
+                [1, 'binary', 'reveal'],
+              );
+              actions++;
+              const accepted = await new Promise<boolean>((resolve) => {
+                releaseAction = resolve;
+              });
+              if (!accepted) throw Error('fixture_reveal_failed');
+              return null;
+            }
             case 'outputs.preview.open': {
               if (request.target.fileId === 'A' && ++initialAttempts <= 2) {
                 const success = await new Promise<boolean>((resolve) => {
@@ -218,6 +257,39 @@ void app
           }
         },
       );
+      if (process.argv.includes('--preview-actions'))
+        createNativePreviewMenuHost({
+          window,
+          ipcMain,
+          rootUrl: pathToFileURL(join(root, 'host.html')).href,
+          url: pathToFileURL(join(root, 'preview-menu.html')).href,
+          createView: () => {
+            menuView = new WebContentsView({
+              webPreferences: {
+                preload: join(root, 'preview-menu-preload.cjs'),
+                partition: 'kite-preview-menu-fixture',
+                sandbox: true,
+                contextIsolation: true,
+              },
+            });
+            const scope = pathToFileURL(`${root}/`).href;
+            menuView.webContents.session.webRequest.onBeforeRequest(({ url }, reply) => {
+              reply({ cancel: !url.startsWith(scope) });
+            });
+            menuView.webContents.session.webRequest.onHeadersReceived((details, reply) => {
+              reply({
+                responseHeaders: {
+                  ...details.responseHeaders,
+                  'Content-Security-Policy': [desktopContentSecurityPolicy(null)],
+                },
+              });
+            });
+            return menuView;
+          },
+          theme: () => actionMenuTheme,
+          higherModalActive: () => false,
+          applicationIcons: readPreviewApplicationIcons(),
+        });
       await window.loadFile(join(root, 'host.html'));
       window.setContentSize(1100, 780);
       const doc = () =>
@@ -273,6 +345,231 @@ void app
           )),
         Boolean,
       );
+      if (process.argv.includes('--selection-sources')) {
+        const onHost = (script: string) => primary.webContents.executeJavaScript(script);
+        const key = (keyCode: string, contents: Electron.WebContents) => {
+          contents.sendInputEvent({ type: 'keyDown', keyCode });
+          contents.sendInputEvent({ type: 'keyUp', keyCode });
+        };
+        await writeFile(replyPath, bytes, { flag: 'wx' });
+        const attachment = {
+          name: 'uploaded.xlsx',
+          uri: 'file:///fixture/uploaded.xlsx',
+          reference: {
+            id: 'input-file-upload',
+            scope: { kind: 'session' as const, id: 'session' },
+            sessionId: 'session',
+            storeId: 'store',
+            subjectId: 'fixture',
+            hash: sourceHash,
+            size: String(bytes.length),
+            mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          },
+        };
+        const assertGeneration = (generation: number) => assert.equal(generation, 1);
+        stopNativeIpc = registerNativeIpc({
+          ipcMain,
+          window: () => window,
+          rendererUrl: pathToFileURL(join(root, 'host.html')).href,
+          caller: async () =>
+            ({
+              assertGeneration,
+              checkOutputGeneration: assertGeneration,
+              messagePreviewScope: (generation: number) => {
+                assertGeneration(generation);
+                return { storeId: 'store', sessionId: 'session' };
+              },
+              async openMessageFile(
+                request: Parameters<NativeCaller['openMessageFile']>[0],
+                perform: Parameters<NativeCaller['openMessageFile']>[1],
+              ) {
+                assert.equal(request.messageId, 'reply');
+                assert.equal(request.path, 'reply-sales.bin');
+                await perform('vscode', replyPath);
+              },
+              uploadedFilePreview(request: Parameters<NativeCaller['uploadedFilePreview']>[0]) {
+                assert.equal(request.referenceId, attachment.reference.id);
+                return {
+                  scope: { storeId: 'store', sessionId: 'session' },
+                  preview: new NativeUploadedFilePreview({
+                    key: 'upload',
+                    name: attachment.name,
+                    reference: attachment.reference,
+                    inputFile: true,
+                    check() {},
+                    async verify() {},
+                    async read() {
+                      return bytes;
+                    },
+                  }),
+                };
+              },
+              async submitLocalPreview(
+                _request: Parameters<NativeCaller['submitLocalPreview']>[0],
+                content: string,
+                check: () => Promise<void>,
+                inputs: Parameters<NativeCaller['submitLocalPreview']>[3],
+              ) {
+                assert.equal(inputs.image, undefined);
+                await check();
+                replySubmissions.push({ content, upload: inputs.upload });
+                await replyReceipt.promise;
+                return { phase: 'accepted' };
+              },
+            }) as unknown as NativeCaller,
+        });
+        window.setContentSize(1100, 780);
+        await pause();
+        const readyDocument = () =>
+          until(async () => {
+            const current = doc();
+            const issue = await onHost(
+              'document.querySelector("output,.native-file-preview-error")?.textContent',
+            );
+            if (issue) throw Error(issue);
+            if (!current || !(await paintedFrame())) return undefined;
+            return (await current.executeJavaScript('!!document.querySelector(".xlsx-viewport")'))
+              ? current
+              : undefined;
+          }, Boolean).catch(async (error) => {
+            previewDiagnostic = {
+              body: await onHost('document.body.innerText.slice(0,400)'),
+              frame: doc()?.url,
+              painted: await paintedFrame(),
+            };
+            throw error;
+          });
+        const pointer = async (type: string, point: Point, buttons: number) => {
+          const frame = await frameBounds();
+          await primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+            type,
+            button: 'left',
+            buttons,
+            clickCount: 1,
+            x: Math.round(frame.x + point.x),
+            y: Math.round(frame.y + point.y),
+          });
+        };
+        const selectRange = async (frame: Electron.WebFrameMain) => {
+          const endpoints = (await frame.executeJavaScript(`[[3,3],[6,4]].map(([row,col])=>{
+            const rect = document.querySelector('[data-row="' + row + '"][data-col="' + col + '"]').getBoundingClientRect();
+            return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2};
+          })`)) as [Point, Point];
+          await pointer('mousePressed', endpoints[0], 1);
+          await pointer('mouseMoved', endpoints[1], 1);
+          assert.equal(await onHost('!!document.querySelector(".native-excel-readonly")'), false);
+          await pointer('mouseReleased', endpoints[1], 0);
+          await until(
+            () => onHost('document.querySelector(".native-excel-value textarea")?.value'),
+            (value) => value === '=SUM(B2:C3)',
+          );
+        };
+        const requestButton = (frame: Electron.WebFrameMain) =>
+          frame.executeJavaScript(`(() => {
+            const button = document.querySelector('.kite-office-request-trigger');
+            const rect = button?.getBoundingClientRect();
+            if (!rect?.width) return null;
+            const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+            return document.elementFromPoint(x,y) === button ? {x,y} : null;
+          })()`) as Promise<Point | null>;
+        const openSelectionRequest = async (frame: Electron.WebFrameMain) => {
+          const button = await until(() => requestButton(frame), Boolean);
+          assert.ok(button);
+          await pointer('mouseMoved', button, 0);
+          await pointer('mousePressed', button, 1);
+          await pointer('mouseReleased', button, 0);
+          const view = await until(
+            async () =>
+              window.contentView.children.find(
+                (child): child is WebContentsView =>
+                  child instanceof WebContentsView &&
+                  child.getVisible() &&
+                  child.webContents.getURL().startsWith('data:text/html,'),
+              ),
+            Boolean,
+          );
+          assert.ok(view);
+          const contents = view.webContents;
+          await until(
+            () =>
+              contents.executeJavaScript(
+                `document.activeElement?.matches('textarea') &&
+             document.querySelector('[data-location]')?.textContent.includes('D4:E7')`,
+              ),
+            Boolean,
+          );
+          return contents;
+        };
+        await click('#reply-file');
+        const localFrame = await readyDocument();
+        assert.ok(localFrame);
+        previewWasVisible = window.isVisible();
+        if (!primary.webContents.debugger.isAttached()) primary.webContents.debugger.attach('1.3');
+        await selectRange(localFrame);
+        const cancelled = await openSelectionRequest(localFrame);
+        key('Escape', cancelled);
+        await until(async () => cancelled.isDestroyed(), Boolean);
+        assert.equal(replySubmissions.length, 0);
+        const sending = await openSelectionRequest(localFrame);
+        await sending.insertText('调整所选销量');
+        key('Enter', sending);
+        await until(
+          async () => replySubmissions.length,
+          (count) => count === 1,
+        );
+        assert.equal(
+          await sending.executeJavaScript(
+            `document.querySelector('textarea').readOnly && document.querySelector('[role="status"]').textContent`,
+          ),
+          '正在发送…',
+        );
+        key('Enter', sending);
+        await pause();
+        assert.equal(replySubmissions.length, 1);
+        const [prompt, , label, detail] = replySubmissions[0]!.content.split('\n');
+        assert.equal(replySubmissions[0]!.upload, undefined);
+        assert.equal(prompt, '调整所选销量');
+        assert.match(label!, /^Excel 修改范围/);
+        const reference = JSON.parse(detail!);
+        assert.equal(reference.path, replyPath);
+        assert.equal(reference.sourceHash, sourceHash);
+        assert.equal(reference.selection.range, 'D4:E7');
+        assert.equal(reference.selection.cells[0].formula, '=SUM(B2:C3)');
+        replyReceipt.resolve();
+        await until(async () => sending.isDestroyed(), Boolean);
+        await until(() => requestButton(localFrame), Boolean);
+        await writeFile(replyPath, Buffer.concat([bytes, Buffer.from([0])]));
+        await until(
+          () => onHost('document.querySelector(".native-file-preview-error")?.textContent'),
+          (message) => message?.includes('文件或访问权限已变化'),
+        );
+        assert.equal(replySubmissions.length, 1);
+        checks.push('reply-path-excel-selection-cancel-submit-and-revocation');
+        await click('#uploaded-file');
+        const uploadedFrame = await readyDocument();
+        assert.ok(uploadedFrame && uploadedFrame !== localFrame);
+        await selectRange(uploadedFrame);
+        const uploadedRequest = await openSelectionRequest(uploadedFrame);
+        await uploadedRequest.insertText('调整上传文件中的销量');
+        key('Enter', uploadedRequest);
+        await until(
+          async () => replySubmissions.length,
+          (count) => count === 2,
+        );
+        const upload = replySubmissions[1]!.upload;
+        assert.equal(upload?.name, attachment.name);
+        assert.equal(upload?.sourceHash, attachment.reference.hash);
+        assert.deepEqual(await upload?.read(), bytes);
+        const uploadDetail = JSON.parse(replySubmissions[1]!.content.split('\n')[3]!);
+        assert.equal(uploadDetail.path, undefined);
+        assert.equal(uploadDetail.sourceHash, sourceHash);
+        assert.equal(uploadDetail.selection.range, 'D4:E7');
+        await until(async () => uploadedRequest.isDestroyed(), Boolean);
+        await until(() => requestButton(uploadedFrame), Boolean);
+        checks.push('uploaded-excel-selection-preserves-the-exact-attachment');
+        passed = true;
+        return;
+      }
       await click('#open');
       const loading = (attempt: number) =>
         until(
@@ -333,6 +630,388 @@ void app
         };
         throw error;
       });
+      if (process.argv.includes('--preview-actions')) {
+        previewWasVisible = window.isVisible() && !!doc();
+        assert.equal(previewWasVisible, true);
+        const openButton = '[aria-label="打开文件"][aria-haspopup="menu"]';
+        const onHost = (script: string) => primary.webContents.executeJavaScript(script);
+        await onHost('document.documentElement.dataset.theme = "dark"');
+        const menuExpanded = (value: boolean) =>
+          until(
+            () => onHost(`document.querySelector('${openButton}')?.getAttribute('aria-expanded')`),
+            (actual) => actual === String(value),
+          );
+        const key = (keyCode: string, contents = primary.webContents) => {
+          contents.sendInputEvent({ type: 'keyDown', keyCode });
+          contents.sendInputEvent({ type: 'keyUp', keyCode });
+        };
+        const focusRoot = async () => {
+          window.focus();
+          primary.webContents.focus();
+          await until(
+            async () =>
+              window.isFocused() &&
+              primary.webContents.isFocused() &&
+              (await onHost('document.hasFocus()')),
+            Boolean,
+          );
+        };
+        const openWithKeyboard = async () => {
+          await focusRoot();
+          await onHost(`document.querySelector('${openButton}').focus()`);
+          key('Down');
+          await menuExpanded(true);
+          return until(
+            async () =>
+              menuView?.getVisible()
+                ? await menuView.webContents.executeJavaScript(
+                    'document.activeElement?.textContent',
+                  )
+                : null,
+            (focused) => focused === 'VS Code',
+          );
+        };
+        const beforeMenu = await frameBounds();
+        const triggerShape = await onHost(`(() => {
+          const trigger = document.querySelector('${openButton}');
+          const save = document.querySelector('.native-preview-file-actions [aria-label="另存为"]');
+          const height = trigger.getBoundingClientRect().height;
+          return [height, save.getBoundingClientRect().height, getComputedStyle(trigger).borderRadius];
+        })()`);
+        assert.ok(triggerShape[0] > 0 && triggerShape[0] === triggerShape[1]);
+        assert.ok(parseFloat(triggerShape[2]) >= triggerShape[0] / 2);
+        await openWithKeyboard().catch(async (error) => {
+          previewDiagnostic = {
+            host: await onHost(
+              `({active: document.activeElement?.outerHTML.slice(0,300), focused:document.hasFocus(), overlay:!!window.kitePreviewMenu})`,
+            ),
+            menu:
+              menuView &&
+              (await menuView.webContents.executeJavaScript(
+                '({focused:document.hasFocus(),active:document.activeElement?.outerHTML.slice(0,300),text:document.body?.innerText})',
+              )),
+            visible: menuView?.getVisible(),
+          };
+          throw error;
+        });
+        const icons = await until(
+          () =>
+            menuView!.webContents.executeJavaScript(`[...document.querySelectorAll('[role="menuitem"]')].map(item => {
+            const [icon, label] = item.children;
+            const image = icon.querySelector('img');
+            return { label: label.textContent, icon: icon.getBoundingClientRect().width,
+              start: label.getBoundingClientRect().left, loaded: image?.naturalWidth ?? 0,
+              fallback: !!icon.querySelector('svg'), decorative: icon.getAttribute('aria-hidden') };
+          })`),
+          (items) =>
+            items.some(
+              (item: { label: string; loaded: number }) => item.label === '终端' && item.loaded > 0,
+            ),
+        );
+        assert.deepEqual(
+          icons.map((item: { label: string }) => item.label),
+          ['VS Code', '系统默认应用', '终端', 'WSL', '打开所在文件夹', '另存为…'],
+        );
+        assert.ok(
+          icons.every(
+            (item: { icon: number; start: number; decorative: string }) =>
+              item.icon === 16 &&
+              Math.abs(item.start - icons[0].start) < 1 &&
+              item.decorative === 'true',
+          ),
+        );
+        assert.ok(
+          icons.some(
+            (item: { label: string; fallback: boolean }) =>
+              item.label === '系统默认应用' && item.fallback,
+          ),
+        );
+        assert.equal(
+          await menuView!.webContents.executeJavaScript('document.documentElement.dataset.theme'),
+          'dark',
+        );
+        const popupMetrics = `(selector) => {
+          const panel = document.querySelector(selector);
+          const row = panel.querySelector('.selection-option');
+          const panelStyle = getComputedStyle(panel), rowStyle = getComputedStyle(row);
+          return {
+            layout: [panelStyle.borderRadius, panelStyle.padding, panelStyle.fontSize, panelStyle.lineHeight,
+              rowStyle.borderRadius, row.getBoundingClientRect().height],
+            theme: [panelStyle.backgroundColor, panelStyle.color, panelStyle.borderColor, panelStyle.boxShadow],
+          };
+        }`;
+        const menuMetrics = await menuView!.webContents.executeJavaScript(
+          `(${popupMetrics})('[role="menu"]')`,
+        );
+        assert.deepEqual(menuMetrics.layout, ['16px', '4px', '13px', '18px', '8px', 28]);
+        checks.push('file-open-pill-and-native-application-icons');
+        assert.deepEqual(await frameBounds(), beforeMenu);
+        assert.ok(doc());
+        key('Down', menuView!.webContents);
+        await until(
+          () => menuView!.webContents.executeJavaScript('document.activeElement?.textContent'),
+          (label) => label === '系统默认应用',
+        );
+        key('Escape', menuView!.webContents);
+        await menuExpanded(false);
+        assert.equal(await onHost(`document.activeElement.matches('${openButton}')`), true);
+        assert.deepEqual(await frameBounds(), beforeMenu);
+        assert.equal(actions, 0);
+        checks.push('file-open-menu-overlay-cancel-and-focus');
+
+        await onHost("document.querySelector('.client-content-frame').style.width = '320px'");
+        await until(frameBounds, (bounds) => bounds.width === 320);
+        const excel = doc()!;
+        await excel.executeJavaScript(`(() => {
+          const grid = document.querySelector('.xlsx-viewport');
+          grid.scrollTop = grid.scrollHeight - grid.clientHeight - 3;
+          grid.scrollLeft = grid.scrollWidth - grid.clientWidth - 8;
+        })()`);
+        const lastCell = '[data-row="47"][data-col="7"]';
+        const corner = await until<Point | null>(
+          () =>
+            excel.executeJavaScript(`(() => {
+            const grid = document.querySelector('.xlsx-viewport');
+            const cell = grid.querySelector('${lastCell}');
+            if (!cell) return null;
+            const bounds = grid.getBoundingClientRect();
+            const x = bounds.left + grid.clientWidth - 5;
+            const y = bounds.top + grid.clientHeight - 5;
+            return document.elementFromPoint(x, y)?.closest('${lastCell}') === cell ? {x, y} : null;
+          })()`) as Promise<Point | null>,
+          Boolean,
+        );
+        const clickInDocument = async (point: Point) => {
+          const frame = await frameBounds();
+          const pointer = {
+            button: 'left',
+            clickCount: 1,
+            x: Math.round(frame.x + point.x),
+            y: Math.round(frame.y + point.y),
+          };
+          const send = (type: string, buttons: number) =>
+            primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+              ...pointer,
+              type,
+              buttons,
+            });
+          await send('mouseMoved', 0);
+          await send('mousePressed', 1);
+          await pause();
+          await send('mouseReleased', 0);
+        };
+        assert.ok(corner);
+        await focusRoot();
+        await clickInDocument(corner);
+        const currentInteraction = () =>
+          preview.readInteraction(currentId, currentGeneration, false);
+        await until(currentInteraction, (state) => state.excelSelection?.activeAddress === 'H48');
+        await until(
+          () => onHost(`document.querySelector('.native-excel-range')?.textContent`),
+          (label) => label === 'H48',
+        );
+        await capture('excel-corner-selection');
+        const editButton = () =>
+          excel.executeJavaScript(`(() => {
+          const cell = document.querySelector('${lastCell}')?.getBoundingClientRect();
+          const button = document.querySelector('.kite-office-request-trigger');
+          if (!cell || !button) return null;
+          const rect = button.getBoundingClientRect();
+          const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+          return rect.bottom <= cell.top && document.elementFromPoint(x, y) === button ? {x, y} : null;
+        })()`) as Promise<Point | null>;
+        const edit = await until<Point | null>(editButton, Boolean);
+        assert.ok(edit);
+        await clickInDocument(edit);
+        const request = await until(currentInteraction, (state) => state.requestOpen === true);
+        assert.ok(request.selection?.kind === 'excel' && 'range' in request.selection);
+        assert.equal(request.selection.range, 'H48');
+        const requestView = await until(
+          () =>
+            Promise.resolve(
+              window.contentView.children.find(
+                (view): view is WebContentsView =>
+                  view instanceof WebContentsView &&
+                  view.getVisible() &&
+                  view.webContents.getURL().startsWith('data:text/html,'),
+              ),
+            ),
+          Boolean,
+        );
+        assert.ok(requestView);
+        await until(
+          () =>
+            requestView.webContents.executeJavaScript(
+              `document.hasFocus() && document.activeElement?.matches('textarea') &&
+               document.querySelector('[data-location]')?.textContent.includes('H48')`,
+            ),
+          Boolean,
+        );
+        key('Escape', requestView.webContents);
+        await until(currentInteraction, (state) => !state.requestOpen);
+        await until(editButton, Boolean);
+        assert.equal(actions, 0);
+        checks.push('excel-corner-selection-request-button');
+        await onHost("document.querySelector('.client-content-frame').style.width = ''");
+
+        await click('#binary');
+        await until(
+          () => onHost('document.querySelector(".native-file-preview-error")?.textContent'),
+          (message) => message === '暂不支持预览二进制文件',
+        );
+        const selectReveal = async () => {
+          await focusRoot();
+          const trace = await onHost(`(() => {
+            const button = document.querySelector('${openButton}');
+            const bounds = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+            const trace = { hit: hit?.closest('button')?.outerHTML.slice(0, 250), bounds: bounds.toJSON(), events: [] };
+            window.fixtureOpenTrace = trace;
+            for (const type of ['pointerdown', 'pointerup', 'click']) {
+              button.addEventListener(type, () => trace.events.push(type), { once: true });
+            }
+            new MutationObserver(() => trace.events.push(button.getAttribute('aria-expanded')))
+              .observe(button, { attributes: true, attributeFilter: ['aria-expanded'] });
+            return trace;
+          })()`);
+          assert.ok(trace.hit);
+          await click(openButton);
+          await menuExpanded(true).catch(async (error) => {
+            previewDiagnostic = {
+              trace: await onHost('window.fixtureOpenTrace'),
+              hostFocused: primary.webContents.isFocused(),
+              visibleMenu: menuView?.getVisible(),
+            };
+            throw error;
+          });
+          await until(
+            () =>
+              menuView!.webContents.executeJavaScript(
+                '[...document.querySelectorAll("[role=menuitem]")].map(e=>e.textContent)',
+              ),
+            (items) =>
+              items.includes('打开所在文件夹') &&
+              items.includes('另存为…') &&
+              !items.includes('系统默认应用'),
+          );
+          const contents = menuView!.webContents;
+          assert.equal(
+            await contents.executeJavaScript('document.documentElement.dataset.theme'),
+            actionMenuTheme,
+          );
+          const point = await contents.executeJavaScript(
+            `(() => {
+              const item = [...document.querySelectorAll('[role="menuitem"]')].find(e => e.textContent === '打开所在文件夹');
+              const {x, y, width, height} = item.getBoundingClientRect();
+              return {x: Math.round(x + width / 2), y: Math.round(y + height / 2)};
+            })()`,
+          );
+          contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+          contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+          await menuExpanded(false);
+        };
+        await selectReveal();
+        await until(
+          async () => actions,
+          (count) => count === 1,
+        );
+        assert.equal(
+          await onHost(`document.querySelector('${openButton}').getAttribute('aria-busy')`),
+          'true',
+        );
+        await click(openButton);
+        await menuExpanded(false);
+        assert.equal(actions, 1);
+        releaseAction!(false);
+        await until(
+          () => onHost('document.querySelector("output")?.textContent'),
+          (message) => message?.includes('无法打开所在文件夹'),
+        );
+        actionMenuTheme = 'light';
+        await onHost('document.documentElement.dataset.theme = "light"');
+        window.setContentSize(320, 540);
+        await pause();
+        await selectReveal();
+        await until(
+          async () => actions,
+          (count) => count === 2,
+        );
+        releaseAction!(true);
+        await until(
+          () => onHost(`document.querySelector('${openButton}').hasAttribute('aria-busy')`),
+          (busy) => !busy,
+        );
+        assert.equal(
+          await onHost('document.querySelector(".native-file-preview-error")?.textContent'),
+          '暂不支持预览二进制文件',
+        );
+        checks.push('file-open-action-from-binary-and-failure-recovery');
+        await onHost('document.documentElement.dataset.theme = "dark"');
+        await click('#show-settings');
+        const select = '[aria-label="Fixture mode"]';
+        const selected = () => onHost(`document.querySelector('${select}')?.textContent`);
+        const openSelect = async () => {
+          await focusRoot();
+          await onHost(`document.querySelector('${select}').focus()`);
+          key('Down');
+          await until(() => onHost('!!document.querySelector("[role=listbox]")'), Boolean);
+          await until(
+            () => onHost('document.activeElement?.textContent'),
+            (label) => label === 'Mode 0',
+          );
+        };
+        await openSelect();
+        assert.deepEqual(await onHost(`(${popupMetrics})('[role="listbox"]')`), menuMetrics);
+        assert.equal(await selected(), 'Mode 0');
+        key('Down');
+        await until(
+          () => onHost('document.activeElement?.textContent'),
+          (label) => label === 'Mode 2',
+        );
+        assert.equal(await selected(), 'Mode 0');
+        key('End');
+        const geometry = await until(
+          () =>
+            onHost(`(() => {
+          const panel = document.querySelector('[role="listbox"]');
+          const dialog = document.querySelector('[aria-label="Fixture settings"]');
+          const viewport = panel.querySelector('[data-slot="select-viewport"]');
+          const pick = panel.getBoundingClientRect(), boundary = dialog.getBoundingClientRect();
+          return { top: pick.top, left: pick.left, bottom: pick.bottom, right: pick.right, side: panel.dataset.side,
+            boundary: boundary.toJSON(), scroll: viewport.scrollTop, hasOverflow: viewport.scrollWidth > viewport.clientWidth,
+            focused: document.activeElement?.textContent };
+        })()`),
+          (sample) => sample.scroll > 0 && sample.focused?.endsWith('Last'),
+        );
+        assert.ok(
+          geometry.left >= geometry.boundary.left && geometry.right <= geometry.boundary.right,
+        );
+        assert.ok(
+          geometry.top >= geometry.boundary.top && geometry.bottom <= geometry.boundary.bottom,
+        );
+        assert.equal(geometry.side, 'top');
+        assert.equal(geometry.hasOverflow, false);
+        key('Escape');
+        await until(() => onHost(`document.activeElement.matches('${select}')`), Boolean);
+        assert.equal(await selected(), 'Mode 0');
+        await onHost('document.documentElement.dataset.theme = "light"');
+        await openSelect();
+        const lightMetrics = await onHost(`(${popupMetrics})('[role="listbox"]')`);
+        assert.deepEqual(lightMetrics.layout, menuMetrics.layout);
+        assert.notEqual(lightMetrics.theme[0], menuMetrics.theme[0]);
+        assert.notEqual(lightMetrics.theme[1], menuMetrics.theme[1]);
+        key('Down');
+        await until(
+          () => onHost('document.activeElement?.textContent'),
+          (label) => label === 'Mode 2',
+        );
+        key('Enter');
+        await until(selected, (value) => value === 'Mode 2');
+        checks.push('shared-select-panel-scroll-and-keyboard');
+
+        passed = true;
+        return;
+      }
       assert.equal(
         await primary.webContents.executeJavaScript(
           '!document.querySelector(".native-file-preview-state")',
@@ -1023,6 +1702,7 @@ void app
       ipcMain.removeAllListeners('readonly-fixture-layout');
       preview.close();
       if (!window.isDestroyed()) window.destroy();
+      stopNativeIpc?.();
       await pause();
       const viewsDestroyed = webContents.getAllWebContents().length === 0;
       await writeFile(

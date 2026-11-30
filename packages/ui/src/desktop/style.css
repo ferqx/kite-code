@@ -1,6 +1,7 @@
 @import "katex/dist/katex.min.css";
 @import "./file-diff.css";
 @import "./spinner.css";
+@import "./selection-popup.css";
 @reference "shadcn/tailwind.css";
 
 :root {
@@ -1407,11 +1408,6 @@ body {
     background-color: var(--control-hover);
     color: var(--foreground);
   }
-  .permission-menu {
-    border-color: var(--border);
-    background: var(--card);
-    color: var(--foreground);
-  }
   .permission-trigger {
     height: 32px;
     min-height: 32px;
@@ -1447,12 +1443,9 @@ body {
     opacity: 0.25;
   }
   .permission-menu {
+    --selection-menu-min-width: 0px;
     width: max-content;
-    min-width: 0;
-    max-width: min(calc(100vw - 24px), var(--radix-dropdown-menu-content-available-width, 100vw));
-    font-size: var(--select-font-size);
-    font-weight: 400;
-    line-height: var(--select-line-height);
+    max-width: min(calc(100vw - 24px), var(--selection-available-width));
   }
   .permission-menu-heading {
     display: flex;
@@ -1469,20 +1462,10 @@ body {
     font-weight: 400;
     line-height: 14px;
   }
-  .permission-menu-item {
-    gap: 8px;
-    border-radius: var(--button-radius);
-    font-size: inherit;
-    font-weight: 400;
-    line-height: inherit;
-  }
   .permission-menu-item svg {
     width: var(--ui-icon-size);
     height: var(--ui-icon-size);
     flex: none;
-  }
-  .permission-menu-divider {
-    background: var(--border);
   }
   .permission-menu-item-full,
   .permission-menu-item-full:focus,
@@ -2324,31 +2307,10 @@ body {
 .kite-client .space-name-muted {
   color: var(--muted-foreground);
 }
-.sidebar-menu,
-.sidebar-menu * {
-  box-sizing: border-box;
-}
 .sidebar-menu {
+  --selection-menu-min-width: 160px;
   width: max-content;
-  min-width: min(160px, calc(100vw - 32px));
-  max-width: min(240px, calc(100vw - 32px));
-  padding: 5px;
-  font-size: var(--select-font-size);
-  line-height: var(--select-line-height);
-  color: var(--foreground);
-}
-.sidebar-menu :is([role="menuitem"], [role="menuitemradio"]) {
-  min-height: var(--select-min-height);
-  padding-block: var(--select-padding-block);
-  font-size: inherit;
-  line-height: inherit;
-}
-.sidebar-menu [role="menuitem"] {
-  padding-inline: var(--select-padding-inline);
-}
-.session-menu {
-  border-radius: var(--radius);
-  padding: 5px;
+  max-inline-size: min(240px, var(--selection-available-width), calc(100vi - 16px));
 }
 .session-menu .session-menu-delete {
   color: var(--destructive);
@@ -2936,14 +2898,7 @@ body {
   }
 }
 .scheduled-task-menu {
-  min-width: 140px;
-}
-.scheduled-task-menu [role="menuitem"] {
-  box-sizing: border-box;
-  min-height: var(--select-min-height);
-  padding: var(--select-padding-block) var(--select-padding-inline);
-  font-size: var(--select-font-size);
-  line-height: var(--select-line-height);
+  --selection-menu-min-width: 140px;
 }
 .kite-client .scheduled-editor input.time-picker-input {
   width: 80px;
@@ -5522,9 +5477,6 @@ body {
   font-size: 11px;
   color: var(--muted-foreground);
 }
-.kite-client.approval-menu {
-  max-width: var(--radix-dropdown-menu-content-available-width);
-}
 .kite-client .approval-scope-option {
   min-width: 0;
   overflow: hidden;
@@ -5759,52 +5711,18 @@ body {
   opacity: 1;
 }
 .kite-client :is(.context-menu, .compact-select-menu) {
-  font-size: var(--select-font-size);
-  line-height: var(--select-line-height);
+  --selection-menu-min-width: 160px;
   width: max-content;
-  min-width: min(160px, calc(100vw - 32px));
-  max-width: min(240px, calc(100vw - 32px));
-  max-height: min(280px, var(--radix-dropdown-menu-content-available-height));
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  box-shadow:
-    0 12px 32px #00000014,
-    0 2px 8px #0000000f;
-  padding: 5px;
-}
-.kite-client .context-menu-item,
-.kite-client .compact-select-menu :is([role="menuitem"], [role="menuitemcheckbox"]) {
-  font-size: inherit;
-  line-height: inherit;
-  min-height: var(--select-min-height);
-  height: auto;
-  padding-block: var(--select-padding-block);
-  overflow-wrap: anywhere;
-  white-space: normal;
+  max-inline-size: min(240px, var(--selection-available-width), calc(100vi - 16px));
+  max-block-size: min(280px, var(--selection-available-height));
 }
 .kite-client .context-menu-item {
-  display: flex;
-  gap: 8px;
   width: 100%;
-  padding-inline: var(--select-padding-inline);
-  justify-content: flex-start;
-  align-items: center;
-  border-radius: var(--button-radius);
-  text-align: left;
-}
-.kite-client .context-menu-item svg {
-  width: var(--ui-icon-size);
-  height: var(--ui-icon-size);
-  flex: none;
-}
-.kite-client .context-menu-item[role="menuitemradio"] {
-  padding-right: 32px;
+  text-align: start;
 }
 .kite-client .context-menu-label {
   min-width: 0;
   flex: 1;
-  font-weight: 500;
   line-height: inherit;
 }
 .kite-client .context-menu small {
@@ -5819,11 +5737,6 @@ body {
 }
 .kite-client .context-menu .context-menu-action {
   color: var(--muted-foreground);
-}
-.kite-client .context-menu [role="separator"] {
-  height: 1px;
-  margin: 4px -5px;
-  background: var(--border);
 }
 .kite-client .new-conversation-page .composer {
   position: relative;
@@ -6701,19 +6614,10 @@ body {
   color: var(--muted-foreground);
 }
 .model-effort-popover {
+  --selection-panel-padding: 0px;
   width: 240px;
-  max-width: calc(100vw - 32px);
-  max-height: var(--radix-popover-content-available-height);
+  max-inline-size: min(var(--selection-available-width), calc(100vi - 32px));
   overflow: hidden;
-  padding: 0;
-  border-color: var(--border);
-  background: var(--card);
-  color: var(--foreground);
-  font-family: var(--font-ui);
-  font-size: var(--select-font-size);
-  font-weight: 400;
-  line-height: var(--select-line-height);
-  box-sizing: border-box;
 }
 .model-effort-popover * {
   box-sizing: border-box;
@@ -6727,7 +6631,6 @@ body {
 }
 .model-effort-popover-models {
   width: 320px;
-  font-size: var(--select-font-size);
 }
 .model-effort-popover-models .model-effort-option > svg {
   width: var(--select-icon-size);
@@ -6915,17 +6818,8 @@ body {
   height: var(--ui-icon-size);
 }
 .kite-client .composer-attach-menu {
-  box-sizing: border-box;
-  min-width: 0;
-  max-width: var(--radix-dropdown-menu-content-available-width);
-  max-height: min(320px, var(--radix-dropdown-menu-content-available-height));
-  padding: 6px;
-  border-color: var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: 12px;
-  line-height: 16px;
+  --selection-menu-min-width: 0px;
+  max-block-size: min(320px, var(--selection-available-height));
   animation: none;
 }
 .kite-client .composer-attach-menu-label {
@@ -6935,22 +6829,8 @@ body {
   font-weight: 400;
   line-height: inherit;
 }
-.kite-client .composer-attach-menu [role="menuitem"] {
-  min-height: 32px;
-  gap: 8px;
-  padding: 8px;
-  border-radius: var(--button-radius);
-  font-size: inherit;
-  line-height: inherit;
-}
 .kite-client .composer-attach-menu [role="menuitem"] > svg {
-  width: var(--ui-icon-size);
-  height: var(--ui-icon-size);
   color: var(--muted-foreground);
-}
-.kite-client .composer-attach-menu [role="menuitem"]:is(:hover, [data-highlighted]) {
-  background: var(--control-hover);
-  color: var(--foreground);
 }
 .kite-client .composer-attachments {
   display: flex;

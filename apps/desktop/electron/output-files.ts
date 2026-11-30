@@ -11,6 +11,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import type { AgentClient, OutputFileTarget } from '@kite-ai/client';
+import { canOpenPreviewInDefaultApp } from '../src/file-preview-actions';
 
 function truncateFilenamePart(part: string, maxBytes: number) {
   const bytes = Buffer.from(part);
@@ -43,50 +44,8 @@ function outputCopyName(name: string) {
   return cleaned || 'output';
 }
 
-const desktopDocumentExtensions = new Set([
-  '.doc',
-  '.docx',
-  '.xls',
-  '.xlsx',
-  '.ppt',
-  '.pptx',
-  '.odt',
-  '.ods',
-  '.odp',
-  '.rtf',
-  '.pdf',
-  '.txt',
-  '.md',
-  '.csv',
-  '.tsv',
-  '.json',
-  '.xml',
-  '.yaml',
-  '.yml',
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.bmp',
-  '.tif',
-  '.tiff',
-  '.avif',
-  '.heic',
-  '.mp3',
-  '.wav',
-  '.m4a',
-  '.flac',
-  '.ogg',
-  '.mp4',
-  '.mov',
-  '.webm',
-  '.mkv',
-  '.zip',
-]);
-
 export function canOpenOutputInApp(name: string) {
-  return desktopDocumentExtensions.has(extname(outputCopyName(name)).toLowerCase());
+  return canOpenPreviewInDefaultApp(outputCopyName(name));
 }
 
 /** Reserve an independent destination for the new desktop copy. */

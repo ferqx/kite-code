@@ -598,8 +598,9 @@ export function useNativeOutputFiles(input: {
           bridge={input.bridge}
           generation={input.generation}
           target={source}
+          onError={(message) => operationHandlers.current.onError?.(message)}
           onRequestEdit={
-            input.onRequestLocalEdit && !source.uploaded
+            input.onRequestLocalEdit
               ? (request) => input.onRequestLocalEdit!(source, request)
               : undefined
           }
@@ -611,7 +612,14 @@ export function useNativeOutputFiles(input: {
           target={source}
           onEdit={actions.onEdit}
           onRequestEdit={input.onRequestEdit}
-          onSave={actions.onSave}
+          onSave={(file) =>
+            input.bridge?.request({
+              method: 'outputs.save',
+              generation: input.generation,
+              target: target(file),
+            })
+          }
+          onError={(message) => operationHandlers.current.onError?.(message)}
         />
       ),
   };

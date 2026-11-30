@@ -18,4 +18,8 @@ Status: implemented
 
 ## Consequences
 
+后续 [预览打开菜单](../feature/2026-11-30-file-preview-open-actions.md)为所有文件预览增加专用「打开」菜单，文件修改入口继续使用本决定的选区机制。
+
 选区、准确文件版本和原修改请求的授权继续沿用原边界。普通交付文件仍通过「继续修改」附加整份文件。Office 原件呈现与选区实现见 [Excel](../architecture/2026-11-16-xlsx-native-preview.md)及 [Word 和 PPT](../architecture/2026-11-16-word-ppt-native-preview.md)。
+
+回复路径、交付文件和上传附件共用文档内的选区入口。回复路径校验原文件并沿用本地 PDF 的原路径引用。上传附件为新命令准备字节一致的工作副本，因为已发送附件的输入记录绑定原命令。各来源能按准确文件版本发送要求，保留原件的访问与写入边界。

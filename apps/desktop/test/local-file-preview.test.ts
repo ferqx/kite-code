@@ -1,7 +1,18 @@
 import { expect, test } from 'bun:test';
-import { access, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  access,
+  link,
+  mkdtemp,
+  open,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { savePreviewOriginal } from '../electron/file-preview-actions';
 import { LocalFilePreview } from '../electron/local-file-preview';
 
 async function fixture(run: (root: string, path: string) => Promise<void>) {
@@ -176,12 +187,64 @@ test('large image snapshots stream beyond the old local limit without granting o
     const text = await open(textPath, 'wx');
     await text.truncate(65 * 1024 * 1024);
     await text.close();
+    const textHandle = await LocalFilePreview.create(
+      async (consume) => consume(textPath),
+      () => {},
+    );
+    const textPreview = join(root, 'text-preview');
+    await expect(textHandle.materialize(textPreview)).rejects.toThrow(
+      'preview_office_source_budget',
+    );
+    await expect(access(textPreview)).rejects.toThrow();
+    const saved = join(root, 'saved.txt');
+    await savePreviewOriginal(
+      textHandle,
+      async () => saved,
+      () => {},
+    );
+    expect(await hashFile(saved)).toBe(await hashFile(textPath));
+  }));
+
+test('Save As leaves the original intact and aborts on cancel or revoked access', async () =>
+  fixture(async (root, path) => {
+    const alias = join(root, 'alias.md');
+    await link(path, alias);
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
     await expect(
-      LocalFilePreview.create(
-        async (consume) => consume(textPath),
+      savePreviewOriginal(
+        handle,
+        async () => path,
         () => {},
       ),
-    ).rejects.toThrow('local_preview_unavailable');
+    ).rejects.toThrow('preview_save_original');
+    await expect(
+      savePreviewOriginal(
+        handle,
+        async () => alias,
+        () => {},
+      ),
+    ).rejects.toThrow('preview_save_original');
+    await savePreviewOriginal(
+      handle,
+      async () => undefined,
+      () => {},
+    );
+    const destination = join(root, 'export.md');
+    await expect(
+      savePreviewOriginal(
+        handle,
+        async () => {
+          handle.release();
+          return destination;
+        },
+        () => {},
+      ),
+    ).rejects.toThrow('local_preview_released');
+    await expect(access(destination)).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe('original');
   }));
 
 test('streaming cancellation and post-copy permission revocation remove only owned snapshots', async () =>

@@ -1,5 +1,6 @@
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
 import {
+  type PreviewApplicationIcons,
   type PreviewMenu,
   type PreviewMenuState,
   previewMenuActiveChannel,
@@ -13,17 +14,19 @@ import type { NativeRootWindow } from './native-root-window';
 
 function isPreviewMenu(value: unknown): value is PreviewMenu {
   if (!nativeModalRecord(value)) return false;
-  const { id, anchor, label, options, value: selected } = value;
+  const { id, anchor, label, options, value: selected, keyboard } = value;
+  const keys = Object.keys(value).sort().join(',');
   return (
-    Object.keys(value).sort().join(',') === 'anchor,id,label,options,value' &&
+    ((keys === 'anchor,id,label,options,value' &&
+      typeof selected === 'string' &&
+      selected.length > 0 &&
+      selected.length <= 32) ||
+      (keys === 'anchor,id,keyboard,label,options' && typeof keyboard === 'boolean')) &&
     typeof id === 'string' &&
     /^[a-f0-9-]{36}$/.test(id) &&
     typeof label === 'string' &&
     label.length > 0 &&
     label.length <= 64 &&
-    typeof selected === 'string' &&
-    selected.length > 0 &&
-    selected.length <= 32 &&
     nativeModalRecord(anchor) &&
     Object.keys(anchor).sort().join(',') === 'height,width,x,y' &&
     Object.values(anchor).every(
@@ -52,7 +55,7 @@ function isPreviewMenu(value: unknown): value is PreviewMenu {
   );
 }
 
-/** Geometry and menu choices only. Preview control still goes through the original Root owner. */
+/** Geometry, choices and Main-owned decoration for the isolated surface. */
 export function createNativePreviewMenuHost(options: {
   window: NativeRootWindow;
   ipcMain: IpcMain;
@@ -61,8 +64,15 @@ export function createNativePreviewMenuHost(options: {
   createView(): WebContentsView;
   theme(): 'light' | 'dark';
   higherModalActive(): boolean;
+  applicationIcons?: Promise<PreviewApplicationIcons>;
 }) {
   const root = options.window.webContents;
+  let applicationIcons: PreviewApplicationIcons | undefined;
+  void options.applicationIcons
+    ?.then((icons) => {
+      applicationIcons = icons;
+    })
+    .catch(() => {});
   let pending:
     | {
         state: NonNullable<PreviewMenuState>;
@@ -70,7 +80,15 @@ export function createNativePreviewMenuHost(options: {
         timer?: ReturnType<typeof setTimeout>;
       }
     | undefined;
-  const send = () => surface.send(previewMenuStateChannel, pending?.state ?? null);
+  const send = () => {
+    const state = pending?.state;
+    surface.send(
+      previewMenuStateChannel,
+      state
+        ? { ...state, applicationIcons: state.value === undefined ? applicationIcons : undefined }
+        : null,
+    );
+  };
   const finish = (value: string | null = null) => {
     const current = pending;
     if (!current) return;

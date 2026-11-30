@@ -373,15 +373,8 @@ html[data-platform="macos"][data-theme="dark"] .kite-client.shell {
   outline-offset: 2px;
 }
 .kite-client .desktop-settings .settings-model-menu {
+  --selection-menu-min-width: 0px;
   width: var(--radix-dropdown-menu-trigger-width);
-  min-width: 0;
-  border-radius: var(--radius);
-  padding: 5px;
-}
-.kite-client .desktop-settings .settings-model-menu [role="menuitemradio"] {
-  min-height: 36px;
-  border-radius: var(--button-radius);
-  overflow-wrap: anywhere;
 }
 .kite-client .desktop-settings .settings-model-section-heading {
   display: flex;

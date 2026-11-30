@@ -43,9 +43,18 @@ async function wordWithFootnote() {
 }
 
 /** Real Windows Chromium, without CUA, no-sandbox, user profile or document conversion. */
-test.skipIf(process.platform !== 'win32')(
-  'readonly host stays outside the real preview and preserves narrow selection binding',
-  async () => {
+test.skipIf(process.platform !== 'win32').each([
+  ['readonly host stays outside the real preview and preserves narrow selection binding', 'host'],
+  [
+    'file preview Open menu preserves the native view and recovers after an open failure',
+    'actions',
+  ],
+  ['Excel reply and upload previews submit their exact selection', 'sources'],
+] as const)(
+  '%s',
+  async (_name, mode) => {
+    const previewActions = mode === 'actions';
+    const selectionSources = mode === 'sources';
     const root = temporaryDirectory('kite-office-readonly-host-');
     let passed = false;
     try {
@@ -103,6 +112,18 @@ test.skipIf(process.platform !== 'win32')(
         naming: 'preload.cjs',
       });
       if (!preload.success) throw new AggregateError(preload.logs, 'readonly_host_build_failed');
+      if (previewActions) {
+        const menuPreload = await Bun.build({
+          entrypoints: [resolve(desktop, 'electron/preview-menu-preload.ts')],
+          target: 'node',
+          format: 'cjs',
+          external: ['electron'],
+          outdir: root,
+          naming: 'preview-menu-preload.cjs',
+        });
+        if (!menuPreload.success)
+          throw new AggregateError(menuPreload.logs, 'preview_menu_build_failed');
+      }
       await build({
         root: desktop,
         configFile: false,
@@ -117,34 +138,53 @@ test.skipIf(process.platform !== 'win32')(
           outDir: root,
           emptyOutDir: false,
           lib: {
-            entry: resolve(desktop, 'test/office-readonly-host-renderer.fixture.tsx'),
+            entry: previewActions
+              ? {
+                  renderer: resolve(desktop, 'test/office-readonly-host-renderer.fixture.tsx'),
+                  'preview-menu': resolve(desktop, 'src/native-preview-menu-main.tsx'),
+                }
+              : resolve(desktop, 'test/office-readonly-host-renderer.fixture.tsx'),
             formats: ['es'],
-            fileName: () => 'renderer.js',
+            fileName: (_format, name) => (previewActions ? `${name}.js` : 'renderer.js'),
             cssFileName: 'renderer',
           },
         },
       });
       await Bun.write(
         join(root, 'host.html'),
-        '<!doctype html><html data-platform="windows" data-theme="light"><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><style>body{margin:0}#root{height:100vh}</style><div id="root"></div><script type="module" src="renderer.js"></script>',
+        `<!doctype html><html data-platform="windows" data-theme="light"${previewActions ? ' data-preview-actions' : ''}${selectionSources ? ' data-selection-sources' : ''}><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><style>body{margin:0}#root{height:100vh}</style><div id="root"></div><script type="module" src="renderer.js"></script>`,
       );
+      if (previewActions)
+        await Bun.write(
+          join(root, 'preview-menu.html'),
+          '<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root"></div><script type="module" src="preview-menu.js"></script></html>',
+        );
       const electron = createRequire(resolve(import.meta.dir, '../../package.json'))(
         'electron',
       ) as string;
-      const child = spawn(electron, [join(root, 'fixture.cjs'), root], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: {
-          SystemRoot: process.env.SystemRoot,
-          WINDIR: process.env.WINDIR,
-          PATH: '',
-          TEMP: join(root, 'temp'),
-          TMP: join(root, 'temp'),
-          HOME: join(root, 'home'),
-          USERPROFILE: join(root, 'home'),
-          APPDATA: join(root, 'appdata'),
-          LOCALAPPDATA: join(root, 'localappdata'),
+      const child = spawn(
+        electron,
+        [
+          join(root, 'fixture.cjs'),
+          root,
+          ...(previewActions ? ['--preview-actions'] : []),
+          ...(selectionSources ? ['--selection-sources'] : []),
+        ],
+        {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            SystemRoot: process.env.SystemRoot,
+            WINDIR: process.env.WINDIR,
+            PATH: '',
+            TEMP: join(root, 'temp'),
+            TMP: join(root, 'temp'),
+            HOME: join(root, 'home'),
+            USERPROFILE: join(root, 'home'),
+            APPDATA: join(root, 'appdata'),
+            LOCALAPPDATA: join(root, 'localappdata'),
+          },
         },
-      });
+      );
       let failure: unknown,
         closed = false,
         unknown = false;
@@ -206,6 +246,25 @@ test.skipIf(process.platform !== 'win32')(
       expect(receipt.viewsDestroyed).toBe(true);
       expect(receipt.normalSandbox).toBe(true);
       expect(receipt.previewWasVisible).toBe(true);
+      if (selectionSources) {
+        expect(receipt.checks).toEqual([
+          'reply-path-excel-selection-cancel-submit-and-revocation',
+          'uploaded-excel-selection-preserves-the-exact-attachment',
+        ]);
+        passed = true;
+        return;
+      }
+      if (previewActions) {
+        expect(receipt.checks).toEqual([
+          'file-open-pill-and-native-application-icons',
+          'file-open-menu-overlay-cancel-and-focus',
+          'excel-corner-selection-request-button',
+          'file-open-action-from-binary-and-failure-recovery',
+          'shared-select-panel-scroll-and-keyboard',
+        ]);
+        passed = true;
+        return;
+      }
       expect(receipt.checks).toHaveLength(21);
       expect(receipt.checks).toContain('excel-scoped-zoom-input-and-ordinary-scroll');
       expect(receipt.checks).toContain('excel-narrow-fit-grid-stays-readable-and-stable');
@@ -228,5 +287,5 @@ test.skipIf(process.platform !== 'win32')(
       else console.error('office_readonly_host_retained', root);
     }
   },
-  65000,
+  90000,
 );

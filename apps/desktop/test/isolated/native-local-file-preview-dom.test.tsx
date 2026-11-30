@@ -3,7 +3,7 @@ import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
 
-test('local preview owns no write action; hide closes view, late reads cannot replace current state', async () => {
+test('local preview keeps the Open menu on unsupported files; hide retires the view', async () => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
   const keys = [
     'window',
@@ -91,14 +91,30 @@ test('local preview owns no write action; hide closes view, late reads cannot re
     );
   try {
     await show();
+    const toolbar = () => document.querySelector('.native-preview-toolbar');
+    expect(toolbar()?.getAttribute('title')).toBe('本地文件，原路径引用。PDF 只读预览。');
+    expect(toolbar()?.getAttribute('aria-description')).toBe('PDF 只读预览。');
     expect(document.querySelector('[aria-label="预览缩放"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="请求修改"]')).toBeNull();
     expect(document.querySelector('[aria-label="修改 Skill"]')).toBeNull();
     expect(document.querySelector('[aria-label="另存为"]')).toBeNull();
+    expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
     expect(requests.filter((r) => r.method === 'localPreview.open')).toHaveLength(1);
     await act(async () => root.render(null));
     expect(requests.filter((r) => r.method === 'outputs.preview.close')).toHaveLength(1);
     expect(requests.some((r) => r.method === 'localPreview.release')).toBe(false);
+    await act(async () =>
+      root.render(
+        <NativeLocalFilePreview
+          bridge={bridge}
+          generation={1}
+          target={{ ...target, handleId: 'uploaded', uploaded: true }}
+        />,
+      ),
+    );
+    expect(toolbar()?.getAttribute('title')).toBe('上传文件。PDF 只读预览。');
+    expect(toolbar()?.getAttribute('aria-description')).toBe('PDF 只读预览。');
+    await act(async () => root.render(null));
     checkFailed = true;
     await show();
     const opens = requests.filter((r) => r.method === 'localPreview.open').length;
@@ -111,7 +127,8 @@ test('local preview owns no write action; hide closes view, late reads cannot re
     checkFailed = false;
     failure = 'preview_format_unavailable';
     await show();
-    expect(document.body.textContent).toContain('二进制文件无法打开');
+    expect(document.body.textContent).toContain('暂不支持预览二进制文件');
+    expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
     await act(async () => root.render(null));
     failure = 'preview_text_encoding_unavailable';
     await show();
@@ -169,9 +186,8 @@ test('local preview owns no write action; hide closes view, late reads cannot re
       ),
     );
     expect(document.querySelector('[aria-label="预览缩放"]')).not.toBeNull();
-    expect(
-      document.querySelector('.native-excel-readonly,.native-preview-file-actions,textarea'),
-    ).toBeNull();
+    expect(document.querySelector('.native-excel-readonly,textarea')).toBeNull();
+    expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
     await act(async () => new Promise((done) => setTimeout(done, 300)));
     expect(document.querySelector('[aria-label="预览缩放"]')?.textContent).toBe('112%');
     expect(requests).toContainEqual(

@@ -14,6 +14,7 @@ import {
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { composeBrowserDraft, readBrowserAnnotations } from '../src/browser-annotation-content';
 import type { DesktopEditor } from '../src/file-changes-bridge';
+import { type FilePreviewCopyAction, filePreviewCopyActions } from '../src/file-preview-actions';
 import { type ImageZoomControl, validateImageZoom } from '../src/image-zoom';
 import { inputImageCount } from '../src/input-images-bridge';
 import {
@@ -57,13 +58,19 @@ import {
   isSkillMarketplaceUninstallSelection,
 } from '../src/skill-marketplace-contract';
 import { WORKSPACE_HISTORY_LIMIT, WORKSPACE_HISTORY_PAGE } from '../src/workspace-changes-bridge';
+import {
+  operateUploadedPreviewCopy,
+  type PreviewFileHost,
+  savePreviewOriginal,
+} from './file-preview-actions';
 import { LocalFilePreview } from './local-file-preview';
-import { LocalPreviewSubmissions, localPdfRequestContent } from './local-preview-submit';
+import { LocalPreviewSubmissions, localPreviewRequestContent } from './local-preview-submit';
 import { parseNativeMcpOperation, parseNativeUserMcpOperation } from './mcp-input';
 import type { nativeModelPreferences } from './model-preference';
 import type { NativeCaller } from './native-caller';
 import type { NativeRootWindow as BrowserWindow } from './native-root-window';
 import { officeInteractionControlScript } from './office-preview-interaction';
+import { canOpenOutputInApp } from './output-files';
 import type { NativeOutputPreview } from './output-preview';
 import { parseScheduledTaskSaveInput } from './scheduled-tasks';
 import { saveStartupDiagnosticReport } from './startup-report';
@@ -78,6 +85,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'localPreview.open': ['handleId', 'previewId', 'bounds'],
   'localPreview.release': ['handleId'],
   'localPreview.check': ['handleId'],
+  'localPreview.action': ['handleId', 'action'],
   'localPreview.interaction': ['handleId', 'previewId', 'consumeRequest'],
   'localPreview.request.result': ['handleId', 'previewId', 'requestId', 'outcome'],
   'localPreview.submit': ['handleId', 'previewId', 'requestId', 'sessionId', 'intent'],
@@ -101,6 +109,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'outputs.save': ['target'],
   'outputs.reveal': ['target'],
   'outputs.openInApp': ['target'],
+  'outputs.openWith': ['target', 'action'],
   'outputs.info': ['target'],
   'outputs.preview.open': ['target', 'bounds', 'previewId'],
   'outputs.preview.frame.ready': ['previewId'],
@@ -467,12 +476,19 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       'outputs.save',
       'outputs.reveal',
       'outputs.openInApp',
+      'outputs.openWith',
       'outputs.info',
       'outputs.pdf.page',
       'outputs.preview.open',
       'input.files.fromOutput',
     ].includes(method) &&
     !isOutputFileTarget(input.target)
+  )
+    throw Error('invalid_native_request');
+  if (
+    (method === 'outputs.openWith' || method === 'localPreview.action') &&
+    !filePreviewCopyActions.includes(input.action as FilePreviewCopyAction) &&
+    !(method === 'localPreview.action' && (input.action === 'save' || input.action === 'github'))
   )
     throw Error('invalid_native_request');
   if (
@@ -1915,7 +1931,7 @@ export function registerNativeIpc(options: {
   confirmProviderRemoval?: (summary: { label: string; modelCount: number }) => Promise<boolean>;
   openEditor?: (editor: DesktopEditor, path: string, line?: number) => Promise<void>;
   openEditorUrl?: (url: string) => Promise<void>;
-  outputFiles?: Parameters<NativeCaller['operateOutputCopy']>[1];
+  previewFiles?: PreviewFileHost;
   vscodeExecutable?: () => Promise<string>;
   desktopShell?: (
     caller: NativeCaller,
@@ -2052,11 +2068,56 @@ export function registerNativeIpc(options: {
         }
       }
       let value: NativeResult;
+      const checkSender = () => {
+        assertNativeSender(event, options.window(), options.rendererUrl);
+        options.assertRequestAllowed?.(request);
+      };
+      const pickSavePath = async (name: string) => {
+        const window = options.window();
+        if (!window) throw Error('native_window_unavailable');
+        const result = await (await import('electron')).dialog.showSaveDialog(window, {
+          defaultPath: name.replace(/[\\/]/g, '_'),
+        });
+        return result.canceled ? undefined : result.filePath;
+      };
       if (request.method === 'localPreview.check') {
         caller.checkOutputGeneration(request.generation);
         const file = localFiles.get(request.handleId);
         if (!file) throw Error('local_preview_released');
         file.check();
+        value = null;
+      } else if (request.method === 'localPreview.action') {
+        const host = options.previewFiles;
+        if (!host) throw Error('native_host_operation_unavailable');
+        const check = () => {
+          checkSender();
+          caller.checkOutputGeneration(request.generation);
+        };
+        check();
+        const file = localFiles.get(request.handleId);
+        if (!file) throw Error('local_preview_released');
+        const action = request.action;
+        if (action === 'save') {
+          await savePreviewOriginal(file, pickSavePath, check);
+        } else if (action === 'github') {
+          if (!(file instanceof LocalFilePreview)) throw Error('preview_github_unavailable');
+          const url = await file.withOriginal((path) => caller.githubPreviewUrl(path));
+          if (!url) throw Error('preview_github_unavailable');
+          await file.withOriginal(async () => {
+            check();
+            await host.openExternal(url);
+          });
+        } else {
+          if (action === 'default' && !canOpenOutputInApp(file.name))
+            throw Error('output_open_in_app_unsupported');
+          const perform = (path: string) =>
+            caller.openPreviewApplication(action, path, host, () => {
+              check();
+              file.check();
+            });
+          if (file instanceof LocalFilePreview) await file.withOriginal(perform);
+          else await operateUploadedPreviewCopy(file, host, perform);
+        }
         value = null;
       } else if (request.method === 'localPreview.release') {
         caller.checkOutputGeneration(request.generation);
@@ -2097,7 +2158,7 @@ export function registerNativeIpc(options: {
           id: request.previewId,
           generation: request.generation,
           localHandleId: file.id,
-          localPdfRequests: file instanceof LocalFilePreview,
+          localEditRequests: file instanceof LocalFilePreview || file.supportsEditRequests,
           bounds: request.bounds,
           window,
           check: () => {
@@ -2207,7 +2268,8 @@ export function registerNativeIpc(options: {
         const file = localFiles.get(request.handleId);
         if (!file || !preview) throw Error('local_preview_released');
         if (file instanceof NativeUploadedFilePreview) {
-          if (request.method !== 'localPreview.interaction') throw Error('local_preview_readonly');
+          if (request.method !== 'localPreview.interaction' && !file.supportsEditRequests)
+            throw Error('local_preview_readonly');
           file.check();
         } else {
           await file.verifyAccess();
@@ -2216,9 +2278,7 @@ export function registerNativeIpc(options: {
           request.previewId,
           request.generation,
           request.handleId,
-          file instanceof LocalFilePreview &&
-            request.method === 'localPreview.interaction' &&
-            request.consumeRequest !== false,
+          request.method === 'localPreview.interaction' && request.consumeRequest !== false,
         );
         if (request.method === 'localPreview.interaction') {
           value = { kind: 'localPreview.interaction', interaction };
@@ -2236,7 +2296,7 @@ export function registerNativeIpc(options: {
             !inline ||
             inline.requestId !== request.requestId ||
             inline.context.sourceHash !== interaction.sourceHash ||
-            inline.context.selection?.kind !== 'pdf'
+            !inline.context.selection
           )
             throw Error('local_preview_request_replaced');
           const scope = caller.messagePreviewScope(request.generation);
@@ -2245,7 +2305,6 @@ export function registerNativeIpc(options: {
             scope.storeId !== request.intent.expectedStoreId
           )
             throw Error('local_preview_replaced');
-          if (!(file instanceof LocalFilePreview)) throw Error('local_preview_readonly');
           const source = await file.reference(interaction.sourceHash);
           const selection = inline.context.selection;
           const frozen = JSON.stringify(inline);
@@ -2274,18 +2333,30 @@ export function registerNativeIpc(options: {
             ]),
             request.intent.commandId,
             async () => {
-              const image = await preview!.readLocalPdfSelectionImage(
-                request.previewId,
-                request.generation,
-                request.handleId,
-                source.sourceHash,
-                selection,
-              );
+              const image =
+                selection.kind === 'pdf'
+                  ? await preview!.readLocalPdfSelectionImage(
+                      request.previewId,
+                      request.generation,
+                      request.handleId,
+                      source.sourceHash,
+                      selection,
+                    )
+                  : undefined;
               return caller.submitLocalPreview(
                 request,
-                localPdfRequestContent(inline.prompt, source, inline.context, !!image),
+                localPreviewRequestContent(
+                  inline.prompt,
+                  {
+                    name: source.name,
+                    sourceHash: source.sourceHash,
+                    path: 'path' in source ? source.path : undefined,
+                  },
+                  selection,
+                  !!image,
+                ),
                 check,
-                image,
+                { image, upload: 'read' in source ? source : undefined },
               );
             },
           );
@@ -2325,8 +2396,6 @@ export function registerNativeIpc(options: {
         caller.checkOutputGeneration(request.generation);
         if (!preview) throw Error('preview_replaced');
         if (preview.isLocal(request.previewId, request.generation)) {
-          if (!['zoom', 'request-edit'].includes(request.control.kind))
-            throw Error('local_preview_readonly');
           await preview.control(request.previewId, request.generation, request.control);
           return { ok: true, value: null };
         }
@@ -2342,30 +2411,24 @@ export function registerNativeIpc(options: {
         caller.checkOutputGeneration(request.generation);
         preview?.bounds(request.previewId, request.bounds);
         value = null;
-      } else if (request.method === 'outputs.reveal' || request.method === 'outputs.openInApp') {
-        if (!options.outputFiles) throw Error('native_host_operation_unavailable');
-        await caller.operateOutputCopy(
-          request,
-          options.outputFiles,
-          request.method === 'outputs.reveal' ? 'reveal' : 'openInApp',
-          () => {
-            assertNativeSender(event, options.window(), options.rendererUrl);
-            options.assertRequestAllowed?.(request);
-          },
-        );
+      } else if (
+        request.method === 'outputs.reveal' ||
+        request.method === 'outputs.openInApp' ||
+        request.method === 'outputs.openWith'
+      ) {
+        const host = options.previewFiles;
+        if (!host) throw Error('native_host_operation_unavailable');
+        const action =
+          request.method === 'outputs.openWith'
+            ? request.action
+            : request.method === 'outputs.reveal'
+              ? 'reveal'
+              : 'default';
+        await caller.operateOutputCopy(request, host, action, checkSender);
         value = null;
       } else if (request.method === 'outputs.save') {
-        value = await caller.saveOutput(
-          request,
-          async (name) => {
-            const window = options.window();
-            if (!window) throw Error('native_window_unavailable');
-            const result = await (await import('electron')).dialog.showSaveDialog(window, {
-              defaultPath: name.replace(/[\\/]/g, '_'),
-            });
-            return result.canceled ? undefined : result.filePath;
-          },
-          () => assertNativeSender(event, options.window(), options.rendererUrl),
+        value = await caller.saveOutput(request, pickSavePath, () =>
+          assertNativeSender(event, options.window(), options.rendererUrl),
         );
       } else if (
         request.method === 'settings.general.shell.read' ||

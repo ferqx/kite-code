@@ -5542,7 +5542,7 @@ test('local PDF submit journals the Main selection image once without consuming 
         async () => {
           guards++;
         },
-        selectionImage,
+        { image: selectionImage },
       ),
     ).toMatchObject({ phase: 'unknown' });
     expect(guards).toBe(2);
@@ -5557,15 +5557,108 @@ test('local PDF submit journals the Main selection image once without consuming 
       before,
     );
     await expect(
-      caller.submitLocalPreview(
-        request,
-        'Main trusted original reference',
-        async () => {},
-        selectionImage,
-      ),
+      caller.submitLocalPreview(request, 'Main trusted original reference', async () => {}, {
+        image: selectionImage,
+      }),
     ).rejects.toThrow('caller_clear_unconfirmed');
     expect(sends).toBe(1);
     expect(uploads).toBe(1);
+  } finally {
+    await caller.close();
+  }
+});
+
+test('uploaded Office request prepares a fresh input from the verified attachment bytes', async () => {
+  const port = client();
+  const data = memoryPrivateData();
+  const bytes = Buffer.from('verified uploaded Office bytes');
+  const file = {
+    name: 'uploaded.xlsx',
+    uri: 'file:///fixture/uploaded.xlsx',
+    reference: {
+      id: 'input-file-for-edit',
+      storeId: 'store',
+      sessionId: 's',
+      subjectId: 'local-user',
+      scope: { kind: 'session' as const, id: 's' },
+      hash: 'a'.repeat(64),
+      size: String(bytes.length),
+      mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    },
+  };
+  let workingCopyPrepared = false;
+  let imported = false;
+  let sends = 0;
+  let checks = 0;
+  port.uploadInputFile = async (sessionId, input, content) => {
+    expect(sessionId).toBe('s');
+    expect(input).toMatchObject({
+      expectedStoreId: 'store',
+      name: file.name,
+      hash: file.reference.hash,
+    });
+    expect(input.id).toMatch(/^[0-9a-f]{64}$/);
+    expect(content).toEqual(bytes);
+    imported = true;
+    return file;
+  };
+  port.prepareWorkingInputs = async (input) => {
+    expect(imported).toBe(true);
+    expect(input).toEqual({
+      expectedStoreId: 'store',
+      targetSessionId: 's',
+      commandId: 'uploaded-edit',
+      files: [file],
+    });
+    workingCopyPrepared = true;
+    return { files: [file] };
+  };
+  port.startRun = async (_sessionId, input) => {
+    expect(workingCopyPrepared).toBe(true);
+    expect(checks).toBe(2);
+    expect(input.files).toEqual([file]);
+    expect(input.content).toBe('修改上传文件的 A1');
+    sends++;
+    throw new ClientError('network_error');
+  };
+  const caller = new NativeCaller(port, () => {}, data);
+  try {
+    const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+    await caller.invoke({ method: 'select', generation, sessionId: 's' });
+    const request = {
+      method: 'localPreview.submit' as const,
+      generation,
+      sessionId: 's',
+      handleId: 'handle',
+      previewId: 'preview',
+      requestId: 'request',
+      intent: {
+        kind: 'run.start' as const,
+        commandId: 'uploaded-edit',
+        expectedStoreId: 'store',
+        content: 'ignored',
+      },
+    };
+    expect(
+      await caller.submitLocalPreview(
+        request,
+        '修改上传文件的 A1',
+        async () => {
+          checks++;
+        },
+        {
+          upload: {
+            name: file.name,
+            mediaType: file.reference.mediaType,
+            size: file.reference.size,
+            sourceHash: file.reference.hash,
+            read: async () => bytes,
+          },
+        },
+      ),
+    ).toMatchObject({ phase: 'unknown' });
+    expect(sends).toBe(1);
+    expect(data.callers()[0]?.intent.request).toMatchObject({ files: [file] });
   } finally {
     await caller.close();
   }
@@ -5850,6 +5943,19 @@ test('desktop output operations hand off only verified copies and preserve earli
   const opened: string[] = [];
   let openFailure = false;
   const handlers = new Map<string, (event: IpcMainInvokeEvent, value: unknown) => unknown>();
+  const fileHost = {
+    downloadsDirectory: () => downloads,
+    showItemInFolder(path: string) {
+      expect(readFileSync(path)).toEqual(bytes);
+      revealed.push(path);
+    },
+    async openPath(path: string) {
+      expect(readFileSync(path)).toEqual(bytes);
+      if (openFailure) return 'no default application';
+      opened.push(path);
+      return '';
+    },
+  };
   const stop = registerNativeIpc({
     ipcMain: {
       handle(channel: string, handler: (event: IpcMainInvokeEvent, value: unknown) => unknown) {
@@ -5862,17 +5968,13 @@ test('desktop output operations hand off only verified copies and preserve earli
     window: () => (activeWindow ? auth.window : undefined),
     rendererUrl: auth.frame.url,
     caller: async () => caller,
-    outputFiles: {
-      downloadsDirectory: () => downloads,
-      showItemInFolder(path) {
-        expect(readFileSync(path)).toEqual(bytes);
-        revealed.push(path);
+    previewFiles: {
+      ...fileHost,
+      async openExternal() {
+        throw Error('unexpected_external_url');
       },
-      async openPath(path) {
-        expect(readFileSync(path)).toEqual(bytes);
-        if (openFailure) return 'no default application';
-        opened.push(path);
-        return '';
+      async vscodeExecutable() {
+        throw Error('unexpected_application_lookup');
       },
     },
   });
@@ -5883,8 +5985,10 @@ test('desktop output operations hand off only verified copies and preserve earli
     const reveal = () => handlers.get(nativeChannel)!(auth.event, request);
     const openInApp = () =>
       handlers.get(nativeChannel)!(auth.event, { ...request, method: 'outputs.openInApp' });
+    const fromPreview = (action: 'reveal' | 'default') =>
+      handlers.get(nativeChannel)!(auth.event, { ...request, method: 'outputs.openWith', action });
     const root = join(downloads, 'Kite Outputs');
-    expect(await reveal()).toEqual({ ok: true, value: null });
+    expect(await fromPreview('reveal')).toEqual({ ok: true, value: null });
     expect(revealed).toHaveLength(1);
     const first = revealed[0]!;
     expect(basename(first)).toBe(name);
@@ -5907,13 +6011,17 @@ test('desktop output operations hand off only verified copies and preserve earli
     openFailure = false;
     resolvedName = 'launcher.url';
     expect(await openInApp()).toEqual({ ok: false, code: 'output_open_in_app_unsupported' });
+    expect(await fromPreview('default')).toEqual({
+      ok: false,
+      code: 'output_open_in_app_unsupported',
+    });
     resolvedName = name;
     corrupt = true;
     expect(await reveal()).toEqual({ ok: false, code: 'output_file_integrity_failed' });
     expect(await openInApp()).toEqual({ ok: false, code: 'output_file_integrity_failed' });
     corrupt = false;
     replaceWindowAfterWrite = true;
-    expect(await reveal()).toEqual({ ok: false, code: 'native_sender_denied' });
+    expect(await fromPreview('reveal')).toEqual({ ok: false, code: 'native_sender_denied' });
     activeWindow = true;
     expect(await openInApp()).toEqual({ ok: false, code: 'native_sender_denied' });
     expect(revealed).toHaveLength(2);

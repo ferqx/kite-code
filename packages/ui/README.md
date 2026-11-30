@@ -26,6 +26,12 @@ Composer 的普通文件和图片附件可接收宿主提供的 `error`，在保
 - 按钮的内边距用来保留点击区、悬停底色和键盘焦点轮廓。用同方向的外边距补偿这部分留白。居中图标按钮按按钮与图标宽度差的一半计算补偿，例如回复下方的复制按钮。整行按钮将点击区和底色向两侧扩展相同的距离，例如会话摘要的变更行。
 - 容器有裁切时，为按钮外伸的部分和焦点轮廓预留可见空间。会话阅读列和长历史条目的裁切边界向外留 12px，用于容纳复制按钮和焦点环。验收覆盖窄窗、长列表和悬停／键盘聚焦，检查完整点击区、对齐和相邻操作间距。
 
+## 选择器浮层
+
+Select、DropdownMenu 和选择型 Popover 复用面板及基础选项样式。沿用桌面规范中的主题底色、边框、阴影、圆角和排版。Radix 提供锚点、可用尺寸和键盘语义。Select 的长列表在 Viewport 内滚动，弹层宽度根据触发器、选项和可用空间确定。菜单的勾选位按书写方向为文字留出空间。模型双栏分别滚动。页面侧可以指定所需的对齐、分组和宽度上限。 [共享样式](src/desktop/selection-popup.css) · [桌面规范](../../docs/handbook/clients/desktop/README.md#选择器浮层)
+
+Windows x64 的 Electron 隔离窗口核对了文件操作菜单和设置 Select 的主题及尺寸，并用键盘检查窄窗翻转、长列表滚动、跳过不可用项、取消和提交。Chromium 的 `session-shell-browser-runner.fixture.ts --composer-menu` 核对了 500 和 1440 px 下浅深主题中的模型、权限和附件面板，以及后台刷新过程中的可见性。使用设置模型夹具在 550 px 下打开含 60 个模型的管理面板，检查了深浅主题、搜索、列表滚动及 Escape 归焦后重开。 [窗口回归](../../apps/desktop/test/isolated/office-readonly-host.test.ts) · [会话浮层回归](../../apps/desktop/test/session-shell-browser-runner.fixture.ts) · [设置模型夹具](../../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)
+
 ## 输出文件展示
 
 桌面会话复用已提交的历史条目。共享 Conversation 按条目核对消息、终态与展开状态，接入的宿主补齐该条目的读取事实。最新回复变化只交接自动显示的复制与时间栏，旧条目的正文、工具与附件可复用原树。[Desktop 接入](../../apps/desktop/README.md#执行观察与操作准入)

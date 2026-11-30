@@ -14,7 +14,7 @@ type Identity = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctime
 const identity = (value: Identity) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':');
 type Authorize = (consume: (path: string) => Promise<void>) => Promise<void>;
-/** A revocable read capability, never an output delivery or write capability. */
+/** A revocable read capability for the original and byte-for-byte copies. */
 export class LocalFilePreview {
   readonly id = randomUUID();
   readonly name: string;
@@ -39,12 +39,25 @@ export class LocalFilePreview {
     this.mediaType = mediaType;
   }
   async verifyAccess() {
+    await this.withOriginal(async () => {});
     this.check();
+  }
+  async withOriginal<T>(perform: (path: string) => Promise<T>): Promise<T> {
+    this.check();
+    let result: { value: T } | undefined;
     await this.authorize(async (path) => {
       if (path !== this.path) throw Error('local_preview_changed');
       this.check();
+      result = { value: await perform(path) };
     });
-    this.check();
+    if (!result) throw Error('local_preview_unavailable');
+    return result.value;
+  }
+  assertSeparateDestination(destination: string) {
+    const source = statSync(this.path, { bigint: true });
+    const target = statSync(destination, { bigint: true, throwIfNoEntry: false });
+    if (target && source.dev === target.dev && source.ino === target.ino)
+      throw Error('preview_save_original');
   }
   async renderPdf(
     page: number,
@@ -79,17 +92,11 @@ export class LocalFilePreview {
       );
       try {
         const file = await handle.stat({ bigint: true });
-        if (!file.isFile() || file.size > BigInt(nativeImageDisplaySourceByteLimit))
-          throw Error('local_preview_unavailable');
+        if (!file.isFile()) throw Error('local_preview_unavailable');
         const header = Buffer.alloc(filePreviewHeaderBytes);
         const { bytesRead } = await handle.read(header, 0, header.length, 0);
         const mediaType =
           filePreviewHeaderType(header.subarray(0, bytesRead)) ?? 'application/octet-stream';
-        if (
-          !isNativeImageDisplayMediaType(mediaType) &&
-          file.size > BigInt(localPreviewSourceLimit)
-        )
-          throw Error('local_preview_unavailable');
         result = new LocalFilePreview(path, identity(file), mediaType, authorize, scope);
       } finally {
         await handle.close();
@@ -155,7 +162,7 @@ export class LocalFilePreview {
     if (sourceHash !== expectedHash) throw Error('local_preview_changed');
     return { path: this.path, name: this.name, sourceHash };
   }
-  async materialize(destination: string, signal?: AbortSignal) {
+  async materialize(destination: string, signal?: AbortSignal, exportOriginal = false) {
     this.check();
     signal?.throwIfAborted();
     let created = false;
@@ -169,6 +176,11 @@ export class LocalFilePreview {
         try {
           const stat = await source.stat({ bigint: true });
           if (identity(stat) !== this.baseline) throw Error('local_preview_changed');
+          const previewLimit = isNativeImageDisplayMediaType(this.mediaType)
+            ? nativeImageDisplaySourceByteLimit
+            : localPreviewSourceLimit;
+          if (!exportOriginal && stat.size > BigInt(previewLimit))
+            throw Error('preview_office_source_budget');
           const destinationFile = await open(destination, 'wx', 0o600);
           created = true;
           try {
@@ -201,6 +213,7 @@ export class LocalFilePreview {
               size: offset,
               sourceHash: hash.digest('hex'),
             };
+            if (exportOriginal) await destinationFile.sync();
           } finally {
             await destinationFile.close();
           }

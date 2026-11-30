@@ -89,6 +89,7 @@ export function NativeConnectionModels({
         </PopoverTrigger>
         {open && container && (
           <PopoverContent
+            variant="selection"
             className="connection-models-popover settings-models"
             aria-label={`${label} 的模型管理`}
             align="end"

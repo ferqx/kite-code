@@ -1,4 +1,5 @@
 import type { OutputFileSummary, OutputFilesPage, OutputFileTarget } from '@kite-ai/client';
+import type { FilePreviewAction, FilePreviewCopyAction } from './file-preview-actions';
 import type { ImageZoomControl, ImageZoomState } from './image-zoom';
 import type { InputRequest } from './input';
 
@@ -139,6 +140,12 @@ export type NativeOutputRequest =
     }
   | { method: 'localPreview.release' | 'localPreview.check'; generation: number; handleId: string }
   | {
+      method: 'localPreview.action';
+      generation: number;
+      handleId: string;
+      action: FilePreviewAction;
+    }
+  | {
       method: 'outputs.preview.frame.ready';
       generation: number;
       previewId: string;
@@ -200,6 +207,12 @@ export type NativeOutputRequest =
       method: 'outputs.save' | 'outputs.reveal' | 'outputs.openInApp' | 'outputs.info';
       generation: number;
       target: OutputFileTarget;
+    }
+  | {
+      method: 'outputs.openWith';
+      generation: number;
+      target: OutputFileTarget;
+      action: FilePreviewCopyAction;
     }
   | {
       method: 'outputs.preview.open';

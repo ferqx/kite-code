@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { type NativePreviewActions, NativePreviewFileActions } from './native-preview-file-actions';
 import type { PreviewMenuOption } from './native-preview-menu-bridge';
 import type { OfficeExcelSelectionView, OfficeSelection } from './output-files-bridge';
 import './native-office-toolbar.css';
@@ -144,6 +145,7 @@ export function NativePreviewToolbar(props: {
   editLabel?: string;
   onEdit?: () => void;
   onSave?: () => void;
+  actions?: NativePreviewActions;
 }) {
   return (
     <fieldset
@@ -160,7 +162,7 @@ export function NativePreviewToolbar(props: {
           {props.reading}
         </fieldset>
       )}
-      {(props.onEdit || props.onSave) && (
+      {(props.onEdit || props.onSave || props.actions) && (
         <fieldset className="native-preview-file-actions" aria-label="文件操作">
           {props.onEdit && (
             <Button
@@ -174,17 +176,25 @@ export function NativePreviewToolbar(props: {
               <PreviewIcon name="edit" />
             </Button>
           )}
-          {props.onSave && (
-            <Button
-              size="icon"
-              variant="outline"
-              className="rounded-full"
-              aria-label="另存为"
-              title="另存为"
-              onClick={props.onSave}
-            >
-              <PreviewIcon name="save" />
-            </Button>
+          {props.actions ? (
+            <NativePreviewFileActions
+              name={props.name}
+              actions={props.actions}
+              quickSave={props.onSave && <PreviewIcon name="save" />}
+            />
+          ) : (
+            props.onSave && (
+              <Button
+                size="icon"
+                variant="outline"
+                className="rounded-full"
+                aria-label="另存为"
+                title="另存为"
+                onClick={props.onSave}
+              >
+                <PreviewIcon name="save" />
+              </Button>
+            )
           )}
         </fieldset>
       )}
@@ -232,6 +242,7 @@ function selectedCell(excel?: ExcelContext) {
 export function NativeOfficeToolbar(props: {
   name: string;
   source: string;
+  pdf?: boolean;
   powerpoint: boolean;
   excel?: ExcelContext;
   ready: boolean;
@@ -240,6 +251,7 @@ export function NativeOfficeToolbar(props: {
   onZoom: (zoom: number | 'fit') => void;
   onPresentation: () => void;
   onSave?: () => void;
+  actions?: NativePreviewActions;
 }) {
   const cell = selectedCell(props.excel);
   const [expandedSerial, setExpandedSerial] = useState<number | null>(null);
@@ -263,7 +275,9 @@ export function NativeOfficeToolbar(props: {
     expandButton.current?.focus();
   };
   const playLabel = props.presentation ? '退出放映' : '放映';
-  const description = '只读预览，排版可能与 Office 不同；复杂 3D 与动画不受支持。';
+  const description = props.pdf
+    ? 'PDF 只读预览。'
+    : '只读预览，排版可能与 Office 不同；复杂 3D 与动画不受支持。';
   return (
     <>
       <NativePreviewToolbar
@@ -271,6 +285,7 @@ export function NativeOfficeToolbar(props: {
         description={description}
         title={`${props.source}。${description}`}
         onSave={props.onSave}
+        actions={props.actions}
         align={props.excel ? 'end' : undefined}
         reading={
           <>

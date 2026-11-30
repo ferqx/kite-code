@@ -190,10 +190,39 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
   });
   useLayoutEffect(() => {
     const element = viewport.current!;
+    let previousHeight = element.clientHeight;
     const resized = () => {
       const width = element.clientWidth;
       const height = element.clientHeight;
       const pixelRatio = devicePixelRatio;
+      // The host formula bar can shrink the grid just after a selection settles.
+      const selection = rangeRef.current;
+      if (
+        editable &&
+        height > columnHeader &&
+        height < previousHeight &&
+        selection &&
+        !drag.current &&
+        !request.current
+      ) {
+        const cell = element
+          .querySelector(
+            `.xlsx-cell[data-row="${selection.bottom}"][data-col="${selection.right}"]`,
+          )
+          ?.getBoundingClientRect();
+        const frame = element.getBoundingClientRect();
+        const previousBottom = frame.top + previousHeight;
+        const bottom = frame.top + height;
+        if (
+          cell &&
+          cell.left < frame.left + width &&
+          cell.right > frame.left + rowHeader &&
+          cell.top < previousBottom &&
+          cell.bottom > bottom
+        )
+          element.scrollTop += Math.min(cell.bottom, previousBottom) - bottom;
+      }
+      previousHeight = height;
       setBox((previous) =>
         previous.width === width && previous.height === height && previous.pixelRatio === pixelRatio
           ? previous
@@ -219,7 +248,7 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
       window.removeEventListener('resize', syncViewport);
       resolution.removeEventListener('change', resolutionChanged);
     };
-  }, []);
+  }, [editable]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Recalculate the cached axis measurements when their size estimates change.
   useLayoutEffect(() => {
     rowVirtual.measure();
@@ -363,16 +392,23 @@ function Preview({ workbook, editable }: { workbook: Workbook; editable: boolean
     const right = frame.left + viewport.current.clientWidth;
     const top = frame.top + headerHeight;
     const bottom = frame.top + viewport.current.clientHeight;
-    const outside =
-      hit.x + hit.width <= left || hit.x >= right || hit.y + hit.height <= top || hit.y >= bottom;
-    if (!outside && right - left >= 84) {
-      if (hit.x + hit.width + 90 <= right && Math.max(top, hit.y) + 30 <= bottom)
-        trigger = { left: hit.x + hit.width + 5, top: Math.max(top, hit.y) };
-      else if (hit.y + hit.height + 35 <= bottom)
-        trigger = {
-          left: Math.max(left, Math.min(hit.x, right - 84)),
-          top: hit.y + hit.height + 5,
-        };
+    const buttonWidth = 84;
+    const buttonHeight = 30;
+    const gap = 5;
+    const cellRight = hit.x + hit.width;
+    const cellBottom = hit.y + hit.height;
+    const outside = cellRight <= left || hit.x >= right || cellBottom <= top || hit.y >= bottom;
+    if (!outside && right - left >= buttonWidth && bottom - top >= buttonHeight) {
+      const alignedLeft = Math.max(left, Math.min(hit.x, right - buttonWidth));
+      const alignedTop = Math.max(top, Math.min(hit.y, bottom - buttonHeight));
+      if (cellRight + gap + buttonWidth <= right)
+        trigger = { left: cellRight + gap, top: alignedTop };
+      else if (cellBottom + gap + buttonHeight <= bottom)
+        trigger = { left: alignedLeft, top: cellBottom + gap };
+      else if (hit.y - gap - buttonHeight >= top)
+        trigger = { left: alignedLeft, top: hit.y - gap - buttonHeight };
+      else if (hit.x - gap - buttonWidth >= left)
+        trigger = { left: hit.x - gap - buttonWidth, top: alignedTop };
     }
   }
 
