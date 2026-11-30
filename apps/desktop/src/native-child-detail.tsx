@@ -26,6 +26,7 @@ export interface NativeChildDetailProps {
   bridge?: NativeBridge;
   imagePreviews?: NativeImagePreviews;
   generation: number;
+  clientStartedAt?: number;
   storeId: string;
   sessionId: string;
   executionId?: string;
@@ -45,6 +46,7 @@ export function NativeChildDetail({
   bridge,
   imagePreviews,
   generation,
+  clientStartedAt,
   storeId,
   sessionId,
   executionId,
@@ -125,6 +127,7 @@ export function NativeChildDetail({
             : undefined,
         storeId,
         sessionId,
+        clientStartedAt,
         traceTurns: true,
         fullReply: (message) => {
           const displayed = displayedReplies.get(message.id);
@@ -139,6 +142,7 @@ export function NativeChildDetail({
       messages,
       storeId,
       sessionId,
+      clientStartedAt,
       outputs,
       readingKey,
       displayedReplies,

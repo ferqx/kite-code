@@ -93,6 +93,7 @@ export function nativeModelConnections(
   storeId: string,
   sessionId: string,
   identity: (runId: string) => string,
+  showFailureNotice: (run: NativeRunFact) => boolean,
 ) {
   const models = executions.filter(
     (execution) =>
@@ -185,7 +186,9 @@ export function nativeModelConnections(
         execution.modelRetry?.maxAttempts === null
           ? `第 ${attempt} 次重连`
           : `第 ${attempt}/${maximumAttempts - 1} 次重连`,
-      ...(exhausted ? { modelConnectionFailure: readableFailure(execution) } : {}),
+      ...(exhausted && showFailureNotice(run)
+        ? { modelConnectionFailure: readableFailure(execution) }
+        : {}),
       settled: !pending && !stopping && !finishing,
       status: connected
         ? 'completed'

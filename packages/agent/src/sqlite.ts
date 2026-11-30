@@ -742,7 +742,11 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       }
       return page;
     },
-    async acquireSessionOwner(sessionId: string, instanceId: string): Promise<OwnerRef | null> {
+    async acquireSessionOwner(
+      sessionId: string,
+      instanceId: string,
+      ordinaryInputId?: string,
+    ): Promise<OwnerRef | null> {
       if (options.mode === 'readonly') throw new AgentError('read_only');
       const selectedSession = (await request('getSession', [sessionId])) as
         | import('./storage/types').SessionRecord
@@ -764,7 +768,11 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
         throw error;
       }
       try {
-        const owner = (await request('acquireSessionOwner', [sessionId, instanceId])) as OwnerRef;
+        const owner = (await request('acquireSessionOwner', [
+          sessionId,
+          instanceId,
+          ordinaryInputId,
+        ])) as OwnerRef;
         owners.set(sessionId, { owner, lock });
         return owner;
       } catch (error) {

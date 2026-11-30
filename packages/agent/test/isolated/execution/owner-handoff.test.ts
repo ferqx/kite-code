@@ -6,7 +6,7 @@ import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesyste
 import { createRuntime } from '../../../src';
 import { defineExtension, type Json } from '../../../src/extensions';
 import { openSqliteStore } from '../../../src/sqlite';
-import type { AgentError, OwnerRef } from '../../../src/storage/types';
+import type { OwnerRef } from '../../../src/storage/types';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -132,9 +132,10 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
       });
     const list = store.listAcceptedCommands.bind(store);
     const release = store.releaseSessionOwner.bind(store);
-    store.listAcceptedCommands = async (sessionId, limit) => {
-      const commands = await list(sessionId, limit);
-      if (sessionId !== 's' || commands.length || injected) return commands;
+    store.listAcceptedCommands = async (sessionId, limit, owner, ordinaryOnly) => {
+      const commands = await list(sessionId, limit, owner, ordinaryOnly);
+      if (sessionId !== 's' || scenario === 'unknown' || commands.length || injected)
+        return commands;
       if (!(await store.getView('s')).runs.some((run) => !run.isActive)) return commands;
       injected = true;
       // This real acceptance occurs after the old empty observation and before the release transaction.
@@ -145,22 +146,34 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
         subjectId: 'owner',
         request: { kind: 'run.start', content: 'precise newly accepted work' },
       });
-      if (scenario !== 'unknown') {
-        finishBackground();
-        const end = Date.now() + 5000;
-        while (
-          runtime
-            .getLifecycleState()
-            .reasons.some((reason) => ['background', 'execution', 'cleanup'].includes(reason))
-        ) {
-          if (Date.now() > end) throw new Error('owned background settlement not observed');
-          await Bun.sleep(10);
-        }
+      finishBackground();
+      const end = Date.now() + 5000;
+      while (
+        runtime
+          .getLifecycleState()
+          .reasons.some((reason) => ['background', 'execution', 'cleanup'].includes(reason))
+      ) {
+        if (Date.now() > end) throw new Error('owned background settlement not observed');
+        await Bun.sleep(10);
       }
       return commands;
     };
     store.releaseSessionOwner = async (owner) => {
       originalOwner ??= structuredClone(owner);
+      if (
+        scenario === 'unknown' &&
+        !injected &&
+        (await store.getView('s')).runs.some((run) => !run.isActive)
+      ) {
+        injected = true;
+        await store.acceptCommand({
+          expectedStoreId,
+          commandId: 'next',
+          sessionId: 's',
+          subjectId: 'owner',
+          request: { kind: 'run.start', content: 'precise newly accepted work' },
+        });
+      }
       const result = await release(owner);
       if (!result && injected) {
         denied = true;
@@ -213,20 +226,14 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
         expect(model.requests).toHaveLength(3);
         expect(denied).toBe(true);
       } else if (scenario === 'unknown') {
-        let failure: unknown;
-        try {
-          await runtime.waitForCommand('next', { timeoutMs: 5000 });
-        } catch (error) {
-          failure = error;
-        }
-        expect((failure as AgentError)?.code).toBe('session_recovery_required');
+        await runtime.waitForCommand('next', { timeoutMs: 5000 });
         expect(
           (await store.listExecutions('s')).filter(
             (execution) => execution.originCommandId === 'next',
           ),
-        ).toHaveLength(0);
-        expect((await store.getCommand('next'))?.status).toBe('accepted');
-        expect(model.requests).toHaveLength(2);
+        ).toHaveLength(1);
+        expect((await store.getCommand('next'))?.status).toBe('applied');
+        expect(model.requests).toHaveLength(3);
         expect(effects).toBe(1);
         expect(denied).toBe(true);
         const unknown = (await store.listExecutions('s')).find(
@@ -242,7 +249,7 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
         expect(feedback.content).toContain('actual unresolved fixture fact');
         expect(feedback.content).toContain('may have produced effects');
         const originalModels = (await store.listExecutions('s')).filter(
-          (execution) => execution.kind === 'model',
+          (execution) => execution.kind === 'model' && execution.originCommandId === 'first',
         );
         expect(originalModels).toHaveLength(2);
         expect(

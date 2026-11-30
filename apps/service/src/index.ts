@@ -1722,7 +1722,7 @@ export async function startService(options: ServiceOptions) {
       ...lifecycle.state(),
     });
   };
-  const beginShutdown = (mode: 'if_idle' | 'cancel') =>
+  const beginShutdown = (mode: 'if_idle' | 'cancel', desktopParentLost = false) =>
     lifecycle.begin(
       mode,
       () => {
@@ -1744,6 +1744,7 @@ export async function startService(options: ServiceOptions) {
         // Business resources have drained; unread transport output must not retain the process.
         await server.stop(true);
       },
+      desktopParentLost,
     );
   app.get('/v1/lifecycle', async (context) => context.json(await lifecycleView()));
   app.post('/v1/lifecycle/shutdown', async (context) => {
@@ -3036,8 +3037,8 @@ export async function startService(options: ServiceOptions) {
     endpoint,
     bootstrap,
     closedPromise: lifecycle.closedPromise,
-    close() {
-      const result = beginShutdown('cancel');
+    close({ desktopParentLost = false }: { desktopParentLost?: boolean } = {}) {
+      const result = beginShutdown('cancel', desktopParentLost);
       if (!result.accepted) throw Error('lifecycle_busy');
       return result.completion;
     },

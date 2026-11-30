@@ -172,6 +172,7 @@ const windowsAsset =
     : undefined);
 app.setName('kite-native');
 if (process.platform === 'win32') app.setAppUserModelId('dev.kite-code.native');
+const clientStartedAt = Date.now();
 let window: NativeRootWindow | undefined, caller: NativeCaller | undefined;
 let globalDialogOwner: ReturnType<typeof createNativeGlobalDialogHost> | undefined;
 let sessionSearchOwner: ReturnType<typeof createNativeSessionSearchHost> | undefined;
@@ -452,6 +453,7 @@ async function openCaller(): Promise<NativeCaller> {
           return result.name;
         },
       },
+      clientStartedAt,
     );
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
     caller.setScheduledTasks(scheduledTasks);

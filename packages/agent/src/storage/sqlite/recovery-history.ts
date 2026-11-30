@@ -19,18 +19,30 @@ function unavailable(): never {
   throw new AgentError('recovery_tool_history_unverifiable');
 }
 
-function recoveryToolHistory(db: SqliteOperations, tool: Row): RecoveryToolHistory | null {
+function recoveryToolHistory(
+  db: SqliteOperations,
+  tool: Row,
+  includeAttempted: boolean,
+): RecoveryToolHistory | null {
   if (
     tool.kind !== 'tool' ||
     tool.run_id === null ||
-    tool.state !== 'planned' ||
-    tool.dispatched !== 0n ||
+    (!(tool.state === 'planned' && tool.dispatched === 0n) &&
+      !(includeAttempted && ['dispatching', 'running'].includes(String(tool.state)))) ||
     tool.origin_store_id !== db.metadata().storeId
   )
     return null;
   const source = parse(tool.decision_source_json);
   if (source.kind !== 'model_decision') return null;
   if (typeof source.modelExecutionId !== 'string') return unavailable();
+  const messages = db.rows(
+    "SELECT * FROM message WHERE session_id=? AND run_id=? AND role='assistant' AND status='complete' AND json_array_length(json_extract(source_json,'$.sourceIds'))=1 AND json_extract(source_json,'$.sourceIds[0]')=? LIMIT 2",
+    tool.session_id!,
+    tool.run_id!,
+    source.modelExecutionId,
+  );
+  // A historical attempted tool with no saved assistant call has nothing to pair.
+  if (includeAttempted && tool.state !== 'planned' && messages.length === 0) return null;
   const model = db.row('SELECT * FROM execution WHERE id=?', source.modelExecutionId);
   const run = db.row('SELECT * FROM run WHERE id=?', tool.run_id!);
   if (
@@ -50,12 +62,6 @@ function recoveryToolHistory(db: SqliteOperations, tool: Row): RecoveryToolHisto
     run.origin_command_id !== tool.origin_command_id
   )
     return unavailable();
-  const messages = db.rows(
-    "SELECT * FROM message WHERE session_id=? AND run_id=? AND role='assistant' AND status='complete' AND json_array_length(json_extract(source_json,'$.sourceIds'))=1 AND json_extract(source_json,'$.sourceIds[0]')=? LIMIT 2",
-    tool.session_id!,
-    tool.run_id!,
-    model.id!,
-  );
   if (messages.length !== 1) return unavailable();
   const assistant = messages[0]!,
     value = parse(assistant.source_json),
@@ -147,6 +153,7 @@ export function partitionRecoveryHistory(
   db: SqliteOperations,
   rootSessionId: string,
   executions: Row[],
+  includeAttempted = false,
 ) {
   const stoppedBatches = reconciledStoppedModelHistories(db, rootSessionId);
   const stoppedByRun = new Map(stoppedBatches.map((batch) => [batch.runId, batch]));
@@ -164,23 +171,28 @@ export function partitionRecoveryHistory(
       if (source.kind === 'model_decision' && source.modelExecutionId === batch.executionId)
         continue;
     }
-    const history = recoveryToolHistory(db, tool);
+    const history = recoveryToolHistory(db, tool, includeAttempted);
     if (history) histories.push(history);
   }
   return { histories, stoppedBatches };
 }
 
-export function readUnstartedModelHistory(
+export function readReconciledInputHistory(
   db: SqliteOperations,
   input: { sessionId: string; expectedStoreId: string },
 ) {
   const tools = db.rows(
-    "SELECT * FROM execution WHERE root_session_id=? AND kind='tool' AND run_id IS NOT NULL AND state='planned' AND dispatched=0 AND origin_store_id=? ORDER BY id LIMIT 4097",
+    `SELECT e.* FROM execution e WHERE e.root_session_id=? AND e.kind='tool'
+       AND e.run_id IS NOT NULL AND e.origin_store_id=?
+       AND ((e.state='planned' AND e.dispatched=0) OR e.state IN('dispatching','running'))
+       AND NOT EXISTS(SELECT 1 FROM message m WHERE m.session_id=e.session_id AND m.run_id=e.run_id
+         AND m.role='tool' AND EXISTS(SELECT 1 FROM json_each(json_extract(m.source_json,'$.sourceIds')) ids WHERE ids.value=e.id))
+       ORDER BY e.id LIMIT 4097`,
     input.sessionId,
     input.expectedStoreId,
   );
   if (tools.length > 4096) throw new AgentError('recovery_too_large');
-  return partitionRecoveryHistory(db, input.sessionId, tools);
+  return partitionRecoveryHistory(db, input.sessionId, tools, true);
 }
 
 export function readRecoveryToolHistory(
@@ -212,7 +224,7 @@ export function readRecoveryToolHistory(
       throw new AgentError('permission_denied');
     if (String(root.owner_generation) !== input.expectedOwnerGeneration)
       throw new AgentError('owner_changed');
-    const result = withReconciledFrontier(db, input, () => readUnstartedModelHistory(db, input));
+    const result = withReconciledFrontier(db, input, () => readReconciledInputHistory(db, input));
     db.db.run('COMMIT');
     return result.histories;
   } catch (error) {

@@ -3,10 +3,10 @@ import type { AcceptCommandInput } from '../port';
 import { AgentError } from '../types';
 import { recordStoppedTools } from './cancel-operations';
 import type { SqliteOperations } from './operations';
-import { readUnstartedModelHistory, validateStoppedModelProofs } from './recovery-history';
+import { readReconciledInputHistory, validateStoppedModelProofs } from './recovery-history';
 import { withReconciledFrontier } from './session-reconciliation';
 
-/** A newly accepted ordinary task retires only a proven, effect-free old frontier. */
+/** New ordinary work retires the old resume boundary while preserving uncertain effects. */
 export function closeReconciledHistory(db: SqliteOperations, input: AcceptCommandInput): void {
   if (input.request.kind !== 'run.start' && input.request.kind !== 'input.follow_up') return;
   const saved = db.row(
@@ -16,19 +16,12 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
   if (!saved) return;
   const admission = input.reconciliationAdmission;
   const root = db.row('SELECT * FROM session WHERE id=?', input.sessionId);
-  if (
-    !admission ||
-    root?.owner_instance !== null ||
-    db.row(
-      "SELECT id FROM execution WHERE root_session_id=? AND state='outcome_unknown'",
-      input.sessionId,
-    )
-  )
+  if (!admission || root?.owner_instance !== null)
     throw new AgentError('session_recovery_required');
   const { histories, stoppedBatches } = withReconciledFrontier(
     db,
     { ...input, expectedOwnerGeneration: admission.expectedOwnerGeneration },
-    () => readUnstartedModelHistory(db, input),
+    () => readReconciledInputHistory(db, input),
   );
   const proofs = admission.toolHistoryProofs;
   if (
@@ -48,10 +41,12 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
   const stoppedByModel = validateStoppedModelProofs(stoppedBatches, admission.stoppedModelProofs);
   for (const history of histories) {
     const tool = db.row('SELECT * FROM execution WHERE id=?', history.executionId);
-    if (tool?.state !== 'cancelled') throw new AgentError('session_recovery_required');
+    if (tool?.state !== 'cancelled' && tool?.state !== 'outcome_unknown')
+      throw new AgentError('session_recovery_required');
     const result = JSON.parse(String(tool.result_json));
     if (
-      result.code !== 'owner_lost_before_dispatch' ||
+      result.code !==
+        (tool.state === 'cancelled' ? 'owner_lost_before_dispatch' : 'recovery_outcome_unknown') ||
       result.reconciliationCommandId !== saved.command_id
     )
       throw new AgentError('session_recovery_required');
@@ -59,7 +54,17 @@ export function closeReconciledHistory(db: SqliteOperations, input: AcceptComman
       history.sessionId,
       history.runId,
       {
-        content: canonicalJson(result),
+        content:
+          tool.state === 'outcome_unknown'
+            ? canonicalJson({
+                ...result,
+                outcome: 'outcome_unknown',
+                content:
+                  typeof result.content === 'string'
+                    ? result.content
+                    : 'The original tool outcome could not be confirmed after interruption. Verify the original effect before repeating the operation.',
+              })
+            : canonicalJson(result),
         toolCallId: history.callId,
         sourceIds: [history.executionId],
       },

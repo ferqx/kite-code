@@ -35,8 +35,15 @@ const scenario = live
       kind: 'live';
       prompts: Record<string, string>;
       responseTimeoutMs: number;
+      codex?: boolean;
+      model?: string;
+      reopenOnly?: boolean;
     })
   : undefined;
+const realCodex = scenario?.codex === true;
+const fullCrashCoverage = !live || realCodex;
+const reopenOnly = scenario?.reopenOnly === true;
+const disconnectSession = fullCrashCoverage ? '工具中断验证' : '断线验证';
 if (live) {
   assert.equal(scenario?.kind, 'live');
   assert.ok(Number.isSafeInteger(scenario.responseTimeoutMs) && scenario.responseTimeoutMs > 0);
@@ -102,6 +109,7 @@ type Probe = {
   active: boolean;
   allowDisconnected: boolean;
   allowSendUnknown: boolean;
+  allowedTurnFailure: string | null;
   sendUnknownNotices: number;
   scans: number;
   hits: unknown[];
@@ -222,6 +230,7 @@ async function launch() {
       HOME: home!,
       PATH: '/usr/bin:/bin',
       LANG: 'C.UTF-8',
+      ...(realCodex && process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
       ...(!live ? loopbackModelEnvironment(new URL(control!)) : {}),
     },
     timeout: 20000,
@@ -272,6 +281,7 @@ async function launch() {
         active: false,
         allowDisconnected: false,
         allowSendUnknown: false,
+        allowedTurnFailure: null,
         sendUnknownNotices: 0,
         scans: 0,
         hits: [],
@@ -305,13 +315,12 @@ async function launch() {
           hit({ time: performance.now(), unexpectedDialog: dialog.textContent });
         let disconnected = 0;
         for (const notice of document.querySelectorAll('[role="alert"],[role="status"]')) {
-          // A durably interrupted Turn keeps its own precise recovery warning visible.
-          const interruptedTurn =
-            notice.matches(
-              '.agent-turn[data-turn-status="aborted"] .turn-failure[aria-label="本轮执行已中断"]',
-            ) &&
-            notice.textContent?.trim() ===
-              '本轮执行已中断，未生成最终回复。请先核对本轮工具执行结果，再决定是否重新发送。';
+          const expectedTurnFailure =
+            notice.matches('.agent-turn .turn-failure') &&
+            notice.getAttribute('aria-label') === probe.allowedTurnFailure;
+          const terminalStatus =
+            notice.matches('.agent-turn .conversation-turn-terminal') &&
+            /^(本轮执行已中断|本轮异常结束|你已停止)$/.test(notice.textContent?.trim() ?? '');
           if (
             probe.allowDisconnected &&
             notice.matches('.session-header [role="status"]') &&
@@ -331,7 +340,8 @@ async function launch() {
             if (probe.sendUnknownNotices === 1) continue;
           }
           if (
-            !interruptedTurn &&
+            !expectedTurnFailure &&
+            !terminalStatus &&
             !notice.closest(
               `${allowed},.tool-activity,[data-tool-call-id],.response-status,.agent-turn-summary,.agent-turn-status-label`,
             ) &&
@@ -346,13 +356,16 @@ async function launch() {
           .filter(
             (element) =>
               !(element.matches('.message.assistant') && element.closest('.agent-turn')) &&
+              element.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) &&
               element.getBoundingClientRect().height > 0,
           )
           .map((element) => {
             const user = element.matches('.message.user');
             const body = user ? (element.querySelector('.typeset') ?? element) : element;
             const text = (
-              live && body instanceof HTMLElement ? body.innerText : (body.textContent ?? '')
+              live && body instanceof HTMLElement
+                ? body.innerText || (user ? (body.textContent ?? '') : '')
+                : (body.textContent ?? '')
             ).trim();
             return {
               role: user ? 'user' : 'agent',
@@ -494,7 +507,11 @@ async function send(page: Page, marker: string) {
   await page
     .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
     .fill(promptFor(marker));
-  await selectNativeFixtureModel(page, 'local');
+  await selectNativeFixtureModel(
+    page,
+    scenario?.model ?? 'local',
+    realCodex ? 'live-native' : 'local',
+  );
   await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
 }
 function original(facts: Facts, marker: string) {
@@ -507,20 +524,26 @@ function original(facts: Facts, marker: string) {
   assert.equal(runs.length, 1, `${marker} has one original Run`);
   return { command, run: runs[0]! };
 }
-function realHeld(facts: Facts, marker: string) {
+function realHeld(facts: Facts, marker: string, afterText = false) {
   const calls = facts.provider.calls.filter((call) => call.marker === marker);
   const held = calls.find(
     (call) =>
       call.phase === 'held' &&
       call.upstreamStatus === 200 &&
       (call.receivedBytes ?? 0) > 0 &&
-      call.forwardedBytes === 0,
+      (afterText ? (call.forwardedBytes ?? 0) > 0 : call.forwardedBytes === 0),
   );
   if (!held) return false;
   const { run } = original(facts, marker);
   return (
     run.is_active === 1 &&
     held.runId === run.id &&
+    (!afterText ||
+      facts.messages.some(
+        (message) =>
+          message.id === `partial_${held.executionId}` &&
+          Boolean(JSON.parse(message.source_json).content),
+      )) &&
     facts.executions.some(
       (execution) =>
         execution.id === held.executionId &&
@@ -539,7 +562,11 @@ function assertCompleted(facts: Facts, marker: string) {
   assert.equal(run.is_active, 0);
   const executions = facts.executions.filter((row) => row.run_id === run.id);
   if (live) assert.ok(executions.some((row) => row.kind === 'model'));
-  else assert.equal(executions.filter((row) => row.kind === 'model').length, 2);
+  else
+    assert.equal(
+      executions.filter((row) => row.kind === 'model').length,
+      ['ANOMALY_CRASH', 'ANOMALY_PARENT_CRASH'].includes(marker) ? 3 : 2,
+    );
   const tools = executions.filter((row) => row.kind === 'tool');
   assert.equal(tools.length, 1, `${marker} tool execution is not duplicated`);
   assert.equal(tools[0]!.adapter_id, 'files.write');
@@ -582,8 +609,8 @@ function assertCompleted(facts: Facts, marker: string) {
   } else
     assert.equal(
       facts.provider.counts[marker],
-      2,
-      `${marker} Provider has two expected steps only`,
+      ['ANOMALY_CRASH', 'ANOMALY_PARENT_CRASH'].includes(marker) ? 3 : 2,
+      `${marker} Provider has exactly the expected attempts`,
     );
   assert.equal(facts.effects[`${marker}.txt`], marker);
   const user = facts.messages.filter(
@@ -603,46 +630,6 @@ function assertCompleted(facts: Facts, marker: string) {
     runId: run.id,
     executionIds: executions.map((row) => row.id).sort(),
   };
-}
-function assertCrashUnreplayed(facts: Facts, before: Facts, crash: ReturnType<typeof original>) {
-  const current = original(facts, 'ANOMALY_CRASH');
-  assert.deepEqual(current.command, crash.command, 'original crash Command and digest unchanged');
-  assert.equal(current.run.id, crash.run.id);
-  assert.equal(current.run.status, 'interrupted');
-  assert.equal(current.run.is_active, 0);
-  assert.equal(
-    facts.provider.counts.ANOMALY_CRASH,
-    live ? before.provider.counts.ANOMALY_CRASH : 1,
-    'old Model never replayed',
-  );
-  if (live) {
-    const beforeCalls = before.provider.calls.filter((call) => call.marker === 'ANOMALY_CRASH');
-    const afterCalls = facts.provider.calls.filter((call) => call.marker === 'ANOMALY_CRASH');
-    assert.deepEqual(
-      afterCalls.map(({ runId, executionId, ordinal }) => ({ runId, executionId, ordinal })),
-      beforeCalls.map(({ runId, executionId, ordinal }) => ({ runId, executionId, ordinal })),
-      'old upstream request identities never change or grow',
-    );
-    assert.ok(
-      afterCalls.every(
-        (call) =>
-          (call.cancelled === true || call.cancelRequested === true) && call.forwardedBytes === 0,
-      ),
-      'the killed held response remains cancelled and never forwarded',
-    );
-  }
-  assert.equal(facts.effects['ANOMALY_CRASH.txt'], undefined, 'old tool never started');
-  assert.deepEqual(
-    facts.executions
-      .filter((row) => row.run_id === crash.run.id)
-      .map((row) => row.id)
-      .sort(),
-    before.executions
-      .filter((row) => row.run_id === crash.run.id)
-      .map((row) => row.id)
-      .sort(),
-    'no new Execution added to the old Run',
-  );
 }
 async function completed(page: Page, marker: string, expectedPosts = 1) {
   await until(async () => {
@@ -835,11 +822,158 @@ function businessIdentity(facts: Facts) {
     effects: facts.effects,
   };
 }
-mkdirSync(evidence!, { recursive: true });
-try {
+async function startInterruptedTool(page: Page) {
+  await select(page, '工具中断验证');
+  await send(page, 'ANOMALY_TOOL_CRASH');
+  await until(async () => {
+    const facts = await readFacts();
+    const command = facts.commands.find(
+      (row) => contentMarker(JSON.parse(row.request_json).content ?? '') === 'ANOMALY_TOOL_CRASH',
+    );
+    const run = facts.runs.find((row) => row.origin_command_id === command?.id);
+    return (
+      !!run?.is_active &&
+      facts.effects['ANOMALY_TOOL_CRASH.txt'] === 'ANOMALY_TOOL_CRASH\n' &&
+      facts.executions.some(
+        (row) =>
+          row.run_id === run.id &&
+          row.adapter_id === 'shell.execute' &&
+          ['dispatching', 'running'].includes(row.state),
+      )
+    );
+  }, 'real Shell side effect before its final receipt');
+}
+
+async function killPairedWindow() {
+  const app = application!;
+  const service = ownedService(app);
+  const main = app.process();
+  const exited = new Promise<void>((resolve) => main.once('exit', () => resolve()));
+  process.kill(service, 'SIGKILL');
+  noteOwnedProcess(ownedServices.get(main.pid!)?.identity, 'sigkill_sent');
+  main.kill('SIGKILL');
+  noteOwnedProcess(mainIdentities.get(main.pid!), 'sigkill_sent');
+  await exited;
+  assert.equal(main.signalCode, 'SIGKILL');
+  noteOwnedProcess(mainIdentities.get(main.pid!), 'exit_observed');
+  application = undefined;
+  await until(async () => {
+    try {
+      process.kill(service, 0);
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+      throw error;
+    }
+  }, 'killed paired Service exited');
+  noteOwnedProcess(ownedServices.get(main.pid!)?.identity, 'exit_observed');
+  return { mainPid: main.pid, servicePid: service };
+}
+
+async function reopenInterruptedTool(page: Page) {
+  await page.evaluate(() => {
+    window.__sessionAnomalyProbe!.allowedTurnFailure = '本轮执行已中断';
+  });
+  await select(page, '工具中断验证');
+  const toolCrash = original(await readFacts(), 'ANOMALY_TOOL_CRASH');
+  assert.equal(toolCrash.run.status, 'interrupted');
+  const preserved = (await readFacts()).executions.filter((row) => row.run_id === toolCrash.run.id);
+  assert.equal(
+    preserved.filter((row) => row.adapter_id === 'shell.execute' && row.state === 'outcome_unknown')
+      .length,
+    1,
+  );
+  const warning = page.locator(
+    '.agent-turn[data-turn-status="aborted"] .turn-failure[aria-label="本轮执行已中断"]',
+  );
+  await warning.waitFor({ state: 'visible' });
+  assert.equal(await warning.count(), 1);
+  assert.match(await warning.innerText(), /「运行命令」的执行结果待核实/);
+  await capture(page, '11-tool-outcome-unknown');
+  stage = 'tool_cold_reopen';
+  await close();
+  const beforeReopen = await readFacts(true);
+  page = await launch();
+  await select(page, '工具中断验证');
+  const history = await completed(page, 'ANOMALY_DISCONNECT_CONTINUE', 0);
+  assert.equal(
+    original(history.facts, 'ANOMALY_DISCONNECT_CONTINUE').run.session_id,
+    toolCrash.run.session_id,
+  );
+  const savedTurn = page.locator('.agent-turn[data-turn-status="completed"]').last();
+  const savedSummary = savedTurn.locator('button.agent-turn-summary');
+  if ((await savedSummary.getAttribute('aria-expanded')) === 'false') await savedSummary.click();
+  await savedTurn.locator('.conversation-trace').first().waitFor();
+  for (const trace of await savedTurn
+    .locator('.conversation-trace-trigger[aria-expanded="false"]')
+    .all())
+    await trace.click();
+  const savedTool = savedTurn.locator('.tool-activity').first();
+  await savedTool.waitFor();
+  const toolSummary = savedTool.locator('button[aria-expanded="false"]').first();
+  if (await toolSummary.count()) await toolSummary.click();
+  await savedTool.getByText('ANOMALY_DISCONNECT_CONTINUE.txt', { exact: false }).first().waitFor();
+  const interruptedTurn = page.locator('.agent-turn[data-turn-status="aborted"]');
+  await interruptedTurn.waitFor();
+  assert.equal(await interruptedTurn.locator('.turn-failure').count(), 0);
+  assert.deepEqual(businessIdentity(await readFacts()), businessIdentity(beforeReopen));
+  await capture(page, '11-cold-reopen-preserves-history');
+  await send(page, 'ANOMALY_TOOL_CRASH_CONTINUE');
+  const after = await completed(page, 'ANOMALY_TOOL_CRASH_CONTINUE');
+  assert.equal(
+    original(after.facts, 'ANOMALY_TOOL_CRASH_CONTINUE').run.session_id,
+    toolCrash.run.session_id,
+  );
+  assert.equal(after.facts.effects['ANOMALY_TOOL_CRASH.txt'], 'ANOMALY_TOOL_CRASH\n');
+  assert.equal(after.facts.provider.counts.ANOMALY_TOOL_CRASH, 1);
+  assert.deepEqual(
+    after.facts.executions.filter((row) => row.run_id === toolCrash.run.id),
+    preserved,
+  );
+  await page.locator('.agent-turn-final').last().scrollIntoViewIfNeeded();
+  await capture(page, '12-tool-new-message-completed');
+  return page;
+}
+
+async function verifyColdToolReceipt(page: Page) {
+  await select(page, '工具中断验证');
+  await completed(page, 'ANOMALY_TOOL_CRASH_CONTINUE', 0);
+  const reopenedTurn = page.locator('.agent-turn[data-turn-status="aborted"]');
+  await reopenedTurn.getByRole('button', { name: '工具执行', exact: true }).click();
+  const savedShell = reopenedTurn.locator('.shell-activity');
+  await savedShell.waitFor();
+  const shellSummary = savedShell.locator('button[aria-expanded="false"]').first();
+  if (await shellSummary.count()) await shellSummary.click();
+  await reopenedTurn.getByText('结果未知', { exact: true }).waitFor({ state: 'visible' });
+  assert.equal(await reopenedTurn.locator('.turn-failure').count(), 0);
+  await capture(page, '13-tool-warning-expired');
+}
+
+async function verifyReopenOnly() {
+  stage = 'save_history';
+  let page = await launch();
+  await select(page, '工具中断验证');
+  await send(page, 'ANOMALY_DISCONNECT_CONTINUE');
+  await completed(page, 'ANOMALY_DISCONNECT_CONTINUE');
+  await capture(page, '04-history-saved');
+  stage = 'paired_SIGKILL';
+  await startInterruptedTool(page);
+  await capture(page, '08-before-SIGKILL');
+  await killPairedWindow();
+  stage = 'show_new_interruption';
+  page = await reopenInterruptedTool(await launch());
+  stage = 'read_saved_unknown_receipt';
+  const before = await readFacts();
+  await close();
+  page = await launch();
+  await verifyColdToolReceipt(page);
+  assert.deepEqual(businessIdentity(await readFacts()), businessIdentity(before));
+}
+
+async function verifyAnomalies() {
   let page = await launch();
   stage = 'disconnect';
-  await select(page, '断线验证');
+  await select(page, disconnectSession);
   await send(page, 'ANOMALY_DISCONNECT');
   await until(async () => {
     const facts = await readFacts();
@@ -847,6 +981,7 @@ try {
       ? realHeld(facts, 'ANOMALY_DISCONNECT')
       : facts.provider.counts.ANOMALY_DISCONNECT === 1;
   }, 'original Model held');
+  const disconnectedRun = original(await readFacts(), 'ANOMALY_DISCONNECT').run;
   const liveService = ownedService(application!);
   const disconnected = page.locator('.session-header').getByRole('status').filter({
     hasText: disconnectedLabel,
@@ -868,7 +1003,7 @@ try {
   );
   await until(async () => {
     const facts = await readFacts();
-    return facts.runs.some((row) => row.session_id === 'disconnect' && row.status === 'completed');
+    return facts.runs.some((row) => row.id === disconnectedRun.id && row.status === 'completed');
   }, 'Service completes during outage');
   await wait(1500);
   process.kill(liveService, 0);
@@ -942,40 +1077,30 @@ try {
   await capture(page, '07-receipt-continued');
 
   stage = 'paired_SIGKILL';
+  if (fullCrashCoverage) await startInterruptedTool(page);
   await select(page, '强杀验证');
   await send(page, 'ANOMALY_CRASH');
   await until(async () => {
     const facts = await readFacts();
-    return live ? realHeld(facts, 'ANOMALY_CRASH') : facts.provider.counts.ANOMALY_CRASH === 1;
+    return live
+      ? realHeld(facts, 'ANOMALY_CRASH', realCodex)
+      : facts.provider.counts.ANOMALY_CRASH === 1 &&
+          facts.messages.some(
+            (row) =>
+              row.id.startsWith('partial_') &&
+              JSON.parse(row.source_json).content === 'BEFORE CRASH TEXT',
+          );
   }, 'crash Model held');
   await capture(page, '08-before-SIGKILL');
   const before = await readFacts();
   const originalCrash = original(before, 'ANOMALY_CRASH');
   assert.equal(originalCrash.run.is_active, 1);
-  assert.equal(before.effects['ANOMALY_CRASH.txt'], undefined);
+  assert.equal(before.effects['ANOMALY_CRASH.txt'], realCodex ? 'ANOMALY_CRASH' : undefined);
+  const heldModel = live
+    ? before.provider.calls.find((call) => call.marker === 'ANOMALY_CRASH' && call.phase === 'held')
+    : undefined;
   const killedNetwork = await readNativeAnomalyNetwork(application!);
-  const app = application!;
-  const service = ownedService(app);
-  const main = app.process();
-  const exited = new Promise<void>((resolve) => main.once('exit', () => resolve()));
-  process.kill(service, 'SIGKILL');
-  noteOwnedProcess(ownedServices.get(main.pid!)?.identity, 'sigkill_sent');
-  main.kill('SIGKILL');
-  noteOwnedProcess(mainIdentities.get(main.pid!), 'sigkill_sent');
-  await exited;
-  assert.equal(main.signalCode, 'SIGKILL');
-  noteOwnedProcess(mainIdentities.get(main.pid!), 'exit_observed');
-  application = undefined;
-  await until(async () => {
-    try {
-      process.kill(service, 0);
-      return false;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
-      throw error;
-    }
-  }, 'killed paired Service exited');
-  noteOwnedProcess(ownedServices.get(main.pid!)?.identity, 'exit_observed');
+  const { mainPid, servicePid } = await killPairedWindow();
   let coldKilled = await readFacts(true);
   assert.equal(
     coldKilled.provider.counts.ANOMALY_CRASH,
@@ -984,60 +1109,126 @@ try {
   if (live)
     await until(async () => {
       const old = (await readFacts(true)).provider.calls.filter(
-        (call) => call.marker === 'ANOMALY_CRASH',
+        (call) => call.executionId === heldModel?.executionId && call.marker === 'ANOMALY_CRASH',
       );
       return (
         old.length > 0 &&
         old.every(
           (call) =>
-            (call.cancelled === true || call.cancelRequested === true) && call.forwardedBytes === 0,
+            (call.cancelled === true || call.cancelRequested === true) &&
+            call.forwardedBytes === heldModel?.forwardedBytes,
         )
       );
-    }, 'real held upstream request cancelled without forwarding');
+    }, 'real held upstream response was cancelled without forwarding the gated remainder');
   if (live) coldKilled = await readFacts(true);
   writeFileSync(
     join(evidence!, 'killed-cold.json'),
-    JSON.stringify(
-      { mainPid: main.pid, servicePid: service, before, coldKilled, network: killedNetwork },
-      null,
-      2,
-    ),
+    JSON.stringify({ mainPid, servicePid, before, coldKilled, network: killedNetwork }, null, 2),
   );
   page = await launch();
   stage = 'cold_reopen_after_SIGKILL';
+  await until(async () => {
+    const facts = await readFacts();
+    return facts.runs.some((row) => row.id === originalCrash.run.id && row.status === 'completed');
+  }, 'original Run completed without opening or submitting its conversation');
   await select(page, '强杀验证');
-  await until(
-    async () =>
-      (await readFacts()).runs.some(
+  const resumed = await completed(page, 'ANOMALY_CRASH', 0);
+  assert.equal(resumed.identity.runId, originalCrash.run.id);
+  assert.deepEqual(original(resumed.facts, 'ANOMALY_CRASH').command, originalCrash.command);
+  const initialModel = before.executions.find(
+    (row) =>
+      row.run_id === originalCrash.run.id &&
+      row.kind === 'model' &&
+      (!heldModel || row.id === heldModel.executionId),
+  );
+  assert.ok(initialModel);
+  assert.equal(resumed.facts.executions.find((row) => row.id === initialModel.id)?.state, 'failed');
+  if (!live)
+    assert.ok(
+      resumed.facts.messages.some(
         (row) =>
-          row.id === originalCrash.run.id && row.status === 'interrupted' && row.is_active === 0,
+          row.id === `partial_${initialModel.id}` &&
+          JSON.parse(row.source_json).content === 'BEFORE CRASH TEXT',
       ),
-    'old Run durably interrupted',
-  );
-  const interruptedWarning = page.locator(
-    '.agent-turn[data-turn-status="aborted"] .turn-failure[aria-label="本轮执行已中断"]',
-  );
-  assert.equal(await interruptedWarning.count(), 1);
-  assert.equal(await interruptedWarning.isVisible(), true);
-  assert.equal(
-    (await interruptedWarning.innerText()).trim(),
-    '本轮执行已中断，未生成最终回复。请先核对本轮工具执行结果，再决定是否重新发送。',
-  );
-  const reopened = await readFacts();
-  assertCrashUnreplayed(reopened, before, originalCrash);
-  assert.equal(
-    (await readNativeAnomalyNetwork(application!)).requests.filter(
-      (row) => row.method === 'POST' && row.commandId === originalCrash.command.id,
-    ).length,
-    0,
-    'cold reopen never resubmits the interrupted Command',
-  );
-  await capture(page, '09-reopened-interrupted');
+    );
+  if (!live || realCodex) {
+    const fragment = page
+      .locator('.message.assistant')
+      .filter({ has: page.getByText('已中断的回复片段', { exact: true }) });
+    await fragment.getByText('已中断的回复片段', { exact: true }).waitFor();
+    assert.equal(await fragment.getByText('DONE ANOMALY_CRASH', { exact: true }).count(), 0);
+  }
+  await capture(page, '09-reopened-resumed');
   await send(page, 'ANOMALY_CRASH_CONTINUE');
   await completed(page, 'ANOMALY_CRASH_CONTINUE');
   await capture(page, '10-crash-continued');
+  if (fullCrashCoverage) {
+    page = await reopenInterruptedTool(page);
+
+    stage = 'desktop_parent_SIGKILL';
+    await select(page, '客户端崩溃验证');
+    await send(page, 'ANOMALY_PARENT_CRASH');
+    await until(async () => {
+      const facts = await readFacts();
+      return realCodex
+        ? realHeld(facts, 'ANOMALY_PARENT_CRASH')
+        : facts.provider.counts.ANOMALY_PARENT_CRASH === 1;
+    }, 'model awaits reply before Main-only SIGKILL');
+    const originalParentCrash = original(await readFacts(), 'ANOMALY_PARENT_CRASH');
+    const oldMain = application!.process();
+    const pairedService = ownedService(application!);
+    const mainExited = new Promise<void>((resolve) => oldMain.once('exit', () => resolve()));
+    oldMain.kill('SIGKILL');
+    noteOwnedProcess(mainIdentities.get(oldMain.pid!), 'sigkill_sent');
+    await mainExited;
+    noteOwnedProcess(mainIdentities.get(oldMain.pid!), 'exit_observed');
+    application = undefined;
+    await until(async () => {
+      try {
+        process.kill(pairedService, 0);
+        return false;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+        throw error;
+      }
+    }, 'Service drained after unexpected Desktop EOF');
+    noteOwnedProcess(ownedServices.get(oldMain.pid!)?.identity, 'exit_observed');
+    const drained = await readFacts(true);
+    assert.equal(original(drained, 'ANOMALY_PARENT_CRASH').run.is_active, 1);
+    page = await launch();
+    await page.getByText('客户端崩溃验证', { exact: true }).first().waitFor();
+    await until(
+      async () =>
+        (await readFacts()).runs.some(
+          (row) => row.id === originalParentCrash.run.id && row.status === 'completed',
+        ),
+      'startup resumes the original Run after Desktop-only SIGKILL',
+    );
+    await select(page, '客户端崩溃验证');
+    assert.equal(
+      (await completed(page, 'ANOMALY_PARENT_CRASH', 0)).identity.runId,
+      originalParentCrash.run.id,
+    );
+    await capture(page, '13-desktop-only-crash-resumed');
+    await verifyColdToolReceipt(page);
+  }
+  if (!live) {
+    stage = 'temporary_turn_failure';
+    await select(page, '回执验证');
+    await page.evaluate(() => {
+      window.__sessionAnomalyProbe!.allowedTurnFailure = '模型服务认证失败';
+    });
+    await send(page, 'ANOMALY_TEMP_FAILURE');
+    const notice = page.locator('.turn-failure[aria-label="模型服务认证失败"]');
+    await notice.waitFor({ state: 'visible' });
+    assert.equal(await notice.count(), 1);
+    assert.equal(original(await readFacts(), 'ANOMALY_TEMP_FAILURE').run.status, 'failed');
+    await capture(page, '13-current-client-failure-notice');
+    await select(page, '强杀验证');
+    await select(page, '回执验证');
+    await notice.waitFor({ state: 'visible' });
+  }
   const stable = await readFacts();
-  assertCrashUnreplayed(stable, before, originalCrash);
   for (const marker of [
     'ANOMALY_DISCONNECT',
     'ANOMALY_DISCONNECT_CONTINUE',
@@ -1052,14 +1243,24 @@ try {
   assert.deepEqual(businessIdentity(afterClose), businessIdentity(stable));
   page = await launch();
   stage = 'final_cold_read';
-  for (const title of ['断线验证', '强杀验证', '回执验证']) {
+  await page.evaluate(() => {
+    window.__sessionAnomalyProbe!.active = true;
+  });
+  for (const title of [disconnectSession, '强杀验证', '回执验证']) {
     await select(page, title);
     await probe(page);
   }
   if (live) await completed(page, 'ANOMALY_RECEIPT_CONTINUE', 0);
-  else await page.getByText('DONE ANOMALY_RECEIPT_CONTINUE', { exact: true }).waitFor();
+  else {
+    await page.getByText('DONE ANOMALY_RECEIPT_CONTINUE', { exact: true }).waitFor();
+    await page
+      .locator('.message.user')
+      .getByText('ANOMALY_TEMP_FAILURE', { exact: true })
+      .waitFor();
+    await page.locator('.agent-turn[data-turn-status="failed"]').waitFor();
+    assert.equal(await page.locator('.turn-failure[aria-label="模型服务认证失败"]').count(), 0);
+  }
   const final = await readFacts();
-  assertCrashUnreplayed(final, before, originalCrash);
   const originalCommandIds = new Set(businessIdentity(stable).commands.map((row) => row.id));
   assert.equal(
     (await readNativeAnomalyNetwork(application!)).requests.filter(
@@ -1073,7 +1274,35 @@ try {
     businessIdentity(stable),
     'cold reading changes no original work, model calls or effects',
   );
-  await capture(page, '11-final-cold-read');
+  await capture(page, '14-final-cold-read');
+  if (fullCrashCoverage) {
+    stage = 'intentional_exit';
+    await select(page, '客户端崩溃验证');
+    await send(page, 'ANOMALY_QUIT');
+    await until(async () => {
+      const facts = await readFacts();
+      return realCodex ? realHeld(facts, 'ANOMALY_QUIT') : facts.provider.counts.ANOMALY_QUIT === 1;
+    }, 'live Run before deliberate quit');
+    const quittingRun = original(await readFacts(), 'ANOMALY_QUIT').run;
+    await close();
+    const cancelled = original(await readFacts(true), 'ANOMALY_QUIT').run;
+    assert.equal(cancelled.id, quittingRun.id);
+    assert.equal(cancelled.status, 'cancelled');
+    page = await launch();
+    await select(page, '客户端崩溃验证');
+    const afterQuit = await readFacts();
+    assert.equal(afterQuit.provider.counts.ANOMALY_QUIT, 1);
+    assert.deepEqual(original(afterQuit, 'ANOMALY_QUIT').run, cancelled);
+    await page.locator('.agent-turn[data-turn-status="aborted"]').waitFor();
+    assert.equal(await page.locator('.turn-failure[aria-label="Kite 服务已退出"]').count(), 0);
+    await capture(page, '15-deliberate-quit-remains-cancelled');
+  }
+}
+
+mkdirSync(evidence!, { recursive: true });
+try {
+  if (reopenOnly) await verifyReopenOnly();
+  else await verifyAnomalies();
   await close();
   assert.deepEqual(rendererErrors, [], 'no renderer exception throughout the real window process');
   for (let recordedBoot = 1; recordedBoot <= boot; recordedBoot++)
@@ -1092,13 +1321,27 @@ try {
         sourceCommit: JSON.parse(readFileSync(join(evidence!, 'metadata.json'), 'utf8'))
           .sourceCommit,
         sourceFiles: JSON.parse(readFileSync(join(evidence!, 'metadata.json'), 'utf8')).sourceFiles,
-        scenarios: [
-          'Main-Service physical disconnect and automatic reconnect',
-          'physical POST receipt loss and original-ID automatic GET',
-          'active Model with owned Service/Main SIGKILL and cold reopen',
-        ],
-        completedInputs: 5,
-        interruptedInputs: 1,
+        scenarios: reopenOnly
+          ? [
+              'interrupted Shell warning expires after normal quit and cold launch, preserved tool receipt and history stay readable, new input completes in the same session',
+            ]
+          : [
+              'Main-Service physical disconnect and automatic reconnect',
+              'physical POST receipt loss and original-ID automatic GET',
+              'active Model with owned Service/Main SIGKILL and automatic same-Run recovery at startup',
+              ...(fullCrashCoverage
+                ? [
+                    'dispatched Shell with owned Service/Main SIGKILL, normal quit and cold launch remove the warning while preserving history and earlier tool results, then a new input completes in the same session',
+                    'owned Main SIGKILL with paired Service EOF drain and startup same-Run recovery',
+                    'deliberate quit cancels the original active Run and cold launch retains the status without the old warning',
+                  ]
+                : []),
+              ...(!live
+                ? ['model failure notice survives session switches and expires on cold launch']
+                : []),
+            ],
+        completedInputs: reopenOnly ? 2 : fullCrashCoverage ? 8 : 6,
+        interruptedInputs: fullCrashCoverage ? 1 : 0,
         snapshots: snapshots.length,
         noExtraAnomalyUI: true,
         observedCausalMessageOrder: true,

@@ -630,15 +630,21 @@ KITE_RUN_LIVE_TASK_QUALITY=1 bun tests/e2e/live/model/agent-task-quality-present
 
 ## 普通桌面会话异常
 
-[整窗口 runner](session-anomalies-native-window.live.ts)在 macOS 从当前源码构建普通 Native Main／preload／renderer 和配套 Service，固定 `testDiagnostics:false`，读取已配置默认模型、协议与 preset，凭据仅在进程内解析。隔离 HOME／Profile／Workspace 与明确 `files.write@2` 权限不改变用户配置。真实 Provider 请求及响应原样转发，不替换工具调用或回复；每轮最多 20 次实际 HTTP、600 秒，单请求 60 秒，输出最多 4096 token，无外围重试或换模型。
+[整窗口 runner](session-anomalies-native-window.live.ts)在 macOS 从当前源码构建普通 Native Main／preload／renderer 和配套 Service，固定 `testDiagnostics:false`。隔离 HOME／Profile／Workspace。冻结一条有界真实模型通道，每轮最多 20 次实际 HTTP 和 600 秒，单请求 60 秒。默认配置读取当前模型与协议，输出上限为 4096 token。显式 Codex 模式复用现有本机登录，严格核对每次正式请求的模型和推理设置，沿该通道不配置输出 token 上限。隔离制品的回环故障门接收请求正文，账户和令牌头由真正的 Codex 绑定向官方端发送。转发窗口内的编码响应不被替换。
 
 ```bash
-bun tests/e2e/live/model/session-anomalies-native-window.live.ts --output=/absolute/owned-directory/report.json --checkpoint=/absolute/owned-directory/checkpoints
+bun tests/e2e/live/model/session-anomalies-native-window.live.ts --provider=codex --model=gpt-6-luna --reasoning-effort=medium --output=/absolute/owned-directory/report.json
 ```
 
-故障由外部 driver 注入 Main→Service 的实际 socket：断开并恢复连接；原 POST 收到 202 和正文数据后丢回执；原 Model 已派发且收到真实 200／首块响应、尚未向 Service 转发正文时，对所属 Main／Service 执行 SIGKILL。最后正常退出再冷开三个会话。响应 gate 证明真实响应交付边界，不证明远端仍在计算。逐段核原 Command／Run／Execution、请求 digest、原 ID 查询、五份实际文件、原中断任务零工具、后续输入与冷读零重放，以及每次 Main／Service 的出生身份和实际退出。
+窗口验证包含实际 socket 断开并恢复、原 POST 收到 202 后丢失回执、以及真实模型输送时强杀所属进程。Codex 模式实际落盘一段正文后扣住后续字节，强杀 Main／Service，证明已完成的文件操作保留、原 Run 自动完成与回复片段分开展示。Shell 中断场景先在同一会话保存一轮成功的文件工具结果。看到中断提示后正常退出再重开，先核旧卡片消失、原回复和工具结果可读，再在原会话新发一条消息并等回复。后续启动再核原 Shell 的「结果未知」回执。另核只强杀 Main 的 Service 清理与续跑，以及普通关闭保持取消。每次运行保留模型请求身份、原 Run 与效果次数，核对 Message 因果位置和原进程出生身份。故障控制证明本地响应交付边界。
 
-`--checkpoint` 为可选的外部人工观察暂停：查看证据目录的 `checkpoint.json`、对应 PNG、DOM 顺序轨迹及阶段事实后，在指定目录创建 `<name>.continue`。01 和 08 阶段持有实际 HTTP 响应，观察须在原 60 秒请求期限内完成，不延长产品超时。driver 同时记录窗口连续帧和 DOM Mutation／动画帧观察，检查消息因果位置及会话外异常文案；最终通过不能覆盖过程中发现的异常。报告或 workspace 已存在会拒绝，失败证据保持；该制品不是普通客户端的调试开关。本机执行结果与此前真实失败归[Desktop owner](../../../../apps/desktop/README.md#普通客户端与测试诊断)，不赋其他模型、平台或安装版资格。
+在上述 Codex 命令中加 `--reopen-only` 可单独复验 Shell 中断提示、正常退出后重开、原会话历史和工具结果，以及新消息是否收到回复。
+
+`--checkpoint` 为可选人工暂停。证据目录的 `checkpoint.json`、对应 PNG、DOM 顺序及阶段事实保持可读，在指定目录创建 `<name>.continue` 后继续。持有真实 HTTP 响应的阶段仍受原单请求时限约束。输出或 workspace 已存在时使用新的证据路径；失败证据保留。适用范围为当前 macOS 隔离 Native 制品和所选模型。
+
+2026-11-30，macOS 实窗以 Codex `gpt-6-luna`／`medium` 完整通过六项，实际 20 次请求均 HTTP 200，五次启动、15 个观察阶段与 541 帧。已落盘的回复片段保持在原轮次，续跑复用旧文件回执；Shell 文件只追加一次，旧 Tool／Job 保结果待核实，新消息在同一会话完成。初跑以 19 次实际请求完成核心恢复场景，冷读时探针误把加载遮罩内未显示的 DOM 行计为可见；截图确认该帧只显示加载指示。复跑逐帧按可见状态取样，零因果顺序或额外异常提示命中，原测试进程已清理。证据为本机 `dist/acceptance/codex-luna-medium-session-recovery-TIxhHV/`。
+
+2026-11-30，使用相同提供商、模型与思考程度定向复验临时中断提示，四次启动、6 个检查点和 188 帧，5 次实际请求均为 HTTP 200。Shell 中断首次启动时显示提醒，正常退出再重开后旧卡片消失，旧回复与文件差异可读。新消息在原会话收到完整回复，继续冷读仍可展开原 Shell 的「结果未知」回执，文件效果只追加一次。未捕获重复消息、旧提示重现或因果顺序异常，八个登记进程均已退出。证据为本机 `dist/acceptance/codex-luna-medium-cold-reopen-focused-xw947bl_/report.json`。
 
 ## 本地图片读取
 

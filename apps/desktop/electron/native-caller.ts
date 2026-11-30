@@ -290,6 +290,7 @@ export class NativeCaller {
   private initialAdmission: (() => boolean) | undefined;
   private readonly processes: NativeProcessOwner;
   private readonly nextGeneration: () => number;
+  private readonly clientStartedAt?: number;
   private initialSelectionHint: Readonly<{ storeId: string; sessionId: string }> | undefined;
   constructor(
     client: AgentClient,
@@ -304,7 +305,9 @@ export class NativeCaller {
     localFileReferences = false,
     workspaceNamePreferences?: ReturnType<typeof nativeDisplayPreferences<string>>,
     agentPlugins?: NativeAgentPluginPorts,
+    clientStartedAt?: number,
   ) {
+    this.clientStartedAt = clientStartedAt;
     this.workspaceNamePreferences = workspaceNamePreferences;
     this.localFileReferences = localFileReferences;
     this.referenceProtectedRoots = protectedRoots;
@@ -2045,6 +2048,7 @@ export class NativeCaller {
         : undefined;
     return {
       generation: this.generation,
+      clientStartedAt: this.clientStartedAt,
       localFileReferences: this.localFileReferences,
       pendingAttachmentDrafts: !!this.privateData?.attachments,
       environmentRevision: this.environmentRevision,

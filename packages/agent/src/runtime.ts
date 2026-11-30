@@ -670,6 +670,8 @@ export interface RuntimeLifecycleState {
 export interface RuntimeShutdownOptions {
   /** Trusted host seals its remaining read/control admission and drains resource users here. */
   readonly beforeResourceClose?: () => Promise<void>;
+  /** Unexpected loss of the paired Desktop parent preserves cold-resumable work. */
+  readonly desktopParentLost?: boolean;
 }
 export type RuntimeShutdownResult =
   | { readonly accepted: false; readonly state: RuntimeLifecycleState }
@@ -747,6 +749,7 @@ export class AgentRuntime {
       owner: OwnerRef;
       controller: AbortController;
       subjectId: string;
+      resumableRun?: true;
     }
   >();
   private readonly activeExecutions = new Map<
@@ -781,6 +784,7 @@ export class AgentRuntime {
   >();
   private readonly wakeups = new Set<string>();
   private readonly pendingSessions = new Set<string>();
+  private startupRecovery?: Promise<void>;
   private readonly dispatchFailures = new Map<string, { code: string; instanceId: string }>();
   private readonly ownerReleaseFailures = new Map<string, { owner: OwnerRef; error: unknown }>();
   private readonly nextDispatchPoll = new Map<string, number>();
@@ -1256,7 +1260,8 @@ export class AgentRuntime {
       [...this.deferredReports.keys()].map((id) => this.reportBindings.get(id)?.binding),
     );
     if (this.admissions) reasons.push('admission');
-    if (this.tasks.size || this.pendingSessions.size || this.wakeups.size) reasons.push('dispatch');
+    if (this.tasks.size || this.pendingSessions.size || this.wakeups.size || this.startupRecovery)
+      reasons.push('dispatch');
     if (
       this.active.size ||
       this.activeExecutions.size ||
@@ -1292,13 +1297,17 @@ export class AgentRuntime {
     // No await between actual local owner facts and sealing all new work admission.
     this.closing = true;
     this.lifecycleState = 'draining';
+    if (options.desktopParentLost) {
+      for (const live of this.active.values())
+        if (live.resumableRun) live.controller.abort(new AgentError('desktop_parent_lost'));
+    }
     for (const preparation of this.reportRecoveryPreparations)
       preparation.abort(new AgentError('runtime_draining'));
     for (const controller of this.jobReconcileControllers.values())
       controller.abort(new AgentError('runtime_draining'));
     for (const controller of this.runResumeControllers.values())
       controller.abort(new AgentError('runtime_draining'));
-    this.closeTask = this.drain({ beforeResourceClose: options.beforeResourceClose }).then(
+    this.closeTask = this.drain(options).then(
       () => {
         this.lifecycleState = 'closed';
       },
@@ -3154,6 +3163,9 @@ export class AgentRuntime {
       controller,
       subjectId: command.subjectId,
       ...(runId ? { runId } : {}),
+      ...(runId && ['run.start', 'input.follow_up', 'child.start'].includes(command.kind)
+        ? { resumableRun: true as const }
+        : {}),
     });
     this.controlObservation.markDirty();
     this.watchControls();
@@ -5372,8 +5384,121 @@ export class AgentRuntime {
   queryExtension(input: Parameters<ExtensionHost['query']>[0]) {
     return this.extensionHost.query(input);
   }
-  reconcileSession(input: Parameters<Store['reconcileSession']>[0]) {
-    return this.options.store.reconcileSession(input);
+  /** Trusted desktop startup, independent of the selected view and ordinary history reads. */
+  startDesktopRecovery(subjectId: string): void {
+    if (this.closing || this.startupRecovery) return;
+    this.startupRecovery = this.recoverDesktopWork(subjectId).finally(() => {
+      this.startupRecovery = undefined;
+    });
+    void this.startupRecovery.catch(() => {});
+  }
+  private async recoverDesktopWork(subjectId: string): Promise<void> {
+    const { storeId: expectedStoreId } = await this.options.store.getMetadata();
+    const stableId = (kind: string, ...identity: string[]) =>
+      `desktop-startup-${kind}-${createHash('sha256')
+        .update(canonicalJson([expectedStoreId, subjectId, ...identity]))
+        .digest('hex')}`;
+    type Target = Awaited<ReturnType<Store['listStartupRecoveryTargets']>>[number];
+    const waiting = new Map<string, Target>();
+    const recover = async (target: Target) => {
+      const { sessionId, runId } = target;
+      const identity = { expectedStoreId, subjectId, sessionId };
+      let generation = target.ownerGeneration;
+      // Retain this startup's exact Run while the previous Service drains. Never
+      // adopt a replacement Run from a later input during the same startup.
+      if (runId) {
+        const run = await this.options.store.getRun(runId);
+        if (!run || (!run.isActive && run.reason !== 'owner_lost')) return;
+      }
+      for (let attempt = 0; !this.closing; attempt++) {
+        try {
+          const [pending] = await this.options.store.listAcceptedCommands(
+            sessionId,
+            1,
+            undefined,
+            true,
+          );
+          if (!runId && !pending) return;
+          const result = await this.reconcileSession({
+            ...identity,
+            expectedOwnerGeneration: generation,
+            commandId: stableId('reconcile', sessionId, generation),
+          });
+          if (result.outcome === 'owner_held') {
+            waiting.set(sessionId, { ...target, ownerGeneration: generation });
+            return;
+          }
+          if (pending || !runId || this.closing) return;
+          const resumeGeneration = result.report?.generation ?? generation;
+          await this.resumeRun({
+            ...identity,
+            runId,
+            expectedOwnerGeneration: resumeGeneration,
+            commandId: stableId('resume', sessionId, runId, resumeGeneration),
+          });
+          return;
+        } catch (error) {
+          if (
+            error instanceof AgentError &&
+            ['owner_busy', 'run_resume_busy'].includes(error.code)
+          ) {
+            waiting.set(sessionId, { ...target, ownerGeneration: generation });
+            return;
+          }
+          // Native activation can close the same abandoned frontier first.
+          if (!(error instanceof AgentError) || error.code !== 'owner_changed' || attempt >= 2)
+            throw error;
+          const session = await this.options.store.getSession(sessionId);
+          if (!session || session.ownerGeneration === generation) throw error;
+          generation = session.ownerGeneration;
+        }
+      }
+    };
+    let afterId = '';
+    while (!this.closing) {
+      const targets = await this.options.store.listStartupRecoveryTargets({
+        expectedStoreId,
+        subjectId,
+        afterId,
+        limit: 8,
+      });
+      if (!targets.length) break;
+      await Promise.allSettled(targets.map(recover));
+      afterId = targets.at(-1)!.sessionId;
+    }
+    while (!this.closing && waiting.size) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 500));
+      if (this.closing) break;
+      const targets = [...waiting.values()];
+      waiting.clear();
+      for (let offset = 0; offset < targets.length && !this.closing; offset += 8)
+        await Promise.allSettled(targets.slice(offset, offset + 8).map(recover));
+    }
+  }
+  async reconcileSession(input: Parameters<Store['reconcileSession']>[0]) {
+    const result = await this.options.store.reconcileSession(input);
+    if (result.outcome === 'owner_held' || this.closing) return result;
+    const [pending] = await this.options.store.listAcceptedCommands(
+      input.sessionId,
+      1,
+      undefined,
+      true,
+    );
+    if (pending?.originStoreId === input.expectedStoreId && pending.subjectId === input.subjectId) {
+      try {
+        await this.submitCommand({
+          expectedStoreId: pending.originStoreId,
+          sessionId: pending.sessionId,
+          subjectId: pending.subjectId,
+          commandId: pending.id,
+          request: pending.request as AcceptCommandInput['request'],
+        });
+      } catch (error) {
+        // History remains readable if the original input cannot yet acquire a safe boundary.
+        this.stopDispatchPolling(input.sessionId, error);
+      }
+    }
+    return result;
   }
   async recoverSession(input: Parameters<Store['recoverSession']>[0]) {
     // The public caller cannot supply the private full-output observations.
@@ -7685,9 +7810,14 @@ export class AgentRuntime {
   private async pump(sessionId: string): Promise<void> {
     const session = await this.options.store.getSession(sessionId);
     if (!session) throw new AgentError('session_not_found');
+    const [ordinaryInput] =
+      sessionId === session.rootSessionId
+        ? await this.options.store.listAcceptedCommands(sessionId, 1, undefined, true)
+        : [];
     const owner = await this.options.store.acquireSessionOwner(
       session.rootSessionId,
       this.instanceId,
+      ordinaryInput?.id,
     );
     if (!owner) return;
     try {
@@ -11660,6 +11790,11 @@ export class AgentRuntime {
         ) ?? errors.find((cause) => cause instanceof AgentError);
       if (controller.signal.reason instanceof PendingUserCancellation)
         await controller.signal.reason.persisted;
+      if (
+        this.closing &&
+        (controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost'
+      )
+        return; // The next Desktop boot reclaims the original Run after this owner drains.
       const finish = {
         expectedStoreId: command.originStoreId,
         owner,
@@ -11984,8 +12119,13 @@ export class AgentRuntime {
     this.nextDispatchPoll.clear();
     this.dispatchFailures.clear();
     await this.controlTask?.catch(() => {});
+    await this.startupRecovery?.catch(() => {});
     if (this.admissions) await new Promise<void>((resolve) => this.admissionWaiters.add(resolve));
     for (const [commandId, active] of this.active) {
+      if (
+        (active.controller.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost'
+      )
+        continue;
       await this.options.store
         .cancelCommand({
           expectedStoreId: active.originStoreId,

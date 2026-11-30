@@ -27,7 +27,12 @@ import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
 import { readSessionLogs } from '@kite-ai/agent/storage';
-import { type ConfigureProcessHost, type PrivateStartup, privateStartupSchema } from './bootstrap';
+import {
+  type ConfigureProcessHost,
+  isDesktopPairedStartup,
+  type PrivateStartup,
+  privateStartupSchema,
+} from './bootstrap';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { startService } from './index';
@@ -366,7 +371,7 @@ export async function assembleProcessService(
         process.stderr.write(`${JSON.stringify({ code: 'trace_unavailable' })}\n`);
       }
     }
-    return await measureServiceStartup('http', () =>
+    const service = await measureServiceStartup('http', () =>
       startService({
         subjectId,
         runtime,
@@ -406,6 +411,8 @@ export async function assembleProcessService(
         },
       }),
     );
+    if (isDesktopPairedStartup(startup)) runtime?.startDesktopRecovery(subjectId);
+    return service;
   } catch (error) {
     try {
       assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);

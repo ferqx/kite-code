@@ -28,6 +28,7 @@ for (const mode of [
   'group_reconciled',
   'group_reconciled_queued',
   'group_reconciled_approval',
+  'group_startup',
   'group_owned',
   'group_queued',
   'group_activation',
@@ -63,6 +64,7 @@ for (const mode of [
                       'group_drift',
                       'group_binding',
                       'group_handoff_cancel',
+                      'group_startup',
                     ].includes(mode)
                   ? 'group_owned'
                   : mode;
@@ -246,7 +248,7 @@ for (const mode of [
                 })
               ).interactions
             : [];
-        if (mode.startsWith('group_reconciled')) {
+        if (mode.startsWith('group_reconciled') || mode === 'group_startup') {
           const reconciled = await store.reconcileSession({
             ...ready,
             sessionId: 's',
@@ -322,6 +324,18 @@ for (const mode of [
                   : execution.status,
               );
           return;
+        }
+        if (mode === 'group_startup') {
+          const lookup = sql.query<{ id: string }, [string]>(
+            "SELECT id FROM command WHERE kind='run.resume' AND status='applied' AND json_extract(receipt_json,'$.runId')=?",
+          );
+          runtime.startDesktopRecovery('owner');
+          await until(async () => !!lookup.get(ready.runId));
+          input.commandId = lookup.get(ready.runId)!.id;
+          const recovered = (await store.getCommand(input.commandId))!;
+          input.expectedOwnerGeneration = (
+            recovered.request as { expectedOwnerGeneration: string }
+          ).expectedOwnerGeneration;
         }
         const receipt = await runtime.resumeRun(input);
         expect(receipt.receipt).toMatchObject({ outcome: 'run_resumed', runId: ready.runId });

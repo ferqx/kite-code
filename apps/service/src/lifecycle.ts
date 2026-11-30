@@ -56,7 +56,12 @@ export function createHttpLifecycle(
         if (!resourceUsers) resolveIdle?.();
       };
     },
-    begin(mode: 'if_idle' | 'cancel', onSeal: () => void, onClosed: () => Promise<void>) {
+    begin(
+      mode: 'if_idle' | 'cancel',
+      onSeal: () => void,
+      onClosed: () => Promise<void>,
+      desktopParentLost = false,
+    ) {
       if (closeTask) return { accepted: true as const, completion: closeTask };
       if (mode === 'if_idle' && state().busy) return { accepted: false as const };
       const beforeResourceClose = async () => {
@@ -67,7 +72,7 @@ export function createHttpLifecycle(
             resolveIdle = resolve;
           });
       };
-      const result = runtime?.tryBeginShutdown(mode, { beforeResourceClose });
+      const result = runtime?.tryBeginShutdown(mode, { beforeResourceClose, desktopParentLost });
       if (result && !result.accepted) return { accepted: false as const };
       draining = true;
       onSeal();

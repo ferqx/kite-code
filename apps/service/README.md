@@ -380,6 +380,8 @@ Worker 构造同步失败时，[公共 SQLite 入口](../../packages/agent/src/s
 
 HTTP/SSE 断连和网络释放不会关闭父进程存活 pipe。父 EOF、配套进程收到 SIGINT／SIGTERM，或 launch handle 的幂等 close 都只 drain 自己的 Service：拒绝新工作，drain 期间保留取消/读取，关闭 SSE，取消并 drain 所属 Runtime，保存 Run／Execution／Job 原终态，关闭 Worker、释放锁，再停止 HTTP 并退出。普通 close 等待原 child 实际退出，不再以默认5秒强杀截断合法收尾。可信 owner 明确设置 `shutdownTimeoutMs` 时才保留该 child 的有界强制回收；启动准入或 bootstrap 协议失败仍默认5秒回收本次 child。强杀、已发取消和 stdout EOF 均不证明干净退出，消费层仍核原退出结果。bootstrap stdout 不承载日志或业务 RPC。生产 stderr 只写公开错误码；launcher 最多保留 16 KiB，只暴露解析后的有界诊断码，丢弃非结构化内容以免转发秘密。
 
+Desktop 配套 launcher 的明确关闭先向原 Service 发起生命周期取消。仅 Desktop 父进程异常断开 pipe 时，Service 保留可冷接续的 Run 并完成原执行资源清理；新配套 Service 启动后按原身份与执行权自动接续。其他配套宿主的 EOF 沿原 drain；公共生命周期命令和只读历史接口保持既有语义。
+
 启动输入尚未完整时，SIGINT／SIGTERM 取消准确 stdin reader 并释放读取，不创建业务 Profile；一旦开始装配，仍等待原装配返回再完整关闭，不丢弃在途装配或伪造资源停止。失败 drain 继续保原资源和诊断；重复信号不重做业务或绕过这项失败保留。
 
 [真实多 Agent 退出回归](test/isolated/paired-shutdown.test.ts)沿正式 paired／HTTP／SQLite／固定 Model，由主 Agent 在同一普通工具批次创建两个直接子 Agent，在主 Agent 的 `wait_agent_events`、worker 的邮箱等待及 leaf 工具取消收尾处建立准确屏障；旧5秒边界之后保持原 PID 存活且 leaf 未终态，释放后核自然 exit0、冷读所有 Run 已取消且无 planned／dispatching／running 执行，原 Model ledger 不增加。EOF 与本机 POSIX SIGINT／SIGTERM 分别实测；Windows 不用模拟信号代证原生投递。取舍归[正常退出决定](../../.agents/notes/implemented/bug-fix/2026-10-21-paired-graceful-exit.md)。

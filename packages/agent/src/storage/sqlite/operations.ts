@@ -178,6 +178,7 @@ import {
   registerTextOutputAtTerminal,
 } from './output-collection';
 import { OutputFileIndex, outputChangeRunId } from './output-file-index';
+import { hasUnknownOwnerEffects, ordinaryOwnerInput } from './owner-dispatch';
 import { getPendingInputQueue, mutatePendingInputQueue } from './pending-input-queue';
 import { callPermissionGrant, verifyPermissionGrantDispatch } from './permission-grants';
 import { drizzle } from './queries';
@@ -1590,6 +1591,50 @@ export class SqliteOperations {
           input?.afterId ?? '',
           limit(input?.limit),
         ).map((row) => this.session(row));
+      case 'listStartupRecoveryTargets': {
+        const {
+          expectedStoreId,
+          subjectId,
+          afterId,
+          limit: pageSize,
+        } = args[0] as Parameters<Store['listStartupRecoveryTargets']>[0];
+        this.identity(expectedStoreId);
+        return this.rows(
+          `WITH recoverable AS (
+             SELECT r.session_id, r.id AS run_id FROM run r
+             WHERE r.is_active=1 AND r.origin_store_id=?
+             UNION ALL
+             SELECT p.root_session_id, r.id FROM session_reconciliation p
+             JOIN json_each(CASE WHEN json_valid(p.checkpoint_json) THEN p.checkpoint_json END, '$.runs') b
+             JOIN run r ON r.id=json_extract(CASE WHEN b.type='object' THEN b.value END,'$.id')
+               AND r.session_id=p.root_session_id
+             WHERE p.store_id=? AND r.origin_store_id=p.store_id AND r.status='interrupted'
+           ), queued AS (
+             SELECT DISTINCT c.session_id FROM command c WHERE c.status='accepted'
+               AND c.subject_id=? AND ${ordinaryOwnerInput}
+           ), targets AS (
+             SELECT session_id FROM recoverable UNION SELECT session_id FROM queued
+           )
+           SELECT s.id,s.owner_generation,
+             (SELECT min(run_id) FROM recoverable WHERE session_id=s.id HAVING count(DISTINCT run_id)=1) AS run_id
+           FROM targets t JOIN session s ON s.id=t.session_id
+           JOIN command c ON c.session_id=s.id AND c.kind='session.create'
+           WHERE s.id>? AND s.parent_id IS NULL AND s.root_id=s.id AND s.delete_requested=0
+             AND c.subject_id=? AND c.origin_store_id=? AND ${publishedSessionCreation}
+           ORDER BY s.id LIMIT ?`,
+          expectedStoreId,
+          expectedStoreId,
+          subjectId,
+          afterId,
+          subjectId,
+          expectedStoreId,
+          limit(pageSize),
+        ).map((row) => ({
+          sessionId: String(row.id),
+          ownerGeneration: String(row.owner_generation),
+          runId: row.run_id === null ? null : String(row.run_id),
+        }));
+      }
       case 'ensureAgentFollowUp':
         return ensureAgent(
           this,
@@ -1757,12 +1802,18 @@ export class SqliteOperations {
           if (owner.sessionId !== sessionId) throw new AgentError('owner_changed');
           this.owner(owner, sessionId);
         }
+        const ordinaryOnly =
+          args[3] === true ||
+          (owner && hasUnknownOwnerEffects(this, owner.sessionId, this.metadata().storeId));
+        const pendingFilter = ordinaryOnly ? ordinaryOwnerInput : runnableCommandPredicate('c');
         const accepted = this.rows(
-          `SELECT * FROM command WHERE session_id=? AND status='accepted' AND kind NOT IN('job.reconcile','run.resume') AND ${runnableCommandPredicate()} ORDER BY COALESCE(pending_order,seq),seq LIMIT ?`,
+          `SELECT c.* FROM command c WHERE c.session_id=? AND c.status='accepted'
+            AND c.kind NOT IN('job.reconcile','run.resume') AND ${pendingFilter}
+            ORDER BY COALESCE(c.pending_order,c.seq),c.seq LIMIT ?`,
           sessionId,
           maximum,
         );
-        if (owner && accepted.length < maximum) {
+        if (owner && !ordinaryOnly && accepted.length < maximum) {
           // Owner recovery can register child-local commands. Do not leave the
           // root lock held forever while only the root's ordinary queue is read.
           let after = '';

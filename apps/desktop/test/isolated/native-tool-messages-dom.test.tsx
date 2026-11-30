@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { JobDefinition, ToolContext } from '@kite-ai/agent/extensions';
 import { createShellExtension } from '@kite-ai/agent/shell';
 import type { AgentClient, Execution, Message } from '@kite-ai/client';
+import { canonicalSerialize } from '@kite-ai/trajectory';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { requestMcpProviderAction } from '../../../../packages/agent/src/mcp/provider-action';
@@ -2999,6 +3000,57 @@ for (const [name, long, laterRows] of [
       manager.release();
     }
   });
+
+test('reconciled unknown tool receipts require the original call and exact saved evidence', () => {
+  const result = {
+    code: 'recovery_outcome_unknown',
+    evidenceSource: 'owner_lost',
+    incomplete: false,
+    reconciliationCommandId: 'original-reconciliation',
+    content: 'The original file edit outcome could not be confirmed.',
+  };
+  const execution = {
+    id: 'exec',
+    sessionId: 's',
+    runId: 'run',
+    originStoreId: 'store',
+    kind: 'tool',
+    definitionId: 'files.edit',
+    definitionVersion: '2',
+    status: 'outcome_unknown',
+    resultRevision: '1',
+    cancelRequestedAt: null,
+    toolCallId: 'call',
+    result,
+  } satisfies Execution;
+  const normalized = { ...result, outcome: 'outcome_unknown' };
+  const message = {
+    id: 'receipt',
+    seq: '1',
+    sessionId: 's',
+    runId: 'run',
+    role: 'tool',
+    status: 'complete',
+    toolCallId: 'call',
+    sourceIds: [execution.id],
+    content: canonicalSerialize(normalized),
+  } satisfies Message;
+  const read = (message: Message, executionRecord: Execution = execution) =>
+    nativeToolMessageFact({
+      execution: executionRecord,
+      message,
+      messages: [message],
+      sessionId: 's',
+    });
+  expect(read(message)).toMatchObject({ status: 'outcome_unknown', executionId: execution.id });
+  expect(read({ ...message, toolCallId: 'other-call' })).toBeUndefined();
+  expect(
+    read({ ...message, content: canonicalSerialize({ ...normalized, outcome: 'succeeded' }) }),
+  ).toBeUndefined();
+  expect(
+    read({ ...message, content: result.content }, { ...execution, result: normalized }),
+  ).toMatchObject({ status: 'outcome_unknown', executionId: execution.id });
+});
 
 test('persisted same-file batch companions are neutral without masking real failures', async () => {
   const leaderId = 'approved-batch-leader';

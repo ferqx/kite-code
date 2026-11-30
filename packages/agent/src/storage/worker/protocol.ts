@@ -72,6 +72,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'readSessionDesktopShell',
   'getSession',
   'listSessions',
+  'listStartupRecoveryTargets',
   'validateCommandAdmission',
   'acceptCommand',
   'registerHumanInput',

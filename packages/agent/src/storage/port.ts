@@ -735,6 +735,12 @@ export interface Store {
   ): Promise<import('./types').DesktopShellBackend | null>;
   getSession(id: string): Promise<SessionRecord | null>;
   listSessions(options?: { limit?: number; afterId?: string }): Promise<SessionRecord[]>;
+  listStartupRecoveryTargets(input: {
+    expectedStoreId: string;
+    subjectId: string;
+    afterId: string;
+    limit: number;
+  }): Promise<{ sessionId: string; ownerGeneration: string; runId: string | null }[]>;
   /** Pure admission observation before automatic lifecycle reconciliation.
    * Acceptance independently rechecks the same constraints in its write transaction. */
   validateCommandAdmission(input: AcceptCommandInput): Promise<void>;
@@ -752,11 +758,16 @@ export interface Store {
     sessionId: string,
     limit?: number,
     outputCollectionOwner?: OwnerRef,
+    ordinaryOnly?: true,
   ): Promise<CommandRecord[]>;
   rejectCommand(
     input: OwnedWrite & { commandId: string; reason: string; needsReview?: boolean },
   ): Promise<CommandRecord>;
-  acquireSessionOwner(sessionId: string, instanceId: string): Promise<OwnerRef | null>;
+  acquireSessionOwner(
+    sessionId: string,
+    instanceId: string,
+    ordinaryInputId?: string,
+  ): Promise<OwnerRef | null>;
   releaseSessionOwner(owner: OwnerRef): Promise<boolean>;
   /** Original-owner idle handoff observation; never acquires/rebinds owner or authorizes recovery. */
   inspectOwnerDispatch(input: OwnedWrite & { sessionId: string }): Promise<{

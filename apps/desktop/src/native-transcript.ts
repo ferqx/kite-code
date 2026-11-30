@@ -472,6 +472,7 @@ export function desktopTranscript({
   executions = [],
   storeId,
   sessionId,
+  clientStartedAt,
   fullReply,
   compressionProgress,
   compressionMessages = [],
@@ -483,6 +484,7 @@ export function desktopTranscript({
   executions?: readonly NativeToolExecution[];
   storeId: string;
   sessionId: string;
+  clientStartedAt?: number;
   fullReply?: (message: Message) => string | undefined;
   compressionProgress?: NativeSelection['compressionProgress'];
   compressionMessages?: NativeSelection['compressionMessages'];
@@ -491,6 +493,8 @@ export function desktopTranscript({
   const observed = new Map(
     runs.filter((run) => presentableRun(run, storeId, sessionId)).map((run) => [run.id, run]),
   );
+  const showFailureNotice = (run: NativeRunFact) =>
+    clientStartedAt === undefined || (run.finishedAt !== null && run.finishedAt >= clientStartedAt);
   const runsByCommand = new Map<string, string | null>();
   for (const run of observed.values()) {
     if (run.originStoreId !== storeId || !run.originCommandId) continue;
@@ -553,7 +557,23 @@ export function desktopTranscript({
   const progressMessages = new Set<string>();
   for (const fact of tools) indexEntry(toolsByMessage, fact.messageId, fact);
   const executionsById = new Map<string, NativeToolExecution[]>();
-  for (const execution of executions) indexEntry(executionsById, execution.id, execution);
+  const uncertainToolsByRun = new Map<string, string[]>();
+  for (const execution of executions) {
+    indexEntry(executionsById, execution.id, execution);
+    if (
+      execution.kind === 'tool' &&
+      execution.status === 'outcome_unknown' &&
+      execution.originStoreId === storeId &&
+      execution.sessionId === sessionId &&
+      execution.runId &&
+      observed.get(execution.runId)?.status === 'interrupted'
+    )
+      indexEntry(
+        uncertainToolsByRun,
+        execution.runId,
+        desktopToolPresentation(execution).title ?? execution.definitionId,
+      );
+  }
   const callsById = new Map<
     string,
     {
@@ -944,11 +964,16 @@ export function desktopTranscript({
       });
     if (
       !run.isActive &&
+      showFailureNotice(run) &&
       (run.status === 'failed' || run.status === 'interrupted' || stoppedByService)
     ) {
       const failure =
         nativeImageFailure(run.reason) ??
         nativeRunFailure(run.reason, run.status === 'interrupted');
+      const uncertainTools = new Set(uncertainToolsByRun.get(run.id));
+      const toolNotice = uncertainTools.size
+        ? `本轮执行已中断。${[...uncertainTools].map((title) => `「${title}」`).join('、')}的执行结果待核实。你仍可发送新消息。`
+        : undefined;
       let last = -1;
       for (let index = 0; index < modeled.length; index++) {
         const message = modeled[index]!;
@@ -964,7 +989,7 @@ export function desktopTranscript({
         turnId,
         role: 'system',
         systemKind: 'turn_failure',
-        text: failure.text,
+        text: toolNotice ?? failure.text,
         settled: true,
         status: 'failed',
         failure: {
@@ -974,7 +999,16 @@ export function desktopTranscript({
       });
     }
   }
-  nativeModelConnections(modeled, messages, executions, observed, storeId, sessionId, identity);
+  nativeModelConnections(
+    modeled,
+    messages,
+    executions,
+    observed,
+    storeId,
+    sessionId,
+    identity,
+    showFailureNotice,
+  );
   const failedConnections = new Set(
     modeled.filter((message) => message.modelConnectionFailure).map((message) => message.turnId),
   );
@@ -1075,6 +1109,7 @@ export class NativeTranscriptProjection {
       before.traceTurns === input.traceTurns &&
       before.storeId === input.storeId &&
       before.sessionId === input.sessionId &&
+      before.clientStartedAt === input.clientStartedAt &&
       sameRows(before.runs, input.runs) &&
       sameRows(before.tools, input.tools) &&
       sameRows(before.executions, input.executions) &&

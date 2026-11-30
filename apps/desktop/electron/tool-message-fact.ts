@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
 import { ClientError, type Execution, type Message, type Run } from '@kite-ai/client';
+import { canonicalSerialize } from '@kite-ai/trajectory';
 import {
   nativeMcpLoginFailureCopy,
   nativeMcpToolLoginReceipt,
@@ -605,6 +606,28 @@ export function nativeLegacyShellOutput(execution: Execution) {
   );
 }
 
+function reconciledToolReceiptContent(
+  execution: Execution,
+  message: Message,
+  result: Record<string, unknown>,
+): string | undefined {
+  if (
+    execution.status !== 'outcome_unknown' ||
+    !execution.toolCallId ||
+    execution.toolCallId !== message.toolCallId ||
+    result.code !== 'recovery_outcome_unknown' ||
+    result.evidenceSource !== 'owner_lost' ||
+    typeof result.reconciliationCommandId !== 'string' ||
+    !result.reconciliationCommandId
+  )
+    return;
+  const content =
+    typeof result.content === 'string'
+      ? result.content
+      : 'The original tool outcome could not be confirmed after interruption. Verify the original effect before repeating the operation.';
+  return canonicalSerialize({ ...result, outcome: 'outcome_unknown', content });
+}
+
 /** Pure presentation facts from the exact saved tool Execution and its receipt. */
 export function nativeToolMessageFact({
   execution,
@@ -631,18 +654,30 @@ export function nativeToolMessageFact({
     execution.runId !== origin.runId
   )
     throw new ClientError('tool_message_identity_mismatch');
-  const result = object(execution.result);
+  const storedResult = object(execution.result);
   if (
     execution.kind !== 'tool' ||
     !['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(execution.status) ||
-    result?.outcome !== execution.status ||
-    typeof result.content !== 'string' ||
-    (message.deferredText
-      ? Buffer.byteLength(result.content) !== Number(message.deferredText.bytes) ||
-        createHash('sha256').update(result.content).digest('hex') !== message.deferredText.sha256
-      : result.content !== message.content)
+    !storedResult
   )
     return undefined;
+  const matchesReceipt = (content: unknown): content is string =>
+    typeof content === 'string' &&
+    (message.deferredText
+      ? Buffer.byteLength(content) === Number(message.deferredText.bytes) &&
+        createHash('sha256').update(content).digest('hex') === message.deferredText.sha256
+      : content === message.content);
+  let content = storedResult.content;
+  if (storedResult.outcome !== execution.status || !matchesReceipt(content)) {
+    // Closing recovered history can add a normalized unknown receipt for the original execution.
+    content = reconciledToolReceiptContent(execution, message, storedResult);
+    if (!matchesReceipt(content)) return undefined;
+  }
+  const result: Record<string, unknown> & { content: string } = {
+    ...storedResult,
+    outcome: execution.status,
+    content,
+  };
   const history = [...messages];
   let call =
     callInput(message, execution.definitionId, history, sessionId) ??

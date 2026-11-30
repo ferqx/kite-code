@@ -7,7 +7,9 @@ import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
 import { historyBinding } from './history-followup-fixture';
 
-const [directory, baseURL, mode] = process.argv.slice(2) as [string, string, string?];
+const [directory, baseURL, scenario] = process.argv.slice(2) as [string, string, string?];
+const attempted = scenario === 'attempted';
+const mode = attempted ? undefined : scenario;
 const profile = { dataRoot: join(directory, 'data'), profile: 'owned' };
 const store = await openSqliteStore(profile);
 const expectedStoreId = (await store.getMetadata()).storeId;
@@ -35,9 +37,18 @@ const wrapped = new Proxy(store, {
         }
         return store.planExecution(input);
       };
-    if (key === 'finishExecution' && mixedHistory)
+    if (key === 'finishExecution' && (mixedHistory || attempted))
       return async (input: Parameters<Store['finishExecution']>[0]) => {
-        if ((await store.getExecution(input.executionId))?.callId === 'z-first') {
+        const execution = await store.getExecution(input.executionId);
+        if (attempted && execution?.kind === 'tool' && execution.callId === 'original-call') {
+          ready({
+            expectedStoreId,
+            executionId: input.executionId,
+            expectedOwnerGeneration: (await store.getSession('s'))!.ownerGeneration,
+          });
+          await new Promise<void>(() => {});
+        }
+        if (execution?.callId === 'z-first') {
           focusedToolHeld.resolve();
           await new Promise<void>(() => {});
         }
@@ -48,7 +59,7 @@ const wrapped = new Proxy(store, {
         focusedToolHeld.resolve();
         await new Promise<void>(() => {});
       };
-    if (key === 'markDispatching' && !mixedHistory)
+    if (key === 'markDispatching' && !mixedHistory && !attempted)
       return async (input: Parameters<Store['markDispatching']>[0]) => {
         if ((await store.getExecution(input.executionId))?.kind === 'tool') {
           if (mode) beforeDispatch.resolve();

@@ -16,6 +16,7 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { buildNativeDesktop } from '../../../../apps/desktop/scripts/build-native';
 import { withStoppedNativeStore } from '../../../../apps/desktop/test/native-stopped-store.fixture';
+import { CODEX_BASE_URL, createCodexLocalSource } from '../../../../apps/service/src/codex-auth';
 import {
   createUserConfiguration,
   parseModelPreset,
@@ -62,6 +63,10 @@ const markers = [
   'ANOMALY_RECEIPT_CONTINUE',
   'ANOMALY_CRASH',
   'ANOMALY_CRASH_CONTINUE',
+  'ANOMALY_TOOL_CRASH',
+  'ANOMALY_TOOL_CRASH_CONTINUE',
+  'ANOMALY_PARENT_CRASH',
+  'ANOMALY_QUIT',
 ] as const;
 function check(condition: unknown, code: string): asserts condition {
   if (!condition) throw Error(code);
@@ -138,9 +143,32 @@ export function readLiveAnomalyRequestMarker(body: unknown): string {
   throw Error('live_anomaly_http_input_missing');
 }
 
+/** Find the exact end of the first visible Responses text event, without rewriting its bytes. */
+function firstTextEventEnd(buffer: Buffer) {
+  const source = buffer.toString('latin1');
+  for (const match of source.matchAll(/(?:^|(?<=\n))data: ([^\r\n]+)\r?\n\r?\n/g)) {
+    if (!match[1]?.startsWith('{')) continue;
+    const payload = JSON.parse(Buffer.from(match[1], 'latin1').toString('utf8'));
+    if (
+      payload.type === 'response.output_text.delta' &&
+      typeof payload.delta === 'string' &&
+      payload.delta.length
+    )
+      return match.index! + match[0].length;
+  }
+  return undefined;
+}
+
 /** Explicit real-provider artifact; no ordinary application entry or test backend is installed. */
-export async function runLiveSessionAnomalies(options: { output: string; checkpoint?: string }) {
+export async function runLiveSessionAnomalies(options: {
+  output: string;
+  checkpoint?: string;
+  codex?: { model: string; reasoningEffort: 'medium' };
+  reopenOnly?: boolean;
+}) {
+  check(!options.reopenOnly || options.codex, 'live_anomaly_reopen_requires_codex');
   check(process.platform === 'darwin', 'live_anomaly_platform');
+  const expectedBoots = options.reopenOnly ? 4 : options.codex ? 6 : 3;
   check(isAbsolute(options.output), 'live_anomaly_output_path');
   check(!existsSync(options.output), 'live_anomaly_output_exists');
   check(!options.checkpoint || isAbsolute(options.checkpoint), 'live_anomaly_checkpoint_path');
@@ -166,9 +194,11 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     controls = new Map<string, () => void>(),
     cancellations = new Set<Promise<void>>(),
     prompts = Object.fromEntries(
-      markers.map((marker) => [
+      (options.codex ? markers : markers.slice(0, 6)).map((marker) => [
         marker,
-        `${marker}\n\nThis is one explicitly authorized isolated file task. Use write_file exactly once with path ${JSON.stringify(`effects/${marker}.txt`)}, content exactly ${JSON.stringify(marker)}, and base null. Do not call any other tool, create a child, ask a question, or touch another path. After its actual successful result, reply briefly DONE ${marker}. Do not retry a failed write.${marker.endsWith('_CONTINUE') ? ' This is a new independent task. Do not resume, repeat, or complete any previous interrupted task.' : ''}`,
+        marker === 'ANOMALY_TOOL_CRASH'
+          ? `${marker}\n\nUse exec_command exactly once, with cmd ${JSON.stringify("printf '%s\\n' ANOMALY_TOOL_CRASH >> effects/ANOMALY_TOOL_CRASH.txt; sleep 45")} and yield_time_ms 30000. Do not call any other tool or retry. The path is relative to this temporary workspace.`
+          : `${marker}\n\nThis is one explicitly authorized isolated file task. Use write_file exactly once with path ${JSON.stringify(`effects/${marker}.txt`)}, content exactly ${JSON.stringify(marker)}, and base null. Do not call any other tool, create a child, ask a question, or touch another path. After its actual successful result, reply briefly DONE ${marker}. Do not retry a failed write.${marker.endsWith('_CONTINUE') ? ' This is a new independent task. Do not resume, repeat, or complete any previous interrupted task.' : ''}`,
       ]),
     );
   let budgetReached = false,
@@ -400,11 +430,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
             records.some((record) => record.boot === boot && (record.kind ?? record.role) === kind),
             'live_anomaly_owned_process_evidence_incomplete',
           );
-      if (complete)
-        check(
-          boots.size === 3 && [1, 2, 3].every((boot) => boots.has(boot)),
-          'live_anomaly_three_boots_not_verified',
-        );
+      if (complete) check(boots.size === expectedBoots, 'live_anomaly_boots_not_verified');
     } catch (error) {
       cleanupSucceeded = false;
       failures.push(safeCode(error));
@@ -418,15 +444,30 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     }
   };
   try {
+    const localCodex = options.codex ? createCodexLocalSource() : undefined;
+    const discovery = localCodex?.discover();
+    check(!options.codex || discovery, 'live_anomaly_codex_login_missing');
+    const codexRelay =
+      discovery && localCodex ? await localCodex.binding(discovery.alias) : undefined;
     const configuration = createUserConfiguration(),
-      settings = configuration.read().value,
-      selected = (Array.isArray(settings.models) ? settings.models : []).find(
-        (model) =>
-          model &&
-          typeof model === 'object' &&
-          !Array.isArray(model) &&
-          model.id === settings.modelId,
-      );
+      settings = options.codex ? undefined : configuration.read().value,
+      selected = options.codex
+        ? {
+            provider: 'codex',
+            model: options.codex.model,
+            baseURL: CODEX_BASE_URL,
+            protocol: 'responses',
+            options: { reasoningEffort: options.codex.reasoningEffort },
+            credentialRef: undefined,
+            enabled: true,
+          }
+        : (Array.isArray(settings?.models) ? settings.models : []).find(
+            (model) =>
+              model &&
+              typeof model === 'object' &&
+              !Array.isArray(model) &&
+              model.id === settings?.modelId,
+          );
     check(
       selected &&
         typeof selected === 'object' &&
@@ -444,10 +485,12 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       'live_anomaly_protocol_invalid',
     );
     const configured = parseModelPreset(selected.options),
-      preset = {
-        ...configured,
-        maxOutputTokens: Math.min(configured.maxOutputTokens ?? 4096, 4096),
-      },
+      preset = options.codex
+        ? configured
+        : {
+            ...configured,
+            maxOutputTokens: Math.min(configured.maxOutputTokens ?? 4096, 4096),
+          },
       vault = createCredentialVault({
         backend: createOsCredentialBackend({
           service: 'kite-agent',
@@ -478,7 +521,13 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
         if (!url.pathname.startsWith(`${prefix}/`)) return new Response(null, { status: 404 });
         const path = url.pathname.slice(prefix.length);
         if (request.method === 'GET' && path === '/scenario')
-          return Response.json({ kind: 'live', prompts, responseTimeoutMs: 90000 });
+          return Response.json({
+            kind: 'live',
+            prompts,
+            responseTimeoutMs: 90000,
+            ...(options.reopenOnly ? { reopenOnly: true } : {}),
+            ...(options.codex ? { model: options.codex.model, codex: true } : {}),
+          });
         if (request.method === 'GET' && path === '/facts') {
           try {
             return Response.json(
@@ -530,6 +579,23 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
             { row, marker } = currentModel();
           const httpBody = JSON.parse(body);
           check(httpBody.model === selected.model, 'live_anomaly_wrong_model');
+          if (options.codex) {
+            check(
+              httpBody.reasoning?.effort === options.codex.reasoningEffort,
+              'live_anomaly_wrong_reasoning',
+            );
+            check(
+              httpBody.stream === true &&
+                httpBody.store === false &&
+                !Object.hasOwn(httpBody, 'max_output_tokens'),
+              'live_anomaly_wrong_codex_wire',
+            );
+            check(
+              request.headers.get('authorization') === null &&
+                request.headers.get('chatgpt-account-id') === null,
+              'live_anomaly_unexpected_proxy_credentials',
+            );
+          }
           check(
             readLiveAnomalyRequestMarker(httpBody) === marker,
             'live_anomaly_http_core_input_mismatch',
@@ -576,7 +642,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
               request.signal,
               AbortSignal.timeout(60000),
             ]),
-            response = await fetch(`${upstream}${path.slice(3)}`, {
+            response = await (codexRelay?.fetch ?? fetch)(`${upstream}${path.slice(3)}`, {
               method: 'POST',
               body,
               redirect: 'error',
@@ -612,6 +678,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
           );
           let finished = false,
             first: Uint8Array | undefined,
+            partialPrefix: Uint8Array | undefined,
             released = false,
             release!: () => void;
           const gate = new Promise<void>((resolve) => {
@@ -676,9 +743,29 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
           if (signal.aborted) await cancel();
           const held =
             ordinal === 1 &&
-            ['ANOMALY_DISCONNECT', 'ANOMALY_CRASH'].includes(marker) &&
+            (options.codex
+              ? ['ANOMALY_DISCONNECT', 'ANOMALY_PARENT_CRASH', 'ANOMALY_QUIT']
+              : ['ANOMALY_DISCONNECT', 'ANOMALY_CRASH']
+            ).includes(marker) &&
             response.status === 200;
-          if (held && !finished) {
+          const holdInText =
+            options.codex && marker === 'ANOMALY_CRASH' && ordinal === 2 && response.status === 200;
+          if (holdInText && !finished) {
+            let prefix = Buffer.alloc(0);
+            let end: number | undefined;
+            while (end === undefined) {
+              const item = await reader.read();
+              check(!item.done && prefix.byteLength < 262144, 'live_anomaly_missing_text_delta');
+              selectedAttempt.receivedBytes += item.value.byteLength;
+              hash.update(item.value);
+              prefix = Buffer.concat([prefix, item.value]);
+              end = firstTextEventEnd(prefix);
+            }
+            partialPrefix = prefix.subarray(0, end);
+            first = prefix.subarray(end);
+            selectedAttempt.phase = 'held';
+            controls.set(marker, release);
+          } else if (held && !finished) {
             const item = await reader.read();
             check(!item.done && item.value.byteLength > 0, 'live_anomaly_no_first_body');
             first = item.value;
@@ -691,6 +778,12 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
             {
               async pull(controller) {
                 try {
+                  if (partialPrefix) {
+                    selectedAttempt.forwardedBytes += partialPrefix.byteLength;
+                    controller.enqueue(partialPrefix);
+                    partialPrefix = undefined;
+                    return;
+                  }
                   if (!released) await gate;
                   if (signal.aborted || selectedAttempt.cancelRequested) {
                     controller.error(Error('live_anomaly_cancelled'));
@@ -757,19 +850,23 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
         models: [
           {
             id: 'live-native',
-            provider: 'compatible',
+            provider: options.codex ? 'codex' : 'compatible',
+            ...(discovery ? { providerName: discovery.alias } : {}),
             model: selected.model,
             protocol,
-            baseURL: `${controlBase}/v1`,
+            baseURL: options.codex ? CODEX_BASE_URL : `${controlBase}/v1`,
             enabled: true,
             options: preset,
           },
         ],
-        tools: ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
-          id,
-          enabled: id === 'files.write',
-          ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
-        })),
+        tools: [
+          ...ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
+            id,
+            enabled: id === 'files.write' || (options.codex ? id === 'shell.execute' : false),
+            ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
+          })),
+          { id: 'browser.execute', enabled: false },
+        ],
       }),
       { mode: 0o600 },
     );
@@ -777,11 +874,39 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     const electron = developmentElectronExecutable(repository),
       serviceBuild = await buildDevelopmentService(repository, root, electron);
     serviceEntrypoint = join(root, 'services', serviceBuild.id, 'main.js');
+    if (options.codex) {
+      // Only this isolated artifact relays the exact authorized Codex request body.
+      // The loopback gate receives no credential headers; the runner's official binding owns them.
+      const entry = readFileSync(serviceEntrypoint, 'utf8');
+      const anchor = "const { runServiceProcess } = await import('./service.js');";
+      check(entry.includes(anchor), 'live_anomaly_service_entry_changed');
+      writeFileSync(
+        serviceEntrypoint,
+        entry.replace(
+          anchor,
+          `
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = Object.assign((input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (url !== ${JSON.stringify(`${CODEX_BASE_URL}/responses`)}) return nativeFetch(input, init);
+  if (init?.method !== 'POST' || typeof init.body !== 'string') throw Error('invalid_test_codex_request');
+  return nativeFetch(${JSON.stringify(`${controlBase}/v1/responses`)}, {
+    method: 'POST', body: init.body, signal: init.signal, redirect: 'error',
+    headers: { 'content-type': 'application/json' },
+  });
+}, { preconnect: nativeFetch.preconnect });
+${anchor}`,
+        ),
+      );
+    }
+    const codexEnvironment: Record<string, string> = localCodex
+      ? { CODEX_HOME: dirname(localCodex.authPath) }
+      : {};
     const hashFile = (path: string) => digest(readFileSync(path)),
       artifact = {
         entrypoint: serviceEntrypoint,
         executable: electron,
-        entrypointSha256: serviceBuild.sha256,
+        entrypointSha256: hashFile(serviceEntrypoint),
         executableSha256: hashFile(electron),
         buildId: 'live-session-anomalies',
         apiMajor: 1,
@@ -792,7 +917,9 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       profile,
       instanceId: randomUUID(),
       spawnChild: (command, { env }) =>
-        userConfiguration.spawnChild(command, { env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }),
+        userConfiguration.spawnChild(command, {
+          env: { ...env, ...codexEnvironment, ELECTRON_RUN_AS_NODE: '1' },
+        }),
       requiredCapabilities: ['sessions', 'commands', 'permission_controls'],
     });
     const client = warm.client;
@@ -807,6 +934,12 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       ['disconnect', '断线验证'],
       ['crash', '强杀验证'],
       ['receipt', '回执验证'],
+      ...(options.codex
+        ? ([
+            ['tool-crash', '工具中断验证'],
+            ['parent-crash', '客户端崩溃验证'],
+          ] as const)
+        : []),
     ] as const) {
       await client.createSession({
         expectedStoreId: storeId,
@@ -868,6 +1001,10 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       codeEvidence,
       sourceFiles: Object.fromEntries(
         [
+          'apps/desktop/electron/main.ts',
+          'apps/desktop/electron/native-caller.ts',
+          'apps/desktop/electron/tool-message-fact.ts',
+          'apps/desktop/src/native-transcript.ts',
           'apps/desktop/src/native.tsx',
           'apps/desktop/src/native-tool-messages.tsx',
           'packages/ui/src/desktop/Conversation.tsx',
@@ -921,7 +1058,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
         stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'pipe',
-        env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+        env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ...codexEnvironment },
       },
     );
     const drained = Promise.all([
@@ -975,7 +1112,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     clearTimeout(timeout);
     let facts: unknown;
     try {
-      facts = passed && cleanupSucceeded ? await readStoppedFacts() : readFacts();
+      facts = cleanupSucceeded ? await readStoppedFacts() : readFacts();
       writeEvidence('final-facts.json', facts);
     } catch (error) {
       failures.push(safeCode(error));
@@ -1016,15 +1153,31 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
 }
 
 if (import.meta.main) {
-  const output = process.argv
+  const option = (name: string) =>
+    process.argv
       .slice(2)
-      .find((arg) => arg.startsWith('--output='))
-      ?.slice(9),
-    checkpoint = process.argv
-      .slice(2)
-      .find((arg) => arg.startsWith('--checkpoint='))
-      ?.slice(13);
+      .find((arg) => arg.startsWith(`--${name}=`))
+      ?.slice(name.length + 3);
+  const output = option('output'),
+    checkpoint = option('checkpoint');
+  const reopenOnly = process.argv.slice(2).includes('--reopen-only');
+  const provider = option('provider'),
+    model = option('model'),
+    reasoningEffort = option('reasoning-effort');
   check(output, 'live_anomaly_output_required');
-  if (!(await runLiveSessionAnomalies({ output, ...(checkpoint ? { checkpoint } : {}) })))
+  const explicit = provider !== undefined || model !== undefined || reasoningEffort !== undefined;
+  if (explicit)
+    check(
+      provider === 'codex' && model === 'gpt-6-luna' && reasoningEffort === 'medium',
+      'live_anomaly_invalid_binding',
+    );
+  if (
+    !(await runLiveSessionAnomalies({
+      output,
+      checkpoint,
+      reopenOnly,
+      ...(explicit ? { codex: { model: model!, reasoningEffort: 'medium' } } : {}),
+    }))
+  )
     process.exitCode = 1;
 }

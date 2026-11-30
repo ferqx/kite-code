@@ -260,6 +260,7 @@ for (const mode of [
   'direct_auto_followup_sealed',
   'direct_auto_retry',
   'direct_auto_retry_sealed',
+  'direct_auto_attempted',
   'direct_auto_hot',
   'direct_auto_handoff',
   'direct_auto_lost_receipt',
@@ -278,6 +279,7 @@ for (const mode of [
       }[];
     }[] = [];
     const original = mode.endsWith('sealed') ? '原始大正文'.repeat(16000) : 'original';
+    const attempted = mode === 'direct_auto_attempted';
     const server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -317,6 +319,7 @@ for (const mode of [
         fileURLToPath(new URL('./history-followup-crash-child.ts', import.meta.url)),
         directory,
         baseURL,
+        ...(attempted ? ['attempted'] : []),
       ],
       { stdout: 'pipe', stderr: 'pipe' },
     );
@@ -502,13 +505,18 @@ for (const mode of [
         const run = await store.getRun((command.receipt as { runId: string }).runId);
 
         expect(run?.status).toBe('completed');
-        expect((await store.getExecution(ready.executionId))?.status).toBe('cancelled');
-        expect(readFileSync(join(directory, 'effects'), 'utf8')).toBe('followup\n');
-        expect(
-          (await store.listMessages('s')).filter(
-            (message) => message.role === 'tool' && message.sourceIds?.includes(ready.executionId),
-          ),
-        ).toHaveLength(1);
+        expect((await store.getExecution(ready.executionId))?.status).toBe(
+          attempted ? 'outcome_unknown' : 'cancelled',
+        );
+        expect(readFileSync(join(directory, 'effects'), 'utf8')).toBe(
+          attempted ? 'original\nfollowup\n' : 'followup\n',
+        );
+        const receipts = (await store.listMessages('s')).filter(
+          (message) => message.role === 'tool' && message.sourceIds?.includes(ready.executionId),
+        );
+        expect(receipts).toHaveLength(1);
+        if (attempted)
+          expect(JSON.parse(receipts[0]!.content)).toMatchObject({ outcome: 'outcome_unknown' });
         const cursor = (await store.getMetadata()).lastChangeCursor;
         const providerCount = bodies.length;
         expect(await runtime.submitCommand(nextInput)).toEqual(command);

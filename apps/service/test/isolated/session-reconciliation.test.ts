@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { createFixedModel } from '@kite-ai/ai';
 import { createClient } from '@kite-ai/client';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
@@ -59,6 +60,13 @@ for (const mode of ['tool', 'model'] as const)
     const sockets = new Set<Socket>();
     let posts = 0,
       models = 0;
+    let explicitlySubmitted = false;
+    const nextModel = createFixedModel([
+      [
+        { type: 'text_delta', text: 'Continued in the original session.' },
+        { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
+      ],
+    ]);
     try {
       const ready = await readyLine(child.stdout);
       store = await openSqliteStore(profile);
@@ -66,12 +74,14 @@ for (const mode of ['tool', 'model'] as const)
         store,
         permissions: {
           async authorize() {
+            if (explicitlySubmitted) return { allowed: true, revision: 'test' };
             throw Error('reconciliation_must_not_authorize');
           },
         },
         model: {
-          stream() {
+          stream(...args) {
             models++;
+            if (explicitlySubmitted) return nextModel.stream(...args);
             throw Error('reconciliation_must_not_call_model');
           },
         },
@@ -238,6 +248,29 @@ for (const mode of ['tool', 'model'] as const)
       expect(await store.getCommand(noOpId)).toBeNull();
       await client.reconcileSessionState('crashed');
       expect((await store.getMetadata()).lastChangeCursor).toBe(doneCursor);
+
+      explicitlySubmitted = true;
+      const nextInput = {
+        kind: 'run.start',
+        expectedStoreId: ready.storeId,
+        commandId: 'next-user-input',
+        content: 'Continue in this conversation',
+      } as const;
+      const accepted = await client.startRun('crashed', nextInput);
+      expect(accepted.status).toBe('accepted');
+      const next = await runtime.waitForCommand(accepted.id, { timeoutMs: 5000 });
+      expect(next.status).toBe('applied');
+      const continued = await store.getView('crashed');
+      expect(continued.runs.find((run) => run.originCommandId === accepted.id)).toMatchObject({
+        status: 'completed',
+        reason: null,
+      });
+      expect(continued.messages.at(-1)?.content).toBe('Continued in the original session.');
+      expect(
+        continued.executions.find((execution) => execution.id === after.executions[0]?.id),
+      ).toEqual(after.executions[0]);
+      if (mode === 'tool') expect(readFileSync(ledger, 'utf8')).toBe('effect\n');
+      expect(models).toBe(1);
     } finally {
       if (child.exitCode === null) {
         child.kill('SIGKILL');

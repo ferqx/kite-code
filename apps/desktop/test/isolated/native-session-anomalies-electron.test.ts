@@ -93,7 +93,7 @@ test.skipIf(process.platform !== 'darwin')(
     for (const directory of [home, workspace, effectsDirectory, evidence])
       mkdirSync(directory, { recursive: true });
     const userConfiguration = ownedUserConfiguration(home),
-      calls: { marker: string; phase: 'held' | 'tool' | 'done'; ordinal: number }[] = [],
+      calls: { marker: string; phase: 'held' | 'tool' | 'done' | 'failed'; ordinal: number }[] = [],
       counts: Record<string, number> = {},
       failures: string[] = [],
       providerInputs: { role: string; content?: unknown }[][] = [],
@@ -181,6 +181,13 @@ test.skipIf(process.platform !== 'darwin')(
           const { humanIndex, marker } = providerMarker(body.messages);
           const ordinal = (counts[marker] ?? 0) + 1;
           counts[marker] = ordinal;
+          if (marker === 'ANOMALY_TEMP_FAILURE') {
+            calls.push({ marker, phase: 'failed', ordinal });
+            return Response.json(
+              { error: { message: 'Test provider rejected these credentials' } },
+              { status: 401 },
+            );
+          }
           const turn = body.messages.slice(humanIndex + 1),
             callId = `effect_${marker}`,
             toolResults = turn.filter((message) => message.role === 'tool'),
@@ -188,14 +195,20 @@ test.skipIf(process.platform !== 'darwin')(
           if (toolResults.length && (!complete || toolResults.length !== 1))
             throw Error('anomaly_original_tool_result_changed');
           if (complete) {
+            const name = marker === 'ANOMALY_TOOL_CRASH' ? 'exec_command' : 'write_file';
             const paired = turn.filter((message) =>
-              message.tool_calls?.some(
-                (call) => call.id === callId && call.function.name === 'write_file',
-              ),
+              message.tool_calls?.some((call) => call.id === callId && call.function.name === name),
             );
             if (paired.length !== 1) throw Error('anomaly_original_tool_call_changed');
           }
-          const held = ordinal === 1 && ['ANOMALY_DISCONNECT', 'ANOMALY_CRASH'].includes(marker);
+          const held =
+            ordinal === 1 &&
+            [
+              'ANOMALY_DISCONNECT',
+              'ANOMALY_CRASH',
+              'ANOMALY_PARENT_CRASH',
+              'ANOMALY_QUIT',
+            ].includes(marker);
           calls.push({ marker, phase: held ? 'held' : complete ? 'done' : 'tool', ordinal });
           const final = () => {
             const delta = complete
@@ -206,13 +219,22 @@ test.skipIf(process.platform !== 'darwin')(
                       index: 0,
                       id: callId,
                       type: 'function',
-                      function: {
-                        name: 'write_file',
-                        arguments: JSON.stringify({
-                          path: `effects/${marker}.txt`,
-                          content: marker,
-                        }),
-                      },
+                      function:
+                        marker === 'ANOMALY_TOOL_CRASH'
+                          ? {
+                              name: 'exec_command',
+                              arguments: JSON.stringify({
+                                cmd: "printf '%s\\n' ANOMALY_TOOL_CRASH >> effects/ANOMALY_TOOL_CRASH.txt; sleep 45",
+                                yield_time_ms: 30000,
+                              }),
+                            }
+                          : {
+                              name: 'write_file',
+                              arguments: JSON.stringify({
+                                path: `effects/${marker}.txt`,
+                                content: marker,
+                              }),
+                            },
                     },
                   ],
                 };
@@ -227,6 +249,16 @@ test.skipIf(process.platform !== 'darwin')(
             new ReadableStream<Uint8Array>({
               start(controller) {
                 controller.enqueue(new TextEncoder().encode(frame({ role: 'assistant' }, null)));
+                if (marker === 'ANOMALY_CRASH') {
+                  controller.enqueue(
+                    new TextEncoder().encode(
+                      frame({ reasoning_content: 'BEFORE CRASH REASONING' }, null),
+                    ),
+                  );
+                  controller.enqueue(
+                    new TextEncoder().encode(frame({ content: 'BEFORE CRASH TEXT' }, null)),
+                  );
+                }
                 releases.set(marker, () => {
                   if (cancelled) return;
                   controller.enqueue(new TextEncoder().encode(final()));
@@ -267,7 +299,7 @@ test.skipIf(process.platform !== 'darwin')(
         tools: [
           ...ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
             id,
-            enabled: id === 'files.write',
+            enabled: id === 'files.write' || id === 'shell.execute',
             ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
           })),
           { id: 'browser.execute', enabled: false },
@@ -305,6 +337,8 @@ test.skipIf(process.platform !== 'darwin')(
       for (const [sessionId, title] of [
         ['disconnect', '断线验证'],
         ['crash', '强杀验证'],
+        ['tool-crash', '工具中断验证'],
+        ['parent-crash', '客户端崩溃验证'],
         ['receipt', '回执验证'],
       ]) {
         await client.createSession({
@@ -370,6 +404,10 @@ test.skipIf(process.platform !== 'darwin')(
             ).trim(),
             sourceFiles: Object.fromEntries(
               [
+                'apps/desktop/electron/main.ts',
+                'apps/desktop/electron/native-caller.ts',
+                'apps/desktop/electron/tool-message-fact.ts',
+                'apps/desktop/src/native-transcript.ts',
                 'apps/desktop/src/native.tsx',
                 'apps/desktop/src/native-tool-messages.tsx',
                 'packages/ui/src/desktop/Conversation.tsx',

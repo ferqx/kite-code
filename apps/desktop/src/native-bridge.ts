@@ -570,6 +570,8 @@ export type NativeWorkspaceRemoval = {
   error?: string;
 };
 export type NativeState = {
+  /** Start of the current Electron Main lifetime, including renderer or Service reconnects. */
+  readonly clientStartedAt?: number;
   readonly pendingAttachmentDrafts?: boolean;
   /** Main-owned paired Service shares this computer; not a permission grant. */
   readonly localFileReferences?: boolean;

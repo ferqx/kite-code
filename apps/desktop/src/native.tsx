@@ -5471,6 +5471,7 @@ function NativeDesktopContent({
         : selection.compressionProgress,
       storeId: selection.storeId,
       sessionId: selection.session.id,
+      clientStartedAt: state?.clientStartedAt,
       traceTurns: true,
       fullReply: (message) => {
         const body = verifiedReplyBodies.current.get(
@@ -5492,6 +5493,7 @@ function NativeDesktopContent({
     executionObservation,
     replyDisplayScope,
     state?.historyEpoch,
+    state?.clientStartedAt,
     verifiedReplyRevision,
   ]);
   const transcriptBoundary = JSON.stringify([
@@ -7266,8 +7268,24 @@ function NativeDesktopContent({
       message.contentFormat !== 'unsupported'
     )
       return null;
+    const observedTerminal = terminalObserved(message);
+    const interruptedReply =
+      message.role === 'assistant' &&
+      message.status === 'incomplete' &&
+      (message.content || message.outputBody) &&
+      (observedTerminal ||
+        (message.sourceIds?.length === 1 &&
+          executionRecords?.some(
+            (execution) =>
+              execution.id === message.sourceIds?.[0] &&
+              execution.sessionId === message.sessionId &&
+              execution.runId === message.runId &&
+              execution.kind === 'model' &&
+              (execution.status === 'failed' || execution.status === 'cancelled'),
+          )));
     return (
       <WebLinkContext.Provider value={openNativeWebLink}>
+        {interruptedReply && <p className="message-label">已中断的回复片段</p>}
         <NativeModelOutputMessage
           key={JSON.stringify([
             state.generation,
@@ -7291,7 +7309,7 @@ function NativeDesktopContent({
                 )
               : undefined
           }
-          terminalObserved={terminalObserved(message)}
+          terminalObserved={observedTerminal}
           canReadRestoredOrigin
           openFile={openFile}
           fileRootUri={messageFileRootUri}
@@ -8208,6 +8226,7 @@ function NativeDesktopContent({
           imagePreviews={imageDrafts.previews}
           child={environment.child}
           generation={state?.generation ?? generation.current}
+          clientStartedAt={state?.clientStartedAt}
           storeId={selection?.storeId ?? ''}
           sessionId={sessionId}
           executionId={executionId}

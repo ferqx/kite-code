@@ -1608,6 +1608,8 @@ export class UnifiedExecution {
         finishReason: finish.reason,
       };
     } catch (error) {
+      const desktopParentLost =
+        (scope.signal.reason as AgentError | undefined)?.code === 'desktop_parent_lost';
       const attemptFailure = ModelAttemptError.isInstance(error) ? error : undefined;
       const nativeFailure = !nativeSent
         ? 'safe'
@@ -1626,6 +1628,7 @@ export class UnifiedExecution {
           ? undefined
           : attemptFailure?.providerMessage;
       if (unsafeSearch) await search?.interrupted().catch(() => {});
+      if (desktopParentLost && !dispatched && !modelInvoked && !unsafeSearch) throw error;
       if (dispatched && (content || reasoning) && !output)
         await this.options.store
           .persistModelPartial({
@@ -1642,7 +1645,10 @@ export class UnifiedExecution {
           expectedStoreId: scope.run.originStoreId,
           owner: scope.owner,
           executionId,
-          status: scope.signal.aborted || cancelledByStoreAdmission ? 'cancelled' : 'failed',
+          status:
+            (scope.signal.aborted && !desktopParentLost) || cancelledByStoreAdmission
+              ? 'cancelled'
+              : 'failed',
           result: {
             ...(expectedSearch ? { nativeSearchRetrySafety: nativeFailure } : {}),
             code: unsafeSearch

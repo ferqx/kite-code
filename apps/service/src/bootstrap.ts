@@ -45,6 +45,8 @@ export const privateStartupSchema = z.strictObject({
   runtimeProtection: runtimeProtectionSchema.optional(),
 });
 export type PrivateStartup = z.infer<typeof privateStartupSchema>;
+export const isDesktopPairedStartup = (startup: PrivateStartup): boolean =>
+  startup.windowsDesktop === true || startup.desktopBrowser !== undefined;
 export type PrivateBootstrap = z.infer<typeof schemas.ServerInfo> & {
   endpoint: string;
   token: string;

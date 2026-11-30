@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import {
   bootstrapLimitBytes,
+  isDesktopPairedStartup,
   type PrivateStartup,
   privateStartupSchema,
   startupLimitBytes,
@@ -106,8 +107,12 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
         throw new Error('bootstrap_too_large');
       process.stdout.write(bootstrap);
     }
-    await Promise.race([parentEnded, service.closedPromise, stopping]);
-    await service.close();
+    const parentLost = await Promise.race([
+      parentEnded.then(() => true),
+      service.closedPromise.then(() => false),
+      stopping.then(() => false),
+    ]);
+    await service.close({ desktopParentLost: parentLost && isDesktopPairedStartup(startup) });
   } catch (error) {
     if (error === stopReason && !service) return;
     if (error instanceof ProcessServiceCleanupError) await retainFailedProcess(error);

@@ -8,7 +8,12 @@ import {
 import { openDatabase } from '../sqlite/connection';
 import { runnableCommandPredicate } from '../sqlite/job-report-operations';
 import { SqliteOperations } from '../sqlite/operations';
-import { closeAbandonedOwnerTitles, hasUnsettledOwnerGroup } from '../sqlite/owner-dispatch';
+import {
+  closeAbandonedOwnerTitles,
+  hasUnknownOwnerEffects,
+  hasUnsettledOwnerGroup,
+  ordinaryOwnerInput,
+} from '../sqlite/owner-dispatch';
 import { readRecoveryToolHistory, readStoppedModelHistory } from '../sqlite/recovery-history';
 import { getRecoveryReceipt } from '../sqlite/recovery-operations';
 import { inspectSessionReconciliation } from '../sqlite/session-reconciliation';
@@ -169,6 +174,17 @@ function execute(request: WorkerRequest): void {
         if (!session || session.delete_requested) throw new AgentError('session_not_found');
         if (session.parent_id !== null) throw new AgentError('group_root_required');
         closeAbandonedOwnerTitles(operations!, sessionId);
+        const storeId = operations!.metadata().storeId;
+        const ordinaryInput =
+          args[2] === undefined
+            ? undefined
+            : operations!.row(
+                `SELECT c.id FROM command c WHERE c.id=? AND c.session_id=? AND c.origin_store_id=?
+                 AND c.status='accepted' AND ${ordinaryOwnerInput}`,
+                String(args[2]),
+                sessionId,
+                storeId,
+              );
         // Settled public rows do not retire the private history-pairing boundary.
         // Ordinary dispatch must wait for explicit resume or proven new-work closure.
         if (
@@ -176,7 +192,7 @@ function execute(request: WorkerRequest): void {
             'SELECT root_session_id FROM session_reconciliation WHERE root_session_id=?',
             sessionId,
           ) ||
-          hasUnsettledOwnerGroup(operations!, sessionId, operations!.metadata().storeId)
+          hasUnsettledOwnerGroup(operations!, sessionId, storeId, ordinaryInput ? 'live' : 'all')
         )
           throw new AgentError('recovery_required');
         if (BigInt(session.owner_generation!) >= 9223372036854775807n)
@@ -198,9 +214,18 @@ function execute(request: WorkerRequest): void {
         operations!.identity(input.expectedStoreId);
         operations!.owner(input.owner, input.sessionId);
         const root = input.owner.sessionId;
-        const hasUnsettledWork = hasUnsettledOwnerGroup(operations!, root, input.expectedStoreId);
+        const hasUnsettledWork = hasUnsettledOwnerGroup(
+          operations!,
+          root,
+          input.expectedStoreId,
+          'live',
+        );
+        const pendingFilter = hasUnknownOwnerEffects(operations!, root, input.expectedStoreId)
+          ? ordinaryOwnerInput
+          : runnableCommandPredicate('c');
         const hasPendingCommands = !!operations!.row(
-          `SELECT id FROM command WHERE session_id=? AND status='accepted' AND kind NOT IN('job.reconcile','run.resume') AND ${runnableCommandPredicate()} LIMIT 1`,
+          `SELECT c.id FROM command c WHERE c.session_id=? AND c.status='accepted'
+            AND c.kind NOT IN('job.reconcile','run.resume') AND ${pendingFilter} LIMIT 1`,
           input.sessionId,
         );
         // A detached Job is not the ordinary Action's primary receipt Execution.
@@ -228,10 +253,16 @@ function execute(request: WorkerRequest): void {
       result = operations.tx(() => {
         const owner = args[0] as OwnerRef;
         operations!.owner(owner);
+        const storeId = operations!.metadata().storeId;
+        const pendingFilter = hasUnknownOwnerEffects(operations!, owner.sessionId, storeId)
+          ? ordinaryOwnerInput
+          : runnableCommandPredicate('c');
         if (
-          hasUnsettledOwnerGroup(operations!, owner.sessionId, operations!.metadata().storeId) ||
+          hasUnsettledOwnerGroup(operations!, owner.sessionId, storeId, 'live') ||
           operations!.row(
-            `SELECT id FROM command WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND status='accepted' AND kind NOT IN('job.reconcile','run.resume') AND ${runnableCommandPredicate()}`,
+            `SELECT c.id FROM command c WHERE c.session_id IN(SELECT id FROM session WHERE root_id=?)
+              AND c.status='accepted' AND c.kind NOT IN('job.reconcile','run.resume')
+              AND ${pendingFilter} LIMIT 1`,
             owner.sessionId,
           )
         )

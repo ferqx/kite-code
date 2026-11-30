@@ -641,7 +641,7 @@ test('a saved prompt takes over its submission DOM without changing Markdown, se
   }
 });
 
-test('model reconnection stays in its original Turn process across retries, recovery, cancellation and cold reads', async () => {
+test('model reconnection keeps its process history and expires the generic failure notice after client restart', async () => {
   const f = fixture();
   const failed = (
     id: string,
@@ -677,6 +677,7 @@ test('model reconnection stays in its original Turn process across retries, reco
     executions: NativeToolExecution[],
     extra: Message[] = [],
     fact: NativeRunFact = { ...run(), status: 'running', isActive: true, finishedAt: null },
+    clientStartedAt = 1000,
   ) => {
     const transcript = desktopTranscript({
       messages: [input, ...extra],
@@ -685,6 +686,7 @@ test('model reconnection stays in its original Turn process across retries, reco
       tools: [],
       storeId: 'store',
       sessionId: 's',
+      clientStartedAt,
     });
     await act(async () =>
       f.root.render(
@@ -794,7 +796,7 @@ test('model reconnection stays in its original Turn process across retries, reco
     expect(notice.classList.contains('message')).toBe(false);
     expect(notice.querySelector('button')).toBeNull();
     expect(notice.querySelector('p')).toBeNull();
-    // A cold reconstruction uses the same confirmed facts and never revives a spinner.
+    // Remounting a conversation in the same client retains its notice.
     await act(async () => f.root.render(null));
     await act(async () =>
       f.root.render(
@@ -804,6 +806,13 @@ test('model reconnection stays in its original Turn process across retries, reco
     expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe('true');
     expect(f.host.querySelectorAll('.agent-turn-process-messages .turn-failure')).toHaveLength(1);
     expect(f.host.querySelector('[data-status="running"]')).toBeNull();
+    await act(async () => f.root.render(null));
+    const cold = await draw([first, failed('second', 2)], [], { ...run(), status: 'failed' }, 3001);
+    expect(cold.messages).toEqual(
+      terminal.messages.filter((model) => model.systemKind !== 'turn_failure'),
+    );
+    expect(f.host.querySelector('.turn-failure')).toBeNull();
+    expect(f.host.querySelector('[data-turn-status="failed"]')).not.toBeNull();
     for (const execution of [
       { ...first, originStoreId: 'foreign' },
       { ...first, sessionId: 'foreign' },
@@ -818,14 +827,14 @@ test('model reconnection stays in its original Turn process across retries, reco
   }
 });
 
-test('unmet completion conditions preserve saved output and show the known failure across cold reads', async () => {
+test('unmet completion conditions retain their saved output after the temporary notice expires', async () => {
   const f = fixture();
   const saved = [
     message('input', 'user', '1', '按批准计划写入并读回文件'),
     message('saved-result', 'tool', '2', '已写入并读回确认 approved-full'),
     message('reply', 'assistant', '3', '文件已经写入并读回确认。'),
   ];
-  const project = () =>
+  const project = (clientStartedAt: number) =>
     desktopTranscript({
       messages: saved,
       runs: [{ ...run(), status: 'failed', reason: 'necessary_condition_unsatisfied' }],
@@ -833,19 +842,19 @@ test('unmet completion conditions preserve saved output and show the known failu
       tools: [tool('saved-result')],
       storeId: 'store',
       sessionId: 's',
+      clientStartedAt,
     });
   try {
     for (const cold of [false, true]) {
       if (cold) await act(async () => f.root.render(null));
-      const transcript = project();
+      const transcript = project(cold ? 3001 : 1000);
       expect(transcript.messages.filter((entry) => entry.id === 'saved-result')).toHaveLength(1);
       expect(transcript.messages.filter((entry) => entry.id === 'reply')).toHaveLength(1);
       expect(transcript.messages.find((entry) => entry.id === 'reply')?.text).toBe(
         '文件已经写入并读回确认。',
       );
       const failure = transcript.messages.filter((entry) => entry.systemKind === 'turn_failure');
-      expect(failure).toHaveLength(1);
-      expect(failure[0]?.failure?.reasonCode).toBe('necessary_condition_unsatisfied');
+      expect(failure).toHaveLength(cold ? 0 : 1);
       await act(async () =>
         f.root.render(
           <Conversation
@@ -857,13 +866,19 @@ test('unmet completion conditions preserve saved output and show the known failu
           />,
         ),
       );
-      const notice = f.host.querySelector('.turn-failure')!;
-      expect(notice.getAttribute('role')).toBe('alert');
-      expect(notice.getAttribute('aria-label')).toBe('本轮完成条件未满足');
-      expect(notice.textContent).toContain('尚未满足必要完成条件');
-      expect(notice.textContent).toContain('已保存的回复和工具执行结果保留');
-      expect(notice.textContent).not.toContain('模型连接');
-      expect(notice.textContent).not.toContain('未能生成最终回复');
+      const notice = f.host.querySelector('.turn-failure');
+      if (cold) {
+        expect(notice).toBeNull();
+        expect(f.host.querySelector('[data-turn-status="failed"]')).not.toBeNull();
+      } else {
+        expect(failure[0]?.failure?.reasonCode).toBe('necessary_condition_unsatisfied');
+        expect(notice?.getAttribute('role')).toBe('alert');
+        expect(notice?.getAttribute('aria-label')).toBe('本轮完成条件未满足');
+        expect(notice?.textContent).toContain('尚未满足必要完成条件');
+        expect(notice?.textContent).toContain('已保存的回复和工具执行结果保留');
+        expect(notice?.textContent).not.toContain('模型连接');
+        expect(notice?.textContent).not.toContain('未能生成最终回复');
+      }
       expect(f.host.querySelector('[data-status="running"]')).toBeNull();
     }
   } finally {
@@ -1035,7 +1050,7 @@ test('legacy cumulative image failure stays failed while a new successful contin
   }
 });
 
-test('five failed reconnections expose one expandable human-readable error in the original Turn and survive cold reads', async () => {
+test('five failed reconnections keep the original process row and expire its error details after client restart', async () => {
   const f = fixture();
   const attempts: NativeToolExecution[] = Array.from({ length: 6 }, (_, index) => ({
     id: `model-${index}`,
@@ -1067,7 +1082,7 @@ test('five failed reconnections expose one expandable human-readable error in th
         }
       : {}),
   }));
-  const project = (fact: NativeRunFact, executions = attempts) =>
+  const project = (fact: NativeRunFact, executions = attempts, clientStartedAt = 1000) =>
     desktopTranscript({
       messages: [message('input', 'user', '1', '原任务')],
       runs: [fact],
@@ -1075,16 +1090,18 @@ test('five failed reconnections expose one expandable human-readable error in th
       tools: [],
       storeId: 'store',
       sessionId: 's',
+      clientStartedAt,
     });
-  const terminal = project({
+  const failed: NativeRunFact = {
     ...run(),
     status: 'failed',
     reason: 'model_reconnect_exhausted',
     isActive: false,
-  });
-  const draw = () =>
+  };
+  const terminal = project(failed);
+  const draw = (transcript = terminal) =>
     f.root.render(
-      <Conversation {...terminal} selected connected loading={false} saveReading={() => {}} />,
+      <Conversation {...transcript} selected connected loading={false} saveReading={() => {}} />,
     );
   try {
     const finishing = project({ ...run(), status: 'running', isActive: true });
@@ -1132,6 +1149,13 @@ test('five failed reconnections expose one expandable human-readable error in th
     expect(f.host.querySelector('.agent-turn-summary')?.getAttribute('aria-expanded')).toBe('true');
     await act(async () => button().click());
     expect(f.host.querySelectorAll('[aria-label="重连失败详情"]')).toHaveLength(1);
+    await act(async () => f.root.render(null));
+    await act(async () => draw(project(failed, attempts, 3001)));
+    expect(button()).toBeNull();
+    expect(f.host.querySelector('.turn-failure')).toBeNull();
+    expect(f.host.querySelector('.model-connection')?.textContent).toContain(
+      '重连失败第 5/5 次重连',
+    );
     for (const [code, detail, expected] of [
       ['provider_unavailable', 'rate_limited', '限制了请求频率'],
       ['provider_unavailable', 'service_unavailable', '暂时不可用'],

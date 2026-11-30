@@ -5,10 +5,11 @@ import type { Json } from '@kite-ai/agent/extensions';
 import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
-import { createClient } from '@kite-ai/client';
+import { createClient, createServiceLifecycleClient } from '@kite-ai/client';
 import { z } from 'zod';
 import {
   bootstrapLimitBytes,
+  isDesktopPairedStartup,
   type PrivateBootstrap,
   privateStartupSchema,
   type SelectedProfile,
@@ -334,9 +335,13 @@ export async function launchPairedService(options: PairedServiceOptions) {
   void stderrTask.catch(() => {});
   let closing: Promise<void> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
+  let lifecycle: ReturnType<typeof createServiceLifecycleClient> | undefined;
   const closeOwnedChild = (timeoutMs?: number) => {
     if (closing) return closing;
     closing = (async () => {
+      // Explicit Desktop close must reach the original Service before its liveness pipe ends.
+      await lifecycle?.shutdown('cancel', { signal: AbortSignal.timeout(2000) }).catch(() => {});
+      lifecycle?.disposeNetwork();
       client?.disposeNetwork();
       try {
         child.stdin.end();
@@ -399,6 +404,19 @@ export async function launchPairedService(options: PairedServiceOptions) {
     )
       throw new PairedServiceError('invalid_endpoint');
     if (bootstrap.token !== token) throw new PairedServiceError('bootstrap_token_mismatch');
+    if (isDesktopPairedStartup(startup))
+      lifecycle = createServiceLifecycleClient({
+        endpoint: bootstrap.endpoint,
+        token,
+        expected: {
+          profile: {
+            dataRoot: startup.profile.dataRoot,
+            name: startup.profile.profile,
+            accessKey: startup.profile.profileAccessKey,
+          },
+          instanceId: startup.instanceId,
+        },
+      });
     client = createClient({
       endpoint: bootstrap.endpoint,
       token,
