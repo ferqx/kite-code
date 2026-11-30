@@ -10,6 +10,7 @@ import {
   Home03Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
+  PuzzleIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -500,6 +501,7 @@ export interface PageActions {
   lookupSessionMutation?: (id: string) => void;
   workbench?: () => void;
   scheduledTasks?: () => void;
+  plugins?: () => void;
   settings?: () => void;
   connection?: { label: string; run: () => void };
   openFile?: (path: string) => void;
@@ -512,7 +514,7 @@ export function Sidebar({
 }: DirectoryProps & {
   actions: PageActions;
   connectionLabel: string;
-  activePage?: 'conversation' | 'newConversation' | 'workbench' | 'scheduledTasks';
+  activePage?: 'conversation' | 'newConversation' | 'workbench' | 'scheduledTasks' | 'plugins';
 }) {
   const [searchScope, setSearchScope] = useState<string>();
   const searchTrigger = useRef<HTMLButtonElement>(null);
@@ -566,7 +568,7 @@ export function Sidebar({
       {searchButton &&
         props.searchTriggerHost &&
         createPortal(searchButton, props.searchTriggerHost)}
-      {(actions.newSession || actions.workbench || actions.scheduledTasks) && (
+      {(actions.newSession || actions.workbench || actions.scheduledTasks || actions.plugins) && (
         <SidebarNavigationList className="primary-navigation" aria-label="主要导航">
           {actions.newSession && (
             <SidebarNavigationAction
@@ -598,6 +600,15 @@ export function Sidebar({
               icon={<HugeiconsIcon data-icon="inline-start" icon={AlarmClockIcon} />}
             >
               定时任务
+            </SidebarNavigationAction>
+          )}
+          {actions.plugins && (
+            <SidebarNavigationAction
+              aria-current={activePage === 'plugins' ? 'page' : undefined}
+              onClick={actions.plugins}
+              icon={<HugeiconsIcon data-icon="inline-start" icon={PuzzleIcon} />}
+            >
+              插件
             </SidebarNavigationAction>
           )}
         </SidebarNavigationList>

@@ -105,7 +105,34 @@ export function NativeSettingsRoot({
           port.reply(instanceId, action.requestId, { ok: false, code: 'mcp_scope_unavailable' });
           return;
         }
+        if (
+          request.method.startsWith('settings.plugins.') &&
+          ('workspaceId' in request ? request.workspaceId : undefined) !== current.props.workspaceId
+        ) {
+          port.reply(instanceId, action.requestId, {
+            ok: false,
+            code: 'plugin_workspace_scope_changed',
+          });
+          return;
+        }
+        if (
+          request.method.startsWith('settings.plugins.mcp.') &&
+          (!('sessionId' in request) || request.sessionId !== current.props.pluginMcpSessionId)
+        ) {
+          port.reply(instanceId, action.requestId, {
+            ok: false,
+            code: 'plugin_mcp_session_unavailable',
+          });
+          return;
+        }
         const g = request.generation;
+        if (request.method.startsWith('settings.plugins.') && current.props.storeId)
+          settingsReaders.set('plugins', {
+            method: 'settings.plugins.close',
+            generation: g,
+            expectedStoreId: current.props.storeId,
+            workspaceId: current.props.workspaceId,
+          });
         if (request.method === 'settings.providers.read')
           settingsReaders.set('providers', { method: 'settings.providers.close', generation: g });
         if (request.method === 'settings.models.read')
@@ -140,6 +167,13 @@ export function NativeSettingsRoot({
             const newest = live.current.props;
             if (newest.generation !== g || newest.storeId !== current.props.storeId)
               throw Error('native_generation_changed');
+            if (
+              request.method.startsWith('settings.plugins.') &&
+              (newest.workspaceId !== current.props.workspaceId ||
+                (request.method.startsWith('settings.plugins.mcp.') &&
+                  newest.pluginMcpSessionId !== current.props.pluginMcpSessionId))
+            )
+              throw Error('plugin_workspace_scope_changed');
             if (request.method === 'state') value = recoveryState(value, { ...newest, instanceId });
             if (
               request.method === 'settings.userMcp.close' ||

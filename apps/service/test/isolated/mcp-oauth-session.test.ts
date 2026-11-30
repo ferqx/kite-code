@@ -504,9 +504,7 @@ test('vault status precedes listener/network/browser; callback timeout and cance
         kind === 'cancel' ? 'mcp_oauth_cancelled' : 'mcp_oauth_timeout',
       );
       await callbackClosed(callback!);
-      const material = JSON.parse((await v.vault.readOwned(scope))!);
-      expect(material.tokens).toBeUndefined();
-      expect(material.codeVerifier).toBeUndefined();
+      expect(await v.vault.readOwned(scope)).toBeNull();
     }
   } finally {
     await f.close();
@@ -605,10 +603,7 @@ test('owned backend token put failure remains finite publication unknown and nev
       .catch((error) => error);
     expect(error.code).toBe('mcp_oauth_publication_unknown');
     expect(String(error)).not.toContain('owned-private-backend-detail');
-    const material = JSON.parse(
-      (await createCredentialVault({ backend: underlying }).readOwned(scope))!,
-    );
-    expect(material.tokens).toBeUndefined();
+    expect(await createCredentialVault({ backend: underlying }).readOwned(scope)).toBeNull();
     await callbackClosed(v.callback()!);
   } finally {
     v.controller.abort();
@@ -655,9 +650,37 @@ test('actual OAuth callback after Source freshness drift rejects immediately and
     expect(elapsed).toBeLessThan(500);
     expect(f.requests.filter((request) => request.path === '/token')).toHaveLength(0);
     expect(tokenWrites).toBe(0);
-    const material = JSON.parse((await v.vault.readOwned(scope))!);
-    expect(material.tokens).toBeUndefined();
-    expect(material.tokenRevision).toBeUndefined();
+    expect(await v.vault.readOwned(scope)).toBeNull();
+    await callbackClosed(callback!);
+  } finally {
+    v.controller.abort();
+    await f.close();
+  }
+}, 10000);
+
+test('browser access_denied settles only the original login, closes its listener and never publishes', async () => {
+  const f = await asFixture();
+  const v = sessionOptions(f);
+  let callback: URL | undefined;
+  let response: Promise<Response> | undefined;
+  v.options.callbackTimeoutMs = 4000;
+  v.options.openBrowser = async (url) => {
+    callback = new URL(url.searchParams.get('redirect_uri')!);
+    callback.searchParams.set('state', url.searchParams.get('state')!);
+    callback.searchParams.set('error', 'access_denied');
+    callback.searchParams.set('error_description', 'private provider copy');
+    response = fetch(callback);
+    await response;
+  };
+  try {
+    const start = performance.now();
+    await expect(createMcpOAuthSession(v.options).login()).rejects.toThrow('mcp_oauth_cancelled');
+    expect(performance.now() - start).toBeLessThan(2000);
+    const page = await response!;
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe('Authorization cancelled. You may close this page.');
+    expect(f.requests.filter((request) => request.path === '/token')).toHaveLength(0);
+    expect(await v.vault.readOwned(scope)).toBeNull();
     await callbackClosed(callback!);
   } finally {
     v.controller.abort();

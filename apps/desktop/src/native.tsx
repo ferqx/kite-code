@@ -21,6 +21,9 @@ import {
   type SessionChildTabRequest,
   type SessionChildTarget,
   SessionPage,
+  joinPromptReferences,
+  removeInlineCapabilities,
+  splitPromptReferences,
   type SessionPageProps,
   SessionSummaryOverview,
   type TrajectoryViewState,
@@ -126,6 +129,7 @@ import { readNativeInteractionAttachment } from './native-interaction-attachment
 import { NativeInteractionHistory } from './native-interaction-history';
 import { NativeJobOutputPanel } from './native-job-output-panel';
 import { submitLocalOfficeRequest } from './native-local-request-submit';
+import { nativeMcpLoginQuestionCopy } from './native-mcp-auth-status';
 import { nativeMcpRegistrationQuestionCopy } from './native-mcp-registration-question';
 import { humanReadableOperationError, NativeToast } from './native-message';
 import { NativeMessageText } from './native-message-text';
@@ -149,6 +153,7 @@ import {
 import { useNativePageHistory } from './native-page-history';
 import { NativePlanHistory, useNativePlanProgress } from './native-plan-progress';
 import type { NativePlanProgress } from './native-plan-progress-bridge';
+import { NativePluginsPage } from './native-plugins-page';
 import {
   desktopConversationMessages,
   desktopMessages,
@@ -163,7 +168,8 @@ import { useNativeScheduledTasks } from './native-scheduled-tasks';
 import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeSessionSearch, UnavailableNativeSessionSearch } from './native-session-search';
 import { NativeSessionPanel } from './native-sessions';
-import type { NativeSettingsState } from './native-settings-bridge';
+import type { NativePluginSettingsRoute, NativeSettingsState } from './native-settings-bridge';
+import type { PluginStoreDestination } from './native-plugin-storefront';
 import { NativeSettingsRoot } from './native-settings-root';
 import { NativeSettingsWorkspace } from './native-settings-workspace';
 import { nativeBackgroundShellCommands } from './native-shell-receipt';
@@ -418,6 +424,8 @@ function NativeDesktopContent({
   const startupDirectoryUnavailable = useRef(false);
   const theme = useNativeTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pluginSettingsRoute, setPluginSettingsRoute] = useState<NativePluginSettingsRoute>();
+  const pluginSettingsOrigin = useRef<HTMLElement>(null);
   const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null);
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
   const [sessionHeaderHost, setSessionHeaderHost] = useState<HTMLDivElement | null>(null);
@@ -436,7 +444,8 @@ function NativeDesktopContent({
   const [browserLeaseRestore, setBrowserLeaseRestore] = useState(0);
   const browserDrafts = useRef(new Map<string, string>());
   const agentBrowserPresentation = useRef(new AgentBrowserPresentation());
-  const [scheduledTasksView, setScheduledTasksView] = useState(false);
+  const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins'>();
+  const utilityView = !!primaryUtility;
   const [preparing, setPreparingIntent] = useState(false);
   // Intent revokes actions immediately. A render frame changes ownership only
   // when the target's selection, model facts and initial draft are prepared.
@@ -470,6 +479,10 @@ function NativeDesktopContent({
     setFrame((previous) => ({ ...previous, models }));
   }
   const [newDraft, setNewDraft] = useState('');
+  const pluginTrial = useRef<
+    { page: number; storeId: string; generation: number; text: string } | undefined
+  >(undefined);
+  const [pluginTrialRevision, requestPluginTrial] = useState(0);
   const newDraftRevision = useRef(0);
   const preparationDrafts = useRef(new Map<string, { content: string }>());
   const newDraftOwner = useRef<string | undefined>(undefined);
@@ -740,16 +753,10 @@ function NativeDesktopContent({
   const errorPresentationScope = JSON.stringify([
     state?.generation ?? generation.current,
     directory?.storeId,
-    scheduledTasksView ? undefined : state?.selection?.session.id,
-    scheduledTasksView ? undefined : viewIntent.current,
+    utilityView ? undefined : state?.selection?.session.id,
+    utilityView ? undefined : viewIntent.current,
     pageIntent.current,
-    settingsOpen
-      ? 'settings'
-      : scheduledTasksView
-        ? 'scheduled'
-        : preparing
-          ? 'new'
-          : 'conversation',
+    settingsOpen ? 'settings' : utilityView ? primaryUtility : preparing ? 'new' : 'conversation',
   ]);
   const {
     message: operationMessage,
@@ -768,7 +775,7 @@ function NativeDesktopContent({
       // A first submission owns the same Toast while its new Session takes over.
       preparing ? firstSubmission?.creation.sessionId : state?.selection?.session.id,
       pageIntent.current,
-      scheduledTasksView,
+      utilityView,
       settingsOpen,
     ]),
   );
@@ -1081,7 +1088,7 @@ function NativeDesktopContent({
         entry.intent.expectedStoreId === value.directory?.storeId,
     );
     if (!removed) return;
-    if (!preparing && !scheduledTasksView) prepareConversation(removed.workspaceId);
+    if (!preparing && !utilityView) prepareConversation(removed.workspaceId);
     else rememberDraft();
     selected.current = undefined;
     viewIntent.current++;
@@ -1413,9 +1420,7 @@ function NativeDesktopContent({
         ? retained
         : undefined;
     const freshPresentation =
-      scheduledTasksView ||
-      (!frame.preparation && frame.pendingSessionId !== undefined) ||
-      !!preview;
+      utilityView || (!frame.preparation && frame.pendingSessionId !== undefined) || !!preview;
     if (!keepTaskPage)
       setFrame((previous) =>
         freshPresentation || (!previous.preparation && previous.pendingSessionId !== undefined)
@@ -1436,7 +1441,7 @@ function NativeDesktopContent({
     if (firstHandoff) firstOpenPage.current = pageIntent.current;
     if (!keepTaskPage) {
       if (!firstHandoff) setPreparing(false);
-      setScheduledTasksView(false);
+      setPrimaryUtility(undefined);
     }
     const nonce = ++viewIntent.current,
       current = generation.current,
@@ -1471,7 +1476,7 @@ function NativeDesktopContent({
       !selection ||
       selected.current !== selection.session.id ||
       preparing ||
-      scheduledTasksView ||
+      utilityView ||
       worktreeExitRead.current ||
       readLifecycle.current.quitting
     )
@@ -1774,7 +1779,7 @@ function NativeDesktopContent({
         ) {
           scheduledOpenPage.current = undefined;
           pageIntent.current++;
-          setScheduledTasksView(false);
+          setPrimaryUtility(undefined);
           setPreparing(false);
         }
         // A recovered first selection completes the same handoff as its initial
@@ -2020,14 +2025,14 @@ function NativeDesktopContent({
     [state?.selection, historyState.phase],
   );
   useEffect(() => {
-    if (preparing || scheduledTasksView || settingsOpen) return;
+    if (preparing || utilityView || settingsOpen) return;
     const keys = agentBrowserPresentationKeys(selection, selected.current);
     if (agentBrowserPresentation.current.observe(keys)) {
       setAgentBrowserRequest((value) => value + 1);
       setToolsOpen(false);
       setAgentBrowserOpen(true);
     }
-  }, [selection, preparing, scheduledTasksView, settingsOpen]);
+  }, [selection, preparing, utilityView, settingsOpen]);
   useEffect(() => {
     const seen = new Map<string, string>();
     return bridge.watchBrowser?.((page) => {
@@ -2065,8 +2070,8 @@ function NativeDesktopContent({
       : undefined;
   const pageHistory = useNativePageHistory(
     nativeWindow && startup === 'ready' ? searchStore : undefined,
-    scheduledTasksView ? 'scheduled' : preparing ? 'new' : 'conversation',
-    scheduledTasksView
+    primaryUtility ?? (preparing ? 'new' : 'conversation'),
+    utilityView
       ? undefined
       : preparing
         ? newWorkspace
@@ -2084,7 +2089,7 @@ function NativeDesktopContent({
     !selection.session.parentSessionId &&
     !selectionHandoff &&
     !preparing &&
-    !scheduledTasksView
+    !utilityView
       ? {
           storeId: selection.storeId,
           sessionId: selection.session.id,
@@ -2111,7 +2116,7 @@ function NativeDesktopContent({
       ? browserRestoreCandidate
       : undefined;
   let browserDraft: string | undefined;
-  if (preparing && !scheduledTasksView && directory?.storeId && !directory.unavailable) {
+  if (preparing && !utilityView && directory?.storeId && !directory.unavailable) {
     browserDraft = browserDrafts.current.get(directory.storeId);
     if (!browserDraft) {
       const key = `kite.browserDraft:${JSON.stringify(directory.storeId)}`;
@@ -2490,7 +2495,7 @@ function NativeDesktopContent({
   });
   const planSelection =
     !preparing &&
-    !scheduledTasksView &&
+    !utilityView &&
     selection?.session.parentSessionId === null &&
     selection.session.deletedAt === null &&
     selected.current === selection.session.id &&
@@ -2597,7 +2602,7 @@ function NativeDesktopContent({
   const toolMessages = useNativeToolMessages({
     bridge,
     generation: state?.generation ?? generation.current,
-    selection: !preparing && !scheduledTasksView ? selection : undefined,
+    selection: !preparing && !utilityView ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     observationRevision: selection?.viewGeneration ?? 0,
@@ -2626,7 +2631,7 @@ function NativeDesktopContent({
     bridge,
     generation: state?.generation ?? generation.current,
     historyEpoch: state?.historyEpoch ?? 0,
-    selection: !frame.preparation && !scheduledTasksView ? state?.selection : undefined,
+    selection: !frame.preparation && !utilityView ? state?.selection : undefined,
     preview: cachedComposer,
     revision: state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
     unavailable:
@@ -2681,7 +2686,7 @@ function NativeDesktopContent({
       reader.openChild(childSessionId, childExecutionId);
   }, [childScope, childReadAvailable, childSessionId, childExecutionId]);
   const displayMessages = useMemo(() => desktopConversationMessages(messages), [messages]);
-  const readingParent = !preparing && !scheduledTasksView;
+  const readingParent = !preparing && !utilityView;
   const inputQueue = useNativeInputQueue({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -2749,7 +2754,7 @@ function NativeDesktopContent({
   const fileTargets = useNativeFileTargets({
     bridge,
     generation: state?.generation ?? generation.current,
-    selection: !preparing && !scheduledTasksView ? selection : undefined,
+    selection: !preparing && !utilityView ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     includeRead: true,
@@ -2790,7 +2795,7 @@ function NativeDesktopContent({
     executionRuns,
     bridge,
     generation: state?.generation ?? generation.current,
-    selection: !preparing && !scheduledTasksView ? selection : undefined,
+    selection: !preparing && !utilityView ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     observationRevision: selection?.viewGeneration ?? 0,
@@ -2953,7 +2958,7 @@ function NativeDesktopContent({
                 (input) =>
                   input.intent.commandId === original.commandId && input.phase === 'accepted',
               )))) &&
-        !scheduledTasksView &&
+        !utilityView &&
         original.creation.expectedStoreId === directory?.storeId &&
         (preparing || sessionId === original.creation.sessionId)
       ) {
@@ -2988,7 +2993,7 @@ function NativeDesktopContent({
     };
   }, []);
   const usageSelection =
-    !preparing && !scheduledTasksView && selection?.session.id === selected.current
+    !preparing && !utilityView && selection?.session.id === selected.current
       ? selection
       : undefined;
   const cacheMetrics = useNativeCacheMetrics({
@@ -3342,6 +3347,127 @@ function NativeDesktopContent({
         restored.reading = false;
       });
   }
+  async function searchPromptReferences(workspaceId: string, sessionId: string, query: string) {
+    if (!bridge || !directory || !state || query.length > 192) return [];
+    const value = await bridge.request({
+      method: 'input.references.search',
+      generation: state.generation,
+      expectedStoreId: directory.storeId,
+      workspaceId,
+      sessionId,
+      query,
+    });
+    return value &&
+      'kind' in value &&
+      value.kind === 'input.references.search' &&
+      'entries' in value
+      ? value.entries
+      : [];
+  }
+  const promptReferenceStoreId = directory?.storeId;
+  const promptReferenceGeneration = state?.generation;
+  const unavailablePromptReferences = useCallback(
+    async (workspaceId: string, sessionId: string, ids: readonly string[]) => {
+      if (!ids.length) return [];
+      if (!bridge || !promptReferenceStoreId || !promptReferenceGeneration)
+        throw Error('prompt_references_unavailable');
+      try {
+        const value = await bridge.request({
+          method: 'input.references.resolve',
+          generation: promptReferenceGeneration,
+          expectedStoreId: promptReferenceStoreId,
+          workspaceId,
+          sessionId,
+          ids,
+        });
+        if (
+          value &&
+          'kind' in value &&
+          value.kind === 'input.references.resolve' &&
+          'unavailableIds' in value
+        )
+          return value.unavailableIds;
+      } catch (cause) {
+        if ((cause as { code?: string })?.code === 'native_selection_changed') throw cause;
+      }
+      throw Error('prompt_references_unavailable');
+    },
+    [bridge, promptReferenceStoreId, promptReferenceGeneration],
+  );
+  function draftReferenceKeys(content: string) {
+    return [
+      ...new Set(splitPromptReferences(content).references.map((ref) => `${ref.kind}:${ref.id}`)),
+    ];
+  }
+  async function validateDraftReferences(content: string, workspaceId: string, sessionId: string) {
+    const ids = draftReferenceKeys(content);
+    if (!ids.length) return content;
+    const unavailable = await unavailablePromptReferences(workspaceId, sessionId, ids);
+    if (!unavailable.length) return content;
+    const { text, references } = splitPromptReferences(content);
+    const invalid = (ref: (typeof references)[number]) =>
+      unavailable.includes(`${ref.kind}:${ref.id}`);
+    const available = references.filter((ref) => !invalid(ref));
+    const stale = references.filter(
+      (ref) => invalid(ref) && !available.some((item) => item.name === ref.name),
+    );
+    return joinPromptReferences(removeInlineCapabilities(text, stale), available);
+  }
+  const referenceDraftWorkspace = preparing ? newWorkspace : selection?.session.workspaceId;
+  const referenceDraftSession = preparing ? 'new-conversation' : selection?.session.id;
+  const referenceDraftKeys = JSON.stringify(draftReferenceKeys(preparing ? newDraft : draft));
+  const referenceDraftScope = JSON.stringify([
+    promptReferenceStoreId,
+    promptReferenceGeneration,
+    referenceDraftWorkspace,
+    referenceDraftSession,
+    referenceDraftKeys,
+  ]);
+  const [draftReferenceObservation, setDraftSkillObservation] = useState<{
+    scope: string;
+    unavailable: readonly string[];
+  }>();
+  useEffect(() => {
+    const ids: string[] = JSON.parse(referenceDraftKeys);
+    if (
+      !ids.length ||
+      !referenceDraftWorkspace ||
+      !referenceDraftSession ||
+      settingsOpen ||
+      primaryUtility !== undefined
+    )
+      return;
+    let active = true;
+    let request = 0;
+    const check = () => {
+      const nonce = ++request;
+      void unavailablePromptReferences(referenceDraftWorkspace, referenceDraftSession, ids)
+        .then((unavailable) => {
+          if (active && nonce === request)
+            setDraftSkillObservation({ scope: referenceDraftScope, unavailable });
+        })
+        .catch(() => {});
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', check);
+    };
+  }, [
+    referenceDraftKeys,
+    referenceDraftScope,
+    referenceDraftWorkspace,
+    referenceDraftSession,
+    settingsOpen,
+    primaryUtility,
+    unavailablePromptReferences,
+  ]);
+  const unavailableDraftReferences =
+    draftReferenceObservation?.scope === referenceDraftScope
+      ? draftReferenceObservation.unavailable
+      : undefined;
+
   function changeDraft(content: string) {
     if (!selection || selected.current !== selection.session.id) return;
     const key = imageScope(selection.storeId, selection.session.id);
@@ -3415,8 +3541,27 @@ function NativeDesktopContent({
       if (nonce === contextIntent.current) setContextBusy(false);
     }
   }
+  function guardPluginNavigation(proceed: () => void) {
+    proceed();
+  }
   function prepareConversation(workspaceId?: string) {
-    if (scheduledTasksView && preparing && workspaceId === undefined) {
+    guardPluginNavigation(() => beginConversation(workspaceId));
+  }
+  function tryPluginExample(text: string) {
+    if (!directory?.storeId || !state?.generation || !preparationReadsReady) return;
+    guardPluginNavigation(() => {
+      beginConversation();
+      pluginTrial.current = {
+        page: pageIntent.current,
+        storeId: directory.storeId,
+        generation: state.generation,
+        text,
+      };
+      requestPluginTrial((revision) => revision + 1);
+    });
+  }
+  function beginConversation(workspaceId?: string) {
+    if (utilityView && preparing && workspaceId === undefined) {
       pageIntent.current++;
       if (firstRef.current) {
         firstOpenPage.current = pageIntent.current;
@@ -3430,7 +3575,7 @@ function NativeDesktopContent({
         )
           void report(() => select(creation.input.sessionId, false));
       }
-      setScheduledTasksView(false);
+      setPrimaryUtility(undefined);
       return;
     }
     if (preparing) {
@@ -3446,7 +3591,7 @@ function NativeDesktopContent({
     pageIntent.current++;
     // The new preparation owns the composer before any older selection read settles.
     viewIntent.current++;
-    setScheduledTasksView(false);
+    setPrimaryUtility(undefined);
     setToolsOpen(false);
     setAgentBrowserOpen(false);
     setPreparing(true);
@@ -3474,23 +3619,40 @@ function NativeDesktopContent({
     }
   }
   function openScheduledTasks() {
+    guardPluginNavigation(showScheduledTasks);
+  }
+  function showScheduledTasks() {
     pageIntent.current++;
     setPreparedModels(undefined);
     setToolsOpen(false);
     setAgentBrowserOpen(false);
-    setScheduledTasksView(true);
+    setPrimaryUtility('scheduled');
+  }
+  function openPlugins() {
+    if (primaryUtility === 'plugins') return;
+    pageIntent.current++;
+    setToolsOpen(false);
+    setAgentBrowserOpen(false);
+    setPrimaryUtility('plugins');
+  }
+  function openSettings() {
+    setPluginSettingsRoute(undefined);
+    pluginSettingsOrigin.current = null;
+    setSettingsOpen(true);
   }
   function openConversation(sessionId: string) {
+    guardPluginNavigation(() => enterConversation(sessionId));
+  }
+  function enterConversation(sessionId: string) {
     const sameTarget =
       selected.current === sessionId &&
       (!!selectionRead.current ||
         (selection?.storeId === directory?.storeId && selection?.session.id === sessionId));
-    if (sameTarget && readingParent && !scheduledTasksView && !preparing) return;
+    if (sameTarget && readingParent && !utilityView && !preparing) return;
     pageIntent.current++;
-    setScheduledTasksView(false);
+    setPrimaryUtility(undefined);
     setPreparing(false);
-    if (!sameTarget || frame.preparation || scheduledTasksView)
-      void report(() => select(sessionId));
+    if (!sameTarget || frame.preparation || utilityView) void report(() => select(sessionId));
   }
   function pageHistoryAction(direction: -1 | 1) {
     if (
@@ -3512,13 +3674,15 @@ function NativeDesktopContent({
       return true;
     });
     if (!destination) return;
-    return () => {
-      const { index, route } = destination;
-      pageHistory.move(index);
-      if (route.kind === 'conversation') openConversation(route.id);
-      else if (route.kind === 'new') prepareConversation(route.id || undefined);
-      else openScheduledTasks();
-    };
+    return () =>
+      guardPluginNavigation(() => {
+        const { index, route } = destination;
+        pageHistory.move(index);
+        if (route.kind === 'conversation') enterConversation(route.id);
+        else if (route.kind === 'new') beginConversation(route.id || undefined);
+        else if (route.kind === 'plugins') openPlugins();
+        else showScheduledTasks();
+      });
   }
   async function acceptWorkspaceRemoval(value: NativeResult) {
     if (
@@ -3555,7 +3719,7 @@ function NativeDesktopContent({
       setMessages([]);
       setDraft('');
       setPreparing(true);
-      setScheduledTasksView(false);
+      setPrimaryUtility(undefined);
       setToolsOpen(false);
       setAgentBrowserOpen(false);
       setNewWorkspace('');
@@ -3763,6 +3927,9 @@ function NativeDesktopContent({
       setSessionMutationPending(false);
     }
   }
+  function requestAddWorkspace() {
+    guardPluginNavigation(() => void addWorkspace());
+  }
   async function addWorkspace() {
     if (!bridge) return;
     await write(
@@ -3787,7 +3954,7 @@ function NativeDesktopContent({
           return;
         rememberDraft();
         setPreparing(true);
-        setScheduledTasksView(false);
+        setPrimaryUtility(undefined);
         setToolsOpen(false);
         setAgentBrowserOpen(false);
         // Registration has succeeded; optional branch reads must not report that add as failed.
@@ -3985,6 +4152,7 @@ function NativeDesktopContent({
       return;
     const current = generation.current,
       page = pageIntent.current;
+    const preparationContext = contextIntent.current;
     firstOpenPage.current = page;
     const original: NonNullable<typeof firstSubmission> & {
       imageScope: string;
@@ -4019,6 +4187,28 @@ function NativeDesktopContent({
       setFirstSendProgress({ commandId: original.commandId });
       let dispatched = false;
       try {
+        if (draftReferenceKeys(original.draft.content).length) {
+          const normalized = await validateDraftReferences(
+            original.draft.content,
+            original.creation.workspaceId,
+            'new-conversation',
+          );
+          if (
+            generation.current !== current ||
+            pageIntent.current !== page ||
+            contextIntent.current !== preparationContext
+          )
+            throw Error('native_selection_changed');
+          if (preparationDrafts.current.get(original.preparationScope) !== original.draft)
+            throw Error('draft_changed_before_send');
+          if (normalized !== original.draft.content) {
+            changeNewDraft(normalized);
+            if (!normalized.trim() && !original.imageIds?.length && !original.files?.length) return;
+            original.draft = preparationDrafts.current.get(original.preparationScope)!;
+            original.preparationRevision = newDraftRevision.current;
+            original.text = promptTextForSend(original.draft.content);
+          }
+        }
         await saveBrowserDraft(
           original.preparationScope,
           'new-conversation',
@@ -4528,6 +4718,46 @@ function NativeDesktopContent({
     clearDraftPersistenceError,
     reportDraftPersistenceError,
   ]);
+  // The trial is scoped to this exact preparation visit and adopts only an observed empty draft.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The listed ownership/readiness changes drive the one-shot handoff.
+  useEffect(() => {
+    const trial = pluginTrial.current;
+    if (!trial) return;
+    if (
+      trial.page !== pageIntent.current ||
+      trial.storeId !== directory?.storeId ||
+      trial.generation !== state?.generation ||
+      !preparing ||
+      utilityView
+    ) {
+      pluginTrial.current = undefined;
+      return;
+    }
+    if (!preparationReadsReady || newDraftReady !== newTextScope || preparationAttachmentsBlocked)
+      return;
+    pluginTrial.current = undefined;
+    if (
+      pending ||
+      sending ||
+      firstInputAwaitingApplication ||
+      firstRef.current?.result?.phase === 'unknown'
+    )
+      return;
+    if (preparationDrafts.current.get(newTextScope)?.content !== '') return;
+    if (imageDrafts.get(newImageScope).length || imageDrafts.files(newImageScope).length) return;
+    changeNewDraft(trial.text);
+  }, [
+    pluginTrialRevision,
+    preparing,
+    utilityView,
+    directory?.storeId,
+    state?.generation,
+    preparationReadsReady,
+    newDraftReady,
+    newTextScope,
+    newImageScope,
+    preparationAttachmentsBlocked,
+  ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each edit restarts the debounce; the callback reads the latest synchronous snapshot.
   useEffect(() => {
     if (!preparing || newDraftReady !== newTextScope) return;
@@ -4565,7 +4795,7 @@ function NativeDesktopContent({
     const images = imageDrafts.get(imageScope(selection.storeId, selection.session.id));
     const files = imageDrafts.files(imageScope(selection.storeId, selection.session.id));
     const draftKey = imageScope(selection.storeId, selection.session.id);
-    const submittedDraft = draftCache.current.get(draftKey) ?? {
+    let submittedDraft = draftCache.current.get(draftKey) ?? {
       content: draft,
     };
     if (
@@ -4613,6 +4843,27 @@ function NativeDesktopContent({
         nonce = viewIntent.current,
         sessionId = selection.session.id,
         commandId = crypto.randomUUID();
+      if (draftReferenceKeys(submittedDraft.content).length) {
+        const normalized = await validateDraftReferences(
+          submittedDraft.content,
+          selection.session.workspaceId,
+          sessionId,
+        );
+        if (
+          current !== generation.current ||
+          nonce !== viewIntent.current ||
+          selected.current !== sessionId ||
+          (draftCache.current.has(draftKey) && draftCache.current.get(draftKey) !== submittedDraft)
+        )
+          throw Error('native_selection_changed');
+        if (normalized !== submittedDraft.content) {
+          changeDraft(normalized);
+          submittedDraft = draftCache.current.get(draftKey)!;
+          noteDocument = { ...noteDocument, content: submittedDraft.content };
+          submittedText = composeBrowserDraft(noteDocument);
+          if (!submittedText.trim() && !images.length && !files.length) return;
+        }
+      }
       latestInputCommands.current.set(draftKey, commandId);
       try {
         await saveBrowserDraft(draftKey, sessionId, noteDocument);
@@ -5094,7 +5345,7 @@ function NativeDesktopContent({
     const page = pageIntent.current;
     if (
       !preparing ||
-      scheduledTasksView ||
+      utilityView ||
       firstOpenPage.current !== page ||
       directory?.storeId !== confirmedFirstCreation.input.expectedStoreId
     ) {
@@ -5113,13 +5364,7 @@ function NativeDesktopContent({
       current,
       page,
     );
-  }, [
-    confirmedFirstCreation,
-    state?.generation,
-    preparing,
-    scheduledTasksView,
-    directory?.storeId,
-  ]);
+  }, [confirmedFirstCreation, state?.generation, preparing, utilityView, directory?.storeId]);
   // The directory can confirm creation before the send receipt or prepared
   // readers arrive. Highlight that original page's row without changing IO.
   const firstDirectorySession =
@@ -5487,7 +5732,7 @@ function NativeDesktopContent({
         run.sessionId === inputScope?.sessionId,
     );
   let inputIssue: { id: string; phase: 'failed' | 'unknown'; reason?: string } | undefined;
-  if (inputScope && !sending && !settingsOpen && !scheduledTasksView) {
+  if (inputScope && !sending && !settingsOpen && !utilityView) {
     if (failedBeforeRun)
       inputIssue = { id: rejectedId, phase: 'failed', reason: rejectedInputs.get(rejectedId) };
     else if (firstResult?.phase === 'failed' || (firstResult?.phase === 'unknown' && !firstSaved))
@@ -5837,7 +6082,7 @@ function NativeDesktopContent({
         }
         key={draftKey}
         interaction={nativeMcpRegistrationQuestionCopy(
-          interaction,
+          nativeMcpLoginQuestionCopy(interaction, selection.storeId, selection.session.id),
           selection.storeId,
           selection.session.id,
         )}
@@ -6683,7 +6928,7 @@ function NativeDesktopContent({
     directory,
     directory ? directoryProjection.project(directory, selection) : [],
     !preparing &&
-      !scheduledTasksView &&
+      !utilityView &&
       !settingsOpen &&
       selected.current === selection?.session.id &&
       historyState.phase !== 'unavailable'
@@ -6698,7 +6943,7 @@ function NativeDesktopContent({
     bridge,
     generation: state?.generation ?? 0,
     storeId: directory?.storeId,
-    active: scheduledTasksView,
+    active: primaryUtility === 'scheduled',
     revision: settingsRevision,
     workspaces: loadedWorkspaces,
     onOpen: async (sessionId) => {
@@ -7335,10 +7580,10 @@ function NativeDesktopContent({
             settingsOpen
           )
             return;
-          if (action === 'settings') setSettingsOpen(true);
+          if (action === 'settings') openSettings();
           else {
             if (action === 'new-conversation') prepareConversation();
-            else if (action === 'add-workspace') void addWorkspace();
+            else if (action === 'add-workspace') requestAddWorkspace();
           }
         }}
       >
@@ -7426,6 +7671,66 @@ function NativeDesktopContent({
       images: images.filter((image) => !submitted.has(image.id)),
     };
   }
+  const settingsWorkspace = preparing
+    ? newBranch?.workspaceId === newWorkspace && newBranch?.storeId === directory?.storeId
+      ? newWorkspace
+      : undefined
+    : selection?.storeId === directory?.storeId &&
+        selection?.session.id === selected.current &&
+        !selection?.workspaceUnavailable
+      ? selection?.session.workspaceId
+      : undefined;
+  const settingsSnapshot: Omit<NativeSettingsState, 'instanceId'> = {
+    generation: generation.current,
+    storeId: directory?.storeId,
+    selection:
+      selection?.storeId && selection.storeId === directory?.storeId
+        ? {
+            storeId: selection.storeId,
+            session: { id: selection.session.id },
+            viewSelection: selection.viewSelection,
+          }
+        : undefined,
+    workspaceId:
+      settingsWorkspace &&
+      !directory?.unavailable &&
+      directory?.workspaces.some((workspace) => workspace.id === settingsWorkspace)
+        ? settingsWorkspace
+        : undefined,
+    pluginMcpSessionId:
+      !preparing &&
+      primaryUtility !== 'scheduled' &&
+      !directory?.unavailable &&
+      settingsWorkspace &&
+      directory?.workspaces.some((workspace) => workspace.id === settingsWorkspace) &&
+      selection?.session.workspaceId === settingsWorkspace
+        ? selection.session.id
+        : undefined,
+    workspaceMcpScope:
+      !preparing &&
+      !directory?.unavailable &&
+      selection?.storeId &&
+      selection.storeId === directory?.storeId &&
+      !selection.workspaceUnavailable
+        ? { workspaceId: selection.session.workspaceId, sessionId: selection.session.id }
+        : undefined,
+    webSearchSessionId:
+      !preparing && selection?.storeId === directory?.storeId ? selection?.session.id : undefined,
+    canReadWebSearch: !!directory?.canReadWebSearchSettings && !directory.unavailable,
+    windowsShell: nativeWindow && document.documentElement.dataset.platform === 'windows',
+    editor,
+    appearance: theme.value,
+    theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+    userMcpSubmissions: state?.userMcpSubmissions?.filter(
+      (entry) => entry.storeId === directory?.storeId,
+    ),
+    providerSubmissions: state?.providerSettingsSubmissions?.filter(
+      (entry) => entry.storeId === directory?.storeId,
+    ),
+    modelSubmissions: state?.modelSettingsSubmissions?.filter(
+      (entry) => entry.storeId === directory?.storeId,
+    ),
+  };
   const sessionPage = (
     <SessionPage
       key={directory?.storeId ?? 'connecting'}
@@ -7455,7 +7760,7 @@ function NativeDesktopContent({
       }
       sidebarSelected={firstDirectorySession?.id}
       selected={
-        !scheduledTasksView &&
+        !utilityView &&
         !preparing &&
         (pendingSession ||
           (selection?.storeId === directory?.storeId &&
@@ -7823,10 +8128,10 @@ function NativeDesktopContent({
           !selection?.session.parentSessionId &&
           !browserRestoreScope &&
           !preparing &&
-          !scheduledTasksView)
+          !utilityView)
       }
       childTabRequest={
-        !preparing && !scheduledTasksView && childTabRequest?.parent === childParent
+        !preparing && !utilityView && childTabRequest?.parent === childParent
           ? childTabRequest
           : undefined
       }
@@ -7834,7 +8139,7 @@ function NativeDesktopContent({
         setActiveChildTab(target ? { ...target, parent: childParent } : undefined)
       }
       renderTrajectory={
-        !preparing && !scheduledTasksView && selection?.canReadTrajectory === true
+        !preparing && !utilityView && selection?.canReadTrajectory === true
           ? ({ visible, closeButton }) => (
               <NativeTrajectory
                 visible={visible}
@@ -7873,7 +8178,7 @@ function NativeDesktopContent({
         />
       )}
       fileChangesContent={
-        !preparing && !scheduledTasksView && selection
+        !preparing && !utilityView && selection
           ? (closeButton) => (
               <NativeWorkspaceChanges
                 bridge={bridge}
@@ -7953,10 +8258,9 @@ function NativeDesktopContent({
       defaultExpanded
       actions={{
         newSession: () => prepareConversation(),
-        resumeNewConversation:
-          scheduledTasksView && preparing ? () => prepareConversation() : undefined,
+        resumeNewConversation: utilityView && preparing ? () => prepareConversation() : undefined,
         newWorkspaceSession: prepareConversation,
-        addWorkspace: () => void addWorkspace(),
+        addWorkspace: requestAddWorkspace,
         renameWorkspace:
           directory?.canRenameWorkspaces && directoryObservation?.generation === generation.current
             ? (workspaceId, trigger) => {
@@ -7987,15 +8291,16 @@ function NativeDesktopContent({
         lookupSessionMutation: (commandId) => void lookupDirectorySessionMutation(commandId),
         lookupWorkspaceRemoval: (commandId) =>
           void report(() => lookupWorkspaceRemoval(commandId), true, '查询移除结果'),
-        settings: () => setSettingsOpen(true),
+        settings: () => openSettings(),
         scheduledTasks: openScheduledTasks,
+        plugins: openPlugins,
         connection: diagnostics
           ? { label: '重新读取目录', run: () => void report(readDirectory) }
           : undefined,
       }}
       onOpen={openConversation}
       newConversation={
-        preparing && !scheduledTasksView
+        preparing && !utilityView
           ? {
               projects:
                 directory?.workspaces.map((workspace) => ({
@@ -8018,7 +8323,29 @@ function NativeDesktopContent({
             }
           : undefined
       }
-      scheduledTasks={scheduledTasksView ? scheduledTaskProps : undefined}
+      scheduledTasks={primaryUtility === 'scheduled' ? scheduledTaskProps : undefined}
+      pluginsPage={
+        primaryUtility === 'plugins' ? (
+          <NativePluginsPage
+            key={JSON.stringify([
+              settingsSnapshot.generation,
+              settingsSnapshot.storeId,
+              settingsSnapshot.workspaceId,
+            ])}
+            bridge={bridge}
+            state={settingsSnapshot}
+            settingsOpen={settingsOpen}
+            onOpenSettings={(target: PluginStoreDestination, origin: HTMLElement) => {
+              const { storeId, generation, workspaceId } = settingsSnapshot;
+              if (!storeId || settingsOpen) return;
+              pluginSettingsOrigin.current = origin;
+              setPluginSettingsRoute({ storeId, generation, workspaceId, target });
+              setSettingsOpen(true);
+            }}
+            onTryExample={tryPluginExample}
+          />
+        ) : undefined
+      }
       headerActions={
         <>
           {!preparing && state?.backgroundUnavailable && (
@@ -8030,7 +8357,7 @@ function NativeDesktopContent({
               连接暂不可用，当前状态待核实。
             </span>
           )}
-          {!preparing && !scheduledTasksView && worktreeExitTarget.kind === 'source' && (
+          {!preparing && !utilityView && worktreeExitTarget.kind === 'source' && (
             <DesktopButton
               variant="ghost"
               title={`返回来源会话：${directory?.sessions.find((session) => session.id === worktreeExitTarget.sessionId)?.title || '来源会话'}`}
@@ -8043,7 +8370,7 @@ function NativeDesktopContent({
               返回来源会话
             </DesktopButton>
           )}
-          {!scheduledTasksView && (
+          {!utilityView && (
             <NativeDiagnostic>
               <DesktopButton
                 variant="ghost"
@@ -8058,7 +8385,7 @@ function NativeDesktopContent({
             </NativeDiagnostic>
           )}
           <NativeDiagnostic>
-            <DesktopButton variant="ghost" onClick={() => setSettingsOpen(true)}>
+            <DesktopButton variant="ghost" onClick={() => openSettings()}>
               设置
             </DesktopButton>
           </NativeDiagnostic>
@@ -8256,6 +8583,10 @@ function NativeDesktopContent({
             ? {
                 draft: newDraftOwner.current === newTextScope ? newDraft : '',
                 scopeKey: newImageScope,
+                unavailablePromptReferenceKeys: unavailableDraftReferences,
+                promptReferences: newWorkspace
+                  ? (query) => searchPromptReferences(newWorkspace, 'new-conversation', query)
+                  : undefined,
                 onFileReferences: imageDrafts.fileReferences,
                 imageLimit: inputImageCount,
                 ...visibleComposerAttachments(newImageScope),
@@ -8402,6 +8733,13 @@ function NativeDesktopContent({
                   queue: inputQueue.queue,
                   queueFocusKey,
                   scopeKey: imageScope(selection.storeId, selection.session.id),
+                  unavailablePromptReferenceKeys: unavailableDraftReferences,
+                  promptReferences: (query) =>
+                    searchPromptReferences(
+                      selection.session.workspaceId,
+                      selection.session.id,
+                      query,
+                    ),
                   onFileReferences: imageDrafts.fileReferences,
                   imageLimit: inputImageCount,
                   ...visibleComposerAttachments(
@@ -8688,7 +9026,7 @@ function NativeDesktopContent({
         webLinkRequest.sessionId === selection.session.id &&
         webLinkRequest.viewIntent === viewIntent.current &&
         !preparing &&
-        !scheduledTasksView
+        !utilityView
           ? {
               requestId: webLinkRequest.requestId,
               createIfMissing: true,
@@ -8710,7 +9048,7 @@ function NativeDesktopContent({
                 });
               },
             }
-          : agentBrowserOpen && selection && !preparing && !scheduledTasksView
+          : agentBrowserOpen && selection && !preparing && !utilityView
             ? {
                 requestId: agentBrowserRequest,
                 createIfMissing: false,
@@ -8757,45 +9095,28 @@ function NativeDesktopContent({
       }
     />
   );
-  const settingsSnapshot: Omit<NativeSettingsState, 'instanceId'> = {
-    generation: generation.current,
-    storeId: directory?.storeId,
-    selection:
-      selection?.storeId && selection.storeId === directory?.storeId
-        ? {
-            storeId: selection.storeId,
-            session: { id: selection.session.id },
-            viewSelection: selection.viewSelection,
-          }
-        : undefined,
-    workspaceMcpScope:
-      !preparing &&
-      !directory?.unavailable &&
-      selection?.storeId &&
-      selection.storeId === directory?.storeId &&
-      !selection.workspaceUnavailable
-        ? { workspaceId: selection.session.workspaceId, sessionId: selection.session.id }
-        : undefined,
-    webSearchSessionId:
-      !preparing && selection?.storeId === directory?.storeId ? selection?.session.id : undefined,
-    canReadWebSearch: !!directory?.canReadWebSearchSettings && !directory.unavailable,
-    windowsShell: nativeWindow && document.documentElement.dataset.platform === 'windows',
-    editor,
-    appearance: theme.value,
-    theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
-    userMcpSubmissions: state?.userMcpSubmissions?.filter(
-      (entry) => entry.storeId === directory?.storeId,
-    ),
-    providerSubmissions: state?.providerSettingsSubmissions?.filter(
-      (entry) => entry.storeId === directory?.storeId,
-    ),
-    modelSubmissions: state?.modelSettingsSubmissions?.filter(
-      (entry) => entry.storeId === directory?.storeId,
-    ),
-  };
+  if (
+    pluginSettingsRoute &&
+    pluginSettingsRoute.generation === settingsSnapshot.generation &&
+    pluginSettingsRoute.storeId === settingsSnapshot.storeId &&
+    pluginSettingsRoute.workspaceId === settingsSnapshot.workspaceId
+  )
+    Object.assign(settingsSnapshot, { pluginRoute: pluginSettingsRoute });
   const settingsActions = {
     bridge,
-    onClose: () => setSettingsOpen(false),
+    onClose: () => {
+      setSettingsOpen(false);
+      setPluginSettingsRoute(undefined);
+      const origin = pluginSettingsOrigin.current;
+      pluginSettingsOrigin.current = null;
+      if (origin)
+        requestAnimationFrame(() => {
+          const destination = origin.isConnected
+            ? origin
+            : document.querySelector<HTMLInputElement>('.kite-plugin-storefront input');
+          destination?.focus({ preventScroll: true });
+        });
+    },
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,
     onSaved: () => setSettingsRevision((value) => value + 1),

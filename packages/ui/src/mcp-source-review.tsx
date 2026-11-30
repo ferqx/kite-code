@@ -1,5 +1,5 @@
 import type { Interaction } from '@kite-ai/client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from './desktop/ui';
 import type { InteractionAnswer } from './interactions';
 
@@ -66,9 +66,19 @@ export function isMcpSourceReview(interaction: Interaction) {
       ].includes(interaction.definitionId))
   );
 }
-export function mcpSourceDecisions(interaction: Interaction): readonly string[] | undefined {
+type ManagedProof = {
+  pluginId: string;
+  revision: string;
+  name: string;
+  id: string;
+  pathDigest: string;
+};
+type ReviewFacts = { decisions: readonly string[]; managed?: ManagedProof };
+
+function sourceReviewFacts(interaction: Interaction): ReviewFacts | undefined {
   const request = object(interaction.request),
-    binding = request?.kind === 'mcp_credential_binding';
+    binding = request?.kind === 'mcp_credential_binding',
+    declaredManaged = request !== undefined && Object.hasOwn(request, 'managedPlugin');
   const decisions = binding ? ['bind', 'revoke', 'cancel'] : ['approved', 'rejected', 'cancel'];
   const keys = [
     'kind',
@@ -80,6 +90,7 @@ export function mcpSourceDecisions(interaction: Interaction): readonly string[] 
     'choices',
     'instruction',
     ...(binding ? ['authProfileDigest', 'credentialReferenceDigest', 'expiresAt'] : ['schema']),
+    ...(declaredManaged && !binding ? ['managedPlugin'] : []),
   ];
   if (
     !closed(request, keys) ||
@@ -127,13 +138,40 @@ export function mcpSourceDecisions(interaction: Interaction): readonly string[] 
   const reads = object(request!.readSet);
   const observed =
     typeof sourceIdentity?.kind === 'string' ? object(reads?.[sourceIdentity.kind]) : undefined;
-  if (
+  const configuredIdentity = object(observed?.identity);
+  let managed: ManagedProof | undefined;
+  if (declaredManaged) {
+    const marker = closed(request!.managedPlugin, ['pluginId', 'revision']);
+    if (
+      binding ||
+      !marker ||
+      typeof marker.pluginId !== 'string' ||
+      !/^plugin-[a-f0-9]{64}$/.test(marker.pluginId) ||
+      typeof marker.revision !== 'string' ||
+      !/^[a-f0-9]{40}:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+        marker.revision,
+      ) ||
+      sourceIdentity?.kind !== 'workspace' ||
+      configuredIdentity?.kind !== 'workspace' ||
+      sourceIdentity.rootIdentity !== configuredIdentity.rootIdentity ||
+      typeof sourceIdentity.pathDigest !== 'string' ||
+      server.transport !== 'http'
+    )
+      return;
+    managed = {
+      pluginId: marker.pluginId,
+      revision: marker.revision,
+      name: server.name,
+      id: server.id,
+      pathDigest: sourceIdentity.pathDigest,
+    };
+  } else if (
     !['kind', 'pathDigest', 'rootIdentity'].every(
-      (key) => sourceIdentity?.[key] === object(observed?.identity)?.[key],
+      (key) => sourceIdentity?.[key] === configuredIdentity?.[key],
     ) ||
     (!binding && sourceIdentity?.kind !== 'workspace')
   )
-    return undefined;
+    return;
   if (binding) {
     if (
       !hash(request!.authProfileDigest) ||
@@ -160,7 +198,34 @@ export function mcpSourceDecisions(interaction: Interaction): readonly string[] 
     )
       return;
   }
-  return decisions;
+  return { decisions, ...(managed ? { managed } : {}) };
+}
+
+export function mcpSourceDecisions(interaction: Interaction): readonly string[] | undefined {
+  const facts = sourceReviewFacts(interaction);
+  return facts?.managed ? undefined : facts?.decisions;
+}
+
+async function validManagedProof(proof: ManagedProof): Promise<boolean> {
+  const digest = async (body: Record<string, string>) => {
+    const raw = new TextEncoder().encode(JSON.stringify(body));
+    const bytes = await crypto.subtle.digest('SHA-256', raw);
+    return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  };
+  // Fixed key order matches the canonical managed-source owner inputs.
+  const [server, path] = await Promise.all([
+    digest({
+      domain: 'kite-managed-plugin-mcp-server-v1',
+      name: proof.name,
+      pluginId: proof.pluginId,
+    }),
+    digest({
+      domain: 'kite-managed-plugin-mcp-source-v1',
+      pluginId: proof.pluginId,
+      revision: proof.revision,
+    }),
+  ]);
+  return `mcp-${server}` === proof.id && path === proof.pathDigest;
 }
 export function McpSourceReview({
   interaction,
@@ -171,40 +236,82 @@ export function McpSourceReview({
   disabled: boolean;
   onAnswer?: (interaction: Interaction, answer: InteractionAnswer) => void | Promise<void>;
 }) {
-  const decisions = mcpSourceDecisions(interaction),
-    flight = useRef(false),
-    [error, setError] = useState('');
-  if (!decisions)
-    return (
+  const facts = sourceReviewFacts(interaction);
+  const managed = facts?.managed;
+  const [verification, setVerification] = useState<{ interaction: Interaction; ok: boolean }>();
+  const flight = useRef(false);
+  const [error, setError] = useState('');
+  const verified = verification?.interaction === interaction ? verification.ok : undefined;
+  useEffect(() => {
+    const current = sourceReviewFacts(interaction)?.managed;
+    if (!current) return;
+    let retired = false;
+    void validManagedProof(current).then(
+      (ok) => {
+        if (!retired) setVerification({ interaction, ok });
+      },
+      () => {
+        if (!retired) setVerification({ interaction, ok: false });
+      },
+    );
+    return () => {
+      retired = true;
+    };
+  }, [interaction]);
+  const decisions = facts?.decisions;
+  if (!decisions || (managed && verified === false))
+    return managed ? (
+      <p role="alert">无法核对这次 MCP 来源请求。</p>
+    ) : (
       <p role="alert">Exact MCP Source Review unavailable. Original request cannot be answered.</p>
     );
+  const waiting = !!managed && verified !== true;
   return (
     <section aria-label="MCP Source Review">
-      <p>
-        Review this exact source fingerprint. This decision does not connect or grant Tool
-        permission.
-      </p>
-      <pre>{JSON.stringify(interaction.request, null, 2)}</pre>
+      {managed ? (
+        <>
+          <p>允许 MCP「{managed.name}」作为此工作区的来源？</p>
+          <p>允许来源不会连接服务，也不会授权调用工具。</p>
+        </>
+      ) : (
+        <>
+          <p>
+            Review this exact source fingerprint. This decision does not connect or grant Tool
+            permission.
+          </p>
+          <pre>{JSON.stringify(interaction.request, null, 2)}</pre>
+        </>
+      )}
       <div className="actions">
         {decisions.map((decision) => (
           <Button
             key={decision}
             type="button"
-            disabled={disabled}
+            disabled={disabled || waiting}
             onClick={async () => {
-              if (disabled || flight.current || !onAnswer) return;
+              if (disabled || waiting || flight.current || !onAnswer) return;
               flight.current = true;
               setError('');
               try {
                 await onAnswer(interaction, { kind: 'question', answers: { decision } });
               } catch {
-                setError('Source Review answer unavailable; check the original submission.');
+                setError(
+                  managed
+                    ? '无法确认审批答复，请核对原提交。'
+                    : 'Source Review answer unavailable; check the original submission.',
+                );
               } finally {
                 flight.current = false;
               }
             }}
           >
-            {decision}
+            {managed
+              ? decision === 'approved'
+                ? '允许来源'
+                : decision === 'rejected'
+                  ? '拒绝'
+                  : '取消'
+              : decision}
           </Button>
         ))}
       </div>

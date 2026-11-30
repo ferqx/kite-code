@@ -10,6 +10,7 @@ import type {
   NativeUserMcpSubmission,
 } from './mcp-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
+import { nativeMarketSourceLabels } from './native-market-source-labels';
 import { emptyMcpDraft, mcpDraftEntry, NativeMcpAddFields } from './native-mcp-add-form';
 import { McpSourceMenu, McpToolCatalogue } from './native-mcp-components';
 import {
@@ -17,9 +18,17 @@ import {
   type McpFeedbackNotice,
   mcpFeedbackNotices,
 } from './native-mcp-feedback';
+import {
+  type NativeMcpMarketId,
+  type NativeMcpMarketPreset,
+  nativeMcpMarketPicks,
+} from './native-mcp-market-picks';
+import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
+import { NativeFeaturedMcpDetail } from './native-plugins-discovery';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
+import type { NativeInstalledPlugin } from './plugin-bridge';
 
 type Source = UserMcpSettingsView['sources'][number];
 const pending = (value: NativeUserMcpSubmission) =>
@@ -82,6 +91,19 @@ export function NativeMcpSettings({
   panelHost,
   editorControl,
   onRequestEditorClose,
+  embedded,
+  addFrom,
+  initialSourceId,
+  catalogueHidden,
+  grouped,
+  onSources,
+  onOpenEditor,
+  onPanelClose,
+  onAddOpenChange,
+  marketplaces,
+  marketSession,
+  onReturnToSession,
+  onTryExample,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -90,16 +112,64 @@ export function NativeMcpSettings({
   panelHost: HTMLElement | null;
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onRequestEditorClose?: () => void;
+  embedded?: boolean;
+  addFrom?: {
+    readonly trigger: HTMLElement;
+    readonly preset?: NativeMcpMarketPreset;
+    readonly featureId?: NativeMcpMarketId;
+  };
+  initialSourceId?: string;
+  catalogueHidden?: boolean;
+  grouped?: boolean;
+  onSources?: (facts: readonly Source[]) => void;
+  onOpenEditor?: (open: () => void) => void;
+  onPanelClose?: () => void;
+  onAddOpenChange?: (open: boolean) => void;
+  marketplaces?: readonly NativeInstalledPlugin[];
+  marketSession?: PluginSession;
+  onReturnToSession?: () => void;
+  onTryExample?: (text: string) => void;
 }) {
   const fieldId = useId();
   const [facts, setFacts] = useState<NativeUserMcpFacts>();
+  useEffect(() => {
+    onSources?.(facts?.sources ?? []);
+  }, [facts, onSources]);
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false),
     [busy, setBusy] = useState(false);
   const [observationValid, setObservationValid] = useState(false);
-  const [panel, setPanel] = useState<{ kind: 'add' } | { kind: 'source'; id: string }>();
+  const [panel, setPanel] = useState<
+    | {
+        kind: 'add';
+        preset?: NativeMcpMarketPreset;
+        featureId?: NativeMcpMarketId;
+        registered?: true;
+      }
+    | { kind: 'source'; id: string }
+    | { kind: 'market'; pluginId: string; name: string }
+  >();
   const activePanel = useRef(panel);
   activePanel.current = panel;
+  const featuredId = panel?.kind === 'add' ? panel.featureId : undefined;
+  const featuredRegistered = panel?.kind === 'add' && panel.registered === true;
+  const featuredPick = nativeMcpMarketPicks.find((pick) => pick.id === featuredId);
+  const trialPrompt =
+    featuredPick && 'trialPrompt' in featuredPick ? featuredPick.trialPrompt : undefined;
+  const trialSource =
+    observationValid &&
+    facts?.sources.some(
+      (row) =>
+        row.configured &&
+        row.enabled &&
+        row.transport === 'http' &&
+        row.address === featuredPick?.url,
+    );
+  const addOpen = panel?.kind === 'add' && !featuredRegistered;
+  useEffect(() => {
+    onAddOpenChange?.(addOpen);
+    return () => onAddOpenChange?.(false);
+  }, [addOpen, onAddOpenChange]);
   const [review, setReview] = useState<NativeUserMcpOperation>();
   const [draft, setDraft] = useState(emptyMcpDraft);
   const { name, transport } = draft;
@@ -157,6 +227,16 @@ export function NativeMcpSettings({
   const writable = !!facts?.canWrite && observationValid && !busy && !pendingOperation && !reading;
   const source =
     panel?.kind === 'source' ? facts?.sources.find((row) => row.id === panel.id) : undefined;
+  const marketSources = nativeMarketSourceLabels(marketplaces);
+  const marketRows = (marketplaces ?? []).flatMap((plugin) =>
+    plugin.mcp.map((entry) => ({ plugin, entry })),
+  );
+  const marketRow =
+    panel?.kind === 'market'
+      ? marketRows.find(
+          ({ plugin, entry }) => plugin.pluginId === panel.pluginId && entry.name === panel.name,
+        )
+      : undefined;
   const cleanupOnly = !!source && (!source.configured || !facts?.canWrite);
   const sourceName = (id: string) => facts?.sources.find((row) => row.id === id)?.name ?? 'MCP';
   const statusLabel = (source: Source) => {
@@ -247,6 +327,7 @@ export function NativeMcpSettings({
     }
   }
   function closePanel(restore = true) {
+    if (activePanel.current) onPanelClose?.();
     resetTools();
     setPanel(undefined);
     setReview(undefined);
@@ -258,19 +339,36 @@ export function NativeMcpSettings({
     else closePanel();
   }
   function hasUnsavedChanges() {
-    const base = emptyMcpDraft();
-    if (panel?.kind === 'add')
+    if (panel?.kind === 'add') {
+      const base = { ...emptyMcpDraft(), ...panel.preset };
       return Object.entries(draft).some(([key, value]) =>
         Array.isArray(value) ? value.length > 0 : value !== base[key as keyof typeof base],
       );
+    }
     return panel?.kind === 'source' && editingExpiry && expiry !== '';
   }
   function settlePanel(row: NativeUserMcpSubmission, observedPanel: typeof panel) {
-    if (row.phase !== 'completed' || !observedPanel || activePanel.current !== observedPanel)
+    if (
+      row.phase !== 'completed' ||
+      row.storeId !== storeId ||
+      row.association !== 'current' ||
+      !observedPanel ||
+      activePanel.current !== observedPanel
+    )
       return;
     const operation = row.operation;
-    if (operation.kind === 'add' && observedPanel.kind === 'add') closePanel();
-    else if (
+    if (operation.kind === 'add' && observedPanel.kind === 'add') {
+      if (
+        onTryExample &&
+        observedPanel.featureId === featuredId &&
+        trialPrompt &&
+        operation.name === observedPanel.preset?.name &&
+        operation.entry.type === 'http' &&
+        operation.entry.url === observedPanel.preset?.url
+      )
+        setPanel({ ...observedPanel, registered: true });
+      else closePanel();
+    } else if (
       observedPanel.kind === 'source' &&
       'serverId' in operation &&
       observedPanel.id === operation.serverId &&
@@ -279,7 +377,7 @@ export function NativeMcpSettings({
       closePanel();
   }
   function openPanel(next: NonNullable<typeof panel>, trigger: HTMLElement) {
-    if (panel?.kind === 'add' && next.kind === 'add') return;
+    if (panel?.kind === 'add' && next.kind === 'add' && !next.featureId && !panel.featureId) return;
     resetTools();
     origin.current = trigger;
     restoreFocus.current = false;
@@ -290,9 +388,62 @@ export function NativeMcpSettings({
     setExpiry('');
     setPanel(next);
     if (next.kind === 'add') {
-      setDraft(emptyMcpDraft());
+      setDraft({ ...emptyMcpDraft(), ...next.preset });
     }
   }
+  const consumedSource = useRef<string | undefined>(undefined);
+  const openObservedSource = useEffectEvent((id: string) => {
+    if (facts?.sources.some((row) => row.id === id)) {
+      const trigger = refreshButton.current ?? addButton.current;
+      if (trigger) openPanel({ kind: 'source', id }, trigger);
+      else setPanel({ kind: 'source', id });
+    } else {
+      feedback.report('market-source-unavailable', '此 MCP 已不可用，可在列表中查看当前配置。');
+    }
+  });
+  useEffect(() => {
+    if (
+      !initialSourceId ||
+      consumedSource.current === initialSourceId ||
+      !panelHost ||
+      !observationValid ||
+      reading
+    )
+      return;
+    consumedSource.current = initialSourceId;
+    openObservedSource(initialSourceId);
+  }, [initialSourceId, observationValid, panelHost, reading]);
+  const observedAddFrom = useRef<typeof addFrom>(undefined);
+  const presentEmbeddedAdd = useEffectEvent((request: NonNullable<typeof addFrom>) => {
+    const { preset } = request;
+    const existing =
+      preset &&
+      observationValid &&
+      facts?.sources.filter(
+        (row) => row.configured && row.transport === 'http' && row.address === preset.url,
+      );
+    if (existing && existing.length > 1) {
+      feedback.report('market-source-ambiguous', '此 MCP 有多条配置，请从列表选择。');
+      return;
+    }
+    openPanel(
+      existing && existing[0]
+        ? { kind: 'source', id: existing[0].id }
+        : { kind: 'add', preset, featureId: request.featureId },
+      request.trigger,
+    );
+  });
+  useEffect(() => {
+    if (
+      !addFrom?.trigger.isConnected ||
+      (!writable && !(addFrom.featureId && !reading)) ||
+      !panelHost ||
+      observedAddFrom.current === addFrom
+    )
+      return;
+    observedAddFrom.current = addFrom;
+    presentEmbeddedAdd(addFrom);
+  }, [addFrom, writable, panelHost, reading]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: this read lease follows only the global Store and connection identity.
   useEffect(() => {
     setFacts(undefined);
@@ -310,9 +461,18 @@ export function NativeMcpSettings({
     };
     // Session selection is deliberately absent from this global page identity.
   }, [identity, bridge, generation]);
+  const marketPanelAvailable = !!marketRow;
+  const abandonMarketPanel = useEffectEvent(() => closePanel());
   useEffect(() => {
-    if (panel?.kind === 'add') nameField.current?.focus();
-  }, [panel]);
+    if (panel?.kind === 'add') {
+      if (panel.featureId) heading.current?.focus();
+      else nameField.current?.focus();
+    }
+    if (panel?.kind === 'market') {
+      if (marketPanelAvailable) heading.current?.focus();
+      else abandonMarketPanel();
+    }
+  }, [panel, marketPanelAvailable]);
   useEffect(() => {
     if (!panel && !reading && !busy && restoreFocus.current) {
       restoreFocus.current = false;
@@ -499,6 +659,15 @@ export function NativeMcpSettings({
     }
   }
   function addSource() {
+    if (featuredId && origin.current) {
+      const existing = facts?.sources.find(
+        (row) => row.configured && row.transport === 'http' && row.address === address,
+      );
+      if (existing) {
+        openPanel({ kind: 'source', id: existing.id }, origin.current);
+        return;
+      }
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name.trim())) {
       setError('mcp_name_required');
       setFieldError('name');
@@ -674,92 +843,190 @@ export function NativeMcpSettings({
       aria-label="MCP settings"
       aria-busy={reading || undefined}
     >
-      <NativeSettingsHeading
-        title="MCP"
-        actions={
-          <div className="provider-page-actions">
-            <Button
-              type="button"
-              className="provider-button"
-              size="icon-sm"
-              onClick={() => void read()}
-              disabled={reading || busy}
-              aria-label="Refresh MCP settings"
-              title="刷新列表"
-              ref={refreshButton}
-            >
-              <SettingsActionIcon name="refresh" />
-            </Button>
-            <Button
-              type="button"
-              className="provider-button provider-save"
-              ref={addButton}
-              disabled={!writable}
-              onClick={(event) => openPanel({ kind: 'add' }, event.currentTarget)}
-            >
-              新增 MCP
-            </Button>
-          </div>
-        }
-      />
-      {!panel && alert}
-      {facts?.errors.map((value, index) => (
-        <p className="provider-notice provider-notice-error" role="alert" key={`${value}/${index}`}>
-          {errorMessage(value)}
-        </p>
-      ))}
-      {facts && (
-        <section className="catalogue-section" aria-label="MCP sources">
-          <ul className="provider-instance-list">
-            {facts.sources.map((row) => (
-              <NativeSettingsListRow
-                key={row.id}
-                label={`管理 ${row.name}`}
-                title={row.name}
-                description={`${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`}
-                selected={source?.id === row.id}
-                controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
-                disabled={!panelHost}
-                onOpen={(event) => openPanel({ kind: 'source', id: row.id }, event.currentTarget)}
-                status={
-                  <span
-                    className={`provider-badge${row.connection.state === 'ready' ? ' is-configured' : ''}`}
+      <div hidden={catalogueHidden}>
+        {!grouped && (
+          <NativeSettingsHeading
+            title="MCP"
+            description={embedded ? undefined : '连接工具服务，扩展助手的能力。'}
+            actions={
+              <div className="provider-page-actions">
+                <Button
+                  type="button"
+                  className="provider-button"
+                  size="icon-sm"
+                  onClick={() => void read()}
+                  disabled={reading || busy}
+                  aria-label="Refresh MCP settings"
+                  title="刷新列表"
+                  ref={refreshButton}
+                >
+                  <SettingsActionIcon name="refresh" />
+                </Button>
+                {!embedded && (
+                  <Button
+                    type="button"
+                    className="provider-button provider-save"
+                    ref={addButton}
+                    disabled={!writable}
+                    onClick={(event) => openPanel({ kind: 'add' }, event.currentTarget)}
                   >
-                    <span className="provider-status-dot" />
-                    {statusLabel(row)}
-                  </span>
-                }
-                actions={
-                  <Switch
-                    aria-label={`启用 ${row.name}`}
-                    checked={row.enabled}
-                    disabled={!writable || !row.configured}
-                    onCheckedChange={(enabled) =>
-                      void submit({ kind: 'enabled', serverId: row.id, enabled })
+                    新增 MCP
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        )}
+        {!panel && alert}
+        {facts?.errors.map((value, index) => (
+          <p
+            className="provider-notice provider-notice-error"
+            role="alert"
+            key={`${value}/${index}`}
+          >
+            {errorMessage(value)}
+          </p>
+        ))}
+        {(facts || marketRows.length > 0) && (
+          <section className="catalogue-section" aria-label="MCP sources">
+            <div className="provider-directory-heading">
+              <h3>{grouped ? 'MCP' : '我的 MCP'}</h3>
+              {!grouped && <span>{(facts?.sources.length ?? 0) + marketRows.length}</span>}
+            </div>
+            <ul className="provider-instance-list">
+              {facts?.sources.map((row) => (
+                <NativeSettingsListRow
+                  key={row.id}
+                  label={`管理 ${row.name}`}
+                  title={row.name}
+                  description={
+                    grouped
+                      ? (nativeMcpMarketPicks.find((pick) => pick.url === row.address)?.publisher ??
+                        (row.transport === 'http' ? '远程 MCP' : '自定义 MCP'))
+                      : `${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`
+                  }
+                  selected={source?.id === row.id}
+                  controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
+                  disabled={!panelHost}
+                  onOpen={(event) => {
+                    const trigger = event.currentTarget;
+                    const open = () => openPanel({ kind: 'source', id: row.id }, trigger);
+                    if (onOpenEditor) onOpenEditor(open);
+                    else open();
+                  }}
+                  status={
+                    <span
+                      className={`provider-badge${row.connection.state === 'ready' ? ' is-configured' : ''}`}
+                    >
+                      <span className="provider-status-dot" />
+                      {statusLabel(row)}
+                    </span>
+                  }
+                  actions={
+                    <Switch
+                      aria-label={`启用 ${row.name}`}
+                      checked={row.enabled}
+                      disabled={!writable || !row.configured}
+                      onCheckedChange={(enabled) =>
+                        void submit({ kind: 'enabled', serverId: row.id, enabled })
+                      }
+                    />
+                  }
+                />
+              ))}
+              {marketRows.map(({ plugin, entry }) => {
+                const selected =
+                  marketRow?.plugin.pluginId === plugin.pluginId &&
+                  marketRow?.entry.name === entry.name;
+                return (
+                  <NativeSettingsListRow
+                    key={`market/${plugin.pluginId}/${entry.name}`}
+                    label={`管理 ${entry.name}（来自 ${marketSources.label(plugin)}）`}
+                    title={entry.name}
+                    metadata={`来源：${marketSources.label(plugin)}`}
+                    selected={selected}
+                    controls={selected ? `${fieldId}-editor` : undefined}
+                    disabled={!panelHost}
+                    onOpen={(event) => {
+                      const trigger = event.currentTarget;
+                      const open = () =>
+                        openPanel(
+                          { kind: 'market', pluginId: plugin.pluginId, name: entry.name },
+                          trigger,
+                        );
+                      if (onOpenEditor) onOpenEditor(open);
+                      else open();
+                    }}
+                    status={
+                      !entry.available || !entry.serverId ? (
+                        <span className="provider-badge">不支持</span>
+                      ) : undefined
                     }
                   />
-                }
-              />
-            ))}
-          </ul>
-          {!facts.sources.length && (
-            <div className="provider-empty">
-              <h3>暂无 MCP</h3>
-              <p>添加工具服务即可开始使用。</p>
-            </div>
-          )}
-        </section>
-      )}
-      {inlineNotices
-        .filter((notice) => pending(notice.row) && !belongsToPanel(notice))
-        .map(operationNotice)}
-      {panel &&
+                );
+              })}
+            </ul>
+            {facts &&
+              !facts.sources.length &&
+              !marketRows.length &&
+              (!embedded || marketplaces !== undefined) && (
+                <div className="provider-empty">
+                  <h3>暂无 MCP</h3>
+                  <p>添加工具服务即可开始使用。</p>
+                </div>
+              )}
+          </section>
+        )}
+        {notices
+          .filter((notice) => pending(notice.row) && !belongsToPanel(notice))
+          .map(operationNotice)}
+      </div>
+      {marketRow &&
         panelHost &&
         createPortal(
           <NativeSettingsDetail
             id={`${fieldId}-editor`}
-            label={panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')}
-            title={panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')}
+            label={
+              marketSources.repository(marketRow.plugin)
+                ? `${marketRow.entry.name}（来自 ${marketSources.label(marketRow.plugin)}）`
+                : marketRow.entry.name
+            }
+            title={marketRow.entry.name}
+            detailFocus={heading}
+            onClose={requestEditorClose}
+          >
+            <div className="plugin-settings-form">
+              <p className="plugin-settings-detail-note">
+                来源：{marketSources.label(marketRow.plugin)}
+              </p>
+              {!marketRow.entry.available || !marketRow.entry.serverId ? (
+                <p className="plugin-settings-detail-note">Kite 暂不支持此市场服务的连接方式。</p>
+              ) : (
+                <NativePluginMcpSettings
+                  bridge={bridge}
+                  session={onReturnToSession ? marketSession : undefined}
+                  plugin={marketRow.plugin}
+                  serverId={marketRow.entry.serverId}
+                  onReturnToSession={onReturnToSession ?? (() => {})}
+                />
+              )}
+            </div>
+          </NativeSettingsDetail>,
+          panelHost,
+        )}
+      {panel &&
+        panel.kind !== 'market' &&
+        panelHost &&
+        createPortal(
+          <NativeSettingsDetail
+            id={`${fieldId}-editor`}
+            label={
+              featuredId ? '插件详情' : panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')
+            }
+            detailFocus={featuredId ? heading : undefined}
+            title={
+              featuredId ? '插件详情' : panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')
+            }
             onClose={requestEditorClose}
           >
             <div className="catalogue-settings provider-panel-content mcp-settings">
@@ -771,18 +1038,32 @@ export function NativeMcpSettings({
                       aria-label="Add MCP source"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        if (writable) addSource();
+                        if (writable && !featuredRegistered) addSource();
                       }}
                     >
-                      <NativeMcpAddFields
-                        draft={draft}
-                        onChange={setDraft}
-                        disabled={busy || pendingOperation}
-                        nameField={nameField}
-                        addressField={addressField}
-                        fieldError={fieldError}
-                        fieldId={fieldId}
-                      />
+                      {featuredId ? (
+                        <>
+                          <NativeFeaturedMcpDetail id={featuredId} />
+                          {!reading && !observationValid && (
+                            <div className="provider-notice" role="status">
+                              暂时无法确认 MCP 列表。
+                              <Button type="button" variant="ghost" onClick={() => void read()}>
+                                重试
+                              </Button>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <NativeMcpAddFields
+                          draft={draft}
+                          onChange={setDraft}
+                          disabled={busy || pendingOperation}
+                          nameField={nameField}
+                          addressField={addressField}
+                          fieldError={fieldError}
+                          fieldId={fieldId}
+                        />
+                      )}
                     </form>
                   )}
                   {source && cleanupOnly && (
@@ -978,38 +1259,61 @@ export function NativeMcpSettings({
                 </div>
                 {(panel.kind === 'add' || review) && (
                   <footer className="provider-editor-footer right-sidebar-editor-footer">
-                    <Button
-                      className="provider-button"
-                      disabled={busy}
-                      onClick={() =>
-                        review
-                          ? setReview(undefined)
-                          : addOperation
-                            ? void recover(addOperation, true)
-                            : requestEditorClose()
-                      }
-                    >
-                      {addOperation ? '取消添加' : '取消'}
-                    </Button>
-                    {review ? (
-                      <Button
-                        className="provider-button provider-remove"
-                        aria-label="Confirm exact MCP operation"
-                        disabled={!writable}
-                        onClick={() => void submit(review)}
-                      >
-                        {operationLabel[review.kind]}
-                      </Button>
+                    {featuredRegistered ? (
+                      <>
+                        <span className="provider-field-help" role="status">
+                          已添加
+                        </span>
+                        <Button
+                          type="button"
+                          className="provider-button provider-save"
+                          disabled={!trialSource || reading}
+                          onClick={() => {
+                            if (trialSource && trialPrompt) onTryExample?.(trialPrompt);
+                          }}
+                        >
+                          在新会话试用
+                        </Button>
+                      </>
                     ) : (
-                      <Button
-                        type="submit"
-                        form={`${fieldId}-add`}
-                        className="provider-button provider-save"
-                        disabled={!writable}
-                        aria-busy={busy || pendingOperation || undefined}
-                      >
-                        添加
-                      </Button>
+                      <>
+                        <Button
+                          className="provider-button"
+                          disabled={busy}
+                          onClick={() =>
+                            review
+                              ? setReview(undefined)
+                              : addOperation
+                                ? void recover(addOperation, true)
+                                : requestEditorClose()
+                          }
+                        >
+                          {addOperation ? '取消添加' : '取消'}
+                        </Button>
+                        {review ? (
+                          <Button
+                            className="provider-button provider-remove"
+                            aria-label="Confirm exact MCP operation"
+                            disabled={!writable}
+                            onClick={() => void submit(review)}
+                          >
+                            {operationLabel[review.kind]}
+                          </Button>
+                        ) : (
+                          <Button
+                            type="submit"
+                            form={`${fieldId}-add`}
+                            className="provider-button provider-save"
+                            disabled={!writable}
+                          >
+                            {busy || pendingOperation
+                              ? '正在添加…'
+                              : featuredId
+                                ? '添加到 Kite'
+                                : '添加'}
+                          </Button>
+                        )}
+                      </>
                     )}
                   </footer>
                 )}

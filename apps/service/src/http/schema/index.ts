@@ -44,6 +44,8 @@ import {
 } from './session-logs';
 import {
   SkillCataloguePageSchema,
+  PluginReadinessQuerySchema,
+  PluginReadinessSchema,
   SkillCatalogueQuerySchema,
   UserSkillCataloguePageSchema,
   UserSkillCatalogueQuerySchema,
@@ -2044,6 +2046,8 @@ export const apiSchemas = {
   TrajectoryEvidenceDescriptor: evidenceDescriptorSchema,
   TrajectoryEvidenceChunk: evidenceChunkSchema,
   TrajectoryEvidenceClosed: z.strictObject({ closed: z.literal(true) }),
+  PluginReadinessQuery: PluginReadinessQuerySchema,
+  PluginReadiness: PluginReadinessSchema,
   SkillCatalogueQuery: SkillCatalogueQuerySchema,
   SkillCataloguePage: SkillCataloguePageSchema,
   UserSkillCatalogueQuery: UserSkillCatalogueQuerySchema,
@@ -2642,6 +2646,12 @@ export const apiRoutes = [
     path: '/v1/config/user/skills',
     query: 'UserSkillCatalogueQuery',
     response: 'UserSkillCataloguePage',
+  },
+  {
+    method: 'get',
+    path: '/v1/workspaces/{id}/plugin-readiness',
+    query: 'PluginReadinessQuery',
+    response: 'PluginReadiness',
   },
   {
     method: 'get',

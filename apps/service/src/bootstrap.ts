@@ -52,6 +52,7 @@ export type PrivateBootstrap = z.infer<typeof schemas.ServerInfo> & {
 export type SelectedProfile = Pick<ProfileSelection, 'dataRoot' | 'profile' | 'profileAccessKey'>;
 export interface ProcessHostConfiguration {
   diagnosticSource?: HostStatusSource;
+  readyPluginMcp?: ServiceOptions['readyPluginMcp'];
   skillCatalogue?: SkillCatalogueSource;
   userMcpManagement?: (runtime?: AgentRuntime) => UserMcpManagementPort | undefined;
   configurationManagement?: (runtime?: AgentRuntime) => ConfigurationManagementPort;

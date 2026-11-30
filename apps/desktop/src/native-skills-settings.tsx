@@ -8,14 +8,18 @@ import type {
   NativeSettingsRequestPort,
   NativeSkillsScope,
 } from './native-bridge';
+import { nativeMarketSourceLabels } from './native-market-source-labels';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
 import { NativeSkillMarketplace } from './native-skill-marketplace';
 import { notifyNativeSkillMutation, watchNativeSkillMutations } from './native-skill-mutations';
 import { readNativeSkillCatalogue, readNativeSkillDocument } from './native-skills';
+import type { NativeInstalledPlugin } from './plugin-bridge';
 import {
   installedSkillIdPrefix,
+  isSkillMarketplaceSelection,
   isSkillMarketplaceUninstallSelection,
+  type SkillMarketplaceResult,
   type SkillMarketplaceUninstallSelection,
 } from './skill-marketplace-contract';
 import './native-skills-settings.css';
@@ -28,6 +32,14 @@ const safeError = (cause: unknown) => {
 };
 type SkillEntry = UserSkillCataloguePage['entries'][number];
 type SkillDetailPanel = { identity: string; kind: 'detail'; id: string };
+type MarketSkillPanel = {
+  identity: string;
+  kind: 'market';
+  workspaceId?: string;
+  id: string;
+};
+const marketSkillKey = (plugin: NativeInstalledPlugin, name: string) =>
+  JSON.stringify([plugin.pluginId, plugin.revision, name]);
 type SkillUninstall = {
   panel: SkillDetailPanel;
   selection: SkillMarketplaceUninstallSelection;
@@ -110,6 +122,13 @@ export function NativeSkillsSettings({
   panelHost,
   editorControl,
   onError: errorHandler,
+  embedded,
+  grouped,
+  onOpenEditor,
+  addFrom,
+  workspaceId,
+  marketplaces,
+  marketplaceSelection,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -118,6 +137,13 @@ export function NativeSkillsSettings({
   panelHost: HTMLElement | null;
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onError?: (message: string) => void;
+  embedded?: boolean;
+  grouped?: boolean;
+  onOpenEditor?: (open: () => void) => void;
+  addFrom?: { readonly trigger: HTMLElement };
+  workspaceId?: string;
+  marketplaces?: readonly NativeInstalledPlugin[];
+  marketplaceSelection?: Pick<SkillMarketplaceResult, 'source' | 'skillId' | 'name'>;
 }) {
   const onError = useErrorFeedback(errorHandler);
   const panelId = useId();
@@ -135,7 +161,15 @@ export function NativeSkillsSettings({
       error?: string;
       busy: boolean;
     }>({ identity, busy: false });
-  const [panel, setPanel] = useState<SkillDetailPanel | { identity: string; kind: 'search' }>();
+  const [panel, setPanel] = useState<
+    | SkillDetailPanel
+    | MarketSkillPanel
+    | {
+        identity: string;
+        kind: 'search';
+        selection?: Pick<SkillMarketplaceResult, 'source' | 'skillId' | 'name'>;
+      }
+  >();
   const [uninstall, setUninstall] = useState<SkillUninstall>();
   const [uninstalled, setUninstalled] = useState<{ identity: string; slug: string }>();
   const pendingUninstall = useRef(false);
@@ -161,12 +195,83 @@ export function NativeSkillsSettings({
   const factsSnapshot = useRef(facts);
   factsSnapshot.current = facts;
   const canRead = !!scope && available;
-  const selectedPanel = canRead && panel?.identity === identity ? panel : undefined;
+  const retiredMarketplaceSelection =
+    panel?.kind === 'search' &&
+    !!panel.selection &&
+    (!marketplaceSelection ||
+      panel.selection.source !== marketplaceSelection.source ||
+      panel.selection.skillId !== marketplaceSelection.skillId);
+  const selectedPanel =
+    canRead && panel?.identity === identity && !retiredMarketplaceSelection ? panel : undefined;
   const detail = selectedPanel?.kind === 'detail' ? selectedPanel : undefined;
   const detailId = detail?.id;
   const searchOpen = selectedPanel?.kind === 'search';
+  const userEntries = available && facts?.availability === 'available' ? facts.entries : undefined;
+  const marketSources = nativeMarketSourceLabels(marketplaces);
+  const marketEntries =
+    marketplaces?.flatMap((plugin) =>
+      plugin.skills.map((item) => ({ id: marketSkillKey(plugin, item.name), item, plugin })),
+    ) ?? [];
+  const marketEntry =
+    scope &&
+    panel?.kind === 'market' &&
+    panel.identity === identity &&
+    panel.workspaceId === workspaceId
+      ? marketEntries.find(({ id }) => id === panel.id)
+      : undefined;
+  const marketDetailId = marketEntry?.id;
+  const entryCount = (userEntries?.length ?? 0) + marketEntries.length;
+  const showEmpty = !!userEntries && entryCount === 0 && (!embedded || marketplaces !== undefined);
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
+  const registration = useRef<typeof addFrom>(undefined);
+  const registering = useRef(false);
+  const currentWorkspace = useRef(workspaceId);
+  currentWorkspace.current = workspaceId;
+  useEffect(() => {
+    if (!scope || !canRead || !addFrom?.trigger.isConnected || registration.current === addFrom)
+      return;
+    registration.current = addFrom;
+    if (registering.current) return;
+    registering.current = true;
+    void bridge
+      .request({
+        method: 'settings.plugins.skill.register',
+        generation,
+        expectedStoreId: scope.storeId,
+        ...(workspaceId ? { workspaceId } : {}),
+      })
+      .then((result) => {
+        if (
+          !mounted.current ||
+          active.current.scope !== scope ||
+          active.current.bridge !== bridge ||
+          currentWorkspace.current !== workspaceId
+        )
+          return;
+        if (!result || !('kind' in result) || result.kind !== 'settings.plugins.skill.registered')
+          throw Error('skill_registration_unavailable');
+        if ('name' in result && result.name) notifyNativeSkillMutation(bridge, scope);
+      })
+      .catch(() => {
+        if (
+          mounted.current &&
+          active.current.scope === scope &&
+          active.current.bridge === bridge &&
+          currentWorkspace.current === workspaceId
+        )
+          reportError.current?.('无法添加此技能。请选择包含 SKILL.md 的技能目录。');
+      })
+      .finally(() => {
+        registering.current = false;
+        if (
+          mounted.current &&
+          currentWorkspace.current === workspaceId &&
+          addFrom.trigger.isConnected
+        )
+          addFrom.trigger.focus();
+      });
+  }, [addFrom, bridge, canRead, generation, scope, workspaceId]);
   useEffect(() => {
     if (!canRead || !scope) return;
     return watchNativeSkillMutations(bridge, scope, () => {
@@ -319,6 +424,11 @@ export function NativeSkillsSettings({
     restoreFocus.current = false;
   }, [identity, canRead]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Market details belong to the previous Workspace, but personal details do not.
+  useEffect(() => {
+    setPanel((old) => (old?.kind === 'market' ? undefined : old));
+  }, [workspaceId]);
+
   function close() {
     restoreFocus.current = true;
     setPanel(undefined);
@@ -377,16 +487,64 @@ export function NativeSkillsSettings({
   useEffect(() => {
     if (editorControl)
       editorControl.current =
-        (detailId || searchOpen) && panelHost ? { close: () => closeCurrent.current() } : null;
-    if (detailId && panelHost) detailHeading.current?.focus();
-    if (!detailId && !searchOpen && restoreFocus.current) {
+        (detailId || marketDetailId || searchOpen) && panelHost
+          ? { close: () => closeCurrent.current() }
+          : null;
+    if ((detailId || marketDetailId) && panelHost) detailHeading.current?.focus();
+    if (!detailId && !marketDetailId && !searchOpen && restoreFocus.current) {
       restoreFocus.current = false;
       (origin.current?.isConnected ? origin.current : refreshButton.current)?.focus();
     }
     return () => {
       if (editorControl) editorControl.current = null;
     };
-  }, [detailId, searchOpen, panelHost, editorControl]);
+  }, [detailId, marketDetailId, searchOpen, panelHost, editorControl]);
+
+  const marketplaceRequest = useRef<{ key: string; identity: string; opened: boolean }>(undefined);
+  useEffect(() => {
+    if (!marketplaceSelection) {
+      marketplaceRequest.current = undefined;
+      if (retiredMarketplaceSelection) setPanel(undefined);
+      return;
+    }
+    const { source, skillId, name } = marketplaceSelection;
+    if (!isSkillMarketplaceSelection({ source, skillId }) || !name.trim()) return;
+    const key = JSON.stringify([source, skillId]);
+    if (marketplaceRequest.current?.key !== key)
+      marketplaceRequest.current = { key, identity, opened: false };
+    const request = marketplaceRequest.current;
+    if (
+      request.opened ||
+      request.identity !== identity ||
+      !canRead ||
+      busy ||
+      !panelHost ||
+      facts?.availability !== 'available' ||
+      selectedPanel
+    )
+      return;
+    request.opened = true;
+    origin.current = searchButton.current;
+    setPanel({ identity, kind: 'search', selection: { source, skillId, name } });
+  }, [
+    marketplaceSelection,
+    identity,
+    canRead,
+    busy,
+    panelHost,
+    facts,
+    selectedPanel,
+    retiredMarketplaceSelection,
+  ]);
+
+  function openSearch(trigger: HTMLButtonElement) {
+    const open = () => {
+      origin.current = trigger;
+      setPanel({ identity, kind: 'search' });
+    };
+    if (onOpenEditor) onOpenEditor(open);
+    else open();
+  }
 
   return (
     <section
@@ -394,36 +552,52 @@ export function NativeSkillsSettings({
       aria-label="Skills 目录"
       aria-busy={busy || undefined}
     >
-      <NativeSettingsHeading
-        title="Skills"
-        actions={
-          <div className="provider-page-actions">
-            <Button
-              ref={refreshButton}
-              className="provider-button provider-refresh"
-              type="button"
-              disabled={!canRead || busy}
-              onClick={() => setRefresh((value) => value + 1)}
-            >
-              刷新 Skills 目录
-            </Button>
-            <Button
-              ref={searchButton}
-              className="provider-button provider-save"
-              type="button"
-              disabled={!canRead || !panelHost}
-              aria-expanded={searchOpen}
-              aria-controls={searchOpen ? panelId : undefined}
-              onClick={(event) => {
-                origin.current = event.currentTarget;
-                setPanel({ identity, kind: 'search' });
-              }}
-            >
-              搜索 Skills
-            </Button>
-          </div>
-        }
-      />
+      {grouped && (
+        <div className="kite-plugin-managed-heading">
+          <h3 className="kite-plugin-managed-label">技能</h3>
+          <Button
+            ref={searchButton}
+            variant="ghost"
+            type="button"
+            disabled={!canRead || !panelHost}
+            aria-expanded={searchOpen}
+            aria-controls={searchOpen ? panelId : undefined}
+            onClick={(event) => openSearch(event.currentTarget)}
+          >
+            搜索技能
+          </Button>
+        </div>
+      )}
+      {!grouped && (
+        <NativeSettingsHeading
+          title={embedded ? '技能' : 'Skills'}
+          description={embedded ? undefined : '查看内置和个人 Skills，或搜索并安装更多 Skills。'}
+          actions={
+            <div className="provider-page-actions">
+              <Button
+                ref={refreshButton}
+                className="provider-button provider-refresh"
+                type="button"
+                disabled={!canRead || busy}
+                onClick={() => setRefresh((value) => value + 1)}
+              >
+                刷新 Skills 目录
+              </Button>
+              <Button
+                ref={searchButton}
+                className="provider-button provider-save"
+                type="button"
+                disabled={!canRead || !panelHost}
+                aria-expanded={searchOpen}
+                aria-controls={searchOpen ? panelId : undefined}
+                onClick={(event) => openSearch(event.currentTarget)}
+              >
+                搜索 Skills
+              </Button>
+            </div>
+          }
+        />
+      )}
       {!available ? (
         <p className="provider-notice" role="status">
           当前服务未提供 Skills 目录。
@@ -436,49 +610,105 @@ export function NativeSkillsSettings({
               {facts ? '保留上次完整目录，尚未确认最新状态。' : '尚未取得完整目录。'}
             </p>
           )}
-          {facts && (
-            <div className="provider-workspace">
-              <div className="provider-directory">
-                {facts.availability === 'unavailable' ? (
-                  onError ? null : (
-                    <p className="provider-notice" role="status">
-                      Skills 目录当前不可用：{facts.reason}。
-                    </p>
-                  )
-                ) : (
-                  <>
-                    <ul className="provider-instance-list" aria-label="Skills 条目">
-                      {facts.entries.map((item) => (
-                        <NativeSettingsListRow
-                          key={item.id}
-                          label={`查看 ${item.name || item.id} 详情`}
-                          title={item.name || item.id}
-                          description={descriptionLabel(item)}
-                          metadata={`来源：${sourceLabel(item)}`}
-                          selected={detailId === item.id}
-                          controls={detailId === item.id ? panelId : undefined}
-                          disabled={!panelHost}
-                          onOpen={(event) => {
-                            origin.current = event.currentTarget;
-                            setPanel({ identity, kind: 'detail', id: item.id });
-                          }}
-                          status={<SkillStatus entry={item} />}
-                        />
-                      ))}
-                    </ul>
-                    {!facts.entries.length && (
-                      <div className="provider-empty">
-                        <h3>暂无 Skills</h3>
-                        <p>尚未配置用户 Skill。</p>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
+          {facts?.availability === 'unavailable' && !onError && (
+            <p className="provider-notice" role="status">
+              Skills 目录当前不可用：{facts.reason}。
+            </p>
           )}
         </>
       )}
+      {(entryCount > 0 || showEmpty) && (
+        <div className="provider-workspace">
+          <div className="provider-directory">
+            {!grouped && embedded && (
+              <div className="provider-directory-heading">
+                <span>技能列表</span>
+                <span>{entryCount}</span>
+              </div>
+            )}
+            <ul className="provider-instance-list" aria-label="Skills 条目">
+              {userEntries?.map((item) => (
+                <NativeSettingsListRow
+                  key={item.id}
+                  label={`查看 ${item.name || item.id} 详情`}
+                  title={item.name || item.id}
+                  description={descriptionLabel(item)}
+                  metadata={`来源：${sourceLabel(item)}`}
+                  selected={detailId === item.id}
+                  controls={detailId === item.id ? panelId : undefined}
+                  disabled={!panelHost}
+                  onOpen={(event) => {
+                    const trigger = event.currentTarget;
+                    const open = () => {
+                      origin.current = trigger;
+                      setPanel({ identity, kind: 'detail', id: item.id });
+                    };
+                    if (onOpenEditor) onOpenEditor(open);
+                    else open();
+                  }}
+                  status={<SkillStatus entry={item} />}
+                />
+              ))}
+              {marketEntries.map(({ id, item, plugin }) => (
+                <NativeSettingsListRow
+                  key={id}
+                  label={`查看 ${item.name} 详情，来源：${marketSources.label(plugin)}`}
+                  title={item.name}
+                  status={undefined}
+                  metadata={`来源：${marketSources.label(plugin)}`}
+                  selected={marketDetailId === id}
+                  controls={marketDetailId === id ? panelId : undefined}
+                  disabled={!scope || !panelHost}
+                  onOpen={(event) => {
+                    const trigger = event.currentTarget;
+                    const open = () => {
+                      origin.current = trigger;
+                      setPanel({ identity, kind: 'market', workspaceId, id });
+                    };
+                    if (onOpenEditor) onOpenEditor(open);
+                    else open();
+                  }}
+                />
+              ))}
+            </ul>
+            {showEmpty && (
+              <div className="provider-empty">
+                <h3>{embedded ? '暂无技能' : '暂无 Skills'}</h3>
+                <p>{embedded ? '添加技能或注册插件市场。' : '尚未配置用户 Skill。'}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {marketEntry &&
+        panelHost &&
+        createPortal(
+          <NativeSettingsDetail
+            id={panelId}
+            label={`${marketEntry.item.name} 详情${
+              marketSources.repository(marketEntry.plugin)
+                ? `，来源：${marketSources.label(marketEntry.plugin)}`
+                : ''
+            }`}
+            title={marketEntry.item.name}
+            detailFocus={detailHeading}
+            onClose={close}
+          >
+            <div className="catalogue-settings skills-settings provider-panel-content">
+              <div className="provider-editor right-sidebar-editor">
+                <div className="provider-editor-body right-sidebar-editor-body skill-detail-content">
+                  {marketEntry.item.description.trim() && (
+                    <p className="skill-detail-description">{marketEntry.item.description}</p>
+                  )}
+                  <p className="skill-detail-source">
+                    来源：{marketSources.label(marketEntry.plugin)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </NativeSettingsDetail>,
+          panelHost,
+        )}
       {canRead && (
         <NativeSkillMarketplace
           key={identity}
@@ -486,6 +716,7 @@ export function NativeSkillsSettings({
           generation={generation}
           panelId={panelId}
           panelHost={searchOpen ? panelHost : null}
+          marketplaceSelection={searchOpen ? selectedPanel.selection : undefined}
           uninstalled={uninstalled?.identity === identity ? uninstalled : undefined}
           uninstalling={uninstall?.busy}
           onClose={close}

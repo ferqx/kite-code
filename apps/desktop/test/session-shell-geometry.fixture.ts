@@ -3,6 +3,14 @@ import path from 'node:path';
 import type { Browser, Page } from 'playwright';
 import type {} from './session-shell-browser.fixture';
 
+async function openPluginMcpAdd(page: import('playwright').Page) {
+  await page
+    .locator('.plugin-settings > .native-settings-heading')
+    .getByRole('button', { name: '添加', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: '添加自定义 MCP', exact: true }).click();
+}
+
 /** Hidden preparation must paint no leaf controls, including inherited visibility transitions. */
 export async function verifyComposerHandoff(browser: Browser, url: string, artifact: string) {
   const cases = [];
@@ -1845,21 +1853,25 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
             const box = node.getBoundingClientRect();
             return box.width;
           });
+        await page
+          .locator('.native-settings-rail')
+          .getByRole('button', { name: '插件', exact: true })
+          .click();
         await page.getByRole('button', { name: 'MCP', exact: true }).click();
-        await page.getByRole('button', { name: '新增 MCP', exact: true }).click();
+        await openPluginMcpAdd(page);
         await page.waitForTimeout(220);
         const mcpWidth = await railWidth();
         assert(Math.abs(mcpWidth - expectedWidth) < 1, 'MCP uses the same default');
         const mcpName = page.getByRole('textbox', { name: 'Name', exact: true });
         await mcpName.fill('保留MCP草稿');
         const mcpNode = await mcpName.elementHandle();
-        if (width >= 1020)
-          await page.getByRole('button', { name: '新增 MCP', exact: true }).click();
-        else
-          await page.getByRole('button', { name: '新增 MCP', exact: true }).dispatchEvent('click');
+        if (width >= 1020) await openPluginMcpAdd(page);
         assert.equal(await mcpName.inputValue(), '保留MCP草稿');
         assert(await mcpName.evaluate((node, original) => node === original, mcpNode));
-        await page.getByRole('button', { name: 'Skills', exact: true }).click();
+        await mcpName.fill('');
+        const listBack = page.locator('.native-settings-topbar [data-back-to="list"]');
+        if (await listBack.isVisible()) await listBack.click();
+        await page.getByRole('button', { name: '技能', exact: true }).click();
         await page.getByRole('button', { name: '查看 示例 Skill 详情', exact: true }).click();
         await page.waitForTimeout(220);
         const skillsWidth = await railWidth();
@@ -1972,6 +1984,10 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await page
+          .locator('.native-settings-rail')
+          .getByRole('button', { name: '插件', exact: true })
+          .click();
         await page.getByRole('button', { name: 'MCP', exact: true }).click();
         const readListRow = (selector: string) =>
           page
@@ -2084,7 +2100,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
         await page.screenshot({ path: path.join(artifact, `mcp-${theme}-${width}-connected.png`) });
         if (width === 1280) {
           await panel.getByRole('button', { name: '关闭', exact: true }).click();
-          await page.getByRole('button', { name: '新增 MCP', exact: true }).click();
+          await openPluginMcpAdd(page);
           await panel.getByRole('textbox', { name: 'Name', exact: true }).fill('fixture-server');
           await panel
             .getByRole('textbox', { name: 'URL or command', exact: true })
@@ -2124,7 +2140,7 @@ export async function verifyMcpSettingsProduct(browser: Browser, url: string, ar
             'completed delete closes its detail',
           );
         }
-        await page.getByRole('button', { name: 'Skills', exact: true }).click();
+        await page.getByRole('button', { name: '技能', exact: true }).click();
         await page.getByRole('button', { name: '查看 示例 Skill 详情', exact: true }).click();
         const skillRow = await readListRow('.skills-settings .settings-list-row');
         assert.deepEqual(skillRow, mcpRow, 'MCP and Skills share the same list appearance');
@@ -2149,6 +2165,10 @@ export async function verifyMcpFailureFeedback(browser: Browser, url: string, ar
       try {
         await page.goto(`${url}?settings-geometry=1&mcp-errors=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await page
+          .locator('.native-settings-rail')
+          .getByRole('button', { name: '插件', exact: true })
+          .click();
         await page.getByRole('button', { name: 'MCP', exact: true }).click();
         const panel = page.locator('.settings-editor-panel');
         for (const [name, message] of [
@@ -2260,8 +2280,12 @@ export async function verifyMcpCustomForms(browser: Browser, url: string, artifa
       try {
         await page.goto(`${url}?settings-geometry=1`);
         await page.getByRole('button', { name: '打开设置', exact: true }).click();
+        await page
+          .locator('.native-settings-rail')
+          .getByRole('button', { name: '插件', exact: true })
+          .click();
         await page.getByRole('button', { name: 'MCP', exact: true }).click();
-        await page.getByRole('button', { name: '新增 MCP', exact: true }).click();
+        await openPluginMcpAdd(page);
         const panel = page.locator('.settings-editor-panel');
         await panel.getByRole('combobox', { name: 'Transport', exact: true }).click();
         await page.getByRole('option', { name: 'STDIO 本地命令', exact: true }).click();

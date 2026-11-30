@@ -32,6 +32,8 @@ export interface SkillSourceOptions {
   trustedRoots: readonly string[];
   /** Explicit SKILL.md files or Skill directories; no home/workspace auto-discovery. */
   locations: readonly string[];
+  /** Trusted host identity for a single sealed knowledge document, independent of its mount. */
+  sealedIdentity?: string;
   limits?: { maxSkills?: number; maxTextBytes?: number; maxResources?: number };
 }
 export class SkillError extends Error {
@@ -71,6 +73,10 @@ export function createSkillSource(options: SkillSourceOptions) {
     roots.some((root) => !isAbsolute(root) || root.length > 4096) ||
     (maximum !== undefined && locations.length > maximum) ||
     locations.some((path) => !isAbsolute(path) || path.length > 4096) ||
+    (options.sealedIdentity !== undefined &&
+      (locations.length !== 1 ||
+        options.sealedIdentity.length !== 70 ||
+        !/^skill-[a-f0-9]{64}$/.test(options.sealedIdentity))) ||
     [maximum, textBytes, resourceMaximum].some(
       (value) => value !== undefined && (!Number.isSafeInteger(value) || value < 1),
     )
@@ -134,7 +140,7 @@ export function createSkillSource(options: SkillSourceOptions) {
     )
       throw new SkillError('skill_metadata_limit');
     return {
-      id: `skill-${hash(target)}`,
+      id: options.sealedIdentity ?? `skill-${hash(target)}`,
       version: hash(body),
       name,
       description,

@@ -1705,7 +1705,8 @@ test('a verified MCP name replaces its generic title in place without closing th
     const viewport = f.host.querySelector('.tool-detail-viewport');
     expect(f.host.textContent).toContain('ORIGINAL_MCP_ERROR 雪🙂');
     await render('MCP · Docs-Service · search_docs');
-    expect(f.host.textContent).toContain('MCP · Docs-Service · search_docs');
+    expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+    expect(f.host.textContent).not.toContain('search_docs');
     expect(f.host.textContent).not.toContain(fact.definitionId);
     expect(f.host.querySelector('.tool-activity-summary')).toBe(summary);
     expect(summary.getAttribute('aria-expanded')).toBe('true');
@@ -2456,7 +2457,8 @@ test('MCP live metadata, original receipt and cold history keep one named row wi
     const row = f.host.querySelector('.tool-activity');
     await act(async () => release());
     await render();
-    expect(f.host.textContent).toContain(label);
+    expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+    expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
     expect(f.host.querySelector('img')).toBeNull();
     expect(f.host.querySelector('.tool-activity-summary') === summary).toBe(true);
     messages = [{ ...message('mcp', 'ORIGINAL_MCP_RESULT'), toolCallId: 'call' }];
@@ -2466,7 +2468,8 @@ test('MCP live metadata, original receipt and cold history keep one named row wi
       executions: [{ ...execution, status: 'succeeded' }],
     };
     await render();
-    expect(f.host.textContent).toContain(label);
+    expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+    expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
     expect(f.host.querySelector('.tool-activity') === row).toBe(true);
     expect(f.host.querySelectorAll('.tool-activity-summary').length).toBe(1);
     await act(async () =>
@@ -2481,13 +2484,15 @@ test('MCP live metadata, original receipt and cold history keep one named row wi
       runs: [{ ...run, isActive: false }],
     };
     await render();
-    expect(f.host.textContent).toContain(label);
+    expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+    expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
     expect(f.host.querySelector('.tool-detail-viewport')).toBe(viewport);
     expect(f.host.textContent).not.toContain('DO_NOT_RENDER_ARGUMENT');
     // Fresh hook/cache, with only a saved receipt and no current live catalogue.
     await act(async () => f.root.render(<div />));
     await render();
-    expect(f.host.textContent).toContain(label);
+    expect(f.host.textContent).toContain('调用 MCP 工具 · Docs-Service');
+    expect(f.host.textContent).not.toContain('<img src=x onerror=alert(1)>');
     expect(f.host.querySelectorAll('.tool-activity-summary').length).toBe(1);
   } finally {
     release();
@@ -3103,6 +3108,117 @@ test('persisted same-file batch companions are neutral without masking real fail
     ]);
     expect(f.host.querySelector('[data-status="error"], [aria-label="工具异常详情"]')).toBeNull();
     expect(f.host.textContent).not.toMatch(/未执行|Original companion receipt/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a single MCP tool row shows auth progress and does not claim the original call succeeded', async () => {
+  const f = fixture();
+  try {
+    const definitionId = `mcp.server.${'a'.repeat(32)}`;
+    const base = desktopToolMessage(
+      { definitionId, definitionVersion: 'v', status: 'running', target: undefined },
+      'mcp',
+      '',
+    );
+    for (const [state, text] of [
+      ['required', '等待登录'],
+      ['preparing', '准备登录'],
+      ['approval', '等待授权审批'],
+      ['authorizing', '正在授权'],
+    ] as const) {
+      await act(async () =>
+        f.root.render(<NativeToolMessage message={{ ...base, mcpLogin: state }} />),
+      );
+      expect(f.host.textContent).toContain(text);
+      expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
+    }
+
+    const result = desktopToolMessage(
+      {
+        definitionId,
+        definitionVersion: 'v',
+        status: 'failed',
+        target: undefined,
+        mcpLogin: 'authenticated',
+      },
+      'mcp',
+      'provider_auth_required: mcp_oauth_reauth_required',
+    );
+    await act(async () => f.root.render(<NativeToolMessage message={result} />));
+    expect(f.host.textContent).toContain('已登录 · 工具未执行');
+    expect(f.host.textContent).not.toContain('等待登录');
+    expect(f.host.textContent).not.toContain('provider_auth_required');
+    expect(f.host.querySelector('[data-status="error"]')).toBeNull();
+    expect(result.status).toBe('failed');
+    await act(async () =>
+      f.root.render(
+        <NativeToolMessage
+          message={{ ...result, mcpLogin: 'failed', mcpLoginFailure: '授权超时' }}
+        />,
+      ),
+    );
+    expect(f.host.textContent).toContain('登录失败 · 授权超时');
+    expect(f.host.textContent).not.toContain('provider_auth_required');
+    expect(f.host.querySelector('[data-status="error"]')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test('MCP discovery rows and successful text output stay in their own tool cards', async () => {
+  const f = fixture();
+  try {
+    const search = desktopToolMessage(
+      {
+        definitionId: 'mcp.tools.search',
+        definitionVersion: '1',
+        status: 'succeeded',
+        target: 'example',
+        mcpSearch: {
+          items: [
+            { name: 'lookup', server: 'Test Server', description: 'Find example entries' },
+            { name: 'read_entry', server: 'Test Server' },
+          ],
+          incomplete: false,
+        },
+      },
+      'search',
+      '{"definitionId":"hidden","inputSchema":{}}',
+    );
+    const result = desktopToolMessage(
+      {
+        definitionId: `mcp.server.${'a'.repeat(32)}`,
+        definitionVersion: 'v',
+        status: 'succeeded',
+        target: undefined,
+      },
+      'result',
+      '[{"type":"text","text":"owned-callback-result-911"}]',
+    );
+    await act(async () =>
+      f.root.render(
+        <>
+          {[search, result].map((message) => (
+            <ToolActivity
+              key={message.id}
+              messages={[message]}
+              expanded
+              onToggle={() => {}}
+              renderChildren={() => null}
+            />
+          ))}
+        </>,
+      ),
+    );
+    const rows = [...f.host.querySelectorAll('[aria-label="MCP 工具搜索结果"] > li')];
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'lookup · Test ServerFind example entries',
+      'read_entry · Test Server',
+    ]);
+    expect(f.host.querySelector('pre.tool-detail')?.textContent).toBe('owned-callback-result-911');
+    expect(f.host.textContent).not.toMatch(/inputSchema|definitionId|本次调用未重试/);
   } finally {
     await f.close();
   }

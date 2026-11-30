@@ -10,6 +10,10 @@ import type {
   NativeThemePreference,
 } from './native-bridge';
 
+import { nativeMarketCatalogEntry } from './native-market-catalog';
+import type { PluginStoreDestination } from './native-plugin-storefront';
+import { isNativePluginRequest } from './plugin-bridge';
+
 export const nativeSettingsPresentChannel = 'kite:native:settings-present';
 export const nativeSettingsCloseChannel = 'kite:native:settings-close';
 export const nativeSettingsActionChannel = 'kite:native:settings-action';
@@ -21,11 +25,21 @@ export const nativeSettingsActiveChannel = 'kite:native:settings-active';
 
 export type { NativeSettingsSelection } from './native-bridge';
 
+export type NativePluginSettingsRoute = {
+  readonly storeId: string;
+  readonly generation: number;
+  readonly workspaceId?: string;
+  readonly target: PluginStoreDestination;
+};
+
 export type NativeSettingsState = {
   readonly instanceId: string;
   readonly generation: number;
   readonly storeId?: string;
+  readonly workspaceId?: string;
+  readonly pluginMcpSessionId?: string;
   readonly selection?: NativeSettingsSelection;
+  readonly pluginRoute?: NativePluginSettingsRoute;
   readonly workspaceMcpScope?: { readonly workspaceId: string; readonly sessionId: string };
   readonly webSearchSessionId?: string;
   readonly canReadWebSearch: boolean;
@@ -92,6 +106,17 @@ const methodNames = [
   'settings.userMcp.cancel',
   'settings.userMcp.clear',
   'settings.userMcp.tools',
+  'settings.plugins.mcp.read',
+  'settings.plugins.mcp.submit',
+  'settings.plugins.mcp.lookup',
+  'settings.plugins.list',
+  'settings.plugins.close',
+  'settings.plugins.inspect',
+  'settings.plugins.install',
+  'settings.plugins.checkUpdate',
+  'settings.plugins.update',
+  'settings.plugins.remove',
+  'settings.plugins.skill.register',
   'settings.skills.open',
   'settings.skills.next',
   'settings.skills.close',
@@ -107,6 +132,7 @@ const methodNames = [
 export type NativeSettingsRequest = NativeRequest & { readonly generation: number };
 const methods: ReadonlySet<string> = new Set(methodNames);
 const releaseMethods: ReadonlySet<string> = new Set([
+  'settings.plugins.close',
   'settings.providers.close',
   'settings.providers.discover.cancel',
   'settings.models.close',
@@ -126,6 +152,11 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.userMcp.submission',
   'settings.userMcp.tools',
   'settings.workspaceMcp.directory',
+  'settings.plugins.list',
+  'settings.plugins.inspection',
+  'settings.plugins.mcp',
+  'settings.plugins.mcp.submission',
+  'settings.plugins.skill.registered',
   'settings.skills.page',
   'settings.skills.document',
   'settings.skills.search',
@@ -257,6 +288,45 @@ export function projectNativeSettingsReply(reply: NativeReply): NativeReply {
   return reply;
 }
 
+function pluginRoute(
+  value: unknown,
+  storeId: unknown,
+  generation: unknown,
+  workspaceId: unknown,
+): value is NativePluginSettingsRoute {
+  if (
+    !record(value) ||
+    !keys(value, ['storeId', 'generation', 'workspaceId', 'target']) ||
+    !text(storeId) ||
+    value.storeId !== storeId ||
+    value.generation !== generation ||
+    value.workspaceId !== workspaceId ||
+    !record(value.target)
+  )
+    return false;
+  const target = value.target;
+  switch (target.kind) {
+    case 'register':
+    case 'mcp-list':
+      return keys(target, ['kind']);
+    case 'catalog':
+      return (
+        keys(target, ['kind', 'id']) &&
+        text(target.id) &&
+        !!nativeMarketCatalogEntry(target.id)?.action
+      );
+    case 'preset':
+      return (
+        keys(target, ['kind', 'id']) &&
+        (target.id === 'Context7' || target.id === 'Microsoft-Learn')
+      );
+    case 'mcp':
+      return keys(target, ['kind', 'id']) && text(target.id) && target.id.length <= 1024;
+    default:
+      return false;
+  }
+}
+
 export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
   return (
     record(v) &&
@@ -264,8 +334,11 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       'instanceId',
       'generation',
       'storeId',
+      'workspaceId',
+      'pluginMcpSessionId',
       'selection',
       'workspaceMcpScope',
+      'pluginRoute',
       'webSearchSessionId',
       'canReadWebSearch',
       'windowsShell',
@@ -280,8 +353,11 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
     nativeSettingsId(v.instanceId) &&
     count(v.generation) &&
     (v.storeId === undefined || text(v.storeId)) &&
+    (v.workspaceId === undefined || (text(v.storeId) && text(v.workspaceId))) &&
     (v.selection === undefined ||
       (selection(v.selection) && (v.selection as NativeSettingsSelection).storeId === v.storeId)) &&
+    (v.pluginRoute === undefined ||
+      pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId)) &&
     (v.workspaceMcpScope === undefined ||
       (record(v.workspaceMcpScope) &&
         keys(v.workspaceMcpScope, ['workspaceId', 'sessionId']) &&
@@ -289,6 +365,11 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
         scopeId(v.workspaceMcpScope.sessionId) &&
         (v.selection as NativeSettingsSelection | undefined)?.session.id ===
           v.workspaceMcpScope.sessionId)) &&
+    (v.pluginMcpSessionId === undefined ||
+      (text(v.pluginMcpSessionId) &&
+        text(v.workspaceId) &&
+        (v.selection as NativeSettingsSelection | undefined)?.session.id ===
+          v.pluginMcpSessionId)) &&
     (v.webSearchSessionId === undefined ||
       (text(v.webSearchSessionId) &&
         (v.selection as NativeSettingsSelection | undefined)?.session.id ===
@@ -317,7 +398,8 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
       (keys(value, ['method', 'generation', 'expectedStoreId', 'sessionId', 'workspaceId']) &&
         scopeId(value.expectedStoreId) &&
         scopeId(value.sessionId) &&
-        scopeId(value.workspaceId)))
+        scopeId(value.workspaceId))) &&
+    (!value.method.startsWith('settings.plugins.') || isNativePluginRequest(value))
   );
 }
 export const isNativeSettingsRelease = (request: NativeRequest) =>

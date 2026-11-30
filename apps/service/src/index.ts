@@ -35,6 +35,8 @@ import { PdfSnapshotRequest } from './http/schema/pdf-snapshot';
 import { SessionLogPageSchema, SessionLogQuerySchema } from './http/schema/session-logs';
 import {
   SkillCataloguePageSchema,
+  PluginReadinessQuerySchema,
+  PluginReadinessSchema,
   SkillCatalogueQuerySchema,
   UserSkillCataloguePageSchema,
   UserSkillCatalogueQuerySchema,
@@ -85,6 +87,11 @@ export interface ServiceOptions {
   permissionManagement?: PermissionManagementPort;
   diagnosticSource?: HostStatusSource;
   skillCatalogue?: SkillCatalogueSource;
+  readyPluginMcp?(
+    storeId: string,
+    workspace: NonNullable<Awaited<ReturnType<AgentRuntime['getWorkspace']>>>,
+    signal: AbortSignal,
+  ): Promise<readonly string[]>;
   sessionLogs?: SessionLogsSource;
   trajectory?: TrajectorySource;
   traceHost?: TraceHost;
@@ -1944,6 +1951,33 @@ export async function startService(options: ServiceOptions) {
     if (query.revision && page.revision !== query.revision)
       throw new HttpFailure('skill_catalogue_changed', 409);
     return context.json(UserSkillCataloguePageSchema.parse(page));
+  });
+  app.get('/v1/workspaces/:id/plugin-readiness', async (context) => {
+    context.header('cache-control', 'no-store');
+    const { storeId } = sessionExportQuery(context.req.queries(), PluginReadinessQuerySchema);
+    const workspaceId = context.req.param('id');
+    if (!schemas.Workspace.shape.id.safeParse(workspaceId).success)
+      throw new HttpFailure('invalid_request', 400);
+    if ((await runtime.getMetadata()).storeId !== storeId)
+      throw new HttpFailure('store_identity_mismatch', 409);
+    const workspace = await runtime.getWorkspace(workspaceId);
+    if (!workspace) throw new HttpFailure('workspace_not_found', 404);
+    if (!options.readyPluginMcp || !options.permissionManagement)
+      throw new HttpFailure('plugin_readiness_unavailable', 503);
+    const readTrust = () =>
+      options.permissionManagement!.readTrust({
+        expectedStoreId: storeId,
+        subjectId,
+        workspaceId,
+      });
+    if (!(await readTrust()).trusted) throw new HttpFailure('workspace_untrusted', 403);
+    const readyServerIds = await options
+      .readyPluginMcp(storeId, workspace, context.req.raw.signal)
+      .catch(() => {
+        throw new HttpFailure('plugin_readiness_unavailable', 503);
+      });
+    if (!(await readTrust()).trusted) throw new HttpFailure('workspace_untrusted', 403);
+    return context.json(PluginReadinessSchema.parse({ storeId, workspaceId, readyServerIds }));
   });
   app.get('/v1/workspaces/:id/skills', async (context) => {
     context.header('cache-control', 'no-store');

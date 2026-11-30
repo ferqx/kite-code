@@ -76,6 +76,7 @@ const responseNames = [
   'TrajectoryEvidenceDescriptor',
   'TrajectoryEvidenceChunk',
   'TrajectoryEvidenceClosed',
+  'PluginReadiness',
   'SkillCataloguePage',
   'UserSkillCataloguePage',
   'UserSkillDocument',
@@ -175,6 +176,7 @@ const requestNames = [
   'FileCheckpointListQuery',
   'SessionLogQuery',
   'BrowserSessionLogQuery',
+  'PluginReadinessQuery',
   'SkillCatalogueQuery',
   'UserSkillCatalogueQuery',
   'UserSkillDocumentQuery',
@@ -285,6 +287,7 @@ function registerValidators(prefix: 'response' | 'request', names: readonly stri
       !name.startsWith('Trace') &&
       name !== 'WorkspaceRemoval' &&
       name !== 'HostStatus' &&
+      name !== 'PluginReadiness' &&
       name !== 'SkillCataloguePage' &&
       name !== 'UserSkillCataloguePage' &&
       name !== 'UserSkillDocument' &&

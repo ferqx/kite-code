@@ -6,12 +6,17 @@ import {
 } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
-import { readInstalledUserSkillBindings } from './installed-user-skills';
+import {
+  readInstalledUserSkillBindings,
+  readSealedPluginSkills,
+  type SealedPluginSkill,
+} from './installed-user-skills';
 
 export interface SkillSelection {
   readonly requested: readonly string[] | null;
   readonly resolvedIds: readonly string[];
   readonly installed?: ReadonlyMap<string, string>;
+  readonly sealedPlugins?: readonly SealedPluginSkill[];
 }
 function skillMarker(value: Json | undefined): SkillSelection {
   const strings = (items: Json | undefined) =>
@@ -43,17 +48,20 @@ export function readSkillSelection(configuration: Json | undefined): SkillSelect
     throw new AgentError('child_skill_selection_unavailable');
   const marker = skillMarker(snapshot.skillSelection);
   const saved = snapshot.configuration;
-  const installed = readInstalledUserSkillBindings(
+  const originalSkills =
     typeof snapshot.roleId === 'string' &&
-      saved &&
-      typeof saved === 'object' &&
-      !Array.isArray(saved)
+    saved &&
+    typeof saved === 'object' &&
+    !Array.isArray(saved)
       ? saved.configuration
-      : saved,
-  );
+      : saved;
+  const installed = readInstalledUserSkillBindings(originalSkills);
+  const sealedPlugins = readSealedPluginSkills(originalSkills);
   if ([...installed.keys()].some((id) => !marker.resolvedIds.includes(id)))
     throw new AgentError('child_skill_selection_unavailable');
-  return installed.size ? Object.freeze({ ...marker, installed }) : marker;
+  return installed.size
+    ? Object.freeze({ ...marker, installed, ...(sealedPlugins.length ? { sealedPlugins } : {}) })
+    : marker;
 }
 
 /** Trusted host declarations only. Files cannot register roles or grant capabilities. */

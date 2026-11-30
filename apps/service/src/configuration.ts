@@ -39,6 +39,7 @@ import {
   mcpResourceModelToolIds,
   mcpSchemaWorkerAssets,
 } from '@kite-ai/agent/mcp';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import {
   hostReadOnlyTool,
   type PermissionPolicyOptions,
@@ -63,6 +64,7 @@ import { sqliteStorageAssets } from '@kite-ai/agent/sqlite';
 import type { RunRecord } from '@kite-ai/agent/storage';
 import { WebFetchError, webExtractorAssets, webFetchBatchLimits } from '@kite-ai/agent/web-fetch';
 import { createCompatibleModelBinding, type ReasoningEffort } from '@kite-ai/ai/sdk';
+import { createAgentPluginStore, PluginSkillSnapshotUnavailable } from './agent-plugin-store';
 import { createWorkspaceAssembly } from './assembly';
 import { createRunModelAdapters } from './authorization-check-model';
 import type { ProcessHostConfiguration } from './bootstrap';
@@ -91,7 +93,11 @@ import type { DesktopBrowserEndpoint } from './desktop-browser';
 import { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import { readHostState } from './host-read';
 import { createDefaultHostStatusSource } from './host-status';
-import { discoverInstalledUserSkills } from './installed-user-skills';
+import {
+  discoverInstalledUserSkills,
+  inheritEnabledPluginSkills,
+  isManagedPluginSkillId,
+} from './installed-user-skills';
 import { createMcpConfiguration } from './mcp-configuration';
 import { createMcpManagement } from './mcp-management';
 import {
@@ -726,6 +732,7 @@ export function createDefaultProcessConfiguration(options: {
     ...(task.extension ? [task.extension] : []),
   ];
   const sourceOptions = options.mcpSources;
+  const plugins = createAgentPluginStore(options.profile.profilePath);
   let oauthSerialLocks: NonNullable<RuntimeOptions['workspaceSerialLocks']> | undefined;
   const mcpSources = createMcpSourceConfiguration({
     ...(options.observerSubjectId === undefined
@@ -737,6 +744,8 @@ export function createDefaultProcessConfiguration(options: {
       return policyRuntime;
     },
     credentialVault: vault,
+    pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
+    pluginConnectionChecks: plugins,
     ...(sourceOptions?.variables ? { variables: sourceOptions.variables.bind(sourceOptions) } : {}),
     ...(sourceOptions?.http ? { http: sourceOptions.http } : {}),
     ...(sourceOptions?.stdio ? { stdio: sourceOptions.stdio } : {}),
@@ -808,6 +817,12 @@ export function createDefaultProcessConfiguration(options: {
     },
     profile: options.profile,
     explicit: () => explicitConfiguration(explicit),
+    managedPluginMcpIds: ({ workspaceId }) =>
+      new Set(
+        plugins
+          .mcpSources(workspaceId)
+          .map((entry) => managedPluginMcpServerId(entry.pluginId, entry.name)),
+      ),
     registry: (scope) => {
       const sources = mcpSources.registry(scope);
       const servers = [
@@ -1077,6 +1092,18 @@ export function createDefaultProcessConfiguration(options: {
       const skillSelection = selection
         ? (selection.skillSelection?.requested ?? undefined)
         : commandSkills(command.request);
+      const inheritedSkills = selection?.skillSelection;
+      const restoringOriginal = !!recovery?.runIdentity || recovery?.newChildTurn === true;
+      let recoveredManagedSkills: ReturnType<typeof plugins.recoverSkills> | undefined;
+      if (restoringOriginal && skillSelection?.length !== 0)
+        recoveredManagedSkills = (inheritedSkills?.sealedPlugins ?? []).flatMap((pin) => {
+          try {
+            return plugins.recoverSkills([pin]);
+          } catch (error) {
+            if (error instanceof PluginSkillSnapshotUnavailable) return [];
+            throw error;
+          }
+        });
       const user = (await readHostState(() => userConfiguration.read(), signal)).value;
       const rootSelection = policyRuntime
         ? await resolveSessionExecutionRoot(policyRuntime, {
@@ -1527,14 +1554,34 @@ export function createDefaultProcessConfiguration(options: {
         browserTools.values(),
         mcp.tools.values(),
       ]);
-      const inheritedSkills = selection?.skillSelection;
+      const managedSkills =
+        skillSelection?.length === 0
+          ? []
+          : (recoveredManagedSkills ??
+            (inheritedSkills
+              ? inheritEnabledPluginSkills(
+                  plugins.skills(workspace.id),
+                  inheritedSkills.sealedPlugins ?? [],
+                )
+              : plugins.skills(workspace.id)));
+      const managedIds = new Set(managedSkills.map((skill) => skill.id));
+      // A newly prepared child may not gain or keep disabled managed knowledge.
+      // Restoring the original Run or following up its sealed child keeps that selection.
+      const inheritedSkillIds = restoringOriginal
+        ? inheritedSkills?.resolvedIds
+        : inheritedSkills?.resolvedIds.filter(
+            (id) => !isManagedPluginSkillId(id) || managedIds.has(id),
+          );
       const installedUserSkills =
         skillSelection?.length === 0
           ? []
-          : await discoverInstalledUserSkills(
-              dirname(userConfiguration.path),
-              inheritedSkills ? (inheritedSkills.installed ?? new Map()) : undefined,
-            );
+          : [
+              ...(await discoverInstalledUserSkills(
+                dirname(userConfiguration.path),
+                inheritedSkills ? (inheritedSkills.installed ?? new Map()) : undefined,
+              )),
+              ...managedSkills,
+            ];
       signal?.throwIfAborted();
       const makeAssembly = (workspaceRoot: string, scopedShell: typeof shell) =>
         createWorkspaceAssembly({
@@ -1553,8 +1600,16 @@ export function createDefaultProcessConfiguration(options: {
           skills: effective.skills,
           installedUserSkills,
           selectedSkills: skillSelection,
-          inheritedSkillIds: inheritedSkills?.resolvedIds,
+          inheritedSkillIds,
           inheritedInstalledSkills: inheritedSkills?.installed,
+          ...(restoringOriginal
+            ? {
+                recoveredPluginSkills: {
+                  pins: inheritedSkills?.sealedPlugins ?? [],
+                  actualCapabilities: recovery?.actualCapabilities,
+                },
+              }
+            : {}),
           knownToolIds: [
             ...(options.knownToolIds ?? []),
             ...businessTools.keys(),
@@ -2326,11 +2381,13 @@ export function createDefaultProcessConfiguration(options: {
     sessionInputMetadata: { preserve: (command) => titles.preserveInputFallback(command) },
     childConfigurations: child.childConfigurations ?? [],
     resolveChildRunConfiguration: child.resolveChildRunConfiguration,
+    readyPluginMcp: mcpSources.readyPluginMcp,
     skillCatalogue: createDefaultSkillCatalogueSource({
       defaults: configurationDefaults,
       userConfiguration,
       profile: options.profile,
       explicit: () => explicitConfiguration(explicit),
+      managedPluginSkills: (workspaceId) => plugins.skills(workspaceId),
       allowedCapabilities: options.allowedToolCapabilities,
     }),
     diagnosticSource: createDefaultHostStatusSource({

@@ -17,6 +17,7 @@ import {
 import {
   type InstalledUserSkill,
   installedUserSkillDocument,
+  pluginSkillSnapshotIdentity,
   verifyInstalledUserSkillResource,
 } from './installed-user-skills';
 
@@ -237,7 +238,9 @@ export function createConfiguredSkillSource(
             continue;
           const state: ConfiguredSkillState = {
             id: skill.id,
-            source: { scope: 'user', origin: '.kite-code' },
+            source: skill.plugin
+              ? { scope: 'project', origin: 'configured' }
+              : { scope: 'user', origin: '.kite-code' },
             name: null,
             description: null,
             version: null,
@@ -295,12 +298,21 @@ export function createConfiguredSkillSource(
                     trustedRoots: roots,
                     locations: [installed ? target : path],
                     knowledgeScope,
+                    ...(installed?.pluginSnapshotPath
+                      ? {
+                          sealedIdentity: pluginSkillSnapshotIdentity(installed.pluginSnapshotPath),
+                        }
+                      : {}),
                   });
                   const listed = await source.list();
                   if (listed.errors.length) throw new SkillError(listed.errors[0]!.code);
                   const summary = listed.entries[0];
                   if (!summary) throw new SkillError('skill_unavailable');
-                  if (installed && builtins.some((builtin) => summary.name === builtin.id))
+                  if (
+                    installed &&
+                    !installed.plugin &&
+                    builtins.some((builtin) => summary.name === builtin.id)
+                  )
                     throw new SkillError('invalid_skill_configuration');
                   Object.assign(state, {
                     name: summary.name,

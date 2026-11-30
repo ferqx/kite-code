@@ -65,6 +65,10 @@ export type NativeToolMessageFact = Pick<
 > & {
   messageId: string;
   executionId: string;
+  /** Host-confirmed terminal login outcome for the original remote Tool. */
+  mcpLogin?: 'authenticated' | 'later' | 'denied' | 'failed' | 'cancelled' | 'unknown';
+  mcpLoginFailure?: string;
+  mcpSearch?: NonNullable<import('@kite-ai/ui/desktop').Message['mcpSearch']>;
   /** Store-settled member covered by a rejected batch, not its own approval. */
   fileEditBatchRejectedMember?: true;
   /** Core-confirmed pre-dispatch freshness rejection; the original Execution remains failed. */

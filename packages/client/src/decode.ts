@@ -30,6 +30,7 @@ export interface Responses {
   TrajectoryEvidenceDescriptor: API.TrajectoryEvidenceDescriptor;
   TrajectoryEvidenceChunk: API.TrajectoryEvidenceChunk;
   TrajectoryEvidenceClosed: API.TrajectoryEvidenceClosed;
+  PluginReadiness: API.PluginReadiness;
   SkillCataloguePage: API.SkillCataloguePage;
   UserSkillCataloguePage: API.UserSkillCataloguePage;
   UserSkillDocument: API.UserSkillDocument;
@@ -141,6 +142,7 @@ export function validateRequest(
     | 'SessionExecutionRootQuery'
     | 'SessionLogQuery'
     | 'BrowserSessionLogQuery'
+    | 'PluginReadinessQuery'
     | 'SkillCatalogueQuery'
     | 'UserSkillCatalogueQuery'
     | 'UserSkillDocumentQuery'

@@ -3,6 +3,11 @@ import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import { mcpCanonical } from '@kite-ai/agent/config';
 import type { Json, QueryDefinition } from '@kite-ai/agent/extensions';
 import { unopenedRejection } from '@kite-ai/agent/mcp';
+import {
+  isManagedPluginMcpApprovalProof,
+  managedPluginMcpServerId,
+  managedPluginMcpSourcePathDigest,
+} from '@kite-ai/agent/mcp-entry';
 
 const hash = (value: unknown) => createHash('sha256').update(mcpCanonical(value)).digest('hex');
 const object = (value: unknown): Record<string, Json> =>
@@ -318,6 +323,20 @@ export function createMcpSourceResultQuery(options: {
         answer = object(object(actual?.answer).answers),
         readSet = object(question.readSet),
         server = object(question.server);
+      const managed = question.managedPlugin;
+      const sourceIdentity = object(server.source);
+      const workspaceIdentity = object(object(readSet.workspace).identity);
+      if (
+        Object.hasOwn(question, 'managedPlugin') &&
+        (!isManagedPluginMcpApprovalProof(managed) ||
+          sourceIdentity.rootIdentity !== workspaceIdentity.rootIdentity ||
+          sourceIdentity.pathDigest !==
+            managedPluginMcpSourcePathDigest(managed.pluginId, managed.revision) ||
+          typeof server.name !== 'string' ||
+          server.id !== managedPluginMcpServerId(managed.pluginId, server.name) ||
+          server.transport !== 'http')
+      )
+        return display();
       if (
         !actual ||
         actual.originStoreId !== metadata.storeId ||
@@ -341,6 +360,7 @@ export function createMcpSourceResultQuery(options: {
           'choices',
           'instruction',
           ...(Object.hasOwn(question, 'schema') ? ['schema'] : []),
+          ...(Object.hasOwn(question, 'managedPlugin') ? ['managedPlugin'] : []),
         ]) ||
         !equal(question.choices, ['approved', 'rejected', 'cancel']) ||
         !closed(object(server.source), ['kind', 'pathDigest', 'rootIdentity']) ||

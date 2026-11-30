@@ -273,9 +273,11 @@ async function completed(previous?: string) {
 }
 async function verifySettings(present: boolean) {
   const settings = await openNativeSettingsPage(app!, page);
-  await settings.getByRole('button', { name: 'MCP', exact: true }).last().click();
+  const plugins = settings.getByRole('button', { name: '插件', exact: true });
+  if (await plugins.isVisible()) await plugins.click();
   const managed = settings.getByRole('button', { name: '已添加', exact: true });
   if (await managed.isVisible()) await managed.click();
+  else await settings.getByRole('button', { name: 'MCP', exact: true }).last().click();
   const details = settings.locator('details[aria-label="工作区 MCP"]');
   await details.locator('summary').click();
   const label = present ? new RegExp('^' + alias + ' · ') : '当前工作区没有自定义 MCP。';
@@ -309,6 +311,7 @@ try {
   await page.getByText(new RegExp(skillPrefix)).last().waitFor();
   await screenshot('A-skill-installed');
   stage('A_skill_installed_and_inline_consumed');
+  const beforeRegistration = await counts();
   await send(
     '请在当前工作区添加这个我的测试 MCP 服务，名称 ' +
       alias +
@@ -318,8 +321,12 @@ try {
   );
   prev = await completed(prev);
   assert.equal(JSON.parse(readFileSync(config, 'utf8')).mcpServers[alias].url, serverId);
-  assert.equal((await counts()).initialize, 0);
   await verifySettings(true);
+  assert.deepEqual(
+    await counts(),
+    beforeRegistration,
+    'Registration and Settings read must not contact the service',
+  );
   stage('A_mcp_registered_without_connection');
   await send(
     '请查找并连接当前工作区刚注册的 ' +
@@ -378,34 +385,58 @@ try {
   await verifySettings(true);
   assert.equal(last(), undefined);
   await editor().focus();
-  await page.keyboard.insertText('@');
-  await page.waitForTimeout(800);
-  const candidate = page.getByText('cold-check', { exact: true }).last();
-  if (!(await candidate.isVisible())) {
-    await page.keyboard.insertText('cold-check');
-    await page.waitForTimeout(1200);
-  }
-  const hasMention = await candidate.isVisible();
+  const demandMention = process.env.KITE_LIVE_REQUIRE_SKILL_MENTION === '1';
+  await page.keyboard.insertText('@cold-check');
+  const candidate = page
+    .getByRole('listbox', { name: '引用到这条消息', exact: true })
+    .getByRole('option')
+    .filter({ has: page.getByText('cold-check', { exact: true }) });
+  const hasMention = await candidate.waitFor({ state: 'visible', timeout: 4500 }).then(
+    () => true,
+    () => false,
+  );
+  assert.ok(hasMention || !demandMention, 'The registered Skill is missing from the picker');
+  const plainOutcome = ` 请在当前工作区用 ${alias} 取一条回显，内容是 cold-b。按刚选的格式把实际回显写到 cold-b.txt。如果还要求登录，先停下来告诉我。`;
   if (hasMention) {
+    const typed = await editor().inputValue();
     await candidate.click();
-    mentioned = true;
+    const selected = await editor().inputValue();
+    assert.notEqual(selected, typed, 'Clicking a candidate must change the draft');
+    assert.match(selected, /@cold-check\b/u);
+    await page
+      .locator('form.composer [data-prompt-mention="skill"]')
+      .filter({ hasText: '@cold-check' })
+      .waitFor({ state: 'visible' });
     stage('B_skill_chosen_from_at_menu');
     await screenshot('B-mention');
+    await page.keyboard.insertText(plainOutcome);
+    await submit();
   } else {
     await screenshot('B-missing-mention');
-    stage('B_at_mention_not_available', {
-      isolatedText: (await editor().innerText()).slice(0, 90),
-    });
+    stage('B_at_mention_not_available');
+    await send(
+      '请使用 cold-check 已安装技能规定的格式。请查找、重新连接当前工作区 ' +
+        alias +
+        '（如尚未有连接），搜索并实际调用 owned_browser_tool 一次，value 为 cold-b。不重新登录；认证若仍需要，请停止并报告。根据实际返回把产物写入当前工作区 cold-b.txt。使用文件工具，不用 Shell。',
+    );
   }
-  const bPrompt =
-    ' 请使用 cold-check 已安装技能规定的格式。请查找、重新连接当前工作区 ' +
-    alias +
-    '（如尚未有连接），搜索并实际调用 owned_browser_tool 一次，value 为 cold-b。不重新登录；认证若仍需要，请停止并报告。根据实际返回把产物写入当前工作区 cold-b.txt。使用文件工具，不用 Shell。';
+  const runB = await completed();
   if (hasMention) {
-    await page.keyboard.insertText(bPrompt);
-    await submit();
-  } else await send(bPrompt);
-  await completed();
+    const sent = db
+      .prepare(
+        "select p.json from message m join message_part p on p.message_id=m.id where m.session_id=? and m.run_id=? and m.role='user' and p.kind='text' order by m.seq,p.ordinal",
+      )
+      .all(sid, runB);
+    assert.ok(
+      sent.some((part) => String(part.json).includes('@cold-check')),
+      'The published user input must retain the explicit reference',
+    );
+    assert.ok(
+      ops.all(sid).some((op) => op.adapter_id === 'skills.load' && op.state === 'succeeded'),
+      'The model must actually load the explicitly referenced Skill',
+    );
+    mentioned = true;
+  }
   const b = verifyFile('b');
   const postCold = await counts();
   assert.equal(postCold.authorize, preCold.authorize);

@@ -117,6 +117,7 @@ body {
   --permission-full-foreground: var(--attention-foreground);
   --success: #276749;
   --info-foreground: #244f8a;
+  --prompt-skill-foreground: #654498;
   --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #765299;
@@ -2402,6 +2403,7 @@ body {
   --permission-full-foreground: var(--attention-foreground);
   --success: #89c797;
   --info-foreground: #6599e3;
+  --prompt-skill-foreground: #c0a7f1;
   --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #bda4d8;
@@ -9620,4 +9622,183 @@ body {
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.kite-client .prompt-shortcuts {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + 6px);
+  z-index: 8;
+  width: 100%;
+  max-height: min(320px, 48vh);
+  overflow: auto;
+}
+.kite-client .composer .prompt-editor-shell {
+  position: static;
+}
+.kite-client .composer .prompt-shortcuts {
+  inset-inline: -1px;
+  width: auto;
+}
+.kite-client .prompt-shortcuts [role="option"] {
+  width: 100%;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.kite-client .prompt-reference-group {
+  padding-block: 6px 3px;
+}
+.kite-client .prompt-reference-empty {
+  padding-block: 8px;
+}
+.kite-client .prompt-shortcuts .prompt-reference-icon {
+  width: var(--ui-icon-size);
+  flex-basis: var(--ui-icon-size);
+  color: var(--muted-foreground);
+}
+.kite-client .prompt-reference-icon {
+  width: 17px;
+  flex: 0 0 17px;
+}
+.kite-client .prompt-reference-label {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  column-gap: 12px;
+}
+.kite-client .prompt-reference-label > * {
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kite-client .prompt-reference-label:has(> small) > span {
+  flex: 0 1 auto;
+  max-inline-size: 65%;
+}
+.kite-client .prompt-reference-label > small {
+  flex: 1 1 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .prompt-context-labels {
+  display: flex;
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.kite-client .prompt-context-labels button {
+  display: flex;
+  appearance: none;
+  border: 0;
+  color: var(--info-foreground);
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--info-background);
+  font-size: 12px;
+}
+.kite-client .prompt-context-labels button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--info-foreground) 20%, var(--card));
+}
+.kite-client .prompt-context-labels button:focus-visible {
+  outline: 1px solid var(--info-foreground);
+  outline-offset: 1px;
+}
+.kite-client .prompt-context-labels button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.kite-client .prompt-context-labels .prompt-reference-icon {
+  width: 13px;
+  flex-basis: 13px;
+}
+.kite-client .prompt-message-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.kite-client .prompt-message-references li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--control-hover);
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .prompt-message-references li .prompt-reference-icon {
+  width: 13px;
+  flex-basis: 13px;
+}
+.kite-client .prompt-message-references li > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kite-client .prompt-editor-input-plane {
+  position: relative;
+}
+.kite-client .prompt-editor-shell[data-shortcut-highlight] textarea.prompt-editor {
+  position: relative;
+  color: transparent;
+  caret-color: var(--foreground);
+}
+.kite-client .prompt-editor-shell[data-shortcut-highlight] textarea.prompt-editor::selection {
+  color: var(--foreground);
+  background: var(--info-background);
+}
+.kite-client .prompt-editor-shell .prompt-editor-ink {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--foreground);
+}
+/* Paint the inset visually so the mirror does not move the native caret or change wrapping. */
+.kite-client :is(.prompt-shortcut-token, .prompt-inline-file, .prompt-inline-capability) {
+  --prompt-mention-foreground: var(--info-foreground);
+  --prompt-mention-background: var(--info-background);
+  border-radius: 6px;
+  background: var(--prompt-mention-background);
+  box-shadow:
+    -2px 0 0 1px var(--prompt-mention-background),
+    2px 0 0 1px var(--prompt-mention-background);
+  color: var(--prompt-mention-foreground);
+  box-decoration-break: clone;
+}
+.kite-client .prompt-inline-capability[data-prompt-mention="skill"] {
+  --prompt-mention-foreground: var(--prompt-skill-foreground);
+  --prompt-mention-background: color-mix(in srgb, var(--prompt-skill-foreground) 13%, var(--card));
+}
+@media (forced-colors: active) {
+  .kite-client .prompt-editor-shell .prompt-editor-ink {
+    display: none;
+  }
+  .kite-client .prompt-editor-shell[data-shortcut-highlight] textarea.prompt-editor {
+    color: CanvasText;
+    caret-color: CanvasText;
+  }
 }

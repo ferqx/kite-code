@@ -2435,6 +2435,36 @@ export class AgentClient {
       options,
     );
   }
+  /** Local managed-plugin observations; does not contact a provider or grant authorization. */
+  async getPluginReadiness(
+    workspaceId: string,
+    storeId: string,
+    { signal }: { signal?: AbortSignal } = {},
+  ) {
+    this.requireConnection();
+    validateRequest('HostStatusQuery', { workspaceId });
+    validateRequest('PluginReadinessQuery', { storeId });
+    const generation = this.connectionGeneration;
+    await this.verifyConnection({ signal });
+    if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
+    if (this.lastServer?.storeId !== storeId) throw new ClientError('store_identity_mismatch');
+    const result = await this.fetchJSON(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/plugin-readiness?${new URLSearchParams({ storeId })}`,
+      'PluginReadiness',
+      { signal },
+    );
+    if (
+      result.storeId !== storeId ||
+      result.workspaceId !== workspaceId ||
+      new Set(result.readyServerIds).size !== result.readyServerIds.length
+    )
+      throw new ClientError('plugin_readiness_scope_mismatch');
+    await this.verifyConnection({ signal });
+    signal?.throwIfAborted();
+    if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
+    return result;
+  }
+
   /** Read knowledge and optional manual Workflow metadata; never activates or authorizes a Skill. */
   async readUserSkillDocument(options: {
     storeId: string;

@@ -7,6 +7,11 @@ import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import {
+  acquireGithubPlugin,
+  createAgentPluginStore,
+  inspectAgentPluginPackage,
+} from '@kite-ai/service/agent-plugins';
+import {
   formatServiceStartupReport,
   launchPairedService,
   PairedServiceError,
@@ -358,6 +363,12 @@ async function openCaller(): Promise<NativeCaller> {
     privateData = openPrivateData(profile.profilePath, privateAccess);
     const admittedService = paired;
     let admissionAvailable = true;
+    const skillMarketplace = createSkillMarketplace({
+      userSkillRoot: join(homedir(), '.kite-code', 'skills'),
+      fetch: (url, init) =>
+        session.fromPartition('skills-marketplace', { cache: false }).fetch(url.href, init),
+      trashItem: (path) => shell.trashItem(path),
+    });
     caller = new NativeCaller(
       paired.client,
       (event) => {
@@ -380,12 +391,7 @@ async function openCaller(): Promise<NativeCaller> {
       undefined,
       nextCallerGeneration,
       callerSelectionHint,
-      createSkillMarketplace({
-        userSkillRoot: join(homedir(), '.kite-code', 'skills'),
-        fetch: (url, init) =>
-          session.fromPartition('skills-marketplace', { cache: false }).fetch(url.href, init),
-        trashItem: (path) => shell.trashItem(path),
-      }),
+      skillMarketplace,
       true, // This Main owns the paired Service on the same computer.
       nativeDisplayPreferences(
         join(app.getPath('userData'), 'workspace-names'),
@@ -393,6 +399,38 @@ async function openCaller(): Promise<NativeCaller> {
         maxWorkspaceNameBytes * 6 + 2, // A one-byte character can take six bytes in JSON.
         'workspace_name',
       ),
+      {
+        store: createAgentPluginStore(profile.profilePath),
+        acquire: (repository, ref, signal) =>
+          acquireGithubPlugin(repository, ref, {
+            signal,
+            fetch: (url, init) =>
+              session.fromPartition('agent-plugins', { cache: false }).fetch(url, init),
+          }),
+        inspect: (packed) => inspectAgentPluginPackage(packed.files),
+        async registerSkill(check, signal) {
+          const owner = window;
+          if (!owner || owner.isDestroyed() || quitting || switchingService)
+            throw Error('native_host_operation_unavailable');
+          const checkOwner = () => {
+            check();
+            if (owner !== window || owner.isDestroyed() || quitting || switchingService)
+              throw Error('native_host_operation_unavailable');
+          };
+          const selected = await dialog.showOpenDialog(owner, {
+            title: '选择包含 SKILL.md 的技能目录',
+            properties: ['openDirectory'],
+          });
+          if (selected.canceled || selected.filePaths.length !== 1) return undefined;
+          checkOwner();
+          const result = await skillMarketplace.registerLocal(
+            selected.filePaths[0]!,
+            checkOwner,
+            signal,
+          );
+          return result.name;
+        },
+      },
     );
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
     caller.setScheduledTasks(scheduledTasks);
@@ -788,6 +826,12 @@ void app
       url: new URL('settings.html', rendererUrl).href,
       theme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       createView: () => createModalView('settings'),
+      openRepository: (url) => {
+        void shell.openExternal(url).catch(() => {
+          if (window && !window.isDestroyed())
+            dialog.showErrorBox('无法打开链接', '无法打开浏览器，请检查系统默认浏览器设置后重试。');
+        });
+      },
       higherModalActive: () =>
         globalDialog.active() || imageGallery.active() || sessionSearch.active(),
     });

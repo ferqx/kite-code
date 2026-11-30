@@ -14,9 +14,12 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  type ManagedPluginMcpSource,
   type McpSourceApproval,
   type McpSourceCredentialBinding,
   type McpSourceOptions,
+  managedPluginMcpServerId,
+  readMcpSourceEntryPreview,
   readMcpSources,
   writeMcpSourceMetadata,
 } from '@kite-ai/agent/config';
@@ -746,6 +749,132 @@ test('a separate real process holds source OS lock; two publishers share exact C
   } finally {
     for (const child of children) if (child.exitCode === null) child.kill();
     await Promise.all(children.map((child) => child.exited));
+    f.close();
+  }
+});
+
+test('managed plugin MCP uses exact workspace approvals without modifying custom entries', () => {
+  const f = fixture();
+  const pluginId = `plugin-${'3'.repeat(64)}`;
+  const activation = (n: number) =>
+    `${'1'.repeat(40)}:${'2'.repeat(64)}:11111111-1111-4111-8111-11111111111${n}`;
+  let managed: ManagedPluginMcpSource[] = [
+    {
+      pluginId,
+      revision: activation(1),
+      name: 'local',
+      url: 'https://example.test/mcp',
+    },
+  ];
+  const id = managedPluginMcpServerId(pluginId, 'local');
+  expect(managedPluginMcpServerId('plugin-fixture', 'local')).toBe(
+    'mcp-ac118e6dae7be030d2e89dd8be41e7baf58dff63a9de5cfbe79cd00227562222',
+  );
+  const options = { ...f.options, managedPluginSources: () => managed };
+  try {
+    f.put(f.user, { mcpServers: { local: source } });
+    const custom = readFileSync(f.user, 'utf8');
+    const state = readMcpSources(options);
+    const get = () => readMcpSources(options).entries.find((row) => row.server.id === id);
+    const entry = get()!;
+    expect(entry).toMatchObject({
+      managedPlugin: { pluginId, revision: activation(1) },
+      server: { id, name: 'local', admitted: false, reason: 'mcp_project_approval_pending' },
+      transport: { type: 'http', url: source.url, auth: { type: 'none' } },
+    });
+    expect(state.entries).toHaveLength(2);
+    expect(state.entries[0]!.server).toEqual(readMcpSources(f.options).entries[0]!.server);
+    expect(JSON.stringify(state.registry)).not.toContain(source.url);
+    expect(() =>
+      readMcpSourceEntryPreview(options, {
+        scope: 'workspace',
+        serverId: id,
+        expectedReadSet: state.readSet,
+      }),
+    ).toThrow('mcp_source_entry_conflict');
+    expect(
+      readMcpSources({
+        ...options,
+        workspacePath: undefined,
+        scope: {
+          mode: 'user',
+          profileId: 'profile',
+          storeId: 'store',
+          workspaceId: null,
+          sessionId: null,
+        },
+      }).entries.map((row) => row.server.id),
+    ).toEqual([state.entries[0]!.server.id]);
+    for (const decision of ['rejected', 'approved'] as const) {
+      writeMcpSourceMetadata({
+        ...options,
+        expectedReadSet: readMcpSources(options).readSet,
+        value: { ...entry.binding!, kind: 'mcp_source_approval', decision, proof },
+        validateDecision: () => true,
+      });
+      expect(get()!.server.admitted).toBe(decision === 'approved');
+    }
+    const before = readMcpSources(options);
+    managed = [{ ...managed[0]!, revision: activation(2) }];
+    expect(get()!.server).toMatchObject({
+      id,
+      admitted: false,
+      reason: 'mcp_project_approval_pending',
+    });
+    expect(get()!.server.rawEntryDigest).not.toEqual(entry.server.rawEntryDigest);
+    expect(() =>
+      writeMcpSourceMetadata({
+        ...options,
+        expectedReadSet: before.readSet,
+        value: { ...entry.binding!, kind: 'mcp_source_approval', decision: 'approved', proof },
+        validateDecision: () => true,
+      }),
+    ).toThrow('mcp_source_conflict');
+    managed = [];
+    expect(get()).toBeUndefined();
+    expect(readMcpSources(options).readSet).toEqual(readMcpSources(f.options).readSet);
+    expect(readFileSync(f.user, 'utf8')).toBe(custom);
+    expect(existsSync(f.project)).toBe(false);
+  } finally {
+    f.close();
+  }
+});
+
+test('unavailable or unsupported managed declarations yield no authority and leave custom sources intact', () => {
+  const f = fixture();
+  try {
+    f.put(f.user, { mcpServers: { local: source } });
+    const original = readMcpSources(f.options);
+    for (const managedPluginSources of [
+      () => {
+        throw Error('unavailable plugin installation');
+      },
+      () =>
+        [
+          'http://example.test/mcp',
+          'https://name:password@example.test/mcp',
+          'https://example.test/mcp?private=value',
+          'https://example.test/mcp#fragment',
+          `https://example.test/\${CONFIG}`,
+        ].map((url, i) => ({
+          pluginId: `plugin-${'3'.repeat(64)}`,
+          revision: `${'1'.repeat(40)}:${'2'.repeat(64)}:11111111-1111-4111-8111-111111111111`,
+          name: `entry-${i}`,
+          url,
+        })),
+      () =>
+        ['https://example.test/mcp', 'https://example2.test/mcp'].map((url) => ({
+          pluginId: `plugin-${'3'.repeat(64)}`,
+          revision: `${'1'.repeat(40)}:${'2'.repeat(64)}:11111111-1111-4111-8111-111111111111`,
+          name: 'duplicate',
+          url,
+        })),
+    ]) {
+      const current = readMcpSources({ ...f.options, managedPluginSources });
+      expect(current.entries).toEqual(original.entries);
+      expect(current.readSet).toEqual(original.readSet);
+    }
+  } finally {
     f.close();
   }
 });

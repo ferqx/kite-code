@@ -2,7 +2,7 @@
 
 [createSkillSource](index.ts) 只提供可加载知识，不创建执行器或授予权限。import/factory 无 I/O；宿主显式选择绝对 `trustedRoots` 与 `locations`（Skill 目录或 SKILL.md），不自动查找 home、工作区、旧配置或旧数据。默认不会把全部正文送入模型。
 
-`list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文及声明引用。ID 绑定规范位置，版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
+`list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文及声明引用。默认 ID 绑定规范位置。可信宿主可为单个已封存来源提供稳定的 `sealedIdentity`；这只替代身份推导，不替代当前文件位置、可信根、原正文摘要和权限核对。版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
 
 `readDocument({id,version,maxTextBytes})` 为人的只读预览返回已发现技能的准确正文，不读取引用资源，也不把正文加入模型上下文。版本变化继续拒绝，读取沿原可信根、文件身份与知识读取 owner；宿主必须提供正整数 UTF-8 字节预算，分配和读取前核对该预算及来源已有上限。它不要求执行依赖；`load/readResource` 的原能力门禁保持，预览不能扩大运行权限。
 

@@ -14,12 +14,14 @@ import {
   Fragment,
   type ReactNode,
   type Ref,
+  useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
-import { AttachmentFileCard } from './AttachmentFileCard';
+import { AttachmentCard } from './AttachmentFileCard';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -52,7 +54,21 @@ import {
 import { ImageGallery, type ImagePreviewSource } from './ImageGallery';
 import { cn } from './lib/utils';
 import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './ModelEffortSelector';
-import { PromptEditor, type PromptEditorHandle } from './PromptEditor';
+import { PromptEditor, type PromptEditorHandle, PromptReferenceIcon } from './PromptEditor';
+import { hasInlineCapability, inlineCapabilityText } from './prompt-capability-mentions';
+import {
+  inlineFileId,
+  inlineFileRanges,
+  inlineFileText,
+  isInlineFileId,
+} from './prompt-file-mentions';
+import {
+  addPromptReference,
+  joinPromptReferences,
+  type PromptReference,
+  splitPromptReferences,
+} from './prompt-references';
+import type { PromptShortcut } from './prompt-shortcuts';
 import { QueuedMessages, type QueuedMessagesProps } from './QueuedMessages';
 import { ReadGate } from './ReadGate';
 import { formatTokenQuantity } from './token-quantity';
@@ -131,6 +147,10 @@ export interface ComposerProps {
   queueFocusKey?: string | number;
   inputRef?: Ref<PromptEditorHandle>;
   scopeKey?: string;
+  promptReferences?: (query: string) => Promise<readonly PromptReference[]>;
+  /** Keep labels in the retained read-only desktop projection while it revalidates. */
+  showPromptReferences?: boolean;
+  unavailablePromptReferenceKeys?: readonly string[];
   /** A host can reject with code file_picker_restart_required when its picker is not loaded. */
   onFileReferences?: (
     files: readonly File[],
@@ -141,7 +161,7 @@ export interface ComposerProps {
     images: readonly File[],
     files: readonly { name: string; uri?: string }[],
   ) => void;
-  onFilesSelected?: (files: readonly { name: string; uri: string }[]) => void;
+  onFilesSelected?: (files: readonly { name: string; uri: string; id?: string }[]) => void;
   files?: readonly { id: string; name: string; uri: string; error?: string }[];
   onRemoveFile?: (id: string) => void;
   /** Async hosts may return one scoped system error; ordinary callbacks remain supported. */
@@ -382,6 +402,176 @@ export function Composer(props: ComposerProps) {
     fileInput.current.value = '';
     fileInput.current.click();
   }
+  const referenceScope = props.scopeKey;
+  const [referenceQuery, setReferenceQuery] = useState<{ scope?: string; query: string }>();
+  const [referenceResults, setReferenceResults] = useState<{
+    scope?: string;
+    query: string;
+    entries: readonly PromptReference[];
+  }>();
+  const referenceLoader = useRef(props.promptReferences);
+  referenceLoader.current = props.promptReferences;
+  const canLoadReferences = !!props.promptReferences && !props.disabled && !props.readOnly;
+  const queryReference = useCallback(
+    (query: string | undefined) => {
+      if (query === undefined) {
+        setReferenceQuery(undefined);
+        setReferenceResults(undefined);
+        return;
+      }
+      setReferenceQuery((prior) =>
+        prior?.scope === referenceScope && prior?.query === query
+          ? prior
+          : { scope: referenceScope, query },
+      );
+    },
+    [referenceScope],
+  );
+  useEffect(() => {
+    if (!canLoadReferences || !referenceQuery || referenceQuery.scope !== referenceScope) return;
+    let active = true;
+    const load = referenceLoader.current;
+    const timer = setTimeout(() => {
+      void load?.(referenceQuery.query)
+        .then((entries) => {
+          if (active) setReferenceResults({ ...referenceQuery, entries });
+        })
+        .catch(() => {
+          if (active) setReferenceResults({ ...referenceQuery, entries: [] });
+        });
+    }, 90);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [canLoadReferences, referenceQuery, referenceScope]);
+  const showPromptReferences = !!(props.promptReferences || props.showPromptReferences);
+  const promptDocument = showPromptReferences
+    ? splitPromptReferences(props.draft)
+    : { text: props.draft, references: [] };
+  const shownReferences = promptDocument.references.filter(
+    (ref) => !props.unavailablePromptReferenceKeys?.includes(`${ref.kind}:${ref.id}`),
+  );
+  const inlineCapabilities = shownReferences.filter((ref) =>
+    hasInlineCapability(promptDocument.text, ref),
+  );
+  const legacyReferences = shownReferences.filter((ref) => !inlineCapabilities.includes(ref));
+  const inlineFiles = (props.files ?? []).filter(
+    (file) =>
+      showPromptReferences &&
+      !file.error &&
+      file.uri.startsWith('file:') &&
+      isInlineFileId(file.id) &&
+      inlineFileRanges(promptDocument.text, [inlineFileText(file.name)]).length > 0,
+  );
+  const otherFiles = (props.files ?? []).filter((file) => !inlineFiles.includes(file));
+  const latestReferences = () => splitPromptReferences(current.current.draft).references;
+  const updatePromptText = (text: string) => {
+    const latest = current.current;
+    if (latest.promptReferences) {
+      for (const file of latest.files ?? []) {
+        if (
+          file.uri.startsWith('file:') &&
+          isInlineFileId(file.id) &&
+          !inlineFileRanges(text, [inlineFileText(file.name)]).length
+        )
+          latest.onRemoveFile?.(file.id);
+      }
+    }
+    latest.onChange(
+      latest.promptReferences
+        ? joinPromptReferences(
+            text,
+            latestReferences().filter(
+              (ref) =>
+                !hasInlineCapability(promptDocument.text, ref) || hasInlineCapability(text, ref),
+            ),
+          )
+        : text,
+    );
+  };
+  const suggestedFileName = (entry: PromptReference) =>
+    props.files?.find((file) => file.uri === entry.uri && isInlineFileId(file.id))?.name ??
+    (entry.id.length <= 512 ? entry.id : entry.name);
+  const promptShortcuts: PromptShortcut[] = [
+    ...(canLoadReferences &&
+    referenceResults &&
+    referenceResults.scope === referenceScope &&
+    referenceResults.query === referenceQuery?.query
+      ? referenceResults.entries.map(
+          (entry): PromptShortcut => ({
+            id: `${entry.kind}:${entry.id}`,
+            group: entry.kind,
+            trigger: '@',
+            label: entry.name,
+            search: entry.detail,
+            detail: entry.detail,
+            insert:
+              entry.kind === 'file'
+                ? `${inlineFileText(suggestedFileName(entry))} `
+                : `${inlineCapabilityText(
+                    promptDocument.references.find(
+                      (ref) => ref.kind === entry.kind && ref.id === entry.id,
+                    ) ?? { kind: entry.kind, id: entry.id, name: entry.name },
+                  )} `,
+            commit: (draft) => {
+              const latest = current.current;
+              if (
+                latest.scopeKey !== referenceScope ||
+                latest.disabled ||
+                latest.readOnly ||
+                latest.promptHidden
+              )
+                return false;
+              const refs = latestReferences();
+              if (entry.kind === 'file') {
+                if (!entry.uri || !latest.onFilesSelected) return false;
+                const previous = latest.files?.find((item) => item.uri === entry.uri);
+                const file = { name: suggestedFileName(entry), uri: entry.uri, id: inlineFileId() };
+                try {
+                  if (
+                    (latest.files?.length ?? 0) >= 128 &&
+                    !latest.files?.some((i) => i.uri === file.uri)
+                  )
+                    throw Error('input_file_count_limit');
+                  latest.onValidateAttachments?.([], [file]);
+                  if (!previous || !isInlineFileId(previous.id)) {
+                    if (previous && !latest.onRemoveFile) return false;
+                    if (previous) latest.onRemoveFile?.(previous.id);
+                    latest.onFilesSelected([file]);
+                  }
+                } catch {
+                  onError?.('无法引用该文件，请检查附件数量后重试。');
+                  return false;
+                }
+                latest.onChange(joinPromptReferences(draft, refs));
+                return true;
+              }
+              if (
+                refs.some(
+                  (ref) =>
+                    ref.name === entry.name && (ref.kind !== entry.kind || ref.id !== entry.id),
+                )
+              ) {
+                onError?.('这条消息已引用同名技能或插件。');
+                return false;
+              }
+              const added = addPromptReference(refs, {
+                kind: entry.kind,
+                id: entry.id,
+                name: entry.name,
+              });
+              if (!added) {
+                onError?.('每条消息最多引用 12 个技能和插件。');
+                return false;
+              }
+              latest.onChange(joinPromptReferences(draft, added));
+              return true;
+            },
+          }),
+        )
+      : []),
+  ];
   useImperativeHandle(
     props.inputRef,
     () => ({
@@ -802,40 +992,41 @@ export function Composer(props: ComposerProps) {
             }}
           />
         )}
-        {(!!props.images?.length || !!props.files?.length) && (
+        {(!!props.images?.length || !!otherFiles.length) && (
           <section className="composer-attachments" aria-label="待发送附件">
-            {props.files?.map((file) => (
-              <AttachmentFileCard name={file.name} key={file.id}>
+            {otherFiles.map((file) => (
+              <AttachmentCard
+                name={file.name}
+                key={`file:${file.id}`}
+                remove={
+                  props.onRemoveFile
+                    ? {
+                        label: `移除附件 ${file.name}`,
+                        action: () => props.onRemoveFile?.(file.id),
+                        disabled: props.disabled || props.readOnly,
+                      }
+                    : undefined
+                }
+              >
                 {file.error && (
                   <span className="composer-input-error" role="alert">
                     {file.error}
                   </span>
                 )}
-                {props.onRemoveFile && (
-                  <Button
-                    className="composer-attachment-remove"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`移除附件 ${file.name}`}
-                    disabled={props.disabled}
-                    onClick={() => props.onRemoveFile?.(file.id)}
-                  >
-                    <HugeiconsIcon icon={Cancel01Icon} />
-                  </Button>
-                )}
-              </AttachmentFileCard>
+              </AttachmentCard>
             ))}
             {props.images?.map((image) => (
-              <div className="composer-attachment" key={image.id}>
-                <button
-                  type="button"
-                  className="composer-attachment-preview composer-image-preview-trigger"
-                  aria-label={`预览图片 ${image.name}${image.previewFrame === 'first' ? '（动画首帧）' : ''}`}
-                  aria-busy={(!image.url && !image.previewError && !image.error) || undefined}
-                  disabled={props.disabled || props.readOnly || !!image.error}
-                  onClick={() => setPreviewImageId(image.id)}
-                >
-                  {image.url ? (
+              <AttachmentCard
+                name={image.name}
+                key={`image:${image.id}`}
+                preview={{
+                  label: `预览图片 ${image.name}${image.previewFrame === 'first' ? '（动画首帧）' : ''}`,
+                  busy: !image.url && !image.previewError && !image.error,
+                  disabled: props.disabled || props.readOnly || !!image.error,
+                  open: () => setPreviewImageId(image.id),
+                }}
+                media={
+                  image.url ? (
                     <>
                       <img src={image.url} alt={image.name} decoding="async" />
                       {image.previewFrame === 'first' && (
@@ -846,40 +1037,74 @@ export function Composer(props: ComposerProps) {
                     <span>{image.previewError}</span>
                   ) : !image.previewError && !image.error ? (
                     <Spinner aria-hidden="true" />
-                  ) : null}
-                </button>
-                <span className="composer-attachment-name" title={image.name}>
-                  {image.name}
-                </span>
+                  ) : null
+                }
+                remove={
+                  props.onRemoveImage
+                    ? {
+                        label: `移除图片 ${image.name}`,
+                        action: () => props.onRemoveImage?.(image.id),
+                        disabled: props.disabled || props.readOnly,
+                      }
+                    : undefined
+                }
+              >
                 {image.error && (image.errorKind !== 'system' || !onError) && (
                   <span className="composer-input-error" role="alert">
                     {image.error}
                   </span>
                 )}
-                {props.onRemoveImage && (
-                  <Button
-                    className="composer-attachment-remove"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`移除图片 ${image.name}`}
-                    disabled={props.disabled}
-                    onClick={() => props.onRemoveImage?.(image.id)}
-                  >
-                    <HugeiconsIcon icon={Cancel01Icon} />
-                  </Button>
-                )}
-              </div>
+              </AttachmentCard>
             ))}
           </section>
         )}
         <PromptEditor
+          beforeInput={
+            legacyReferences.length > 0 && (
+              <fieldset className="prompt-context-labels" aria-label="这条消息的引用">
+                {legacyReferences.map((ref) => (
+                  <button
+                    key={`${ref.kind}:${ref.id}`}
+                    type="button"
+                    disabled={props.disabled || props.readOnly}
+                    aria-label={`移除${ref.kind === 'skill' ? '技能' : '插件'} ${ref.name}`}
+                    title={ref.name}
+                    onClick={() =>
+                      props.onChange(
+                        joinPromptReferences(
+                          promptDocument.text,
+                          promptDocument.references.filter(
+                            (item) => item.kind !== ref.kind || item.id !== ref.id,
+                          ),
+                        ),
+                      )
+                    }
+                  >
+                    <PromptReferenceIcon kind={ref.kind} />
+                    <span>{ref.name}</span>
+                    <HugeiconsIcon icon={Cancel01Icon} size={12} />
+                  </button>
+                ))}
+              </fieldset>
+            )
+          }
           inputRef={editor}
-          value={props.draft}
+          value={promptDocument.text}
           scopeKey={props.scopeKey ?? 'composer'}
           label={props.inputLabel ?? '任务输入'}
           placeholder={props.inputPlaceholder}
           disabled={props.disabled && !props.sending}
-          onChange={props.onChange}
+          onChange={updatePromptText}
+          shortcuts={promptShortcuts}
+          shortcutHighlight={showPromptReferences}
+          inlineFiles={inlineFiles.map((file) => inlineFileText(file.name))}
+          inlineCapabilities={inlineCapabilities}
+          onReferenceQuery={canLoadReferences ? queryReference : undefined}
+          referencesLoading={
+            !referenceResults ||
+            referenceResults.scope !== referenceScope ||
+            referenceResults.query !== referenceQuery?.query
+          }
           onSend={() => {
             if (canSubmit) props.onSend?.();
           }}
@@ -942,7 +1167,7 @@ export function Composer(props: ComposerProps) {
                   </ShadcnButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
-                  className="composer-attach-menu"
+                  className="composer-popover composer-attach-menu"
                   portalled={false}
                   side="top"
                   align="start"
@@ -952,7 +1177,7 @@ export function Composer(props: ComposerProps) {
                   style={{ width: attachmentMenuLayout.width || undefined }}
                   aria-label="添加附件"
                 >
-                  <DropdownMenuLabel className="composer-attach-menu-label">添加</DropdownMenuLabel>
+                  <DropdownMenuLabel className="composer-popover-label">添加</DropdownMenuLabel>
                   <DropdownMenuGroup>
                     <DropdownMenuItem aria-label="添加文件" onSelect={pickFiles}>
                       <HugeiconsIcon icon={Attachment01Icon} aria-hidden="true" />

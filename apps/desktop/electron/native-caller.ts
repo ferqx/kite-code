@@ -1,3 +1,13 @@
+import {
+  type NativeDraftReferencesRequest,
+  type NativeDraftReferencesResult,
+  type NativePromptReference,
+  type NativePromptReferencesRequest,
+  type NativePromptReferencesResult,
+  nativeReferenceMatches,
+} from '../src/prompt-references-bridge';
+import { searchPromptFiles } from './prompt-reference-files';
+import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -66,6 +76,7 @@ import { NativeMcpSettings } from './mcp-settings';
 import { verifyNativeMcpSourceAnswer } from './mcp-source-answer';
 import { NativeModelOutputReads } from './model-output-reads';
 import type { nativeDisplayPreferences } from './model-preference';
+import { type NativeAgentPluginPorts, NativeAgentPlugins } from './native-agent-plugins';
 import { NativeInputQueue } from './native-input-queue';
 import { NativeProcessOwner } from './native-processes';
 import { NativeOfficeEditor } from './office-editor';
@@ -107,6 +118,7 @@ const executionOnlyChanges = new Set([
 
 export class NativeCaller {
   private readonly localFileReferences: boolean;
+  private readonly referenceProtectedRoots: readonly string[];
   private readonly outputSources: NativeOutputSources;
   private generation = 0;
   private selection = 0;
@@ -202,6 +214,9 @@ export class NativeCaller {
   private readonly mcp: NativeMcpSettings;
   private readonly userMcp: NativeUserMcpSettings;
   private readonly skills: NativeSkillCatalogueReads;
+  private readonly agentPlugins?: NativeAgentPlugins;
+  private pluginDraftSelection = 0;
+  private pluginDraftWorkspaceId?: string;
   private readonly skillMarketplace?: ReturnType<typeof createSkillMarketplace>;
   private skillSearch?: AbortController;
   private skillMutation?: {
@@ -283,9 +298,11 @@ export class NativeCaller {
     skillMarketplace?: ReturnType<typeof createSkillMarketplace>,
     localFileReferences = false,
     workspaceNamePreferences?: ReturnType<typeof nativeDisplayPreferences<string>>,
+    agentPlugins?: NativeAgentPluginPorts,
   ) {
     this.workspaceNamePreferences = workspaceNamePreferences;
     this.localFileReferences = localFileReferences;
+    this.referenceProtectedRoots = protectedRoots;
     this.nextGeneration = nextGeneration;
     this.initialSelectionHint = initialSelectionHint;
     this.processes = processes;
@@ -662,6 +679,39 @@ export class NativeCaller {
         executionId,
       };
     });
+    if (agentPlugins)
+      this.agentPlugins = new NativeAgentPlugins(agentPlugins, (requested) => {
+        const storeId = client.serverInfo?.storeId;
+        if (this.closed || !storeId) return undefined;
+        const scope = { generation: this.generation, storeId, selection: this.selection };
+        if (!requested) return scope;
+        const snapshot = this.messageReadSnapshot();
+        const observed = this.workspaceObservation;
+        if (
+          this.observationUnavailable ||
+          this.directoryUnavailable ||
+          observed?.generation !== scope.generation ||
+          observed.storeId !== storeId ||
+          !observed.workspaces.some(({ id }) => id === requested)
+        )
+          return scope;
+        if (
+          snapshot?.view.storeId === storeId &&
+          !snapshot.workspaceUnavailable &&
+          snapshot.view.session.workspaceId === requested
+        )
+          return {
+            ...scope,
+            workspaceId: requested,
+            ...(snapshot.view.session.deletedAt === null &&
+            snapshot.view.session.parentSessionId === null
+              ? { sessionId: snapshot.sessionId }
+              : {}),
+          };
+        if (requested === this.pluginDraftWorkspaceId)
+          return { ...scope, workspaceId: requested, draftSelection: this.pluginDraftSelection };
+        return scope;
+      });
     this.skills = new NativeSkillCatalogueReads(client, () => {
       return !this.closed && client.serverInfo?.storeId
         ? { generation: this.generation, storeId: client.serverInfo.storeId }
@@ -968,6 +1018,9 @@ export class NativeCaller {
     if (includeGlobalSettings) {
       this.userMcp.release();
       this.skills.release();
+      this.agentPlugins?.release();
+      this.pluginDraftWorkspaceId = undefined;
+      this.pluginDraftSelection++;
       this.skillSearch?.abort();
       this.skillSearch = undefined;
     }
@@ -2053,6 +2106,237 @@ export class NativeCaller {
     this.creating.set(input.commandId, work);
     return work;
   }
+  private promptReferenceScope(
+    request: NativePromptReferencesRequest | NativeDraftReferencesRequest,
+  ) {
+    const { generation, expectedStoreId: storeId, workspaceId, sessionId } = request;
+    const preparing = sessionId === 'new-conversation';
+    const selection = preparing ? this.pluginDraftSelection : this.controller.snapshot;
+    const assertScope = () => {
+      this.assertGeneration(generation);
+      if (this.client.serverInfo?.storeId !== storeId || this.observationUnavailable)
+        throw new ClientError('native_selection_changed');
+      if (preparing) {
+        if (selection !== this.pluginDraftSelection || workspaceId !== this.pluginDraftWorkspaceId)
+          throw new ClientError('native_selection_changed');
+      } else {
+        const visible = this.controller.snapshot;
+        if (
+          !visible ||
+          this.selected !== sessionId ||
+          visible.sessionId !== sessionId ||
+          visible.view.storeId !== storeId ||
+          visible.view.session.workspaceId !== workspaceId ||
+          visible.workspaceUnavailable ||
+          visible.view.session.deletedAt !== null ||
+          visible.view.session.parentSessionId !== null
+        )
+          throw new ClientError('native_selection_changed');
+      }
+    };
+    return assertScope;
+  }
+
+  private async readDraftReferences(
+    request: NativeDraftReferencesRequest,
+  ): Promise<NativeDraftReferencesResult> {
+    const assertScope = this.promptReferenceScope(request);
+    assertScope();
+    // Distinguish a missing identity in a verified catalogue from an unavailable catalogue.
+    const readSkills = async () => {
+      if (!request.ids.some((id) => id.startsWith('skill:'))) return [];
+      const catalogue = await this.client.listAllSkills(request.workspaceId, {
+        storeId: request.expectedStoreId,
+        signal: AbortSignal.timeout(3200),
+      });
+      if (catalogue.availability !== 'available')
+        throw new ClientError('prompt_references_unavailable');
+      return catalogue.entries
+        .filter((entry) => entry.enabled && entry.state === 'available')
+        .map((entry) => `skill:${entry.id}`);
+    };
+    const readPlugins = async () => {
+      if (!request.ids.some((id) => id.startsWith('plugin:'))) return [];
+      const catalogue = await this.agentPlugins?.invoke({
+        method: 'settings.plugins.list',
+        generation: request.generation,
+        expectedStoreId: request.expectedStoreId,
+        workspaceId: request.workspaceId,
+      });
+      if (catalogue?.kind !== 'settings.plugins.list')
+        throw new ClientError('prompt_references_unavailable');
+      return catalogue.plugins
+        .filter((entry) => entry.enabled)
+        .map((entry) => `plugin:${entry.pluginId}`);
+    };
+    const [skills, plugins] = await Promise.all([readSkills(), readPlugins()]);
+    assertScope();
+    const available = new Set([...skills, ...plugins]);
+    return {
+      kind: 'input.references.resolve',
+      unavailableIds: request.ids.filter((id) => !available.has(id)),
+    };
+  }
+
+  private async readPromptReferences(
+    request: NativePromptReferencesRequest,
+  ): Promise<NativePromptReferencesResult> {
+    const { generation, expectedStoreId: storeId, workspaceId, sessionId, query } = request;
+    const preparing = sessionId === 'new-conversation';
+    const assertScope = this.promptReferenceScope(request);
+    assertScope();
+    this.referenceRead?.abort();
+    const abort = new AbortController();
+    this.referenceRead = abort;
+    const timer = setTimeout(() => abort.abort(), 3200);
+    const signal = abort.signal;
+    try {
+      const files = async () => {
+        if (!this.localFileReferences) return [];
+        const workspace = this.workspaceObservation?.workspaces.find(
+          (item) => item.id === workspaceId,
+        );
+        const root = preparing
+          ? workspace
+          : await this.client.getSessionExecutionRoot(sessionId, {
+              storeId,
+              workspaceId,
+              signal,
+            });
+        assertScope();
+        return root
+          ? searchPromptFiles(root.rootUri, query, this.referenceProtectedRoots, signal)
+          : [];
+      };
+      const availableSkillIds = new Set<string>();
+      const pluginMatches = async () => {
+        const result = await this.agentPlugins?.invoke({
+          method: 'settings.plugins.list',
+          generation,
+          expectedStoreId: storeId,
+          workspaceId,
+        });
+        assertScope();
+        return result?.kind === 'settings.plugins.list'
+          ? result.plugins.filter(
+              (plugin) =>
+                plugin.enabled &&
+                nativeReferenceMatches(
+                  query,
+                  plugin.pluginId,
+                  plugin.manifest.name,
+                  plugin.manifest.description,
+                ),
+            )
+          : [];
+      };
+      const matchingPlugins = await pluginMatches().catch(() => []);
+      const skillChecks = new Set(
+        matchingPlugins.flatMap((plugin) =>
+          plugin.mcp.length
+            ? []
+            : plugin.skills.map(({ name }) => managedPluginSkillId(plugin.pluginId, name)),
+        ),
+      );
+      const skills = async () => {
+        const entries: NativePromptReference[] = [];
+        let afterId: string | undefined;
+        let revision: string | undefined;
+        for (let page = 0; page < 8 && (entries.length < 5 || skillChecks.size > 0); page++) {
+          const listed = await this.client.listSkills(workspaceId, {
+            storeId,
+            signal,
+            afterId,
+            revision,
+            limit: 60,
+          });
+          assertScope();
+          if (listed.availability !== 'available') {
+            availableSkillIds.clear();
+            return [];
+          }
+          for (const item of listed.entries) {
+            skillChecks.delete(item.id);
+            if (item.state !== 'available' || !item.enabled || !item.name) continue;
+            availableSkillIds.add(item.id);
+            if (
+              entries.length >= 5 ||
+              !nativeReferenceMatches(query, item.id, item.name, item.description ?? undefined)
+            )
+              continue;
+            entries.push({
+              kind: 'skill',
+              id: item.id,
+              name: item.name,
+              detail: item.description?.replace(/\s+/gu, ' ').slice(0, 180) ?? undefined,
+            });
+          }
+          if (!listed.nextAfterId) break;
+          afterId = listed.nextAfterId;
+          revision = listed.revision;
+        }
+        return entries;
+      };
+      const skillEntries = skills();
+      const plugins = async () => {
+        const needsMcp = matchingPlugins.some((plugin) => plugin.mcp.length > 0);
+        const readiness = needsMcp
+          ? await this.client
+              .getPluginReadiness(workspaceId, storeId, { signal })
+              .catch(() => undefined)
+          : undefined;
+        if (skillChecks.size > 0) {
+          try {
+            await skillEntries;
+          } catch {
+            availableSkillIds.clear();
+          }
+        }
+        assertScope();
+        signal.throwIfAborted();
+        const ready = new Set(readiness?.readyServerIds);
+        const current = new Map(
+          (await pluginMatches()).map((plugin) => [plugin.pluginId, plugin.revision]),
+        );
+        return matchingPlugins
+          .filter(
+            (plugin) =>
+              current.get(plugin.pluginId) === plugin.revision &&
+              (plugin.mcp.length
+                ? plugin.mcp.every(
+                    (mcp) => mcp.available && mcp.serverId && ready.has(mcp.serverId),
+                  )
+                : plugin.skills.some(({ name }) =>
+                    availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
+                  )),
+          )
+          .slice(0, 5)
+          .map(
+            (plugin): NativePromptReference => ({
+              kind: 'plugin',
+              id: plugin.pluginId,
+              name: plugin.manifest.name,
+              detail: plugin.manifest.description?.replace(/\s+/gu, ' ').slice(0, 180),
+            }),
+          );
+      };
+      const groups = await Promise.allSettled([files(), skillEntries, plugins()]);
+      assertScope();
+      if (this.referenceRead !== abort) throw new ClientError('native_selection_changed');
+      return {
+        kind: 'input.references.search',
+        entries: groups.flatMap((group) =>
+          group.status === 'fulfilled' ? group.value.slice(0, query.trim() ? 4 : 1) : [],
+        ),
+      };
+    } finally {
+      clearTimeout(timer);
+      if (this.referenceRead === abort) this.referenceRead = undefined;
+    }
+  }
+
+  private referenceRead?: AbortController;
+
   private async lookupCreation(commandId: string): Promise<NativeCreation> {
     const original = this.creations.get(commandId) ?? this.requirePrivateData().creation(commandId);
     if (!original) throw new ClientError('creation_intent_missing');
@@ -2230,6 +2514,7 @@ export class NativeCaller {
         'recovery.close',
         'fileRecovery.close',
         'interactions.close',
+        'settings.plugins.close',
         'settings.skills.close',
         'settings.skills.open',
         'settings.skills.next',
@@ -2910,6 +3195,26 @@ export class NativeCaller {
         this.jobOutput.close(request.readId);
         result = null;
         break;
+      case 'settings.plugins.mcp.read':
+      case 'settings.plugins.mcp.submit':
+      case 'settings.plugins.mcp.lookup':
+        if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+        return this.agentPlugins.invokeMcp(request, this.mcp);
+      case 'settings.plugins.list':
+      case 'settings.plugins.close':
+      case 'settings.plugins.inspect':
+      case 'settings.plugins.install':
+      case 'settings.plugins.checkUpdate':
+      case 'settings.plugins.update':
+      case 'settings.plugins.remove':
+      case 'settings.plugins.skill.register':
+        if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
+        if (request.method === 'settings.plugins.close') {
+          await this.agentPlugins.invoke(request);
+          this.mcp.release();
+          return null;
+        }
+        return this.agentPlugins.invoke(request);
       case 'settings.skills.open':
         result = await this.skills.open(request);
         break;
@@ -3216,9 +3521,18 @@ export class NativeCaller {
           canWrite: false,
         };
         break;
-      case 'conversation.branch':
+      case 'conversation.branch': {
+        const branchSelection = ++this.pluginDraftSelection;
+        this.pluginDraftWorkspaceId = undefined;
         result = await this.conversation.branch(request.workspaceId);
+        if (
+          branchSelection === this.pluginDraftSelection &&
+          generation === this.generation &&
+          result.storeId === this.client.serverInfo?.storeId
+        )
+          this.pluginDraftWorkspaceId = result.workspaceId;
         break;
+      }
       case 'conversation.send':
         result = await this.conversation.send(request);
         break;
@@ -3522,6 +3836,10 @@ export class NativeCaller {
         this.outputReads.close(request.readId);
         result = null;
         break;
+      case 'input.references.search':
+        return this.readPromptReferences(request);
+      case 'input.references.resolve':
+        return this.readDraftReferences(request);
       case 'messages.close':
         if (this.messageRead?.readId === request.readId) {
           this.messageRead.abort.abort();

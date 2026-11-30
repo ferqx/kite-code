@@ -340,6 +340,13 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
     async tokens() {
       return structuredClone((await read()).tokens);
     },
+    async hasUsableToken() {
+      const value = await read();
+      return (
+        !!value.tokens &&
+        (value.expiresAt == null || value.expiresAt > now() || !!value.tokens.refresh_token)
+      );
+    },
     async getTokenState() {
       const value = await read();
       return {
@@ -359,8 +366,18 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
         ? (value.tokens?.access_token ?? null)
         : null;
     },
-    saveTokens(value: OAuthTokens) {
+    saveTokens(
+      value: OAuthTokens,
+      login?: {
+        discoveryState: OAuthDiscoveryState;
+        clientInformation?: OAuthClientInformationMixed;
+      },
+    ) {
       const captured = token(clone(value));
+      const loginDiscovery = login ? discovery(clone(login.discoveryState)) : undefined;
+      const registeredClient = login?.clientInformation
+        ? client(clone(login.clientInformation))
+        : undefined;
       let issuedAt: number;
       try {
         issuedAt = now();
@@ -378,7 +395,15 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
       const tokenRevision = randomUUID();
       return update((v) => {
         verifier = undefined;
-        return { ...v, tokens: captured, tokenRevision, issuedAt, expiresAt };
+        return {
+          ...v,
+          ...(loginDiscovery && { discoveryState: loginDiscovery }),
+          ...(registeredClient && { clientInformation: registeredClient }),
+          tokens: captured,
+          tokenRevision,
+          issuedAt,
+          expiresAt,
+        };
       });
     },
     async redirectToAuthorization(value: URL) {
@@ -467,6 +492,7 @@ export function createMcpOAuthProvider(input: McpOAuthProviderOptions) {
     verifyState(received: string): boolean;
     getPendingAuthorizationUrl(): URL | undefined;
     cancel(): void;
+    hasUsableToken(): Promise<boolean>;
     getTokenState(): Promise<{
       present: boolean;
       expiresAt: number | null;

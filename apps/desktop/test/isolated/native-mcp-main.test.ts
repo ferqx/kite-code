@@ -8,8 +8,9 @@ import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { type AgentClient, createClient, type Json } from '@kite-ai/client';
+import { type AgentClient, createClient, type Interaction, type Json } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
+import { createAgentPluginStore } from '@kite-ai/service/agent-plugins';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createPermissionManagement } from '../../../service/src/permission-management';
@@ -19,7 +20,7 @@ import type { NativeMcpOperation, NativeMcpSubmission } from '../../src/native-b
 import { memoryPrivateData } from '../private-data.fixture';
 
 const fullDescription = 'Full Native immutable descriptor 雪🙂 '.repeat(3000);
-async function fixture() {
+async function fixture(withPlugin = false) {
   const root = realpathSync(temporaryDirectory('kite-native-mcp-main-'));
   const workspace = join(root, 'workspace');
   privateDirectory(workspace);
@@ -84,6 +85,34 @@ async function fixture() {
     { mode: 0o600 },
   );
   writeFileSync(config, '// Native configuration comment\n{"models":[]}\n', { mode: 0o600 });
+  if (withPlugin) {
+    const encode = (body: unknown) => new TextEncoder().encode(JSON.stringify(body));
+    createAgentPluginStore(profile.profilePath).install(
+      {
+        source: 'fixture/portable',
+        revision: 'a'.repeat(40),
+        files: new Map([
+          [
+            'plugin.json',
+            encode({
+              $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+              name: 'portable',
+            }),
+          ],
+          [
+            'mcp.json',
+            encode({
+              $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+              mcpServers: {
+                'portable-mcp': { type: 'streamable-http', url: 'https://example.test/mcp' },
+              },
+            }),
+          ],
+        ]),
+      },
+      'w',
+    );
+  }
   const backend = createTemporaryCredentialBackend();
   const authorizations: string[] = [];
   const host = createDefaultProcessConfiguration({
@@ -292,6 +321,7 @@ async function settle(
   f: Awaited<ReturnType<typeof fixture>>,
   submission: NativeMcpSubmission,
   decision?: 'approved' | 'bind' | 'revoke',
+  review?: (card: Interaction) => void,
 ): Promise<NativeMcpSubmission> {
   const deadline = Date.now() + 15000;
   for (;;) {
@@ -308,6 +338,7 @@ async function settle(
         ['mcp_source_approval', 'mcp_credential_binding'].includes(String(request.kind))
       ) {
         expect(decision).toBeDefined();
+        review?.(card);
         const answer = { kind: 'question' as const, answers: { decision: decision! } };
         verifyNativeMcpSourceAnswer(card, answer, f.scope.storeId);
         expect(() =>
@@ -560,3 +591,40 @@ test('Native Main actual HTTP preserves source/selection/binding results, indepe
     await f.close();
   }
 }, 90000);
+
+test('actual Host emits a managed source proof, Main validates the answer, and approval does not connect', async () => {
+  const f = await fixture(true);
+  try {
+    const state = await f.manager.read();
+    const source = state.sources.find((entry) => entry.name === 'portable-mcp');
+    expect(source?.reason).toBe('mcp_project_approval_pending');
+    const submitted = await f.manager.submit(state.observationId, {
+      kind: 'approve',
+      serverId: source!.id,
+    });
+    const result = await settle(f, submitted, 'approved', (card) => {
+      const q = card.request as Record<string, Json>;
+      const proof = q.managedPlugin as Record<string, Json>;
+      expect(proof.pluginId).toMatch(/^plugin-[a-f0-9]{64}$/);
+      expect(proof.revision).toMatch(/^[a-f0-9]{40}:[a-f0-9]{64}:[a-f0-9-]{36}$/);
+      const answer = { kind: 'question' as const, answers: { decision: 'approved' } };
+      const { managedPlugin, ...ordinaryMismatch } = q;
+      expect(managedPlugin).toBeDefined();
+      for (const request of [
+        ordinaryMismatch,
+        { ...q, managedPlugin: { ...proof, pluginId: `plugin-${'f'.repeat(64)}` } },
+        { ...q, managedPlugin: { ...proof, revision: String(proof.revision).replace(/^a/, 'b') } },
+      ])
+        expect(() =>
+          verifyNativeMcpSourceAnswer({ ...card, request }, answer, f.scope.storeId),
+        ).toThrow('mcp_source_question_invalid');
+    });
+    expect(result.phase).toBe('completed');
+    expect(
+      (await f.manager.read()).sources.find((entry) => entry.id === source!.id)?.admitted,
+    ).toBe(true);
+    expect(f.wire).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});

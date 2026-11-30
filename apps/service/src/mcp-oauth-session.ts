@@ -97,6 +97,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
     provider: ReturnType<typeof makeProvider>,
     network: ReturnType<typeof createMcpOAuthNetwork>,
     fresh = assertFresh,
+    persist = true,
   ) => {
     fresh();
     const cached = await provider.discoveryState();
@@ -124,13 +125,14 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       info.resourceMetadata,
     );
     fresh();
-    await provider.saveDiscoveryState({
+    const discoveryState = {
       authorizationServerUrl: String(info.authorizationServerUrl),
       resourceMetadata: info.resourceMetadata,
       authorizationServerMetadata: info.authorizationServerMetadata,
       ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
-    });
-    return { ...info, resource };
+    };
+    if (persist) await provider.saveDiscoveryState(discoveryState);
+    return { ...info, resource, discoveryState };
   };
   const client = async (
     provider: ReturnType<typeof makeProvider>,
@@ -185,6 +187,23 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
           const values = [...url.searchParams.keys()];
           const code = url.searchParams.get('code');
           const state = url.searchParams.get('state');
+          const denied = url.searchParams.get('error') === 'access_denied';
+          const denialKeys = ['state', 'error', 'error_description'];
+          const validDenial =
+            denied &&
+            values.length >= 2 &&
+            values.length <= denialKeys.length &&
+            values.every((key) => denialKeys.includes(key)) &&
+            (url.searchParams.get('error_description')?.length ?? 0) <= 8192;
+          const validCode =
+            values.length === 2 &&
+            values.includes('code') &&
+            code &&
+            code.length <= 8192 &&
+            ![...code].some((character) => {
+              const value = character.charCodeAt(0);
+              return value < 32 || value === 127;
+            });
           if (
             claimed ||
             flowSignal.aborted ||
@@ -192,16 +211,8 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             request.headers.get('host') !== `127.0.0.1:${listener?.port}` ||
             url.pathname !== '/oauth/callback' ||
             url.hash ||
-            values.length !== 2 ||
-            new Set(values).size !== 2 ||
-            !values.includes('code') ||
-            !values.includes('state') ||
-            !code ||
-            code.length > 8192 ||
-            [...code].some((character) => {
-              const value = character.charCodeAt(0);
-              return value < 32 || value === 127;
-            }) ||
+            new Set(values).size !== values.length ||
+            (!validDenial && !validCode) ||
             !state ||
             state.length > 256
           )
@@ -215,10 +226,17 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
             return new Response('Authorization is no longer available.', { status: 409 });
           }
           claimed = true;
-          accept(code);
-          return new Response('Authorization received. You may close this page.', {
-            headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
-          });
+          const headers = {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'no-store',
+          };
+          if (validDenial) {
+            reject(new McpOAuthSessionError('mcp_oauth_cancelled'));
+            return new Response('Authorization cancelled. You may close this page.', { headers });
+          }
+          // validCode is the only other way through the grammar above.
+          accept(code!);
+          return new Response('Authorization received. You may close this page.', { headers });
         },
       });
       provider = makeProvider(
@@ -227,7 +245,9 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         flowFresh,
       );
       await options.onPhase?.('authorizing');
-      const discovered = await metadata(provider, network, flowFresh);
+      // A cancelled explicit login must not publish newly discovered/registered material.
+      const discovered = await metadata(provider, network, flowFresh, false);
+      let registeredClient: OAuthClientInformationMixed | undefined;
       let information = await provider.clientInformation();
       flowFresh();
       if (!information) {
@@ -239,7 +259,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
           fetchFn: network.fetch,
         });
         flowFresh();
-        await provider.saveClientInformation(information);
+        registeredClient = information;
       }
       const authorization = await startAuthorization(discovered.authorizationServerUrl, {
         metadata: discovered.authorizationServerMetadata,
@@ -299,7 +319,10 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         fetchFn: network.fetch,
       });
       flowFresh();
-      await provider.saveTokens(tokens);
+      await provider.saveTokens(tokens, {
+        discoveryState: discovered.discoveryState,
+        ...(registeredClient ? { clientInformation: registeredClient } : {}),
+      });
     } catch (error) {
       if (error instanceof McpOAuthSessionError) throw error;
       if (error instanceof McpOAuthError) throw new McpOAuthSessionError(error.code);

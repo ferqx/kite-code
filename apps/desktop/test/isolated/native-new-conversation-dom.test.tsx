@@ -5580,7 +5580,24 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     await f.edit('unchanged extension-settings draft 雪🙂', '当前会话私有草稿');
     const draft = f.input('当前会话私有草稿');
     const reads = [...conversationReads()];
+    const openAddMcp = async () => {
+      const trigger = f.host.querySelector<HTMLButtonElement>(
+        '.plugin-settings > .native-settings-heading button',
+      )!;
+      await act(async () => {
+        trigger.focus();
+        trigger.dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+      });
+      await act(async () =>
+        [...f.host.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+          .find((item) => item.textContent === '添加自定义 MCP')!
+          .click(),
+      );
+    };
     await openSettings();
+    await f.click('插件');
     await f.click('MCP');
     const shell = () => f.host.querySelector('.desktop-settings')!;
     const main = () => shell().querySelector('.settings-content')!;
@@ -5590,19 +5607,19 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     expect(rail().parentElement === main().parentElement).toBe(true);
     expect(main().querySelector('form, .right-sidebar')).toBeNull();
     expect(rail().childElementCount).toBe(0);
-    await f.click('新增 MCP');
+    await openAddMcp();
     expect(rail().querySelector('.right-sidebar form[aria-label="Add MCP source"]')).not.toBeNull();
     expect(main().querySelector('form')).toBeNull();
     expect(f.host.activeElement?.getAttribute('aria-label')).toBe('Name');
     await pressEscape();
     expect(rail().childElementCount).toBe(0);
-    expect(f.host.activeElement?.textContent).toBe('新增 MCP');
+    expect(f.host.activeElement?.textContent).toBe('添加');
     expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
     await pressEscape();
     expect(f.host.querySelector('.desktop-settings-dialog') === null).toBe(true);
     await openSettings();
-    await f.click('MCP');
-    await f.click('新增 MCP');
+    await f.click('插件');
+    await openAddMcp();
     await f.click('技能');
     expect(rail().childElementCount).toBe(0);
     expect(main().querySelector('[aria-label="Skills 目录"]')).not.toBeNull();

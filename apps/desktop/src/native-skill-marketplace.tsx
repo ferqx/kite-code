@@ -76,6 +76,7 @@ export function NativeSkillMarketplace({
   generation,
   panelId,
   panelHost,
+  marketplaceSelection,
   uninstalled,
   uninstalling,
   onClose,
@@ -86,6 +87,7 @@ export function NativeSkillMarketplace({
   generation: number;
   panelId: string;
   panelHost: HTMLElement | null;
+  marketplaceSelection?: Pick<SkillMarketplaceResult, 'source' | 'skillId' | 'name'>;
   uninstalled?: { slug: string };
   uninstalling?: boolean;
   onClose: () => void;
@@ -176,6 +178,7 @@ export function NativeSkillMarketplace({
           bridge={bridge}
           generation={generation}
           id={panelId}
+          marketplaceSelection={marketplaceSelection}
           installations={installations}
           uninstalling={uninstalling}
           install={install}
@@ -191,6 +194,7 @@ function SearchPanel({
   bridge,
   generation,
   id,
+  marketplaceSelection,
   installations,
   uninstalling,
   install,
@@ -200,6 +204,7 @@ function SearchPanel({
   bridge: NativeSettingsRequestPort;
   generation: number;
   id: string;
+  marketplaceSelection?: Pick<SkillMarketplaceResult, 'source' | 'skillId' | 'name'>;
   installations: ReadonlyMap<string, Installation>;
   uninstalling?: boolean;
   install: (selection: SkillMarketplaceSelection) => Promise<void>;
@@ -207,19 +212,23 @@ function SearchPanel({
   onError?: (message: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const firstAction = useRef<HTMLButtonElement>(null);
   const latestSearch = useRef(0);
   const feedback = useRef({ bridge, generation });
   feedback.current = { bridge, generation };
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<Search>();
   useEffect(() => {
-    input.current?.focus();
+    (marketplaceSelection ? firstAction.current : input.current)?.focus();
     return () => {
       latestSearch.current++;
     };
-  }, []);
+  }, [marketplaceSelection]);
 
   const keyword = query.trim();
+  const result = marketplaceSelection
+    ? { status: 'complete' as const, results: [{ ...marketplaceSelection, installs: 0 }] }
+    : search;
   const searching = search?.status === 'searching';
   const installing = [...installations.values()].some((value) => value.status === 'installing');
   const validKeyword = isSkillMarketplaceQuery(keyword);
@@ -261,28 +270,34 @@ function SearchPanel({
   }
 
   return (
-    <NativeSettingsDetail id={id} label="搜索 Skills" onClose={onClose}>
+    <NativeSettingsDetail
+      id={id}
+      label={marketplaceSelection ? '添加技能' : '搜索 Skills'}
+      onClose={onClose}
+    >
       <div className="catalogue-settings skills-settings provider-panel-content">
         <div className="provider-editor right-sidebar-editor">
-          <form className="skill-marketplace-search" aria-label="搜索 Skills" onSubmit={submit}>
-            <Input
-              ref={input}
-              type="search"
-              aria-label="Skill 关键词"
-              placeholder="在 Skills.sh 搜索关键词"
-              maxLength={100}
-              value={query}
-              onInput={(event) => setQuery(event.currentTarget.value)}
-            />
-            <Button
-              className="provider-button provider-save"
-              type="submit"
-              disabled={!validKeyword}
-              aria-disabled={pendingKeyword || undefined}
-            >
-              {pendingKeyword ? '搜索中…' : '搜索'}
-            </Button>
-          </form>
+          {!marketplaceSelection && (
+            <form className="skill-marketplace-search" aria-label="搜索 Skills" onSubmit={submit}>
+              <Input
+                ref={input}
+                type="search"
+                aria-label="Skill 关键词"
+                placeholder="在 Skills.sh 搜索关键词"
+                maxLength={100}
+                value={query}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+              />
+              <Button
+                className="provider-button provider-save"
+                type="submit"
+                disabled={!validKeyword}
+                aria-disabled={pendingKeyword || undefined}
+              >
+                {pendingKeyword ? '搜索中…' : '搜索'}
+              </Button>
+            </form>
+          )}
           <div
             className="provider-editor-body right-sidebar-editor-body"
             aria-busy={searching || undefined}
@@ -297,10 +312,10 @@ function SearchPanel({
                 {search.error}
               </p>
             )}
-            {search?.status === 'complete' &&
-              (search.results.length ? (
+            {result?.status === 'complete' &&
+              (result.results.length ? (
                 <ul className="provider-instance-list" aria-label="Skills 搜索结果">
-                  {search.results.map((entry) => {
+                  {result.results.map((entry) => {
                     const key = resultKey(entry);
                     const state = installations.get(key);
                     const action = state ? installationAction[state.status] : '安装';
@@ -313,6 +328,7 @@ function SearchPanel({
                           <span>{entry.source}</span>
                         </div>
                         <Button
+                          ref={marketplaceSelection ? firstAction : undefined}
                           className="provider-button"
                           type="button"
                           aria-label={`${action} ${entry.name}（${entry.source}）`}

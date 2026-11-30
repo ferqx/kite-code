@@ -574,3 +574,8 @@ Native首次页面授权候选在原browser.open Tool内先取得既有持久Que
 工作台仍是只读消费者：完整前缀投影持安全规范事件／ref及有限时间、usage、压缩 metadata，正文与私有 binding 不进入索引；UI 按首次出现顺序、真实父级和本地组合过滤派生行，不重排并行因果或通过筛选获得新范围。原 Tool 执行参数用独立 `tool_input` typed 材料，Job 程序、Model 私有请求和恢复清单不沿该通道公开；结果 presentation 受原定义／版本白名单约束。事件、Projector、工具定义和 bundle 版本未为展示改造递增，旧 V1 缺字段保持可读／缺失，新材料与未来未知内容按[共享协议](../../packages/trajectory/README.md)和当前读端闭合校验处理。
 
 [Service TraceHost](../../apps/service/src/trace-extensions/README.md)是独立消费者，不进入业务ExtensionHost，不持原Store事务或跨库生命周期lease。授权／consumer queue与独立QuickJS进程负责第三方，可信[OTel adapter](../../apps/service/src/trace-integrations/opentelemetry/README.md)拥有私有去重／open-span／spool，持久接受与远端发送分开。源删除只影响未复制事实／未读材料，不撤销安全副本或回退ACK；任务取消与当前grant继续约束未来外发。无默认正文、身份或隐式Full继承，运营观测约束另见[隐私边界](observability-privacy-operations.md)。
+
+
+## Agent Plugins 的来源边界
+
+插件导入是桌面 Host 配置动作，不是 Kernel、Model Tool 或新的执行通道。Agent Plugins 1.0 是当前的导入约定，受管本地记录独立版本化；后续包格式需要自己的验证入口，不改变现有授权边界。原 Run 的新封存引用绑定受管市场的确切内容与技能相对位置，搬迁原包不产生新的执行或授权。只有通过本地 1.0 规则核实且已正式安装的快照能参与当前工作的 Skill 选择；来源不会通过插件目录即获得工作区、文件、Shell、网络或凭据权限。插件 MCP 只能沿原准确工作区来源、连接与 Tool 审批处理，当前工作区停用或卸载会阻止原绑定进入新的连接和工具派发。显式版本更新保留工作区启用状态，但不继承原版本的 MCP 来源授权，也不触发连接或登录。用户独立配置、原回执的历史读操作与包状态隔离。实现与验证范围见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。

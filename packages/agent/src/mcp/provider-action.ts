@@ -90,9 +90,29 @@ export async function requestMcpProviderAction(
     authentication,
     ...(negative ? { authorizationRejection: input.rejection! } : {}),
   };
+  const receipt =
+    authentication && typeof authentication === 'object' && !Array.isArray(authentication)
+      ? authentication
+      : undefined;
+  const loginOutcome =
+    details.choice === 'later'
+      ? 'skipped'
+      : receipt?.status === 'succeeded'
+        ? 'succeeded'
+        : receipt?.status === 'cancelled'
+          ? 'cancelled'
+          : receipt?.status === 'failed'
+            ? receipt.approvalDenied === true
+              ? 'approval denied'
+              : 'failed'
+            : 'unconfirmed';
   return {
     outcome: negative ? 'failed' : 'outcome_unknown',
-    content: `provider_auth_required: ${input.code}`,
+    content: [
+      `provider_auth_required: ${input.code}`,
+      `OAuth login outcome: ${loginOutcome}.`,
+      'The original MCP call returned no tool result and was not retried.',
+    ].join('\n'),
     details,
   };
 }

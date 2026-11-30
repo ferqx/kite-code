@@ -1,0 +1,498 @@
+.plugin-settings-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.25rem 0 1rem;
+}
+
+.kite-client .desktop-settings .settings-content fieldset.plugin-settings-filters {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0.25rem 0 0.65rem;
+}
+
+.plugin-settings-filters button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+
+.plugin-settings-empty,
+.plugin-settings-detail-note {
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+}
+
+.plugin-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  line-height: 1.45;
+}
+
+.plugin-settings-repository {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.plugin-settings-repository:focus-visible,
+.plugin-settings-repository:hover {
+  color: var(--foreground);
+}
+
+.plugin-settings-form label {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.plugin-settings-form .plugin-settings-field-hint {
+  margin-block: -0.4rem 0;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.plugin-disclosure {
+  border-top: 1px solid var(--border);
+  padding-block-start: 0.45rem;
+}
+
+.plugin-disclosure > summary {
+  cursor: pointer;
+  padding-block: 0.25rem;
+  color: var(--muted-foreground);
+}
+
+.plugin-preview-summary p {
+  margin: 0.15rem 0 0;
+  color: var(--muted-foreground);
+}
+
+.plugin-settings-form details[open] summary {
+  margin-bottom: 0.5rem;
+}
+
+.plugin-settings-form strong,
+.plugin-settings-form details,
+.plugin-settings-form p,
+.plugin-settings-form h3 {
+  font-size: 0.85rem;
+}
+
+.plugin-settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.plugin-settings-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.plugin-settings-facts {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+
+.plugin-settings-facts dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.2rem 0.6rem;
+}
+
+.plugin-settings-facts :is(dt, code, .plugin-settings-endpoint) {
+  color: var(--muted-foreground);
+}
+
+.plugin-settings-facts ul {
+  padding-inline-start: 1rem;
+}
+
+.plugin-settings-facts li + li {
+  margin-top: 0.2rem;
+}
+
+.plugin-settings-endpoint {
+  display: block;
+}
+
+.plugin-settings-mcp,
+.plugin-settings-mcp-controls {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.plugin-settings-mcp :is(p, h3) {
+  margin: 0;
+}
+
+.plugin-settings-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.plugin-settings-import-footer .plugin-settings-install-scope {
+  margin-block: 0;
+  margin-inline-end: auto;
+}
+
+.plugin-market-picks {
+  margin-block: 0.75rem 1rem;
+}
+
+.plugin-market-picks h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* The inline Plugins route has its own layout, not the Settings dialog grid. */
+.native-plugins-main-page {
+  --plugin-ink: var(--foreground);
+  --plugin-dim: var(--muted-foreground);
+  --plugin-line: var(--border);
+  --plugin-accent: #356858;
+  --plugin-panel: var(--background);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  container: plugins-page / inline-size;
+}
+[data-theme="dark"] .native-plugins-main-page {
+  --plugin-accent: #91bda9;
+}
+.native-plugins-main-page:has(.kite-plugin-page-panel > aside) {
+  grid-template-columns: minmax(0, 1fr) minmax(21rem, 26rem);
+}
+.kite-plugin-page-body {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding: clamp(1.5rem, 3vw, 2.75rem);
+}
+.kite-plugin-page-body > .plugin-settings {
+  max-width: 68rem;
+  margin-inline: auto;
+}
+.kite-plugin-page-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.kite-plugin-page-heading h2 {
+  margin: 0 0 0.65rem;
+  color: var(--plugin-ink);
+  font-size: clamp(1.55rem, 3vw, 2.25rem);
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.kite-plugin-page-heading p {
+  margin: 0;
+  color: var(--plugin-dim);
+  font-size: 0.9rem;
+}
+.kite-client .native-plugins-main-page .kite-plugin-page-heading button[aria-label="添加插件来源"] {
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  font-size: 1.1rem;
+  color: var(--plugin-ink);
+  border: 1px solid var(--plugin-line);
+  background: var(--plugin-panel);
+}
+.kite-client .native-plugins-main-page .kite-plugin-view-tabs {
+  display: flex;
+  gap: 1.55rem;
+  margin: 1.55rem 0 1.6rem;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--plugin-line);
+}
+.kite-plugin-view-tabs button {
+  padding: 0.5rem 0 0.62rem;
+  border-bottom: 2px solid transparent;
+  color: var(--plugin-dim);
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+.kite-plugin-view-tabs button[aria-pressed="true"] {
+  border-bottom-color: var(--plugin-accent);
+  color: var(--plugin-ink);
+  font-weight: 650;
+}
+.kite-plugin-discovery h3,
+.kite-plugin-managed-label,
+.native-plugins-main-page .provider-directory-heading h3 {
+  margin: 0 0 0.85rem;
+  color: var(--plugin-ink);
+  font-size: 1rem;
+  font-weight: 640;
+}
+.native-plugins-main-page .plugin-settings > .catalogue-settings {
+  margin-bottom: 1.25rem;
+}
+.native-plugins-main-page .catalogue-settings:has(> div[hidden]) {
+  margin-bottom: 0;
+}
+.kite-plugin-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+  gap: 1.05rem;
+}
+.kite-plugin-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  padding: 0.45rem;
+  border: 1px solid var(--plugin-line);
+  border-radius: 1rem;
+  background: var(--plugin-panel);
+  text-align: start;
+  cursor: pointer;
+}
+.kite-plugin-card:hover,
+.kite-plugin-card[aria-expanded="true"] {
+  border-color: var(--plugin-accent);
+}
+.kite-plugin-card:focus-visible,
+.kite-plugin-view-tabs button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.kite-plugin-card-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.9rem 0.8rem 0.2rem;
+  color: var(--plugin-dim);
+  font-size: 0.85rem;
+}
+.kite-plugin-card-copy > strong {
+  color: var(--plugin-ink);
+  font-size: clamp(1rem, 1.5vw, 1.3rem);
+  line-height: 1.32;
+}
+.kite-plugin-card-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--plugin-accent);
+  font-size: 0.77rem;
+  font-weight: 650;
+}
+.kite-plugin-added {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--plugin-accent) 10%, transparent);
+  padding: 0.12rem 0.45rem;
+}
+.kite-plugin-card-link {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: auto;
+  padding: 0.75rem 0 0.55rem;
+  border-top: 1px solid var(--plugin-line);
+  color: var(--plugin-accent);
+  font-weight: 630;
+}
+.kite-plugin-art {
+  --art-bg: #e8f0e8;
+  --art-line: #bdd3c5;
+  --art-paper: #f8fcf7;
+  --art-ink: #547868;
+  --art-accent: #38695b;
+  --art-mark: #e7f3e9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: 100%;
+  min-height: 6rem;
+  max-height: 9.5rem;
+  border-radius: 0.75rem;
+  background: var(--art-bg);
+}
+.kite-plugin-art.is-docs {
+  --art-bg: #f2eee3;
+  --art-line: #d8ceba;
+  --art-paper: #fcfaf4;
+  --art-ink: #766b56;
+  --art-accent: #eee5cb;
+  --art-mark: #716148;
+}
+[data-theme="dark"] .kite-plugin-art {
+  --art-bg: #23322c;
+  --art-line: #405d50;
+  --art-paper: #dbe9de;
+}
+[data-theme="dark"] .kite-plugin-art.is-docs {
+  --art-bg: #353126;
+  --art-line: #70644d;
+  --art-paper: #e5dec9;
+  --art-ink: #625b4e;
+}
+.kite-plugin-art svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 33rem;
+  max-height: inherit;
+}
+.kite-plugin-orbits,
+.kite-plugin-paper-rule {
+  stroke: var(--art-line);
+}
+.kite-plugin-art-shadow {
+  fill: var(--art-line);
+}
+.kite-plugin-paper {
+  fill: var(--art-paper);
+  stroke: var(--art-ink);
+}
+.kite-plugin-accent {
+  fill: var(--art-accent);
+  stroke: var(--art-ink);
+}
+.kite-plugin-accent-ink,
+.kite-plugin-icon-stroke {
+  stroke: var(--art-mark);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kite-plugin-icon-stroke {
+  stroke: var(--art-ink);
+}
+.kite-plugin-icon-fill {
+  fill: var(--art-ink);
+}
+.kite-plugin-page-panel {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-inline-start: 1px solid var(--plugin-line);
+  background: var(--plugin-panel);
+}
+.kite-plugin-page-panel:not(:has(> aside)) {
+  display: none;
+}
+.kite-plugin-page-panel > aside {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+}
+.kite-plugin-feature-detail {
+  display: grid;
+  gap: 0.65rem;
+  color: var(--plugin-ink);
+}
+.kite-plugin-feature-detail h3 {
+  margin: 0.55rem 0 0;
+  font-size: 1.45rem;
+  font-weight: 650;
+}
+.kite-plugin-feature-detail :is(p, dl, dd) {
+  margin: 0;
+}
+.kite-plugin-feature-detail :is(dt, p) {
+  color: var(--plugin-dim);
+}
+.kite-plugin-feature-detail dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--plugin-line);
+}
+.kite-plugin-feature-detail dd,
+.kite-plugin-feature-detail code {
+  overflow-wrap: anywhere;
+}
+.kite-plugin-feature-detail a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.kite-plugin-feature-detail summary {
+  cursor: pointer;
+}
+.kite-plugin-example {
+  margin-block: 0.5rem;
+  border-radius: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  background: color-mix(in srgb, var(--plugin-accent) 9%, transparent);
+}
+.kite-plugin-example strong {
+  color: var(--plugin-accent);
+  font-size: 0.78rem;
+}
+.kite-plugin-example p {
+  margin-top: 0.35rem;
+  color: var(--plugin-ink);
+}
+@container plugins-page (max-width: 700px) {
+  .kite-plugin-page-body {
+    padding: 1.25rem;
+  }
+  .kite-plugin-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kite-plugin-page-body:has(+ .kite-plugin-page-panel > aside) {
+    visibility: hidden;
+  }
+  .kite-plugin-page-panel:has(> aside) {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+  }
+}
+.native-plugins-main-page {
+  position: relative;
+}
+
+.kite-plugin-page-menus {
+  display: contents;
+}
+
+.kite-plugin-managed-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.kite-client .native-plugins-main-page .kite-plugin-page-panel > .right-sidebar {
+  border: 0;
+  background: var(--plugin-panel);
+}
+.kite-client .native-plugins-main-page .native-settings-detail-header > .native-settings-heading {
+  width: 100%;
+  margin: 0;
+}
+.kite-plugin-page-panel .native-settings-detail-header {
+  border-bottom: 1px solid var(--plugin-line);
+}
+.kite-plugin-page-panel :is(.right-sidebar-editor-body, .right-sidebar-editor-footer) {
+  padding-inline: 1.25rem;
+}

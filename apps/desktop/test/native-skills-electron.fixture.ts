@@ -142,7 +142,8 @@ try {
   }
   async function skills() {
     await openSettings(page);
-    await page.getByRole('button', { name: 'Skills', exact: true }).click();
+    await page.getByRole('button', { name: '插件', exact: true }).click();
+    await page.getByRole('button', { name: '技能', exact: true }).click();
   }
   async function complete(count: number) {
     await page.waitForFunction((expected) => {

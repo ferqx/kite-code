@@ -610,6 +610,7 @@ try {
               KITE_PROOF_DB: profile.databasePath,
               KITE_MCP_CARD_RESULT: cardResult,
               KITE_SKILL_PREFIX: skillPrefix,
+              KITE_LIVE_REQUIRE_SKILL_MENTION: process.env.KITE_LIVE_REQUIRE_SKILL_MENTION ?? '0',
             }
           : {}),
       },

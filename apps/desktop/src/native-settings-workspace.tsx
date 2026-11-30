@@ -11,17 +11,15 @@ import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
-import { NativeMcpSettings } from './native-mcp-settings';
 import { NativeToast } from './native-message';
+import { NativePluginsSettings } from './native-plugins-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
 import type { NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import { NativeSettingsSelect } from './native-settings-select';
-import { NativeSkillsSettings } from './native-skills-settings';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
-import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
 import './native-settings-workspace.css';
 
 export function NativeSettingsWorkspace({
@@ -41,7 +39,10 @@ export function NativeSettingsWorkspace({
   onSaved(): void;
   retentionKey?: object;
 }) {
-  const [page, setPage] = useState<NativeSettingsPage>('general');
+  const [page, setPage] = useState<NativeSettingsPage>(() =>
+    state.pluginRoute ? 'plugins' : 'general',
+  );
+  const route = useRef(state.pluginRoute);
   const appearanceId = useId();
   const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
   const [toastHost, setToastHost] = useState<HTMLDivElement | null>(null);
@@ -50,6 +51,16 @@ export function NativeSettingsWorkspace({
   const discardCancel = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const { generation, storeId, selection } = state;
+  useLayoutEffect(() => {
+    if (
+      route.current &&
+      (!state.pluginRoute ||
+        route.current.generation !== generation ||
+        route.current.storeId !== storeId ||
+        route.current.workspaceId !== state.workspaceId)
+    )
+      route.current = undefined;
+  }, [generation, state.pluginRoute, state.workspaceId, storeId]);
   const feedback = useNativeErrorFeedback(
     JSON.stringify([state.instanceId, generation, storeId, page]),
   );
@@ -90,7 +101,10 @@ export function NativeSettingsWorkspace({
   const closeSettings = () => guard(onClose);
   const changePage = (value: NativeSettingsPage) =>
     guard(() => {
-      editorControl.current?.close();
+      // A route switch unmounts the Plugins draft. Do not issue a late close
+      // request that could retire a newer explicit inspection in the same scope.
+      if (page !== 'plugins') editorControl.current?.close();
+      route.current = undefined;
       setPage(value);
     });
   return (
@@ -190,33 +204,31 @@ export function NativeSettingsWorkspace({
                   <p role="status">当前连接不支持网页搜索设置。</p>
                 </section>
               )
-            ) : page === 'skills' ? (
-              <NativeSkillsSettings
+            ) : page === 'plugins' ? (
+              <NativePluginsSettings
+                key={JSON.stringify([generation, storeId])}
                 panelHost={editorHost}
+                menuHost={toastHost}
                 editorControl={editorControl}
+                onRequestEditorClose={closeEditor}
+                onReturnToSession={closeSettings}
+                onNavigate={guard}
                 bridge={bridge}
                 generation={generation}
                 storeId={storeId}
+                workspaceId={state.workspaceId}
+                pluginMcpSessionId={state.pluginMcpSessionId}
+                workspaceMcpScope={state.workspaceMcpScope}
+                initialRoute={
+                  route.current &&
+                  route.current.generation === generation &&
+                  route.current.storeId === storeId &&
+                  route.current.workspaceId === state.workspaceId
+                    ? route.current
+                    : undefined
+                }
+                submissions={state.userMcpSubmissions ?? []}
               />
-            ) : page === 'mcp' ? (
-              <>
-                {storeId && state.workspaceMcpScope && (
-                  <NativeWorkspaceMcpDirectoryView
-                    key={JSON.stringify([generation, storeId, state.workspaceMcpScope])}
-                    scope={{ generation, expectedStoreId: storeId, ...state.workspaceMcpScope }}
-                    bridge={bridge}
-                  />
-                )}
-                <NativeMcpSettings
-                  panelHost={editorHost}
-                  editorControl={editorControl}
-                  onRequestEditorClose={closeEditor}
-                  bridge={bridge}
-                  generation={generation}
-                  storeId={storeId}
-                  submissions={state.userMcpSubmissions ?? []}
-                />
-              </>
             ) : (
               <NativeProviderModelSettings
                 key={JSON.stringify([

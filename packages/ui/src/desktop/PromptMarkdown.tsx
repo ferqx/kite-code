@@ -3,6 +3,9 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { type CSSProperties, memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useConversationActivity } from '../conversation-activity';
 import { MessageContent } from './MessageContent';
+import { hasInlineCapability } from './prompt-capability-mentions';
+import { PromptReferenceIcon } from './PromptEditor';
+import { splitPromptReferences } from './prompt-references';
 import { useReadGate } from './ReadGate';
 import { Button } from './ui';
 
@@ -53,6 +56,9 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   const collapsing = useRef(false);
   const revealing = useRef<HTMLElement | undefined>(undefined);
   const id = useId();
+  const message = splitPromptReferences(text, true);
+  const inline = message.references.filter((ref) => hasInlineCapability(message.text, ref, true));
+  const legacy = message.references.filter((ref) => !inline.includes(ref));
   useLayoutEffect(() => {
     const element = root.current;
     const content = element?.querySelector('.typeset-chat');
@@ -126,7 +132,24 @@ export const PromptMarkdown = memo(function PromptMarkdown({
           }
         }}
       >
-        <MessageContent text={text} openFile={openFile} fileRootUri={fileRootUri} />
+        {message.text && (
+          <MessageContent
+            text={message.text}
+            openFile={openFile}
+            fileRootUri={fileRootUri}
+            inlineCapabilities={inline.length ? inline : undefined}
+          />
+        )}
+        {!!legacy.length && (
+          <ul className="prompt-message-references" aria-label="本条消息引用">
+            {legacy.map((ref) => (
+              <li key={`${ref.kind}:${ref.id}`} title={ref.name}>
+                <PromptReferenceIcon kind={ref.kind} />
+                <span>{ref.name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <div ref={controls} className="prompt-markdown-controls" hidden={!overflow}>
         {overflow && (

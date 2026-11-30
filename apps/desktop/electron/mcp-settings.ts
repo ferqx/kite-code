@@ -625,7 +625,11 @@ export class NativeMcpSettings {
       this.observation(observed.facts.observationId);
     });
   }
-  submit(observationId: number, raw: NativeMcpOperation): Promise<NativeMcpSubmission> {
+  submit(
+    observationId: number,
+    raw: NativeMcpOperation,
+    checkAuthority?: () => void,
+  ): Promise<NativeMcpSubmission> {
     const operation = parseNativeMcpOperation(raw),
       observed = this.observation(observationId);
     if (!this.data || this.unavailable || !observed.management || !observed.facts.canWrite)
@@ -647,7 +651,7 @@ export class NativeMcpSettings {
     // Reserve this UI operation before asynchronous preflight so double clicks coalesce.
     const commandId = crypto.randomUUID();
     this.actions.set(key, commandId);
-    const work = this.first(observed, operation, commandId);
+    const work = this.first(observed, operation, commandId, checkAuthority);
     // Preflight has not created a row yet. A separate flight covers that interval.
     this.flights.set(commandId, work);
     void work.finally(() => this.flights.delete(commandId)).catch(() => {});
@@ -658,6 +662,7 @@ export class NativeMcpSettings {
     observed: Observation,
     operation: NativeMcpOperation,
     commandId: string,
+    checkAuthority?: () => void,
   ): Promise<NativeMcpSubmission> {
     let saved: Entry | undefined;
     try {
@@ -841,6 +846,7 @@ export class NativeMcpSettings {
         )
       )
         throw new ClientError('mcp_operation_pending');
+      checkAuthority?.();
       const durable = this.data!.beginMcp(row);
       if (!durable.created) throw new ClientError('mcp_intent_consumed');
       saved = { row: durable.value, state: nativeMcpMetadata(durable.value, this.client) };

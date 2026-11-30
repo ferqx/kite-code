@@ -1,5 +1,44 @@
+import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { ConfigurationError } from './types';
+
+/** Pure identity shared by the MCP source owner and trusted Desktop host. */
+export function managedPluginMcpServerId(pluginId: string, name: string): string {
+  // This fixed field order is the canonical serialized key order.
+  const canonical = JSON.stringify({ domain: 'kite-managed-plugin-mcp-server-v1', name, pluginId });
+  return `mcp-${createHash('sha256').update(canonical).digest('hex')}`;
+}
+
+/** Managed source approval is bound to one installed activation. No URL or credentials. */
+export interface ManagedPluginMcpApprovalProof {
+  pluginId: string;
+  revision: string;
+}
+export function isManagedPluginMcpApprovalProof(
+  value: unknown,
+): value is ManagedPluginMcpApprovalProof {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const row = value as Partial<ManagedPluginMcpApprovalProof>;
+  return (
+    Object.keys(row).length === 2 &&
+    Object.hasOwn(row, 'pluginId') &&
+    Object.hasOwn(row, 'revision') &&
+    typeof row.pluginId === 'string' &&
+    /^plugin-[a-f0-9]{64}$/.test(row.pluginId) &&
+    typeof row.revision === 'string' &&
+    /^[a-f0-9]{40}:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+      row.revision,
+    )
+  );
+}
+export function managedPluginMcpSourcePathDigest(pluginId: string, revision: string): string {
+  const canonical = JSON.stringify({
+    domain: 'kite-managed-plugin-mcp-source-v1',
+    pluginId,
+    revision,
+  });
+  return createHash('sha256').update(canonical).digest('hex');
+}
 
 export type McpSourceEntry =
   | {

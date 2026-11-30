@@ -90,6 +90,13 @@ import type {
   NativeOutputResult,
   OutputDraftFile,
 } from './output-files-bridge';
+import type {
+  NativeDraftReferencesRequest,
+  NativeDraftReferencesResult,
+  NativePromptReferencesRequest,
+  NativePromptReferencesResult,
+} from './prompt-references-bridge';
+import type { NativePluginRequest, NativePluginResult } from './plugin-bridge';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
 import type {
   NativeSkillMarketplaceRequest,
@@ -737,6 +744,8 @@ export type NativeAttachmentChunk = {
 export type NativeModelInputOpen = NativeModelBodyOpen<'modelInput'>;
 export type NativeModelInputChunk = NativeModelBodyChunk<'modelInput'>;
 export type NativeRequest =
+  | NativePromptReferencesRequest
+  | NativeDraftReferencesRequest
   | NativeSearchRequest
   | NativeOutputRequest
   | NativeTraceRequest
@@ -781,6 +790,7 @@ export type NativeRequest =
   | NativeFileChangeRequest
   | NativeBackgroundRequest
   | NativeSkillsRequest
+  | NativePluginRequest
   | NativeSkillMarketplaceRequest
   | NativeJobOutputRequest
   | NativeUserMcpRequest
@@ -1193,6 +1203,8 @@ export type NativeRequest =
       answer: import('@kite-ai/client').AnswerInteractionRequest['answer'];
     };
 export type NativeResult =
+  | NativePromptReferencesResult
+  | NativeDraftReferencesResult
   | NativeSearchResult
   | NativeOutputResult
   | NativeTraceResult
@@ -1227,6 +1239,7 @@ export type NativeResult =
   | NativeSkillsPage
   | NativeSkillDocument
   | NativeSkillMarketplaceResult
+  | NativePluginResult
   | NativeJobOutputPage
   | NativeUserMcpResult
   | NativeMcpResult
@@ -1309,6 +1322,7 @@ export type NativeSettingsRequestPort = Pick<NativeBridge, 'request'>;
 export type NativeSettingsEditorControl = {
   close: () => void;
   hasUnsavedChanges?: () => boolean;
+  blocksNavigation?: () => boolean;
 };
 declare global {
   interface Window {

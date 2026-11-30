@@ -3850,3 +3850,16 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 配对 Service 宣告 `web_search_settings` 时，状态页显示模型原生搜索的优先级，以及 Service 从模型配置派生的 DeepSeek 备用状态。已配置时显示默认备用提供商；实际执行优先使用本次明确选用的模型所属的可用 DeepSeek 提供商。多个提供商无法唯一确定时提示按当前或默认模型选择；旧 Service 缺少派生信息时显示未报告。打开状态页只读取本地配置，不探测网络、不创建搜索账户，也不接收或保存密钥。管理入口跳到已有的“提供商与模型”。
 
 会话中的普通 `web.search@1` 工具可以展开查看本次执行的检索来源：标题、域名和已有的有限摘要。站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。普通搜索行直接显示经过核验的查询，不重复折叠层。来源标题按原顺序自然换行，链接说明包含域名；打开“来源详情”可同时查看域名和已有摘要，超出首批的来源按需展开。只在打开工具时读取已保存的本地证据，不重发查询；收起或切换会话后不再轮询，迟到的数据不能填入其他卡片。等待读取或没有可展示的来源时留空。旧服务不支持查看来源时在展开区说明，读取失败时显示错误提示。来源不产生回答中的引用标号。
+
+
+## Native 插件设置
+
+[插件设置页](src/native-plugins-settings.tsx)提供 MCP、技能、插件市场三个入口。同一份全局注册的 GitHub 市场快照投影到各工作区的两份能力清单，标注所属市场。自定义条目继续由各原 owner 管理；市场注册后默认全局启用，不提供单独的工作区开关；含远程 MCP 的市场添加后在详情继续设置。MCP 页和市场详情复用原连接、登录和来源确认宿主。市场详情将组件与技术元数据放入默认折叠区域。GitHub 检查和注册共用既有固定页脚，来源和不可用内容提示不折叠。[Native 插件请求](electron/native-agent-plugins.ts)由 Main 保存有界、一次性的确切检查结果，并按 Store、所选会话／工作区和预览身份执行同一份安装数据。输入框只引用已就绪的插件：纯技能包依赖工作区的可用技能目录，含 MCP 的包依赖本地工作区的连接检查记录及当前来源、配置和登录状态，不触发远程探测。没有新增模型工具或设置旁路。
+
+[主视图插件页](src/native-plugins-page.tsx)通过[发现页](src/native-plugin-storefront.tsx)提供精选、用途分区、类型筛选、分类搜索与 MCP／技能详情浮层。内置能力不进入市场条目、精选、分类或搜索。[随包目录](src/marketplace/README.md)包含 Cline v1 离线快照和 Kite 的 GitHub 精选；[目录合并](src/native-market-catalog.ts)优先列出精选并按已有条目标识归并，不重复展示。仅将简单 HTTPS MCP 与具备明确 GitHub 技能 ID 的条目接入既有配置／安装确认，其他展示来源；不执行 Cline 命令、不导入本地 argv 或凭据。发现页仅读取当前 Profile 的本机 MCP 概况标记已添加，不下载外部目录、不连接或修改服务。「添加插件」和「管理」通过[设置状态](src/native-settings-bridge.ts)交接给既有插件设置及安装／配置逻辑，不在发现页挂载第二套编辑器。选择、查询和浮层触发元素不随设置开关卸载；定位依据是同代次、同 Store 与工作区的已观察身份，直到设置读回确认精确 ID，不按名称模糊匹配。目标不存在时留在设置列表，不尝试其他条目或写入。[DOM 回归](test/isolated/native-plugins-settings-dom.test.tsx)覆盖作用域、回读、草稿和无隐式操作。
+
+「精选 MCP」只使用[随包静态条目](src/native-mcp-market-picks.ts)中的远程 HTTPS 接入参数。点击卡片只打开详情和示例，显式确认后才通过[原 MCP 设置操作](src/native-mcp-settings.tsx)提交；没有另设写入或联网权限。保留未知结果和操作恢复，同地址已配置则打开原详情。[Cline Marketplace](https://github.com/cline/marketplace)仅作发现参考，不解析或执行其命令。[插件设置定向回归](test/isolated/native-plugins-settings-dom.test.tsx)覆盖读失败重试、取消、延迟确认、去重和 GitHub 草稿；[主视图回归](test/isolated/native-session-shell-dom.test.tsx)覆盖侧栏入口、前进后退与会话草稿。上述夹具不证明真实端点连通、登录或实机布局。
+
+市场详情显示已登记的 GitHub 仓库链接；真实 Settings 浮层只将规范 GitHub 仓库路径交给系统浏览器，不开新的应用窗口。市场详情支持显式检查与确认更新。检查由 Main 选择已登记的同一仓库与版本引用；更新回执只接受原检查的内容、市场与旧版本，同一预览不能改为添加。新版预览展示组件，取消或检查失败不会更新安装记录。更新后撤回旧 MCP 展示观察，能力清单由当前目录快照重新投影。
+
+[包内 MCP 控件](src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话，复用原来源审批、连接、登录与回执。来源卡继续由原会话呈现；连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](test/isolated/native-agent-plugins.test.ts) · [设置 DOM](test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../docs/handbook/clients/desktop/README.md#插件)。

@@ -50,6 +50,7 @@ import {
   isOutputFileTarget,
   readOutputDraftFiles,
 } from '../src/output-files-bridge';
+import { isNativePluginRequest, nativePluginFields } from '../src/plugin-bridge';
 import { promptTextForSend } from '../src/prompt-text';
 import {
   isSkillMarketplaceQuery,
@@ -132,6 +133,8 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'input.images.append': ['id', 'offset', 'data'],
   'input.images.finish': ['id'],
   'input.images.release': ['id'],
+  'input.references.search': ['expectedStoreId', 'workspaceId', 'sessionId', 'query'],
+  'input.references.resolve': ['expectedStoreId', 'workspaceId', 'sessionId', 'ids'],
   'input.image.open': ['readId', 'messageId', 'index', 'viewSelection', 'historyEpoch'],
   'input.file.preview': ['messageId', 'referenceId', 'viewSelection', 'historyEpoch'],
   'input.image.read': ['readId', 'offset'],
@@ -201,6 +204,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'background.child.image.open': ['handle', 'readId', 'index'],
   'background.child.image.read': ['readId', 'offset'],
   'background.child.image.close': ['readId'],
+  ...nativePluginFields,
   'settings.skills.open': ['readId'],
   'settings.skills.document': ['readId', 'skillId', 'skillVersion', 'revision'],
   'settings.skills.document.close': ['readId'],
@@ -429,8 +433,34 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       !['completed', 'failed', 'cancelled', 'interrupted'].includes(String(input.status)))
   )
     throw Error('invalid_native_request');
+  if (
+    method === 'input.references.search' &&
+    (typeof input.query !== 'string' ||
+      input.query.length > 192 ||
+      [...input.query].some((character) => character.charCodeAt(0) < 32))
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'input.references.resolve' &&
+    (!Array.isArray(input.ids) ||
+      input.ids.length < 1 ||
+      input.ids.length > 12 ||
+      new Set(input.ids).size !== input.ids.length ||
+      input.ids.some(
+        (id) =>
+          typeof id !== 'string' ||
+          !/^(?:skill|plugin):[^（）]{1,192}$/u.test(id) ||
+          /[（）]/u.test(id) ||
+          [...id].some((c) => c.charCodeAt(0) < 32),
+      ))
+  )
+    throw Error('invalid_native_request');
   if (typeof method !== 'string' || !Object.hasOwn(fields, method))
     throw Error('invalid_native_request');
+  if (method.startsWith('settings.plugins.')) {
+    if (!isNativePluginRequest(input)) throw Error('invalid_native_request');
+    return input;
+  }
   if (
     [
       'outputs.office.preview',

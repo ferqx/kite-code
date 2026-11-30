@@ -998,3 +998,285 @@ test('attachment validation dialog is retired on scope change or hiding without 
   await render(<Composer {...props} scopeKey="b" />);
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
 });
+
+test('shortcut menu follows the caret, selects without sending, and ignores email and paths', async () => {
+  let sent = 0;
+  let opened = 0;
+  let value = '';
+  const view = (scope = 'a') => (
+    <PromptEditor
+      value={value}
+      scopeKey={scope}
+      label="草稿"
+      disabled={false}
+      onChange={(next) => {
+        value = next;
+      }}
+      onSend={() => {
+        sent++;
+      }}
+      shortcuts={[
+        { id: 'readme', trigger: '@', label: 'README.md', insert: '「README.md」 ' },
+        {
+          id: 'attach',
+          trigger: '@',
+          label: '添加附件',
+          action: () => {
+            opened++;
+          },
+        },
+        {
+          id: 'new',
+          trigger: '/',
+          label: '/new  新对话',
+          action: () => {
+            opened++;
+          },
+        },
+      ]}
+    />
+  );
+  await render(view());
+  const edit = async (next: string, caret = next.length) => {
+    const e = document.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => {
+      e.focus();
+      e.value = next;
+      e.setSelectionRange(caret, caret);
+      e.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+  };
+  const key = async (key: string) => {
+    await act(async () =>
+      document
+        .querySelector('textarea')!
+        .dispatchEvent(
+          new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+        ),
+    );
+  };
+  const menu = () => document.querySelector('[role="listbox"]');
+  await edit('mail@example.com');
+  expect(menu()).toBeNull();
+  await edit('查看 /tmp/example.md');
+  expect(menu()).toBeNull();
+  await edit('读一下 @read 后面的说明', 9);
+  expect(menu()?.textContent).toContain('README.md');
+  await key('Enter');
+  expect(value).toBe('读一下 「README.md」 后面的说明');
+  expect(sent).toBe(0);
+  await edit('@');
+  await key('ArrowDown');
+  await key('Enter');
+  expect(opened).toBe(1);
+  expect(value).toBe('');
+  await edit('/');
+  expect(menu()?.textContent).toContain('/new');
+  await key('Escape');
+  expect(menu()).toBeNull();
+  expect(value).toBe('/');
+  await edit('/n');
+  await key('Enter');
+  expect(opened).toBe(2);
+  expect(sent).toBe(0);
+  await edit('@');
+  await render(view('b'));
+  expect(menu()).toBeNull();
+});
+
+test('reference selections use scoped file attachments and removable draft chips without sending', async () => {
+  let draft = '';
+  let sends = 0;
+  const files: { id: string; name: string; uri: string }[] = [];
+  const entries = [
+    {
+      kind: 'file',
+      id: 'docs/guide.md',
+      name: 'guide.md',
+      detail: 'docs/guide.md',
+      uri: 'file:///docs/guide.md',
+    },
+    { kind: 'skill', id: 'writer', name: '文档编写', detail: '起草文档' },
+    { kind: 'plugin', id: 'docs-provider', name: '文档插件', detail: '官方文档' },
+  ] as const;
+  const view = (scopeKey = 'references') => (
+    <Composer
+      scopeKey={scopeKey}
+      draft={draft}
+      files={files}
+      disabled={false}
+      active={false}
+      stopping={false}
+      promptReferences={async () => entries}
+      onChange={(next) => {
+        draft = next;
+        root!.render(view(scopeKey));
+      }}
+      onSend={() => sends++}
+      onFilesSelected={(next) => {
+        files.push(...next.map((file, i) => ({ ...file, id: file.id ?? String(i) })));
+      }}
+    />
+  );
+  await render(view());
+  const editor = document.querySelector<HTMLTextAreaElement>('[role="textbox"]')!;
+  async function type(value: string) {
+    await act(async () => {
+      setEditorText(editor, value);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 115));
+    });
+  }
+  const option = (text: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((item) =>
+      item.textContent?.includes(text),
+    )!;
+  await type('更新文档 @');
+  expect(document.querySelector('[role="listbox"]')?.textContent).toContain('插件');
+  await act(async () => option('文档编写').click());
+  expect(editor.value).toBe('更新文档 @文档编写 ');
+  expect(document.querySelector('[data-prompt-mention=skill]')?.textContent).toBe('@文档编写');
+  expect(draft).toContain('技能 "文档编写"（writer）');
+  await type('更新文档 @文档编写 再用 @文档插件');
+  await act(async () => option('文档插件').click());
+  expect(document.querySelector('.prompt-context-labels')).toBeNull();
+  expect(editor.value).toBe('更新文档 @文档编写 再用 @文档插件 ');
+  expect(document.querySelector('[data-prompt-mention=plugin]')?.textContent).toBe('@文档插件');
+  await type('更新文档 @文档编写 再用 @文档插件 查看 @docs/guide');
+  await act(async () => option('guide.md').click());
+  expect(files).toEqual([
+    {
+      id: expect.stringMatching(/^mention-/u),
+      name: 'docs/guide.md',
+      uri: 'file:///docs/guide.md',
+    },
+  ]);
+  expect(editor.value).toContain('@docs/guide.md');
+  expect(document.querySelector('.prompt-inline-file')?.textContent).toBe('@docs/guide.md');
+  expect(document.querySelector('.composer-attachments')).toBeNull();
+  await type('更新文档 再用 @文档插件 查看 @docs/guide.md ');
+  expect(draft).not.toContain('writer');
+  expect(draft).toContain('docs-provider');
+  expect(sends).toBe(0);
+});
+
+test('submitted user messages render reference names as labels, without internal IDs', async () => {
+  const text =
+    '更新文档。\n\n本条消息引用：\n- 技能 "文档编写"（skill-key）\n- 插件 "文档插件"（plugin-key）';
+  await render(<PromptMarkdown text={text} />);
+  expect(document.querySelector('.prompt-markdown-viewport')?.textContent).toContain('更新文档。');
+  expect(
+    [...document.querySelectorAll('.prompt-message-references li')].map((li) => li.textContent),
+  ).toEqual(['文档编写', '文档插件']);
+  expect(document.getElementById('root')?.textContent).not.toMatch(/skill-key|plugin-key/);
+  await render(<PromptMarkdown text={`${text}\n\n网页注释（历史快照上下文）\n快照内容`} />);
+  const rendered = document.getElementById('root')?.textContent;
+  expect(rendered).toContain('快照内容');
+  expect(rendered).not.toMatch(/skill-key|plugin-key/);
+});
+
+test('new plugin and skill references stay at their original positions in sent Markdown', async () => {
+  const text =
+    '先用 @文档插件 再用 **@文档编写**。邮件 user@文档插件 不算引用。' +
+    '\n\n本条消息引用：\n- 技能 "文档编写"（skill-key）\n- 插件 "文档插件"（plugin-key）';
+  await render(<PromptMarkdown text={text} />);
+  const mentions = [...document.querySelectorAll('.typeset-chat [data-prompt-mention]')];
+  expect(
+    mentions.map((chip) => [chip.getAttribute('data-prompt-mention'), chip.textContent]),
+  ).toEqual([
+    ['plugin', '@文档插件'],
+    ['skill', '@文档编写'],
+  ]);
+  expect(mentions[1]?.closest('strong')).not.toBeNull();
+  expect(document.querySelector('.prompt-message-references')).toBeNull();
+  expect(document.getElementById('root')?.textContent).not.toMatch(/skill-key|plugin-key/);
+});
+
+test('desktop shortcut color is a decorative mirror and leaves literal email and paths alone', async () => {
+  const query = () => {};
+  await render(
+    <PromptEditor
+      value=""
+      scopeKey="blue"
+      label="草稿"
+      disabled={false}
+      onChange={() => {}}
+      onSend={() => {}}
+      onReferenceQuery={query}
+      shortcutHighlight
+    />,
+  );
+  const editor = document.querySelector<HTMLTextAreaElement>('textarea')!;
+  const ink = () => document.querySelector('.prompt-editor-ink');
+  const token = () => document.querySelector('.prompt-shortcut-token')?.textContent;
+  for (const [value, expected] of [
+    ['请查看 @guide', '@guide'],
+    ['/', '/'],
+    ['user@example.com', undefined],
+    ['/usr/bin', undefined],
+    ['文件 /', undefined],
+  ] as const) {
+    await act(async () => {
+      setEditorText(editor, value);
+    });
+    expect(token()).toBe(expected);
+    expect(editor.value).toBe(value);
+  }
+  await act(async () => {
+    setEditorText(editor, '查看 @');
+  });
+  expect(ink()?.getAttribute('aria-hidden')).toBe('true');
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(ink()).toBeNull();
+  expect(editor.value).toBe('查看 @');
+});
+
+test('inline ranges keep paths distinct and do not dress an unrelated partial token', async () => {
+  const { inlineFileRanges, inlineFileText } = await import(
+    '../../src/desktop/prompt-file-mentions'
+  );
+  const labels = ['docs/参考.txt', 'archive/参考.txt', 'docs/空 格.txt'].map(inlineFileText);
+  const text = `检查 🪁 ${labels[0]}，然后比较 ${labels[1]} 和 ${labels[2]}`;
+  expect(inlineFileRanges(text, labels).map(({ start, end }) => text.slice(start, end))).toEqual(
+    labels,
+  );
+  expect(inlineFileRanges('📄 @docs/参考.txt.bak', labels)).toEqual([]);
+});
+
+test('manual files and image thumbnails share one draft attachment card and remove the intended item', async () => {
+  const removed: string[] = [];
+  await render(
+    <Composer
+      draft=""
+      scopeKey="one-attachment-list"
+      disabled={false}
+      active={false}
+      stopping={false}
+      onChange={() => {}}
+      promptReferences={async () => []}
+      files={[{ id: 'document', name: '报告.txt', uri: 'file:///报告.txt' }]}
+      images={[{ id: 'photo', name: '风筝.png', url: 'blob:sample' }]}
+      onRemoveFile={(id) => removed.push(id)}
+      onRemoveImage={(id) => removed.push(id)}
+    />,
+  );
+  const list = document.querySelector('[aria-label="待发送附件"]')!;
+  const cards = [...list.querySelectorAll(':scope > [data-slot="attachment"]')];
+  expect(cards).toHaveLength(2);
+  expect(document.querySelector('.prompt-context-labels')).toBeNull();
+  expect(
+    cards.map((card) => card.querySelector('[data-slot="attachment-title"]')?.textContent),
+  ).toEqual(['报告.txt', '风筝.png']);
+  expect(cards[0]?.querySelector('[data-slot="attachment-media"] button')).toBeNull();
+  expect(
+    cards[1]?.querySelector('[data-slot="attachment-media"] button')?.getAttribute('aria-label'),
+  ).toBe('预览图片 风筝.png');
+  for (const card of cards) {
+    const remove = card.querySelector<HTMLButtonElement>('.composer-attachment-remove')!;
+    await act(async () => remove.click());
+  }
+  expect(removed).toEqual(['document', 'photo']);
+});

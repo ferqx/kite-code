@@ -1,0 +1,156 @@
+{
+  "github:skill:systematic-debugging": {
+    "source": "https://github.com/obra/superpowers/blob/main/skills/systematic-debugging/SKILL.md",
+    "zh": {
+      "short": "系统排查问题",
+      "detail": "先复现问题、比对规律并验证假设，再定位根因和实施修复。"
+    },
+    "en": {
+      "short": "Debug systematically.",
+      "detail": "Reproduce the issue, compare patterns, and test a hypothesis before applying a fix."
+    }
+  },
+  "github:skill:internal-comms": {
+    "source": "https://github.com/anthropics/skills/blob/main/skills/internal-comms/SKILL.md",
+    "zh": {
+      "short": "起草团队内部沟通稿",
+      "detail": "参考示例起草项目更新、事故报告、内部问答和团队通知。"
+    },
+    "en": {
+      "short": "Draft internal communications.",
+      "detail": "Use examples to draft project updates, incident reports, internal FAQs, and team announcements."
+    }
+  },
+  "github:skill:webapp-testing": {
+    "source": "https://github.com/anthropics/skills/blob/main/skills/webapp-testing/SKILL.md",
+    "zh": {
+      "short": "测试本地 Web 应用",
+      "detail": "使用 Python 和 Playwright 验证界面交互、截图和浏览器日志。"
+    },
+    "en": {
+      "short": "Test local web apps.",
+      "detail": "Use Python and Playwright to verify UI interactions, capture screenshots, and inspect browser logs."
+    }
+  },
+  "github:skill:code-review-and-quality": {
+    "source": "https://github.com/addyosmani/agent-skills/blob/main/skills/code-review-and-quality/SKILL.md",
+    "zh": {
+      "short": "审查代码变更",
+      "detail": "从正确性、可读性、架构、安全性和性能等角度检查改动，区分阻塞问题和建议。"
+    },
+    "en": {
+      "short": "Review code changes.",
+      "detail": "Check correctness, readability, architecture, security, and performance, and distinguish blockers from suggestions."
+    }
+  },
+  "github:skill:obsidian-markdown": {
+    "source": "https://github.com/obsidianmd/obsidian-skills/blob/main/plugins/obsidian/skills/obsidian-markdown/SKILL.md",
+    "zh": {
+      "short": "编辑 Obsidian 笔记",
+      "detail": "在 Markdown 笔记中使用 Obsidian 的双链、嵌入、提示块和属性。"
+    },
+    "en": {
+      "short": "Edit Obsidian notes.",
+      "detail": "Use Obsidian wikilinks, embeds, callouts, and properties in Markdown notes."
+    }
+  },
+  "github:skill:vercel-react-best-practices": {
+    "source": "https://github.com/vercel-labs/agent-skills/blob/main/skills/react-best-practices/SKILL.md",
+    "zh": {
+      "short": "优化 React 和 Next.js 性能",
+      "detail": "参考 Vercel 的规则审查请求瀑布、包体、服务端数据获取和重复渲染。"
+    },
+    "en": {
+      "short": "Optimize React and Next.js performance.",
+      "detail": "Apply Vercel guidance to review request waterfalls, bundle size, server-side data fetching, and re-renders."
+    }
+  },
+  "github:skill:gh-fix-ci": {
+    "source": "https://github.com/openai/skills/blob/main/skills/.curated/gh-fix-ci/SKILL.md",
+    "zh": {
+      "short": "排查 GitHub Actions 检查失败",
+      "detail": "用已登录的 GitHub CLI 查看 PR 检查和日志，提出修复方案，获准后再改。"
+    },
+    "en": {
+      "short": "Investigate failing GitHub Actions checks.",
+      "detail": "Use authenticated GitHub CLI to inspect PR checks and logs, propose a fix, and only make changes after approval."
+    }
+  },
+  "github:skill:jupyter-notebook": {
+    "source": "https://github.com/openai/skills/blob/main/skills/.curated/jupyter-notebook/SKILL.md",
+    "zh": {
+      "short": "创建和整理 Jupyter Notebook",
+      "detail": "用模板创建或编辑用于实验、探索性分析和教学的 .ipynb 笔记本。"
+    },
+    "en": {
+      "short": "Create and edit Jupyter notebooks.",
+      "detail": "Use templates to build or update .ipynb notebooks for experiments, exploratory analysis, and tutorials."
+    }
+  },
+  "cline:skill:web-design-guidelines": {
+    "source": "https://github.com/vercel-labs/agent-skills/blob/main/skills/web-design-guidelines/SKILL.md",
+    "zh": {
+      "short": "审查网页界面和无障碍",
+      "detail": "按随技能提供的 Web 界面规范审查前端代码，指出影响可访问性或使用体验的问题。"
+    },
+    "en": {
+      "short": "Review web UI and accessibility.",
+      "detail": "Audit frontend code against the bundled Web Interface Guidelines and flag accessibility or usability issues."
+    }
+  },
+  "cline:skill:frontend-design": {
+    "source": "https://github.com/cline/skills/blob/main/skills/frontend-design/SKILL.md",
+    "zh": {
+      "short": "设计并实现网页界面",
+      "detail": "从用途和视觉方向出发，编写风格统一的网页组件、页面或应用。"
+    },
+    "en": {
+      "short": "Design and build web interfaces.",
+      "detail": "Choose a visual direction that fits the task and carry it through the code for web components, pages, or apps."
+    }
+  },
+  "cline:skill:skill-creator": {
+    "source": "https://github.com/cline/skills/blob/main/skills/skill-creator/SKILL.md",
+    "zh": {
+      "short": "创建和改进 Agent 技能",
+      "detail": "编写或调整 SKILL.md，用测试案例比较输出，再根据结果改进技能。"
+    },
+    "en": {
+      "short": "Create and improve agent skills.",
+      "detail": "Draft or revise a SKILL.md, compare outputs on test cases, and refine the skill from the results."
+    }
+  },
+  "cline:skill:playground": {
+    "source": "https://github.com/cline/skills/blob/main/skills/playground/SKILL.md",
+    "zh": {
+      "short": "制作单文件交互演示",
+      "detail": "把控件、即时预览和可复制的提示词放进同一个 HTML 文件。"
+    },
+    "en": {
+      "short": "Build interactive HTML demos.",
+      "detail": "Put controls, a live preview, and a copyable prompt into a single HTML file."
+    }
+  },
+  "cline:skill:sentry-cli": {
+    "source": "https://github.com/cline/skills/blob/main/skills/sentry-cli/SKILL.md",
+    "zh": {
+      "short": "在终端排查 Sentry 问题",
+      "detail": "使用已配置的 Sentry CLI 查找问题、查看事件与调用链，并检查相关项目。"
+    },
+    "en": {
+      "short": "Investigate Sentry issues in the terminal.",
+      "detail": "Use a configured Sentry CLI to find issues, inspect events and traces, and check relevant projects."
+    }
+  },
+  "cline:skill:exa-search": {
+    "source": "https://github.com/cline/skills/blob/main/skills/exa-search/SKILL.md",
+    "zh": {
+      "short": "用 Exa 做多轮网页调研",
+      "detail": "使用 Exa 工具把竞品分析或文献调研拆成多个检索方向，再汇总查到的资料。"
+    },
+    "en": {
+      "short": "Run multi-step research with Exa.",
+      "detail": "Use Exa tools to split competitor or literature research into focused searches, then synthesize the sources."
+    }
+  }
+}

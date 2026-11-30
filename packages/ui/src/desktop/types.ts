@@ -116,6 +116,27 @@ export interface Message {
   readonly dispatchCommitted?: boolean;
   /** A current question or submission bound to this tool's original interaction. */
   readonly questionState?: 'pending' | 'submitted';
+  /** Login state of this exact MCP invocation, independent of tool success. */
+  readonly mcpLogin?:
+    | 'required'
+    | 'preparing'
+    | 'approval'
+    | 'authorizing'
+    | 'authenticated'
+    | 'later'
+    | 'denied'
+    | 'failed'
+    | 'cancelled'
+    | 'unknown';
+  readonly mcpLoginFailure?: string;
+  readonly mcpSearch?: {
+    readonly items: readonly {
+      readonly name: string;
+      readonly server: string;
+      readonly description?: string;
+    }[];
+    readonly incomplete: boolean;
+  };
   /** Host-verified Core freshness rejection before adapter dispatch; never inferred from text. */
   readonly decisionRefresh?: 'context_refresh_required' | 'capability_refresh_required';
   /** Store-confirmed non-execution as a companion of one rejected file edit batch. */

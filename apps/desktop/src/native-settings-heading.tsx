@@ -17,7 +17,12 @@ export function NativeSettingsHeading({ title, description, actions, mark, detai
       <div className="native-settings-heading-copy">
         {mark}
         <div>
-          <h2>{title}</h2>
+          <h2
+            ref={description ? undefined : detailFocus}
+            tabIndex={!description && detailFocus ? -1 : undefined}
+          >
+            {title}
+          </h2>
           {description &&
             (detailFocus ? (
               <h3 ref={detailFocus} tabIndex={-1}>

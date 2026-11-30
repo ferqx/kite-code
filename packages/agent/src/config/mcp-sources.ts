@@ -23,7 +23,11 @@ import {
 } from '../platform/locks';
 import { defaultWindowsPathSecurity, privateDirectory } from '../platform/windows-path-security';
 import {
+  isManagedPluginMcpApprovalProof,
+  type ManagedPluginMcpApprovalProof,
   type McpSourceEntry,
+  managedPluginMcpServerId,
+  managedPluginMcpSourcePathDigest,
   mcpReservedEnvironment,
   mcpSecretName,
   validateMcpSourceEntry,
@@ -66,6 +70,12 @@ export interface McpUserSourceScope {
   sessionId: null;
   workspaceId: null;
 }
+/** Host-selected installed package components; never populated from Session or client input. */
+export interface ManagedPluginMcpSource extends ManagedPluginMcpApprovalProof {
+  name: string;
+  url: string;
+}
+
 export interface McpSourceOptions {
   /** Trusted host roots, not client supplied paths. No home discovery. */
   profilePath: string;
@@ -73,6 +83,8 @@ export interface McpSourceOptions {
   scope: McpSourceScope | McpUserSourceScope;
   /** Explicit finite non-secret variable supply; never process.env. */
   variables?: Readonly<Record<string, string>>;
+  /** Synchronous current Workspace observation; reread at approval and dispatch fences. */
+  managedPluginSources?: () => readonly ManagedPluginMcpSource[];
   maxBytes?: number;
   now?: () => number;
   windowsPathSecurity?: WindowsPathSecurity;
@@ -234,6 +246,8 @@ export interface McpSourceServer {
 export interface McpPrivateSourceEntry {
   server: McpSourceServer;
   raw: Json;
+  /** Managed by plugin lifecycle, never writable as a custom source entry. */
+  managedPlugin?: ManagedPluginMcpApprovalProof;
   /** Private normalized transport only; never project this to Query or Run snapshot. */
   transport: JsonObject | null;
   binding: McpSourceBinding | null;
@@ -669,6 +683,59 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   return transport;
 }
 
+/** Only the finite normalized Fetch transport subset supported by the existing owner. */
+function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
+  let selected: readonly ManagedPluginMcpSource[];
+  try {
+    selected = options.managedPluginSources?.() ?? [];
+  } catch {
+    // Unavailable managed state exposes no plugin authority. Its own settings
+    // owner reports the error; unrelated existing MCP configuration still works.
+    return [];
+  }
+  const candidates = new Map<string, ManagedPluginMcpSource>();
+  const duplicates = new Set<string>();
+  for (const item of selected) {
+    if (
+      !item ||
+      !isManagedPluginMcpApprovalProof({ pluginId: item.pluginId, revision: item.revision }) ||
+      typeof item.name !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.name) ||
+      typeof item.url !== 'string' ||
+      item.url.length > 2048 ||
+      item.url.includes('${')
+    )
+      continue;
+    let url: URL;
+    try {
+      url = new URL(item.url);
+    } catch {
+      continue;
+    }
+    if (
+      url.protocol !== 'https:' ||
+      !url.hostname ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      continue;
+    const id = managedPluginMcpServerId(item.pluginId, item.name);
+    if (candidates.has(id)) duplicates.add(id);
+    candidates.set(id, {
+      pluginId: item.pluginId,
+      revision: item.revision,
+      name: item.name,
+      url: url.href,
+    });
+  }
+  return [...candidates]
+    .filter(([id]) => !duplicates.has(id))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([, plugin]) => plugin);
+}
+
 /** Pure filesystem/catalogue observation: no connection, Model or vault API exists here. */
 export function readMcpSources(options: McpSourceOptions) {
   options = {
@@ -753,6 +820,9 @@ export function readMcpSources(options: McpSourceOptions) {
   const bindings = inspect(bindingPath, identity('user', bindingPath, profile.identity), options);
   const approvalRecords = metadata(approvals, 'approval');
   const bindingRecords = metadata(bindings, 'binding');
+  // Bind every active managed declaration into the original read-set fence. An
+  // empty projection preserves the exact legacy digest and custom source ABI.
+  const plugins = workspace && !globalUser ? managedPlugins(options) : [];
   const readSet: McpSourceReadSet = {
     scopeDigest,
     user: { identity: user.identity, etag: user.etag, error: user.error },
@@ -761,7 +831,7 @@ export function readMcpSources(options: McpSourceOptions) {
       : null,
     approvalEtag: approvals.etag,
     bindingEtag: bindings.etag,
-    variablesDigest: hash(variables),
+    variablesDigest: hash(plugins.length ? { variables, managedPlugins: plugins } : variables),
   };
   const names = (document: McpSourceDocument | null) => {
     if (!document || document.error) return null;
@@ -775,14 +845,46 @@ export function readMcpSources(options: McpSourceOptions) {
     ...Object.keys(userServers ?? {}),
     ...Object.keys(projectServers ?? {}),
   ]);
-  for (const name of allNames) {
+  const declarations: {
+    id: string;
+    name: string;
+    raw: Json;
+    source: McpSourceIdentity;
+    needsSourceApproval: boolean;
+    plugin?: ManagedPluginMcpSource;
+  }[] = [...allNames].map((name) => {
     const document = projectServers && Object.hasOwn(projectServers, name) ? project! : user;
-    const raw = document === project ? projectServers![name]! : userServers![name]!;
-    const server: McpSourceServer = {
+    return {
       id: `mcp-${hash({ name })}`,
-      name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) ? name : `invalid-${hash(name)}`,
+      name,
+      raw: document === project ? projectServers![name]! : userServers![name]!,
       source: document.identity,
-      rawEntryDigest: hash({ version: 1, name, raw }),
+      needsSourceApproval: document === project,
+    };
+  });
+  for (const plugin of plugins) {
+    declarations.push({
+      id: managedPluginMcpServerId(plugin.pluginId, plugin.name),
+      name: plugin.name,
+      // A plugin file cannot supply auth, headers, env or runtime selection.
+      raw: { type: 'http', url: plugin.url },
+      source: {
+        // Use the existing Workspace decision and credential scope without
+        // masquerading as the canonical Workspace configuration file.
+        kind: 'workspace',
+        pathDigest: managedPluginMcpSourcePathDigest(plugin.pluginId, plugin.revision),
+        rootIdentity: workspace!.identity,
+      },
+      needsSourceApproval: true,
+      plugin,
+    });
+  }
+  for (const { id, name, raw, source, needsSourceApproval, plugin } of declarations) {
+    const server: McpSourceServer = {
+      id,
+      name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) ? name : `invalid-${hash(name)}`,
+      source,
+      rawEntryDigest: hash({ version: 1, name, raw, ...(plugin ? { plugin } : {}) }),
       transportDigest: null,
       transport: null,
       enabled: record(raw) && raw.enabled !== false,
@@ -795,21 +897,20 @@ export function readMcpSources(options: McpSourceOptions) {
     let userAuthBinding: McpUserSourceCredentialBinding | null = null;
     try {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) fail('mcp_server_invalid');
-      if (document.identity.kind !== 'user' && userOnlyFields(raw))
-        fail('mcp_user_configuration_required');
+      if (source.kind !== 'user' && userOnlyFields(raw)) fail('mcp_user_configuration_required');
       transport = normalize(raw, variables);
       server.transport = transport.type as 'http' | 'stdio';
       server.transportDigest = hash({ version: 1, transport });
       exactBinding = {
         scopeDigest: persistentScopeDigest,
-        sourceDigest: hash(document.identity),
+        sourceDigest: hash(source),
         serverId: server.id,
         rawEntryDigest: server.rawEntryDigest,
         transportDigest: server.transportDigest,
       };
       if (project && !projectServers) fail('mcp_project_source_unavailable');
       if (!server.enabled) fail('mcp_server_disabled');
-      if (document === project) {
+      if (needsSourceApproval) {
         if (!approvalRecords) fail('mcp_approval_unavailable');
         const saved = approvalRecords[hash(exactBinding)] as McpSourceApproval | undefined;
         if (!saved) fail('mcp_project_approval_pending');
@@ -820,7 +921,7 @@ export function readMcpSources(options: McpSourceOptions) {
       if (auth.type === 'credential') {
         if (!bindingRecords) fail('mcp_credential_binding_unavailable');
         const userBinding =
-          document === user
+          source.kind === 'user'
             ? userMcpSourceBinding(options, { server, binding: exactBinding })
             : null;
         const savedUser = userBinding
@@ -850,6 +951,9 @@ export function readMcpSources(options: McpSourceOptions) {
     entries.push({
       server,
       raw,
+      ...(plugin
+        ? { managedPlugin: { pluginId: plugin.pluginId, revision: plugin.revision } }
+        : {}),
       transport,
       binding: exactBinding,
       credentialBinding: authBinding,
@@ -1125,7 +1229,8 @@ function sourceEntryPreview(
 ): McpSourceEntryPreview {
   if (!['user', 'workspace'].includes(input.scope)) fail('mcp_source_scope_invalid');
   const entry = state.entries.find((v) => v.server.id === input.serverId);
-  if (!entry || entry.server.source.kind !== input.scope) fail('mcp_source_entry_conflict');
+  if (!entry || entry.managedPlugin || entry.server.source.kind !== input.scope)
+    fail('mcp_source_entry_conflict');
   const document = input.scope === 'workspace' ? state.workspace : state.user;
   if (!document) fail('mcp_source_scope_invalid');
   const originalName = originalEntryName(document, input.serverId);

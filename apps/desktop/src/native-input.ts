@@ -65,6 +65,8 @@ export function nativeInputErrorText(phase: 'failed' | 'unknown', reason?: strin
     return '本地执行环境尚未就绪，请恢复后重新发送。';
   if (reason === 'file_native_unavailable')
     return '本地文件处理组件不可用，消息未发送。请保留草稿和附件，待文件处理恢复后重试。';
+  if (reason === 'prompt_references_unavailable')
+    return '暂时无法确认草稿里的技能或插件，消息未发送。请稍后重试。';
   if (reason === 'native_request_too_large') return '消息或附件过大，请减少内容后重新发送。';
   if (reason === 'input_image_invalid')
     return '无法读取某张图片，消息未发送。请移除损坏或格式不符的图片，再重新发送。';

@@ -356,6 +356,7 @@ test('Later consumes actual provider choice once and retains the original uncert
   );
   expect(result.outcome).toBe('outcome_unknown');
   expect(result.content).toContain('provider_auth_required');
+  expect(result.content).toContain('OAuth login outcome: skipped.');
   expect(result.details).toMatchObject({
     adapterAttempted: true,
     remoteStopConfirmed: false,
@@ -386,6 +387,9 @@ test('Run login invokes only the trusted ordinary authentication callback and ne
     authentication: { commandId: 'original-auth', status: 'failed' },
   });
   expect(logins).toBe(1);
+  expect(result.content).toContain('OAuth login outcome: failed.');
+  expect(result.content).toContain('was not retried');
+  expect(result.content).not.toContain('original-auth');
   expect(result.outcome).toBe('outcome_unknown');
 });
 

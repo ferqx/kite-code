@@ -250,3 +250,6 @@ export { Button } from './ui';
 export { useDockSectionMotion } from './useDockSectionMotion';
 export { WebSearchSources } from './WebSearchSources';
 export * from './web-search-citations';
+
+export { removeInlineCapabilities } from './prompt-capability-mentions';
+export { joinPromptReferences, splitPromptReferences } from './prompt-references';

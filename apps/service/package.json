@@ -8,6 +8,7 @@
     "./paired": "./src/paired.ts",
     "./skill-marketplace": "./src/skill-marketplace.ts",
     "./skill-marketplace-contract": "./src/skill-marketplace-contract.ts",
+    "./agent-plugins": "./src/agent-plugins.ts",
     "./bootstrap": "./src/bootstrap.ts",
     "./configuration": "./src/configuration.ts",
     "./runtime-assets": "./src/runtime-assets.ts",
@@ -22,7 +23,7 @@
     "./daemon-main": "./src/daemon-main.ts"
   },
   "scripts": {
-    "build": "bun build ./src/index.ts ./src/paired.ts ./src/skill-marketplace.ts ./src/skill-marketplace-contract.ts ./src/main.ts ./src/bootstrap.ts ./src/configuration.ts ./src/runtime-assets.ts ./src/native-runtime-assets.ts ./src/windows-native-bootstrap.ts ./src/runtime-protection.ts ./src/sqlite-release-assets.ts ./src/mcp-http-port.ts ./src/development-web.ts ./src/daemon.ts ./src/daemon-main.ts --target=bun --splitting --packages=bundle --external=@kite-ai/agent --external=@kite-ai/ai --external=@kite-ai/client --external=@kite-ai/trajectory --root=./src --outdir=dist && bun ./src/trace-extensions/engine/build-assets.ts dist && bun ./src/trace-integrations/opentelemetry/build-assets.ts dist",
+    "build": "bun build ./src/index.ts ./src/paired.ts ./src/agent-plugins.ts ./src/skill-marketplace.ts ./src/skill-marketplace-contract.ts ./src/main.ts ./src/bootstrap.ts ./src/configuration.ts ./src/runtime-assets.ts ./src/native-runtime-assets.ts ./src/windows-native-bootstrap.ts ./src/runtime-protection.ts ./src/sqlite-release-assets.ts ./src/mcp-http-port.ts ./src/development-web.ts ./src/daemon.ts ./src/daemon-main.ts --target=bun --splitting --packages=bundle --external=@kite-ai/agent --external=@kite-ai/ai --external=@kite-ai/client --external=@kite-ai/trajectory --root=./src --outdir=dist && bun ./src/trace-extensions/engine/build-assets.ts dist && bun ./src/trace-integrations/opentelemetry/build-assets.ts dist",
     "typecheck": "bun check -p tsconfig.json",
     "test": "bun run ../../scripts/run-owned-tests.ts ."
   },

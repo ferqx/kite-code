@@ -90,13 +90,20 @@ try {
     );
   const panel = () => settingsUi.getByRole('region', { name: 'MCP settings', exact: true });
   const editor = () => settingsUi.locator('.settings-editor-panel').getByRole('complementary');
+  const addMenu = () =>
+    settingsUi
+      .locator('.plugin-settings > .native-settings-heading')
+      .getByRole('button', { name: '添加', exact: true });
+  async function addMcp() {
+    await addMenu().click();
+    await settingsUi.getByRole('menuitem', { name: '添加自定义 MCP', exact: true }).click();
+  }
   async function settings() {
     settingsUi = await openNativeSettingsPage(app!, page);
+    await settingsUi.getByRole('button', { name: '插件', exact: true }).click();
     await settingsUi.getByRole('button', { name: 'MCP', exact: true }).click();
-    await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
-    await panel()
-      .getByRole('button', { name: '新增 MCP', exact: true })
-      .waitFor({ state: 'visible' });
+    await panel().getByRole('heading', { name: '我的 MCP', exact: true }).waitFor();
+    await addMenu().waitFor({ state: 'visible' });
   }
   async function ready() {
     await settingsUi.waitForFunction(() => {
@@ -107,7 +114,9 @@ try {
     });
   }
   async function returnToList() {
-    const back = settingsUi.getByRole('button', { name: 'MCP 连接', exact: true });
+    const back = settingsUi
+      .locator('.native-settings-topbar')
+      .getByRole('button', { name: '插件', exact: true });
     if (await back.isVisible()) await back.click();
   }
   async function refresh() {
@@ -148,7 +157,7 @@ try {
   }
   async function add(name: string, transport: 'http' | 'stdio', address: string) {
     await refresh();
-    await panel().getByRole('button', { name: '新增 MCP', exact: true }).click();
+    await addMcp();
     assert.equal(await editor().getByRole('combobox', { name: 'Scope', exact: true }).count(), 0);
     await editor().getByRole('textbox', { name: 'Name', exact: true }).fill(name);
     await editor().getByRole('combobox', { name: 'Transport', exact: true }).click();
@@ -244,7 +253,7 @@ try {
   await operation('window-stdio', '删除 MCP', 'remove', true);
   await refresh();
   await returnToList();
-  await panel().getByRole('button', { name: '新增 MCP', exact: true }).click();
+  await addMcp();
   await editor().getByRole('textbox', { name: 'Name', exact: true }).fill('unsaved-preserved');
   const beforeSelection = await app!.evaluate(
     () =>

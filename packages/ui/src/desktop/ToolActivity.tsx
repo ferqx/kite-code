@@ -45,6 +45,7 @@ import { DeferredProcessContent } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
 import { FileDiff } from './FileChanges';
 import { cn } from './lib/utils';
+import { mcpLoginLabels } from './mcp-login-presentation';
 import { statusLabel } from './status';
 import type { Message } from './types';
 import { Button } from './ui';
@@ -717,6 +718,10 @@ function createdChildTask(message: Message): boolean {
 function executionLabel(message: Message, diagnostics: boolean) {
   if (message.fileEditBatchRejectedMember) return '';
   if (executionUnconfirmed(message)) return diagnostics ? '执行状态待核实' : '';
+  if (message.mcpLogin)
+    return message.mcpLogin === 'failed' && message.mcpLoginFailure
+      ? `登录失败 · ${message.mcpLoginFailure}`
+      : mcpLoginLabels[message.mcpLogin];
   if (message.fileMissing && message.toolName === 'read_file' && message.status === 'completed')
     return '文件不存在';
   if (message.status === undefined && !diagnostics) return '';
@@ -756,6 +761,16 @@ function executionLabel(message: Message, diagnostics: boolean) {
 // streams, cancellation and unknown results never imply an execution failure.
 function traceStatus(message: Message): 'running' | 'error' | 'pending' | undefined {
   if (executionUnconfirmed(message) || confirmedUserRejection(message)) return undefined;
+  if (
+    message.mcpLogin === 'required' ||
+    message.mcpLogin === 'approval' ||
+    message.mcpLogin === 'authenticated' ||
+    message.mcpLogin === 'later' ||
+    message.mcpLogin === 'denied' ||
+    message.mcpLogin === 'failed' ||
+    message.mcpLogin === 'cancelled'
+  )
+    return undefined;
   if (!message.settled && (message.status === 'running' || automaticChecking(message)))
     return 'running';
   if (message.status === 'failed' || message.status === 'rejected') return 'error';
@@ -1018,6 +1033,11 @@ export function ToolRow({
         <TraceTitle className="tool-step-content" aria-live={label ? 'polite' : undefined}>
           <span className="tool-step-heading">
             <span className="tool-step-title tool-label">{label ?? toolTitle(message)}</span>
+            {message.mcpLogin && status && (
+              <span className="tool-step-target" aria-live="polite">
+                {status}
+              </span>
+            )}
             {target && (
               <span className="tool-step-target" title={target}>
                 {file && openFile ? (
@@ -1211,6 +1231,7 @@ export function ToolActivity({
   const itemIssue = !grouped && (needsResultDetails(message) || childIssue);
   const waitFailure = !grouped && message.agentWait && message.status === 'failed';
   const webFetchBatch = !grouped && !unverified ? webFetchBatchDisplay(message) : undefined;
+  const mcpSearch = !grouped && !unverified ? message.mcpSearch : undefined;
   const summaryOnly =
     !grouped &&
     !itemIssue &&
@@ -1237,7 +1258,7 @@ export function ToolActivity({
         ? open && parentDisclosureOpen
           ? receipt()
           : null
-        : agent || grouped || summaryOnly || webFetchBatch
+        : agent || grouped || summaryOnly || webFetchBatch || mcpSearch
           ? null
           : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
     return projectedChildren;
@@ -1278,6 +1299,7 @@ export function ToolActivity({
       !!ask ||
       message.toolName === 'task' ||
       !!webFetchBatch ||
+      !!mcpSearch ||
       !!receipt ||
       !!message.text ||
       (imageOnly && !!renderImages) ||
@@ -1327,6 +1349,7 @@ export function ToolActivity({
         : executionLabel(message, diagnostics);
   const showDetailStatus =
     status &&
+    !message.mcpLogin &&
     status !== '成功' &&
     !(message.toolName === 'web_search' && (status === '等待执行' || status === '执行中'));
   const commandSummary = shell && target ? target.replace(/\s+/g, ' ').trim() : undefined;
@@ -1381,6 +1404,11 @@ export function ToolActivity({
         aria-atomic={grouped || ownSummaryTitle ? 'true' : undefined}
       >
         <span className="tool-activity-title tool-label">{label}</span>
+        {!grouped && message.mcpLogin && status && (
+          <span className="tool-step-target" aria-live="polite">
+            {status}
+          </span>
+        )}
         {showTarget &&
           target &&
           (shell ? (
@@ -1671,8 +1699,32 @@ export function ToolActivity({
                       ))}
                     </ul>
                   )}
+                  {mcpSearch && parentDisclosureOpen && (
+                    <>
+                      {mcpSearch.items.length > 0 && (
+                        <ul className="tool-mcp-search-results" aria-label="MCP 工具搜索结果">
+                          {mcpSearch.items.map((item, index) => (
+                            <li key={index}>
+                              <span title={`${item.name} · ${item.server}`}>
+                                {item.name} <span>· {item.server}</span>
+                              </span>
+                              {item.description && (
+                                <span title={item.description}>{item.description}</span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {mcpSearch.incomplete ? (
+                        <p className="tool-detail-status">部分结果未返回</p>
+                      ) : mcpSearch.items.length === 0 ? (
+                        <p className="tool-detail-status">没有找到匹配的 MCP 工具</p>
+                      ) : null}
+                    </>
+                  )}
                   {!receipt &&
                     !webFetchBatch &&
+                    !mcpSearch &&
                     !grouped &&
                     !waitFailure &&
                     (!ask || itemIssue) &&

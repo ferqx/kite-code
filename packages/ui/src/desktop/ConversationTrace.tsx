@@ -31,11 +31,31 @@ export function traceInteractionTitle(steps: readonly Message[]) {
   let answer = false;
   let approval = false;
   let submitted = false;
+  let loginRequired = false;
+  let loginApproval = false;
+  let loginPreparing = false;
+  let loginRunning = false;
   for (const step of steps) {
     if (step.role !== 'tool' || step.settled || step.executionUnconfirmed) continue;
+    loginRequired ||= step.mcpLogin === 'required';
+    loginApproval ||= step.mcpLogin === 'approval';
+    loginPreparing ||= step.mcpLogin === 'preparing';
+    loginRunning ||= step.mcpLogin === 'authorizing';
     answer ||= step.questionState === 'pending';
     approval ||= step.approval?.state === 'awaiting_user' && step.dispatchCommitted !== true;
     submitted ||= step.questionState === 'submitted' || step.approval?.state === 'submitted';
+  }
+  if (loginRequired || loginApproval || loginPreparing || loginRunning) {
+    const login = loginRequired
+      ? '等待登录'
+      : loginApproval
+        ? '等待授权审批'
+        : loginRunning
+          ? '正在授权'
+          : '准备登录';
+    if (answer) return `${login} · 等待回答`;
+    if (approval) return `${login} · 等待审批`;
+    return login;
   }
   if (answer && approval) return '等待回答 · 等待审批';
   if (answer) return '等待回答';

@@ -14,6 +14,7 @@ import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import {
   ConfigurationError,
   deriveMcpSourceReadSet,
+  type ManagedPluginMcpSource,
   type McpSourceApproval,
   type McpSourceCredentialBinding,
   type McpSourceDecisionProof,
@@ -62,6 +63,7 @@ import type {
   SessionRecord,
   WorkspaceRecord,
 } from '@kite-ai/agent/storage';
+import type { PluginConnectionCheck } from './agent-plugin-store';
 import { readHostState } from './host-read';
 import {
   conversationMcpRegistrationConflict,
@@ -212,6 +214,12 @@ export interface McpSourceConfigurationOptions {
   /** Current general JSONC overlay; absent defaults to enabled raw source set, empty selects none. */
   selection?: (scope: Readonly<McpSourceScope>, workspacePath: string) => McpSourceSelectionInput;
   programmaticServerIds?: readonly string[];
+  /** Only enabled exact installed package entries for this real Workspace. */
+  pluginMcpSources?: (workspaceId: string) => readonly ManagedPluginMcpSource[];
+  pluginConnectionChecks?: Pick<
+    ReturnType<typeof import('./agent-plugin-store').createAgentPluginStore>,
+    'readConnectionCheck' | 'recordConnectionCheck'
+  >;
   http?: Pick<
     McpHttpPortOptions,
     'resolveAddresses' | 'allowLoopbackForTests' | 'trustedTestCertificate' | 'limits'
@@ -413,12 +421,12 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     );
   }
 
-  async function scope(sessionId: string) {
-    const host = runtime();
-    const [metadata, session] = await Promise.all([host.getMetadata(), host.getSession(sessionId)]);
-    if (!session || session.deletedAt !== null) throw new AgentError('session_not_found');
-    const workspace = await host.getWorkspace(session.workspaceId);
-    if (!workspace) throw new AgentError('workspace_missing');
+  function workspaceScope(
+    host: Host,
+    workspace: WorkspaceRecord,
+    storeId: string,
+    sessionId: string,
+  ) {
     const uri = new URL(workspace.rootUri);
     if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost'))
       throw new AgentError('workspace_configuration_unavailable');
@@ -440,8 +448,8 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     const identity = hash({ root, dev: stat.dev, ino: stat.ino });
     const sourceScope: McpSourceScope = {
       profileId: profile.profileAccessKey,
-      storeId: metadata.storeId,
-      sessionId: session.id,
+      storeId,
+      sessionId,
       workspaceId: workspace.id,
     };
     const sourceOptions: McpSourceOptions = {
@@ -449,8 +457,17 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       workspacePath: root,
       scope: sourceScope,
       variables: options.variables?.() ?? {},
+      managedPluginSources: () => options.pluginMcpSources?.(workspace.id) ?? [],
     };
-    return { host, session, workspace, root, identity, sourceScope, sourceOptions };
+    return { host, workspace, root, identity, sourceScope, sourceOptions };
+  }
+  async function scope(sessionId: string) {
+    const host = runtime();
+    const [metadata, session] = await Promise.all([host.getMetadata(), host.getSession(sessionId)]);
+    if (!session || session.deletedAt !== null) throw new AgentError('session_not_found');
+    const workspace = await host.getWorkspace(session.workspaceId);
+    if (!workspace) throw new AgentError('workspace_missing');
+    return { ...workspaceScope(host, workspace, metadata.storeId, session.id), session };
   }
   function configuration(
     entry: ReturnType<typeof readMcpSources>['entries'][number],
@@ -500,6 +517,27 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     });
     return { state, capture };
   }
+  type SourceEntry = ReturnType<typeof readMcpSources>['entries'][number];
+  function connectionCheck(source: ReturnType<typeof workspaceScope>, entry: SourceEntry) {
+    if (!entry.managedPlugin || !entry.binding || !options.pluginConnectionChecks) return;
+    const { pluginId } = entry.managedPlugin;
+    const slot = hash([source.workspace.id, entry.server.id]);
+    const binding = hash(entry.binding);
+    const checks = options.pluginConnectionChecks;
+    return {
+      slot,
+      read: () => checks.readConnectionCheck(pluginId, slot, binding),
+      record: (status: PluginConnectionCheck) => {
+        try {
+          checks.recordConnectionCheck(pluginId, slot, binding, status);
+        } catch {
+          // Source authorization and execution must not depend on presentation evidence.
+        }
+      },
+    };
+  }
+  // The latest opening owns the result for a local slot; no unbounded attempt history.
+  const openingChecks = new Map<string, symbol>();
   // Real 401 observations only. Cold resume reads the owned material and never opens a browser.
   const oauthChallenges = new Map<
     string,
@@ -518,13 +556,14 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         : ('auto' as const)
       : null;
   function oauthTarget(
-    source: Awaited<ReturnType<typeof scope>>,
+    source: ReturnType<typeof workspaceScope>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],
     readSet: McpSourceReadSet,
     owner: 'workspace' | 'user' = 'workspace',
   ): McpOAuthTarget & {
     ownedScope: OwnedCredentialScope;
     provider(signal: AbortSignal): ReturnType<typeof createMcpOAuthProvider>;
+    credentialUsable(signal: AbortSignal): Promise<boolean>;
   } {
     const policy = oauthPolicy(entry),
       auth = object(entry.transport?.auth);
@@ -662,6 +701,18 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
           ...(options.oauth?.now ? { now: options.oauth.now } : {}),
         });
       },
+      async credentialUsable(signal) {
+        assertFresh(signal);
+        if ((await vault.statusOwned(ownedScope)) !== 'available') return false;
+        const current = provider(signal);
+        try {
+          const usable = await current.hasUsableToken();
+          assertFresh(signal);
+          return usable;
+        } finally {
+          current.cancel();
+        }
+      },
       async status(signal) {
         assertFresh(signal);
         const status = await vault.statusOwned(ownedScope);
@@ -682,7 +733,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
   const selection = (sourceScope: McpSourceScope, workspacePath: string) =>
     options.selection?.(sourceScope, workspacePath) ?? { present: false, configurations: [] };
   async function acceptsRegistrationApproval(
-    source: Awaited<ReturnType<typeof scope>>,
+    source: ReturnType<typeof workspaceScope>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],
     proof: McpSourceDecisionProof,
     actual: Awaited<ReturnType<Host['getInteraction']>>,
@@ -767,7 +818,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     );
   }
   async function acceptedMetadata(
-    source: Awaited<ReturnType<typeof scope>>,
+    source: ReturnType<typeof workspaceScope>,
     state: ReturnType<typeof readMcpSources>,
     entry: ReturnType<typeof readMcpSources>['entries'][number],
   ) {
@@ -812,6 +863,8 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         server.rawEntryDigest !== entry.server.rawEntryDigest ||
         server.transportDigest !== entry.server.transportDigest ||
         hash(server.source) !== saved.sourceDigest ||
+        mcpCanonical(request.managedPlugin ?? null) !==
+          mcpCanonical(kind === 'approval' ? (entry.managedPlugin ?? null) : null) ||
         answer.kind !== 'question' ||
         object(answer.answers).decision !==
           (kind === 'approval'
@@ -1812,7 +1865,25 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       );
       fresh({ signal });
     };
+    const check = connectionCheck(source, entry);
+    let authenticated = false;
     let authorizationRevision = 0;
+    let observeOpening: McpScopedSourceResolution['observeOpening'];
+    if (check) {
+      observeOpening = () => {
+        const token = Symbol();
+        if (openingChecks.size >= 512 && !openingChecks.has(check.slot)) return () => {};
+        openingChecks.set(check.slot, token);
+        return (result) => {
+          if (openingChecks.get(check.slot) !== token) return;
+          openingChecks.delete(check.slot);
+          if (result === 'cancelled') return;
+          check.record(
+            result === 'ready' ? (authenticated ? 'authenticated' : 'public') : 'blocked',
+          );
+        };
+      };
+    }
     let port: McpLifecycleTransportPort;
     if (transport.type === 'http') {
       const savedBinding = entry.userCredentialBinding ?? entry.credentialBinding;
@@ -1924,6 +1995,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
                         if (failed) throw failure;
                         if (!credential) return null;
                         fresh({ signal });
+                        authenticated = true;
                         const identity: McpCredentialIdentity = {
                           profileId: profile.profileAccessKey,
                           originalStoreId: source.sourceScope.storeId,
@@ -1978,6 +2050,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
                       oauthChallenges.size >= 512
                     )
                       throw new McpAdapterError('mcp_scope_limit');
+                    check?.record('blocked');
                     oauthChallenges.set(oauth.ownedScope.ownerDigest, {
                       status: authenticated ? 'reauth_required' : 'login_required',
                       ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
@@ -2108,7 +2181,24 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
                 // Preserve the failed RPC; only later requests may rebind.
                 authorizationRevision++;
               }
-              return { commandId: authCommand.id, executionId, status: execution.status };
+              const approvalDenied =
+                execution.status === 'failed' &&
+                execution.authorization?.dispatched === false &&
+                execution.authorization.human?.state === 'answered' &&
+                execution.authorization.human.decision === 'deny' &&
+                detail.adapterAttempted === false &&
+                detail.code === 'approval_denied';
+              return {
+                commandId: authCommand.id,
+                executionId,
+                status: execution.status,
+                ...(approvalDenied ? { approvalDenied: true } : {}),
+                ...(execution.status === 'failed' &&
+                !approvalDenied &&
+                typeof detail.code === 'string'
+                  ? { failureCode: detail.code }
+                  : {}),
+              };
             }
           }
           await new Promise<void>((resolve, reject) => {
@@ -2136,6 +2226,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       captureDigest,
       snapshotDigest,
       transportPort: port,
+      ...(observeOpening ? { observeOpening } : {}),
       assertFresh: fresh,
       ...(!replacement &&
       source.session.parentSessionId === null &&
@@ -2294,6 +2385,9 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         sessionId: context.sessionId,
         server: entry.server as unknown as Json,
         readSet: observed.capture.readSet as unknown as Json,
+        ...(kind === 'approval' && entry.managedPlugin
+          ? { managedPlugin: entry.managedPlugin as unknown as Json }
+          : {}),
         ...(kind === 'credential'
           ? {
               authProfileDigest: hash(auth.profile),
@@ -3098,6 +3192,41 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     select,
     unboundSelection,
     describe,
+    /** Local workspace projection; no Jobs, transport calls, journal writes or browser login. */
+    async readyPluginMcp(storeId: string, workspace: WorkspaceRecord, signal: AbortSignal) {
+      const source = workspaceScope(runtime(), workspace, storeId, 'plugin-readiness');
+      const { state, capture } = observe(source);
+      const selected = new Set(
+        select(capture, selection(source.sourceScope, source.root)).snapshot.selection.serverIds,
+      );
+      const ready: string[] = [];
+      for (const entry of state.entries) {
+        signal.throwIfAborted();
+        if (!entry.managedPlugin || !selected.has(entry.server.id)) continue;
+        const check = connectionCheck(source, entry);
+        const observed = check?.read();
+        if (!observed || observed === 'blocked') continue;
+        try {
+          await acceptedMetadata(source, state, entry);
+          if (observed === 'authenticated') {
+            if (!(await oauthTarget(source, entry, capture.readSet).credentialUsable(signal)))
+              continue;
+          }
+          if (check?.read() === observed) ready.push(entry.server.id);
+        } catch {
+          // One stale/unavailable source never blocks other candidates.
+        }
+      }
+      signal.throwIfAborted();
+      // Don't project a stale selection after asynchronous local evidence reads.
+      const latest = workspaceScope(source.host, workspace, storeId, 'plugin-readiness');
+      if (latest.identity !== source.identity) return [];
+      const current = observe(latest).capture;
+      const enabled = select(current, selection(latest.sourceScope, latest.root)).snapshot.selection
+        .serverIds;
+      if (mcpCanonical(current.readSet) !== mcpCanonical(capture.readSet)) return [];
+      return ready.filter((id) => enabled.includes(id));
+    },
     registry(sourceScope: {
       storeId: string;
       sessionId: string;
@@ -3114,6 +3243,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
           workspaceId: sourceScope.workspaceId,
         },
         variables: options.variables?.() ?? {},
+        managedPluginSources: () => options.pluginMcpSources?.(sourceScope.workspaceId) ?? [],
       };
       const current = observe({
         root: sourceScope.workspacePath,

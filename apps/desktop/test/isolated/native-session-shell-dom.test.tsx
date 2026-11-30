@@ -1489,3 +1489,44 @@ test('session search withdraws stale results after a direct directory failure wi
     await f.close();
   }
 });
+
+test('Plugins is a main view and back returns to the retained session draft without a write', async () => {
+  const f = fixture({ active: true }, false, undefined, true);
+  const button = (name: string) =>
+    [...f.host.querySelectorAll('button')].find((button) => button.textContent === name)!;
+  try {
+    await f.render();
+    await f.edit('Keep this draft while browsing plugins');
+    const before = f.requests.length;
+    await act(async () => button('插件').click());
+    expect(button('插件').getAttribute('aria-current')).toBe('page');
+    expect(f.query('.breadcrumb strong').textContent).toBe('插件');
+    expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Context7');
+    expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Microsoft Learn');
+    expect(f.query('.conversation-footer')).toBeNull();
+    expect(f.query('.native-settings-floating')).toBeNull();
+    expect(
+      f.requests
+        .slice(before)
+        .some(
+          ({ method }) =>
+            method === 'settings.userMcp.submit' || method.startsWith('settings.plugins.'),
+        ),
+    ).toBe(false);
+
+    await act(async () => f.query<HTMLButtonElement>('button[aria-label="后退"]').click());
+    await f.ready('a');
+    expect(promptValue(f.query('.composer [role="textbox"]'))).toBe(
+      'Keep this draft while browsing plugins',
+    );
+    await act(async () => f.query<HTMLButtonElement>('button[aria-label="前进"]').click());
+    expect(f.query('.breadcrumb strong').textContent).toBe('插件');
+    expect(
+      f.requests
+        .slice(before)
+        .filter(({ method }) => method !== 'draft.write' && businessMethods.has(method)),
+    ).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});

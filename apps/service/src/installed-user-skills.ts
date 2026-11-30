@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
@@ -5,6 +6,30 @@ import type { Json } from '@kite-ai/agent/extensions';
 import { builtinComputerUseSkillId, SkillError } from '@kite-ai/agent/skills';
 
 const prefix = 'user-skill.';
+export const isManagedPluginSkillId = (id: string) => /^plugin-skill-[a-f0-9]{64}$/.test(id);
+export type SealedPluginSkill = {
+  readonly id: string;
+  readonly path: string;
+  readonly digest: string;
+};
+const snapshotPattern =
+  /^kite-plugin-skill:v1\/(plugin-[a-f0-9]{64})\/([a-f0-9]{40})\/([a-f0-9]{64})\/skills\/([a-z0-9][a-z0-9-]{0,63})$/;
+export function parsePluginSkillSnapshotPath(path: string) {
+  const match = snapshotPattern.exec(path);
+  if (!match || match[0] !== path) return undefined;
+  const [, plugin, revision, content, name] = match;
+  return { plugin: plugin!, object: `${revision}-${content}`, name: name! };
+}
+export function pluginSkillSnapshotPath(
+  plugin: string,
+  revision: string,
+  content: string,
+  name: string,
+) {
+  return `kite-plugin-skill:v1/${plugin}/${revision}/${content}/skills/${name}`;
+}
+export const pluginSkillSnapshotIdentity = (path: string) =>
+  `skill-${createHash('sha256').update(path).digest('hex')}`;
 const slug = /^[a-z\d](?:[a-z\d-]{0,62}[a-z\d])?$/;
 const reserved = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
 const validDirectory = (name: string) =>
@@ -15,6 +40,25 @@ export interface InstalledUserSkill {
   readonly path: string;
   readonly root: string;
   readonly digest?: string;
+  readonly plugin?: true;
+  readonly pluginSnapshotPath?: string;
+}
+
+/** A new child can retain only the exact currently enabled parent version. */
+export function inheritEnabledPluginSkills(
+  available: readonly InstalledUserSkill[],
+  sealed: readonly SealedPluginSkill[],
+): InstalledUserSkill[] {
+  const captured = new Map(sealed.map((record) => [record.id, record]));
+  return available.flatMap((skill) => {
+    const record = captured.get(skill.id);
+    if (!record || record.digest !== skill.digest) return [];
+    if (record.path === skill.pluginSnapshotPath) return [skill];
+    if (!isAbsolute(record.path) || record.path !== skill.path) return [];
+    // A same-profile legacy child retains the original path-derived knowledge identity.
+    const { pluginSnapshotPath: _, ...legacy } = skill;
+    return [legacy];
+  });
 }
 
 async function ordinaryDirectory(path: string) {
@@ -64,7 +108,9 @@ export async function discoverInstalledUserSkills(
     root = join(await realpath(userRoot), 'skills');
     if (!(await ordinaryDirectory(root))) return [];
     names = inherited
-      ? [...inherited.keys()].map((id) => id.slice(prefix.length))
+      ? [...inherited.keys()]
+          .filter((id) => id.startsWith(prefix))
+          .map((id) => id.slice(prefix.length))
       : (await readdir(root, { withFileTypes: true }))
           .filter((entry) => entry.isDirectory())
           .map((entry) => entry.name);
@@ -95,14 +141,15 @@ export function readInstalledUserSkillBindings(configuration: Json | undefined) 
       !options ||
       typeof options !== 'object' ||
       Array.isArray(options) ||
-      options.installedUserSkill !== true
+      (options.installedUserSkill !== true && options.managedPluginSkill !== true)
     )
       continue;
     if (
       Object.keys(options).length !== 1 ||
       typeof id !== 'string' ||
-      !id.startsWith(prefix) ||
-      !validDirectory(id.slice(prefix.length)) ||
+      (options.managedPluginSkill === true
+        ? !isManagedPluginSkillId(id)
+        : !id.startsWith(prefix) || !validDirectory(id.slice(prefix.length))) ||
       typeof digest !== 'string' ||
       !/^[a-f0-9]{64}$/.test(digest) ||
       bindings.has(id)
@@ -111,4 +158,39 @@ export function readInstalledUserSkillBindings(configuration: Json | undefined) 
     bindings.set(id, digest);
   }
   return bindings;
+}
+
+/** Only original Runtime selection or recovery configuration reaches this parser. */
+export function readSealedPluginSkills(configuration: Json | undefined): SealedPluginSkill[] {
+  if (
+    !configuration ||
+    typeof configuration !== 'object' ||
+    Array.isArray(configuration) ||
+    !Array.isArray(configuration.skills)
+  )
+    return [];
+  return configuration.skills.flatMap((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
+    const { id, path, digest, options } = row;
+    if (
+      !options ||
+      typeof options !== 'object' ||
+      Array.isArray(options) ||
+      options.managedPluginSkill !== true
+    )
+      return [];
+    if (
+      Object.keys(options).length !== 1 ||
+      typeof id !== 'string' ||
+      !isManagedPluginSkillId(id) ||
+      typeof path !== 'string' ||
+      !path ||
+      path.length > 4096 ||
+      (!parsePluginSkillSnapshotPath(path) && !isAbsolute(path)) ||
+      typeof digest !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(digest)
+    )
+      throw new AgentError('child_skill_selection_unavailable');
+    return [{ id, path, digest }];
+  });
 }

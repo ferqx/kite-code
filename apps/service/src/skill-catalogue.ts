@@ -24,7 +24,7 @@ import {
   type UserSkillDocumentQuerySchema,
   UserSkillDocumentSchema,
 } from './http/schema/skill-catalogue';
-import { discoverInstalledUserSkills } from './installed-user-skills';
+import { discoverInstalledUserSkills, type InstalledUserSkill } from './installed-user-skills';
 import type { PermissionManagementPort } from './permission-management';
 import { createConfiguredSkillSource } from './skill-source';
 import { type UserConfiguration, withoutProjectModels } from './user-configuration';
@@ -132,6 +132,7 @@ export function createDefaultSkillCatalogueSource(options: {
   profile: ProfileSelection;
   userConfiguration: UserConfiguration;
   explicit: () => JsonObject;
+  managedPluginSkills?: (workspaceId: string) => readonly InstalledUserSkill[];
   allowedCapabilities?: readonly string[];
 }): SkillCatalogueSource {
   const profile = Object.freeze({ ...options.profile });
@@ -191,7 +192,10 @@ export function createDefaultSkillCatalogueSource(options: {
       workspaceRoot: root,
       profile,
       skills: effective.skills,
-      installedUserSkills: await discoverInstalledUserSkills(userRoot),
+      installedUserSkills: [
+        ...(await discoverInstalledUserSkills(userRoot)),
+        ...(options.managedPluginSkills?.(context.workspaceId) ?? []),
+      ],
       toolIds,
       allowedCapabilities,
     });

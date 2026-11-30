@@ -1,4 +1,8 @@
 import {
+  managedPluginMcpServerId,
+  managedPluginMcpSourcePathDigest,
+} from '@kite-ai/agent/mcp-entry';
+import {
   type AnswerInteractionRequest,
   ClientError,
   canonicalModelBody,
@@ -26,7 +30,8 @@ export function verifyNativeMcpSourceAnswer(
   storeId: string,
 ): void {
   const q = object(card.request),
-    credential = q.kind === 'mcp_credential_binding';
+    credential = q.kind === 'mcp_credential_binding',
+    declaresManaged = Object.hasOwn(q, 'managedPlugin');
   const answers = object(object(answer).answers);
   if (
     q.kind === nativeMcpRegistrationKind ||
@@ -82,6 +87,7 @@ export function verifyNativeMcpSourceAnswer(
       ...(credential
         ? ['authProfileDigest', 'credentialReferenceDigest', 'expiresAt']
         : ['schema']),
+      ...(declaresManaged && !credential ? ['managedPlugin'] : []),
     ]) ||
     typeof q.instruction !== 'string' ||
     canonicalModelBody(q.choices) !== canonicalModelBody(decisions) ||
@@ -117,10 +123,33 @@ export function verifyNativeMcpSourceAnswer(
     typeof server.admitted !== 'boolean' ||
     (server.reason !== null && typeof server.reason !== 'string') ||
     !['user', 'workspace'].includes(source.kind as string) ||
-    canonicalModelBody(source) !== canonicalModelBody(read.identity) ||
     (!credential && source.kind !== 'workspace')
   )
     fail();
+  if (declaresManaged) {
+    const marker = object(q.managedPlugin);
+    const originalWorkspace = object(read.identity);
+    if (
+      credential ||
+      !closed(marker, ['pluginId', 'revision']) ||
+      typeof marker.pluginId !== 'string' ||
+      !/^plugin-[a-f0-9]{64}$/.test(marker.pluginId) ||
+      typeof marker.revision !== 'string' ||
+      !/^[a-f0-9]{40}:[a-f0-9]{64}:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+        marker.revision,
+      ) ||
+      !closed(source, ['kind', 'pathDigest', 'rootIdentity']) ||
+      source.kind !== 'workspace' ||
+      originalWorkspace.kind !== 'workspace' ||
+      !hash(source.rootIdentity) ||
+      source.rootIdentity !== originalWorkspace.rootIdentity ||
+      server.transport !== 'http' ||
+      typeof server.name !== 'string' ||
+      server.id !== managedPluginMcpServerId(marker.pluginId, server.name) ||
+      source.pathDigest !== managedPluginMcpSourcePathDigest(marker.pluginId, marker.revision)
+    )
+      fail();
+  } else if (canonicalModelBody(source) !== canonicalModelBody(read.identity)) fail();
   try {
     validateMcpCommandRequest({
       expectedStoreId: storeId,

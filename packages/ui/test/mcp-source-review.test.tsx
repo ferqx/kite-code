@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import type { Interaction } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
@@ -199,5 +200,114 @@ test('actual DOM submits exact Source Review decisions through original card and
     await act(async () => root.unmount());
     dom.window.close();
     Object.assign(globalThis, prior);
+  }
+});
+
+test('managed source decisions wait for exact proof and keep concise localized copy', async () => {
+  const dom = new JSDOM('<div id="root"></div>');
+  const prior = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean })
+      .IS_REACT_ACT_ENVIRONMENT,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!;
+  const root = createRoot(host);
+  const answers: unknown[] = [];
+  const pluginId = `plugin-${'c'.repeat(64)}`;
+  const revision = `${'b'.repeat(40)}:${'d'.repeat(64)}:00000000-0000-4000-8000-000000000001`;
+  const digest = (body: object) => createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  const original = card();
+  const managed = {
+    ...original,
+    request: {
+      ...(original.request as object),
+      server: {
+        ...server,
+        id: `mcp-${digest({ domain: 'kite-managed-plugin-mcp-server-v1', name: server.name, pluginId })}`,
+        source: {
+          ...identity,
+          pathDigest: digest({ domain: 'kite-managed-plugin-mcp-source-v1', pluginId, revision }),
+        },
+      },
+      managedPlugin: { pluginId, revision },
+    },
+  } as Interaction;
+  const gate = Promise.withResolvers<void>();
+  const subtle = crypto.subtle,
+    realDigest = subtle.digest;
+  let hold = true;
+  subtle.digest = (...args) =>
+    (hold ? gate.promise : Promise.resolve()).then(() => realDigest.apply(subtle, args));
+  const render = async (interaction: Interaction) => {
+    await act(async () =>
+      root.render(
+        <InteractionCard
+          interaction={interaction}
+          onAnswer={(_, answer) => {
+            answers.push(answer);
+          }}
+        />,
+      ),
+    );
+  };
+  const waitFor = async (ready: () => boolean) => {
+    const deadline = Date.now() + 1200;
+    while (!ready() && Date.now() < deadline)
+      await act(async () => {
+        await Bun.sleep(10);
+      });
+    expect(ready()).toBe(true);
+  };
+  const allowButton = () =>
+    [...host.querySelectorAll('button')].find((button) => button.textContent === '允许来源');
+  const q = managed.request as Record<string, unknown>;
+  try {
+    expect(mcpSourceDecisions(managed)).toBeUndefined();
+    await render(managed);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(allowButton()?.disabled).toBe(true);
+    hold = false;
+    const forged = { ...q, managedPlugin: { pluginId: `plugin-${'e'.repeat(64)}`, revision } };
+    await render({ ...managed, id: 'another-question', request: forged } as Interaction);
+    await act(async () => gate.resolve());
+    await waitFor(() => !!host.querySelector('[role="alert"]'));
+    expect(allowButton()).toBeUndefined();
+    expect(answers).toHaveLength(0);
+    await render(managed);
+    await waitFor(() => allowButton()?.disabled === false);
+    expect(host.querySelector('pre')).toBeNull();
+    expect(host.textContent).toContain('MCP「exact-server」');
+    const allowed = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === '允许来源',
+    )!;
+    expect(allowed.disabled).toBe(false);
+    await act(async () => allowed.click());
+    expect(answers).toEqual([{ kind: 'question', answers: { decision: 'approved' } }]);
+
+    for (const changed of [
+      { ...q, managedPlugin: { pluginId, revision, extra: true } },
+      { ...q, managedPlugin: undefined },
+    ]) {
+      await render({ ...managed, request: changed } as Interaction);
+      await waitFor(() => !!host.querySelector('p[role="alert"]'));
+      expect(
+        [...host.querySelectorAll('button')].some((button) => button.textContent === '允许来源'),
+      ).toBe(false);
+    }
+    expect(answers).toHaveLength(1);
+  } finally {
+    gate.resolve();
+    subtle.digest = realDigest;
+    await act(async () => root.unmount());
+    Object.assign(globalThis, prior);
+    dom.window.close();
   }
 });

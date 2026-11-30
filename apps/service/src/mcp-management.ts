@@ -50,6 +50,8 @@ export function createMcpManagement(options: {
   profile: ProfileSelection;
   explicit: () => JsonObject;
   registry: (scope: McpManagementScope) => McpRegistry;
+  /** Host-managed Workspace activation may supply an implicit selection, never an approval. */
+  managedPluginMcpIds?: (scope: Readonly<McpManagementScope>) => ReadonlySet<string>;
 }) {
   const host = () => (typeof options.runtime === 'function' ? options.runtime() : options.runtime);
   async function sources(context: ReadContext) {
@@ -333,6 +335,19 @@ export function createMcpManagement(options: {
         async execute(_input, context) {
           const source = await sources(context),
             state = readMcpSelection(source);
+          let managedIds: ReadonlySet<string> | undefined;
+          if (
+            options.managedPluginMcpIds &&
+            ![state.user.value, state.workspace?.value, state.explicit].some(
+              (layer) => layer && Object.hasOwn(layer, 'mcp'),
+            )
+          ) {
+            try {
+              managedIds = options.managedPluginMcpIds(Object.freeze({ ...source.scope }));
+            } catch {
+              // Unavailable managed state can't select any plugin or suppress custom rows.
+            }
+          }
           return [
             {
               extensionId: mcpManagementExtensionId,
@@ -347,20 +362,24 @@ export function createMcpManagement(options: {
                   const configured = (state.effective.mcp ?? []).find(
                     (item) => item.id === server.id,
                   );
-                  const selected = !!configured && configured.enabled !== false;
+                  const selected = configured
+                    ? configured.enabled !== false
+                    : (managedIds?.has(server.id) ?? false);
                   const reason = !server.admitted
                     ? 'mcp_server_not_admitted'
                     : !selected
                       ? 'mcp_server_not_selected'
-                      : Object.keys(configured!).some(
+                      : configured &&
+                          Object.keys(configured).some(
                             (key) =>
                               !['id', 'enabled', 'configDigest', 'definitionVersion'].includes(key),
                           )
                         ? 'mcp_configuration_not_host_selected'
-                        : (configured!.configDigest !== undefined &&
-                              configured!.configDigest !== server.configDigest) ||
-                            (configured!.definitionVersion !== undefined &&
-                              configured!.definitionVersion !== server.configDigest)
+                        : configured &&
+                            ((configured.configDigest !== undefined &&
+                              configured.configDigest !== server.configDigest) ||
+                              (configured.definitionVersion !== undefined &&
+                                configured.definitionVersion !== server.configDigest))
                           ? 'mcp_definition_version_unavailable'
                           : null;
                   return { ...server, selected, available: reason === null, reason };

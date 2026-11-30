@@ -98,12 +98,15 @@ try {
   }
   async function settings() {
     settingsUi = await openNativeSettingsPage(app!, page);
+    await settingsUi.getByRole('button', { name: '插件', exact: true }).click();
     await settingsUi.getByRole('button', { name: 'MCP', exact: true }).click();
     await panel().getByRole('region', { name: 'MCP sources', exact: true }).waitFor();
     await ready();
   }
   async function returnToList() {
-    const back = settingsUi.getByRole('button', { name: 'MCP 连接', exact: true });
+    const back = settingsUi
+      .locator('.native-settings-topbar')
+      .getByRole('button', { name: '插件', exact: true });
     if (await back.isVisible()) await back.click();
   }
   async function refresh() {

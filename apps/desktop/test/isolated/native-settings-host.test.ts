@@ -40,6 +40,7 @@ class Contents extends EventEmitter {
   readonly mainFrame: { url: string };
   readonly messages: { channel: string; value: unknown }[] = [];
   private destroyed = false;
+  private windowOpen?: (input: { url: string }) => { action: string };
   constructor(url: string) {
     super();
     this.mainFrame = { url };
@@ -60,7 +61,12 @@ class Contents extends EventEmitter {
     return 1;
   }
   focus() {}
-  setWindowOpenHandler() {}
+  setWindowOpenHandler(handler: NonNullable<Contents['windowOpen']>) {
+    this.windowOpen = handler;
+  }
+  tryOpen(url: string) {
+    return this.windowOpen?.({ url });
+  }
   async loadURL() {}
   close() {
     this.destroyed = true;
@@ -124,6 +130,7 @@ function fixture() {
       handler = undefined;
     },
   });
+  const external: string[] = [];
   const host = createNativeSettingsHost({
     window: window as unknown as NativeRootWindow,
     ipcMain: ipc as unknown as IpcMain,
@@ -132,12 +139,16 @@ function fixture() {
     createView: () => layer as unknown as WebContentsView,
     theme: () => 'dark',
     higherModalActive: () => higher,
+    openRepository: (url) => {
+      external.push(url);
+    },
   });
   const source = (sender: Contents, senderFrame = sender.mainFrame) => ({ sender, senderFrame });
   const rootSource = source(root.webContents);
   const layerSource = source(layer.webContents);
   return {
     host,
+    external,
     root,
     browser,
     preview,
@@ -325,4 +336,33 @@ test('settings projection drops other stores, raw MCP add secrets and arbitrary 
     }),
   ).toBeFalse();
   expect(isNativeSettingsReply({ ok: true, value: { ...recovery, historyEpoch: 9 } })).toBeFalse();
+});
+
+test('the active Settings surface hands only a GitHub repository web link to the OS port', async () => {
+  const f = fixture();
+  const repo = 'https://github.com/GoogleChrome/modern-web-guidance';
+  try {
+    f.open();
+    expect(f.layer.webContents.tryOpen(repo)).toEqual({ action: 'deny' });
+    f.ready();
+    await new Promise(setImmediate);
+    expect(f.external).toEqual([]);
+
+    expect(f.layer.webContents.tryOpen(repo)).toEqual({ action: 'deny' });
+    expect(f.layer.webContents.tryOpen(`${repo}/issues`)).toEqual({ action: 'deny' });
+    await new Promise(setImmediate);
+    expect(f.external).toEqual([repo]);
+
+    f.preempt(true);
+    expect(f.layer.webContents.tryOpen(repo)).toEqual({ action: 'deny' });
+    await new Promise(setImmediate);
+    expect(f.external).toEqual([repo]);
+    f.preempt(false);
+    expect(f.layer.webContents.tryOpen(repo)).toEqual({ action: 'deny' });
+    f.close();
+    await new Promise(setImmediate);
+    expect(f.external).toEqual([repo]);
+  } finally {
+    f.host.dispose();
+  }
 });

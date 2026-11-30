@@ -4375,6 +4375,42 @@
         }
       }
     },
+    "/v1/workspaces/{id}/plugin-readiness": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "storeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Committed public facts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginReadiness"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{id}/skills": {
       "get": {
         "parameters": [
@@ -12193,6 +12229,45 @@
           }
         },
         "required": ["closed"],
+        "additionalProperties": false
+      },
+      "PluginReadinessQuery": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "storeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": ["storeId"],
+        "additionalProperties": false
+      },
+      "PluginReadiness": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "storeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "readyServerIds": {
+            "maxItems": 4096,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^mcp-[a-f0-9]{64}$"
+            }
+          }
+        },
+        "required": ["storeId", "workspaceId", "readyServerIds"],
         "additionalProperties": false
       },
       "SkillCatalogueQuery": {

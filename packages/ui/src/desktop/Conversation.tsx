@@ -49,6 +49,7 @@ import { cn } from './lib/utils';
 import { MessageContent } from './MessageContent';
 import { MessageCopyButton, type MessageCopyRole } from './MessageCopyButton';
 import { ModelConnection } from './ModelConnection';
+import { mcpLoginTraceOutcome } from './mcp-login-presentation';
 import { formatMessageTime } from './message-time';
 import { PromptMarkdown } from './PromptMarkdown';
 import { pruneReadingState } from './reading-state';
@@ -1590,6 +1591,7 @@ export function Conversation({
             !interaction && !runningTool && !activeReasoning && !currentTrace;
           const summary =
             interaction ??
+            mcpLoginTraceOutcome(tools) ??
             (runningTool
               ? toolTraceTitle(runningTool)
               : activeReasoning

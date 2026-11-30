@@ -17,6 +17,7 @@ export function createNativeModalSurface(options: {
   cancel(): void;
   unavailableError(error: Error): void;
   retainOnHide?: boolean;
+  openLink?(url: string): void;
 }) {
   const parent = options.window;
   const content = parent.contentView;
@@ -27,6 +28,7 @@ export function createNativeModalSurface(options: {
   let ready: (() => void) | undefined;
   let initialized = false;
   let active = false;
+  let activation = 0;
   let disposed = false;
   let previous: { contents: WebContents; frame: WebContents['mainFrame'] } | undefined;
   const protectedContents = new Map<WebContents, () => void>();
@@ -100,7 +102,26 @@ export function createNativeModalSurface(options: {
       sync();
       focus();
       const contents = current.webContents;
-      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      const mayOpenLink = () =>
+        active &&
+        initialized &&
+        !disposed &&
+        view === current &&
+        !parent.isDestroyed() &&
+        parent.isVisible() &&
+        !parent.isMinimized() &&
+        current.getVisible() &&
+        !contents.isDestroyed() &&
+        contents.mainFrame.url.split('#')[0] === options.url;
+      contents.setWindowOpenHandler(({ url }) => {
+        if (options.openLink && mayOpenLink()) {
+          const admitted = activation;
+          setImmediate(() => {
+            if (activation === admitted && mayOpenLink()) options.openLink?.(url);
+          });
+        }
+        return { action: 'deny' };
+      });
       contents.on('will-navigate', (event) => event.preventDefault());
       contents.on('will-attach-webview', (event) => event.preventDefault());
       const failed = () => {
@@ -143,6 +164,7 @@ export function createNativeModalSurface(options: {
   const setActive = (value: boolean) => {
     if (value === active) return;
     active = value;
+    activation++;
     if (value) {
       const focused = content.children.find(
         (child) =>

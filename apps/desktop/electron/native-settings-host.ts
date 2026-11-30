@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
 import type { NativeReply } from '../src/native-bridge';
+import { isNativeMarketRepositoryUrl } from '../src/native-market-repository-url';
 import {
   isNativeSettingsIntent,
   isNativeSettingsRelease,
@@ -36,6 +37,7 @@ export function createNativeSettingsHost(options: {
   theme: () => 'light' | 'dark';
   higherModalActive: () => boolean;
   onOpen?: () => void;
+  openRepository?: (url: string) => void;
 }) {
   const { window, ipcMain } = options;
   const root = window.webContents;
@@ -68,6 +70,10 @@ export function createNativeSettingsHost(options: {
     cancel: () => finish(),
     unavailableError: () => finish('unavailable'),
     retainOnHide: true,
+    openLink: (url) => {
+      if (state && !closing && !options.higherModalActive() && isNativeMarketRepositoryUrl(url))
+        options.openRepository?.(url);
+    },
   });
   const rootSender = (event: IpcMainEvent) =>
     !disposed &&
@@ -142,6 +148,15 @@ export function createNativeSettingsHost(options: {
   function matchScope(request: NativeSettingsRequest, current: NativeSettingsState) {
     if (request.generation !== current.generation) return false;
     if ('expectedStoreId' in request && request.expectedStoreId !== current.storeId) return false;
+    if (
+      request.method.startsWith('settings.plugins.mcp.') &&
+      (!('sessionId' in request) || request.sessionId !== current.pluginMcpSessionId)
+    )
+      return false;
+    if (request.method.startsWith('settings.plugins.'))
+      return 'workspaceId' in request
+        ? request.workspaceId === current.workspaceId
+        : current.workspaceId === undefined;
     if (request.method === 'webSearch.settings.test')
       return request.sessionId === current.webSearchSessionId;
     return true;

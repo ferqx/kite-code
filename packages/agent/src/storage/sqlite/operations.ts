@@ -987,7 +987,13 @@ export class SqliteOperations {
       resultRevision: String(row.result_revision),
       delivery: row.delivery as ExecutionRecord['delivery'],
       deliveryReason: row.delivery_reason === null ? null : String(row.delivery_reason),
-      ...(row.kind === 'tool' ? { authorization: { dispatched: Boolean(row.dispatched) } } : {}),
+      ...(row.kind === 'tool' ||
+      (row.kind === 'job' &&
+        row.parent_execution_id !== null &&
+        row.adapter_id === 'builtin.mcp.sources/mcp.auth.login' &&
+        row.definition_version === '1')
+        ? { authorization: { dispatched: Boolean(row.dispatched) } }
+        : {}),
       ...(row.display_input != null ? { input: parse(row.display_input) } : {}),
       decisionSource: row.retry == null ? null : { kind: 'model_request', retry: parse(row.retry) },
       result:

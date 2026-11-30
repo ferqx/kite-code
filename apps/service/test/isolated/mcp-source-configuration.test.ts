@@ -1,25 +1,48 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import { createCredentialVault, createTemporaryCredentialBackend } from '@kite-ai/agent/config';
+import {
+  createCredentialVault,
+  createTemporaryCredentialBackend,
+  managedPluginMcpServerId,
+} from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { createMcpLifecycle } from '@kite-ai/agent/mcp';
 import { createPermissionPolicy } from '@kite-ai/agent/permissions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
-import { createClient } from '@kite-ai/client';
+import {
+  createClient,
+  decodeMcpManagementSnapshot,
+  decodeMcpSourceResult,
+  decodeMcpSourcesPage,
+} from '@kite-ai/client';
 import { directoryLink, privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { createAgentPluginStore } from '../../src/agent-plugin-store';
+import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 import {
   createMcpSourceConfiguration,
   type McpSourceSelectionInput,
 } from '../../src/mcp-source-configuration';
+import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
+const managedFixturePluginId = `plugin-${'3'.repeat(64)}`;
+const managedActivation = (n: number) =>
+  `${'1'.repeat(40)}:${'2'.repeat(64)}:11111111-1111-4111-8111-11111111111${n}`;
 const validBearer = 'owned-temporary-bearer';
 const wrongBearer = 'owned-rejected-bearer';
 const privateRejection = 'owned-private-authentication-response';
@@ -65,12 +88,48 @@ async function until<T>(read: () => Promise<T | null>) {
     await Bun.sleep(5);
   }
 }
+function managedPluginCertificate(root: string) {
+  const git = process.platform === 'win32' ? Bun.which('git') : null;
+  const bundled = git ? join(dirname(dirname(realpathSync(git))), 'usr/bin/openssl.exe') : null;
+  const openssl = Bun.which('openssl') ?? (bundled && existsSync(bundled) ? bundled : null);
+  if (!openssl) throw Error('openssl_fixture_unavailable');
+  const config = join(root, 'mcp-certificate.cnf');
+  const key = join(root, 'mcp-key.pem');
+  const cert = join(root, 'mcp-cert.pem');
+  writeFileSync(
+    config,
+    '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\nCN=owned.fixture.invalid\n[ext]\nsubjectAltName=DNS:owned.fixture.invalid\n',
+  );
+  const result = Bun.spawnSync(
+    [
+      openssl,
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+      '-days',
+      '1',
+      '-config',
+      config,
+    ],
+    { stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' },
+  );
+  if (!result.success) throw Error('managed_plugin_tls_fixture_failed');
+  return { key: readFileSync(key, 'utf8'), cert: readFileSync(cert, 'utf8') };
+}
+
 async function fixture(
   project = false,
   credentialAuth = false,
   dns = false,
   stdio = false,
   safePolicy = false,
+  managedPlugin = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-scoped-mcp-source-')));
   const stdioAssets = stdio ? prepareStdio(root) : undefined;
@@ -83,6 +142,9 @@ async function fixture(
   const wire: string[] = [];
   const bearerRejections: ('wrong' | 'unexpected')[] = [];
   let lookups = 0;
+  let dnsLookups = 0;
+  let pluginRevision: string | null = managedPlugin ? managedActivation(1) : null;
+  const pluginAuthorizationHeaders: (string | null)[] = [];
   let beforeLookup: (() => void) | undefined;
   let afterDns: (() => void) | undefined;
   const backend = createTemporaryCredentialBackend();
@@ -98,11 +160,14 @@ async function fixture(
     },
   });
   const credential = await vault.put(validBearer);
+  const pluginTls = managedPlugin ? managedPluginCertificate(root) : undefined;
   const network = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
+    ...(pluginTls ? { tls: pluginTls } : {}),
     async fetch(request) {
       if (request.method !== 'POST') return new Response(null, { status: 405 });
+      if (managedPlugin) pluginAuthorizationHeaders.push(request.headers.get('authorization'));
       if (credentialAuth) {
         const authorization = request.headers.get('authorization');
         if (authorization !== `Bearer ${validBearer}`) {
@@ -124,15 +189,31 @@ async function fixture(
               capabilities: { tools: {}, resources: {}, prompts: {} },
             }
           : rpc.method === 'tools/list'
-            ? { tools: [] }
-            : rpc.method === 'resources/list'
-              ? { resources: [] }
-              : rpc.method === 'prompts/list'
-                ? { prompts: [] }
-                : {};
+            ? {
+                tools: managedPlugin
+                  ? [
+                      {
+                        name: 'plugin_fixture_ping',
+                        inputSchema: {
+                          type: 'object',
+                          properties: {},
+                          additionalProperties: false,
+                        },
+                      },
+                    ]
+                  : [],
+              }
+            : rpc.method === 'tools/call' && managedPlugin
+              ? { content: [{ type: 'text', text: 'pong' }] }
+              : rpc.method === 'resources/list'
+                ? { resources: [] }
+                : rpc.method === 'prompts/list'
+                  ? { prompts: [] }
+                  : {};
       return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
     },
   });
+  const pluginEndpoint = `https://owned.fixture.invalid:${network.port}/mcp`;
   const ledger = join(root, 'stdio-wire.jsonl');
   const raw = {
     ...(stdio
@@ -154,7 +235,7 @@ async function fixture(
     unknown: { private: 'RAW_PRIVATE_VALUE' },
   };
   const userPath = join(profile.profilePath, 'mcp.json');
-  writeFileSync(userPath, JSON.stringify({ mcpServers: { local: raw } }));
+  if (!managedPlugin) writeFileSync(userPath, JSON.stringify({ mcpServers: { local: raw } }));
   const projectPath = join(workspace, '.kite-code', 'mcp.json');
   if (project) {
     mkdirSync(join(workspace, '.kite-code'));
@@ -168,10 +249,27 @@ async function fixture(
     runtime: () => runtime,
     credentialVault: vault,
     selection: () => selection,
+    ...(managedPlugin
+      ? {
+          pluginMcpSources: (workspaceId: string) =>
+            workspaceId === 'w' && pluginRevision
+              ? [
+                  {
+                    pluginId: managedFixturePluginId,
+                    revision: pluginRevision,
+                    name: 'local',
+                    url: pluginEndpoint,
+                  },
+                ]
+              : [],
+        }
+      : {}),
     ...(stdioAssets ? { stdio: stdioAssets } : {}),
     http: {
       allowLoopbackForTests: true,
+      ...(pluginTls ? { trustedTestCertificate: pluginTls.cert } : {}),
       resolveAddresses: async () => {
+        dnsLookups++;
         afterDns?.();
         return [{ address: '127.0.0.1', family: 4 }];
       },
@@ -180,6 +278,7 @@ async function fixture(
   const lifecycle = createMcpLifecycle({ servers: [], scopedSources: sources.sourcePort });
   const modelBodies: Record<string, unknown>[] = [];
   let directoryModel = false;
+  let pluginModel = false;
   let beforeModelReply: (() => void) | undefined;
   const provider = Bun.serve({
     hostname: '127.0.0.1',
@@ -187,7 +286,16 @@ async function fixture(
     async fetch(req) {
       const body = (await req.json()) as Record<string, unknown>;
       modelBodies.push(body);
-      const call = directoryModel && modelBodies.length === 1;
+      let callable = directoryModel ? 'list_mcp_sources' : undefined;
+      if (pluginModel && modelBodies.length === 1) {
+        const tools = Array.isArray(body.tools) ? body.tools : [];
+        const tool = tools.find(
+          (value) => value.function?.description === 'External MCP tool: plugin_fixture_ping',
+        );
+        if (!tool?.function?.name) throw Error('fixture_plugin_tool_missing');
+        callable = tool.function.name;
+      }
+      const call = callable !== undefined && modelBodies.length === 1;
       beforeModelReply?.();
       const chunk = {
         id: 'fixed',
@@ -204,7 +312,7 @@ async function fixture(
                       index: 0,
                       id: 'source-directory',
                       type: 'function',
-                      function: { name: 'list_mcp_sources', arguments: '{}' },
+                      function: { name: callable, arguments: '{}' },
                     },
                   ],
                 }
@@ -259,6 +367,16 @@ async function fixture(
         })
       : {
           async authorize(request) {
+            if (
+              managedPlugin &&
+              request.kind === 'tool' &&
+              request.definitionId.startsWith('mcp.mcp-')
+            )
+              return {
+                allowed: false,
+                revision: 'managed-plugin-test-ask',
+                approval: { request: { effects: ['external'] }, grants: ['approve_once'] },
+              };
             if (request.definitionId === 'mcp.source.connection' && sourcePermission !== 'allow')
               return sourcePermission === 'deny'
                 ? { allowed: false, revision: 'source-denied', reason: 'source_job_denied' }
@@ -282,6 +400,19 @@ async function fixture(
         snapshot: { mcp: { sources: selected.snapshot } } as unknown as Json,
         toolIds: ['mcp.connect', 'mcp.sources.list'],
         sources: selected.sources,
+        ...(managedPlugin
+          ? {
+              async readStepCapabilities(
+                input: Parameters<typeof lifecycle.readStepCapabilities>[0],
+              ) {
+                const dynamic = await lifecycle.readStepCapabilities(input);
+                return {
+                  ...dynamic,
+                  toolIds: ['mcp.connect', 'mcp.sources.list', ...dynamic.toolIds],
+                };
+              },
+            }
+          : {}),
       };
     },
   });
@@ -374,6 +505,25 @@ async function fixture(
     invoke,
     get lookups() {
       return lookups;
+    },
+    get dnsLookups() {
+      return dnsLookups;
+    },
+    pluginEndpoint,
+    pluginAuthorizationHeaders,
+    async runPluginModel(commandId: string) {
+      modelBodies.splice(0);
+      pluginModel = true;
+      await runtime.submitCommand({
+        expectedStoreId,
+        sessionId: 'a',
+        commandId,
+        subjectId: 'user',
+        request: { kind: 'run.start', content: 'Ping the managed plugin.' },
+      });
+    },
+    setPluginRevision(revision: string | null) {
+      pluginRevision = revision;
     },
     afterDns(value: () => void) {
       afterDns = value;
@@ -560,6 +710,358 @@ async function answer(
   });
   return card;
 }
+
+test('managed plugin uses original source decision and HTTPS connection, with no wire on denial or disable', async () => {
+  const f = await fixture(false, false, false, false, false, true);
+  const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
+  const metadata = async () => {
+    const facts = await f.query();
+    expect(JSON.stringify(facts)).not.toContain(f.pluginEndpoint);
+    return {
+      readSet: facts.readSet!,
+      server: (facts.items as Json[]).map(object).find(({ id }) => id === serverId),
+    };
+  };
+  try {
+    const initial = await metadata();
+    expect(initial.server).toMatchObject({
+      id: serverId,
+      admitted: false,
+      reason: 'mcp_project_approval_pending',
+    });
+    expect(f.wire).toEqual([]);
+    expect(f.dnsLookups).toBe(0);
+    for (const decision of ['rejected', 'approved'] as const) {
+      const facts = await metadata();
+      const pending = f.invoke(
+        'mcp.source.approve',
+        { serverId, expectedReadSet: facts.readSet },
+        `plugin-source-${decision}`,
+      );
+      const card = await answer(f, decision, () => {
+        expect(f.wire).toEqual([]);
+        expect(f.dnsLookups).toBe(0);
+        expect(f.lookups).toBe(0);
+      });
+      expect(card.request).toMatchObject({
+        managedPlugin: { pluginId: managedFixturePluginId, revision: managedActivation(1) },
+      });
+      expect(JSON.stringify(card.request)).not.toContain(f.pluginEndpoint);
+      expect((await pending).status).toBe('succeeded');
+      expect(f.wire).toEqual([]);
+      expect(f.dnsLookups).toBe(0);
+      if (decision === 'rejected') {
+        expect((await metadata()).server?.reason).toBe('mcp_project_approval_rejected');
+        expect(
+          (await f.invoke('mcp.connect', { serverId, key: 'rejected' }, 'plugin-connect-rejected'))
+            .status,
+        ).toBe('failed');
+        expect(f.wire).toEqual([]);
+        expect(f.dnsLookups).toBe(0);
+      }
+    }
+    const connected = await f.invoke(
+      'mcp.connect',
+      { serverId, key: 'approved' },
+      'plugin-connect-approved',
+    );
+    expect(connected.status).toBe('succeeded');
+    const countCalls = () => f.wire.filter((method) => method === 'tools/call').length;
+    expect(f.wire.filter((method) => method === 'initialize')).toHaveLength(1);
+    expect(f.pluginAuthorizationHeaders.every((value) => value === null)).toBe(true);
+    for (const decision of ['deny', 'approve', 'disable'] as const) {
+      const commandId = `plugin-tool-${decision}`;
+      await f.runPluginModel(commandId);
+      const card = await until(
+        async () =>
+          (
+            await f.store.listInteractions({
+              expectedStoreId: f.expectedStoreId,
+              sessionId: 'a',
+              state: 'pending',
+            })
+          ).interactions[0] ?? null,
+      );
+      expect(card.kind).toBe('approval');
+      expect(card.definitionId).toContain(serverId);
+      expect(countCalls()).toBe(decision === 'disable' ? 1 : 0);
+      if (decision === 'disable') f.setPluginRevision(null);
+      await f.runtime.answerInteraction({
+        expectedStoreId: f.expectedStoreId,
+        subjectId: 'user',
+        commandId: `answer-${commandId}`,
+        presentationSessionId: card.presentationSessionId,
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer:
+          decision === 'deny'
+            ? { kind: 'approval', decision: 'deny' }
+            : { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      await f.runtime.waitForCommand(commandId, { timeoutMs: 5000 });
+      expect(countCalls()).toBe(decision === 'deny' ? 0 : 1);
+    }
+    const methods = [...f.wire];
+    const dns = f.dnsLookups;
+    f.setPluginRevision(null);
+    expect((await metadata()).server).toBeUndefined();
+    expect(
+      (await f.invoke('mcp.connect', { serverId, key: 'disabled' }, 'plugin-connect-disabled'))
+        .status,
+    ).toBe('failed');
+    f.setPluginRevision(managedActivation(2));
+    expect((await metadata()).server).toMatchObject({
+      id: serverId,
+      admitted: false,
+      reason: 'mcp_project_approval_pending',
+    });
+    expect(
+      (await f.invoke('mcp.connect', { serverId, key: 'reenabled' }, 'plugin-connect-reenabled'))
+        .status,
+    ).toBe('failed');
+    expect(f.wire).toEqual(methods);
+    expect(f.dnsLookups).toBe(dns);
+    expect(existsSync(f.userPath)).toBe(false);
+    expect(existsSync(f.projectPath)).toBe(false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('default native management offers implicitly enabled managed MCP only within explicit selection ceilings', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-managed-mcp-management-')));
+  const workspace = join(root, 'workspace');
+  mkdirSync(workspace);
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
+  privateDirectory(profile.profilePath);
+  const configPath = join(profile.profilePath, 'config.jsonc');
+  const workspaceConfigPath = join(workspace, 'kite-agent.jsonc');
+  const tls = managedPluginCertificate(root);
+  const wire: string[] = [];
+  const remote = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    tls,
+    async fetch(request) {
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const rpc = (await request.json()) as { id?: number; method: string };
+      if (rpc.id === undefined) return new Response(null, { status: 202 });
+      wire.push(rpc.method);
+      return Response.json({
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result:
+          rpc.method === 'initialize'
+            ? {
+                protocolVersion: '2024-11-05',
+                serverInfo: { name: 'owned', version: '1' },
+                capabilities: { tools: {} },
+              }
+            : { tools: [] },
+      });
+    },
+  });
+  const config = {
+    modelId: 'local',
+    models: [
+      {
+        id: 'local',
+        provider: 'compatible',
+        model: 'local',
+        baseURL: 'http://127.0.0.1:9/v1',
+        credentialRef: 'credential:12345678-1234-1234-1234-123456789abc',
+      },
+    ],
+  };
+  let service: Awaited<ReturnType<typeof startService>> | undefined;
+  try {
+    const installed = createAgentPluginStore(profile.profilePath).install(
+      {
+        source: 'example/managed-mcp',
+        revision: '2'.repeat(40),
+        files: new Map([
+          [
+            'plugin.json',
+            Buffer.from(
+              JSON.stringify({
+                $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+                name: 'managed-mcp',
+              }),
+            ),
+          ],
+          [
+            'mcp.json',
+            Buffer.from(
+              JSON.stringify({
+                $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+                mcpServers: {
+                  managed: {
+                    type: 'streamable-http',
+                    url: `https://owned.fixture.invalid:${remote.port}/mcp`,
+                  },
+                },
+              }),
+            ),
+          ],
+        ]),
+      },
+      'w',
+    );
+    const serverId = managedPluginMcpServerId(installed.id, 'managed');
+    writeFileSync(configPath, JSON.stringify(config));
+    const host = createDefaultProcessConfiguration({
+      userConfigurationPath: configPath,
+      profile,
+      observerSubjectId: 'user',
+      credentialBackend: createTemporaryCredentialBackend(),
+      mcpSources: {
+        http: {
+          allowLoopbackForTests: true,
+          trustedTestCertificate: tls.cert,
+          resolveAddresses: async () => [{ address: '127.0.0.1', family: 4 }],
+        },
+      },
+    });
+    const store = await openSqliteStore(profile);
+    const expectedStoreId = (await store.getMetadata()).storeId;
+    const runtime = createRuntime({
+      store,
+      artifacts: createArtifactStore({ profile, store }),
+      permissions: host.permissions!,
+      extensions: host.extensions,
+      supportsExtensionInputs: host.supportsExtensionInputs,
+      resolveRunConfiguration: host.resolveRunConfiguration,
+      resolveRecoveryRunConfiguration: host.resolveRecoveryRunConfiguration,
+    });
+    host.permissionManagement?.(runtime);
+    const serverProfile = {
+      dataRoot: profile.dataRoot,
+      name: profile.profile,
+      accessKey: profile.profileAccessKey,
+    };
+    service = await startService({
+      runtime,
+      profile: serverProfile,
+      buildId: 'managed-mcp-management',
+      subjectId: 'user',
+    });
+    const client = createClient({
+      endpoint: service.endpoint,
+      token: service.bootstrap.token,
+      bootstrap: service.bootstrap,
+      expected: {
+        profile: serverProfile,
+        apiMajor: 1,
+        requiredCapabilities: ['commands', 'interactions', 'extension_queries'],
+      },
+    });
+    await client.connect();
+    await client.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'owned',
+      rootUri: pathToFileURL(workspace).href,
+    });
+    await client.createSession({
+      expectedStoreId,
+      commandId: 'create',
+      sessionId: 's',
+      workspaceId: 'w',
+      title: 'managed MCP',
+    });
+    await initializeLivePermissionFixture({
+      runtime,
+      profile,
+      expectedStoreId,
+      subjectId: 'user',
+      sessionId: 's',
+      workspaceId: 'w',
+      mode: 'full',
+      trusted: true,
+    });
+    const sources = async () =>
+      decodeMcpSourcesPage(
+        await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.sources', {}),
+      );
+    const pending = await sources();
+    expect(pending.items.find(({ id }) => id === serverId)?.reason).toBe(
+      'mcp_project_approval_pending',
+    );
+    await client.invokeExtension('s', {
+      kind: 'extension.invoke',
+      expectedStoreId,
+      commandId: 'approve',
+      extensionId: 'builtin.mcp.sources',
+      actionId: 'mcp.source.approve',
+      definitionVersion: '1',
+      input: { serverId, expectedReadSet: pending.readSet! as unknown as Json },
+    });
+    const card = await until(
+      async () =>
+        (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
+          .interactions[0] ?? null,
+    );
+    expect(wire).toEqual([]);
+    await runtime.answerInteraction({
+      expectedStoreId,
+      subjectId: 'user',
+      commandId: 'approval-answer',
+      presentationSessionId: card.presentationSessionId,
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'question', answers: { decision: 'approved' } },
+    });
+    await runtime.waitForCommand('approve', { timeoutMs: 5000 });
+    const saved = decodeMcpSourceResult(
+      await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.source.result', {
+        commandId: 'approve',
+      }),
+    );
+    expect(saved).toMatchObject({ phase: 'saved', decision: 'approved', serverId });
+    for (const [user, project, available] of [
+      [config, null, true],
+      [{ ...config, mcp: [] }, null, false],
+      [config, { mcp: [] }, false],
+      [config, { mcp: [{ id: serverId }] }, true],
+    ] as const) {
+      writeFileSync(configPath, JSON.stringify(user));
+      if (project) writeFileSync(workspaceConfigPath, JSON.stringify(project));
+      else rmSync(workspaceConfigPath, { force: true });
+      const state = decodeMcpManagementSnapshot(
+        await client.queryExtension('s', 'builtin.mcp.management', 'mcp.servers', {}),
+      );
+      expect(state.items.find(({ id }) => id === serverId)).toMatchObject({
+        admitted: true,
+        selected: available,
+        available,
+        reason: available ? null : 'mcp_server_not_selected',
+      });
+    }
+    expect(wire).toEqual([]);
+    rmSync(workspaceConfigPath, { force: true });
+    await client.invokeExtension('s', {
+      kind: 'extension.invoke',
+      expectedStoreId,
+      commandId: 'connect',
+      extensionId: 'builtin.mcp',
+      actionId: 'mcp.connect',
+      definitionVersion: '1',
+      input: { serverId, key: 'default-managed-source' },
+    });
+    await runtime.waitForCommand('connect', { timeoutMs: 5000 });
+    expect(
+      (await store.listExecutions('s')).find((row) => row.originCommandId === 'connect')?.status,
+    ).toBe('succeeded');
+    expect(wire).toEqual(['initialize', 'tools/list']);
+  } finally {
+    try {
+      await service?.close();
+    } finally {
+      remote.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}, 30000);
 
 test('actual reject and source drift after accepted approval are independent zero-wire outcomes', async () => {
   for (const mode of ['rejected', 'drift']) {

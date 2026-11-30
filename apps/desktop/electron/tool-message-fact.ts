@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
 import { ClientError, type Execution, type Message, type Run } from '@kite-ai/client';
+import {
+  nativeMcpLoginFailureCopy,
+  nativeMcpToolLoginReceipt,
+} from '../src/native-mcp-auth-status';
 import { desktopShell, desktopShellFailure } from '../src/native-shell-receipt';
 import {
   type NativeShellInput,
@@ -675,6 +679,36 @@ export function nativeToolMessageFact({
     details.leaderExecutionId !== execution.id &&
     typeof details.digest === 'string' &&
     /^[a-f0-9]{64}$/.test(details.digest);
+  const mcpSearch =
+    execution.definitionId === 'mcp.tools.search' &&
+    execution.definitionVersion === '1' &&
+    details?.source === 'frozen_selected_mcp_catalogue' &&
+    Array.isArray(details.items)
+      ? {
+          items: details.items.slice(0, 50).flatMap((value) => {
+            const item = object(value);
+            const name = typeof item?.remoteName === 'string' ? item.remoteName.trim() : '';
+            const server = typeof item?.serverName === 'string' ? item.serverName.trim() : '';
+            if (!name || !server) return [];
+            const description =
+              typeof item?.description === 'string'
+                ? item.description.trim().replace(/\s+/gu, ' ').slice(0, 300)
+                : '';
+            return [
+              {
+                name: name.slice(0, 128),
+                server: server.slice(0, 128),
+                ...(description && description !== `External MCP tool: ${name}`
+                  ? { description }
+                  : {}),
+              },
+            ];
+          }),
+          incomplete: details.complete === false || details.items.length > 50,
+        }
+      : undefined;
+  const mcpLogin = nativeMcpToolLoginReceipt(execution, result.content, details);
+  const mcpLoginFailure = nativeMcpLoginFailureCopy(mcpLogin, details);
   const worktreeIssue = worktreeFailure(execution, run, details);
   const configuration = object(run?.configuration);
   const registered = Array.isArray(configuration?.tools)
@@ -968,12 +1002,15 @@ export function nativeToolMessageFact({
     ...reinspection,
     ...(decisionRefresh ? { decisionRefresh } : {}),
     ...(fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
+    ...(mcpLogin ? { mcpLogin } : {}),
+    ...(mcpLoginFailure ? { mcpLoginFailure } : {}),
     ...(fileMissing ? { fileMissing: true } : {}),
     ...(fileCreated ? { fileCreated: true } : {}),
     ...(agentMessageAccepted ? { agentMessageAccepted: true } : {}),
     ...(agentWait ? { agentWait } : {}),
     ...(webBatch ? { webFetchBatch: webBatch } : {}),
     ...(mcpConnected ? { mcpConnection: mcpConnected } : {}),
+    ...(mcpSearch ? { mcpSearch } : {}),
     target: planReadTarget ?? requestTarget,
     ...(expectedTarget !== undefined && requestTarget === undefined ? { inputPending: true } : {}),
     ...(shell ? { shellInput: shell } : {}),

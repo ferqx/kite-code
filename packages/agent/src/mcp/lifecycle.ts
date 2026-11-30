@@ -201,6 +201,8 @@ export interface McpScopedSourceResolution {
   /** Same selected snapshot identity only; never a bootstrap permit. */
   snapshotDigest?: string;
   transportPort: McpLifecycleTransportPort;
+  /** Local presentation evidence only. Never participates in connection admission. */
+  observeOpening?(): (result: 'ready' | 'failed' | 'cancelled') => void;
   /** Synchronous original-source check at the final local wire boundary. */
   assertFresh(options: { signal: AbortSignal }): void;
   /** Separate source observation for the original, already dispatched Tool response. */
@@ -732,6 +734,14 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       starting.delete(context.executionId);
       admission.ticket.newEntry = entry;
       live.set(scopeId, entry);
+      let observeOpening: ((result: 'ready' | 'failed' | 'cancelled') => void) | undefined;
+      const publishOpening = (result: 'ready' | 'failed' | 'cancelled') => {
+        try {
+          observeOpening?.(result);
+        } catch {
+          /* Presentation cannot affect the owned Job. */
+        }
+      };
       let openingAttempted = false;
       try {
         context.signal.throwIfAborted();
@@ -787,6 +797,11 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
             if (admission.ticket.newEntry !== entry)
               throw new McpAdapterError('mcp_holder_changed');
             openingAttempted = true;
+            try {
+              observeOpening = source?.observeOpening?.();
+            } catch {
+              /* Optional presentation only. */
+            }
             entry.transport = await jobPort.open(
               Object.freeze({
                 serverId: server.id,
@@ -825,6 +840,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         context.signal.throwIfAborted();
         if (closed || entry.stopRequested || entry.terminal)
           throw new McpAdapterError('mcp_connection_unavailable');
+        publishOpening('ready');
         entry.ready.resolve();
         return {
           reference: {
@@ -836,6 +852,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         };
       } catch (error) {
         entry.failureCode = error instanceof McpAdapterError ? error.code : 'mcp_connection_failed';
+        publishOpening(context.signal.aborted || entry.stopRequested ? 'cancelled' : 'failed');
         entry.ready.reject(new McpAdapterError(entry.failureCode));
         if (source && !openingAttempted) {
           // This local source fence ran before the owned port was ever invoked. No handle exists.

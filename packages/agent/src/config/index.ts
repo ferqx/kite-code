@@ -18,7 +18,7 @@ export {
   repairConfigurationFile,
   updateConfigurationFile,
 } from './files';
-export { type McpSourceEntry, validateMcpSourceEntry } from './mcp-entry';
+export { type McpSourceEntry, managedPluginMcpServerId, validateMcpSourceEntry } from './mcp-entry';
 export {
   type McpRegistry,
   type McpSelectionReadSet,
@@ -28,6 +28,7 @@ export {
 } from './mcp-selection';
 export {
   deriveMcpSourceReadSet,
+  type ManagedPluginMcpSource,
   type McpPrivateSourceEntry,
   type McpSourceApproval,
   type McpSourceBinding,

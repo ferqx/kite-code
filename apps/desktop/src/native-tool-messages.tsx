@@ -8,6 +8,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { NativeDisplayCache } from './native-display-cache';
+import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
 import { nativeReadDeadline } from './native-read-deadline';
 import { desktopShell } from './native-shell-receipt';
 import type {
@@ -87,6 +88,7 @@ const hiddenMcpTargets = new Set([
   'mcp.prompts.list',
   'mcp.prompts.get',
 ]);
+
 
 /** Names follow stable IDs; structured presentation still requires a supported version. */
 export function desktopToolPresentation(
@@ -380,6 +382,30 @@ export function authorizationApproval(
   };
 }
 
+function mcpPlainTextResult(text: string): string | undefined {
+  if (!text.startsWith('[') || text.length > 256 * 1024) return;
+  try {
+    const blocks: unknown = JSON.parse(text);
+    if (!Array.isArray(blocks) || !blocks.length) return;
+    if (
+      blocks.every(
+        (block) =>
+          block &&
+          typeof block === 'object' &&
+          Object.keys(block).every(
+            (key) => key === 'type' || key === 'text' || key === 'annotations' || key === '_meta',
+          ) &&
+          block.type === 'text' &&
+          typeof block.text === 'string',
+      )
+    )
+      return blocks.map((block) => block.text).join('\n\n') || undefined;
+  } catch {
+    // An unsupported result keeps its original representation.
+  }
+  return undefined;
+}
+
 export function desktopToolMessage(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion' | 'status' | 'target'> &
     Pick<
@@ -388,6 +414,9 @@ export function desktopToolMessage(
       | 'authorization'
       | 'decisionRefresh'
       | 'fileEditBatchRejectedMember'
+      | 'mcpLogin'
+      | 'mcpLoginFailure'
+      | 'mcpSearch'
       | 'fileMissing'
       | 'fileCreated'
       | 'images'
@@ -449,13 +478,21 @@ export function desktopToolMessage(
     (fact.status === 'succeeded' || fact.status === 'failed')
       ? fact.webFetchBatch
       : undefined;
+  const mcpSearchTool = fact.definitionId === 'mcp.tools.search' && fact.definitionVersion === '1';
+  const mcpOutput =
+    fact.status === 'succeeded' &&
+    /^mcp\.[A-Za-z0-9_-]{1,128}\.[a-f0-9]{32}$/.test(fact.definitionId)
+      ? mcpPlainTextResult(text)
+      : undefined;
   return {
     id,
     role: 'tool',
     text:
       planRead ||
       webFetchBatch ||
+      (mcpSearchTool && fact.mcpSearch) ||
       fact.fileEditBatchRejectedMember ||
+      fact.mcpLogin ||
       (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
         : (waitText ??
@@ -463,9 +500,12 @@ export function desktopToolMessage(
             ? '消息已提交'
             : shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text))
               ? ''
-              : text)),
+              : (mcpOutput ?? text))),
     ...(waitText ? { agentWait: true as const } : {}),
+    ...(fact.mcpLogin ? { mcpLogin: fact.mcpLogin } : {}),
+    ...(fact.mcpLoginFailure ? { mcpLoginFailure: fact.mcpLoginFailure } : {}),
     ...(webFetchBatch ? { webFetchBatch } : {}),
+    ...(mcpSearchTool && fact.mcpSearch ? { mcpSearch: fact.mcpSearch } : {}),
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
@@ -632,11 +672,16 @@ export function liveToolMessages(
             card.definitionVersion === execution.definitionVersion,
         ) ?? [];
       const approval = cards.find((card) => card.kind === 'approval');
+      const mcpLogin = !executionUnconfirmed
+        ? nativeMcpToolLoginLive(
+            execution,
+            selection.interactions ?? [],
+            selection.executions,
+            submittedInteractions,
+          )
+        : undefined;
       const question =
-        (execution.definitionId === 'ask_user' ||
-          (execution.definitionId === 'skills.register.github' &&
-            execution.definitionVersion === '1')) &&
-        cards.find((card) => card.kind === 'question');
+        execution.definitionId === 'ask_user' && cards.find((card) => card.kind === 'question');
       return {
         execution,
         message: {
@@ -666,6 +711,7 @@ export function liveToolMessages(
             execution.id,
           ),
           executionUnconfirmed,
+          ...(mcpLogin ? { mcpLogin } : {}),
           toolStopping: !executionUnconfirmed && execution.cancelRequestedAt !== null,
           ...(run
             ? {

@@ -1694,6 +1694,12 @@ export type TrajectoryEvidenceChunk = {
   authorizationEpoch: TrajectoryEvidenceChunk___schema0;
 };
 export type TrajectoryEvidenceClosed = { closed: true };
+export type PluginReadinessQuery = { storeId: string };
+export type PluginReadiness = {
+  storeId: string;
+  workspaceId: string;
+  readyServerIds: Array<string>;
+};
 export type SkillCatalogueQuery = {
   storeId: string;
   afterId?: string;

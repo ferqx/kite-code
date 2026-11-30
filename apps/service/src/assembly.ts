@@ -25,7 +25,11 @@ import {
   skillKnowledgeSourceId,
   type WorkingEnvironment,
 } from '@kite-ai/agent/sources';
-import type { InstalledUserSkill } from './installed-user-skills';
+import {
+  type InstalledUserSkill,
+  isManagedPluginSkillId,
+  type SealedPluginSkill,
+} from './installed-user-skills';
 import { createConfiguredSkillSource } from './skill-source';
 
 const fileIds = ['files.read', 'files.write', 'files.edit'];
@@ -40,6 +44,28 @@ function object(input: Json): JsonObject {
     throw new AgentError('skill_input_invalid');
   return input;
 }
+function recoverySkillCapabilities(saved: Json | undefined, skill: SealedPluginSkill): string[] {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !Array.isArray(saved.skills))
+    throw new AgentError('run_configuration_mismatch');
+  const matches = saved.skills.filter(
+    (row) => row && typeof row === 'object' && !Array.isArray(row) && row.id === skill.id,
+  );
+  const row = matches[0];
+  if (
+    matches.length !== 1 ||
+    !row ||
+    typeof row !== 'object' ||
+    Array.isArray(row) ||
+    row.version !== skill.digest ||
+    Object.keys(row).length !== 3 ||
+    !Array.isArray(row.requiredCapabilities) ||
+    row.requiredCapabilities.length > 64 ||
+    !row.requiredCapabilities.every((item) => typeof item === 'string' && item.length <= 512)
+  )
+    throw new AgentError('run_configuration_mismatch');
+  return row.requiredCapabilities as string[];
+}
+const bySkillId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : 1);
 
 async function skillContentAlreadyVisible(
   context: ToolContext,
@@ -87,6 +113,11 @@ export async function createWorkspaceAssembly(options: {
   /** Trusted parent binding fence: exact configured IDs, never name selectors. */
   inheritedSkillIds?: readonly string[];
   inheritedInstalledSkills?: ReadonlyMap<string, string>;
+  /** Original Runtime facts only. A missing managed pin stays in the proof, not the catalogue. */
+  recoveredPluginSkills?: {
+    readonly pins: readonly SealedPluginSkill[];
+    readonly actualCapabilities: Json | undefined;
+  };
   knownToolIds?: readonly string[];
   allowedCapabilities?: readonly string[];
   /** One trusted global builtin.files registration; this assembly keeps only its selection/facts. */
@@ -169,9 +200,30 @@ export async function createWorkspaceAssembly(options: {
       if (unavailable) throw new AgentError(unavailable.reason ?? 'skill_not_discovered');
     };
     const selected = new Set<string>();
+    const unavailablePluginPins: SealedPluginSkill[] = [];
+    const recoveryPins = new Map(options.recoveredPluginSkills?.pins.map((pin) => [pin.id, pin]));
     if (options.inheritedSkillIds !== undefined) {
       for (const id of options.inheritedSkillIds) {
         const matches = initial.entries.filter((entry) => (configuredId(entry) ?? entry.id) === id);
+        const pin = recoveryPins.get(id);
+        if (pin) {
+          const exact = matches.length === 1 ? matches[0] : undefined;
+          const installed = exact && skillSource.installedBinding(exact);
+          if (
+            !isManagedPluginSkillId(id) ||
+            options.inheritedInstalledSkills?.get(id) !== pin.digest
+          )
+            throw new AgentError('run_configuration_mismatch');
+          if (
+            !exact ||
+            !installed?.plugin ||
+            (installed.pluginSnapshotPath ?? installed.path) !== pin.path ||
+            exact.version !== pin.digest
+          ) {
+            unavailablePluginPins.push(pin);
+            continue;
+          }
+        }
         if (matches.length !== 1) {
           // Automatically discovered parent skills are optional after the child's
           // capability ceiling narrows. Explicit requirements and bad IDs still fail.
@@ -200,8 +252,24 @@ export async function createWorkspaceAssembly(options: {
       }
     } else if (options.selectedSkills !== undefined)
       for (const selector of options.selectedSkills) {
+        const exact = initial.states.find((entry) => entry.id === selector);
+        if (isManagedPluginSkillId(selector)) {
+          // A stale Desktop selection can outlive its on-disk package.
+          // This namespace is never interpreted as a display-name selector.
+          if (!exact) continue;
+          if (
+            exact.state === 'unavailable' &&
+            exact.reason !== 'skill_capability_missing' &&
+            options.installedUserSkills?.some((skill) => skill.plugin && skill.id === selector)
+          )
+            continue;
+        }
         const states = initial.states.filter(
-          (entry) => entry.id === selector || entry.name === selector,
+          (entry) =>
+            entry.id === selector ||
+            (!isManagedPluginSkillId(selector) &&
+              entry.name === selector &&
+              (!exact || !isManagedPluginSkillId(entry.id))),
         );
         if (!states.length) throw new AgentError('skill_not_discovered');
         if (states.length !== 1) throw new AgentError('skill_selection_ambiguous');
@@ -221,18 +289,27 @@ export async function createWorkspaceAssembly(options: {
       version: entry.version,
     }));
     const selectedIds = new Set(selectedBindings.map((entry) => entry.id));
+    const managedSelectedIds = new Set(
+      selectedBindings.flatMap((entry) => (entry.installed?.plugin ? [entry.id] : [])),
+    );
     const allowed = [...(options.allowedCapabilities ?? [])].filter((id) =>
       selectedToolIds.includes(id),
     );
     async function catalogue(targetId?: string) {
       const current = await skillSource.list();
+      const unavailable = new Set<string>();
       for (const row of current.states) {
         if (
           (targetId === undefined || row.id === targetId) &&
           selectedIds.has(row.id) &&
           row.state !== 'available'
-        )
+        ) {
+          if (targetId === undefined && managedSelectedIds.has(row.id)) {
+            unavailable.add(row.id);
+            continue;
+          }
           throw new AgentError(row.reason ?? 'skill_not_discovered');
+        }
       }
       for (const original of selectedBindings) {
         if (targetId !== undefined && original.id !== targetId) continue;
@@ -242,11 +319,16 @@ export async function createWorkspaceAssembly(options: {
           entry.id !== original.sourceId ||
           (original.installed &&
             (!skillSource.installedBinding(entry) || entry.version !== original.version))
-        )
+        ) {
+          if (targetId === undefined && managedSelectedIds.has(original.id)) {
+            unavailable.add(original.id);
+            continue;
+          }
           throw new AgentError('skill_version_changed');
+        }
       }
       return current.entries
-        .filter((entry) => selected.has(entry.id))
+        .filter((entry) => selected.has(entry.id) && !unavailable.has(configuredId(entry)))
         .map((entry) => ({
           ...entry,
           id: configuredId(entry) ?? entry.id,
@@ -431,11 +513,43 @@ export async function createWorkspaceAssembly(options: {
       if (!requests.length) return result;
       const current = await catalogue();
       const bodies = new Map<string, Awaited<ReturnType<typeof body>>>();
+      async function optionalManagedRead<T>(id: string, read: () => Promise<T>) {
+        try {
+          return await read();
+        } catch (error) {
+          // Passive context is allowed to omit lost plugin knowledge; explicit
+          // tool calls and cleanup failures still return their original errors.
+          if (
+            managedSelectedIds.has(id) &&
+            !(error instanceof KnowledgeReadCleanupError) &&
+            error &&
+            typeof error === 'object' &&
+            [
+              'skill_not_discovered',
+              'skill_unavailable',
+              'skill_version_changed',
+              'skill_resource_not_declared',
+              'skill_path_changed',
+              'skill_path_denied',
+              'skill_resource_denied',
+              'skill_text_invalid',
+              'skill_text_limit',
+              'ENOENT',
+              'ENOTDIR',
+              'ELOOP',
+              'EACCES',
+              'EPERM',
+            ].includes(String((error as { code?: unknown }).code))
+          )
+            return undefined;
+          throw error;
+        }
+      }
       const checkpointBody = async (id: string) => {
         const existing = bodies.get(id);
         if (existing) return existing;
-        const value = await body(id, undefined, current);
-        bodies.set(id, value);
+        const value = await optionalManagedRead(id, () => body(id, undefined, current));
+        if (value) bodies.set(id, value);
         return value;
       };
       const summaries = current.map(({ id, version, name, description, requiredCapabilities }) => ({
@@ -484,11 +598,13 @@ export async function createWorkspaceAssembly(options: {
         }
         if (read.path !== undefined) {
           const skill = await checkpointBody(read.skillId);
-          if (!skill.resources.some(({ path }) => path === read.path)) continue;
+          if (!skill?.resources.some(({ path }) => path === read.path)) continue;
           const sourceId = skillKnowledgeSourceId(read.skillId, read.path);
-          if (read.catalogueDigest === undefined) {
-            const resource = await readResource(skill, read.path);
-            if (resource.version !== read.version) continue;
+          if (read.catalogueDigest === undefined || managedSelectedIds.has(read.skillId)) {
+            const resource = await optionalManagedRead(read.skillId, () =>
+              readResource(skill, read.path!),
+            );
+            if (!resource || resource.version !== read.version) continue;
             legacyResources.set(sourceId, resource);
           }
           resources.set(sourceId, { skillId: read.skillId, path: read.path });
@@ -499,7 +615,7 @@ export async function createWorkspaceAssembly(options: {
         const sourceId = skillKnowledgeSourceId(id);
         if (selection?.skillBodyIds && !selection.skillBodyIds.has(sourceId)) continue;
         const selected = await checkpointBody(id);
-        result.push(source(sourceId, 'skill', selected.body));
+        if (selected) result.push(source(sourceId, 'skill', selected.body));
       }
       const resourceIds = new Set([
         ...(selection?.skillResourceIds ?? []),
@@ -512,8 +628,11 @@ export async function createWorkspaceAssembly(options: {
         const covered = selection && !selection.skillResourceIds.has(sourceId);
         if (covered && coveredTokens === 0) break;
         const skill = await checkpointBody(selected.skillId);
+        if (!skill) continue;
         const resource =
-          legacyResources.get(sourceId) ?? (await readResource(skill, selected.path));
+          legacyResources.get(sourceId) ??
+          (await optionalManagedRead(selected.skillId, () => readResource(skill, selected.path)));
+        if (!resource) continue;
         if (covered) {
           const cost = estimateModelContext({
             messages: [
@@ -545,6 +664,7 @@ export async function createWorkspaceAssembly(options: {
     if (
       configured.length ||
       selectedEntries.length ||
+      unavailablePluginPins.length ||
       selectedToolIds.some((id) => skillIds.includes(id))
     ) {
       tools.forEach(registerSkillReadTool);
@@ -585,11 +705,21 @@ export async function createWorkspaceAssembly(options: {
               })) ?? [],
         ),
       ],
-      skills: selectedEntries.map((entry) => ({
-        id: configuredId(entry) ?? entry.id,
-        version: entry.version,
-        requiredCapabilities: entry.requiredCapabilities,
-      })),
+      skills: [
+        ...selectedEntries.map((entry) => ({
+          id: configuredId(entry) ?? entry.id,
+          version: entry.version,
+          requiredCapabilities: entry.requiredCapabilities,
+        })),
+        ...unavailablePluginPins.map((pin) => ({
+          id: pin.id,
+          version: pin.digest,
+          requiredCapabilities: recoverySkillCapabilities(
+            options.recoveredPluginSkills?.actualCapabilities,
+            pin,
+          ),
+        })),
+      ].sort(bySkillId),
       allowedCapabilities: allowed,
     };
     const projectSkillBindings = selectedEntries.flatMap((entry) => {
@@ -614,11 +744,28 @@ export async function createWorkspaceAssembly(options: {
         ...configured
           .filter((entry) => selectedIds.has(String(entry.id)))
           .map((entry): NamedConfiguration => ({ ...entry, id: String(entry.id) })),
-        ...selectedBindings.flatMap(({ id, installed, version }): NamedConfiguration[] =>
-          installed
-            ? [{ id, path: installed.path, digest: version, options: { installedUserSkill: true } }]
-            : [],
-        ),
+        ...[
+          ...selectedBindings.flatMap(({ id, installed, version }): NamedConfiguration[] =>
+            installed
+              ? [
+                  {
+                    id,
+                    path: installed.pluginSnapshotPath ?? installed.path,
+                    digest: version,
+                    options: installed.plugin
+                      ? { managedPluginSkill: true }
+                      : { installedUserSkill: true },
+                  },
+                ]
+              : [],
+          ),
+          ...unavailablePluginPins.map(({ id, path, digest }) => ({
+            id,
+            path,
+            digest,
+            options: { managedPluginSkill: true },
+          })),
+        ].sort(bySkillId),
       ],
       dispose,
       projectSkillBindings,

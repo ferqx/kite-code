@@ -700,7 +700,7 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 开发 TUI 的 `/rewind` 现在通过有限 `TuiFileRecoveryPort` 读取实际 Files 恢复点、预览与原两 leg，支持仅会话/仅代码/两者；它不持 profile、文件或热 POST permit。普通审批、已确认 Code 后的明确 Fork 继续、unknown 原 GET 与关闭/切会话的迟到隔离见 [TUI owner](src/tui/README.md)。实际编译 PTY、强杀与丢回执证据归 [CLI host owner](../../apps/cli/README.md#files-三范围恢复-caller)，不据此宣称正式旧入口、Native 或所有平台已完成切换。
 
 
-[MCP Source Review](src/mcp-source-review.tsx)只接受准确来源批准或既有opaque Ref binding的问题：闭合原schema/choices/read-set与安全身份，显示完整原请求，提交准确decision。非法或未来Source request保只读，不退化为任意JSON答复；同定义产生的普通approval仍保独立Approve once，不能因definitionId被误当Source question。[实际DOM测试](test/mcp-source-review.test.tsx)核Source答复和普通审批分离；正式Native窗口与Main再次核原答案的证据归[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)。
+[MCP Source Review](src/mcp-source-review.tsx)只接受准确来源批准或既有opaque Ref binding的问题：闭合原schema/choices/read-set与安全身份，提交准确decision。普通来源与凭据继续显示原请求；Agent Plugins 管理的来源仅展示名称和简短决定，当前问题的 Workspace 根、包身份、启用代次及来源摘要验证完成前禁用按钮，不显示底层 JSON。非法或未来Source request保只读，不退化为任意JSON答复；同定义产生的普通approval仍保独立Approve once，不能因definitionId被误当Source question。[实际DOM测试](test/mcp-source-review.test.tsx)核Source答复和普通审批分离；正式Native窗口与Main再次核原答案的证据归[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)。
 
 
 [completeRunReplies](src/run-reply-copy.ts)是两个正式宿主共用的纯回复资格与正文投影；宿主交准确原 Run、完整已读 Message 和当前 verified full-content callback。它以准确 completed／inactive 及完整最终回复核资格；Web 使用 `copyScope=run` 按严格 Decimal64 顺序合并同 Session／同 Run 的未封存助手正文，以空行连接。Native 显式 `copyScope=final` 保桌面手册只复制完整最终回复、不含同轮工具前说明的合同。两者均不加入 Tool 参数、结果、reasoning、其他 Run 或子消息；各自复制范围内非零 body-backed 段均须由宿主当前 reader 提供完整正文，缺失／不完整／未来格式不拿预览补齐。该 leaf 没有 I/O、cache、剪贴板或新 authority；[纯契约](test/run-reply-copy.test.ts)与两个宿主的实际消费分别证明选择和读取边界。
@@ -828,3 +828,5 @@ Trace 沿原提交身份显示首条输入的「正在创建会话…」和创�
 [WebSearchSources](src/desktop/WebSearchSources.tsx) 区分检索来源与正文引用，不把检索过的页面当成答案引用。宿主只能在原执行的完整已验证正文上装饰链接：按原文本块的显式 UTF-16 起点核对 SHA-256、边界和 Markdown 文本节点。锚点缺失、文本不符、跨标记或协议不兼容时保留普通来源链接，不改写 Markdown。不加载远端图片或解释来源标题里的 HTML。[引用回归](test/isolated/desktop-web-search-citations.test.tsx) 覆盖中文、emoji、多块、危险链接和改写降级。
 
 站点图标来自本次应用运行中同一会话手动打开的 HTTPS 页面所内嵌的 PNG；缺失时显示地球，不为图标访问网站。普通网页搜索的工具行复用同一来源列表。宿主确认执行身份后用 `receiptDetails` 提供展开内容，不渲染原始传输文本；展开时来源标题按自然宽度排列，不显示序号；域名和已有摘要通过“来源详情”查看，较多来源可以继续展开。普通搜索使用自己的单个折叠行，混合工具轨迹保留分组。工具来源不成为模型正文的引用。
+
+原生 Desktop 可通过 [SessionPage](src/desktop/SessionPage.tsx) 注入插件中心和侧栏动作。共享 UI 负责导航、布局和隐藏会话输入区；插件目录和管理授权仍由 Desktop 宿主负责。

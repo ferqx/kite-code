@@ -151,6 +151,7 @@ function useNavigationCallbacks(
         committed.current.props.actions.lookupSessionMutation?.(id),
       workbench: () => committed.current.props.actions.workbench?.(),
       scheduledTasks: () => committed.current.props.actions.scheduledTasks?.(),
+      plugins: () => committed.current.props.actions.plugins?.(),
       settings: () => committed.current.props.actions.settings?.(),
       connection: () => committed.current.props.actions.connection?.run(),
       openFile: (path: string) => committed.current.props.actions.openFile?.(path),
@@ -170,6 +171,7 @@ function useNavigationCallbacks(
   const { sessionMutationBusy, sessionLookupBusy, sessionMutationResults } = props.actions;
   const workbench = !!props.actions.workbench;
   const scheduledTasks = !!props.actions.scheduledTasks;
+  const plugins = !!props.actions.plugins;
   const settings = !!props.actions.settings;
   const openFile = !!props.actions.openFile;
   const connection = props.actions.connection?.label;
@@ -190,6 +192,7 @@ function useNavigationCallbacks(
       sessionMutationResults,
       workbench: workbench ? callbacks.workbench : undefined,
       scheduledTasks: scheduledTasks ? callbacks.scheduledTasks : undefined,
+      plugins: plugins ? callbacks.plugins : undefined,
       settings: settings ? callbacks.settings : undefined,
       openFile: openFile ? callbacks.openFile : undefined,
       connection:
@@ -211,6 +214,7 @@ function useNavigationCallbacks(
       sessionMutationResults,
       workbench,
       scheduledTasks,
+      plugins,
       settings,
       openFile,
       connection,
@@ -363,6 +367,7 @@ export interface SessionPageProps {
   newConversation?: NewConversationProps;
   workbench?: boolean;
   scheduledTasks?: ScheduledTasksProps;
+  pluginsPage?: ReactNode;
   writeClipboardText?: (text: string) => Promise<void>;
   childSessionIdsByTaskId?: ReadonlyMap<string, string>;
   onOpenChildSession?: (childSessionId: string) => void;
@@ -373,6 +378,7 @@ export function SessionPage(props: SessionPageProps) {
   const hasTabs =
     !props.workbench &&
     !props.scheduledTasks &&
+    !props.pluginsPage &&
     (props.workspaceTab !== undefined ||
       props.renderBrowser !== undefined ||
       props.fileChanges !== undefined ||
@@ -540,7 +546,8 @@ function SessionPageContent({
   const detailClose = useRef(props.detailPanel?.onClose);
   detailClose.current = props.detailPanel?.onClose;
   const workspaceDetails = !!props.workspaceTab || !!props.fileChangesContent;
-  const rightSidebarFormOpen = !!scheduledEditor && !!props.scheduledTasks && !hostDetailsOpen;
+  const rightSidebarFormOpen =
+    !!scheduledEditor && !!props.scheduledTasks && !props.pluginsPage && !hostDetailsOpen;
   const [scheduledEditorOverlay, setScheduledEditorOverlay] = useState(false);
   const tabsToggle = useRef<HTMLButtonElement>(null);
   const changesToggle = useRef<HTMLButtonElement>(null);
@@ -1399,14 +1406,17 @@ function SessionPageContent({
           sessionSearch={props.covered ? undefined : props.sessionSearch}
           searchTriggerHost={props.windowNavigationHosts?.search}
           selectedWorkspace={
-            !props.workbench && !props.scheduledTasks && !props.sidebarSelected
+            !props.workbench &&
+            !props.scheduledTasks &&
+            !props.pluginsPage &&
+            !props.sidebarSelected
               ? props.workspaces.find(
                   (workspace) => workspace.id === props.newConversation?.workspace,
                 )?.id
               : undefined
           }
           selected={
-            props.workbench || props.scheduledTasks
+            props.workbench || props.scheduledTasks || props.pluginsPage
               ? undefined
               : (props.sidebarSelected ?? (props.newConversation ? undefined : props.selected))
           }
@@ -1415,13 +1425,15 @@ function SessionPageContent({
           actions={navigation.actions}
           connectionLabel={props.connectionLabel}
           activePage={
-            props.scheduledTasks
-              ? 'scheduledTasks'
-              : props.workbench
-                ? 'workbench'
-                : props.newConversation && !props.sidebarSelected
-                  ? 'newConversation'
-                  : 'conversation'
+            props.pluginsPage
+              ? 'plugins'
+              : props.scheduledTasks
+                ? 'scheduledTasks'
+                : props.workbench
+                  ? 'workbench'
+                  : props.newConversation && !props.sidebarSelected
+                    ? 'newConversation'
+                    : 'conversation'
           }
           onExpand={navigation.onExpand}
           defaultExpanded={props.defaultExpanded}
@@ -1475,7 +1487,8 @@ function SessionPageContent({
   if (rightSidebarPanel && !props.detailPanel && !props.fileChangesContent)
     retainedRightSidebarPanel.current = rightSidebarPanel;
   else if (props.detailPanel || props.fileChangesContent) retainedRightSidebarPanel.current = null;
-  const historyVisible = !props.scheduledTasks && !props.workbench && !props.diagnosticView;
+  const historyVisible =
+    !props.scheduledTasks && !props.pluginsPage && !props.workbench && !props.diagnosticView;
   const visiblePresentationIdentity = historyVisible
     ? JSON.stringify([props.conversationCache?.scope, props.readingKey])
     : undefined;
@@ -1657,7 +1670,9 @@ function SessionPageContent({
           <div className="session-sidebar-toggle" data-open={!sidebarOpen ? 'true' : undefined} />
         )}
         <div className="breadcrumb">
-          {props.scheduledTasks ? (
+          {props.pluginsPage ? (
+            <strong>插件</strong>
+          ) : props.scheduledTasks ? (
             <strong>定时任务</strong>
           ) : props.workbench ? (
             <strong>工作台</strong>
@@ -1760,7 +1775,9 @@ function SessionPageContent({
   return (
     <div
       className={`kite-client shell ${sidebarOpen ? 'sidebar-visible' : ''}`}
-      data-native-scrollbars={!props.workbench && !props.scheduledTasks ? 'true' : undefined}
+      data-native-scrollbars={
+        !props.workbench && !props.scheduledTasks && !props.pluginsPage ? 'true' : undefined
+      }
       style={
         { '--right-sidebar-form-width': `${RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH}px` } as CSSProperties
       }
@@ -1917,33 +1934,34 @@ function SessionPageContent({
                         aria-busy={presentationPending || undefined}
                       >
                         {props.beforeConversation}
-                        {props.scheduledTasks ? (
-                          <ScheduledTasks
-                            {...props.scheduledTasks}
-                            onEditTask={(task, trigger) => {
-                              scheduledEditorToggle.current = trigger;
-                              detailsOpeningWidth.current = RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH;
-                              setScheduledEditor({
-                                generation: ++scheduledEditorGeneration.current,
-                                task,
-                              });
-                              expandDetails();
-                            }}
-                            onNewTask={(trigger) => {
-                              if (scheduledEditor && !scheduledEditor.task) return;
-                              scheduledEditorToggle.current = trigger;
-                              detailsOpeningWidth.current = RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH;
-                              setScheduledEditor({
-                                generation: ++scheduledEditorGeneration.current,
-                              });
-                              expandDetails();
-                            }}
-                          />
-                        ) : props.workbench ? (
-                          <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
-                        ) : (
-                          props.diagnosticView
-                        )}
+                        {props.pluginsPage ??
+                          (props.scheduledTasks ? (
+                            <ScheduledTasks
+                              {...props.scheduledTasks}
+                              onEditTask={(task, trigger) => {
+                                scheduledEditorToggle.current = trigger;
+                                detailsOpeningWidth.current = RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH;
+                                setScheduledEditor({
+                                  generation: ++scheduledEditorGeneration.current,
+                                  task,
+                                });
+                                expandDetails();
+                              }}
+                              onNewTask={(trigger) => {
+                                if (scheduledEditor && !scheduledEditor.task) return;
+                                scheduledEditorToggle.current = trigger;
+                                detailsOpeningWidth.current = RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH;
+                                setScheduledEditor({
+                                  generation: ++scheduledEditorGeneration.current,
+                                });
+                                expandDetails();
+                              }}
+                            />
+                          ) : props.workbench ? (
+                            <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
+                          ) : (
+                            props.diagnosticView
+                          ))}
                         <PrepareConversationLayout prepare={prepareConversationLayout} />
                         <section
                           className="history-panel"
@@ -1973,7 +1991,7 @@ function SessionPageContent({
                             </ConversationCache>
                           )}
                         </section>
-                        {!props.workbench && !props.scheduledTasks && (
+                        {!props.workbench && !props.scheduledTasks && !props.pluginsPage && (
                           <footer
                             ref={footerElement}
                             className="conversation-footer"
