@@ -22,9 +22,28 @@ export type WindowsNativeUIARequest = {
   creationTime: string;
   executablePath: string;
 } & (
-  | { action: 'snapshot' | 'quit' }
+  | {
+      action:
+        | 'snapshot'
+        | 'quit'
+        | 'selectFixedModel'
+        | 'closeFixedModelPicker'
+        | 'selectWorkspacePermission';
+    }
+  | { action: 'openWorkspacePermissionMenu'; name: '权限：自动审核'; match: 'exact' }
+  | {
+      action: 'openFixedModelPicker';
+      name: '模型：选择模型' | '选择模型，当前 未选择';
+      match: 'exact';
+    }
   | { action: 'clickByName'; name: string; match?: 'exact' | 'regex' }
-  | { action: 'fillByName'; name: string; match?: 'exact' | 'regex'; text: string }
+  | {
+      action: 'fillByName';
+      name: string;
+      match?: 'exact' | 'regex';
+      text: string;
+      inputMethod?: 'keyboard';
+    }
 );
 export interface WindowsNativeUIAResult {
   elements?: WindowsNativeUIAElement[];
@@ -33,6 +52,11 @@ export interface WindowsNativeUIAResult {
   element?: WindowsNativeUIAElement;
   filled?: string;
   quitRequested?: true;
+  optionInvoked?: true;
+  modelPickerActivated?: true;
+  modelPickerDismissed?: true;
+  workspacePermissionMenuActivated?: true;
+  workspacePermissionSelected?: true;
 }
 /** Absolute deadline, capped at the original 45s driver budget. No product is launched here. */
 export async function createWindowsNativeUIA(options: {

@@ -33,8 +33,8 @@ import { NativeFeaturedMcp, NativePluginCards } from './native-plugins-discovery
 import type { NativePluginSettingsRoute } from './native-settings-bridge';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
-import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
 import { NativeSkillsSettings } from './native-skills-settings';
+import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
 import type { NativeInstalledPlugin, NativePluginInspection } from './plugin-bridge';
 import './native-plugins-settings.css';
 

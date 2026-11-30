@@ -62,7 +62,12 @@ test('quality prepares Web exports without install scripts and retains every qua
     const installs = (job as { steps: { run?: string }[] }).steps
       .map((step) => step.run)
       .filter((command) => command?.startsWith('bun install'));
-    for (const install of installs) expect(install).toBe('bun install --frozen-lockfile');
+    for (const install of installs)
+      expect(install).toBe(
+        name === 'agent-loop'
+          ? 'bun install --frozen-lockfile --ignore-scripts'
+          : 'bun install --frozen-lockfile',
+      );
   }
 });
 
@@ -229,165 +234,69 @@ test('release source binding and three-platform matrix cannot silently shrink', 
   }
 });
 
-test('shared TUI caller tests run whole on every OS after the current build', () => {
-  const source = readFileSync(
-    resolve(import.meta.dir, '../../../.github/workflows/runtime-transport-qualification.yml'),
-    'utf8',
-  );
+test('shared non-TUI caller and recovery tests run whole on every OS after the current build', () => {
+  const path = '.github/workflows/runtime-transport-qualification.yml';
+  const source = readFileSync(resolve(import.meta.dir, '../../..', path), 'utf8');
   const command =
-    'bun test --parallel=1 --max-concurrency=1\n          apps/cli/test/file-recovery-pty.test.ts\n          apps/cli/test/isolated/tui-drafts-host.test.ts\n          apps/cli/test/isolated/file-recovery-argv.test.ts\n          apps/cli/test/isolated/tui-file-recovery.test.ts\n          apps/cli/test/isolated/tui-file-recovery-lost-replies.test.ts\n          apps/cli/test/isolated/tui-file-recovery-scopes.test.ts\n          apps/cli/test/isolated/tui-file-recovery-crash.test.ts\n          apps/cli/test/isolated/tui-recovery-host.test.ts\n          apps/cli/test/isolated/tui-preferences-host.test.ts\n          apps/cli/test/isolated/tui-mcp-connection-pty.test.ts\n          apps/cli/test/isolated/tui-composer-host.test.ts\n          apps/cli/test/isolated/tui-planning-host.test.ts\n          tests/isolated/unified-agent/extension-upgrade.test.ts';
+    'bun test --parallel=1 --max-concurrency=1\n          apps/cli/test/isolated/file-recovery-argv.test.ts\n          tests/isolated/unified-agent/extension-upgrade.test.ts';
+  const files = [
+    'apps/cli/test/file-candidate-windows-records.test.ts',
+    'apps/cli/test/isolated/file-candidate-windows-native.test.ts',
+    'apps/cli/test/isolated/cli-caller-host.test.ts',
+    'apps/cli/test/isolated/cli-caller-kinds.test.ts',
+    'apps/cli/test/isolated/cli-caller-library.test.ts',
+    'apps/service/test/isolated/run-resume.test.ts',
+    'apps/service/test/isolated/job-report-resume.test.ts',
+    'apps/service/test/isolated/job-reconcile.test.ts',
+    'apps/service/test/isolated/recovery-preparation-ownership.test.ts',
+  ];
+  const codes = (workflow: string) => {
+    const root = fixture();
+    put(root, 'scripts/release/prepare-windows-native-ci.ts', 'export {};');
+    put(root, path, workflow);
+    return checkUnifiedFormalConsumers(root).violations.map((v) => v.code);
+  };
+  const code = 'formal-ci-shared-caller-tests-missing';
+  expect(codes(source)).not.toContain(code);
   for (const mutate of [
-    (s: string) => s.replace('run: bun run build', 'run: bun run extra'),
-    (s: string) =>
-      s
-        .replace('      - run: bun run test:runtime:transport\n', '')
-        .replace(
-          '      - name: Complete MCP Tools caller',
-          '      - run: bun run test:runtime:transport\n      - name: Complete MCP Tools caller',
-        ),
-    (s: string) => s.replace(command, 'echo shared caller'),
-    (s: string) => {
-      const candidates =
-        '      - name: Complete Workspace file candidates and original draft completion\n        run: bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/tui-file-candidates-host.test.ts\n';
-      return s
-        .replace(candidates, '')
-        .replace(
-          '      - run: bun run test:runtime:transport\n',
-          `${candidates}      - run: bun run test:runtime:transport\n`,
-        );
-    },
-    ...[
-      'apps/cli/test/isolated/tui-mcp-tools-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-source-mutation-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-source-approval-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-reconnection-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-auth-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-cold-pty.test.ts',
-      'apps/cli/test/isolated/tui-skills-host.test.ts',
-      'apps/cli/test/isolated/tui-permissions-host.test.ts',
-      'apps/cli/test/isolated/tui-file-candidates-host.test.ts',
-      'apps/cli/test/file-candidate-windows-records.test.ts',
-      'apps/cli/test/isolated/file-candidate-windows-native.test.ts',
-      'apps/cli/test/isolated/tui-export-host.test.ts',
-      'apps/cli/test/isolated/tui-question-pty.test.ts',
-      'apps/cli/test/isolated/tui-caller-intents-host.test.ts',
-      'apps/cli/test/isolated/tui-caller-job-stop.test.ts',
-      'apps/cli/test/isolated/cli-caller-library.test.ts',
-      'apps/cli/test/isolated/cli-caller-host.test.ts',
-      'apps/cli/test/isolated/cli-caller-kinds.test.ts',
-      'apps/cli/test/isolated/caller-kind-crash.test.ts',
-      'apps/cli/test/isolated/tui-management-host.test.ts',
-      'apps/cli/test/isolated/tui-models-host.test.ts',
-      'apps/cli/test/isolated/tui-status-host.test.ts',
-      'apps/cli/test/isolated/tui-scrollback-pty.test.ts',
-      'apps/service/test/isolated/run-resume.test.ts',
-      'apps/service/test/isolated/job-report-resume.test.ts',
-      'apps/service/test/isolated/job-reconcile.test.ts',
-      'apps/service/test/isolated/recovery-preparation-ownership.test.ts',
-    ].flatMap((file) => {
+    (value: string) => value.replace('run: bun run build', 'run: bun run extra'),
+    (value: string) => value.replace('      - run: bun run test:runtime:transport\n', ''),
+    (value: string) => value.replace(command, 'echo shared caller'),
+    ...files.flatMap((file) => {
       const run = `run: bun test --parallel=1 --max-concurrency=1 ${file}`;
       return [
-        (s: string) => s.replace(run, 'run: echo MCP caller'),
-        (s: string) =>
-          s.replace(run, run.replace('bun test ', 'bun test --test-name-pattern=never-match ')),
-        (s: string) =>
+        (value: string) => value.replace(run, 'run: echo omitted'),
+        (value: string) =>
+          value.replace(run, run.replace('bun test ', 'bun test --test-name-pattern=never-match ')),
+        (value: string) =>
           file.endsWith('file-candidate-windows-native.test.ts')
-            ? s.replace(
+            ? value.replace(
                 `if: runner.os == 'Windows'\n        ${run}`,
                 `if: runner.os != 'Windows'\n        ${run}`,
               )
-            : s.replace(run, `if: runner.os != 'Windows'\n        ${run}`),
+            : value.replace(run, `if: runner.os != 'Windows'\n        ${run}`),
       ];
     }),
-    (s: string) =>
-      s
-        .replace(
-          'run: bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/tui-mcp-tools-pty.test.ts',
-          'run: bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/tui-mcp-tools-pty.test.ts apps/cli/test/isolated/tui-mcp-source-mutation-pty.test.ts',
-        )
-        .replace(
-          'run: bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/tui-mcp-source-mutation-pty.test.ts',
-          'run: echo combined caller',
-        ),
-    ...[
-      'apps/cli/test/isolated/tui-mcp-source-approval-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-reconnection-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-auth-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-pty.test.ts',
-      'apps/cli/test/isolated/tui-mcp-cold-pty.test.ts',
-      'apps/cli/test/isolated/tui-skills-host.test.ts',
-      'apps/cli/test/isolated/tui-permissions-host.test.ts',
-      'apps/cli/test/isolated/tui-file-candidates-host.test.ts',
-      'apps/cli/test/file-candidate-windows-records.test.ts',
-      'apps/cli/test/isolated/file-candidate-windows-native.test.ts',
-      'apps/cli/test/isolated/tui-export-host.test.ts',
-      'apps/cli/test/isolated/tui-question-pty.test.ts',
-      'apps/cli/test/isolated/tui-caller-intents-host.test.ts',
-      'apps/cli/test/isolated/tui-caller-job-stop.test.ts',
-      'apps/cli/test/isolated/cli-caller-library.test.ts',
-      'apps/cli/test/isolated/cli-caller-host.test.ts',
-      'apps/cli/test/isolated/cli-caller-kinds.test.ts',
-      'apps/cli/test/isolated/caller-kind-crash.test.ts',
-      'apps/cli/test/isolated/tui-management-host.test.ts',
-      'apps/cli/test/isolated/tui-models-host.test.ts',
-      'apps/cli/test/isolated/tui-status-host.test.ts',
-      'apps/cli/test/isolated/tui-scrollback-pty.test.ts',
-      'apps/service/test/isolated/run-resume.test.ts',
-      'apps/service/test/isolated/job-report-resume.test.ts',
-      'apps/service/test/isolated/job-reconcile.test.ts',
-      'apps/service/test/isolated/recovery-preparation-ownership.test.ts',
-    ].map(
-      (file) => (s: string) =>
-        s
-          .replace(
-            'run: bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/tui-mcp-tools-pty.test.ts',
-            `run: bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/tui-mcp-tools-pty.test.ts ${file}`,
-          )
-          .replace(
-            `run: bun test --parallel=1 --max-concurrency=1 ${file}`,
-            'run: echo combined caller',
-          ),
-    ),
-    (s: string) =>
-      s.replace(command, command.replace('bun test ', 'bun test --test-name-pattern=never-match ')),
-    (s: string) => s.replace('          apps/cli/test/isolated/file-recovery-argv.test.ts', ''),
-    ...[
-      'apps/cli/test/file-recovery-pty.test.ts',
-      'apps/cli/test/isolated/tui-file-recovery.test.ts',
-      'apps/cli/test/isolated/tui-file-recovery-lost-replies.test.ts',
-      'apps/cli/test/isolated/tui-file-recovery-scopes.test.ts',
-      'apps/cli/test/isolated/tui-file-recovery-crash.test.ts',
-      'apps/cli/test/isolated/tui-recovery-host.test.ts',
-      'apps/cli/test/isolated/tui-preferences-host.test.ts',
-      'apps/cli/test/isolated/tui-mcp-connection-pty.test.ts',
-      'apps/cli/test/isolated/tui-composer-host.test.ts',
-      'apps/cli/test/isolated/tui-planning-host.test.ts',
-    ].map((file) => (s: string) => s.replace(`          ${file}`, '')),
-    (s: string) =>
-      s.replace('          tests/isolated/unified-agent/extension-upgrade.test.ts', ''),
-    (s: string) =>
-      s.replace(
-        '      - name: Shared TUI drafts',
-        '      - if: false\n        name: Shared TUI drafts',
+    (value: string) =>
+      value.replace('          apps/cli/test/isolated/file-recovery-argv.test.ts', ''),
+    (value: string) =>
+      value.replace('          tests/isolated/unified-agent/extension-upgrade.test.ts', ''),
+    (value: string) =>
+      value.replace(
+        '      - name: CLI file recovery',
+        '      - if: false\n        name: CLI file recovery',
       ),
-    (s: string) =>
-      s.replace('conformance:\n', 'conformance:\n    if: "runner.os != \'Windows\'"\n'),
     ...['macos-15', 'ubuntu-24.04', 'windows-2025'].map(
-      (os) => (s: string) => s.replace(os, 'unsupported-runner'),
+      (os) => (value: string) => value.replace(os, 'unsupported-runner'),
     ),
   ]) {
-    const root = fixture();
-    put(root, 'scripts/release/prepare-windows-native-ci.ts', 'export {};');
     const changed = mutate(source);
     expect(changed).not.toBe(source);
-    put(root, '.github/workflows/runtime-transport-qualification.yml', changed);
-    expect(
-      checkUnifiedFormalConsumers(root).violations.some(
-        (v) => v.code === 'formal-ci-shared-caller-tests-missing',
-      ),
-    ).toBe(true);
+    expect(codes(changed)).toContain(code);
   }
+  expect(
+    codes(source + '\n      - run: bun test apps/cli/test/isolated/tui-mcp-tools-pty.test.ts\n'),
+  ).toContain('formal-ci-tui-journey');
 });
 
 test('Windows Native environment precedes both consumers and transport results stay on the original PR head', () => {
@@ -575,6 +484,7 @@ test('Required Linux units run every selected agent shard with its actual displa
     ['run: xvfb-run -a bun run test', 'run: echo xvfb-run -a bun run test'],
     ['run: xvfb-run -a bun run test', 'if: false\n        run: xvfb-run -a bun run test'],
     ['KITE_TEST_SCOPE: required-agent', 'KITE_TEST_SCOPE: default'],
+    ["KITE_CI_NO_TUI: '1'", "KITE_CI_NO_TUI: '0'"],
     [`KITE_UNIT_SHARD: \${{ matrix.shard }}/8`, 'KITE_UNIT_SHARD: 0/8'],
   ] as const) {
     const root = fixture();
@@ -616,6 +526,13 @@ test('desktop acceptance requires native Windows and macOS renderer and platform
   const source = JSON.stringify(workflow);
   const desktop = workflow.jobs['desktop-client'];
   expect(desktop.strategy['fail-fast']).toBe(false);
+  const unchanged = fixture();
+  put(unchanged, path, source);
+  expect(
+    checkUnifiedFormalConsumers(unchanged).violations.some(
+      (v) => v.code === 'required-ci-desktop-client-missing',
+    ),
+  ).toBe(false);
   for (const [before, after] of [
     ['"desktop-client":', '"other":'],
     ['windows-2025', 'ubuntu-24.04'],
@@ -627,6 +544,65 @@ test('desktop acceptance requires native Windows and macOS renderer and platform
     ['file-ui-electron-*/narrow-edit.png', 'file-ui-electron-*/*.png'],
     ['windows-office-editor.test.ts', 'unrelated.test.ts'],
     ['native-electron.test.ts', 'unrelated.test.ts'],
+    ['native-draft-flush.test.ts', 'unrelated.test.ts'],
+    ['native-pending-attachment-store.test.ts', 'unrelated.test.ts'],
+    [
+      'apps/desktop/test/isolated/native-new-conversation-dom.test.tsx',
+      "apps/desktop/test/isolated/native-new-conversation-dom.test.tsx --test-name-pattern 'draft'",
+    ],
+    ['native-approval-group-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-recovery-electron.test.ts', 'unrelated.test.ts'],
+    ['native-auto-approval-bundle.test.ts', 'unrelated.test.ts'],
+    ['native-mcp-bundle.test.ts', 'unrelated.test.ts'],
+    ['apps/desktop/test/workspace-changes.test.ts', 'unrelated.test.ts'],
+    ['native-workspace-changes-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-approval-dismissal-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-approval-feedback-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-context-usage-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-plan-review-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-session-navigation-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-scheduled-tasks-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-session-search-host.test.ts', 'unrelated.test.ts'],
+    ['native-browser-unified-flow.test.tsx', 'unrelated.test.ts'],
+    ['native-local-file-preview-dom.test.tsx', 'unrelated.test.ts'],
+    ['native-provider-model-settings-dom.test.tsx', 'unrelated.test.ts'],
+    ['native-history-presentation-dom.test.tsx', 'unrelated.test.ts'],
+    ['native-agent-plugins.test.ts', 'unrelated.test.ts'],
+    ['native-workspace-removal.test.ts', 'unrelated.test.ts'],
+    ['native-mcp-settings.test.tsx', 'unrelated.test.ts'],
+    ['native-user-mcp-main.test.ts', 'unrelated.test.ts'],
+    ['native-pdf-preview-dom.test.tsx', 'unrelated.test.ts'],
+    ['native-browser-restore-root-dom.test.tsx', 'unrelated.test.ts'],
+    ['native-settings-layout-dom.test.tsx', 'unrelated.test.ts'],
+    ['native-web-search.test.ts', 'unrelated.test.ts'],
+    ['workspace-changes-ipc.test.ts', 'unrelated.test.ts'],
+    ['native-runtime-startup.test.ts', 'unrelated.test.ts'],
+    ['native-market-catalog.test.ts', 'unrelated.test.ts'],
+    ['native-multi-session-stream-electron.test.ts', 'unrelated.test.ts'],
+    ['native-compression-electron.test.ts', 'unrelated.test.ts'],
+    ['native-history-electron.test.ts', 'unrelated.test.ts'],
+    ['native-input-queue-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-agent-activity-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-tool-messages-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-startup-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-model-picker-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-interaction-composer-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-environment-stop-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-live-tool-aggregation-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-tool-receipt-render-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-child-output-files-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-image-gallery-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-output-files-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-full-permission-context-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-theme-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-scheduled-hook-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-browser-human-control-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-diagnostics-dom.test.tsx', 'unrelated.test.tsx'],
+    ['native-human-input-electron.test.ts', 'unrelated.test.ts'],
+    ['native-caller-electron.test.ts', 'unrelated.test.ts'],
+    ["!cancelled() && steps.desktop-build.outcome == 'success'", 'success()'],
+    ['desktop-browser.log', 'desktop-preferences.log'],
+    ['dist/unified-evidence/desktop-*.log', 'dist/unified-evidence/unrelated-*.log'],
     ["runner.os == 'macOS'", "runner.os == 'Windows'"],
   ]) {
     const root = fixture();
@@ -660,6 +636,11 @@ test('native desktop preserves assertion reports, screenshots and process logs o
     'dist/unified-evidence/desktop-*.log',
     '.cache/file-ui-electron-*/report.json',
     '.cache/file-ui-electron-*/*.png',
+    '.cache/pending-attachments-electron/driver.log',
+    '.cache/pending-attachments-electron/provider.json',
+    '.cache/pending-attachments-electron/*.png',
+    'dist/acceptance/automatic-check-*/owned-cleanup.json',
+    'dist/acceptance/automatic-check-*/*.png',
   ]);
 });
 
@@ -731,7 +712,17 @@ test('Windows release must prepare the compiler before building and execute the 
     "- if: runner.os == 'Windows'\n        name: Actual installed Windows Terminal paired version selection and data retention";
   const command = `bun run tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts "--candidate=\${{ github.workspace }}/dist/unified-terminal"`;
   const build =
-    'bun run release:build --directory dist/unified-terminal --archive dist/unified-terminal.tar.gz';
+    'bun run release:build --directory dist/unified-terminal --archive dist/unified-archives/unified-terminal.tar.gz';
+  const candidate = parse(source).jobs.candidate;
+  const archiveEvidence = candidate.steps.find((entry: { uses?: string }) =>
+    entry.uses?.startsWith('actions/upload-artifact@'),
+  );
+  for (const entry of ['terminal', 'native'])
+    for (const suffix of ['', '.sha256'])
+      expect(archiveEvidence.with.path.split('\n')).toContain(
+        `dist/unified-archives/unified-${entry}.tar.gz${suffix}`,
+      );
+
   const codes = [
     'formal-ci-windows-terminal-installation-missing',
     'formal-ci-windows-terminal-build-environment-missing',
@@ -763,6 +754,7 @@ test('Windows release must prepare the compiler before building and execute the 
     (s: string) =>
       s.replace(prepare, '').replace(`run: ${build}`, `run: ${build}\n      ${prepare}`),
     (s: string) => s.replace(`run: ${build}`, 'run: echo build-terminal'),
+    (s: string) => s.replace('--archive dist/unified-archives/', '--archive dist/'),
     (s: string) =>
       s
         .replace(`run: ${command}`, '')
@@ -826,67 +818,71 @@ test('Windows Native release executes its complete installed caller after uncond
     expect(check(mutate(source)).some((v) => v.code === code)).toBe(true);
 });
 
-test('Windows installed TUI requires both admitted candidates and the preceding Native installed caller', () => {
-  const source = readFileSync(
-    resolve(import.meta.dir, '../../../.github/workflows/release-candidate.yml'),
-    'utf8',
-  );
-  const path = 'tests/fixtures/unified-agent/windows-installed-tui.qualification.ts';
-  const nativePath = 'tests/fixtures/unified-agent/windows-native-installation.qualification.ts';
-  const command = `bun run ${path} "--terminal=\${{ github.workspace }}/dist/unified-terminal" "--native=\${{ github.workspace }}/dist/unified-native"`;
-  const lines = source.split('\n');
-  const commandIndex = lines.findIndex((line) => line.trim() === `run: ${command}`);
-  expect(commandIndex).toBeGreaterThan(0);
-  let start = commandIndex;
-  while (start > 0 && !lines[start]!.startsWith('      - ')) start--;
-  const block = lines.slice(start, commandIndex + 1).join('\n');
-  const prerequisites = [
-    'bun run release:build --directory dist/unified-terminal --archive dist/unified-terminal.tar.gz',
-    `bun run release:verify --directory dist/unified-terminal --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
-    'bun run release:smoke --directory dist/unified-terminal',
-    'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz',
-    `bun run release:verify --product native --directory dist/unified-native --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
-    'bun run release:smoke --product native --directory dist/unified-native',
-    `bun run ${nativePath} "--candidate=\${{ github.workspace }}/dist/unified-native"`,
-  ];
-  const code = 'formal-ci-windows-installed-tui-missing';
-  const check = (workflow: string, exists = true) => {
+test('release runs Windows installed Agent Loop Stop after the exact desktop-only candidate smoke, independently of A/B/A failure', () => {
+  const path = '.github/workflows/release-candidate.yml';
+  const source = readFileSync(resolve(import.meta.dir, '../../..', path), 'utf8');
+  const code = 'formal-ci-windows-loop-stop-cold-missing';
+  const check = (workflow: string) => {
     const root = fixture();
-    if (exists) put(root, path, 'export {};');
-    put(root, nativePath, 'export {};');
-    put(root, 'scripts/release/prepare-windows-native-ci.ts', 'export {};');
-    put(root, '.github/workflows/release-candidate.yml', workflow);
-    return checkUnifiedFormalConsumers(root).violations.filter((v) => v.code === code);
+    put(root, path, workflow);
+    return checkUnifiedFormalConsumers(root).violations.some((issue) => issue.code === code);
   };
-  expect(check(source)).toEqual([]);
-  expect(check(source, false).some((v) => v.code === code)).toBe(true);
-  for (const mutate of [
-    (s: string) => s.replace(block, ''),
-    (s: string) => s.replace(block, block.replace("runner.os == 'Windows'", 'false')),
-    (s: string) =>
-      s.replace(block, block.replace("runner.os == 'Windows'", "runner.os == 'Linux'")),
-    (s: string) => s.replace(`run: ${command}`, `run: echo ${command}`),
-    (s: string) => s.replace(`run: ${command}`, `run: ${command} --test-name-pattern=never-match`),
-    (s: string) => s.replace(block, `${block}\n        continue-on-error: true`),
-    (s: string) => s.replace(`runs-on: \${{ matrix.os }}`, 'runs-on: ubuntu-latest'),
-    ...['terminal', 'native'].map(
-      (candidate) => (s: string) =>
-        s.replace(
-          `--${candidate}=\${{ github.workspace }}/dist/unified-${candidate}`,
-          `--${candidate}=dist/unified-${candidate}`,
-        ),
+  expect(check(source)).toBe(false);
+  for (const change of [
+    source.replace(' --agent-loop-stop-cold', ''),
+    source.replace(' --agent-loop-stop-cold', ' --agent-loop-stop-cold --other'),
+    source.replace('id: release-native-smoke', 'id: other-native-smoke'),
+    source.replace('id: release-desktop-build', 'id: other-desktop-build'),
+    source.replace('id: release-desktop-verify', 'id: other-desktop-verify'),
+    source.replace('id: release-desktop-smoke', 'id: other-desktop-smoke'),
+    source.replace(' --desktop-only true', ''),
+    source.replace("steps.release-desktop-smoke.outcome == 'success'", 'success()'),
+    source.replace(
+      'dist/unified-desktop" --agent-loop-stop-cold',
+      'dist/unified-native" --agent-loop-stop-cold',
     ),
-    ...prerequisites.map(
-      (prerequisite) => (s: string) =>
-        s.replace(`run: ${prerequisite}`, `run: echo ${prerequisite}`),
+    source.replace('windows-agent-loop-stop-cold.log', 'windows-native-installed.log'),
+    source.replace(
+      '      - name: Windows installed Agent Loop stops and reopens the original run',
+      '      - continue-on-error: true\n        name: Windows installed Agent Loop stops and reopens the original run',
     ),
-    ...[
-      '      - name: Build source-bound Terminal candidate and archive',
-      '      - name: Verify complete Native source and physical closure',
-      "      - if: runner.os == 'Windows'\n        name: Actual installed Windows Native windows, version selection and maintenance restore",
-    ].map((anchor) => (s: string) => s.replace(block, '').replace(anchor, `${block}\n${anchor}`)),
   ])
-    expect(check(mutate(source)).some((v) => v.code === code)).toBe(true);
+    expect(check(change)).toBe(true);
+});
+
+test('release checks admitted candidates without executing TUI from Actions', () => {
+  const path = '.github/workflows/release-candidate.yml';
+  const source = readFileSync(resolve(import.meta.dir, '../../..', path), 'utf8');
+  const codes = (workflow: string) => {
+    const root = fixture();
+    put(
+      root,
+      'tests/fixtures/unified-agent/windows-native-installation.qualification.ts',
+      'export {};',
+    );
+    put(root, 'scripts/release/prepare-windows-native-ci.ts', 'export {};');
+    put(root, path, workflow);
+    return checkUnifiedFormalConsumers(root).violations.map((v) => v.code);
+  };
+  expect(codes(source)).not.toContain('formal-ci-release-tui-scope');
+  expect(codes(source)).not.toContain('formal-ci-release-prerequisites-missing');
+  expect(codes(source.replace("      KITE_CI_NO_TUI: '1'\n", ''))).toContain(
+    'formal-ci-release-tui-scope',
+  );
+  expect(
+    codes(
+      source.replace(
+        'run: bun run release:smoke --directory dist/unified-terminal',
+        'run: echo smoke',
+      ),
+    ),
+  ).toContain('formal-ci-release-prerequisites-missing');
+  expect(
+    codes(
+      source +
+        '\n      - run: bun run tests/fixtures/unified-agent/windows-installed-tui.qualification.ts\n',
+    ),
+  ).toContain('formal-ci-tui-journey');
 });
 
 function nativeStdioFixture(source?: string) {
@@ -1259,6 +1255,7 @@ test('unit aggregation retains every mandatory shard and rejects failed, skipped
   ).toMatchObject({
     KITE_UNIT_SHARD: `\${{ matrix.shard }}/8`,
     KITE_TEST_SCOPE: 'required-agent',
+    KITE_CI_NO_TUI: '1',
   });
   expect(workflow.jobs.unit).toMatchObject({
     name: 'unit',
@@ -1297,6 +1294,7 @@ test('fault and bounded soak keep independent exits and mandatory evidence', () 
   expect(diagnostic).toBeGreaterThan(fault);
   expect(steps[fault]?.if).toBeUndefined();
   expect(steps[fault]?.['continue-on-error']).toBeUndefined();
+  expect(steps[diagnostic]?.run?.split(/\s+/)).toContain('--exclude-tui');
   expect(steps[diagnostic]?.if).toBe("!cancelled() && steps.native-deps.outcome == 'success'");
   expect(steps[diagnostic]?.['continue-on-error']).toBeUndefined();
   for (const file of ['runtime-fault.log', 'unified-soak-ci.json']) {
@@ -1308,4 +1306,69 @@ test('fault and bounded soak keep independent exits and mandatory evidence', () 
     expect(upload?.if).toBe('always()');
     expect(upload?.with?.['if-no-files-found']).toBe('error');
   }
+});
+
+test('Required Agent Loop lanes run deterministic current runtime cases independently', () => {
+  const { jobs } = parse(
+    readFileSync(resolve(import.meta.dir, '../../../.github/workflows/required.yml'), 'utf8'),
+  );
+  const loop = jobs['agent-loop'];
+  expect(loop).toMatchObject({
+    'runs-on': 'ubuntu-latest',
+    strategy: {
+      'fail-fast': false,
+      matrix: { case: ['turns-and-tools', 'steering-and-cancel', 'durable-recovery'] },
+    },
+  });
+  expect(loop.needs).toBeUndefined();
+  expect(loop.if).toBeUndefined();
+  expect(loop['continue-on-error']).toBeUndefined();
+  const fixedRuns = loop.steps.filter(({ run }: { run?: string }) => run?.startsWith('bun test '));
+  expect(fixedRuns).toHaveLength(6);
+  for (const step of fixedRuns) {
+    expect(step['continue-on-error']).toBeUndefined();
+    expect(step.run).not.toMatch(/(?:\/live\/|\.live\.ts|tui|secrets\.)/i);
+  }
+  expect(fixedRuns[0].if).toBe("matrix.case == 'turns-and-tools'");
+  expect(fixedRuns[0].run).toContain('execution/loop-tool-results.test.ts');
+  expect(fixedRuns[0].run).toContain('session-model-protocol.test.ts');
+  expect(fixedRuns[0].run).toContain('execution/model-attempt.test.ts');
+  expect(fixedRuns[1].if).toBe("matrix.case == 'steering-and-cancel'");
+  expect(fixedRuns[1].run).toBe(
+    'bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/execution/steering-boundaries.test.ts',
+  );
+  expect(fixedRuns[2].if).toBe(
+    "!cancelled() && matrix.case == 'steering-and-cancel' && steps.loop-assets.outcome == 'success'",
+  );
+  expect(fixedRuns[2].run).toBe(
+    'bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/business/task/collaboration-surface.test.ts',
+  );
+  expect(fixedRuns[3].if).toBe("matrix.case == 'durable-recovery'");
+  expect(fixedRuns[3].run).toContain('recovery/crash.test.ts');
+  const prepareFiles = loop.steps.findIndex(
+    ({ id }: { id?: string }) => id === 'loop-recovery-files',
+  );
+  expect(prepareFiles).toBeGreaterThan(loop.steps.indexOf(fixedRuns[3]));
+  expect(prepareFiles).toBeLessThan(loop.steps.indexOf(fixedRuns[4]));
+  expect(loop.steps[prepareFiles]).toMatchObject({
+    if: "!cancelled() && matrix.case == 'durable-recovery' && steps.loop-assets.outcome == 'success'",
+    run: 'bun run build:files-native',
+  });
+  expect(loop.steps[prepareFiles]['continue-on-error']).toBeUndefined();
+  expect(fixedRuns[4].if).toBe(
+    "!cancelled() && matrix.case == 'durable-recovery' && steps.loop-recovery-files.outcome == 'success'",
+  );
+  expect(fixedRuns[4].run).toBe(
+    'bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/run-resume.test.ts',
+  );
+  expect(fixedRuns[5].if).toBe(
+    "!cancelled() && matrix.case == 'durable-recovery' && steps.loop-assets.outcome == 'success'",
+  );
+  expect(fixedRuns[5].run).toBe(
+    'bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/mcp-source-oauth-integration.test.ts',
+  );
+  expect(loop.steps.at(-1)).toMatchObject({
+    if: 'always()',
+    with: { path: 'dist/unified-evidence/agent-loop-*.log', 'if-no-files-found': 'error' },
+  });
 });

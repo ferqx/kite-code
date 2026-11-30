@@ -7,9 +7,9 @@ import {
 
 if (import.meta.main) {
   try {
-    const path = process.argv[2];
-    if (!path || process.argv.length !== 3)
-      throw Error('usage: bun unified-soak-verify.ts <report.json>');
+    const [path, scope, ...rest] = process.argv.slice(2);
+    if (!path || rest.length || (scope !== undefined && scope !== '--exclude-tui'))
+      throw Error('usage: bun unified-soak-verify.ts <report.json> [--exclude-tui]');
     if (statSync(path).size > 512 * 1024) throw Error('report_size_invalid');
     const value = JSON.parse(readFileSync(path, 'utf8')) as UnifiedSoakReport;
     const expected: SourceIdentity = {
@@ -22,7 +22,12 @@ if (import.meta.main) {
       runId: process.env.GITHUB_RUN_ID ?? '',
       runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
     };
-    const errors = verifyUnifiedSoakReport(value, expected, true);
+    const errors = verifyUnifiedSoakReport(
+      value,
+      expected,
+      true,
+      scope === '--exclude-tui' ? 'runtime-only' : undefined,
+    );
     if (errors.length) {
       console.error(JSON.stringify({ status: 'rejected', errors }));
       process.exitCode = 1;

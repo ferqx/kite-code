@@ -1,5 +1,7 @@
 # 测试体系
 
+当前托管客户端验收仅面向 Windows／macOS 桌面。TUI 旅程从 Required、传输、发布候选和运行时 soak 工作流移除；以下历史 TUI 记录保留原时点，当前本地入口为 `bun run test:tui:system`，范围见[能力矩阵](agent-ci-coverage.md)。
+
 [Agent 能力与 CI 验证矩阵](agent-ci-coverage.md)列出默认分片、平台、发布检查与本地真模型验证的范围和证据。
 
 [客户端交互验收适用项](../docs/development/subsystems/clients.md#交互变更验收)。

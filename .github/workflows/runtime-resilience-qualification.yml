@@ -33,10 +33,11 @@ jobs:
         run: >-
           bun run scripts/runtime/unified-soak.ts
           --profile=qualification
+          --exclude-tui
           --output=dist/unified-evidence/runtime-resilience-qualification.json
       - name: Verify complete qualification evidence
         if: always()
-        run: bun run scripts/runtime/unified-soak-verify.ts dist/unified-evidence/runtime-resilience-qualification.json
+        run: bun run scripts/runtime/unified-soak-verify.ts dist/unified-evidence/runtime-resilience-qualification.json --exclude-tui
       - name: Preserve actual evidence and unsigned candidates
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

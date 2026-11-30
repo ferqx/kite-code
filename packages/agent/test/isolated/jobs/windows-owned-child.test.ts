@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -32,7 +33,7 @@ assert.equal(typeof require('bun:ffi').dlopen,'function');
 Object.defineProperty(process,'platform',{value:'win32'});
 Object.defineProperty(process,'arch',{value:'x64'});
 let error=0, next=1n, address=4096, loads=0, assigned=false, resumed=false;
-let failClose, failAssign=false, blockedWrite=false, failMembership=false, currentRoot;
+let failClose, failAssign=false, blockedWrite=false, failMembership=false, failJobAccounting=false, currentRoot;
 const handles=new Map(), memory=new Map(), calls=[], writes=[];
 const ptr=value=>{const key=address;address+=65536;memory.set(key,value);return key;};
 const bytes=value=>memory.get(Number(value));
@@ -43,7 +44,7 @@ const kernel={
  GetLastError:()=>error,
  CreateJobObjectW(sa,name){assert.equal(sa,null);assert.equal(name,null);assigned=false;resumed=false;calls.push('job');return Number(take({kind:'job',active:0}));},
  SetInformationJobObject(h,kind,value,size){assert.equal(kind,9);assert.equal(size,144);assert.equal(bytes(value).readUInt32LE(16),0x2000);calls.push('limits');return true;},
- QueryInformationJobObject(h,kind,value,size,length){if(kind===3){const p=bytes(value);p.writeUInt32LE(1,0);p.writeUInt32LE(1,4);p.writeBigUInt64LE(123n,8);bytes(length)[0]=16;return true;}assert.equal(kind,1);assert.equal(size,48);bytes(value).writeUInt32LE(handles.get(h).active,40);return true;},
+ QueryInformationJobObject(h,kind,value,size,length){if(kind===3){const p=bytes(value);p.writeUInt32LE(1,0);p.writeUInt32LE(1,4);p.writeBigUInt64LE(123n,8);bytes(length)[0]=16;return true;}assert.equal(kind,1);assert.equal(size,48);if(failJobAccounting){failJobAccounting=false;error=5;return false;}bytes(value).writeUInt32LE(handles.get(h).active,40);return true;},
  AssignProcessToJobObject(job,process){calls.push('assign');assert.equal(resumed,false);if(failAssign){error=5;return false;}assigned=true;handles.get(job).active=1;handles.get(process).job=job;return true;},
  TerminateJobObject(job){calls.push('terminate');handles.get(job).active=0;currentRoot.wait=0;return true;},
  InitializeProcThreadAttributeList(list,count,flags,size){assert.equal(count,1);bytes(size)[0]=64n;return list!==null;},
@@ -124,6 +125,14 @@ const first=processes.get(42);processes.set(42,{pid:42,birth:134123456789012346n
 const unavailable=retainWindowsOwnedProcessObservation(99);assert.equal(unavailable.creationTime,undefined);assert.equal(unavailable.inspect(),'uncertain');unavailable.close();
 failAssign=true;const before=calls.filter(x=>x==='resume').length;
 let startError;try{startWindowsOwnedChild(input);}catch(error){startError=error;}assert.ok(startError instanceof WindowsOwnedChildStartError);assert.match(startError.cause.message,/assign/);await startError.cleanup;assert.equal(calls.filter(x=>x==='resume').length,before);assert.equal(handles.size,0);
+failAssign=false;const unknown=startWindowsOwnedChild({...input,observeNaturalJobDrainUntil:Date.now()+2000});
+currentRoot.code=0;currentRoot.wait=0;failJobAccounting=true;
+const stopBefore=calls.filter(x=>x==='terminate').length;
+await assert.rejects(unknown.exited,/job_query_unknown/);
+assert.equal(calls.filter(x=>x==='terminate').length,stopBefore+1);
+assert.equal(unknown.readEvidence().job.terminationRequested,true);
+assert.equal(unknown.readEvidence().closeUnknown,true);
+await unknown.close();assert.equal(handles.size,0);
 console.log('windows_owned_child_contract_passed');
 `;
   const result = spawnSync(process.execPath, ['-e', code], {
@@ -265,4 +274,122 @@ test.skipIf(process.platform !== 'win32')(
     }
   },
   10000,
+);
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows original Job opt-in observes only a bounded successful natural drain',
+  async () => {
+    const root = temporaryDirectory('kite-native-job-drain-');
+    const executable = join(root, 'drain-probe.exe');
+    // A minimal OS child (not Bun's child-process lifetime management) waits on a
+    // private release marker, then drains or remains deliberately alive.
+    const source = `
+      using System;
+      using System.Diagnostics;
+      using System.IO;
+      using System.Threading;
+      class DrainProbe {
+        static bool WaitFile(string path, int milliseconds) {
+          var clock = Stopwatch.StartNew();
+          while (!File.Exists(path) && clock.ElapsedMilliseconds < milliseconds) Thread.Sleep(2);
+          return File.Exists(path);
+        }
+        static int Main(string[] args) {
+          var path = args[1];
+          var ready = path + ".ready";
+          var release = path + ".release";
+          if (args[0] == "child") {
+            File.WriteAllText(ready, "ready");
+            if (!WaitFile(release, 5000)) return 23;
+            Thread.Sleep(Int32.Parse(args[2]));
+            File.WriteAllText(path, "done");
+            return 0;
+          }
+          string quote = ((char)34).ToString();
+          var info = new ProcessStartInfo(typeof(DrainProbe).Assembly.Location,
+            "child " + quote + path + quote + " " + args[2]);
+          info.UseShellExecute = false;
+          info.CreateNoWindow = true;
+          using (var child = Process.Start(info)) {
+            if (!WaitFile(ready, 2000)) return 24;
+            Console.WriteLine(child.Id);
+            Console.In.ReadToEnd();
+            File.WriteAllText(release, "released");
+            return Int32.Parse(args[3]);
+          }
+        }
+      }`;
+    const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+    const pairs = [
+      { id: 'transient', delay: 45, observe: true, code: 0, forced: false },
+      { id: 'default', delay: 45, observe: false, code: 0, forced: true },
+      { id: 'persistent', delay: 2000, observe: true, code: 0, forced: true },
+      { id: 'nonzero', delay: 45, observe: true, code: 9, forced: true },
+      { id: 'explicit', delay: 2000, observe: true, code: null, forced: true },
+    ];
+    try {
+      const compiled = spawnSync(
+        join(process.env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `Add-Type -TypeDefinition ${quote(source)} -OutputAssembly ${quote(executable)} -OutputType ConsoleApplication`,
+        ],
+        { encoding: 'utf8', timeout: 10000, windowsHide: true },
+      );
+      expect(compiled.status, compiled.stderr).toBe(0);
+      for (const probe of pairs) {
+        const marker = join(root, probe.id);
+        const child = startWindowsOwnedChild({
+          executable,
+          argv: ['parent', marker, String(probe.delay), String(probe.code ?? 29)],
+          cwd: root,
+          env: Object.fromEntries(
+            Object.entries(process.env).filter(
+              (entry): entry is [string, string] => entry[1] !== undefined,
+            ),
+          ),
+          stdin: 'pipe',
+          ...(probe.observe ? { observeNaturalJobDrainUntil: Date.now() + 5000 } : {}),
+        });
+        let output = '';
+        const stdout = (async () => {
+          for await (const chunk of child.stdout) output += Buffer.from(chunk).toString();
+        })();
+        const stderr = (async () => {
+          for await (const _chunk of child.stderr) {
+          }
+        })();
+        try {
+          const readyBy = Date.now() + 3000;
+          while (!output.includes('\n') && Date.now() < readyBy) await Bun.sleep(5);
+          expect(output.trim(), probe.id).toMatch(/^[1-9][0-9]*$/);
+          const members = child.retainMembers();
+          const known = members.find((member) => member.pid === Number(output.trim()));
+          expect(known?.parentPid, probe.id).toBe(child.pid);
+          expect(known?.inspect(), probe.id).toBe('alive');
+          if (probe.code === null) await child.stop({ graceMs: 0 });
+          else {
+            await child.endStdin();
+            expect(await child.exited, probe.id).toBe(probe.code);
+          }
+          await child.close();
+          const proof = child.readEvidence();
+          expect(proof.closeUnknown, probe.id).toBe(false);
+          expect(proof.closed, probe.id).toBe(true);
+          expect(proof.job.treeStopped, probe.id).toBe(true);
+          expect(proof.job.activeProcesses, probe.id).toBe(0);
+          expect(proof.job.terminationRequested, probe.id).toBe(probe.forced);
+          expect(existsSync(marker), probe.id).toBe(!probe.forced);
+        } finally {
+          await child.close();
+          await Promise.all([stdout, stderr]);
+        }
+      }
+    } finally {
+      removeTemporaryDirectory(root);
+    }
+  },
+  15000,
 );

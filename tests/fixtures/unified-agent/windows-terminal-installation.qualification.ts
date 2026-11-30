@@ -10,6 +10,7 @@ import type {
   ProfileGarbageCollection,
 } from '../../../packages/agent/src/maintenance';
 import type { SessionRecord } from '../../../packages/agent/src/storage/types';
+import { includeTuiJourneys } from './ci-tui-scope';
 import { qualifyInstalledWindowsDaemon } from './windows-daemon-qualification';
 
 /** Explicit native Windows qualification, never a default availability-skipped test.
@@ -250,7 +251,7 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
     assert.equal(installed.candidateId, built.candidateId);
     assert(existsSync(cli) && existsSync(tui));
     await Promise.all(
-      [cli, tui].map(async (executable) => {
+      (includeTuiJourneys ? [cli, tui] : [cli]).map(async (executable) => {
         const [help, version] = await Promise.all([
           execute(executable === cli ? 'cli_help' : 'tui_help', [executable, '--help']),
           execute(executable === cli ? 'cli_version' : 'tui_version', [executable, '--version']),

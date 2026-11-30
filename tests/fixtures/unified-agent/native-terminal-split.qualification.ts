@@ -24,6 +24,7 @@ import {
 import { replaceWindowsNativeBundle } from '../../../scripts/release/windows-native-install';
 import { prepareSetupLocation } from '../../../scripts/release/windows-setup/install-location';
 import { privateDirectory, removeTemporaryDirectory, temporaryDirectory } from '../test-filesystem';
+import { includeTuiJourneys } from './ci-tui-scope';
 
 const windows = process.platform === 'win32';
 const phase = (name: string, detail: Record<string, unknown> = {}) =>
@@ -301,9 +302,12 @@ async function qualify(terminal: string, combined: string, desktop: string) {
         }
       }
     }
-    await openTui(true);
-    await openTui(false);
-    assert.deepEqual(calls, prompts);
+    if (includeTuiJourneys) {
+      await openTui(true);
+      await openTui(false);
+    }
+    const expectedPrompts = prompts.slice(0, includeTuiJourneys ? 3 : 2);
+    assert.deepEqual(calls, expectedPrompts);
 
     const beforeMaintenance = readFileSync(profile.databasePath);
     const destination = join(root, 'backup');
@@ -326,7 +330,7 @@ async function qualify(terminal: string, combined: string, desktop: string) {
     assert.equal(inspected.status, 'verified');
     assert.deepEqual(inspected.backup, backed.backup);
     assert.deepEqual(readFileSync(profile.databasePath), beforeMaintenance);
-    assert.deepEqual(calls, prompts);
+    assert.deepEqual(calls, expectedPrompts);
     phase('independent_maintenance_verified', { storeId });
 
     if (!windows) {

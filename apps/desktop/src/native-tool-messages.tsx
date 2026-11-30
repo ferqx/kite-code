@@ -89,7 +89,6 @@ const hiddenMcpTargets = new Set([
   'mcp.prompts.get',
 ]);
 
-
 /** Names follow stable IDs; structured presentation still requires a supported version. */
 export function desktopToolPresentation(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &

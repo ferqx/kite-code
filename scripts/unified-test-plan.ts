@@ -53,6 +53,8 @@ export const UNIFIED_EXCLUSIVE_TEST_FILES = [
 // own test directories have explicit owners in the full local or platform suites.
 const deferredClientTests = new Set([
   'apps/cli/test/file-recovery-pty.test.ts',
+  'apps/cli/test/isolated/caller-kind-crash.test.ts',
+  'packages/agent/test/isolated/recovery/history-followup-owned-service.test.ts',
   'apps/cli/test/isolated/file-candidate-windows-native.test.ts',
   'apps/desktop/test/isolated/native-browser.test.ts',
   'apps/desktop/test/isolated/native-electron.test.ts',
@@ -89,7 +91,7 @@ export function unifiedTestInventory(root: string, scope?: string): string[] {
       (!file.startsWith('apps/web/test/') || file === 'apps/web/test/isolated/assets.test.ts') &&
       !file.startsWith('packages/ui/test/tui/') &&
       !file.startsWith('packages/ui/test/isolated/tui/') &&
-      !/^apps\/cli\/test\/(?:isolated\/)?tui-/.test(file) &&
+      !/^apps\/cli\/test\/(?:isolated\/)?(?:windows-)?tui-/.test(file) &&
       !deferredClientTests.has(file),
   );
 }

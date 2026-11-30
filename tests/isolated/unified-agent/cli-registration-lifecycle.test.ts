@@ -27,6 +27,7 @@ import {
   installTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
+import { includeTuiJourneys } from '../../fixtures/unified-agent/ci-tui-scope';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const repositoryRoot = resolve(import.meta.dir, '../../..');
@@ -287,93 +288,96 @@ test.skipIf(process.platform !== 'darwin')(
       expect(second.stdout).toContain(`${installed.root}/bin/kite`);
       expect(second.stdout).toContain('completed');
       expect(calls).toBe(2);
-      const pty = spawnTuiPTY({
-        cmd: [
-          join(standalone.root, 'bin/kite-tui'),
-          '--thread',
-          's',
-          '--workspace',
-          workspace,
-          '--data-root',
-          profile.dataRoot,
-        ],
-        cwd: workspace,
-        env: {
-          ...userConfiguration.homeEnvironment,
-          PATH: '/usr/bin:/bin',
-          LANG: 'C.UTF-8',
-          TERM: 'xterm-256color',
-        },
-      });
-      const waitFrame = async (
-        label: string,
-        deadline: number,
-        matches: (frame: string) => boolean,
-      ) => {
-        for (;;) {
-          await pty.drain();
-          const frame = pty.viewport();
-          if (matches(frame)) return frame;
-          if (pty.ended || performance.now() >= deadline)
-            throw Error(`registered TUI ${label} (provider requests: ${calls})\n${frame}`);
-          await Bun.sleep(30);
-        }
-      };
-      const idle = (frame: string) => /^❯\s*$/m.test(frame.trim());
-      const startupDeadline = performance.now() + 20_000;
-      const trust = '› 信任此工作区并继续';
-      const exit = '› 退出 Kite Code';
-      try {
-        const trustFrame = await waitFrame(
-          'workspace trust',
-          startupDeadline,
-          (frame) =>
-            frame.includes('是否打开此工作区？') && (frame.includes(trust) || frame.includes(exit)),
-        );
-        if (trustFrame.includes(exit)) {
-          await pty.key('\x1b[A');
-          await waitFrame('trust selected', startupDeadline, (frame) => frame.includes(trust));
-        }
-        await pty.key('\r');
-        await waitFrame(
-          'original history',
-          startupDeadline,
-          (frame) => idle(frame) && frame.includes('Registered Native complete'),
-        );
-        await pty.key('\x1b[200~New task: Registered TUI task\x1b[201~');
-        await waitFrame('editable input', performance.now() + 10_000, (frame) =>
-          frame.includes('❯ New task: Registered TUI task'),
-        );
-        expect(calls).toBe(2);
-        await pty.key('\r');
-        await waitFrame(
-          'submitted reply',
-          performance.now() + 10_000,
-          (frame) => idle(frame) && frame.includes('Registered TUI complete'),
-        );
-        await pty.key('\x11');
-        expect(
-          await ptyDeadline(
-            Promise.all([pty.host.exited, pty.eof]),
-            8000,
-            'registered TUI did not exit',
-          ),
-        ).toEqual([0, undefined]);
-      } finally {
+      if (includeTuiJourneys) {
+        const pty = spawnTuiPTY({
+          cmd: [
+            join(standalone.root, 'bin/kite-tui'),
+            '--thread',
+            's',
+            '--workspace',
+            workspace,
+            '--data-root',
+            profile.dataRoot,
+          ],
+          cwd: workspace,
+          env: {
+            ...userConfiguration.homeEnvironment,
+            PATH: '/usr/bin:/bin',
+            LANG: 'C.UTF-8',
+            TERM: 'xterm-256color',
+          },
+        });
+        const waitFrame = async (
+          label: string,
+          deadline: number,
+          matches: (frame: string) => boolean,
+        ) => {
+          for (;;) {
+            await pty.drain();
+            const frame = pty.viewport();
+            if (matches(frame)) return frame;
+            if (pty.ended || performance.now() >= deadline)
+              throw Error(`registered TUI ${label} (provider requests: ${calls})\n${frame}`);
+            await Bun.sleep(30);
+          }
+        };
+        const idle = (frame: string) => /^❯\s*$/m.test(frame.trim());
+        const startupDeadline = performance.now() + 20_000;
+        const trust = '› 信任此工作区并继续';
+        const exit = '› 退出 Kite Code';
         try {
-          if (!pty.ended) await terminateTuiTree(pty, { exitTimeoutMs: 5000 });
+          const trustFrame = await waitFrame(
+            'workspace trust',
+            startupDeadline,
+            (frame) =>
+              frame.includes('是否打开此工作区？') &&
+              (frame.includes(trust) || frame.includes(exit)),
+          );
+          if (trustFrame.includes(exit)) {
+            await pty.key('\x1b[A');
+            await waitFrame('trust selected', startupDeadline, (frame) => frame.includes(trust));
+          }
+          await pty.key('\r');
+          await waitFrame(
+            'original history',
+            startupDeadline,
+            (frame) => idle(frame) && frame.includes('Registered Native complete'),
+          );
+          await pty.key('\x1b[200~New task: Registered TUI task\x1b[201~');
+          await waitFrame('editable input', performance.now() + 10_000, (frame) =>
+            frame.includes('❯ New task: Registered TUI task'),
+          );
+          expect(calls).toBe(2);
+          await pty.key('\r');
+          await waitFrame(
+            'submitted reply',
+            performance.now() + 10_000,
+            (frame) => idle(frame) && frame.includes('Registered TUI complete'),
+          );
+          await pty.key('\x11');
+          expect(
+            await ptyDeadline(
+              Promise.all([pty.host.exited, pty.eof]),
+              8000,
+              'registered TUI did not exit',
+            ),
+          ).toEqual([0, undefined]);
         } finally {
-          writeFileSync(join(root, 'registered-pty-output'), pty.text());
-          pty.close();
+          try {
+            if (!pty.ended) await terminateTuiTree(pty, { exitTimeoutMs: 5000 });
+          } finally {
+            writeFileSync(join(root, 'registered-pty-output'), pty.text());
+            pty.close();
+          }
         }
       }
-      expect(calls).toBe(3);
-      expect(observedNativeTUI).toBe(true);
+      expect(calls).toBe(includeTuiJourneys ? 3 : 2);
+      expect(observedNativeTUI).toBe(includeTuiJourneys);
       const persisted = JSON.parse(
         readFileSync(join(profile.profilePath, 'ui/caller-intents.json'), 'utf8'),
       ).records as { intent: { request: { commandId: string } } }[];
       const commandIds = persisted.map((record) => record.intent.request.commandId);
-      expect(commandIds).toHaveLength(3);
+      expect(commandIds).toHaveLength(includeTuiJourneys ? 3 : 2);
       const observe = async () => {
         const result = await execute(
           [
@@ -406,7 +410,7 @@ test.skipIf(process.platform !== 'darwin')(
         before = original.metadata;
       const assertRuns = (value: Awaited<ReturnType<typeof observe>>) => {
         expect(value.session.workspaceId).toBe('w');
-        expect(value.runs).toHaveLength(3);
+        expect(value.runs).toHaveLength(includeTuiJourneys ? 3 : 2);
         value.runs.forEach((run, index) => {
           expect(run).toMatchObject({
             id: value.commands[index]!.receipt.runId,
@@ -429,7 +433,7 @@ test.skipIf(process.platform !== 'darwin')(
       );
       expect(direct.code).toBe(0);
       expect(direct.stdout).toContain(body.commandId);
-      expect(calls).toBe(3);
+      expect(calls).toBe(includeTuiJourneys ? 3 : 2);
       const recordPath = join(standalone.root, CLI_REGISTRATION_FILE),
         record = readFileSync(recordPath);
       writeFileSync(
@@ -439,7 +443,7 @@ test.skipIf(process.platform !== 'darwin')(
       const bad = await execute([join(standalone.root, 'bin/kite'), ...coldArgs], '/usr/bin:/bin');
       expect(bad.code).not.toBe(0);
       expect(bad.stderr).toContain('cli_registration_owner_mismatch');
-      expect(calls).toBe(3);
+      expect(calls).toBe(includeTuiJourneys ? 3 : 2);
       writeFileSync(recordPath, record);
       // One real shell retains its original standard hash while registration disappears.
       const cleanup = await execute(
@@ -458,7 +462,7 @@ test.skipIf(process.platform !== 'darwin')(
       expect(cleanup.stdout).toContain(`${standalone.root}/bin/kite`);
       expect(cleanup.stdout).toContain(body.commandId);
       expect(snapshots()).toEqual(preserved!);
-      expect(calls).toBe(3);
+      expect(calls).toBe(includeTuiJourneys ? 3 : 2);
       // Native-first PATH has a distinct parent-shell cache; observe it rather than claiming child uninstall can clear it.
       phase('native_reinstall_begin');
       const reinstalled = installNativeBundle({
@@ -484,7 +488,7 @@ test.skipIf(process.platform !== 'darwin')(
       expect(nativeFirst.stdout).toContain(`${installed.root}/bin/kite`);
       expect(nativeFirst.stdout).toContain('NATIVE_HASH_STALE=127');
       expect(nativeFirst.stderr).toContain('No such file or directory');
-      expect(calls).toBe(3);
+      expect(calls).toBe(includeTuiJourneys ? 3 : 2);
       expect(snapshots()).toEqual(preserved!);
       const fresh = await execute(
         ['/bin/bash', '--noprofile', '--norc', '-c', 'kite "$@"', 'owned', ...coldArgs],
@@ -492,7 +496,7 @@ test.skipIf(process.platform !== 'darwin')(
       );
       expect(fresh.code).toBe(0);
       expect(fresh.stdout).toContain(body.commandId);
-      expect(calls).toBe(3);
+      expect(calls).toBe(includeTuiJourneys ? 3 : 2);
       expect(readCLIRegistration(standalone.root)).toBeUndefined();
       expect(existsSync(installed.root)).toBe(false);
       const after = await observe();

@@ -287,14 +287,14 @@ describe('runtime fault soak qualification verifier', () => {
     );
     expect(workflow).toContain('timeout-minutes: 190');
     expect(workflow).toContain('bun run scripts/runtime/unified-soak.ts');
-    expect(workflow).toContain('--profile=qualification');
+    expect(workflow).toContain('--profile=qualification\n          --exclude-tui');
     expect(workflow).toContain(
       '--output=dist/unified-evidence/runtime-resilience-qualification.json',
     );
     expect(workflow).toContain(`QUALIFICATION_WORKFLOW_REF: \${{ github.workflow_ref }}`);
     expect(workflow).toContain(`QUALIFICATION_WORKFLOW_SHA: \${{ github.workflow_sha }}`);
     expect(workflow).toContain(
-      'bun run scripts/runtime/unified-soak-verify.ts dist/unified-evidence/runtime-resilience-qualification.json',
+      'bun run scripts/runtime/unified-soak-verify.ts dist/unified-evidence/runtime-resilience-qualification.json --exclude-tui',
     );
     expect(workflow).not.toContain('scripts/runtime/run-fault-soak.ts');
     expect(workflow).not.toContain('scripts/runtime/verify-fault-soak-qualification.ts');

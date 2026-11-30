@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import type { ProfileBackup } from '../../../packages/agent/src/maintenance';
@@ -14,6 +14,7 @@ import {
   type WindowsOwnedJobMember,
 } from '../../../packages/agent/src/platform/process/windows-owned-child';
 import { COMPATIBLE_PREDECESSOR_COMMIT } from './compatible-predecessor-input';
+import { createWindowsNativeServiceObserver } from './windows-native-service-process';
 import { createWindowsNativeUIA, type WindowsNativeUIAElement } from './windows-native-uia';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -29,17 +30,20 @@ export async function qualifyWindowsNativeInstallation(
   candidateInput: string,
   predecessorInput?: string,
   wholeDeadline?: number,
+  scenario: 'installation' | 'agent-loop-stop-cold' = 'installation',
 ) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_native_qualification_platform_required');
   assert(isAbsolute(candidateInput), 'candidate_absolute_required');
   const crossCode = predecessorInput !== undefined;
+  const stopCold = scenario === 'agent-loop-stop-cold';
+  assert(!stopCold || !crossCode, 'stop_cold_requires_one_exact_current_candidate');
   if (crossCode) assert(isAbsolute(predecessorInput!), 'predecessor_absolute_required');
   if (crossCode && wholeDeadline !== undefined)
     assert(Number.isSafeInteger(wholeDeadline) && wholeDeadline > 0, 'whole_deadline_required');
   const startedAt = Date.now(),
     basicDeadline = Math.min(
-      startedAt + (crossCode ? 420000 : 120000),
+      startedAt + (crossCode ? 420000 : stopCold ? 180000 : 120000),
       crossCode ? (wholeDeadline ?? Infinity) : Infinity,
     );
   let deadline = basicDeadline;
@@ -47,7 +51,9 @@ export async function qualifyWindowsNativeInstallation(
   const { verifyNativeRuntimeBundle } = await import(
     '../../../apps/service/src/native-runtime-assets'
   );
-  const { verifyEmbeddedRuntimeBundle } = await import('../../../apps/service/src/runtime-assets');
+  const { terminalEmptyAssetDirectories, verifyEmbeddedRuntimeBundle } = await import(
+    '../../../apps/service/src/runtime-assets'
+  );
   const { readWindowsNativeInstallation } = await import(
     '../../../apps/cli/host/windows-native-installation'
   );
@@ -79,11 +85,16 @@ export async function qualifyWindowsNativeInstallation(
       ...bundle.manifest.files.map((file) => file.path),
       ...bundle.terminal.manifest.files.map((file) => `terminal/${file.path}`),
     ]);
+    // File copying creates parent directories, not declared empty runtime assets.
+    for (const directory of terminalEmptyAssetDirectories(bundle.terminal.manifest))
+      privateDirectory(join(destination, 'terminal', directory));
     for (const directory of bundle.manifest.directories)
       privateDirectory(join(destination, directory));
   };
   const currentCandidate = verifyNativeRuntimeBundle(candidate);
   const predecessor = crossCode ? realpathSync(predecessorInput!) : candidate;
+  if (stopCold)
+    assert(currentCandidate.terminal.manifest.electronRuntime, 'stop_cold_requires_electron_node');
   const originalCandidate = crossCode ? verifyNativeRuntimeBundle(predecessor) : currentCandidate;
   const splitRuntime =
     Boolean(originalCandidate.terminal.manifest.electronRuntime) !==
@@ -185,7 +196,14 @@ export async function qualifyWindowsNativeInstallation(
   const record = (phase: string, facts: Record<string, unknown> = {}) => {
     const row = { phase, elapsedMs: Date.now() - startedAt, ...facts };
     records.push(row);
-    console.log(JSON.stringify({ qualification: 'windows-native-installation', ...row }));
+    console.log(
+      JSON.stringify({
+        qualification: stopCold
+          ? 'windows-native-agent-loop-stop-cold'
+          : 'windows-native-installation',
+        ...row,
+      }),
+    );
   };
   const bounded = async <T>(operation: Promise<T>, ms: number, phase: string): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -214,14 +232,25 @@ export async function qualifyWindowsNativeInstallation(
       record(`${phase}_end`);
     }
   };
-  const start = async (executable: string, argv: string[], operationDeadline = deadline) => {
+  const start = async (
+    executable: string,
+    argv: string[],
+    operationDeadline = deadline,
+    launch: { env: Record<string, string>; cwd: string; observeNaturalJobDrainUntil?: number } = {
+      env: poisoned,
+      cwd: workspace,
+    },
+  ) => {
     try {
       const child = startWindowsOwnedChild({
         executable,
         argv,
-        cwd: workspace,
-        env: poisoned,
+        cwd: launch.cwd,
+        env: launch.env,
         stdin: 'ignore',
+        ...(launch.observeNaturalJobDrainUntil === undefined
+          ? {}
+          : { observeNaturalJobDrainUntil: launch.observeNaturalJobDrainUntil }),
       });
       owners.add(child);
       return child;
@@ -255,7 +284,11 @@ export async function qualifyWindowsNativeInstallation(
     void completion.catch(() => {});
     return completion;
   };
-  const confirmedClose = async (child: WindowsOwnedChild, operationDeadline = deadline) => {
+  const confirmedClose = async (
+    child: WindowsOwnedChild,
+    operationDeadline = deadline,
+    requireNaturalExit = true,
+  ) => {
     try {
       if (closeFailures.has(child)) throw closeFailures.get(child);
       if (closeStarted.has(child)) throw Error('windows_native_owner_close_pending');
@@ -273,12 +306,14 @@ export async function qualifyWindowsNativeInstallation(
       proof.closed && !proof.closeUnknown && proof.root.waitConfirmed && proof.job.treeStopped,
     );
     assert.equal(proof.job.activeProcesses, 0);
-    assert.equal(
-      proof.job.terminationRequested,
-      false,
-      'natural_exit_must_not_be_fixture_job_termination',
-    );
-    assert.equal(proof.root.exitCode, 0);
+    if (requireNaturalExit) {
+      assert.equal(
+        proof.job.terminationRequested,
+        false,
+        'natural_exit_must_not_be_fixture_job_termination',
+      );
+      assert.equal(proof.root.exitCode, 0);
+    }
     owners.delete(child);
     assert(!existsSync(poisonMarker), 'frontdoor_preload_must_not_execute');
     return proof;
@@ -302,10 +337,29 @@ export async function qualifyWindowsNativeInstallation(
     return JSON.parse(stdout) as Record<string, unknown>;
   };
   let providerCalls = 0;
+  let providerAttempts = 0;
+  let providerError: unknown;
+  let heldAborted = false;
+  const heldPrompt = 'Windows installed Agent Loop: stop this original task';
+  const partial = 'Windows installed Agent Loop original stream is active';
+  const followPrompt = 'Windows installed Agent Loop: finish a fresh task after restart';
+  const followBody = 'Windows installed Agent Loop completed the new task after restart';
   const input = 'real installed Native task',
     body = 'Native installed complete',
     sessionId = 'windows-native-installed-session',
     sessionTitle = 'Windows Native installed history';
+  const relativeFile = 'installed-agent-loop.txt';
+  const fileContent = 'Installed Kite file evidence · 保留🙂';
+  const installedTools = [
+    {
+      id: 'installed-write',
+      name: 'write_file',
+      input: { path: relativeFile, content: fileContent },
+    },
+    { id: 'installed-read', name: 'read_file', input: { path: relativeFile } },
+  ];
+  const noReplayCalls = installedTools.length + 1;
+  const stopColdProviderCalls = 1 + noReplayCalls;
   const tasks = crossCode
     ? [
         { input, body },
@@ -324,8 +378,75 @@ export async function qualifyWindowsNativeInstallation(
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
+      providerAttempts++;
       assert.equal(new URL(request.url).pathname, '/v1/chat/completions');
-      const value = (await request.json()) as { messages: { role: string; content: string }[] };
+      const value = (await request.json()) as {
+        messages: { role: string; content: string; tool_call_id?: string }[];
+        tools?: { function?: { name?: string } }[];
+      };
+      if (stopCold) {
+        try {
+          const prompt = value.messages
+            .filter((message) => message.role === 'user')
+            .at(-1)?.content;
+          const index = providerCalls++;
+          assert(index < stopColdProviderCalls, 'stop_cold_must_not_replay_or_retry');
+          assert.equal(prompt, index === 0 ? heldPrompt : followPrompt);
+          const frame = (delta: unknown, finish_reason: string | null) =>
+            `data: ${JSON.stringify({ id: `windows-stop-cold-${index}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+          const headers = { 'content-type': 'text/event-stream' };
+          if (index > 0) {
+            const toolIndex = index - 1;
+            for (const tool of installedTools)
+              assert(value.tools?.some((registered) => registered.function?.name === tool.name));
+            const results = value.messages.filter((message) => message.role === 'tool');
+            assert.deepEqual(
+              results.map((message) => message.tool_call_id),
+              installedTools.slice(0, toolIndex).map((tool) => tool.id),
+            );
+            if (toolIndex === installedTools.length)
+              assert(results.at(-1)?.content.includes(fileContent));
+            const tool = installedTools[toolIndex];
+            const delta = tool
+              ? {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: tool.id,
+                      type: 'function',
+                      function: { name: tool.name, arguments: JSON.stringify(tool.input) },
+                    },
+                  ],
+                }
+              : { content: followBody };
+            return new Response(
+              `${frame(delta, null)}${frame({}, tool ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
+              { headers },
+            );
+          }
+          request.signal.addEventListener(
+            'abort',
+            () => {
+              heldAborted = true;
+            },
+            { once: true },
+          );
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(Buffer.from(frame({ content: partial }, null)));
+              },
+              cancel() {
+                heldAborted = true;
+              },
+            }),
+            { headers },
+          );
+        } catch (error) {
+          providerError ??= error;
+          return new Response('stop_cold_provider_failed', { status: 500 });
+        }
+      }
       if (crossCode) {
         const task = tasks[providerCalls];
         assert(task, 'cold_reads_must_not_replay_model');
@@ -356,12 +477,40 @@ export async function qualifyWindowsNativeInstallation(
             )?.content,
           input,
         );
-        assert.equal(++providerCalls, 1, 'cold_reads_must_not_replay_model');
+        assert(providerCalls < noReplayCalls, 'cold_reads_must_not_replay_model');
+        for (const tool of installedTools) {
+          assert(value.tools?.some((configured) => configured.function?.name === tool.name));
+        }
+        const toolResults = value.messages.filter((message) => message.role === 'tool');
+        assert.deepEqual(
+          toolResults.map((message) => message.tool_call_id),
+          installedTools.slice(0, providerCalls).map((tool) => tool.id),
+        );
+        if (providerCalls === installedTools.length) {
+          assert(
+            toolResults.at(-1)?.content.includes(fileContent),
+            'installed_read_must_return_exact_written_content',
+          );
+        }
+        providerCalls++;
       }
       const frame = (delta: unknown, finish_reason: string | null) =>
         `data: ${JSON.stringify({ id: 'windows-native-installed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      const tool = crossCode ? undefined : installedTools[providerCalls - 1];
+      const delta = tool
+        ? {
+            tool_calls: [
+              {
+                index: 0,
+                id: tool.id,
+                type: 'function',
+                function: { name: tool.name, arguments: JSON.stringify(tool.input) },
+              },
+            ],
+          }
+        : { content: crossCode ? tasks[providerCalls - 1]!.body : body };
       return new Response(
-        `${frame({ content: tasks[providerCalls - 1]!.body }, null)}${frame({}, 'stop')}data: [DONE]\n\n`,
+        `${frame(delta, null)}${frame({}, tool ? 'tool_calls' : 'stop')}data: [DONE]\n\n`,
         {
           headers: { 'content-type': 'text/event-stream' },
         },
@@ -370,23 +519,28 @@ export async function qualifyWindowsNativeInstallation(
   });
   let result: Record<string, unknown> | undefined, firstError: unknown;
   try {
-    const clone = join(root, 'clone-a');
-    await stage('fixture_clone', () => copyCandidate(originalCandidate, clone));
-    const packed = await stage('archive_pack', () =>
-      packNativeBundle({ bundleRoot: clone, archivePath: join(root, 'native.tar.gz') }),
-    );
-    const sourceA = join(root, 'relocated-a');
-    const unpacked = await stage('archive_unpack', () =>
-      unpackNativeBundle({ ...packed, destination: sourceA }),
-    );
-    assert.equal(unpacked.digest, originalCandidate.digest);
-    rmSync(clone, { recursive: true });
+    // The dedicated Stop test needs only installed A, not archive relocation or B.
+    const sourceA = stopCold ? candidate : join(root, 'relocated-a');
+    const prepareRelocatedSource = async () => {
+      const clone = join(root, 'clone-a');
+      await stage('fixture_clone', () => copyCandidate(originalCandidate, clone));
+      const packed = await stage('archive_pack', () =>
+        packNativeBundle({ bundleRoot: clone, archivePath: join(root, 'native.tar.gz') }),
+      );
+      const unpacked = await stage('archive_unpack', () =>
+        unpackNativeBundle({ ...packed, destination: sourceA }),
+      );
+      assert.equal(unpacked.digest, originalCandidate.digest);
+      rmSync(clone, { recursive: true });
+      return { packed, unpacked };
+    };
+    const relocated = stopCold ? undefined : await prepareRelocatedSource();
     assert(existsSync(candidate), 'input_candidate_preserved');
     const sourceB = crossCode ? candidate : join(root, 'samebaseline-b');
-    let witnessB: typeof currentCandidate;
+    let witnessB = currentCandidate;
     if (crossCode) witnessB = verifyNativeRuntimeBundle(sourceB);
-    else {
-      await stage('fixture_witness', () => copyCandidate(unpacked, sourceB));
+    else if (relocated) {
+      await stage('fixture_witness', () => copyCandidate(relocated.unpacked, sourceB));
       // Only private, unpublished witness manifests change. Runtime/app files stay byte-identical.
       const terminalManifestPath = join(sourceB, 'terminal', 'terminal-manifest.json');
       const terminalManifest = JSON.parse(readFileSync(terminalManifestPath, 'utf8'));
@@ -416,60 +570,178 @@ export async function qualifyWindowsNativeInstallation(
     );
     assert.equal(installedA.candidateId, originalCandidate.digest);
     const a = installedA.releaseRoot;
-    const load = (leaf: string) =>
-      pathToFileURL(join(a, 'terminal', 'node_modules', '@kite-ai', 'agent', leaf)).href;
-    // Core evidence is read using the actual selected candidate, with no source-module fallback.
-    const sqlite = (await import(
-      load('sqlite.js')
-    )) as typeof import('../../../packages/agent/src/sqlite');
-    const usingStore = async <T>(
-      store: Awaited<ReturnType<typeof sqlite.openSqliteStore>>,
-      read: (store: Awaited<ReturnType<typeof sqlite.openSqliteStore>>) => Promise<T>,
-    ): Promise<T> => {
-      let outcome: { ok: true; value: T } | { ok: false; error: unknown };
-      try {
-        outcome = { ok: true, value: await read(store) };
-      } catch (error) {
-        outcome = { ok: false, error };
-      }
-      try {
-        await store.close();
-      } catch (cleanup) {
-        if (!outcome.ok)
-          throw new AggregateError([outcome.error, cleanup], 'windows_native_store_cleanup_failed');
-        throw cleanup;
-      }
-      if (!outcome.ok) throw outcome.error;
-      return outcome.value;
+    type Store = Awaited<
+      ReturnType<typeof import('../../../packages/agent/src/sqlite').openSqliteStore>
+    >;
+    type Snapshot = {
+      metadata: Awaited<ReturnType<Store['getMetadata']>>;
+      view: Awaited<ReturnType<Store['getView']>>;
+      messages: Awaited<ReturnType<Store['listMessages']>>;
+      executions: Awaited<ReturnType<Store['listExecutions']>>;
+      commands: Awaited<ReturnType<Store['getCommand']>>[];
+      savedOutputs: Awaited<ReturnType<Store['getModelOutputSnapshot']>>[];
+      stopCommands?: NonNullable<Awaited<ReturnType<Store['getCommand']>>>[];
     };
-    const originalStoreId = await usingStore(
-      await sqlite.openSqliteStore({ dataRoot, profile: 'default' }),
-      async (seeded) => {
-        const storeId = (await seeded.getMetadata()).storeId;
-        await seeded.createWorkspace({
-          expectedStoreId: storeId,
-          id: 'windows-native-workspace',
-          name: 'Windows Native installed workspace',
-          rootUri: pathToFileURL(workspace).href,
-        });
-        await seeded.createSession({
-          expectedStoreId: storeId,
-          subjectId: 'local-user',
-          commandId: 'windows-native-create',
-          sessionId,
-          workspaceId: 'windows-native-workspace',
-          title: sessionTitle,
-        });
-        return storeId;
-      },
+    const terminalManifest = originalCandidate.terminal.manifest;
+    const electronNode = terminalManifest.electronRuntime;
+    // Native Electron releases share one manifest-bound outer Electron binary;
+    // only the legacy independently runnable Terminal keeps its own executable.
+    const runtime = electronNode
+      ? join(a, originalCandidate.manifest.entries.electron)
+      : join(a, 'terminal', terminalManifest.entries.runtime);
+    assert(existsSync(runtime), 'installed_sqlite_reader_runtime_required');
+    const sqliteEntry = [
+      'node_modules/@kite-ai/agent/sqlite.js',
+      'code/@kite-ai/agent/sqlite.js',
+    ].filter((entry) => terminalManifest.files.some((file) => file.path === entry));
+    assert.equal(sqliteEntry.length, 1, 'installed_sqlite_entry_must_be_unique_and_manifest_bound');
+    const reader = join(home, 'installed-sqlite-reader.mjs');
+    security.writePrivateFile(
+      reader,
+      Buffer.from(`
+import assert from 'node:assert/strict';
+import {openSqliteStore} from ${JSON.stringify(pathToFileURL(join(a, 'terminal', sqliteEntry[0]!)).href)};
+const electron = ${JSON.stringify(electronNode ?? null)};
+if (electron) {
+  assert.equal(process.versions.bun, undefined);
+  assert.equal(process.versions.electron, electron.version);
+  assert.equal(process.versions.node, electron.nodeVersion);
+} else assert(process.versions.bun, 'installed_legacy_runtime_must_be_bun');
+const [mode, count, milliseconds] = process.argv.slice(2);
+assert(['seed', 'snapshot', 'wait', 'wait-stop', 'wait-follow'].includes(mode));
+const sessionId = ${JSON.stringify(sessionId)};
+const store = await openSqliteStore({
+  dataRoot: ${JSON.stringify(dataRoot)},
+  profile: 'default',
+  ...(mode === 'seed' ? {} : {mode: 'readonly'}),
+});
+let output;
+try {
+  const metadata = await store.getMetadata();
+  if (mode === 'seed') {
+    await store.createWorkspace({
+      expectedStoreId: metadata.storeId,
+      id: 'windows-native-workspace',
+      name: 'Windows Native installed workspace',
+      rootUri: ${JSON.stringify(pathToFileURL(workspace).href)},
+    });
+    await store.createSession({
+      expectedStoreId: metadata.storeId,
+      subjectId: 'local-user',
+      commandId: 'windows-native-create',
+      sessionId,
+      workspaceId: 'windows-native-workspace',
+      title: ${JSON.stringify(sessionTitle)},
+    });
+    output = metadata.storeId;
+  } else if (mode === 'wait' || mode === 'wait-stop' || mode === 'wait-follow') {
+    const stop = Date.now() + Number(milliseconds);
+    do {
+      const {runs} = await store.getView(sessionId);
+      const wanted = mode === 'wait-stop' ? 'cancelled' : 'completed';
+      const settled = mode === 'wait-stop'
+        ? runs.length === 1 && runs[0].status === wanted && !runs[0].isActive
+        : mode === 'wait-follow'
+          ? runs.length === 2 && runs.filter((run) => run.status === 'cancelled' && !run.isActive).length === 1
+            && runs.filter((run) => run.status === 'completed' && !run.isActive).length === 1
+          : runs.length === Number(count) && runs.every((run) => run.status === wanted);
+      if (settled) {
+        output = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    } while (Date.now() < stop);
+    assert.equal(output, true, 'windows_native_current_complete_runs_required');
+  } else {
+    const view = await store.getView(sessionId);
+    const messages = await store.listMessages(sessionId);
+    const executions = await store.listExecutions(sessionId);
+    const commands = await Promise.all(view.runs.map((run) => store.getCommand(run.originCommandId)));
+    const savedOutputs = await Promise.all(executions
+      .filter((execution) => execution.kind === 'model')
+      .map((execution) => store.getModelOutputSnapshot({
+        expectedStoreId: metadata.storeId,
+        sessionId,
+        subjectId: 'local-user',
+        executionId: execution.id,
+      })));
+    assert.deepEqual(await store.getMetadata(), metadata, 'readonly_snapshot_must_not_mutate');
+    output = {metadata, view, messages, executions, commands, savedOutputs};
+    if (${JSON.stringify(stopCold)}) {
+      // No installed enumeration API for settled commands. Query only ids in
+      // the isolated Session using a physically readonly second connection.
+      const { DatabaseSync } = await import('node:sqlite');
+      const db = new DatabaseSync(${JSON.stringify(profile.databasePath)}, { readOnly: true });
+      try {
+        const rows = db.prepare("SELECT id FROM command WHERE session_id=? AND kind='command.cancel' ORDER BY seq").all(sessionId);
+        output.stopCommands = await Promise.all(rows.map(({id}) => store.getCommand(id)));
+      } finally {
+        db.close();
+      }
+      assert.deepEqual(await store.getMetadata(), metadata, 'readonly_stop_snapshot_must_not_mutate');
+    }
+  }
+} finally {
+  await store.close();
+}
+console.log(JSON.stringify(output));
+`),
     );
+    const runInstalledReader = async <T>(
+      mode: 'seed' | 'wait' | 'wait-stop' | 'wait-follow' | 'snapshot',
+      count?: number,
+      windowDeadline = Infinity,
+    ) => {
+      const commandDeadline = Math.min(
+        Date.now() + (mode.startsWith('wait') ? 10000 : 30000),
+        deadline,
+        windowDeadline,
+      );
+      const operation = async () => {
+        const child = await start(
+          runtime,
+          [
+            ...(electronNode ? ['--no-global-search-paths'] : []),
+            // Electron's separate read-only sqlite connection only discovers
+            // committed Stop ids; preserve diagnostic stderr for all other warnings.
+            ...(stopCold && mode === 'snapshot' ? ['--disable-warning=ExperimentalWarning'] : []),
+            reader,
+            mode,
+            ...(count === undefined
+              ? []
+              : [String(count), String(Math.max(1, commandDeadline - Date.now() - 1000))]),
+          ],
+          commandDeadline,
+          { cwd: home, env: electronNode ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env },
+        );
+        const [code, stdout, stderr] = await consume(child);
+        assert.equal(code, 0, `installed_sqlite_${mode}: ${stderr}`);
+        assert.equal(stderr, '');
+        const proof = await confirmedClose(child, commandDeadline);
+        record('installed_sqlite', {
+          mode,
+          runtime: electronNode ? 'electron-node' : 'bun',
+          proof,
+        });
+        return JSON.parse(stdout) as T;
+      };
+      return await bounded(operation(), commandDeadline - Date.now(), `installed_sqlite_${mode}`);
+    };
+    const originalStoreId = await runInstalledReader<string>('seed');
+    assert.equal(typeof originalStoreId, 'string');
+    assert(originalStoreId, 'installed_seed_store_identity_required');
     const configPath = join(profile.profilePath, 'config.jsonc');
     security.writePrivateFile(
       configPath,
       Buffer.from(
         JSON.stringify({
           modelId: 'fixed',
-          tools: [],
+          tools: crossCode
+            ? []
+            : [
+                { id: 'files.read', definitionVersion: '5' },
+                { id: 'files.write', definitionVersion: '3' },
+              ],
           models: [
             {
               id: 'fixed',
@@ -485,149 +757,127 @@ export async function qualifyWindowsNativeInstallation(
     const configBytes = readFileSync(configPath);
     const userConfiguration = ownedUserConfiguration(home);
     security.writePrivateFile(userConfiguration.path, configBytes);
-    const readHistory = async () =>
-      await usingStore(
-        await sqlite.openSqliteStore({
-          dataRoot,
-          profile: 'default',
-          mode: 'readonly',
-        }),
-        async (store) => {
-          const metadata = await store.getMetadata(),
-            view = await store.getView(sessionId);
-          const messages = await store.listMessages(sessionId),
-            executions = await store.listExecutions(sessionId);
-          const commands = await Promise.all(
-            view.runs.map((run) => store.getCommand(run.originCommandId)),
-          );
-          const outputs = await Promise.all(
-            executions
-              .filter((execution) => execution.kind === 'model')
-              .map(async (execution, index) => {
-                const saved = await store.getModelOutputSnapshot({
-                  expectedStoreId: metadata.storeId,
-                  sessionId,
-                  subjectId: 'local-user',
-                  executionId: execution.id,
-                });
-                let full: Awaited<ReturnType<typeof readModelOutput>>;
-                if (saved.output === null) {
-                  assert.equal(saved.complete, true);
-                  full = {
-                    content: saved.content,
-                    reasoning: saved.reasoning,
-                    toolCalls: saved.toolCalls,
-                    complete: saved.complete,
-                  };
-                  assert.equal(full.content, crossCode ? completedTasks[index]!.body : body);
-                  assert.equal(
-                    Buffer.byteLength(full.content),
-                    Buffer.byteLength(crossCode ? completedTasks[index]!.body : body),
-                  );
-                  assert.equal(
-                    sha(Buffer.from(full.content)),
-                    sha(Buffer.from(crossCode ? completedTasks[index]!.body : body)),
-                  );
-                  assert.equal(full.reasoning, '');
-                  assert.deepEqual(full.toolCalls, []);
-                } else {
-                  assert(saved.complete && saved.output, 'original_complete_output_required');
-                  full = await readModelOutput(
-                    saved.output,
-                    {
-                      storeId: saved.originStoreId,
-                      sessionId,
-                      subjectId: 'local-user',
-                      executionId: execution.id,
-                    },
-                    async (reference) =>
-                      readFileSync(
-                        join(
-                          profile.profilePath,
-                          'blobs',
-                          reference.hash.slice(0, 2),
-                          reference.hash,
-                        ),
-                      ),
-                  );
-                  if (crossCode) {
-                    const expectedBody = completedTasks[index]!.body;
-                    assert.equal(full.content, expectedBody);
-                    assert.equal(
-                      saved.output.contentBytes,
-                      String(Buffer.byteLength(expectedBody)),
-                    );
-                  } else {
-                    assert.equal(full.content, body);
-                    assert.equal(saved.output.contentBytes, String(Buffer.byteLength(body)));
-                  }
-                  assert.equal(saved.output.head.storeId, originalStoreId);
-                  if (crossCode) {
-                    assert.equal(full.reasoning, '');
-                    assert.deepEqual(full.toolCalls, []);
-                  }
-                }
-                return { saved, full };
-              }),
-          );
-          assert.deepEqual(
-            await store.getMetadata(),
-            metadata,
-            'readonly_snapshot_must_not_mutate',
-          );
-          assert.equal(view.session.id, sessionId);
-          if (crossCode) {
-            assert.equal(view.runs.length, completedTasks.length);
-            assert.equal(executions.length, completedTasks.length);
-            assert.equal(commands.length, completedTasks.length);
-            assert.equal(outputs.length, completedTasks.length);
-            for (let index = 0; index < completedTasks.length; index++) {
-              const run = view.runs[index]!,
-                execution = executions[index]!,
-                command = commands[index]!;
-              assert.equal(run.status, 'completed');
-              assert.equal(execution.status, 'succeeded');
-              assert.equal(execution.originStoreId, originalStoreId);
-              assert.equal(execution.runId, run.id);
-              assert.equal(command.id, run.originCommandId);
-              assert.equal(command.status, 'applied');
-              assert.equal(command.originStoreId, originalStoreId);
-              assert.equal(outputs[index]!.saved.originStoreId, originalStoreId);
-              assert.equal(outputs[index]!.saved.identity.executionId, execution.id);
-              assert.equal(outputs[index]!.saved.identity.runId, run.id);
-              assert.equal(outputs[index]!.full.complete, true);
-            }
-            assert.deepEqual(
-              messages
-                .filter((message) => message.role === 'user')
-                .map((message) => message.content),
-              completedTasks.map((task) => task.input),
-            );
-            assert.equal(providerCalls, completedTasks.length);
+    const readHistory = async () => {
+      const { metadata, view, messages, executions, commands, savedOutputs } =
+        await runInstalledReader<Snapshot>('snapshot');
+      const outputs = await Promise.all(
+        savedOutputs.map(async (saved, index) => {
+          const expectedTool = crossCode ? undefined : installedTools[index];
+          const expectedBody = crossCode ? completedTasks[index]!.body : expectedTool ? '' : body;
+          let full: Awaited<ReturnType<typeof readModelOutput>>;
+          if (saved.output === null) {
+            assert.equal(saved.complete, true);
+            full = {
+              content: saved.content,
+              reasoning: saved.reasoning,
+              toolCalls: saved.toolCalls,
+              complete: saved.complete,
+            };
+            assert.equal(full.content, expectedBody);
+            assert.equal(Buffer.byteLength(full.content), Buffer.byteLength(expectedBody));
+            assert.equal(sha(Buffer.from(full.content)), sha(Buffer.from(expectedBody)));
+            assert.equal(full.reasoning, '');
           } else {
-            assert.equal(view.runs.length, 1);
-            assert.equal(view.runs[0]!.status, 'completed');
-            assert.equal(executions.length, 1);
-            assert.equal(executions[0]!.status, 'succeeded');
-            assert.equal(executions[0]!.originStoreId, originalStoreId);
-            assert.equal(commands[0]!.id, view.runs[0]!.originCommandId);
-            assert.equal(commands[0]!.status, 'applied');
-            assert.equal(commands[0]!.originStoreId, originalStoreId);
-            assert.equal(
-              messages.filter((message) => message.role === 'user').at(-1)?.content,
-              input,
+            assert(saved.complete && saved.output, 'original_complete_output_required');
+            full = await readModelOutput(
+              saved.output,
+              {
+                storeId: saved.originStoreId,
+                sessionId,
+                subjectId: 'local-user',
+                executionId: saved.identity.executionId,
+              },
+              async (reference) =>
+                readFileSync(
+                  join(profile.profilePath, 'blobs', reference.hash.slice(0, 2), reference.hash),
+                ),
             );
-            for (const output of outputs) {
-              assert.equal(output.saved.originStoreId, originalStoreId);
-              assert.equal(output.saved.identity.executionId, executions[0]!.id);
-              assert.equal(output.saved.identity.runId, view.runs[0]!.id);
-              assert.equal(output.full.complete, true);
-            }
-            assert.equal(providerCalls, 1);
+            assert.equal(full.content, expectedBody);
+            assert.equal(saved.output.contentBytes, String(Buffer.byteLength(expectedBody)));
+            assert.equal(saved.output.head.storeId, originalStoreId);
           }
-          return { metadata, runs: view.runs, messages, executions, commands, outputs };
-        },
+          assert.equal(full.reasoning, '');
+          assert.deepEqual(
+            full.toolCalls.map((call) => call.id),
+            expectedTool ? [expectedTool.id] : [],
+          );
+          return { saved, full };
+        }),
       );
+      assert.equal(view.session.id, sessionId);
+      if (crossCode) {
+        assert.equal(view.runs.length, completedTasks.length);
+        assert.equal(executions.length, completedTasks.length);
+        assert.equal(commands.length, completedTasks.length);
+        assert.equal(outputs.length, completedTasks.length);
+        for (let index = 0; index < completedTasks.length; index++) {
+          const run = view.runs[index]!,
+            execution = executions[index]!,
+            command = commands[index]!;
+          assert.equal(run.status, 'completed');
+          assert.equal(execution.status, 'succeeded');
+          assert.equal(execution.originStoreId, originalStoreId);
+          assert.equal(execution.runId, run.id);
+          assert.equal(command.id, run.originCommandId);
+          assert.equal(command.status, 'applied');
+          assert.equal(command.originStoreId, originalStoreId);
+          assert.equal(outputs[index]!.saved.originStoreId, originalStoreId);
+          assert.equal(outputs[index]!.saved.identity.executionId, execution.id);
+          assert.equal(outputs[index]!.saved.identity.runId, run.id);
+          assert.equal(outputs[index]!.full.complete, true);
+        }
+        assert.deepEqual(
+          messages.filter((message) => message.role === 'user').map((message) => message.content),
+          completedTasks.map((task) => task.input),
+        );
+        assert.equal(providerCalls, completedTasks.length);
+      } else {
+        assert.equal(view.runs.length, 1);
+        assert.equal(view.runs[0]!.status, 'completed');
+        const models = executions.filter((execution) => execution.kind === 'model');
+        const tools = executions.filter((execution) => execution.kind === 'tool');
+        assert.equal(models.length, noReplayCalls);
+        assert.equal(executions.length, noReplayCalls + installedTools.length);
+        assert.deepEqual(
+          tools.map((execution) => execution.callId),
+          installedTools.map((tool) => tool.id),
+        );
+        assert.deepEqual(
+          tools.map((execution) => execution.definitionId),
+          ['files.write', 'files.read'],
+        );
+        for (const execution of executions) {
+          assert.equal(execution.status, 'succeeded');
+          assert.equal(execution.originStoreId, originalStoreId);
+          assert.equal(execution.runId, view.runs[0]!.id);
+        }
+        assert(JSON.stringify(tools[1]!.result).includes(fileContent));
+        assert.equal(readFileSync(join(workspace, relativeFile), 'utf8'), fileContent);
+        assert.deepEqual(
+          messages
+            .filter((message) => message.role === 'tool')
+            .map((message) => message.toolCallId),
+          installedTools.map((tool) => tool.id),
+        );
+        assert.equal(
+          messages.filter((message) => message.role === 'assistant' && message.content === body)
+            .length,
+          1,
+        );
+        assert.equal(commands[0]!.id, view.runs[0]!.originCommandId);
+        assert.equal(commands[0]!.status, 'applied');
+        assert.equal(commands[0]!.originStoreId, originalStoreId);
+        assert.equal(messages.filter((message) => message.role === 'user').at(-1)?.content, input);
+        for (const [index, output] of outputs.entries()) {
+          assert.equal(output.saved.originStoreId, originalStoreId);
+          assert.equal(output.saved.identity.executionId, models[index]!.id);
+          assert.equal(output.saved.identity.runId, view.runs[0]!.id);
+          assert.equal(output.full.complete, true);
+        }
+        assert.equal(providerCalls, noReplayCalls);
+      }
+      return { metadata, runs: view.runs, messages, executions, commands, outputs };
+    };
     type History = Awaited<ReturnType<typeof readHistory>>;
     const sameHistory = (actual: History, expected: History, storeId: string) => {
       assert.equal(actual.metadata.storeId, storeId);
@@ -644,8 +894,9 @@ export async function qualifyWindowsNativeInstallation(
           full,
         })),
       );
+      assert.equal(providerAttempts, providerCalls, 'cold_reads_must_not_replay_model');
       if (crossCode) assert.equal(providerCalls, completedTasks.length);
-      else assert.equal(providerCalls, 1);
+      else assert.equal(providerCalls, noReplayCalls);
     };
     const leases = (releaseRoot: string, busy: boolean) => {
       for (const path of [releaseRoot, join(releaseRoot, 'terminal')]) {
@@ -665,9 +916,19 @@ export async function qualifyWindowsNativeInstallation(
       assert.throws(() => uninstallNativeBundle(selected), /busy|in.use/i);
       assert(existsSync(selected));
     };
-    const findMembers = async (child: WindowsOwnedChild, releaseRoot: string, selected: string) => {
+    const findMembers = async (
+      child: WindowsOwnedChild,
+      releaseRoot: string,
+      selected: string,
+      driverDeadline: number,
+    ) => {
       const candidate = releaseRoot === a ? originalCandidate : witnessB;
       const bootstrap = readWindowsNativeInstallation(selected).bootstrap;
+      const serviceEntrypoint = join(
+        releaseRoot,
+        'terminal',
+        candidate.terminal.manifest.entries.service,
+      );
       const electron = candidate.terminal.manifest.electronRuntime;
       const desktop = join(releaseRoot, candidate.manifest.entries.electron);
       const service = electron
@@ -676,40 +937,89 @@ export async function qualifyWindowsNativeInstallation(
       const verifier = electron
         ? join(selected, 'releases', bootstrap.candidateId, candidate.manifest.entries.electron)
         : join(selected, 'bin', 'native-verifier.exe');
-      const target = Date.now() + Math.min(10000, remaining());
-      while (Date.now() < target) {
-        const members = child.retainMembers();
-        const verifiers = members.filter(
-          (member) => member.parentPid === child.pid && samePath(member.executablePath, verifier),
-        );
-        const mains = members.filter(
-          (member) =>
-            samePath(member.executablePath, desktop) &&
-            verifiers.some(
-              (verifier) =>
-                member.parentPid === verifier.pid &&
-                BigInt(member.creationTime) >= BigInt(verifier.creationTime),
-            ),
-        );
-        const services = members.filter(
-          (member) =>
-            samePath(member.executablePath, service) &&
-            mains.some(
-              (main) =>
-                member.parentPid === main.pid &&
-                BigInt(member.creationTime) >= BigInt(main.creationTime),
-            ),
-        );
-        if (mains.length === 1 && services.length === 1) {
-          for (const member of members)
-            if (member !== mains[0] && member !== services[0]) member.close();
-          assert.equal(mains[0]!.inspect(), 'alive');
-          assert.equal(services[0]!.inspect(), 'alive');
-          return { main: mains[0]!, service: services[0]! };
+      const observed = new Map<
+        string,
+        {
+          pid: number;
+          parentPid: number;
+          creationTime: string;
+          executable: string;
+          firstSeenMs: number;
+          matches: string[];
         }
-        for (const member of members) member.close();
-        await new Promise((resolve) => setTimeout(resolve, 25));
+      >();
+      // A cold verifier alone can take 10 seconds. The new Stop-only case
+      // uses its existing per-window driver budget; A/B/A keeps its original cap.
+      const target = stopCold
+        ? Math.min(driverDeadline, deadline)
+        : Date.now() + Math.min(10000, remaining());
+      const serviceObserver = electron ? createWindowsNativeServiceObserver() : undefined;
+      try {
+        while (Date.now() < target) {
+          const members = child.retainMembers();
+          for (const member of members) {
+            if (observed.size >= 32) break;
+            const identity = `${member.pid}:${member.creationTime}`;
+            if (observed.has(identity)) continue;
+            observed.set(identity, {
+              pid: member.pid,
+              parentPid: member.parentPid,
+              creationTime: member.creationTime,
+              executable: basename(member.executablePath),
+              firstSeenMs: Date.now() - startedAt,
+              matches: [
+                ['verifier', verifier],
+                ['main', desktop],
+                ['service', service],
+              ]
+                .filter(([, path]) => samePath(member.executablePath, path!))
+                .map(([role]) => role!),
+            });
+          }
+          const verifiers = members.filter(
+            (member) => member.parentPid === child.pid && samePath(member.executablePath, verifier),
+          );
+          const mains = members.filter(
+            (member) =>
+              samePath(member.executablePath, desktop) &&
+              verifiers.some(
+                (verifier) =>
+                  member.parentPid === verifier.pid &&
+                  BigInt(member.creationTime) >= BigInt(verifier.creationTime),
+              ),
+          );
+          const services = members.filter(
+            (member) =>
+              samePath(member.executablePath, service) &&
+              mains.some(
+                (main) =>
+                  member.parentPid === main.pid &&
+                  BigInt(member.creationTime) >= BigInt(main.creationTime),
+              ) &&
+              (!serviceObserver || serviceObserver.matches(member, serviceEntrypoint)),
+          );
+          if (mains.length === 1 && services.length === 1) {
+            for (const member of members)
+              if (member !== mains[0] && member !== services[0]) member.close();
+            assert.equal(mains[0]!.inspect(), 'alive');
+            assert.equal(services[0]!.inspect(), 'alive');
+            return { main: mains[0]!, service: services[0]! };
+          }
+          for (const member of members) member.close();
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } finally {
+        serviceObserver?.close();
       }
+      record('window_members_unavailable', {
+        rootPid: child.pid,
+        expected: {
+          verifier: basename(verifier),
+          main: basename(desktop),
+          service: basename(service),
+        },
+        observed: [...observed.values()],
+      });
       throw Error('windows_native_original_main_service_required');
     };
     const evidenceForUIA = (member: WindowsOwnedJobMember) => {
@@ -741,8 +1051,16 @@ export async function qualifyWindowsNativeInstallation(
       if (value.observation) record('snapshot_changed', { observation: value.observation });
       return value.elements;
     };
-    const waitText = async (main: WindowsOwnedJobMember, text: string, bodyText = false) => {
-      const target = Date.now() + Math.min(10000, remaining());
+    const waitText = async (
+      main: WindowsOwnedJobMember,
+      text: string,
+      bodyText = false,
+      observationDeadline?: number,
+    ) => {
+      const target =
+        observationDeadline === undefined
+          ? Date.now() + Math.min(10000, remaining())
+          : Math.min(observationDeadline, deadline);
       while (Date.now() < target) {
         const elements = await snapshot(main);
         const found = elements.find((element) =>
@@ -758,20 +1076,9 @@ export async function qualifyWindowsNativeInstallation(
       throw Error(`windows_native_visible_text_required:${text}`);
     };
     const waitCompletedRuns = async (main: WindowsOwnedJobMember, count: number) => {
-      const target = Date.now() + Math.min(10000, remaining());
-      while (Date.now() < target) {
-        assert.equal(main.inspect(), 'alive', 'original_main_must_still_be_alive');
-        // Normal clients hide completed-run diagnostics. Read the actual
-        // candidate's Store; visible complete body remains a separate UIA gate.
-        const view = await usingStore(
-          await sqlite.openSqliteStore({ dataRoot, profile: 'default', mode: 'readonly' }),
-          (store) => store.getView(sessionId),
-        );
-        if (view.runs.length === count && view.runs.every((run) => run.status === 'completed'))
-          return;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      throw Error('windows_native_current_complete_runs_required');
+      assert.equal(main.inspect(), 'alive', 'original_main_must_still_be_alive');
+      assert.equal(await runInstalledReader<boolean>('wait', count), true);
+      assert.equal(main.inspect(), 'alive', 'original_main_must_still_be_alive');
     };
     const windows: {
       child: WindowsOwnedChild;
@@ -784,21 +1091,37 @@ export async function qualifyWindowsNativeInstallation(
     let currentDriverDeadline = 0;
     const openWindow = async (releaseRoot: string, candidateId: string) => {
       const selected = dirname(dirname(releaseRoot));
-      if (crossCode && !uia) {
+      if ((crossCode || stopCold) && !uia) {
         currentDriverDeadline = Math.min(deadline, Date.now() + 45000);
         uia = await createWindowsNativeUIA({ home, env, deadline: currentDriverDeadline });
       }
-      const child = await start(join(selected, 'bin', 'kite-desktop.exe'), []);
+      const executable = join(selected, 'bin', 'kite-desktop.exe');
+      const child =
+        stopCold && !('cli' in originalCandidate.terminal.manifest.entries)
+          ? await start(executable, [], currentDriverDeadline, {
+              env: poisoned,
+              cwd: workspace,
+              observeNaturalJobDrainUntil: currentDriverDeadline,
+            })
+          : await start(executable, []);
       const completion = consume(child);
       let members: Awaited<ReturnType<typeof findMembers>>;
       try {
-        members = await findMembers(child, releaseRoot, selected);
+        members = await findMembers(child, releaseRoot, selected, currentDriverDeadline);
       } catch (error) {
         // A startup rejection can leave Electron's error window alive. Preserve
         // the actual failure output after the original Job's confirmed cleanup.
-        const proof = await confirmedClose(child);
-        const [code, _stdout, stderr] = await completion;
-        record('window_startup_failed', { code, stderr, proof });
+        try {
+          const proof = await confirmedClose(child, deadline, false);
+          const [code, _stdout, stderr] = await bounded(
+            completion,
+            remaining(),
+            'startup_cleanup_output',
+          );
+          record('window_startup_failed', { code, stderr: stderr.slice(0, 8192), proof });
+        } catch (cleanup) {
+          throw new AggregateError([error, cleanup], 'windows_native_startup_cleanup_failed');
+        }
         throw error;
       }
       const window = {
@@ -809,7 +1132,14 @@ export async function qualifyWindowsNativeInstallation(
         driverDeadline: currentDriverDeadline,
       };
       windows.push(window);
-      await waitText(window.main, sessionTitle);
+      await waitText(
+        window.main,
+        sessionTitle,
+        false,
+        stopCold && !('cli' in originalCandidate.terminal.manifest.entries)
+          ? window.driverDeadline
+          : undefined,
+      );
       await ui(window.main, {
         ...evidenceForUIA(window.main),
         action: 'clickByName',
@@ -854,7 +1184,7 @@ export async function qualifyWindowsNativeInstallation(
       );
       assert.equal(code, 0, stderr);
       leases(releaseRoot, false);
-      if (crossCode) {
+      if (crossCode || stopCold) {
         await uia!.close();
         uia = undefined;
         assert(Date.now() <= window.driverDeadline, 'cross_code_original_window_45s');
@@ -872,6 +1202,352 @@ export async function qualifyWindowsNativeInstallation(
     currentDriverDeadline = driverDeadline;
     uia = await createWindowsNativeUIA({ home, env, deadline: driverDeadline });
     const first = await openWindow(a, installedA.candidateId);
+    if (stopCold) {
+      const waitActionable = async (
+        window: typeof first,
+        name: string,
+        role: 'ControlType.Edit' | 'ControlType.Button',
+      ) => {
+        const target = Math.min(window.driverDeadline, deadline, Date.now() + 10000);
+        while (Date.now() < target) {
+          const matches = (await snapshot(window.main)).filter(
+            (element) =>
+              element.name === name &&
+              element.controlType === role &&
+              element.enabled &&
+              !element.offscreen &&
+              (role === 'ControlType.Button' ||
+                element.value !== undefined ||
+                element.text !== undefined),
+          );
+          assert(matches.length <= 1, 'windows_native_actionable_control_not_unique');
+          if (matches.length === 1) return;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw Error(`windows_native_actionable_control_required:${name}`);
+      };
+      const ensureFixedModel = async (window: typeof first) => {
+        const popup = '模型与思考程度';
+        const model = '模型：fixed，思考程度：中';
+        const opener = '模型：选择模型';
+        const choose = '选择模型，当前 未选择';
+        const fixedOption = '选择模型 fixed';
+        const matches = (rows: WindowsNativeUIAElement[], name: string, role: string) =>
+          rows.filter(
+            (row) => row.name === name && row.controlType === role && row.enabled && !row.offscreen,
+          );
+        const activate = async (name: typeof opener | typeof choose) =>
+          await ui(window.main, {
+            ...evidenceForUIA(window.main),
+            action: 'openFixedModelPicker',
+            name,
+            match: 'exact',
+          });
+        const wait = async (check: (rows: WindowsNativeUIAElement[]) => boolean, label: string) => {
+          const target = Math.min(window.driverDeadline, deadline, Date.now() + 10000);
+          while (Date.now() < target) {
+            const rows = await snapshot(window.main);
+            if (check(rows)) return rows;
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          throw Error('windows_model_probe_' + label);
+        };
+        const rows = await wait(
+          (rows) =>
+            matches(rows, model, 'ControlType.Button').length === 1 ||
+            matches(rows, opener, 'ControlType.Button').length === 1,
+          'initial',
+        );
+        if (matches(rows, model, 'ControlType.Button').length === 1) {
+          assert.equal(matches(rows, popup, 'ControlType.Window').length, 0);
+          record('fixed_model_ready', { source: 'already_selected' });
+          return;
+        }
+        assert.equal(matches(rows, opener, 'ControlType.Button').length, 1);
+        assert.equal((await activate(opener)).modelPickerActivated, true);
+        await wait(
+          (rows) =>
+            matches(rows, popup, 'ControlType.Window').length === 1 &&
+            matches(rows, choose, 'ControlType.Button').length === 1,
+          'popup',
+        );
+        assert.equal((await activate(choose)).modelPickerActivated, true);
+        await wait(
+          (rows) =>
+            matches(rows, popup, 'ControlType.Window').length === 1 &&
+            matches(rows, fixedOption, 'ControlType.ListItem').length === 1,
+          'option',
+        );
+        const proof = await ui(window.main, {
+          ...evidenceForUIA(window.main),
+          action: 'selectFixedModel',
+        });
+        assert.equal(proof.optionInvoked, true);
+        await wait(
+          (rows) =>
+            matches(rows, model, 'ControlType.Button').length === 1 &&
+            matches(rows, popup, 'ControlType.Window').length === 1,
+          'selected',
+        );
+        const dismissed = await ui(window.main, {
+          ...evidenceForUIA(window.main),
+          action: 'closeFixedModelPicker',
+        });
+        assert.equal(dismissed.modelPickerDismissed, true);
+        await wait(
+          (rows) =>
+            rows.length > 0 &&
+            matches(rows, model, 'ControlType.Button').length === 1 &&
+            matches(rows, popup, 'ControlType.Window').length === 0,
+          'closed_selected',
+        );
+        record('fixed_model_ready', { source: 'ordinary_picker' });
+      };
+      const submit = async (window: typeof first, text: string) => {
+        await ensureFixedModel(window);
+        await waitActionable(window, '当前会话私有草稿', 'ControlType.Edit');
+        const draft = await ui(window.main, {
+          ...evidenceForUIA(window.main),
+          action: 'fillByName',
+          name: '当前会话私有草稿',
+          inputMethod: 'keyboard',
+          text,
+        });
+        assert.equal(draft.filled, text);
+        await waitActionable(window, '发送明确的新轮次', 'ControlType.Button');
+        await ui(window.main, {
+          ...evidenceForUIA(window.main),
+          action: 'clickByName',
+          name: '发送明确的新轮次',
+        });
+      };
+      const checkCalls = (count: number) => {
+        if (providerError) throw providerError;
+        assert.equal(providerCalls, count, 'unexpected_model_dispatch');
+        assert.equal(providerAttempts, count, 'unexpected_model_attempt');
+      };
+      await submit(first, heldPrompt);
+      const visiblePartial = await waitText(first.main, partial, true);
+      const active = await runInstalledReader<Snapshot>(
+        'snapshot',
+        undefined,
+        first.driverDeadline,
+      );
+      assert.equal(active.metadata.storeId, originalStoreId);
+      assert.equal(active.view.session.id, sessionId);
+      assert.equal(active.view.runs.length, 1);
+      const originalRun = active.view.runs[0]!;
+      assert.equal(originalRun.isActive, true);
+      const originalCommand = active.commands[0]!;
+      assert.equal(originalCommand.id, originalRun.originCommandId);
+      assert.equal(originalCommand.status, 'applied');
+      assert.deepEqual(active.stopCommands, []);
+      assert.equal(active.executions.length, 1);
+      assert.equal(active.executions[0]!.kind, 'model');
+      assert.equal(active.executions[0]!.runId, originalRun.id);
+      checkCalls(1);
+      await waitActionable(first, '停止任务', 'ControlType.Button');
+      await ui(first.main, {
+        ...evidenceForUIA(first.main),
+        action: 'clickByName',
+        name: '停止任务',
+      });
+      assert.equal(await runInstalledReader<boolean>('wait-stop', 1, first.driverDeadline), true);
+      const stopDeadline = Math.min(first.driverDeadline, Date.now() + 3000);
+      while (!heldAborted && Date.now() < stopDeadline)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      assert(heldAborted, 'held_model_transport_must_abort_before_quit');
+      const stopped = await runInstalledReader<Snapshot>(
+        'snapshot',
+        undefined,
+        first.driverDeadline,
+      );
+      assert.equal(stopped.view.runs.length, 1);
+      assert.equal(stopped.view.runs[0]!.id, originalRun.id);
+      assert.equal(stopped.view.runs[0]!.status, 'cancelled');
+      assert.equal(stopped.view.runs[0]!.isActive, false);
+      assert.equal(stopped.commands[0]!.id, originalCommand.id);
+      assert.equal(stopped.executions.length, 1);
+      assert.equal(stopped.executions[0]!.id, active.executions[0]!.id);
+      assert.equal(stopped.executions[0]!.status, 'cancelled');
+      assert.equal(stopped.stopCommands?.length, 1);
+      const stop = stopped.stopCommands![0]!;
+      assert.equal(stop.status, 'applied');
+      assert.equal(stop.originStoreId, originalStoreId);
+      assert.deepEqual(stop.request, {
+        kind: 'command.cancel',
+        targetCommandId: originalCommand.id,
+      });
+      const receipt = stop.receipt as {
+        kind: string;
+        targetCommandId: string;
+        outcome: string;
+        affectedCount: number;
+      };
+      assert.deepEqual(receipt, {
+        kind: 'command.cancel',
+        targetCommandId: originalCommand.id,
+        outcome: 'cancel_requested',
+        affectedCount: receipt.affectedCount,
+      });
+      assert(Number.isSafeInteger(receipt.affectedCount) && receipt.affectedCount > 0);
+      checkCalls(1);
+      await closeWindow(first, a);
+
+      const cold = await openWindow(a, installedA.candidateId);
+      assert.notEqual(cold.main.creationTime, first.main.creationTime);
+      assert.notEqual(cold.service.creationTime, first.service.creationTime);
+      await waitText(cold.main, heldPrompt, true);
+      const reopened = await runInstalledReader<Snapshot>(
+        'snapshot',
+        undefined,
+        cold.driverDeadline,
+      );
+      assert.equal(reopened.metadata.storeId, originalStoreId);
+      assert.equal(reopened.view.session.id, sessionId);
+      assert.deepEqual(reopened.view.runs, stopped.view.runs);
+      assert.deepEqual(reopened.messages, stopped.messages);
+      assert.deepEqual(reopened.executions, stopped.executions);
+      assert.deepEqual(reopened.commands, stopped.commands);
+      assert.deepEqual(reopened.stopCommands, stopped.stopCommands);
+      checkCalls(1);
+
+      // Select only workspace-contained writes through the real restored session's
+      // permission control. Automatic review is tested elsewhere and this local
+      // deterministic task never chooses unrestricted mode.
+      const automaticPermission = '权限：自动审核';
+      const workspacePermission = '权限：工作区内修改';
+      const workspaceChoice = '工作区内修改 允许工作区写入；外部写入和联网须批准';
+      await waitActionable(cold, automaticPermission, 'ControlType.Button');
+      const menuOpened = await ui(cold.main, {
+        ...evidenceForUIA(cold.main),
+        action: 'openWorkspacePermissionMenu',
+        name: automaticPermission,
+        match: 'exact',
+      });
+      assert.equal(menuOpened.workspacePermissionMenuActivated, true);
+      const confirmPermission = async (expected: 'open' | 'selected') => {
+        const target = Math.min(cold.driverDeadline, deadline, Date.now() + 10000);
+        do {
+          const rows = (await snapshot(cold.main)).filter(
+            ({ enabled, offscreen }) => enabled && !offscreen,
+          );
+          const count = (name: string, controlType: string) =>
+            rows.filter((row) => row.name === name && row.controlType === controlType).length;
+          const menus = count(automaticPermission, 'ControlType.Menu');
+          const choices = count(workspaceChoice, 'ControlType.RadioButton');
+          const selected = count(workspacePermission, 'ControlType.Button');
+          assert(
+            menus <= 1 && choices <= 1 && selected <= 1,
+            'windows_workspace_permission_not_unique',
+          );
+          if (
+            (expected === 'open' && menus === 1 && choices === 1) ||
+            (expected === 'selected' && selected === 1 && menus === 0 && choices === 0)
+          )
+            return;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        } while (Date.now() < target);
+        throw Error(`windows_workspace_permission_not_observed:${expected}`);
+      };
+      await confirmPermission('open');
+      const permission = await ui(cold.main, {
+        ...evidenceForUIA(cold.main),
+        action: 'selectWorkspacePermission',
+      });
+      assert.equal(permission.workspacePermissionSelected, true);
+      await confirmPermission('selected');
+      record('workspace_permission_selected', {
+        label: workspacePermission,
+        menuDismissed: true,
+      });
+      await submit(cold, followPrompt);
+      await waitText(cold.main, followBody, true);
+      assert.equal(await runInstalledReader<boolean>('wait-follow', 2, cold.driverDeadline), true);
+      const complete = await runInstalledReader<Snapshot>(
+        'snapshot',
+        undefined,
+        cold.driverDeadline,
+      );
+      assert.equal(complete.view.runs.length, 2);
+      assert.deepEqual(
+        complete.view.runs.find((run) => run.id === originalRun.id),
+        stopped.view.runs[0],
+      );
+      assert.deepEqual(complete.stopCommands, stopped.stopCommands);
+      assert.deepEqual(
+        complete.executions.find((row) => row.id === active.executions[0]!.id),
+        stopped.executions[0],
+      );
+      const successor = complete.view.runs.find((run) => run.id !== originalRun.id)!;
+      assert.equal(successor.status, 'completed');
+      assert.equal(successor.isActive, false);
+      assert.notEqual(successor.originCommandId, originalCommand.id);
+      const successorExecutions = complete.executions.filter((row) => row.runId === successor.id);
+      const successorModels = successorExecutions.filter((row) => row.kind === 'model');
+      const successorTools = successorExecutions.filter((row) => row.kind === 'tool');
+      assert.equal(complete.executions.length, 1 + noReplayCalls + installedTools.length);
+      assert.equal(successorModels.length, noReplayCalls);
+      assert.equal(successorTools.length, installedTools.length);
+      assert.deepEqual(
+        successorTools.map((row) => row.callId),
+        installedTools.map((tool) => tool.id),
+      );
+      assert.deepEqual(
+        successorTools.map((row) => row.definitionId),
+        ['files.write', 'files.read'],
+      );
+      assert(successorExecutions.every((row) => row.status === 'succeeded'));
+      assert(successorExecutions.every((row) => row.originStoreId === originalStoreId));
+      assert(JSON.stringify(successorTools[1]!.result).includes(fileContent));
+      assert.equal(readFileSync(join(workspace, relativeFile), 'utf8'), fileContent);
+      assert.deepEqual(
+        complete.messages.filter((row) => row.role === 'tool').map((row) => row.toolCallId),
+        installedTools.map((tool) => tool.id),
+      );
+      const successorExecution = successorModels.at(-1)!;
+      assert.equal(
+        complete.messages.filter((row) => row.role === 'assistant' && row.content === followBody)
+          .length,
+        1,
+      );
+      checkCalls(stopColdProviderCalls);
+      await closeWindow(cold, a);
+      checkCalls(stopColdProviderCalls);
+      uninstallNativeBundle(prefix);
+      assert(!existsSync(prefix), 'isolated_private_installation_removed');
+      assert.equal(verifyNativeRuntimeBundle(candidate).digest, currentCandidate.digest);
+      result = {
+        qualification: 'windows-native-agent-loop-stop-cold',
+        candidateId: installedA.candidateId,
+        originalStoreId,
+        sessionId,
+        originalRunId: originalRun.id,
+        originalExecutionId: stopped.executions[0]!.id,
+        originalCommandId: originalCommand.id,
+        stopCommandId: stop.id,
+        stopReceipt: receipt,
+        stoppedRunStatus: 'cancelled',
+        providerAttempts,
+        providerCalls,
+        heldAborted,
+        visiblePartial,
+        successorRunId: successor.id,
+        successorExecutionId: successorExecution.id,
+        successorCommandId: successor.originCommandId,
+        successorTools: successorTools.map(({ id, callId, definitionId }) => ({
+          id,
+          callId,
+          definitionId,
+        })),
+        records,
+      };
+      assert.equal(owners.size, 0, 'stop_cold_owns_no_remaining_processes');
+      assert.equal(uia, undefined);
+      remaining();
+      provider.stop(true);
+      return result;
+    }
     const draft = await ui(first.main, {
       ...evidenceForUIA(first.main),
       action: 'fillByName',
@@ -1005,7 +1681,7 @@ export async function qualifyWindowsNativeInstallation(
       assert.equal(value.kind, 'offline_maintenance');
       assert.equal(value.action, action);
       if (crossCode) assert.equal(providerCalls, 3);
-      else assert.equal(providerCalls, 1);
+      else assert.equal(providerCalls, noReplayCalls);
       return value;
     };
     assert.deepEqual(readFileSync(userConfiguration.path), configBytes);
@@ -1023,8 +1699,8 @@ export async function qualifyWindowsNativeInstallation(
     const backup = backupResult.backup as ProfileBackup;
     assert.equal(backup.manifest.source.storeId, originalStoreId);
     assert.equal(backup.manifest.assets.configuration.proof?.sha256, beforeBackup.config);
-    assert.equal(backup.manifest.version, 18);
-    assert.equal(backup.manifest.assets.desktopUi.format?.userVersion, 9);
+    assert.equal(backup.manifest.version, 21);
+    assert.equal(backup.manifest.assets.desktopUi.format?.userVersion, 13);
     assert.equal(backup.manifest.assets.desktopUi.proof?.sha256, beforeBackup.native);
     assert.equal(sha(readFileSync(profile.databasePath)), beforeBackup.core);
     assert.equal(
@@ -1087,12 +1763,13 @@ export async function qualifyWindowsNativeInstallation(
     assert.deepEqual(readFileSync(userConfiguration.path), configBytes);
     // The exact Core bytes retain the independently checked new Store and original
     // full history. The installed worker itself has now been genuinely removed.
-    assert.equal(sha(readFileSync(packed.archivePath)), packed.sha256);
+    assert(relocated, 'full_installation_requires_verified_archive_relocation');
+    assert.equal(sha(readFileSync(relocated.packed.archivePath)), relocated.packed.sha256);
     if (crossCode)
       assert.equal(verifyNativeRuntimeBundle(candidate).digest, currentCandidate.digest);
     else assert.equal(verifyNativeRuntimeBundle(candidate).digest, originalCandidate.digest);
     if (crossCode) assert.equal(providerCalls, 3);
-    else assert.equal(providerCalls, 1);
+    else assert.equal(providerCalls, noReplayCalls);
     if (crossCode)
       assert.equal(verifyNativeRuntimeBundle(predecessor).digest, originalCandidate.digest);
     result = {
@@ -1172,7 +1849,9 @@ export async function qualifyWindowsNativeInstallation(
   if (firstError !== undefined || cleanupErrors.length) {
     console.error(
       JSON.stringify({
-        qualification: 'windows-native-installation-failed',
+        qualification: stopCold
+          ? 'windows-native-agent-loop-stop-cold-failed'
+          : 'windows-native-installation-failed',
         root,
         candidateId: currentCandidate.digest,
         elapsedMs: Date.now() - startedAt,
@@ -1194,13 +1873,18 @@ if (import.meta.main) {
   if (args[1] === undefined) assert.equal(args.length, 1, 'exact_candidate_argument_required');
   else assert.equal(args.length, 2, 'exact_candidate_argument_required');
   if (args.length === 2)
-    assert(args[1]!.startsWith('--predecessor='), 'exact_predecessor_argument_required');
+    assert(
+      args[1] === '--agent-loop-stop-cold' || args[1]!.startsWith('--predecessor='),
+      'exact_predecessor_or_stop_cold_argument_required',
+    );
   assert(args[0]!.startsWith('--candidate='), 'exact_candidate_argument_required');
   console.log(
     JSON.stringify(
       await qualifyWindowsNativeInstallation(
         args[0]!.slice('--candidate='.length),
-        args[1]?.slice('--predecessor='.length),
+        args[1]?.startsWith('--predecessor=') ? args[1].slice('--predecessor='.length) : undefined,
+        undefined,
+        args[1] === '--agent-loop-stop-cold' ? 'agent-loop-stop-cold' : 'installation',
       ),
     ),
   );

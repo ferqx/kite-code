@@ -452,7 +452,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           headers.delete(name);
         for (const [name, value] of server.headers) headers.set(name, value);
         headers.set('host', server.url.host);
-        let authorizationFailure: string | undefined,
+        let authorizationFailure: McpAdapterError | undefined,
           managementAuthenticated = false;
         const send = () =>
           new Promise<Response>((resolve, reject) => {
@@ -512,7 +512,6 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                   } catch {
                     code = 'mcp_oauth_scope_changed';
                   }
-                  authorizationFailure = code;
                   let rpc: Record<string, unknown> | undefined;
                   try {
                     const parsed = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
@@ -529,24 +528,23 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                     rpc.method === 'tools/call' &&
                     (typeof rpc.id === 'string' ||
                       (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id)));
-                  reject(
-                    negative
-                      ? new McpHttpAuthRejection(
-                          code as 'mcp_oauth_login_required' | 'mcp_oauth_reauth_required',
-                          {
-                            httpStatus: 401,
-                            rpcMethod: 'tools/call',
-                            requestId: rpc!.id as string | number,
-                            serverId: binding.serverId,
-                            connectionExecutionId: (binding as McpSessionTransportBinding)
-                              .executionId,
-                            originalStoreId: binding.originalStoreId,
-                            sessionId: (binding as McpSessionTransportBinding).sessionId,
-                            configDigest: binding.configDigest,
-                          },
-                        )
-                      : new McpAdapterError(code),
-                  );
+                  authorizationFailure = negative
+                    ? new McpHttpAuthRejection(
+                        code as 'mcp_oauth_login_required' | 'mcp_oauth_reauth_required',
+                        {
+                          httpStatus: 401,
+                          rpcMethod: 'tools/call',
+                          requestId: rpc!.id as string | number,
+                          serverId: binding.serverId,
+                          connectionExecutionId: (binding as McpSessionTransportBinding)
+                            .executionId,
+                          originalStoreId: binding.originalStoreId,
+                          sessionId: (binding as McpSessionTransportBinding).sessionId,
+                          configDigest: binding.configDigest,
+                        },
+                      )
+                    : new McpAdapterError(code);
+                  reject(authorizationFailure);
                   incoming.destroy();
                   request.destroy();
                   return;
@@ -694,8 +692,17 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 return send();
               },
             );
-          } catch {
-            if (authorizationFailure) throw new McpAdapterError(authorizationFailure);
+          } catch (error) {
+            // The broker sanitizes exceptions raised by its callback. Only this
+            // request's classified HTTP response can restore that rejection proof.
+            if (
+              authorizationFailure &&
+              !closed &&
+              !requestSignal.aborted &&
+              (error === authorizationFailure ||
+                (error instanceof McpCredentialError && error.code === 'mcp_credential_use_failed'))
+            )
+              throw authorizationFailure;
             throw new McpHttpPortError('mcp_http_credential_unavailable');
           }
         }

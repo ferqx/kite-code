@@ -43,9 +43,9 @@ import {
   SessionLogQuerySchema,
 } from './session-logs';
 import {
-  SkillCataloguePageSchema,
   PluginReadinessQuerySchema,
   PluginReadinessSchema,
+  SkillCataloguePageSchema,
   SkillCatalogueQuerySchema,
   UserSkillCataloguePageSchema,
   UserSkillCatalogueQuerySchema,

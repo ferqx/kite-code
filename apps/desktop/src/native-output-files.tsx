@@ -712,8 +712,8 @@ function outputReadRevoked(error: unknown) {
 type OutputReadState = {
   page?: FilePage;
   loading: boolean;
-  more: () => void;
 };
+type OutputPagination = { page?: FilePage; more: () => void };
 type OutputReaderInput = {
   cache: NativeOutputReadCache;
   rootKey: string;
@@ -726,7 +726,7 @@ type OutputReaderInput = {
   runId?: string;
   sourceKey?: string;
   sourceLabel?: string;
-  onState?: (state: OutputReadState) => void;
+  onState?: (state: OutputReadState, more: () => void) => () => void;
   actions: Omit<OutputFilesProps, 'items'>;
 };
 function OutputFileReader(input: OutputReaderInput) {
@@ -945,9 +945,7 @@ function OutputFileReader(input: OutputReaderInput) {
   ]);
   const onState = useRef(input.onState);
   onState.current = input.onState;
-  useLayoutEffect(() => {
-    onState.current?.({ page, loading, more });
-  }, [page, loading, more]);
+  useLayoutEffect(() => onState.current?.({ page, loading }, more), [page, loading, more]);
   if (input.onState) return null;
   const items = (page?.items ?? []).map((file) =>
     input.sourceLabel ? { ...file, sourceLabel: input.sourceLabel } : file,
@@ -1128,7 +1126,18 @@ function OutputReferenceReaders(
 ) {
   useSyncExternalStore(input.cache.subscribe, input.cache.snapshot, input.cache.snapshot);
   const scopeValid = input.cache.valid(input.rootKey);
-  const [states, setStates] = useState(new Map<string, OutputReadState>());
+  // State holds only page facts. Saving reader closures in its Maps ties
+  // navigation to previous React state through those readers' report callbacks.
+  const [states, setStates] = useState(() => new Map<string, OutputReadState>());
+  const pagination = useRef(new Map<string, OutputPagination>());
+  const reportState = useCallback((key: string, state: OutputReadState, more: () => void) => {
+    const registration = { page: state.page, more };
+    pagination.current.set(key, registration);
+    setStates((previous) => new Map(previous).set(key, state));
+    return () => {
+      if (pagination.current.get(key) === registration) pagination.current.delete(key);
+    };
+  }, []);
   const readers = [
     { sessionId: input.sessionId, runId: undefined, sourceLabel: undefined, sourceKey: undefined },
     ...input.sources.map((source) => ({
@@ -1169,11 +1178,20 @@ function OutputReferenceReaders(
     ).values(),
   ];
   const next = active.find(({ state }) => state.page?.nextCursor);
+  const nextKey = next?.source.key;
+  const nextPage = next?.state.page;
+  const requestMore = useMemo(() => {
+    if (!nextKey || !nextPage?.nextCursor) return undefined;
+    return () => {
+      const registration = pagination.current.get(nextKey);
+      if (registration?.page === nextPage && input.cache.valid(input.rootKey)) registration.more();
+    };
+  }, [nextKey, nextPage, input.cache, input.rootKey]);
   const references = {
     onOpen: input.actions.onOpen,
     onReveal: input.actions.onReveal,
     items: scopeValid && input.available !== false ? items : [],
-    onMore: scopeValid && input.available !== false ? next?.state.more : undefined,
+    onMore: scopeValid && input.available !== false ? requestMore : undefined,
     moreDisabled: active.length < unique.length || active.some(({ state }) => state.loading),
   };
   return (
@@ -1186,7 +1204,7 @@ function OutputReferenceReaders(
           runId={source.runId}
           sourceKey={source.sourceKey}
           fileRevision={input.fileRevision(source.sessionId, source.runId)}
-          onState={(state) => setStates((previous) => new Map(previous).set(source.key, state))}
+          onState={(state, more) => reportState(source.key, state, more)}
         />
       ))}
       <OutputReferencesContext.Provider value={references}>

@@ -80,9 +80,7 @@
       "author": {
         "name": "Adobe"
       },
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "verified": false,
       "featured": false,
       "install": {
@@ -106,20 +104,11 @@
       "author": {
         "name": "Aikido Security"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "aikido",
-          "--",
-          "npx",
-          "-y",
-          "@aikidosec/mcp@1.0.9"
-        ],
+        "args": ["aikido", "--", "npx", "-y", "@aikidosec/mcp@1.0.9"],
         "command": "cline mcp install aikido -- npx -y @aikidosec/mcp@1.0.9"
       },
       "homepage": "https://help.aikido.dev/ide-plugins/aikido-mcp",
@@ -135,19 +124,11 @@
       "author": {
         "name": "Airtable"
       },
-      "tags": [
-        "data",
-        "productivity"
-      ],
+      "tags": ["data", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "airtable",
-          "--transport",
-          "http",
-          "https://mcp.airtable.com/mcp"
-        ],
+        "args": ["airtable", "--transport", "http", "https://mcp.airtable.com/mcp"],
         "env": [
           {
             "name": "AIRTABLE_TOKEN",
@@ -170,18 +151,11 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "amazon-s3",
-          "--",
-          "uvx",
-          "awslabs.aws-api-mcp-server@latest"
-        ],
+        "args": ["amazon-s3", "--", "uvx", "awslabs.aws-api-mcp-server@latest"],
         "env": [
           {
             "name": "AWS_ACCESS_KEY_ID",
@@ -213,19 +187,11 @@
       "author": {
         "name": "Amplitude"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "amplitude",
-          "--transport",
-          "http",
-          "https://mcp.amplitude.com/mcp"
-        ],
+        "args": ["amplitude", "--transport", "http", "https://mcp.amplitude.com/mcp"],
         "command": "cline mcp install amplitude --transport http https://mcp.amplitude.com/mcp"
       },
       "homepage": "https://github.com/amplitude/mcp-marketplace",
@@ -241,19 +207,11 @@
       "author": {
         "name": "Apify"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "apify",
-          "--transport",
-          "http",
-          "https://mcp.apify.com"
-        ],
+        "args": ["apify", "--transport", "http", "https://mcp.apify.com"],
         "env": [
           {
             "name": "APIFY_TOKEN",
@@ -276,19 +234,11 @@
       "author": {
         "name": "Apollo.io"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "apollo",
-          "--transport",
-          "http",
-          "https://mcp.apollo.io/mcp"
-        ],
+        "args": ["apollo", "--transport", "http", "https://mcp.apollo.io/mcp"],
         "command": "cline mcp install apollo --transport http https://mcp.apollo.io/mcp"
       },
       "homepage": "https://www.apollo.io/",
@@ -304,18 +254,11 @@
       "author": {
         "name": "Appwrite"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "appwrite-api",
-          "--",
-          "uvx",
-          "mcp-server-appwrite"
-        ],
+        "args": ["appwrite-api", "--", "uvx", "mcp-server-appwrite"],
         "env": [
           {
             "name": "APPWRITE_ENDPOINT",
@@ -348,19 +291,11 @@
       "author": {
         "name": "Appwrite"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "appwrite-docs",
-          "--transport",
-          "http",
-          "https://mcp-for-docs.appwrite.io"
-        ],
+        "args": ["appwrite-docs", "--transport", "http", "https://mcp-for-docs.appwrite.io"],
         "command": "cline mcp install appwrite-docs --transport http https://mcp-for-docs.appwrite.io"
       },
       "homepage": "https://appwrite.io/docs/tooling/ai/ai-dev-tools/claude-code",
@@ -376,19 +311,11 @@
       "author": {
         "name": "Asana"
       },
-      "tags": [
-        "productivity",
-        "business"
-      ],
+      "tags": ["productivity", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "asana",
-          "--transport",
-          "http",
-          "https://mcp.asana.com/v2/mcp"
-        ],
+        "args": ["asana", "--transport", "http", "https://mcp.asana.com/v2/mcp"],
         "command": "cline mcp install asana --transport http https://mcp.asana.com/v2/mcp"
       },
       "homepage": "https://developers.asana.com/docs/using-asanas-mcp-server"
@@ -402,19 +329,11 @@
       "author": {
         "name": "Atlan"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "atlan",
-          "--transport",
-          "http",
-          "https://mcp.atlan.com/mcp"
-        ],
+        "args": ["atlan", "--transport", "http", "https://mcp.atlan.com/mcp"],
         "command": "cline mcp install atlan --transport http https://mcp.atlan.com/mcp"
       },
       "homepage": "https://atlan.com/docs",
@@ -430,18 +349,11 @@
       "author": {
         "name": "Atlassian"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "atlassian",
-          "--transport",
-          "http",
-          "https://mcp.atlassian.com/v1/mcp/authv2"
-        ],
+        "args": ["atlassian", "--transport", "http", "https://mcp.atlassian.com/v1/mcp/authv2"],
         "command": "cline mcp install atlassian --transport http https://mcp.atlassian.com/v1/mcp/authv2"
       }
     },
@@ -454,9 +366,7 @@
       "author": {
         "name": "Atlassian Labs"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -478,19 +388,11 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "aurora-dsql",
-          "--",
-          "uvx",
-          "awslabs.aurora-dsql-mcp-server@latest"
-        ],
+        "args": ["aurora-dsql", "--", "uvx", "awslabs.aurora-dsql-mcp-server@latest"],
         "env": [
           {
             "name": "FASTMCP_LOG_LEVEL",
@@ -513,10 +415,7 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -545,9 +444,7 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -580,18 +477,11 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "awsiac",
-          "--",
-          "uvx",
-          "awslabs.aws-iac-mcp-server@latest"
-        ],
+        "args": ["awsiac", "--", "uvx", "awslabs.aws-iac-mcp-server@latest"],
         "env": [
           {
             "name": "FASTMCP_LOG_LEVEL",
@@ -614,19 +504,11 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "awsknowledge",
-          "--transport",
-          "http",
-          "https://knowledge-mcp.global.api.aws"
-        ],
+        "args": ["awsknowledge", "--transport", "http", "https://knowledge-mcp.global.api.aws"],
         "command": "cline mcp install awsknowledge --transport http https://knowledge-mcp.global.api.aws"
       },
       "homepage": "https://github.com/awslabs/startups/tree/main/migrate",
@@ -642,19 +524,11 @@
       "author": {
         "name": "AWS"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "awspricing",
-          "--",
-          "uvx",
-          "awslabs.aws-pricing-mcp-server@latest"
-        ],
+        "args": ["awspricing", "--", "uvx", "awslabs.aws-pricing-mcp-server@latest"],
         "env": [
           {
             "name": "FASTMCP_LOG_LEVEL",
@@ -682,21 +556,11 @@
       "author": {
         "name": "Microsoft"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "azure",
-          "--",
-          "npx",
-          "-y",
-          "@azure/mcp@latest",
-          "server",
-          "start"
-        ],
+        "args": ["azure", "--", "npx", "-y", "@azure/mcp@latest", "server", "start"],
         "command": "cline mcp install azure -- npx -y @azure/mcp@latest server start"
       },
       "homepage": "https://github.com/microsoft/azure-skills",
@@ -712,19 +576,11 @@
       "author": {
         "name": "RavenPack"
       },
-      "tags": [
-        "data",
-        "finance"
-      ],
+      "tags": ["data", "finance"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "bigdata-com",
-          "--transport",
-          "http",
-          "https://mcp.bigdata.com"
-        ],
+        "args": ["bigdata-com", "--transport", "http", "https://mcp.bigdata.com"],
         "command": "cline mcp install bigdata-com --transport http https://mcp.bigdata.com"
       }
     },
@@ -740,19 +596,11 @@
       "homepage": "https://developer.box.com/",
       "repo": "https://github.com/box/box-for-ai",
       "license": "MIT",
-      "tags": [
-        "research",
-        "productivity"
-      ],
+      "tags": ["research", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "box",
-          "--transport",
-          "http",
-          "https://mcp.box.com"
-        ],
+        "args": ["box", "--transport", "http", "https://mcp.box.com"],
         "env": [
           {
             "name": "CLIENT_ID",
@@ -777,18 +625,11 @@
       "author": {
         "name": "Browserbase"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "browserbase",
-          "--transport",
-          "http",
-          "https://mcp.browserbase.com/mcp"
-        ],
+        "args": ["browserbase", "--transport", "http", "https://mcp.browserbase.com/mcp"],
         "env": [
           {
             "name": "BROWSERBASE_API_KEY",
@@ -817,18 +658,11 @@
       "author": {
         "name": "Buildkite"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "buildkite",
-          "--transport",
-          "http",
-          "https://mcp.buildkite.com/mcp"
-        ],
+        "args": ["buildkite", "--transport", "http", "https://mcp.buildkite.com/mcp"],
         "command": "cline mcp install buildkite --transport http https://mcp.buildkite.com/mcp"
       }
     },
@@ -843,20 +677,11 @@
       },
       "homepage": "https://github.com/carta/plugins",
       "repo": "https://github.com/carta/plugins",
-      "tags": [
-        "finance",
-        "business",
-        "sales"
-      ],
+      "tags": ["finance", "business", "sales"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "carta",
-          "--transport",
-          "http",
-          "https://mcp.app.carta.com/mcp"
-        ],
+        "args": ["carta", "--transport", "http", "https://mcp.app.carta.com/mcp"],
         "command": "cline mcp install carta --transport http https://mcp.app.carta.com/mcp"
       }
     },
@@ -869,19 +694,11 @@
       "author": {
         "name": "SAP"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "cds-mcp",
-          "--",
-          "npx",
-          "-y",
-          "@cap-js/mcp-server"
-        ],
+        "args": ["cds-mcp", "--", "npx", "-y", "@cap-js/mcp-server"],
         "command": "cline mcp install cds-mcp -- npx -y @cap-js/mcp-server"
       },
       "homepage": "https://cap.cloud.sap/",
@@ -899,18 +716,11 @@
       },
       "homepage": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
       "repo": "https://github.com/ChromeDevTools/chrome-devtools-mcp",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "chrome-devtools",
-          "--",
-          "npx",
-          "chrome-devtools-mcp@1.2.0"
-        ],
+        "args": ["chrome-devtools", "--", "npx", "chrome-devtools-mcp@1.2.0"],
         "command": "cline mcp install chrome-devtools -- npx chrome-devtools-mcp@1.2.0"
       }
     },
@@ -923,18 +733,11 @@
       "author": {
         "name": "Circle Technology Services"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "circle",
-          "--transport",
-          "http",
-          "https://api.circle.com/v1/codegen/mcp"
-        ],
+        "args": ["circle", "--transport", "http", "https://api.circle.com/v1/codegen/mcp"],
         "command": "cline mcp install circle --transport http https://api.circle.com/v1/codegen/mcp"
       },
       "homepage": "https://developers.circle.com",
@@ -950,19 +753,11 @@
       "author": {
         "name": "Circleback"
       },
-      "tags": [
-        "marketing",
-        "productivity"
-      ],
+      "tags": ["marketing", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "circleback",
-          "--transport",
-          "http",
-          "https://app.circleback.ai/api/mcp"
-        ],
+        "args": ["circleback", "--transport", "http", "https://app.circleback.ai/api/mcp"],
         "command": "cline mcp install circleback --transport http https://app.circleback.ai/api/mcp"
       }
     },
@@ -975,10 +770,7 @@
       "author": {
         "name": "ClickHouse"
       },
-      "tags": [
-        "data",
-        "databases"
-      ],
+      "tags": ["data", "databases"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1014,18 +806,11 @@
       "author": {
         "name": "Cloudflare"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "cloudflare-api",
-          "--transport",
-          "http",
-          "https://mcp.cloudflare.com/mcp"
-        ],
+        "args": ["cloudflare-api", "--transport", "http", "https://mcp.cloudflare.com/mcp"],
         "command": "cline mcp install cloudflare-api --transport http https://mcp.cloudflare.com/mcp"
       }
     },
@@ -1038,9 +823,7 @@
       "author": {
         "name": "Cloudflare"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1062,9 +845,7 @@
       "author": {
         "name": "Cloudflare"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1086,19 +867,11 @@
       "author": {
         "name": "Cloudflare"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "cloudflare-docs",
-          "--transport",
-          "http",
-          "https://docs.mcp.cloudflare.com/mcp"
-        ],
+        "args": ["cloudflare-docs", "--transport", "http", "https://docs.mcp.cloudflare.com/mcp"],
         "command": "cline mcp install cloudflare-docs --transport http https://docs.mcp.cloudflare.com/mcp"
       }
     },
@@ -1111,9 +884,7 @@
       "author": {
         "name": "Cloudflare"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1135,9 +906,7 @@
       "author": {
         "name": "Cloudinary"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1162,9 +931,7 @@
       "author": {
         "name": "Cloudinary"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1189,9 +956,7 @@
       "author": {
         "name": "Cloudinary"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1216,9 +981,7 @@
       "author": {
         "name": "Cloudinary"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1249,9 +1012,7 @@
       "author": {
         "name": "Cloudinary"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1276,10 +1037,7 @@
       "author": {
         "name": "Cockroach Labs"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1313,18 +1071,11 @@
       "author": {
         "name": "CodSpeed"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "codspeed",
-          "--transport",
-          "http",
-          "https://mcp.codspeed.io/mcp"
-        ],
+        "args": ["codspeed", "--transport", "http", "https://mcp.codspeed.io/mcp"],
         "command": "cline mcp install codspeed --transport http https://mcp.codspeed.io/mcp"
       },
       "homepage": "https://codspeed.io",
@@ -1340,19 +1091,11 @@
       "author": {
         "name": "Atlassian"
       },
-      "tags": [
-        "research",
-        "productivity"
-      ],
+      "tags": ["research", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "confluence",
-          "--transport",
-          "http",
-          "https://mcp.atlassian.com/v1/mcp/authv2"
-        ],
+        "args": ["confluence", "--transport", "http", "https://mcp.atlassian.com/v1/mcp/authv2"],
         "command": "cline mcp install confluence --transport http https://mcp.atlassian.com/v1/mcp/authv2"
       },
       "homepage": "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/"
@@ -1370,20 +1113,12 @@
       "homepage": "https://context7.com",
       "repo": "https://github.com/upstash/context7",
       "icon": "https://cline.github.io/marketplace/icons/mcp/context7.svg",
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "license": "MIT",
       "verified": false,
       "featured": true,
       "install": {
-        "args": [
-          "context7",
-          "--transport",
-          "http",
-          "https://mcp.context7.com/mcp"
-        ],
+        "args": ["context7", "--transport", "http", "https://mcp.context7.com/mcp"],
         "env": [
           {
             "name": "CONTEXT7_API_KEY",
@@ -1404,22 +1139,11 @@
       "author": {
         "name": "Convex"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "convex",
-          "--",
-          "npx",
-          "-y",
-          "convex@latest",
-          "mcp",
-          "start"
-        ],
+        "args": ["convex", "--", "npx", "-y", "convex@latest", "mcp", "start"],
         "command": "cline mcp install convex -- npx -y convex@latest mcp start"
       },
       "homepage": "https://github.com/get-convex/convex-backend-skill",
@@ -1435,9 +1159,7 @@
       "author": {
         "name": "Data"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1465,9 +1187,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1537,9 +1257,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1579,9 +1297,7 @@
       "author": {
         "name": "Data"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1609,9 +1325,7 @@
       "author": {
         "name": "Data"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1676,9 +1390,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1718,10 +1430,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data",
-        "research"
-      ],
+      "tags": ["data", "research"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1756,9 +1465,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1798,9 +1505,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -1853,20 +1558,11 @@
       "homepage": "https://desktopcommander.app",
       "repo": "https://github.com/wonderwhy-er/DesktopCommanderMCP",
       "license": "MIT",
-      "tags": [
-        "software",
-        "productivity"
-      ],
+      "tags": ["software", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "desktop-commander",
-          "--",
-          "npx",
-          "-y",
-          "@wonderwhy-er/desktop-commander@latest"
-        ],
+        "args": ["desktop-commander", "--", "npx", "-y", "@wonderwhy-er/desktop-commander@latest"],
         "command": "cline mcp install desktop-commander -- npx -y @wonderwhy-er/desktop-commander@latest"
       }
     },
@@ -1879,20 +1575,11 @@
       "author": {
         "name": "Discourse"
       },
-      "tags": [
-        "research",
-        "business"
-      ],
+      "tags": ["research", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "discourse",
-          "--",
-          "npx",
-          "-y",
-          "@discourse/mcp@latest"
-        ],
+        "args": ["discourse", "--", "npx", "-y", "@discourse/mcp@latest"],
         "env": [
           {
             "name": "DISCOURSE_API_KEY",
@@ -1914,21 +1601,11 @@
       "author": {
         "name": "Endor Labs"
       },
-      "tags": [
-        "security"
-      ],
+      "tags": ["security"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "endor-cli-tools",
-          "--",
-          "npx",
-          "-y",
-          "endorctl",
-          "ai-tools",
-          "mcp-server"
-        ],
+        "args": ["endor-cli-tools", "--", "npx", "-y", "endorctl", "ai-tools", "mcp-server"],
         "command": "cline mcp install endor-cli-tools -- npx -y endorctl ai-tools mcp-server"
       },
       "repo": "https://github.com/endorlabs/ai-plugins",
@@ -1943,18 +1620,11 @@
       "author": {
         "name": "Exa"
       },
-      "tags": [
-        "research"
-      ],
+      "tags": ["research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "exa",
-          "--transport",
-          "http",
-          "https://mcp.exa.ai/mcp"
-        ],
+        "args": ["exa", "--transport", "http", "https://mcp.exa.ai/mcp"],
         "env": [
           {
             "name": "EXA_API_KEY",
@@ -1976,18 +1646,11 @@
       "author": {
         "name": "Expo Team"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "expo",
-          "--transport",
-          "http",
-          "https://mcp.expo.dev/mcp"
-        ],
+        "args": ["expo", "--transport", "http", "https://mcp.expo.dev/mcp"],
         "command": "cline mcp install expo --transport http https://mcp.expo.dev/mcp"
       },
       "homepage": "https://docs.expo.dev/skills/",
@@ -2003,19 +1666,11 @@
       "author": {
         "name": "Fathom"
       },
-      "tags": [
-        "productivity",
-        "research"
-      ],
+      "tags": ["productivity", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "fathom",
-          "--transport",
-          "http",
-          "https://api.fathom.ai/mcp"
-        ],
+        "args": ["fathom", "--transport", "http", "https://api.fathom.ai/mcp"],
         "command": "cline mcp install fathom --transport http https://api.fathom.ai/mcp"
       },
       "homepage": "https://registry.modelcontextprotocol.io/v0/servers/ai.fathom.api%2Fmcp/versions/latest"
@@ -2029,18 +1684,11 @@
       "author": {
         "name": "Voxel51"
       },
-      "tags": [
-        "data",
-        "research"
-      ],
+      "tags": ["data", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "fiftyone",
-          "--",
-          "fiftyone-mcp"
-        ],
+        "args": ["fiftyone", "--", "fiftyone-mcp"],
         "notes": "The `fiftyone-mcp` CLI must be available on PATH before starting this MCP server.",
         "command": "cline mcp install fiftyone -- fiftyone-mcp"
       },
@@ -2057,18 +1705,11 @@
       "author": {
         "name": "Figma"
       },
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "figma",
-          "--transport",
-          "http",
-          "https://mcp.figma.com/mcp"
-        ],
+        "args": ["figma", "--transport", "http", "https://mcp.figma.com/mcp"],
         "command": "cline mcp install figma --transport http https://mcp.figma.com/mcp"
       },
       "homepage": "https://help.figma.com/hc/en-us/articles/32132100833559-Guide-to-the-Figma-MCP-server"
@@ -2082,21 +1723,11 @@
       "author": {
         "name": "Google"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "firebase",
-          "--",
-          "npx",
-          "-y",
-          "firebase-tools@latest",
-          "mcp"
-        ],
+        "args": ["firebase", "--", "npx", "-y", "firebase-tools@latest", "mcp"],
         "command": "cline mcp install firebase -- npx -y firebase-tools@latest mcp"
       }
     },
@@ -2109,20 +1740,11 @@
       "author": {
         "name": "Firecrawl"
       },
-      "tags": [
-        "research",
-        "software"
-      ],
+      "tags": ["research", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "firecrawl",
-          "--",
-          "npx",
-          "-y",
-          "firecrawl-mcp"
-        ],
+        "args": ["firecrawl", "--", "npx", "-y", "firecrawl-mcp"],
         "env": [
           {
             "name": "FIRECRAWL_API_KEY",
@@ -2145,19 +1767,11 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data",
-        "databases"
-      ],
+      "tags": ["data", "databases"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "firestore",
-          "--transport",
-          "http",
-          "https://firestore.googleapis.com/mcp"
-        ],
+        "args": ["firestore", "--transport", "http", "https://firestore.googleapis.com/mcp"],
         "command": "cline mcp install firestore --transport http https://firestore.googleapis.com/mcp"
       },
       "homepage": "https://docs.cloud.google.com/mcp/supported-products"
@@ -2171,18 +1785,11 @@
       "author": {
         "name": "Atlassian Labs"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "forge",
-          "--transport",
-          "http",
-          "https://mcp.atlassian.com/v1/forge/mcp"
-        ],
+        "args": ["forge", "--transport", "http", "https://mcp.atlassian.com/v1/forge/mcp"],
         "command": "cline mcp install forge --transport http https://mcp.atlassian.com/v1/forge/mcp"
       }
     },
@@ -2195,18 +1802,11 @@
       "author": {
         "name": "Fullstory"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "fullstory",
-          "--transport",
-          "http",
-          "https://api.fullstory.com/mcp/fullstory"
-        ],
+        "args": ["fullstory", "--transport", "http", "https://api.fullstory.com/mcp/fullstory"],
         "command": "cline mcp install fullstory --transport http https://api.fullstory.com/mcp/fullstory"
       },
       "homepage": "https://www.fullstory.com",
@@ -2221,18 +1821,11 @@
       "author": {
         "name": "GitHub"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "github",
-          "--transport",
-          "http",
-          "https://api.githubcopilot.com/mcp/"
-        ],
+        "args": ["github", "--transport", "http", "https://api.githubcopilot.com/mcp/"],
         "command": "cline mcp install github --transport http https://api.githubcopilot.com/mcp/"
       },
       "homepage": "https://github.com/github/github-mcp-server",
@@ -2247,18 +1840,11 @@
       "author": {
         "name": "GitLab"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "gitlab",
-          "--transport",
-          "http",
-          "https://gitlab.com/api/v4/mcp"
-        ],
+        "args": ["gitlab", "--transport", "http", "https://gitlab.com/api/v4/mcp"],
         "command": "cline mcp install gitlab --transport http https://gitlab.com/api/v4/mcp"
       },
       "homepage": "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/"
@@ -2272,19 +1858,11 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data",
-        "databases"
-      ],
+      "tags": ["data", "databases"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "google-bigquery",
-          "--transport",
-          "http",
-          "https://bigquery.googleapis.com/mcp"
-        ],
+        "args": ["google-bigquery", "--transport", "http", "https://bigquery.googleapis.com/mcp"],
         "command": "cline mcp install google-bigquery --transport http https://bigquery.googleapis.com/mcp"
       },
       "homepage": "https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp"
@@ -2298,9 +1876,7 @@
       "author": {
         "name": "Google Cloud"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2323,9 +1899,7 @@
       "author": {
         "name": "Google Cloud / Looker"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2351,18 +1925,11 @@
       "author": {
         "name": "Apollo GraphQL"
       },
-      "tags": [
-        "sales"
-      ],
+      "tags": ["sales"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "graphos-tools",
-          "--transport",
-          "http",
-          "https://mcp.apollographql.com"
-        ],
+        "args": ["graphos-tools", "--transport", "http", "https://mcp.apollographql.com"],
         "command": "cline mcp install graphos-tools --transport http https://mcp.apollographql.com"
       },
       "homepage": "https://www.apollographql.com",
@@ -2378,9 +1945,7 @@
       "author": {
         "name": "Greptile"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2412,19 +1977,11 @@
       "author": {
         "name": "Gumloop"
       },
-      "tags": [
-        "business",
-        "productivity"
-      ],
+      "tags": ["business", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "gumloop",
-          "--transport",
-          "http",
-          "https://mcp.gumloop.com/gumloop/mcp"
-        ],
+        "args": ["gumloop", "--transport", "http", "https://mcp.gumloop.com/gumloop/mcp"],
         "command": "cline mcp install gumloop --transport http https://mcp.gumloop.com/gumloop/mcp"
       },
       "homepage": "https://docs.gumloop.com/mcp-server/overview"
@@ -2438,19 +1995,11 @@
       "author": {
         "name": "Hugging Face"
       },
-      "tags": [
-        "data",
-        "research"
-      ],
+      "tags": ["data", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "huggingface-skills",
-          "--transport",
-          "http",
-          "https://huggingface.co/mcp?login"
-        ],
+        "args": ["huggingface-skills", "--transport", "http", "https://huggingface.co/mcp?login"],
         "command": "cline mcp install huggingface-skills --transport http \"https://huggingface.co/mcp?login\""
       },
       "homepage": "https://github.com/huggingface/skills",
@@ -2466,19 +2015,11 @@
       "author": {
         "name": "Hunter.io"
       },
-      "tags": [
-        "data",
-        "sales"
-      ],
+      "tags": ["data", "sales"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "hunter",
-          "--transport",
-          "http",
-          "https://mcp.hunter.io/mcp"
-        ],
+        "args": ["hunter", "--transport", "http", "https://mcp.hunter.io/mcp"],
         "command": "cline mcp install hunter --transport http https://mcp.hunter.io/mcp"
       },
       "homepage": "https://hunter.io",
@@ -2494,19 +2035,11 @@
       "author": {
         "name": "Intercom"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "intercom",
-          "--transport",
-          "http",
-          "https://mcp.intercom.com/mcp"
-        ],
+        "args": ["intercom", "--transport", "http", "https://mcp.intercom.com/mcp"],
         "command": "cline mcp install intercom --transport http https://mcp.intercom.com/mcp"
       },
       "homepage": "https://developers.intercom.com",
@@ -2522,19 +2055,11 @@
       "author": {
         "name": "Atlassian"
       },
-      "tags": [
-        "productivity",
-        "software"
-      ],
+      "tags": ["productivity", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "jira",
-          "--transport",
-          "http",
-          "https://mcp.atlassian.com/v1/mcp/authv2"
-        ],
+        "args": ["jira", "--transport", "http", "https://mcp.atlassian.com/v1/mcp/authv2"],
         "command": "cline mcp install jira --transport http https://mcp.atlassian.com/v1/mcp/authv2"
       },
       "homepage": "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/"
@@ -2548,19 +2073,11 @@
       "author": {
         "name": "Laravel"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "laravel-boost",
-          "--",
-          "php",
-          "artisan",
-          "boost:mcp"
-        ],
+        "args": ["laravel-boost", "--", "php", "artisan", "boost:mcp"],
         "notes": "The `php` CLI must be available on PATH before starting this MCP server.",
         "command": "cline mcp install laravel-boost -- php artisan boost:mcp"
       }
@@ -2574,9 +2091,7 @@
       "author": {
         "name": "LaunchDarkly"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2607,19 +2122,11 @@
       "author": {
         "name": "LegalZoom"
       },
-      "tags": [
-        "productivity",
-        "business"
-      ],
+      "tags": ["productivity", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "legalzoom",
-          "--transport",
-          "http",
-          "https://www.legalzoom.com/mcp/claude/v1"
-        ],
+        "args": ["legalzoom", "--transport", "http", "https://www.legalzoom.com/mcp/claude/v1"],
         "command": "cline mcp install legalzoom --transport http https://www.legalzoom.com/mcp/claude/v1"
       },
       "homepage": "https://github.com/legalzoom/claude-plugins",
@@ -2635,19 +2142,11 @@
       "author": {
         "name": "Linear"
       },
-      "tags": [
-        "productivity",
-        "software"
-      ],
+      "tags": ["productivity", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "linear",
-          "--transport",
-          "http",
-          "https://mcp.linear.app/mcp"
-        ],
+        "args": ["linear", "--transport", "http", "https://mcp.linear.app/mcp"],
         "command": "cline mcp install linear --transport http https://mcp.linear.app/mcp"
       },
       "homepage": "https://linear.app/docs/mcp"
@@ -2661,18 +2160,11 @@
       "author": {
         "name": "Pydantic"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "logfire",
-          "--transport",
-          "http",
-          "https://logfire-us.pydantic.dev/mcp"
-        ],
+        "args": ["logfire", "--transport", "http", "https://logfire-us.pydantic.dev/mcp"],
         "command": "cline mcp install logfire --transport http https://logfire-us.pydantic.dev/mcp"
       },
       "homepage": "https://github.com/pydantic/skills/tree/main/plugins/logfire",
@@ -2692,10 +2184,7 @@
       "homepage": "https://www.lusha.com",
       "repo": "https://github.com/lusha-oss/lusha-mcp-plugin",
       "license": "MIT",
-      "tags": [
-        "sales",
-        "business"
-      ],
+      "tags": ["sales", "business"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2721,19 +2210,11 @@
       "author": {
         "name": "Mailgun"
       },
-      "tags": [
-        "marketing"
-      ],
+      "tags": ["marketing"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "mailgun",
-          "--",
-          "npx",
-          "-y",
-          "@mailgun/mcp-server"
-        ],
+        "args": ["mailgun", "--", "npx", "-y", "@mailgun/mcp-server"],
         "command": "cline mcp install mailgun -- npx -y @mailgun/mcp-server"
       },
       "homepage": "https://github.com/mailgun/mailgun-mcp-server",
@@ -2748,18 +2229,11 @@
       "author": {
         "name": "Mapbox"
       },
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "mapbox",
-          "--transport",
-          "http",
-          "https://mcp.mapbox.com/mcp"
-        ],
+        "args": ["mapbox", "--transport", "http", "https://mcp.mapbox.com/mcp"],
         "command": "cline mcp install mapbox --transport http https://mcp.mapbox.com/mcp"
       },
       "homepage": "https://github.com/mapbox/mapbox-agent-skills",
@@ -2775,18 +2249,11 @@
       "author": {
         "name": "Mapbox"
       },
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "mapbox-devkit",
-          "--transport",
-          "http",
-          "https://mcp-devkit.mapbox.com/mcp"
-        ],
+        "args": ["mapbox-devkit", "--transport", "http", "https://mcp-devkit.mapbox.com/mcp"],
         "command": "cline mcp install mapbox-devkit --transport http https://mcp-devkit.mapbox.com/mcp"
       },
       "homepage": "https://github.com/mapbox/mapbox-agent-skills",
@@ -2802,19 +2269,11 @@
       "author": {
         "name": "Mapbox"
       },
-      "tags": [
-        "research",
-        "creative"
-      ],
+      "tags": ["research", "creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "mapbox-docs",
-          "--transport",
-          "http",
-          "https://mcp-docs.mapbox.com/mcp"
-        ],
+        "args": ["mapbox-docs", "--transport", "http", "https://mcp-docs.mapbox.com/mcp"],
         "command": "cline mcp install mapbox-docs --transport http https://mcp-docs.mapbox.com/mcp"
       },
       "homepage": "https://github.com/mapbox/mapbox-agent-skills",
@@ -2830,10 +2289,7 @@
       "author": {
         "name": "Mercado Pago Developer Experience"
       },
-      "tags": [
-        "data",
-        "finance"
-      ],
+      "tags": ["data", "finance"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2861,19 +2317,11 @@
       "author": {
         "name": "Microsoft"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "microsoft-learn",
-          "--transport",
-          "http",
-          "https://learn.microsoft.com/api/mcp"
-        ],
+        "args": ["microsoft-learn", "--transport", "http", "https://learn.microsoft.com/api/mcp"],
         "command": "cline mcp install microsoft-learn --transport http https://learn.microsoft.com/api/mcp"
       },
       "homepage": "https://learn.microsoft.com",
@@ -2889,18 +2337,11 @@
       "author": {
         "name": "Mintlify"
       },
-      "tags": [
-        "research"
-      ],
+      "tags": ["research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "mintlify",
-          "--transport",
-          "http",
-          "https://mintlify.com/docs/mcp"
-        ],
+        "args": ["mintlify", "--transport", "http", "https://mintlify.com/docs/mcp"],
         "command": "cline mcp install mintlify --transport http https://mintlify.com/docs/mcp"
       }
     },
@@ -2913,10 +2354,7 @@
       "author": {
         "name": "Miro"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -2943,20 +2381,11 @@
       "author": {
         "name": "MongoDB"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "mongodb",
-          "--",
-          "npx",
-          "-y",
-          "mongodb-mcp-server@<3"
-        ],
+        "args": ["mongodb", "--", "npx", "-y", "mongodb-mcp-server@<3"],
         "command": "cline mcp install mongodb -- npx -y \"mongodb-mcp-server@<3\""
       },
       "homepage": "https://www.mongodb.com/docs/codex/",
@@ -2972,18 +2401,11 @@
       "author": {
         "name": "Neon"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "neon",
-          "--transport",
-          "http",
-          "https://mcp.neon.tech/mcp"
-        ],
+        "args": ["neon", "--transport", "http", "https://mcp.neon.tech/mcp"],
         "command": "cline mcp install neon --transport http https://mcp.neon.tech/mcp"
       },
       "homepage": "https://neon.com",
@@ -2999,19 +2421,11 @@
       "author": {
         "name": "Nimble"
       },
-      "tags": [
-        "data",
-        "business"
-      ],
+      "tags": ["data", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "nimble",
-          "--transport",
-          "http",
-          "https://mcp.nimbleway.com/mcp"
-        ],
+        "args": ["nimble", "--transport", "http", "https://mcp.nimbleway.com/mcp"],
         "command": "cline mcp install nimble --transport http https://mcp.nimbleway.com/mcp"
       },
       "homepage": "https://www.nimbleway.com",
@@ -3027,9 +2441,7 @@
       "author": {
         "name": "Data"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -3060,19 +2472,11 @@
       "author": {
         "name": "Notion"
       },
-      "tags": [
-        "productivity",
-        "research"
-      ],
+      "tags": ["productivity", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "notion",
-          "--transport",
-          "http",
-          "https://mcp.notion.com/mcp"
-        ],
+        "args": ["notion", "--transport", "http", "https://mcp.notion.com/mcp"],
         "command": "cline mcp install notion --transport http https://mcp.notion.com/mcp"
       },
       "homepage": "https://developers.notion.com/guides/mcp/overview"
@@ -3086,10 +2490,7 @@
       "author": {
         "name": "PagerDuty"
       },
-      "tags": [
-        "software",
-        "productivity"
-      ],
+      "tags": ["software", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
@@ -3120,19 +2521,11 @@
       "author": {
         "name": "PayPal"
       },
-      "tags": [
-        "finance",
-        "business"
-      ],
+      "tags": ["finance", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "paypal",
-          "--transport",
-          "http",
-          "https://mcp.paypal.com/mcp"
-        ],
+        "args": ["paypal", "--transport", "http", "https://mcp.paypal.com/mcp"],
         "command": "cline mcp install paypal --transport http https://mcp.paypal.com/mcp"
       },
       "homepage": "https://github.com/paypal/paypal-mcp-server",
@@ -3147,19 +2540,11 @@
       "author": {
         "name": "Perplexity"
       },
-      "tags": [
-        "research"
-      ],
+      "tags": ["research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "perplexity",
-          "--",
-          "npx",
-          "-y",
-          "@perplexity-ai/mcp-server"
-        ],
+        "args": ["perplexity", "--", "npx", "-y", "@perplexity-ai/mcp-server"],
         "command": "cline mcp install perplexity -- npx -y @perplexity-ai/mcp-server"
       },
       "homepage": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server",
@@ -3174,20 +2559,11 @@
       "author": {
         "name": "Pinecone"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "pinecone",
-          "--",
-          "npx",
-          "-y",
-          "@pinecone-database/mcp"
-        ],
+        "args": ["pinecone", "--", "npx", "-y", "@pinecone-database/mcp"],
         "env": [
           {
             "name": "PINECONE_API_KEY",
@@ -3207,18 +2583,11 @@
       "author": {
         "name": "PlanetScale"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "planetscale",
-          "--transport",
-          "http",
-          "https://mcp.pscale.dev/mcp/planetscale"
-        ],
+        "args": ["planetscale", "--transport", "http", "https://mcp.pscale.dev/mcp/planetscale"],
         "command": "cline mcp install planetscale --transport http https://mcp.pscale.dev/mcp/planetscale"
       }
     },
@@ -3231,18 +2600,11 @@
       "author": {
         "name": "Microsoft"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "playwright",
-          "--",
-          "npx",
-          "@playwright/mcp@latest"
-        ],
+        "args": ["playwright", "--", "npx", "@playwright/mcp@latest"],
         "command": "cline mcp install playwright -- npx @playwright/mcp@latest"
       }
     },
@@ -3255,18 +2617,11 @@
       "author": {
         "name": "PostHog"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "posthog",
-          "--transport",
-          "http",
-          "https://mcp.posthog.com/mcp"
-        ],
+        "args": ["posthog", "--transport", "http", "https://mcp.posthog.com/mcp"],
         "command": "cline mcp install posthog --transport http https://mcp.posthog.com/mcp"
       },
       "homepage": "https://posthog.com/docs/model-context-protocol"
@@ -3280,10 +2635,7 @@
       "author": {
         "name": "Postman"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -3314,21 +2666,11 @@
       "author": {
         "name": "Prisma"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "prisma-local",
-          "--",
-          "npx",
-          "-y",
-          "prisma",
-          "mcp"
-        ],
+        "args": ["prisma-local", "--", "npx", "-y", "prisma", "mcp"],
         "command": "cline mcp install prisma-local -- npx -y prisma mcp"
       }
     },
@@ -3341,19 +2683,11 @@
       "author": {
         "name": "Prisma"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "prisma-remote",
-          "--transport",
-          "http",
-          "https://mcp.prisma.io/mcp"
-        ],
+        "args": ["prisma-remote", "--transport", "http", "https://mcp.prisma.io/mcp"],
         "command": "cline mcp install prisma-remote --transport http https://mcp.prisma.io/mcp"
       }
     },
@@ -3366,19 +2700,11 @@
       "author": {
         "name": "Qt Group"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "qt-docs",
-          "--transport",
-          "http",
-          "https://qt-docs-mcp.qt.io/mcp"
-        ],
+        "args": ["qt-docs", "--transport", "http", "https://qt-docs-mcp.qt.io/mcp"],
         "command": "cline mcp install qt-docs --transport http https://qt-docs-mcp.qt.io/mcp"
       }
     },
@@ -3391,18 +2717,11 @@
       "author": {
         "name": "Quarkus"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "quarkus-agent",
-          "--",
-          "jbang",
-          "quarkus-agent-mcp@quarkusio"
-        ],
+        "args": ["quarkus-agent", "--", "jbang", "quarkus-agent-mcp@quarkusio"],
         "command": "cline mcp install quarkus-agent -- jbang quarkus-agent-mcp@quarkusio"
       },
       "homepage": "https://github.com/quarkusio/quarkus-agent-mcp",
@@ -3418,19 +2737,11 @@
       "author": {
         "name": "Railway"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "railway",
-          "--",
-          "railway",
-          "mcp"
-        ],
+        "args": ["railway", "--", "railway", "mcp"],
         "notes": "The `railway` CLI must be available on PATH before starting this MCP server.",
         "command": "cline mcp install railway -- railway mcp"
       },
@@ -3447,22 +2758,11 @@
       "author": {
         "name": "Ramp"
       },
-      "tags": [
-        "finance",
-        "business"
-      ],
+      "tags": ["finance", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "ramp",
-          "--",
-          "uv",
-          "run",
-          "ramp-mcp",
-          "-s",
-          "<scopes>"
-        ],
+        "args": ["ramp", "--", "uv", "run", "ramp-mcp", "-s", "<scopes>"],
         "env": [
           {
             "name": "RAMP_CLIENT_ID",
@@ -3494,19 +2794,11 @@
       "author": {
         "name": "Resend"
       },
-      "tags": [
-        "marketing"
-      ],
+      "tags": ["marketing"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "resend",
-          "--",
-          "npx",
-          "-y",
-          "resend-mcp"
-        ],
+        "args": ["resend", "--", "npx", "-y", "resend-mcp"],
         "env": [
           {
             "name": "RESEND_API_KEY",
@@ -3529,19 +2821,11 @@
       "author": {
         "name": "RevenueCat"
       },
-      "tags": [
-        "data",
-        "finance"
-      ],
+      "tags": ["data", "finance"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "revenuecat",
-          "--transport",
-          "http",
-          "https://mcp.revenuecat.ai/mcp"
-        ],
+        "args": ["revenuecat", "--transport", "http", "https://mcp.revenuecat.ai/mcp"],
         "command": "cline mcp install revenuecat --transport http https://mcp.revenuecat.ai/mcp"
       },
       "homepage": "https://www.revenuecat.com/docs/tools/mcp/overview",
@@ -3557,19 +2841,11 @@
       "author": {
         "name": "Rootly AI Labs"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "rootly",
-          "--transport",
-          "http",
-          "https://mcp.rootly.com/mcp"
-        ],
+        "args": ["rootly", "--transport", "http", "https://mcp.rootly.com/mcp"],
         "command": "cline mcp install rootly --transport http https://mcp.rootly.com/mcp"
       },
       "homepage": "https://rootly.com/integrations/claude",
@@ -3585,10 +2861,7 @@
       "author": {
         "name": "Salesforce"
       },
-      "tags": [
-        "sales",
-        "business"
-      ],
+      "tags": ["sales", "business"],
       "verified": false,
       "featured": false,
       "install": {
@@ -3616,19 +2889,11 @@
       "author": {
         "name": "Sanity"
       },
-      "tags": [
-        "software",
-        "creative"
-      ],
+      "tags": ["software", "creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "sanity",
-          "--transport",
-          "http",
-          "https://mcp.sanity.io"
-        ],
+        "args": ["sanity", "--transport", "http", "https://mcp.sanity.io"],
         "command": "cline mcp install sanity --transport http https://mcp.sanity.io"
       },
       "homepage": "https://github.com/sanity-io/agent-toolkit",
@@ -3644,21 +2909,11 @@
       "author": {
         "name": "SAP"
       },
-      "tags": [
-        "software",
-        "creative"
-      ],
+      "tags": ["software", "creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "sap-fiori",
-          "--",
-          "npx",
-          "--yes",
-          "@sap-ux/fiori-mcp-server@latest",
-          "fiori-mcp"
-        ],
+        "args": ["sap-fiori", "--", "npx", "--yes", "@sap-ux/fiori-mcp-server@latest", "fiori-mcp"],
         "command": "cline mcp install sap-fiori -- npx --yes @sap-ux/fiori-mcp-server@latest fiori-mcp"
       },
       "homepage": "https://github.com/SAP/open-ux-tools/tree/main/packages/fiori-mcp-server",
@@ -3674,19 +2929,11 @@
       "author": {
         "name": "SAP"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "sap-mdk",
-          "--",
-          "npx",
-          "-y",
-          "@sap/mdk-mcp-server"
-        ],
+        "args": ["sap-mdk", "--", "npx", "-y", "@sap/mdk-mcp-server"],
         "command": "cline mcp install sap-mdk -- npx -y @sap/mdk-mcp-server"
       },
       "homepage": "https://help.sap.com/docs/MDK",
@@ -3702,19 +2949,11 @@
       "author": {
         "name": "Semgrep"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "semgrep",
-          "--",
-          "semgrep",
-          "mcp"
-        ],
+        "args": ["semgrep", "--", "semgrep", "mcp"],
         "notes": "The `semgrep` CLI must be available on PATH before starting this MCP server.",
         "command": "cline mcp install semgrep -- semgrep mcp"
       }
@@ -3728,18 +2967,11 @@
       "author": {
         "name": "Sentry"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "sentry",
-          "--transport",
-          "http",
-          "https://mcp.sentry.dev"
-        ],
+        "args": ["sentry", "--transport", "http", "https://mcp.sentry.dev"],
         "command": "cline mcp install sentry --transport http https://mcp.sentry.dev"
       },
       "homepage": "https://github.com/getsentry/sentry-mcp",
@@ -3754,9 +2986,7 @@
       "author": {
         "name": "Oraios"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -3781,18 +3011,11 @@
       "author": {
         "name": "Shopify"
       },
-      "tags": [
-        "business"
-      ],
+      "tags": ["business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "shopify",
-          "--transport",
-          "http",
-          "https://{shop}.myshopify.com/api/mcp"
-        ],
+        "args": ["shopify", "--transport", "http", "https://{shop}.myshopify.com/api/mcp"],
         "command": "cline mcp install shopify --transport http \"https://{shop}.myshopify.com/api/mcp\""
       },
       "homepage": "https://shopify.dev/docs/apps/build/storefront-mcp"
@@ -3806,20 +3029,11 @@
       "author": {
         "name": "Shopify"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "shopify-dev",
-          "--",
-          "npx",
-          "-y",
-          "@shopify/dev-mcp@latest"
-        ],
+        "args": ["shopify-dev", "--", "npx", "-y", "@shopify/dev-mcp@latest"],
         "command": "cline mcp install shopify-dev -- npx -y @shopify/dev-mcp@latest"
       },
       "license": "MIT"
@@ -3833,19 +3047,11 @@
       "author": {
         "name": "Slack"
       },
-      "tags": [
-        "marketing",
-        "productivity"
-      ],
+      "tags": ["marketing", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "slack",
-          "--transport",
-          "http",
-          "https://mcp.slack.com/mcp"
-        ],
+        "args": ["slack", "--transport", "http", "https://mcp.slack.com/mcp"],
         "command": "cline mcp install slack --transport http https://mcp.slack.com/mcp"
       },
       "homepage": "https://github.com/slackapi/slack-mcp-cursor-plugin",
@@ -3860,20 +3066,11 @@
       "author": {
         "name": "Sonar"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "sonarqube",
-          "--",
-          "sonar",
-          "run",
-          "mcp"
-        ],
+        "args": ["sonarqube", "--", "sonar", "run", "mcp"],
         "notes": "The `sonar` CLI must be available on PATH before starting this MCP server.",
         "command": "cline mcp install sonarqube -- sonar run mcp"
       },
@@ -3890,10 +3087,7 @@
       "author": {
         "name": "Sonatype"
       },
-      "tags": [
-        "security",
-        "research"
-      ],
+      "tags": ["security", "research"],
       "verified": false,
       "featured": false,
       "install": {
@@ -3926,21 +3120,11 @@
       "author": {
         "name": "Stripe"
       },
-      "tags": [
-        "finance",
-        "business"
-      ],
+      "tags": ["finance", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "stripe",
-          "--",
-          "npx",
-          "-y",
-          "@stripe/mcp@latest",
-          "--api-key=<key>"
-        ],
+        "args": ["stripe", "--", "npx", "-y", "@stripe/mcp@latest", "--api-key=<key>"],
         "command": "cline mcp install stripe -- npx -y @stripe/mcp@latest \"--api-key=<key>\""
       },
       "homepage": "https://docs.stripe.com/mcp"
@@ -3954,19 +3138,11 @@
       "author": {
         "name": "Supabase"
       },
-      "tags": [
-        "data",
-        "databases"
-      ],
+      "tags": ["data", "databases"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "supabase",
-          "--transport",
-          "http",
-          "https://mcp.supabase.com/mcp"
-        ],
+        "args": ["supabase", "--transport", "http", "https://mcp.supabase.com/mcp"],
         "command": "cline mcp install supabase --transport http https://mcp.supabase.com/mcp"
       },
       "homepage": "https://supabase.com/docs/guides/ai-tools/mcp"
@@ -3980,9 +3156,7 @@
       "author": {
         "name": "HashiCorp"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
@@ -4016,18 +3190,11 @@
       "author": {
         "name": "Doist / Todoist"
       },
-      "tags": [
-        "productivity"
-      ],
+      "tags": ["productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "todoist",
-          "--transport",
-          "http",
-          "https://ai.todoist.net/mcp"
-        ],
+        "args": ["todoist", "--transport", "http", "https://ai.todoist.net/mcp"],
         "command": "cline mcp install todoist --transport http https://ai.todoist.net/mcp"
       },
       "homepage": "https://github.com/doist/todoist-mcp",
@@ -4042,10 +3209,7 @@
       "author": {
         "name": "Twilio Labs"
       },
-      "tags": [
-        "marketing",
-        "business"
-      ],
+      "tags": ["marketing", "business"],
       "verified": false,
       "featured": false,
       "install": {
@@ -4088,19 +3252,11 @@
       "author": {
         "name": "Twilio"
       },
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "twilio-docs",
-          "--transport",
-          "http",
-          "https://mcp.twilio.com/docs"
-        ],
+        "args": ["twilio-docs", "--transport", "http", "https://mcp.twilio.com/docs"],
         "command": "cline mcp install twilio-docs --transport http https://mcp.twilio.com/docs"
       },
       "homepage": "https://www.twilio.com/docs",
@@ -4116,19 +3272,11 @@
       "author": {
         "name": "SAP"
       },
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "ui5",
-          "--",
-          "npx",
-          "-y",
-          "@ui5/mcp-server"
-        ],
+        "args": ["ui5", "--", "npx", "-y", "@ui5/mcp-server"],
         "command": "cline mcp install ui5 -- npx -y @ui5/mcp-server"
       }
     },
@@ -4141,19 +3289,11 @@
       "author": {
         "name": "Val Town"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "valtown",
-          "--transport",
-          "http",
-          "https://api.val.town/v3/mcp"
-        ],
+        "args": ["valtown", "--transport", "http", "https://api.val.town/v3/mcp"],
         "command": "cline mcp install valtown --transport http https://api.val.town/v3/mcp"
       },
       "homepage": "https://val.town",
@@ -4169,19 +3309,11 @@
       "author": {
         "name": "Vanta"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "vanta-aus",
-          "--transport",
-          "http",
-          "https://mcp.aus.vanta.com/mcp"
-        ],
+        "args": ["vanta-aus", "--transport", "http", "https://mcp.aus.vanta.com/mcp"],
         "command": "cline mcp install vanta-aus --transport http https://mcp.aus.vanta.com/mcp"
       },
       "homepage": "https://github.com/VantaInc/vanta-mcp-plugin",
@@ -4197,19 +3329,11 @@
       "author": {
         "name": "Vanta"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "vanta-eu",
-          "--transport",
-          "http",
-          "https://mcp.eu.vanta.com/mcp"
-        ],
+        "args": ["vanta-eu", "--transport", "http", "https://mcp.eu.vanta.com/mcp"],
         "command": "cline mcp install vanta-eu --transport http https://mcp.eu.vanta.com/mcp"
       },
       "homepage": "https://github.com/VantaInc/vanta-mcp-plugin",
@@ -4225,19 +3349,11 @@
       "author": {
         "name": "Vanta"
       },
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "vanta-us",
-          "--transport",
-          "http",
-          "https://mcp.vanta.com/mcp"
-        ],
+        "args": ["vanta-us", "--transport", "http", "https://mcp.vanta.com/mcp"],
         "command": "cline mcp install vanta-us --transport http https://mcp.vanta.com/mcp"
       },
       "homepage": "https://github.com/VantaInc/vanta-mcp-plugin",
@@ -4253,18 +3369,11 @@
       "author": {
         "name": "Vercel"
       },
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "vercel",
-          "--transport",
-          "http",
-          "https://mcp.vercel.com"
-        ],
+        "args": ["vercel", "--transport", "http", "https://mcp.vercel.com"],
         "command": "cline mcp install vercel --transport http https://mcp.vercel.com"
       },
       "repo": "https://github.com/vercel/vercel-plugin",
@@ -4279,9 +3388,7 @@
       "author": {
         "name": "Data"
       },
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "verified": false,
       "featured": false,
       "install": {
@@ -4312,19 +3419,11 @@
       "author": {
         "name": "Webflow"
       },
-      "tags": [
-        "creative",
-        "business"
-      ],
+      "tags": ["creative", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "webflow",
-          "--transport",
-          "sse",
-          "https://mcp.webflow.com/sse"
-        ],
+        "args": ["webflow", "--transport", "sse", "https://mcp.webflow.com/sse"],
         "command": "cline mcp install webflow --transport sse https://mcp.webflow.com/sse"
       },
       "homepage": "https://github.com/webflow/mcp-server",
@@ -4339,19 +3438,11 @@
       "author": {
         "name": "Windsor.ai"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "windsor-ai",
-          "--transport",
-          "http",
-          "https://mcp.windsor.ai"
-        ],
+        "args": ["windsor-ai", "--transport", "http", "https://mcp.windsor.ai"],
         "command": "cline mcp install windsor-ai --transport http https://mcp.windsor.ai"
       },
       "homepage": "https://windsor.ai",
@@ -4367,19 +3458,11 @@
       "author": {
         "name": "Wix"
       },
-      "tags": [
-        "software",
-        "business"
-      ],
+      "tags": ["software", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "wix",
-          "--transport",
-          "http",
-          "https://mcp.wix.com/mcp"
-        ],
+        "args": ["wix", "--transport", "http", "https://mcp.wix.com/mcp"],
         "command": "cline mcp install wix --transport http https://mcp.wix.com/mcp"
       },
       "homepage": "https://dev.wix.com/docs/api-reference/articles/ai-tools/about-wix-skills",
@@ -4395,19 +3478,11 @@
       "author": {
         "name": "Zapier"
       },
-      "tags": [
-        "productivity",
-        "business"
-      ],
+      "tags": ["productivity", "business"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "zapier",
-          "--transport",
-          "http",
-          "https://mcp.zapier.com"
-        ],
+        "args": ["zapier", "--transport", "http", "https://mcp.zapier.com"],
         "command": "cline mcp install zapier --transport http https://mcp.zapier.com"
       },
       "homepage": "https://github.com/zapier/zapier-mcp",
@@ -4422,18 +3497,11 @@
       "author": {
         "name": "Zoom"
       },
-      "tags": [
-        "productivity"
-      ],
+      "tags": ["productivity"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "zoom",
-          "--transport",
-          "http",
-          "https://mcp.zoom.us/mcp/zoom/streamable"
-        ],
+        "args": ["zoom", "--transport", "http", "https://mcp.zoom.us/mcp/zoom/streamable"],
         "command": "cline mcp install zoom --transport http https://mcp.zoom.us/mcp/zoom/streamable"
       },
       "homepage": "https://github.com/zoom/mcp-registry",
@@ -4448,10 +3516,7 @@
       "author": {
         "name": "Zoom"
       },
-      "tags": [
-        "research",
-        "productivity"
-      ],
+      "tags": ["research", "productivity"],
       "verified": false,
       "featured": false,
       "install": {
@@ -4485,9 +3550,7 @@
       "author": {
         "name": "Zoom"
       },
-      "tags": [
-        "productivity"
-      ],
+      "tags": ["productivity"],
       "verified": false,
       "featured": false,
       "install": {
@@ -4521,19 +3584,11 @@
       "author": {
         "name": "ZoomInfo"
       },
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "zoominfo",
-          "--transport",
-          "http",
-          "https://mcp.zoominfo.com/mcp"
-        ],
+        "args": ["zoominfo", "--transport", "http", "https://mcp.zoominfo.com/mcp"],
         "command": "cline mcp install zoominfo --transport http https://mcp.zoominfo.com/mcp"
       },
       "homepage": "https://www.zoominfo.com",
@@ -4549,18 +3604,11 @@
       "author": {
         "name": "Zscaler"
       },
-      "tags": [
-        "security",
-        "data"
-      ],
+      "tags": ["security", "data"],
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "zscaler",
-          "--",
-          "zscaler-mcp-server"
-        ],
+        "args": ["zscaler", "--", "zscaler-mcp-server"],
         "env": [
           {
             "name": "ZSCALER_CLIENT_ID",
@@ -4600,16 +3648,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/agent-browser",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/agent-browser",
       "icon": "https://cline.github.io/marketplace/icons/plugin/agent-browser.svg",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "agent-browser"
-        ],
+        "args": ["agent-browser"],
         "command": "cline plugin install agent-browser"
       }
     },
@@ -4626,17 +3670,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/agents-squad",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/agents-squad",
       "icon": "https://cline.github.io/marketplace/icons/plugin/agents-squad.svg",
-      "tags": [
-        "software",
-        "productivity"
-      ],
+      "tags": ["software", "productivity"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "agents-squad"
-        ],
+        "args": ["agents-squad"],
         "command": "cline plugin install agents-squad"
       }
     },
@@ -4653,16 +3692,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/background-terminal",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/background-terminal",
       "icon": "https://cline.github.io/marketplace/icons/plugin/background-terminal.svg",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "background-terminal"
-        ],
+        "args": ["background-terminal"],
         "command": "cline plugin install background-terminal"
       }
     },
@@ -4679,17 +3714,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/branch-protector",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/branch-protector",
       "icon": "https://cline.github.io/marketplace/icons/plugin/branch-protector.svg",
-      "tags": [
-        "software",
-        "security"
-      ],
+      "tags": ["software", "security"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "branch-protector"
-        ],
+        "args": ["branch-protector"],
         "command": "cline plugin install branch-protector"
       }
     },
@@ -4706,17 +3736,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/clickhouse-data-analyst",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/clickhouse-data-analyst",
       "icon": "https://cline.github.io/marketplace/icons/plugin/clickhouse-data-analyst.svg",
-      "tags": [
-        "data",
-        "databases"
-      ],
+      "tags": ["data", "databases"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "clickhouse-data-analyst"
-        ],
+        "args": ["clickhouse-data-analyst"],
         "command": "cline plugin install clickhouse-data-analyst"
       }
     },
@@ -4733,17 +3758,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/env-blocker",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/env-blocker",
       "icon": "https://cline.github.io/marketplace/icons/plugin/env-blocker.svg",
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "env-blocker"
-        ],
+        "args": ["env-blocker"],
         "command": "cline plugin install env-blocker"
       }
     },
@@ -4760,17 +3780,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/gitignore-read-files-guard",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/gitignore-read-files-guard",
       "icon": "https://cline.github.io/marketplace/icons/plugin/gitignore-read-files-guard.svg",
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "gitignore-read-files-guard"
-        ],
+        "args": ["gitignore-read-files-guard"],
         "command": "cline plugin install gitignore-read-files-guard"
       }
     },
@@ -4787,16 +3802,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/goal",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/goal",
       "icon": "https://cline.github.io/marketplace/icons/plugin/goal.svg",
-      "tags": [
-        "productivity"
-      ],
+      "tags": ["productivity"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "goal"
-        ],
+        "args": ["goal"],
         "command": "cline plugin install goal"
       }
     },
@@ -4813,17 +3824,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/intercom-support-triage-slack",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/intercom-support-triage-slack",
       "icon": "https://cline.github.io/marketplace/icons/plugin/intercom-support-triage-slack.svg",
-      "tags": [
-        "business",
-        "productivity"
-      ],
+      "tags": ["business", "productivity"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "intercom-support-triage-slack"
-        ],
+        "args": ["intercom-support-triage-slack"],
         "env": [
           {
             "name": "INTERCOM_API_TOKEN",
@@ -4859,17 +3865,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/jev-browser",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/jev-browser",
       "icon": "https://cline.github.io/marketplace/icons/plugin/jev-browser.svg",
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "jev-browser"
-        ],
+        "args": ["jev-browser"],
         "env": [
           {
             "name": "AI_GATEWAY_API_KEY",
@@ -4900,17 +3901,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/linear",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/linear",
       "icon": "https://cline.github.io/marketplace/icons/plugin/linear.svg",
-      "tags": [
-        "productivity",
-        "software"
-      ],
+      "tags": ["productivity", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "linear"
-        ],
+        "args": ["linear"],
         "env": [
           {
             "name": "LINEAR_API_KEY",
@@ -4935,16 +3931,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/mac-notify",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/mac-notify",
       "icon": "https://cline.github.io/marketplace/icons/plugin/mac-notify.svg",
-      "tags": [
-        "productivity"
-      ],
+      "tags": ["productivity"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "mac-notify"
-        ],
+        "args": ["mac-notify"],
         "command": "cline plugin install mac-notify"
       }
     },
@@ -4961,16 +3953,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/nanobanana",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/nanobanana",
       "icon": "https://cline.github.io/marketplace/icons/plugin/nanobanana.svg",
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "nanobanana"
-        ],
+        "args": ["nanobanana"],
         "env": [
           {
             "name": "OPENROUTER_API_KEY",
@@ -5000,16 +3988,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/speak",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/speak",
       "icon": "https://cline.github.io/marketplace/icons/plugin/speak.svg",
-      "tags": [
-        "productivity"
-      ],
+      "tags": ["productivity"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "speak"
-        ],
+        "args": ["speak"],
         "env": [
           {
             "name": "ELEVENLABS_API_KEY",
@@ -5034,16 +4018,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/typescript-lsp",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/typescript-lsp",
       "icon": "https://cline.github.io/marketplace/icons/plugin/typescript-lsp.svg",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "typescript-lsp"
-        ],
+        "args": ["typescript-lsp"],
         "command": "cline plugin install typescript-lsp"
       }
     },
@@ -5060,17 +4040,12 @@
       "homepage": "https://github.com/cline/plugins/tree/main/plugins/web-search",
       "repo": "https://github.com/cline/plugins/tree/main/plugins/web-search",
       "icon": "https://cline.github.io/marketplace/icons/plugin/web-search.svg",
-      "tags": [
-        "research",
-        "software"
-      ],
+      "tags": ["research", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": true,
       "install": {
-        "args": [
-          "web-search"
-        ],
+        "args": ["web-search"],
         "env": [
           {
             "name": "EXA_API_KEY",
@@ -5093,19 +4068,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/amazon-location-service",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software",
-        "data"
-      ],
+      "tags": ["software", "data"],
       "license": "MIT-0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "amazon-location-service"
-        ],
+        "args": ["cline/skills", "--skill", "amazon-location-service"],
         "command": "cline skill install cline/skills --skill amazon-location-service"
       }
     },
@@ -5120,18 +4088,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/amplify-workflow",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "amplify-workflow"
-        ],
+        "args": ["cline/skills", "--skill", "amplify-workflow"],
         "command": "cline skill install cline/skills --skill amplify-workflow"
       }
     },
@@ -5146,18 +4108,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/attorney-assist",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "business"
-      ],
+      "tags": ["business"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "attorney-assist"
-        ],
+        "args": ["cline/skills", "--skill", "attorney-assist"],
         "command": "cline skill install cline/skills --skill attorney-assist"
       }
     },
@@ -5172,18 +4128,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/building-pydantic-ai-agents",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "MIT",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "building-pydantic-ai-agents"
-        ],
+        "args": ["cline/skills", "--skill", "building-pydantic-ai-agents"],
         "command": "cline skill install cline/skills --skill building-pydantic-ai-agents"
       }
     },
@@ -5200,17 +4150,12 @@
       "homepage": "https://docs.cline.bot/sdk",
       "repo": "https://github.com/cline/sdk-skill",
       "icon": "https://cline.github.io/marketplace/icons/skill/cline-sdk.svg",
-      "tags": [
-        "software",
-        "research"
-      ],
+      "tags": ["software", "research"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/sdk-skill"
-        ],
+        "args": ["cline/sdk-skill"],
         "command": "cline skill install cline/sdk-skill"
       }
     },
@@ -5225,19 +4170,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/convex-design",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software",
-        "databases"
-      ],
+      "tags": ["software", "databases"],
       "license": "Complete terms in LICENSE.txt",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "convex-design"
-        ],
+        "args": ["cline/skills", "--skill", "convex-design"],
         "command": "cline skill install cline/skills --skill convex-design"
       }
     },
@@ -5252,19 +4190,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/cosmosdb-best-practices",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "databases",
-        "software"
-      ],
+      "tags": ["databases", "software"],
       "license": "MIT",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "cosmosdb-best-practices"
-        ],
+        "args": ["cline/skills", "--skill", "cosmosdb-best-practices"],
         "command": "cline skill install cline/skills --skill cosmosdb-best-practices"
       }
     },
@@ -5279,18 +4210,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/data-analyst",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "data"
-      ],
+      "tags": ["data"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "data-analyst"
-        ],
+        "args": ["cline/skills", "--skill", "data-analyst"],
         "command": "cline skill install cline/skills --skill data-analyst"
       }
     },
@@ -5305,19 +4230,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/dataproc-skills",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "data",
-        "software"
-      ],
+      "tags": ["data", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "dataproc-skills"
-        ],
+        "args": ["cline/skills", "--skill", "dataproc-skills"],
         "command": "cline skill install cline/skills --skill dataproc-skills"
       }
     },
@@ -5332,19 +4250,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/desktop-commander-overview",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "productivity",
-        "software"
-      ],
+      "tags": ["productivity", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "desktop-commander-overview"
-        ],
+        "args": ["cline/skills", "--skill", "desktop-commander-overview"],
         "command": "cline skill install cline/skills --skill desktop-commander-overview"
       }
     },
@@ -5359,18 +4270,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/dr-bedrock",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "dr-bedrock"
-        ],
+        "args": ["cline/skills", "--skill", "dr-bedrock"],
         "command": "cline skill install cline/skills --skill dr-bedrock"
       }
     },
@@ -5385,19 +4290,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/dsql",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "databases",
-        "software"
-      ],
+      "tags": ["databases", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "dsql"
-        ],
+        "args": ["cline/skills", "--skill", "dsql"],
         "command": "cline skill install cline/skills --skill dsql"
       }
     },
@@ -5412,19 +4310,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/endor-setup",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "security",
-        "software"
-      ],
+      "tags": ["security", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "endor-setup"
-        ],
+        "args": ["cline/skills", "--skill", "endor-setup"],
         "command": "cline skill install cline/skills --skill endor-setup"
       }
     },
@@ -5439,19 +4330,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/exa-search",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "research",
-        "sales"
-      ],
+      "tags": ["research", "sales"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "exa-search"
-        ],
+        "args": ["cline/skills", "--skill", "exa-search"],
         "command": "cline skill install cline/skills --skill exa-search"
       }
     },
@@ -5466,19 +4350,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/firestore-data",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "databases",
-        "data"
-      ],
+      "tags": ["databases", "data"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "firestore-data"
-        ],
+        "args": ["cline/skills", "--skill", "firestore-data"],
         "command": "cline skill install cline/skills --skill firestore-data"
       }
     },
@@ -5493,19 +4370,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/frontend-design",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "creative",
-        "software"
-      ],
+      "tags": ["creative", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "frontend-design"
-        ],
+        "args": ["cline/skills", "--skill", "frontend-design"],
         "command": "cline skill install cline/skills --skill frontend-design"
       }
     },
@@ -5520,19 +4390,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/gcp-to-aws",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software",
-        "business"
-      ],
+      "tags": ["software", "business"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "gcp-to-aws"
-        ],
+        "args": ["cline/skills", "--skill", "gcp-to-aws"],
         "command": "cline skill install cline/skills --skill gcp-to-aws"
       }
     },
@@ -5547,19 +4410,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/knowledge-catalog-discovery",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "data",
-        "memory"
-      ],
+      "tags": ["data", "memory"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "knowledge-catalog-discovery"
-        ],
+        "args": ["cline/skills", "--skill", "knowledge-catalog-discovery"],
         "command": "cline skill install cline/skills --skill knowledge-catalog-discovery"
       }
     },
@@ -5574,19 +4430,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/linear-sdk-scripting",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "productivity",
-        "software"
-      ],
+      "tags": ["productivity", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "linear-sdk-scripting"
-        ],
+        "args": ["cline/skills", "--skill", "linear-sdk-scripting"],
         "command": "cline skill install cline/skills --skill linear-sdk-scripting"
       }
     },
@@ -5601,18 +4450,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/math-olympiad",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "research"
-      ],
+      "tags": ["research"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "math-olympiad"
-        ],
+        "args": ["cline/skills", "--skill", "math-olympiad"],
         "command": "cline skill install cline/skills --skill math-olympiad"
       }
     },
@@ -5627,19 +4470,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/mintlify",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "research",
-        "software"
-      ],
+      "tags": ["research", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "mintlify"
-        ],
+        "args": ["cline/skills", "--skill", "mintlify"],
         "command": "cline skill install cline/skills --skill mintlify"
       }
     },
@@ -5654,19 +4490,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/oracledb",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "databases",
-        "data"
-      ],
+      "tags": ["databases", "data"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "oracledb"
-        ],
+        "args": ["cline/skills", "--skill", "oracledb"],
         "command": "cline skill install cline/skills --skill oracledb"
       }
     },
@@ -5681,19 +4510,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/playground",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "creative",
-        "software"
-      ],
+      "tags": ["creative", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "playground"
-        ],
+        "args": ["cline/skills", "--skill", "playground"],
         "command": "cline skill install cline/skills --skill playground"
       }
     },
@@ -5708,18 +4530,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/review-team",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "review-team"
-        ],
+        "args": ["cline/skills", "--skill", "review-team"],
         "command": "cline skill install cline/skills --skill review-team"
       }
     },
@@ -5734,19 +4550,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/sap-fiori-add-visual-filter",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software",
-        "business"
-      ],
+      "tags": ["software", "business"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "sap-fiori-add-visual-filter"
-        ],
+        "args": ["cline/skills", "--skill", "sap-fiori-add-visual-filter"],
         "command": "cline skill install cline/skills --skill sap-fiori-add-visual-filter"
       }
     },
@@ -5761,18 +4570,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/save-to-spotify",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "creative"
-      ],
+      "tags": ["creative"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "save-to-spotify"
-        ],
+        "args": ["cline/skills", "--skill", "save-to-spotify"],
         "command": "cline skill install cline/skills --skill save-to-spotify"
       }
     },
@@ -5787,18 +4590,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/searching-sourcegraph",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "searching-sourcegraph"
-        ],
+        "args": ["cline/skills", "--skill", "searching-sourcegraph"],
         "command": "cline skill install cline/skills --skill searching-sourcegraph"
       }
     },
@@ -5813,18 +4610,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/sentry-cli",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "sentry-cli"
-        ],
+        "args": ["cline/skills", "--skill", "sentry-cli"],
         "command": "cline skill install cline/skills --skill sentry-cli"
       }
     },
@@ -5839,19 +4630,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/session-report",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "productivity",
-        "data"
-      ],
+      "tags": ["productivity", "data"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "session-report"
-        ],
+        "args": ["cline/skills", "--skill", "session-report"],
         "command": "cline skill install cline/skills --skill session-report"
       }
     },
@@ -5866,19 +4650,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/site-specification",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "creative",
-        "marketing"
-      ],
+      "tags": ["creative", "marketing"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "site-specification"
-        ],
+        "args": ["cline/skills", "--skill", "site-specification"],
         "command": "cline skill install cline/skills --skill site-specification"
       }
     },
@@ -5893,19 +4670,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/skill-creator",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "productivity",
-        "software"
-      ],
+      "tags": ["productivity", "software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "skill-creator"
-        ],
+        "args": ["cline/skills", "--skill", "skill-creator"],
         "command": "cline skill install cline/skills --skill skill-creator"
       }
     },
@@ -5920,19 +4690,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/spanner-data",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "databases",
-        "data"
-      ],
+      "tags": ["databases", "data"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "spanner-data"
-        ],
+        "args": ["cline/skills", "--skill", "spanner-data"],
         "command": "cline skill install cline/skills --skill spanner-data"
       }
     },
@@ -5947,18 +4710,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/teamcity-cli",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "teamcity-cli"
-        ],
+        "args": ["cline/skills", "--skill", "teamcity-cli"],
         "command": "cline skill install cline/skills --skill teamcity-cli"
       }
     },
@@ -5973,18 +4730,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/ui5-typescript-conversion",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "ui5-typescript-conversion"
-        ],
+        "args": ["cline/skills", "--skill", "ui5-typescript-conversion"],
         "command": "cline skill install cline/skills --skill ui5-typescript-conversion"
       }
     },
@@ -5999,18 +4750,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/use-railway",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "software"
-      ],
+      "tags": ["software"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "use-railway"
-        ],
+        "args": ["cline/skills", "--skill", "use-railway"],
         "command": "cline skill install cline/skills --skill use-railway"
       }
     },
@@ -6025,19 +4770,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/vibe-prospecting",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "sales",
-        "marketing"
-      ],
+      "tags": ["sales", "marketing"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "vibe-prospecting"
-        ],
+        "args": ["cline/skills", "--skill", "vibe-prospecting"],
         "command": "cline skill install cline/skills --skill vibe-prospecting"
       }
     },
@@ -6054,19 +4792,12 @@
       "homepage": "https://github.com/vercel-labs/agent-skills",
       "repo": "https://github.com/vercel-labs/agent-skills",
       "icon": "https://cline.github.io/marketplace/icons/skill/web-design-guidelines.svg",
-      "tags": [
-        "software",
-        "creative"
-      ],
+      "tags": ["software", "creative"],
       "license": "MIT",
       "verified": false,
       "featured": false,
       "install": {
-        "args": [
-          "vercel-labs/agent-skills",
-          "--skill",
-          "web-design-guidelines"
-        ],
+        "args": ["vercel-labs/agent-skills", "--skill", "web-design-guidelines"],
         "command": "cline skill install vercel-labs/agent-skills --skill web-design-guidelines"
       }
     },
@@ -6081,19 +4812,12 @@
       },
       "homepage": "https://github.com/cline/skills/tree/main/skills/windsor-ai-business-data",
       "repo": "https://github.com/cline/skills",
-      "tags": [
-        "data",
-        "business"
-      ],
+      "tags": ["data", "business"],
       "license": "Apache-2.0",
       "verified": true,
       "featured": false,
       "install": {
-        "args": [
-          "cline/skills",
-          "--skill",
-          "windsor-ai-business-data"
-        ],
+        "args": ["cline/skills", "--skill", "windsor-ai-business-data"],
         "command": "cline skill install cline/skills --skill windsor-ai-business-data"
       }
     }

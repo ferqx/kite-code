@@ -20,6 +20,7 @@ import { sourceServerArguments } from '../../../scripts/development/ensure-web';
 import { sourceTerminalRoot } from '../../../scripts/release/source-terminal';
 import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import { privateDirectory } from '../../fixtures/test-filesystem';
+import { includeTuiJourneys } from '../../fixtures/unified-agent/ci-tui-scope';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
 function childEnvironment(home: string): NodeJS.ProcessEnv {
@@ -209,7 +210,7 @@ test('formal source wrappers pure argv and server finite projection never inspec
       ['--unknown'],
     ])
       expect(() => sourceServerArguments(argv)).toThrow();
-    for (const entry of ['cli', 'tui']) {
+    for (const entry of includeTuiJourneys ? ['cli', 'tui'] : ['cli']) {
       for (const flag of ['--help', '--version']) {
         const result = await execute(
           [process.execPath, join(repositoryRoot, `scripts/release/entrypoints/${entry}.ts`), flag],
@@ -223,22 +224,26 @@ test('formal source wrappers pure argv and server finite projection never inspec
     const cli = driver(root, 'CLI'),
       tui = driver(root, 'TUI'),
       server = driver(root, 'Server');
-    for (const entry of [tui, join(repositoryRoot, 'scripts/development/unified-tui.ts')]) {
-      const rejected = await execute(
-        [process.execPath, entry, '--test-ui-diagnostics'],
-        root,
-        home,
-      );
-      expect(rejected.code).toBe(1);
-      expect(rejected.stderr).toBe('invalid_tui_arguments\n');
-      expect(rejected.stdout).toBe('');
+    if (includeTuiJourneys) {
+      for (const entry of [tui, join(repositoryRoot, 'scripts/development/unified-tui.ts')]) {
+        const rejected = await execute(
+          [process.execPath, entry, '--test-ui-diagnostics'],
+          root,
+          home,
+        );
+        expect(rejected.code).toBe(1);
+        expect(rejected.stderr).toBe('invalid_tui_arguments\n');
+        expect(rejected.stdout).toBe('');
+      }
     }
     const trace = join(root, 'trace.jsonl');
     writeFileSync(trace, '');
     expect((await execute([process.execPath, cli, 'trace', trace], root, home)).code).toBe(0);
-    const nonTTY = await execute([process.execPath, tui], root, home);
-    expect(nonTTY.code).toBe(1);
-    expect(nonTTY.stderr).toBe('tui_terminal_unavailable\n');
+    if (includeTuiJourneys) {
+      const nonTTY = await execute([process.execPath, tui], root, home);
+      expect(nonTTY.code).toBe(1);
+      expect(nonTTY.stderr).toBe('tui_terminal_unavailable\n');
+    }
     expect((await execute([process.execPath, server, '--help'], root, home)).code).toBe(0);
     const missing = await execute(
       [process.execPath, cli, 'run', '--task', 'must not start'],
@@ -249,9 +254,11 @@ test('formal source wrappers pure argv and server finite projection never inspec
     expect(missing.stderr).toContain('terminal_bundle_unavailable\n');
     expect(missing.stderr).toContain('npm run release:build');
     expect(missing.stderr).not.toContain(root);
-    const missingTUI = await execute([process.execPath, driver(root, 'TUI', true)], root, home);
-    expect(missingTUI.code).toBe(1);
-    expect(missingTUI.stderr).toBe(missing.stderr);
+    if (includeTuiJourneys) {
+      const missingTUI = await execute([process.execPath, driver(root, 'TUI', true)], root, home);
+      expect(missingTUI.code).toBe(1);
+      expect(missingTUI.stderr).toBe(missing.stderr);
+    }
     expect(existsSync(join(home, '.kite-code'))).toBe(false);
     expect(existsSync(join(root, 'dist'))).toBe(false);
   } finally {
@@ -547,14 +554,15 @@ test('fresh full candidate formal wrappers run, reuse daemon Web and shared 80x2
       seedDirectory,
       `import {selectProfile} from ${JSON.stringify(pathToFileURL(join(candidate, 'node_modules/@kite-ai/agent/profile.js')).href)};import {requestDaemonBootstrap,selectDaemonEndpoint} from ${JSON.stringify(pathToFileURL(join(candidate, 'node_modules/@kite-ai/service/daemon.js')).href)};import {createClient} from ${JSON.stringify(pathToFileURL(join(candidate, 'node_modules/@kite-ai/client/index.js')).href)};const p=selectProfile({dataRoot:${JSON.stringify(dataRoot)},profile:'default'}),profile={dataRoot:p.dataRoot,name:p.profile,accessKey:p.profileAccessKey};const b=await requestDaemonBootstrap(selectDaemonEndpoint({profileAccessKey:p.profileAccessKey,explicitSocket:${JSON.stringify(socket)}}),profile);const c=createClient({endpoint:b.httpEndpoint,token:b.token,expected:{profile,apiMajor:1,instanceId:b.instanceId,buildId:b.buildId,requiredCapabilities:['sessions','commands']}});try{const info=await c.connect();await c.createSession({expectedStoreId:info.storeId,commandId:'create-resume-delete-target',sessionId:'resume-delete-target',workspaceId:${JSON.stringify(first.session.workspaceId)},title:'Directory delete target'});console.log('DIRECTORY_SEEDED');}finally{c.disposeNetwork();}`,
     );
-    const seeded = await execute([runtime, seedDirectory], workspace, home);
-    expect(seeded.code).toBe(0);
-    expect(seeded.stdout).toContain('DIRECTORY_SEEDED');
-    expect(calls).toBe(1);
-    const ptyDriver = join(root, 'PTY.ts');
-    writeFileSync(
-      ptyDriver,
-      `import assert from 'node:assert/strict';
+    if (includeTuiJourneys) {
+      const seeded = await execute([runtime, seedDirectory], workspace, home);
+      expect(seeded.code).toBe(0);
+      expect(seeded.stdout).toContain('DIRECTORY_SEEDED');
+      expect(calls).toBe(1);
+      const ptyDriver = join(root, 'PTY.ts');
+      writeFileSync(
+        ptyDriver,
+        `import assert from 'node:assert/strict';
 import {existsSync,writeFileSync} from 'node:fs';
 import {ptyDeadline,spawnTuiPTY,terminateTuiTree} from ${JSON.stringify(pathToFileURL(join(repositoryRoot, 'apps/cli/test/fixtures/tui-pty.ts')).href)};
 const owned=spawnTuiPTY({cmd:[${JSON.stringify(process.execPath)},${JSON.stringify(tui)},'--thread','formal-session','--workspace',${JSON.stringify(workspace)},'--server',${JSON.stringify(socket)}],cwd:${JSON.stringify(workspace)}});
@@ -647,69 +655,72 @@ try{
  finally{owned.close();}
 }
 `,
-    );
-    const pty = await execute([process.execPath, ptyDriver], workspace, home);
-    expect(pty.code).toBe(0);
-    expect(pty.stdout).toContain('FORMAL_PTY_COMPLETE');
-    expect(directoryObservations).toHaveLength(2);
-    expect(directoryObservations[0]).toMatchObject({
-      target: { id: 'resume-delete-target', delete_requested: 0, control_revision: 0 },
-      active: { cancel_requested: 0 },
-      deletions: [],
-      calls: 2,
-    });
-    expect(directoryObservations[1]).toMatchObject({
-      target: { id: 'resume-delete-target', delete_requested: 1, control_revision: 1 },
-      active: directoryObservations[0]!.active,
-      calls: 2,
-    });
-    const deletions = directoryObservations[1]!.deletions as {
-      session_id: string;
-      request_json: string;
-      receipt_json: string;
-    }[];
-    expect(deletions).toHaveLength(1);
-    expect(deletions[0]!.session_id).toBe('resume-delete-target');
-    expect(JSON.parse(deletions[0]!.request_json)).toEqual({
-      kind: 'session.delete',
-      ifRevision: '0',
-    });
-    expect(JSON.parse(deletions[0]!.receipt_json)).toMatchObject({
-      outcome: 'delete_requested',
-      stopConfirmed: false,
-      session: { id: 'resume-delete-target' },
-    });
+      );
+      const pty = await execute([process.execPath, ptyDriver], workspace, home);
+      expect(pty.code).toBe(0);
+      expect(pty.stdout).toContain('FORMAL_PTY_COMPLETE');
+      expect(directoryObservations).toHaveLength(2);
+      expect(directoryObservations[0]).toMatchObject({
+        target: { id: 'resume-delete-target', delete_requested: 0, control_revision: 0 },
+        active: { cancel_requested: 0 },
+        deletions: [],
+        calls: 2,
+      });
+      expect(directoryObservations[1]).toMatchObject({
+        target: { id: 'resume-delete-target', delete_requested: 1, control_revision: 1 },
+        active: directoryObservations[0]!.active,
+        calls: 2,
+      });
+      const deletions = directoryObservations[1]!.deletions as {
+        session_id: string;
+        request_json: string;
+        receipt_json: string;
+      }[];
+      expect(deletions).toHaveLength(1);
+      expect(deletions[0]!.session_id).toBe('resume-delete-target');
+      expect(JSON.parse(deletions[0]!.request_json)).toEqual({
+        kind: 'session.delete',
+        ifRevision: '0',
+      });
+      expect(JSON.parse(deletions[0]!.receipt_json)).toMatchObject({
+        outcome: 'delete_requested',
+        stopConfirmed: false,
+        session: { id: 'resume-delete-target' },
+      });
+    }
     const after = await execute([runtime, read], workspace, home);
     expect(after.code).toBe(0);
     const facts = JSON.parse(after.stdout);
-    expect(facts.runs).toHaveLength(2);
+    expect(facts.runs).toHaveLength(includeTuiJourneys ? 2 : 1);
     expect(facts.runs.every((r: { status: string }) => r.status === 'completed')).toBe(true);
-    expect(facts.executions).toHaveLength(2);
-    const proofDb = new Database(databasePath, { readonly: true });
-    try {
-      const tuiRun = facts.runs[1];
-      const publicCommand = proofDb
-        .query<
-          { kind: string; status: string; request_json: string; receipt_json: string },
-          [string]
-        >('SELECT kind,status,request_json,receipt_json FROM command WHERE id=?')
-        .get(tuiRun.rootWorkCommandId)!;
-      expect(JSON.parse(publicCommand.request_json).content).toBe('New task: formal TUI task');
-      expect(publicCommand.kind).toBe('run.start');
-      expect(publicCommand.status).toBe('applied');
-      expect(tuiRun.originCommandId).toBe(tuiRun.rootWorkCommandId);
-      expect(JSON.parse(publicCommand.receipt_json)).toMatchObject({
-        runId: tuiRun.id,
-      });
-      expect(JSON.parse(publicCommand.receipt_json)).not.toHaveProperty('businessCommandId');
-    } finally {
-      proofDb.close();
+    expect(facts.executions).toHaveLength(includeTuiJourneys ? 2 : 1);
+    if (includeTuiJourneys) {
+      const proofDb = new Database(databasePath, { readonly: true });
+      try {
+        const tuiRun = facts.runs[1];
+        const publicCommand = proofDb
+          .query<
+            { kind: string; status: string; request_json: string; receipt_json: string },
+            [string]
+          >('SELECT kind,status,request_json,receipt_json FROM command WHERE id=?')
+          .get(tuiRun.rootWorkCommandId)!;
+        expect(JSON.parse(publicCommand.request_json).content).toBe('New task: formal TUI task');
+        expect(publicCommand.kind).toBe('run.start');
+        expect(publicCommand.status).toBe('applied');
+        expect(tuiRun.originCommandId).toBe(tuiRun.rootWorkCommandId);
+        expect(JSON.parse(publicCommand.receipt_json)).toMatchObject({
+          runId: tuiRun.id,
+        });
+        expect(JSON.parse(publicCommand.receipt_json)).not.toHaveProperty('businessCommandId');
+      } finally {
+        proofDb.close();
+      }
     }
     expect(facts.unexpectedExecutions).toEqual([]);
     expect(facts.titleExecutions).toEqual(first.titleExecutions);
     expect(facts.titleModels).toEqual(first.titleModels);
     expect(facts.titleCommands).toEqual(first.titleCommands);
-    expect(calls).toBe(2);
+    expect(calls).toBe(includeTuiJourneys ? 2 : 1);
     const publicRead = join(root, 'public-read.mjs');
     writeFileSync(
       publicRead,
@@ -722,7 +733,7 @@ try{
       storeId: actual.storeId,
       session: { id: 'formal-session', workspaceId: facts.session.workspaceId },
     });
-    expect(actual.runs).toHaveLength(2);
+    expect(actual.runs).toHaveLength(includeTuiJourneys ? 2 : 1);
     for (const run of actual.runs)
       expect(run).toMatchObject({
         originStoreId: actual.storeId,
@@ -730,7 +741,7 @@ try{
         status: 'completed',
         isActive: false,
       });
-    expect(calls).toBe(2);
+    expect(calls).toBe(includeTuiJourneys ? 2 : 1);
     expect(titleCalls).toBe(1);
 
     expect(readFileSync(join(candidate, 'terminal-manifest.json'))).toEqual(manifest);

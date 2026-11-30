@@ -25,7 +25,15 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
   }
 }
 
-async function fixture(existingRoot?: string, hostModelId?: string, imageTools = false) {
+const chatMessages = (body: Record<string, unknown>) =>
+  body.messages as { role: string; content: unknown }[];
+
+async function fixture(
+  existingRoot?: string,
+  hostModelId?: string,
+  imageTools = false,
+  chatReply?: (body: Record<string, unknown>) => string,
+) {
   const root = existingRoot ?? temporaryDirectory('kite-session-model-protocol-');
   const workspace = join(root, 'workspace');
   const home = join(root, 'user');
@@ -61,7 +69,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
       const chunk = (delta: unknown, finish_reason: string | null) =>
         `data: ${JSON.stringify({ id: 'chat', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
       return new Response(
-        `${chunk({ content: 'Chat reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
+        `${chunk({ content: chatReply?.(body) ?? 'Chat reply' }, null)}${chunk({}, 'stop')}data: [DONE]\n\n`,
         {
           headers: { 'content-type': 'text/event-stream' },
         },
@@ -183,6 +191,7 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
   }
   return {
     root,
+    client,
     file,
     compressionTargets,
     config,
@@ -361,6 +370,75 @@ test('preparation rejection creates no protocol lock and cold SQLite history pre
     await f.close();
   }
 }, 15000);
+
+test('twenty conversation turns preserve exact input, replies and original receipts across a Service restart', async () => {
+  const chatReply = (body: Record<string, unknown>) => {
+    const input = chatMessages(body)
+      .filter(({ role }) => role === 'user')
+      .at(-1)?.content;
+    if (typeof input !== 'string') throw Error('exact_continuity_input_required');
+    return `Fixed reply for: ${input}`;
+  };
+  const input = (id: string) => `New task ${id}`;
+  const ids = Array.from({ length: 20 }, (_, index) => `continuous-${index + 1}`);
+  let f = await fixture(undefined, undefined, false, chatReply);
+  const root = f.root;
+  const storeId = f.storeId;
+  const runIds: string[] = [];
+  const originalReceipts = new Map<string, Awaited<ReturnType<typeof f.client.getCommand>>>();
+  const transcript = async () =>
+    (await f.client.listMessages('s', { limit: 100 }))
+      .filter(({ role }) => role === 'user' || role === 'assistant')
+      .map(({ id, role, content }) => ({ id, role, content }));
+  const run = async (id: string, followUp: boolean) => {
+    const { command, view } = await f.run(id, 'chat-a', { followUp });
+    expect(command.status).toBe('applied');
+    const current = view.runs.find(({ originCommandId }) => originCommandId === id);
+    expect(current).toMatchObject({ sessionId: 's', status: 'completed', isActive: false });
+    expect(command.receipt).toMatchObject({ runId: current!.id });
+    expect(runIds).not.toContain(current!.id);
+    runIds.push(current!.id);
+    originalReceipts.set(id, command);
+    expect(view.runs.map(({ id }) => id)).toEqual(runIds);
+  };
+  try {
+    for (const [index, id] of ids.slice(0, 10).entries()) await run(id, index > 0);
+    expect(f.requests).toHaveLength(10);
+    const firstHalf = await transcript();
+    expect(firstHalf).toHaveLength(20);
+    await f.close(false);
+    f = await fixture(root, undefined, false, chatReply);
+    expect(f.storeId).toBe(storeId);
+    expect(await transcript()).toEqual(firstHalf);
+    for (const id of ids.slice(0, 10))
+      expect(await f.client.getCommand(id)).toEqual(originalReceipts.get(id)!);
+    expect(f.requests).toHaveLength(0);
+    for (const id of ids.slice(10)) await run(id, true);
+    expect(f.requests).toHaveLength(10);
+    const firstAfterRestart = chatMessages(f.requests[0]!.body);
+    expect(firstAfterRestart).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        content: `Fixed reply for: ${input(ids[9]!)}`,
+      }),
+    );
+    expect(firstAfterRestart.filter(({ role }) => role === 'user').at(-1)?.content).toBe(
+      input(ids[10]!),
+    );
+    const final = await transcript();
+    expect(final.slice(0, 20)).toEqual(firstHalf);
+    expect(new Set(final.map(({ id }) => id)).size).toBe(40);
+    expect(final.map(({ role, content }) => ({ role, content }))).toEqual(
+      ids.flatMap((id) => [
+        { role: 'user', content: input(id) },
+        { role: 'assistant', content: `Fixed reply for: ${input(id)}` },
+      ]),
+    );
+    expect(f.requests).toHaveLength(10);
+  } finally {
+    await f.close();
+  }
+}, 40_000);
 
 test('sealed protocol extraction handles processing wrappers and Codex defaults, and never completes invalid history from current settings', () => {
   const manifest = (provider: string, protocol?: 'responses' | 'chat-completions') => ({
