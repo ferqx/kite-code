@@ -9,7 +9,7 @@ import type {
   NativeResult,
   NativeSkillsPage,
   NativeSkillsRequest,
-} from '../src/native-bridge';
+} from '../../src/native-bridge';
 
 type GlobalView = {
   storeId?: string;
@@ -84,7 +84,8 @@ async function fixture(
     prior.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
-  const { NativeSkillsSettings } = await import('../src/native-skills-settings');
+  // Radix snapshots document availability at import time; run this suite in its own process.
+  const { NativeSkillsSettings } = await import('../../src/native-skills-settings');
   const host = dom.window.document.getElementById('root')!,
     panelHost = dom.window.document.getElementById('panel')!,
     root = createRoot(host);
@@ -567,7 +568,7 @@ test.each([
 
 test('Skill mutation subscriptions are scoped, released and do not replay old completions', async () => {
   const { notifyNativeSkillMutation, watchNativeSkillMutations } = await import(
-    '../src/native-skill-mutations'
+    '../../src/native-skill-mutations'
   );
   const bridge = bridgeOf(async () => null);
   const scope = { generation: 1, storeId: 'store' };

@@ -3283,8 +3283,7 @@ test('settings overlay the still-painted page without remounting its draft or re
       '常规',
       '外观',
       '提供商与模型',
-      'MCP',
-      '技能',
+      '插件',
     ]);
     for (const button of navigationButtons) {
       expect(button.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(1);
@@ -5580,13 +5579,26 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     await f.edit('unchanged extension-settings draft 雪🙂', '当前会话私有草稿');
     const draft = f.input('当前会话私有草稿');
     const reads = [...conversationReads()];
+    const shell = () => f.host.querySelector('.desktop-settings')!;
+    const main = () => shell().querySelector('.settings-content')!;
+    const rail = () => shell().querySelector('.settings-editor-panel')!;
+    const clickInSettings = async (section: string, name: string) => {
+      const button = [...shell().querySelectorAll<HTMLButtonElement>(`${section} button`)].find(
+        (item) => item.textContent === name,
+      );
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+    };
+    const openPluginsSettings = () => clickInSettings('.native-settings-rail nav', '插件');
+    const selectPluginTab = (name: string) => clickInSettings('[aria-label="插件分类"]', name);
     const openAddMcp = async () => {
-      const trigger = f.host.querySelector<HTMLButtonElement>(
-        '.plugin-settings > .native-settings-heading button',
-      )!;
+      const trigger = main().querySelector<HTMLButtonElement>(
+        '[aria-label="插件设置"] button[aria-haspopup="menu"]',
+      );
+      expect(trigger?.textContent).toBe('添加');
       await act(async () => {
-        trigger.focus();
-        trigger.dispatchEvent(
+        trigger!.focus();
+        trigger!.dispatchEvent(
           new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
         );
       });
@@ -5597,11 +5609,8 @@ test('MCP and Skills share the settings content column, Escape closes details fi
       );
     };
     await openSettings();
-    await f.click('插件');
-    await f.click('MCP');
-    const shell = () => f.host.querySelector('.desktop-settings')!;
-    const main = () => shell().querySelector('.settings-content')!;
-    const rail = () => shell().querySelector('.settings-editor-panel')!;
+    await openPluginsSettings();
+    await selectPluginTab('MCP');
     expect(main().parentElement?.classList.contains('native-settings-workspace')).toBe(true);
     expect(rail()).toBe(main().parentElement!.lastElementChild!);
     expect(rail().parentElement === main().parentElement).toBe(true);
@@ -5618,9 +5627,9 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     await pressEscape();
     expect(f.host.querySelector('.desktop-settings-dialog') === null).toBe(true);
     await openSettings();
-    await f.click('插件');
+    await openPluginsSettings();
     await openAddMcp();
-    await f.click('技能');
+    await selectPluginTab('技能');
     expect(rail().childElementCount).toBe(0);
     expect(main().querySelector('[aria-label="Skills 目录"]')).not.toBeNull();
     await f.click('查看 Shell Skill 详情');
@@ -5634,7 +5643,7 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
     expect(f.host.activeElement?.getAttribute('aria-label')).toBe('查看 Shell Skill 详情');
     await f.click('查看 Shell Skill 详情');
-    await f.click('MCP');
+    await selectPluginTab('MCP');
     expect(rail().childElementCount).toBe(0);
     await f.click('管理 server');
     expect(rail().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();
