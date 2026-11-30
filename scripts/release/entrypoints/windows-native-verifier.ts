@@ -4,6 +4,7 @@ import {
   nativeServiceExecutable,
   retainWindowsNativeRuntimeFiles,
   verifyNativeRuntimeBundle,
+  verifyNativeRuntimeForStartup,
 } from '@kite-ai/service/native-runtime-assets';
 import {
   retainWindowsTerminalRuntimeFiles,
@@ -55,9 +56,10 @@ function uncertain(error: unknown): boolean {
     (!!error.cause && uncertain(error.cause))
   );
 }
-async function keep(error: unknown, resources: Resource[]): Promise<never> {
+async function keep(error: unknown, resources: Resource[], desktop: boolean): Promise<never> {
   retained.add(resources);
-  process.stderr.write('native_windows_bootstrap_close_unknown\n');
+  const prefix = desktop ? 'KITE_DESKTOP_STARTUP_FAILURE ' : '';
+  process.stderr.write(`${prefix}native_windows_bootstrap_close_unknown\n`);
   return new Promise<never>(() => {
     setInterval(() => {
       void error;
@@ -132,14 +134,15 @@ export async function runWindowsNativeVerifier(
     // bootstrap/certificate owners and processes before either use lock.
     for (const selected of [root, terminalRoot])
       resources.unshift(acquireArtifactAccess({ root: selected, mode: 'shared' }));
-    const outerFiles = retainWindowsNativeRuntimeFiles(root);
+    const desktop = kind === 'desktop';
+    const outerFiles = retainWindowsNativeRuntimeFiles(root, desktop);
     resources.push(outerFiles);
-    const innerFiles = retainWindowsTerminalRuntimeFiles(terminalRoot);
+    const innerFiles = retainWindowsTerminalRuntimeFiles(terminalRoot, desktop);
     resources.push(innerFiles);
-    const bundle = verifyNativeRuntimeBundle(root, undefined, {
-      outer: outerFiles,
-      terminal: innerFiles,
-    });
+    const pinned = { outer: outerFiles, terminal: innerFiles };
+    const bundle = desktop
+      ? verifyNativeRuntimeForStartup(root, pinned)
+      : verifyNativeRuntimeBundle(root, undefined, pinned);
     if (bundle.digest !== id || readManagedCLIActive(prefix) !== id)
       throw Error('native_windows_selection_changed');
     if (
@@ -198,11 +201,11 @@ export async function runWindowsNativeVerifier(
     try {
       await child.exited;
     } catch (error) {
-      return keep(new AggregateError([failure, error]), resources);
+      return keep(new AggregateError([failure, error]), resources, kind === 'desktop');
     }
   }
   process.removeListener('SIGINT', ignoreInterrupt);
-  if (failure && uncertain(failure)) return keep(failure, resources);
+  if (failure && uncertain(failure)) return keep(failure, resources, kind === 'desktop');
   try {
     while (resources.length) {
       await resources.at(-1)!.release();
@@ -210,7 +213,7 @@ export async function runWindowsNativeVerifier(
     }
     retained.delete(resources);
   } catch (error) {
-    return keep(new AggregateError([failure, error]), resources);
+    return keep(new AggregateError([failure, error]), resources, kind === 'desktop');
   }
   if (failure) throw failure;
   return result;
@@ -234,17 +237,24 @@ export function parseWindowsNativeSelection(argv: readonly string[]): {
   return { argv };
 }
 export async function runWindowsNativeVerifierMain(): Promise<void> {
+  const kind = process.argv[2] ?? '';
   try {
     const selection = parseWindowsNativeSelection(process.argv.slice(5));
     process.exitCode = await runWindowsNativeVerifier(
-      process.argv[2] ?? '',
+      kind,
       process.argv[3] ?? '',
       process.argv[4] ?? '',
       selection.argv,
       selection.expectedCandidateId,
     );
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'native_windows_frontdoor_denied');
+    const message = error instanceof Error ? error.message : 'native_windows_frontdoor_denied';
+    if (kind === 'desktop') {
+      const code = /^[a-z][a-z0-9_]{0,80}$/u.test(message)
+        ? message
+        : 'native_windows_frontdoor_denied';
+      process.stderr.write(`KITE_DESKTOP_STARTUP_FAILURE ${code}\n`);
+    } else console.error(message);
     process.exitCode = 1;
   }
 }

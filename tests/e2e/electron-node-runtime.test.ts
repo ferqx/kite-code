@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -10,6 +9,11 @@ import { encodeFrames, responseFrames } from '../../apps/service/test/fixtures/r
 import { buildDevelopmentService } from '../../scripts/development/desktop-reload';
 import { developmentElectronExecutable } from '../../scripts/development/node-runtime';
 import { simplePdf } from '../fixtures/pdf';
+import {
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../fixtures/test-filesystem';
 
 const repository = resolve(import.meta.dir, '../..');
 const entries = join(repository, 'dist/node-development');
@@ -22,7 +26,7 @@ async function run(
   env: Record<string, string>,
   preload = loader,
 ) {
-  const child = Bun.spawn([executable, '--import', preload, ...args], {
+  const child = Bun.spawn([executable, '--import', pathToFileURL(preload).href, ...args], {
     cwd: repository,
     env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     stdout: 'pipe',
@@ -44,11 +48,15 @@ async function run(
 }
 
 test('Electron Node CLI streams through an HTTP forwarding proxy and preserves original SQLite text', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-electron-node-')));
-  const home = join(root, 'home'),
-    dataRoot = join(home, '.kite-code'),
+  const root = temporaryDirectory('kite-electron-node-');
+  const home =
+    process.platform === 'win32'
+      ? join(root, 'windows-long-profile-directory', 'home')
+      : join(root, 'home');
+  const dataRoot = join(home, '.kite-code'),
     workspace = join(root, 'project');
-  mkdirSync(dataRoot, { mode: 0o700, recursive: true });
+  privateDirectory(home);
+  privateDirectory(dataRoot);
   mkdirSync(workspace, { mode: 0o700 });
   const baseURL = 'http://kite-model.invalid/v1';
   const requests: { method: string | undefined; url: string | undefined }[] = [];
@@ -177,7 +185,7 @@ try {
   } finally {
     proxy.closeAllConnections();
     await new Promise<void>((resolve) => proxy.close(() => resolve()));
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 50000);
 
@@ -247,7 +255,7 @@ await assert.rejects(owned.terminate(), (error) => {
 );
 
 test('a desktop development Service generation opens PDF text and renders pages in its own Worker', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-electron-pdf-')));
+  const root = temporaryDirectory('kite-electron-pdf-');
   try {
     const executable = developmentElectronExecutable(repository);
     const generation = await buildDevelopmentService(repository, root, executable);
@@ -290,6 +298,6 @@ console.log(JSON.stringify({ text: text.pages[0].text, pageCount: text.totalPage
       textLayer: true,
     });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 50000);

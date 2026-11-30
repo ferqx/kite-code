@@ -19,6 +19,7 @@
 #include <cmath>
 #include <exception>
 #include <cstring>
+#include "../../../../packages/agent/src/platform/windows-runtime-files.h"
 
 // All signatures and registration types come from the pinned official Node-API headers.
 #define API_LIST(X) X(napi_get_cb_info) X(napi_get_value_string_utf16) X(napi_create_object) X(napi_create_function) X(napi_set_named_property) X(napi_wrap) X(napi_unwrap) X(napi_get_undefined) X(napi_throw_error) X(napi_get_global) X(napi_get_named_property) X(napi_call_function) X(napi_create_string_utf8) X(napi_create_string_utf16) X(napi_get_property_names) X(napi_get_array_length) X(napi_get_element) X(napi_is_array) X(napi_get_value_double) X(napi_get_boolean) X(napi_type_tag_object) X(napi_check_object_type_tag) X(napi_is_buffer) X(napi_get_buffer_info) X(napi_get_value_bool)
@@ -264,16 +265,21 @@ struct Lease {
       HANDLE raw = FindFirstFileW((nativePath(path) + L"\\*").c_str(), &data);
       if (raw == INVALID_HANDLE_VALUE) { need(GetLastError() == ERROR_FILE_NOT_FOUND); return; }
       auto& held = probe(raw); held.enumeration = true;
-      for (size_t count = 0;; ++count) {
-        need(count <= candidateFiles.size() + candidateDirectories.size() + 2);
+      for (;;) {
         const std::wstring name(data.cFileName);
         if (name != L"." && name != L"..") {
-          need(!(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT));
           const auto entry = path + L"\\" + name;
-          if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            need(candidateDirectories.count(entry) && directories.insert(entry).second);
+          if (candidateDirectories.count(entry)) {
+            need(!(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT));
+            need((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && directories.insert(entry).second);
             self(self, entry, depth + 1);
-          } else need(candidateFiles.count(entry) && files.insert(entry).second);
+          } else if (candidateFiles.count(entry)) {
+            need(!(data.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)));
+            need(files.insert(entry).second);
+          } else if (windowsRuntimeLoadName(name) ||
+                     (*data.cAlternateFileName && windowsRuntimeLoadName(data.cAlternateFileName))) {
+            throw std::runtime_error("windows_runtime_load_conflict");
+          }
         }
         if (!FindNextFileW(raw, &data)) { need(GetLastError() == ERROR_NO_MORE_FILES); break; }
       }
@@ -695,24 +701,26 @@ static void candidate(napi_env env, Lease& lease, const std::wstring& root, cons
   auto declared = property(env, json(env, nativeManifest, 8 * 1048576), "directories");
   const auto directoryCount = arrayLength(env, declared); need(directoryCount <= 65536);
   std::set<std::wstring> emptyPaths;
-  const auto pinEmptyDirectory = [&](const std::wstring& path) {
+  const auto pinDeclaredDirectory = [&](const std::wstring& path, bool mustBeEmpty) {
     need(emptyPaths.insert(path).second && !paths.count(path) && !directories.count(path));
     auto ancestor = parent(path);
     while (ancestor != root) { need(ancestor.size() > root.size()); if (directories.insert(ancestor).second) lease.pin(ancestor, false, true); ancestor = parent(ancestor); }
-    lease.pin(path, false, true); lease.entries.back().empty = true; lease.verifyEmpty(path);
+    lease.pin(path, false, true);
+    lease.entries.back().empty = mustBeEmpty;
+    if (mustBeEmpty) lease.verifyEmpty(path);
   };
   for (uint32_t i = 0; i < directoryCount; ++i) {
     auto relative = argument(env, element(env, declared, i));
     need(relative.rfind(L"electron/", 0) == 0 && relative.back() != L'/' && relative.find(L"//") == std::wstring::npos &&
       relative.find(L'\\') == std::wstring::npos && relative.find(L':') == std::wstring::npos && relative.find(L'\0') == std::wstring::npos);
     std::replace(relative.begin(), relative.end(), L'/', L'\\');
-    pinEmptyDirectory(canonical(root + L"\\" + relative));
+    pinDeclaredDirectory(canonical(root + L"\\" + relative), false);
   }
   // Terminal v1 declares the Worktree files. Its empty hooks directory is derived from those exact admitted files.
   for (const auto* layout : {L"code", L"node_modules"}) {
     const auto worktree = root + L"\\terminal\\" + layout + L"\\@kite-ai\\agent\\tools\\git-worktree";
     if (paths.count(worktree + L"\\worker.js") && paths.count(worktree + L"\\empty-bunfig.toml") && paths.count(worktree + L"\\manifest.json"))
-      pinEmptyDirectory(worktree + L"\\empty-hooks");
+      pinDeclaredDirectory(worktree + L"\\empty-hooks", true);
   }
   lease.candidateRoot = root;
   lease.candidateFiles = std::move(paths);

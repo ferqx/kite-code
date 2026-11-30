@@ -3,11 +3,13 @@
 #include <windows.h>
 #include <aclapi.h>
 #include <bcrypt.h>
+#include <algorithm>
 #include <string>
 #include <set>
 #include <vector>
 #include <stdexcept>
 #include <utility>
+#include "../../../packages/agent/src/platform/windows-runtime-files.h"
 #ifdef KITE_NATIVE_LAUNCHER
 #include "native-bootstrap-certificate.h"
 #endif
@@ -22,14 +24,20 @@
 #error The trusted builder must bind the exact verifier size.
 #endif
 
-static void need(bool ok) { if (!ok) throw std::runtime_error("terminal_launcher_denied"); }
+static void need(bool ok, const char* code = "terminal_launcher_denied") {
+  if (!ok) throw std::runtime_error(code);
+}
 struct Handle {
   HANDLE value = INVALID_HANDLE_VALUE;
   explicit Handle(HANDLE h = INVALID_HANDLE_VALUE) : value(h) {}
   Handle(const Handle&) = delete;
   Handle& operator=(const Handle&) = delete;
   Handle(Handle&& other) noexcept : value(other.value) { other.value = INVALID_HANDLE_VALUE; }
-  ~Handle() { if (value != INVALID_HANDLE_VALUE && value != nullptr) CloseHandle(value); }
+  ~Handle() { close(); }
+  void close() {
+    if (value != INVALID_HANDLE_VALUE && value != nullptr) CloseHandle(value);
+    value = INVALID_HANDLE_VALUE;
+  }
 };
 struct Local {
   void* value = nullptr;
@@ -132,7 +140,11 @@ struct Pin {
     : path(std::move(name)), handle(CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES | (isDirectory ? FILE_TRAVERSE : GENERIC_READ),
         isDirectory ? FILE_SHARE_READ | FILE_SHARE_WRITE : FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | (isDirectory ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr)), directory(isDirectory) {
-    need(handle.value != INVALID_HANDLE_VALUE);
+    if (handle.value == INVALID_HANDLE_VALUE) {
+      const auto error = GetLastError();
+      need(false, error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+        ? "native_startup_file_missing" : "native_startup_file_unreadable");
+    }
     original = identity(handle.value, path, directory);
     if (publicAcl) policy.verify(handle.value);
   }
@@ -162,7 +174,9 @@ struct Hash {
 };
 static void verifyBytes(const Pin& file, unsigned long long expectedSize, const char* expected) {
   LARGE_INTEGER size{};
-  need(GetFileSizeEx(file.handle.value, &size) && size.QuadPart >= 0 && static_cast<unsigned long long>(size.QuadPart) == expectedSize);
+  need(GetFileSizeEx(file.handle.value, &size), "native_startup_file_unreadable");
+  need(size.QuadPart >= 0 && static_cast<unsigned long long>(size.QuadPart) == expectedSize,
+    "native_startup_integrity_mismatch");
   Hash hash;
   unsigned char buffer[65536];
   unsigned long long total = 0;
@@ -178,7 +192,9 @@ static void verifyBytes(const Pin& file, unsigned long long expectedSize, const 
   need(BCryptFinishHash(hash.hash, digest, sizeof(digest), 0) == 0);
   need(std::string(expected).size() == 64);
   const char* hex = "0123456789abcdef";
-  for (size_t i = 0; i < 32; ++i) need(expected[2*i] == hex[digest[i] >> 4] && expected[2*i+1] == hex[digest[i] & 15]);
+  for (size_t i = 0; i < 32; ++i)
+    need(expected[2*i] == hex[digest[i] >> 4] && expected[2*i+1] == hex[digest[i] & 15],
+      "native_startup_integrity_mismatch");
 }
 #if defined(KITE_DESKTOP_LAUNCHER) || defined(KITE_ELECTRON_BOOTSTRAP)
 static std::wstring selectedDesktop(const Pin& active) {
@@ -200,7 +216,8 @@ static std::wstring selectedDesktop(const Pin& active) {
 }
 #endif
 #ifdef KITE_ELECTRON_BOOTSTRAP
-static void verifyElectron(const std::wstring& runtime, const Policy& policy, std::vector<Pin>& pinned) {
+static void verifyElectron(const std::wstring& runtime, const Policy& policy, std::vector<Pin>& pinned,
+                           bool desktop) {
   std::set<std::wstring> expected;
   for (const auto* directory : electronDirectories) {
     const auto path = *directory ? runtime + L"\\" + directory : runtime;
@@ -213,8 +230,7 @@ static void verifyElectron(const std::wstring& runtime, const Policy& policy, st
     pinned.emplace_back(path, false, policy, true);
     verifyBytes(pinned.back(), file.size, file.sha256);
   }
-  // The initial Electron image can load its own DLLs and resources before Node runs.
-  // Only the exact copied distribution may be visible in its application directory.
+  // Windows can resolve DLLs and Electron resources before Node runs.
   for (const auto* directory : electronDirectories) {
     const auto path = *directory ? runtime + L"\\" + directory : runtime;
     WIN32_FIND_DATAW item{};
@@ -223,12 +239,15 @@ static void verifyElectron(const std::wstring& runtime, const Policy& policy, st
     bool matches = true;
     do {
       const std::wstring name(item.cFileName);
-      if (name != L"." && name != L"..") matches = expected.erase(path + L"\\" + name) == 1 && matches;
+      if (name != L"." && name != L".." && !expected.erase(path + L"\\" + name))
+        matches = desktop && !windowsRuntimeLoadName(name) &&
+          (!*item.cAlternateFileName || !windowsRuntimeLoadName(item.cAlternateFileName)) && matches;
     } while (FindNextFileW(list, &item));
     const bool ended = GetLastError() == ERROR_NO_MORE_FILES;
-    need(FindClose(list) && ended && matches);
+    need(FindClose(list) && ended, "native_startup_file_unreadable");
+    need(matches, "windows_runtime_load_conflict");
   }
-  need(expected.empty());
+  need(expected.empty(), "native_startup_file_missing");
 }
 #endif
 // MSVC argv rules: double every backslash before a quote and before the closing quote.
@@ -262,20 +281,115 @@ struct Attributes {
   }
   ~Attributes() { if (list) DeleteProcThreadAttributeList(list); }
 };
+#ifdef KITE_NATIVE_LAUNCHER
+static bool hasHiddenDesktopStderr() {
+  const auto error = GetStdHandle(STD_ERROR_HANDLE);
+  DWORD mode = 0;
+  return GetFileType(error) == FILE_TYPE_CHAR && !GetConsoleMode(error, &mode);
+}
+static bool startupCode(std::string_view code) {
+  if (code.empty() || code.size() > 81 || code.front() < 'a' || code.front() > 'z') return false;
+  for (const char value : code)
+    if (!((value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '_')) return false;
+  return true;
+}
+static void showStartupFailure(std::string_view code, DWORD exit = 0) {
+  if (!startupCode(code)) code = "native_startup_failed";
+  if (code == "terminal_launcher_denied") code = "native_launcher_denied";
+  std::wstring message;
+  if (code == "native_startup_file_missing")
+    message = L"Kite 缺少启动所需的文件。请重新运行安装包修复。";
+  else if (code == "native_startup_integrity_mismatch" || code == "native_bundle_identity_mismatch" ||
+           code == "terminal_bundle_identity_mismatch")
+    message = L"Kite 的运行文件与安装包不一致。请重新运行安装包修复。";
+  else if (code == "windows_runtime_load_conflict")
+    message = L"安装目录中有文件会干扰 Kite 加载运行时。请核对安装目录后重试。";
+  else if (code == "native_startup_file_unreadable" || code == "artifact_scope_denied" ||
+           code == "windows_path_security_denied" || code == "native_bundle_unavailable" ||
+           code == "terminal_bundle_unavailable")
+    message = L"Kite 无法读取启动所需的文件。请检查安装目录的文件权限和占用状态。";
+  else if (code == "native_windows_bootstrap_close_unknown")
+    message = L"Kite 无法确认启动进程已安全结束。请检查正在运行的 Kite 进程。";
+  else if (code == "native_startup_process_failed" || code == "native_startup_process_exited")
+    message = L"Windows 未能完成 Kite 运行时启动。";
+  else
+    message = L"Kite 未能通过启动检查。若重试仍失败，请提供下方错误代码。";
+  message += L"\n\n错误代码：" + std::wstring(code.begin(), code.end());
+  if (exit) message += L"\n进程退出码：" + std::to_wstring(exit);
+  const auto ui = LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (ui) {
+    const auto show = reinterpret_cast<decltype(&MessageBoxW)>(GetProcAddress(ui, "MessageBoxW"));
+    if (show)
+      show(nullptr, message.c_str(), L"Kite 无法启动", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    FreeLibrary(ui);
+  }
+}
+struct DesktopStartupOutput {
+  Handle reader;
+  std::string pending;
+  bool overflow = false;
+  bool presented = false;
+  bool reported = false;
+  void read() {
+    if (reader.value == INVALID_HANDLE_VALUE) return;
+    char bytes[4096];
+    for (unsigned batch = 0; batch < 16; ++batch) {
+      DWORD ready = 0, count = 0;
+      if (!PeekNamedPipe(reader.value, nullptr, 0, nullptr, &ready, nullptr) || !ready ||
+          !ReadFile(reader.value, bytes, (std::min<DWORD>)(ready, sizeof(bytes)), &count, nullptr) || !count)
+        return;
+      for (DWORD i = 0; i < count; ++i) {
+        if (bytes[i] == '\n') {
+          if (!overflow) {
+            if (!pending.empty() && pending.back() == '\r') pending.pop_back();
+            constexpr std::string_view prefix = "KITE_DESKTOP_STARTUP_FAILURE ";
+            if (pending == "KITE_DESKTOP_STARTUP_PRESENTED") presented = true;
+            else if (!presented && !reported && pending.rfind(prefix, 0) == 0) {
+              const auto code = std::string_view(pending).substr(prefix.size());
+              if (startupCode(code)) {
+                reported = true;
+                showStartupFailure(code);
+              }
+            }
+          }
+          pending.clear();
+          overflow = false;
+        } else if (!overflow) {
+          if (pending.size() < 128) pending.push_back(bytes[i]);
+          else overflow = true;
+        }
+      }
+    }
+  }
+};
+#endif
 int wmain(int argc, wchar_t** argv) {
+#ifdef KITE_NATIVE_LAUNCHER
+  bool showDesktopErrors = false;
+#endif
   try {
+    wchar_t module[32768];
+    const DWORD length = GetModuleFileNameW(nullptr, module, 32768);
+    need(length && length < 32768);
+    const std::wstring modulePath(module, length);
+#ifdef KITE_NATIVE_LAUNCHER
+    showDesktopErrors = modulePath.substr(modulePath.find_last_of(L'\\') + 1) == L"kite-desktop.exe" &&
+      hasHiddenDesktopStderr();
+#endif
     for (const wchar_t* name : {L"NODE_PATH", L"NODE_OPTIONS", L"NODE_COMPILE_CACHE", L"NODE_V8_COVERAGE",
-         L"NODE_REDIRECT_WARNINGS", L"BUN_OPTIONS", L"BUN_BE_BUN", L"ELECTRON_RUN_AS_NODE", L"KITE_BOOTSTRAP_CWD"}) {
+         L"NODE_REDIRECT_WARNINGS", L"BUN_OPTIONS", L"BUN_BE_BUN", L"ELECTRON_RUN_AS_NODE", L"KITE_BOOTSTRAP_CWD"
+#ifdef KITE_ELECTRON_BOOTSTRAP
+         , L"CHROME_CRASHPAD_PIPE_NAME", L"CHROME_CRASHPAD_SERVER_URL", L"CHROME_LOG_FILE",
+         L"ELECTRON_ENABLE_LOGGING", L"ELECTRON_LOG_FILE"
+#endif
+         }) {
       // Deleting an already absent variable is also a clean environment.
       need(SetEnvironmentVariableW(name, nullptr) || GetLastError() == ERROR_ENVVAR_NOT_FOUND);
     }
     need(SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32));
     need(SetConsoleCtrlHandler(nullptr, FALSE));
     need(SetConsoleCtrlHandler(consoleControl, TRUE));
-    wchar_t module[32768];
-    const DWORD length = GetModuleFileNameW(nullptr, module, 32768);
-    need(length && length < 32768);
-    const auto executable = canonical(std::wstring(module, length));
+    const auto executable = canonical(modulePath);
     const auto bin = parent(executable), root = parent(bin);
     need(bin.substr(bin.find_last_of(L'\\') + 1) == L"bin");
     const auto name = executable.substr(executable.find_last_of(L'\\') + 1);
@@ -323,7 +437,7 @@ int wmain(int argc, wchar_t** argv) {
     Pin verifier(verifierPath, false, policy, true);
     verifyBytes(verifier, KITE_TERMINAL_VERIFIER_SIZE, KITE_TERMINAL_VERIFIER_SHA256);
     std::vector<Pin> electron;
-    verifyElectron(runtime, policy, electron);
+    verifyElectron(runtime, policy, electron, name == L"kite-desktop.exe");
     wchar_t originalDirectory[32768];
     const DWORD cwdLength = GetCurrentDirectoryW(32768, originalDirectory);
     need(cwdLength && cwdLength < 32768 && SetEnvironmentVariableW(L"KITE_BOOTSTRAP_CWD", originalDirectory));
@@ -375,10 +489,22 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i < argc; ++i) command += L" " + quoted(argv[i]);
     need(command.size() < 32767);
     // Explicit inherited-handle allowlist preserves stdio without handing over any pin.
+#ifdef KITE_NATIVE_LAUNCHER
+    DesktopStartupOutput startupOutput;
+    Handle startupWriter;
+    if (showDesktopErrors) {
+      need(CreatePipe(&startupOutput.reader.value, &startupWriter.value, nullptr, 0) &&
+        SetHandleInformation(startupOutput.reader.value, HANDLE_FLAG_INHERIT, 0),
+        "native_startup_process_failed");
+    }
+#endif
     std::vector<Handle> streams;
     std::vector<HANDLE> inherited;
     for (const DWORD id : {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE}) {
-      const HANDLE original = GetStdHandle(id);
+      HANDLE original = GetStdHandle(id);
+#ifdef KITE_NATIVE_LAUNCHER
+      if (showDesktopErrors && id == STD_ERROR_HANDLE) original = startupWriter.value;
+#endif
       need(original && original != INVALID_HANDLE_VALUE);
       HANDLE duplicate = nullptr;
       need(DuplicateHandle(GetCurrentProcess(), original, GetCurrentProcess(), &duplicate, 0, TRUE, DUPLICATE_SAME_ACCESS));
@@ -407,24 +533,42 @@ int wmain(int argc, wchar_t** argv) {
 #else
       nullptr,
 #endif
-      &startup.StartupInfo, &child));
+      &startup.StartupInfo, &child), "native_startup_process_failed");
     Handle process(child.hProcess), thread(child.hThread);
 #ifdef KITE_NATIVE_LAUNCHER
+    startupWriter.close();
+    streams.clear();
     try { certificate->bind(process.value); }
     catch (...) { while (WaitForSingleObject(process.value, INFINITE) != WAIT_OBJECT_0) Sleep(10); certificate->close(); throw; }
 #endif
     // Unknown wait failure cannot release pins while this exact helper may still consume them.
-    while (WaitForSingleObject(process.value, INFINITE) != WAIT_OBJECT_0) Sleep(10);
+#ifdef KITE_NATIVE_LAUNCHER
+    if (showDesktopErrors) {
+      for (DWORD state; (state = WaitForSingleObject(process.value, 50)) != WAIT_OBJECT_0;) {
+        startupOutput.read();
+        if (state == WAIT_FAILED) Sleep(10);
+      }
+      startupOutput.read();
+    } else
+#endif
+      while (WaitForSingleObject(process.value, INFINITE) != WAIT_OBJECT_0) Sleep(10);
     DWORD exit = 1;
     need(GetExitCodeProcess(process.value, &exit));
 #ifdef KITE_NATIVE_LAUNCHER
     certificate->close();
     delete certificate;
+    if (showDesktopErrors && exit && !startupOutput.presented && !startupOutput.reported)
+      showStartupFailure("native_startup_process_exited", exit);
 #endif
     return static_cast<int>(exit);
   } catch (...) {
 #ifdef KITE_NATIVE_LAUNCHER
     const char message[] = "native_launcher_denied\r\n";
+    if (showDesktopErrors) {
+      try { throw; }
+      catch (const std::exception& error) { showStartupFailure(error.what()); }
+      catch (...) { showStartupFailure("native_startup_failed"); }
+    }
 #else
     const char message[] = "terminal_launcher_denied\r\n";
 #endif

@@ -68,6 +68,12 @@ FetchSession 接线后的[代理](../apps/service/test/isolated/model-transport.
 
 `bun run test:runtime:node` 由 Bun 运行测试，启动仓库固定的 Electron Node 进程，核对实际代理流式请求与 SQLite 原文、未确认停止时的 macOS Mach Worker 所属权，以及开发 Service 版本中的 PDF Worker。该入口使用本地受控模型端点。 [运行时回归](e2e/electron-node-runtime.test.ts)
 
+2026-11-30，Windows x64、Electron 44.3.0（Node 24.20.0）、Bun 1.4.4 的夹具使用私有 ACL 及文件 URL。PDF Worker 通过，Mach Worker 用例按平台跳过。CLI 代理用例在会话创建收到 HTTP 503，查原命令返回 404，留下 `session_outcome_unknown`。同一修复工作树上的实际桌面候选使用本地模型完成失败后的同会话回复和冷读。原机 [Windows 原生运行时回归](isolated/unified-agent/windows-native-runtime.test.ts)另核私有目录、SQLite 和 Job 生命周期。 [桌面实窗与安装](../apps/desktop/docs/native-release.md#windows-x64-离线安装)
+
+同轮补跑 Windows 安装和 daemon 安全夹具，连同通过的原生运行时用例计 5 通过、9 失败。失败涉及 [Native](isolated/unified-agent/windows-native-installation.test.ts) 和 [Terminal](isolated/unified-agent/windows-terminal-installation.test.ts) 的模拟模块缺少发行入口现用导出、暂存重试夹具替换了旧计时接口，以及 [daemon 安全叶](../apps/service/test/isolated/windows-daemon-security.test.ts) 在系统 Node 中无法解析 workspace 源码依赖。实机制品的安装与退出证据按各自 owner 记录。
+
+同日修复 Windows 短锁和 daemon 记录的长路径打开。运行时回归复验 2 通过，Mach Worker 按平台跳过。CLI 代理用例在更深的私有用户目录完成流式请求及 SQLite 原文校验。[真实记录回归](../apps/service/test/isolated/windows-daemon-record.test.ts)覆盖长路径上的原记录生命周期。更新 Electron Node 候选和 `Atomics.wait` 夹具，并由构建器生成可直接交给 Node 的安全叶模块，原 Native、Terminal 和安全叶三文件复验 13 通过。
+
 2026-11-30，macOS arm64、Electron 44.3.0 内置 Node 24.20.0、Bun 1.4.4，基线 `882feda01` 加迁移工作树。Desktop 全量一轮 326 文件、231 作业，记录 2892 通过、9 失败、35 跳过。修正夹具后用同一[隔离运行器](../scripts/test-suite.ts)复验原 9 组，合计 57 通过、0 失败、4 项 Windows 专用跳过。其中[答复恢复](../apps/desktop/test/isolated/answer-journal-electron.test.ts)在修正进程句柄清理后单独连续两次通过，均核实两代真实 Main 与 Node Service、两次原回执 GET、零冷启动 POST 和一次原效果。该日期的最新结果覆盖原失败组。
 
 复验使用当前工具参数和实际回执。活动输入按[原观察游标](../apps/desktop/test/isolated/native-refresh-active.test.ts)准备，协作按[原派发身份与进程退出](../apps/desktop/test/isolated/native-collaboration-bundle.test.ts)核实，安装维护走同候选的[后台任务](../apps/desktop/test/isolated/native-background-bundle.test.ts)和[恢复问卷](../apps/desktop/test/isolated/native-restored-questionnaire-bundle.test.ts)。Agent Loop 的 13 份定向文件合计 186 通过，[普通输入及子 Agent 来源](../packages/agent/test/isolated/business/task/human-work-runtime.test.ts)分别用基线与当前 Runtime 验证。未确认的冷接管结果归[Store owner](../packages/agent/src/storage/README.md#首条输入撤回后的冷接管)。正式制品与平台资格见[Native 发行](../apps/desktop/docs/native-release.md)。

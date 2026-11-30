@@ -154,12 +154,28 @@ export function toArrayBuffer(
   return Uint8Array.from(bytes).buffer;
 }
 
+let windowsStringLength: ((pointer: bigint) => number | bigint) | undefined;
+
 export class CString {
   readonly #text: string;
   constructor(pointer: Pointer) {
-    this.#text = bun
-      ? new bun.CString(pointer).toString()
-      : nodeFfi().decode(BigInt(pointer), 'str');
+    if (bun) {
+      this.#text = new bun.CString(pointer).toString();
+      return;
+    }
+    const ffi = nodeFfi();
+    const address = BigInt(pointer);
+    if (process.platform !== 'win32') {
+      this.#text = ffi.decode(address, 'str');
+      return;
+    }
+    // Koffi's null-terminated string decoder aborts in Windows Electron Node.
+    windowsStringLength ??= ffi.load('msvcrt.dll').func('strlen', 'size_t', ['void *']);
+    const length = Number(windowsStringLength!(address));
+    this.#text =
+      length === 0
+        ? ''
+        : Buffer.from(ffi.decode(address, 'uint8_t', length) as Uint8Array).toString('utf8');
   }
   toString(): string {
     return this.#text;

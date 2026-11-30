@@ -53,6 +53,10 @@ TUI 的 renderer 与 hooks 通过同一次 splitting 构建共享 Ink，CLI 使�
 
 同进程借用审查新增真实反例：在原 owner 存活时添加未知文件，旧借用路径实际没有拒绝。现在借用调用原 retained owner 的全库存/全 SHA/ACL 复验，并补回 Native retained 外层 pin 的 verify；不能以 WeakMap 身份或初次准入代替持续安全。该反例先红后绿，子进程准入和原关闭未知保留。
 
+Electron Node 迁移后的 [Windows 启动决定](2026-11-30-windows-electron-node-startup.md)部分替代上述 smoke 时限，适用于 Windows 共享 daemon 启动。独立进程准入、原 HANDLE 和全量复验规则继续适用。
+
+Windows 桌面普通启动的附加文件准入由[桌面启动决定](2026-11-30-native-desktop-startup.md)更新。原文件身份、文件内容和权限仍由各启动进程确认。
+
 许可审查另发现 provider-utils、drizzle-orm、Hugeicons、scroll-bar 和 yoga-layout 等实际声明节点没有顶层 notice 文件，原 generator 只保 manifest 摘要，丢失其中的许可声明。现在 BUNDLED-DEPENDENCIES.json 与 THIRD_PARTY_BUNDLED.txt 均保完整原 manifest 文本，含仅 manifest 中声明的许可；不合 UTF-8 原字节拒绝。新的 metadata-only 许可反例先红后绿；没有增加依赖或执行包代码。
 
 ## Consequences

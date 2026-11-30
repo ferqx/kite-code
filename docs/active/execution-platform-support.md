@@ -9,7 +9,7 @@ network boundary、TUI/CLI composition root、Skill/local stdio MCP child 或平
 
 三平台 PR 的执行边界反例、平台诊断及源 head 发布候选分别有独立检查；手动平台验证和每次发布候选检查执行 formal verifier。搬迁时按候选清单重建必需的空资产目录（含 Git hooks），复制后重新核对整个闭包。产物位置及当前未获资格的原因见[Agent CI 矩阵](../../tests/agent-ci-coverage.md)。
 
-新建候选的 Shell、浏览器和其他辅助进程由 Electron Node 配套 Service 管理。Bun 继续用于依赖准备、构建和测试。macOS arm64 已实际核对受管 Shell 和浏览器的调用与退出。Windows x64 已接入 Electron Node 前门、Runner V7 和原 Job 监督。Windows 与 Linux 的 Node 制品仍待对应原生验证。本页的 Bun 进程证据对应当时的制品和实现。 [当前发布范围](release-control.md)
+新建候选的 Shell、浏览器和其他辅助进程由 Electron Node 配套 Service 管理。Bun 继续用于依赖准备、构建和测试。macOS arm64 已实际核对受管 Shell 和浏览器的调用与退出。Windows x64 本机已核 Terminal 内 Node、Runner V7 和原 Job 的工作区写入、外部写入拒绝与清理。Linux 的 Node 制品仍待原生验证。本页的 Bun 进程证据对应当时的制品和实现。 [Windows Shell](windows-shell-sandbox.md) · [当前发布范围](release-control.md)
 
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 

@@ -50,7 +50,7 @@ export function borrowWindowsPairedArtifact(
   )
     throw Error('paired_artifact_admission_invalid');
   // Directory pins prevent replacement, but do not prevent new children.
-  // Recheck the complete closed inventory and original bytes before borrowing.
+  // Recheck runtime paths and original bytes before borrowing.
   state.verify();
   const borrower = {};
   state.borrowers.add(borrower);
@@ -104,8 +104,12 @@ export function retainWindowsPairedArtifact(
       leases.push(acquireArtifactAccess({ root: realpathSync(root), mode: 'shared' }));
     const terminalRoot =
       proof.kind === 'native.candidate' ? join(proof.root, 'terminal') : proof.root;
-    if (proof.kind === 'native.candidate') files.push(retainWindowsNativeRuntimeFiles(proof.root));
-    const terminalFiles = retainWindowsTerminalRuntimeFiles(terminalRoot);
+    if (proof.kind === 'native.candidate')
+      files.push(retainWindowsNativeRuntimeFiles(proof.root, true));
+    const terminalFiles = retainWindowsTerminalRuntimeFiles(
+      terminalRoot,
+      proof.kind === 'native.candidate',
+    );
     files.push(terminalFiles);
     state.verify();
     const access = Object.freeze({

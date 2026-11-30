@@ -12,6 +12,7 @@ import {
   retainWindowsNativeFrontdoor,
   type WindowsNativeInstallationMarker,
 } from '../../apps/cli/host/windows-native-installation';
+import { withPhysicalRuntimeFiles } from '../../apps/service/src/asset-file-hash';
 import {
   retainWindowsNativeRuntimeFiles,
   type VerifiedNativeRuntimeBundle,
@@ -540,7 +541,9 @@ export function uninstallWindowsNativeBundle(
   removing?: () => void,
   progress?: RemovalProgress,
 ): void {
-  withWindowsNativeRemoval(prefix, (remove) => remove(), removing, progress);
+  withPhysicalRuntimeFiles(() =>
+    withWindowsNativeRemoval(prefix, (remove) => remove(), removing, progress),
+  );
 }
 
 export class WindowsNativeCandidateInUseError extends Error {
@@ -557,15 +560,17 @@ export function replaceWindowsNativeBundle(
   removing?: () => void,
   progress?: RemovalProgress,
 ): InstalledNativeBundle {
-  return withWindowsNativeRemoval(
-    prefix,
-    (remove) => {
-      const installed = install();
-      remove();
-      return installed;
-    },
-    removing,
-    progress,
+  return withPhysicalRuntimeFiles(() =>
+    withWindowsNativeRemoval(
+      prefix,
+      (remove) => {
+        const installed = install();
+        remove();
+        return installed;
+      },
+      removing,
+      progress,
+    ),
   );
 }
 

@@ -108,13 +108,20 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
         import.meta.dir,
         '../../../packages/agent/src/platform/process/windows-owned-child.ts',
       ).replaceAll('\\', '/');
+      const pathSecurity = resolve(
+        import.meta.dir,
+        '../../../packages/agent/src/platform/windows-path-security.ts',
+      ).replaceAll('\\', '/');
       defaultWindowsPathSecurity()!.writePrivateFile(
         proofSource,
         Buffer.from(`
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import {startWindowsOwnedChild} from ${JSON.stringify(processOwner)};
+import {privateDirectory} from ${JSON.stringify(pathSecurity)};
 assert.equal(process.versions.electron, ${JSON.stringify(version)});
 assert.equal(process.versions.bun, undefined);
+privateDirectory(join(process.cwd(), 'private'));
 const child = startWindowsOwnedChild({executable: process.execPath, argv: ['-p', 'process.versions.node'],
   cwd: process.cwd(), env: {...process.env}, stdin: 'ignore'});
 const collect = async (stream) => {

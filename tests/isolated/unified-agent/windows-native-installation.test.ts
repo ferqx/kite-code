@@ -82,7 +82,7 @@ mock.module(${JSON.stringify(removalModule)}, () => ({
   },
 }));
 Object.defineProperty(performance, 'now', { value: () => clock });
-Bun.sleepSync = (duration) => { clock += duration; };
+Atomics.wait = (_buffer, _index, _value, duration) => { clock += duration; return 'timed-out'; };
 const { retainWindowsNativeScratchRemoval } =
   await import(${JSON.stringify(modulePath('scripts/release/windows-native-scratch.ts'))});
 failures = [busy, busy];
@@ -114,7 +114,10 @@ Object.defineProperty(process, 'arch', { value: 'x64' });
 mock.module('node:path', () => ({ ...path, ...path.posix }));
 const { WindowsInstallationRemovalAcquireUnknownError } = await import(${JSON.stringify(modulePath('packages/agent/src/platform/windows-installation-removal.ts'))});
 const { LockBusyError } = await import(${JSON.stringify(modulePath('packages/agent/src/platform/locks.ts'))});
+const { windowsNodeNativeVerifier } = await import(${JSON.stringify(modulePath('packages/agent/src/platform/windows-native-frontdoors.ts'))});
+const { requireElectronRuntime } = await import(${JSON.stringify(modulePath('apps/service/src/runtime-assets.ts'))});
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
+const manifest = { electronRuntime: { version: '44.3.0', nodeVersion: '24.20.0' } };
 const regions = new Set(), events = [], scratchEntries = new Set(), transferHandles = new Set();
 const owned = { terminalPrefix: '/terminal', nativePrefix: '/owned-registration', nonce: 'c'.repeat(32), candidateId: a, version: 1 };
 let mode = ${JSON.stringify(scenario)};
@@ -166,13 +169,19 @@ mock.module(${JSON.stringify(modulePath('packages/agent/src/platform/windows-pat
   }; },
 }));
 mock.module(${JSON.stringify(modulePath('apps/cli/host/windows-native-installation.ts'))}, () => ({
-  readWindowsNativeInstallation(root) { return { root, bootstrap: { candidateId: a, files: [] } }; },
+  readWindowsNativeInstallation(root) { return { root, bootstrap: { candidateId: a, files: [{ name: windowsNodeNativeVerifier }] } }; },
   retainWindowsNativeFrontdoor() { return { verify() { if(mode !== 'move') throw primary; }, release() { events.push('frontdoor-close'); } }; },
   parseWindowsNativeInstallationMarker: value => value,
   windowsNativeFrontdoorNames: [],
 }));
-mock.module(${JSON.stringify(modulePath('apps/service/src/runtime-assets.ts'))}, () => ({ retainWindowsTerminalRuntimeFiles() {} }));
-mock.module(${JSON.stringify(modulePath('apps/service/src/native-runtime-assets.ts'))}, () => ({ retainWindowsNativeRuntimeFiles() {}, verifyNativeRuntimeBundle(root) { return { digest: root.endsWith(b) ? b : a }; } }));
+mock.module(${JSON.stringify(modulePath('apps/service/src/runtime-assets.ts'))}, () => ({
+  requireElectronRuntime,
+  retainWindowsTerminalRuntimeFiles() { throw Error('unexpected-terminal-file-pin'); },
+}));
+mock.module(${JSON.stringify(modulePath('apps/service/src/native-runtime-assets.ts'))}, () => ({
+  retainWindowsNativeRuntimeFiles() { throw Error('unexpected-native-file-pin'); },
+  verifyNativeRuntimeBundle(root) { return { digest: root.endsWith(b) ? b : a, terminal: { manifest } }; },
+}));
 mock.module(${JSON.stringify(modulePath('scripts/release/native-archive.ts'))}, () => ({
   createWindowsNativeArchiveScratch() { throw Error('unexpected-archive-scratch'); },
   unpackNativeBundle() { throw Error('unexpected-archive-input'); },
@@ -189,6 +198,7 @@ mock.module(${JSON.stringify(modulePath('scripts/release/cli-registration.ts'))}
       return { release() { regions.delete(lock); events.push('close:' + lock); } };
     });
   },
+  assertCLIRegistrationRuntime() { throw Error('unexpected-registration-runtime-check'); },
   registerNativeCLIWhileLocked() { throw Error('unexpected-register'); },
   unregisterNativeCLIWhileLocked() {}, verifyCLIRegistrationTargetWhileLocked(target, locks) { assert.equal(mode, 'registration'); assert.equal(target, '/terminal'); assert.equal(locks.length, 2); events.push('target-preflight'); throw primary; },
 }));

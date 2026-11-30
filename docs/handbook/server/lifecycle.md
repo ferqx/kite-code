@@ -23,6 +23,8 @@ kite server stop
 
 源码将 `kite` 换为 `bun run agent`。start 仅在没有服务时启动；兼容实例可复用，即使 build 不同也不会自动替换，并提示 restart。业务协议不兼容时 start/web 失败，但支持稳定生命周期接口的实例仍可查询、停止和重启。
 
+Windows 上，启动共享 daemon 会等待该子进程报告就绪或退出。按 Ctrl+C 可以结束前台等待。若当时还未确认启动结果，可用 `kite server status` 检查同一实例。
+
 restart 默认只停止空闲实例；存在运行、审批等待或清理中的任务时返回 busy，保留原服务。`--cancel` 明确允许取消该 daemon 的任务并等待清理。stop 沿用取消并停止整个 daemon 的语义。关闭一个共享客户端不等于 stop。
 
 restart 未指定工作区时沿用现存实例；显式 `--workspace` 不匹配则拒绝。没有实例时按 start 默认工作区启动。可用 `--kite-home` 和 `--server` 明确选择目标，不静默改投其他服务。

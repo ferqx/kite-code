@@ -732,12 +732,18 @@ bool startHidden(const std::wstring& executable, const std::wstring& args, const
   return true;
 }
 
-bool openDesktop(const std::wstring& prefix) {
+std::wstring openDesktop(const std::wstring& prefix) {
   const auto launcher = prefix + L"\\bin\\kite-desktop.exe";
   const auto file = pin(launcher);
-  if (!file) return false;
+  if (!file) {
+    const auto error = GetLastError();
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+      ? L"Kite 缺少启动器。请重新运行安装包修复。"
+      : L"Windows 无法读取 Kite 启动器。请检查安装目录的权限和文件占用。";
+  }
   verifyPhysicalPath(launcher, file.value, false);
-  return startHidden(launcher, L"", prefix);
+  if (startHidden(launcher, L"", prefix)) return {};
+  return L"Windows 无法启动 Kite 的进程。请从安装目录重试。";
 }
 
 std::wstring executablePath() {
@@ -922,7 +928,8 @@ int runMaintenance(bool uninstall, bool quiet, bool fixtureRun) {
     return *record;
   };
   if (!uninstall) {
-    require(openDesktop(current().prefix), L"无法打开 Kite。");
+    const auto failure = openDesktop(current().prefix);
+    require(failure.empty(), failure.c_str());
     return 0;
   }
   const IntegrationLock lock;
@@ -1050,10 +1057,10 @@ int runSetup(std::wstring location, bool quiet, bool requestedShortcut, bool fix
       if (!previousHostCleaned) message += L"\n旧版启动程序未能清理。";
       message += L"\n\n单击「完成」关闭向导。";
       if (progress.choose(upgrade ? L"完成 Kite\n更新向导" : L"完成 Kite\n安装向导",
-                          message.c_str(), L"完成", nullptr, nullptr, true) &&
-          !openDesktop(installed.prefix)) {
-        MessageBoxW(progress.owner(), L"安装已完成。无法启动 Kite，请稍后从安装目录运行 Kite.exe。",
-                    title, MB_OK | MB_ICONWARNING);
+                          message.c_str(), L"完成", nullptr, nullptr, true)) {
+        const auto failure = openDesktop(installed.prefix);
+        if (!failure.empty())
+          MessageBoxW(progress.owner(), failure.c_str(), L"Kite 无法启动", MB_OK | MB_ICONERROR);
       }
     }
     return finished ? 0 : 2;

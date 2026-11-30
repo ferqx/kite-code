@@ -1,6 +1,6 @@
 # Native 候选、安装与独立 CLI 注册
 
-本页负责 Native 物化、归档、使用锁和安装注册。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Linux 使用完整 Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，原机验收待完成。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
+本页负责 Native 物化、归档、使用锁和安装注册。新候选包含 Electron、Main、preload、renderer、配套 Service 和运行资源。Service 与权限辅助进程复用外层 Electron 内置的 Node。macOS arm64 和 Windows x64 默认生成桌面专用候选，`--terminal` 可嵌入已验证的完整 Electron Node Terminal。Linux 使用完整 Terminal。Windows 新候选使用原生前门和 Electron Node 验证器，本机证据见 [Windows 离线安装](#windows-x64-离线安装)。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。整体 V1.3、签名与三平台发布仍未完成。
 
 桌面专用和完整 Native 都只带外层的一份 Electron。内层 Terminal 清单记录 Electron 与 Node 版本，外层清单绑定实际执行文件和内层清单。窗口、配套 Service、组合包自带的 `kite` 和登记到组合包的独立 CLI 均由这一份 Electron 启动。内层目录须凭所属 Native 制品通过准入。 [构建入口](../scripts/build-native.ts) · [运行时准入](../electron/native-assets.ts) · [发布边界](../../../docs/active/release-control.md)
 
@@ -73,9 +73,21 @@ Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Applicatio
 
 当前制品为 macOS arm64 本地候选。桌面专用布局已通过临时 ad-hoc 构建、应用签名深度校验及 DMG 签名校验。首版完整候选的 ad-hoc 演练还验证了 Finder 生命周期。该演练为无 Team ID 的测试库临时关闭库校验，Developer ID 路径保留库校验。Developer ID、公证、最终签名制品复验和公开发行资格沿 [发布边界](../../../docs/active/release-control.md) 单独核验。安装边界取舍见 [Agent Note](../../../.agents/notes/implemented/feature/2026-11-12-macos-drag-dmg.md)。
 
+macOS 普通 Native 启动直接读取外层和 Service 清单，核对所用入口和 SQLite 配置。Main 和配套 Service 都跳过客户端内容的递归校验。归档与发行核验继续由各自命令执行。[macOS 启动契约回归](../../service/test/isolated/native-runtime-startup.test.ts)
+
 ### Windows x64 离线安装
 
-Windows x64 离线 `.exe` 接受 `--desktop-only true` 生成的 Native 归档。构建包含桌面 Main、renderer 和本地 Service。原生绑定、辅助程序、PDF 字体和 WASM 分别计入完整清单。安装包只接受携带一份外层 Electron 的桌面专用 Node 制品，并拒绝 `node_modules` 和旧 Bun 运行文件。桌面窗口、候选验证器和配套 Service 使用同一份分发内的 Electron。旧桌面包仍按原清单核验，以便替换和移除。新版的仓库外完整安装、握手和首屏、更新、退出及卸载仍待 Windows x64 原机验证。本节各日期的向导与窗口实测对应迁移前各自的候选。
+Windows x64 离线 `.exe` 接受 `--desktop-only true` 生成的 Native 归档。构建包含桌面 Main、renderer 和本地 Service。原生绑定、辅助程序、PDF 字体和 WASM 分别计入完整清单。安装包只接受携带一份外层 Electron 的桌面专用 Node 制品，并拒绝 `node_modules` 和旧 Bun 运行文件。桌面窗口、候选验证器和配套 Service 使用同一份分发内的 Electron。旧桌面包仍按原清单核验，以便替换和移除。
+
+2026-11-30，Windows x64 在 `38eb928bf` 加修复工作树上构建了 Electron 44.3.0、Node 24.20.0 的桌面候选和离线 `.exe`。同一 Native 归档的验证安装器使用独立 Windows 登记、快捷方式和仓库 `dist` 下的私有安装目录。实窗观察到安装完成页、首次启动首屏、原生前门／Main／renderer／配套 Service，以及正常退出后本次所属进程结束。受控本地模型先返回 404，桌面显示原失败，同会话再次提交后显示完整回复。冷重开从侧栏打开原会话，两条用户消息、失败和成功回复各保留一份，成功请求未重放。
+
+卸载复测发现 Electron 的 ASAR 虚拟读取会在库存扫描时占用自己的 `default_app.asar`。Windows Native 的替换和卸载复用[物理文件读取](../../../apps/service/src/asset-file-hash.ts)覆盖整个原删除事务。用同一候选重新发布验证安装器后，实际卸载退出 0，移除程序、登记和两处快捷方式，Core SQLite、桌面私有数据库和配置的摘要一致。完整向导流程、仓库外干净账户、真实跨代码升级和签名仍各自验证。[卸载实现](../../../scripts/release/windows-native-install.ts)
+
+同日从优化后的候选重建离线包并校验摘要。验证安装器的静默安装退出 0，创建独立登记和两处快捷方式。实际由安装后的 `Kite.exe` 冷启动，侧栏会话从加载状态切到原失败、恢复请求及成功回复，输入区正常可用。Ctrl+Q 后核对该安装下的 Main、renderer 和配套 Service 均退出。静默卸载再次退出 0，移除验证登记和快捷方式，保留 Core SQLite、桌面私有数据库及配置原字节，并核对正式安装登记。
+
+正式安装在首次启动后留下 Crashpad 的 `electron/debug.log`，后续启动因此在原生前门提前退出。修复后的 Windows 桌面启动忽略普通附加文件，继续核对声明的依赖并拒绝会影响运行时解析的条目。原生前门先清除继承的 Chromium 日志和 Crashpad 环境。隐藏启动时，前门接收有限的启动错误与界面已显示回执，并在桌面接管前显示已确认的失败原因。正常窗口接管后的启动反馈由应用内的启动页负责。[启动问题取舍](../../../.agents/notes/implemented/bug-fix/2026-11-30-native-desktop-startup.md)
+
+同日本机使用修复安装包完成隔离更新和正式安装目录更新。隔离候选保留故障中的 `debug.log` 和一份普通附加文件，在继承无效 Crashpad 管道时进入主界面。分别暂移 Electron 必要资源和替换 HTML 入口，实际显示“缺少启动所需的文件”和“运行文件与安装包不一致”，两类错误均可确认关闭，原测试文件随后恢复。正式安装更新退出 0，核对更新前后 Profile 文件摘要一致，再由 `Kite.exe` 启动到主界面。macOS 启动变更通过模拟平台的路径回归，实机结果仍待验证。
 
 桌面 Service 由 Bun 构建为 Node 目标，保留的模块导入和 `require` 由 `terminal/code/package.json` 的私有映射解析。映射目标都是制品中的相对路径，拆分文件可共享同一个模块。构建验证引用和目标文件，搬迁用例从仓库外加载共享模块。 [桌面模块构建](../../../scripts/release/desktop-runtime.ts) · [搬迁用例](../../../tests/isolated/unified-agent/windows-desktop-runtime.test.ts)
 

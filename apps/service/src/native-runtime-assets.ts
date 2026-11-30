@@ -15,6 +15,7 @@ import {
   type retainWindowsTerminalRuntimeFiles,
   type VerifiedTerminalRuntimeBundle,
   verifyEmbeddedRuntimeBundle,
+  windowsRuntimeLoadName,
 } from './runtime-assets';
 import { parseSqliteReleaseIdentity, type SqliteReleaseIdentity } from './sqlite-release-assets';
 
@@ -292,9 +293,23 @@ export function verifyNativeRuntimeBundle(
     nativeRuntimeBundleContent(bundleRoot, removal, false, retainedFiles),
   );
 }
-/** Complete outer and inner content only; callers must separately acquire native admission. */
-export function readNativeRuntimeBundleContent(bundleRoot: string): VerifiedNativeRuntimeBundle {
-  return withPhysicalRuntimeFiles(() => nativeRuntimeBundleContent(bundleRoot, undefined, true));
+/** Native startup uses the selected runtime metadata and the platform's launch policy. */
+export function verifyNativeRuntimeForStartup(
+  bundleRoot: string,
+  retainedFiles?: Parameters<typeof verifyNativeRuntimeBundle>[2],
+): VerifiedNativeRuntimeBundle {
+  return withPhysicalRuntimeFiles(() =>
+    nativeRuntimeBundleContent(bundleRoot, undefined, false, retainedFiles, true),
+  );
+}
+/** Content without acquiring file or usage ownership. */
+export function readNativeRuntimeBundleContent(
+  bundleRoot: string,
+  startup = false,
+): VerifiedNativeRuntimeBundle {
+  return withPhysicalRuntimeFiles(() =>
+    nativeRuntimeBundleContent(bundleRoot, undefined, true, undefined, startup),
+  );
 }
 function nativeRuntimeBundleContent(
   bundleRoot: string,
@@ -304,10 +319,13 @@ function nativeRuntimeBundleContent(
     outer: ReturnType<typeof retainWindowsNativeRuntimeFiles>;
     terminal: ReturnType<typeof retainWindowsTerminalRuntimeFiles>;
   },
+  startup = false,
 ): VerifiedNativeRuntimeBundle {
   let windowsFiles: ReturnType<typeof retainWindowsNativeRuntimeFiles> | undefined;
   let verificationError: unknown;
   let result: VerifiedNativeRuntimeBundle | undefined;
+  const allowExtras = startup && !removal && process.platform === 'win32';
+  const macosStartup = startup && !removal && process.platform === 'darwin';
   try {
     if (!isAbsolute(bundleRoot)) fail('native_bundle_unavailable');
     const root = realpathSync(bundleRoot);
@@ -324,7 +342,7 @@ function nativeRuntimeBundleContent(
       !stat.isFile() ||
       stat.isSymbolicLink() ||
       stat.nlink !== 1 ||
-      (process.platform !== 'win32' && (stat.mode & 0o777) !== 420)
+      (!macosStartup && process.platform !== 'win32' && (stat.mode & 0o777) !== 420)
     )
       fail('native_bundle_unavailable');
     const removing =
@@ -336,7 +354,7 @@ function nativeRuntimeBundleContent(
         return windowsInstallationRemovalReader(removal, root);
       })();
     if (!removal && !contentOnly && process.platform === 'win32')
-      windowsFiles = retainedFiles?.outer ?? retainWindowsNativeRuntimeFiles(root);
+      windowsFiles = retainedFiles?.outer ?? retainWindowsNativeRuntimeFiles(root, allowExtras);
     const bytes = readFileSync(manifestPath);
     let json: unknown;
     try {
@@ -352,8 +370,8 @@ function nativeRuntimeBundleContent(
     if (!lstatSync(terminalPath).isDirectory() || lstatSync(terminalPath).isSymbolicLink())
       fail('native_bundle_path_alias');
     const terminal = contentOnly
-      ? readEmbeddedRuntimeBundleContent(terminalPath)
-      : verifyEmbeddedRuntimeBundle(terminalPath, removal, retainedFiles?.terminal);
+      ? readEmbeddedRuntimeBundleContent(terminalPath, startup)
+      : verifyEmbeddedRuntimeBundle(terminalPath, removal, retainedFiles?.terminal, startup);
     if (
       terminal.digest !== manifest.terminalManifestSha256 ||
       terminal.manifest.target.platform !== manifest.target.platform ||
@@ -401,6 +419,16 @@ function nativeRuntimeBundleContent(
       for (const name of readdirSync(directory)) {
         const path = prefix ? `${prefix}/${name}` : name;
         if (path === 'native-manifest.json' || path === 'terminal') continue;
+        if (
+          allowExtras &&
+          !files.has(path) &&
+          !links.has(path) &&
+          !directories.has(path) &&
+          !declaredEmpty.has(path)
+        ) {
+          if (windowsRuntimeLoadName(name)) fail('windows_runtime_load_conflict');
+          continue;
+        }
         const absolute = join(directory, name);
         if (removing) {
           const original = removing(absolute);
@@ -464,12 +492,13 @@ function nativeRuntimeBundleContent(
           if (declaredEmpty.has(path)) {
             if (
               canonicalPath(absolute) !== absolute ||
-              readdirSync(absolute).length !== 0 ||
+              (!allowExtras && readdirSync(absolute).length !== 0) ||
               (process.platform !== 'win32' && (stat.mode & 0o022n) !== 0n) ||
               (process.getuid && stat.uid !== BigInt(process.getuid()))
             )
               fail('native_bundle_identity_mismatch');
             actualEmpty.add(path);
+            if (allowExtras) walk(absolute, path);
             continue;
           }
           if (!directories.has(path) || canonicalPath(absolute) !== absolute)
@@ -499,13 +528,15 @@ function nativeRuntimeBundleContent(
         } else fail('native_bundle_unavailable');
       }
     }
-    walk(root);
-    if (
-      actualEmpty.size !== declaredEmpty.size ||
-      actual.size !== files.size + links.size ||
-      [...files.keys(), ...links.keys()].some((path) => !actual.has(path))
-    )
-      fail('native_bundle_identity_mismatch');
+    if (!macosStartup) {
+      walk(root);
+      if (
+        actualEmpty.size !== declaredEmpty.size ||
+        actual.size !== files.size + links.size ||
+        [...files.keys(), ...links.keys()].some((path) => !actual.has(path))
+      )
+        fail('native_bundle_identity_mismatch');
+    }
     if (readFileSync(join(root, 'electron/version'), 'utf8').trim() !== manifest.electronVersion)
       fail('native_electron_identity_mismatch');
     const pkg = JSON.parse(readFileSync(join(root, manifest.entries.package), 'utf8'));
@@ -544,7 +575,7 @@ export function verifyNativeRuntimeProtection(
   },
 ): VerifiedNativeRuntimeBundle {
   const selected = parseNativeRuntimeProtection(proof),
-    bundle = verifyNativeRuntimeBundle(selected.root, undefined, retainedFiles);
+    bundle = verifyNativeRuntimeForStartup(selected.root, retainedFiles);
   const { entries } = bundle.terminal.manifest;
   const entry = realpathSync(actual.entrypoint);
   if (
@@ -567,7 +598,10 @@ export function verifyNativeRuntimeProtection(
 const windowsNativeOwners = new Set<{ release(): void }>();
 const windowsNativeFileRoots = new WeakMap<object, string>();
 /** Explicit Windows admission only; importing metadata/verifiers never loads Bun FFI. */
-export function retainWindowsNativeRuntimeFiles(root: string): { verify(): void; release(): void } {
+export function retainWindowsNativeRuntimeFiles(
+  root: string,
+  windowsStartup = false,
+): { verify(): void; release(): void } {
   if (process.platform !== 'win32') fail('native_target_mismatch');
   const { retainWindowsCandidateFiles } =
     require('@kite-ai/agent/artifact-access') as typeof import('@kite-ai/agent/artifact-access');
@@ -600,6 +634,8 @@ export function retainWindowsNativeRuntimeFiles(root: string): { verify(): void;
       retainWindowsCandidateFiles(
         root,
         manifest.files.map((file) => file.path),
+        [],
+        windowsStartup ? { allowDirectoryEntryChanges: true } : undefined,
       ),
     );
     for (const directory of manifest.directories)
@@ -607,8 +643,13 @@ export function retainWindowsNativeRuntimeFiles(root: string): { verify(): void;
     const verify = () => {
       if (!pins.length) fail('native_bundle_unavailable');
       for (const pin of pins) pin.verify();
-      for (const directory of manifest.directories)
-        if (readdirSync(join(root, directory)).length) fail('native_bundle_identity_mismatch');
+      for (const directory of manifest.directories) {
+        const names = readdirSync(join(root, directory));
+        if (windowsStartup ? names.some(windowsRuntimeLoadName) : names.length)
+          fail(
+            windowsStartup ? 'windows_runtime_load_conflict' : 'native_bundle_identity_mismatch',
+          );
+      }
     };
     verify();
     access = Object.freeze({ verify, release: owner.release });

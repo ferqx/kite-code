@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import * as nodeModule from 'node:module';
 import { dirname } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath, type URL as NodeURL, pathToFileURL } from 'node:url';
 import { desktopAsset } from '../../platform/desktop-assets';
 import {
   startWindowsOwnedChild,
@@ -20,7 +20,7 @@ export interface ImageAssets {
   dependencies: string[];
 }
 
-function imagePackageManifest(name: string, parent: string | URL): string {
+function imagePackageManifest(name: string, parent: string | NodeURL): string {
   const find = nodeModule.findPackageJSON;
   if (!find) return nodeModule.createRequire(parent).resolve(`${name}/package.json`);
   try {

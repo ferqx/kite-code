@@ -1,14 +1,16 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const modulePath = fileURLToPath(new URL('../../src/daemon/windows-security.ts', import.meta.url));
-test('Node imports the security leaf without native loading or directory creation', () => {
-  const javascript = new Bun.Transpiler({ loader: 'ts', target: 'node' }).transformSync(
-    readFileSync(modulePath, 'utf8'),
-  );
-  const code = `${javascript}
+test('Node imports the security leaf without native loading or directory creation', async () => {
+  const built = await Bun.build({
+    entrypoints: [modulePath],
+    target: 'node',
+    external: ['koffi'],
+  });
+  if (!built.success) throw new AggregateError(built.logs, 'windows_security_build_failed');
+  const code = `${await built.outputs[0]!.text()}
 import assert from 'node:assert/strict';
 assert.equal(process.versions.bun, undefined);
 assert.equal(typeof windowsDaemonSecurity, 'function');

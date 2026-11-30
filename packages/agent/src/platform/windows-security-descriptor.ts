@@ -33,25 +33,28 @@ export function windowsSecurityDescriptorReader(
   // A self-relative owner + DACL fits in this bound (ACL size itself is a USHORT).
   // An unsupported larger descriptor fails closed; no partial descriptor is consumed.
   const bytes = new Uint8Array(new ArrayBuffer(131072));
-  const needed = new Uint32Array(1),
-    owner = new BigUint64Array(1),
-    dacl = new BigUint64Array(1),
-    present = new Uint32Array(1),
-    defaulted = new Uint32Array(1);
-  const descriptor = ptr(bytes);
+  const results = new ArrayBuffer(32);
+  const addresses = new BigUint64Array(results, 0, 2),
+    flags = new Uint32Array(results, 16, 3);
+  const descriptor = ptr(bytes),
+    ownerAddress = ptr(addresses.subarray(0, 1)),
+    daclAddress = ptr(addresses.subarray(1)),
+    neededAddress = ptr(flags.subarray(0, 1)),
+    presentAddress = ptr(flags.subarray(1, 2)),
+    defaultedAddress = ptr(flags.subarray(2));
   return (handle: bigint | number) => {
     if (
-      !api.GetKernelObjectSecurity(handle, 5, descriptor, bytes.length, ptr(needed)) ||
-      needed[0]! < 20 ||
-      needed[0]! > bytes.length ||
-      !api.GetSecurityDescriptorOwner(descriptor, ptr(owner), ptr(defaulted)) ||
-      !api.GetSecurityDescriptorDacl(descriptor, ptr(present), ptr(dacl), ptr(defaulted)) ||
-      !present[0] ||
-      !owner[0] ||
-      !dacl[0]
+      !api.GetKernelObjectSecurity(handle, 5, descriptor, bytes.length, neededAddress) ||
+      flags[0]! < 20 ||
+      flags[0]! > bytes.length ||
+      !api.GetSecurityDescriptorOwner(descriptor, ownerAddress, defaultedAddress) ||
+      !api.GetSecurityDescriptorDacl(descriptor, presentAddress, daclAddress, defaultedAddress) ||
+      !flags[1] ||
+      !addresses[0] ||
+      !addresses[1]
     )
       fail();
     // Keep the backing storage live while the caller consumes the returned descriptor.
-    return { bytes, descriptor, owner: owner[0]!, dacl: dacl[0]! };
+    return { bytes, descriptor, owner: addresses[0]!, dacl: addresses[1]! };
   };
 }

@@ -23,7 +23,7 @@ import { loadWindowsAccess } from '../../electron/windows-access';
 import { buildWindowsAccess, verifyNodeApiHeaders } from '../../scripts/build-windows-access';
 
 test.skipIf(process.platform !== 'win32')(
-  'native closed inventory rejects new files and directories while original candidate handles stay live',
+  'native startup admits ordinary extra entries and rejects loader conflicts with original handles live',
   async () => {
     const root = join(tmpdir(), `kite-node-inventory-${crypto.randomUUID()}`);
     privateDirectory(root);
@@ -42,6 +42,7 @@ int wmain(int argc,wchar_t** argv) {
   need(argc==2); const auto root=canonical(argv[1]); lease=std::make_unique<Lease>();
   lease->ancestors(root,true);
   for(const auto& path:{root+L"\\\\nested",root+L"\\\\empty"}) lease->pin(path,false,true);
+  lease->entries.back().empty = true;
   lease->pinFile(root+L"\\\\a.txt",false); lease->pinFile(root+L"\\\\nested\\\\b.txt",false);
   lease->candidateRoot=root;
   lease->candidateFiles={root+L"\\\\a.txt",root+L"\\\\nested\\\\b.txt"};
@@ -84,7 +85,13 @@ int wmain(int argc,wchar_t** argv) {
       const security = (
         await import('@kite-ai/agent/windows-path-security')
       ).defaultWindowsPathSecurity()!;
-      for (const mode of ['unchanged', 'new-file', 'new-directory', 'declared-empty']) {
+      for (const mode of [
+        'unchanged',
+        'new-file',
+        'new-directory',
+        'load-conflict',
+        'declared-empty',
+      ]) {
         const directory = join(root, mode);
         privateDirectory(directory);
         privateDirectory(join(directory, 'nested'));
@@ -111,6 +118,7 @@ int wmain(int argc,wchar_t** argv) {
           if (mode === 'new-file')
             security.writePrivateFile(join(directory, 'nested/unknown'), Buffer.from('unknown'));
           if (mode === 'new-directory') privateDirectory(join(directory, 'unknown'));
+          if (mode === 'load-conflict') privateDirectory(join(directory, 'nested/NODE_MODULES'));
           if (mode === 'declared-empty')
             security.writePrivateFile(join(directory, 'empty/unknown'), Buffer.from('unknown'));
           await child.stdin.write('\n');
@@ -124,12 +132,15 @@ int wmain(int argc,wchar_t** argv) {
             child.exited,
             new Response(child.stderr).text(),
           ]);
-          expect(code).toBe(mode === 'unchanged' ? 0 : 2);
-          expect(stdout.replaceAll('\r\n', '\n')).toBe(
-            mode === 'unchanged' ? 'READY\nVERIFIED\n' : 'READY\n',
-          );
+          const succeeds = mode !== 'declared-empty' && mode !== 'load-conflict';
+          expect(code).toBe(succeeds ? 0 : 2);
+          expect(stdout.replaceAll('\r\n', '\n')).toBe(succeeds ? 'READY\nVERIFIED\n' : 'READY\n');
           expect(stderr.replaceAll('\r\n', '\n')).toBe(
-            mode === 'unchanged' ? '' : 'windows_access_denied\n',
+            succeeds
+              ? ''
+              : mode === 'load-conflict'
+                ? 'windows_runtime_load_conflict\n'
+                : 'windows_access_denied\n',
           );
         } finally {
           if (child.exitCode === null) child.kill();

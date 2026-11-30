@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { finiteNativeFixture } from '../../../../tests/fixtures/unified-agent/native-artifact-fixture';
 import { releaseScratch } from '../../../../tests/fixtures/unified-agent/release-filesystem';
 import {
+  readNativeRuntimeBundleContent,
   retainWindowsNativeRuntimeFiles,
   verifyNativeRuntimeBundle,
+  verifyNativeRuntimeForStartup,
 } from '../../src/native-runtime-assets';
 import {
   retainWindowsTerminalRuntimeFiles,
@@ -90,6 +92,10 @@ test.skipIf(!windows)(
       const another = finiteNativeFixture(parent, 'another');
       const outer = retainWindowsNativeRuntimeFiles(root),
         inner = retainWindowsTerminalRuntimeFiles(terminal);
+      const startup = {
+        outer: retainWindowsNativeRuntimeFiles(root, true),
+        terminal: retainWindowsTerminalRuntimeFiles(terminal, true),
+      };
       try {
         expect(
           verifyNativeRuntimeBundle(root, undefined, { outer, terminal: inner }).terminal.digest,
@@ -104,8 +110,24 @@ test.skipIf(!windows)(
         const extra = join(terminal, 'node_modules', 'injected.js');
         writeFileSync(extra, 'unexpected inventory');
         expect(() => verifyTerminalRuntimeBundle(terminal, undefined, inner)).toThrow();
+        const log = join(root, 'electron', 'debug.log');
+        writeFileSync(log, 'runtime diagnostic');
+        expect(() =>
+          verifyNativeRuntimeBundle(root, undefined, { outer, terminal: inner }),
+        ).toThrow();
+        expect(verifyNativeRuntimeForStartup(root, startup).root).toBe(root);
+        expect(readNativeRuntimeBundleContent(root, true).root).toBe(root);
+        const dll = join(root, 'electron', 'unlisted.DLL');
+        writeFileSync(dll, 'not a runtime module');
+        expect(() => verifyNativeRuntimeForStartup(root, startup)).toThrow(
+          'windows_runtime_load_conflict',
+        );
+        rmSync(dll);
+        rmSync(log);
         rmSync(extra);
       } finally {
+        startup.terminal.release();
+        startup.outer.release();
         inner.release();
         outer.release();
       }

@@ -51,6 +51,7 @@ let backend:
       root: string,
       relativeFiles?: readonly string[],
       relativeDirectories?: readonly string[],
+      allowDirectoryEntryChanges?: boolean,
     ) => WindowsArtifactScope)
   | undefined;
 export function retainWindowsArtifactScope(root: string): WindowsArtifactScope {
@@ -64,16 +65,18 @@ export function retainWindowsArtifactObjects(
   root: string,
   relativeFiles: readonly string[],
   relativeDirectories: readonly string[] = [],
+  allowDirectoryEntryChanges = false,
 ): WindowsArtifactScope {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('artifact_scope_platform_unsupported');
   backend ??= createBackend();
-  return backend(root, relativeFiles, relativeDirectories);
+  return backend(root, relativeFiles, relativeDirectories, allowDirectoryEntryChanges);
 }
 function createBackend(): (
   root: string,
   relativeFiles?: readonly string[],
   relativeDirectories?: readonly string[],
+  allowDirectoryEntryChanges?: boolean,
 ) => WindowsArtifactScope {
   const kernel = dlopen('kernel32.dll', {
     GetCurrentProcess: { args: [], returns: 'u64' },
@@ -93,10 +96,6 @@ function createBackend(): (
     const number = Number(value);
     if (!Number.isSafeInteger(number) || number <= 0) return fail();
     return number as import('./native-ffi').Pointer;
-  };
-  const wide = (path: string) => {
-    if (!path || path.includes('\0') || path.length > 32760) return fail();
-    return Buffer.from(`${path}\0`, 'utf16le');
   };
   const out = () => new BigUint64Array(1);
   let closeAdv = () => {};
@@ -134,6 +133,15 @@ function createBackend(): (
     } finally {
       if (!kernel.symbols.CloseHandle(token[0]!)) fail();
     }
+    // The native calls are synchronous. Private backing stores stay live while
+    // the same pointers are used to check each original HANDLE and its probe.
+    const name = Buffer.from(new ArrayBuffer(65536)),
+      information = Buffer.from(new ArrayBuffer(52)),
+      mapped = new Uint16Array(new ArrayBuffer(65536));
+    const metadata = new DataView(information.buffer);
+    const nameAddress = ptr(name),
+      informationAddress = ptr(information),
+      mappedAddress = ptr(mapped);
     const open = (
       path: string,
       strict = false,
@@ -142,8 +150,12 @@ function createBackend(): (
     ): bigint | number => {
       // Include FILE_READ_DATA / FILE_LIST_DIRECTORY, not just attributes:
       // attribute-only opens do not establish the intended sharing protection.
+      const nativePath = windowsLocalFilePath(path);
+      if (!nativePath || nativePath.includes('\0') || nativePath.length > 32760) return fail();
+      name.write(nativePath, 0, 'utf16le');
+      name.writeUInt16LE(0, nativePath.length * 2);
       const handle = kernel.symbols.CreateFileW(
-        ptr(wide(windowsLocalFilePath(path))),
+        nameAddress,
         probe ? 0x20080 : strict ? 0x80020080 | (directory ? 0x20 : 0) : 0x200a0,
         strict ? 1 : 3,
         null,
@@ -155,43 +167,45 @@ function createBackend(): (
       return handle;
     };
     const info = (handle: bigint | number, file = false, full = false) => {
-      const bytes = new Uint8Array(52);
-      if (!kernel.symbols.GetFileInformationByHandle(handle, ptr(bytes))) fail();
-      const value = new DataView(bytes.buffer);
-      const attributes = value.getUint32(0, true);
+      if (!kernel.symbols.GetFileInformationByHandle(handle, informationAddress)) fail();
+      const attributes = metadata.getUint32(0, true);
       if (attributes & 0x400 || !!(attributes & 0x10) === file) fail();
-      if (file && value.getUint32(40, true) !== 1) fail();
+      if (file && metadata.getUint32(40, true) !== 1) fail();
       // LastAccessTime (12..19) may change during legitimate code reads.
       // Attributes, creation/write times, volume, size, link count and FileID remain pinned.
-      if (full) return Buffer.concat([bytes.subarray(0, 12), bytes.subarray(20)]).toString('hex');
-      return `${value.getUint32(28, true)}:${value.getUint32(44, true)}:${value.getUint32(48, true)}`;
+      if (full) return information.toString('hex', 0, 12) + information.toString('hex', 20);
+      return `${metadata.getUint32(28, true)}:${metadata.getUint32(44, true)}:${metadata.getUint32(48, true)}`;
     };
     const readSecurity = windowsSecurityDescriptorReader(adv.symbols, ptr, fail);
+    const descriptorControl = new ArrayBuffer(8);
+    const control = new Uint16Array(descriptorControl, 0, 1),
+      entry = new BigUint64Array(new ArrayBuffer(8));
+    const controlAddress = ptr(control),
+      revisionAddress = ptr(new Uint32Array(descriptorControl, 4, 1)),
+      entryAddress = ptr(entry);
     const acl = (handle: bigint | number) => {
       const security = readSecurity(handle);
       const owner = security.owner,
         dacl = security.dacl;
       if (!owner || !dacl || !adv.symbols.EqualSid(pointer(owner), sid)) fail();
-      const control = new Uint16Array(1),
-        revision = new Uint32Array(1);
       if (
         !adv.symbols.GetSecurityDescriptorControl(
           security.descriptor,
-          ptr(control),
-          ptr(revision),
+          controlAddress,
+          revisionAddress,
         ) ||
         !(control[0]! & 4)
       )
         fail();
-      const header = new DataView(toArrayBuffer(pointer(dacl), 0, 8));
+      const daclAddress = pointer(dacl);
+      const header = new DataView(toArrayBuffer(daclAddress, 0, 8));
       const aclSize = header.getUint16(2, true),
         count = header.getUint16(4, true);
       if (aclSize < 8 || count > 4096) fail();
       for (let index = 0; index < count; index++) {
-        const entry = out();
-        if (!adv.symbols.GetAce(pointer(dacl), index, ptr(entry))) fail();
+        if (!adv.symbols.GetAce(daclAddress, index, entryAddress)) fail();
         const address = pointer(entry[0]!);
-        const offset = address - pointer(dacl);
+        const offset = address - daclAddress;
         if (offset < 8 || offset + 8 > aclSize) fail();
         const ace = new DataView(toArrayBuffer(address, 0, 8));
         const type = ace.getUint8(0),
@@ -213,12 +227,9 @@ function createBackend(): (
         if (!privileged && (mask & ~0xa01200a9) !== 0) fail();
       }
     };
-    // Calls are synchronous and no caller can observe this scratch storage.
-    // Reuse it for every path instead of allocating 64 KiB per admitted file.
-    const mapped = new Uint16Array(32768);
     // Failed CloseHandle retains the owned collection for retry/diagnosis; DLLs remain live.
     const owned = new Set<object>();
-    return (root, relativeFiles, relativeDirectories = []) => {
+    return (root, relativeFiles, relativeDirectories = [], allowDirectoryEntryChanges = false) => {
       const entries: {
         path: string;
         handle: bigint | number;
@@ -229,8 +240,10 @@ function createBackend(): (
         checked?: boolean;
       }[] = [];
       const strictEntries = new Map<string, (typeof entries)[number]>();
-      const readBuffer = new Uint8Array(65536),
-        readCount = new Uint32Array(1);
+      const readBuffer = new Uint8Array(new ArrayBuffer(65536)),
+        readCount = new Uint32Array(new ArrayBuffer(4));
+      const readAddress = ptr(readBuffer),
+        countAddress = ptr(readCount);
       const objectState = {
         live: true,
         objects: new Map<string, WindowsArtifactObject>(),
@@ -250,9 +263,9 @@ function createBackend(): (
             if (
               !kernel.symbols.ReadFile(
                 entry.handle,
-                ptr(readBuffer),
+                readAddress,
                 readBuffer.length,
-                ptr(readCount),
+                countAddress,
                 null,
               ) ||
               readCount[0]! > readBuffer.length
@@ -286,7 +299,7 @@ function createBackend(): (
                 entry.handle,
                 ptr(chunk),
                 chunk.length,
-                ptr(readCount),
+                countAddress,
                 null,
               ) ||
               !readCount[0] ||
@@ -296,7 +309,7 @@ function createBackend(): (
             total += readCount[0]!;
           }
           if (
-            !kernel.symbols.ReadFile(entry.handle, ptr(readBuffer), 1, ptr(readCount), null) ||
+            !kernel.symbols.ReadFile(entry.handle, readAddress, 1, countAddress, null) ||
             readCount[0]
           )
             return fail();
@@ -363,20 +376,22 @@ function createBackend(): (
             };
             entries.push(entry);
             strictEntries.set(path, entry);
-            entry.identity = info(handle, file, true);
-            const stamp = Buffer.from(entry.identity, 'hex');
+            const stampHex = info(handle, file, true);
+            const stamp = Buffer.from(stampHex, 'hex');
+            const identity = `${stamp.readUInt32LE(20)}:${stamp.readUInt32LE(36)}:${stamp.readUInt32LE(40)}`;
+            entry.identity = allowDirectoryEntryChanges && !file ? identity : stampHex;
             objectState.objects.set(
               path,
               Object.freeze({
                 directory: !file,
                 size: (BigInt(stamp.readUInt32LE(24)) << 32n) | BigInt(stamp.readUInt32LE(28)),
-                identity: `${stamp.readUInt32LE(20)}:${stamp.readUInt32LE(36)}:${stamp.readUInt32LE(40)}`,
+                identity,
               }),
             );
             acl(handle);
             const length = kernel.symbols.GetFinalPathNameByHandleW(
               handle,
-              ptr(mapped),
+              mappedAddress,
               mapped.length,
               0,
             );
@@ -397,14 +412,15 @@ function createBackend(): (
             // Keep TOKEN_USER backing storage alive while EqualSid uses its pointer.
             if (!user.byteLength) fail();
             for (const [index, entry] of entries.entries()) {
-              if (entry.closed || info(entry.handle, entry.file, entry.strict) !== entry.identity)
+              const stampRequired = entry.strict && (entry.file || !allowDirectoryEntryChanges);
+              if (entry.closed || info(entry.handle, entry.file, stampRequired) !== entry.identity)
                 fail();
               // The original strong HANDLE continues to deny data writes/deletes.
               // A fresh probe only reads identity, stamps and ACL; requesting
               // another data-read open adds no lifetime protection.
               const current = open(entry.path, entry.strict, false, true);
               try {
-                if (info(current, entry.file, entry.strict) !== entry.identity) fail();
+                if (info(current, entry.file, stampRequired) !== entry.identity) fail();
                 if (index < 2 || entry.checked) {
                   acl(entry.handle);
                   acl(current);

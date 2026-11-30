@@ -140,6 +140,14 @@ function sqliteEngineRoot(
       : terminalSqliteEngineRoot;
   return manifest.electronRuntime ? directory.replace(/\/engine$/, '/node-engine') : directory;
 }
+/** Keep in sync with the native Windows launcher's runtime resolution guard. */
+export function windowsRuntimeLoadName(name: string): boolean {
+  return (
+    /^(?:app|node_modules|package\.json)$/iu.test(name) ||
+    /\.(?:dll|exe|node|cpl|drv|asar|pak)$/iu.test(name)
+  );
+}
+
 export interface TerminalRuntimeProtection {
   readonly kind: 'terminal.candidate';
   readonly root: string;
@@ -512,7 +520,10 @@ const windowsTerminalFileReaders = new WeakMap<
   }
 >();
 
-export function retainWindowsTerminalRuntimeFiles(root: string): {
+export function retainWindowsTerminalRuntimeFiles(
+  root: string,
+  windowsStartup = false,
+): {
   verify(): void;
   release(): void;
 } {
@@ -547,6 +558,7 @@ export function retainWindowsTerminalRuntimeFiles(root: string): {
         root,
         manifest.files.map((file) => file.path),
         terminalEmptyAssetDirectories(manifest),
+        windowsStartup ? { allowDirectoryEntryChanges: true } : undefined,
       ),
     );
     const verify = () => {
@@ -595,9 +607,10 @@ export function verifyEmbeddedRuntimeBundle(
   bundleRoot: string,
   removal?: WindowsInstallationRemoval,
   retainedFiles?: ReturnType<typeof retainWindowsTerminalRuntimeFiles>,
+  startup = false,
 ) {
   return withPhysicalRuntimeFiles(() =>
-    terminalRuntimeBundleContent(bundleRoot, removal, false, retainedFiles, true),
+    terminalRuntimeBundleContent(bundleRoot, removal, false, retainedFiles, true, startup),
   );
 }
 /** Complete content/hash/inventory only. No ACL, native file pin or usage authority. */
@@ -608,9 +621,9 @@ export function readTerminalRuntimeBundleContent(
     terminalRuntimeBundleContent(bundleRoot, undefined, true, undefined, false),
   ) as VerifiedTerminalRuntimeBundle;
 }
-export function readEmbeddedRuntimeBundleContent(bundleRoot: string) {
+export function readEmbeddedRuntimeBundleContent(bundleRoot: string, startup = false) {
   return withPhysicalRuntimeFiles(() =>
-    terminalRuntimeBundleContent(bundleRoot, undefined, true, undefined, true),
+    terminalRuntimeBundleContent(bundleRoot, undefined, true, undefined, true, startup),
   );
 }
 function terminalRuntimeBundleContent(
@@ -619,8 +632,11 @@ function terminalRuntimeBundleContent(
   contentOnly: boolean,
   retainedFiles: ReturnType<typeof retainWindowsTerminalRuntimeFiles> | undefined,
   embedded: boolean,
+  startup = false,
 ): VerifiedTerminalRuntimeBundle<EmbeddedRuntimeManifest> {
   let windowsFiles: ReturnType<typeof retainWindowsTerminalRuntimeFiles> | undefined;
+  const allowExtras = startup && embedded && !removal && process.platform === 'win32';
+  const macosStartup = startup && embedded && !removal && process.platform === 'darwin';
   try {
     const root = realpathSync(bundleRoot);
     if (retainedFiles && (removal || windowsTerminalFileReaders.get(retainedFiles)?.root !== root))
@@ -642,7 +658,7 @@ function terminalRuntimeBundleContent(
         return windowsInstallationRemovalReader(removal, root);
       })();
     if (!removal && !contentOnly && process.platform === 'win32')
-      windowsFiles = retainedFiles ?? retainWindowsTerminalRuntimeFiles(root);
+      windowsFiles = retainedFiles ?? retainWindowsTerminalRuntimeFiles(root, allowExtras);
     const retainedReader = windowsFiles && windowsTerminalFileReaders.get(windowsFiles)!;
     const bytes = readFileSync(manifestPath);
     let json: unknown;
@@ -673,6 +689,10 @@ function terminalRuntimeBundleContent(
       for (const name of readdirSync(directory)) {
         const path = prefix ? `${prefix}/${name}` : name;
         if (path === 'terminal-manifest.json') continue;
+        if (allowExtras && !expected.has(path) && !links.has(path) && !directories.has(path)) {
+          if (windowsRuntimeLoadName(name)) fail('windows_runtime_load_conflict');
+          continue;
+        }
         const absolute = join(directory, name);
         if (retainedReader || removing) {
           // The same original handles already checked kind, exact final path,
@@ -730,18 +750,24 @@ function terminalRuntimeBundleContent(
         } else fail('terminal_bundle_unavailable');
       }
     }
-    walk(root);
-    for (const directory of terminalEmptyAssetDirectories(manifest)) {
-      const path = join(root, directory);
-      const stat = lstatSync(path);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || readdirSync(path).length !== 0)
+    if (!macosStartup) {
+      walk(root);
+      for (const directory of terminalEmptyAssetDirectories(manifest)) {
+        const path = join(root, directory);
+        const stat = lstatSync(path);
+        if (
+          !stat.isDirectory() ||
+          stat.isSymbolicLink() ||
+          (!(allowExtras && directory.startsWith('electron/')) && readdirSync(path).length !== 0)
+        )
+          fail('terminal_bundle_identity_mismatch');
+      }
+      if (
+        actual.size !== expected.size + links.size ||
+        [...expected.keys(), ...links.keys()].some((path) => !actual.has(path))
+      )
         fail('terminal_bundle_identity_mismatch');
     }
-    if (
-      actual.size !== expected.size + links.size ||
-      [...expected.keys(), ...links.keys()].some((path) => !actual.has(path))
-    )
-      fail('terminal_bundle_identity_mismatch');
     if (
       manifest.electronRuntime &&
       expected.has(manifest.entries.runtime) &&

@@ -1,6 +1,10 @@
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { dlopen, ptr } from '@kite-ai/agent/native-ffi';
-import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
+import {
+  defaultWindowsPathSecurity,
+  privateDirectory,
+  windowsLocalFilePath,
+} from '@kite-ai/agent/windows-path-security';
 import { windowsDaemonSecurity } from './windows-security';
 
 export type WindowsRecordIdentity = { dev: string; ino: string };
@@ -32,7 +36,7 @@ function native() {
   });
   const security = defaultWindowsPathSecurity()!;
   const verifyAcl = windowsDaemonSecurity().verifyPrivateObject;
-  const wide = (path: string) => Buffer.from(`${path}\0`, 'utf16le');
+  const wide = (path: string) => Buffer.from(`${windowsLocalFilePath(path)}\0`, 'utf16le');
   type Held = {
     path: string;
     handle: bigint | number;

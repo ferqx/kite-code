@@ -31,7 +31,10 @@ Object.defineProperty(process, 'platform', { value: 'win32' });
 Object.defineProperty(process, 'arch', { value: 'x64' });
 mock.module('node:path', () => ({ ...path, ...path.posix }));
 const { WindowsInstallationRemovalAcquireUnknownError } = await import(${JSON.stringify(modulePath('packages/agent/src/platform/windows-installation-removal.ts'))});
+const { windowsNodeTerminalVerifier } = await import(${JSON.stringify(modulePath('packages/agent/src/platform/windows-native-frontdoors.ts'))});
+const { requireElectronRuntime } = await import(${JSON.stringify(modulePath('apps/service/src/runtime-assets.ts'))});
 const a = 'a'.repeat(64), b = 'b'.repeat(64);
+const manifest = { electronRuntime: { version: '44.3.0', nodeVersion: '24.20.0' } };
 const regions = new Set(), events = [];
 let mode = ${JSON.stringify(scenario)};
 const primary = Error('original-admission-error'), cleanup = Error('original-close-error');
@@ -74,13 +77,19 @@ mock.module(${JSON.stringify(modulePath('packages/agent/src/platform/windows-pat
   } }; },
 }));
 mock.module(${JSON.stringify(modulePath('apps/cli/host/windows-terminal-installation.ts'))}, () => ({
-  readWindowsTerminalInstallation(root) { return { root, bootstrap: { candidateId: a, files: [] } }; },
+  readWindowsTerminalInstallation(root) { return { root, bootstrap: { candidateId: a, files: [{ name: windowsNodeTerminalVerifier }] } }; },
   retainWindowsTerminalFrontdoor() { return { verify() { throw primary; }, release() { events.push('frontdoor-close'); } }; },
   parseWindowsTerminalInstallationMarker: value => value,
-  windowsTerminalFrontdoorNames: [],
+  windowsTerminalBootstrapNames() { throw Error('unexpected-terminal-bootstrap'); },
 }));
-mock.module(${JSON.stringify(modulePath('apps/cli/host/terminal-artifact.ts'))}, () => ({ verifyTerminalBundle(root) { return { digest: root.endsWith(b) ? b : a }; } }));
-mock.module(${JSON.stringify(modulePath('apps/service/src/runtime-assets.ts'))}, () => ({ retainWindowsTerminalRuntimeFiles() {}, verifyTerminalRuntimeBundle() {} }));
+mock.module(${JSON.stringify(modulePath('apps/cli/host/terminal-artifact.ts'))}, () => ({
+  verifyTerminalBundle(root) { return { digest: root.endsWith(b) ? b : a, manifest }; },
+}));
+mock.module(${JSON.stringify(modulePath('apps/service/src/runtime-assets.ts'))}, () => ({
+  requireElectronRuntime,
+  retainWindowsTerminalRuntimeFiles() { throw Error('unexpected-terminal-file-pin'); },
+  verifyTerminalRuntimeBundle() { throw Error('unexpected-terminal-verification'); },
+}));
 mock.module(${JSON.stringify(modulePath('packages/agent/src/platform/windows-installation-removal.ts'))}, () => ({
   WindowsInstallationRemovalAcquireUnknownError,
   retainWindowsInstallationRemoval() { throw mode === 'unknown' ? unknown : primary; },

@@ -1,5 +1,6 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from 'node:fs';
 import { dlopen, ptr, toArrayBuffer } from './native-ffi';
+import { windowsLocalFilePath } from './windows-local-file-path';
 import { defaultWindowsPathSecurity } from './windows-path-security';
 
 export interface FileLock {
@@ -185,7 +186,7 @@ function acquireWindowsLock(
     CloseHandle: { args: ['u64'], returns: 'bool' },
   });
   const handle = api.symbols.CreateFileW(
-    ptr(Buffer.from(`${path}\0`, 'utf16le')),
+    ptr(Buffer.from(`${windowsLocalFilePath(path)}\0`, 'utf16le')),
     // LockFileEx accepts a read handle for either region mode. The lock body
     // is immutable; requesting WRITE conflicts with a real candidate file pin.
     0x80000000,

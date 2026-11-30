@@ -14,6 +14,8 @@ import {
   windowsSecurityDescriptorSymbols,
 } from './windows-security-descriptor';
 
+export { windowsLocalFilePath };
+
 /** Fixed OS policy; no caller supplied SID, descriptor, DLL or privilege escalation. */
 let cached: NativeWindowsPathSecurity | undefined;
 const unclosedNativeOwners = new Set<object>();

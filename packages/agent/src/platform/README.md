@@ -16,6 +16,8 @@ POSIX Desktop Main 先打开自己的稳定锁 fd，再以 child stdio 映射为
 
 [实际隔离测试](../../test/isolated/profile-access/profile-access.test.ts)使用 Node 原 fd 和真实 Bun helper，验证双 shared、维护-exclusive 拒绝、无关子进程退出、helper close/exit 后原 fd 保持、正常 close 和 SIGKILL 仅释放所属副本，另核 foreign fd、hardlink、宽权限、journal、symlink 和失败 fd 关闭。当前实测环境是 macOS，Node 22.21.1/Bun 1.4.2；Linux 虽有实现分支尚无本轮资格，Windows inherited fd 明确不支持。普通 Windows 原 LockFileEx 与路径安全条件没有改变。
 
+Windows 短写锁在调用 `CreateFileW` 时使用[本地长路径转换](windows-local-file-path.ts)，继续按原路径核对文件身份和私有 ACL。固定 Electron Node 的 [CLI 代理回归](../../../../tests/e2e/electron-node-runtime.test.ts)使用会让会话协调锁超过 MAX_PATH 的私有用户目录。
+
 `acquireProfileDataLock(access, 'tui_private')` 是公开 leaf 的固定 TUI 私有数据短写锁能力。只接受平台实际取得、原对象未替换且仍 live 的 shared `ProfileAccess`；复制对象、已关闭 lease、maintenance-exclusive、未知 purpose 都在打开目标前拒绝。取得短锁前重核原共享锁的文件身份、coordination 私有目录、profile路径与恢复journal，固定目标为同一外部namespace的 `tui-private.lock`，以现有平台锁取得 nonblocking exclusive；busy立即失败，不等待、不升级profile权限、不接收任意路径。
 
 短锁复用同一权限、owner、symlink、hardlink与fd/path安全检查，不复制FFI。内部记录它与原共享锁的生命周期：短锁未关闭时，原共享lease release抛 `profile_data_lock_in_use` 并保锁；调用者须在短写操作的finally先release短锁，再关闭原profilelease。短锁成功关闭后才解除该依赖；单独关闭短锁不会关闭共享lease，也不会授予maintenance或SQLite权限。Windows继续要求原显式路径安全端口，本轮新短锁实际资格只覆盖macOS。
@@ -59,6 +61,8 @@ Windows 的 attached 与无 attachment 锁都只在原 `CloseHandle` 成功后�
 原私有单文件撤销使用 [Windows private removal](windows-private-file-removal.ts) 的原 DELETE HANDLE／祖先 pin／FileID 和严格关闭，只删除已经核准的登记文件；完整安装树删除仍归安装 removal owner。登记调用的所有 prefix EX 共享同次关闭确认，任一原资源关闭未知时保留全部 EX，不能只保护发生错误的一侧。
 
 这些端口与源码／mock 邻接验证只是当前实现边界，不能声明原生 Windows 安装或完整资源退出资格；Windows Native、Daemon、GC、PTY 及跨代码版本完整链仍待对应原生验收。metadata 的纯 Node／POSIX 读取与显式 Windows acquire 分离；[锁端口](locks.ts)在执行原生调用时经[原生桥接](native-ffi.ts)加载固定系统库。Electron Node 使用候选或开发闭包中的 Koffi，Bun 测试继续使用自身 FFI。Windows 系统 DLL、ACL、原 HANDLE 和关闭确认仍由原端口管理。
+
+Windows Electron Node 的 C 字符串读取先用系统 C 运行库取得字节数，再复制定长字节并按 UTF-8 解码。Electron 44.3.0 上，直接调用 Koffi 的字符串解码会使进程退出。修复覆盖安装、配套进程和命名管道读取当前用户 SID 的路径。[原机回归](../../../../tests/isolated/unified-agent/windows-native-runtime.test.ts)使用封装后的 Electron 创建私有目录，并核对实际 SQLite 和原 Windows Job 的退出。
 
 [Darwin Browser owner](../tools/browser/README.md)复用以下launchd／coalition原语及同包guardian资产，以独立Browser label／nonce监督原daemon和Chrome；不借用Shell或MCP能力，不从PID枚举或注册移除推导完整停止。Darwin目录扫描另以持有父FD的原生相对接口实现。
 

@@ -13,7 +13,7 @@ import {
   type NativeRuntimeProtection,
   nativeServiceExecutable,
   readNativeRuntimeBundleContent,
-  verifyNativeRuntimeBundle,
+  verifyNativeRuntimeForStartup,
 } from '@kite-ai/service/native-runtime-assets';
 import type { SqliteReleaseIdentity } from '@kite-ai/service/sqlite-release-assets';
 export interface NativeAssets {
@@ -36,9 +36,10 @@ export function resolveNativeCandidate(appPath: string): NativeAssets & {
   windowsAsset?: { path: string; sha256: string };
   windowsCandidateFiles?: readonly (readonly [string, string, string])[];
 } {
-  const bundle = (
-    process.platform === 'win32' ? readNativeRuntimeBundleContent : verifyNativeRuntimeBundle
-  )(dirname(appPath));
+  const bundle =
+    process.platform === 'win32'
+      ? readNativeRuntimeBundleContent(dirname(appPath), true)
+      : verifyNativeRuntimeForStartup(dirname(appPath));
   const manifestSize = readFileSync(join(bundle.root, 'native-manifest.json')).length;
   const terminalManifestSize = readFileSync(
     join(bundle.terminal.root, 'terminal-manifest.json'),

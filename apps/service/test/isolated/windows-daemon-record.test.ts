@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,10 +12,11 @@ import {
 
 const bytes = (value: string) => new TextEncoder().encode(value);
 test.skipIf(process.platform !== 'win32')(
-  'Windows record original owner permits shared reads and rejects another writer, then deletes only the exact record',
+  'Windows record over MAX_PATH keeps its original owner and deletes only the exact record',
   () => {
-    const root = mkdtempSync(join(tmpdir(), 'kite-daemon-record-'));
-    const path = join(root, 'private', 'owner.json');
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-daemon-record-')));
+    const path = join(root, 'a'.repeat(110), 'b'.repeat(110), 'owner.json');
+    expect(path.length).toBeGreaterThan(260);
     const first = bytes('{"ready":false}'),
       second = bytes('{"ready":true}');
     let owner: ReturnType<typeof reserveWindowsDaemonRecord> | undefined;
@@ -56,7 +57,9 @@ import * as path from 'node:path';
 Object.defineProperty(process, 'platform', { value: 'win32' });
 Object.defineProperty(process, 'arch', { value: 'x64' });
 mock.module('node:path', () => ({ ...path, ...path.posix }));
-mock.module('@kite-ai/agent/windows-path-security', () => ({ privateDirectory() {}, defaultWindowsPathSecurity: () => ({ verifyPath() {} }) }));
+mock.module('@kite-ai/agent/windows-path-security', () => ({
+  privateDirectory() {}, defaultWindowsPathSecurity: () => ({ verifyPath() {} }), windowsLocalFilePath: path => path,
+}));
 mock.module(${JSON.stringify(security)}, () => ({ windowsDaemonSecurity: () => ({ verifyPrivateObject(h, directory) { if (!directory && failVerify) { failVerify = false; failedClose = h; throw Error('original_acl_denied'); } }, descriptor: () => ({ attributes: new Uint8Array(24), close() {} }) }) }));
 const files = new Map(), handles = new Map(), ids = new Map(), calls = [];
 let next = 1n, error = 2, failedClose, swapped = false, failVerify = false, lockBusy = false;

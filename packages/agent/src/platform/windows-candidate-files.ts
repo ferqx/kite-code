@@ -7,6 +7,7 @@ export function retainWindowsCandidateFiles(
   root: string,
   relativeFiles: readonly string[],
   relativeDirectories: readonly string[] = [],
+  options: { allowDirectoryEntryChanges?: true } = {},
 ): WindowsArtifactScope {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('artifact_scope_platform_unsupported');
@@ -17,6 +18,7 @@ export function retainWindowsCandidateFiles(
     root,
     windowsArtifactRelativeFiles(relativeFiles),
     windowsArtifactRelativeFiles(relativeDirectories),
+    options.allowDirectoryEntryChanges,
   );
 }
 

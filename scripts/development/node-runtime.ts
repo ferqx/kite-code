@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { buildNodeSqliteEngine } from '../../packages/agent/scripts/build-node-sqlite';
 
 const root = resolve(import.meta.dir, '../..');
@@ -50,7 +51,7 @@ if (import.meta.main) {
         [
           executable,
           '--import',
-          join(directory, 'node-workspaces.js'),
+          pathToFileURL(join(directory, 'node-workspaces.js')).href,
           join(directory, entries[kind as keyof typeof entries] + '.js'),
           ...args,
         ],

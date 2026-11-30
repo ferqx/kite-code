@@ -12,7 +12,9 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 ## 当前新图与Windows资格
 
-新版 Terminal 和 Native 由 Electron Node 配套 Service 启动 Runner V7 并监督所属 Job。Bun 用于构建和测试。本节迁移前的 Windows 实测保留其原 Service、原生后端和权限范围。新版 Node 下的原生派发、取消、关闭与安装资格待 Windows x64 原机验证。 [当前发布资格](release-control.md#平台与完成约束)
+新版 Terminal 和 Native 由 Electron Node 配套 Service 启动 Runner V7 并监督所属 Job。Bun 用于构建和测试。本节迁移前的 Windows 实测保留其原 Service、原生后端和权限范围。 [当前发布资格](release-control.md#平台与完成约束)
+
+2026-11-30，Windows x64 用本机 Terminal 候选内的 Electron 44.3.0、Node 24.20.0 和配套 Runner V7，分别执行 Git Bash 与 PowerShell 的工作区写入和工作区外写入。两种工作区写入退出 0，均收到了实际输出。两种工作区外写入退出 1，目标文件均未创建。四个原 Job 都确认整树停止和暂存清理。Bun 驱动的 [Shell 原生回归](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)另覆盖网络隔离范围、取消、宿主 EOF 和异常退出。[Service Auto 回归](../../apps/service/test/isolated/windows-shell-auto.test.ts)串行复验三例通过，覆盖两种 Shell 的审核及受限 PowerShell 的批准、拒绝和取消。原生 Shell 进程与单独的 Service 审批回归各按实际宿主取证。 [原 Windows Job 的 Node 回归](../../tests/isolated/unified-agent/windows-native-runtime.test.ts)
 
 Windows Git Shell 在 Auto 下由实际 Shell Job 审核默认工作区范围的调用。普通风险直接执行，高风险等待人工决定，严重风险拒绝。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装解释器和普通用户令牌仍须满足其独立授权。受限准备失败不回退到原装执行，打开设置不运行 Bash。
 

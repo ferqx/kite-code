@@ -192,7 +192,9 @@ G0 需要当前产品正确性、安全、安装、取消和恢复的实际证�
 
 本轮 macOS arm64 已核 Electron Node Terminal 的归档搬迁、安装、受管 Shell 和 daemon/Web，以及两种 Native 布局、本地窗口、实际配套 Service 退出、冷读和离线维护。Linux Native 继续采用完整 Terminal，发布工作流在 Ubuntu 上以 Xvfb 执行原生安装回归。此前 Ubuntu x64 仿真维护和 Linux arm64/Xvfb 安装对应迁移前候选，新运行时仍待 Linux 原生验证。 [历史 Terminal 维护范围](../../apps/cli/docs/terminal-release.md#linux-当前引擎与安装维护链) · [Native 安装证据](../../apps/desktop/docs/native-release.md#验证与限制)
 
-Windows x64 已接原生前门与 Node 验证器、离线 Setup、卸载、Runner V7 及安装版维护。新版原机的完整向导、Main 与 Service 进程链、Shell、Daemon、DACL/HANDLE、维护恢复及所属进程退出仍需实际验证。安装器保留标准 PATH。历史 Bun x64 后端结果对应其各自候选。 [Windows 发行 owner](../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现) · [维护文件端口](../../packages/agent/src/maintenance/README.md#windows-维护文件端口与验收边界)
+2026-11-30，Windows x64 本机复验了 Electron Node Terminal 与桌面离线包。范围覆盖两种 Shell 的原生受限运行、Terminal 安装与 daemon/Web 生命周期，以及桌面验证安装器的独立登记、实窗首启、流式回复、冷读、正常退出和保数据卸载。修复长路径记录并取消 daemon 启动上限后，Terminal smoke 验证启动、同一实例的状态与 Web、停止及缺席确认。完整向导、正式发行账户、安装版 TUI 与跨代码版本流程另有门禁。安装器保留标准 PATH。历史 Bun x64 后端结果对应其各自候选。 [Terminal 证据](../../apps/cli/docs/terminal-release.md#构建与操作) · [桌面证据](../../apps/desktop/docs/native-release.md#windows-x64-离线安装) · [Windows Shell](windows-shell-sandbox.md)
+
+同日复现并修复正式 Windows 安装的无提示退出。已在真实正式安装原位更新并打开窗口，并用隔离安装核对保留普通附加文件、缺少必要文件和文件摘要不一致时的实际启动结果。macOS 普通启动路径移除客户端目录遍历，当前验证为模拟平台契约测试。 [Native 启动证据](../../apps/desktop/docs/native-release.md#windows-x64-离线安装)
 
 平台 workflow 的源码外 Files/资产/SQLite/锁及 macOS 默认 Shell 诊断只证明报告范围；formal verifier 仍拒完整 effectful platform 缺资格。正式 soak 保固定8外层/≥60分钟/168分钟上界、混合场景、资源观测与后代身份要求；单次 macOS 450秒默认 continuous 组件不能代替整体资格。V1.3 D17 退役旧隐式累计预算，实际显式并发、取消和输出策略场景不重建旧资金账本。runner 保闭合 v2 七类 CI；当前 continuous 的实际默认 producer/时长证据与剩余资源条件归[韧性 owner](runtime-resilience-qualification.md)。失败及未知清理保原证据。
 

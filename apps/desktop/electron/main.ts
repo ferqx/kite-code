@@ -130,8 +130,28 @@ const candidate =
 if (candidate && Object.keys(inputAssets).length !== 1) throw Error('invalid_native_assets');
 const windowsHandoff =
   candidate && process.platform === 'win32' ? parseWindowsNativeHandoff(process.argv) : undefined;
+let windowsStartupPresented = false;
+function reportWindowsStartupPresented() {
+  if (windowsHandoff && !windowsStartupPresented) {
+    windowsStartupPresented = true;
+    process.stderr.write('KITE_DESKTOP_STARTUP_PRESENTED\n');
+  }
+}
 registerOutputPreviewScheme();
-const formalAssets = candidate ? resolveNativeCandidate(app.getAppPath()) : undefined;
+const formalAssets = (() => {
+  if (!candidate) return;
+  try {
+    return resolveNativeCandidate(app.getAppPath());
+  } catch (error) {
+    if (process.platform === 'darwin') {
+      const reason = error instanceof Error ? error.message : '';
+      const code = /^[a-z][a-z0-9_]{0,80}$/u.test(reason) ? reason : 'native_startup_failed';
+      dialog.showErrorBox('Kite 无法启动', `无法读取启动所需的运行时信息。\n\n错误代码：${code}`);
+      app.exit(1);
+    }
+    throw error;
+  }
+})();
 const assets = formalAssets ?? parseNativeAssets(inputAssets);
 declare const __KITE_DESKTOP_DEVELOPMENT__: unknown;
 const development = parseDesktopDevelopment(
@@ -218,7 +238,7 @@ const acquireFormalWindowsAccess = () => {
   });
   try {
     // The native factory independently hashes every original file and binds
-    // the raw manifest to this ID. Its live owner also checks closed inventory.
+    // the raw manifest to this ID. Its live owner also checks runtime load conflicts.
     lease.verify();
     windowsArtifactAccess = lease;
     return lease;
@@ -673,6 +693,7 @@ void app
     if (stoppingNativeProcess || exitAllowed) return;
     if (initialTrajectoryPath) {
       await openOfflineTrajectory(initialTrajectoryPath);
+      reportWindowsStartupPresented();
       if (windowsActivationPending) activateExistingWindowsInstance();
       return;
     }
@@ -688,7 +709,10 @@ void app
       const admitted = await ensureDesktopProfilePermissions({
         dataRoot: profile.dataRoot,
         inspect: () => windowsBackend.profilePermissions(profile.dataRoot, profile.profile),
-        show: (options) => dialog.showMessageBox(options),
+        show: (options) => {
+          reportWindowsStartupPresented();
+          return dialog.showMessageBox(options);
+        },
         active: () => !stoppingNativeProcess && !exitAllowed,
       });
       if (!admitted) {
@@ -1156,6 +1180,7 @@ void app
     });
     const showReadyWindow = () => {
       mainWindowReady = true;
+      reportWindowsStartupPresented();
       if (windowsActivationPending) activateExistingWindowsInstance();
       else if (!stoppingNativeProcess && !exitAllowed && window && !window.isDestroyed())
         window.show();
@@ -1180,7 +1205,10 @@ void app
       stopNativeProcess(1);
       return;
     }
-    dialog.showErrorBox('Kite 无法启动', '原生调用者初始化失败。请核对发行资源。');
+    reportWindowsStartupPresented();
+    const reason = error instanceof Error ? error.message : '';
+    const code = /^[a-z][a-z0-9_]{0,80}$/u.test(reason) ? reason : 'native_startup_failed';
+    dialog.showErrorBox('Kite 无法启动', `无法打开桌面窗口。\n\n错误代码：${code}`);
     app.exit(1);
   });
 function showMainWindow() {

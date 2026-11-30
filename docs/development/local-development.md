@@ -106,7 +106,7 @@ Windows 的 `desktop:dev` 在构建／创建应用目录前执行 [Electron 权�
 
 `web:dev` 使用新只读 Gateway，不发现旧 daemon。它只接受可选 `--data-root <绝对路径>`，stdout 输出 Browser 地址。关闭浏览器结束读取；launcher EOF、Ctrl+C 或 SIGTERM 清理其所属 Service/Gateway。只读范围和资产条件见[Web owner](../../apps/web/README.md#新开发-web-宿主入口)。
 
-`bun run cli:dev`、`bun run tui:dev` 和 `bun run web:dev` 由 Bun 启动固定的 Electron Node 入口。构建阶段校验并编译固定的 Core SQLite 3.53.4 原生源码。当前本机 Electron Node 证据来自 macOS arm64、Electron 44.3.0（Node 24.20.0），也覆盖 Browser 的隔离代码执行器及 Git Worktree 的列表、创建和删除。Windows 受管 Shell 已接入 Node 的原生调用入口，原机派发、取消和退出验证仍待执行。 [发布边界](../active/release-control.md)
+`bun run cli:dev`、`bun run tui:dev` 和 `bun run web:dev` 由 Bun 启动固定的 Electron Node 入口，workspace 预加载器使用文件 URL。构建阶段校验并编译固定的 Core SQLite 3.53.4 原生源码。macOS arm64 的 Electron 44.3.0（Node 24.20.0）实测覆盖 Browser 的隔离代码执行器及 Git Worktree 的列表、创建和删除。Windows x64 已执行开发 CLI/TUI 帮助、PDF Worker 和配套 Service 的启动及退出。代理用例和受管 Shell 的实测范围见[运行时回归](../../tests/README.md#electron-node-运行时回归)与 [Windows Shell 验收](../active/windows-shell-sandbox.md#当前新图与windows资格)。
 
 ## 制品与启动验证
 

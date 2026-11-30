@@ -10,7 +10,12 @@ import { privateDirectory } from '../../packages/agent/src/platform/windows-path
 // A failed smoke with acquired execution scratch keeps its original lease and evidence until host exit.
 const pendingSmokes = new Set<object>();
 
-async function execute(command: string[], cwd: string, home: string): Promise<string> {
+async function execute(
+  command: string[],
+  cwd: string,
+  home: string,
+  timeoutMs: number | undefined,
+): Promise<string> {
   const child = Bun.spawn(command, {
     cwd,
     env: {
@@ -29,13 +34,16 @@ async function execute(command: string[], cwd: string, home: string): Promise<st
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const timeoutMs = 20_000;
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.kill('SIGTERM');
-  }, timeoutMs);
-  const forced = setTimeout(() => child.kill('SIGKILL'), timeoutMs + 5000);
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true;
+          child.kill('SIGTERM');
+        }, timeoutMs);
+  const forced =
+    timeoutMs === undefined ? undefined : setTimeout(() => child.kill('SIGKILL'), timeoutMs + 5000);
   try {
     const [code, stdout, stderr] = await Promise.all([
       child.exited,
@@ -100,7 +108,15 @@ export async function smokeTerminalBundle(directory: string) {
     const executable = join(bundle.root, bundle.manifest.entries.runtime),
       entry = join(bundle.root, bundle.manifest.entries.cli),
       scope = ['--server', socket, '--data-root', join(home, '.kite-code', 'unified-agent')];
-    cli = (argv) => execute([executable, entry, ...argv], workspace, home);
+    cli = (argv) =>
+      execute(
+        [executable, entry, ...argv],
+        workspace,
+        home,
+        process.platform === 'win32' && argv[0] === 'server' && argv[1] === 'start'
+          ? undefined
+          : 20_000,
+      );
     const help = await cli(['--help']),
       version = await cli(['--version']);
     if (!help.includes('kite run') || version !== 'kite unified-agent 0.1.0')

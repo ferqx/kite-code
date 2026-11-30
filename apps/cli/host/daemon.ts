@@ -173,9 +173,16 @@ async function launch(
   });
   void exited.catch(() => {});
   let bytes = Buffer.alloc(0),
-    timer: ReturnType<typeof setTimeout> | undefined;
+    timer: ReturnType<typeof setTimeout> | undefined,
+    onAbort: (() => void) | undefined;
   const frame = new Promise<unknown>((done, reject) => {
-    timer = setTimeout(() => reject(new CLIHostError('daemon_startup_unknown')), 15000);
+    if (process.platform !== 'win32' || operation === 'preflight')
+      timer = setTimeout(() => reject(new CLIHostError('daemon_startup_unknown')), 15000);
+    if (signal) {
+      onAbort = () => reject(signal.reason);
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
     child.stdout.on('data', (chunk: Buffer) => {
       if (bytes.length > 16384) return;
       bytes = Buffer.concat([bytes, chunk]);
@@ -249,6 +256,7 @@ async function launch(
     return bootstrap;
   } finally {
     clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
     // No daemon stop/kill on uncertain handoff. Its original reservation is the next observation target.
     child.stdin.destroy();
     child.stdout.destroy();

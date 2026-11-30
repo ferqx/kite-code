@@ -63,6 +63,8 @@ Kite Desktop 随应用提供本机配套服务和 Electron 内置的 JavaScript 
 
 在 Apple Silicon Mac 上，用日常运行 Kite 的 macOS 账号打开 `KiteDesktop-arm64.dmg`，把 **Kite Desktop.app** 拖到同一窗口里的 **Applications**。复制完成后，从“应用程序”打开 Kite Desktop，再推出磁盘映像。
 
+macOS 应用启动时读取选定的运行时信息并打开所需入口。普通启动无需逐项检查客户端目录。
+
 更新时先退出 Kite Desktop，再把新版应用拖进 **Applications** 并选择“替换”。卸载时先退出应用，再在“应用程序”中将 **Kite Desktop.app** 移到废纸篓。更新和卸载都会保留会话、设置和工作区。若曾使用旧预览版的 **Kite Desktop Setup**，请先通过原安装器卸载，再拖入新版应用。安装位置及本地制品的适用范围见 [Native 发行说明](../../../../apps/desktop/docs/native-release.md#macos-dmg)。
 
 ### 在 Windows 上安装、更新和卸载
@@ -82,6 +84,8 @@ Kite Desktop 随应用提供本机配套服务和 Electron 内置的 JavaScript 
 Windows x64 的「设置 → 常规 → 集成终端 Shell」只提供 Git Shell 和 PowerShell，默认优先使用 Git Shell；本机未发现完整 Git Shell 时使用可用的 PowerShell。PowerShell 自动选取本机已安装且经实际启动核验的最高版本，设置显示实际版本，不需要选择 5.1 或 7。仅有系统 PowerShell 时使用该版本。保存类型后，新创建的会话立即采用所选类型，无需重启；已有会话和子任务沿用各自绑定的类型。后续 PowerShell 装配会重新核验本机版本，已派发命令继续使用原解释器。所有 Shell 都能使用随包提供的 `rg`，分支和工作树功能需要 Git。文件与联网权限见[工具和授权](../../features/tools-and-approvals.md)。
 
 可以在安装目录运行 `Kite.exe`，也可以使用安装时创建的桌面快捷方式。在 Windows 的「设置 → 应用 → 已安装的应用」中找到 **Kite** 可卸载。卸载窗口显示检查、移除和完成三个步骤。总进度跨步骤累计，已移除的文件和目录数单独显示。卸载器会短暂等待应用文件解除占用。如果 Kite 仍在运行，请从任务栏通知区域的 Kite 菜单选择「退出」，再点「重试」。卸载移除应用及其快捷方式，保留会话、设置和工作区文件。
+
+Windows 安装目录里的普通日志和其他与启动无关的文件可以保留。若 Kite 在打开窗口前启动失败，系统对话框会说明已确认的原因，必要时显示可供排查的错误代码。窗口已打开时，服务启动失败仍在 Kite 的启动页反馈。
 
 Windows 客户端启动后会在任务栏通知区域创建白底 Kite 托盘图标。双击图标可显示并聚焦主窗口，最小化时先恢复窗口；右键菜单提供“打开 Kite”和“退出”。关闭窗口后客户端继续在后台运行，可从托盘重新打开；选择“退出”立即关闭可见界面，最多5秒结束进程。
 
