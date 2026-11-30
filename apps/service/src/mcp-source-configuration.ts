@@ -16,8 +16,8 @@ import {
   deriveMcpSourceReadSet,
   type McpSourceApproval,
   type McpSourceCredentialBinding,
-  type McpSourceOptions,
   type McpSourceDecisionProof,
+  type McpSourceOptions,
   type McpSourceReadSet,
   type McpSourceScope,
   type McpSourceServer,
@@ -63,6 +63,11 @@ import type {
   WorkspaceRecord,
 } from '@kite-ai/agent/storage';
 import { readHostState } from './host-read';
+import {
+  conversationMcpRegistrationConflict,
+  prepareConversationMcpRegistration,
+  type RegistrationQuestion,
+} from './mcp-conversation-registration';
 import { createMcpHttpTransportPort, type McpHttpPortOptions } from './mcp-http-port';
 import {
   type McpEnvironmentReader,
@@ -76,11 +81,6 @@ import {
   McpOAuthSessionError,
   type McpOAuthSessionOptions,
 } from './mcp-oauth-session';
-import {
-  conversationMcpRegistrationConflict,
-  prepareConversationMcpRegistration,
-  type RegistrationQuestion,
-} from './mcp-conversation-registration';
 import { createMcpSourceEntryMutations } from './mcp-source-entry-mutations';
 import { createMcpSourceResultQuery } from './mcp-source-result';
 import { acquireUserMcpOAuth, userMcpOAuthScope } from './user-mcp-credentials';
@@ -1885,7 +1885,9 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
                     credential: {
                       broker,
                       canWriteOwned: true,
-                      ...(!useUserOAuth ? { authorizationRevision: () => authorizationRevision } : {}),
+                      ...(!useUserOAuth
+                        ? { authorizationRevision: () => authorizationRevision }
+                        : {}),
                       async bind(binding, { signal }) {
                         await admit(binding, { signal });
                         fresh({ signal });
@@ -2704,7 +2706,8 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
               requestDigest: hash(question.request),
               recordedAt: Date.now(),
             };
-            if (!(await acceptsRegistrationApproval(fresh, entry, proof, question))) return incomplete;
+            if (!(await acceptsRegistrationApproval(fresh, entry, proof, question)))
+              return incomplete;
             const binding = entry.binding;
             context.signal.throwIfAborted();
             writeMcpSourceMetadata({

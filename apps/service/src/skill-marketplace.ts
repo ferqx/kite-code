@@ -1,4 +1,3 @@
-import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
 import { createHash } from 'node:crypto';
 import { type BigIntStats, constants } from 'node:fs';
 import {
@@ -14,6 +13,8 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { createBuiltinSkillSources } from '@kite-ai/agent/skills';
+import { portableSkillDescription, portableSkillMetadata } from './agent-plugin-package';
 import {
   installedSkillIdPrefix,
   isSkillMarketplaceQuery,
@@ -25,8 +26,6 @@ import {
   type SkillMarketplaceUninstallResult,
   type SkillMarketplaceUninstallSelection,
 } from './skill-marketplace-contract';
-
-import { portableSkillDescription, portableSkillMetadata } from './agent-plugin-package';
 import {
   documentBytes,
   fileLimit,

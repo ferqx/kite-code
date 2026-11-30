@@ -1,20 +1,20 @@
 import type { AgentRuntime } from '@kite-ai/agent';
 import { mcpCanonical } from '@kite-ai/agent/config';
-import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import {
   defineExtension,
   type Json,
   type ToolContext,
   type ToolDefinition,
 } from '@kite-ai/agent/extensions';
+import { WebFetchError } from '@kite-ai/agent/web-fetch';
 import { acquireGithubSkillDirectory } from './agent-plugin-github';
 import { portableSkillDescription, portableSkillMetadata } from './agent-plugin-package';
-import { createSkillMarketplace, prepareWorkspaceLocalSkill } from './skill-marketplace';
+import { loadRegisteredSkillKnowledge } from './registered-skill-knowledge';
 import {
   acquireRemoteSkillDocument,
   normalizeRemoteSkillDocumentUrl,
 } from './remote-skill-document';
-import { loadRegisteredSkillKnowledge } from './registered-skill-knowledge';
+import { createSkillMarketplace, prepareWorkspaceLocalSkill } from './skill-marketplace';
 
 export const conversationSkillToolId = 'skills.register.github';
 const version = '1';
@@ -196,7 +196,7 @@ export function createConversationSkillRegistration(options: {
           )
             throw Error('skill_registration_approval_unverified');
           const value = accepted.answer.answers;
-          return !!value &&
+          return value &&
             typeof value === 'object' &&
             !Array.isArray(value) &&
             Object.keys(value).length === 1 &&

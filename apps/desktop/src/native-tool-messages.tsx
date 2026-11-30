@@ -634,7 +634,8 @@ export function liveToolMessages(
       const approval = cards.find((card) => card.kind === 'approval');
       const question =
         (execution.definitionId === 'ask_user' ||
-          (execution.definitionId === 'skills.register.github' && execution.definitionVersion === '1')) &&
+          (execution.definitionId === 'skills.register.github' &&
+            execution.definitionVersion === '1')) &&
         cards.find((card) => card.kind === 'question');
       return {
         execution,

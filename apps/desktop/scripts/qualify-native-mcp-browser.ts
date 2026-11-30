@@ -391,9 +391,7 @@ try {
       return new Response(null, { status: 404 });
     },
   });
-  const { buildTerminalBundle } = await import(
-    resolve(import.meta.dir, '../../../scripts/release/terminal-bundle.ts')
-  );
+  const { buildTerminalBundle } = await import('../../../scripts/release/terminal-bundle');
   const terminal = await buildTerminalBundle({
     destination: join(root, 'terminal-build'),
     processHostFixture: 'native-mcp-loopback',
@@ -582,9 +580,7 @@ try {
   });
   const readyUrl = new URL(`${server.url.origin}/qualification-ready`);
   emit('browser_certificate_handoff', { url: readyUrl.href });
-  const { openMcpOAuthBrowser } = await import(
-    resolve(import.meta.dir, '../../service/src/mcp-oauth-browser.ts')
-  );
+  const { openMcpOAuthBrowser } = await import('../../service/src/mcp-oauth-browser');
   await openMcpOAuthBrowser(readyUrl, new AbortController().signal);
   const readyDeadline = Date.now() + 300000;
   while (!browserReady) {

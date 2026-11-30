@@ -11,7 +11,6 @@ import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { useNativeErrorFeedback } from './native-error-feedback';
 import { NativeGeneralSettings } from './native-general-settings';
-import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
 import { NativeMcpSettings } from './native-mcp-settings';
 import { NativeToast } from './native-message';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
@@ -22,6 +21,7 @@ import { NativeSettingsSelect } from './native-settings-select';
 import { NativeSkillsSettings } from './native-skills-settings';
 import type { ThemePreference } from './native-theme';
 import { NativeBoundWebSearchSettings } from './native-web-search-settings';
+import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
 import './native-settings-workspace.css';
 
 export function NativeSettingsWorkspace({

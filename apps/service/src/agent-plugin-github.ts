@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import {
   documentBytes,
-  fileLimit as skillBlobLimit,
   registerSkillSnapshotPath,
   safeSegment,
+  fileLimit as skillBlobLimit,
   skillDepthLimit,
   snapshotBytes as skillSnapshotLimit,
 } from './skill-snapshot-limits';
@@ -355,31 +355,50 @@ function skillSha(value: unknown): string {
 }
 
 function verifySkillTree(response: Record<string, unknown>, expected: string): SkillTreeEntry[] {
-  if (response.sha !== expected || response.truncated !== false ||
-      !Array.isArray(response.tree) || response.tree.length > maximumArchiveEntries)
+  if (
+    response.sha !== expected ||
+    response.truncated !== false ||
+    !Array.isArray(response.tree) ||
+    response.tree.length > maximumArchiveEntries
+  )
     return githubSkillError();
   const seen = new Set<string>();
   const rows: SkillTreeEntry[] = response.tree.map((raw) => {
     const entry = skillObject(raw);
     const { path, mode, type, size } = entry;
-    if (typeof path !== 'string' || !path || /[\/\0]/u.test(path) ||
-        Buffer.byteLength(path) > 1024 || Buffer.from(path).toString('utf8') !== path || seen.has(path))
+    if (
+      typeof path !== 'string' ||
+      !path ||
+      /[/\0]/u.test(path) ||
+      Buffer.byteLength(path) > 1024 ||
+      Buffer.from(path).toString('utf8') !== path ||
+      seen.has(path)
+    )
       return githubSkillError();
     seen.add(path);
-    if (!((mode === '040000' && type === 'tree') ||
-          ((mode === '100644' || mode === '100755' || mode === '120000') && type === 'blob') ||
-          (mode === '160000' && type === 'commit')))
+    if (
+      !(
+        (mode === '040000' && type === 'tree') ||
+        ((mode === '100644' || mode === '100755' || mode === '120000') && type === 'blob') ||
+        (mode === '160000' && type === 'commit')
+      )
+    )
       return githubSkillError();
     if (type === 'blob' && (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0))
       return githubSkillError();
     return { path, mode, type, sha: skillSha(entry.sha), size } as SkillTreeEntry;
   });
-  const key = (entry: SkillTreeEntry) => Buffer.from(entry.path + (entry.type === 'tree' ? '/' : ''));
-  const bytes = Buffer.concat(rows.slice().sort((left, right) => Buffer.compare(key(left), key(right)))
-    .flatMap((entry) => [
-      Buffer.from(`${entry.mode === '040000' ? '40000' : entry.mode} ${entry.path}\0`),
-      Buffer.from(entry.sha, 'hex'),
-    ]));
+  const key = (entry: SkillTreeEntry) =>
+    Buffer.from(entry.path + (entry.type === 'tree' ? '/' : ''));
+  const bytes = Buffer.concat(
+    rows
+      .slice()
+      .sort((left, right) => Buffer.compare(key(left), key(right)))
+      .flatMap((entry) => [
+        Buffer.from(`${entry.mode === '040000' ? '40000' : entry.mode} ${entry.path}\0`),
+        Buffer.from(entry.sha, 'hex'),
+      ]),
+  );
   if (gitObjectSha('tree', bytes) !== expected) return githubSkillError();
   return rows;
 }
@@ -396,7 +415,8 @@ export async function acquireGithubSkillDirectory(
 ): Promise<GithubAgentPlugin> {
   const source = parseGithubSource(repository);
   checkRef(ref);
-  if (typeof directory !== 'string' || Buffer.byteLength(directory) > 400) return githubSkillError();
+  if (typeof directory !== 'string' || Buffer.byteLength(directory) > 400)
+    return githubSkillError();
   const segments = directory ? directory.split('/') : [];
   if (segments.length > 10 || segments.some((item) => !safeSegment(item)))
     return githubSkillError();
@@ -423,9 +443,12 @@ export async function acquireGithubSkillDirectory(
       signal.throwIfAborted();
       throw Error('plugin_github_download_failed');
     }
-    if (response.status === 429 || (response.status === 403 &&
+    if (
+      response.status === 429 ||
+      (response.status === 403 &&
         (response.headers.get('x-ratelimit-remaining') === '0' ||
-         response.headers.has('retry-after')))) {
+          response.headers.has('retry-after')))
+    ) {
       await response.body?.cancel().catch(() => {});
       throw Error('github_skill_rate_limited');
     }
@@ -450,7 +473,8 @@ export async function acquireGithubSkillDirectory(
   const commit = await get(`/git/commits/${revision}`, metadataLimit);
   if (commit.sha !== revision) return githubSkillError();
   let root = skillSha(skillObject(commit.tree).sha);
-  const tree = async (sha: string) => verifySkillTree(await get(`/git/trees/${sha}`, metadataLimit), sha);
+  const tree = async (sha: string) =>
+    verifySkillTree(await get(`/git/trees/${sha}`, metadataLimit), sha);
   for (const segment of segments) {
     const row = (await tree(root)).find((entry) => entry.path === segment);
     if (!row || row.type !== 'tree') return githubSkillError();
@@ -469,8 +493,11 @@ export async function acquireGithubSkillDirectory(
         if (entry.mode !== '100644' && entry.mode !== '100755') return githubSkillError();
         const expectedSize = entry.size!;
         size += expectedSize;
-        if (blobs.length >= skillBlobLimit || size > skillSnapshotLimit ||
-            (path === 'SKILL.md' && expectedSize > documentBytes))
+        if (
+          blobs.length >= skillBlobLimit ||
+          size > skillSnapshotLimit ||
+          (path === 'SKILL.md' && expectedSize > documentBytes)
+        )
           throw Error('github_skill_snapshot_limit');
         blobs.push({ path, sha: entry.sha, size: expectedSize });
       }
@@ -482,12 +509,21 @@ export async function acquireGithubSkillDirectory(
   // Sequential physical reads avoid fan-out on the unauthenticated GitHub API.
   for (const entry of blobs) {
     const blob = await get(`/git/blobs/${entry.sha}`, Math.ceil(entry.size / 3) * 5 + 8192);
-    if (blob.sha !== entry.sha || blob.size !== entry.size || blob.encoding !== 'base64' ||
-        typeof blob.content !== 'string') return githubSkillError();
+    if (
+      blob.sha !== entry.sha ||
+      blob.size !== entry.size ||
+      blob.encoding !== 'base64' ||
+      typeof blob.content !== 'string'
+    )
+      return githubSkillError();
     const content = blob.content.replace(/\r?\n/g, '');
     const bytes = Buffer.from(content, 'base64');
-    if (bytes.byteLength !== entry.size || bytes.toString('base64') !== content ||
-        gitObjectSha('blob', bytes) !== entry.sha) return githubSkillError();
+    if (
+      bytes.byteLength !== entry.size ||
+      bytes.toString('base64') !== content ||
+      gitObjectSha('blob', bytes) !== entry.sha
+    )
+      return githubSkillError();
     files.set(directory ? directory + '/' + entry.path : entry.path, bytes);
   }
   signal.throwIfAborted();

@@ -126,6 +126,7 @@ import { readNativeInteractionAttachment } from './native-interaction-attachment
 import { NativeInteractionHistory } from './native-interaction-history';
 import { NativeJobOutputPanel } from './native-job-output-panel';
 import { submitLocalOfficeRequest } from './native-local-request-submit';
+import { nativeMcpRegistrationQuestionCopy } from './native-mcp-registration-question';
 import { humanReadableOperationError, NativeToast } from './native-message';
 import { NativeMessageText } from './native-message-text';
 import { createNativeModelInputPort } from './native-model-input';
@@ -207,7 +208,6 @@ import { outputDraftLabel, outputDraftUri } from './output-files-bridge';
 import { promptTextForSend } from './prompt-text';
 import { cleanupNativeTrajectoryCaches } from './trajectory-bridge';
 import { useNativePermissionChange } from './use-native-permission-change';
-import { nativeMcpRegistrationQuestionCopy } from './native-mcp-registration-question';
 import type { NativeWorkspaceGitStatus } from './workspace-changes-bridge';
 
 const imageScope = (storeId: string | undefined, sessionId: string) =>

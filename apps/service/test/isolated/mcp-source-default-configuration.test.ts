@@ -15,8 +15,8 @@ import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { Json } from '@kite-ai/agent/extensions';
 import { mcpSourceConnectionJobId } from '@kite-ai/agent/mcp';
-import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { selectProfile } from '@kite-ai/agent/profile';
+import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import {
   createClient,

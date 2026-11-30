@@ -81,9 +81,12 @@ import {
   createSummaryCompressor,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
 } from './compression-configuration';
-import { conversationSkillToolId, createConversationSkillRegistration } from './conversation-skill-registration';
 import { defaultConfiguration, ordinaryHostConfigurationDefaults } from './configuration-defaults';
 import { createConfigurationManagement } from './configuration-management';
+import {
+  conversationSkillToolId,
+  createConversationSkillRegistration,
+} from './conversation-skill-registration';
 import type { DesktopBrowserEndpoint } from './desktop-browser';
 import { createDefaultFileCheckpointConfiguration } from './file-checkpoint-configuration';
 import { readHostState } from './host-read';
@@ -93,8 +96,8 @@ import { createMcpConfiguration } from './mcp-configuration';
 import { createMcpManagement } from './mcp-management';
 import {
   createMcpSourceConfiguration,
-  mcpSourceRegistrationToolId,
   type McpSourceConfigurationOptions,
+  mcpSourceRegistrationToolId,
 } from './mcp-source-configuration';
 import { parseModelPreset } from './model-options';
 import {
@@ -115,6 +118,7 @@ import {
   readBusinessRunInputs,
   readPlanningIntent,
 } from './planning-configuration';
+import { acquireRemoteSkillDocument } from './remote-skill-document';
 import {
   assertCompressionModelPreference,
   compressionModelPreference,
@@ -131,7 +135,6 @@ import {
   createWebFetchConfiguration,
   type WebFetchConfigurationOptions,
 } from './web-fetch-configuration';
-import { acquireRemoteSkillDocument } from './remote-skill-document';
 import { resolveWebTransport } from './web-fetch-proxy';
 import { createSearchBindings } from './web-search-bindings';
 import {
@@ -637,35 +640,60 @@ export function createDefaultProcessConfiguration(options: {
           const runtime = policyRuntime;
           if (!runtime || !context.runId) return [];
           const tool = await runtime.getExecution(context.executionId);
-          if (!tool || tool.kind !== 'tool' || tool.sessionId !== context.sessionId ||
-              tool.runId !== context.runId || tool.definitionId !== conversationSkillToolId)
+          if (
+            !tool ||
+            tool.kind !== 'tool' ||
+            tool.sessionId !== context.sessionId ||
+            tool.runId !== context.runId ||
+            tool.definitionId !== conversationSkillToolId
+          )
             return [];
           const source = tool.decisionSource;
-          if (!source || typeof source !== 'object' || Array.isArray(source) ||
-              source.kind !== 'model_decision' || typeof source.modelExecutionId !== 'string')
+          if (
+            !source ||
+            typeof source !== 'object' ||
+            Array.isArray(source) ||
+            source.kind !== 'model_decision' ||
+            typeof source.modelExecutionId !== 'string'
+          )
             return [];
           const command = await runtime.getCommand(tool.originCommandId);
           const model = await runtime.getExecution(source.modelExecutionId);
-          if (!command || !model || model.kind !== 'model' || model.status !== 'succeeded' ||
-              model.originCommandId !== command.id || command.originStoreId !== tool.originStoreId ||
-              command.sessionId !== tool.sessionId || model.originStoreId !== tool.originStoreId ||
-              model.sessionId !== tool.sessionId || model.runId !== tool.runId)
+          if (
+            !command ||
+            !model ||
+            model.kind !== 'model' ||
+            model.status !== 'succeeded' ||
+            model.originCommandId !== command.id ||
+            command.originStoreId !== tool.originStoreId ||
+            command.sessionId !== tool.sessionId ||
+            model.originStoreId !== tool.originStoreId ||
+            model.sessionId !== tool.sessionId ||
+            model.runId !== tool.runId
+          )
             return [];
           const snapshot = await runtime.readModelInput({
-            expectedStoreId: tool.originStoreId, sessionId: tool.sessionId, subjectId: command.subjectId,
-            executionId: model.id, signal: context.signal,
+            expectedStoreId: tool.originStoreId,
+            sessionId: tool.sessionId,
+            subjectId: command.subjectId,
+            executionId: model.id,
+            signal: context.signal,
           });
           if (snapshot.confirmation !== 'succeeded' || snapshot.runId !== tool.runId) return [];
           const selected = new Set(snapshot.metadata.assembly?.tools.map(({ id }) => id) ?? []);
-          return [...new Set([
-            ...(options.allowedToolCapabilities ?? []),
-            ...(browser.structuredAvailable ? ['browser.execute'] : []),
-          ])].filter((id) => selected.has(id));
+          return [
+            ...new Set([
+              ...(options.allowedToolCapabilities ?? []),
+              ...(browser.structuredAvailable ? ['browser.execute'] : []),
+            ]),
+          ].filter((id) => selected.has(id));
         },
         async remote(url, binding, scoped) {
           const explicit = options.webFetch?.network;
-          if (options.webFetch?.unavailableReason) throw new WebFetchError(options.webFetch.unavailableReason);
-          const transport = explicit ?? await resolveWebTransport(userConfiguration.read().value.webFetch);
+          if (options.webFetch?.unavailableReason)
+            throw new WebFetchError(options.webFetch.unavailableReason);
+          const transport =
+            explicit ?? (await resolveWebTransport(userConfiguration.read().value.webFetch));
           if ('unavailableReason' in transport && typeof transport.unavailableReason === 'string')
             throw new WebFetchError(transport.unavailableReason);
           return acquireRemoteSkillDocument(url, binding, {
@@ -675,7 +703,10 @@ export function createDefaultProcessConfiguration(options: {
               const owner = await scoped.admitHop(hop, request);
               if (!owner.allowed || !explicit) return owner;
               const host = await explicit.admitHop(hop, request);
-              return { allowed: host.allowed === true && !!host.revision, revision: owner.revision };
+              return {
+                allowed: host.allowed === true && !!host.revision,
+                revision: owner.revision,
+              };
             },
           });
         },
@@ -1414,11 +1445,16 @@ export function createDefaultProcessConfiguration(options: {
             toolIds.push(id);
       }
       if (
-        conversationSkillRegistration && !selection?.toolIds && !requirePlan &&
+        conversationSkillRegistration &&
+        !selection?.toolIds &&
+        !requirePlan &&
         !selection?.readOnlyTask &&
-        !effective.tools?.some((tool) => tool.id === conversationSkillToolId && tool.enabled === false) &&
+        !effective.tools?.some(
+          (tool) => tool.id === conversationSkillToolId && tool.enabled === false,
+        ) &&
         !toolIds.includes(conversationSkillToolId)
-      ) toolIds.push(conversationSkillToolId);
+      )
+        toolIds.push(conversationSkillToolId);
       const selectedMcp = mcp.select(
         effective.mcp?.filter(
           (server) =>

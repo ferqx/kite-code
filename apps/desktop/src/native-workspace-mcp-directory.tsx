@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { NativeSettingsRequestPort } from './native-bridge';
 import type { NativeWorkspaceMcpDirectory, NativeWorkspaceMcpRequest } from './mcp-bridge';
+import type { NativeSettingsRequestPort } from './native-bridge';
 
 const labels = {
   configured: '已配置',
