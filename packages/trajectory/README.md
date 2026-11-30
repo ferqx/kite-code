@@ -20,6 +20,8 @@ Decimal64 是不超过 `9223372036854775807` 的规范非负十进制字符串�
 
 ## 读取与材料
 
+[文件类型识别](src/file-preview-format.ts)从已提供的有限字节提取交付展示提示，供列表和预览共用。读取权限、快照完整性和渲染安全由各自宿主校验。
+
 `TrajectorySnapshot` 只描述准确来源、scope、filter、固定 upper、格式与历史覆盖。`TrajectoryReadRequest`／`TrajectoryPage` 定义无状态且每页独立授权的读取。`verifyTrajectoryPage` 核对范围、顺序和扫描推进；筛选后为空的页仍可前进。全 Store 顺序稀疏是正常过滤结果。`exhausted` 只说明扫描到 upper，不证明历史完整或执行完成；通知 replay floor 不进入历史读取协议。
 
 公共 Evidence ref 是 opaque 且带准确版本，并区分 available／partial／truncated／missing／unavailable／redacted／empty。私有 owner binding 决定原历史材料。只有分片 Evidence 读取持有 lease；open、read、close 使用同源 DTO，descriptor／chunk 绑定授权 epoch、policy revision、转换后视图长度及 digest，不公开源 hash 或私有路径。本协议包不读取材料，也不授予访问权。

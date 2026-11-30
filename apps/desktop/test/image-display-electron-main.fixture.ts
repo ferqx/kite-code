@@ -91,7 +91,7 @@ void app.whenReady().then(async () => {
                 return {
                   name: basename(path),
                   size: String((await stat(path)).size),
-                  mediaType: 'application/octet-stream',
+                  mediaType: path.endsWith('.jpg') ? 'image/jpeg' : 'application/octet-stream',
                 };
               },
         });

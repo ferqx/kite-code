@@ -2,12 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type BigIntStats, constants, statSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
-import { nativeImageDisplaySourceByteLimit } from '../src/native-image-display-bridge';
-import { imageDisplaySignature, imageDisplaySignatureBytes } from './image-display-format';
+import { filePreviewHeaderBytes, filePreviewHeaderType } from '@kite-ai/trajectory';
+import {
+  isNativeImageDisplayMediaType,
+  nativeImageDisplaySourceByteLimit,
+} from '../src/native-image-display-bridge';
 
-const localImage = (path: string) => /\.(png|jpe?g|webp|gif)$/i.test(path);
-const sourceBudget = (path: string) =>
-  localImage(path) ? nativeImageDisplaySourceByteLimit : 64 * 1024 * 1024;
+const localPreviewSourceLimit = 64 * 1024 * 1024;
 
 type Identity = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint };
 const identity = (value: Identity) =>
@@ -17,17 +18,25 @@ type Authorize = (consume: (path: string) => Promise<void>) => Promise<void>;
 export class LocalFilePreview {
   readonly id = randomUUID();
   readonly name: string;
+  readonly mediaType: string;
   private released = false;
   private readonly path: string;
   private readonly baseline: string;
   private readonly authorize: Authorize;
   private readonly scope: () => void;
-  private constructor(path: string, baseline: string, authorize: Authorize, scope: () => void) {
+  private constructor(
+    path: string,
+    baseline: string,
+    mediaType: string,
+    authorize: Authorize,
+    scope: () => void,
+  ) {
     this.path = path;
     this.baseline = baseline;
     this.authorize = authorize;
     this.scope = scope;
     this.name = basename(path);
+    this.mediaType = mediaType;
   }
   async verifyAccess() {
     this.check();
@@ -64,10 +73,27 @@ export class LocalFilePreview {
     let result: LocalFilePreview | undefined;
     await authorize(async (path) => {
       scope();
-      const file = statSync(path, { bigint: true });
-      if (!file.isFile() || file.size > BigInt(sourceBudget(path)))
-        throw Error('local_preview_unavailable');
-      result = new LocalFilePreview(path, identity(file), authorize, scope);
+      const handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        const file = await handle.stat({ bigint: true });
+        if (!file.isFile() || file.size > BigInt(nativeImageDisplaySourceByteLimit))
+          throw Error('local_preview_unavailable');
+        const header = Buffer.alloc(filePreviewHeaderBytes);
+        const { bytesRead } = await handle.read(header, 0, header.length, 0);
+        const mediaType =
+          filePreviewHeaderType(header.subarray(0, bytesRead)) ?? 'application/octet-stream';
+        if (
+          !isNativeImageDisplayMediaType(mediaType) &&
+          file.size > BigInt(localPreviewSourceLimit)
+        )
+          throw Error('local_preview_unavailable');
+        result = new LocalFilePreview(path, identity(file), mediaType, authorize, scope);
+      } finally {
+        await handle.close();
+      }
     });
     if (!result) throw Error('local_preview_unavailable');
     result.check();
@@ -98,7 +124,7 @@ export class LocalFilePreview {
         const size = Number((await file.stat({ bigint: true })).size);
         // Whole-buffer consumers (PDF/reference) keep their original budget. Images
         // use the streaming materialize path and do not allocate the source in Main.
-        if (size > 64 * 1024 * 1024) throw Error('local_preview_unavailable');
+        if (size > localPreviewSourceLimit) throw Error('local_preview_unavailable');
         const buffer = Buffer.alloc(size + 1);
         let offset = 0;
         while (offset < buffer.length) {
@@ -109,7 +135,7 @@ export class LocalFilePreview {
         if (offset !== size) throw Error('local_preview_changed');
         bytes = buffer.subarray(0, size);
         if (
-          bytes.length > 64 * 1024 * 1024 ||
+          bytes.length > localPreviewSourceLimit ||
           identity(await file.stat({ bigint: true })) !== this.baseline
         )
           throw Error('local_preview_changed');
@@ -133,7 +159,7 @@ export class LocalFilePreview {
     this.check();
     signal?.throwIfAborted();
     let created = false;
-    let result: { size: number; sourceHash: string; mediaType: string } | undefined;
+    let result: { size: number; sourceHash: string } | undefined;
     try {
       await this.authorize(async (path) => {
         this.check();
@@ -142,22 +168,18 @@ export class LocalFilePreview {
         const source = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
         try {
           const stat = await source.stat({ bigint: true });
-          if (identity(stat) !== this.baseline || stat.size > BigInt(sourceBudget(path)))
-            throw Error('local_preview_changed');
+          if (identity(stat) !== this.baseline) throw Error('local_preview_changed');
           const destinationFile = await open(destination, 'wx', 0o600);
           created = true;
           try {
             const hash = createHash('sha256');
             const buffer = Buffer.alloc(64 * 1024);
-            const header = localImage(path) ? Buffer.alloc(imageDisplaySignatureBytes) : undefined;
             let offset = 0;
             while (true) {
               signal?.throwIfAborted();
               this.check();
               const { bytesRead } = await source.read(buffer, 0, buffer.length, offset);
               if (!bytesRead) break;
-              if (header && offset < header.length)
-                buffer.copy(header, offset, 0, Math.min(bytesRead, header.length - offset));
               offset += bytesRead;
               if (offset > Number(stat.size)) throw Error('local_preview_changed');
               const chunk = buffer.subarray(0, bytesRead);
@@ -175,11 +197,9 @@ export class LocalFilePreview {
               identity(await source.stat({ bigint: true })) !== this.baseline
             )
               throw Error('local_preview_changed');
-            const format = header && imageDisplaySignature(header.subarray(0, offset));
             result = {
               size: offset,
               sourceHash: hash.digest('hex'),
-              mediaType: format ? `image/${format}` : this.mediaType,
             };
           } finally {
             await destinationFile.close();
@@ -197,16 +217,13 @@ export class LocalFilePreview {
       return {
         name: this.name,
         size: String(result.size),
-        mediaType: result.mediaType,
+        mediaType: this.mediaType,
         sourceHash: result.sourceHash,
       };
     } catch (error) {
       if (created) await rm(destination, { force: true });
       throw error;
     }
-  }
-  get mediaType() {
-    return /\.pdf$/i.test(this.name) ? 'application/pdf' : 'application/octet-stream';
   }
   release() {
     this.released = true;

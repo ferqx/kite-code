@@ -2,17 +2,6 @@ import type { NativeImageDisplayEdge } from '../src/native-image-display-bridge'
 import { imageDisplayToolbarHeight, imageDisplayViewportScript } from './image-display-viewport';
 import { isolatedPreviewChromeCss } from './isolated-preview-chrome';
 
-/** Classification is presentation only; the decoder verifies the actual source format. */
-export function imageDisplayMediaType(name: string, declared: string) {
-  if (/^image\/(png|jpeg|webp|gif)$/.test(declared))
-    return declared as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
-  const extension = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase();
-  const value = extension === 'jpg' || extension === 'jpeg' ? 'jpeg' : extension;
-  if (!value || !['png', 'jpeg', 'webp', 'gif'].includes(value))
-    throw Error('preview_format_unavailable');
-  return `image/${value}` as 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
-}
-
 export function imageDisplayReadingEdge(
   bounds: { width: number; height: number },
   scaleFactor: number,

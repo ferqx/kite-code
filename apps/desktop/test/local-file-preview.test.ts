@@ -150,8 +150,9 @@ test('Main-only original reference verifies source hash and never creates output
 
 test('large image snapshots stream beyond the old local limit without granting other files that budget', async () =>
   fixture(async (root) => {
-    const path = join(root, 'large.PNG');
+    const path = join(root, 'large.unrecognized');
     const file = await open(path, 'wx');
+    await file.write(Buffer.from('89504e470d0a1a0a', 'hex'));
     await file.truncate(65 * 1024 * 1024);
     await file.close();
     const handle = await LocalFilePreview.create(
@@ -171,8 +172,10 @@ test('large image snapshots stream beyond the old local limit without granting o
     expect(await hashFile(output)).toBe(await hashFile(path));
     expect(result.sourceHash).toBe(await hashFile(path));
     await expect(handle.read()).rejects.toThrow('local_preview_unavailable');
-    const textPath = join(root, 'large.txt');
-    await rename(path, textPath);
+    const textPath = join(root, 'large.png');
+    const text = await open(textPath, 'wx');
+    await text.truncate(65 * 1024 * 1024);
+    await text.close();
     await expect(
       LocalFilePreview.create(
         async (consume) => consume(textPath),

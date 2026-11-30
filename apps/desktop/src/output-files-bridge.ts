@@ -247,8 +247,9 @@ export type NativeOutputResult =
   | { kind: 'outputs.info'; file: OutputFileSummary }
   | { kind: 'outputs.page'; page: OutputFilesPage }
   | { kind: 'outputs.saved'; cancelled: boolean }
-  | { kind: 'outputs.preview'; status: 'ready' | 'unavailable' }
-  | { kind: 'outputs.preview'; status: 'frame'; url: string };
+  | { kind: 'outputs.preview'; status: 'ready'; mediaType?: string }
+  | { kind: 'outputs.preview'; status: 'unavailable' }
+  | { kind: 'outputs.preview'; status: 'frame'; url: string; mediaType?: string };
 export function isOutputFileTarget(value: unknown): value is OutputFileTarget {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;

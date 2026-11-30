@@ -8,8 +8,6 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return value >>> 0;
 });
 
-export const imageDisplaySignatureBytes = 12;
-
 export function imageDisplaySignature(data: Buffer): 'png' | 'jpeg' | 'webp' | 'gif' | undefined {
   if (data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png';
   if (data[0] === 255 && data[1] === 216) return 'jpeg';

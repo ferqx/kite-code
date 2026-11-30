@@ -47,6 +47,8 @@ Native 只读 `GET /v1/sessions/:id/execution-root` 复用同一解析器，核�
 
 ## 会话持久文件
 
+交付文件列表在现有来源准入后报告可确定的实际类型，供客户端显示。PDF 页渲染读取准确归档引用后以实际 PDF 文件头准入，再执行原解析与渲染。单文件解析和下载继续使用原归档引用。 [识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取) · [HTTP 回归](test/isolated/output-files.test.ts)
+
 `input_files` 能力通过现有受认证 Session 路由提供流式二进制上传、稳定导入查询与释放；参数与响应进入同源 schema／生成 SDK。上传上限 256 MiB，完整 SHA／size 核验后才返回准确原件引用，正式输入绑定仍由原 Command 事务负责。缺失能力不伪装为上传成功，旧 URI 输入继续保持原含义。
 
 默认 Files 装配依次组合工作区检查点、只读输入、Plan owner 协调与会话输出；请求分类和 execute 使用同一准确目标 revision，不放开整个 Profile。`read_file` 限于源码与工程文本。PDF 和其他文档通过受管 Shell 处理，上传文档使用已准备的工作区副本。PDF 页图在 `view_images` 显式读取时通过原 Artifact 和 Runtime 交接。 [Files](../../packages/agent/src/tools/files/README.md) · [文档助手](../../packages/agent/src/tools/documents/README.md) · [默认宿主联验](test/isolated/planning-configuration.test.ts)

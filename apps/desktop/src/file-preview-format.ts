@@ -1,11 +1,29 @@
+import { officeKindFromMediaType, pdfPreviewMediaType } from '@kite-ai/trajectory';
+
+export function previewOfficeKind(name: string, mediaType = '') {
+  const known = officeKindFromMediaType(mediaType);
+  if (known) return known;
+  if (mediaType === pdfPreviewMediaType) return 'pdf';
+  if (mediaType && mediaType !== 'application/octet-stream') return undefined;
+  if (/\.docx$/i.test(name)) return 'word';
+  if (/\.xlsx$/i.test(name)) return 'excel';
+  if (/\.pptx$/i.test(name)) return 'powerpoint';
+  if (/\.pdf$/i.test(name)) return 'pdf';
+  return undefined;
+}
+
 /** Classification selects a presentation, never grants access to the underlying file. */
 export function filePreviewFormat(name: string, mediaType = '') {
   const extension = /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCase();
-  if (extension && ['docx', 'xlsx', 'pptx'].includes(extension)) return 'office';
-  if (extension === 'pdf' || mediaType === 'application/pdf') return 'pdf';
-  if (extension && ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return 'image';
+  const office = previewOfficeKind(name, mediaType);
+  if (office) return office === 'pdf' ? 'pdf' : 'office';
   if (/^image\/(png|jpeg|webp|gif)$/.test(mediaType)) return 'image';
-  if (extension && ['md', 'markdown'].includes(extension)) return 'markdown';
+  if (mediaType === 'text/markdown') return 'markdown';
+  if (mediaType === 'application/json') return 'code';
+  if (!mediaType || mediaType === 'application/octet-stream') {
+    if (extension && ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) return 'image';
+    if (extension && ['md', 'markdown'].includes(extension)) return 'markdown';
+  }
   if (
     extension &&
     [

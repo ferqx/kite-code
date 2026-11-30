@@ -1,3 +1,5 @@
+import { previewZipDirectory } from '@kite-ai/trajectory';
+
 const expandedOfficeLimit = 256 * 1024 * 1024;
 const zipChunk = 16 * 1024;
 const invalidArchive = () => Error('preview_office_archive_invalid');
@@ -40,26 +42,10 @@ export async function assertOfficeDeflate(data: Uint8Array<ArrayBuffer>, expecte
 /** Admit one ordinary ZIP directory and verify its actual expansion before rendering. */
 export async function assertOfficeArchive(bytes: ArrayBuffer) {
   const view = new DataView(bytes);
-  const floor = Math.max(0, view.byteLength - 22 - 65535);
-  // Use the final signature, as the downstream ZIP readers do. Reject an ambiguous footer.
-  let end = view.byteLength - 4;
-  while (end >= floor && view.getUint32(end, true) !== 0x06054b50) end--;
-  if (
-    end < floor ||
-    end + 22 > view.byteLength ||
-    end + 22 + view.getUint16(end + 20, true) !== view.byteLength ||
-    view.getUint32(end + 4, true) !== 0
-  )
-    throw invalidArchive();
-  const count = view.getUint16(end + 10, true);
-  const directory = view.getUint32(end + 16, true);
-  if (
-    !count ||
-    count > 20000 ||
-    count !== view.getUint16(end + 8, true) ||
-    directory + view.getUint32(end + 12, true) !== end
-  )
-    throw invalidArchive();
+  const layout = previewZipDirectory(new Uint8Array(bytes));
+  if (!layout) throw invalidArchive();
+  const { count, offset: directory, size } = layout;
+  const end = directory + size;
   const deflated: { start: number; size: number; expanded: number }[] = [];
   let offset = directory;
   let expanded = 0;

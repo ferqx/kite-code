@@ -23,7 +23,9 @@ import {
   removeRuntimeTempAsync,
 } from '../../../../packages/agent/src/jobs/launch-identity';
 import { prepareShellOutputCollection } from '../../../../packages/agent/src/jobs/output-collection';
+import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { startService } from '../../src';
+import { createOutputPreviews } from '../../src/output-previews';
 
 test(
   'real HTTP output stream and input preparation preserve exact source and edited work after ACK',
@@ -37,7 +39,42 @@ test(
   30000,
 );
 
-async function verifyOutputFiles(rejectPreparation: boolean) {
+test(
+  'lists JPEG-named PNG output as PNG while retaining the original artifact reference and bytes',
+  () =>
+    verifyOutputFiles(false, {
+      name: '证件照.jpg',
+      bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1eIAAAAASUVORK5CYII=',
+        'base64',
+      ),
+      storedType: 'image/jpeg',
+      displayType: 'image/png',
+    }),
+  30000,
+);
+
+test(
+  'lists and renders a PDF delivered without a PDF extension',
+  () =>
+    verifyOutputFiles(false, {
+      name: '合同.txt',
+      bytes: Buffer.from(simplePdf()),
+      storedType: 'text/plain',
+      displayType: 'application/pdf',
+    }),
+  30000,
+);
+
+async function verifyOutputFiles(
+  rejectPreparation: boolean,
+  source = {
+    name: '报告.txt',
+    bytes: Buffer.from('original report'),
+    storedType: 'text/plain',
+    displayType: 'text/plain',
+  },
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-office-http-')));
   const profile = { dataRoot: join(root, 'profile'), profile: 'test' },
     store = await openSqliteStore(profile),
@@ -111,7 +148,7 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
         name: 'exec_command',
         id: 'create',
         arguments: JSON.stringify({
-          cmd: 'await Bun.write(process.env.KITE_OUTPUT_DIR + "/报告.txt", "original report")',
+          cmd: `await Bun.write(process.env.KITE_OUTPUT_DIR + ${JSON.stringify(`/${source.name}`)}, Buffer.from(${JSON.stringify(source.bytes.toString('base64'))}, 'base64'))`,
         }),
       },
       { ...finish, reason: 'tool_calls' },
@@ -143,6 +180,7 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
   });
   const service = await startService({
     runtime,
+    outputPreviews: createOutputPreviews(runtime, paths.profilePath, 'owner'),
     profile: {
       dataRoot: profile.dataRoot,
       name: profile.profile,
@@ -219,6 +257,7 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
     }
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
+    expect(target.mediaType).toBe(source.displayType);
     expect(target.pathKey).toBeUndefined();
     expect(target.contentHash).toBeUndefined();
     const withPathKeys = await client.queryOutputFiles({
@@ -226,11 +265,18 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
       includePathKey: true,
     });
     const pathKey = createHash('sha256')
-      .update(JSON.stringify([storeId, 's', 'collection', '报告.txt']))
+      .update(JSON.stringify([storeId, 's', 'collection', source.name]))
       .digest('hex');
     expect(withPathKeys.items).toEqual([{ ...target, pathKey }]);
     const resolved = await client.resolveOutputFile(target);
-    expect(resolved.summary.name).toBe('报告.txt');
+    expect(resolved.summary.name).toBe(source.name);
+    expect(resolved.summary.mediaType).toBe(source.storedType);
+    expect(resolved.reference.mediaType).toBe(source.storedType);
+    if (source.displayType === 'application/pdf') {
+      const page = await client.renderOutputPdfPage(target, { page: 1 });
+      expect(page).toMatchObject({ page: 1, totalPages: 1, mediaType: 'image/png' });
+      expect(page.textLayer?.items.map((item) => item.text).join(' ')).toContain('Hello PDF');
+    }
     const withContentHashes = await client.queryOutputFiles({
       scope: { storeId, sessionId: 's' },
       includeContentHash: true,
@@ -279,7 +325,7 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
     });
     expect(working?.state).toBe('ready');
     const workingPath = join(root, working!.workingRelativePath);
-    expect(await readFile(workingPath, 'utf8')).toBe('original report');
+    expect(await readFile(workingPath)).toEqual(source.bytes);
     await client.startRun('s', {
       expectedStoreId: storeId,
       commandId: 'edit',
@@ -300,7 +346,7 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
       refId: resolved.reference.id,
       scope: resolved.reference.scope,
     });
-    expect(new TextDecoder().decode(original.content)).toBe('original report');
+    expect(Buffer.from(original.content)).toEqual(source.bytes);
     const mismatched = { ...target, sessionId: 'other' };
     let denied: unknown;
     try {

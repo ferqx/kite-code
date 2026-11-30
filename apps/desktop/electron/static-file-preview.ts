@@ -105,21 +105,4 @@ th{font-weight:600}
 hr{border:0;border-block-start:1px solid var(--office-border)}
 </style></head><body class="${kind}">${body}</body></html>`;
 }
-export function previewUtf8(bytes: Uint8Array): string | undefined {
-  try {
-    const encoding =
-      bytes[0] === 0xff && bytes[1] === 0xfe
-        ? 'utf-16le'
-        : bytes[0] === 0xfe && bytes[1] === 0xff
-          ? 'utf-16be'
-          : 'utf-8';
-    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-    for (let index = 0; index < text.length; index++) {
-      const code = text.charCodeAt(index);
-      if (code < 32 && code !== 9 && code !== 10 && code !== 13) return undefined;
-    }
-    return text;
-  } catch {
-    return undefined;
-  }
-}
+export { previewUtf8 } from '@kite-ai/trajectory';

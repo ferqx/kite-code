@@ -1,10 +1,6 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import {
-  imageDisplayDocument,
-  imageDisplayMediaType,
-  imageDisplayReadingEdge,
-} from '../electron/image-display-document';
+import { imageDisplayDocument, imageDisplayReadingEdge } from '../electron/image-display-document';
 import { imageDisplayViewportScript } from '../electron/image-display-viewport';
 import { validateImageZoom } from '../src/image-zoom';
 
@@ -29,21 +25,10 @@ test('image document references only derivative resource and labels animation fi
   ).not.toContain('首帧');
 });
 
-test('file preview chooses bounded reading tiers and four-format MIME only', () => {
+test('file preview chooses bounded reading tiers', () => {
   expect(imageDisplayReadingEdge({ width: 600, height: 800 }, 1)).toBe(1024);
   expect(imageDisplayReadingEdge({ width: 600, height: 800 }, 2)).toBe(2048);
   expect(imageDisplayReadingEdge({ width: 2000, height: 800 }, 3)).toBe(4096);
-  for (const [name, mime] of [
-    ['x.JPG', 'image/jpeg'],
-    ['x.png', 'image/png'],
-    ['x.webp', 'image/webp'],
-    ['x.gif', 'image/gif'],
-  ] as const)
-    expect(imageDisplayMediaType(name, 'application/octet-stream')).toBe(mime);
-  expect(imageDisplayMediaType('x.png', 'image/jpeg')).toBe('image/jpeg');
-  expect(() => imageDisplayMediaType('x.svg', 'image/svg+xml')).toThrow(
-    'preview_format_unavailable',
-  );
 });
 
 test('compact image zoom preserves fit, original, presets and bounded relative zoom for panoramas', () => {

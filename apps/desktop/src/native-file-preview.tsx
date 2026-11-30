@@ -1,7 +1,7 @@
 import type { OutputFileTarget } from '@kite-ai/client';
 import type { OutputFileSummary } from '@kite-ai/ui/desktop';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { filePreviewFormat } from './file-preview-format';
+import { filePreviewFormat, previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
 import {
   type FilePreviewState,
@@ -44,19 +44,19 @@ function FilePreview(props: Props) {
   const [status, setStatus] = useState<FilePreviewState>('loading');
   const [issue, setIssue] = useState('');
   const [retry, setRetry] = useState(0);
+  const [previewMediaType, setPreviewMediaType] = useState<string>();
 
   const [interaction, setInteraction] = useState<OfficePreviewInteraction>();
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [presentation, setPresentation] = useState(false);
   const onRequestEdit = useRef(props.onRequestEdit);
   onRequestEdit.current = props.onRequestEdit;
-  const isPdf = !!file && (file.mediaType === 'application/pdf' || /\.pdf$/i.test(file.name));
-  const isPpt = !!file && /\.pptx$/i.test(file.name);
-  const isOffice = isPdf || (!!file && /\.(pptx|docx|xlsx)$/i.test(file.name));
+  const mediaType = previewMediaType ?? file?.mediaType;
+  const office = file && previewOfficeKind(file.name, mediaType);
   const selectionReady = status === 'ready' && !interaction?.requestOpen;
   // Only this attempt’s verified output can become a whole-file draft.
   const failedOfficeFile =
-    isOffice &&
+    office &&
     fileRead?.retry === retry &&
     typeof status === 'object' &&
     !status.sourceUnavailable &&
@@ -94,6 +94,7 @@ function FilePreview(props: Props) {
     const { file } = fileRead;
     let cancelled = false;
     setStatus('loading');
+    setPreviewMediaType(undefined);
     setIssue('');
     setInteraction(undefined);
     setPresentation(false);
@@ -109,6 +110,7 @@ function FilePreview(props: Props) {
       };
     };
     let ready = false;
+    let paged = false;
     let previewUnavailable = false;
     const unavailable = (reason?: 'access' | 'interrupted') => {
       if (cancelled) return;
@@ -165,7 +167,7 @@ function FilePreview(props: Props) {
       }
     };
     const read = async () => {
-      if (!ready || reading || cancelled || !isOffice) return;
+      if (!ready || reading || cancelled || !paged) return;
       reading = true;
       try {
         const result = await bridge.request({
@@ -252,12 +254,17 @@ function FilePreview(props: Props) {
       .then(async (result) => {
         if (cancelled || previewUnavailable) return;
         const prepared = !!result && 'kind' in result && result.kind === 'outputs.preview';
+        if (prepared && result.status !== 'unavailable') {
+          const detected = 'mediaType' in result ? result.mediaType : undefined;
+          setPreviewMediaType(detected);
+          paged = !!previewOfficeKind(file.name, detected ?? file.mediaType);
+        }
         if (prepared && result.status === 'frame') await frame.load(result.url);
         if (cancelled || previewUnavailable) return;
         ready = prepared && (result.status === 'ready' || result.status === 'frame');
         setStatus(ready ? 'ready' : filePreviewFailure());
         if (ready) presentation.ready();
-        if (ready && isOffice) {
+        if (ready && paged) {
           await bridge
             .request({
               method: 'outputs.preview.control',
@@ -312,13 +319,13 @@ function FilePreview(props: Props) {
   }
   return (
     <section className="native-file-preview" aria-label={file ? `预览 ${file.name}` : '文件预览'}>
-      {isOffice && file ? (
+      {office && file ? (
         <NativeOfficeToolbar
           name={file.name}
           source={`来源：Run ${file.ownerRunId}`}
-          powerpoint={isPpt}
+          powerpoint={office === 'powerpoint'}
           excel={
-            /\.xlsx$/i.test(file.name)
+            office === 'excel'
               ? {
                   selection: interaction?.selection ?? null,
                   view: interaction?.excelSelection,
@@ -338,7 +345,7 @@ function FilePreview(props: Props) {
         <NativePreviewToolbar
           name={file.name}
           reading={
-            filePreviewFormat(file.name, file.mediaType) === 'image' ? (
+            filePreviewFormat(file.name, mediaType) === 'image' ? (
               <NativeImageZoom
                 bridge={props.bridge}
                 generation={props.generation}

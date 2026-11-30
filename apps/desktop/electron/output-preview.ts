@@ -5,6 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { OutputFileSummary, OutputFileTarget } from '@kite-ai/client';
 import {
+  officeKindFromMediaType,
+  pdfPreviewMediaType,
+  previewUtf8,
+  textPreviewByteLimit,
+  textPreviewMediaType,
+} from '@kite-ai/trajectory';
+import {
   app,
   nativeImage,
   protocol,
@@ -22,7 +29,10 @@ import {
   type NativeBrowserLayout,
   projectNativeBrowserLayout,
 } from '../src/native-content-geometry';
-import type { NativeImageDisplayMediaType } from '../src/native-image-display-bridge';
+import {
+  isNativeImageDisplayMediaType,
+  type NativeImageDisplayMediaType,
+} from '../src/native-image-display-bridge';
 import {
   type NativePreviewLayoutIdentity,
   type NativePreviewLayoutRequest,
@@ -38,11 +48,8 @@ import type {
   OfficeRequestOutcome,
 } from '../src/output-files-bridge';
 import { officeSelectionLabel } from '../src/output-files-bridge';
-import {
-  imageDisplayDocument,
-  imageDisplayMediaType,
-  imageDisplayReadingEdge,
-} from './image-display-document';
+import { officePreviewSourceLimit, previewSnapshotType } from './file-preview-source';
+import { imageDisplayDocument, imageDisplayReadingEdge } from './image-display-document';
 import { createImageDisplayRegionResource } from './image-display-region-resource';
 import { renderImageDisplay } from './image-display-service';
 import { imageDisplayViewportScript } from './image-display-viewport';
@@ -71,12 +78,7 @@ import { officePreviewZoomInstallScript } from './office-preview-zoom';
 import { NativeOfficeRequestView } from './office-request-view';
 import { createPdfPageCache } from './pdf-page-cache';
 import { type PdfTextLayer, pdfPreviewHtml, pdfPreviewInstallScript } from './pdf-preview';
-import {
-  escapePreviewText,
-  markdownPreview,
-  previewDocument,
-  previewUtf8,
-} from './static-file-preview';
+import { escapePreviewText, markdownPreview, previewDocument } from './static-file-preview';
 
 /** Registered before app.ready; never a general filesystem or network scheme. */
 export function registerOutputPreviewScheme() {
@@ -212,13 +214,13 @@ export class NativeOutputPreview {
         active.sourceHash = hash.digest('hex');
       }
       current();
-      const kind = /\.docx$/i.test(file.name)
-        ? 'word'
-        : /\.xlsx$/i.test(file.name)
-          ? 'excel'
-          : /\.pptx$/i.test(file.name)
-            ? 'powerpoint'
-            : undefined;
+      let mediaType: string | undefined = await previewSnapshotType(
+        source,
+        Number(file.size),
+        active.abort.signal,
+      );
+      current();
+      const kind = officeKindFromMediaType(mediaType ?? '');
       active.officeKind = kind;
       const office = kind ? officePreviews[kind] : undefined;
       let files: Resource[], entry: string;
@@ -227,7 +229,8 @@ export class NativeOutputPreview {
         | { mediaType: NativeImageDisplayMediaType; width: number; height: number }
         | undefined;
       if (office) {
-        if (BigInt(file.size) > 128n * 1024n * 1024n) throw Error('preview_office_source_budget');
+        if (BigInt(file.size) > BigInt(officePreviewSourceLimit))
+          throw Error('preview_office_source_budget');
         const html = Buffer.from(
           `<!doctype html><html lang="zh-CN" class="kite-office-preview-document"><meta charset="utf-8"><style>${isolatedOfficeDocumentCss}</style><body><div id="office-preview" data-editable="${Boolean(active.target)}"></div></body></html>`,
         );
@@ -250,7 +253,7 @@ export class NativeOutputPreview {
           },
         ];
         entry = 'index.html';
-      } else if (file.mediaType === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+      } else if (mediaType === pdfPreviewMediaType) {
         if (!input.renderPdfPage) throw Error('preview_pdf_unavailable');
         const render = input.renderPdfPage;
         let textBytes = 0;
@@ -306,21 +309,20 @@ export class NativeOutputPreview {
           });
         }
         entry = 'index.html';
-      } else if (
-        ['markdown', 'text', 'code', 'unknown'].includes(
-          filePreviewFormat(file.name, file.mediaType),
-        )
-      ) {
-        if (BigInt(file.size) > 2n * 1024n * 1024n) throw Error('preview_text_budget');
+      } else if (!mediaType) {
+        if (BigInt(file.size) > BigInt(textPreviewByteLimit)) throw Error('preview_text_budget');
         const text = previewUtf8(await readFile(source));
-        if (text === undefined)
+        if (text === undefined) {
+          const format = filePreviewFormat(file.name, file.mediaType);
           throw Error(
-            filePreviewFormat(file.name, file.mediaType) === 'unknown'
-              ? 'preview_format_unavailable'
-              : 'preview_text_encoding_unavailable',
+            ['markdown', 'text', 'code'].includes(format)
+              ? 'preview_text_encoding_unavailable'
+              : 'preview_format_unavailable',
           );
+        }
+        mediaType = textPreviewMediaType(text, file.name);
         const html = Buffer.from(
-          filePreviewFormat(file.name, file.mediaType) === 'markdown'
+          mediaType === 'text/markdown'
             ? markdownPreview(text)
             : previewDocument(`<pre>${escapePreviewText(text)}</pre>`),
         );
@@ -336,10 +338,10 @@ export class NativeOutputPreview {
           },
         ];
         entry = 'index.html';
-      } else if (filePreviewFormat(file.name, file.mediaType) === 'image') {
+      } else if (isNativeImageDisplayMediaType(mediaType)) {
         const display = await renderImageDisplay({
           source: { path: source },
-          mediaType: imageDisplayMediaType(file.name, file.mediaType),
+          mediaType,
           edge: imageDisplayReadingEdge(
             input.bounds,
             screen.getDisplayMatching(input.window.getBounds()).scaleFactor,
@@ -350,7 +352,7 @@ export class NativeOutputPreview {
         await input.verifyAccess?.();
         current();
         imageSource = {
-          mediaType: imageDisplayMediaType(file.name, file.mediaType),
+          mediaType,
           width: display.sourceWidth,
           height: display.sourceHeight,
         };
@@ -554,7 +556,12 @@ export class NativeOutputPreview {
           await world.evaluate(officePreviewZoomInstallScript());
           current();
         };
-        return { kind: 'outputs.preview' as const, status: 'frame' as const, url: frame.url };
+        return {
+          kind: 'outputs.preview' as const,
+          status: 'frame' as const,
+          url: frame.url,
+          mediaType,
+        };
       }
       const previewSession = session.fromPartition(`kite-output-${randomUUID()}`, { cache: false });
       previewSession.setPermissionRequestHandler((_contents, _permission, callback) =>
@@ -841,7 +848,7 @@ export class NativeOutputPreview {
       current();
       contentReady = true;
       sync();
-      return { kind: 'outputs.preview' as const, status: 'ready' as const };
+      return { kind: 'outputs.preview' as const, status: 'ready' as const, mediaType };
     } catch (error) {
       if (this.active === active) this.close(input.id);
       throw error;

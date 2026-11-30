@@ -1,6 +1,6 @@
 import type { SessionFileTarget } from '@kite-ai/ui/desktop';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { filePreviewFormat } from './file-preview-format';
+import { previewOfficeKind } from './file-preview-format';
 import type { NativeBridge } from './native-bridge';
 import {
   type FilePreviewState,
@@ -29,11 +29,11 @@ export function NativeLocalFilePreview({
   const preview = useRef<string | undefined>(undefined);
   const requestEdit = useRef(onRequestEdit);
   requestEdit.current = onRequestEdit;
-  const pdf = filePreviewFormat(target.name, target.mediaType) === 'pdf';
+  const [previewMediaType, setPreviewMediaType] = useState<string>();
+  const office = previewOfficeKind(target.name, previewMediaType ?? target.mediaType);
   const [issue, setIssue] = useState('');
   const [requestOpen, setRequestOpen] = useState(false);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
-  const paged = ['office', 'pdf'].includes(filePreviewFormat(target.name, target.mediaType));
   const [status, setStatus] = useState<FilePreviewState>('loading');
   const [retry, setRetry] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly reopens the same scoped read handle.
@@ -43,6 +43,8 @@ export function NativeLocalFilePreview({
     let revoked = false;
     let checking = false;
     let ready = false;
+    let paged = false;
+    let pdf = false;
     let reading = false;
     const submitted = new Set<string>();
     const outcomes = new Map<
@@ -87,6 +89,7 @@ export function NativeLocalFilePreview({
       unavailable,
     );
     setStatus('loading');
+    setPreviewMediaType(undefined);
     setRequestOpen(false);
     setZoom('fit');
     setIssue('');
@@ -100,6 +103,18 @@ export function NativeLocalFilePreview({
       })
       .then(async (result) => {
         if (cancelled || revoked) return;
+        if (
+          result &&
+          'kind' in result &&
+          result.kind === 'outputs.preview' &&
+          result.status !== 'unavailable'
+        ) {
+          const detected = 'mediaType' in result ? result.mediaType : undefined;
+          const kind = previewOfficeKind(target.name, detected ?? target.mediaType);
+          setPreviewMediaType(detected);
+          paged = !!kind;
+          pdf = kind === 'pdf';
+        }
         if (
           result &&
           'kind' in result &&
@@ -241,16 +256,16 @@ export function NativeLocalFilePreview({
         .request({ method: 'outputs.preview.close', generation, previewId })
         .catch(() => {});
     };
-  }, [bridge, generation, target.handleId, retry, pdf, paged]);
+  }, [bridge, generation, target.handleId, retry]);
   return (
     <section className="native-file-preview" aria-label={`预览 ${target.name}`}>
-      {paged && (
+      {office && (
         <NativeOfficeToolbar
           name={target.name}
           source={
             target.uploaded
               ? '上传文件，只读预览'
-              : pdf && onRequestEdit
+              : office === 'pdf' && onRequestEdit
                 ? '本地文件，原路径引用'
                 : '本地文件，只读预览'
           }

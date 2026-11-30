@@ -174,6 +174,23 @@ test('file descriptions and icons use the same format, with MIME fallback', asyn
     ['messages.pot', 'text/plain', 'text', '文本文件'],
     ['e.txt', 'application/octet-stream', 'text', '文本文件'],
     ['logo.PNG', 'application/octet-stream', 'image', 'PNG 图片'],
+    ['portrait.jpg', 'image/png', 'image', 'PNG 图片'],
+    ['snapshot.png', 'image/jpeg', 'image', 'JPEG 图片'],
+    ['animation.webp', 'image/gif', 'image', 'GIF 图片'],
+    ['invoice.txt', 'application/pdf', 'pdf', 'PDF 文档'],
+    [
+      'workbook',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'spreadsheet',
+      'Excel 工作簿',
+    ],
+    [
+      'slides.docx',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'presentation',
+      'PPT 演示文稿',
+    ],
+    ['plain.pdf', 'text/plain', 'text', '文本文件'],
     ['diagram.svg', 'application/octet-stream', 'image', 'SVG 矢量图'],
     ['README.md', 'text/plain', 'markdown', 'Markdown 文档'],
     ['configuration.json', 'application/octet-stream', 'code', 'JSON 文件'],
@@ -223,6 +240,9 @@ test('file descriptions and icons use the same format, with MIME fallback', asyn
       'infopath',
       'clipchamp',
       'sharepoint',
+      'pdf',
+      'excel',
+      'powerpoint',
     ]);
   }
   expect(document.querySelectorAll('.output-file-open')).toHaveLength(files.length);

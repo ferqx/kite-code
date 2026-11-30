@@ -51,6 +51,8 @@ for (const [index, format] of ['png', 'jpeg', 'webp', 'gif'].entries()) {
     path,
   });
 }
+const mislabeledPath = join(directory, 'png-named-jpeg.jpg');
+await writeFile(mislabeledPath, await readFile(sources[0]!.path));
 // Compression-free valid PNG crosses both historical32MiB and local64MiB limits.
 const largePath = join(directory, 'large-65MiB.png');
 await sharp({ create: { width: 4200, height: 4100, channels: 4, background: '#638ab1' } })
@@ -79,7 +81,7 @@ await sharp({ create: { width: 40000, height: 2000, channels: 3, background: '#3
   .toFile(widePath);
 const largeSourceHashes = Object.fromEntries(
   await Promise.all(
-    [largePath, highPath, longPath, widePath].map(async (path) => [
+    [mislabeledPath, largePath, highPath, longPath, widePath].map(async (path) => [
       path,
       digest(await readFile(path)),
     ]),
@@ -363,7 +365,14 @@ try {
     await root.evaluate(() => window.imageDisplayFixture.available(true));
   }
   for (const local of [false, true])
-    for (const source of [...sources.map((v) => v.path), largePath, highPath, longPath, widePath]) {
+    for (const source of [
+      mislabeledPath,
+      ...sources.map((v) => v.path),
+      largePath,
+      highPath,
+      longPath,
+      widePath,
+    ]) {
       phase = `${local ? 'local' : 'output'}-${source.split('/').pop()}`;
       await application.evaluate(
         async (_, { source, local, width }) =>
@@ -382,6 +391,11 @@ try {
         text: document.body.textContent,
       }));
       assert.ok(image.width <= 4096 && image.height <= 4096);
+      if (source === mislabeledPath) {
+        const overview = page.locator('#image-overview');
+        assert.equal(await overview.getAttribute('data-source-width'), '1600');
+        assert.equal(await overview.getAttribute('data-source-height'), '1000');
+      }
       assert.ok(image.src.startsWith('kite-preview:'));
       assert.ok(!image.src.includes('/source'));
       await checkpoint(`04-${local ? 'local' : 'output'}-${source.split('/').pop()}`, page);

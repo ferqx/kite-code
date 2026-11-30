@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BaseWindow, WebContentsView } from 'electron';
+import { officePreviewMediaTypes } from '@kite-ai/trajectory';
+import { app, BaseWindow, nativeImage, WebContentsView } from 'electron';
 import type { NativeRootWindow } from '../electron/native-root-window';
 import { NativeOutputPreview, registerOutputPreviewScheme } from '../electron/output-preview';
 
@@ -73,8 +74,8 @@ void app.whenReady().then(async () => {
         await writeFile(path, text);
         return {
           ...target,
-          name: '报告.txt',
-          mediaType: 'text/plain',
+          name: '报告.pdf',
+          mediaType: 'application/pdf',
           size: String(Buffer.byteLength(text)),
           ownerRunId: 'run',
           publishedAt: new Date().toISOString(),
@@ -136,6 +137,13 @@ void app.whenReady().then(async () => {
         : [];
     for (const [index, source] of sources.entries()) {
       const bytes = await readFile(source);
+      const expectedType = source.endsWith('.pdf')
+        ? 'application/pdf'
+        : source.endsWith('.xlsx')
+          ? officePreviewMediaTypes.excel
+          : source.endsWith('.pptx')
+            ? officePreviewMediaTypes.powerpoint
+            : officePreviewMediaTypes.word;
       const request: Parameters<NativeOutputPreview['open']>[0] = {
         id: `office-${index}`,
         generation: 1,
@@ -143,13 +151,21 @@ void app.whenReady().then(async () => {
         bounds: { x: 400, y: 80, width: 580, height: 600 },
         window,
         check() {},
+        async renderPdfPage() {
+          assert.equal(expectedType, 'application/pdf');
+          const image = nativeImage.createFromBitmap(Buffer.alloc(64 * 96 * 4, 255), {
+            width: 64,
+            height: 96,
+          });
+          return { data: image.toPNG().toString('base64'), totalPages: 1 };
+        },
         async materialize(path) {
           await copyFile(source, path);
           return {
             ...target,
             fileId: `office-${index}`,
-            name: source.split('/').at(-1)!,
-            mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            name: `文件-${index}`,
+            mediaType: 'application/octet-stream',
             size: String(bytes.length),
             sourceHash: createHash('sha256').update(bytes).digest('hex'),
             ownerRunId: 'run',
@@ -160,6 +176,7 @@ void app.whenReady().then(async () => {
       const openOffice = async (input: typeof request) => {
         const prepared = await preview.open(input);
         if (prepared.status !== 'frame') throw Error('expected preview frame');
+        assert.equal(prepared.mediaType, expectedType);
         await primary.webContents.executeJavaScript(`new Promise(resolve => {
           const frame = document.createElement('iframe');
           frame.setAttribute('sandbox', 'allow-scripts');

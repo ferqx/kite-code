@@ -5,6 +5,7 @@ export * from './delivery';
 export * from './display';
 export * from './events';
 export * from './evidence';
+export * from './file-preview-format';
 export * from './identity';
 export * from './integrity';
 export * from './presentation';

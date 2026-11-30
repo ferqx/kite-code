@@ -14,7 +14,6 @@ import {
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import { composeBrowserDraft, readBrowserAnnotations } from '../src/browser-annotation-content';
 import type { DesktopEditor } from '../src/file-changes-bridge';
-import { filePreviewFormat } from '../src/file-preview-format';
 import { type ImageZoomControl, validateImageZoom } from '../src/image-zoom';
 import { inputImageCount } from '../src/input-images-bridge';
 import {
@@ -2401,8 +2400,9 @@ export function registerNativeIpc(options: {
         if (confirmed) caller.providerRemovalSummary(request, true);
         value = confirmed ? { kind: 'settings.providers.remove.confirmed' } : null;
       } else if (request.method === 'fileChanges.open' || request.method === 'messageFile.open') {
+        const openInEditor = request.method === 'fileChanges.open' || request.line !== undefined;
         const vscodeExecutable =
-          request.editor === 'vscode' && options.vscodeExecutable
+          openInEditor && request.editor === 'vscode' && options.vscodeExecutable
             ? await options.vscodeExecutable().catch(() => undefined)
             : undefined;
         const perform = async (editor: DesktopEditor, target: string, line?: number) => {
@@ -2423,8 +2423,7 @@ export function registerNativeIpc(options: {
           }
         };
         if (request.method === 'fileChanges.open') await caller.openChangedFile(request, perform);
-        else if (filePreviewFormat(request.path) === 'code')
-          await caller.openMessageFile(request, perform);
+        else if (openInEditor) await caller.openMessageFile(request, perform);
         else {
           const scope = caller.messagePreviewScope(request.generation, request);
           const file = await LocalFilePreview.create(

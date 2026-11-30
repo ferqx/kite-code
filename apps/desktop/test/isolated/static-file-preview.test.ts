@@ -1,4 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { officePreviewMediaTypes, textPreviewMediaType } from '@kite-ai/trajectory';
+import JSZip from 'jszip';
+import { simplePdf } from '../../../../tests/fixtures/pdf';
+import { previewSnapshotType } from '../../electron/file-preview-source';
 import { markdownPreview, previewUtf8 } from '../../electron/static-file-preview';
 import { filePreviewFormat } from '../../src/file-preview-format';
 
@@ -45,5 +52,51 @@ describe('static file preview without document authority', () => {
       expect(filePreviewFormat(name)).toBe('code');
     expect(filePreviewFormat('notes.log')).toBe('text');
     expect(filePreviewFormat('file.bin')).toBe('unknown');
+    expect(textPreviewMediaType('plain paragraph', 'report.pdf')).toBe('text/plain');
+    expect(textPreviewMediaType('# Heading\n\nParagraph', 'notes')).toBe('text/markdown');
+    expect(textPreviewMediaType('{"value":42}', 'notes.pptx')).toBe('application/json');
+  });
+
+  test('finds PDF and the Office document kind from bytes despite missing or misleading suffixes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kite-preview-type-'));
+    const signal = new AbortController().signal;
+    const check = async (name: string, bytes: Uint8Array, mediaType: string) => {
+      const path = join(root, name);
+      await writeFile(path, bytes);
+      expect(await previewSnapshotType(path, bytes.length, signal)).toBe(mediaType);
+    };
+    try {
+      await check('contract.xlsx', Buffer.from(simplePdf()), 'application/pdf');
+      const code = Buffer.from('Example header: %PDF-1.4\n');
+      const textPath = join(root, 'example.pdf');
+      await writeFile(textPath, code);
+      expect(await previewSnapshotType(textPath, code.length, signal)).toBeUndefined();
+      await check(
+        'numbers',
+        await readFile(new URL('../fixtures/officecli/created.xlsx', import.meta.url)),
+        officePreviewMediaTypes.excel,
+      );
+      for (const [part, name, type] of [
+        ['word/document.xml', 'document.pdf', officePreviewMediaTypes.word],
+        ['ppt/presentation.xml', 'slides.docx', officePreviewMediaTypes.powerpoint],
+      ] as const) {
+        const zip = new JSZip()
+          .file('[Content_Types].xml', '<Types/>')
+          .file('_rels/.rels', '<Relationships/>')
+          .file(part, '<sample/>');
+        // Place the central directory start outside the final 64 KiB window.
+        for (let index = 0; index < 1000; index++)
+          zip.file(`metadata/${'0'.repeat(64)}-${index}`, '');
+        await check(name, await zip.generateAsync({ type: 'nodebuffer' }), type);
+      }
+      const zip = new JSZip().file('word/document.xml', 'plain ZIP payload');
+      await check(
+        'archive.docx',
+        await zip.generateAsync({ type: 'nodebuffer' }),
+        'application/zip',
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

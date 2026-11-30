@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentError, type AgentRuntime, type OutputFileTarget } from '@kite-ai/agent';
 import { readCachedPdf } from '@kite-ai/agent/files';
+import { filePreviewHeaderType, pdfPreviewMediaType } from '@kite-ai/trajectory';
 
 /** UI-only page rendering. It resolves the exact delivery before reading, never model tools. */
 export function createOutputPreviews(
@@ -70,7 +71,7 @@ export function createOutputPreviews(
         subjectId,
         target,
       });
-      if (record.mediaType !== 'application/pdf' || BigInt(record.size) > 256n * 1024n * 1024n)
+      if (BigInt(record.size) > 256n * 1024n * 1024n)
         throw new AgentError('output_preview_unsupported');
       const read = await runtime.readArtifact({
         expectedStoreId: target.storeId,
@@ -80,6 +81,8 @@ export function createOutputPreviews(
         scope: record.reference.scope,
         signal,
       });
+      if (filePreviewHeaderType(read.content) !== pdfPreviewMediaType)
+        throw new AgentError('output_preview_unsupported');
       const result = await readCachedPdf(
         read.content,
         { pages: String(page), mode: 'image', textLayer: true },

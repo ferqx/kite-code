@@ -52,7 +52,7 @@ test('native view navigates detached and waits for its installed content and ori
     'addNativeWindowView(input.window, view)',
     'await view.webContents.executeJavaScriptInIsolatedWorld',
     'contentReady = true;',
-    "return { kind: 'outputs.preview' as const, status: 'ready' as const }",
+    "return { kind: 'outputs.preview' as const, status: 'ready' as const, mediaType }",
   ].map((step) => navigation.indexOf(step));
   assert.ok(steps.every((position) => position >= 0));
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i]! > steps[i - 1]!);

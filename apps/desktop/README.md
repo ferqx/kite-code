@@ -90,6 +90,10 @@ Windows 将会话标题、环境信息、标签页及原会话标题区操作合
 
 ## 办公输出文件
 
+历史与新交付的文件卡使用服务提供的可识别类型。Main 从[已核验快照的内容](electron/file-preview-source.ts)选择预览，分别识别 PDF 文件头、OOXML 中央目录、图片签名和可读文本。大 Office 文件按固定缓冲读取目录，确认类型后继续由原沙箱检查完整容器与解压预算。预览返回识别出的类型，工具栏据此显示对应控件。普通本地文件链接进入同一预览路径，带行号的链接沿原编辑器入口定位。 [Office 与文本实窗](test/output-preview-electron.fixture.ts) · [图片实窗](test/image-display-electron-runner.fixture.ts) · [HTTP 文件列表与 PDF](../service/test/isolated/output-files.test.ts)
+
+2026-12-01，macOS arm64／Electron 44.3.0 的隔离窗口核对无后缀 Excel、后缀错误的 Word、PPT 和 PDF，以及伪装成 PDF 的纯文本。逐份打开、检查渲染内容并关闭后切换到下一份。可读文本中的 HTML 标签按字面展示。PDF 实窗核对预览帧，真实 PDF 页图和文本解析由 [HTTP 回归](../service/test/isolated/output-files.test.ts) 验证。
+
 Windows 和 macOS 的会话文件卡共用 Main 的「打开」请求，由系统默认应用接收副本。它沿用「在资源管理器中显示」的独立副本路径，重新核对当前连接、窗口、产物来源和文件身份，完成流式字节校验后将副本交给系统默认应用。仅办公、常见文档和媒体等数据格式可直接从该入口交给系统。失败时清理本次副本，当前会话通过 Toast 反馈。点击文件名仍在 Kite 预览原产物。Windows x64 的隔离 Electron 验证中，一份字节核对一致的合成 PPT 副本由系统默认 PowerPoint 实际打开。
 
 PDF 分页预览收到 `pdf_font_invalid` 时在内容区提示换用嵌入可用字体的版本。已收集文件仍可按原字节另存。

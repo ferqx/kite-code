@@ -36,6 +36,8 @@ Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间
 
 ## 存储与读取
 
+交付列表在原分页和来源校验后按精确 locator 读取归档流。PDF 和图片通过首段识别。至多 2 MiB 的文本与 ZIP 包可在列表读取时完成类型识别，较大的 ZIP 包在实际打开预览时检查目录。来源不可读或列表阶段无法识别时使用原登记类型。单文件解析继续返回原 Artifact 引用与登记类型，预览需重新核完整字节。列表识别覆盖旧归档，无需回填或写入。 [HTTP 回归](../../../../apps/service/test/isolated/output-files.test.ts)
+
 [SQLite owner](../storage/sqlite/output-collection.ts)只使用原 extension_record，按 `collection/<seq20>/<producer>` 与 `delivery/<seq20>/<producer>/<fileId>` 键范围查询。`OutputFileTarget` 持久保留 locator；resolve 为准确点查，不靠文件名、后缀扫描或内存映射授权。公开 summary 不含路径、hash或ArtifactReference，读取事务 revision 为原 lastChangeCursor。
 
 可见集合的 output-index 只保存原 delivery locator，不复制文件正文、不改变 OutputFileTarget、公开分页／revision 或工具版本。delivery、collection 和 Run 状态事实的事务提交前按受影响原 Run 更新索引；collection 晚于 Run 结束、部分交付及明确重试仍更新原轮，不把“轮次结束”当成永久冻结。原文件名、媒体类型、大小及 scope 继续从准确 delivery 读取，权限门禁在索引读取之前执行。派生索引不产生新的业务事件，原事件与索引同时可见。读取原交付和收集变更时，Store 核对原 Session、触发产物的 Execution 和 Run 的本地起始命令序号。三者相符时，公开通知可带原 Run ID 供列表定向校准，文件读取资格仍以原范围核验为准。

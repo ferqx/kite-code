@@ -286,10 +286,23 @@ export function outputFileFormat(path: string, mediaType = ''): OutputFileFormat
   const dot = name.lastIndexOf('.');
   const extension = dot === -1 ? '' : name.slice(dot + 1).toLowerCase();
   const mime = (mediaType.split(';', 1)[0] ?? '').trim().toLowerCase();
+  const declared = byMediaType.get(mime);
+  const named = byExtension.get(extension);
+  if (
+    declared &&
+    (/^image\/(?:png|jpeg|gif|webp)$/.test(mime) ||
+      /^application\/(?:pdf$|json$|vnd\.openxmlformats-officedocument\.)/.test(mime) ||
+      (mime === 'application/zip' && named?.kind !== 'archive') ||
+      mime === 'text/markdown' ||
+      (mime === 'text/plain' &&
+        named &&
+        !['text', 'code', 'markdown', 'spreadsheet'].includes(named.kind)))
+  )
+    return declared;
   const sshKey = extension === 'pub' && /(?:^|[/\\])(?:\.ssh[/\\]|id_|ssh_host_)/i.test(path);
   return (
-    (sshKey ? undefined : byExtension.get(extension)) ??
-    byMediaType.get(mime) ??
+    (sshKey ? undefined : named) ??
+    declared ??
     byMediaFamily.get(mime.split('/', 1)[0] ?? '') ?? { kind: 'unknown', label: '文件' }
   );
 }
