@@ -1167,8 +1167,217 @@ async function verifyPromptScenarios() {
   );
   console.log(JSON.stringify({ passed: cases.length, artifact }));
 }
+async function assertReferenceCaret(input: Locator, highlight: Locator, offset: number) {
+  const fragment = await highlight.evaluate((element) => {
+    const { right, top, height } = [...element.getClientRects()].at(-1)!;
+    return { x: right, y: top + height / 2 };
+  });
+  const caret = await input.evaluate((element: HTMLTextAreaElement, point) => {
+    const hit = document.caretPositionFromPoint(point.x, point.y);
+    return {
+      selection: [element.selectionStart, element.selectionEnd],
+      offset: hit?.offset,
+      x: hit?.getClientRect()?.x,
+    };
+  }, fragment);
+  assert.deepEqual(caret.selection, [offset, offset]);
+  assert.equal(caret.offset, offset);
+  assert.ok(
+    caret.x !== undefined && Math.abs(caret.x - fragment.x) <= 1,
+    `native caret x=${caret.x} should align with the highlight text edge x=${fragment.x}`,
+  );
+}
+
+async function verifyReferences(theme: 'light' | 'dark', width: number) {
+  const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme: theme });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript((theme) => localStorage.setItem('kite.desktop.theme', theme), theme);
+  try {
+    await page.goto(new URL('?references', server.url).toString());
+    const input = page.locator('textarea.prompt-editor');
+    const menu = page.getByRole('listbox', { name: '引用到这条消息' });
+    const options = menu.getByRole('option');
+    const selected = menu.getByRole('option', { selected: true });
+    const highlights = page.locator('.prompt-editor-ink span');
+    await input.fill('@');
+    await menu.waitFor();
+    assert.deepEqual(await highlights.allTextContents(), [], 'bare @ is plain text');
+    await input.fill('查看 ');
+    const original = await input.boundingBox();
+    await input.press('@');
+    await options.last().waitFor();
+    assert.equal(await options.count(), 4);
+    const panel = await menu.boundingBox();
+    const composer = await input.locator('xpath=ancestor::form').boundingBox();
+    assert.ok(panel && composer);
+    assert.ok(panel.y >= 0 && panel.y + panel.height < composer.y);
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= width);
+    for (const option of await options.all()) {
+      const icon = await option.locator('.prompt-reference-icon svg').boundingBox();
+      const row = await option.boundingBox();
+      assert.equal(icon?.width, 14, 'reference icons fit their rows');
+      assert.equal(icon?.height, 14);
+      assert.equal(row?.height, 28);
+      assert.equal(icon.y + icon.height / 2, row.y + row.height / 2);
+    }
+    assert.match(await selected.innerText(), /README\.md/);
+    await input.press('ArrowDown');
+    assert.match(await selected.innerText(), /guide\.md/);
+    assert.notEqual(
+      await selected.evaluate((row) => getComputedStyle(row).backgroundColor),
+      'rgba(0, 0, 0, 0)',
+    );
+    assert.deepEqual(await input.boundingBox(), original);
+    await page.screenshot({
+      path: path.join(artifact, `references-${theme}.png`),
+      clip: {
+        x: panel.x - 12,
+        y: panel.y - 12,
+        width: panel.width + 24,
+        height: composer.y + composer.height - panel.y + 24,
+      },
+    });
+    await input.press('Enter');
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '查看 @docs/guide.md ');
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+    const file = page.locator('.prompt-inline-file');
+    const referenceStart = '查看 '.length;
+    const referenceEnd = '查看 @docs/guide.md'.length;
+    const selection = () =>
+      input.evaluate((element: HTMLTextAreaElement) => [
+        element.selectionStart,
+        element.selectionEnd,
+      ]);
+    await input.press('ArrowLeft');
+    await assertReferenceCaret(input, file, referenceEnd);
+    await input.press('2');
+    assert.equal(await promptText(input), '查看 @docs/guide.md 2 ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    assert.equal(await menu.count(), 0);
+    await input.press('ControlOrMeta+z');
+    assert.equal(await promptText(input), '查看 @docs/guide.md ');
+    await assertReferenceCaret(input, file, referenceEnd);
+    await input.press('ArrowLeft');
+    assert.deepEqual(await selection(), [referenceStart, referenceStart]);
+    await input.press('ArrowRight');
+    assert.deepEqual(await selection(), [referenceEnd, referenceEnd]);
+    await input.press('Shift+ArrowLeft');
+    assert.deepEqual(await selection(), [referenceStart, referenceEnd]);
+    await input.press('Shift+ArrowRight');
+    assert.deepEqual(await selection(), [referenceEnd, referenceEnd]);
+    const mark = await file.boundingBox();
+    assert.ok(mark);
+    await page.mouse.click(mark.x + mark.width / 4, mark.y + mark.height / 2);
+    assert.deepEqual(await selection(), [referenceStart, referenceStart]);
+    await input.press('2');
+    await input.press('3');
+    assert.equal(await promptText(input), '查看 23 @docs/guide.md ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    assert.deepEqual(await selection(), [referenceStart + 2, referenceStart + 2]);
+    await input.fill('查看 @docs/guide.md ');
+    await input.press('ArrowLeft');
+    const ime = await page.context().newCDPSession(page);
+    await ime.send('Input.imeSetComposition', {
+      text: 'zhong',
+      selectionStart: 5,
+      selectionEnd: 5,
+    });
+    await ime.send('Input.insertText', { text: '中文' });
+    assert.equal(await promptText(input), '查看 @docs/guide.md 中文 ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    await input.fill('查看 @docs/guide.md ');
+    await input.press('ArrowLeft');
+    await ime.send('Input.imeSetComposition', {
+      text: 'zhong',
+      selectionStart: 5,
+      selectionEnd: 5,
+    });
+    await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+    await ime.detach();
+    assert.equal(await promptText(input), '查看 @docs/guide.md ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    await input.evaluate((element) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', '批注');
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    assert.equal(await promptText(input), '查看 @docs/guide.md 批注 ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    await input.fill('查看 @docs/guide.md 再看 @missing');
+    await menu.getByText('暂无匹配项').waitFor();
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    await input.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '查看 @docs/guide.md 再看 @missing');
+    await input.fill('查看 @docs/guide.md 再看 @README.md');
+    await options.first().waitFor();
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    assert.equal(await options.count(), 1);
+    await options.first().click();
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '查看 @docs/guide.md 再看 @README.md ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md', '@README.md']);
+    const secondReferenceStart = '查看 @docs/guide.md 再看 '.length;
+    await input.press('ArrowLeft');
+    await input.press('Backspace');
+    assert.equal(await promptText(input), '查看 @docs/guide.md 再看  ');
+    assert.deepEqual(await selection(), [secondReferenceStart, secondReferenceStart]);
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    await input.evaluate((element: HTMLTextAreaElement, start) => {
+      element.setSelectionRange(start, start);
+    }, referenceStart);
+    await input.press('Delete');
+    assert.equal(await promptText(input), '查看  再看  ');
+    assert.deepEqual(await selection(), [referenceStart, referenceStart]);
+    assert.deepEqual(await highlights.allTextContents(), []);
+    assert.equal(await page.locator('.composer-attachment-name').count(), 0);
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
+    const commands = page.getByRole('listbox', { name: '快捷命令' });
+    await input.fill('/');
+    assert.deepEqual(await highlights.allTextContents(), []);
+    await commands.getByRole('option', { name: '/new 新对话' }).waitFor();
+    await input.press('Escape');
+    await commands.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '/');
+    for (const literal of ['/unknown', '/usr/bin', '查看 /new']) {
+      await input.fill(literal);
+      assert.equal(await commands.count(), 0);
+      assert.deepEqual(await highlights.allTextContents(), []);
+      assert.equal(await promptText(input), literal);
+    }
+    await input.fill('保留这段草稿\n/n');
+    await commands.getByRole('option', { name: '/new 新对话', selected: true }).waitFor();
+    assert.deepEqual(await highlights.allTextContents(), []);
+    await input.press('Enter');
+    await page.getByRole('textbox', { name: '新对话草稿' }).waitFor();
+    await input.fill('/');
+    const newCommand = commands.getByRole('option', { name: '/new 新对话' });
+    await newCommand.waitFor();
+    assert.deepEqual(await highlights.allTextContents(), []);
+    await newCommand.click();
+    await commands.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '');
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
+    assert.equal(await promptText(input), '保留这段草稿\n');
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
-  if (historyIsolation)
+  if (process.argv.includes('--references')) {
+    await verifyReferences('dark', 1280);
+    await verifyReferences('light', 480);
+    console.log(JSON.stringify({ referenceCases: 2, artifact }));
+  } else if (historyIsolation)
     console.log(
       JSON.stringify({
         ...(await verifyHistoryIsolation(browser, server.url, artifact)),

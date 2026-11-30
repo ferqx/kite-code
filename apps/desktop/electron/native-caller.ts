@@ -2246,6 +2246,7 @@ export class NativeCaller {
     this.referenceRead = abort;
     const timer = setTimeout(() => abort.abort(), 3200);
     const signal = abort.signal;
+    const previewLimit = query.trim() ? 4 : 1;
     try {
       const files = async () => {
         if (!this.localFileReferences) return [];
@@ -2260,11 +2261,15 @@ export class NativeCaller {
               signal,
             });
         assertScope();
-        return root
-          ? searchPromptFiles(root.rootUri, query, this.referenceProtectedRoots, signal)
-          : [];
+        if (!root) return [];
+        const matches = await searchPromptFiles(
+          root.rootUri,
+          query,
+          this.referenceProtectedRoots,
+          signal,
+        );
+        return matches.slice(0, previewLimit);
       };
-      const availableSkillIds = new Set<string>();
       const pluginMatches = async () => {
         const result = await this.agentPlugins?.invoke({
           method: 'settings.plugins.list',
@@ -2287,53 +2292,29 @@ export class NativeCaller {
           : [];
       };
       const matchingPlugins = await pluginMatches().catch(() => []);
-      const skillChecks = new Set(
-        matchingPlugins.flatMap((plugin) =>
-          plugin.mcp.length
-            ? []
-            : plugin.skills.map(({ name }) => managedPluginSkillId(plugin.pluginId, name)),
+      const availableSkills = this.client
+        .listAllSkills(workspaceId, { storeId, signal })
+        .then((catalogue) => {
+          assertScope();
+          return catalogue.availability === 'available'
+            ? catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available')
+            : [];
+        });
+      const skillEntries = availableSkills.then((entries) =>
+        entries.flatMap((item): NativePromptReference[] =>
+          item.name &&
+          nativeReferenceMatches(query, item.id, item.name, item.description ?? undefined)
+            ? [
+                {
+                  kind: 'skill',
+                  id: item.id,
+                  name: item.name,
+                  detail: item.description?.replace(/\s+/gu, ' ').slice(0, 180),
+                },
+              ]
+            : [],
         ),
       );
-      const skills = async () => {
-        const entries: NativePromptReference[] = [];
-        let afterId: string | undefined;
-        let revision: string | undefined;
-        for (let page = 0; page < 8 && (entries.length < 5 || skillChecks.size > 0); page++) {
-          const listed = await this.client.listSkills(workspaceId, {
-            storeId,
-            signal,
-            afterId,
-            revision,
-            limit: 60,
-          });
-          assertScope();
-          if (listed.availability !== 'available') {
-            availableSkillIds.clear();
-            return [];
-          }
-          for (const item of listed.entries) {
-            skillChecks.delete(item.id);
-            if (item.state !== 'available' || !item.enabled || !item.name) continue;
-            availableSkillIds.add(item.id);
-            if (
-              entries.length >= 5 ||
-              !nativeReferenceMatches(query, item.id, item.name, item.description ?? undefined)
-            )
-              continue;
-            entries.push({
-              kind: 'skill',
-              id: item.id,
-              name: item.name,
-              detail: item.description?.replace(/\s+/gu, ' ').slice(0, 180) ?? undefined,
-            });
-          }
-          if (!listed.nextAfterId) break;
-          afterId = listed.nextAfterId;
-          revision = listed.revision;
-        }
-        return entries;
-      };
-      const skillEntries = skills();
       const plugins = async () => {
         const needsMcp = matchingPlugins.some((plugin) => plugin.mcp.length > 0);
         const readiness = needsMcp
@@ -2341,13 +2322,11 @@ export class NativeCaller {
               .getPluginReadiness(workspaceId, storeId, { signal })
               .catch(() => undefined)
           : undefined;
-        if (skillChecks.size > 0) {
-          try {
-            await skillEntries;
-          } catch {
-            availableSkillIds.clear();
-          }
-        }
+        const availableSkillIds = new Set(
+          matchingPlugins.some((plugin) => !plugin.mcp.length && plugin.skills.length)
+            ? (await availableSkills.catch(() => [])).map((entry) => entry.id)
+            : [],
+        );
         assertScope();
         signal.throwIfAborted();
         const ready = new Set(readiness?.readyServerIds);
@@ -2366,7 +2345,7 @@ export class NativeCaller {
                     availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
                   )),
           )
-          .slice(0, 5)
+          .slice(0, previewLimit)
           .map(
             (plugin): NativePromptReference => ({
               kind: 'plugin',
@@ -2381,9 +2360,7 @@ export class NativeCaller {
       if (this.referenceRead !== abort) throw new ClientError('native_selection_changed');
       return {
         kind: 'input.references.search',
-        entries: groups.flatMap((group) =>
-          group.status === 'fulfilled' ? group.value.slice(0, query.trim() ? 4 : 1) : [],
-        ),
+        entries: groups.flatMap((group) => (group.status === 'fulfilled' ? group.value : [])),
       };
     } finally {
       clearTimeout(timer);

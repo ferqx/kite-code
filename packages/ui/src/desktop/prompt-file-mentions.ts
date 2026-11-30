@@ -8,6 +8,11 @@ export function inlineFileText(path: string) {
 }
 
 export type InlineFileRange = { start: number; end: number };
+export const inlineFileBoundary = (char?: string, markdown = false) =>
+  char === undefined ||
+  (markdown && /[*_~]/u.test(char)) ||
+  /[\s，。；：！？（【、,!?;:)）\]】]/u.test(char);
+
 export function inlineFileRanges(
   value: string,
   labels: readonly string[],
@@ -16,14 +21,11 @@ export function inlineFileRanges(
   if (!labels.length) return [];
   const ranges: InlineFileRange[] = [];
   const mentions = [...new Set(labels)].sort((a, b) => b.length - a.length);
-  const boundary = (char?: string) =>
-    char === undefined ||
-    (markdown && /[*_~]/u.test(char)) ||
-    /[\s，。；：！？（【、,!?;:)）\]】]/u.test(char);
   for (let start = value.indexOf('@'); start !== -1; start = value.indexOf('@', start + 1)) {
-    if (!boundary(value[start - 1])) continue;
+    if (!inlineFileBoundary(value[start - 1], markdown)) continue;
     const label = mentions.find(
-      (item) => value.startsWith(item, start) && boundary(value[start + item.length]),
+      (item) =>
+        value.startsWith(item, start) && inlineFileBoundary(value[start + item.length], markdown),
     );
     if (!label) continue;
     const end = start + label.length;

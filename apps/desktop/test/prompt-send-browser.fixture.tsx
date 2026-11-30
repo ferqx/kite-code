@@ -11,6 +11,7 @@ import type {
   NativeRequest,
   NativeState,
 } from '../src/native-bridge';
+import type { NativePromptReference } from '../src/prompt-references-bridge';
 import { backgroundItem } from './background-item.fixture';
 import { historyIsolationFixture } from './history-isolation.fixture';
 import { sessionSwitchBridge } from './session-switch-bridge.fixture';
@@ -40,6 +41,25 @@ let acknowledgeFirst: ((value: NativeConversationResult) => void) | undefined;
 let firstPreparation: NativeState['creationSubmissions'][number] | undefined;
 let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
+const withReferences = new URLSearchParams(location.search).has('references');
+const referenceEntries: NativePromptReference[] = [
+  {
+    kind: 'file',
+    id: 'README.md',
+    name: 'README.md',
+    detail: 'README.md',
+    uri: 'file:///fixture/README.md',
+  },
+  {
+    kind: 'file',
+    id: 'docs/guide.md',
+    name: 'guide.md',
+    detail: 'docs/guide.md',
+    uri: 'file:///fixture/docs/guide.md',
+  },
+  { kind: 'skill', id: 'writer', name: '文档编写', detail: '起草文档' },
+  { kind: 'plugin', id: 'docs-provider', name: '文档插件', detail: '官方文档' },
+];
 const attachmentDrafts = new Map<string, NativePendingAttachments>(
   JSON.parse(sessionStorage.getItem('prompt-fixture-attachments') ?? 'null') ??
     ['a', 'new-conversation'].map((scope) => [
@@ -104,6 +124,11 @@ function persist() {
 const bridge: NativeBridge = {
   ...transport.bridge,
   async request(request) {
+    if (withReferences && request.method === 'input.references.search')
+      return {
+        kind: 'input.references.search',
+        entries: referenceEntries.filter((entry) => entry.id.includes(request.query)),
+      };
     if (withAttachments && request.method === 'input.attachments.read')
       return (
         attachmentDrafts.get(request.sessionId) ?? {

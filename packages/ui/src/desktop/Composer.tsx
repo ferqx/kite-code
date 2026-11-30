@@ -147,6 +147,7 @@ export interface ComposerProps {
   queueFocusKey?: string | number;
   inputRef?: Ref<PromptEditorHandle>;
   scopeKey?: string;
+  onNewConversation?: () => void;
   promptReferences?: (query: string) => Promise<readonly PromptReference[]>;
   /** Keep labels in the retained read-only desktop projection while it revalidates. */
   showPromptReferences?: boolean;
@@ -494,6 +495,17 @@ export function Composer(props: ComposerProps) {
     props.files?.find((file) => file.uri === entry.uri && isInlineFileId(file.id))?.name ??
     (entry.id.length <= 512 ? entry.id : entry.name);
   const promptShortcuts: PromptShortcut[] = [
+    ...(props.onNewConversation
+      ? [
+          {
+            id: 'new',
+            trigger: '/' as const,
+            label: '/new',
+            detail: '新对话',
+            action: props.onNewConversation,
+          },
+        ]
+      : []),
     ...(canLoadReferences &&
     referenceResults &&
     referenceResults.scope === referenceScope &&
@@ -1096,7 +1108,6 @@ export function Composer(props: ComposerProps) {
           disabled={props.disabled && !props.sending}
           onChange={updatePromptText}
           shortcuts={promptShortcuts}
-          shortcutHighlight={showPromptReferences}
           inlineFiles={inlineFiles.map((file) => inlineFileText(file.name))}
           inlineCapabilities={inlineCapabilities}
           onReferenceQuery={canLoadReferences ? queryReference : undefined}

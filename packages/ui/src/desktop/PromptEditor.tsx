@@ -12,8 +12,8 @@ import {
 import { useConversationReadActive } from '../conversation-activity';
 import { Textarea } from './components/ui/textarea';
 import { inlineCapabilityText } from './prompt-capability-mentions';
+import { inlineFileBoundary, inlineFileRanges } from './prompt-file-mentions';
 import type { PromptCapabilityReference } from './prompt-references';
-import { inlineFileRanges } from './prompt-file-mentions';
 import {
   type PromptShortcut,
   type PromptShortcutToken,
@@ -38,7 +38,6 @@ export interface PromptEditorProps {
   onFiles?(files: readonly File[]): void;
   shortcuts?: readonly PromptShortcut[];
   beforeInput?: ReactNode;
-  shortcutHighlight?: boolean;
   inlineFiles?: readonly string[];
   inlineCapabilities?: readonly PromptCapabilityReference[];
   onReferenceQuery?: (query: string | undefined) => void;
@@ -57,6 +56,18 @@ export function PromptEditor(props: PromptEditorProps) {
   const installed = useRef({ value: props.value, scope: props.scopeKey });
   const committedScope = useRef(props.scopeKey);
   const composition = useRef<string | undefined>(undefined);
+  const compositionSpace = useRef<{ offset: number; value: string }>(undefined);
+  const beforeInput = useRef<(event: InputEvent) => void>(() => {});
+  const bindEditor = useCallback((element: HTMLTextAreaElement | null) => {
+    root.current = element;
+    if (!element) return;
+    const receiveInput = (event: InputEvent) => beforeInput.current(event);
+    element.addEventListener('beforeinput', receiveInput);
+    return () => {
+      element.removeEventListener('beforeinput', receiveInput);
+      root.current = null;
+    };
+  }, []);
   const pendingFocus = useRef(false);
   const source = useRef(props.value);
   const [text, setText] = useState(props.value);
@@ -67,46 +78,25 @@ export function PromptEditor(props: PromptEditorProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const token = !unavailable && opened?.scope === props.scopeKey ? opened.token : undefined;
   const referenceQuery = token?.trigger === '@' ? token.query : undefined;
+  const query = token?.query.toLowerCase() ?? '';
   const choices = token
-    ? (props.shortcuts ?? [])
-        .filter(
-          (item) =>
-            item.trigger === token.trigger &&
-            `${item.id} ${item.label} ${item.search ?? ''}`
-              .toLowerCase()
-              .includes(token.query.toLowerCase()),
-        )
-        .slice(0, 12)
+    ? (props.shortcuts ?? []).filter(
+        (item) =>
+          item.trigger === token.trigger &&
+          (item.trigger === '/'
+            ? item.id.toLowerCase().startsWith(query)
+            : `${item.id} ${item.label} ${item.search ?? ''}`.toLowerCase().includes(query)),
+      )
     : [];
   const highlighted = Math.min(activeIndex, Math.max(0, choices.length - 1));
   const references = token?.trigger === '@' && !!props.onReferenceQuery;
   const menuOpen = references || choices.length > 0;
-  // Paint the trigger/query without replacing or editing the native textarea.
-  const freshToken = token && promptShortcutToken(text, token.end, token.end);
-  const colorToken =
-    props.shortcutHighlight &&
-    freshToken?.start === token?.start &&
-    freshToken?.query === token?.query &&
-    freshToken?.trigger === token?.trigger &&
-    (references || (token?.trigger === '/' && (!token.query || choices.length > 0)))
-      ? freshToken
-      : undefined;
   const capabilityLabels = new Map(
     (props.inlineCapabilities ?? []).map((ref) => [inlineCapabilityText(ref), ref.kind]),
   );
   const inlineLabels = [...(props.inlineFiles ?? []), ...capabilityLabels.keys()];
   const selected = inlineFileRanges(text, inlineLabels);
-  const paintRanges = [
-    ...selected.map((range) => ({
-      ...range,
-      kind: capabilityLabels.get(text.slice(range.start, range.end)) ?? ('file' as const),
-    })),
-    ...(colorToken &&
-    !selected.some((range) => range.start < colorToken.end && colorToken.start < range.end)
-      ? [{ ...colorToken, kind: 'query' as const }]
-      : []),
-  ].sort((a, b) => a.start - b.start);
-  const paints = !composing && paintRanges.length > 0;
+  const paints = !composing && selected.length > 0;
   const syncInk = useCallback(() => {
     const editor = root.current;
     const layer = ink.current;
@@ -140,6 +130,7 @@ export function PromptEditor(props: PromptEditorProps) {
     if (scopeChanged && composition.current !== undefined) {
       pendingFocus.current = root.current?.ownerDocument.activeElement === root.current;
       composition.current = undefined;
+      compositionSpace.current = undefined;
       setComposing(false);
       setGeneration((value) => value + 1);
     }
@@ -178,6 +169,31 @@ export function PromptEditor(props: PromptEditorProps) {
     element === root.current &&
     !current.current.unavailable &&
     current.current.scopeKey === props.scopeKey;
+  const referenceInDirection = (caret: number, backward: boolean) =>
+    selected.find(({ start, end }) =>
+      backward ? start < caret && caret <= end : start <= caret && caret < end,
+    );
+  const snapReferenceSelection = (element: HTMLTextAreaElement) => {
+    if (composition.current !== undefined || element.value !== text || !admitted(element)) return;
+    const { selectionStart, selectionEnd, selectionDirection } = element;
+    const insideReference = (offset: number) =>
+      selected.find(({ start, end }) => start < offset && offset < end);
+    const first = insideReference(selectionStart);
+    if (selectionStart === selectionEnd) {
+      if (!first) return;
+      const edge =
+        selectionStart - first.start < first.end - selectionStart ? first.start : first.end;
+      element.setSelectionRange(edge, edge);
+      return;
+    }
+    const last = insideReference(selectionEnd);
+    if (first || last)
+      element.setSelectionRange(
+        first?.start ?? selectionStart,
+        last?.end ?? selectionEnd,
+        selectionDirection,
+      );
+  };
   const publish = (element: HTMLTextAreaElement) => {
     if (element !== root.current) return;
     if (
@@ -197,7 +213,7 @@ export function PromptEditor(props: PromptEditorProps) {
     const next =
       admitted(element) &&
       composition.current === undefined &&
-      (props.shortcuts?.length || props.onReferenceQuery || props.shortcutHighlight)
+      (props.shortcuts?.length || props.onReferenceQuery)
         ? promptShortcutToken(element.value, element.selectionStart, element.selectionEnd)
         : undefined;
     const inline =
@@ -207,6 +223,50 @@ export function PromptEditor(props: PromptEditorProps) {
       );
     setOpened(next && !inline ? { scope: props.scopeKey, token: next } : undefined);
     setActiveIndex(0);
+  };
+  const insertBesideReference = (
+    element: HTMLTextAreaElement,
+    value: string,
+    composing = false,
+  ) => {
+    if (!admitted(element) || element.value !== text || (!value && !composing)) return false;
+    const inserted = value.replace(/\r\n?/gu, '\n');
+    const { selectionStart: start, selectionEnd: end } = element;
+    const before =
+      (composing || !inlineFileBoundary(inserted[0])) &&
+      selected.some((range) => range.end === start);
+    const after =
+      (composing || !inlineFileBoundary(inserted.at(-1))) &&
+      selected.some((range) => range.start === end);
+    if (!before && !after) return false;
+    const insertion = `${before ? ' ' : ''}${inserted}${after ? ' ' : ''}`;
+    if (
+      element.maxLength >= 0 &&
+      text.length - (end - start) + insertion.length > element.maxLength
+    )
+      return true;
+    // Use Chromium's text edit transaction so the separator and typed text can be undone together.
+    const edited = element.ownerDocument.execCommand?.('insertText', false, insertion);
+    if (!edited) element.setRangeText(insertion, start, end, 'end');
+    if (after) {
+      const caret = start + insertion.length - 1;
+      element.setSelectionRange(caret, caret);
+    }
+    if (composing) compositionSpace.current = { offset: start, value: element.value };
+    if (!edited) publish(element);
+    if (after || !edited) openShortcuts(element);
+    return true;
+  };
+  beforeInput.current = (event) => {
+    if (
+      composition.current !== undefined ||
+      !event.cancelable ||
+      !event.inputType.startsWith('insert')
+    )
+      return;
+    const element = root.current;
+    const value = event.data ?? event.dataTransfer?.getData('text/plain');
+    if (element && value && insertBesideReference(element, value)) event.preventDefault();
   };
   const chooseShortcut = (element: HTMLTextAreaElement, choice: PromptShortcut) => {
     if (!admitted(element) || !token || composition.current !== undefined) return;
@@ -246,37 +306,33 @@ export function PromptEditor(props: PromptEditorProps) {
     if (files?.length && admitted(element)) current.current.onFiles?.([...files]);
   };
   return (
-    <div className="prompt-editor-shell" data-shortcut-highlight={paints ? '' : undefined}>
+    <div className="prompt-editor-shell" data-reference-highlight={paints ? '' : undefined}>
       {props.beforeInput}
       <div className="prompt-editor-input-plane">
         {paints && (
           <div ref={ink} className="prompt-editor prompt-editor-ink" aria-hidden="true">
-            {paintRanges.map((range, index) => (
-              <Fragment key={range.start}>
-                {text.slice(paintRanges[index - 1]?.end ?? 0, range.start)}
-                <span
-                  className={
-                    range.kind === 'query'
-                      ? 'prompt-shortcut-token'
-                      : range.kind === 'file'
-                        ? 'prompt-inline-file'
-                        : 'prompt-inline-capability'
-                  }
-                  data-prompt-mention={
-                    range.kind === 'plugin' || range.kind === 'skill' ? range.kind : undefined
-                  }
-                >
-                  {text.slice(range.start, range.end)}
-                </span>
-              </Fragment>
-            ))}
-            {text.slice(paintRanges.at(-1)?.end ?? 0)}
+            {selected.map(({ start, end }, index) => {
+              const label = text.slice(start, end);
+              const capability = capabilityLabels.get(label);
+              return (
+                <Fragment key={start}>
+                  {text.slice(selected[index - 1]?.end ?? 0, start)}
+                  <span
+                    className={capability ? 'prompt-inline-capability' : 'prompt-inline-file'}
+                    data-prompt-mention={capability}
+                  >
+                    {label}
+                  </span>
+                </Fragment>
+              );
+            })}
+            {text.slice(selected.at(-1)?.end ?? 0)}
             {text.endsWith('\n') && ' '}
           </div>
         )}
         <Textarea
           key={generation}
-          ref={root}
+          ref={bindEditor}
           className="prompt-editor"
           role="textbox"
           rows={1}
@@ -297,19 +353,31 @@ export function PromptEditor(props: PromptEditorProps) {
             openShortcuts(event.currentTarget);
           }}
           onScroll={syncInk}
+          onSelect={(event) => snapReferenceSelection(event.currentTarget)}
           onBlur={() => setOpened(undefined)}
           onCompositionStart={(event) => {
             if (admitted(event.currentTarget)) {
               composition.current = props.scopeKey;
               setComposing(true);
+              const element = event.currentTarget;
+              if (element.selectionStart === element.selectionEnd)
+                insertBesideReference(element, '', true);
             }
             setOpened(undefined);
           }}
           onCompositionEnd={(event) => {
-            if (event.currentTarget !== root.current) return;
+            const element = event.currentTarget;
+            if (element !== root.current) return;
+            const space = compositionSpace.current;
+            compositionSpace.current = undefined;
             composition.current = undefined;
             setComposing(false);
-            publish(event.currentTarget);
+            if (space && !event.data && element.value === space.value && admitted(element)) {
+              element.setSelectionRange(space.offset, space.offset + 1);
+              if (!element.ownerDocument.execCommand?.('delete'))
+                element.setRangeText('', space.offset, space.offset + 1, 'start');
+            }
+            publish(element);
           }}
           onKeyDown={(event) => {
             if (
@@ -328,16 +396,42 @@ export function PromptEditor(props: PromptEditorProps) {
               target.selectionStart === target.selectionEnd &&
               admitted(target)
             ) {
-              const caret = target.selectionStart;
-              const mention = selected.find((range) =>
-                event.key === 'Backspace'
-                  ? range.start < caret && caret <= range.end
-                  : range.start <= caret && caret < range.end,
+              const mention = referenceInDirection(
+                target.selectionStart,
+                event.key === 'Backspace',
               );
               if (mention) {
                 event.preventDefault();
                 target.setRangeText('', mention.start, mention.end, 'start');
                 publish(target);
+                setOpened(undefined);
+                return;
+              }
+            }
+            if (
+              (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey &&
+              (event.shiftKey || target.selectionStart === target.selectionEnd) &&
+              admitted(target)
+            ) {
+              const { selectionStart, selectionEnd, selectionDirection } = target;
+              const [anchor, focus] =
+                selectionDirection === 'backward'
+                  ? [selectionEnd, selectionStart]
+                  : [selectionStart, selectionEnd];
+              const left = event.key === 'ArrowLeft';
+              const mention = referenceInDirection(focus, left);
+              if (mention) {
+                const edge = left ? mention.start : mention.end;
+                const fixed = event.shiftKey ? anchor : edge;
+                event.preventDefault();
+                target.setSelectionRange(
+                  Math.min(fixed, edge),
+                  Math.max(fixed, edge),
+                  edge < fixed ? 'backward' : 'forward',
+                );
                 setOpened(undefined);
                 return;
               }
@@ -396,11 +490,19 @@ export function PromptEditor(props: PromptEditorProps) {
             event.preventDefault();
             current.current.onSend();
           }}
-          onClick={(event) => openShortcuts(event.currentTarget)}
+          onClick={(event) => {
+            snapReferenceSelection(event.currentTarget);
+            openShortcuts(event.currentTarget);
+          }}
           onPaste={(event) => {
             if (current.current.unavailable || event.clipboardData.files.length) {
               event.preventDefault();
               receiveFiles(event.currentTarget, event.clipboardData.files);
+            } else if (
+              composition.current === undefined &&
+              insertBesideReference(event.currentTarget, event.clipboardData.getData('text/plain'))
+            ) {
+              event.preventDefault();
             }
           }}
           onDragOver={(event) => {

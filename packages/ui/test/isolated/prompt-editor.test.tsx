@@ -1072,9 +1072,12 @@ test('shortcut menu follows the caret, selects without sending, and ignores emai
   expect(value).toBe('');
   await edit('/');
   expect(menu()?.textContent).toContain('/new');
+  expect(document.querySelector('.prompt-editor-ink')).toBeNull();
   await key('Escape');
   expect(menu()).toBeNull();
   expect(value).toBe('/');
+  await edit('/ew');
+  expect(menu()).toBeNull();
   await edit('/n');
   await key('Enter');
   expect(opened).toBe(2);
@@ -1087,7 +1090,7 @@ test('shortcut menu follows the caret, selects without sending, and ignores emai
 test('reference selections use scoped file attachments and removable draft chips without sending', async () => {
   let draft = '';
   let sends = 0;
-  const files: { id: string; name: string; uri: string }[] = [];
+  let files: { id: string; name: string; uri: string }[] = [];
   const entries = [
     {
       kind: 'file',
@@ -1115,6 +1118,9 @@ test('reference selections use scoped file attachments and removable draft chips
       onSend={() => sends++}
       onFilesSelected={(next) => {
         files.push(...next.map((file, i) => ({ ...file, id: file.id ?? String(i) })));
+      }}
+      onRemoveFile={(id) => {
+        files = files.filter((file) => file.id !== id);
       }}
     />
   );
@@ -1158,6 +1164,23 @@ test('reference selections use scoped file attachments and removable draft chips
   await type('更新文档 再用 @文档插件 查看 @docs/guide.md ');
   expect(draft).not.toContain('writer');
   expect(draft).toContain('docs-provider');
+  const fileEnd = editor.value.trimEnd().length;
+  await act(async () => {
+    editor.setSelectionRange(fileEnd, fileEnd);
+    editor.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }),
+    );
+  });
+  expect(editor.value).toBe('更新文档 再用 @文档插件 查看  ');
+  expect(files).toEqual([]);
+  expect(document.querySelector('[data-prompt-mention=plugin]')?.textContent).toBe('@文档插件');
+  const pluginStart = editor.value.indexOf('@文档插件');
+  await act(async () => {
+    editor.setSelectionRange(pluginStart, pluginStart);
+    editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+  });
+  expect(editor.value).toBe('更新文档 再用  查看  ');
+  expect(draft).toBe(editor.value);
   expect(sends).toBe(0);
 });
 
@@ -1193,7 +1216,7 @@ test('new plugin and skill references stay at their original positions in sent M
   expect(document.getElementById('root')?.textContent).not.toMatch(/skill-key|plugin-key/);
 });
 
-test('desktop shortcut color is a decorative mirror and leaves literal email and paths alone', async () => {
+test('unlinked references, email and paths stay plain when the editor has no slash commands', async () => {
   const query = () => {};
   await render(
     <PromptEditor
@@ -1204,29 +1227,22 @@ test('desktop shortcut color is a decorative mirror and leaves literal email and
       onChange={() => {}}
       onSend={() => {}}
       onReferenceQuery={query}
-      shortcutHighlight
     />,
   );
   const editor = document.querySelector<HTMLTextAreaElement>('textarea')!;
   const ink = () => document.querySelector('.prompt-editor-ink');
-  const token = () => document.querySelector('.prompt-shortcut-token')?.textContent;
-  for (const [value, expected] of [
-    ['请查看 @guide', '@guide'],
-    ['/', '/'],
-    ['user@example.com', undefined],
-    ['/usr/bin', undefined],
-    ['文件 /', undefined],
-  ] as const) {
+  for (const value of ['@', '请查看 @guide', '/', 'user@example.com', '/usr/bin', '文件 /']) {
     await act(async () => {
       setEditorText(editor, value);
     });
-    expect(token()).toBe(expected);
+    expect(ink()).toBeNull();
     expect(editor.value).toBe(value);
   }
   await act(async () => {
     setEditorText(editor, '查看 @');
   });
-  expect(ink()?.getAttribute('aria-hidden')).toBe('true');
+  expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+  expect(ink()).toBeNull();
   await act(async () => {
     editor.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });

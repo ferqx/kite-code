@@ -674,7 +674,8 @@ html[data-native-window][data-platform="macos"] {
 }
 
 html[data-native-window][data-platform="macos"] .native-window-frame[data-window-navigation] {
-  --native-navigation-start: calc(var(--native-window-controls-width) + 24px);
+  --native-navigation-start: var(--native-window-controls-width);
+  --native-navigation-gap: 2px;
   --native-navigation-end: calc(
     var(--native-navigation-start) +
     4 *
@@ -706,6 +707,23 @@ html[data-native-window][data-platform="macos"] [data-window-navigation] .native
   padding-left: var(--native-navigation-start);
 }
 
+.native-window-navigation-hit-areas {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: var(--native-navigation-start);
+  display: flex;
+  align-items: center;
+  gap: var(--native-navigation-gap);
+  height: var(--native-macos-header-height);
+  pointer-events: none;
+}
+
+.native-window-navigation-hit-areas > span {
+  width: var(--native-navigation-button-width);
+  height: var(--icon-button-size-sm);
+  -webkit-app-region: no-drag;
+}
+
 html[data-native-window][data-platform="macos"]
   .native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"])::after {
   position: absolute;
@@ -716,6 +734,7 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"] .kite-client.shell {
   --app-header-height: var(--native-macos-header-height);
+  --session-dock-heading-height: var(--native-macos-header-height);
 }
 
 html[data-native-window][data-platform="macos"] .kite-client .sidebar-header {
@@ -778,15 +797,26 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  :is(.sidebar-header, .session-header, .right-sidebar-heading) {
+  :is(.sidebar-header, .session-header, .right-sidebar-heading, .session-dock-heading) {
   -webkit-app-region: drag;
   user-select: none;
 }
 
 html[data-native-window][data-platform="macos"]
   .kite-client
-  :is(.sidebar-header, .session-header, .right-sidebar-heading)
-  :is(button, a, input, select, textarea, label, summary, [role="button"], [role="tab"]) {
+  :is(.sidebar-header, .session-header, .right-sidebar-heading, .session-dock-heading)
+  :is(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    label,
+    summary,
+    [role="button"],
+    [role="tab"],
+    [role="tablist"]
+  ) {
   -webkit-app-region: no-drag;
 }
 

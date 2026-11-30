@@ -1197,12 +1197,12 @@ body {
       0 1px 2px var(--composer-shadow-color),
       0 0 0 3px var(--composer-focus-ring-color);
   }
-  .composer textarea {
+  /* Keep the native caret and the reference highlight on the same text metrics. */
+  .composer :is(textarea, :where(.prompt-editor-ink)) {
     border: 0;
     background: transparent;
     min-height: 52px;
     max-height: 180px;
-    padding: 0 0 7px;
     resize: none;
     font-family: inherit;
     font-size: 14px;
@@ -7213,9 +7213,9 @@ body {
 }
 .kite-client .session-dock-panels .session-dock-heading {
   box-sizing: border-box;
-  height: 42px;
-  min-height: 42px;
-  max-height: 42px;
+  height: var(--session-dock-heading-height, 42px);
+  min-height: var(--session-dock-heading-height, 42px);
+  max-height: var(--session-dock-heading-height, 42px);
   padding: 2px 8px;
   gap: 6px;
   border-bottom: 1px solid var(--border);
@@ -9631,7 +9631,15 @@ body {
   z-index: 8;
   width: 100%;
   max-height: min(320px, 48vh);
-  overflow: auto;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 4px 12px #0002;
+  font-size: var(--select-font-size);
+  line-height: var(--select-line-height);
 }
 .kite-client .composer .prompt-editor-shell {
   position: static;
@@ -9641,12 +9649,28 @@ body {
   width: auto;
 }
 .kite-client .prompt-shortcuts [role="option"] {
+  display: flex;
+  align-items: center;
   width: 100%;
+  min-height: var(--select-min-height);
+  gap: 8px;
+  padding: var(--select-padding-block) var(--select-padding-inline);
   appearance: none;
   border: 0;
+  border-radius: var(--button-radius);
   background: transparent;
   color: inherit;
   text-align: start;
+}
+.kite-client .prompt-shortcuts [role="option"]:hover {
+  background: var(--control-hover);
+}
+.kite-client .prompt-shortcuts [role="option"][aria-selected="true"] {
+  background: var(--control-selected);
+}
+.kite-client .prompt-shortcuts :is(.prompt-reference-group, .prompt-reference-empty) {
+  padding-inline: var(--select-padding-inline);
+  color: var(--muted-foreground);
 }
 .kite-client .prompt-reference-group {
   padding-block: 6px 3px;
@@ -9654,14 +9678,18 @@ body {
 .kite-client .prompt-reference-empty {
   padding-block: 8px;
 }
+.kite-client .prompt-reference-icon {
+  width: 17px;
+  flex: 0 0 17px;
+}
 .kite-client .prompt-shortcuts .prompt-reference-icon {
   width: var(--ui-icon-size);
   flex-basis: var(--ui-icon-size);
   color: var(--muted-foreground);
 }
-.kite-client .prompt-reference-icon {
-  width: 17px;
-  flex: 0 0 17px;
+.kite-client .prompt-reference-icon > svg {
+  display: block;
+  width: 100%;
 }
 .kite-client .prompt-reference-label {
   display: flex;
@@ -9757,12 +9785,12 @@ body {
 .kite-client .prompt-editor-input-plane {
   position: relative;
 }
-.kite-client .prompt-editor-shell[data-shortcut-highlight] textarea.prompt-editor {
+.kite-client .prompt-editor-shell[data-reference-highlight] textarea.prompt-editor {
   position: relative;
   color: transparent;
   caret-color: var(--foreground);
 }
-.kite-client .prompt-editor-shell[data-shortcut-highlight] textarea.prompt-editor::selection {
+.kite-client .prompt-editor-shell[data-reference-highlight] textarea.prompt-editor::selection {
   color: var(--foreground);
   background: var(--info-background);
 }
@@ -9778,7 +9806,7 @@ body {
   color: var(--foreground);
 }
 /* Paint the inset visually so the mirror does not move the native caret or change wrapping. */
-.kite-client :is(.prompt-shortcut-token, .prompt-inline-file, .prompt-inline-capability) {
+.kite-client :is(.prompt-inline-file, .prompt-inline-capability) {
   --prompt-mention-foreground: var(--info-foreground);
   --prompt-mention-background: var(--info-background);
   border-radius: 6px;
@@ -9797,7 +9825,7 @@ body {
   .kite-client .prompt-editor-shell .prompt-editor-ink {
     display: none;
   }
-  .kite-client .prompt-editor-shell[data-shortcut-highlight] textarea.prompt-editor {
+  .kite-client .prompt-editor-shell[data-reference-highlight] textarea.prompt-editor {
     color: CanvasText;
     caret-color: CanvasText;
   }

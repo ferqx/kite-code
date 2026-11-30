@@ -12,6 +12,13 @@ for (const scenario of [
     completed: '"passed":4',
   },
   {
+    name: 'prompt references show compact rows and support keyboard and pointer selection',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--references'],
+    env: {},
+    completed: '"referenceCases":2',
+  },
+  {
     name: 'tool icons and collapsed rows stay in place during paged receipt handoff',
     runner: 'native-live-tool-aggregation-browser-runner.fixture.ts',
     args: [],

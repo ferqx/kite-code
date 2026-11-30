@@ -258,8 +258,15 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
   }
 }
 
-export async function verifyPageNavigation(browser: Browser, url: string, artifact: string) {
-  const sidebarState = await verifySidebarNavigationState(browser, url);
+export async function verifyPageNavigation(
+  browser: Browser,
+  url: string,
+  artifact: string,
+  windowHeaderOnly = false,
+) {
+  const sidebarState = windowHeaderOnly
+    ? undefined
+    : await verifySidebarNavigationState(browser, url);
   const cases = [];
   for (const platform of ['windows', 'macos'] as const) {
     const page = await browser.newPage({
@@ -358,8 +365,20 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
         const addBounds = add.getBoundingClientRect();
         const addIcon = add.querySelector('svg')!.getBoundingClientRect();
         const sidebar = document.querySelector('#navigation')!.getBoundingClientRect();
+        const hitAreas = [
+          ...document.querySelectorAll('.native-window-navigation-hit-areas > span'),
+        ].map((area) => {
+          const { x, y, width, height } = area.getBoundingClientRect();
+          return {
+            x,
+            y,
+            size: [width, height],
+            region: getComputedStyle(area).getPropertyValue('-webkit-app-region'),
+          };
+        });
         return {
           buttons,
+          hitAreas,
           top: node.getBoundingClientRect().top,
           bottom: node.getBoundingClientRect().bottom,
           sidebarInsets: {
@@ -399,9 +418,15 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
       if (platform === 'macos') {
         assert.deepEqual(
           iconButtons.map(({ x }) => x),
-          [104, 138, 172, 206],
+          [80, 110, 140, 170],
+        );
+        assert.ok(before.sidebarInsets.end >= 0);
+        assert.deepEqual(
+          before.hitAreas,
+          iconButtons.map(({ x, y, size }) => ({ x, y, size, region: 'no-drag' })),
         );
       } else {
+        assert.deepEqual(before.hitAreas, []);
         for (const button of iconButtons) {
           assert.equal(button.y - before.top, 6);
           assert.equal(before.contentTop - button.y - button.size[1]!, 6);
@@ -420,6 +445,31 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
         assert.deepEqual(macExpanded.actionGap, [8, 8]);
         assert.match(macExpanded.outline, /-1px.*inset/);
       }
+      await page.setViewportSize({ width: 1100, height: 730 });
+      await page.getByRole('button', { name: '变更', exact: true }).click();
+      const dockHeader = page.locator('#session-changes-panel .session-dock-heading');
+      await expect(dockHeader).toBeVisible();
+      const dockBounds = (await dockHeader.boundingBox())!;
+      if (macExpanded) {
+        const sessionBounds = (await page
+          .locator('.client-main-panel > .session-header')
+          .boundingBox())!;
+        assert.deepEqual(
+          [dockBounds.y, dockBounds.height],
+          [sessionBounds.y, sessionBounds.height],
+        );
+        assert.equal(
+          await dockHeader.evaluate((node) =>
+            getComputedStyle(node).getPropertyValue('-webkit-app-region'),
+          ),
+          'drag',
+        );
+      } else {
+        assert.equal(dockBounds.height, 42);
+      }
+      await dockHeader.getByRole('button', { name: '关闭变更', exact: true }).click();
+      await expect(dockHeader).toBeHidden();
+      await page.setViewportSize({ width: 800, height: 730 });
       await bar.screenshot({ path: path.join(artifact, `page-navigation-${platform}.png`) });
 
       await page.evaluate(() => {
@@ -551,10 +601,11 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
           path: path.join(artifact, 'page-navigation-windows-collapsed.png'),
         });
       }
+      let macCollapsed: Awaited<ReturnType<typeof macTitlebarLayout>> | undefined;
       if (macExpanded) {
         await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
-        const macCollapsed = await macTitlebarLayout();
-        assert.equal(macCollapsed.title, macExpanded.title);
+        macCollapsed = await macTitlebarLayout();
+        assert.ok(macCollapsed.title < macExpanded.title);
         assert.deepEqual(macCollapsed.actionGap, [8, 8]);
         assert.deepEqual(macCollapsed.divider, {
           dimensions: ['1px', '18px', '15px'],
@@ -690,7 +741,7 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
         assert.ok(Math.abs(reopenedAlignment.title - resizedAlignment.title) < 1);
         assert.ok(Math.abs(reopenedAlignment.divider - resizedAlignment.divider) < 1);
       }
-      if (macExpanded) {
+      if (macCollapsed) {
         await page.emulateMedia({ reducedMotion: 'reduce' });
         const grip = (await page.locator('#navigation-resize').boundingBox())!;
         await page.mouse.move(grip.x + grip.width / 2, grip.y + 100);
@@ -703,7 +754,7 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
         await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
         const collapsed = await macTitlebarLayout();
-        assert.equal(collapsed.title, macExpanded.title);
+        assert.equal(collapsed.title, macCollapsed.title);
         assert.deepEqual(collapsed.divider?.gaps, [8, 8]);
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -718,7 +769,7 @@ export async function verifyPageNavigation(browser: Browser, url: string, artifa
       await page.close();
     }
   }
-  return [sidebarState, ...cases];
+  return sidebarState ? [sidebarState, ...cases] : cases;
 }
 
 function sampleDialogOpening(dialog: Locator) {

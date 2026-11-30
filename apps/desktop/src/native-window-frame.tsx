@@ -246,6 +246,15 @@ export function NativeWindowFrame({
       ) : null}
       <div className="native-window-content" ref={windowContent}>
         {children}
+        {mac && showHeader && navigation && (
+          // Subtract the buttons from the drag regions painted by the headers below them.
+          <div className="native-window-navigation-hit-areas" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
+        )}
       </div>
     </div>
   );

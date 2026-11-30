@@ -2006,6 +2006,11 @@ function SessionPageContent({
                               {props.composer ? (
                                 <Composer
                                   {...props.composer}
+                                  onNewConversation={
+                                    props.covered || props.busy || props.mutationBusy
+                                      ? undefined
+                                      : navigation.actions.newSession
+                                  }
                                   hideContextWhenUnavailable={!!props.newConversation}
                                   scopeKey={props.composer.scopeKey ?? props.readingKey}
                                   promptHidden={promptHidden}

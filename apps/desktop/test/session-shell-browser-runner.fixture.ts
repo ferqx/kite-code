@@ -34,7 +34,8 @@ mkdirSync(cache, { recursive: true });
 const artifact = mkdtempSync(path.join(cache, 'session-shell-browser-'));
 const output = path.join(artifact, 'dist');
 const sessionActionsOnly = process.argv.includes('--session-actions');
-const pageNavigationOnly = process.argv.includes('--page-navigation');
+const windowHeaderOnly = process.argv.includes('--window-header');
+const pageNavigationOnly = windowHeaderOnly || process.argv.includes('--page-navigation');
 const externalValidator = sessionActionsOnly || pageNavigationOnly;
 const validatorFile = path.join(directory, '../../../packages/client/src/generated/validators.js');
 await build({
@@ -186,7 +187,9 @@ try {
     pageNavigationOnly ||
     sessionActionsOnly;
   if (pageNavigationOnly)
-    report.cases.push(...(await verifyPageNavigation(browser, server.url.toString(), artifact)));
+    report.cases.push(
+      ...(await verifyPageNavigation(browser, server.url.toString(), artifact, windowHeaderOnly)),
+    );
   if (permissionOnly) {
     report.cases.push(...(await verifyFormControlStyles(browser, server.url.toString(), artifact)));
     report.cases.push(...(await verifySwitchGeometry(browser, server.url.toString(), artifact)));
