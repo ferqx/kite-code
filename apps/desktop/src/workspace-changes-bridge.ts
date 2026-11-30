@@ -42,6 +42,7 @@ export const WORKSPACE_HISTORY_LIMIT = 1_000;
 export type NativeWorkspaceGitStatus = {
   executionRootUri: string;
   executionRootRevision?: string;
+  filesRevision?: number;
   repository: boolean;
   branch?: string;
   detached?: true;

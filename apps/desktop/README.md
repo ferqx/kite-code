@@ -2170,6 +2170,18 @@ ANGLE Metal同期123.22→15.59MiB、Skia资源4.79MiB→4096字节，SharedImag
 
 ## Native Skills 只读目录
 
+输入框的 `@` 技能候选由 [NativeCaller](electron/native-caller.ts) 在当前工作区读取完整技能目录，按可用性和筛选词返回候选。Kite 源码仓库通过 [项目配置](../../kite-agent.jsonc) 登记两个开发技能。基于 `c80e5f5ec` 的 macOS 隔离本地 Service 检查了工作区信任、五个内置和两个项目候选、名称筛选及引用身份复核。[Main 回归](test/native-caller.test.ts)固定完整候选行为，[浏览器回归](test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对菜单展开、滚动到项目项、键盘和鼠标选取及输入焦点。安装版 Electron 未参与本轮验证。
+
+候选的来源标签使用工作区目录的作用域及与设置页共用的内置技能识别规则。来源缺失时省略标签。保存引用时继续使用原技能 ID 和名称。 [技能来源识别](src/skills-bridge.ts) · [UI 候选展示](../../packages/ui/README.md#markdown-提示词编辑)
+
+本机 macOS 的 [引用菜单浏览器回归](test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对三种标签、窄列裁切、同名 `xlsx` 筛选、键盘导航和鼠标选取。选中的用户技能以准确 ID 保存到草稿，输入焦点保持。Main、编辑器与设置回归通过。
+
+同名引用回归沿同一浏览器入口连续选择用户版和内置版 `xlsx`，核对完整名称仍可筛选、第二次选取后菜单关闭、输入保持聚焦且草稿同时保存两个 ID。[桌面发送回归](test/isolated/native-new-conversation-dom.test.tsx)核对新对话与已有会话在移除失效引用后，仍将两个有效的同名技能 ID 随正文提交。
+
+[引用菜单浏览器回归](test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色与 480px 浅色窗口逐帧核对连续筛选期间的位置和高度。旧查询迟到时继续显示占位，当前查询返回后替换成实际候选。等待期间按方向键或 Enter 保留输入与光标，选择与发送均未触发。
+
+[NativeDesktop](src/native.tsx)在内存中按连接代次、会话、工作区、执行根和信任状态复用 `@` 候选。Git 工作区的文件观察、技能及插件更新和任务结算为同一作用域提供新的读取版本。窗口重新获得焦点时会补读外部可能发生的变化。目录部分读取失败时，已有快照继续展示，下一次查询仍可重读。点击发送时继续通过 Main 核对草稿里的技能和插件 ID。[引用菜单浏览器回归](test/isolated/conversation-interactions-browser.test.ts)在 1280px 深色和 480px 浅色窗口核对在途重开、长时间后复用、观察到变化后就地替换及不同会话隔离。
+
 Skills 详情按名称、简介、独立滚动的 Markdown 正文及来源展示，正文不受旧设置说明的小字号和弱化文字色覆盖。内置 `computer-use` 按服务保留的唯一内置ID明确标为“内置技能”，其他未记录来源不猜测。全局目录的能力快照不等于实际Run能力，列表和详情不据此显示“可用／不可用”徽标，也不判定功能“已提供／未提供”；禁用保留“已禁用”，配置或读取异常保留“需处理”和中文原因。详情不展示“所需功能”等工具依赖信息，实际Run依赖门禁保持。底部操作为“关闭”，原右栏容器及分层Escape保持。完整分页、原条目身份与失效恢复仍由内部观察核实。
 
 [正文 reader](electron/skill-catalogue-reads.ts)使用独立read ID与真实attach generation／Store，另经 `settings.skills.document` 和 `.close` 固定原技能、版本和目录revision；迟到、替换及关闭只影响所属读取，不与目录分页共用取消租约。Renderer使用共享闭合正文verifier，明确打开详情才读取，移除frontmatter后交由公共Markdown呈现；不执行示例或提供文件／资源读取权限。已核同一目录revision的正文刷新保留视口和阅读位置，失败正文可沿刷新重读；不同技能与版本重置正文视口。来源变化、换版、目录失格或Store变化不能把旧正文发布到新详情，正文读取失败通过统一错误 Toast 说明，刷新恢复入口保持原位。持续取舍见[正文预览决定](../../.agents/notes/implemented/feature/2026-11-04-native-skill-document-preview.md)。

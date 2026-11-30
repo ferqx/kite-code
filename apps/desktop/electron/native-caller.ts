@@ -53,6 +53,7 @@ import {
   type NativePromptReferencesResult,
   nativeReferenceMatches,
 } from '../src/prompt-references-bridge';
+import { isNativeBuiltinSkill } from '../src/skills-bridge';
 import { nativeShellExitCode } from '../src/tool-messages-bridge';
 import { NativeAnswerJournal } from './answer-journal';
 import { NativeBackground } from './background';
@@ -237,6 +238,7 @@ export class NativeCaller {
   private readonly background: NativeBackground;
   private readonly environment: NativeBackground;
   private environmentRevision = 0;
+  private promptReferenceRevision = 0;
   private selectedEnvironmentRevision = 0;
   private outputFilesRevision = 0;
   private readonly outputDisplayVersions = new NativeOutputDisplayVersions();
@@ -1743,6 +1745,7 @@ export class NativeCaller {
                   change.type === 'run.finished' ||
                   change.type === 'run.started');
               if (outputSourceChanged) this.outputFilesRevision++;
+              if (change.type === 'run.finished') this.invalidatePromptReferences();
               if (outputDisplayChanged || (outputOnly && outputSourceChanged)) this.changed();
               if (outputOnly) return;
               if (
@@ -2052,6 +2055,7 @@ export class NativeCaller {
       localFileReferences: this.localFileReferences,
       pendingAttachmentDrafts: !!this.privateData?.attachments,
       environmentRevision: this.environmentRevision,
+      promptReferenceRevision: this.promptReferenceRevision,
       selectedEnvironmentRevision: this.selectedEnvironmentRevision,
       outputFilesRevision: this.outputFilesRevision,
       outputFilesDisplay:
@@ -2291,14 +2295,20 @@ export class NativeCaller {
             )
           : [];
       };
-      const matchingPlugins = await pluginMatches().catch(() => []);
+      let cacheable = true;
+      const matchingPlugins = await pluginMatches().catch(() => {
+        cacheable = false;
+        return [];
+      });
       const availableSkills = this.client
         .listAllSkills(workspaceId, { storeId, signal })
         .then((catalogue) => {
           assertScope();
-          return catalogue.availability === 'available'
-            ? catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available')
-            : [];
+          if (catalogue.availability !== 'available') {
+            cacheable = false;
+            return [];
+          }
+          return catalogue.entries.filter((entry) => entry.enabled && entry.state === 'available');
         });
       const skillEntries = availableSkills.then((entries) =>
         entries.flatMap((item): NativePromptReference[] =>
@@ -2309,6 +2319,11 @@ export class NativeCaller {
                   kind: 'skill',
                   id: item.id,
                   name: item.name,
+                  source: isNativeBuiltinSkill(item)
+                    ? 'builtin'
+                    : item.source?.scope === 'project'
+                      ? 'workspace'
+                      : item.source?.scope,
                   detail: item.description?.replace(/\s+/gu, ' ').slice(0, 180),
                 },
               ]
@@ -2318,9 +2333,10 @@ export class NativeCaller {
       const plugins = async () => {
         const needsMcp = matchingPlugins.some((plugin) => plugin.mcp.length > 0);
         const readiness = needsMcp
-          ? await this.client
-              .getPluginReadiness(workspaceId, storeId, { signal })
-              .catch(() => undefined)
+          ? await this.client.getPluginReadiness(workspaceId, storeId, { signal }).catch(() => {
+              cacheable = false;
+              return undefined;
+            })
           : undefined;
         const availableSkillIds = new Set(
           matchingPlugins.some((plugin) => !plugin.mcp.length && plugin.skills.length)
@@ -2361,6 +2377,9 @@ export class NativeCaller {
       return {
         kind: 'input.references.search',
         entries: groups.flatMap((group) => (group.status === 'fulfilled' ? group.value : [])),
+        ...(!cacheable || signal.aborted || groups.some((group) => group.status === 'rejected')
+          ? { cacheable: false }
+          : {}),
       };
     } finally {
       clearTimeout(timer);
@@ -2369,6 +2388,11 @@ export class NativeCaller {
   }
 
   private referenceRead?: AbortController;
+
+  private invalidatePromptReferences() {
+    this.promptReferenceRevision++;
+    this.changed();
+  }
 
   private async lookupCreation(commandId: string): Promise<NativeCreation> {
     const original = this.creations.get(commandId) ?? this.requirePrivateData().creation(commandId);
@@ -3233,7 +3257,9 @@ export class NativeCaller {
       case 'settings.plugins.mcp.submit':
       case 'settings.plugins.mcp.lookup':
         if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
-        return this.agentPlugins.invokeMcp(request, this.mcp);
+        result = await this.agentPlugins.invokeMcp(request, this.mcp);
+        if (request.method === 'settings.plugins.mcp.submit') this.invalidatePromptReferences();
+        return result;
       case 'settings.plugins.list':
       case 'settings.plugins.close':
       case 'settings.plugins.inspect':
@@ -3248,7 +3274,15 @@ export class NativeCaller {
           this.mcp.release();
           return null;
         }
-        return this.agentPlugins.invoke(request);
+        result = await this.agentPlugins.invoke(request);
+        if (
+          request.method === 'settings.plugins.install' ||
+          request.method === 'settings.plugins.update' ||
+          request.method === 'settings.plugins.remove' ||
+          request.method === 'settings.plugins.skill.register'
+        )
+          this.invalidatePromptReferences();
+        return result;
       case 'settings.skills.open':
         result = await this.skills.open(request);
         break;
@@ -3301,6 +3335,7 @@ export class NativeCaller {
         this.skillMutation = { abort, promise };
         try {
           result = await promise;
+          this.invalidatePromptReferences();
         } finally {
           this.skillMutation = undefined;
         }

@@ -62,6 +62,7 @@ type ProjectGit = {
   status?: NativeWorkspaceGitStatus;
   read?: RepositoryRead;
   watchedPaths?: [root: string, gitDir: string, common: string];
+  filesRevision?: number;
   lastRead?: number;
   completedAt?: number;
   refreshDeferred?: boolean;
@@ -174,7 +175,13 @@ export class NativeWorkspaceChanges {
   selectedOverview(): NativeWorkspaceGitStatus | undefined {
     const overview = this.observeSelectedOverview();
     const status = overview?.project?.status;
-    return status && { ...status, executionRootRevision: overview?.rootRevision };
+    return (
+      status && {
+        ...status,
+        executionRootRevision: overview?.rootRevision,
+        filesRevision: overview?.project?.filesRevision,
+      }
+    );
   }
   /** Await branch metadata only. Repository status and file contents are prepared separately. */
   async prepareSelectedBranch(): Promise<void> {
@@ -293,7 +300,11 @@ export class NativeWorkspaceChanges {
   private watchProject(project: ProjectGit) {
     if (this.activeProject !== project || !project.watchedPaths || this.stopProjectWatch) return;
     const observation: RepositoryRead = { abort: new AbortController(), entries: new Map() };
-    this.observe(observation, ...project.watchedPaths, () => {
+    this.observe(observation, ...project.watchedPaths, (filesChanged) => {
+      if (filesChanged) {
+        project.filesRevision = (project.filesRevision ?? 0) + 1;
+        this.overviewChanged?.();
+      }
       this.projectRefresh ??= setTimeout(
         () => {
           this.projectRefresh = undefined;
@@ -440,7 +451,7 @@ export class NativeWorkspaceChanges {
     root: string,
     gitDir: string,
     common: string,
-    invalidated: () => void,
+    invalidated: (filesChanged: boolean) => void,
   ) {
     const watchers: ReturnType<typeof watch>[] = [];
     let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -448,7 +459,8 @@ export class NativeWorkspaceChanges {
     let fallback: ReturnType<typeof setInterval> | undefined;
     let stopped = false,
       ready = false,
-      dirty = false;
+      dirty = false,
+      filesChanged = false;
     const clearPending = () => {
       clearTimeout(quiet);
       clearTimeout(maximum);
@@ -471,7 +483,9 @@ export class NativeWorkspaceChanges {
         return;
       }
       dirty = false;
-      invalidated();
+      const observedChange = filesChanged;
+      filesChanged = false;
+      invalidated(observedChange);
     };
     const invalidate = () => {
       if (stopped) return;
@@ -496,6 +510,7 @@ export class NativeWorkspaceChanges {
             // Git metadata has dedicated watches; object/log writes are not workspace edits.
             if (worktree && name?.startsWith('.git/')) return;
             if (!worktree && name && /^(objects|logs)(\/|$)/.test(name)) return;
+            if (worktree) filesChanged = true;
             invalidate();
           },
         );

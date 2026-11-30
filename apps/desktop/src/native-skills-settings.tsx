@@ -22,6 +22,7 @@ import {
   type SkillMarketplaceResult,
   type SkillMarketplaceUninstallSelection,
 } from './skill-marketplace-contract';
+import { isNativeBuiltinSkill } from './skills-bridge';
 import './native-skills-settings.css';
 
 const safeError = (cause: unknown) => {
@@ -77,14 +78,14 @@ function SkillStatus({ entry }: { entry: SkillEntry }) {
     </span>
   ) : null;
 }
-const sourceLabel = ({ id, source }: SkillEntry) =>
-  (id === 'computer-use' || /^office\.(docx|pdf|pptx|xlsx)$/.test(id)) && source === null
+const sourceLabel = (entry: SkillEntry) =>
+  isNativeBuiltinSkill(entry)
     ? '内置技能'
-    : source === undefined
+    : entry.source === undefined
       ? '未记录'
-      : source === null
+      : entry.source === null
         ? '未提供来源信息'
-        : `个人 · ${source.origin === 'profile' ? 'Profile Skills' : source.origin === 'configured' ? '自定义位置' : source.origin}`;
+        : `个人 · ${entry.source.origin === 'profile' ? 'Profile Skills' : entry.source.origin === 'configured' ? '自定义位置' : entry.source.origin}`;
 const descriptionLabel = (entry: SkillEntry) => entry.description?.trim() || '无描述';
 const reasonLabel: Record<
   Exclude<NonNullable<SkillEntry['reason']>, 'skill_capability_missing'>,

@@ -6819,14 +6819,17 @@ for (const preparing of [false, true])
     const editor = preparing ? '新对话草稿' : '当前会话私有草稿';
     const sendLabel = preparing ? '发送首条消息' : '发送明确的新轮次';
     const body =
-      '  雪🙂 @review @archive 手写文字  \n\n然后 @review、@archive、@ready 和 @context.md  ';
-    const ready = { kind: 'plugin', id: 'ready-plugin', name: 'ready' } as const;
+      '  雪🙂 @review @archive 手写文字  \n\n然后 @review、@archive、@xlsx、@xlsx 和 @context.md  ';
+    const ready = [
+      { kind: 'skill', id: 'office.xlsx', name: 'xlsx' },
+      { kind: 'skill', id: 'user-skill.xlsx', name: 'xlsx' },
+    ] as const;
     const draft = joinPromptReferences(body, [
       { kind: 'skill', id: 'old-skill', name: 'review' },
-      ready,
+      ...ready,
       { kind: 'plugin', id: 'old-plugin', name: 'archive' },
     ]);
-    const expected = joinPromptReferences(body, [ready]);
+    const expected = joinPromptReferences(body, ready);
     const files = [
       { name: 'context.md', uri: 'file:///workspace/context.md' },
       { name: 'support.pdf', uri: 'file:///workspace/support.pdf' },
@@ -6883,7 +6886,7 @@ for (const preparing of [false, true])
 
       catalogue = 'stale';
       await act(async () => f.dom.window.dispatchEvent(new f.dom.window.Event('focus')));
-      await f.until(() => mentions().join(',') === '@ready');
+      await f.until(() => mentions().join(',') === '@xlsx,@xlsx');
       expect(promptValue(f.input(editor))).toBe(body);
       expect(f.drafts.get(sessionId)).toBe(draft);
 
@@ -6916,7 +6919,7 @@ for (const preparing of [false, true])
         expectedStoreId: 'store',
         workspaceId: 'w',
         sessionId,
-        ids: ['skill:old-skill', 'plugin:ready-plugin', 'plugin:old-plugin'],
+        ids: ['skill:old-skill', 'skill:office.xlsx', 'skill:user-skill.xlsx', 'plugin:old-plugin'],
       });
       expect(save).toMatchObject({ sessionId, content: expected, revision: 1 });
       expect(f.calls.indexOf(validation!)).toBeLessThan(f.calls.indexOf(save!));

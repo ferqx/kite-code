@@ -18,6 +18,8 @@ import {
   MessageContent,
   PlanExecutionProgress,
   PromptMarkdown,
+  type PromptReferenceCache,
+  type PromptReferenceSearchResult,
   ReadingStateCache,
   type SessionChildTabRequest,
   type SessionChildTarget,
@@ -3355,8 +3357,25 @@ function NativeDesktopContent({
         restored.reading = false;
       });
   }
-  async function searchPromptReferences(workspaceId: string, sessionId: string, query: string) {
-    if (!bridge || !directory || !state || query.length > 192) return [];
+  const promptReferenceCache = useRef<PromptReferenceCache>(new Map());
+  const [referenceFocusRevision, setReferenceFocusRevision] = useState(0);
+  useEffect(() => {
+    const invalidate = () => setReferenceFocusRevision((value) => value + 1);
+    window.addEventListener('focus', invalidate);
+    return () => window.removeEventListener('focus', invalidate);
+  }, []);
+  const referenceRevision = [
+    state?.promptReferenceRevision,
+    settingsRevision,
+    referenceFocusRevision,
+  ];
+  async function searchPromptReferences(
+    workspaceId: string,
+    sessionId: string,
+    query: string,
+  ): Promise<PromptReferenceSearchResult> {
+    if (!bridge || !directory || !state || query.length > 192)
+      return { entries: [], cacheable: false };
     const value = await bridge.request({
       method: 'input.references.search',
       generation: state.generation,
@@ -3369,8 +3388,8 @@ function NativeDesktopContent({
       'kind' in value &&
       value.kind === 'input.references.search' &&
       'entries' in value
-      ? value.entries
-      : [];
+      ? value
+      : { entries: [], cacheable: false };
   }
   const promptReferenceStoreId = directory?.storeId;
   const promptReferenceGeneration = state?.generation;
@@ -8650,6 +8669,14 @@ function NativeDesktopContent({
             ? {
                 draft: newDraftOwner.current === newTextScope ? newDraft : '',
                 scopeKey: newImageScope,
+                promptReferenceCache: promptReferenceCache.current,
+                promptReferenceScope: JSON.stringify([
+                  state.generation,
+                  newImageScope,
+                  directory.workspaces.find(({ id }) => id === newWorkspace)?.rootUri,
+                  state.backgroundUnavailable,
+                ]),
+                promptReferenceRevision: JSON.stringify([...referenceRevision, newBranch?.current]),
                 unavailablePromptReferenceKeys: unavailableDraftReferences,
                 promptReferences: newWorkspace
                   ? (query) => searchPromptReferences(newWorkspace, 'new-conversation', query)
@@ -8800,6 +8827,26 @@ function NativeDesktopContent({
                   queue: inputQueue.queue,
                   queueFocusKey,
                   scopeKey: imageScope(selection.storeId, selection.session.id),
+                  promptReferenceCache: promptReferenceCache.current,
+                  promptReferenceScope: JSON.stringify([
+                    state.generation,
+                    selection.storeId,
+                    selection.session.workspaceId,
+                    selection.session.id,
+                    selection.workspaceGit?.executionRootUri,
+                    selection.workspaceGit?.executionRootRevision,
+                    selection.permissions?.trust?.revision,
+                    selection.permissionUnavailable,
+                    selection.workspaceUnavailable,
+                    state.backgroundUnavailable,
+                  ]),
+                  promptReferenceRevision: JSON.stringify([
+                    ...referenceRevision,
+                    selection.workspaceGit?.branch,
+                    selection.workspaceGit?.detached,
+                    selection.workspaceGit?.filesRevision,
+                    selection.workspaceGit?.count,
+                  ]),
                   unavailablePromptReferenceKeys: unavailableDraftReferences,
                   promptReferences: (query) =>
                     searchPromptReferences(

@@ -1110,7 +1110,7 @@ test('reference selections use scoped file attachments and removable draft chips
       disabled={false}
       active={false}
       stopping={false}
-      promptReferences={async () => entries}
+      promptReferences={async () => ({ entries })}
       onChange={(next) => {
         draft = next;
         root!.render(view(scopeKey));
@@ -1272,7 +1272,7 @@ test('manual files and image thumbnails share one draft attachment card and remo
       active={false}
       stopping={false}
       onChange={() => {}}
-      promptReferences={async () => []}
+      promptReferences={async () => ({ entries: [] })}
       files={[{ id: 'document', name: '报告.txt', uri: 'file:///报告.txt' }]}
       images={[{ id: 'photo', name: '风筝.png', url: 'blob:sample' }]}
       onRemoveFile={(id) => removed.push(id)}

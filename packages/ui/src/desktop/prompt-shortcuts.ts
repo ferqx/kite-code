@@ -4,6 +4,7 @@ export type PromptShortcut = {
   label: string;
   search?: string;
   group?: 'file' | 'skill' | 'plugin';
+  tag?: string;
   detail?: string;
   commit?: (draft: string) => boolean;
   insert?: string;

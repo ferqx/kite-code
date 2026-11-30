@@ -3,8 +3,17 @@ export type PromptReference = {
   id: string;
   name: string;
   detail?: string;
+  source?: 'builtin' | 'workspace' | 'user';
   uri?: string;
 };
+export type PromptReferenceSearchResult = {
+  entries: readonly PromptReference[];
+  cacheable?: boolean;
+};
+export type PromptReferenceCache = Map<
+  string,
+  { revision: string; entries: readonly PromptReference[] }
+>;
 export type PromptCapabilityReference = Pick<PromptReference, 'id' | 'name'> & {
   kind: 'skill' | 'plugin';
 };

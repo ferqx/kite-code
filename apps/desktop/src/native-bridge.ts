@@ -578,6 +578,7 @@ export type NativeState = {
   readonly workspaceRemovalSubmissions?: readonly NativeWorkspaceRemoval[];
   readonly workspaceRemovalUnavailable?: boolean;
   readonly environmentRevision?: number;
+  readonly promptReferenceRevision?: number;
   /** Invalidations within the selected root, independent of unrelated background sessions. */
   readonly selectedEnvironmentRevision?: number;
   readonly outputFilesRevision?: number;

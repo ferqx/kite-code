@@ -1199,15 +1199,55 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
     const menu = page.getByRole('listbox', { name: '引用到这条消息' });
     const options = menu.getByRole('option');
     const selected = menu.getByRole('option', { selected: true });
+    const placeholder = menu.locator('.prompt-reference-placeholder');
     const highlights = page.locator('.prompt-editor-ink span');
+    const bareReads = (session = 'a') =>
+      page.evaluate(
+        (session) =>
+          window.promptSendFixture.referenceReads.filter(
+            ({ sessionId, query }) => sessionId === session && query === '',
+          ).length,
+        session,
+      );
     await input.fill('@');
     await menu.waitFor();
+    await placeholder.waitFor();
+    assert.equal(await menu.getAttribute('aria-busy'), 'true');
     assert.deepEqual(await highlights.allTextContents(), [], 'bare @ is plain text');
+    await page.waitForFunction(() => window.promptSendFixture.referenceReads.length === 1);
+    await input.press('Escape');
+    await menu.waitFor({ state: 'detached' });
     await input.fill('查看 ');
     const original = await input.boundingBox();
     await input.press('@');
+    await menu.waitFor();
+    assert.equal(await options.count(), 0, 'the reopened menu is waiting on the original read');
+    await page.evaluate(() => window.promptSendFixture.resolveReferenceRead());
     await options.last().waitFor();
-    assert.equal(await options.count(), 4);
+    assert.equal(await bareReads(), 1);
+    assert.deepEqual(await options.locator('.prompt-reference-name').allTextContents(), [
+      'README.md',
+      'guide.md',
+      'computer-use',
+      'docx',
+      'pdf',
+      'pptx',
+      'xlsx',
+      'xlsx',
+      'code-simplification',
+      'document-before-commit',
+      '文档插件',
+    ]);
+    assert.deepEqual(await options.locator('.prompt-reference-tag').allTextContents(), [
+      '内置',
+      '内置',
+      '内置',
+      '内置',
+      '内置',
+      '用户',
+      '工作区',
+      '工作区',
+    ]);
     const panel = await menu.boundingBox();
     const composer = await input.locator('xpath=ancestor::form').boundingBox();
     assert.ok(panel && composer);
@@ -1220,7 +1260,77 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
       assert.equal(icon?.height, 14);
       assert.equal(row?.height, 28);
       assert.equal(icon.y + icon.height / 2, row.y + row.height / 2);
+      const tag = option.locator('.prompt-reference-tag');
+      if (await tag.count()) {
+        const bounds = await tag.boundingBox();
+        assert.ok(bounds && bounds.x + bounds.width <= row.x + row.width);
+        assert.ok(await tag.evaluate((label) => label.scrollWidth <= label.clientWidth));
+      }
     }
+
+    const menuFrames = await menu.evaluateHandle((element) => {
+      const frames: { y: number; height: number; busy: boolean }[] = [];
+      const sample = () => {
+        const { y, height } = element.getBoundingClientRect();
+        frames.push({ y, height, busy: element.getAttribute('aria-busy') === 'true' });
+        animation = requestAnimationFrame(sample);
+      };
+      let animation = requestAnimationFrame(sample);
+      return {
+        stop() {
+          cancelAnimationFrame(animation);
+          return frames;
+        },
+      };
+    });
+    await page.evaluate(() => window.promptSendFixture.holdReferenceRead('doc'));
+    await input.pressSequentially('doc');
+    await page.waitForFunction(() =>
+      window.promptSendFixture.referenceReads.some(({ query }) => query === 'doc'),
+    );
+    await placeholder.waitFor();
+    assert.deepEqual(await menu.boundingBox(), panel, 'pending results keep the full menu bounds');
+    assert.equal(await options.count(), 0);
+    assert.equal(await menu.getByText('暂无匹配项').count(), 0);
+    const caret = await input.evaluate((element: HTMLTextAreaElement) => element.selectionStart);
+    await input.press('ArrowUp');
+    await input.press('Enter');
+    assert.equal(await promptText(input), '查看 @doc');
+    assert.equal(
+      await input.evaluate((element: HTMLTextAreaElement) => element.selectionStart),
+      caret,
+    );
+
+    await page.evaluate(() => window.promptSendFixture.holdReferenceRead('docx'));
+    await input.press('x');
+    await page.waitForFunction(() =>
+      window.promptSendFixture.referenceReads.some(({ query }) => query === 'docx'),
+    );
+    await page.evaluate(async () => {
+      window.promptSendFixture.resolveReferenceRead('doc');
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.deepEqual(
+      await menu.boundingBox(),
+      panel,
+      'a late prefix cannot replace the placeholder',
+    );
+    assert.equal(await menu.getAttribute('aria-busy'), 'true');
+    assert.equal(await options.count(), 0);
+    const frames = await menuFrames.evaluate((observation) => observation.stop());
+    await menuFrames.dispose();
+    assert.ok(frames.some(({ busy }) => busy));
+    assert.ok(frames.every(({ y, height }) => y === panel.y && height === panel.height));
+    await menu.screenshot({ path: path.join(artifact, `reference-pending-${theme}.png`) });
+    await page.evaluate(() => window.promptSendFixture.resolveReferenceRead('docx'));
+    await options.getByText('docx', { exact: true }).waitFor();
+    assert.equal(await options.count(), 1);
+    assert.equal(await placeholder.count(), 0);
+    assert.equal(await menu.getAttribute('aria-busy'), null);
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
+    await input.fill('查看 @');
+    await options.getByText('guide.md', { exact: true }).waitFor();
     assert.match(await selected.innerText(), /README\.md/);
     await input.press('ArrowDown');
     assert.match(await selected.innerText(), /guide\.md/);
@@ -1337,6 +1447,77 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
     assert.equal(await page.locator('.composer-attachment-name').count(), 0);
     assert.equal(await input.evaluate((element) => document.activeElement === element), true);
 
+    await input.fill('先运行 @');
+    await options.getByText('document-before-commit', { exact: true }).waitFor();
+    await input.press('ArrowUp');
+    await input.press('ArrowUp');
+    await selected.getByText('document-before-commit', { exact: true }).waitFor();
+    await input.press('Enter');
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '先运行 @document-before-commit ');
+    assert.deepEqual(await highlights.allTextContents(), ['@document-before-commit']);
+    await input.press('End');
+    await input.pressSequentially(' @xlsx');
+    const personal = menu.getByRole('option', { name: /xlsx 用户/u });
+    await personal.waitFor();
+    assert.deepEqual(await options.locator('.prompt-reference-tag').allTextContents(), [
+      '内置',
+      '用户',
+    ]);
+    assert.deepEqual(await highlights.allTextContents(), ['@document-before-commit']);
+    await menu.screenshot({ path: path.join(artifact, `reference-sources-${theme}.png`) });
+    await personal.click();
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '先运行 @document-before-commit  @xlsx ');
+    assert.deepEqual(await highlights.allTextContents(), ['@document-before-commit', '@xlsx']);
+    await page.waitForFunction(() =>
+      window.promptSendFixture.draft('a')?.includes('（user-skill.xlsx）'),
+    );
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
+    await input.pressSequentially('@xlsx');
+    const builtin = menu.getByRole('option', { name: /xlsx 内置/u });
+    await builtin.waitFor();
+    assert.deepEqual(await highlights.allTextContents(), ['@document-before-commit', '@xlsx']);
+    await builtin.click();
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '先运行 @document-before-commit  @xlsx @xlsx ');
+    assert.deepEqual(await highlights.allTextContents(), [
+      '@document-before-commit',
+      '@xlsx',
+      '@xlsx',
+    ]);
+    await page.waitForFunction(() =>
+      window.promptSendFixture
+        .draft('a')
+        ?.includes('技能 "xlsx"（user-skill.xlsx）\n- 技能 "xlsx"（office.xlsx）'),
+    );
+    assert.equal(await page.locator('.native-toast').count(), 0);
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
+    await input.fill('再看 @');
+    await options.last().waitFor();
+    assert.equal(await bareReads(), 1, 'a completed query is reused');
+    await page.clock.setFixedTime(Date.now() + 60_000);
+    await input.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    await input.fill('@');
+    await options.last().waitFor();
+    assert.equal(await bareReads(), 1, 'elapsed time does not invalidate the cache');
+    await page.evaluate(() => window.promptSendFixture.changeReferenceCatalogue());
+    await page.waitForFunction(
+      () =>
+        window.promptSendFixture.referenceReads.filter(
+          ({ sessionId, query }) => sessionId === 'a' && query === '',
+        ).length === 2,
+    );
+    assert.equal(await options.getByText('docx', { exact: true }).count(), 1);
+    assert.equal(await options.getByText('docx updated', { exact: true }).count(), 0);
+    await page.evaluate(() => window.promptSendFixture.resolveReferenceRead());
+    await options.getByText('docx updated', { exact: true }).waitFor();
+    assert.equal(await options.getByText('docx', { exact: true }).count(), 0);
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
     const commands = page.getByRole('listbox', { name: '快捷命令' });
     await input.fill('/');
     assert.deepEqual(await highlights.allTextContents(), []);
@@ -1365,6 +1546,15 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
     await page.getByRole('button', { name: 'Session A', exact: true }).click();
     await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
     assert.equal(await promptText(input), '保留这段草稿\n');
+    await input.fill('@');
+    await options.getByText('docx updated', { exact: true }).waitFor();
+    assert.equal(await bareReads(), 2, 'returning to the conversation reuses its updated cache');
+    await page.getByRole('button', { name: 'Session B', exact: true }).click();
+    await page.getByRole('textbox', { name: '当前会话私有草稿' }).waitFor();
+    await input.fill('@');
+    await options.getByText('Session B README.md', { exact: true }).waitFor();
+    assert.equal(await bareReads('b'), 1);
+    assert.equal(await bareReads(), 2);
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
     assert.deepEqual(errors, []);
   } finally {

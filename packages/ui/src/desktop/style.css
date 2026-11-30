@@ -9648,6 +9648,41 @@ body {
   inset-inline: -1px;
   width: auto;
 }
+.kite-client .prompt-shortcuts[aria-busy="true"] {
+  block-size: calc(3 * var(--select-min-height) + 10px);
+  overflow: hidden;
+}
+.kite-client .prompt-reference-placeholder {
+  block-size: 100%;
+  overflow: hidden;
+}
+.kite-client .prompt-reference-placeholder-row {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--select-min-height);
+  gap: 8px;
+  padding-inline: var(--select-padding-inline);
+}
+.kite-client .prompt-reference-placeholder-row::before,
+.kite-client .prompt-reference-placeholder-row::after {
+  content: "";
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted-foreground) 15%, transparent);
+}
+.kite-client .prompt-reference-placeholder-row::before {
+  inline-size: var(--ui-icon-size);
+  block-size: var(--ui-icon-size);
+}
+.kite-client .prompt-reference-placeholder-row::after {
+  inline-size: min(45%, 144px);
+  block-size: 8px;
+}
+.kite-client .prompt-reference-placeholder-row:nth-child(3n + 2)::after {
+  inline-size: min(32%, 112px);
+}
+.kite-client .prompt-reference-placeholder-row:nth-child(3n)::after {
+  inline-size: min(39%, 128px);
+}
 .kite-client .prompt-shortcuts [role="option"] {
   display: flex;
   align-items: center;
@@ -9696,20 +9731,32 @@ body {
   align-items: baseline;
   flex: 1 1 0;
   min-inline-size: 0;
-  column-gap: 12px;
 }
-.kite-client .prompt-reference-label > * {
+.kite-client .prompt-reference-label > :is(.prompt-reference-name, small) {
   min-inline-size: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.kite-client .prompt-reference-label:has(> small) > span {
-  flex: 0 1 auto;
+.kite-client
+  .prompt-reference-label:has(> small):not(:has(> .prompt-reference-tag))
+  > .prompt-reference-name {
   max-inline-size: 65%;
+}
+.kite-client .prompt-reference-tag {
+  flex: none;
+  margin-inline-start: 6px;
+  padding-inline: 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
 }
 .kite-client .prompt-reference-label > small {
   flex: 1 1 0;
+  margin-inline-start: 12px;
   color: var(--muted-foreground);
   font-size: 11px;
 }

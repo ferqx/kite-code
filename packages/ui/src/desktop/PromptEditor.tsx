@@ -41,7 +41,8 @@ export interface PromptEditorProps {
   inlineFiles?: readonly string[];
   inlineCapabilities?: readonly PromptCapabilityReference[];
   onReferenceQuery?: (query: string | undefined) => void;
-  referencesLoading?: boolean;
+  /** The query answered by shortcuts, or null while an asynchronous search is pending. */
+  referenceResultsQuery?: string | null;
 }
 
 /** Plain text in, original Markdown out. Only messages render Markdown. */
@@ -51,6 +52,8 @@ export function PromptEditor(props: PromptEditorProps) {
   const unavailable = props.disabled || blocked || !readActive;
   const root = useRef<HTMLTextAreaElement>(null);
   const ink = useRef<HTMLDivElement>(null);
+  const shortcutMenu = useRef<HTMLDivElement>(null);
+  const referenceMenuHeight = useRef<number>(undefined);
   const current = useRef({ ...props, unavailable });
   current.current = { ...props, unavailable };
   const installed = useRef({ value: props.value, scope: props.scopeKey });
@@ -78,24 +81,35 @@ export function PromptEditor(props: PromptEditorProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const token = !unavailable && opened?.scope === props.scopeKey ? opened.token : undefined;
   const referenceQuery = token?.trigger === '@' ? token.query : undefined;
+  const references = referenceQuery !== undefined && !!props.onReferenceQuery;
+  const referencePending =
+    references &&
+    props.referenceResultsQuery !== undefined &&
+    props.referenceResultsQuery !== referenceQuery;
   const query = token?.query.toLowerCase() ?? '';
-  const choices = token
-    ? (props.shortcuts ?? []).filter(
-        (item) =>
-          item.trigger === token.trigger &&
-          (item.trigger === '/'
-            ? item.id.toLowerCase().startsWith(query)
-            : `${item.id} ${item.label} ${item.search ?? ''}`.toLowerCase().includes(query)),
-      )
-    : [];
+  const choices =
+    token && !referencePending
+      ? (props.shortcuts ?? []).filter(
+          (item) =>
+            item.trigger === token.trigger &&
+            (item.trigger === '/'
+              ? item.id.toLowerCase().startsWith(query)
+              : `${item.id} ${item.label} ${item.search ?? ''}`.toLowerCase().includes(query)),
+        )
+      : [];
   const highlighted = Math.min(activeIndex, Math.max(0, choices.length - 1));
-  const references = token?.trigger === '@' && !!props.onReferenceQuery;
   const menuOpen = references || choices.length > 0;
+  useLayoutEffect(() => {
+    if (!references) referenceMenuHeight.current = undefined;
+    else if (!referencePending) referenceMenuHeight.current = shortcutMenu.current?.offsetHeight;
+  });
   const capabilityLabels = new Map(
     (props.inlineCapabilities ?? []).map((ref) => [inlineCapabilityText(ref), ref.kind]),
   );
   const inlineLabels = [...(props.inlineFiles ?? []), ...capabilityLabels.keys()];
-  const selected = inlineFileRanges(text, inlineLabels);
+  const selected = inlineFileRanges(text, inlineLabels).filter(
+    ({ start }) => token?.trigger !== '@' || start !== token.start,
+  );
   const paints = !composing && selected.length > 0;
   const syncInk = useCallback(() => {
     const editor = root.current;
@@ -221,7 +235,9 @@ export function PromptEditor(props: PromptEditorProps) {
       inlineFileRanges(element.value, inlineLabels).some(
         (file) => file.start <= next.start && next.end <= file.end,
       );
-    setOpened(next && !inline ? { scope: props.scopeKey, token: next } : undefined);
+    // A query that now matches an existing reference is still being typed at this position.
+    const continuing = token?.trigger === '@' && token.start === next?.start;
+    setOpened(next && (!inline || continuing) ? { scope: props.scopeKey, token: next } : undefined);
     setActiveIndex(0);
   };
   const insertBesideReference = (
@@ -444,8 +460,12 @@ export function PromptEditor(props: PromptEditorProps) {
               !event.metaKey &&
               !event.shiftKey
             ) {
-              if (choices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              if (
+                (choices.length || referencePending) &&
+                (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+              ) {
                 event.preventDefault();
+                if (!choices.length) return;
                 const next =
                   (highlighted + choices.length + (event.key === 'ArrowDown' ? 1 : -1)) %
                   choices.length;
@@ -517,22 +537,26 @@ export function PromptEditor(props: PromptEditorProps) {
       </div>
       {menuOpen && (
         <div
+          ref={shortcutMenu}
           id={menuId}
           role="listbox"
+          aria-busy={referencePending || undefined}
           aria-label={
             references ? '引用到这条消息' : token?.trigger === '@' ? '引用与附件' : '快捷命令'
           }
           className="composer-popover prompt-shortcuts"
           data-shortcut-trigger={token?.trigger}
+          style={referencePending ? { blockSize: referenceMenuHeight.current } : undefined}
         >
-          {references && !choices.length && (
-            <div
-              className="composer-popover-label prompt-reference-empty"
-              aria-busy={props.referencesLoading || undefined}
-            >
-              {!props.referencesLoading && '暂无匹配项'}
+          {referencePending ? (
+            <div className="prompt-reference-placeholder" aria-hidden="true">
+              {referencePlaceholderRows.map((row) => (
+                <div key={row} className="prompt-reference-placeholder-row" />
+              ))}
             </div>
-          )}
+          ) : references && !choices.length ? (
+            <div className="composer-popover-label prompt-reference-empty">暂无匹配项</div>
+          ) : null}
           {choices.map((choice, index) => (
             <div key={choice.id}>
               {choice.group && choice.group !== choices[index - 1]?.group && (
@@ -551,7 +575,10 @@ export function PromptEditor(props: PromptEditorProps) {
               >
                 {choice.group && <PromptReferenceIcon kind={choice.group} />}
                 <span className="prompt-reference-label">
-                  <span title={choice.label}>{choice.label}</span>
+                  <span className="prompt-reference-name" title={choice.label}>
+                    {choice.label}
+                  </span>
+                  {choice.tag && <span className="prompt-reference-tag">{choice.tag}</span>}
                   {choice.detail && (
                     <small
                       title={
@@ -576,6 +603,7 @@ export function PromptEditor(props: PromptEditorProps) {
 }
 
 const referenceLabels = { file: '文件', skill: '技能', plugin: '插件' };
+const referencePlaceholderRows = Array.from({ length: 12 }, (_, index) => `row-${index}`);
 const referenceIcons = {
   file: (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">

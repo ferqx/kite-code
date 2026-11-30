@@ -697,6 +697,22 @@ test('linked worktree observes its own index and common HEAD refs', async () => 
   await until(() => events.length > count);
   expect(events.every((event) => event.readId === 'linked')).toBe(true);
 });
+test('the active Git overview publishes a file revision when a rename leaves the count unchanged', async () => {
+  const f = await setup();
+  const rootUri = pathToFileURL(f.root).href;
+  const original = join(f.root, 'before.txt');
+  await writeFile(original, 'workspace file');
+  f.owner.initializeProjects([{ id: 'workspace', rootUri }]);
+  cleanup.push(async () => f.owner.releaseProjects());
+  await f.owner.prepareSelectedBranch();
+  await until(() => f.owner.selectedOverview()?.count === 1);
+  const initial = f.owner.selectedOverview()?.filesRevision ?? 0;
+
+  await rename(original, join(f.root, 'after.txt'));
+  await until(() => (f.owner.selectedOverview()?.filesRevision ?? 0) > initial);
+  expect(f.owner.selectedOverview()?.count).toBe(1);
+});
+
 test('watch bursts have max wait, failures fall back, and stale selection tears down', async () => {
   const callbacks: (() => void)[] = [];
   const watchers: (EventEmitter & { close: () => void })[] = [];

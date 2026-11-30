@@ -15,9 +15,9 @@ import {
   type ReactNode,
   type Ref,
   useCallback,
-  useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -66,6 +66,8 @@ import {
   addPromptReference,
   joinPromptReferences,
   type PromptReference,
+  type PromptReferenceCache,
+  type PromptReferenceSearchResult,
   splitPromptReferences,
 } from './prompt-references';
 import type { PromptShortcut } from './prompt-shortcuts';
@@ -73,6 +75,9 @@ import { QueuedMessages, type QueuedMessagesProps } from './QueuedMessages';
 import { ReadGate } from './ReadGate';
 import { formatTokenQuantity } from './token-quantity';
 import { Button } from './ui';
+
+const skillSourceLabels = { builtin: '内置', workspace: '工作区', user: '用户' };
+const referenceCacheLimit = 64;
 
 const ShieldTerminalIcon: ComponentProps<typeof HugeiconsIcon>['icon'] = [
   ...Shield01Icon,
@@ -148,7 +153,11 @@ export interface ComposerProps {
   inputRef?: Ref<PromptEditorHandle>;
   scopeKey?: string;
   onNewConversation?: () => void;
-  promptReferences?: (query: string) => Promise<readonly PromptReference[]>;
+  promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
+  /** May outlive this Composer. Scope keys must include the host connection and workspace. */
+  promptReferenceCache?: PromptReferenceCache;
+  promptReferenceScope?: string;
+  promptReferenceRevision?: string;
   /** Keep labels in the retained read-only desktop projection while it revalidates. */
   showPromptReferences?: boolean;
   unavailablePromptReferenceKeys?: readonly string[];
@@ -403,19 +412,42 @@ export function Composer(props: ComposerProps) {
     fileInput.current.value = '';
     fileInput.current.click();
   }
-  const referenceScope = props.scopeKey;
-  const [referenceQuery, setReferenceQuery] = useState<{ scope?: string; query: string }>();
+  const canLoadReferences =
+    !!props.promptReferences && !props.disabled && !props.readOnly && !props.promptHidden;
+  const referenceScope = canLoadReferences
+    ? (props.promptReferenceScope ?? props.scopeKey ?? 'composer')
+    : undefined;
+  const localReferenceCache = useRef<PromptReferenceCache>(new Map());
+  const referenceCache = props.promptReferenceCache ?? localReferenceCache.current;
+  const referenceRevision = props.promptReferenceRevision ?? '';
+  const referenceReadScope = useMemo(
+    () => ({
+      scope: referenceScope,
+      revision: referenceRevision,
+      cache: referenceCache,
+      pending: undefined as
+        | { query: string; result: Promise<PromptReferenceSearchResult> }
+        | undefined,
+    }),
+    [referenceScope, referenceRevision, referenceCache],
+  );
+  const currentReferenceReadScope = useRef<typeof referenceReadScope>(undefined);
+  useLayoutEffect(() => {
+    currentReferenceReadScope.current = referenceReadScope;
+    return () => {
+      currentReferenceReadScope.current = undefined;
+    };
+  }, [referenceReadScope]);
+  const [referenceQuery, setReferenceQuery] = useState<{ scope: string; query: string }>();
   const [referenceResults, setReferenceResults] = useState<{
-    scope?: string;
-    query: string;
+    request: NonNullable<typeof referenceQuery>;
     entries: readonly PromptReference[];
   }>();
   const referenceLoader = useRef(props.promptReferences);
   referenceLoader.current = props.promptReferences;
-  const canLoadReferences = !!props.promptReferences && !props.disabled && !props.readOnly;
   const queryReference = useCallback(
     (query: string | undefined) => {
-      if (query === undefined) {
+      if (query === undefined || referenceScope === undefined) {
         setReferenceQuery(undefined);
         setReferenceResults(undefined);
         return;
@@ -428,24 +460,63 @@ export function Composer(props: ComposerProps) {
     },
     [referenceScope],
   );
-  useEffect(() => {
-    if (!canLoadReferences || !referenceQuery || referenceQuery.scope !== referenceScope) return;
-    let active = true;
+  useLayoutEffect(() => {
     const load = referenceLoader.current;
-    const timer = setTimeout(() => {
-      void load?.(referenceQuery.query)
-        .then((entries) => {
-          if (active) setReferenceResults({ ...referenceQuery, entries });
-        })
-        .catch(() => {
-          if (active) setReferenceResults({ ...referenceQuery, entries: [] });
-        });
-    }, 90);
+    if (!load || !referenceQuery || referenceQuery.scope !== referenceReadScope.scope) return;
+    const { query } = referenceQuery;
+    const { cache } = referenceReadScope;
+    const key = JSON.stringify([referenceQuery.scope, query]);
+    const cached = cache.get(key);
+    if (cached) {
+      cache.delete(key);
+      cache.set(key, cached);
+      setReferenceResults({ request: referenceQuery, entries: cached.entries });
+      if (cached.revision === referenceReadScope.revision) return;
+    }
+    let active = true;
+    const publish = (entries: readonly PromptReference[]) => {
+      if (active) setReferenceResults({ request: referenceQuery, entries });
+    };
+    const showResult = ({ entries, cacheable }: PromptReferenceSearchResult) =>
+      publish(cacheable === false && cached ? cached.entries : entries);
+    const existing = referenceReadScope.pending;
+    const failure = () => publish(cached?.entries ?? []);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (existing?.query === query) void existing.result.then(showResult, failure);
+    else
+      timer = setTimeout(() => {
+        const read = { query, result: Promise.resolve().then(() => load(query)) };
+        referenceReadScope.pending = read;
+        void read.result.then(
+          (result) => {
+            if (
+              currentReferenceReadScope.current !== referenceReadScope ||
+              referenceReadScope.pending !== read
+            )
+              return;
+            referenceReadScope.pending = undefined;
+            if (result.cacheable !== false) {
+              cache.delete(key);
+              cache.set(key, { revision: referenceReadScope.revision, entries: result.entries });
+              if (cache.size > referenceCacheLimit) cache.delete(cache.keys().next().value!);
+            }
+            showResult(result);
+          },
+          () => {
+            if (referenceReadScope.pending === read) referenceReadScope.pending = undefined;
+            failure();
+          },
+        );
+      }, 90);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [canLoadReferences, referenceQuery, referenceScope]);
+  }, [referenceQuery, referenceReadScope]);
+  const visibleReferenceEntries =
+    referenceQuery?.scope === referenceScope && referenceResults?.request === referenceQuery
+      ? referenceResults?.entries
+      : undefined;
   const showPromptReferences = !!(props.promptReferences || props.showPromptReferences);
   const promptDocument = showPromptReferences
     ? splitPromptReferences(props.draft)
@@ -506,16 +577,15 @@ export function Composer(props: ComposerProps) {
           },
         ]
       : []),
-    ...(canLoadReferences &&
-    referenceResults &&
-    referenceResults.scope === referenceScope &&
-    referenceResults.query === referenceQuery?.query
-      ? referenceResults.entries.map(
+    ...(canLoadReferences && visibleReferenceEntries
+      ? visibleReferenceEntries.map(
           (entry): PromptShortcut => ({
             id: `${entry.kind}:${entry.id}`,
             group: entry.kind,
             trigger: '@',
             label: entry.name,
+            tag:
+              entry.kind === 'skill' && entry.source ? skillSourceLabels[entry.source] : undefined,
             search: entry.detail,
             detail: entry.detail,
             insert:
@@ -529,7 +599,7 @@ export function Composer(props: ComposerProps) {
             commit: (draft) => {
               const latest = current.current;
               if (
-                latest.scopeKey !== referenceScope ||
+                (latest.promptReferenceScope ?? latest.scopeKey ?? 'composer') !== referenceScope ||
                 latest.disabled ||
                 latest.readOnly ||
                 latest.promptHidden
@@ -558,15 +628,6 @@ export function Composer(props: ComposerProps) {
                 }
                 latest.onChange(joinPromptReferences(draft, refs));
                 return true;
-              }
-              if (
-                refs.some(
-                  (ref) =>
-                    ref.name === entry.name && (ref.kind !== entry.kind || ref.id !== entry.id),
-                )
-              ) {
-                onError?.('这条消息已引用同名技能或插件。');
-                return false;
               }
               const added = addPromptReference(refs, {
                 kind: entry.kind,
@@ -1111,11 +1172,7 @@ export function Composer(props: ComposerProps) {
           inlineFiles={inlineFiles.map((file) => inlineFileText(file.name))}
           inlineCapabilities={inlineCapabilities}
           onReferenceQuery={canLoadReferences ? queryReference : undefined}
-          referencesLoading={
-            !referenceResults ||
-            referenceResults.scope !== referenceScope ||
-            referenceResults.query !== referenceQuery?.query
-          }
+          referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
           onSend={() => {
             if (canSubmit) props.onSend?.();
           }}

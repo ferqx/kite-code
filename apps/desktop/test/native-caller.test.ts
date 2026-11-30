@@ -16,6 +16,7 @@ import type {
   ModelOutputSnapshot,
   Run,
   ServerInfo,
+  SkillCataloguePage,
 } from '@kite-ai/client';
 import { ClientError, canonicalCallerCommandRequest, createClient } from '@kite-ai/client';
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
@@ -89,6 +90,105 @@ function client() {
     },
   } as unknown as AgentClient & { writes: number };
 }
+
+test('prompt references include available skills and preserve verified sources when filtering', async () => {
+  const connection = client();
+  const skills = [
+    ['code-simplification', 'code-simplification', 'workspace'],
+    ['computer-use', 'computer-use', 'builtin'],
+    ['document-before-commit', 'document-before-commit', 'workspace'],
+    ['legacy', 'legacy-skill', undefined],
+    ['office.docx', 'docx', 'builtin'],
+    ['office.pdf', 'pdf', 'builtin'],
+    ['office.pptx', 'pptx', 'builtin'],
+    ['office.xlsx', 'xlsx', 'builtin'],
+    ['user-skill.xlsx', 'xlsx', 'user'],
+  ] as const;
+  const entries: SkillCataloguePage['entries'] = skills.map(([id, name, source]) => ({
+    id,
+    name,
+    source:
+      source === 'workspace'
+        ? { scope: 'project', origin: '.agents' }
+        : source === 'user'
+          ? { scope: 'user', origin: '.kite-code' }
+          : source === 'builtin'
+            ? null
+            : undefined,
+    description: null,
+    version: 'a'.repeat(64),
+    enabled: true,
+    state: 'available',
+    reason: null,
+    requiredCapabilities: [],
+    missingCapabilities: [],
+  }));
+  connection.listAllSkills = async (workspaceId, options) => ({
+    version: 1,
+    storeId: options.storeId,
+    workspaceId,
+    revision: 'b'.repeat(64),
+    availability: 'available',
+    reason: null,
+    entries: [
+      ...entries,
+      {
+        ...entries[0]!,
+        id: 'unavailable-skill',
+        state: 'unavailable',
+        reason: 'skill_capability_missing',
+        requiredCapabilities: ['files.write'],
+        missingCapabilities: ['files.write'],
+      },
+    ],
+    nextAfterId: null,
+    complete: true,
+  });
+  const caller = new NativeCaller(connection, () => {});
+  try {
+    await caller.invoke({ method: 'attach' });
+    await caller.invoke({ method: 'select', generation: 1, sessionId: 's' });
+    const search = (query: string) =>
+      caller.invoke({
+        method: 'input.references.search',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: 'w',
+        sessionId: 's',
+        query,
+      });
+    const expected = skills.map(([id, name, source]) => ({
+      kind: 'skill' as const,
+      id,
+      name,
+      source,
+    }));
+    expect(await search('')).toEqual({ kind: 'input.references.search', entries: expected });
+    expect(await search('office.')).toEqual({
+      kind: 'input.references.search',
+      entries: expected.filter(({ id }) => id.startsWith('office.')),
+    });
+    expect(await search('commit')).toEqual({
+      kind: 'input.references.search',
+      entries: expected.filter(({ id }) => id === 'document-before-commit'),
+    });
+    expect(await search('xlsx')).toEqual({
+      kind: 'input.references.search',
+      entries: expected.filter(({ name }) => name === 'xlsx'),
+    });
+    expect(await search('missing')).toEqual({ kind: 'input.references.search', entries: [] });
+    connection.listAllSkills = async () => {
+      throw new ClientError('workspace_untrusted');
+    };
+    expect(await search('')).toEqual({
+      kind: 'input.references.search',
+      entries: [],
+      cacheable: false,
+    });
+  } finally {
+    await caller.close();
+  }
+});
 
 test('workspace rename survives reopening Main and is scoped to a registered Workspace and Store', async () => {
   const root = await mkdtemp(join(tmpdir(), 'kite-workspace-name-'));

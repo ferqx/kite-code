@@ -42,7 +42,11 @@ let firstPreparation: NativeState['creationSubmissions'][number] | undefined;
 let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
 const withReferences = new URLSearchParams(location.search).has('references');
-const referenceEntries: NativePromptReference[] = [
+const referenceReads: { sessionId: string; query: string }[] = [];
+const heldReferenceReads = new Map<string, () => void>();
+let nextHeldReferenceQuery: string | undefined = '';
+let promptReferenceRevision = 0;
+let referenceEntries: NativePromptReference[] = [
   {
     kind: 'file',
     id: 'README.md',
@@ -57,7 +61,26 @@ const referenceEntries: NativePromptReference[] = [
     detail: 'docs/guide.md',
     uri: 'file:///fixture/docs/guide.md',
   },
-  { kind: 'skill', id: 'writer', name: '文档编写', detail: '起草文档' },
+  { kind: 'skill', id: 'computer-use', name: 'computer-use', source: 'builtin' },
+  { kind: 'skill', id: 'office.docx', name: 'docx', source: 'builtin' },
+  { kind: 'skill', id: 'office.pdf', name: 'pdf', source: 'builtin' },
+  { kind: 'skill', id: 'office.pptx', name: 'pptx', source: 'builtin' },
+  {
+    kind: 'skill',
+    id: 'office.xlsx',
+    name: 'xlsx',
+    source: 'builtin',
+    detail: '创建和编辑 Excel 工作簿',
+  },
+  { kind: 'skill', id: 'user-skill.xlsx', name: 'xlsx', source: 'user', detail: '个人工作簿规范' },
+  { kind: 'skill', id: 'code-simplification', name: 'code-simplification', source: 'workspace' },
+  {
+    kind: 'skill',
+    id: 'document-before-commit',
+    name: 'document-before-commit',
+    source: 'workspace',
+    detail: '在交付代码之前核对产品行为、技术边界及验证结果',
+  },
   { kind: 'plugin', id: 'docs-provider', name: '文档插件', detail: '官方文档' },
 ];
 const attachmentDrafts = new Map<string, NativePendingAttachments>(
@@ -124,11 +147,25 @@ function persist() {
 const bridge: NativeBridge = {
   ...transport.bridge,
   async request(request) {
-    if (withReferences && request.method === 'input.references.search')
+    if (withReferences && request.method === 'input.references.search') {
+      referenceReads.push({ sessionId: request.sessionId, query: request.query });
+      if (nextHeldReferenceQuery === request.query) {
+        nextHeldReferenceQuery = undefined;
+        await new Promise<void>((resolve) => {
+          heldReferenceReads.set(request.query, resolve);
+        });
+      }
       return {
         kind: 'input.references.search',
-        entries: referenceEntries.filter((entry) => entry.id.includes(request.query)),
+        entries: referenceEntries
+          .filter((entry) => entry.id.includes(request.query))
+          .map((entry) =>
+            request.sessionId === 'b' && entry.id === 'README.md'
+              ? { ...entry, name: 'Session B README.md' }
+              : entry,
+          ),
       };
+    }
     if (withAttachments && request.method === 'input.attachments.read')
       return (
         attachmentDrafts.get(request.sessionId) ?? {
@@ -263,6 +300,7 @@ const bridge: NativeBridge = {
       return {
         ...result,
         historyEpoch: historyIsolation ? 0 : epoch,
+        ...(withReferences && { promptReferenceRevision }),
         ...(withAttachments && { pendingAttachmentDrafts: true }),
         ...(historyIsolation && { outputFilesDisplay: historyIsolation.display(id) }),
         inputSubmissions: [...submissions],
@@ -309,6 +347,24 @@ const mount = () => root.render(<NativeDesktop nativeWindow />);
 const control = {
   sample,
   posts,
+  referenceReads,
+  holdReferenceRead: (query: string) => {
+    nextHeldReferenceQuery = query;
+  },
+  resolveReferenceRead(query = '') {
+    const resolve = heldReferenceReads.get(query);
+    heldReferenceReads.delete(query);
+    resolve?.();
+  },
+  changeReferenceCatalogue() {
+    referenceEntries = referenceEntries.map((entry) =>
+      entry.id === 'office.docx' ? { ...entry, name: 'docx updated' } : entry,
+    );
+    promptReferenceRevision++;
+    nextHeldReferenceQuery = '';
+    transport.publish();
+  },
+  draft: (sessionId: string) => drafts.get(sessionId)?.content,
   phase: () => (acknowledge || acknowledgeFirst ? 'sending' : submissions.at(-1)?.phase),
   accept() {
     const value = metadata('accepted');

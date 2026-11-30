@@ -1,10 +1,6 @@
-export type NativePromptReference = {
-  kind: 'file' | 'skill' | 'plugin';
-  id: string;
-  name: string;
-  detail?: string;
-  uri?: string;
-};
+import type { PromptReference, PromptReferenceSearchResult } from '@kite-ai/ui/desktop';
+
+export type NativePromptReference = PromptReference;
 
 export type NativePromptReferencesRequest = {
   method: 'input.references.search';
@@ -14,9 +10,8 @@ export type NativePromptReferencesRequest = {
   sessionId: string;
   query: string;
 };
-export type NativePromptReferencesResult = {
+export type NativePromptReferencesResult = PromptReferenceSearchResult & {
   kind: 'input.references.search';
-  entries: readonly NativePromptReference[];
 };
 
 export type NativeDraftReferencesRequest = Omit<
