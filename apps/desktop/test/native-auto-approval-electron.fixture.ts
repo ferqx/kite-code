@@ -5,6 +5,7 @@ import type { Execution } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage } from './native-root-page.fixture';
 
 const [candidate, home, control, storeId] = process.argv.slice(2) as [
   string,
@@ -30,14 +31,16 @@ try {
       args: [join(candidate, 'app'), `--user-data-dir=${join(home, 'electron-data')}`],
       cwd: home,
       env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+      chromiumSandbox: true,
       timeout: 10000,
     });
-    const page = await app.firstWindow();
+    const page = await nativeRootPage(app, 10000);
     page.setDefaultTimeout(10000);
     page.on('pageerror', (error) => console.error('auto_renderer_error', error.message));
     return page;
   }
   let page = await launch();
+  let selectedId: string | undefined;
   const state = () =>
     page.evaluate(
       async () =>
@@ -54,15 +57,22 @@ try {
   }
   async function select(id: string) {
     console.log(JSON.stringify({ stage: 'select_original', id }));
-    await page
-      .getByRole('button', { name: `Auto ${id}`, exact: true })
-      .and(page.locator('button.session-row'))
-      .click();
-    await page.locator('.session-header').getByTitle(`Auto ${id}`, { exact: true }).waitFor();
-    await page
-      .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
-      .waitFor();
-    assert.equal((await state()).selection?.session.id, id);
+    if (selectedId !== id) {
+      await page
+        .getByRole('navigation', { name: '当前项目会话', exact: true })
+        .getByRole('button', { name: `Auto ${id}`, exact: true })
+        .click();
+    }
+    await until(
+      state,
+      (value) =>
+        value.selection?.storeId === storeId &&
+        value.selection.session.id === id &&
+        !value.selection.viewLoading &&
+        !!value.selection.permissions,
+      `original Session ready: ${id}`,
+    );
+    selectedId = id;
   }
   async function mode(index: number) {
     await page.locator('[data-permission-trigger]').click();
@@ -76,22 +86,39 @@ try {
     );
     assert.equal((await state()).selection?.permissions?.mode.defaultMode, 'auto');
   }
+  async function respondToFullConfirmation(name: RegExp) {
+    const dialog = await until(
+      async () => app!.windows().find((window) => window.url().endsWith('/global-dialog.html')),
+      Boolean,
+      'original global Full confirmation',
+    );
+    await dialog!.getByRole('alertdialog').getByRole('button', { name }).click();
+  }
   async function expandRun() {
     const process = page.locator('.agent-turn-summary').first();
     await process.waitFor();
     if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click();
   }
   async function label(text: string) {
-    await expandRun();
-    for (const group of await page
-      .locator('.tool-activity-aggregate > .tool-activity-summary')
-      .all())
-      if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
     const heading = page
       .locator('.tool-activity')
-      .filter({ has: page.getByRole('img', { name: text, exact: true }) })
+      .getByRole('img', { name: text, exact: true })
       .first();
-    await heading.waitFor();
+    await until(
+      async () => {
+        if (await heading.isVisible()) return true;
+        await expandRun();
+        const collapsed = page
+          .locator(
+            '.conversation-trace-trigger[aria-expanded="false"], .tool-activity-summary[aria-expanded="false"]',
+          )
+          .first();
+        if (await collapsed.isVisible()) await collapsed.click();
+        return heading.isVisible();
+      },
+      Boolean,
+      `original approval label: ${text}`,
+    );
     await heading.scrollIntoViewIfNeeded();
     // A nonzero child box can still be clipped by the expanding Turn. Observe
     // the actual visible row before taking evidence or advancing its permission gate.
@@ -126,14 +153,14 @@ try {
   await mode(0);
   await modeRead('accept_edits');
   await mode(2);
-  const full = page.getByRole('alertdialog');
-  await full.getByRole('button', { name: /^(Cancel|取消)$/ }).click();
+  await respondToFullConfirmation(/^(Cancel|取消)$/);
   await modeRead('accept_edits');
   await mode(2);
-  await full.getByRole('button', { name: /^(Enable Full|启用完全权限)$/ }).click();
+  await respondToFullConfirmation(/^(Enable Full|启用完全权限)$/);
   await modeRead('full');
   await mode(0);
   await modeRead('accept_edits');
+  await toggle.click();
   assert.equal(await (await fetch(`${control}/count`)).text(), '0');
   await app!.evaluate(() => {
     const target = globalThis as typeof globalThis & { autoAnswerPosts: number };
@@ -141,10 +168,8 @@ try {
     const original = target.fetch;
     target.fetch = Object.assign(
       (...args: Parameters<typeof original>) => {
-        if (
-          args[1]?.method === 'POST' &&
-          /\/interactions\/[^/]+\/answer$/.test(new URL(String(args[0])).pathname)
-        )
+        const path = new URL(args[0] instanceof Request ? args[0].url : String(args[0])).pathname;
+        if (args[1]?.method === 'POST' && /\/interactions\/[^/]+\/answer$/.test(path))
           target.autoAnswerPosts++;
         return original(...args);
       },
@@ -160,7 +185,7 @@ try {
     } else await modeRead('auto');
     await page
       .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
-      .fill(`NATIVE_AUTO_${id.toUpperCase()} original task`);
+      .fill(`NATIVE AUTO ${id.toUpperCase()} original task`);
     await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
     console.log(JSON.stringify({ stage: 'original_input_sent', id }));
     const view = await state();
@@ -178,27 +203,55 @@ try {
         })),
       }),
     );
+    const review = await until(
+      async () => {
+        const current = await state();
+        const rejected = current.inputSubmissions?.find(
+          (submission) => submission.sessionId === id && submission.phase === 'failed',
+        );
+        assert.equal(rejected?.error, undefined, 'original user input was admitted');
+        const response = await fetch(`${control}/held?case=${id}`);
+        assert.equal(response.status, 200);
+        return response.json() as Promise<{
+          executionId: string;
+          sessionId: string;
+          runId: string;
+        } | null>;
+      },
+      Boolean,
+      'original reviewer reached its held provider response',
+    );
+    assert.equal(review?.sessionId, id);
     const pending = await until(
       state,
       (value) =>
-        value.selection!.executions.some(
+        value.selection?.executions.some(
           (execution) =>
+            execution.id === review!.executionId &&
+            execution.runId === review!.runId &&
             execution.kind === 'tool' &&
-            ['dispatching', 'running'].includes(execution.authorization?.check?.status ?? ''),
-        ),
+            execution.authorization?.dispatched === false,
+        ) === true,
       'exact live authorization review',
     );
     const target = pending.selection!.executions.find(
-      (execution) =>
-        execution.kind === 'tool' &&
-        ['dispatching', 'running'].includes(execution.authorization?.check?.status ?? ''),
+      (execution) => execution.id === review!.executionId,
     )!;
     assert.equal(target.originStoreId, storeId);
     assert.equal(target.sessionId, id);
     assert.equal(target.authorization!.dispatched, false);
     assert.equal(existsSync(join(home, 'workspace', `auto-${id}.txt`)), false);
-    console.log(JSON.stringify({ stage: 'original_check_observed', id }));
-    await label('正在自动审批');
+    assert.ok(pending.selection!.runs.some((run) => run.id === target.runId && run.isActive));
+    await expandRun();
+    await page.locator('.tool-activity').getByText(`auto-${id}.txt`, { exact: true }).waitFor();
+    console.log(
+      JSON.stringify({
+        stage: 'original_check_observed',
+        id,
+        executionId: target.id,
+        reviewer: target.authorization?.check?.status,
+      }),
+    );
     await page.screenshot({ path: join(home, `auto-${id}-checking.png`) });
     if (id === 'stopped') {
       await page.getByRole('button', { name: '停止任务', exact: true }).click();
@@ -220,7 +273,7 @@ try {
       assert.equal((await fetch(`${control}/release?case=${id}`, { method: 'POST' })).status, 200);
     } else {
       assert.equal((await fetch(`${control}/release?case=${id}`, { method: 'POST' })).status, 200);
-      if (id === 'manual' || id === 'unavailable') {
+      if (id === 'manual') {
         const waiting = await until(
           state,
           (value) =>
@@ -235,18 +288,15 @@ try {
         assert.equal(card.sessionId, id);
         assert.equal(card.originStoreId, storeId);
         assert.equal(existsSync(join(home, 'workspace', `auto-${id}.txt`)), false);
-        await label('等待人工审批');
+        const approval = page.getByRole('region', { name: '需要人工审批', exact: true });
+        await approval.getByText('自动审核转人工', { exact: true }).waitFor();
         await page.screenshot({ path: join(home, `auto-${id}-fallback.png`) });
-        const reason = waiting.selection!.executions.find(
-          (execution) => execution.id === target.id,
-        )!.authorization!.check!.reason;
-        assert.ok(reason);
-        await page.locator('.approval-command').focus();
+        await approval.locator('.approval-command').focus();
         const request = page.locator('.approval-command-tooltip code');
         await request.waitFor();
         assert.deepEqual(JSON.parse((await request.textContent())!), card.request);
         await page.keyboard.press('Escape');
-        await page.getByRole('button', { name: '仅此次', exact: true }).click();
+        await approval.getByRole('button', { name: '仅此次', exact: true }).click();
       }
       await until(
         state,
@@ -262,17 +312,22 @@ try {
       (execution) => execution.id === target.id,
     )!;
     assert.equal(original.runId, target.runId);
+    if (id !== 'stopped') await page.getByText(`Original ${id} final`, { exact: true }).waitFor();
     if (id === 'approved') await label('已自动批准');
     else if (id === 'rejected') {
       await label('自动审批未通过');
       assert.equal(original.authorization!.dispatched, false);
       assert.equal(original.status, 'failed');
-      assert.equal((original.result as { outcome?: string } | null)?.outcome, 'failed');
+    } else if (id === 'unavailable') {
+      await label('自动审批结果未知');
+      assert.equal(original.authorization!.dispatched, false);
+      assert.equal(original.status, 'failed');
+      assert.ok(!finished.selection!.interactions.some((card) => card.executionId === original.id));
     } else if (id === 'stopped') {
       await label('自动审批已停止');
       assert.equal(original.authorization!.dispatched, false);
     } else await label('已人工批准');
-    const effects = id !== 'rejected' && id !== 'stopped';
+    const effects = id === 'approved' || id === 'manual';
     assert.equal(existsSync(join(home, 'workspace', `auto-${id}.txt`)), effects);
     if (effects)
       assert.equal(
@@ -298,13 +353,14 @@ try {
   answerPosts = await app!.evaluate(
     () => (globalThis as typeof globalThis & { autoAnswerPosts: number }).autoAnswerPosts,
   );
-  assert.equal(answerPosts, 2);
+  assert.equal(answerPosts, 1);
   const beforeCold = await (await fetch(`${control}/count`)).text();
   assert.equal(beforeCold, '14');
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;
   page = await launch();
+  selectedId = undefined;
   for (const record of records) {
     await select(record.id);
     const original = (await state()).selection!.executions.find(
@@ -318,7 +374,9 @@ try {
           ? '自动审批未通过'
           : record.id === 'stopped'
             ? '自动审批已停止'
-            : '已人工批准',
+            : record.id === 'unavailable'
+              ? '自动审批结果未知'
+              : '已人工批准',
     );
     coldReads++;
   }
@@ -340,6 +398,19 @@ try {
   );
 } catch (error) {
   console.error('original_auto_driver_failure', error);
+  if (app) {
+    const root = await nativeRootPage(app, 1000).catch(() => undefined);
+    if (root) {
+      const text = await root
+        .locator('body')
+        .innerText({ timeout: 1000 })
+        .catch(() => '');
+      console.error('original_auto_visible_state', text.slice(-2000));
+      await root
+        .screenshot({ path: join(home, 'auto-failure.png'), timeout: 3000 })
+        .catch(() => {});
+    }
+  }
   for (const id of cases)
     await fetch(`${control}/release?case=${id}`, { method: 'POST' }).catch(() => {});
   throw error;

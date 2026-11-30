@@ -130,7 +130,11 @@ export type PrivateData = NativeScheduledTaskData &
     callers(): NativeCallerRecord[];
     caller(commandId: string): NativeCallerRecord | undefined;
     beginCaller(input: NativeCallerRecord): { created: boolean; value: NativeCallerRecord };
-    finishCaller(commandId: string, phase: NativeCallerRecord['phase']): NativeCallerRecord;
+    finishCaller(
+      commandId: string,
+      phase: NativeCallerRecord['phase'],
+      withdrawn?: boolean,
+    ): NativeCallerRecord;
     clearCaller(commandId: string): void;
     close(): void;
   } & NativeConfigurationData &
@@ -796,11 +800,15 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     }
     return { ...saved, consumedFrom: { ...consumed.from } };
   }
-  function submittedDraft(record: NativeCallerRecord, saved: NativeDraft): boolean {
+  function submittedDraft(
+    record: NativeCallerRecord,
+    saved: NativeDraft,
+    withdrawn = false,
+  ): boolean {
     const { intent, phase } = record,
       proof = intent.draft;
     return (
-      (phase === 'accepted' || phase === 'applied') &&
+      (withdrawn || phase === 'accepted' || phase === 'applied') &&
       !!proof &&
       proof.id === saved.id &&
       proof.revision === String(saved.revision) &&
@@ -815,13 +823,16 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     );
   }
   // Caller receipt and consumption share one transaction. A later edit owns a new revision.
-  function consumeDraft(record: NativeCallerRecord): DraftConsumption | undefined {
+  function consumeDraft(
+    record: NativeCallerRecord,
+    withdrawn = false,
+  ): DraftConsumption | undefined {
     const proof = record.intent.draft;
-    if (!proof || !['accepted', 'applied'].includes(record.phase)) return;
+    if (!proof || (!withdrawn && !['accepted', 'applied'].includes(record.phase))) return;
     const row = database().prepare('SELECT * FROM drafts WHERE id=?').get(proof.id);
     if (!row) return;
     const saved = draft(row);
-    const exact = submittedDraft(record, saved);
+    const exact = submittedDraft(record, saved, withdrawn);
     const refs = proof.browserAnnotations;
     const partial =
       !exact &&
@@ -1488,22 +1499,22 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         return { created: true, value };
       });
     },
-    finishCaller(commandId, phase) {
+    finishCaller(commandId, phase, withdrawn) {
       let consumed: DraftConsumption | undefined;
       const result = transaction(() => {
         const old = caller(commandId);
         if (!old) throw Error('caller_intent_missing');
         if (['applied', 'rejected'].includes(old.phase)) {
-          consumed = consumeDraft(old);
-          attachments.consume(old);
+          consumed = consumeDraft(old, withdrawn);
+          attachments.consume(old, withdrawn);
           return old;
         }
         const value = validateCallerRecord({ ...old, phase });
         database()
           .prepare('UPDATE caller_intents SET state=? WHERE command_id=?')
           .run(JSON.stringify(value), commandId);
-        consumed = consumeDraft(value);
-        attachments.consume(value);
+        consumed = consumeDraft(value, withdrawn);
+        attachments.consume(value, withdrawn);
         return value;
       });
       rememberConsumption(consumed, true);

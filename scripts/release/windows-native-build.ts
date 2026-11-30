@@ -11,11 +11,13 @@ import type {
   EmbeddedRuntimeManifest,
   VerifiedTerminalRuntimeBundle,
 } from '../../apps/service/src/runtime-assets';
+import { windowsNodeNativeVerifier } from '../../packages/agent/src/platform/windows-native-frontdoors';
 import {
   buildWindowsTerminalLauncher,
   compileWindowsVerifier,
   copyWindowsSystemExecutable,
 } from './build-windows-terminal-launcher';
+import { buildWindowsBootstrapScript, copyWindowsBootstrapFfi } from './windows-electron-bootstrap';
 import { sharedWindowsNativeVerifier } from './windows-verifier-assets';
 
 async function compileLegacyNativeVerifier(
@@ -55,8 +57,15 @@ async function buildFrontdoors(
   const security = defaultWindowsPathSecurity()!;
   const app = join(root, 'app');
   const desktop = !('cli' in terminal.manifest.entries);
+  const electron = terminal.manifest.electronRuntime ? join(root, 'electron') : undefined;
   let verifier: { path: string; sha256: string; size: number };
-  if (desktop) {
+  if (electron) {
+    copyWindowsBootstrapFfi(electron);
+    verifier = await buildWindowsBootstrapScript(
+      resolve(import.meta.dir, 'entrypoints/windows-native-verifier.ts'),
+      join(app, windowsNodeNativeVerifier),
+    );
+  } else if (desktop) {
     const path = join(app, 'native-verifier.js');
     const build = await Bun.build({
       entrypoints: [resolve(import.meta.dir, 'entrypoints/windows-native-verifier.ts')],
@@ -86,10 +95,10 @@ async function buildFrontdoors(
   const runtime = terminal.manifest.files.find(
     (file) => file.path === terminal.manifest.entries.runtime,
   );
-  if (!runtime) throw Error('windows_native_runtime_unavailable');
+  if (!electron && !runtime) throw Error('windows_native_runtime_unavailable');
   const launchers = await buildWindowsTerminalLauncher({
     kind: desktop ? 'desktop' : 'native',
-    ...(desktop ? { desktopRuntime: runtime } : {}),
+    ...(electron ? { electronRoot: electron } : desktop ? { desktopRuntime: runtime! } : {}),
     outdir: join(root, `.windows-native-launcher-${randomUUID()}`),
     verifierPath: verifier.path,
     verifierSha256: verifier.sha256,

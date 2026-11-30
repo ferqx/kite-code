@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
+import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { verifyNativeAsset } from './native-assets';
 import { loadWindowsAccess } from './windows-access';
 /** Main retains its own access lease until the paired Service has closed. */
@@ -59,7 +60,10 @@ export async function acquireNodeArtifactAccess(input: {
       const child = spawn(
         input.bunExecutable,
         [input.helperPath, JSON.stringify({ root: input.root })],
-        { stdio: ['ignore', 'pipe', 'pipe', fd], env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' } },
+        {
+          stdio: ['ignore', 'pipe', 'pipe', fd],
+          env: runtimeEnvironment(input.bunExecutable, { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }),
+        },
       );
       let output = '',
         failure = false;

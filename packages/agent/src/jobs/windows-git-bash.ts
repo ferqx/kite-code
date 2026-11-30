@@ -9,7 +9,9 @@ import {
 } from 'node:fs';
 import { constants, copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { acquireFileLock, type FileLock, LockBusyError } from '../platform/locks';
+import { findExecutable } from '../platform/runtime';
 import { privateDirectory } from '../platform/windows-path-security';
 import {
   launchIdentityAsync,
@@ -247,7 +249,7 @@ export async function stageWindowsGitBash(
 ) {
   if (process.platform !== 'win32' || process.arch !== 'x64' || !isAbsolute(stateRoot))
     throw Error('windows_shell_unqualified');
-  const git = installedShell ?? Bun.which('git');
+  const git = installedShell ?? findExecutable('git');
   if (!git) throw new WindowsGitBashUnavailable();
   const gitExecutable = realpathSync.native(git);
   const discovered = discoverGitInstallation(gitExecutable);
@@ -359,7 +361,7 @@ export async function stageWindowsGitBash(
       break;
     } catch (error) {
       if (!(error instanceof LockBusyError) || performance.now() >= deadline) throw error;
-      await Bun.sleep(10);
+      await delay(10);
     }
   }
   try {
@@ -385,7 +387,7 @@ export async function stageWindowsGitBash(
 export function discoverInstalledWindowsGitBash() {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_shell_unqualified');
-  const path = Bun.which('git');
+  const path = findExecutable('git');
   if (!path) throw new WindowsGitBashUnavailable();
   const git = realpathSync.native(path);
   const selected = discoverGitInstallation(git);

@@ -3,6 +3,7 @@ import { lstatSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import ignore, { type Ignore } from 'ignore';
+import { Minimatch } from 'minimatch';
 import { AgentError, type SessionExecutionRoot } from '../storage/types';
 import { hasPdfHeader, unsupportedFileRead } from './files/read-scope';
 import { exactFileLineCounts, fileChangePreview } from './files-diff';
@@ -181,7 +182,7 @@ const fail = (code: string): never => {
   throw new AgentError(code);
 };
 /** Shared lexical contract for path discovery and content filtering. */
-function compileFileGlob(pattern: unknown): Bun.Glob {
+function compileFileGlob(pattern: unknown): { match(path: string): boolean } {
   if (
     typeof pattern !== 'string' ||
     !pattern ||
@@ -196,7 +197,9 @@ function compileFileGlob(pattern: unknown): Bun.Glob {
   )
     return fail('file_glob_invalid');
   try {
-    return new Bun.Glob(pattern);
+    return process.versions.bun
+      ? new Bun.Glob(pattern)
+      : new Minimatch(pattern, { dot: true, nocomment: true });
   } catch {
     return fail('file_glob_invalid');
   }

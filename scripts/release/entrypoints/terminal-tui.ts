@@ -1,14 +1,16 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import { parseTUIArguments, runTUIProcess } from '@kite-ai/cli/tui-main';
+import { assertRunningElectronRuntime } from '@kite-ai/service/runtime-assets';
 import {
   resolveTerminalBundleRoot,
   verifyTerminalBundle,
 } from '../../../apps/cli/host/terminal-artifact';
 import { releaseErrorCode } from '../release-arguments';
 
-const bundleRoot = resolve(import.meta.dir, '..');
+const bundleRoot = resolve(import.meta.dirname, '..');
 export async function runInstalledTerminalTUI(
   argv: readonly string[] = process.argv.slice(2),
   candidateRoot: string = bundleRoot,
@@ -23,6 +25,7 @@ export async function runInstalledTerminalTUI(
   const access = root ? acquireArtifactAccess({ root, mode: 'shared' }) : undefined;
   try {
     const bundle = root ? verifyTerminalBundle(root) : undefined;
+    assertRunningElectronRuntime(bundle?.manifest.electronRuntime);
     return await runTUIProcess({
       argv,
       ...(bundle ? { artifact: bundle.artifact } : {}),
@@ -34,7 +37,7 @@ export async function runInstalledTerminalTUI(
     access?.release();
   }
 }
-if (import.meta.main) {
+if (process.versions.bun ? import.meta.main : isRuntimeEntrypoint(import.meta.url)) {
   try {
     process.exitCode = await runInstalledTerminalTUI();
   } catch (error) {

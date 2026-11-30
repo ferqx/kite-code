@@ -65,6 +65,13 @@ function fixture(failedResult = false) {
   const creation = new Promise<NativeConversationResult>((resolve) => {
     release = resolve;
   });
+  const otherDraftRequested = Promise.withResolvers<void>();
+  const otherDraftAvailable = Promise.withResolvers<void>();
+  const drafts = new Map([
+    ['a', { revision: 1, content: 'saved original' }],
+    ['b', { revision: 1, content: 'saved other' }],
+    ['new-conversation', { revision: 0, content: '' }],
+  ]);
   const state = (): NativeState => ({
     generation: 1,
     creationSubmissions: [],
@@ -103,15 +110,26 @@ function fixture(failedResult = false) {
       }
       if (input.method === 'messages')
         return { messages: [], nextAfterSeq: null, highWaterSeq: '0' };
-      if (input.method === 'draft.read')
+      if (input.method === 'draft.read' || input.method === 'draft.write') {
+        if (input.method === 'draft.read' && input.sessionId === 'b') {
+          otherDraftRequested.resolve();
+          await otherDraftAvailable.promise;
+        }
+        let draft = drafts.get(input.sessionId);
+        if (!draft) throw Error('fixture_draft_missing');
+        if (input.method === 'draft.write') {
+          if (input.revision !== draft.revision) throw Error('draft_revision_conflict');
+          draft = { revision: draft.revision + 1, content: input.content };
+          drafts.set(input.sessionId, draft);
+        }
         return {
           id: input.sessionId,
           storeId: 'store',
-          workspaceId: 'w',
+          workspaceId: input.sessionId === 'new-conversation' ? 'new-conversation' : 'w',
           rootSessionId: input.sessionId,
-          revision: 1,
-          content: input.sessionId === 'a' ? 'saved original' : 'saved other',
+          ...draft,
         };
+      }
       if (input.method === 'conversation.branch')
         return {
           kind: 'conversation.branch',
@@ -121,7 +139,7 @@ function fixture(failedResult = false) {
           branches: [],
           label: '本地目录',
         };
-      if (input.method === 'conversation.models.read')
+      if (input.method === 'conversation.models.read' || input.method === 'input.models.read')
         return {
           kind: 'settings.models',
           storeId: 'store',
@@ -130,7 +148,15 @@ function fixture(failedResult = false) {
           canWrite: false,
           errors: [],
           defaultModelId: 'model',
-          models: [{ id: 'model', enabled: true, configured: true, diagnostics: [] }],
+          models: [
+            {
+              id: 'model',
+              enabled: true,
+              configured: true,
+              diagnostics: [],
+              reasoningEffortChoices: ['medium'],
+            },
+          ],
         };
       if (input.method === 'scheduled.list') {
         const task = {
@@ -183,13 +209,16 @@ function fixture(failedResult = false) {
     root,
     calls,
     selected: () => selected,
+    otherDraftRequested: otherDraftRequested.promise,
+    releaseOtherDraft: otherDraftAvailable.resolve,
     button,
     click: async (name: string) =>
       act(async () => {
         const target = button(name);
         expect(target).toBeDefined();
         target!.click();
-        if (target!.classList.contains('session-row')) await nextDesktopPresentation(dom);
+        if (target!.classList.contains('session-row') || name === '在 Actual Workspace 中新建对话')
+          await nextDesktopPresentation(dom);
       }),
     chooseModel: async () => {
       await act(async () => {
@@ -214,7 +243,7 @@ function fixture(failedResult = false) {
     },
     edit: async (target: HTMLElement, value: string) =>
       act(async () => {
-        if (target.hasAttribute('contenteditable')) {
+        if (target.matches('textarea[role="textbox"]')) {
           await setPromptText(target, value);
           return;
         }
@@ -238,6 +267,7 @@ function fixture(failedResult = false) {
       });
     },
     async close() {
+      otherDraftAvailable.resolve();
       await act(async () => root.unmount());
       await new Promise((resolve) => setTimeout(resolve, 0));
       restoreLayout();
@@ -260,26 +290,58 @@ test('Native reuses the scheduled page and editor with real projects, model vali
       const calls = f.calls
         .slice(baseline)
         .filter((call) => !['scheduled.list', 'conversation.models.read'].includes(call.method));
-      expect(calls).toHaveLength(count * 3);
-      for (let index = 0; index < count; index++) {
-        const page = calls[index * 3];
-        expect(page).toEqual({
+      const writes = calls.filter(({ method }) => method === 'draft.write');
+      expect(writes).toEqual([
+        expect.objectContaining({
+          sessionId: 'a',
+          generation: 1,
+          revision: 1,
+          content: 'unsaved original\n雪🙂',
+        }),
+      ]);
+      const reads = calls.filter(({ method }) => method !== 'draft.write');
+      expect(
+        reads.filter(
+          ({ method }) =>
+            ![
+              'select',
+              'input.models.read',
+              'messages',
+              'draft.read',
+              'messages.close',
+              'outputs.sources',
+            ].includes(method),
+        ),
+      ).toEqual([]);
+      const pages = reads.filter((call) => call.method === 'messages');
+      expect(pages).toHaveLength(count);
+      for (const page of pages) {
+        const readId = page.readId;
+        if (!readId) throw Error('expected_history_calibration');
+        expect(page).toMatchObject({
           method: 'messages',
           generation: 1,
           sessionId: 'a',
           expectedStoreId: 'store',
-          readId: expect.any(String),
           afterSeq: '0',
           upperSeq: '0',
           limit: 200,
         });
-        if (page?.method !== 'messages' || !page.readId)
-          throw Error('expected_history_calibration');
-        expect(calls.slice(index * 3 + 1, index * 3 + 3)).toEqual([
-          { method: 'input.models.read', generation: 1 },
-          { method: 'messages.close', generation: 1, readId: page.readId },
-        ]);
+        expect(
+          reads.filter((call) => call.method === 'messages.close' && call.readId === readId),
+        ).toEqual([{ method: 'messages.close', generation: 1, readId }]);
       }
+      expect(reads.filter((call) => call.method === 'input.models.read')).toHaveLength(count);
+      expect(
+        reads
+          .filter((call) => call.method === 'select')
+          .every(({ sessionId }) => sessionId === 'a'),
+      ).toBe(true);
+      expect(
+        reads
+          .filter((call) => call.method === 'outputs.sources')
+          .every(({ scope }) => scope.storeId === 'store' && scope.sessionId === 'a'),
+      ).toBe(true);
     };
     await f.click('定时任务');
     expect(f.host.querySelector('.primary-navigation [aria-current="page"]')?.textContent).toBe(
@@ -329,7 +391,13 @@ test('Native reuses the scheduled page and editor with real projects, model vali
         .find((item) => item.textContent === '每周')!
         .click(),
     );
-    expect(editor.querySelector('[aria-label="星期一"]')).not.toBeNull();
+    expect(editor.querySelector<HTMLInputElement>('[aria-label="星期一"]')?.checked).toBe(true);
+    expect(editor.querySelector<HTMLInputElement>('[aria-label="名称"]')?.defaultValue).toBe(
+      '原页面草稿',
+    );
+    expect(
+      editor.querySelector<HTMLTextAreaElement>('[aria-label="定时任务说明"]')?.defaultValue,
+    ).toBe('检查提交\n🙂');
     expect(f.button('创建')!.disabled).toBe(false);
     expect(editor.querySelector('[aria-label="时区"]')).toBeNull();
     expect(f.host.querySelector('.scheduled-page')!.textContent).not.toContain(
@@ -353,13 +421,20 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     expectResumedReads(2);
     await f.click('定时任务');
     await f.click('Other B');
-    expect(promptValue(input())).toBe('saved other');
+    expect(input()).toBeNull();
+    await act(async () => f.otherDraftRequested);
     expect(f.selected()).toBe('b');
+    expect(input()).toBeNull();
+    await act(async () => f.releaseOtherDraft());
+    expect(promptValue(input())).toBe('saved other');
+    expect(
+      f.calls.filter((call) => call.method === 'draft.read' && call.sessionId === 'b'),
+    ).toEqual([{ method: 'draft.read', generation: 1, sessionId: 'b' }]);
     expect(
       f.calls
         .filter((call) => call.method === 'select')
         .map((call) => ('sessionId' in call ? call.sessionId : '')),
-    ).toEqual(['a', 'b']);
+    ).toEqual(['a', 'a', 'b']);
   } finally {
     await f.close();
   }

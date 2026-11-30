@@ -20,10 +20,6 @@ import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import {
-  parseShellModelFeedback,
-  shellModelFeedbackMatchesResult,
-} from '../../../../tests/fixtures/unified-agent/shell-model-feedback';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 
@@ -96,8 +92,28 @@ test.skipIf(process.platform !== 'darwin')(
         profile,
         providerURL: `${provider.url.href}v1`,
       });
-      const { storeId, jobId, baseline, expected } = seeded;
-      writeFileSync(join(home, 'original-job.json'), JSON.stringify(seeded));
+      const { storeId, jobId, expected } = seeded;
+      // The producer drain may settle an attached output-collection Job. Freeze the
+      // replay baseline after its owner has closed and before the first Native launch.
+      const settled = await openSqliteStore({
+        dataRoot: profile.dataRoot,
+        profile: profile.profile,
+        mode: 'readonly',
+      });
+      const baseline = await (async () => {
+        try {
+          const metadata = await settled.getMetadata();
+          expect(metadata.storeId).toBe(storeId);
+          return {
+            cursor: metadata.lastChangeCursor,
+            runs: (await settled.getView('job-output-window')).runs,
+            executions: await settled.listExecutions('job-output-window'),
+          };
+        } finally {
+          await settled.close();
+        }
+      })();
+      writeFileSync(join(home, 'original-job.json'), JSON.stringify({ ...seeded, baseline }));
       const fixture = join(root, 'driver.ts');
       writeFileSync(
         fixture,
@@ -400,40 +416,59 @@ async function seedJob({
       };
       const receipts = body.messages.filter((row) => row.role === 'tool');
       const results = receipts.length;
-      const started = receipts.length ? parseShellModelFeedback(receipts[0]!.content!) : undefined;
-      if (started && started.status !== 'accepted')
-        throw Error('output_fixture_shell_not_accepted');
-      const observed = results > 1 ? parseShellModelFeedback(receipts.at(-1)!.content!) : undefined;
-      if (
-        observed &&
-        (observed.shellId !== started!.shellId ||
-          !['planned', 'dispatching', 'running', 'succeeded'].includes(observed.status))
-      )
-        throw Error('output_fixture_original_shell_failed');
-      if (receipts.length) {
+      let sessionId: number | undefined;
+      let succeeded = false;
+      if (results) {
         const originals = await store.listExecutions('job-output-window', 1000);
-        for (const receipt of receipts) {
+        const jobs = originals.filter((execution) => execution.definitionId === 'shell.command');
+        if (jobs.length !== 1) throw Error('output_fixture_original_job_missing');
+        const original = jobs[0]!;
+        for (const [index, receipt] of receipts.entries()) {
+          const observed = JSON.parse(receipt.content!) as {
+            session_id: number;
+            execution_id?: string;
+            status: string;
+            terminal: boolean;
+            exit_code?: number;
+          };
+          if (index === 0) {
+            if (!Number.isSafeInteger(observed.session_id) || observed.session_id <= 0)
+              throw Error('output_fixture_shell_not_accepted');
+            sessionId = observed.session_id;
+          }
+          if (
+            observed.session_id !== sessionId ||
+            !['planned', 'dispatching', 'running', 'succeeded'].includes(observed.status) ||
+            observed.terminal !== (observed.status === 'succeeded') ||
+            (observed.terminal && observed.exit_code !== 0)
+          )
+            throw Error('output_fixture_original_shell_failed');
           const tool = originals.filter(
             (execution) => execution.kind === 'tool' && execution.callId === receipt.tool_call_id,
           );
+          const saved = tool[0]?.result as
+            | { content: string; details?: { ref?: { executionId: string } } }
+            | undefined;
           if (
             tool.length !== 1 ||
-            !shellModelFeedbackMatchesResult(
-              parseShellModelFeedback(receipt.content!),
-              tool[0]!.result,
-            )
+            tool[0]!.definitionId !== (index === 0 ? 'shell.execute' : 'shell.read') ||
+            saved?.content !== receipt.content ||
+            saved?.details?.ref?.executionId !== original.id ||
+            (index === 0 &&
+              (observed.execution_id !== tool[0]!.id || original.parentExecutionId !== tool[0]!.id))
           )
             throw Error('output_fixture_original_receipt_mismatch');
+          succeeded = observed.terminal;
         }
       }
       const call =
         results === 0
           ? {
-              name: 'shell_execute',
-              input: { command: `/bin/sh '${script}'`, background: true },
+              name: 'exec_command',
+              input: { cmd: `/bin/sh '${script}'`, yield_time_ms: 0 },
             }
-          : observed?.status !== 'succeeded'
-            ? { name: 'shell_wait', input: { shell_id: started!.shellId, wait_timeout_ms: 10000 } }
+          : !succeeded
+            ? { name: 'poll_command', input: { session_id: sessionId, yield_time_ms: 10000 } }
             : undefined;
       const frame = (delta: unknown, reason: string | null) =>
         `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
@@ -465,7 +500,7 @@ async function seedJob({
     models: [
       { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${producer.url.href}v1` },
     ],
-    tools: ['shell.execute', 'shell.wait'].map((id) => ({ id, definitionVersion: '1' })),
+    tools: ['shell.execute', 'shell.read'].map((id) => ({ id, definitionVersion: '1' })),
   };
   writeFileSync(userConfigurationPath(home), JSON.stringify(config));
   const supervisor = await Bun.build({
@@ -588,11 +623,6 @@ async function seedJob({
     }
     expect(expected.items.some((row) => row.droppedBytes !== '0')).toBe(true);
     expect(expected.items.length).toBeGreaterThan(200);
-    const baseline = {
-      cursor: (await store.getMetadata()).lastChangeCursor,
-      runs: (await store.getView('job-output-window')).runs,
-      executions,
-    };
     console.log(
       JSON.stringify({
         stage: 'real_opt_in_shell_producer',
@@ -601,10 +631,9 @@ async function seedJob({
         group,
         highWaterSeq: expected.highWaterSeq,
         records: expected.items.length,
-        originalCursor: baseline.cursor,
       }),
     );
-    return { storeId, jobId: job.id, baseline, expected };
+    return { storeId, jobId: job.id, expected };
   } finally {
     await runtime.close();
     producer.stop(true);

@@ -1,7 +1,13 @@
+import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { constants, homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
+import {
+  assertRunningElectronRuntime,
+  type ElectronRuntimeIdentity,
+  requireElectronRuntime,
+} from '@kite-ai/service/runtime-assets';
 import { parseCLIArguments } from '../src/arguments';
 import {
   assertManagedCLIPrefix,
@@ -17,6 +23,7 @@ import { parseTUIArguments } from './tui-arguments';
 
 interface TerminalSelection {
   artifact: Readonly<CLIServiceArtifact>;
+  electronRuntime: ElectronRuntimeIdentity;
   registration?: Readonly<CLIRegistration>;
   close(): void;
 }
@@ -30,6 +37,7 @@ export function acquireNativeTerminalSelection(candidateRoot: string): TerminalS
     const selected = selectNativeTerminalArtifact(root);
     return {
       artifact: selected.artifact,
+      electronRuntime: requireElectronRuntime(selected.bundle.terminal.manifest),
       close: () => {
         for (const lease of leases.splice(0).reverse()) lease.release();
       },
@@ -50,8 +58,14 @@ export function acquireRegisteredTerminalSelection(candidateRoot: string): Termi
   let native: ReturnType<typeof acquireNativeTerminalSelection> | undefined;
   try {
     const terminal = verifyTerminalBundle(root);
+    const electronRuntime = requireElectronRuntime(terminal.manifest);
     const registration = readCLIRegistration(prefix);
-    if (!registration) return { artifact: terminal.artifact, close: () => original.release() };
+    if (!registration)
+      return {
+        artifact: terminal.artifact,
+        electronRuntime,
+        close: () => original.release(),
+      };
     assertManagedCLIPrefix(registration.nativePrefix, true);
     if (!sameCLIRegistration(registration, readCLIRegistration(registration.nativePrefix, true)))
       throw Error('cli_registration_owner_mismatch');
@@ -69,6 +83,7 @@ export function acquireRegisteredTerminalSelection(candidateRoot: string): Termi
     const selected = native;
     return {
       artifact: selected.artifact,
+      electronRuntime: selected.electronRuntime,
       registration,
       close: () => {
         selected.close();
@@ -109,36 +124,35 @@ async function runSelected(
       );
       if (fresh.artifact.buildId !== selection.artifact.buildId)
         throw Error('cli_registration_changed');
+      requireElectronRuntime(fresh.bundle.terminal.manifest);
       const env = { ...process.env };
       for (const key of ['NODE_PATH', 'NODE_OPTIONS', 'BUN_OPTIONS', 'ELECTRON_RUN_AS_NODE'])
         delete env[key];
-      // No business client runs in this frontdoor: CLI, SDK and Bun come from the selected Native closure.
+      env.ELECTRON_RUN_AS_NODE = '1';
+      // The selected Native process owns the client and its Service.
       const ignoreInterrupt = () => {};
-      let child: ReturnType<typeof Bun.spawn> | undefined;
-      let terminating = false;
-      const terminate = () => {
-        terminating = true;
-        if (child && child.exitCode === null) child.kill('SIGTERM');
-      };
+      const child = spawn(
+        fresh.artifact.executable,
+        [join(fresh.bundle.terminal.root, `entrypoints/native-${tui ? 'tui' : 'cli'}.js`), ...argv],
+        { cwd: process.cwd(), env, stdio: 'inherit' },
+      );
+      const terminate = () => child.kill('SIGTERM');
       // Foreground SIGINT already reaches the child group; forwarding would cancel twice.
       process.on('SIGINT', ignoreInterrupt);
       process.on('SIGTERM', terminate);
       try {
-        child = Bun.spawn(
-          [
-            fresh.artifact.executable,
-            join(fresh.bundle.terminal.root, `entrypoints/native-${tui ? 'tui' : 'cli'}.js`),
-            ...argv,
-          ],
-          { cwd: process.cwd(), env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
-        );
-        if (terminating) child.kill('SIGTERM');
-        return await child.exited;
+        return await new Promise<number>((resolve, reject) => {
+          child.once('error', reject);
+          child.once('close', (code, signal) =>
+            resolve(code ?? (signal ? 128 + constants.signals[signal] : 1)),
+          );
+        });
       } finally {
         process.removeListener('SIGINT', ignoreInterrupt);
         process.removeListener('SIGTERM', terminate);
       }
     }
+    assertRunningElectronRuntime(selection?.electronRuntime);
     const input = {
       argv,
       ...(selection

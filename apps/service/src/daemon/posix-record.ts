@@ -1,4 +1,5 @@
 import { closeSync } from 'node:fs';
+import { dlopen, toArrayBuffer } from '@kite-ai/agent/native-ffi';
 
 // A failed unlock/close must not discard the original descriptor or permit inode cleanup.
 const retained = new Map<number, Error>();
@@ -10,7 +11,7 @@ function native() {
   if (process.platform !== 'darwin' && process.platform !== 'linux')
     throw fail('daemon_platform_unsupported');
   // This leaf is also imported by trusted Node hosts; load FFI only for an actual POSIX operation.
-  const { dlopen, toArrayBuffer } = require('bun:ffi') as typeof import('bun:ffi');
+
   const library = dlopen(
     process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6',
     {

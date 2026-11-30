@@ -2,11 +2,15 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import { CLIHostError, type CLIServiceArtifact, parseCLIServiceArtifact } from '@kite-ai/cli/host';
 import { runCLIProcess } from '@kite-ai/cli/main';
 import { parseCLIArguments } from '../../apps/cli/src/arguments';
+import { selectDevelopmentServiceArtifact } from './development-service-artifact';
 
-const repositoryRoot = resolve(import.meta.dir, '../..');
+export { selectDevelopmentServiceArtifact } from './development-service-artifact';
+
+const repositoryRoot = resolve(import.meta.dirname, '../..');
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 export interface DevelopmentCLISelection {
   readonly argv: readonly string[];
@@ -66,41 +70,18 @@ export function selectDevelopmentCLI(
   });
 }
 
-/** Shared exact development Service bytes for the CLI and terminal host. */
-export function selectDevelopmentServiceArtifact(
-  root = repositoryRoot,
-  executable = process.execPath,
-): Readonly<CLIServiceArtifact> {
-  const entrypoint = join(root, 'apps/service/dist/main.js');
-  try {
-    const stat = lstatSync(entrypoint);
-    if (!stat.isFile() || stat.isSymbolicLink())
-      throw new CLIHostError('development_service_asset_unavailable');
-    const entrypointSha256 = hash(readFileSync(entrypoint));
-    const actualExecutable = realpathSync(executable);
-    const artifact = parseCLIServiceArtifact({
-      entrypoint,
-      entrypointSha256,
-      executable: actualExecutable,
-      executableSha256: hash(readFileSync(actualExecutable)),
-      // This qualifies the exact development entry bytes, not a complete installed release.
-      buildId: `development-${entrypointSha256}`,
-      apiMajor: 1,
-    });
-    return artifact;
-  } catch (error) {
-    if (error instanceof CLIHostError) throw error;
-    throw new CLIHostError('development_service_asset_unavailable');
-  }
-}
-
 /** Only actual daemon launch/preflight resolves this trusted host selection. */
 export function selectDevelopmentDaemonArtifact(
   root = repositoryRoot,
   executable = process.execPath,
 ): Readonly<CLIServiceArtifact> {
   const paired = selectDevelopmentServiceArtifact(root, executable);
-  const entrypoint = join(root, 'apps/service/dist/daemon-main.js');
+  const entrypoint = join(
+    root,
+    process.versions.bun
+      ? 'apps/service/dist/daemon-main.js'
+      : 'dist/node-development/node-daemon.js',
+  );
   const directory = join(root, 'apps/web/dist');
   const manifest = join(directory, 'manifest.json');
   try {
@@ -126,8 +107,11 @@ export function selectDevelopmentDaemonArtifact(
         Buffer.from(
           JSON.stringify([
             'kite-development-daemon-v1',
-            paired.entrypointSha256,
+            paired.buildId,
             entrypointSha256,
+            process.versions.bun
+              ? null
+              : hash(readFileSync(join(root, 'apps/service/dist/daemon-main.js'))),
             manifestSha256,
           ]),
         ),
@@ -158,7 +142,7 @@ export function runDevelopmentCLI(
   return runCLIProcess(selected);
 }
 
-if (import.meta.main) {
+if (isRuntimeEntrypoint(import.meta.url)) {
   try {
     process.exitCode = await runDevelopmentCLI();
   } catch (error) {

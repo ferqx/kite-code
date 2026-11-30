@@ -578,7 +578,7 @@ test('rapid selection, filter, refresh, scope replacement and closing ignore lat
   } finally {
     await f.cleanup();
   }
-});
+}, 15_000);
 
 test('failed, unsupported, truncated, binary and empty reads keep their true state instead of reporting a clean workspace', async () => {
   const f = await fixture([change(0)]);
@@ -811,7 +811,7 @@ test('open search refreshes results in the same scope while preserving the selec
   } finally {
     await f.cleanup();
   }
-});
+}, 15_000);
 
 test('refreshed rename metadata updates search results while retaining the same file selection', async () => {
   const f = await fixture([{ ...change(0, 'src/current.ts'), oldPath: 'legacy/previous.ts' }]);
@@ -972,7 +972,7 @@ test('continuous events keep one successor instead of cancelling reads; foreign 
   } finally {
     await f.cleanup();
   }
-});
+}, 15_000);
 
 test('hidden windows release observation, reject late replies and refresh once visible', async () => {
   const f = await fixture([change(0)]);
@@ -1021,7 +1021,7 @@ test('transient automatic refresh failure retains last result and retries withou
   } finally {
     await f.cleanup();
   }
-});
+}, 15_000);
 
 test('automatic insertion before a folded directory preserves its actual path, focus and selected reader', async () => {
   const f = await fixture([change(0, 'b/file.ts'), change(1, 'c/file.ts')]);

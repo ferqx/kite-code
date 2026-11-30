@@ -6,6 +6,7 @@ import { _electron } from 'playwright';
 import type { NativeState } from '../src/native-bridge';
 import { readNativeCallerRequest } from './native-caller-body.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -68,14 +69,17 @@ async function quitOwned() {
   eq(stopped, true);
 }
 try {
-  let page = await app.firstWindow();
+  let page = await nativeRootPage(app, 10000);
   page.setDefaultTimeout(10000);
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
   });
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Native A', 's');
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(async () => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -89,9 +93,9 @@ try {
   });
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   await page.evaluate(
@@ -160,16 +164,23 @@ try {
           }
         }
       }
-      const verified = (await window.kiteNative!.request({
-        method: 'permission.refresh',
-        generation,
-      })) as NativeState;
-      identity(verified);
-      if (
-        verified.selection!.permissions!.mode.mode !== 'full' ||
-        !verified.selection!.permissions!.trust.trusted
-      )
-        throw Error('permission_fixture_controls_unverified');
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        const verified = (await window.kiteNative!.request({
+          method: 'permission.refresh',
+          generation,
+        })) as NativeState;
+        identity(verified);
+        const facts = verified.selection!.permissions;
+        if (
+          !verified.selection!.permissionUnavailable &&
+          facts?.mode.mode === 'full' &&
+          facts.trust.trusted
+        )
+          break;
+        if (Date.now() >= deadline) throw Error('permission_fixture_controls_unverified');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     },
     { generation: 1, storeId },
   );
@@ -197,7 +208,7 @@ try {
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('Original actual user source');
   // One real click waits for current actionability; a prior trial does not reserve the read gate.
   eq(
-    await page.getByRole('textbox', { name: '当前会话私有草稿' }).innerText(),
+    await page.getByRole('textbox', { name: '当前会话私有草稿' }).inputValue(),
     'Original actual user source',
   );
   await selectNativeFixtureModel(page, 'local');
@@ -292,7 +303,10 @@ try {
   await page.getByText('Next actual answer', { exact: false }).first().waitFor();
   eq(await count(), 4);
   await page.getByRole('button', { name: 'Native B', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native B', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native B', { exact: true })
+    .waitFor();
   await page.waitForFunction(async () => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -306,9 +320,9 @@ try {
   });
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   // The original caller intent remains queryable independently of the current view.
@@ -333,7 +347,10 @@ try {
   eq(await app.evaluate('globalThis.__compactPosts'), 1);
   await app.evaluate('globalThis.fetch=globalThis.__compactOriginal');
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(async () => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -347,9 +364,9 @@ try {
   });
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   panel = page.getByRole('region', { name: '当前所选上下文' });
@@ -505,10 +522,13 @@ try {
   eq(await count(), 5);
   await quitOwned();
   app = await launch();
-  page = await app.firstWindow();
+  page = await nativeRootPage(app, 10000);
   page.setDefaultTimeout(10000);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Native A', 's');
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(async () => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -522,9 +542,9 @@ try {
   });
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   panel = page.getByRole('region', { name: '当前所选上下文' });
@@ -534,7 +554,10 @@ try {
   eq((await panel.innerText()).includes(compression.id), true);
   eq(await count(), 5);
   await page.getByRole('button', { name: 'Native B', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native B', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native B', { exact: true })
+    .waitFor();
   await page.waitForFunction(async () => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -548,9 +571,9 @@ try {
   });
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   panel = page.getByRole('region', { name: '当前所选上下文' });

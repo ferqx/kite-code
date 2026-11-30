@@ -190,7 +190,7 @@ async function fixture(partialBytes = 32768, toolOutput = false) {
       title: sessionId,
     });
   let now = Date.now();
-  const web = startDevelopmentWeb({ admittedClient: client, now: () => now });
+  const web = await startDevelopmentWeb({ admittedClient: client, now: () => now });
   let cookie = '';
   const shell = await fetch(web.endpoint);
   cookie = shell.headers.get('set-cookie')!.split(';')[0]!;
@@ -486,8 +486,8 @@ test('Gateway seals trusted assets and binds their exact content identity withou
       },
     ],
   ]);
-  const first = startDevelopmentWeb({ admittedClient: f.client, assets });
-  let second: ReturnType<typeof startDevelopmentWeb> | undefined;
+  const first = await startDevelopmentWeb({ admittedClient: f.client, assets });
+  let second: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   try {
     assets.set('/index.html', {
       content: '<!doctype html><html><head></head><body>changed assets</body></html>',
@@ -498,7 +498,7 @@ test('Gateway seals trusted assets and binds their exact content identity withou
     expect(html).toContain('original assets');
     expect(html).not.toContain('changed assets');
     expect(html).toContain(first.pageIdentity);
-    second = startDevelopmentWeb({ admittedClient: f.client, assets });
+    second = await startDevelopmentWeb({ admittedClient: f.client, assets });
     expect(second.pageIdentity).not.toBe(first.pageIdentity);
     expect(() =>
       startDevelopmentWeb({

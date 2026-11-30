@@ -1,7 +1,5 @@
-import type { Database, Statement } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { isImageObservation } from '../../execution/image-window';
 import { canonicalJson } from '../../json';
 import { bodyReference } from '../../model-body';
@@ -99,6 +97,7 @@ import {
 } from './desktop-shell';
 import { publishedSessionCreation, readDirectory } from './directory';
 import { assertDispatchReadSet } from './dispatch-read-set';
+import type { Database, Statement } from './driver';
 import { readExecutionEvidence } from './execution-evidence';
 import {
   assertNoExecutionGroupFence,
@@ -136,6 +135,7 @@ import {
 } from './input-file-imports';
 import {
   applyInput,
+  assertFirstInputAdmission,
   assertInputBoundary,
   listPendingInputs,
   validateInputAdmission,
@@ -180,6 +180,7 @@ import {
 import { OutputFileIndex, outputChangeRunId } from './output-file-index';
 import { getPendingInputQueue, mutatePendingInputQueue } from './pending-input-queue';
 import { callPermissionGrant, verifyPermissionGrantDispatch } from './permission-grants';
+import { drizzle } from './queries';
 import { closeReconciledHistory } from './reconciliation-admission';
 import { RecoveryAudit } from './recovery-audit';
 import { assertContextRefreshPlan } from './recovery-audit-validation';
@@ -1630,6 +1631,7 @@ export class SqliteOperations {
           this.identity(input.expectedStoreId);
           const prior = this.row('SELECT * FROM command WHERE id=?', input.commandId);
           if (prior) {
+            assertFirstInputAdmission(this, input);
             if (
               prior.request_digest !== hash(input.request as unknown as Json) ||
               prior.session_id !== input.sessionId ||
@@ -1646,9 +1648,11 @@ export class SqliteOperations {
       case 'acceptCommand':
         return this.tx(() => {
           this.identity(input.expectedStoreId);
+          const beforeRun = args[1] as Parameters<Store['acceptCommand']>[1];
           const digest = hash(input.request as unknown as Json);
           const prior = this.row('SELECT * FROM command WHERE id=?', input.commandId);
           if (prior) {
+            assertFirstInputAdmission(this, input, beforeRun);
             if (
               prior.request_digest !== digest ||
               prior.session_id !== input.sessionId ||
@@ -1660,7 +1664,7 @@ export class SqliteOperations {
           }
           const session = this.row('SELECT * FROM session WHERE id=?', input.sessionId);
           if (!session || session.delete_requested) throw new AgentError('session_not_found');
-          const inputBinding = validateInputAdmission(this, input);
+          const inputBinding = validateInputAdmission(this, input, false, beforeRun);
           if (input.request.kind === 'input.steer' && input.request.queuedInputCommandId) {
             const targetId = input.request.queuedInputCommandId;
             const target = this.row('SELECT * FROM command WHERE id=?', targetId)!;

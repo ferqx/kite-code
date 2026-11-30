@@ -79,7 +79,8 @@ async function fixture(
             ? {
                 name: 'spawn_agent',
                 input: {
-                  prompt: 'Ask the user',
+                  message: 'Ask the user',
+                  task_name: 'Ask the user',
                 },
               }
             : { name: 'ask_user', input: questions };
@@ -312,7 +313,13 @@ async function assertUnavailableRecovery(
   ).filter((message) => message.role === 'tool');
   expect(delivered).toHaveLength(1);
   expect(delivered[0]!.tool_call_id).toBe(answer!.toolCallId);
-  expect(delivered[0]!.content).toContain('tool_not_available');
+  expect(delivered[0]!.content).toBe(
+    [
+      'The operation failed.',
+      'This request was not executed and produced no effects. Earlier operations keep their own results.',
+      'This tool is not available in the current model tool catalogue. Use only tools actually declared for this request.',
+    ].join('\n'),
+  );
   expect(
     (await f.store.listInteractions({ sessionId, expectedStoreId: f.expectedStoreId }))
       .interactions,
@@ -474,14 +481,18 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         (await f.client.listPermissionGrants('s', { storeId: f.expectedStoreId })).items,
       ).toHaveLength(0);
       const saved = await f.client.getRun(run.id);
-      expect(saved.configuration).toMatchObject({
-        tools: [{ id: 'ask_user', version: '1' }],
-        snapshot: {
-          actualCapabilities: {
-            tools: [{ id: 'ask_user', definitionVersion: '1', extensionId: 'builtin.ask-user' }],
-          },
-        },
-      });
+      const configuration = saved.configuration as {
+        tools: { id: string }[];
+        snapshot: { actualCapabilities: { tools: { id: string }[] } };
+      };
+      expect(configuration.tools.filter((tool) => tool.id === 'ask_user')).toMatchObject([
+        { id: 'ask_user', version: '1', extensionId: 'builtin.ask-user' },
+      ]);
+      expect(
+        configuration.snapshot.actualCapabilities.tools.filter((tool) => tool.id === 'ask_user'),
+      ).toMatchObject([
+        { id: 'ask_user', definitionVersion: '1', extensionId: 'builtin.ask-user' },
+      ]);
       expect((await f.client.listMessages('s')).length).toBeGreaterThanOrEqual(3);
       if (mode === 'full') {
         await f.client.startRun('s', {
@@ -552,9 +563,14 @@ for (const explicitChild of [false, true])
       const tools = child[0]!.tools as { function: { name: string } }[] | undefined;
       expect(tools?.some((tool) => tool.function.name === 'ask_user') ?? false).toBe(false);
       const rootView = await f.client.getView('s');
-      const childSessionId = rootView.executions.find(
-        (execution) => execution.childSessionId,
-      )?.childSessionId;
+      const carriers = rootView.executions.filter((execution) => execution.childSessionId);
+      expect(carriers).toHaveLength(1);
+      expect(carriers[0]).toMatchObject({
+        definitionId: 'agent/worker',
+        definitionVersion: '1',
+        originStoreId: f.expectedStoreId,
+      });
+      const childSessionId = carriers[0]!.childSessionId;
       expect(childSessionId).toBeDefined();
       while (
         (await f.client.getView(childSessionId!)).runs.some((run) => run.isActive) &&

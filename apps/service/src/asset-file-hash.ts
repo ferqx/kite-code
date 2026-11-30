@@ -20,3 +20,16 @@ export function createAssetFileHasher(): (path: string, size: number) => string 
     }
   };
 }
+/** Inventory observes physical ASAR bytes even when the interpreter is Electron. */
+export function withPhysicalRuntimeFiles<T>(read: () => T): T {
+  if (!process.versions.electron) return read();
+  const hadFlag = Object.hasOwn(process, 'noAsar');
+  const original = Reflect.get(process, 'noAsar');
+  Reflect.set(process, 'noAsar', true);
+  try {
+    return read();
+  } finally {
+    if (hadFlag) Reflect.set(process, 'noAsar', original);
+    else Reflect.deleteProperty(process, 'noAsar');
+  }
+}

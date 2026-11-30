@@ -1,5 +1,8 @@
+import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
+import { Readable } from 'node:stream';
 import type { Json } from '@kite-ai/agent/extensions';
+import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
 import { createClient } from '@kite-ai/client';
@@ -33,6 +36,49 @@ export interface PairedServiceChild {
   readonly exited: Promise<number>;
   kill(signal: 'SIGKILL'): unknown;
 }
+/** Starts the admitted executable with the same private stdin and pipe close receipts. */
+export function spawnPairedProcess(
+  command: readonly string[],
+  options: { env: Readonly<Record<string, string>> },
+): PairedServiceChild {
+  const executable = command[0]!;
+  const child = spawn(executable, command.slice(1), {
+    env: runtimeEnvironment(executable, options.env),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    // The Windows child must see EOF and drain after a GUI caller disappears.
+    detached: process.platform === 'win32' && !!process.versions.electron,
+    windowsHide: true,
+  });
+  child.stdin.on('error', () => {});
+  const exited = new Promise<number>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => resolve(code ?? 1));
+  });
+  void exited.catch(() => {});
+  if (!child.pid) throw Error('paired_spawn_failed');
+  let tail = Promise.resolve();
+  return {
+    pid: child.pid,
+    exited,
+    stdout: Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
+    stderr: Readable.toWeb(child.stderr) as unknown as ReadableStream<Uint8Array>,
+    stdin: {
+      write(value: string) {
+        tail = tail.then(
+          () =>
+            new Promise<void>((resolve, reject) =>
+              child.stdin.write(value, (error) => (error ? reject(error) : resolve())),
+            ),
+        );
+        void tail.catch(() => {});
+      },
+      flush: () => tail,
+      end: () => child.stdin.end(),
+    },
+    kill: (signal) => child.kill(signal),
+  };
+}
+
 /** A trusted native host supplies process creation, while this launcher retains admission and lifecycle. */
 export type PairedServiceSpawner = (
   command: readonly string[],
@@ -193,17 +239,17 @@ export async function launchPairedService(options: PairedServiceOptions) {
   }
   let child: PairedServiceChild;
   try {
-    child = options.spawnChild
-      ? options.spawnChild(command, { env })
-      : Bun.spawn(command, {
-          stdin: 'pipe',
-          stdout: 'pipe',
-          stderr: 'pipe',
-          env,
-          // A Windows caller's console close/Ctrl+C is not the Service's parent
-          // EOF. Keep the owned pipe lifecycle without attaching its console.
-          ...(process.platform === 'win32' ? { windowsHide: true } : {}),
-        });
+    if (options.spawnChild) child = options.spawnChild(command, { env });
+    else if (process.versions.bun) {
+      child = Bun.spawn(command, {
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env,
+        // A Windows caller's console close/Ctrl+C is independent of the Service parent pipe.
+        ...(process.platform === 'win32' ? { windowsHide: true } : {}),
+      });
+    } else child = spawnPairedProcess(command, { env });
   } catch (error) {
     try {
       artifact?.release();

@@ -104,7 +104,7 @@ function closed(value: unknown, keys: string[]): asserts value is Record<string,
   )
     throw Error('caller_storage_unavailable');
 }
-const id = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 export function validateCallerRecord(raw: unknown): NativeCallerRecord {
   closed(raw, ['intent', 'phase']);
   const item = raw.intent;
@@ -216,8 +216,10 @@ export function callerMetadata(row: NativeCallerRecord): NativeCallerMetadata {
 }
 /** Node main owns durable requests. A persisted row grants no cold POST authority. */
 export class NativeCallerJournal {
-  private readonly first = new Map<string, NativeCallerIntent>();
+  private readonly first = new Map<string, { intent: NativeCallerIntent; verify?: () => void }>();
   private readonly inflight = new Map<string, Promise<Command>>();
+  // One result per retained rejected queue input. Clearing the caller removes its result.
+  private readonly inputWithdrawals = new Map<string, boolean>();
   private readonly client: AgentClient;
   private readonly data: PrivateData;
   constructor(client: AgentClient, data: PrivateData) {
@@ -230,6 +232,9 @@ export class NativeCallerJournal {
   record(commandId: string) {
     return this.data.caller(commandId);
   }
+  withdrawal(commandId: string) {
+    return this.inputWithdrawals.get(commandId);
+  }
   prepare(
     sessionId: string,
     raw: NativeCallerCommandRequest,
@@ -239,7 +244,11 @@ export class NativeCallerJournal {
     return this.prepareIntent(sessionId, raw, draft, undefined, beforePersist);
   }
   /** Main supplies an authenticated original directory item; renderer cannot name a child Session. */
-  async prepareBackgroundStop(item: BackgroundExecutionItem, commandId: string) {
+  async prepareBackgroundStop(
+    item: BackgroundExecutionItem,
+    commandId: string,
+    verify?: () => void,
+  ) {
     const storeId = this.client.serverInfo?.storeId,
       subjectId = this.client.serverInfo?.subjectId;
     const root = await this.client.getView(item.rootSession.id),
@@ -272,6 +281,8 @@ export class NativeCallerJournal {
       },
       undefined,
       root.session.id,
+      verify,
+      verify,
     );
   }
   private async prepareIntent(
@@ -279,7 +290,8 @@ export class NativeCallerJournal {
     raw: NativeCallerCommandRequest,
     draft?: NativeCallerIntent['draft'],
     backgroundRoot?: string,
-    beforePersist?: () => Promise<void>,
+    beforePersist?: () => Promise<void> | void,
+    beforeDispatch?: () => void,
   ) {
     const canonical = canonicalNativeCallerRequest(raw),
       request = JSON.parse(JSON.stringify(raw)) as NativeCallerCommandRequest;
@@ -309,7 +321,8 @@ export class NativeCallerJournal {
         (draft && callerDigest(existing.intent.draft) !== callerDigest(draft))
       )
         throw Error('caller_intent_conflict');
-      if (beforePersist) await beforePersist();
+      const pending = beforePersist?.();
+      if (pending) await pending;
       return existing;
     }
     if (request.kind === 'input.steer' || request.kind === 'input.follow_up') {
@@ -360,7 +373,8 @@ export class NativeCallerJournal {
       )
         throw Error('caller_draft_unavailable');
     }
-    if (beforePersist) await beforePersist();
+    const pending = beforePersist?.();
+    if (pending) await pending;
     const row = validateCallerRecord({
       intent: {
         scope,
@@ -374,7 +388,11 @@ export class NativeCallerJournal {
       phase: 'submitting',
     });
     const saved = this.data.beginCaller(row);
-    if (saved.created) this.first.set(request.commandId, structuredClone(saved.value.intent));
+    if (saved.created)
+      this.first.set(request.commandId, {
+        intent: structuredClone(saved.value.intent),
+        verify: beforeDispatch,
+      });
     return saved.value;
   }
   private original(commandId: string) {
@@ -461,10 +479,50 @@ export class NativeCallerJournal {
           throw Error('caller_receipt_unavailable');
       }
     }
-    const saved = this.data.finishCaller(r.commandId, command.status);
-    if (saved.phase === 'rejected' && command.status === 'rejected')
+    const queueRejection =
+      command.status === 'rejected' && (r.kind === 'input.follow_up' || r.kind === 'input.steer');
+    const withdrawn = queueRejection && (await this.verifyWithdrawal(command, i));
+    const saved = this.data.finishCaller(r.commandId, command.status, withdrawn);
+    if (queueRejection && saved.phase === 'rejected')
+      this.inputWithdrawals.set(r.commandId, withdrawn);
+    if (saved.phase === 'rejected' && command.status === 'rejected' && !withdrawn)
       await recoverRejectedAttachments(this.client, this.data, saved, command, view);
     return command;
+  }
+  private async verifyWithdrawal(command: Command, intent: NativeCallerIntent): Promise<boolean> {
+    const original = command.receipt;
+    if (
+      !original ||
+      typeof original !== 'object' ||
+      Array.isArray(original) ||
+      original.outcome !== 'withdrawn_before_apply'
+    )
+      return false;
+    if (
+      !id(original.withdrawCommandId) ||
+      original.withdrawCommandId === command.id ||
+      !Number.isSafeInteger(command.cancelRequestedAt)
+    )
+      throw new ClientError('caller_receipt_unavailable');
+    const withdrawal = await this.client.getCommand(original.withdrawCommandId);
+    const confirmed = withdrawal.receipt;
+    if (
+      withdrawal.id !== original.withdrawCommandId ||
+      withdrawal.kind !== 'input.withdraw' ||
+      withdrawal.status !== 'applied' ||
+      withdrawal.originStoreId !== intent.scope.storeId ||
+      withdrawal.sessionId !== intent.scope.sessionId ||
+      withdrawal.subjectId !== intent.subjectId ||
+      this.client.serverInfo?.storeId !== intent.scope.storeId ||
+      this.client.serverInfo.subjectId !== intent.subjectId ||
+      !confirmed ||
+      typeof confirmed !== 'object' ||
+      Array.isArray(confirmed) ||
+      confirmed.outcome !== 'input_withdrawn' ||
+      confirmed.targetCommandId !== command.id
+    )
+      throw new ClientError('caller_receipt_unavailable');
+    return true;
   }
   async lookup(commandId: string) {
     const pending = this.inflight.get(commandId);
@@ -477,25 +535,45 @@ export class NativeCallerJournal {
         this.client.serverInfo.subjectId !== row.intent.subjectId)
     )
       throw Error('caller_scope_unavailable');
+    let readingOriginal = true;
     try {
-      return await this.checked(row, await this.client.getCommand(commandId));
+      const command = await this.client.getCommand(commandId);
+      readingOriginal = false;
+      return await this.checked(row, command);
     } catch (error) {
-      this.data.finishCaller(commandId, 'unknown');
+      // A durable pre-dispatch rejection can have no public command. A lost
+      // lookup of the linked withdrawal leaves the original outcome unresolved.
+      if (
+        readingOriginal &&
+        row.phase === 'rejected' &&
+        ['input.follow_up', 'input.steer'].includes(row.intent.request.kind) &&
+        error instanceof ClientError &&
+        error.code === 'command_not_found' &&
+        error.status === 404 &&
+        this.client.serverInfo?.storeId === row.intent.scope.storeId &&
+        this.client.serverInfo.subjectId === row.intent.subjectId &&
+        this.inputWithdrawals.get(commandId) !== true
+      )
+        this.inputWithdrawals.set(commandId, false);
+      if (row.phase !== 'rejected') this.data.finishCaller(commandId, 'unknown');
       throw error;
     }
   }
-  submit(commandId: string): Promise<Command> {
+  submit(commandId: string, verify?: () => void): Promise<Command> {
     const pending = this.inflight.get(commandId);
     if (pending) return pending;
     const row = this.original(commandId);
     const first = this.first.get(commandId);
+    if (first?.verify && first.verify !== verify)
+      throw new ClientError('caller_submission_pending');
     this.first.delete(commandId);
     if (!first) return this.lookup(commandId);
-    if (callerCanonical(first) !== callerCanonical(row.intent))
+    if (callerCanonical(first.intent) !== callerCanonical(row.intent))
       throw Error('caller_intent_conflict');
     const r = row.intent.request;
     const pendingRequest = (async () => {
       let responseReceived = false;
+      let rejectedBeforeDispatch = false;
       try {
         if (r.kind === 'execution.cancel') {
           const execution = await this.client.getExecution(r.executionId);
@@ -507,6 +585,11 @@ export class NativeCallerJournal {
             !['planned', 'dispatching', 'running'].includes(execution.status)
           )
             throw Error('caller_scope_unavailable');
+        }
+        if (first.verify) {
+          rejectedBeforeDispatch = true;
+          first.verify();
+          rejectedBeforeDispatch = false;
         }
         const command =
           r.kind === 'extension.invoke'
@@ -538,7 +621,12 @@ export class NativeCallerJournal {
           error.status !== undefined &&
           error.status >= 400 &&
           error.status < 500;
-        this.data.finishCaller(commandId, stoppedTarget ? 'rejected' : 'unknown');
+        const saved = this.data.finishCaller(
+          commandId,
+          rejectedBeforeDispatch || stoppedTarget ? 'rejected' : 'unknown',
+        );
+        if (stoppedTarget && saved.phase === 'rejected' && !this.inputWithdrawals.has(commandId))
+          this.inputWithdrawals.set(commandId, false);
         throw error;
       } finally {
         this.inflight.delete(commandId);
@@ -551,16 +639,21 @@ export class NativeCallerJournal {
   releaseFirst(commandId: string) {
     this.first.delete(commandId);
   }
-  rejectUndispatched(commandId: string) {
+  rejectUndispatched(commandId: string, verify?: () => void) {
+    if (this.first.get(commandId)?.verify !== verify) return false;
     if (!this.first.delete(commandId)) return false;
-    this.data.finishCaller(commandId, 'rejected');
+    const rejected = this.data.finishCaller(commandId, 'rejected');
+    if (['input.follow_up', 'input.steer'].includes(rejected.intent.request.kind))
+      this.inputWithdrawals.set(commandId, false);
     return true;
   }
   clear(commandId: string) {
     this.first.delete(commandId);
     if (this.record(commandId)?.intent.request.kind === 'extension.invoke')
       return this.clearExtension(commandId);
-    return this.data.clearCaller(commandId);
+    const cleared = this.data.clearCaller(commandId);
+    this.inputWithdrawals.delete(commandId);
+    return cleared;
   }
   private async clearExtension(commandId: string) {
     const command = await this.lookup(commandId);

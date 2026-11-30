@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalJson } from './json';
 import {
   acquireExistingSharedFileLock,
@@ -150,7 +151,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
   const selectedEngine = initializeDefaultSqliteEngine();
   const engine = selectedEngine.qualification === 'selected' ? selectedEngine.selection : null;
   const access = acquireProfileAccess(options);
-  let worker: Worker;
+  let worker: ReturnType<typeof createOwnedWorker>['worker'];
   let owned: ReturnType<typeof createOwnedWorker>;
   try {
     owned = createOwnedWorker(sqliteStorageAssets().worker.href);
@@ -264,7 +265,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
         'Database Worker failed; unacknowledged writes require lookup.',
       ),
     );
-  const validateIdentity = (args: unknown[]): void => {
+  const validateIdentity = (method: string, args: unknown[]): void => {
     if (failed) throw failure!;
     if (closed) throw new AgentError('store_closed');
     const recovery = args[0] as { lease?: JobRecoveryLease | RunResumeLease } | undefined;
@@ -280,13 +281,16 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
         throw new AgentError('recovery_lease_changed');
     }
     const owned = args[0] as { owner?: OwnerRef } | undefined;
-    if (owned?.owner) {
-      const held = owners.get(owned.owner.sessionId);
+    const beforeRun =
+      method === 'acceptCommand' ? (args[1] as Parameters<Store['acceptCommand']>[1]) : undefined;
+    const owner = beforeRun?.owner ?? owned?.owner;
+    if (owner) {
+      const held = owners.get(owner.sessionId);
       if (
         !held ||
         held.sqlReleased ||
-        held.owner.instanceId !== owned.owner.instanceId ||
-        held.owner.generation !== owned.owner.generation
+        held.owner.instanceId !== owner.instanceId ||
+        held.owner.generation !== owner.generation
       )
         throw new AgentError('owner_changed');
     }
@@ -304,7 +308,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
     )
       throw new AgentError('unsupported_store_operation');
     if (closing && method !== 'close' && !admitted) throw new AgentError('store_closed');
-    validateIdentity(args);
+    validateIdentity(method, args);
     const id = ++sequence;
     const message = { id, method, args };
     const encoder = new TextEncoder();
@@ -332,7 +336,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       // Producers retain their arguments; only ticket identities wait here. Capacity covers
       // complete posted frames, with the original reservation for necessary control facts.
       for (;;) {
-        validateIdentity(args);
+        validateIdentity(method, args);
         const ordinary = waiting.ordinary.entries().next().value;
         const control = waiting.critical.entries().next().value;
         const ordinaryReady =
@@ -405,7 +409,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
     activeRequests++;
     try {
       while (!lock) {
-        validateIdentity(args);
+        validateIdentity(method, args);
         try {
           const guard = acquire(guardPath);
           try {
@@ -415,7 +419,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
           }
         } catch (error) {
           if (!(error instanceof LockBusyError)) throw error;
-          await Bun.sleep(10);
+          await delay(10);
         }
       }
       if (beforeCancellationWrite) {
@@ -467,7 +471,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
           break;
         } catch (error) {
           if (!(error instanceof LockBusyError) || Date.now() >= deadline) throw error;
-          await Bun.sleep(10);
+          await delay(10);
         }
       }
     }

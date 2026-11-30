@@ -45,7 +45,7 @@ import { DeferredProcessContent } from './DeferredProcessContent';
 import { useDesktopDiagnostics } from './diagnostics';
 import { FileDiff } from './FileChanges';
 import { cn } from './lib/utils';
-import { mcpLoginLabels } from './mcp-login-presentation';
+import { mcpLoginToolLabel } from './mcp-login-presentation';
 import { statusLabel } from './status';
 import type { Message } from './types';
 import { Button } from './ui';
@@ -370,7 +370,7 @@ function hasToolIssue(message: Message): boolean {
 function needsResultDetails(message: Message): boolean {
   return (
     hasToolIssue(message) ||
-    message.status === 'cancelled' ||
+    (message.status === 'cancelled' && message.toolName !== 'browser_execute') ||
     (message.status === 'not_executed' && !message.fileEditBatchRejectedMember) ||
     message.fileMissing === true
   );
@@ -718,10 +718,8 @@ function createdChildTask(message: Message): boolean {
 function executionLabel(message: Message, diagnostics: boolean) {
   if (message.fileEditBatchRejectedMember) return '';
   if (executionUnconfirmed(message)) return diagnostics ? '执行状态待核实' : '';
-  if (message.mcpLogin)
-    return message.mcpLogin === 'failed' && message.mcpLoginFailure
-      ? `登录失败 · ${message.mcpLoginFailure}`
-      : mcpLoginLabels[message.mcpLogin];
+  const login = mcpLoginToolLabel(message);
+  if (login) return login;
   if (message.fileMissing && message.toolName === 'read_file' && message.status === 'completed')
     return '文件不存在';
   if (message.status === undefined && !diagnostics) return '';
@@ -1217,6 +1215,11 @@ export function ToolActivity({
   const shell = !grouped && isShellMessage(message);
   const managedShell = !grouped ? shellSnapshot(message) : undefined;
   const read = !grouped && ['read_file', 'read_mcp_resource'].includes(message.toolName ?? '');
+  const missingFile =
+    read &&
+    message.toolName === 'read_file' &&
+    message.status === 'completed' &&
+    message.fileMissing;
   const edit = !grouped && ['edit_file', 'write_file'].includes(message.toolName ?? '');
   const running = messages.some(
     (item) => !executionUnconfirmed(item) && !item.settled && item.status === 'running',
@@ -1250,7 +1253,8 @@ export function ToolActivity({
         ))}
       </div>
     );
-  const receipt = !grouped && !webFetchBatch ? receiptDetails?.(message) : undefined;
+  const receipt =
+    !grouped && !webFetchBatch && !missingFile ? receiptDetails?.(message) : undefined;
   let projectedChildren: ReactNode;
   const getChildren = () => {
     if (projectedChildren === undefined)
@@ -1258,7 +1262,7 @@ export function ToolActivity({
         ? open && parentDisclosureOpen
           ? receipt()
           : null
-        : agent || grouped || summaryOnly || webFetchBatch || mcpSearch
+        : agent || grouped || summaryOnly || webFetchBatch || mcpSearch || missingFile
           ? null
           : (renderChildren(message.id.slice(5), !shell || open, message.id) ?? null);
     return projectedChildren;
@@ -1430,6 +1434,9 @@ export function ToolActivity({
               )}
             </span>
           ))}
+        {summaryOnly &&
+          message.toolName === 'browser_execute' &&
+          message.status === 'cancelled' && <TraceDescription>{status}</TraceDescription>}
       </TraceTitle>
       {approval && (
         <ToolApproval
@@ -1577,7 +1584,8 @@ export function ToolActivity({
               if (imageOnly && !issues.length && message.status !== 'cancelled')
                 return imageThumbnails();
               const children = getChildren();
-              const detailText = itemIssue && !shell ? toolDetailText(message) : undefined;
+              const detailText =
+                itemIssue && !shell && !missingFile ? toolDetailText(message) : undefined;
               return (
                 <>
                   {ownSummaryTitle && !ask && !edit && !shell && !webFetchBatch && (

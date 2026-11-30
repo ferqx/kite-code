@@ -1,20 +1,17 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { Message, ModelOutputSnapshot } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
-const [launcher, home, control, originalStoreId] = process.argv.slice(2) as [
-    string,
-    string,
-    string,
-    string,
-  ],
+const [launcher, home, control, originalStoreId, serviceRuntime, serviceEntry] = process.argv.slice(
+    2,
+  ) as [string, string, string, string, string, string],
   content = await (await fetch(`${control}/content`)).text(),
   contentHash = createHash('sha256').update(content).digest('hex');
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined,
@@ -76,17 +73,9 @@ async function launch() {
     .getByRole('button', { name: 'Source original', exact: true })
     .and(page.locator('button.session-row'))
     .waitFor();
-  const children = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (row) =>
-        Number(row[1]) === app!.process().pid &&
-        row.slice(2).join(' ').endsWith('/terminal/runtime/bun'),
-    );
+  const children = nativeServicePids(app.process().pid!, serviceRuntime, serviceEntry);
   assert.equal(children.length, 1);
-  servicePid = Number(children[0]![0]);
+  servicePid = children[0]!;
   return page;
 }
 async function select(page: import('playwright').Page, title: string) {
@@ -94,7 +83,7 @@ async function select(page: import('playwright').Page, title: string) {
     .getByRole('button', { name: title, exact: true })
     .and(page.locator('button.session-row'))
     .click();
-  await page.locator('.session-header').getByTitle(title, { exact: true }).waitFor();
+  await page.locator('.session-header .breadcrumb').getByText(title, { exact: true }).waitFor();
   if (title === 'Sealed Fork')
     await page.getByText('RESTORED ORIGINAL COMPLETE TAIL', { exact: false }).waitFor();
   await selectedState(page, title);
@@ -200,7 +189,10 @@ try {
   await panel.getByRole('textbox', { name: '会话管理名称', exact: true }).fill('Sealed Fork');
   await panel.getByRole('button', { name: '从当前所选上下文分叉', exact: true }).click();
   await panel.getByRole('button', { name: '打开已确认分叉', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Sealed Fork', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Sealed Fork', { exact: true })
+    .waitFor();
   await page.getByText('RESTORED ORIGINAL COMPLETE TAIL', { exact: false }).waitFor();
   const fork = await selectedState(page, 'Sealed Fork');
   forkId = fork.selection!.session.id;

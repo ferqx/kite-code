@@ -2,15 +2,17 @@
 
 完整候选 pin 的[原 opaque owner](windows-artifact-scope.ts)可向可信消费层提供已核的类型、大小、FileID 和原 HANDLE 完整读取/SHA；WeakMap 只认原 live 对象，部分关闭即失效，复制或释放对象不授读取权。每次 verifier 仍核实际准确库存、全字节 SHA、原 HANDLE 及当前命名对象的 stamp/ACL。重开探针只请求 metadata 权限，使用期保护仍来自未关闭的 GENERIC_READ/FILE_TRAVERSE 原对象；原 sharing、单链接和 ACL 策略保持。安全描述符与私有批量复制归[私有路径 owner](windows-path-security.README.md)，长期取舍与反例见[闭包成本决定](../../../../.agents/notes/implemented/bug-fix/2026-10-17-windows-bundle-admission-cost.md)。
 
-macOS 的[原 Worker leaf](process/worker-thread.darwin.ts)在可信 preload 中自捕原 Mach send-right，以 pthread／Mach thread ID 独立核身份；父[唯一 owner](process/owned-worker.ts)保原权到 DEAD_NAME，再分别核 thread/task 权准确释放。SEND、thread_info 错误或 Bun close 不授死亡，释放未知保原权和原失败，五秒收尾期限不放宽业务执行预算。库只在显式调用时从固定 libSystem lazy-load，import无原生 I/O；不添加全局资源登记或停止其他线程的权。取舍及固定上游依据见[原 Worker Note](../../../../.agents/notes/implemented/bug-fix/2026-10-13-owned-worker-termination.md)。这项本机收尾不解除 Win/Linux、全 Runtime census、VM/RSS 或阶段门禁。
+macOS 的[原 Worker leaf](process/worker-thread.darwin.ts)在可信 preload 中自捕原 Mach send-right，以 pthread／Mach thread ID 独立核身份；父[唯一 owner](process/owned-worker.ts)保原权到 DEAD_NAME，再分别核 thread/task 权准确释放。SEND、thread_info 错误或运行时 close 事件不授死亡，释放未知保原权和原失败，五秒收尾期限不放宽业务执行预算。库只在显式调用时从固定 libSystem lazy-load，import无原生 I/O；不添加全局资源登记或停止其他线程的权。取舍及固定上游依据见[原 Worker Note](../../../../.agents/notes/implemented/bug-fix/2026-10-13-owned-worker-termination.md)。这项本机收尾不解除 Win/Linux、全 Runtime census、VM/RSS 或阶段门禁。
 
-[纯身份入口](../profile.ts) `@kite-ai/agent/profile` 只使用 Node 模块解析 canonical dataRoot、逻辑 profile、稳定 `profileAccessKey` 和路径，import/select 不创建文件或授予锁。显式宿主入口 [profile-access](../profile-access.ts) 由 Bun 平台运行，import 不 acquire；公开普通 `acquireProfileAccess(options)` 固定 shared，内部维护-exclusive 入口保持独立。
+Electron Node 的 Worker 身份获取、关闭信号和原 Mach 线程确认共同计入五秒收尾期限。超过期限返回 `worker_exit_unconfirmed` 并保留已取得的原线程证据。 [固定阻塞 Worker 回归](../../../../tests/e2e/electron-node-runtime.test.ts)
+
+[纯身份入口](../profile.ts) `@kite-ai/agent/profile` 只使用 Node 模块解析 canonical dataRoot、逻辑 profile、稳定 `profileAccessKey` 和路径，import/select 不创建文件或授予锁。显式宿主入口 [profile-access](../profile-access.ts) 由当前宿主调用原生平台端口。公开普通 `acquireProfileAccess(options)` 固定 shared，内部维护-exclusive 入口独立。模块导入不取得锁。
 
 [平台 profile](profile.ts) 在稳定 `.coordination/<profileAccessKey>/profile-use.lock` 上取得 OS 锁，普通 acquire 保持原 namespace 初始化、私有目录、restore journal 和 profile symlink guard。[锁实现](locks.ts) 校验普通文件、非 symlink、单 hardlink、私有权限、宿主 uid 与 path/fd 的 dev/ino 一致。读取和 SQLite 句柄的宿主使用权不能借另一个 Service 进程持锁来代替。
 
-`acquireInheritedProfileAccess({dataRoot,profile,fd})` 专供可信一次性 Bun helper。它只校验已存在的 canonical coordination namespace，不创建新的 namespace/profile；fd 必须准确对应该 profile 的稳定私有锁文件。仅 POSIX darwin/linux 可取得固定 `SH|NB` flock，取得后复核文件并核 journal/profile guard。调用转移的是 helper 所属 fd 副本，任何失败均关闭它；成功返回的 lock release 也只 close。**不得对共享 open file description 执行 LOCK_UN**，否则会提前解除 Node 原 fd 的锁。
+`acquireInheritedProfileAccess({dataRoot,profile,fd})` 专供可信一次性 Profile helper。它只校验已存在的 canonical coordination namespace，不创建新的 namespace/profile；fd 必须准确对应该 profile 的稳定私有锁文件。仅 POSIX darwin/linux 可取得固定 `SH|NB` flock，取得后复核文件并核 journal/profile guard。调用转移的是 helper 所属 fd 副本，任何失败均关闭它；成功返回的 lock release 也只 close。**不得对共享 open file description 执行 LOCK_UN**，否则会提前解除 Node 原 fd 的锁。
 
-Node/Electron 宿主先打开自己的稳定锁 fd，再以 child stdio 映射为 helper 的继承 fd。helper 成功并退出后，锁由 Node 原 fd 持续拥有；正常关闭先 SQLite、后原 fd，helper 失败时宿主也须关闭原 fd。另一个 Service 退出不释放宿主锁。此 leaf 不提供 PID/mtime 锁、常驻 helper、Service 启停、SQLite、配置或执行权限；Desktop 的可信 helper asset 与 Node fd 生命周期由其 owner 实现。
+POSIX Desktop Main 先打开自己的稳定锁 fd，再以 child stdio 映射为 helper 的继承 fd。当前候选使用已校验的 helper 脚本与同一 Electron 的 Node 模式。 [Main 锁交接](../../../../apps/desktop/electron/profile-access.ts)helper 成功并退出后，锁由 Node 原 fd 持续拥有；正常关闭先 SQLite、后原 fd，helper 失败时宿主也须关闭原 fd。另一个 Service 退出不释放宿主锁。此 leaf 不提供 PID/mtime 锁、常驻 helper、Service 启停、SQLite、配置或执行权限；Desktop 的可信 helper asset 与 Node fd 生命周期由其 owner 实现。
 
 [实际隔离测试](../../test/isolated/profile-access/profile-access.test.ts)使用 Node 原 fd 和真实 Bun helper，验证双 shared、维护-exclusive 拒绝、无关子进程退出、helper close/exit 后原 fd 保持、正常 close 和 SIGKILL 仅释放所属副本，另核 foreign fd、hardlink、宽权限、journal、symlink 和失败 fd 关闭。当前实测环境是 macOS，Node 22.21.1/Bun 1.4.2；Linux 虽有实现分支尚无本轮资格，Windows inherited fd 明确不支持。普通 Windows 原 LockFileEx 与路径安全条件没有改变。
 
@@ -28,7 +30,7 @@ Windows TUI 的 `retainProfileTuiPrivateOperation(access,writeLock?)` 只接受�
 
 显式宿主 leaf [artifact-access](../artifact-access.ts) 提供 `acquireArtifactAccess({root,mode})`，校验 canonical、owner 与不可被组/其他用户写入的目录；POSIX／非 managed candidate 在候选外的固定 sibling `.use-<basename>.lock` 上复用原 OS shared/exclusive 锁，Windows managed 规则见下方安装协调。import 不 acquire；它不授予 Profile、Store 或执行权限。CLI/TUI 与独立 Service 各持自己的 shared lease，卸载者必须取得每个候选的 exclusive lease；退出前不靠另一个进程代持。当前实际资格为 macOS，Linux 与 Windows 不由此推定通过；新 POSIX 安装器与独立 profile 生命周期见[终端 owner](../../../../apps/cli/docs/terminal-release.md)。
 
-Windows Bun 使用独立的 [public candidate scope](windows-artifact-scope.ts)，不把 POSIX mode/uid 当作原生权限证据。候选 root 与 parent 的原 HANDLE owner 必须是当前 Token SID；普通继承读/执行 ACE 可保留，写入、删除、修改权限/owner 和 directory delete-child 仅允许当前 SID、SYSTEM 与 Administrators。未知 ACE 类型、其他主体的写 grant、null DACL、reparse 与不一致的 volume/file identity 拒绝；deny ACE 不抵消不可信 allow，inherit-only grant 也不能把不可信写权交给后续子对象。它不要求私有 Profile 的精确 protected/current-SID-only FA，不修改候选、Workspace 或已有目录的 ACL。
+Windows 宿主使用独立的 [public candidate scope](windows-artifact-scope.ts)，不把 POSIX mode/uid 当作原生权限证据。候选 root 与 parent 的原 HANDLE owner 必须是当前 Token SID；普通继承读/执行 ACE 可保留，写入、删除、修改权限/owner 和 directory delete-child 仅允许当前 SID、SYSTEM 与 Administrators。未知 ACE 类型、其他主体的写 grant、null DACL、reparse 与不一致的 volume/file identity 拒绝；deny ACE 不抵消不可信 allow，inherit-only grant 也不能把不可信写权交给后续子对象。它不要求私有 Profile 的精确 protected/current-SID-only FA，不修改候选、Workspace 或已有目录的 ACL。
 
 scope 保留已核验的整个原目录祖先链 HANDLE，允许 read/write sharing、拒绝 delete sharing，直到该候选的原 shared/exclusive lease 结束；root/parent 另外复核 owner/DACL。既有固定 sibling lock 仍使用 private 文件策略与真实 LockFileEx。内部 attachment 保留原 FileLock 对象和 live authority；失败只清理自己已经打开的句柄，scope 关闭失败不报告完整释放，后续 release 重试未关闭的资源。原 Profile 父子锁依赖保持；Windows 严格关闭顺序见下文。scope 不验证 immutable inventory 或授予执行权限，完整制品校验仍由消费 owner 负责。
 
@@ -37,9 +39,9 @@ scope 保留已核验的整个原目录祖先链 HANDLE，允许 read/write shar
 使用期pin须请求实际读取/遍历权：文件为GENERIC_READ，祖先为FILE_TRAVERSE。仅属性HANDLE的共享标志不能证明上述保护；区域锁以GENERIC_READ执行原LockFileEx SH/EX，避免不必要的WRITE与真正只读候选pin冲突。原生scope逐项核持有HANDLE的最终准确路径并复用同步scratch，完整内容验证另保原库存/哈希；取舍与原生反例归[原对象决定](../../../../.agents/notes/implemented/bug-fix/2026-10-17-windows-original-object-sharing.md)。
 
 
-`acquireInheritedArtifactAccess({root,fd})` 为可信一次性 Bun helper 提供固定 shared 使用权。它与普通入口共用 canonical root、原 owner、root/parent 禁止组或其他用户写入与安全 basename 检查；目标仍是固定 sibling `.use-<basename>.lock`，不接任意 lock path、mode、Profile、Store 或执行参数。仅采用 darwin/linux 的 inherited fd；非法 root/alias、foreign inode、symlink、hardlink、宽 lock mode、busy 或 unsupported 平台均关闭 helper 已接管的有效 fd。非法数字 descriptor 在接管前拒绝。
+`acquireInheritedArtifactAccess({root,fd})` 为可信一次性制品 helper 提供固定 shared 使用权。它与普通入口共用 canonical root、原 owner、root/parent 禁止组或其他用户写入与安全 basename 检查；目标仍是固定 sibling `.use-<basename>.lock`，不接任意 lock path、mode、Profile、Store 或执行参数。仅采用 darwin/linux 的 inherited fd；非法 root/alias、foreign inode、symlink、hardlink、宽 lock mode、busy 或 unsupported 平台均关闭 helper 已接管的有效 fd。非法数字 descriptor 在接管前拒绝。
 
-Node/Electron 宿主以 no-follow 打开准确 sibling fd，通过 child stdio 将副本交给 Bun helper。helper 复用原 path/fd dev/ino、uid、private regular/nlink1 检查和 `SH|NB`，成功 release 或退出只 close 自己的副本，绝不 `LOCK_UN`；helper SIGKILL 同样不解除 Node 原 open file description 的 shared lock。宿主必须在实际制品使用结束后关闭原 fd，不能靠另一 Service/helper 代持。helper 失败时宿主另负责关闭其原 fd。这个协议不持续 pin root directory inode，也不验证制品内容 inventory；固定可信 helper 二进制、摘要、真实 launcher scope 和卸载流程仍由消费 owner 核验。
+POSIX Desktop Main 以 no-follow 打开准确 sibling fd，通过 child stdio 将副本交给由同一 Electron 运行的制品 helper。 [Main 制品锁交接](../../../../apps/desktop/electron/artifact-access.ts)helper 复用原 path/fd dev/ino、uid、private regular/nlink1 检查和 `SH|NB`，成功 release 或退出只 close 自己的副本，绝不 `LOCK_UN`；helper SIGKILL 同样不解除 Node 原 open file description 的 shared lock。宿主必须在实际制品使用结束后关闭原 fd，不能靠另一 Service/helper 代持。helper 失败时宿主另负责关闭其原 fd。这个协议不持续 pin root directory inode，也不验证制品内容 inventory；固定可信 helper 二进制、摘要、真实 launcher scope 和卸载流程仍由消费 owner 核验。
 
 [Artifact 隔离测试](../../test/isolated/artifact-access/artifact-access.test.ts) 使用实际 Node→Bun fd 继承，验证 helper release/exit/SIGKILL、两个 holder 的 close/父 SIGKILL 隔离、same-basename foreign scope、替换 inode、alias/links/mode 与所有有效 fd 失败关闭；源码树外 public `@kite-ai/agent/artifact-access` compiled leaf 的 shared/exclusive probes 亦无 TS fallback。unsupported platform 仅做受控分支关闭反例，不是 Windows 资格。当前真实 OS 资格为本机 macOS；Linux 虽有实现分支尚未在本轮运行，Windows inherited fd 不支持。测试不授予 Profile、SQLite、Model 或执行权限，不代替完整 installer/Native 生命周期验收。
 
@@ -56,13 +58,13 @@ Windows 的 attached 与无 attachment 锁都只在原 `CloseHandle` 成功后�
 
 原私有单文件撤销使用 [Windows private removal](windows-private-file-removal.ts) 的原 DELETE HANDLE／祖先 pin／FileID 和严格关闭，只删除已经核准的登记文件；完整安装树删除仍归安装 removal owner。登记调用的所有 prefix EX 共享同次关闭确认，任一原资源关闭未知时保留全部 EX，不能只保护发生错误的一侧。
 
-这些端口与源码／mock 邻接验证只是当前实现边界，不能声明原生 Windows 安装或完整资源退出资格；Windows Native、Daemon、GC、PTY 及跨代码版本完整链仍待对应原生验收。metadata 的纯 Node／POSIX 读取与显式 Windows acquire 分离；[locks](locks.ts) 仅在实际 POSIX／Windows acquire 内加载 Bun FFI，Node target bundle 的冷 import 不带顶层 `bun:ffi`。这不提供 Node 的 Bun 文件锁执行后端，Windows 系统 DLL 仍在实际端口调用时才加载。
+这些端口与源码／mock 邻接验证只是当前实现边界，不能声明原生 Windows 安装或完整资源退出资格；Windows Native、Daemon、GC、PTY 及跨代码版本完整链仍待对应原生验收。metadata 的纯 Node／POSIX 读取与显式 Windows acquire 分离；[锁端口](locks.ts)在执行原生调用时经[原生桥接](native-ffi.ts)加载固定系统库。Electron Node 使用候选或开发闭包中的 Koffi，Bun 测试继续使用自身 FFI。Windows 系统 DLL、ACL、原 HANDLE 和关闭确认仍由原端口管理。
 
 [Darwin Browser owner](../tools/browser/README.md)复用以下launchd／coalition原语及同包guardian资产，以独立Browser label／nonce监督原daemon和Chrome；不借用Shell或MCP能力，不从PID枚举或注册移除推导完整停止。Darwin目录扫描另以持有父FD的原生相对接口实现。
 
 ## Shell guardian 与 macOS confinement
 
-[Shell Job owner](../jobs/README.md)负责固定 launcher、Seatbelt、资产/目录新鲜度及 macOS 运行范围。私有 [owned-child port](process/darwin-owned-child.ts)保留准确原根直到真实停止证明与精确回收，所有结束入口加入同一次 closing。普通 POSIX 只监督原组、confined 固定拒绝 fork；默认宿主另由[launchd broker](process/darwin-launchd-supervisor.ts)创建独占 resource coalition，[coalition port](process/darwin-owned-coalition.ts)以原 guardian 身份、内核 task count 和原 pidversion 信号核允许 fork/setsid 的完整后代。控制秘密、父 EOF/SIGKILL、准确注册清理与实际测试范围归 Jobs owner；数值 PGID、PID 枚举或 bootout 本身不构成全树证明。冷 import 不加载 native 库，不从持久 reference 重建旧执行。
+[Shell Job owner](../jobs/README.md)负责固定 launcher、Seatbelt、资产/目录新鲜度及 macOS 运行范围。私有 [owned-child port](process/darwin-owned-child.ts)保留准确原根直到真实停止证明与精确回收，所有结束入口加入同一次 closing。普通 POSIX 只监督原组、confined 固定拒绝 fork；默认宿主另由[launchd broker](process/darwin-launchd-supervisor.ts)创建独占 resource coalition，[coalition port](process/darwin-owned-coalition.ts)以原 guardian 身份、内核 task count 和原 pidversion 信号核允许 fork/setsid 的完整后代。控制秘密、父 EOF/SIGKILL、准确注册清理与实际测试范围归 Jobs owner；数值 PGID、PID 枚举或 bootout 本身不构成全树证明。当前 Desktop 配套 Service 的 broker 和 guardian 由同一 Electron 的 Node 模式启动。受管子进程读取固定的运行时资产，macOS 可读范围包含该 Electron 的实际 Frameworks。冷 import 不加载系统库，持久 reference 只供核实原事实。
 
 owned-child的非阻塞pipe每轮通过 `readSync` 读取最多32KiB，使用同次原生异常保存的错误，避免在FFI返回和JS转换之后再取线程errno。`EAGAIN`／`EINTR`只继续原轮询，其他错误沿原helper失败收束；node:fs不接管FD的关闭或原根所有权。真实暂态错误后的errno干扰、完整双流与准确reap由[原生回归](../../test/isolated/jobs/darwin-owned-child.test.ts)验证；自然负载EPERM的历史触发源仍未知。
 

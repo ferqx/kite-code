@@ -35,15 +35,22 @@ test('default selection covers current public safety and formal lifecycle files 
     'tests/isolated/unified-agent/dispatch-recovery.test.ts',
     'packages/agent/test/isolated/jobs/confined-shell.test.ts',
     'tests/isolated/unified-agent/formal-terminal-entrypoints.test.ts',
+    'tests/isolated/unified-agent/native-install.test.ts',
     'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
+    'tests/isolated/unified-agent/terminal-install.test.ts',
   ])
     expect(files).toContain(file);
   for (const file of FINITE_ROOT_SCRIPT_TESTS) expect(files).toContain(file);
+  for (const file of [
+    'tests/isolated/unified-agent/native-cross-version.test.ts',
+    'tests/isolated/unified-agent/terminal-cross-version.test.ts',
+    'tests/isolated/unified-agent/terminal-predecessor-inputs.test.ts',
+  ])
+    expect(files).not.toContain(file);
   expect(UNIFIED_EXCLUSIVE_TEST_FILES).toEqual([
     'apps/cli/test/isolated/cli-caller-host.test.ts',
     'apps/cli/test/isolated/tui-export-host.test.ts',
     'tests/isolated/unified-agent/cli-registration-lifecycle.test.ts',
-    'tests/isolated/unified-agent/native-cross-version.test.ts',
     'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
     'tests/isolated/unified-agent/native-restore-interruption.test.ts',
     'tests/isolated/unified-agent/terminal-bundle.test.ts',
@@ -185,7 +192,6 @@ test('required Agent Linux shards partition runtime and shared coverage while le
     'apps/desktop/test/isolated/native-session-anomalies-electron.test.ts',
     'apps/web/test/isolated/assets.test.ts',
     'packages/ui/test/isolated/desktop-session-tabs.test.tsx',
-    'tests/isolated/unified-agent/native-cross-version.test.ts',
     'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
     'tests/isolated/unified-agent/restored-context.test.ts',
     'tests/isolated/unified-agent/formal-terminal-entrypoints.test.ts',

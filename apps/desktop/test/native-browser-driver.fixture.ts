@@ -448,7 +448,7 @@ try {
   await rail.getByRole('tab', { name: 'Page Two', exact: true }).click();
   const verifySplit = async (expectedOrder: readonly string[]) => {
     const rects = await page
-      .locator('#details .session-dock-panels .right-sidebar')
+      .locator('#details .session-dock-panels .right-sidebar:visible')
       .evaluateAll((panels) =>
         panels.map((panel) => {
           const { top, bottom, left, width, height } = panel.getBoundingClientRect();
@@ -588,6 +588,7 @@ try {
   await verifyEvenSplit(['session-trajectory-panel', 'session-tabs']);
   await trajectoryPanel.getByRole('button', { name: '关闭执行轨迹', exact: true }).click();
   await trajectoryPanel.waitFor({ state: 'hidden' });
+  await page.locator('#session-trajectory-panel[hidden]').waitFor({ state: 'attached' });
   await verifySplit(['session-tabs']);
   await page.waitForFunction(() => {
     const readers = window.browserTabsFixture.readers();
@@ -879,6 +880,11 @@ try {
   await page.waitForFunction(() => window.browserTabsFixture.draft() === 'b'.repeat(32));
   const browserToggle = page.getByRole('button', { name: '浏览面板', exact: true });
   if ((await browserToggle.getAttribute('aria-expanded')) !== 'true') await browserToggle.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('button[aria-label="浏览面板"]')?.getAttribute('aria-expanded') ===
+      'true',
+  );
   await rail.getByRole('tab', { name: '新标签页', exact: true }).waitFor();
   assert.equal(await rail.getByRole('tab').count(), 1);
   assert.equal((await inspect()).length, 0);
@@ -1014,7 +1020,10 @@ try {
         const space = placeholder.getBoundingClientRect();
         return {
           header: getComputedStyle(header).getPropertyValue('-webkit-app-region'),
-          placeholder: getComputedStyle(placeholder).getPropertyValue('-webkit-app-region'),
+          button: getComputedStyle(button).getPropertyValue('-webkit-app-region'),
+          hitsButton: button.contains(
+            document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+          ),
           containsButton:
             space.left <= bounds.left &&
             space.right >= bounds.right &&
@@ -1023,7 +1032,8 @@ try {
         };
       });
       assert.equal(region.header, 'drag');
-      assert.equal(region.placeholder, 'no-drag');
+      assert.equal(region.button, 'no-drag');
+      assert.equal(region.hitsButton, true);
       assert.equal(region.containsButton, true);
       await page.getByRole('button', { name: '展开侧栏', exact: true }).click();
       await page.getByRole('button', { name: '收起侧栏', exact: true }).waitFor();

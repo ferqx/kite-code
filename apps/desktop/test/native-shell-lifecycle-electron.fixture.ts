@@ -1,10 +1,10 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Execution } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
@@ -40,7 +40,8 @@ type Physical = {
   highWaterSeq?: string;
 };
 type FixtureGlobals = typeof globalThis & { shellPhysical: Physical[] };
-const [candidate, home, storeId, control, launcher] = process.argv.slice(2) as string[],
+const [candidate, home, storeId, control, launcher, serviceRuntime, serviceEntry] =
+    process.argv.slice(2) as string[],
   started = Date.now(),
   servicePids: number[] = [],
   mainPids: number[] = [],
@@ -144,6 +145,7 @@ async function launch() {
       LANG: 'C.UTF-8',
       ...loopbackModelEnvironment(new URL(control!)),
     },
+    chromiumSandbox: true,
     timeout: 15000,
   });
   page = await nativeRootPage(app, 15000);
@@ -153,17 +155,9 @@ async function launch() {
   await openSessionTools(page);
   const mainPid = app.process().pid!;
   mainPids.push(mainPid);
-  servicePid = Number(
-    String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-      .trim()
-      .split('\n')
-      .map((row) => row.trim().split(/\s+/))
-      .find(
-        (row) =>
-          Number(row[1]) === mainPid &&
-          row.slice(2).join(' ') === join(candidate!, 'terminal/runtime/bun'),
-      )?.[0],
-  );
+  const children = nativeServicePids(mainPid, serviceRuntime!, serviceEntry!);
+  assert.equal(children.length, 1);
+  servicePid = children[0]!;
   assert.ok(servicePid > 0);
   servicePids.push(servicePid);
   const main = await read<{ parent: number }>('process', { pid: String(mainPid) }),
@@ -274,7 +268,11 @@ async function send(marker: string, count: number) {
   await button.click();
   await until(
     state,
-    (value) => value.selection!.runs.filter((run) => run.status === 'completed').length === count,
+    (value) => {
+      const failed = value.selection!.runs.find((run) => run.status === 'failed');
+      assert.equal(failed, undefined, `original parent failed: ${failed?.id}`);
+      return value.selection!.runs.filter((run) => run.status === 'completed').length === count;
+    },
     'parent actual completed',
   );
   await assertNormalUiErrorsAbsent(`parent_actual_completed:${marker}`);
@@ -449,7 +447,7 @@ try {
   await permissions.locator('input[name="permission-mode"][value="full"]').check();
   await permissions.getByRole('button', { name: '保存模式选择', exact: true }).click();
   await permissions.getByText(/^当前模式：full；默认模式：/).waitFor();
-  await send('HOST_FIRST', 1);
+  await send('HOST FIRST', 1);
   const exact = await originalJob('exact'),
     main = await originalJob('main');
   await page
@@ -471,10 +469,14 @@ try {
       ),
     'exact terminal stop',
   );
-  const stopped = (await state()).selection!.executions.find((entry) => entry.id === exact.id)!;
+  const stopped = (await read<Snapshot>('snapshot')).executions.find(
+    (entry) => entry.id === exact.id,
+  );
+  assert.ok(stopped);
   assert.equal(stopped.status, 'cancelled');
   assert.equal(
-    (stopped.result as { details?: { processTreeStopped?: boolean } }).details?.processTreeStopped,
+    (stopped.result as { details?: { processTreeStopped?: boolean } } | null)?.details
+      ?.processTreeStopped,
     true,
   );
   await read('absent', { label: 'exact' });
@@ -498,7 +500,7 @@ try {
   stage('exact_default_job_stopped_other_job_running', {
     entry: 'retained_environment_card',
     executionId: exact.id,
-    result: stopped.result,
+    processTreeStopped: true,
     survivingExecutionId: main.id,
     stopPosts: stops.length,
   });
@@ -513,7 +515,7 @@ try {
   await read('process-absent', { pid: String(servicePid) });
   await read('absent', { label: 'main' });
   await released();
-  const afterMain = await read<Snapshot>('snapshot'),
+  const afterMain = await read<Snapshot>('snapshot', { cold: '1' }),
     afterMainCalls = (await read<{ calls: number }>('count')).calls;
   assert.equal(afterMainCalls, 2);
   stage('main_sigkill_default_service_and_tree_absent', {
@@ -522,7 +524,7 @@ try {
     originalJobId: main.id,
   });
   await coldRead(afterMain, afterMainCalls);
-  await send('New task: HOST_SERVICE', 2);
+  await send('New task: HOST SERVICE', 2);
   const service = await originalJob('service');
   await currentPhysical();
   await read('signal', { pid: String(servicePid) });
@@ -532,7 +534,7 @@ try {
   assert.deepEqual(await read('leases'), { outer: true, inner: true });
   await read('uninstall-busy');
   await close();
-  const afterService = await read<Snapshot>('snapshot'),
+  const afterService = await read<Snapshot>('snapshot', { cold: '1' }),
     afterServiceCalls = (await read<{ calls: number }>('count')).calls,
     unconfirmed = afterService.executions.find((entry) => entry.id === service.id)!;
   assert.equal(afterServiceCalls, 4);

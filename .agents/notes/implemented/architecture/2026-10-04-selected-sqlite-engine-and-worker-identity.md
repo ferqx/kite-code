@@ -2,6 +2,8 @@
 
 Status: implemented
 
+当前候选的 Core Store 在 [Electron Node](2026-11-29-electron-node-runtime.md) 上使用固定的动态 SQLite 库，Desktop 私有库使用 Electron 内置的 `node:sqlite`。本决定的先选后开、精确引擎身份和原 Worker 验证仍适用。下述 Bun setter 和早期平台结果保留为当时证据。
+
 ## Problem
 
 新 Store 以多个实际 Worker 和 WAL 保存原业务记录。运行时的 SQLite 名称或版本区间不能证明 WAL-reset 修复；Bun 在 macOS 使用系统库，而 Electron 内的 Node 数据库是另一引擎。源码执行成功不能证明搬迁制品仍使用同一个库，晚于首次 Database 改 loader 也不能修正既有连接。

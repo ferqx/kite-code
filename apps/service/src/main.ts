@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import {
   bootstrapLimitBytes,
   type PrivateStartup,
@@ -18,7 +20,10 @@ async function startupChannel(signal: AbortSignal): Promise<{
   stopParentWatch: () => Promise<void>;
 }> {
   signal.throwIfAborted();
-  const reader = Bun.stdin.stream().getReader();
+  const stdin = process.versions.bun
+    ? Bun.stdin.stream()
+    : (Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>);
+  const reader = stdin.getReader();
   const stop = () => {
     void reader.cancel(signal.reason).catch(() => {});
   };
@@ -126,4 +131,5 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
   }
 }
 
-if (import.meta.main) await runServiceProcess();
+// Bun folds import.meta.main for inlined imports. The URL also guards separately built modules.
+if (import.meta.main && isRuntimeEntrypoint(import.meta.url)) await runServiceProcess();

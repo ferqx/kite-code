@@ -1,4 +1,3 @@
-import { constants, Database } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -16,6 +15,7 @@ import { join } from 'node:path';
 import { assertNoSymlinkPath, type ProfileAccess } from '../../platform/profile';
 import { defaultWindowsPathSecurity, privateDirectory } from '../../platform/windows-path-security';
 import { initializeDefaultSqliteEngine, type SqliteEngineSelection } from '../../sqlite-engine';
+import { constants, Database } from './driver';
 import { matchingSchema, supportedSchemas } from './migrations';
 export const FORMAT_MAJOR = 1;
 export class StoreOpenError extends Error {

@@ -1,4 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { preflightSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
@@ -62,7 +64,10 @@ export async function runDaemonProcess(options: { configure?: ConfigureProcessHo
 }
 
 async function readStartup(): Promise<DaemonStartup> {
-  const reader = Bun.stdin.stream().getReader();
+  const stdin = process.versions.bun
+    ? Bun.stdin.stream()
+    : (Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>);
+  const reader = stdin.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let text = '',
     bytes = 0;
@@ -140,7 +145,7 @@ async function runDaemonProcessInner(
     workspace: input.workspace,
   });
   let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
   let signalled = false;
   let ready = false;
@@ -176,7 +181,7 @@ async function runDaemonProcessInner(
       bootstrap: service.bootstrap,
     });
     await client.connect();
-    gateway = startDevelopmentWeb({ admittedClient: client, assets });
+    gateway = await startDevelopmentWeb({ admittedClient: client, assets });
     await owner.listen({
       httpEndpoint: service.endpoint,
       token: startup.token,
@@ -223,7 +228,8 @@ async function runDaemonProcessInner(
   }
 }
 
-if (import.meta.main) {
+// Bun folds import.meta.main for inlined imports. The URL also guards separately built modules.
+if (import.meta.main && isRuntimeEntrypoint(import.meta.url)) {
   try {
     await runDaemonProcess();
   } catch {

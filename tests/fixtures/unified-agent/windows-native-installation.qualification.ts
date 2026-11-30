@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, win32 } from 'node:path';
+import { dirname, isAbsolute, join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import type { ProfileBackup } from '../../../packages/agent/src/maintenance';
@@ -47,7 +47,10 @@ export async function qualifyWindowsNativeInstallation(
   const { verifyNativeRuntimeBundle } = await import(
     '../../../apps/service/src/native-runtime-assets'
   );
-  const { verifyTerminalRuntimeBundle } = await import('../../../apps/service/src/runtime-assets');
+  const { verifyEmbeddedRuntimeBundle } = await import('../../../apps/service/src/runtime-assets');
+  const { readWindowsNativeInstallation } = await import(
+    '../../../apps/cli/host/windows-native-installation'
+  );
   const { installNativeBundle, rollbackNativeBundle, uninstallNativeBundle } = await import(
     '../../../scripts/release/native-install'
   );
@@ -82,6 +85,9 @@ export async function qualifyWindowsNativeInstallation(
   const currentCandidate = verifyNativeRuntimeBundle(candidate);
   const predecessor = crossCode ? realpathSync(predecessorInput!) : candidate;
   const originalCandidate = crossCode ? verifyNativeRuntimeBundle(predecessor) : currentCandidate;
+  const splitRuntime =
+    Boolean(originalCandidate.terminal.manifest.electronRuntime) !==
+    Boolean(currentCandidate.terminal.manifest.electronRuntime);
   assert(Date.now() < basicDeadline, 'windows_native_qualification_input_deadline');
   const agentEntry = 'node_modules/@kite-ai/agent/index.js';
   if (crossCode) {
@@ -118,6 +124,7 @@ export async function qualifyWindowsNativeInstallation(
   const home = join(root, 'home'),
     workspace = join(root, 'workspace'),
     prefix = join(root, 'installed');
+  const currentPrefix = splitRuntime ? join(root, 'installed-current') : prefix;
   privateDirectory(home);
   privateDirectory(workspace);
   const dataRoot = join(home, '.kite-code', 'unified-agent');
@@ -390,7 +397,7 @@ export async function qualifyWindowsNativeInstallation(
         terminalManifestPath,
         Buffer.from(`${JSON.stringify(terminalManifest, null, 2)}\n`),
       );
-      const terminalB = verifyTerminalRuntimeBundle(join(sourceB, 'terminal'));
+      const terminalB = verifyEmbeddedRuntimeBundle(join(sourceB, 'terminal'));
       const nativeManifestPath = join(sourceB, 'native-manifest.json');
       const nativeManifest = JSON.parse(readFileSync(nativeManifestPath, 'utf8'));
       nativeManifest.terminalManifestSha256 = terminalB.digest;
@@ -654,24 +661,30 @@ export async function qualifyWindowsNativeInstallation(
         }
       }
     };
-    const busyUninstall = () => {
-      assert.throws(() => uninstallNativeBundle(prefix), /busy|in.use/i);
-      assert(existsSync(prefix));
+    const busyUninstall = (selected = prefix) => {
+      assert.throws(() => uninstallNativeBundle(selected), /busy|in.use/i);
+      assert(existsSync(selected));
     };
-    const launcher = join(prefix, 'bin', 'kite-desktop.exe');
-    const findMembers = async (child: WindowsOwnedChild, releaseRoot: string) => {
+    const findMembers = async (child: WindowsOwnedChild, releaseRoot: string, selected: string) => {
+      const candidate = releaseRoot === a ? originalCandidate : witnessB;
+      const bootstrap = readWindowsNativeInstallation(selected).bootstrap;
+      const electron = candidate.terminal.manifest.electronRuntime;
+      const desktop = join(releaseRoot, candidate.manifest.entries.electron);
+      const service = electron
+        ? desktop
+        : join(releaseRoot, 'terminal', candidate.terminal.manifest.entries.runtime);
+      const verifier = electron
+        ? join(selected, 'releases', bootstrap.candidateId, candidate.manifest.entries.electron)
+        : join(selected, 'bin', 'native-verifier.exe');
       const target = Date.now() + Math.min(10000, remaining());
       while (Date.now() < target) {
         const members = child.retainMembers();
-        const verifiers = members.filter((member) =>
-          samePath(member.executablePath, join(prefix, 'bin', 'native-verifier.exe')),
+        const verifiers = members.filter(
+          (member) => member.parentPid === child.pid && samePath(member.executablePath, verifier),
         );
         const mains = members.filter(
           (member) =>
-            samePath(
-              member.executablePath,
-              join(releaseRoot, originalCandidate.manifest.entries.electron),
-            ) &&
+            samePath(member.executablePath, desktop) &&
             verifiers.some(
               (verifier) =>
                 member.parentPid === verifier.pid &&
@@ -680,7 +693,7 @@ export async function qualifyWindowsNativeInstallation(
         );
         const services = members.filter(
           (member) =>
-            samePath(member.executablePath, join(releaseRoot, 'terminal', 'runtime', 'bun.exe')) &&
+            samePath(member.executablePath, service) &&
             mains.some(
               (main) =>
                 member.parentPid === main.pid &&
@@ -770,15 +783,16 @@ export async function qualifyWindowsNativeInstallation(
     }[] = [];
     let currentDriverDeadline = 0;
     const openWindow = async (releaseRoot: string, candidateId: string) => {
+      const selected = dirname(dirname(releaseRoot));
       if (crossCode && !uia) {
         currentDriverDeadline = Math.min(deadline, Date.now() + 45000);
         uia = await createWindowsNativeUIA({ home, env, deadline: currentDriverDeadline });
       }
-      const child = await start(launcher, []);
+      const child = await start(join(selected, 'bin', 'kite-desktop.exe'), []);
       const completion = consume(child);
       let members: Awaited<ReturnType<typeof findMembers>>;
       try {
-        members = await findMembers(child, releaseRoot);
+        members = await findMembers(child, releaseRoot, selected);
       } catch (error) {
         // A startup rejection can leave Electron's error window alive. Preserve
         // the actual failure output after the original Job's confirmed cleanup.
@@ -803,7 +817,7 @@ export async function qualifyWindowsNativeInstallation(
       });
       await waitText(window.main, '当前会话私有草稿');
       leases(releaseRoot, true);
-      busyUninstall();
+      busyUninstall(selected);
       record('window_opened', {
         candidateId,
         snapshotCount,
@@ -904,8 +918,16 @@ export async function qualifyWindowsNativeInstallation(
       assert(BigInt(current.metadata.lastChangeCursor) > BigInt(prior.metadata.lastChangeCursor));
       originalHistory = current;
     };
+    if (splitRuntime) {
+      const before = readFileSync(join(prefix, 'active'));
+      assert.throws(
+        () => installNativeBundle({ bundleRoot: sourceB, prefix }),
+        /install_runtime_change_requires_reinstall/,
+      );
+      assert.deepEqual(readFileSync(join(prefix, 'active')), before);
+    }
     const installedB = await stage('select_b_while_a_alive', () =>
-      installNativeBundle({ bundleRoot: sourceB, prefix }),
+      installNativeBundle({ bundleRoot: sourceB, prefix: currentPrefix }),
     );
     const b = installedB.releaseRoot;
     assert.equal(installedB.candidateId, witnessB.digest);
@@ -913,7 +935,10 @@ export async function qualifyWindowsNativeInstallation(
     assert.equal(first.service.inspect(), 'alive');
     leases(a, true);
     busyUninstall();
-    assert.equal(readFileSync(join(prefix, 'active'), 'utf8').split('\n')[0], witnessB.digest);
+    assert.equal(
+      readFileSync(join(currentPrefix, 'active'), 'utf8').split('\n')[0],
+      witnessB.digest,
+    );
     await waitText(first.main, body, true);
     sameHistory(await readHistory(), originalHistory, originalStoreId);
     await closeWindow(first, a);
@@ -922,8 +947,15 @@ export async function qualifyWindowsNativeInstallation(
     sameHistory(await readHistory(), originalHistory, originalStoreId);
     if (crossCode) await appendTask(second, 1);
     await closeWindow(second, b);
-    const rollback = await stage('rollback_a', () => rollbackNativeBundle(prefix));
-    assert.equal(rollback.candidateId, installedA.candidateId);
+    if (splitRuntime)
+      assert.equal(
+        readFileSync(join(prefix, 'active'), 'utf8').split('\n')[0],
+        installedA.candidateId,
+      );
+    else {
+      const rollback = await stage('rollback_a', () => rollbackNativeBundle(prefix));
+      assert.equal(rollback.candidateId, installedA.candidateId);
+    }
     const third = await openWindow(a, installedA.candidateId);
     await waitText(third.main, crossCode ? tasks[1]!.body : body, true);
     sameHistory(await readHistory(), originalHistory, originalStoreId);
@@ -931,7 +963,7 @@ export async function qualifyWindowsNativeInstallation(
     await closeWindow(third, a);
     if (crossCode) {
       const selected = await stage('select_current_b_final_cold', () =>
-        installNativeBundle({ bundleRoot: sourceB, prefix }),
+        installNativeBundle({ bundleRoot: sourceB, prefix: currentPrefix }),
       );
       assert.equal(selected.candidateId, witnessB.digest);
       const fourth = await openWindow(b, selected.candidateId);
@@ -966,7 +998,7 @@ export async function qualifyWindowsNativeInstallation(
     );
     leases(a, false);
     leases(b, false);
-    const cli = join(prefix, 'bin', 'kite.exe');
+    const cli = join(currentPrefix, 'bin', 'kite.exe');
     const scope = ['--data-root', dataRoot, '--profile', 'default'];
     const maintenance = async (action: string, args: string[]) => {
       const value = await execute(`maintenance_${action}`, [cli, 'maintenance', action, ...args]);
@@ -1041,8 +1073,11 @@ export async function qualifyWindowsNativeInstallation(
       native: sha(readFileSync(join(profile.profilePath, 'desktop-private', 'data.sqlite'))),
       config: sha(readFileSync(configPath)),
     };
-    await stage('single_uninstall', () => uninstallNativeBundle(prefix));
-    assert(!existsSync(prefix));
+    await stage('uninstall', () => {
+      uninstallNativeBundle(currentPrefix);
+      if (splitRuntime) uninstallNativeBundle(prefix);
+    });
+    assert(!existsSync(prefix) && !existsSync(currentPrefix));
     assert.equal(sha(readFileSync(profile.databasePath)), preserved.core);
     assert.equal(
       sha(readFileSync(join(profile.profilePath, 'desktop-private', 'data.sqlite'))),
@@ -1067,6 +1102,7 @@ export async function qualifyWindowsNativeInstallation(
       candidateB: installedB.candidateId,
       selectionOnly: !crossCode,
       crossCodeQualified: crossCode,
+      separateRuntimeInstallations: splitRuntime,
       ...(crossCode
         ? {
             predecessorSource: originalCandidate.terminal.manifest.source,

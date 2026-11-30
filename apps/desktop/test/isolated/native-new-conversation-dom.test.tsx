@@ -4,6 +4,7 @@ import type { Execution, Interaction, Message, Run, Session } from '@kite-ai/cli
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { markdownMarkup } from '../../../../packages/ui/test/markdown-dom.fixture';
+import type { NativePendingAttachments } from '../../src/input-images-bridge';
 import type {
   NativeBridge,
   NativeCallerMetadata,
@@ -16,6 +17,7 @@ import type {
   NativeState,
   NativeWorkspaceRemoval,
 } from '../../src/native-bridge';
+import type { NativeModelPreferenceBridge } from '../../src/native-model-preference-bridge';
 import { desktopConversationMessages } from '../../src/native-presentation';
 import { installImagePreviewWorker } from '../image-preview-worker.fixture';
 import {
@@ -39,6 +41,7 @@ Object.assign(globalThis, {
 });
 const { createRoot } = await import('react-dom/client');
 const { NativeDesktop } = await import('../../src/native');
+const { joinPromptReferences } = await import('@kite-ai/ui/desktop');
 Object.assign(globalThis, originals);
 bootstrap.window.close();
 
@@ -2269,6 +2272,110 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     expect(f.host.querySelector('.turn-failure[aria-label*="本轮未能启动"]')).toBeNull();
     expect(f.host.querySelectorAll('article[data-message-id="saved-guide"]')).toHaveLength(1);
   } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  true,
+  false,
+])('an accepted queue input waits for its original rejection outcome before changing its draft (withdrawn: %s)', async (withdrawn) => {
+  const run = {
+    id: 'queue-run',
+    configuration: chatRunConfiguration(),
+    sessionId: 'a',
+    originStoreId: 'store',
+    originCommandId: 'queue-origin',
+    status: 'running',
+    isActive: true,
+    createdAt: 1,
+    finishedAt: null,
+    reason: null,
+  } as Run;
+  const f = fixture(true, true, 'accept_edits', { runs: [run] });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const originalRequest = bridge.request.bind(bridge);
+  let record: NativeCallerMetadata | undefined;
+  let checking = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  bridge.request = async (input) => {
+    if (input.method === 'submit') {
+      f.calls.push(input);
+      expect(input.intent.kind).toBe('input.follow_up');
+      record = {
+        scope: { storeId: 'store', sessionId: 'a', workspaceId: 'w' },
+        subjectId: 'owner',
+        request: {
+          kind: 'input.follow_up',
+          commandId: input.intent.commandId,
+          expectedStoreId: 'store',
+        },
+        target: { kind: 'after_run', id: run.id },
+        bodyDigest: 'a'.repeat(64),
+        requestDigest: 'b'.repeat(64),
+        phase: 'accepted',
+      };
+      return { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' };
+    }
+    if (input.method === 'caller.lookup') {
+      const source = record;
+      if (!source) throw Error('queue_caller_test_record_missing');
+      expect(input.commandId).toBe(source.request.commandId);
+      if (source.phase === 'rejected' && source.withdrawn === undefined) {
+        checking = true;
+        await held;
+        record = { ...source, withdrawn };
+      }
+      return record ?? source;
+    }
+    const value = await originalRequest(input);
+    if (!value || !('generation' in value)) return value;
+    return {
+      ...value,
+      callerSubmissions: record ? [{ ...record }] : [],
+      selection: value.selection && {
+        ...value.selection,
+        activeCommand: {
+          id: run.originCommandId,
+          sessionId: run.sessionId,
+          kind: 'run.start',
+          status: 'applied',
+          originStoreId: run.originStoreId,
+          cancelRequestedAt: null,
+          receipt: { runId: run.id },
+        },
+      },
+    };
+  };
+  const text = '原排队输入 雪🙂';
+  const editor = () => promptValue(f.input('当前会话私有草稿'));
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.click('Original A');
+    await f.edit(text, '当前会话私有草稿');
+    await f.click('排队后续输入');
+    await f.until(() => editor() === '');
+    record = { ...record!, phase: 'rejected' };
+    await f.refreshFacts();
+    await f.until(() => checking);
+    expect(editor()).toBe('');
+    expect(f.host.querySelector('.native-toast-card')).toBeNull();
+    await act(async () => release());
+    await f.until(() => record?.withdrawn === withdrawn);
+    await f.refreshFacts();
+    if (withdrawn) {
+      expect(editor()).toBe('');
+      expect(f.host.querySelector('.native-toast-card')).toBeNull();
+    } else {
+      await f.until(() => editor() === text);
+      expect(f.host.querySelector('.native-toast-card')?.textContent).toContain('发送失败');
+    }
+    expect(f.calls.filter((input) => input.method === 'submit')).toHaveLength(1);
+  } finally {
+    await act(async () => release());
     await f.close();
   }
 });
@@ -5579,23 +5686,24 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     await f.edit('unchanged extension-settings draft 雪🙂', '当前会话私有草稿');
     const draft = f.input('当前会话私有草稿');
     const reads = [...conversationReads()];
-    const shell = () => f.host.querySelector('.desktop-settings')!;
+    const dialog = () => f.host.querySelector('.desktop-settings-dialog')!;
+    const shell = () => dialog().querySelector('.desktop-settings')!;
     const main = () => shell().querySelector('.settings-content')!;
     const rail = () => shell().querySelector('.settings-editor-panel')!;
-    const clickInSettings = async (section: string, name: string) => {
-      const button = [...shell().querySelectorAll<HTMLButtonElement>(`${section} button`)].find(
-        (item) => item.textContent === name,
-      );
-      expect(button).toBeDefined();
-      await act(async () => button!.click());
-    };
-    const openPluginsSettings = () => clickInSettings('.native-settings-rail nav', '插件');
-    const selectPluginTab = (name: string) => clickInSettings('[aria-label="插件分类"]', name);
+    const clickSetting = (group: '设置分类' | '插件分类', label: string) =>
+      act(async () => {
+        const buttons = dialog().querySelectorAll<HTMLButtonElement>(
+          `[aria-label="${group}"] button`,
+        );
+        const button = [...buttons].find((item) => item.textContent === label);
+        expect(button).toBeDefined();
+        button!.click();
+      });
     const openAddMcp = async () => {
       const trigger = main().querySelector<HTMLButtonElement>(
-        '[aria-label="插件设置"] button[aria-haspopup="menu"]',
-      );
-      expect(trigger?.textContent).toBe('添加');
+        '[aria-label="插件设置"] header button[aria-haspopup="menu"]',
+      )!;
+      expect(trigger.textContent).toBe('添加');
       await act(async () => {
         trigger!.focus();
         trigger!.dispatchEvent(
@@ -5603,33 +5711,34 @@ test('MCP and Skills share the settings content column, Escape closes details fi
         );
       });
       await act(async () =>
-        [...f.host.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        [...dialog().querySelectorAll<HTMLElement>('[role="menuitem"]')]
           .find((item) => item.textContent === '添加自定义 MCP')!
           .click(),
       );
+      return trigger;
     };
     await openSettings();
-    await openPluginsSettings();
-    await selectPluginTab('MCP');
+    await clickSetting('设置分类', '插件');
+    await clickSetting('插件分类', 'MCP');
     expect(main().parentElement?.classList.contains('native-settings-workspace')).toBe(true);
     expect(rail()).toBe(main().parentElement!.lastElementChild!);
     expect(rail().parentElement === main().parentElement).toBe(true);
     expect(main().querySelector('form, .right-sidebar')).toBeNull();
     expect(rail().childElementCount).toBe(0);
-    await openAddMcp();
+    const addTrigger = await openAddMcp();
     expect(rail().querySelector('.right-sidebar form[aria-label="Add MCP source"]')).not.toBeNull();
     expect(main().querySelector('form')).toBeNull();
     expect(f.host.activeElement?.getAttribute('aria-label')).toBe('Name');
     await pressEscape();
     expect(rail().childElementCount).toBe(0);
-    expect(f.host.activeElement?.textContent).toBe('添加');
+    expect(f.host.activeElement).toBe(addTrigger);
     expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
     await pressEscape();
     expect(f.host.querySelector('.desktop-settings-dialog') === null).toBe(true);
     await openSettings();
-    await openPluginsSettings();
+    await clickSetting('设置分类', '插件');
     await openAddMcp();
-    await selectPluginTab('技能');
+    await clickSetting('插件分类', '技能');
     expect(rail().childElementCount).toBe(0);
     expect(main().querySelector('[aria-label="Skills 目录"]')).not.toBeNull();
     await f.click('查看 Shell Skill 详情');
@@ -5643,7 +5752,7 @@ test('MCP and Skills share the settings content column, Escape closes details fi
     expect(f.host.querySelector('.desktop-settings-dialog')).not.toBeNull();
     expect(f.host.activeElement?.getAttribute('aria-label')).toBe('查看 Shell Skill 详情');
     await f.click('查看 Shell Skill 详情');
-    await selectPluginTab('MCP');
+    await clickSetting('插件分类', 'MCP');
     expect(rail().childElementCount).toBe(0);
     await f.click('管理 server');
     expect(rail().querySelector('.right-sidebar[aria-label="server"]')).not.toBeNull();
@@ -6700,6 +6809,137 @@ test('Native restores persisted attachments by Session, never auto-sends, and se
     await f.close();
   }
 });
+
+for (const preparing of [false, true])
+  test(`stale prompt references in a cold ${preparing ? 'first message' : 'Session'} preserve text and attachments`, async () => {
+    const f = fixture(true, true, 'accept_edits', { withoutSelection: preparing });
+    const bridge = f.dom.window.kiteNative! as NativeBridge & Partial<NativeModelPreferenceBridge>;
+    const request = bridge.request;
+    const sessionId = preparing ? 'new-conversation' : 'a';
+    const editor = preparing ? '新对话草稿' : '当前会话私有草稿';
+    const sendLabel = preparing ? '发送首条消息' : '发送明确的新轮次';
+    const body =
+      '  雪🙂 @review @archive 手写文字  \n\n然后 @review、@archive、@ready 和 @context.md  ';
+    const ready = { kind: 'plugin', id: 'ready-plugin', name: 'ready' } as const;
+    const draft = joinPromptReferences(body, [
+      { kind: 'skill', id: 'old-skill', name: 'review' },
+      ready,
+      { kind: 'plugin', id: 'old-plugin', name: 'archive' },
+    ]);
+    const expected = joinPromptReferences(body, [ready]);
+    const files = [
+      { name: 'context.md', uri: 'file:///workspace/context.md' },
+      { name: 'support.pdf', uri: 'file:///workspace/support.pdf' },
+    ];
+    const attachments: NativePendingAttachments = {
+      kind: 'input.attachments',
+      revision: 4,
+      attachments: [
+        { id: 'mention-12345678-1234-1234-1234-123456789012', ...files[0]! },
+        { id: 'pending-support', ...files[1]! },
+      ].map((file) => ({ ...file, kind: 'reference', state: 'ready' })),
+    };
+    let catalogue: 'ready' | 'stale' | 'unavailable' = 'ready';
+    f.drafts.set(sessionId, draft);
+    bridge.readRecommendedModel = async () => ({ modelId: 'model' });
+    bridge.request = async (input) => {
+      const value = await request(input);
+      if (input.method === 'input.references.resolve') {
+        if (catalogue === 'unavailable') throw Error('prompt_references_unavailable');
+        return {
+          kind: 'input.references.resolve',
+          unavailableIds: catalogue === 'stale' ? ['skill:old-skill', 'plugin:old-plugin'] : [],
+        };
+      }
+      if (input.method === 'input.attachments.read')
+        return input.sessionId === sessionId
+          ? attachments
+          : { kind: 'input.attachments', revision: 0, attachments: [] };
+      if (input.method === 'submit')
+        return { sessionId: input.sessionId, intent: input.intent, phase: 'accepted' };
+      if (value && 'generation' in value) return { ...value, pendingAttachmentDrafts: true };
+      return value;
+    };
+    const sends = () =>
+      f.calls.filter((call) => call.method === 'submit' || call.method === 'conversation.send');
+    const mentions = () =>
+      [...f.host.querySelectorAll('.prompt-editor-ink [data-prompt-mention]')].map(
+        (element) => element.textContent,
+      );
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.until(() => mentions().includes('@review') && mentions().includes('@archive'));
+      await f.until(
+        () =>
+          f.host.querySelector<HTMLButtonElement>(`[aria-label="${sendLabel}"]`)?.disabled ===
+          false,
+      );
+      expect(promptValue(f.input(editor))).toBe(body);
+      expect(f.host.querySelector('.composer-attachment-name')?.textContent).toBe('support.pdf');
+      expect(f.host.querySelector('.prompt-editor-ink .prompt-inline-file')?.textContent).toBe(
+        '@context.md',
+      );
+      expect(sends()).toHaveLength(0);
+
+      catalogue = 'stale';
+      await act(async () => f.dom.window.dispatchEvent(new f.dom.window.Event('focus')));
+      await f.until(() => mentions().join(',') === '@ready');
+      expect(promptValue(f.input(editor))).toBe(body);
+      expect(f.drafts.get(sessionId)).toBe(draft);
+
+      catalogue = 'unavailable';
+      await f.click(sendLabel);
+      await f.until(
+        () =>
+          f.host
+            .querySelector('.native-toast')
+            ?.textContent?.includes('暂时无法确认草稿里的技能或插件') === true,
+      );
+      expect(sends()).toHaveLength(0);
+      expect(f.calls.some((call) => call.method === 'draft.write')).toBe(false);
+      expect(promptValue(f.input(editor))).toBe(body);
+      expect(f.drafts.get(sessionId)).toBe(draft);
+      expect(f.host.querySelector('.composer-attachment-name')?.textContent).toBe('support.pdf');
+
+      catalogue = 'stale';
+      const retryStart = f.calls.length;
+      await f.click(sendLabel);
+      await f.until(() => sends().length === 1);
+      const validation = f.calls
+        .slice(retryStart)
+        .find((call) => call.method === 'input.references.resolve');
+      const save = f.calls.slice(retryStart).find((call) => call.method === 'draft.write');
+      const [send] = sends();
+      expect(validation).toEqual({
+        method: 'input.references.resolve',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: 'w',
+        sessionId,
+        ids: ['skill:old-skill', 'plugin:ready-plugin', 'plugin:old-plugin'],
+      });
+      expect(save).toMatchObject({ sessionId, content: expected, revision: 1 });
+      expect(f.calls.indexOf(validation!)).toBeLessThan(f.calls.indexOf(save!));
+      expect(f.calls.indexOf(save!)).toBeLessThan(f.calls.indexOf(send!));
+      expect(send).toMatchObject({
+        attachmentRevision: 4,
+        intent: { expectedStoreId: 'store', content: expected, files },
+        ...(preparing
+          ? {
+              method: 'conversation.send',
+              creation: { workspaceId: 'w', expectedStoreId: 'store' },
+            }
+          : { method: 'submit', sessionId }),
+      });
+      if (preparing) {
+        const first = await f.resolve('accepted');
+        await f.until(() => f.selected() === first.creation.sessionId);
+      }
+      expect(sends()).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
 
 test('a created first-send failure retries attachments from that Session, not a different preparation draft', async () => {
   const f = fixture(true);

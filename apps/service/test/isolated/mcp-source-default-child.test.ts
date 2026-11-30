@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
@@ -67,7 +68,7 @@ test(
       expect(first.status).toBe('succeeded');
       const childId = first.childSessionId!;
       expect(f.effects).toBe(1);
-      await f.run(15000, { commandId: 'work-followup', content: `FOLLOW_UP_CHILD:${childId}` });
+      await f.run(15000, { commandId: 'work-followup', content: 'FOLLOW_UP_ORIGINAL_CHILD' });
       const carriers = (await f.store.listExecutions('parent')).filter(
         (execution) => execution.childSessionId,
       );
@@ -106,6 +107,8 @@ async function fixture(scenario: Scenario) {
   let effects = 0,
     opens = 0;
   let followupSent = false;
+  let originalSpawnCallId: string | undefined;
+  let originalTarget: string | undefined;
   const remote = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -170,33 +173,53 @@ async function fixture(scenario: Scenario) {
     async fetch(request) {
       const body = (await request.json()) as Record<string, unknown>;
       bodies.push(body);
-      const messages = body.messages as { role: string; content: unknown }[];
+      const messages = body.messages as { role: string; content: unknown; tool_call_id?: string }[];
       const child = messages.some(
         (message) =>
           message.role === 'user' &&
-          JSON.stringify(message.content).includes('CHILD_OWNED_REQUEST'),
+          /CHILD_(?:OWNED|FOLLOW_UP)_REQUEST/.test(JSON.stringify(message.content)),
       );
       const index = counts[child ? 'child' : 'parent']++;
       providerTimeline.push({ at: Date.now(), role: child ? 'child' : 'parent', index });
       const safeId = JSON.stringify(messages).match(/mcp-[a-f0-9]{64}/)?.[0];
       let call: { name: string; input: unknown } | null = null;
-      const followupTarget = /FOLLOW_UP_CHILD:([A-Za-z0-9-]+)/.exec(JSON.stringify(messages))?.[1];
-      if (!child && scenario === 'followup' && followupTarget && !followupSent) {
+      if (!child && originalSpawnCallId && !originalTarget) {
+        const returned = messages.find(
+          (message) => message.role === 'tool' && message.tool_call_id === originalSpawnCallId,
+        );
+        if (returned) {
+          expect(typeof returned.content).toBe('string');
+          const receipt = JSON.parse(String(returned.content)) as {
+            accepted: boolean;
+            target: string;
+          };
+          expect(receipt.accepted).toBe(true);
+          expect(receipt.target).toMatch(/^a[1-9][0-9]*$/);
+          originalTarget = receipt.target;
+        }
+      }
+      const followupRequested = messages.some(
+        (message) => message.role === 'user' && message.content === 'FOLLOW_UP_ORIGINAL_CHILD',
+      );
+      if (!child && scenario === 'followup' && followupRequested && !followupSent) {
+        expect(originalTarget).toMatch(/^a[1-9][0-9]*$/);
         followupSent = true;
         call = {
           name: 'follow_up_agent',
-          input: { agent_id: followupTarget, content: 'CHILD_FOLLOW_UP_REQUEST' },
+          input: { target: originalTarget, message: 'CHILD_FOLLOW_UP_REQUEST' },
         };
       } else if (!child && scenario !== 'cold' && scenario !== 'unconnected' && index === 0)
         call = { name: 'connect_mcp_server', input: { server_id: safeId } };
-      else if (!child && index === (scenario === 'cold' || scenario === 'unconnected' ? 0 : 1))
+      else if (!child && index === (scenario === 'cold' || scenario === 'unconnected' ? 0 : 1)) {
+        if (scenario === 'followup') originalSpawnCallId = `call-${bodies.length}`;
         call = {
           name: 'spawn_agent',
           input: {
-            prompt: 'CHILD_OWNED_REQUEST',
+            message: 'CHILD_OWNED_REQUEST',
+            task_name: 'Check the owned MCP source',
           },
         };
-      else if (child && (index === 0 || (scenario === 'followup' && index === 3)))
+      } else if (child && (index === 0 || (scenario === 'followup' && index === 3)))
         call = {
           name: 'connect_mcp_server',
           input: {
@@ -215,6 +238,7 @@ async function fixture(scenario: Scenario) {
         expect(tool).toBeDefined();
         call = { name: tool!.function.name, input: { value: 'exact' } };
       }
+      if (call?.name === 'connect_mcp_server') expect(safeId).toBeDefined();
       // Current spawn is asynchronous; the ordinary event wait keeps the parent at its safe
       // result-adoption boundary without an extra Provider turn or a legacy required obligation.
       const calls = call
@@ -223,8 +247,8 @@ async function fixture(scenario: Scenario) {
             ...(scenario === 'completion' && call.name === 'spawn_agent'
               ? [
                   {
-                    name: 'wait_agent_events',
-                    input: { wait_ms: process.platform === 'win32' ? 180000 : 30000 },
+                    name: 'wait_agent',
+                    input: { timeout_ms: process.platform === 'win32' ? 180000 : 30000 },
                   },
                 ]
               : []),
@@ -288,33 +312,35 @@ async function fixture(scenario: Scenario) {
   const store = await openSqliteStore(profile),
     expectedStoreId = (await store.getMetadata()).storeId;
   let driftedAtAuthorization = false;
-  const withDriftAtAuthorization = (base: NonNullable<typeof host.permissions>) => ({
-    ...base,
-    async authorize(request: Parameters<typeof base.authorize>[0]) {
-      const decision = await base.authorize(request);
-      // The owned source changes after the real permission decision, before Core's
-      // final freshness check and adapter dispatch. No record-only human card is invented.
-      if (
-        scenario === 'drift' &&
-        !driftedAtAuthorization &&
-        decision.allowed &&
-        request.kind === 'job' &&
-        request.definitionId === 'agent/general' &&
-        request.definitionVersion === '1' &&
-        request.sessionId === 'parent'
-      ) {
-        const execution = await store.getExecution(request.executionId!);
-        expect(execution?.status).toBe('planned');
-        expect(execution?.authorization?.dispatched).toBe(false);
-        driftedAtAuthorization = true;
-        writeFileSync(sourcePath, '{ changed owned source');
-      }
-      return decision;
-    },
-  });
+  const withDriftAtAuthorization = (base: NonNullable<typeof host.permissions>) => {
+    if (scenario !== 'drift') return base;
+    return {
+      ...base,
+      async authorize(request: Parameters<typeof base.authorize>[0]) {
+        const decision = await base.authorize(request);
+        // Change the owned source after the permission decision and before final freshness checks.
+        if (
+          !driftedAtAuthorization &&
+          decision.allowed &&
+          request.kind === 'job' &&
+          request.definitionId === 'agent/general' &&
+          request.definitionVersion === '1' &&
+          request.sessionId === 'parent'
+        ) {
+          const execution = await store.getExecution(request.executionId!);
+          expect(execution?.status).toBe('planned');
+          expect(execution?.authorization?.dispatched).toBe(false);
+          driftedAtAuthorization = true;
+          writeFileSync(sourcePath, '{ changed owned source');
+        }
+        return decision;
+      },
+    };
+  };
   const resolveRun = host.resolveRunConfiguration!;
   const runtime = createRuntime({
     store,
+    artifacts: createArtifactStore({ profile, store }),
     permissions: withDriftAtAuthorization(host.permissions!),
     extensions: host.extensions,
     supportsExtensionInputs: host.supportsExtensionInputs,
@@ -527,7 +553,7 @@ async function fixture(scenario: Scenario) {
         await Bun.sleep(30);
       }
       elapsedMs = Date.now() - observedAt;
-      await runtime.waitForCommand('work', { timeoutMs: 3000 });
+      await runtime.waitForCommand(work.commandId, { timeoutMs: 3000 });
       return approved;
     },
     async assertRecordOnlyCreation(sessionId: string) {

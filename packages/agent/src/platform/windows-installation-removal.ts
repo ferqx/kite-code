@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dlopen, ptr } from './native-ffi';
 import { windowsLocalFilePath } from './windows-local-file-path';
 import { defaultWindowsPathSecurity } from './windows-path-security';
 
@@ -112,7 +113,7 @@ export function retainWindowsInstallationRemoval(input: {
     if (expected.get(parent) !== 'directory') fail();
   }
   const security = defaultWindowsPathSecurity()!;
-  const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
+
   const kernel = dlopen('kernel32.dll', {
     CreateFileW: { args: ['ptr', 'u32', 'u32', 'ptr', 'u32', 'u32', 'u64'], returns: 'u64' },
     GetFileInformationByHandle: { args: ['u64', 'ptr'], returns: 'bool' },

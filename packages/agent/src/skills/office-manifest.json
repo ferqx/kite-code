@@ -122,8 +122,8 @@
         },
         {
           "path": "verify-sum.ts",
-          "bytes": 5967,
-          "sha256": "cc81e334b06447b2a3700a88aa542b8591f1dfed043d16e9ef051974cc5b36eb"
+          "bytes": 6029,
+          "sha256": "96a3a39303a5e8414bd9f2e017ccfcae14bee1357f72435711c30beaf4dd4c22"
         }
       ]
     }

@@ -1,7 +1,7 @@
-import { constants, Database } from 'bun:sqlite';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { constants, Database } from '@kite-ai/agent/sqlite-database';
 import {
   canonicalSerialize,
   type TraceDeliveryResult,

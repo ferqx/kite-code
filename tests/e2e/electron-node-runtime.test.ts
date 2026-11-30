@@ -1,0 +1,295 @@
+import { expect, test } from 'bun:test';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { encodeFrames, responseFrames } from '../../apps/service/test/fixtures/responses-wire';
+import { buildDevelopmentService } from '../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../scripts/development/node-runtime';
+import { simplePdf } from '../fixtures/pdf';
+
+const repository = resolve(import.meta.dir, '../..');
+const entries = join(repository, 'dist/node-development');
+const loader = join(entries, 'node-workspaces.js');
+const responseChunks = ['Electron Node completed ', 'the streamed reply.'];
+
+async function run(
+  executable: string,
+  args: readonly string[],
+  env: Record<string, string>,
+  preload = loader,
+) {
+  const child = Bun.spawn([executable, '--import', preload, ...args], {
+    cwd: repository,
+    env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+    stdin: 'ignore',
+  });
+  const timer = setTimeout(() => child.kill('SIGKILL'), 20000);
+  try {
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    if (status !== 0) throw Error(`Electron Node exited with ${status}\n${stderr}`);
+    return stdout;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test('Electron Node CLI streams through an HTTP forwarding proxy and preserves original SQLite text', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-electron-node-')));
+  const home = join(root, 'home'),
+    dataRoot = join(home, '.kite-code'),
+    workspace = join(root, 'project');
+  mkdirSync(dataRoot, { mode: 0o700, recursive: true });
+  mkdirSync(workspace, { mode: 0o700 });
+  const baseURL = 'http://kite-model.invalid/v1';
+  const requests: { method: string | undefined; url: string | undefined }[] = [];
+  const proxy = createServer(async (request, response) => {
+    requests.push({ method: request.method, url: request.url });
+    if (request.method !== 'POST' || request.url !== `${baseURL}/responses`) {
+      response.writeHead(400).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+    const frames = responseFrames(
+      { id: `node-proof-${requests.length}`, model: 'proof', text: responseChunks },
+      body,
+    );
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (const frame of frames) {
+      response.write(encodeFrames([frame]));
+      if (frame.type === 'response.output_text.delta') await Bun.sleep(30);
+    }
+    response.end();
+  });
+  proxy.on('connect', (request, socket) => {
+    requests.push({ method: request.method, url: request.url });
+    socket.end('HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n');
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const env: Record<string, string> = {
+    HOME: home,
+    PATH: process.env.PATH ?? '',
+    LANG: 'C.UTF-8',
+    HTTP_PROXY: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`,
+    NO_PROXY: '127.0.0.1',
+    ...(process.platform === 'win32'
+      ? { USERPROFILE: home, SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
+      : {}),
+  };
+  try {
+    writeFileSync(
+      join(dataRoot, 'kite-code.jsonc'),
+      JSON.stringify({
+        provider: {
+          local: {
+            type: 'openai-compatible',
+            protocol: 'responses',
+            baseURL,
+            models: ['proof'],
+          },
+        },
+        model: 'local:proof',
+      }),
+      { mode: 0o600 },
+    );
+    const oldStore = await openSqliteStore({ dataRoot, profile: 'development' });
+    const { storeId } = await oldStore.getMetadata().finally(() => oldStore.close());
+    const executable = developmentElectronExecutable(repository);
+    const output = await run(
+      executable,
+      [
+        join(entries, 'unified-cli.js'),
+        'run',
+        '--workspace',
+        workspace,
+        '--trust-workspace',
+        '--task',
+        'Check the Electron runtime',
+      ],
+      env,
+    );
+    const answers = output.split('\n').filter((line) => line.startsWith('answer '));
+    expect(answers).toHaveLength(1);
+    const answer = JSON.parse(answers[0]!.slice('answer '.length));
+    expect(answer).toMatchObject({ storeId, complete: true, content: responseChunks.join('') });
+    expect(requests.length).toBeGreaterThan(0);
+    expect(requests).toEqual(requests.map(() => ({ method: 'POST', url: `${baseURL}/responses` })));
+    const reopened = JSON.parse(
+      await run(
+        executable,
+        [
+          '--input-type=module',
+          '--eval',
+          `
+import assert from 'node:assert/strict';
+import { symlinkSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { Database, constants } from '@kite-ai/agent/sqlite-database';
+import { initializeDefaultSqliteEngine } from '@kite-ai/agent/sqlite-engine';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+initializeDefaultSqliteEngine();
+const probe = ${JSON.stringify(join(root, 'probe.db'))};
+new Database(probe).close(true);
+if (process.platform !== 'win32') {
+  symlinkSync(probe, probe + '.symlink');
+  assert.throws(() => new Database(probe + '.symlink', constants.SQLITE_OPEN_READONLY |
+    constants.SQLITE_OPEN_NOFOLLOW));
+}
+const name = '\\uFEFF工作目录';
+const writable = await openSqliteStore({ dataRoot: ${JSON.stringify(dataRoot)}, profile: 'development' });
+try {
+  const input = { expectedStoreId: ${JSON.stringify(storeId)}, id: 'leading-bom', name,
+    rootUri: pathToFileURL(${JSON.stringify(join(root, 'bom-project'))}).href };
+  await writable.createWorkspace(input);
+  await writable.createWorkspace(input);
+  assert.equal((await writable.getWorkspace(input.id))?.name, name);
+} finally { await writable.close(); }
+const store = await openSqliteStore({ dataRoot: ${JSON.stringify(dataRoot)}, profile: 'development',mode: 'readonly' });
+try {
+  const metadata = await store.getMetadata();
+  const session = await store.getSession(${JSON.stringify(answer.sessionId)});
+  assert.equal((await store.getWorkspace('leading-bom'))?.name, name);
+  console.log(JSON.stringify({ electron: process.versions.electron, bun: process.versions.bun, metadata, sessionId: session?.id }));
+} finally { await store.close(); }
+`,
+        ],
+        env,
+      ),
+    );
+    expect(reopened.bun).toBeUndefined();
+    expect(reopened.electron).toBeDefined();
+    expect(reopened.metadata).toMatchObject({
+      storeId: answer.storeId,
+      engine: { version: '3.53.4' },
+    });
+    expect(reopened.sessionId).toBe(answer.sessionId);
+  } finally {
+    proxy.closeAllConnections();
+    await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 50000);
+
+test.skipIf(process.platform !== 'darwin')(
+  'the Electron Node Worker retains its original Mach thread when exit cannot be confirmed within five seconds',
+  async () => {
+    const cache = join(repository, '.cache');
+    mkdirSync(cache, { recursive: true });
+    const root = mkdtempSync(join(cache, 'electron-worker-deadline-'));
+    try {
+      const worker = join(root, 'blocking.mjs');
+      writeFileSync(
+        worker,
+        `
+import { parentPort } from 'node:worker_threads';
+import koffi from 'koffi';
+const block = koffi.load(null).func('unsigned int sleep(unsigned int)');
+parentPort.postMessage('ready');
+block(9);
+`,
+      );
+      const preloadDir = join(root, 'storage/worker');
+      mkdirSync(preloadDir, { recursive: true });
+      copyFileSync(
+        join(repository, 'packages/agent/dist/storage/worker/observer-preload.js'),
+        join(preloadDir, 'observer-preload.js'),
+      );
+      const built = await Bun.build({
+        entrypoints: [join(repository, 'packages/agent/src/platform/process/owned-worker.ts')],
+        target: 'node',
+        packages: 'external',
+        outdir: root,
+      });
+      expect(built.success).toBe(true);
+      const result = JSON.parse(
+        await run(
+          developmentElectronExecutable(repository),
+          [
+            '--input-type=module',
+            '--eval',
+            `
+import assert from 'node:assert/strict';
+import { createOwnedWorker } from ${JSON.stringify(pathToFileURL(join(root, 'owned-worker.js')).href)};
+const owned = createOwnedWorker(${JSON.stringify(worker)});
+await new Promise((resolve, reject) => {
+  owned.worker.onerror = (event) => reject(event.error);
+  owned.worker.onmessage = (event) => { assert.equal(event.data, 'ready'); resolve(); };
+});
+const start = performance.now();
+await assert.rejects(owned.terminate(), (error) => {
+  console.log(JSON.stringify({ elapsed: performance.now() - start, hasThread: Boolean(error.originalThread) }));
+  return error.code === 'worker_exit_unconfirmed';
+});
+`,
+          ],
+          { HOME: root, PATH: process.env.PATH ?? '' },
+        ),
+      );
+      expect(result.hasThread).toBe(true);
+      expect(result.elapsed).toBeGreaterThanOrEqual(4500);
+      expect(result.elapsed).toBeLessThan(7000);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  25000,
+);
+
+test('a desktop development Service generation opens PDF text and renders pages in its own Worker', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-electron-pdf-')));
+  try {
+    const executable = developmentElectronExecutable(repository);
+    const generation = await buildDevelopmentService(repository, root, executable);
+    const preload = join(root, 'services', generation.id, 'workspace-loader.js');
+    const source = join(root, 'sample.pdf');
+    writeFileSync(source, simplePdf());
+    const output = await run(
+      executable,
+      [
+        '--input-type=module',
+        '--eval',
+        `
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { readCachedPdf } from '@kite-ai/agent/documents';
+const [source, profilePath] = process.argv.slice(1);
+const bytes = readFileSync(source);
+const scope = { profilePath, storeId: 'pdf-fixture', sourceHash: createHash('sha256').update(bytes).digest('hex') };
+const signal = AbortSignal.timeout(15000);
+const text = await readCachedPdf(bytes, { mode: 'text' }, scope, signal);
+const image = await readCachedPdf(bytes, { mode: 'image', textLayer: true }, scope, signal);
+console.log(JSON.stringify({ text: text.pages[0].text, pageCount: text.totalPages,
+  signature: Buffer.from(image.pages[0].image).subarray(0, 8).toString('hex'),
+  textLayer: Boolean(image.pages[0].textLayer) }));
+`,
+        source,
+        root,
+      ],
+      {
+        HOME: root,
+        PATH: process.env.PATH ?? '',
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      },
+      preload,
+    );
+    expect(JSON.parse(output)).toEqual({
+      text: 'Hello PDF',
+      pageCount: 1,
+      signature: '89504e470d0a1a0a',
+      textLayer: true,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 50000);

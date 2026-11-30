@@ -44,25 +44,39 @@ test('pending preview retains latest bounds for the eventual native view', () =>
   assert.deepEqual(applied, [preview.active.bounds]);
 });
 
-test('native view navigates detached and remains hidden until interaction install and initial controls finish', () => {
+test('native view navigates detached and waits for its installed content and original paint', () => {
+  const nativeView = source.slice(source.indexOf('const view = new WebContentsView('));
+  const navigation = nativeView.slice(nativeView.indexOf('await view.webContents.loadURL'));
   const steps = [
-    'view.setVisible(false)',
     'await view.webContents.loadURL',
     'addNativeWindowView(input.window, view)',
-    'globalThis.kiteOfficePreviewReady',
-    'const initialControls = input.initialControls ?? []',
-    'for (const command of initialControls)',
-    'officeInteractionControlScript(command)',
+    'await view.webContents.executeJavaScriptInIsolatedWorld',
     'contentReady = true;',
     "return { kind: 'outputs.preview' as const, status: 'ready' as const }",
-  ].map((step) => source.indexOf(step));
+  ].map((step) => navigation.indexOf(step));
   assert.ok(steps.every((position) => position >= 0));
   for (let i = 1; i < steps.length; i++) assert.ok(steps[i]! > steps[i - 1]!);
+  assert.match(nativeView, /view\.setVisible\(false\);\s*active\.view = view;/);
+  assert.match(nativeView, /!contentReady\s*\|\|/);
   assert.match(source, /current\(\);\s*contentReady = true;\s*sync\(\)/);
-  assert.match(source, /await waitForNativeFrame/);
-  assert.match(source, /if \(!currentPaint\(\)\) throw Error/);
+  assert.match(
+    nativeView,
+    /await waitForNativeFrame\([\s\S]*?if \(!currentPaint\(\)\) throw Error[^\n]+\s*drawable = true;/,
+  );
   assert.equal(source.match(/drawable = true;/g)?.length, 1);
   assert.match(source, /this.active !== active \|\|/);
   assert.match(source, /active\.layout\?\.dispose\(\)/);
-  assert.match(source, /initialControls\.length > 4/);
+});
+
+test('isolated Office frame confirms interaction readiness before applying its original controls', () => {
+  const frame = source.slice(source.indexOf('active.frameBoot = async (world) =>'));
+  assert.match(
+    frame,
+    /kiteOfficePreviewReady[\s\S]*?if \(result !== true\) throw Error\('preview_office_not_ready'\);\s*const initialControls/,
+  );
+  assert.match(frame, /initialControls\.length > 4/);
+  assert.match(
+    frame,
+    /for \(const command of initialControls\) \{\s*current\(\);\s*await world\.evaluate\(officeInteractionControlScript\(command\)\)/,
+  );
 });

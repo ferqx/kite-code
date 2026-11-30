@@ -65,6 +65,14 @@ test('actual React DOM keeps the new selected view when an original creation rec
     nextSeq: '0',
     deletedAt: null,
   })) as Session[];
+  let preparationDraft: NativeDraft = {
+    id: 'new-conversation',
+    storeId: 'store',
+    workspaceId: 'new-conversation',
+    rootSessionId: 'new-conversation',
+    content: '',
+    revision: 0,
+  };
   const state = (): NativeState => ({
     generation: 1,
     creationSubmissions: [],
@@ -100,6 +108,8 @@ test('actual React DOM keeps the new selected view when an original creation rec
       }
       if (input.method === 'messages')
         return { messages: [], nextAfterSeq: null, highWaterSeq: '0' };
+      if (input.method === 'draft.read' && input.sessionId === 'new-conversation')
+        return preparationDraft;
       if (input.method === 'draft.read')
         return {
           id: input.sessionId,
@@ -109,6 +119,16 @@ test('actual React DOM keeps the new selected view when an original creation rec
           revision: 1,
           content: input.sessionId === 'a' ? 'original text' : 'other text',
         } as NativeDraft;
+      if (input.method === 'draft.write' && input.sessionId === 'new-conversation') {
+        expect(input.workspaceId).toBe('w');
+        expect(input.revision).toBe(preparationDraft.revision);
+        preparationDraft = {
+          ...preparationDraft,
+          revision: preparationDraft.revision + 1,
+          content: input.content,
+        };
+        return preparationDraft;
+      }
       if (input.method === 'conversation.branch')
         return {
           kind: 'conversation.branch',
@@ -118,7 +138,7 @@ test('actual React DOM keeps the new selected view when an original creation rec
           branches: [],
           label: '本地目录',
         };
-      if (input.method === 'conversation.models.read')
+      if (input.method === 'conversation.models.read' || input.method === 'input.models.read')
         return {
           kind: 'settings.models',
           storeId: 'store',
@@ -146,11 +166,18 @@ test('actual React DOM keeps the new selected view when an original creation rec
       )!;
       expect(button).toBeDefined();
       button.click();
-      if (button.classList.contains('session-row')) await nextDesktopPresentation(dom);
+      if (button.classList.contains('session-row') || name === '在 Workspace 中新建对话')
+        await nextDesktopPresentation(dom);
     });
+  const preparation = () =>
+    dom.window.document.querySelector<HTMLTextAreaElement>(
+      '[role="textbox"][aria-label="新对话草稿"]',
+    )!;
   const chooseModel = async () => {
     await act(async () => {
-      const trigger = dom.window.document.querySelector<HTMLButtonElement>('[data-model-trigger]')!;
+      const trigger = preparation()
+        .closest('form')!
+        .querySelector<HTMLButtonElement>('[data-model-trigger]')!;
       expect(trigger.disabled).toBe(false);
       trigger.click();
     });
@@ -173,18 +200,17 @@ test('actual React DOM keeps the new selected view when an original creation rec
   };
   try {
     await act(async () => root.render(<NativeDesktop testDiagnostics />));
+    const selectedComposer = () =>
+      dom.window.document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
     await click('Original A');
-    expect(
-      promptValue(dom.window.document.querySelector('[role="textbox"][contenteditable]')),
-    ).toBe('original text');
+    expect(promptValue(selectedComposer())).toBe('original text');
     await click('在 Workspace 中新建对话');
     expect(posts).toBe(0);
+    expect(preparation().readOnly).toBe(false);
     await act(async () => {
-      await setPromptText(
-        dom.window.document.querySelector('[role="textbox"][aria-label="新对话草稿"]')!,
-        'first prepared message',
-      );
+      await setPromptText(preparation(), 'first prepared message');
     });
+    expect(promptValue(preparation())).toBe('first prepared message');
     expect(
       [...dom.window.document.querySelectorAll('button')].find(
         (button) => button.getAttribute('aria-label') === '发送首条消息',
@@ -193,10 +219,10 @@ test('actual React DOM keeps the new selected view when an original creation rec
     await chooseModel();
     await click('发送首条消息');
     expect(posts).toBe(1);
+    expect(submitted?.preparationRevision).toBe(preparationDraft.revision);
+    expect(preparationDraft.content).toBe('first prepared message');
     await click('Other B');
-    expect(
-      promptValue(dom.window.document.querySelector('[role="textbox"][contenteditable]')),
-    ).toBe('other text');
+    expect(promptValue(selectedComposer())).toBe('other text');
     await act(async () =>
       release({
         kind: 'conversation',
@@ -213,10 +239,8 @@ test('actual React DOM keeps the new selected view when an original creation rec
     ).toBe(true);
     expect(selected).toBe('b');
     expect(posts).toBe(1);
-    expect(
-      promptValue(dom.window.document.querySelector('[role="textbox"][contenteditable]')),
-    ).toBe('other text');
-    const composer = dom.window.document.querySelector('[role="textbox"][contenteditable]'),
+    expect(promptValue(selectedComposer())).toBe('other text');
+    const composer = selectedComposer(),
       conversation = dom.window.document.querySelector('[aria-label="会话消息"]');
     expect(composer).not.toBeNull();
     expect(conversation).not.toBeNull();
@@ -228,10 +252,8 @@ test('actual React DOM keeps the new selected view when an original creation rec
     );
     expect(dom.window.document.querySelector('#native-session-tools')).toBeNull();
     expect(dom.window.document.querySelector('[aria-label="会话消息"]')).toBe(conversation);
-    expect(dom.window.document.querySelector('[role="textbox"][contenteditable]')).toBe(composer);
-    expect(
-      promptValue(dom.window.document.querySelector('[role="textbox"][contenteditable]')),
-    ).toBe('other text');
+    expect(selectedComposer()).toBe(composer);
+    expect(promptValue(selectedComposer())).toBe('other text');
     expect(posts).toBe(1);
   } finally {
     if (submitted)

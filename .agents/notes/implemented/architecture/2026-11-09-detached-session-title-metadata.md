@@ -10,6 +10,8 @@ Status: implemented
 
 默认 beforeRun 短 Action 只保存原文 fallback、claim 唯一意图并登记一个受管 detached Job。Job 在准确原 Run 激活并封存配置后独立生成，不等待首个业务 Model 派发；模型退出后释放槽、配置和 transport，再轻量等待原 Run 成功，在同一个 Job 内 CAS 发布或关闭。主 Run 的完成条件、必要结果、取消和最终事务保持。命名不是子 Agent，没有新增发布 Action、通用 dispatcher、continuation 或投递 lease。当前职责与验证归[Agent](../../../../packages/agent/README.md#入口与职责)和[Service](../../../../apps/service/README.md#生命周期性能测量)。
 
+Desktop 首条输入应用前，会话尚未发布到目录。命名 Action 在这个阶段登记，因此 Store 仅接受同时匹配当前 owner、待应用原输入及稳定生命周期 Command ID 的内部请求。普通调用在待发布阶段无法提交同一动作，连已存在的同 ID 动作也要经过同一检查。提前公开会话会让这条保护失效，延后命名则失去首轮并行。授权与目录分别沿[实现](../../../../packages/agent/src/storage/sqlite/input-operations.ts)和[回归](../../../../packages/agent/test/isolated/storage/directory-owner-observation.test.ts)核验。
+
 私有记录使用独立 `automatic-title-attempt` key、contentType 和版本1，旧 `automatic-title` 保持原解释。fallback、发布分别原子保存标题、原收据和 record，不推进执行 controlRevision；公共手动 rename 保持原 CAS 和递增。公共／自动入口不能跨 namespace 复用同 ID 收据。发布核原 default Job、fallback Action、operation key、首 Run、完整 Model 结果及 record revision，手动同名 ABA 核准确 rename Command。完整 bounded 正文保留在原 Model 结果，正文和 reasoning 不复制到 marker。同一纯来源解析供异步 factory 与同步最终事务使用，保公开输入、决定和澄清链的准确身份。具体事务归[Storage](../../../../packages/agent/src/storage/README.md#session-标题写入)。
 
 只有完整准确来源的默认命名 Job／Model 取得局部未知收口；普通 detached Shell、兄弟 Job、空工具目录或自报 purpose 不获豁免。原发布只提交一次：已提交时读同事务原收据；原请求仍可能提交时查空只继续观察；仅在 Worker 确认原请求结束且事务未提交后关闭尝试。结束证据来自实际 `assertRequestSettled`，私有错误 WeakSet 经 Worker 交接，不信任错误自报属性。真正 Store、owner、共享完整性和读取故障仍失败关闭。冷读取不启动命名；准确失主恢复资格才能关闭旧尝试，不借新 Store 或后来的 Run 发布。

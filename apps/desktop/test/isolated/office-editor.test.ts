@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NativeOfficeEditor } from '../../electron/office-editor';
@@ -13,7 +13,7 @@ test('historical reader exposes no local editing API', () => {
 test.skipIf(process.platform === 'win32')(
   'retained versions read, export and reopen without mutations',
   async () => {
-    const root = await mkdtemp(join(tmpdir(), 'kite-history-'));
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-history-')));
     const f = historyFixture(join(root, 'history'));
     let reader = new NativeOfficeEditor({ root: join(root, 'history') });
     const input = { sourceKey: f.sourceKey, name: 'deck.pptx', check() {} };
@@ -23,6 +23,14 @@ test.skipIf(process.platform === 'win32')(
       ),
     );
     try {
+      const linkedRoot = join(root, 'linked-history');
+      await symlink(join(root, 'history'), linkedRoot, 'dir');
+      const linkedReader = new NativeOfficeEditor({ root: linkedRoot });
+      try {
+        await expect(linkedReader.open(input)).rejects.toThrow('office_editor_storage_unsafe');
+      } finally {
+        await linkedReader.close();
+      }
       expect(await reader.open(input)).toEqual(f.snapshots[1]!);
       const [old, current] = await Promise.all([reader.resolve(f.editorId, 0), reader.open(input)]);
       expect(old.snapshot).toEqual(f.snapshots[0]!);

@@ -51,7 +51,7 @@ export async function callerJobProfile() {
       const done = originalToolResults(
         body.messages,
         'two owned jobs',
-        ['a', 'b'].map((key) => ({ id: `launch-${key}`, name: 'shell_execute' })),
+        ['a', 'b'].map((key) => ({ id: `launch-${key}`, name: 'exec_command' })),
       );
       const delta = done
         ? { content: 'PARENT_DONE_TWO_INDEPENDENT_JOBS' }
@@ -61,10 +61,10 @@ export async function callerJobProfile() {
               id: `launch-${key}`,
               type: 'function',
               function: {
-                name: 'shell_execute',
+                name: 'exec_command',
                 arguments: JSON.stringify({
-                  command: `printf 'JOB_${key}_UTF8 中🙂é\\n'; while :; do /bin/sleep 1; done`,
-                  background: true,
+                  cmd: `printf 'JOB_${key}_UTF8 中🙂é\\n'; while :; do /bin/sleep 1; done`,
+                  yield_time_ms: 0,
                 }),
               },
             })),

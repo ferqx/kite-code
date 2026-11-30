@@ -10,6 +10,7 @@ import type {
   NativeSkillsPage,
   NativeSkillsRequest,
 } from '../../src/native-bridge';
+import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 type GlobalView = {
   storeId?: string;
@@ -64,21 +65,17 @@ async function fixture(
     editorControl: RefObject<{ close: () => void } | null>,
   ) => Promise<void>,
 ) {
-  const dom = new JSDOM('<!doctype html><main id="root"></main><div id="panel"></div>');
+  const dom = new JSDOM('<!doctype html><main id="root"></main><div id="panel"></div>', {
+    pretendToBeVisual: true,
+  });
+  const restoreLayout = prepareDesktopDom(dom);
   Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   const prior = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
-    Node: dom.window.Node,
-    NodeFilter: dom.window.NodeFilter,
-    HTMLElement: dom.window.HTMLElement,
-    HTMLInputElement: dom.window.HTMLInputElement,
     HTMLButtonElement: dom.window.HTMLButtonElement,
-    MutationObserver: dom.window.MutationObserver,
-    CustomEvent: dom.window.CustomEvent,
-    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     prior.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -121,6 +118,7 @@ async function fixture(
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
     }
+    restoreLayout();
   }
 }
 const bridgeOf = (request: (request: NativeSkillsRequest) => Promise<NativeSkillsPage | null>) =>

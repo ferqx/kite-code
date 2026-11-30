@@ -35,9 +35,24 @@ type SwitchControls =
     }
   | { client: 'web'; pendingRead?: PendingRead };
 
-async function selectReceiptText(page: Page, body: Locator, marker: string) {
+async function selectReceiptText(
+  page: Page,
+  body: Locator,
+  marker: string,
+  client: SwitchControls['client'],
+) {
   await body.scrollIntoViewIfNeeded();
-  const point = await body.evaluate((element, marker) => {
+  const element = await body.elementHandle();
+  assert.ok(element);
+  const markerPoint = ({
+    element,
+    marker,
+    mustHitText,
+  }: {
+    element: Element;
+    marker: string;
+    mustHitText: boolean;
+  }) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const start = node.textContent?.indexOf(marker) ?? -1;
@@ -46,13 +61,28 @@ async function selectReceiptText(page: Page, body: Locator, marker: string) {
       range.setStart(node, start);
       range.setEnd(node, start + 1);
       const rect = range.getBoundingClientRect();
-      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      const x = rect.x + rect.width / 2,
+        y = rect.y + rect.height / 2;
+      if (mustHitText && !element.contains(document.elementFromPoint(x, y))) return null;
+      return { x, y };
     }
     throw Error(`missing selectable text: ${marker}`);
-  }, marker);
+  };
+  // Native disclosure animates a clipped body. Its text range exists before a pointer can hit it.
+  const point =
+    client === 'desktop'
+      ? await (
+          await page.waitForFunction(
+            markerPoint,
+            { element, marker, mustHitText: true },
+            { timeout: 5000 },
+          )
+        ).jsonValue()
+      : await page.evaluate(markerPoint, { element, marker, mustHitText: false });
+  assert.ok(point);
   await page.mouse.dblclick(point.x, point.y);
   assert.equal((await page.evaluate(() => getSelection()?.toString()))?.trim(), marker);
-  return body.elementHandle();
+  return element;
 }
 
 /** Both Web rows use the same Tool. Read each original public receipt to identify it. */
@@ -262,7 +292,7 @@ export async function exerciseLiveSessionSwitches(
       await thoughts.last().press('Space');
     } else selectedBody = await openWebReceipt(viewport, selectedMarker);
     await selectedBody.waitFor();
-    const originalNode = await selectReceiptText(page, selectedBody, selectedMarker);
+    const originalNode = await selectReceiptText(page, selectedBody, selectedMarker, client);
     const nextTick = (await produced()).find((s) => s.marker === 'ROOT_0')!.tick + 1;
     let reasoningReads: { textOnly: number; appended: number } | undefined;
     if (controls.client === 'desktop') {
@@ -429,6 +459,9 @@ export async function exerciseLiveSessionSwitches(
     assert.ok(await capture.evaluate(({ frames }) => frames.at(-1)!.gap <= 2));
     await verifyFinalReply(1, finalTickB);
     if (client === 'desktop') {
+      // An already read process can stay open when a Run finishes behind another Session.
+      const summary = viewport.getByRole('button', { name: /^用时 .*本轮处理过程$/ });
+      if ((await summary.getAttribute('aria-expanded')) === 'true') await summary.click();
       await viewport.getByRole('button', { name: /^用时 .*展开本轮处理过程$/ }).click();
       await viewport.getByRole('button', { name: /^用时 .*收起本轮处理过程$/ }).waitFor();
       await trace.waitFor();

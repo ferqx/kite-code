@@ -52,7 +52,7 @@ test('actual SQLite/HTTP Native and cookie Browser directories exhaust >200 exac
   const profile = { dataRoot: root, name: 'test', accessKey: 'directory-fixture' };
   let service: Awaited<ReturnType<typeof startService>> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
-  let web: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let web: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let peer: Awaited<ReturnType<typeof startService>> | undefined;
   let peerClient: ReturnType<typeof createClient> | undefined;
   try {
@@ -199,7 +199,7 @@ test('actual SQLite/HTTP Native and cookie Browser directories exhaust >200 exac
     });
     await peerClient.connect();
     expect((await peerClient.listAllSessions()).map((item) => item.id)).toEqual(['foreign']);
-    web = startDevelopmentWeb({ admittedClient: client });
+    web = await startDevelopmentWeb({ admittedClient: client });
     const shell = await fetch(web.endpoint),
       cookie = shell.headers.get('set-cookie')!.split(';')[0]!;
     await shell.body?.cancel();

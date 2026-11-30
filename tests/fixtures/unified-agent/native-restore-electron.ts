@@ -1,21 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { NativeState } from '../../../apps/desktop/src/native-bridge';
+import { nativeRootPage } from '../../../apps/desktop/test/native-root-page.fixture';
+import { nativeServicePids } from './native-service-process';
 
-interface Locator {
-  click(): Promise<void>;
-  waitFor(): Promise<void>;
-}
-interface Page {
-  bringToFront(): Promise<void>;
-  setDefaultTimeout(value: number): void;
-  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
-  getByText(text: string, options: { exact: boolean }): Locator;
-  reload(): Promise<void>;
-  evaluate<T>(fn: () => Promise<T>): Promise<T>;
-}
+type ElectronApp = Parameters<typeof nativeRootPage>[0];
+type Page = Awaited<ReturnType<typeof nativeRootPage>>;
 // Poll the asynchronous IPC in the host: Playwright waitForFunction treats a
 // returned Promise as truthy before it resolves. Keep the original 10s boundary.
 async function selectedState(page: Page, matches: (state: NativeState) => boolean) {
@@ -29,34 +20,9 @@ async function selectedState(page: Page, matches: (state: NativeState) => boolea
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-interface ElectronApp {
-  process(): import('node:child_process').ChildProcess;
-  firstWindow(): Promise<Page>;
-  evaluate<T>(
-    fn: (input: {
-      app: { commandLine: { hasSwitch(name: string): boolean } };
-      BrowserWindow: {
-        getAllWindows(): {
-          webContents: {
-            getLastWebPreferences(): {
-              sandbox?: boolean;
-              contextIsolation?: boolean;
-              nodeIntegration?: boolean;
-            };
-          };
-        }[];
-      };
-    }) => T,
-  ): Promise<T>;
-  close(): Promise<void>;
-}
-const [launcher, home, control, originalStoreId, dependencies] = process.argv.slice(2) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [launcher, home, control, originalStoreId, dependencies, runtime, entry] = process.argv.slice(
+  2,
+) as [string, string, string, string, string, string, string];
 const { _electron } = createRequire(dependencies)('playwright') as {
   _electron: {
     launch(input: {
@@ -83,16 +49,7 @@ const query = async (path: string, body?: unknown) => {
   return response.json();
 };
 let app: ElectronApp | undefined, servicePid: number | undefined, page: Page | undefined;
-const children = () =>
-  String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === app!.process().pid &&
-        parts.slice(2).join(' ').endsWith('/terminal/runtime/bun'),
-    );
+const children = () => nativeServicePids(app!.process().pid!, runtime, entry);
 process.on('SIGTERM', () => {
   if (servicePid) {
     try {
@@ -112,7 +69,7 @@ try {
     timeout: 10000,
     chromiumSandbox: true,
   });
-  page = await app.firstWindow();
+  page = await nativeRootPage(app, 10000);
   await page.bringToFront();
   page.setDefaultTimeout(10000);
   await page.getByText('启动未完成：required_capability_missing', { exact: true }).waitFor();
@@ -143,7 +100,7 @@ try {
   assert.equal(rollbackState.selection?.session.title, 'Later current session');
   const rollbackLive = children();
   assert.equal(rollbackLive.length, 1);
-  servicePid = Number(rollbackLive[0]![0]);
+  servicePid = rollbackLive[0]!;
   await app.close();
   app = undefined;
   assert.throws(() => process.kill(servicePid!, 0));
@@ -160,21 +117,31 @@ try {
     timeout: 10000,
     chromiumSandbox: true,
   });
-  page = await app.firstWindow();
+  page = await nativeRootPage(app, 10000);
   await page.bringToFront();
   page.setDefaultTimeout(10000);
   assert.deepEqual(
-    await app.evaluate(({ app, BrowserWindow }) => ({
-      disabled: app.commandLine.hasSwitch('no-sandbox'),
-      windows: BrowserWindow.getAllWindows().map((window) => {
-        const prefs = window.webContents.getLastWebPreferences();
-        return {
-          sandbox: prefs.sandbox,
-          contextIsolation: prefs.contextIsolation,
-          nodeIntegration: prefs.nodeIntegration,
-        };
+    await app.evaluate(
+      ({ app, webContents }, rendererURL) => ({
+        disabled: app.commandLine.hasSwitch('no-sandbox'),
+        windows: webContents
+          .getAllWebContents()
+          .filter((contents) => contents.getURL() === rendererURL)
+          .map((contents) => {
+            const prefs = Reflect.apply(
+              Reflect.get(contents, 'getLastWebPreferences'),
+              contents,
+              [],
+            ) as import('electron').WebPreferences;
+            return {
+              sandbox: prefs.sandbox,
+              contextIsolation: prefs.contextIsolation,
+              nodeIntegration: prefs.nodeIntegration,
+            };
+          }),
       }),
-    })),
+      page.url(),
+    ),
     {
       disabled: false,
       windows: [{ sandbox: true, contextIsolation: true, nodeIntegration: false }],
@@ -224,7 +191,7 @@ try {
   assert.equal(state.selection?.session.title, 'Original backup session');
   const live = children();
   assert.equal(live.length, 1);
-  servicePid = Number(live[0]![0]);
+  servicePid = live[0]!;
   await app.close();
   app = undefined;
   assert.throws(() => process.kill(servicePid!, 0));
@@ -244,9 +211,7 @@ try {
         JSON.stringify({
           phase: 'installed_native_restore_failure',
           startup: await page.evaluate(async () => ({
-            text: document
-              .querySelector('main[aria-label="kite 启动页"]')
-              ?.textContent?.slice(0, 300),
+            text: document.body.innerText.slice(0, 300),
             readyState: document.readyState,
             focused: document.hasFocus(),
           })),

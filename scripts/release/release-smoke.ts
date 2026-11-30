@@ -4,17 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { verifyTerminalBundle } from '../../apps/cli/host/terminal-artifact';
-import { windowsTerminalRuntimeArguments } from '../../apps/service/src/runtime-assets';
+import { requireElectronRuntime } from '../../apps/service/src/runtime-assets';
 import { privateDirectory } from '../../packages/agent/src/platform/windows-path-security';
 
-// A failed smoke keeps the original lease and private evidence until host exit.
+// A failed smoke with acquired execution scratch keeps its original lease and evidence until host exit.
 const pendingSmokes = new Set<object>();
 
 async function execute(command: string[], cwd: string, home: string): Promise<string> {
   const child = Bun.spawn(command, {
     cwd,
-    env:
-      process.platform === 'win32'
+    env: {
+      ...(process.platform === 'win32'
         ? {
             PATH: '',
             HOME: home,
@@ -22,7 +22,9 @@ async function execute(command: string[], cwd: string, home: string): Promise<st
             SystemRoot: process.env.SystemRoot,
             LANG: 'C.UTF-8',
           }
-        : { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' },
+        : { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' }),
+      ELECTRON_RUN_AS_NODE: '1',
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -77,6 +79,7 @@ export async function smokeTerminalBundle(directory: string) {
     | undefined;
   try {
     const bundle = verifyTerminalBundle(directory);
+    requireElectronRuntime(bundle.manifest);
     if (process.platform === 'win32') {
       scratch = join(realpathSync(tmpdir()), `kite-terminal-smoke-${randomUUID()}`);
       privateDirectory(scratch);
@@ -97,9 +100,7 @@ export async function smokeTerminalBundle(directory: string) {
     const executable = join(bundle.root, bundle.manifest.entries.runtime),
       entry = join(bundle.root, bundle.manifest.entries.cli),
       scope = ['--server', socket, '--data-root', join(home, '.kite-code', 'unified-agent')];
-    const runtimeArguments =
-      process.platform === 'win32' ? windowsTerminalRuntimeArguments(bundle.root) : [];
-    cli = (argv) => execute([executable, ...runtimeArguments, entry, ...argv], workspace, home);
+    cli = (argv) => execute([executable, entry, ...argv], workspace, home);
     const help = await cli(['--help']),
       version = await cli(['--version']);
     if (!help.includes('kite run') || version !== 'kite unified-agent 0.1.0')
@@ -169,14 +170,15 @@ export async function smokeTerminalBundle(directory: string) {
   } catch (error) {
     cleanupErrors.push(error);
   }
-  if (!failed && !cleanupErrors.length) {
+  const retainedFailure = failed && scratch !== undefined;
+  if (!retainedFailure && !cleanupErrors.length) {
     try {
       lease.release();
     } catch (error) {
       cleanupErrors.push(error);
     }
   }
-  if (failed || cleanupErrors.length) pendingSmokes.add({ lease, scratch, cli, socket });
+  if (retainedFailure || cleanupErrors.length) pendingSmokes.add({ lease, scratch, cli, socket });
   if (cleanupErrors.length)
     throw new AggregateError(
       [...(failed ? [failure] : []), ...cleanupErrors],

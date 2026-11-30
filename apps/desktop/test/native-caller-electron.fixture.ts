@@ -5,9 +5,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
 import type { NativeCallerMetadata, NativeDraft, NativeState } from '../src/native-bridge';
 import { readNativeCallerRequest } from './native-caller-body.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function observedState(
   page: import('playwright').Page,
@@ -89,21 +89,10 @@ async function launch(cold = false) {
       };
     })()`);
   }
-  const rendererURL = pathToFileURL(join(outdir!, 'index.html')).href;
-  const page =
-    app.windows().find((page) => page.url() === rendererURL) ??
-    (await app.waitForEvent('window', {
-      predicate: (page) => page.url() === rendererURL,
-      timeout: 15000,
-    }));
+  const page = await nativeRootPage(app, 15000);
   renderer = page;
   page.setDefaultTimeout(15000);
-  await page.getByRole('button', { name: 'Original recovery', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Original recovery', { exact: true }).waitFor();
-  await observedState(
-    page,
-    (state) => state.selection?.session.id === 's' && !state.selection.viewLoading,
-  );
+  await selectNativeFixtureSession(page, 'Original recovery', 's');
   await page.locator('[role="textbox"][aria-label="当前会话私有草稿"]').waitFor();
   await openSessionTools(page);
   // Assert the same complete Main snapshot that satisfied the readiness check.

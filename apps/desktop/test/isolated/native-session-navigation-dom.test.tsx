@@ -61,6 +61,7 @@ function fixture(
     pretendToBeVisual: true,
   });
   const restoreLayout = prepareDesktopDom(dom);
+  let draft = { revision: 1, content: initialDraft };
   const stylePrototype = Object.getPrototypeOf(dom.window.document.createElement('div').style);
   const clip = Object.getOwnPropertyDescriptor(stylePrototype, 'clip')!;
   // Keep Radix's zero clipping rectangle while avoiding JSDOM's deprecated
@@ -324,14 +325,24 @@ function fixture(
               commandId: request.intent.commandId,
             },
           };
+        case 'draft.write':
+          if (request.sessionId !== 'root' || request.revision !== draft.revision)
+            throw Error('draft_revision_conflict');
+          draft = { revision: draft.revision + 1, content: request.content };
+          return {
+            id: 'root',
+            storeId: 'store',
+            workspaceId: 'w',
+            rootSessionId: 'root',
+            ...draft,
+          };
         case 'draft.read':
           return {
             id: 'root',
             storeId: 'store',
             workspaceId: 'w',
             rootSessionId: 'root',
-            revision: 1,
-            content: initialDraft,
+            ...draft,
           };
         case 'conversation.branch':
           return {
@@ -1317,6 +1328,13 @@ test('ordinary history and View refreshes retain actual active Run timer while r
       expect(status?.textContent).toMatch(/^进行中(?: \d+ 秒)?$/);
       expect(f.host.querySelector('[data-permission-trigger]')).toBe(permission);
     }
+    const selections = () => f.requests.filter(({ method }) => method === 'select');
+    const beforeRecovery = selections().length;
+    await f.refreshing(true);
+    await act(async () => {
+      await Bun.sleep(350);
+    });
+    expect(selections()).toHaveLength(beforeRecovery);
     await f.unavailable(true);
     expect(f.host.querySelector('.agent-turn-running')).toBe(status);
     expect(status?.textContent).toMatch(/^进行中(?: \d+ 秒)?$/);
@@ -1324,6 +1342,7 @@ test('ordinary history and View refreshes retain actual active Run timer while r
     expect(f.host.querySelector('.agent-turn-status-label')?.textContent).not.toBe('上次确认状态');
     expect(f.host.querySelector('[aria-label="当前会话后台状态"]') === null).toBe(true);
     expect(f.host.querySelector('[data-permission-trigger]')).toBeNull();
+    await until(() => selections().length > beforeRecovery);
     await f.unavailable(false);
     expect(status?.textContent).toMatch(/^进行中(?: \d+ 秒)?$/);
     f.failParent();
@@ -1976,8 +1995,20 @@ test('NativeDesktop marks an unowned active Run unverified without changing dura
         'modelInput.open',
         'modelInput.chunk',
         'modelInput.close',
+        'outputs.query',
+        'outputs.sources',
       ]);
       expect(f.requests.filter((request) => !permittedReads.has(request.method))).toEqual([]);
+      const outputReads = f.requests.filter(
+        (request) => request.method === 'outputs.query' || request.method === 'outputs.sources',
+      );
+      expect(outputReads).toHaveLength(2);
+      expect(
+        outputReads.every(
+          ({ generation, scope }) =>
+            generation === 1 && scope.storeId === 'store' && scope.sessionId === 'root',
+        ),
+      ).toBe(true);
     } finally {
       await f.close();
     }
@@ -2636,6 +2667,14 @@ test('ordinary Native input queues on the exact Run for held, unheld and unknown
       });
       await until(() => !!send() && !send()!.disabled);
       await f.click(label);
+      expect(f.requests.filter((request) => request.method === 'draft.write')).toEqual([
+        expect.objectContaining({
+          sessionId: 'root',
+          generation: 1,
+          revision: 1,
+          content: 'continue exact input 雪🙂',
+        }),
+      ]);
       const submissions = f.requests.filter(
         (request): request is Extract<NativeRequest, { method: 'submit' }> =>
           request.method === 'submit',

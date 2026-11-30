@@ -12,7 +12,7 @@ import type { AgentClient, Message } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
-import { nativeFileReadBaseline } from '../native-file-result.fixture';
+import { assertNativeFileRead } from '../native-file-result.fixture';
 
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean) {
   const end = Date.now() + 10000;
@@ -73,25 +73,23 @@ test('restored Native Files read original write/edit previews and read/write/edi
       requests.push(body);
       let call: { name: string; input: Json } | null = null;
       if ([0, 2, 4].includes(step))
-        call = { name: 'read_file', input: { path: relativePath, max_lines: 100 } };
+        call = { name: 'read_file', input: { path: relativePath, limit: 100 } };
       else if (step === 1 || step === 3) {
         const read = body.messages.filter((message) => message.role === 'tool').at(-1);
         if (!read) throw Error('original_restored_file_baseline_missing');
-        const baseline = nativeFileReadBaseline(read.content, relativePath);
+        assertNativeFileRead(read.content, relativePath);
         call =
           step === 1
             ? {
                 name: 'write_file',
-                input: { path: relativePath, base: baseline, content: written },
+                input: { path: relativePath, content: written },
               }
             : {
                 name: 'edit_file',
                 input: {
                   path: relativePath,
-                  base: baseline,
-                  old_text: 'written α🙂',
-                  new_text: 'edited 原🌿',
-                  expected_matches: 1,
+                  old_string: 'written α🙂',
+                  new_string: 'edited 原🌿',
                 },
               };
       }

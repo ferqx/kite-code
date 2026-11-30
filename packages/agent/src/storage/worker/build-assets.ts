@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 /** Package build companion: a standalone Worker bundle and reviewed migration assets. */
-export async function buildStorageAssets(outdir: string): Promise<void> {
+export async function buildStorageAssets(outdir: string, desktop = false): Promise<void> {
   const workerDirectory = join(resolve(outdir), 'storage', 'worker');
   const migrations = join(resolve(outdir), 'storage', 'migrations');
   mkdirSync(workerDirectory, { recursive: true });
@@ -13,8 +13,10 @@ export async function buildStorageAssets(outdir: string): Promise<void> {
       fileURLToPath(new URL('./observer-preload.ts', import.meta.url)),
     ],
     outdir: workerDirectory,
-    target: 'bun',
+    target: 'node',
+    external: ['bun:ffi', 'bun:sqlite', 'koffi'],
     packages: 'bundle',
+    ...(desktop ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
   });
   if (!result.success) throw new AggregateError(result.logs, 'Storage Worker build failed.');
   for (const name of ['0001-baseline.sql', '0002-trajectory-facts.sql'])
@@ -23,4 +25,5 @@ export async function buildStorageAssets(outdir: string): Promise<void> {
 if (import.meta.main)
   await buildStorageAssets(
     process.argv[2] ?? fileURLToPath(new URL('../../../dist', import.meta.url)),
+    process.argv.includes('--desktop'),
   );

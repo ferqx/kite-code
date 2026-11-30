@@ -87,6 +87,11 @@ export interface AcceptCommandInput extends WriteContext {
     stoppedModelProofs?: import('./recovery-history').StoppedModelProof[];
   };
 }
+/** Dispatch authority of a trusted Runtime hook, supplied outside the caller's request. */
+export interface BeforeRunActionOrigin {
+  commandId: string;
+  owner: OwnerRef;
+}
 export type ApplyInputInput = OwnedWrite & { commandId: string } & (
     | { kind: 'steer' | 'result_include'; runId: string }
     | { kind: 'follow_up'; configuration: Json; requirements?: RequirementRef[] }
@@ -733,7 +738,10 @@ export interface Store {
   /** Pure admission observation before automatic lifecycle reconciliation.
    * Acceptance independently rechecks the same constraints in its write transaction. */
   validateCommandAdmission(input: AcceptCommandInput): Promise<void>;
-  acceptCommand(input: AcceptCommandInput): Promise<CommandRecord>;
+  acceptCommand(
+    input: AcceptCommandInput,
+    beforeRun?: BeforeRunActionOrigin,
+  ): Promise<CommandRecord>;
   /** Private current-owner admission; a model or HTTP caller cannot supply a parent binding. */
   acceptNestedAction(
     input: AcceptCommandInput & { owner: OwnerRef; parentExecutionId: string },

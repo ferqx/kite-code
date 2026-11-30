@@ -1,5 +1,8 @@
 # CLI 与 TUI
 
+
+开发 CLI/TUI 在构建后由 `cli:dev`／`tui:dev` 使用已安装 Electron 的 Node.js，私有配套服务和开发 daemon 继承同一可信可执行文件。根正式入口的安装候选和验证边界见 [Terminal owner](docs/terminal-release.md)。
+
 ## 普通CLI生命周期验证
 
 可重跑的当前入口见[CLI 宿主生命周期](test/isolated/host-lifecycle.test.ts)。Windows x64／Bun 1.4.4 的单进程探针确认，Bun 父进程用 `child.kill('SIGINT')` 会直接结束管道子进程并报告 130，CLI 的中断监听器未执行。子进程调用 `process.kill(process.pid, 'SIGINT')` 会直接退出 1，中断监听器和驱动的异常处理都未执行。
@@ -199,15 +202,15 @@ SSE reset 仅重开一条观察：先读取原 Store 全局 snapshotCursor 基�
 
 ## 开发 CLI 离线维护
 
-正式 installed Terminal 与开发入口均使用同一离线 maintenance leaf。coverage 新增 `mcpConfiguration`／`mcpApprovals`／`mcpAuthBindings` 三个 raw Profile 文件；没有 DB8 时，至少一个实际存在输出 closed v16，三者均无保持既有条件版本；实际 DB8 优先使用 closed v17。恢复保原字节与缺失状态，项目文件和 Vault 不采集；新 Store 后无认证用户来源按原规则读取，项目批准和 credential binding 需当前实际 Question。它们不授连接或 Tool 权。完整资产与原 grammar由[maintenance](../../packages/agent/src/maintenance/README.md#profile-mcp-配置资产与-manifest-v16)负责。
+当前安装版 Terminal、Native 组合候选与开发 CLI 使用同一离线维护入口。实际 Desktop DB11–13 由 manifest v21 保存与恢复。MCP 配置、审批记录和认证绑定沿各自的原字节合同采集。Profile 恢复后，原记录保留出处，项目批准与凭据绑定按当前 Store 核实。 [维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db1113-与-manifest-v21)
 
 [源码外安装恢复](../../tests/isolated/unified-agent/profile-mcp-restore.test.ts)已实际执行正式 builder→install→删除原 candidate→CLI create/inspect/restore→默认 Service A/B/B-cold。公开 Client 保原决定和 C/E、重新回答当前两份 Question并显式启动/停止 stdio；冷读取 GET-only／cursor保持、Provider0、项目原文和旧目录保留、准确 owned退出与卸载保 Profile。credential transport 未派发，不作为 OS Vault／OAuth 或三平台资格。
 
-Linux 当前安装候选也已通过实际 `bin/kite maintenance backup/inspect/restore/status` 与源码外公共 Store 冷读取，保原历史和配置、生成新 Store、正确 fencing 且不增加模型调用。完整断言与 x64 仿真环境限制由 [Terminal owner](docs/terminal-release.md#linux-当前引擎与安装维护链)维护；原生 Ubuntu CI 和三平台发行资格仍待验。
+Linux 迁移前的固定 Bun 候选曾用实际安装版 CLI 验证离线维护和公共 Store 冷读取，涵盖旧历史、配置、生成新 Store 和零模型调用。原结果及仿真环境范围见 [Terminal owner](docs/terminal-release.md#linux-当前引擎与安装维护链)。当前 Electron Node 候选的 Linux 原机资格仍待验证。
 
 Workflow 的独立开关文件 `skill-workflow.jsonc` 作为 `skillWorkflowConfiguration` 原字节资产采集。JSON coverage 明确列出该项，保留注释、未知字段及损坏 JSONC，不解析或启用特性；缺失保持 absent，恢复保原字节。它不改变 `profileComplete:false` 或凭据排除范围。
 
-Windows Bun x64 开发 CLI 的同一维护入口现接入原生私有文件端口；[维护 owner 的实际 argv 用例](../../packages/agent/test/isolated/maintenance/windows.test.ts)要求完整 backup/inspect/restore/status 和准确 journal 的 complete/rollback，保持新 Store、原请求字节与凭据排除。源码与类型已接入，managed Terminal installer／标准.exe前门也已接源码；显式安装版 qualification 现要求 busy、完整备份／检查／新 Store 恢复／状态与 GC、完整原历史冷读零重放。原生 Windows 运行未验，Native bootstrap 仍保拒绝，不据源码声明 installed 资格。权限、媒体与发布屏障详见[维护 owner](../../packages/agent/src/maintenance/README.md#windows-维护文件端口与验收边界)。
+Windows x64 的开发 CLI 和安装版标准命令接入原生私有文件端口。安装版由原生前门验证候选后用随包 Electron Node 执行维护。[准确 argv 用例](../../packages/agent/test/isolated/maintenance/windows.test.ts)覆盖备份、检查、恢复、状态与明确 journal 决定。当前 Electron Node 安装与完整维护仍待 Windows 原机验收。
 
 [host/maintenance.ts](host/maintenance.ts) 接入公开 `@kite-ai/agent/maintenance`，不启动 Service、Provider 或执行任务。命令及用户操作见[手册](../../docs/handbook/cli/commands.md#通用开发入口离线维护)。[纯参数层](src/arguments.ts) 要求显式绝对 data root/profile、选定备份与原观察身份；恢复及 journal 完成/回退另要求独立 `--confirm-data-loss`，未知、重复、缺值及相对路径在 I/O 前拒绝。help 和只读 status 不初始化 profile 或 coordination；开发 selector 原样转发这些参数，无需 Service 资产。正式 Native 自带／登记后的前门先核完整制品并持使用权，macOS 五项常用维护及 DB8／v17 的实际安装资格由[Native owner](../desktop/docs/native-release.md#macos-安装版离线维护)维护；help 不再把共用离线入口仅标为 development。
 
@@ -217,7 +220,7 @@ backup/restore/reconcile/GC 复用 Agent 外置 profile-use exclusive OS 锁；b
 
 当前 JSON 明确 `coverage.profileComplete:false`：包括SQLite、被引用不可变媒体，以及分别采集的实际config.jsonc原字节和Desktop私有UI一致副本；缺文件如实记录absent，TUI未提交文本由真实 `ui/tui.json` owner 纳入采集，终端显示偏好 `ui/preferences.jsonc` 也按完整原字节采集（含损坏 JSONC，不静默修复）。原配置可能含敏感内容，0600保存，不解析vault或自动redact。恢复保留旧目录，发布备份中实际存在的config/UI，保留原草稿和创建身份；credentials/vault及未采集私有文件仍缺失，不能把该命令解释为完整W19/profile资格。底层身份、fencing、目录发布与 engine/platform 资格见 [maintenance owner](../../packages/agent/src/maintenance/README.md)。
 
-coverage 的 Desktop 支持版本为 DB1–8，并明确列出 `mcpSelectionIntents` 的 `ui/mcp-selection-intents.json@1`；这是现行严格资产 codec 的支持范围，实际文件存在与完整摘要仍由所选 backup manifest 证明。源码外 maintenance fixture 沿正式 `packages:external` 构建公开入口并复制真实 npm 闭包，构造失败先确认 Store 关闭才清理所属目录；实际四个 argv 场景验证原字节、身份、busy 和准确 journal 决定，不要求安装 Ink 的开发 optional peer，也不借源码别名补路径。
+`coverage.desktopUi.supportedUserVersions` 仍输出 DB1–9。实际备份资产及其闭合格式以选定 manifest 为准，DB11–13 对应 v21。源码外 maintenance fixture 沿正式 `packages:external` 构建公开入口并复制实际 npm 闭包，构造失败先确认 Store 关闭才清理所属目录。四个 argv 场景分别验证原字节、原身份、busy 和准确 journal 决定。
 
 [test/maintenance-arguments.test.ts](test/maintenance-arguments.test.ts) 核对闭合词汇；[真实离线 argv](test/isolated/maintenance.test.ts) 在源码树外临时 built workspace 包、真实 SQLite 与第二进程验证 create/inspect/restore、旧 Store 拒绝、冷读零 Run/Execution、busy、失败不建库及 exact journal complete/rollback。消费进程没有 Service 运行资产，未使用 source fallback、收费 Provider 或用户数据。此本机 macOS/Bun 证据不建立 Linux/Windows 或完整发行资格。
 

@@ -1,19 +1,16 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Execution, Message } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
-const [launcher, home, control, originalStoreId] = process.argv.slice(2) as [
-    string,
-    string,
-    string,
-    string,
-  ],
+const [launcher, home, control, originalStoreId, serviceRuntime, serviceEntry] = process.argv.slice(
+    2,
+  ) as [string, string, string, string, string, string],
   facts = (await (await fetch(`${control}/facts`)).json()) as {
     content: string;
     questions: { question: string }[];
@@ -77,17 +74,9 @@ async function launch() {
     .getByRole('button', { name: 'Source questions', exact: true })
     .and(page.locator('button.session-row'))
     .waitFor();
-  const children = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (row) =>
-        Number(row[1]) === app!.process().pid &&
-        row.slice(2).join(' ').endsWith('/terminal/runtime/bun'),
-    );
+  const children = nativeServicePids(app.process().pid!, serviceRuntime, serviceEntry);
   assert.equal(children.length, 1);
-  servicePid = Number(children[0]![0]);
+  servicePid = children[0]!;
   return page;
 }
 async function select(page: import('playwright').Page, title: string) {
@@ -95,7 +84,7 @@ async function select(page: import('playwright').Page, title: string) {
     .getByRole('button', { name: title, exact: true })
     .and(page.locator('button.session-row'))
     .click();
-  await page.locator('.session-header').getByTitle(title, { exact: true }).waitFor();
+  await page.locator('.session-header .breadcrumb').getByText(title, { exact: true }).waitFor();
   if (title === 'Sealed questions' || (title === 'Source questions' && forkId)) {
     await page.getByText('问答后的原任务已完成', { exact: true }).waitFor();
     await selectedState(page, title);
@@ -107,37 +96,61 @@ async function state(page: import('playwright').Page) {
       (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
   );
 }
-async function selectedState(page: import('playwright').Page, title: string) {
+async function selectedState(
+  page: import('playwright').Page,
+  title: string,
+  accept: (selection: NonNullable<NativeState['selection']>) => boolean = () => true,
+) {
   const deadline = Date.now() + 10000;
   for (;;) {
     const value = await state(page);
-    if (value.selection?.session.title === title && !value.selection.viewLoading) return value;
+    const selection = value.selection;
+    if (selection?.session.title === title && !selection.viewLoading && accept(selection))
+      return value;
     assert.ok(Date.now() < deadline, `selected current history: ${title}`);
     await page.waitForTimeout(20);
   }
 }
-async function history(page: import('playwright').Page, sessionId: string) {
-  return page.evaluate(async (sessionId) => {
-    const result = await window.kiteNative!.request({
-      method: 'messages',
-      generation: 1,
-      sessionId,
-      limit: 32,
-    });
-    if (!result || !('messages' in result)) throw Error('original_history_missing');
-    return result.messages;
-  }, sessionId) as Promise<Message[]>;
+async function history(
+  page: import('playwright').Page,
+  sessionId: string,
+  expectedStoreId: string,
+  upperSeq?: string,
+) {
+  return page.evaluate(
+    async ({ expectedStoreId, sessionId, upperSeq }) => {
+      const result = await window.kiteNative!.request({
+        method: 'messages',
+        generation: 1,
+        expectedStoreId,
+        sessionId,
+        upperSeq,
+        limit: 32,
+      });
+      if (!result || !('messages' in result) || result.nextAfterSeq !== null)
+        throw Error('original_history_incomplete');
+      if (upperSeq !== undefined && result.highWaterSeq !== upperSeq)
+        throw Error('original_history_high_water_changed');
+      return result.messages;
+    },
+    { expectedStoreId, sessionId, upperSeq },
+  ) as Promise<Message[]>;
 }
 async function openTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
-async function receipt(page: import('playwright').Page, original: Message) {
+async function receipt(
+  page: import('playwright').Page,
+  original: Message,
+  scope: 'source' | 'sealed' = 'source',
+) {
   const process = page.getByRole('button', { name: /展开本轮处理过程/ });
   if (await process.count()) await process.click();
   for (const group of await page.locator('.tool-activity-aggregate > .tool-activity-summary').all())
     if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
-  const row = page.getByRole('article', { name: /^询问用户 · 已回答 2 项/ });
+  const name = scope === 'sealed' ? '询问用户 · 2 项 · 成功' : '询问了用户 · 成功';
+  const row = page.getByRole('article', { name, exact: true });
   await row.waitFor();
   const summary = row.locator('.tool-activity-summary');
   if ((await summary.getAttribute('aria-expanded')) !== 'true') await summary.click();
@@ -333,11 +346,35 @@ try {
   await page.getByRole('button', { name: '提交回答', exact: true }).click();
   await page.getByRole('form', { name: 'Questionnaire' }).waitFor({ state: 'detached' });
   await page.locator('.agent-turn-final').getByText(facts.content, { exact: true }).waitFor();
-  const source = await history(page, 's'),
+  // The history feed can paint the final reply before Main's selected View reaches that Run.
+  const sourceView = (
+    await selectedState(page, 'Source questions', (selection) => {
+      const [run] = selection.runs;
+      return (
+        selection.storeId === originalStoreId &&
+        selection.session.id === 's' &&
+        !selection.permissionUnavailable &&
+        selection.runs.length === 1 &&
+        run?.originStoreId === originalStoreId &&
+        run.sessionId === 's' &&
+        !run.isActive &&
+        run.status === 'completed'
+      );
+    })
+  ).selection!;
+  const sourceRunId = sourceView.runs[0]!.id;
+  const source = await history(page, 's', originalStoreId, sourceView.session.nextSeq),
     original = source.find(
       (message) => message.role === 'tool' && message.toolCallId === 'original-ask-call',
     )!;
   assert.ok(original);
+  assert.equal(original.runId, sourceRunId);
+  const final = source.at(-1);
+  assert.ok(final);
+  assert.equal(final.runId, sourceRunId);
+  assert.equal(final.role, 'assistant');
+  assert.equal(final.status, 'complete');
+  assert.equal(final.content, facts.content);
   await receipt(page, original);
   const originalCard = await records(page);
   assert.ok(originalCard);
@@ -357,16 +394,18 @@ try {
   assert.equal(forkRequests.filter((entry) => entry === 'POST /v1/sessions/s/fork').length, 1);
   await app!.evaluate('globalThis.__questionAudit.requests=[]');
   await openFork.click();
-  await page.locator('.session-header').getByTitle('Sealed questions', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Sealed questions', { exact: true })
+    .waitFor();
   await page.getByText('问答后的原任务已完成', { exact: true }).waitFor();
   const fork = await selectedState(page, 'Sealed questions');
   forkId = fork.selection!.session.id;
   assert.notEqual(forkId, 's');
-  const copies = await history(page, forkId);
+  const copies = await history(page, forkId, originalStoreId);
   assert.equal(copies.length, source.length);
-  for (const copy of copies) {
-    const message = source.find((entry) => entry.id === copy.originMessage!.messageId)!;
-    assert.ok(message);
+  for (const [index, copy] of copies.entries()) {
+    const message = source[index]!;
     assert.deepEqual(copy.originMessage, {
       storeId: originalStoreId,
       sessionId: 's',
@@ -374,10 +413,11 @@ try {
       runId: message.runId,
     });
     assert.equal(copy.runId, null);
+    assert.equal(copy.seq, message.seq);
     assert.equal(copy.content, message.content);
     assert.deepEqual(copy.toolCalls, message.toolCalls);
   }
-  await receipt(page, original);
+  await receipt(page, original, 'sealed');
   await records(page, undefined, true);
   assert.equal(await page.locator('.agent-turn-final').count(), 0);
   await noWrites(true);
@@ -393,8 +433,8 @@ try {
     page = await launch();
     await select(page, 'Sealed questions');
     assert.equal((await state(page)).selection!.storeId, restored.storeId);
-    assert.deepEqual(await history(page, forkId), copies);
-    await receipt(page, original);
+    assert.deepEqual(await history(page, forkId, restored.storeId), copies);
+    await receipt(page, original, 'sealed');
     await records(page, undefined, true);
     assert.equal(await page.locator('.agent-turn-final').count(), 0);
     await noWrites(true);
@@ -402,7 +442,7 @@ try {
     assert.equal(await page.locator('.tool-ask-answers').count(), 0);
     await app!.evaluate('globalThis.__questionAudit.requests=[]');
     await select(page, 'Source questions');
-    assert.deepEqual(await history(page, 's'), source);
+    assert.deepEqual(await history(page, 's', restored.storeId), source);
     await receipt(page, original);
     await records(page, originalCard);
     await noWrites();
@@ -431,12 +471,13 @@ try {
 } catch (error) {
   if (app)
     try {
+      const page = await nativeRootPage(app, 1_000);
       console.error(
         'native_restored_questionnaire_failure',
         JSON.stringify({
-          selection: (await state(app.windows()[0]!)).selection?.session.id,
+          selection: (await state(page)).selection?.session.id,
           audit: await app.evaluate('globalThis.__questionAudit.requests'),
-          visible: await app.windows()[0]!.locator('body').innerText(),
+          visible: await page.locator('body').innerText(),
         }),
       );
     } catch {}

@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { CDPSession } from 'playwright';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
@@ -210,6 +211,7 @@ try {
       return;
     }
     const jobs = new Map<number, { id: string; childId: string; marker: string }[]>();
+    const rootWork: { sessionId: string; runId: string; commandId: string }[] = [];
     async function select(index: number) {
       await page.getByRole('button', { name: `Live Root ${index}`, exact: true }).click();
       await page
@@ -332,7 +334,7 @@ try {
       );
       await page
         .locator('.session-header')
-        .getByTitle(`Live Root ${index}`, { exact: true })
+        .getByText(`Live Root ${index}`, { exact: true })
         .waitFor();
     }
     async function send(index: number) {
@@ -512,23 +514,39 @@ try {
         (value) => value.selection!.executions.filter((row) => !!row.childSessionId).length === 3,
         'three actual spawn_agent workers admitted',
       );
+      const run = observed.selection!.runs.find((row) => row.isActive);
+      assert.ok(run);
+      rootWork.push({ sessionId: run.sessionId, runId: run.id, commandId: run.originCommandId });
       const toolRows = observed.selection!.executions.filter(
         (row) => row.kind === 'tool' && row.definitionId === 'task.spawn',
       );
-      const rootJobs = observed
-        .selection!.executions.filter((row) => !!row.childSessionId)
-        .map((job) => {
-          const tool = toolRows.find((row) => row.id === job.parentExecutionId)!;
-          assert.ok(tool, 'each actual child carrier belongs to its precise spawn Tool');
-          assert.equal(tool.definitionVersion, '1');
-          const input = tool.toolInput as { prompt: string; task_name: string };
-          return {
-            id: job.id,
-            childId: job.childSessionId!,
-            marker: input.prompt.replace('MULTI_', ''),
-          };
-        })
-        .sort((a, b) => a.marker.localeCompare(b.marker));
+      const database = new DatabaseSync(join(root!, 'data/desktop/core.db'), { readOnly: true });
+      let rootJobs: { id: string; childId: string; marker: string }[];
+      try {
+        const original = database.prepare(
+          'SELECT intent_json,call_id FROM execution WHERE id=? AND session_id=? AND origin_store_id=?',
+        );
+        rootJobs = observed
+          .selection!.executions.filter((row) => !!row.childSessionId)
+          .map((job) => {
+            const tool = toolRows.find((row) => row.id === job.parentExecutionId);
+            assert.ok(tool, 'each actual child carrier belongs to its precise spawn Tool');
+            assert.equal(tool.definitionVersion, '1');
+            const row = original.get(tool.id, `root-${index}`, observed.selection!.storeId)!;
+            const input = JSON.parse(String(row.intent_json)) as {
+              prompt: string;
+              taskName: string;
+            };
+            const child = input.prompt.match(new RegExp(`^MULTI_CHILD_${index}_([0-2])$`))?.[1];
+            assert.ok(child);
+            assert.equal(input.taskName, `child-${child}`);
+            assert.equal(row.call_id, `root-${index}-task-${child}`);
+            return { id: job.id, childId: job.childSessionId!, marker: input.prompt.slice(6) };
+          })
+          .sort((a, b) => a.marker.localeCompare(b.marker));
+      } finally {
+        database.close();
+      }
       jobs.set(index, rootJobs);
       assert.deepEqual(
         rootJobs.map((job) => job.marker),
@@ -975,10 +993,12 @@ try {
           const cacheSummary = await cdp.send('Runtime.callFunctionOn', {
             objectId: cacheObjects.objects.objectId!,
             returnByValue: true,
-            functionDeclaration: `function() {
+            arguments: [{ value: rootWork }],
+            functionDeclaration: `function(rootWork) {
               const count = node => { const walker = document.createTreeWalker(node, NodeFilter.SHOW_ALL); let n = 1; while (walker.nextNode()) n++; return n; };
               return this.filter(node => node.classList.contains('conversation-cache-container')).map(node => {
-                const roots = [...new Set([...node.querySelectorAll('[data-conversation-entry-key]')].flatMap(entry => [...entry.getAttribute('data-conversation-entry-key').matchAll(/"(root-[0-3])"/g)].map(match => match[1])))];
+                const keys = [...node.querySelectorAll('[data-conversation-entry-key]')].map(entry => entry.getAttribute('data-conversation-entry-key'));
+                const roots = rootWork.filter(work => keys.some(key => key.includes(work.runId) || key.includes(work.commandId))).map(work => work.sessionId);
                 const ticks = [...node.querySelectorAll('article.message.assistant .typeset p')].filter(p => /^ROOT_[0-3]_TICK_[0-9]+$/.test(p.textContent) && p.closest('.conversation-cache-container') === node);
                 return { roots, connected: node.isConnected, nodes: count(node), ticks: ticks.map(p => p.textContent), tickNodes: ticks.reduce((total, p) => total + count(p), 0) };
               });
@@ -1019,7 +1039,7 @@ try {
             for (const tick of row.ticks)
               assert.ok(
                 tick.startsWith(`ROOT_${row.roots[0]?.slice(-1)}_TICK_`),
-                'cached tick belongs to its original root',
+                `cached tick ${tick} belongs to its original root ${row.roots.join(', ')}`,
               );
           }
           const ownedDetachedTickNodes = cacheRows
@@ -1233,7 +1253,7 @@ try {
         started = Date.now();
       await select(index);
       assert.equal(
-        await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).innerText(),
+        await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).inputValue(),
         `PRIVATE_DRAFT_ROOT_${index}`,
         'per-root private draft survives other live views',
       );

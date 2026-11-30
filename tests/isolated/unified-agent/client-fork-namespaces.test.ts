@@ -119,7 +119,7 @@ test('public namespace Fork reports frozen copy/rebuild/omit rules and exports o
         requiredCapabilities: ['context', 'session_exports'],
       },
     });
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined,
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined,
     browser: ReturnType<typeof createBrowserClient> | undefined;
   try {
     await client.connect();
@@ -199,7 +199,7 @@ test('public namespace Fork reports frozen copy/rebuild/omit rules and exports o
     expect(branch.runs).toHaveLength(0);
     expect(branch.executions).toHaveLength(0);
     expect(branch.messages.map((message) => message.role)).toEqual(['user']);
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const document = await fetch(gateway.endpoint);
     await document.body?.cancel();
     const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

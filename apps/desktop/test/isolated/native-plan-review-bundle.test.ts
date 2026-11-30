@@ -2,22 +2,28 @@ import { expect, test } from 'bun:test';
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import type { Json } from '@kite-ai/client';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import type { PlanReviewReport } from '../native-plan-review-electron.fixture';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 const planTask = (id: string) =>
   `${id === 'b' ? '新任务：' : ''}NATIVE_PLAN_${id.toUpperCase()} exact original task`;
 const parentTask = 'NATIVE_PARENT_B hold original active Run';
@@ -48,7 +54,7 @@ test.skipIf(process.platform !== 'darwin')(
       messages: { role: string; content?: unknown }[];
     }[] = [];
     const businessBodies: (typeof bodies)[number][] = [];
-    let authorizationReviewCalls = 0;
+    const authorizationReviews: { sessionId: string; executionId: string; runId: string }[] = [];
     const questionsReady = new Map<number, () => void>();
     let provider: ReturnType<typeof Bun.serve> | undefined;
     let driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
@@ -58,9 +64,13 @@ test.skipIf(process.platform !== 'darwin')(
         import.meta.dir,
         '../../../../scripts/release/terminal-bundle.ts',
       );
-      const { buildTerminalBundle } = await import(releaseModule);
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
-      const electronDist = resolve(dirname(dirname(require('electron') as string)), '../..');
+      const { buildTerminalBundle, installedElectronDist } = await import(releaseModule);
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+      const terminal = await buildTerminalBundle({
+        desktopOnly: true,
+        destination: join(root, 'terminal-build'),
+        electronDist,
+      });
       const source = join(root, 'source-candidate');
       const built = await buildNativeCandidate({
         testDiagnostics: true,
@@ -70,16 +80,11 @@ test.skipIf(process.platform !== 'darwin')(
       });
       renameSync(source, moved);
       rmSync(terminal.root, { recursive: true, force: true });
-      expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
-      // SQLite selection is process-wide: use the candidate's pinned engine before
-      // the fixture's first database/Worker, and retain that original asset for cold reads.
       const original = verifyNativeRuntimeBundle(moved);
+      expect(original.digest).toBe(built.digest);
+      expect(original.terminal.manifest.electronRuntime).toBeDefined();
       fixtureLeases.push(acquireArtifactAccess({ root: moved, mode: 'shared' }));
       fixtureLeases.push(acquireArtifactAccess({ root: original.terminal.root, mode: 'shared' }));
-      initializeSqliteEngine({
-        root: join(original.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: original.terminal.manifest.sqlite.manifestSha256,
-      });
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -194,7 +199,7 @@ test.skipIf(process.platform !== 'darwin')(
           }
           const body = (await request.json()) as (typeof bodies)[number];
           bodies.push(body);
-          const authorizationReviews = body.messages.flatMap((message) => {
+          const reviews = body.messages.flatMap((message) => {
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
               const payload = JSON.parse(message.content);
@@ -203,13 +208,42 @@ test.skipIf(process.platform !== 'darwin')(
               return [];
             }
           });
-          authorizationReviewCalls += authorizationReviews.length;
-          // This scenario uses Planning and Files, not Shell risk review.
-          expect(authorizationReviews).toHaveLength(0);
+          const frame = (delta: unknown, reason: string | null) =>
+            `data: ${JSON.stringify({ id: `plan-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
+          if (reviews.length) {
+            assert.equal(reviews.length, 1);
+            assert.deepEqual(body.tools ?? [], []);
+            const review = reviews[0];
+            const { sessionId, executionId, runId, definitionId, input } = review.target;
+            assert.ok(sessionId === 'a' || sessionId === 'b');
+            assert.equal(definitionId, 'files.write');
+            assert.equal(review.target.definitionVersion, '3');
+            assert.equal(input.path, `effect-${sessionId}.txt`);
+            assert.equal(review.policy.appliesToExecutionId, executionId);
+            assert.ok(
+              observed.some(
+                (entry) => entry.sessionId === sessionId && entry.decision === 'approve',
+              ),
+            );
+            assert.equal(existsSync(join(workspace, input.path)), false);
+            authorizationReviews.push({ sessionId, executionId, runId });
+            return new Response(
+              frame(
+                {
+                  content: JSON.stringify({
+                    decision: 'approve_once',
+                    reason: 'Exact approved-plan file write',
+                  }),
+                },
+                null,
+              ) +
+                frame({}, 'stop') +
+                'data: [DONE]\n\n',
+              { headers: { 'content-type': 'text/event-stream' } },
+            );
+          }
           businessBodies.push(body);
           const serial = businessBodies.length;
-          const frame = (delta: unknown, reason: string | null) =>
-            `data: ${JSON.stringify({ id: `plan-${serial}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
           if (hasOriginalTask(body, parentTask) && !hasOriginalTask(body, planTask('b'))) {
             await new Promise<void>((release) => questionsReady.set(serial, release));
             return new Response(
@@ -549,6 +583,15 @@ test.skipIf(process.platform !== 'darwin')(
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
           )
           .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
             "import { _electron } from 'playwright';",
             `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
           ),
@@ -571,6 +614,8 @@ test.skipIf(process.platform !== 'darwin')(
           provider.url.href.replace(/\/$/, ''),
           storeId,
           evidenceDirectory,
+          join(original.root, original.manifest.entries.electron),
+          join(original.terminal.root, original.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -601,16 +646,16 @@ test.skipIf(process.platform !== 'darwin')(
       }
       expect(observed).toEqual([
         { sessionId: 'a', decision: 'revise', feedback },
-        { sessionId: 'a', decision: 'approve', feedback: undefined },
-        { sessionId: 'b', decision: 'approve', feedback: undefined },
+        { sessionId: 'a', decision: 'approve', feedback: '开始实施此计划' },
+        { sessionId: 'b', decision: 'approve', feedback: '开始实施此计划' },
       ]);
-      expect(authorizationReviewCalls).toBe(0);
-      expect(bodies).toHaveLength(businessBodies.length);
+      expect(authorizationReviews.map((review) => review.sessionId)).toEqual(['a', 'b']);
+      expect(bodies).toHaveLength(businessBodies.length + authorizationReviews.length);
       for (const body of businessBodies)
         if (!hasOriginalTask(body, parentTask) || hasOriginalTask(body, planTask('b')))
           expect(body.tools?.some((tool) => tool.function.name === 'write_plan')).toBe(true);
       const report = JSON.parse(
-        readFileSync(join(home, 'plan-review-report.json'), 'utf8'),
+        readFileSync(join(evidenceDirectory, 'plan-review-report.json'), 'utf8'),
       ) as PlanReviewReport & {
         expectedPosts: number;
         childPid: number;
@@ -621,7 +666,7 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.exitChoice).toEqual({
         calls: 0,
         visible: false,
-        via: 'synchronous-explicit-quit',
+        via: 'explicit-quit',
       });
       expect(report.management).toHaveLength(0);
       expect(report.filesApprovals).toHaveLength(0);
@@ -630,273 +675,282 @@ test.skipIf(process.platform !== 'darwin')(
       );
       expect(() => process.kill(report.childPid, 0)).toThrow();
       // Cold reads happen only after the actual owned Service child is dead.
-      const verified = verifyNativeRuntimeBundle(moved);
-      const leases: ReturnType<typeof acquireArtifactAccess>[] = [];
-      let cold: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
-      try {
-        leases.push(acquireArtifactAccess({ root: moved, mode: 'shared' }));
-        leases.push(acquireArtifactAccess({ root: verified.terminal.root, mode: 'shared' }));
-        const engine = initializeSqliteEngine({
-          root: join(verified.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-          manifestSha256: verified.terminal.manifest.sqlite.manifestSha256,
-        });
-        expect(engine.version).toBe(verified.terminal.manifest.sqlite.version);
-        expect(engine.sourceId).toBe(verified.terminal.manifest.sqlite.sourceId);
-        cold = await openSqliteStore({
-          dataRoot: profile.dataRoot,
-          profile: profile.profile,
+      const verifyCold = async (copy: typeof profile) => {
+        const cold = await openSqliteStore({
+          dataRoot: copy.dataRoot,
+          profile: copy.profile,
           mode: 'readonly',
         });
-        const cursor = (await cold.getMetadata()).lastChangeCursor;
-        expect((await cold.getMetadata()).storeId).toBe(storeId);
-        for (const definitionId of ['planning.write', 'planning.review', 'planning.update'])
-          expect(
-            report.planningExecutions.some(
-              (execution) =>
-                execution.definitionId === definitionId && execution.status === 'succeeded',
-            ),
-          ).toBe(true);
-        for (const original of report.planningExecutions) {
-          const run = report.runs.find((run) => run.id === original.runId)!;
-          expect(run).toBeDefined();
-          expect(original.sessionId).toBe(run.sessionId);
-          const execution = await cold.getExecution(original.id);
-          expect(execution).toMatchObject({
-            id: original.id,
-            originStoreId: storeId,
-            sessionId: run.sessionId,
-            runId: run.id,
-            kind: 'tool',
-            definitionId: original.definitionId,
-            definitionVersion: '1',
-            status: original.status,
-            resultRevision: original.resultRevision,
-            authorization: { dispatched: true },
-          });
-          expect(execution?.result).toEqual(original.result);
-          const actualRun = await cold.getRun(run.id);
-          expect(execution?.rootWorkCommandId).toBe(actualRun?.rootWorkCommandId);
-          expect(execution?.rootWorkSeq).toBe(actualRun?.rootWorkSeq);
-          expect(
-            (
-              await cold.listInteractions({ expectedStoreId: storeId, sessionId: run.sessionId })
-            ).interactions.filter(
-              (card) => card.kind === 'approval' && card.executionId === original.id,
-            ),
-          ).toHaveLength(0);
-        }
-        for (const original of report.management) {
-          const card = (
-            await cold.listInteractions({ expectedStoreId: storeId, sessionId: original.sessionId })
-          ).interactions.find((card) => card.id === original.id)!;
-          expect(card).toMatchObject({
-            kind: 'approval',
-            runId: original.runId,
-            executionId: original.executionId,
-            state: 'answered',
-            acceptedDecisionRevision: '2',
-            originStoreId: storeId,
-            sessionId: original.sessionId,
-            presentationSessionId: original.sessionId,
-          });
-          expect(card.request).toEqual(original.request);
-          expect(card.answer).toEqual({
-            kind: 'approval',
-            decision: 'approve',
-            optionId: 'once',
-          });
-          expect((await cold.getCommand(original.commandId))?.receipt).toMatchObject({
-            outcome: 'answer_saved',
-            interactionId: original.id,
-            cancelled: false,
-          });
-          const execution = await cold.getExecution(original.executionId);
-          expect(execution).toMatchObject({
-            definitionId: original.definitionId,
-            definitionVersion: '1',
-            runId: original.runId,
-            originStoreId: storeId,
-            sessionId: original.sessionId,
-            status:
-              original.sessionId === 'c' && original.definitionId === 'planning.review'
-                ? 'outcome_unknown'
-                : 'succeeded',
-          });
-          if (original.completeHash) {
-            expect(original.completeHash).toBe(original.request.approvalRequestDigest);
-            expect(original.request.policy!.review.reference.scope).toEqual({
-              kind: 'execution',
-              id: original.executionId,
-            });
-            expect(Number(original.request.policy!.review.reference.size)).toBeGreaterThan(32768);
-          }
-        }
-        for (const original of report.cards) {
-          const card = (
-            await cold.listInteractions({ expectedStoreId: storeId, sessionId: original.sessionId })
-          ).interactions.find((card) => card.id === original.id)!;
-          expect(card).toMatchObject({ runId: original.runId, executionId: original.executionId });
-          expect(card.request).toEqual(original.request);
-          if (original.decision === 'revise') expect(card.answer).toMatchObject({ feedback });
-          const reviewExecution = await cold.getExecution(original.executionId);
-          if (original.decision)
-            expect(reviewExecution?.result).toMatchObject({
-              outcome: 'succeeded',
-              details: {
-                decision: original.decision,
-                ...(original.decision === 'revise' ? { feedback } : {}),
-              },
-            });
-          else {
-            expect(original.sessionId).toBe('c');
-            expect(card.state).toBe('cancelled');
-            expect(card.originStoreId).toBe(storeId);
-            expect(card.sessionId).toBe('c');
-            expect(card.answer).toBeNull();
-            expect(card.acceptedDecisionRevision).toBeNull();
-            expect(reviewExecution).toMatchObject({
-              id: original.executionId,
-              sessionId: original.sessionId,
-              originStoreId: storeId,
-              runId: original.runId,
-              definitionId: 'planning.review',
-              status: 'outcome_unknown',
-              result: {
-                outcome: 'outcome_unknown',
-                details: { dispatchCommitted: true, adapterAttempted: true },
-              },
-            });
-            expect((await cold.getRun(original.runId))?.status).toBe('cancelled');
-          }
-          if (original.decision) {
-            expect(card.answer).not.toHaveProperty('mode');
-            expect(card.request).not.toHaveProperty('allowedModes');
-            expect(card.state).toBe('answered');
-            expect(card.answer).toMatchObject({
-              kind: 'plan_review',
-              decision: original.decision,
-            });
-            expect((await cold.getCommand(original.commandId!))?.receipt).toMatchObject({
-              outcome: 'answer_saved',
-              interactionId: original.id,
-              cancelled: false,
-            });
-          }
-          const approval = await cold.getExtensionRecord({
-            sessionId: original.sessionId,
-            extensionId: 'builtin.planning',
-            key: `run/${original.runId}/approval/p-${original.sessionId}/${original.version}`,
-          });
-          if (original.decision === 'approve')
-            expect(approval?.value).toMatchObject({
-              proof: {
-                interactionId: original.id,
-                answer: { kind: 'plan_review', decision: 'approve' },
-              },
-            });
-          else expect(approval).toBeNull();
-          if (original.request.policy) {
-            const metadata = original.request.policy.review;
-            const seal = await cold.getExtensionRecord({
-              sessionId: original.sessionId,
-              extensionId: 'builtin.planning',
-              key: `review.body/${original.executionId}`,
-            });
-            expect(seal?.value).toMatchObject({
-              hash: metadata.hash,
-              reference: metadata.reference,
-              runId: original.runId,
-              originStoreId: storeId,
-              planRecordRevision: metadata.planRecordRevision,
-            });
-            const plan: Json = (await cold.getExtensionRecord({
-              sessionId: original.sessionId,
-              extensionId: 'builtin.planning',
-              key: 'plan/p-a/1',
-            }))!.value;
-            assert.ok(plan !== null && typeof plan === 'object' && !Array.isArray(plan));
-            expect(plan.body).toBe(bodyText);
-            const canonical = (v: Json): string =>
-              v === null || typeof v !== 'object'
-                ? JSON.stringify(v)
-                : Array.isArray(v)
-                  ? `[${v.map(canonical).join(',')}]`
-                  : `{${Object.keys(v)
-                      .sort()
-                      .map((key) => `${JSON.stringify(key)}:${canonical(v[key]!)}`)
-                      .join(',')}}`;
-            const bytes = Buffer.from(canonical(plan));
-            expect(bytes.length).toBeGreaterThan(32768);
-            expect(metadata.reference.size).toBe(String(bytes.length));
-            expect(metadata.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
-          }
-        }
-        for (const run of report.runs) {
-          expect((await cold.getRun(run.id))?.status).toBe(run.status);
-          const command = await cold.getCommand(run.commandId);
-          expect(command?.request).toMatchObject({
-            content: planTask(run.sessionId),
-            extensionInputs: [
-              { extensionId: 'builtin.planning', definitionVersion: '1', input: { mode: 'plan' } },
-            ],
-          });
-          const request = command!.request as { kind: string; afterRunId: string };
-          expect(request.kind).toBe(run.sessionId === 'b' ? 'input.follow_up' : 'run.start');
-          if (request.kind === 'input.follow_up') {
-            expect(request.afterRunId).not.toBe(run.id);
-            expect((await cold.getRun(request.afterRunId))?.status).toBe('completed');
-          }
-          const executions = (await cold.listExecutions(run.sessionId)).filter(
-            (e) => e.runId === run.id,
-          );
-          const effects = executions.filter(
-            (e) => e.definitionId === 'files.write' && e.status === 'succeeded',
-          );
-          if (['a', 'b'].includes(run.sessionId)) {
-            expect(effects).toHaveLength(1);
-            expect(effects[0]).toMatchObject({
+        try {
+          const cursor = (await cold.getMetadata()).lastChangeCursor;
+          expect((await cold.getMetadata()).storeId).toBe(storeId);
+          for (const definitionId of ['planning.write', 'planning.review', 'planning.update'])
+            expect(
+              report.planningExecutions.some(
+                (execution) =>
+                  execution.definitionId === definitionId && execution.status === 'succeeded',
+              ),
+            ).toBe(true);
+          for (const original of report.planningExecutions) {
+            const run = report.runs.find((run) => run.id === original.runId)!;
+            expect(run).toBeDefined();
+            expect(original.sessionId).toBe(run.sessionId);
+            const execution = await cold.getExecution(original.id);
+            expect(execution).toMatchObject({
+              id: original.id,
               originStoreId: storeId,
               sessionId: run.sessionId,
               runId: run.id,
               kind: 'tool',
-              definitionVersion: '3',
-              input: {
-                path: `effect-${run.sessionId}.txt`,
-                content: `approved ${run.sessionId} exact effect\n雪🙂`,
-              },
+              definitionId: original.definitionId,
+              definitionVersion: '1',
+              status: original.status,
+              resultRevision: original.resultRevision,
               authorization: { dispatched: true },
             });
-            expect(effects[0]!.authorization?.check).toBeUndefined();
-            expect(readFileSync(join(workspace, `effect-${run.sessionId}.txt`), 'utf8')).toBe(
-              `approved ${run.sessionId} exact effect\n雪🙂`,
-            );
-            const approvals = (
-              await cold.listInteractions({ expectedStoreId: storeId, sessionId: run.sessionId })
-            ).interactions.filter(
-              (card) => card.kind === 'approval' && card.executionId === effects[0]!.id,
-            );
-            expect(approvals).toHaveLength(0);
-            expect(effects[0]!.authorization?.human).toBeUndefined();
+            expect(execution?.result).toEqual(original.result);
+            const actualRun = await cold.getRun(run.id);
+            expect(execution?.rootWorkCommandId).toBe(actualRun?.rootWorkCommandId);
+            expect(execution?.rootWorkSeq).toBe(actualRun?.rootWorkSeq);
             expect(
               (
-                await cold.getExtensionRecord({
-                  sessionId: run.sessionId,
-                  extensionId: 'builtin.planning',
-                  key: `progress/p-${run.sessionId}/${run.sessionId === 'a' ? 2 : 1}`,
-                })
-              )?.value,
-            ).toMatchObject({
-              completePlan: true,
-              runId: run.id,
-              steps: { write: { status: 'completed' } },
+                await cold.listInteractions({ expectedStoreId: storeId, sessionId: run.sessionId })
+              ).interactions.filter(
+                (card) => card.kind === 'approval' && card.executionId === original.id,
+              ),
+            ).toHaveLength(0);
+          }
+          for (const original of report.management) {
+            const card = (
+              await cold.listInteractions({
+                expectedStoreId: storeId,
+                sessionId: original.sessionId,
+              })
+            ).interactions.find((card) => card.id === original.id)!;
+            expect(card).toMatchObject({
+              kind: 'approval',
+              runId: original.runId,
+              executionId: original.executionId,
+              state: 'answered',
+              acceptedDecisionRevision: '2',
+              originStoreId: storeId,
+              sessionId: original.sessionId,
+              presentationSessionId: original.sessionId,
             });
-          } else expect(effects).toHaveLength(0);
+            expect(card.request).toEqual(original.request);
+            expect(card.answer).toEqual({
+              kind: 'approval',
+              decision: 'approve',
+              optionId: 'once',
+            });
+            expect((await cold.getCommand(original.commandId))?.receipt).toMatchObject({
+              outcome: 'answer_saved',
+              interactionId: original.id,
+              cancelled: false,
+            });
+            const execution = await cold.getExecution(original.executionId);
+            expect(execution).toMatchObject({
+              definitionId: original.definitionId,
+              definitionVersion: '1',
+              runId: original.runId,
+              originStoreId: storeId,
+              sessionId: original.sessionId,
+              status:
+                original.sessionId === 'c' && original.definitionId === 'planning.review'
+                  ? 'cancelled'
+                  : 'succeeded',
+            });
+            if (original.completeHash) {
+              expect(original.completeHash).toBe(original.request.approvalRequestDigest);
+              expect(original.request.policy!.review.reference.scope).toEqual({
+                kind: 'execution',
+                id: original.executionId,
+              });
+              expect(Number(original.request.policy!.review.reference.size)).toBeGreaterThan(32768);
+            }
+          }
+          for (const original of report.cards) {
+            const card = (
+              await cold.listInteractions({
+                expectedStoreId: storeId,
+                sessionId: original.sessionId,
+              })
+            ).interactions.find((card) => card.id === original.id)!;
+            expect(card).toMatchObject({
+              runId: original.runId,
+              executionId: original.executionId,
+            });
+            expect(card.request).toEqual(original.request);
+            if (original.decision === 'revise') expect(card.answer).toMatchObject({ feedback });
+            const reviewExecution = await cold.getExecution(original.executionId);
+            if (original.decision)
+              expect(reviewExecution?.result).toMatchObject({
+                outcome: 'succeeded',
+                details: {
+                  decision: original.decision,
+                  ...(original.decision === 'revise' ? { feedback } : {}),
+                },
+              });
+            else {
+              expect(original.sessionId).toBe('c');
+              expect(card.state).toBe('cancelled');
+              expect(card.originStoreId).toBe(storeId);
+              expect(card.sessionId).toBe('c');
+              expect(card.answer).toBeNull();
+              expect(card.acceptedDecisionRevision).toBeNull();
+              expect(reviewExecution).toMatchObject({
+                id: original.executionId,
+                sessionId: original.sessionId,
+                originStoreId: storeId,
+                runId: original.runId,
+                definitionId: 'planning.review',
+                status: 'cancelled',
+                result: {
+                  outcome: 'cancelled',
+                  content: 'cancel_requested',
+                },
+              });
+              expect((await cold.getRun(original.runId))?.status).toBe('cancelled');
+            }
+            if (original.decision) {
+              expect(card.answer).not.toHaveProperty('mode');
+              expect(card.request).not.toHaveProperty('allowedModes');
+              expect(card.state).toBe('answered');
+              expect(card.answer).toMatchObject({
+                kind: 'plan_review',
+                decision: original.decision,
+              });
+              expect((await cold.getCommand(original.commandId!))?.receipt).toMatchObject({
+                outcome: 'answer_saved',
+                interactionId: original.id,
+                cancelled: false,
+              });
+            }
+            const approval = await cold.getExtensionRecord({
+              sessionId: original.sessionId,
+              extensionId: 'builtin.planning',
+              key: `run/${original.runId}/approval/p-${original.sessionId}/${original.version}`,
+            });
+            if (original.decision === 'approve')
+              expect(approval?.value).toMatchObject({
+                proof: {
+                  interactionId: original.id,
+                  answer: { kind: 'plan_review', decision: 'approve' },
+                },
+              });
+            else expect(approval).toBeNull();
+            if (original.request.policy) {
+              const metadata = original.request.policy.review;
+              const seal = await cold.getExtensionRecord({
+                sessionId: original.sessionId,
+                extensionId: 'builtin.planning',
+                key: `review.body/${original.executionId}`,
+              });
+              expect(seal?.value).toMatchObject({
+                hash: metadata.hash,
+                reference: metadata.reference,
+                runId: original.runId,
+                originStoreId: storeId,
+                planRecordRevision: metadata.planRecordRevision,
+              });
+              const plan: Json = (await cold.getExtensionRecord({
+                sessionId: original.sessionId,
+                extensionId: 'builtin.planning',
+                key: 'plan/p-a/1',
+              }))!.value;
+              assert.ok(plan !== null && typeof plan === 'object' && !Array.isArray(plan));
+              expect(plan.body).toBe(bodyText);
+              const canonical = (v: Json): string =>
+                v === null || typeof v !== 'object'
+                  ? JSON.stringify(v)
+                  : Array.isArray(v)
+                    ? `[${v.map(canonical).join(',')}]`
+                    : `{${Object.keys(v)
+                        .sort()
+                        .map((key) => `${JSON.stringify(key)}:${canonical(v[key]!)}`)
+                        .join(',')}}`;
+              const bytes = Buffer.from(canonical(plan));
+              expect(bytes.length).toBeGreaterThan(32768);
+              expect(metadata.reference.size).toBe(String(bytes.length));
+              expect(metadata.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
+            }
+          }
+          for (const run of report.runs) {
+            expect((await cold.getRun(run.id))?.status).toBe(run.status);
+            const command = await cold.getCommand(run.commandId);
+            expect(command?.request).toMatchObject({
+              content: planTask(run.sessionId),
+              extensionInputs: [
+                {
+                  extensionId: 'builtin.planning',
+                  definitionVersion: '1',
+                  input: { mode: 'plan' },
+                },
+              ],
+            });
+            const request = command!.request as { kind: string; afterRunId: string };
+            expect(request.kind).toBe(run.sessionId === 'b' ? 'input.follow_up' : 'run.start');
+            if (request.kind === 'input.follow_up') {
+              expect(request.afterRunId).not.toBe(run.id);
+              expect((await cold.getRun(request.afterRunId))?.status).toBe('completed');
+            }
+            const executions = (await cold.listExecutions(run.sessionId)).filter(
+              (e) => e.runId === run.id,
+            );
+            const effects = executions.filter(
+              (e) => e.definitionId === 'files.write' && e.status === 'succeeded',
+            );
+            if (['a', 'b'].includes(run.sessionId)) {
+              expect(effects).toHaveLength(1);
+              expect(effects[0]).toMatchObject({
+                originStoreId: storeId,
+                sessionId: run.sessionId,
+                runId: run.id,
+                kind: 'tool',
+                definitionVersion: '3',
+                input: {
+                  path: `effect-${run.sessionId}.txt`,
+                  content: `approved ${run.sessionId} exact effect\n雪🙂`,
+                },
+                authorization: { dispatched: true },
+              });
+              expect(effects[0]!.authorization?.check?.decision).toBe('approve_once');
+              expect(authorizationReviews).toContainEqual({
+                sessionId: run.sessionId,
+                executionId: effects[0]!.id,
+                runId: run.id,
+              });
+              expect(readFileSync(join(workspace, `effect-${run.sessionId}.txt`), 'utf8')).toBe(
+                `approved ${run.sessionId} exact effect\n雪🙂`,
+              );
+              const approvals = (
+                await cold.listInteractions({ expectedStoreId: storeId, sessionId: run.sessionId })
+              ).interactions.filter(
+                (card) => card.kind === 'approval' && card.executionId === effects[0]!.id,
+              );
+              expect(approvals).toHaveLength(0);
+              expect(effects[0]!.authorization?.human).toBeUndefined();
+              expect(
+                (
+                  await cold.getExtensionRecord({
+                    sessionId: run.sessionId,
+                    extensionId: 'builtin.planning',
+                    key: `progress/p-${run.sessionId}/${run.sessionId === 'a' ? 2 : 1}`,
+                  })
+                )?.value,
+              ).toMatchObject({
+                completePlan: true,
+                runId: run.id,
+                steps: { write: { status: 'completed' } },
+              });
+            } else expect(effects).toHaveLength(0);
+          }
+          expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
+        } finally {
+          await cold.close();
         }
-        expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
-      } finally {
-        await cold?.close();
-        for (const lease of leases.reverse()) lease.release();
-      }
+      };
+      await withStoppedNativeStore(profile, verifyCold);
       expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
     } finally {
       if (driver && driver.exitCode === null) {

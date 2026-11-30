@@ -13,21 +13,20 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import { modelIdentifier } from '../../../../packages/agent/src/model-identifier';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { cleanupOwnedNativeCandidate } from '../owned-native-cleanup.fixture';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'source-free Native child wake-up messages, active intake without bubbles, Session grants and cold zero replay',
   async () => {
@@ -52,24 +51,30 @@ test.skipIf(process.platform !== 'darwin')(
     let heldActiveResult: (() => void) | undefined;
     let gatedChecks = 0,
       titleCalls = 0;
+    let fileReview: { executionId: string; sessionId: string; runId: string } | undefined;
     const bodies: {
-      messages: { role: string; content: unknown }[];
+      messages: { role: string; content: unknown; tool_call_id?: string }[];
       tools?: { function: { name: string } }[];
     }[] = [];
+    const childTargets = new Map<string, string>();
     let agentId = '',
       provider: ReturnType<typeof Bun.serve> | undefined,
       driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     let completed = false;
     try {
       if (!reuseCandidate) {
-        const { buildTerminalBundle } = await import(
+        const { buildTerminalBundle, installedElectronDist } = await import(
           resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
         );
-        const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+        const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+        const terminal = await buildTerminalBundle({
+          destination: join(root, 'terminal-build'),
+          electronDist,
+        });
         const built = await buildNativeCandidate({
           testDiagnostics: true,
           terminalRoot: terminal.root,
-          electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+          electronDist,
           outdir: join(root, 'source'),
         });
         renameSync(join(root, 'source'), moved);
@@ -78,14 +83,14 @@ test.skipIf(process.platform !== 'darwin')(
         expect(bundle.digest).toBe(built.digest);
       }
       const bundle = verifyNativeRuntimeBundle(moved);
+      expect(bundle.terminal.manifest.electronRuntime).toBeDefined();
+      expect(bundle.terminal.manifest.sqlite.driver).toBe('sqlite3');
       leases.push(
         acquireArtifactAccess({ root: moved, mode: 'shared' }),
         acquireArtifactAccess({ root: bundle.terminal.root, mode: 'shared' }),
       );
-      initializeSqliteEngine({
-        root: join(bundle.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: bundle.terminal.manifest.sqlite.manifestSha256,
-      });
+      // Bun seeds and inspects the store with its test engine. The packaged
+      // Electron Service initializes the verified Node SQLite asset on launch.
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -110,6 +115,7 @@ test.skipIf(process.platform !== 'darwin')(
       const markers = [
         'NATIVE_COLLAB_START',
         'Follow up: NATIVE_COLLAB_FOLLOW',
+        'Stop the original CHILD_B work',
         'NATIVE_COLLAB_ACTIVE',
         'CHILD_A',
         'CHILD_B',
@@ -118,11 +124,7 @@ test.skipIf(process.platform !== 'darwin')(
       ];
       function marker(content: unknown): string | undefined {
         if (typeof content !== 'string') return undefined;
-        // Human Composer input is serialized Markdown; tool-authored child
-        // prompts retain their exact original content without editor conversion.
-        const human = markers.slice(0, 3).find((task) => task.replaceAll('_', '\\_') === content);
-        if (human) return human;
-        if (markers.slice(3).includes(content)) return content;
+        if (markers.includes(content)) return content;
         try {
           const value = JSON.parse(content);
           return typeof value?.content === 'string' && markers.includes(value.content)
@@ -229,7 +231,7 @@ test.skipIf(process.platform !== 'darwin')(
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
               const value = JSON.parse(message.content);
-              return value?.purpose === 'shell_risk' ? [value] : [];
+              return ['shell_risk', 'authorization_check'].includes(value?.purpose) ? [value] : [];
             } catch {
               return [];
             }
@@ -249,22 +251,70 @@ test.skipIf(process.platform !== 'darwin')(
           } else if (reviews.length) {
             assert.equal(reviews.length, 1);
             assert.deepEqual(body.tools ?? [], []);
-            assert.equal(reviews[0].operation.definitionId, 'shell.execute');
-            assert.equal(reviews[0].operation.definitionVersion, '1');
-            assert.equal(typeof reviews[0].operation.input.command, 'string');
-            // The independent risk frame deliberately omits execution identity/context.
-            assert.equal(Object.hasOwn(reviews[0], 'target'), false);
-            if (gatedChecks++ < 2)
-              await new Promise<void>((release) =>
-                heldChecks.set(`risk-request-${gatedChecks}`, release),
+            const [review] = reviews;
+            if (review.purpose === 'shell_risk') {
+              assert.equal(review.operation.definitionId, 'shell.execute');
+              assert.equal(review.operation.definitionVersion, '1');
+              assert.equal(typeof review.operation.input.command, 'string');
+              // The independent risk frame deliberately omits execution identity/context.
+              assert.equal(Object.hasOwn(review, 'target'), false);
+              if (gatedChecks++ < 2)
+                await new Promise<void>((release) =>
+                  heldChecks.set(`risk-request-${gatedChecks}`, release),
+                );
+              delta = {
+                content: JSON.stringify({
+                  risk: 'high',
+                  reason:
+                    'This fixture classifies the exact Shell write as requiring a human decision.',
+                }),
+              };
+            } else {
+              const { executionId, sessionId, runId, definitionId, definitionVersion, input } =
+                review.target;
+              assert.equal(fileReview, undefined);
+              assert.equal(definitionId, 'files.write');
+              assert.equal(definitionVersion, '3');
+              assert.deepEqual(input, {
+                path: 'child-a-follow.txt',
+                content: 'A follow-up approved\n',
+              });
+              assert.equal(sessionId, agentId);
+              assert.equal(review.policy.appliesToExecutionId, executionId);
+              assert.equal(review.requireApproval, false);
+              assert.equal(review.authorizationContext.availability, 'available');
+              assert.deepEqual(review.authorizationContext.actor, {
+                participant: 'child',
+                parentSessionId: 'collaboration',
+                rootSessionId: 'collaboration',
+                sessionId,
+                runId,
+              });
+              assert.deepEqual(
+                review.authorizationContext.taskInputs.map(
+                  ({ source, sessionId, content }: Record<string, unknown>) => ({
+                    source,
+                    sessionId,
+                    content,
+                  }),
+                ),
+                [
+                  {
+                    source: 'user',
+                    sessionId: 'collaboration',
+                    content: 'Follow up: NATIVE_COLLAB_FOLLOW',
+                  },
+                  { source: 'delegation', sessionId, content: 'CHILD_A_FOLLOWUP' },
+                ],
               );
-            delta = {
-              content: JSON.stringify({
-                risk: 'high',
-                reason:
-                  'This fixture classifies the exact Shell write as requiring a human decision.',
-              }),
-            };
+              fileReview = { executionId, sessionId, runId };
+              delta = {
+                content: JSON.stringify({
+                  decision: 'approve_once',
+                  reason: 'The delegated follow-up authorizes this exact workspace file write.',
+                }),
+              };
+            }
           } else {
             let index = -1,
               task: string | undefined;
@@ -280,6 +330,17 @@ test.skipIf(process.platform !== 'darwin')(
             const tools = body.messages
               .slice(index + 1)
               .filter((message) => message.role === 'tool').length;
+            for (const callId of ['spawn-0', 'spawn-1']) {
+              const message = body.messages.find(
+                (message) => message.role === 'tool' && message.tool_call_id === callId,
+              );
+              if (typeof message?.content !== 'string') continue;
+              const receipt = JSON.parse(message.content);
+              assert.equal(receipt.accepted, true);
+              assert.match(receipt.target, /^a[1-9][0-9]*$/);
+              assert.equal(childTargets.get(callId) ?? receipt.target, receipt.target);
+              childTargets.set(callId, receipt.target);
+            }
             const call = (name: string, args: unknown, id: string) => ({
               index: 0,
               id,
@@ -290,31 +351,45 @@ test.skipIf(process.platform !== 'darwin')(
               assert.ok(body.tools?.some((tool) => tool.function.name === 'spawn_agent'));
               delta = {
                 tool_calls: ['CHILD_A', 'CHILD_B'].map((prompt, index) => ({
-                  ...call('spawn_agent', { prompt, task_name: prompt }, `spawn-${index}`),
+                  ...call('spawn_agent', { message: prompt, task_name: prompt }, `spawn-${index}`),
                   index,
                 })),
               };
               reason = 'tool_calls';
             } else if (task === 'Follow up: NATIVE_COLLAB_FOLLOW' && tools === 0) {
               assert.notEqual(agentId, '');
+              const childATarget = childTargets.get('spawn-0');
+              assert.ok(childATarget);
               assert.ok(body.tools?.some((tool) => tool.function.name === 'follow_up_agent'));
               delta = {
                 tool_calls: [
                   call(
                     'follow_up_agent',
-                    { agent_id: agentId, content: 'CHILD_A_FOLLOWUP' },
+                    { target: childATarget, message: 'CHILD_A_FOLLOWUP' },
                     'follow-exact-A',
                   ),
                 ],
               };
               reason = 'tool_calls';
+            } else if (task === 'Stop the original CHILD_B work' && tools === 0) {
+              const childBTarget = childTargets.get('spawn-1');
+              assert.ok(childBTarget);
+              assert.ok(body.tools?.some((tool) => tool.function.name === 'interrupt_agent'));
+              delta = {
+                tool_calls: [
+                  call('interrupt_agent', { target: childBTarget }, 'interrupt-original-B'),
+                ],
+              };
+              reason = 'tool_calls';
             } else if (task === 'NATIVE_COLLAB_ACTIVE' && tools === 0) {
               assert.notEqual(agentId, '');
+              const childATarget = childTargets.get('spawn-0');
+              assert.ok(childATarget);
               delta = {
                 tool_calls: [
                   call(
                     'follow_up_agent',
-                    { agent_id: agentId, content: 'CHILD_A_ACTIVE' },
+                    { target: childATarget, message: 'CHILD_A_ACTIVE' },
                     'follow-A-during-parent-turn',
                   ),
                 ],
@@ -325,7 +400,7 @@ test.skipIf(process.platform !== 'darwin')(
                 heldActiveParent = release;
               });
               delta = {
-                tool_calls: [call('wait_agent_events', { wait_ms: 0 }, 'active-parent-events')],
+                tool_calls: [call('wait_agent', { timeout_ms: 0 }, 'active-parent-events')],
               };
               reason = 'tool_calls';
             } else if ((task === 'CHILD_A' && tools < 2) || (task === 'CHILD_B' && tools === 0)) {
@@ -333,9 +408,9 @@ test.skipIf(process.platform !== 'darwin')(
               delta = {
                 tool_calls: [
                   call(
-                    'shell_execute',
+                    'exec_command',
                     {
-                      command: `printf 'A original approved\\n' > child-a.txt; printf 'approved\\n' >> session-command.txt`,
+                      cmd: `printf 'A original approved\\n' > child-a.txt; printf 'approved\\n' >> session-command.txt`,
                       filesystem: 'full_access',
                       network: 'none',
                     },
@@ -360,10 +435,40 @@ test.skipIf(process.platform !== 'darwin')(
                 await new Promise<void>((release) => held.set(task!, release));
               if (task === 'CHILD_A_ACTIVE')
                 await new Promise<void>((release) => held.set(task!, release));
-              if (task === 'NATIVE_COLLAB_ACTIVE')
+              if (task === 'NATIVE_COLLAB_ACTIVE') {
+                const follow = body.messages.find(
+                  (message) =>
+                    message.role === 'tool' &&
+                    message.tool_call_id === 'follow-A-during-parent-turn',
+                );
+                const observation = body.messages.find(
+                  (message) =>
+                    message.role === 'tool' && message.tool_call_id === 'active-parent-events',
+                );
+                assert.ok(typeof follow?.content === 'string');
+                assert.ok(typeof observation?.content === 'string');
+                const dispatch = JSON.parse(follow.content);
+                const report = JSON.parse(observation.content) as {
+                  reason: string;
+                  events: { dispatch_id: string; kind: string; outcome: string }[];
+                };
+                assert.equal(dispatch.accepted, true);
+                assert.equal(typeof dispatch.dispatch_id, 'string');
+                assert.equal(report.reason, 'events');
+                assert.ok(
+                  Array.isArray(report.events) &&
+                    report.events.some(
+                      (event) =>
+                        event.dispatch_id === dispatch.dispatch_id &&
+                        event.kind === 'completed' &&
+                        event.outcome === 'succeeded',
+                    ),
+                  'wait_agent reports completion of the exact accepted dispatch',
+                );
                 await new Promise<void>((release) => {
                   heldActiveResult = release;
                 });
+              }
               const ordinal = (completions.get(task!) ?? 0) + 1;
               completions.set(task!, ordinal);
               if (task === 'NATIVE_COLLAB_START' && ordinal === 2) {
@@ -442,6 +547,15 @@ test.skipIf(process.platform !== 'darwin')(
           .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
           ),
       );
       expect(
@@ -465,6 +579,8 @@ test.skipIf(process.platform !== 'darwin')(
           provider.url.href.replace(/\/$/, ''),
           storeId!,
           resolve(import.meta.dir, '../../package.json'),
+          join(bundle.root, bundle.manifest.entries.electron),
+          join(bundle.terminal.root, bundle.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -531,220 +647,280 @@ test.skipIf(process.platform !== 'darwin')(
       expect(readFileSync(join(workspace, 'child-a-follow.txt'), 'utf8')).toBe(
         'A follow-up approved\n',
       );
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      try {
-        const first = await cold.getExecution(report.a),
-          second = await cold.getExecution(report.next),
-          stopped = await cold.getExecution(report.b);
-        expect(first!.childSessionId).toBe(report.agentId);
-        expect(second!.childSessionId).toBe(report.agentId);
-        expect(stopped!.cancelRequestedAt).not.toBeNull();
-        expect(stopped!.status).toBe('cancelled');
-        expect(first!.cancelRequestedAt).toBeNull();
-        expect(second!.cancelRequestedAt).toBeNull();
-        const active = (await cold.getExecution(report.active.executionId))!;
-        expect(active.resultAcceptance).toMatchObject({
-          runId: report.active.parentRunId,
-          sourceId: report.active.sourceId,
+      await withStoppedNativeStore(profile, async (copy) => {
+        const cold = await openSqliteStore({
+          dataRoot: copy.dataRoot,
+          profile: copy.profile,
+          mode: 'readonly',
         });
-        expect((await cold.getRun(report.active.parentRunId))!.status).toBe('completed');
-        const snapshotDB = new Database(profile.databasePath, { readonly: true });
         try {
-          expect(snapshotDB.query('SELECT count(*) AS n FROM session').get()).toEqual({ n: 3 });
-        } finally {
-          snapshotDB.close();
-        }
-        expect(await cold.listSessions()).toHaveLength(1);
-        const childView = await cold.getView(report.agentId);
-        const originalShells = childView.executions.filter(
-          (row) =>
-            row.kind === 'tool' &&
-            row.definitionId === 'shell.execute' &&
-            row.runId === report.oldRun,
-        );
-        expect(originalShells).toHaveLength(2);
-        expect(originalShells.some((row) => row.id === report.approvedShellToolId)).toBe(true);
-        for (const tool of originalShells) {
-          expect(tool.status).toBe('succeeded');
-          expect(tool.authorization?.dispatched).toBe(true);
-          const input = tool.input as { command: string; filesystem: string; network: string };
-          expect(input).toEqual({
-            command:
-              "printf 'A original approved\\n' > child-a.txt; printf 'approved\\n' >> session-command.txt",
-            filesystem: 'full_access',
-            network: 'none',
+          const first = await cold.getExecution(report.a),
+            second = await cold.getExecution(report.next),
+            stopped = await cold.getExecution(report.b);
+          expect(first!.childSessionId).toBe(report.agentId);
+          expect(second!.childSessionId).toBe(report.agentId);
+          expect(stopped!.cancelRequestedAt).not.toBeNull();
+          expect(stopped!.status).toBe('cancelled');
+          expect(first!.cancelRequestedAt).toBeNull();
+          expect(second!.cancelRequestedAt).toBeNull();
+          const active = (await cold.getExecution(report.active.executionId))!;
+          expect(active.resultAcceptance).toMatchObject({
+            runId: report.active.parentRunId,
+            sourceId: report.active.sourceId,
           });
-          const jobs = childView.executions.filter(
-            (row) => row.kind === 'job' && row.parentExecutionId === tool.id,
+          expect((await cold.getRun(report.active.parentRunId))!.status).toBe('completed');
+          const snapshotDB = new Database(copy.databasePath, { readonly: true });
+          try {
+            expect(snapshotDB.query('SELECT count(*) AS n FROM session').get()).toEqual({ n: 3 });
+          } finally {
+            snapshotDB.close();
+          }
+          expect(await cold.listSessions()).toHaveLength(1);
+          const childView = await cold.getView(report.agentId);
+          const originalShells = childView.executions.filter(
+            (row) =>
+              row.kind === 'tool' &&
+              row.definitionId === 'shell.execute' &&
+              row.runId === report.oldRun,
           );
-          expect(jobs).toHaveLength(1);
-          const job = jobs[0]!;
-          expect(job).toMatchObject({
-            definitionId: 'shell.command',
-            definitionVersion: '1',
+          expect(originalShells).toHaveLength(2);
+          expect(originalShells.some((row) => row.id === report.approvedShellToolId)).toBe(true);
+          for (const tool of originalShells) {
+            expect(tool.status).toBe('succeeded');
+            expect(tool.authorization?.dispatched).toBe(true);
+            const input = tool.input as { command: string; filesystem: string; network: string };
+            expect(input).toEqual({
+              command:
+                "printf 'A original approved\\n' > child-a.txt; printf 'approved\\n' >> session-command.txt",
+              filesystem: 'full_access',
+              network: 'none',
+            });
+            const jobs = childView.executions.filter(
+              (row) => row.kind === 'job' && row.parentExecutionId === tool.id,
+            );
+            expect(jobs).toHaveLength(1);
+            const job = jobs[0]!;
+            expect(job).toMatchObject({
+              definitionId: 'shell.command',
+              definitionVersion: '1',
+              status: 'succeeded',
+              sessionId: report.agentId,
+              // Jobs are runless and bind to the original Run through their exact parent Tool.
+              runId: null,
+              rootWorkCommandId: tool.rootWorkCommandId,
+              rootWorkSeq: tool.rootWorkSeq,
+              cancelWithParent: true,
+              originStoreId: storeId,
+              cancelRequestedAt: null,
+            });
+            expect(job.input).toEqual({
+              command: input.command,
+              permissions: { filesystem: input.filesystem, network: input.network },
+            });
+            expect(job.authorization).toMatchObject({
+              dispatched: true,
+              policy: {
+                reason: 'parent_review',
+                sourceExecutionId: tool.id,
+                requestedScope: { filesystem: 'full_access', network: 'none' },
+                effectiveScope: { filesystem: 'full_access', network: 'none' },
+              },
+            });
+            expect(job.authorization?.check).toBeUndefined();
+            expect(job.authorization?.human).toBeUndefined();
+            const result = (
+              tool.result as {
+                details: {
+                  execution: { id: string };
+                  ref: object;
+                  session_id: number;
+                  execution_id: string;
+                };
+              }
+            ).details;
+            expect(result.execution.id).toBe(job.id);
+            expect(result.ref).toMatchObject({
+              executionId: job.id,
+              commandId: job.originCommandId,
+              originStoreId: storeId,
+              sessionId: report.agentId,
+              extensionId: 'builtin.shell',
+            });
+            expect(Number.isSafeInteger(result.session_id)).toBe(true);
+            expect(result.session_id).toBeGreaterThan(0);
+            expect(result.execution_id).toBe(tool.id);
+          }
+          expect(
+            childView.executions.find((row) => row.id === report.approvedShellToolId)?.authorization
+              ?.human,
+          ).toMatchObject({
+            accepted: true,
+            decision: 'approve',
+            optionId: report.approvedOptionId,
+            optionKind: 'scope',
+          });
+          const followFiles = childView.executions.filter(
+            (row) => row.runId === report.nextRun && row.kind === 'tool',
+          );
+          expect(followFiles).toHaveLength(1);
+          expect(followFiles[0]).toMatchObject({
+            definitionId: 'files.write',
+            definitionVersion: '3',
             status: 'succeeded',
             sessionId: report.agentId,
-            // Jobs are runless and bind to the original Run through their exact parent Tool.
+            parentExecutionId: report.next,
+            input: { path: 'child-a-follow.txt', content: 'A follow-up approved\n' },
+            authorization: { dispatched: true },
+          });
+          expect(followFiles[0]!.authorization?.policy).toBeUndefined();
+          expect(fileReview).toEqual({
+            executionId: followFiles[0]!.id,
+            sessionId: report.agentId,
+            runId: report.nextRun,
+          });
+          const review = followFiles[0]!.authorization?.check;
+          expect(review).toMatchObject({
+            decision: 'approve_once',
+            status: 'succeeded',
+            requireApproval: false,
+          });
+          expect(await cold.getExecution(review!.executionId)).toMatchObject({
+            kind: 'model',
             runId: null,
-            rootWorkCommandId: tool.rootWorkCommandId,
-            rootWorkSeq: tool.rootWorkSeq,
-            cancelWithParent: true,
-            originStoreId: storeId,
-            cancelRequestedAt: null,
+            status: 'succeeded',
+            sessionId: report.agentId,
+            parentExecutionId: followFiles[0]!.id,
           });
-          expect(job.input).toEqual({
-            command: input.command,
-            permissions: { filesystem: input.filesystem, network: input.network },
-          });
-          expect(job.authorization).toMatchObject({
-            dispatched: true,
-            policy: {
-              reason: 'parent_review',
-              sourceExecutionId: tool.id,
-              requestedScope: { filesystem: 'full_access', network: 'none' },
-              effectiveScope: { filesystem: 'full_access', network: 'none' },
+          expect(followFiles[0]!.authorization?.human).toBeUndefined();
+          expect(
+            childView.messages.some(
+              (message) =>
+                message.runId === report.nextRun &&
+                message.role === 'assistant' &&
+                message.content === 'CHILD_A_FOLLOWUP_DONE_1',
+            ),
+          ).toBe(true);
+          const rootView = await cold.getView('collaboration');
+          const wait = rootView.executions.find(
+            (execution) =>
+              execution.runId === report.active.parentRunId &&
+              execution.callId === 'active-parent-events',
+          );
+          expect(wait).toMatchObject({
+            kind: 'tool',
+            definitionId: 'task.events',
+            status: 'succeeded',
+            result: {
+              details: {
+                reason: 'events',
+                events: expect.arrayContaining([
+                  expect.objectContaining({
+                    agent_id: report.agentId,
+                    work_ref: `aw_${modelIdentifier(active.id)}`,
+                    kind: 'completed',
+                    outcome: 'succeeded',
+                  }),
+                ]),
+              },
             },
           });
-          expect(job.authorization?.check).toBeUndefined();
-          expect(job.authorization?.human).toBeUndefined();
-          const result = JSON.parse((tool.result as { content: string }).content);
-          expect(result.execution.id).toBe(job.id);
-          expect(result.ref).toMatchObject({
-            executionId: job.id,
-            commandId: job.originCommandId,
-            originStoreId: storeId,
-            sessionId: report.agentId,
-            extensionId: 'builtin.shell',
-          });
-          expect(result.shell_id).toBeString();
-          expect(result.shell_id).not.toBe('');
-          expect(result.shell_id).toBe(result.ref.key);
-        }
-        expect(
-          childView.executions.find((row) => row.id === report.approvedShellToolId)?.authorization
-            ?.human,
-        ).toMatchObject({
-          accepted: true,
-          decision: 'approve',
-          optionId: report.approvedOptionId,
-          optionKind: 'scope',
-        });
-        const followFiles = childView.executions.filter(
-          (row) => row.runId === report.nextRun && row.kind === 'tool',
-        );
-        expect(followFiles).toHaveLength(1);
-        expect(followFiles[0]).toMatchObject({
-          definitionId: 'files.write',
-          definitionVersion: '3',
-          status: 'succeeded',
-          sessionId: report.agentId,
-          parentExecutionId: report.next,
-          input: { path: 'child-a-follow.txt', content: 'A follow-up approved\n' },
-          authorization: { dispatched: true },
-        });
-        expect(followFiles[0]!.authorization?.policy).toBeUndefined();
-        expect(followFiles[0]!.authorization?.check).toBeUndefined();
-        expect(followFiles[0]!.authorization?.human).toBeUndefined();
-        expect(
-          childView.messages.some(
-            (message) =>
-              message.runId === report.nextRun &&
-              message.role === 'assistant' &&
-              message.content === 'CHILD_A_FOLLOWUP_DONE_1',
-          ),
-        ).toBe(true);
-        const rootView = await cold.getView('collaboration');
-        const resultMessages = rootView.messages.filter((message) => message.agentResult);
-        expect(
-          resultMessages.map((message) => ({
-            id: message.id,
-            executionId: message.agentResult!.executionId,
-            content: message.content,
-          })),
-        ).toEqual(report.resultMessages);
-        expect(resultMessages.map((message) => message.agentResult!.childSessionId)).toEqual([
-          report.agentId,
-          report.agentId,
-        ]);
-        expect(resultMessages.map((message) => message.agentResult!.childRunId)).toEqual([
-          report.oldRun,
-          report.nextRun,
-        ]);
-        const lastCursor = (await cold.getMetadata()).lastChangeCursor;
-        expect(await cold.listMessages('collaboration')).toEqual(rootView.messages);
-        expect((await cold.getMetadata()).lastChangeCursor).toBe(lastCursor);
-        const stoppedChild = await cold.getView(stopped!.childSessionId!);
-        const blockedShells = stoppedChild.executions.filter(
-          (row) => row.kind === 'tool' && row.definitionId === 'shell.execute',
-        );
-        expect(blockedShells).toHaveLength(1);
-        expect(blockedShells[0]!.status).toBe('cancelled');
-        expect(blockedShells[0]!.authorization?.dispatched).toBe(false);
-        expect(
-          stoppedChild.executions.filter(
-            (row) => row.kind === 'job' && row.parentExecutionId === blockedShells[0]!.id,
-          ),
-        ).toHaveLength(0);
-        const scopes = ['collaboration', report.agentId, stopped!.childSessionId!];
-        const internalCalls: unknown[] = [];
-        let checks = 0,
-          titles = 0;
-        for (const sessionId of scopes) {
-          const view = await cold.getView(sessionId);
-          expect(view.executions.filter((execution) => execution.childSessionId).length).toBe(
-            sessionId === 'collaboration' ? 4 : 0,
+          const resultMessages = rootView.messages.filter((message) => message.agentResult);
+          expect(
+            resultMessages.map((message) => ({
+              id: message.id,
+              executionId: message.agentResult!.executionId,
+              content: message.content,
+            })),
+          ).toEqual(report.resultMessages);
+          expect(resultMessages.map((message) => message.agentResult!.childSessionId)).toEqual([
+            report.agentId,
+            report.agentId,
+          ]);
+          expect(resultMessages.map((message) => message.agentResult!.childRunId)).toEqual([
+            report.oldRun,
+            report.nextRun,
+          ]);
+          const lastCursor = (await cold.getMetadata()).lastChangeCursor;
+          expect(await cold.listMessages('collaboration')).toEqual(rootView.messages);
+          expect((await cold.getMetadata()).lastChangeCursor).toBe(lastCursor);
+          const stoppedChild = await cold.getView(stopped!.childSessionId!);
+          const interrupt = rootView.executions.filter(
+            (execution) => execution.kind === 'tool' && execution.definitionId === 'task.interrupt',
           );
-          for (const execution of view.executions) {
-            const command = await cold.getCommand(execution.originCommandId);
-            if (command?.kind !== 'authorization.check' && command?.kind !== 'session.title')
-              continue;
-            expect(execution).toMatchObject({ kind: 'model', runId: null, childSessionId: null });
-            expect(execution.input).not.toBeNull();
-            expect(execution.result).not.toBeNull();
-            internalCalls.push({ execution, command });
-            if (command.kind === 'authorization.check') checks++;
-            else titles++;
+          expect(interrupt).toHaveLength(1);
+          expect(interrupt[0]).toMatchObject({
+            status: 'succeeded',
+            input: { agentId: childTargets.get('spawn-1') },
+            result: { details: { accepted: true, agent_id: stopped!.childSessionId } },
+          });
+          const blockedShells = stoppedChild.executions.filter(
+            (row) => row.kind === 'tool' && row.definitionId === 'shell.execute',
+          );
+          expect(blockedShells).toHaveLength(1);
+          expect(blockedShells[0]!.status).toBe('cancelled');
+          expect(blockedShells[0]!.authorization?.dispatched).toBe(false);
+          expect(
+            stoppedChild.executions.filter(
+              (row) => row.kind === 'job' && row.parentExecutionId === blockedShells[0]!.id,
+            ),
+          ).toHaveLength(0);
+          const scopes = ['collaboration', report.agentId, stopped!.childSessionId!];
+          const internalCalls: unknown[] = [];
+          let checks = 0,
+            titles = 0;
+          for (const sessionId of scopes) {
+            const view = await cold.getView(sessionId);
+            expect(view.executions.filter((execution) => execution.childSessionId).length).toBe(
+              sessionId === 'collaboration' ? 4 : 0,
+            );
+            for (const execution of view.executions) {
+              const command = await cold.getCommand(execution.originCommandId);
+              if (command?.kind !== 'authorization.check' && command?.kind !== 'session.title')
+                continue;
+              expect(execution).toMatchObject({ kind: 'model', runId: null, childSessionId: null });
+              expect(execution.input).not.toBeNull();
+              expect(execution.result).not.toBeNull();
+              internalCalls.push({ execution, command });
+              if (command.kind === 'authorization.check') checks++;
+              else titles++;
+            }
           }
-        }
-        expect(checks).toBe(2);
-        expect(titles).toBe(1);
-        const grants = await Promise.all(
-          scopes.map((sessionId) =>
-            cold.listPermissionGrants({
-              expectedStoreId: storeId!,
-              subjectId: 'local-user',
-              sessionId,
+          expect(checks).toBe(3);
+          expect(titles).toBe(1);
+          const grants = await Promise.all(
+            scopes.map((sessionId) =>
+              cold.listPermissionGrants({
+                expectedStoreId: storeId!,
+                subjectId: 'local-user',
+                sessionId,
+              }),
+            ),
+          );
+          expect(grants[0]!.items).toHaveLength(0);
+          expect(grants[2]!.items).toHaveLength(0);
+          expect(
+            grants[1]!.items.map((item) => [
+              item.grant.sessionId,
+              item.grant.kind,
+              item.grant.definitionId,
+            ]),
+          ).toEqual([[report.agentId, 'tool', 'shell.execute']]);
+          writeFileSync(
+            join(home, 'cold-permission-evidence.json'),
+            JSON.stringify({
+              candidateDigest: bundle.digest,
+              sessionCount: 3,
+              checks,
+              titles,
+              scopes,
+              grants,
+              internalCalls,
             }),
-          ),
-        );
-        expect(grants[0]!.items).toHaveLength(0);
-        expect(grants[2]!.items).toHaveLength(0);
-        expect(
-          grants[1]!.items.map((item) => [
-            item.grant.sessionId,
-            item.grant.kind,
-            item.grant.definitionId,
-          ]),
-        ).toEqual([[report.agentId, 'tool', 'shell.execute']]);
-        writeFileSync(
-          join(home, 'cold-permission-evidence.json'),
-          JSON.stringify({
-            candidateDigest: bundle.digest,
-            sessionCount: 3,
-            checks,
-            titles,
-            scopes,
-            grants,
-            internalCalls,
-          }),
-        );
-      } finally {
-        await cold.close();
-      }
+          );
+        } finally {
+          await cold.close();
+        }
+      });
       completed = true;
     } finally {
       for (const release of held.values()) release();

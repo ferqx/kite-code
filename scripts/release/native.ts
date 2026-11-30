@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import type { MacosTerminalSigning } from './macos-dmg/terminal-signing';
@@ -69,9 +68,9 @@ export async function runNativeRelease(
   const value = (key: string) => requiredReleaseValue(values, key);
   switch (command) {
     case 'build': {
-      const macosArm64 = process.platform === 'darwin' && process.arch === 'arm64';
-      const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
-      const desktopSupported = macosArm64 || windowsX64;
+      const windows = process.platform === 'win32' && process.arch === 'x64';
+      const desktopSupported =
+        windows || (process.platform === 'darwin' && process.arch === 'arm64');
       if (
         values['desktop-only'] !== undefined &&
         (values['desktop-only'] !== 'true' || !desktopSupported || values.terminal !== undefined)
@@ -79,6 +78,9 @@ export async function runNativeRelease(
         throw Error('native_desktop_release_arguments_invalid');
       const desktop = desktopSupported && values.terminal === undefined;
       const { buildNativeCandidate } = await import('../../apps/desktop/scripts/build-native');
+      const windowsBuildPort = windows
+        ? (await import('./windows-native-build')).windowsNativeCandidateBuildPort
+        : undefined;
       const electron =
         values.electron ??
         join(
@@ -93,61 +95,41 @@ export async function runNativeRelease(
           requireTerminal: !desktop,
           electronDist: resolve(electron),
           outdir: directory,
+          windowsBuildPort,
           ...(buildOptions.macosSignElectron
             ? { macosSignElectron: buildOptions.macosSignElectron }
-            : {}),
-          ...(process.platform === 'win32'
-            ? {
-                windowsBuildPort: (await import('./windows-native-build'))
-                  .windowsNativeCandidateBuildPort,
-              }
             : {}),
         });
         return { root: bundle.root, candidateId: bundle.digest };
       };
-      if (!desktop) return build(resolve(values.terminal ?? join(root, 'dist/unified-terminal')));
-      const { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } = await import('node:fs');
+      if (!desktop) {
+        const { verifyTerminalBundle } = await import('./terminal-bundle');
+        const selected = verifyTerminalBundle(
+          resolve(values.terminal ?? join(root, 'dist/unified-terminal')),
+        );
+        if (!selected.manifest.electronRuntime) throw Error('native_terminal_runtime_unsupported');
+        return build(selected.root);
+      }
+      const { mkdirSync, mkdtempSync, realpathSync, rmSync } = await import('node:fs');
       const { buildTerminalBundle } = await import('./terminal-bundle');
       const outputParent = dirname(directory);
-      if (macosArm64) {
-        mkdirSync(outputParent, { recursive: true });
-        const parent = realpathSync.native(outputParent);
-        const work = mkdtempSync(join(parent, '.kite-desktop-runtime-'));
-        try {
-          const terminal = await buildTerminalBundle({
-            destination: join(work, 'runtime'),
-            repositoryRoot: root,
-            desktopOnly: true,
-            ...(buildOptions.macosTerminalSigning
-              ? { macosSigning: buildOptions.macosTerminalSigning }
-              : {}),
-          });
-          return await build(terminal.root);
-        } finally {
-          rmSync(work, { recursive: true, force: true });
-        }
-      }
-      const { privateDirectory, defaultWindowsPathSecurity } = await import(
-        '../../packages/agent/src/platform/windows-path-security'
-      );
-      if (!existsSync(outputParent)) privateDirectory(outputParent);
+      mkdirSync(outputParent, { recursive: true });
       const parent = realpathSync.native(outputParent);
-      // Build beside the requested candidate, under the same admitted directory.
-      // Windows' per-user Temp can inherit grants outside this artifact scope.
-      const work = join(parent, `kite-desktop-runtime-${randomUUID()}`);
-      privateDirectory(work);
-      const terminal = await buildTerminalBundle({
-        destination: join(work, 'runtime'),
-        desktopOnly: true,
-      });
-      const result = await build(terminal.root);
-      const security = defaultWindowsPathSecurity()!;
-      security.verifyDirectory(work);
-      if (realpathSync.native(work) !== work) throw Error('native_desktop_build_scratch_unknown');
-      for (const file of terminal.manifest.files)
-        security.verifyPath(join(terminal.root, file.path));
-      rmSync(work, { recursive: true });
-      return result;
+      const work = mkdtempSync(join(parent, '.kite-desktop-runtime-'));
+      try {
+        const terminal = await buildTerminalBundle({
+          destination: join(work, 'runtime'),
+          repositoryRoot: root,
+          desktopOnly: true,
+          electronDist: resolve(electron),
+          ...(buildOptions.macosTerminalSigning
+            ? { macosSigning: buildOptions.macosTerminalSigning }
+            : {}),
+        });
+        return await build(terminal.root);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
     }
     case 'verify': {
       const { verifyNativeRuntimeBundle } = await import('@kite-ai/service/native-runtime-assets');
@@ -157,6 +139,7 @@ export async function runNativeRelease(
     }
     case 'smoke': {
       const { verifyNativeRuntimeBundle } = await import('@kite-ai/service/native-runtime-assets');
+      const { requireElectronRuntime } = await import('@kite-ai/service/runtime-assets');
       const { acquireArtifactAccess } = await import('@kite-ai/agent/artifact-access');
       const { mkdtempSync, realpathSync, rmSync } = await import('node:fs');
       const { tmpdir } = await import('node:os');
@@ -167,11 +150,24 @@ export async function runNativeRelease(
         for (const selected of [canonical, join(canonical, 'terminal')])
           leases.push(acquireArtifactAccess({ root: selected, mode: 'shared' }));
         const bundle = verifyNativeRuntimeBundle(directory);
+        const { nodeVersion } = requireElectronRuntime(bundle.terminal.manifest);
         home = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-smoke-')));
+        const windows = bundle.manifest.target.platform === 'win32';
+        const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
         const child = Bun.spawn(
-          [join(bundle.root, bundle.manifest.entries.electron), '--version'],
+          [
+            join(bundle.root, bundle.manifest.entries.electron),
+            ...(windows ? ['-p', '"v"+process.versions.electron'] : ['--version']),
+          ],
           {
-            env: { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' },
+            env: windows
+              ? {
+                  SystemRoot: systemRoot,
+                  PATH: join(systemRoot, 'System32'),
+                  USERPROFILE: home,
+                  ELECTRON_RUN_AS_NODE: '1',
+                }
+              : { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' },
             stdin: 'ignore',
             stdout: 'pipe',
             stderr: 'pipe',
@@ -206,6 +202,7 @@ export async function runNativeRelease(
           executable: join(bundle.root, bundle.manifest.entries.electron),
           root: bundle.root,
           electronVersion: bundle.manifest.electronVersion,
+          nodeVersion,
         });
         const { assertSqliteReleaseIdentity } = await import(
           '@kite-ai/service/sqlite-release-assets'

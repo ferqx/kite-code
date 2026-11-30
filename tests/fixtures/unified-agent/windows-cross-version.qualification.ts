@@ -30,7 +30,15 @@ export async function qualifyWindowsCrossVersion(input: { terminal: string; nati
   const native = verifyNativeRuntimeBundle(realpathSync(input.native));
   assert.deepEqual(terminal.manifest.target, { platform: 'win32', arch: 'x64' });
   assert.deepEqual(native.manifest.target, terminal.manifest.target);
-  assert.equal(native.terminal.digest, terminal.digest);
+  if (terminal.manifest.electronRuntime) {
+    assert.deepEqual(native.terminal.manifest, {
+      ...terminal.manifest,
+      electronDirectories: [],
+      files: terminal.manifest.files.filter(
+        ({ path }) => !path.startsWith('electron/') && !path.startsWith('windows-frontdoor/'),
+      ),
+    });
+  } else assert.equal(native.terminal.digest, terminal.digest);
   assert.equal(terminal.manifest.source.dirty, false);
   assert(/^[a-f0-9]{40}$/.test(terminal.manifest.source.commit));
   assert.notEqual(terminal.manifest.source.commit, COMPATIBLE_WINDOWS_PREDECESSOR_COMMIT);

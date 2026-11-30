@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -22,7 +22,10 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { CommandRecord } from '@kite-ai/agent/storage';
 import type { Command, Execution, ModelOutputSnapshot } from '@kite-ai/client';
 import { inspectProcess } from '@kite-ai/service/daemon';
-import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import {
+  nativeServiceExecutable,
+  verifyNativeRuntimeBundle,
+} from '@kite-ai/service/native-runtime-assets';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
 import { readProcessStartIdentity } from '../../../apps/service/src/daemon/process-identity';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
@@ -80,13 +83,20 @@ type StoredFacts = {
   extensionCommands: Command[];
   outputs: { identity: { executionId: string }; snapshotCursor: string }[];
 };
-async function execute(argv: string[], cwd: string, home: string, timeoutMs = 30000) {
+async function execute(
+  argv: string[],
+  cwd: string,
+  home: string,
+  timeoutMs = 30000,
+  electron = false,
+) {
   const child = Bun.spawn(argv, {
     cwd,
     env: {
       HOME: home,
       PATH: '/usr/bin:/bin',
       LANG: 'C.UTF-8',
+      ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       ...(process.platform === 'linux'
         ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
         : {}),
@@ -183,6 +193,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         destination: join(root, 'current-terminal'),
         repositoryRoot,
         bunExecutable: process.execPath,
+        electronDist,
         ...(process.platform === 'darwin'
           ? { processHostFixture: 'native-extension-reference' as const }
           : {}),
@@ -250,24 +261,26 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         entrypoints: [
           join(repositoryRoot, 'tests/fixtures/unified-agent/native-cross-version-store.ts'),
         ],
-        target: 'bun',
+        target: 'node',
         packages: 'external',
         outdir: join(root, 'probe'),
-        naming: 'store.js',
+        naming: 'store.mjs',
       });
       expect(probe.success).toBe(true);
-      const probeHash = hash(readFileSync(join(root, 'probe/store.js')));
+      const probeHash = hash(readFileSync(join(root, 'probe/store.mjs')));
       async function store(operation: 'seed' | 'snapshot') {
+        const candidate = candidates[activeIndex]!;
         const releaseRoot = installed[activeIndex]!.releaseRoot,
           inner = join(releaseRoot, 'terminal');
+        const runtime = relative(candidate.root, nativeServiceExecutable(candidate).executable);
         const link = join(root, 'probe/node_modules');
         rmSync(link, { force: true });
         symlinkSync(join(inner, 'node_modules'), link, 'dir');
         return JSON.parse(
           await execute(
             [
-              join(inner, 'runtime/bun'),
-              join(root, 'probe/store.js'),
+              join(releaseRoot, runtime),
+              join(root, 'probe/store.mjs'),
               operation,
               profile.dataRoot,
               workspace,
@@ -275,6 +288,8 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
             ],
             workspace,
             home,
+            undefined,
+            Boolean(candidate.terminal.manifest.electronRuntime),
           ),
         ) as StoredFacts;
       }
@@ -558,6 +573,11 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
             id: value.digest,
             root: index === 0 ? installed[0]!.releaseRoot : join(prefix, 'releases', value.digest),
             electron: value.manifest.entries.electron,
+            serviceRuntime: relative(value.root, nativeServiceExecutable(value).executable),
+            serviceEntry: relative(
+              value.root,
+              join(value.terminal.root, value.terminal.manifest.entries.service),
+            ),
           })),
           tasks,
           bodies,
@@ -1042,6 +1062,11 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
                 id: legacy.digest,
                 root: installed.releaseRoot,
                 electron: legacy.manifest.entries.electron,
+                serviceRuntime: relative(legacy.root, nativeServiceExecutable(legacy).executable),
+                serviceEntry: relative(
+                  legacy.root,
+                  join(legacy.terminal.root, legacy.terminal.manifest.entries.service),
+                ),
               },
             ],
             tasks: [],

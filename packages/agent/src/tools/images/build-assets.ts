@@ -8,7 +8,7 @@ mkdirSync(destination, { recursive: true });
 const result = await Bun.build({
   entrypoints: [resolve(import.meta.dir, 'child.ts')],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
   packages: 'bundle',
   external: ['sharp'],
   plugins: process.argv[3] === '--desktop' ? [desktopModulePlugin(['sharp'])] : [],

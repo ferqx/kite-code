@@ -2,9 +2,15 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import type { WindowsInstallationRemoval } from '@kite-ai/agent/artifact-access';
-import { createAssetFileHasher } from './asset-file-hash';
 import {
+  windowsBootstrapFfi,
+  windowsNativeBootstrapNames,
+} from '../../../packages/agent/src/platform/windows-native-frontdoors';
+import { createAssetFileHasher, withPhysicalRuntimeFiles } from './asset-file-hash';
+import {
+  assertRunningElectronRuntime,
   type EmbeddedRuntimeManifest,
+  electronExecutablePath,
   readEmbeddedRuntimeBundleContent,
   type retainWindowsTerminalRuntimeFiles,
   type VerifiedTerminalRuntimeBundle,
@@ -106,13 +112,23 @@ export function nativeBundleEntries(platform: string): NativeBundleManifest['ent
     profileHelper: 'app/profile-access.js',
     artifactHelper: 'app/artifact-access.js',
     ...(platform === 'win32' ? { windowsAccess: 'app/windows-access.node' as const } : {}),
-    electron:
-      platform === 'darwin'
-        ? 'electron/Electron.app/Contents/MacOS/Electron'
-        : platform === 'linux'
-          ? 'electron/electron'
-          : 'electron/electron.exe',
+    electron: electronExecutablePath(platform),
   });
+}
+
+/** A Native Service and its CLI frontdoors use the same Electron as the window. */
+export function nativeServiceExecutable(bundle: VerifiedNativeRuntimeBundle) {
+  const terminal = bundle.terminal;
+  const { root, files, entry } = terminal.manifest.electronRuntime
+    ? { root: bundle.root, files: bundle.manifest.files, entry: bundle.manifest.entries.electron }
+    : {
+        root: terminal.root,
+        files: terminal.manifest.files,
+        entry: terminal.manifest.entries.runtime,
+      };
+  const file = files.find((item) => item.path === entry);
+  if (!file) fail('native_protection_identity_mismatch');
+  return { executable: join(root, entry), sha256: file.sha256 };
 }
 export function parseNativeRuntimeProtection(value: unknown): NativeRuntimeProtection {
   if (
@@ -272,11 +288,13 @@ export function verifyNativeRuntimeBundle(
     terminal: ReturnType<typeof retainWindowsTerminalRuntimeFiles>;
   },
 ): VerifiedNativeRuntimeBundle {
-  return nativeRuntimeBundleContent(bundleRoot, removal, false, retainedFiles);
+  return withPhysicalRuntimeFiles(() =>
+    nativeRuntimeBundleContent(bundleRoot, removal, false, retainedFiles),
+  );
 }
 /** Complete outer and inner content only; callers must separately acquire native admission. */
 export function readNativeRuntimeBundleContent(bundleRoot: string): VerifiedNativeRuntimeBundle {
-  return nativeRuntimeBundleContent(bundleRoot, undefined, true);
+  return withPhysicalRuntimeFiles(() => nativeRuntimeBundleContent(bundleRoot, undefined, true));
 }
 function nativeRuntimeBundleContent(
   bundleRoot: string,
@@ -339,9 +357,31 @@ function nativeRuntimeBundleContent(
     if (
       terminal.digest !== manifest.terminalManifestSha256 ||
       terminal.manifest.target.platform !== manifest.target.platform ||
-      terminal.manifest.target.arch !== manifest.target.arch
+      terminal.manifest.target.arch !== manifest.target.arch ||
+      (terminal.manifest.electronRuntime &&
+        terminal.manifest.electronRuntime.version !== manifest.electronVersion)
     )
       fail('native_terminal_identity_mismatch');
+    if (manifest.target.platform === 'win32' && terminal.manifest.electronRuntime) {
+      const frontdoors = windowsNativeBootstrapNames(!('cli' in terminal.manifest.entries), true);
+      if (
+        !manifest.files.some(
+          (file) =>
+            file.path === `electron/${windowsBootstrapFfi}` && file.mode === 420 && file.size > 0,
+        ) ||
+        frontdoors.some(
+          (name) =>
+            !manifest.files.some(
+              (file) =>
+                file.path === `app/${name}` &&
+                file.size > 0 &&
+                file.mode === (name.endsWith('.exe') ? 493 : 420),
+            ),
+        ) ||
+        manifest.files.some((file) => /^app\/native-verifier\.(?:exe|js)$/u.test(file.path))
+      )
+        fail('native_manifest_invalid');
+    }
     const fileHash = createAssetFileHasher(),
       files = new Map(manifest.files.map((file) => [file.path, file])),
       links = new Map(manifest.links.map((link) => [link.path, link]));
@@ -512,10 +552,14 @@ export function verifyNativeRuntimeProtection(
     actual.buildId !== `native-${bundle.digest}` ||
     (entry !== join(bundle.terminal.root, entries.service) &&
       !('daemon' in entries && entry === join(bundle.terminal.root, entries.daemon))) ||
-    realpathSync(actual.executable) !==
-      join(bundle.terminal.root, bundle.terminal.manifest.entries.runtime)
+    realpathSync(actual.executable) !== nativeServiceExecutable(bundle).executable
   )
     fail('native_protection_identity_mismatch');
+  if (
+    bundle.terminal.manifest.electronRuntime &&
+    canonicalPath(process.execPath) === canonicalPath(actual.executable)
+  )
+    assertRunningElectronRuntime(bundle.terminal.manifest.electronRuntime);
   return bundle;
 }
 

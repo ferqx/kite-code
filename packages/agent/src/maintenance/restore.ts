@@ -1,4 +1,3 @@
-import { constants as sqliteConstants } from 'bun:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -19,6 +18,7 @@ import {
   selectProfile,
 } from '../platform/profile';
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
+import { constants as sqliteConstants } from '../storage/sqlite/driver';
 import type { Json } from '../storage/types';
 import { restoreAssets } from './assets';
 import { inspectProfileBackup } from './backup';
@@ -301,7 +301,7 @@ async function runProfileRestoreOwned(
     await restoreWorkingFiles(
       selected.directory,
       staging,
-      selected.manifest.workingFiles,
+      selected.manifest.workingFiles ?? undefined,
       input.signal,
     );
     // Reinspect the selected source after copying; every copied file must match its source.

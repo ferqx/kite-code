@@ -299,6 +299,33 @@ test('fresh original identity and current lifecycle are required for stop, and o
     f.main.release();
   }
 });
+test('a newer directory observation cannot reauthorize a prepared environment stop', async () => {
+  const f = fixture([backgroundItem()]);
+  let writes = 0;
+  const owner = new NativeBackground(f.port, () => ({ ...f.current, ...f.selected }), {
+    prepare: async (_item, _commandId, verify) => verify!(),
+    submit: async (commandId, verify) => {
+      // Simulate a newer directory while the journal's final execution GET is pending.
+      await owner.open('replacement');
+      owner.close('replacement');
+      verify!();
+      writes++;
+      return { id: commandId, status: 'applied' } as Command;
+    },
+  });
+  try {
+    const original = await owner.open('original');
+    owner.close('original');
+    await expect(
+      owner.stop(original.observationId, 'job-1', 'stale', () => {}),
+    ).rejects.toMatchObject({
+      code: 'background_observation_changed',
+    });
+    expect(writes).toBe(0);
+  } finally {
+    owner.release();
+  }
+});
 test('restored Native history pins original output provenance and refuses fresh stop even when old lifecycle says running', async () => {
   const item = backgroundItem();
   item.execution.originStoreId = 'original-store';
@@ -542,6 +569,34 @@ test('an authenticated observed descendant Job uses the original actual Session 
   await expect(cold.submit('stop')).rejects.toThrow('original_response_missing');
   expect(posts).toBe(1);
   expect(lookups).toBe(1);
+
+  let authorized = false;
+  const verify = () => {
+    if (!authorized) throw Error('background_stop_unavailable');
+  };
+  await expect(warm.prepareBackgroundStop(item, 'no-prepare', verify)).rejects.toThrow(
+    'background_stop_unavailable',
+  );
+  expect(data.caller('no-prepare')).toBeUndefined();
+
+  authorized = true;
+  await warm.prepareBackgroundStop(item, 'retired', verify);
+  expect(() => warm.submit('retired')).toThrow('caller_submission_pending');
+  expect(warm.rejectUndispatched('retired', () => {})).toBe(false);
+  expect(warm.rejectUndispatched('retired', verify)).toBe(true);
+  expect(data.caller('retired')?.phase).toBe('rejected');
+
+  await warm.prepareBackgroundStop(item, 'changed-before-post', verify);
+  const getExecution = client.getExecution.bind(client);
+  client.getExecution = async (id) => {
+    authorized = false;
+    return getExecution(id);
+  };
+  await expect(warm.submit('changed-before-post', verify)).rejects.toThrow(
+    'background_stop_unavailable',
+  );
+  expect(data.caller('changed-before-post')?.phase).toBe('rejected');
+  expect(posts).toBe(1);
 });
 
 test('live child tail reuses only stable verified rows and resets on context replacement', async () => {

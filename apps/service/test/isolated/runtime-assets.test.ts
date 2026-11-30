@@ -19,6 +19,7 @@ import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { fixtureTerminalSqlite } from '../../../../tests/fixtures/unified-agent/sqlite-engine-fixture';
 import {
   type DesktopRuntimeManifest,
+  electronExecutablePath,
   macosDesktopRuntimeEntries,
   parseTerminalBundleManifest,
   parseTerminalRuntimeProtection,
@@ -129,6 +130,42 @@ test('macOS desktop manifest requires an Apple Silicon target and macOS executab
       true,
     ),
   ).toThrow('terminal_manifest_invalid');
+});
+
+test('Electron desktop runtime binds the SQLite selection and borrows only the outer executable', () => {
+  const legacy = desktopManifest({ platform: 'darwin', arch: 'arm64' }, macosDesktopRuntimeEntries);
+  const { bunVersion: _bunVersion, ...common } = legacy;
+  const runtime = electronExecutablePath('darwin');
+  const manifest = {
+    ...common,
+    electronRuntime: { version: '44.3.0', nodeVersion: '24.20.0' },
+    electronDirectories: [],
+    entries: { ...common.entries, runtime },
+    sqlite: { ...common.sqlite, driver: 'sqlite3' },
+    files: common.files
+      .filter(({ path }) => path !== legacy.entries.runtime)
+      .map((file) => ({
+        ...file,
+        path: file.path.replace('/storage/engine/', '/storage/node-engine/'),
+      })),
+  };
+  expect(parseTerminalBundleManifest(manifest, true).entries.runtime).toBe(runtime);
+  expect(() => parseTerminalBundleManifest(manifest)).toThrow('terminal_manifest_invalid');
+  const runtimeFile = common.files.find(({ path }) => path === legacy.entries.runtime)!;
+  for (const path of [legacy.entries.runtime, runtime]) {
+    expect(() =>
+      parseTerminalBundleManifest(
+        {
+          ...manifest,
+          files: [...manifest.files, { ...runtimeFile, path }],
+        },
+        true,
+      ),
+    ).toThrow('terminal_manifest_invalid');
+  }
+  expect(() => parseTerminalBundleManifest({ ...manifest, sqlite: legacy.sqlite }, true)).toThrow(
+    'terminal_manifest_invalid',
+  );
 });
 
 function fixture() {

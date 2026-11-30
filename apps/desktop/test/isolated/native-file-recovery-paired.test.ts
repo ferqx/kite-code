@@ -20,7 +20,7 @@ import type { Store } from '@kite-ai/agent/storage';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
-import { nativeFileReadBaseline } from '../native-file-result.fixture';
+import { assertNativeFileRead } from '../native-file-result.fixture';
 
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 async function until<T>(read: () => Promise<T>, matches: (value: T) => boolean, limit = 10000) {
@@ -84,17 +84,15 @@ async function qualify(scenario: 'normal' | 'drift' | 'kill') {
         step = steps.get(key) ?? 0;
       steps.set(key, step + 1);
       let call: { name: string; input: Json } | null = null;
-      if (step === 0)
-        call = { name: 'read_file', input: { path: 'original.txt', max_lines: 10000 } };
+      if (step === 0) call = { name: 'read_file', input: { path: 'original.txt', limit: 10000 } };
       else if (step === 1) {
         const read = body.messages.filter((message) => message.role === 'tool').at(-1);
         if (!read) throw Error('actual_file_read_baseline_missing');
-        const baseline = nativeFileReadBaseline(read.content, 'original.txt');
+        assertNativeFileRead(read.content, 'original.txt');
         call = {
           name: 'write_file',
           input: {
             path: 'original.txt',
-            base: baseline,
             content: `${key} actual modified UTF8\r\n`,
           },
         };
@@ -103,7 +101,6 @@ async function qualify(scenario: 'normal' | 'drift' | 'kill') {
           name: 'write_file',
           input: {
             path: `${key}-created.txt`,
-            base: null,
             content: `${key} actual created bytes\r\n`,
           },
         };

@@ -6,7 +6,7 @@ export const reviewedSqliteSources = Object.freeze({
 });
 
 export interface SqliteReleaseIdentity {
-  readonly driver: 'bun:sqlite' | 'node:sqlite';
+  readonly driver: 'bun:sqlite' | 'node:sqlite' | 'sqlite3';
   readonly linkage: 'dynamic' | 'builtin';
   readonly version: string;
   readonly sourceId: string;
@@ -19,9 +19,10 @@ export function parseSqliteReleaseIdentity(value: unknown): SqliteReleaseIdentit
   const raw = value as Record<string, unknown>;
   if (
     Object.keys(raw).sort().join(',') !== 'driver,linkage,sourceId,version' ||
-    !['bun:sqlite', 'node:sqlite'].includes(String(raw.driver)) ||
+    !['bun:sqlite', 'node:sqlite', 'sqlite3'].includes(String(raw.driver)) ||
     !['dynamic', 'builtin'].includes(String(raw.linkage)) ||
     (raw.driver === 'node:sqlite' && raw.linkage !== 'builtin') ||
+    (raw.driver === 'sqlite3' && raw.linkage !== 'dynamic') ||
     typeof raw.version !== 'string' ||
     !Object.hasOwn(reviewedSqliteSources, raw.version) ||
     raw.sourceId !== reviewedSqliteSources[raw.version as keyof typeof reviewedSqliteSources]

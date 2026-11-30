@@ -490,6 +490,11 @@ test('default raw user MCP selection reaches actual Model and independently appr
     expect(f.credentialReads).toBe(0);
     expect(f.rpc).toEqual([]);
     await f.submit();
+    const directoryApproval = await f.pending();
+    expect(directoryApproval.definitionId).toBe('mcp.sources.list');
+    expect(f.bodies).toHaveLength(1);
+    expect(f.rpc).toEqual([]);
+    await f.approve(directoryApproval);
     const connect = await f.pending();
     expect(connect.definitionId).toBe('mcp.connect');
     expect(f.bodies).toHaveLength(2);
@@ -497,6 +502,7 @@ test('default raw user MCP selection reaches actual Model and independently appr
     const directory = (await f.store.listExecutions('s')).find(
       (execution) => execution.definitionId === 'mcp.sources.list',
     )!;
+    expect(directory.id).toBe(directoryApproval.executionId);
     expect(directory.status).toBe('succeeded');
     await f.approve(connect);
     const job = await f.pending();

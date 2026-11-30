@@ -337,12 +337,17 @@ export async function startLaunchdSupervisor(input: {
     });
     if (startSignal?.aborted) throw cancellation;
     const plist = join(rootPath, 'job.plist');
+    const environment =
+      input.trustedRuntime?.env ??
+      (process.versions.electron
+        ? { PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1' }
+        : undefined);
     const strings = [
-      ...(input.trustedRuntime
+      ...(environment
         ? [
             '/usr/bin/env',
             '-i',
-            ...Object.entries(input.trustedRuntime.env).map(([key, value]) => `${key}=${value}`),
+            ...Object.entries(environment).map(([key, value]) => `${key}=${value}`),
           ]
         : []),
       process.execPath,

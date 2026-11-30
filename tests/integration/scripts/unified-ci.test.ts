@@ -522,54 +522,49 @@ test('Linux release must execute the whole installed Native lifecycle in an actu
   }
 });
 
-test('release must execute complete real-code Terminal and Native comparisons on the selected platforms', () => {
+test('release runs complete Electron-only admission tests on every target after both candidates are verified', () => {
   const source = readFileSync(
     resolve(import.meta.dir, '../../../.github/workflows/release-candidate.yml'),
     'utf8',
   );
-  for (const [platform, name, command, code] of [
-    [
-      "runner.os == 'macOS' || runner.os == 'Linux'",
-      'Actual installed Terminal real code upgrade and cold rollback',
-      'bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/terminal-cross-version.test.ts',
-      'formal-ci-terminal-real-code-missing',
-    ],
-    [
-      "runner.os == 'macOS'",
-      'Actual installed macOS Native real code upgrade and cold rollback',
-      'bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-cross-version.test.ts',
-      'formal-ci-macos-native-real-code-missing',
-    ],
-    [
-      "runner.os == 'Linux'",
-      'Actual installed Linux Native real code upgrade and cold rollback',
-      'xvfb-run -a bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-cross-version.test.ts',
-      'formal-ci-linux-native-real-code-missing',
-    ],
-  ] as const) {
-    const step = `- if: ${platform}\n        name: ${name}`;
-    const mutations = [
-      (s: string) => s.replace(step, `- if: false\n        name: ${name}`),
-      (s: string) => s.replace(step, `- if: runner.os == 'Windows'\n        name: ${name}`),
-      (s: string) => s.replace(`run: ${command}`, `run: echo ${command}`),
-      (s: string) =>
-        s.replace(
-          `run: ${command}`,
-          `run: ${command.replace('bun test', 'bun test --test-name-pattern=never-match')}`,
-        ),
-    ];
-    if (command.startsWith('xvfb-run'))
-      mutations.push((s) => s.replace(`run: ${command}`, `run: ${command.slice(12)}`));
-    for (const mutate of mutations) {
-      const root = fixture();
-      put(root, '.github/workflows/release-candidate.yml', mutate(source));
-      expect(
-        checkUnifiedFormalConsumers(root).violations.some((value) => value.code === code),
-      ).toBe(true);
-    }
-  }
+  const step = '      - name: Verify Electron-only installation and rollback admission';
+  const start = source.indexOf(step);
+  expect(start).toBeGreaterThan(0);
+  const end = source.indexOf('\n      - ', start + step.length);
+  expect(end).toBeGreaterThan(start);
+  const block = source.slice(start, end);
+  const paths = [
+    'tests/isolated/unified-agent/terminal-install.test.ts',
+    'tests/isolated/unified-agent/native-install.test.ts',
+  ];
+  const check = (workflow: string, missing?: string) => {
+    const root = fixture();
+    for (const path of paths) if (path !== missing) put(root, path, 'export {};');
+    put(root, '.github/workflows/release-candidate.yml', workflow);
+    return checkUnifiedFormalConsumers(root).violations.filter(
+      (violation) => violation.code === 'formal-ci-runtime-admission-missing',
+    );
+  };
+  expect(check(source)).toEqual([]);
+  for (const path of paths) expect(check(source, path)).not.toEqual([]);
+  for (const workflow of [
+    source.replace(block, ''),
+    source.replace(
+      step,
+      '      - if: false\n        name: Verify Electron-only installation and rollback admission',
+    ),
+    source.replace(block, block.replace('bun test', 'echo bun test')),
+    source.replace(block, block.replace('bun test', 'bun test --test-name-pattern=excluded')),
+    source.replace(block, block + '\n        continue-on-error: true'),
+    source
+      .replace(block, '')
+      .replace(
+        '      - name: Build source-bound Terminal candidate and archive',
+        block + '\n      - name: Build source-bound Terminal candidate and archive',
+      ),
+  ])
+    expect(check(workflow)).not.toEqual([]);
 });
-
 test('Required Linux units run every selected agent shard with its actual display', () => {
   const source = readFileSync(
     resolve(import.meta.dir, '../../../.github/workflows/required.yml'),
@@ -892,81 +887,6 @@ test('Windows installed TUI requires both admitted candidates and the preceding 
     ].map((anchor) => (s: string) => s.replace(block, '').replace(anchor, `${block}\n${anchor}`)),
   ])
     expect(check(mutate(source)).some((v) => v.code === code)).toBe(true);
-});
-
-test('Windows real code qualification retains both candidates and every preceding installed consumer', () => {
-  const source = readFileSync(
-    resolve(import.meta.dir, '../../../.github/workflows/release-candidate.yml'),
-    'utf8',
-  );
-  const path = 'tests/fixtures/unified-agent/windows-cross-version.qualification.ts';
-  const command = `bun run ${path} "--terminal=\${{ github.workspace }}/dist/unified-terminal" "--native=\${{ github.workspace }}/dist/unified-native"`;
-  const lines = source.split('\n');
-  const commandIndex = lines.findIndex((line) => line.trim() === `run: ${command}`);
-  expect(commandIndex).toBeGreaterThan(0);
-  let start = commandIndex;
-  while (start > 0 && !lines[start]!.startsWith('      - ')) start--;
-  const block = lines.slice(start, commandIndex + 1).join('\n');
-  const requiredFiles = [
-    'scripts/release/prepare-windows-native-ci.ts',
-    'tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts',
-    'tests/fixtures/unified-agent/windows-native-installation.qualification.ts',
-    'tests/fixtures/unified-agent/windows-installed-tui.qualification.ts',
-    path,
-  ];
-  const prerequisites = [
-    'bun run scripts/release/prepare-windows-native-ci.ts',
-    'bun run release:build --directory dist/unified-terminal --archive dist/unified-terminal.tar.gz',
-    `bun run release:verify --directory dist/unified-terminal --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
-    'bun run release:smoke --directory dist/unified-terminal',
-    `bun run ${requiredFiles[1]} "--candidate=\${{ github.workspace }}/dist/unified-terminal"`,
-    'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz',
-    `bun run release:verify --product native --directory dist/unified-native --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
-    'bun run release:smoke --product native --directory dist/unified-native',
-    `bun run ${requiredFiles[2]} "--candidate=\${{ github.workspace }}/dist/unified-native"`,
-    `bun run ${requiredFiles[3]} "--terminal=\${{ github.workspace }}/dist/unified-terminal" "--native=\${{ github.workspace }}/dist/unified-native"`,
-  ];
-  const code = 'formal-ci-windows-real-code-missing';
-  const check = (workflow: string, missing?: string) => {
-    const root = fixture();
-    for (const file of requiredFiles) if (file !== missing) put(root, file, 'export {};');
-    put(root, '.github/workflows/release-candidate.yml', workflow);
-    return checkUnifiedFormalConsumers(root).violations.filter((v) => v.code === code);
-  };
-  expect(check(source)).toEqual([]);
-  for (const missing of requiredFiles) expect(check(source, missing)).not.toEqual([]);
-  for (const mutate of [
-    (s: string) => s.replace(block, ''),
-    (s: string) => s.replace(block, block.replace("runner.os == 'Windows'", 'false')),
-    (s: string) =>
-      s.replace(block, block.replace("runner.os == 'Windows'", "runner.os == 'Linux'")),
-    (s: string) => s.replace(`run: ${command}`, `run: echo ${command}`),
-    (s: string) => s.replace(`run: ${command}`, `run: ${command} --test-name-pattern=never-match`),
-    (s: string) => s.replace(block, `${block}\n        continue-on-error: true`),
-    (s: string) => s.replace(`runs-on: \${{ matrix.os }}`, 'runs-on: ubuntu-latest'),
-    ...['terminal', 'native'].map(
-      (candidate) => (s: string) =>
-        s.replace(
-          block,
-          block.replace(
-            `--${candidate}=\${{ github.workspace }}/dist/unified-${candidate}`,
-            `--${candidate}=dist/unified-${candidate}`,
-          ),
-        ),
-    ),
-    ...prerequisites.map(
-      (prerequisite) => (s: string) =>
-        s.replace(`run: ${prerequisite}`, `run: echo ${prerequisite}`),
-    ),
-    ...[
-      '      - name: Build source-bound Terminal candidate and archive',
-      "      - if: runner.os == 'Windows'\n        name: Actual installed Windows Terminal paired version selection and data retention",
-      '      - name: Verify embedded Electron and independent SQLite engine',
-      "      - if: runner.os == 'Windows'\n        name: Actual installed Windows Native windows, version selection and maintenance restore",
-      "      - if: runner.os == 'Windows'\n        name: Actual installed Windows Terminal and Native complete TUI caller",
-    ].map((anchor) => (s: string) => s.replace(block, '').replace(anchor, `${block}\n${anchor}`)),
-  ])
-    expect(check(mutate(source))).not.toEqual([]);
 });
 
 function nativeStdioFixture(source?: string) {

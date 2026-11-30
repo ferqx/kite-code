@@ -2,7 +2,7 @@
 
 模型侧使用 `exec_command(cmd,workdir?,yield_time_ms?,max_output_tokens?,description?,filesystem?,network?)`、`poll_command(session_id,yield_time_ms?,max_output_tokens?)` 和 `terminate_session(session_id)`。每次启动创建原受管 Job，返回会话内整数 ID、当前状态及已留存输出。启动和续读默认等待 1000ms，允许 0 至 30000ms。原受管命令为非交互，stdin 由宿主关闭。可选 `description` 随原调用保留，桌面会话工具行显示原命令摘要。
 
-新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。模型要等待已受理的后台命令时沿原 `shell_id` 调用 `shell_wait/read`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。前台、后台和内部 `shell.launch` 一致提供两种身份；后续 read/wait/stop 的可信模型反馈仍显示原启动 Tool 的 `execution_id`，不把查询 Tool 或内部 Job 身份冒充原调用。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
+新模型不填写 `key` 或 `cancellation`。内部 key 从已持久化的 Tool execution ID 无损派生为 `sh_` 短句柄，当前 UUID 对应26字符，不建别名表或旧摘要读取分支；同一逻辑 Tool 重入仍走原 `operations.ensure`，新 Tool 即使命令相同也有独立 Job。返回的 `shell_id` 用于原操作的读取、等待和停止；`execution_id` 是原启动 Tool 的执行记录 ID，用于查询执行证据或引用计划进度，后台受理不因此证明执行成功。当前模型续读已受理命令时使用同一 `session_id` 调用 `poll_command`；即使首次选择后台不符合任务要求，也不能为了改成前台再执行原命令。前台、后台和内部 `shell.launch` 一致提供两种身份；后续 read/wait/stop 的可信模型反馈仍显示原启动 Tool 的 `execution_id`，不把查询 Tool 或内部 Job 身份冒充原调用。模型呈现先核原 owner、引用和身份，不改写 stdout／stderr。结果未知时先核原执行，不能通过新调用找回结果。普通模型前后台均使用 attached 取消关系，原父 Command 取消传播保持。旧 `shell.launch` 内部注册、显式 key、nested permissions、timeoutMs 和 detached 契约保留，新模型目录隐藏这些旧参数；历史模型参数的投影使用原封存 descriptor，不按今日目录重写。恢复仍核原配置与执行来源，不为兼容重新派发未知效果。
 
 `workdir` 只改变本次命令的真实工作目录，省略使用固定 Session cwd。相对值以该 cwd 解析；目录必须真实存在。风险材料、目录身份、命令语义指纹、父 Tool→Job 证明及最终原生执行均绑定该目录；后续调用和 Files 路径不会因此改变。每个动态目录 Job 的 handle 仍交回创建它的原执行器观察、停止和释放。 会话命令 grant 绑定解析后的目录路径与设备/inode 身份；Tool→Job 父授权继承还比较包含目录身份的语义 review key；Job 启动前将当前身份对应的命令摘要与最终 Store 授权快照逐叶核对，已变化则拒绝启动。此核对不持有 OS 目录句柄，不保证最后一次核对到原生进程打开 cwd 之间的原子性。
 
@@ -12,7 +12,7 @@
 
 交付成品时，随包文档 helper 的 `stage` 将已保存的文件复制到当前 Job 的 `KITE_OUTPUT_DIR`，并通过标准输出向模型提供实际绝对路径和可直接用于 Markdown 的路径。随后的模型请求沿现有工具结果读取回执，归档沿原 Job 终态独立执行。 [交付命令](documents/README.md#成品路径与交付)
 
-宿主把实际选中的方言、已核验版本、可用的 Windows 用户区域和 UTF-8 解码信息交给共享系统提示。PowerShell 的版本来自本次安装发现，Desktop／Core 指引依据真实 edition 或安装布局。工具概述说明 Job 生命周期和原句柄的用法，前后台选择、执行时限和具体权限申请由对应参数说明。诊断指引优先采用退出状态和结构化输出。任务指定语言或区域时，使用实际程序提供的选项。 [Windows Job 运行环境](../jobs/README.md#默认-windows-git-bash)
+宿主把实际选中的方言、已核验版本、可用的 Windows 用户区域和 UTF-8 解码信息交给共享系统提示。PowerShell 的版本来自本次安装发现，Desktop／Core 指引依据真实 edition 或安装布局。工具概述说明 Job 生命周期、原句柄的用法、有界等待及具体权限申请。诊断指引优先采用退出状态和结构化输出。任务指定语言或区域时，使用实际程序提供的选项。 [Windows Job 运行环境](../jobs/README.md#默认-windows-git-bash)
 
 Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或移动。递归删除或移动前，模型核对解析后的绝对目标是否位于工作区或用户明确授权的目录。PowerShell 通过原生 cmdlet 的 `-LiteralPath` 接收路径。用 `Start-Process` 启动后台辅助程序时使用 `-WindowStyle Hidden`，用户明确要求可见交互窗口时按请求执行。
 
@@ -26,7 +26,9 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-前台期限 `execution_timeout_ms` 单位毫秒、范围1～3600000；省略不设期限。`background:true` 与期限同时填写在模型 Schema 和执行前参数校验中都失败，不创建 Job。`shell_wait` 的 `wait_ms` 保持0～30000、默认30000，超时不停止 Job。
+当前 [模型目录](shell.ts)提供 `yield_time_ms` 控制 `exec_command` 和 `poll_command` 本次等待。等待到期而 Job 仍活跃时，继续使用回执中的原 `session_id` 轮询。确需停止时通过 `terminate_session` 请求停止，并核原 Job 终态。
+
+内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏该字段和 `background`。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 
 `filesystem` 和 `network` 是独立的顶层申请，省略分别为 `workspace_write`、`none`；只填一个不会开放另一个。`network:internet` 包括 localhost、127.0.0.1、::1、局域网和互联网；风险通过不为 `network:none` 申请增加联网能力。`filesystem:full_access` 申请外部写入，不切换 Full 审批模式，也不自动扩大实际执行范围。默认普通宿主不再额外遮挡 Profile、配置、认证、controlBase 或整目录运行资产；自定义显式保护及 confined 宿主仍沿其原约束。原权限模块统一解析新申请与旧 Job 输入，执行器仍只使用最终接纳的授权证明。description 不进入风险模型输入、命令语义指纹或 Job input；原调用参数和完整性绑定仍保真。
 
@@ -44,15 +46,15 @@ macOS 正式宿主的请求批准模式将默认人工审批保留在父 Tool：
 
 `shell.read` reads the exact own-record ref through generic scoped `operations.readOutput`; pages have fixed 64-bit output cursors/high water and preserve explicit gaps. `shell.wait` timeout leaves the original Job alive. `shell.stop` saves only a cancel-request receipt and the current durable execution fact; it cannot synthesize stopped from acceptance, leader exit or EOF. Actual supervisor `ended`/`unknown` qualification remains in the Job leaf. Original Command retry is an original operation; a new parent execution cannot rebind the same operation key.
 
-默认宿主装配由 Service 显式选择 macOS host Shell：真实最终权限、固定 Seatbelt 与独占 launchd coalition 覆盖允许 fork／setsid／orphan 的本次子树。原 Job 终态还须完成准确原根 reap、注册清理和 broker 实际 exit/close；完整当前边界及有限历史 evidence 归 [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)。普通 POSIX 工厂的 groupStopped 继续只证明原组，固定 confined 工厂继续 deny-fork。Linux／Windows 当前运行资格按重构计划延后，不从 macOS 结果推定。[Shell 工具测试](../../test/isolated/tools/shell/README.md)分别证明工厂语义与真实 Runtime/SQLite 的引用失败；实际 SDK／guardian 装配证据归 Service 的 `shell-configuration.test.ts`。
+Service 显式装配 macOS host Shell，当前 Desktop 由同一 Electron 的 Node 模式启动固定 guardian。最终权限、固定 Seatbelt 与独占 launchd coalition 覆盖允许 fork／setsid／orphan 的本次子树。原 Job 终态还须完成准确原根 reap、注册清理和 broker 实际 exit/close；完整当前边界及有限历史 evidence 归 [Jobs owner](../jobs/README.md#默认-macos-宿主-shell)。普通 POSIX 工厂的 groupStopped 继续只证明原组，固定 confined 工厂继续 deny-fork。Linux／Windows 当前运行资格按重构计划延后，不从 macOS 结果推定。[Shell 工具测试](../../test/isolated/tools/shell/README.md)分别证明工厂语义与真实 Runtime/SQLite 的引用失败；实际 SDK／guardian 装配证据归 Service 的 `shell-configuration.test.ts`。
 
 模型会话 ID 映射到唯一原 Job。找不到当前会话记录时返回可纠正的 `shell_reference_not_found`。续读从模型输入中已有的最近同 Job 输出位置继续，按输出上限分页并明确 `has_more` 与 `terminal`。保留区段丢失用原输出间隔提示。记录无法核实或停止效果未知时保留相应状态。
 
 每次新执行由原 Tool 身份绑定内部 key，并用会话记录登记整数 ID。停止意图由宿主派生、提交给原 Job，并返回观测到的状态。未达终态时继续轮询同一会话。旧记录在历史中按其原标识查询。
 
-`git_worktree` 由同一个 `builtin.shell` Extension 的 `git.worktree@1` 提供，只有 `list/create/remove`；选中它也装配内部 `shell.command@1`，不会连带开放模型 Shell。实际算法、冻结意图、原 ref 恢复和删除保护见 [Worktree owner](git-worktree/README.md)。普通 Shell 的参数、版本、前后台和取消契约保持。
+`git_worktree` 由同一个 `builtin.shell` Extension 的 `git.worktree@1` 提供，支持 `list/create/remove/observe/use/exit`；选中它也装配内部 `shell.command@1`，不会连带开放模型 Shell。实际算法、冻结意图、原 ref 恢复和删除保护见 [Worktree owner](git-worktree/README.md)。普通 Shell 的参数、版本、前后台和取消契约保持。
 
-可信 Worktree 命令的环境允许集合、Bun `--no-env-file --config=<path>` 和受保护资产在首个解释器前生效；普通命令继续原路径。Full 下该 worker 的实际范围仍不超过本次请求，network 固定 none。缺少 scope-aware host 的 legacy POSIX 装配只提供 list；自定义 zsh 等启动环境不获得该能力。
+可信 Worktree 命令在首个解释器前固定运行时、环境允许集合和受保护资产。当前 Node worker 使用 `--no-global-search-paths`，Bun 夹具使用原隔离配置。Full 下该 worker 仍只使用本次请求的范围，network 固定 none。缺少 scope-aware host 的 legacy POSIX 装配只提供 list，自定义 zsh 等启动环境没有该能力。 [Worktree 资产与验证](git-worktree/README.md#可信资产与验证)
 
 2026-11-06，起始 `8e350f99` 加本轮差量，macOS arm64／Bun1.4.4／Git2.54.0：[Service 真实链路](../../../../apps/service/test/isolated/git-worktree-configuration.test.ts)2项76断言通过，核只选择该工具、真实三个 action、工作区外默认范围拒绝、明确 full_access 后成功、分支保留、来源内容/cwd不变、原 key 重放保留重建实体。worker 与恢复故障测试见[测试入口](../../test/isolated/tools/git-worktree/README.md)。Linux/Windows 实机和完整三平台发行资格未取得。
 

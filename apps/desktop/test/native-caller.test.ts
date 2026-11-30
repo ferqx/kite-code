@@ -1680,8 +1680,11 @@ test('Native ordinary journal retains original target and context selection chec
   }
 });
 
-test('environment child and directory reads survive a held same-selection refresh, but selection, reset, and refresh failure revoke them', async () => {
-  for (const invalidation of ['select', 'reset', 'failure'] as const) {
+test.each([
+  'session.updated',
+  'execution.finished',
+] as const)('environment child and directory reads survive held %s while stop stays unavailable; revocation drops the read leases', async (changeType) => {
+  for (const invalidation of ['select', 'reset', 'failure', 'permission', 'workspace'] as const) {
     const connection = client();
     const cancellations: string[] = [];
     for (const method of ['cancelCommand', 'cancelRun', 'cancelExecution', 'cancelSession'])
@@ -1705,9 +1708,27 @@ test('environment child and directory reads survive a held same-selection refres
       >;
     let notify!: () => void;
     let reset!: () => void;
+    let changePermission!: () => void;
+    let removeWorkspace!: () => void;
     connection.observe = async (options) => {
-      notify = () => void options.onChange?.(sessionChange('root'));
+      notify = () => void options.onChange?.({ ...sessionChange('root'), type: changeType });
       reset = () => void options.onReset?.({} as never);
+      changePermission = () =>
+        void options.onChange?.({
+          ...sessionChange('root', '2'),
+          type: 'host_control.changed',
+          payload: {
+            kind: 'permission.mode',
+            scope: 'session:root',
+            receipt: { status: 'applied' },
+          },
+        });
+      removeWorkspace = () =>
+        void options.onChange?.({
+          ...sessionChange(null, '2'),
+          objectId: 'w',
+          type: 'workspace.removed',
+        });
       await new Promise<void>((resolve) =>
         options.signal!.addEventListener('abort', () => resolve(), { once: true }),
       );
@@ -1757,7 +1778,16 @@ test('environment child and directory reads survive a held same-selection refres
       }
       return options?.afterSeq === '0' ? [message] : [];
     };
-    const caller = new NativeCaller(connection, () => {});
+    const heldRefreshNotifications: unknown[] = [];
+    const caller = new NativeCaller(connection, (event) => {
+      if (event.kind !== 'changed' || !holdParent) return;
+      const state = caller.state();
+      heldRefreshNotifications.push({
+        viewLoading: state.selection?.viewLoading,
+        permissionUnavailable: state.selection?.permissionUnavailable,
+        environmentReadUnavailable: state.environmentReadUnavailable,
+      });
+    });
     const surface = { generation: 1, surface: 'environment' as const };
     const beforeParent = async <T>(promise: Promise<T>) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1792,6 +1822,11 @@ test('environment child and directory reads survive a held same-selection refres
       holdParent = true;
       notify();
       await beforeParent(parentStarted);
+      expect(heldRefreshNotifications).toContainEqual({
+        viewLoading: true,
+        permissionUnavailable: true,
+        environmentReadUnavailable: false,
+      });
       const firstChunk = await beforeParent(
         caller.invoke({
           ...surface,
@@ -1809,6 +1844,15 @@ test('environment child and directory reads survive a held same-selection refres
         rootSessionId: 'root',
         entries: [{ execution: { id: 'job-1' } }],
       });
+      await expect(
+        caller.invoke({
+          ...surface,
+          method: 'background.stop',
+          observationId: duringRefresh.observationId,
+          executionId: item.execution.id,
+          commandId: 'stop-while-root-refreshes',
+        }),
+      ).rejects.toThrow('background_stop_unavailable');
       await caller.invoke({ ...surface, method: 'background.close', readId: duringRefresh.readId });
       holdChild = true;
       const late = caller.invoke({
@@ -1826,7 +1870,13 @@ test('environment child and directory reads survive a held same-selection refres
       if (invalidation === 'select')
         await caller.invoke({ method: 'select', generation: 1, sessionId: 'other-root' });
       else if (invalidation === 'reset') reset();
-      else {
+      else if (invalidation === 'permission') {
+        changePermission();
+        expect(caller.state().environmentReadUnavailable).toBe(true);
+      } else if (invalidation === 'workspace') {
+        removeWorkspace();
+        expect(caller.state().environmentReadUnavailable).toBe(true);
+      } else {
         releaseParent();
         await caller.invoke({ method: 'state', generation: 1 });
         await waitForCallerState(caller, (state) => state.environmentReadUnavailable === true);

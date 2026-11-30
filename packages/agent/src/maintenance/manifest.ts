@@ -1,7 +1,7 @@
 import { fstatSync, readSync } from 'node:fs';
 import { canonicalJson } from '../json';
 import { closePrivate as closeSync, decimal, openPrivate } from './files';
-import { type BackupManifest, MaintenanceError } from './types';
+import { type BackupManifest, type LegacyBackupVersion, MaintenanceError } from './types';
 
 export const excluded = [
   'credentials',
@@ -29,8 +29,18 @@ function hash(value: unknown): void {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))
     throw new MaintenanceError('backup_invalid_manifest');
 }
+function verifyWorkingFileInventory(value: unknown): void {
+  const files = object(value, ['inventory', 'sha256', 'byteLength', 'fileCount']);
+  if (files.inventory !== 'working-files.jsonl')
+    throw new MaintenanceError('backup_invalid_manifest');
+  hash(files.sha256);
+  decimal(files.byteLength);
+  decimal(files.fileCount);
+}
 export function parseManifest(value: unknown): BackupManifest {
-  if (value && typeof value === 'object' && 'version' in value && value.version === 20) {
+  const version =
+    value && typeof value === 'object' && 'version' in value ? value.version : undefined;
+  if (version === 20) {
     const row = object(value, [
       'version',
       'kind',
@@ -51,21 +61,17 @@ export function parseManifest(value: unknown): BackupManifest {
       Number(row.assetFormatVersion) > 19
     )
       throw new MaintenanceError('backup_invalid_manifest');
-    const files = object(row.workingFiles, ['inventory', 'sha256', 'byteLength', 'fileCount']);
-    if (files.inventory !== 'working-files.jsonl')
-      throw new MaintenanceError('backup_invalid_manifest');
-    hash(files.sha256);
-    decimal(files.byteLength);
-    decimal(files.fileCount);
+    verifyWorkingFileInventory(row.workingFiles);
     const { assetFormatVersion, workingFiles, ...base } = row;
     const legacy = parseManifest({ ...base, version: assetFormatVersion });
     return {
       ...legacy,
       version: 20,
-      assetFormatVersion: legacy.version as Exclude<BackupManifest['version'], 20>,
+      assetFormatVersion: legacy.version as LegacyBackupVersion,
       workingFiles: workingFiles as BackupManifest['workingFiles'],
     };
   }
+  const currentDesktop = version === 21;
   const row = object(value, [
     'version',
     'kind',
@@ -77,9 +83,11 @@ export function parseManifest(value: unknown): BackupManifest {
     'consistency',
     'assets',
     'excluded',
+    ...(currentDesktop ? ['workingFiles'] : []),
   ]);
   if (
-    (row.version !== 2 &&
+    (!currentDesktop &&
+      row.version !== 2 &&
       row.version !== 3 &&
       row.version !== 4 &&
       row.version !== 5 &&
@@ -102,6 +110,7 @@ export function parseManifest(value: unknown): BackupManifest {
     canonicalJson(row.excluded as never) !== canonicalJson([...excluded])
   )
     throw new MaintenanceError('backup_invalid_manifest');
+  if (currentDesktop && row.workingFiles !== null) verifyWorkingFileInventory(row.workingFiles);
   string(row.createdAt);
   if (!Number.isFinite(Date.parse(row.createdAt)))
     throw new MaintenanceError('backup_invalid_manifest');
@@ -136,6 +145,14 @@ export function parseManifest(value: unknown): BackupManifest {
   decimal(media.byteLength);
   decimal(media.blobCount);
   decimal(media.referenceCount);
+  // v21 uses the same non-Desktop assets as v19, with its own Desktop schema.
+  verifyAssetGrammar(
+    { version: currentDesktop ? 19 : row.version, assets: row.assets },
+    currentDesktop,
+  );
+  return value as BackupManifest;
+}
+function verifyAssetGrammar(row: { version: unknown; assets: unknown }, currentDesktop: boolean) {
   const assets = object(row.assets, [
     'configuration',
     'skillWorkflowConfiguration',
@@ -277,6 +294,7 @@ export function parseManifest(value: unknown): BackupManifest {
   )
     throw new MaintenanceError('backup_invalid_manifest');
   if (
+    !currentDesktop &&
     (row.version === 18 || row.version === 19) &&
     (!(assets.desktopUi as { present?: unknown })?.present ||
       (assets.desktopUi as { format?: { userVersion?: unknown } })?.format?.userVersion !==
@@ -440,100 +458,103 @@ export function parseManifest(value: unknown): BackupManifest {
         const format = object(asset.format, ['applicationId', 'userVersion']);
         if (
           format.applicationId !== 1263888689 ||
-          (format.userVersion !== 1 &&
-            !(
-              (row.version === 3 ||
-                row.version === 4 ||
-                row.version === 5 ||
-                row.version === 6 ||
-                row.version === 7 ||
-                row.version === 8 ||
-                row.version === 9 ||
-                row.version === 10 ||
-                row.version === 11 ||
-                row.version === 12 ||
-                row.version === 13 ||
-                row.version === 14 ||
-                row.version === 15 ||
-                row.version === 16 ||
-                row.version === 17 ||
-                row.version === 18 ||
-                row.version === 19) &&
-              format.userVersion === 2
-            ) &&
-            !(
-              (row.version === 5 ||
-                row.version === 6 ||
-                row.version === 7 ||
-                row.version === 8 ||
-                row.version === 9 ||
-                row.version === 10 ||
-                row.version === 11 ||
-                row.version === 12 ||
-                row.version === 13 ||
-                row.version === 14 ||
-                row.version === 15 ||
-                row.version === 16 ||
-                row.version === 17 ||
-                row.version === 18 ||
-                row.version === 19) &&
-              format.userVersion === 3
-            ) &&
-            !(
-              (row.version === 6 ||
-                row.version === 7 ||
-                row.version === 8 ||
-                row.version === 9 ||
-                row.version === 10 ||
-                row.version === 11 ||
-                row.version === 12 ||
-                row.version === 13 ||
-                row.version === 14 ||
-                row.version === 15 ||
-                row.version === 16 ||
-                row.version === 17 ||
-                row.version === 18 ||
-                row.version === 19) &&
-              format.userVersion === 4
-            ) &&
-            !(
-              (row.version === 7 ||
-                row.version === 8 ||
-                row.version === 9 ||
-                row.version === 10 ||
-                row.version === 11 ||
-                row.version === 12 ||
-                row.version === 13 ||
-                row.version === 14 ||
-                row.version === 15 ||
-                row.version === 16 ||
-                row.version === 17 ||
-                row.version === 18 ||
-                row.version === 19) &&
-              format.userVersion === 5
-            ) &&
-            !(
-              (row.version === 14 ||
-                row.version === 16 ||
-                row.version === 17 ||
-                row.version === 18 ||
-                row.version === 19) &&
-              format.userVersion === 6
-            ) &&
-            !(
-              (row.version === 15 ||
-                row.version === 16 ||
-                row.version === 17 ||
-                row.version === 18 ||
-                row.version === 19) &&
-              format.userVersion === 7
-            ) &&
-            !(row.version === 17 && format.userVersion === 8) &&
-            !(row.version === 18 && format.userVersion === 9) &&
-            !(row.version === 19 && format.userVersion === 10))
+          (currentDesktop
+            ? format.userVersion !== 11 && format.userVersion !== 12 && format.userVersion !== 13
+            : format.userVersion !== 1 &&
+              !(
+                (row.version === 3 ||
+                  row.version === 4 ||
+                  row.version === 5 ||
+                  row.version === 6 ||
+                  row.version === 7 ||
+                  row.version === 8 ||
+                  row.version === 9 ||
+                  row.version === 10 ||
+                  row.version === 11 ||
+                  row.version === 12 ||
+                  row.version === 13 ||
+                  row.version === 14 ||
+                  row.version === 15 ||
+                  row.version === 16 ||
+                  row.version === 17 ||
+                  row.version === 18 ||
+                  row.version === 19) &&
+                format.userVersion === 2
+              ) &&
+              !(
+                (row.version === 5 ||
+                  row.version === 6 ||
+                  row.version === 7 ||
+                  row.version === 8 ||
+                  row.version === 9 ||
+                  row.version === 10 ||
+                  row.version === 11 ||
+                  row.version === 12 ||
+                  row.version === 13 ||
+                  row.version === 14 ||
+                  row.version === 15 ||
+                  row.version === 16 ||
+                  row.version === 17 ||
+                  row.version === 18 ||
+                  row.version === 19) &&
+                format.userVersion === 3
+              ) &&
+              !(
+                (row.version === 6 ||
+                  row.version === 7 ||
+                  row.version === 8 ||
+                  row.version === 9 ||
+                  row.version === 10 ||
+                  row.version === 11 ||
+                  row.version === 12 ||
+                  row.version === 13 ||
+                  row.version === 14 ||
+                  row.version === 15 ||
+                  row.version === 16 ||
+                  row.version === 17 ||
+                  row.version === 18 ||
+                  row.version === 19) &&
+                format.userVersion === 4
+              ) &&
+              !(
+                (row.version === 7 ||
+                  row.version === 8 ||
+                  row.version === 9 ||
+                  row.version === 10 ||
+                  row.version === 11 ||
+                  row.version === 12 ||
+                  row.version === 13 ||
+                  row.version === 14 ||
+                  row.version === 15 ||
+                  row.version === 16 ||
+                  row.version === 17 ||
+                  row.version === 18 ||
+                  row.version === 19) &&
+                format.userVersion === 5
+              ) &&
+              !(
+                (row.version === 14 ||
+                  row.version === 16 ||
+                  row.version === 17 ||
+                  row.version === 18 ||
+                  row.version === 19) &&
+                format.userVersion === 6
+              ) &&
+              !(
+                (row.version === 15 ||
+                  row.version === 16 ||
+                  row.version === 17 ||
+                  row.version === 18 ||
+                  row.version === 19) &&
+                format.userVersion === 7
+              ) &&
+              !(row.version === 17 && format.userVersion === 8) &&
+              !(row.version === 18 && format.userVersion === 9) &&
+              !(row.version === 19 && format.userVersion === 10))
         )
           throw new MaintenanceError('backup_invalid_manifest');
-      } else if (asset.format !== null) throw new MaintenanceError('backup_invalid_manifest');
+      } else if (currentDesktop || asset.format !== null)
+        throw new MaintenanceError('backup_invalid_manifest');
     }
     if (
       key === 'tuiUi' ||
@@ -564,7 +585,6 @@ export function parseManifest(value: unknown): BackupManifest {
     )
   )
     throw new MaintenanceError('backup_invalid_manifest');
-  return value as BackupManifest;
 }
 export function readManifest(path: string): BackupManifest {
   const fd = openPrivate(path);

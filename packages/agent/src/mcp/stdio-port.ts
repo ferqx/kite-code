@@ -6,6 +6,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { type JSONRPCMessage, JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
+import { findExecutable, runtimeEnvironment } from '../platform/runtime';
 import { createMcpAdapter, type McpLifecycleTransportPort } from './index';
 import {
   isUserMcpTransportBinding,
@@ -45,7 +46,7 @@ export function mcpStdioLinuxAssets(): { initExecutable: string; bubblewrapPath:
   if (process.platform !== 'linux' || !import.meta.url.endsWith('.js'))
     throw new McpStdioPortError('mcp_stdio_asset_unavailable');
   const initExecutable = fileURLToPath(new URL('./linux-stdio-init', import.meta.url));
-  const bubblewrap = Bun.which('bwrap');
+  const bubblewrap = findExecutable('bwrap');
   if (!existsSync(initExecutable) || !bubblewrap)
     throw new McpStdioPortError('mcp_stdio_asset_unavailable');
   return { initExecutable, bubblewrapPath: realpathSync.native(bubblewrap) };
@@ -261,7 +262,7 @@ function createHostMcpStdioTransportPort<B extends Binding>(
       }
       const broker = spawn(bun, [guardianPath], {
         cwd: dirname(guardianPath),
-        env: {},
+        env: runtimeEnvironment(bun, {}),
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -591,7 +592,7 @@ async function openWindowsStdio<B extends Binding>(
     require('../platform/process/windows-owned-child') as typeof import('../platform/process/windows-owned-child');
   const child = spawn(options.bunExecutable, [options.guardianPath], {
     cwd: dirname(options.guardianPath),
-    env: {},
+    env: runtimeEnvironment(options.bunExecutable, {}),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const nonce = randomUUID();

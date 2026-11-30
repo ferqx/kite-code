@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { ModelUsage } from '@kite-ai/ai';
+import { canonicalJson } from '../json';
 import type {
   CommandRecord,
   ExecutionRecord,
@@ -18,6 +20,16 @@ export interface LifecycleAction {
   readonly actionId: string;
   readonly definitionVersion: string;
   readonly input: Json;
+}
+
+export function lifecycleActionCommandId(
+  hook: 'beforeRun' | 'beforeRunComplete',
+  commandId: string,
+  extensionId: string,
+): string {
+  // These persisted keys predate the callback names. Keep them stable across retries.
+  const phase = hook === 'beforeRun' ? 'before_start' : 'before_complete';
+  return `lifecycle-${createHash('sha256').update(canonicalJson({ phase, commandId, extensionId })).digest('hex')}`;
 }
 
 export interface LifecycleHooks {

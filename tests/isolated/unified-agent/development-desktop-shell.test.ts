@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { strict as assert } from 'node:assert';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -6,10 +7,12 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { buildDevelopmentService } from '../../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../../scripts/development/node-runtime';
+import { loopbackModelEnvironment } from '../../fixtures/loopback-model-environment';
 
 const repository = realpathSync(join(import.meta.dir, '../../..'));
 const nativeTest = process.platform === 'darwin' ? test : test.skip;
-const shellNames = ['shell_execute', 'shell_read', 'shell_wait', 'shell_stop'];
+const shellNames = ['exec_command', 'poll_command', 'terminate_session'];
 
 nativeTest(
   'actual Desktop development Service supplies and executes Shell for the root and default general and explicit explore child roles',
@@ -27,6 +30,8 @@ nativeTest(
       results: string[];
     }[] = [];
     const issued = new Set<string>();
+    const childResults = new Set<string>();
+    let callSequence = 0;
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -56,17 +61,31 @@ nativeTest(
           issued.add(marker);
           if (marker === 'DEV_SHELL_PARENT')
             calls.push(
-              { name: 'spawn_agent', input: { prompt: 'DEV_SHELL_CHILD_DEFAULT' } },
               {
                 name: 'spawn_agent',
-                input: { prompt: 'DEV_SHELL_CHILD_EXPLORE', preset: 'explore' },
+                input: { message: 'DEV_SHELL_CHILD_DEFAULT', task_name: 'Default shell' },
+              },
+              {
+                name: 'spawn_agent',
+                input: {
+                  message: 'DEV_SHELL_CHILD_EXPLORE',
+                  task_name: 'Explore shell',
+                  agent_type: 'explore',
+                },
               },
             );
           calls.push({
-            name: 'shell_execute',
-            input: { command: `printf '${marker}_EXECUTED\\n'` },
+            name: 'exec_command',
+            input: { cmd: `printf '${marker}_EXECUTED\\n'`, yield_time_ms: 3000 },
           });
+        } else if (names.length && marker === 'DEV_SHELL_PARENT' && childResults.size < 2) {
+          calls.push({ name: 'wait_agent', input: { timeout_ms: 3000 } });
+        } else if (names.length && marker !== 'DEV_SHELL_PARENT') {
+          assert.ok(results.some((result) => result.includes(`${marker}_EXECUTED`)));
+          childResults.add(marker);
         }
+        for (const call of calls) assert.ok(names.includes(call.name), `missing ${call.name}`);
+        const responseId = ++callSequence;
         const frame = (delta: unknown, finish_reason: string | null) =>
           `data: ${JSON.stringify({ id: 'development-shell', object: 'chat.completion.chunk', model: 'fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
         return new Response(
@@ -75,7 +94,7 @@ nativeTest(
               ? {
                   tool_calls: calls.map((call, index) => ({
                     index,
-                    id: `call-${marker}-${index}`,
+                    id: `call-${responseId}-${index}`,
                     type: 'function',
                     function: { name: call.name, arguments: JSON.stringify(call.input) },
                   })),
@@ -108,15 +127,19 @@ nativeTest(
       );
       // Use the ordinary development builder and process entry, without host/tool/policy injection.
       const app = join(root, 'app');
-      const built = await buildDevelopmentService(repository, app);
+      const executable = developmentElectronExecutable(repository);
+      const built = await buildDevelopmentService(repository, app, executable);
       service = await launchPairedService({
         entrypoint: join(app, 'services', built.id, 'main.js'),
-        executable: realpathSync(process.execPath),
+        executable,
         buildId: `development-${built.sha256}`,
         instanceId: 'development-shell',
         apiMajor: 1,
         profile,
-        spawnChild: user.spawnChild,
+        spawnChild: (command, { env }) =>
+          user.spawnChild(command, {
+            env: { ...env, ...loopbackModelEnvironment(provider.url), ELECTRON_RUN_AS_NODE: '1' },
+          }),
         requiredCapabilities: ['commands', 'permission_controls', 'host_status'],
       });
       const client = service.client;
@@ -179,7 +202,10 @@ nativeTest(
           ['planned', 'dispatching', 'running'].includes(execution.status),
         )
       ) {
-        if (Date.now() > deadline) throw Error('development_shell_run_deadline');
+        if (Date.now() > deadline)
+          throw Error('development_shell_run_deadline', {
+            cause: { requests, executions: view.executions, runs: view.runs },
+          });
         await Bun.sleep(10);
         view = await client.getView('s');
       }
@@ -213,12 +239,11 @@ nativeTest(
         expect(foreground[0]!.status).toBe('succeeded');
         expect(foreground[0]!.result).toMatchObject({
           outcome: 'succeeded',
-          content: `${marker}_EXECUTED\n`,
           details: {
-            outputFormat: 'model-preview',
-            outputLimited: false,
-            droppedBytes: '0',
-            truncated: false,
+            status: 'succeeded',
+            terminal: true,
+            has_more: false,
+            output: `${marker}_EXECUTED\n`,
           },
         });
       }

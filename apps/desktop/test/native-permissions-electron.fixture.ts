@@ -1,15 +1,16 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, bunExecutable] =
+const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, serviceEntry] =
   process.argv.slice(2) as [string, string, string, string, string, string, string, string];
 const application = await _electron.launch({
   executablePath: electronExecutable,
@@ -18,12 +19,11 @@ const application = await _electron.launch({
   env: { HOME: root!, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
   timeout: 10000,
 });
-let servicePid = 0;
 const count = async () => Number(await (await fetch(`${control}/count`)).text());
+const page = await nativeRootPage(application, 10000);
 try {
-  const page = await application.firstWindow();
   page.setDefaultTimeout(10000);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
+  await selectNativeFixtureSession(page, 'Native A', 's');
   await openSessionTools(page);
   const panel = page.getByRole('region', { name: '权限与工作区信任' });
   await panel.getByRole('checkbox', { name: '我已核对所显示的工作区与读取范围' }).check();
@@ -61,8 +61,7 @@ try {
   await page.getByRole('button', { name: '查询原权限选择', exact: true }).waitFor();
   await openSessionTools(page);
   assert.equal(await application.evaluate('globalThis.__permissionPosts'), 1);
-  await page.getByRole('button', { name: 'Native B', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native B', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Native B', 'other');
   await openSessionTools(page);
   await page.getByRole('button', { name: '查询原权限选择', exact: true }).press('Enter');
   await page
@@ -73,11 +72,16 @@ try {
     .getByText('当前模式：accept_edits；默认模式：accept_edits', { exact: true })
     .waitFor();
   await application.evaluate('globalThis.fetch = globalThis.__permissionOriginalFetch');
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
+  await selectNativeFixtureSession(page, 'Native A', 's');
   await panel.getByText('当前模式：full；默认模式：accept_edits', { exact: true }).waitFor();
   await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
+  const restored = page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true });
+  await restored.click();
+  await restored.and(page.locator('[aria-current="page"]')).waitFor();
   await openSessionTools(page);
+  await panel.getByText(/^会话：s；权限范围：s；版本：/).waitFor();
   await panel.getByText('当前模式：full；默认模式：accept_edits', { exact: true }).waitFor();
   assert.equal(await count(), 0);
   // A failed read cannot leave stale writable controls visible.
@@ -164,15 +168,9 @@ try {
     return [a.selection!.runs.length, b.selection!.runs.length];
   });
   assert.deepEqual(state, [0, 0]);
-  const electronPid = await application.evaluate(() => process.pid);
-  const line = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .split('\n')
-    .find((line) => {
-      const parts = line.trim().split(/\s+/);
-      return Number(parts[1]) === electronPid && parts.slice(2).join(' ') === bunExecutable;
-    });
-  servicePid = Number(line?.trim().split(/\s+/)[0]);
-  assert.ok(servicePid > 0);
+  const children = nativeServicePids(application.process().pid!, electronExecutable, serviceEntry);
+  assert.equal(children.length, 1);
+  const servicePid = children[0]!;
   const exited = new Promise<void>((resolve) =>
     application.process().once('exit', () => resolve()),
   );
@@ -182,9 +180,7 @@ try {
 } catch (error) {
   console.error(
     (
-      await (
-        await application.firstWindow()
-      )
+      await page
         .locator('body')
         .innerText()
         .catch(() => '')

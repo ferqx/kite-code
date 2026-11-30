@@ -8,17 +8,17 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'ordinary Native separates reasoning from stage prose across three Models, real reads, delayed tool facts, and reopened history',
   async () => {
@@ -150,37 +150,26 @@ test.skipIf(process.platform !== 'darwin')(
           tools: [{ id: 'files.read', definitionVersion: '5' }],
         }),
       );
-      const serviceOutdir = join(root, 'apps/service/dist');
-      mkdirSync(serviceOutdir, { recursive: true });
-      directoryLink(
-        resolve(import.meta.dir, '../../../service/node_modules'),
-        join(root, 'apps/service/node_modules'),
-      );
-      const serviceEntrypoint = join(serviceOutdir, 'service.js'),
-        bunExecutable = realpathSync(process.execPath);
-      const built = await Bun.build({
-        entrypoints: [resolve(import.meta.dir, '../../../service/src/main.ts')],
-        target: 'bun',
-        format: 'esm',
-        packages: 'external',
-        outdir: serviceOutdir,
-        naming: 'service.js',
-      });
-      expect(built.success).toBe(true);
+      const repository = resolve(import.meta.dir, '../../../..');
+      const electron = developmentElectronExecutable(repository);
+      const version = await buildDevelopmentService(repository, root, electron);
+      const serviceEntrypoint = join(root, 'services', version.id, 'main.js');
       const outdir = join(root, 'app');
       await buildNativeDesktop(
         {
           serviceEntrypoint,
-          bunExecutable,
-          serviceSha256: createHash('sha256').update(readFileSync(serviceEntrypoint)).digest('hex'),
-          bunSha256: createHash('sha256').update(readFileSync(bunExecutable)).digest('hex'),
+          bunExecutable: electron,
+          serviceSha256: version.sha256,
+          bunSha256: createHash('sha256').update(readFileSync(electron)).digest('hex'),
           buildId: 'native-reasoning-render-fixture',
           apiMajor: 1,
           requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
           profile: { dataRoot: profile.dataRoot, profile: profile.profile },
         },
         outdir,
+        { nodeService: true },
       );
+      directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
       const source = join(root, 'driver.ts'),
         driverPath = join(root, 'driver.js');
       writeFileSync(
@@ -230,7 +219,7 @@ test.skipIf(process.platform !== 'darwin')(
           driverPath,
           outdir,
           root,
-          require('electron') as string,
+          electron,
           provider.url.href.replace(/\/$/, ''),
         ],
         {

@@ -1792,7 +1792,8 @@ test('actual after-turn report admission and its active Run block scheduling unt
           id: 'delegate',
           name: 'spawn_agent',
           arguments: JSON.stringify({
-            prompt: 'Harmless child',
+            message: 'Harmless child',
+            task_name: 'Read for scheduled report',
           }),
         };
         yield { ...finish, reason: 'tool_calls' as const };
@@ -1894,7 +1895,8 @@ test('actual after-turn report admission and its active Run block scheduling unt
     await runner.tick();
     await runner.runNow('task');
     const first = data.scheduledTaskRuns()[0]!;
-    await runtime.waitForCommand(first.startCommandId, { timeoutMs: 5000 });
+    const original = await runtime.waitForCommand(first.startCommandId, { timeoutMs: 5000 });
+    expect(original.status).toBe('applied');
     childGate.release();
     await Promise.race([
       applyReady.promise,

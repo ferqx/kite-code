@@ -19,26 +19,11 @@ async function readLastStoredSegment(page: import('playwright').Page) {
   await tail.waitFor();
 }
 
-async function openCompletedProcess(page: import('playwright').Page) {
-  phase('process_toggle_begin');
-  const toggle = page
-    .locator('.agent-turn-summary-row')
-    .getByRole('button', { name: /，(?:展开|收起)本轮处理过程$/ });
-  await toggle.waitFor();
-  const expanded = await toggle.getAttribute('aria-expanded');
-  phase(
-    expanded === 'true'
-      ? 'process_toggle_expanded_true'
-      : expanded === 'false'
-        ? 'process_toggle_expanded_false'
-        : 'process_toggle_expanded_missing',
-  );
-  if (expanded !== 'true') await toggle.click();
+async function readFirstStoredMessage(page: import('playwright').Page) {
   await page
-    .locator('.agent-turn-summary-row')
-    .getByRole('button', { name: /，收起本轮处理过程$/ })
+    .locator('article[data-message-id="stored-1"]')
+    .getByText('STORED_SHORT_1', { exact: true })
     .waitFor();
-  phase('process_toggle_complete');
 }
 
 const [outdir, root, _dataRoot, _storeId, _endpoint, electronExecutable, control, bunExecutable] =
@@ -95,7 +80,7 @@ try {
     .locator('[role="status"]')
     .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
     .waitFor();
-  await openCompletedProcess(page);
+  await readFirstStoredMessage(page);
   eq(await page.locator('article').count(), 5051);
   phase('initial_complete_5051');
   eq(
@@ -148,7 +133,7 @@ try {
     .locator('[role="status"]')
     .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
     .waitFor();
-  await openCompletedProcess(page);
+  await readFirstStoredMessage(page);
   phase('reload_complete');
   phase('held_refresh_begin');
   await app.evaluate(
@@ -193,7 +178,7 @@ try {
     .locator('[role="status"]')
     .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
     .waitFor();
-  await openCompletedProcess(page);
+  await readFirstStoredMessage(page);
   eq(await page.locator('article').count(), 5051);
   eq(Number(await (await fetch(`${control}/count`)).text()), 0);
   phase('held_switchback_complete_5051');
@@ -297,7 +282,7 @@ try {
         .filter({ hasText: /^历史已完整读取至固定高水位；当前执行事实仍须核实。$/ })
         .waitFor();
     }
-    await openCompletedProcess(page);
+    await readFirstStoredMessage(page);
     eq(await page.locator('article').count(), 5051);
     eq(
       await page
@@ -372,7 +357,7 @@ try {
     (await network()).posts.every((path) => path === '/v1/sessions/s/rename'),
     true,
   );
-  await openCompletedProcess(page);
+  await readFirstStoredMessage(page);
   eq(await page.locator('article').count(), 5051);
   eq(Number(await (await fetch(`${control}/count`)).text()), 0);
   phase('live_rename_complete_5051');

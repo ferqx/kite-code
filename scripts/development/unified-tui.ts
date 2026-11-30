@@ -1,9 +1,10 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import { parseTUIArguments, runTUIProcess } from '@kite-ai/cli/tui-main';
-import { selectDevelopmentServiceArtifact } from './unified-cli';
+import { selectDevelopmentServiceArtifact } from './development-service-artifact';
 
-const repositoryRoot = resolve(import.meta.dir, '../..');
+const repositoryRoot = resolve(import.meta.dirname, '../..');
 /** Pure vocabulary first; help/version never inspect assets or a profile. */
 export function selectDevelopmentTUI(
   argv: readonly string[],
@@ -37,7 +38,7 @@ export function runDevelopmentTUI(
     testDiagnostics: input.testDiagnostics,
   });
 }
-if (import.meta.main) {
+if (isRuntimeEntrypoint(import.meta.url)) {
   try {
     process.exitCode = await runDevelopmentTUI();
   } catch (error) {

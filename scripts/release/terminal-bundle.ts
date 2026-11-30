@@ -21,6 +21,7 @@ import {
 } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { cliBundledDependencies } from '../../apps/cli/bundled-dependencies';
 import { CLI_REGISTRATION_FILE, readCLIRegistration } from '../../apps/cli/host/cli-registration';
 import {
@@ -32,14 +33,19 @@ import {
 import { serviceBundledDependencies } from '../../apps/service/bundled-dependencies';
 import {
   type DesktopRuntimeManifest,
+  type ElectronRuntimeIdentity,
   type EmbeddedRuntimeManifest,
+  electronExecutablePath,
   macosDesktopRuntimeEntries,
+  requireElectronRuntime,
   terminalEmptyAssetDirectories,
   type VerifiedTerminalRuntimeBundle,
   verifyEmbeddedRuntimeBundle,
   windowsDesktopRuntimeEntries,
 } from '../../apps/service/src/runtime-assets';
+import { parseSqliteReleaseIdentity } from '../../apps/service/src/sqlite-release-assets';
 import { buildWebAssets } from '../../apps/web/build-assets';
+import { buildNodeSqliteEngine } from '../../packages/agent/scripts/build-node-sqlite';
 import { agentBundledDependencies } from '../../packages/agent/scripts/bundled-dependencies';
 import { desktopModuleSpecifier } from '../../packages/agent/scripts/desktop-bundling';
 import { acquireArtifactAccess } from '../../packages/agent/src/artifact-access';
@@ -52,16 +58,19 @@ import {
 import { aiBundledDependencies } from '../../packages/ai/bundled-dependencies';
 import { desktopBundledDependencies } from '../../packages/ui/scripts/bundled-dependencies';
 import { tuiBundledDependencies } from '../../packages/ui/scripts/tui-bundled-dependencies';
+import { developmentElectronExecutable } from '../development/node-runtime';
 import {
   buildWindowsTerminalLauncher,
   compileWindowsVerifier,
   copyWindowsSystemExecutable,
 } from './build-windows-terminal-launcher';
+import { assertCLIRegistrationRuntime, lockTerminalSelection } from './cli-registration';
 import { buildDesktopRuntime, buildDesktopWorkspace, desktopModuleMap } from './desktop-runtime';
 import { type MacosTerminalSigning, signMacosTerminalCode } from './macos-dmg/terminal-signing';
 import { buildTerminalSqliteEngine } from './sqlite-engine';
 import { copyTerminalDependencies, terminalBundledNotices } from './terminal-dependencies';
 import { rejectBundleOutput } from './terminal-paths';
+import { buildWindowsBootstrapScript, copyWindowsBootstrapFfi } from './windows-electron-bootstrap';
 import {
   installWindowsTerminalBundle,
   rollbackWindowsTerminalBundle,
@@ -113,12 +122,19 @@ function ownedDirectory(path: string) {
     scope.release();
   }
 }
-async function run(executable: string, args: string[], cwd: string): Promise<string> {
+async function run(
+  executable: string,
+  args: string[],
+  cwd: string,
+  electron = false,
+): Promise<string> {
   const child = Bun.spawn([executable, ...args], {
     cwd,
     env: {
       PATH: process.env.PATH ?? '',
       LANG: 'en_US.UTF-8',
+      ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+      ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}),
       // An isolated application HOME must not silently select a fresh compiler
       // installation. Retain only the caller's explicit Rust cache locations.
       ...(process.env.CARGO_HOME ? { CARGO_HOME: process.env.CARGO_HOME } : {}),
@@ -201,15 +217,19 @@ function createInstallDirectory(path: string): void {
 }
 async function inventory(root: string) {
   const files: { path: string; size: number; sha256: string; mode: 420 | 493 }[] = [],
-    links: TerminalBundleManifest['links'][number][] = [];
+    links: TerminalBundleManifest['links'][number][] = [],
+    electronDirectories: string[] = [];
   const walk = (directory: string) => {
     for (const name of readdirSync(directory).sort()) {
       const path = join(directory, name),
         item = relative(root, path).split(sep).join('/'),
         stat = lstatSync(path);
       if (stat.isSymbolicLink()) links.push({ path: item, target: readlinkSync(path) });
-      else if (stat.isDirectory()) walk(path);
-      else if (stat.isFile()) {
+      else if (stat.isDirectory()) {
+        if (item.startsWith('electron/') && readdirSync(path).length === 0)
+          electronDirectories.push(item);
+        else walk(path);
+      } else if (stat.isFile()) {
         const mode =
           process.platform === 'win32'
             ? path.endsWith('.exe')
@@ -282,18 +302,40 @@ async function inventory(root: string) {
   return {
     files: files.sort((a, b) => a.path.localeCompare(b.path)),
     links: links.sort((a, b) => a.path.localeCompare(b.path)),
+    electronDirectories: electronDirectories.sort(),
   };
 }
 interface BuildTerminalBundleInput {
   destination: string;
   repositoryRoot?: string;
   bunExecutable?: string;
+  electronDist?: string;
   sqliteLibrary?: string;
   macosSigning?: MacosTerminalSigning;
   /** Fixed test composition, baked before fingerprinting; production callers leave this absent. */
   processHostFixture?: 'native-mcp-loopback' | 'native-extension-reference';
   /** Public certificate only, embedded in that fixture and therefore in the candidate digest. */
   processHostFixtureCertificate?: string;
+}
+
+export function installedElectronDist(repository: string): string {
+  const executable = developmentElectronExecutable(repository);
+  return process.platform === 'darwin' ? resolve(executable, '../../../..') : dirname(executable);
+}
+
+async function measureElectron(executable: string, cwd: string): Promise<ElectronRuntimeIdentity> {
+  const identity: unknown = JSON.parse(
+    await run(
+      executable,
+      [
+        '-e',
+        `if(process.versions.bun || !process.versions.electron) process.exit(1); process.stdout.write(JSON.stringify({version:process.versions.electron,nodeVersion:process.versions.node}));`,
+      ],
+      cwd,
+      true,
+    ),
+  );
+  return identity as ElectronRuntimeIdentity;
 }
 /** Build a closed, relocatable runtime from the locked installed dependencies. */
 export function buildTerminalBundle(
@@ -339,21 +381,41 @@ export async function buildTerminalBundle(
   const runtime = realpathSync(input.bunExecutable ?? process.execPath);
   const bunVersion = await run(runtime, ['--version'], repository);
   if (bunVersion !== Bun.version) error('runtime_version_mismatch');
+  const electronDist = input.electronDist && realpathSync(input.electronDist);
+  const electronPath = electronExecutablePath(process.platform);
+  const electronExecutable =
+    electronDist && join(electronDist, electronPath.slice('electron/'.length));
+  const electronRuntime = electronExecutable
+    ? await measureElectron(electronExecutable, repository)
+    : undefined;
+  if (
+    electronDist &&
+    electronRuntime?.version !== readFileSync(join(electronDist, 'version'), 'utf8').trim()
+  )
+    error('runtime_version_mismatch');
+  if (electronDist && input.sqliteLibrary) error('sqlite_library_runtime_unsupported');
   if (process.platform === 'win32') privateDirectory(destination);
   else mkdirSync(destination, { mode: 0o700 });
   try {
     const root = realpathSync(destination);
     const entries = desktop
-      ? macosArm64
-        ? macosDesktopRuntimeEntries
-        : windowsDesktopRuntimeEntries
-      : terminalBundleEntries(process.platform);
+      ? electronRuntime
+        ? ({ runtime: electronPath, service: macosDesktopRuntimeEntries.service } as const)
+        : macosArm64
+          ? macosDesktopRuntimeEntries
+          : windowsDesktopRuntimeEntries
+      : terminalBundleEntries(process.platform, !!electronRuntime);
     const excludedServiceSource = new Set([
       './src/daemon.ts',
       './src/daemon-main.ts',
       './src/development-web.ts',
     ]);
     const desktopWorkers = new Set([
+      'src/storage/worker/build-assets.ts',
+      'src/jobs/build-assets.ts',
+      'src/mcp/build-assets.ts',
+      'src/tools/browser/executor/build-assets.ts',
+      'src/tools/git-worktree/build-assets.ts',
       'src/tools/documents/build-assets.ts',
       'src/tools/images/build-assets.ts',
       'src/tools/web-fetch/build-assets.ts',
@@ -396,7 +458,7 @@ export async function buildTerminalBundle(
                       : [],
         };
       });
-    const desktopModules = desktop ? desktopModuleMap(packages) : undefined;
+    const desktopModules = desktop ? desktopModuleMap(packages, !!electronRuntime) : undefined;
     const buildWorkspace = async (item: (typeof packages)[number]) => {
       mkdirSync(item.destination, { recursive: true, mode: 0o700 });
       const desktopService = desktop && item.name === '@kite-ai/service';
@@ -547,7 +609,7 @@ export async function buildTerminalBundle(
                 : 'tests/fixtures/unified-agent/native-extension-process.ts',
             ),
           ],
-          target: 'bun',
+          target: electronRuntime ? 'node' : 'bun',
           packages: 'external',
           outdir: folder,
           naming: `${fixtureEntry}.js`,
@@ -578,7 +640,7 @@ export async function buildTerminalBundle(
 import {acquireArtifactAccess} from '${desktop ? desktopModuleSpecifier(artifactAccess) : artifactAccess}';
 import {${run}} from './${fixture ? fixtureEntry : `${entry}-implementation`}.js';
 export {${run}};
-if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta.dir,'../../..'),mode:'shared'});try{await ${run}();}finally{lease.release();}}
+if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta.dirname,'../../..'),mode:'shared'});try{await ${run}();}finally{lease.release();}}
 `,
       );
     }
@@ -588,6 +650,7 @@ if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta
         root,
         packages.map((item) => item.destination),
         desktopModules,
+        !!electronRuntime,
       );
     } else {
       copyTerminalDependencies({
@@ -597,7 +660,24 @@ if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta
         ...(process.platform === 'win32' ? { dependencyLayout: 'materialized' as const } : {}),
       });
     }
-    if (process.platform === 'win32') {
+    if (electronDist && !desktop) {
+      const target = join(root, 'electron');
+      if (process.platform === 'win32') {
+        const copy = (source: string, output: string) => {
+          const info = lstatSync(source);
+          if (info.isDirectory() && !info.isSymbolicLink()) {
+            privateDirectory(output);
+            for (const item of readdirSync(source)) copy(join(source, item), join(output, item));
+          } else if (info.isFile() && info.nlink === 1) {
+            if (/\.(?:exe|dll)$/iu.test(source))
+              copyWindowsSystemExecutable(source, output, 'electron');
+            else defaultWindowsPathSecurity()!.copyPrivateFile(source, output);
+          } else error('windows_electron_bootstrap_path_invalid');
+        };
+        copy(electronDist, target);
+        copyWindowsBootstrapFfi(target);
+      } else copyTree(electronDist, target);
+    } else if (!electronRuntime && process.platform === 'win32') {
       privateDirectory(join(root, 'runtime'));
       copyWindowsSystemExecutable(runtime, join(root, entries.runtime));
       defaultWindowsPathSecurity()!.writePrivateFile(
@@ -608,29 +688,64 @@ if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta
         join(root, 'runtime/windows-tsconfig.json'),
         Buffer.from('{"compilerOptions":{"paths":{}}}\n'),
       );
-    } else {
+    } else if (!electronRuntime) {
       mkdirSync(join(root, 'runtime'), { mode: 0o700 });
       copyFileSync(runtime, join(root, entries.runtime));
     }
-    const executable = join(root, entries.runtime);
-    chmodSync(executable, 0o755);
+    const executable =
+      desktop && electronExecutable ? electronExecutable : join(root, entries.runtime);
+    if (!electronRuntime) chmodSync(executable, 0o755);
     if (input.macosSigning) {
       const agent = join(root, desktop ? 'code' : 'node_modules', '@kite-ai/agent');
-      signMacosTerminalCode(root, executable, agent, input.macosSigning);
+      signMacosTerminalCode(
+        root,
+        electronRuntime ? undefined : executable,
+        agent,
+        input.macosSigning,
+      );
     }
-    const sqlite = await buildTerminalSqliteEngine({
-      root,
-      executable,
-      ...(desktop ? { desktopOnly: true as const } : {}),
-      ...(input.sqliteLibrary ? { library: input.sqliteLibrary } : {}),
-      ...(input.macosSigning ? { macosSigning: input.macosSigning } : {}),
-    });
+    const sqlite = electronRuntime
+      ? await (async () => {
+          const agentRoot = join(root, desktop ? 'code' : 'node_modules', '@kite-ai/agent');
+          await buildNodeSqliteEngine(
+            agentRoot,
+            input.macosSigning ? (path) => input.macosSigning!.sign(path, 'code') : undefined,
+          );
+          const engineRoot = join(agentRoot, 'storage/node-engine');
+          const manifest = readFileSync(join(engineRoot, 'engine-manifest.json'));
+          const actual = JSON.parse(
+            await run(
+              executable,
+              [
+                '--input-type=module',
+                '-e',
+                `import {initializeDefaultSqliteEngine} from ${JSON.stringify(pathToFileURL(join(agentRoot, 'sqlite-engine.js')).href)};
+const {version,sourceId}=initializeDefaultSqliteEngine();process.stdout.write(JSON.stringify({version,sourceId}));`,
+              ],
+              root,
+              true,
+            ),
+          );
+          const measured = parseSqliteReleaseIdentity({
+            driver: 'sqlite3',
+            linkage: 'dynamic',
+            ...actual,
+          });
+          return { ...measured, manifestSha256: sha(manifest) } as const;
+        })()
+      : await buildTerminalSqliteEngine({
+          root,
+          executable,
+          ...(desktop ? { desktopOnly: true as const } : {}),
+          ...(input.sqliteLibrary ? { library: input.sqliteLibrary } : {}),
+          ...(input.macosSigning ? { macosSigning: input.macosSigning } : {}),
+        });
     if (!desktop) {
       mkdirSync(join(root, 'entrypoints'), { mode: 0o700 });
       for (const name of ['cli', 'tui']) {
         const build = await Bun.build({
           entrypoints: [join(repository, `scripts/release/entrypoints/terminal-${name}.ts`)],
-          target: 'bun',
+          target: electronRuntime ? 'node' : 'bun',
           packages: 'external',
           outdir: join(root, 'entrypoints'),
           naming: `${name}.js`,
@@ -641,46 +756,72 @@ if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta
       for (const name of ['standard-cli', 'standard-tui', 'native-cli', 'native-tui']) {
         const build = await Bun.build({
           entrypoints: [join(repository, `scripts/release/entrypoints/${name}.ts`)],
-          target: 'bun',
+          target: electronRuntime ? 'node' : 'bun',
           packages: 'external',
           outdir: join(root, 'entrypoints'),
           naming: `${name}.js`,
         });
         if (!build.success)
           throw new AggregateError(build.logs, 'terminal_entrypoint_build_failed');
+        if (electronRuntime && process.platform !== 'win32')
+          writeFileSync(
+            join(root, `entrypoints/launch-${name}.sh`),
+            terminalElectronLauncher(name, electronPath),
+            { mode: 0o755 },
+          );
       }
       if (process.platform === 'win32') {
         const folder = join(root, 'windows-frontdoor');
         privateDirectory(folder);
-        const verifierPath = join(root, windowsTerminalVerifierPath);
-        const compileRoot = join(root, `.windows-verifier-${randomUUID()}`);
-        privateDirectory(compileRoot);
-        const compiledPath = join(compileRoot, 'terminal-verifier.exe');
-        await compileWindowsVerifier({
-          runtime: join(root, entries.runtime),
-          entrypoint: join(repository, 'scripts/release/entrypoints/windows-verifier-main.ts'),
-          outfile: compiledPath,
-        });
-        copyWindowsSystemExecutable(compiledPath, verifierPath);
-        rmSync(compileRoot, { recursive: true, force: false });
-        const bytes = readFileSync(verifierPath);
-        const verifierSha256 = sha(bytes);
-        defaultWindowsPathSecurity()!.writePrivateFile(
-          join(root, windowsNativeVerifierChecksumPath),
-          Buffer.from(`${verifierSha256}\n`),
-        );
-        const launchers = await buildWindowsTerminalLauncher({
-          outdir: join(root, `.windows-launcher-${randomUUID()}`),
-          verifierPath,
-          verifierSha256,
-          verifierSize: bytes.length,
-        });
-        for (const name of launchers.launchers)
-          defaultWindowsPathSecurity()!.copyPrivateFile(
-            join(launchers.root, name),
-            join(folder, name),
+        if (electronRuntime) {
+          const verifier = await buildWindowsBootstrapScript(
+            join(repository, 'scripts/release/entrypoints/windows-terminal-verifier.ts'),
+            join(folder, 'terminal-verifier.mjs'),
           );
-        rmSync(launchers.root, { recursive: true, force: false });
+          const launchers = await buildWindowsTerminalLauncher({
+            outdir: join(root, `.windows-launcher-${randomUUID()}`),
+            electronRoot: join(root, 'electron'),
+            verifierPath: verifier.path,
+            verifierSha256: verifier.sha256,
+            verifierSize: verifier.size,
+          });
+          for (const name of launchers.launchers)
+            defaultWindowsPathSecurity()!.copyPrivateFile(
+              join(launchers.root, name),
+              join(folder, name),
+            );
+          rmSync(launchers.root, { recursive: true, force: false });
+        } else {
+          const verifierPath = join(root, windowsTerminalVerifierPath);
+          const compileRoot = join(root, `.windows-verifier-${randomUUID()}`);
+          privateDirectory(compileRoot);
+          const compiledPath = join(compileRoot, 'terminal-verifier.exe');
+          await compileWindowsVerifier({
+            runtime: join(root, entries.runtime),
+            entrypoint: join(repository, 'scripts/release/entrypoints/windows-verifier-main.ts'),
+            outfile: compiledPath,
+          });
+          copyWindowsSystemExecutable(compiledPath, verifierPath);
+          rmSync(compileRoot, { recursive: true, force: false });
+          const bytes = readFileSync(verifierPath);
+          const verifierSha256 = sha(bytes);
+          defaultWindowsPathSecurity()!.writePrivateFile(
+            join(root, windowsNativeVerifierChecksumPath),
+            Buffer.from(`${verifierSha256}\n`),
+          );
+          const launchers = await buildWindowsTerminalLauncher({
+            outdir: join(root, `.windows-launcher-${randomUUID()}`),
+            verifierPath,
+            verifierSha256,
+            verifierSize: bytes.length,
+          });
+          for (const name of launchers.launchers)
+            defaultWindowsPathSecurity()!.copyPrivateFile(
+              join(launchers.root, name),
+              join(folder, name),
+            );
+          rmSync(launchers.root, { recursive: true, force: false });
+        }
       }
       const { assets, manifest: webManifest } = await buildWebAssets(repository);
       mkdirSync(join(root, 'web'), { mode: 0o700 });
@@ -697,18 +838,20 @@ if(import.meta.main){const lease=acquireArtifactAccess({root:resolve(import.meta
     const productVersion = (
       JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8')) as { version: string }
     ).version;
+    const { electronDirectories, ...files } = await inventory(root);
     const manifest = {
       version: 1 as const,
       apiMajor: 1 as const,
       target: { platform: process.platform, arch: process.arch },
-      bunVersion,
+      ...(electronRuntime ? { electronRuntime, electronDirectories } : { bunVersion }),
       sqlite,
       productVersion,
       source,
       entries,
-      ...(await inventory(root)),
+      ...files,
     };
-    if (terminalEmptyAssetDirectories(manifest).length !== 1) error('worktree_assets_invalid');
+    if (terminalEmptyAssetDirectories(manifest).length !== electronDirectories.length + 1)
+      error('worktree_assets_invalid');
     writeFileSync(join(root, 'terminal-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', {
       mode: 0o644,
     });
@@ -788,8 +931,25 @@ function active(root: string): { current: string; previous: string | null } | un
     error('active_invalid');
   return { current: lines[0]!, previous: lines[1] || null };
 }
-function launcher(name: 'cli' | 'tui') {
+function terminalElectronLauncher(name: string, executable: string): string {
+  const owner = name.startsWith('native-') ? '$root/..' : '$root';
+  return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nexport ELECTRON_RUN_AS_NODE=1\nexec "${owner}/${executable}" "$root/entrypoints/${name}.js" "$@"\n`;
+}
+
+function legacyLauncher(name: 'cli' | 'tui') {
   return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nIFS= read -r candidate < "$root/active"\ncase "$candidate" in ''|*[!0-9a-f]*) echo terminal_active_invalid >&2; exit 1;; esac\n[ "\${#candidate}" -eq 64 ] || exit 1\nexec "$root/releases/$candidate/runtime/bun" "$root/releases/$candidate/entrypoints/standard-${name}.js" "$@"\n`;
+}
+function transitionalLauncher(name: 'cli' | 'tui') {
+  return legacyLauncher(name).replace(
+    `exec "$root/releases/$candidate/runtime/bun"`,
+    `launch="$root/releases/$candidate/entrypoints/launch-standard-${name}.sh"\nif [ -x "$launch" ]; then exec "$launch" "$@"; fi\nexec "$root/releases/$candidate/runtime/bun"`,
+  );
+}
+function launcher(name: 'cli' | 'tui') {
+  return legacyLauncher(name).replace(
+    `exec "$root/releases/$candidate/runtime/bun" "$root/releases/$candidate/entrypoints/standard-${name}.js" "$@"`,
+    `launch="$root/releases/$candidate/entrypoints/launch-standard-${name}.sh"\n[ -x "$launch" ] || { echo electron_node_runtime_required >&2; exit 1; }\nexec "$launch" "$@"`,
+  );
 }
 export interface InstalledTerminalBundle {
   root: string;
@@ -806,12 +966,13 @@ export function installTerminalBundle(input: {
   if (!['darwin', 'linux'].includes(process.platform)) error('install_platform_unsupported');
   const bundle = verifyTerminalBundle(input.bundleRoot),
     requested = resolve(input.prefix);
+  requireElectronRuntime(bundle.manifest);
   rejectBundleOutput(bundle.root, requested);
   createInstallDirectory(requested);
   const root = realpathSync(requested);
   if (root !== requested) error('directory_unsafe');
   ownedDirectory(root);
-  const lock = acquireFileLock(join(root, '.install.lock'), 'exclusive');
+  const selection = lockTerminalSelection(root);
   let stage: string | undefined;
   try {
     if (existsSync(join(root, markerName))) installed(root);
@@ -819,7 +980,7 @@ export function installTerminalBundle(input: {
       if (readdirSync(root).some((name) => name !== '.install.lock')) error('install_not_empty');
       durable(join(root, markerName), JSON.stringify({ version: 1, root }) + '\n');
     }
-    readCLIRegistration(root);
+    if (selection.native) assertCLIRegistrationRuntime(bundle.manifest, selection.native);
     const previous = active(root);
     mkdirSync(join(root, 'releases'), { mode: 0o700, recursive: true });
     ownedDirectory(join(root, 'releases'));
@@ -848,11 +1009,13 @@ export function installTerminalBundle(input: {
         existsSync(path) &&
         (!lstatSync(path).isFile() ||
           lstatSync(path).isSymbolicLink() ||
-          readFileSync(path, 'utf8') !== body ||
+          ![body, transitionalLauncher(name), legacyLauncher(name)].includes(
+            readFileSync(path, 'utf8'),
+          ) ||
           (lstatSync(path).mode & 0o777) !== 0o755)
       )
         error('launcher_changed');
-      if (!existsSync(path)) durable(path, body, 0o755);
+      if (!existsSync(path) || readFileSync(path, 'utf8') !== body) durable(path, body, 0o755);
     }
     const previousCandidateId =
       previous?.current === bundle.candidateId ? previous.previous : (previous?.current ?? null);
@@ -860,22 +1023,23 @@ export function installTerminalBundle(input: {
     return { root, candidateId: bundle.candidateId, releaseRoot, previousCandidateId };
   } finally {
     if (stage) rmSync(stage, { recursive: true, force: true });
-    lock.release();
+    selection.release();
   }
 }
 export function rollbackTerminalBundle(prefix: string): InstalledTerminalBundle {
   if (process.platform === 'win32') return rollbackWindowsTerminalBundle(prefix);
   const root = resolve(prefix);
   installed(root);
-  const lock = acquireFileLock(join(root, '.install.lock'), 'exclusive');
+  const owner = lockTerminalSelection(root);
   try {
-    readCLIRegistration(root);
     const selection = active(root);
     if (!selection?.previous) error('previous_unavailable');
     const releaseRoot = join(root, 'releases', selection.previous);
     ownedDirectory(releaseRoot);
     const bundle = verifyTerminalBundle(releaseRoot);
     if (bundle.digest !== selection.previous) error('candidate_changed');
+    requireElectronRuntime(bundle.manifest);
+    if (owner.native) assertCLIRegistrationRuntime(bundle.manifest, owner.native);
     durable(join(root, 'active'), `${selection.previous}\n${selection.current}\n`);
     return {
       root,
@@ -884,7 +1048,7 @@ export function rollbackTerminalBundle(prefix: string): InstalledTerminalBundle 
       previousCandidateId: selection.current,
     };
   } finally {
-    lock.release();
+    owner.release();
   }
 }
 /** Uninstall refuses any live candidate use, then removes only this managed artifact root. */
@@ -908,7 +1072,12 @@ export function uninstallTerminalBundle(prefix: string) {
     ] as const) {
       const path = join(bin, file);
       privateRegular(path);
-      if (readFileSync(path, 'utf8') !== launcher(name) || (lstatSync(path).mode & 0o777) !== 0o755)
+      if (
+        ![launcher(name), transitionalLauncher(name), legacyLauncher(name)].includes(
+          readFileSync(path, 'utf8'),
+        ) ||
+        (lstatSync(path).mode & 0o777) !== 0o755
+      )
         error('launcher_changed');
     }
     ownedDirectory(join(root, 'releases'));

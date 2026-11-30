@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  nativeServiceExecutable,
   retainWindowsNativeRuntimeFiles,
   verifyNativeRuntimeBundle,
 } from '@kite-ai/service/native-runtime-assets';
@@ -20,16 +21,16 @@ import {
 import { acquireArtifactAccess } from '../../../packages/agent/src/artifact-access';
 import { acquireFileLock } from '../../../packages/agent/src/platform/locks';
 import { windowsInstallationCoordination } from '../../../packages/agent/src/platform/windows-installation-coordination';
+import { windowsNodeNativeVerifier } from '../../../packages/agent/src/platform/windows-native-frontdoors';
+import {
+  spawnWindowsVerifierChild,
+  verifyWindowsNodeBootstrap,
+  windowsVerifierChildEnvironment,
+  windowsVerifierEnvironment,
+} from './windows-verifier-process';
 
 type Resource = { release(): void | Promise<void> };
 const retained = new Set<Resource[]>();
-const environmentKeys = [
-  'NODE_PATH',
-  'NODE_OPTIONS',
-  'BUN_OPTIONS',
-  'BUN_BE_BUN',
-  'ELECTRON_RUN_AS_NODE',
-];
 const uncertainCodes = new Set([
   'windows_path_security_denied',
   'windows_path_security_close_failed',
@@ -72,13 +73,14 @@ export async function runWindowsNativeVerifier(
   argv: readonly string[],
   expectedCandidateId?: string,
 ): Promise<number> {
+  const electron = windowsVerifierEnvironment();
   const executable = realpathSync(process.execPath);
-  const desktopRuntime = executable !== join(prefix, 'bin', 'native-verifier.exe');
+  const legacyDesktop = !electron && executable !== join(prefix, 'bin', 'native-verifier.exe');
   if (
     process.platform !== 'win32' ||
     process.arch !== 'x64' ||
     !['cli', 'tui', 'desktop'].includes(kind) ||
-    (desktopRuntime &&
+    (legacyDesktop &&
       (kind !== 'desktop' ||
         !expectedCandidateId ||
         executable !==
@@ -90,11 +92,9 @@ export async function runWindowsNativeVerifier(
     (kind === 'desktop' && argv.length !== 0)
   )
     throw Error('native_windows_frontdoor_invalid');
-  for (const key of environmentKeys)
-    if (process.env[key] !== undefined) throw Error('native_windows_frontdoor_environment');
   const resources: Resource[] = [];
   retained.add(resources);
-  let child: ReturnType<typeof Bun.spawn> | undefined;
+  let child: ReturnType<typeof spawnWindowsVerifierChild> | undefined;
   let result = 1,
     failure: unknown;
   const ignoreInterrupt = () => {};
@@ -105,11 +105,16 @@ export async function runWindowsNativeVerifier(
     resources.push(selection);
     coordination.verify();
     const marker = readWindowsNativeInstallation(prefix);
+    const desktopRuntime = marker.bootstrap.files.length === 2;
     if (
-      desktopRuntime !== (marker.bootstrap.files.length === 2) ||
-      (desktopRuntime && marker.bootstrap.candidateId !== expectedCandidateId)
+      electron !== marker.bootstrap.files.some(({ name }) => name === windowsNodeNativeVerifier) ||
+      (!electron && legacyDesktop !== desktopRuntime) ||
+      (desktopRuntime &&
+        (kind !== 'desktop' || marker.bootstrap.candidateId !== expectedCandidateId))
     )
       throw Error('native_windows_frontdoor_invalid');
+    if (electron)
+      verifyWindowsNodeBootstrap(prefix, marker.bootstrap.candidateId, windowsNodeNativeVerifier);
     const frontdoor = retainWindowsNativeFrontdoor(marker);
     resources.push(frontdoor);
     const certificate = await retainWindowsNativeLaunchCertificate(
@@ -137,7 +142,10 @@ export async function runWindowsNativeVerifier(
     });
     if (bundle.digest !== id || readManagedCLIActive(prefix) !== id)
       throw Error('native_windows_selection_changed');
-    if (desktopRuntime === 'cli' in bundle.terminal.manifest.entries)
+    if (
+      desktopRuntime === 'cli' in bundle.terminal.manifest.entries ||
+      electron !== Boolean(bundle.terminal.manifest.electronRuntime)
+    )
       throw Error('native_windows_frontdoor_invalid');
     frontdoor.verify();
     certificate.verify();
@@ -146,8 +154,7 @@ export async function runWindowsNativeVerifier(
     // Selection may change while the exact original candidate continues under its own use locks.
     selection.release();
     coordination.release();
-    const env = { ...process.env };
-    for (const key of environmentKeys) delete env[key];
+    const env = windowsVerifierChildEnvironment(electron && kind !== 'desktop');
     if (kind === 'desktop') {
       // A desktop launched by another Chromium app must start its own Crashpad
       // handler. A stale inherited pipe can log beside electron.exe before Main.
@@ -164,7 +171,7 @@ export async function runWindowsNativeVerifier(
     const handoff = kind === 'desktop' ? createWindowsNativeMainHandoff() : undefined;
     if (handoff) resources.push({ release: () => handoff.close() });
     process.on('SIGINT', ignoreInterrupt);
-    child = Bun.spawn(
+    child = spawnWindowsVerifierChild(
       kind === 'desktop'
         ? [
             join(root, bundle.manifest.entries.electron),
@@ -172,12 +179,14 @@ export async function runWindowsNativeVerifier(
             `--kite-native-handoff=${JSON.stringify({ launcherPipe, mainPipe: handoff!.pipe })}`,
           ]
         : [
-            join(terminalRoot, bundle.terminal.manifest.entries.runtime),
-            ...windowsTerminalRuntimeArguments(terminalRoot),
+            nativeServiceExecutable(bundle).executable,
+            ...(electron
+              ? ['--no-global-search-paths']
+              : windowsTerminalRuntimeArguments(terminalRoot)),
             join(terminalRoot, `entrypoints/native-${kind}.js`),
             ...argv,
           ],
-      { cwd: process.cwd(), env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' },
+      env,
     );
     handoff?.bind(child.pid);
     result = await child.exited;

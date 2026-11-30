@@ -158,7 +158,7 @@ async function uploadFixture() {
 }
 test('authenticated lifecycle is independent and closed; wrong instance/profile/Origin/query and Browser cannot cancel', async () => {
   const f = await fixture();
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   try {
     const initial = await f.lifecycle();
     expect(initial).toMatchObject({
@@ -195,7 +195,7 @@ test('authenticated lifecycle is independent and closed; wrong instance/profile/
       },
     });
     await client.connect();
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     expect((await fetch(`${gateway.endpoint}/v1/lifecycle`)).status).toBeGreaterThanOrEqual(400);
     expect(
       (await fetch(`${gateway.endpoint}/v1/lifecycle/shutdown`, { method: 'POST', body: '{}' }))
@@ -760,7 +760,7 @@ for (const entry of ['lifecycle-failed-child.ts', 'lifecycle-host-failed-child.t
   }, 15000);
 
 test('trusted hook closes Gateway before waiting for its dependent Native GET and before Store close', async () => {
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let hookCalls = 0;
   const f = await fixture(async () => {
     hookCalls++;
@@ -808,7 +808,7 @@ test('trusted hook closes Gateway before waiting for its dependent Native GET an
   let read: Promise<unknown> | undefined;
   try {
     await client.connect();
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const page = await fetch(gateway.endpoint);
     await page.text();
     const cookie = page.headers.get('set-cookie')!.split(';')[0]!;

@@ -7,10 +7,15 @@ import {
 import type { Json } from '@kite-ai/agent/extensions';
 import { isReadOnlyTaskTool, isRootOnlyTaskTool } from '@kite-ai/agent/task';
 import {
+  conversationSkillRegistrationExtensionId,
+  conversationSkillToolId,
+} from './conversation-skill-registration';
+import {
   readInstalledUserSkillBindings,
   readSealedPluginSkills,
   type SealedPluginSkill,
 } from './installed-user-skills';
+import { mcpSourceRegistrationToolId, mcpSourcesExtensionId } from './mcp-source-configuration';
 
 export interface SkillSelection {
   readonly requested: readonly string[] | null;
@@ -74,6 +79,17 @@ export interface ChildRole {
   readonly description?: string;
 }
 type ChildInput = Parameters<NonNullable<RuntimeOptions['resolveChildRunConfiguration']>>[0];
+
+function isRootOnlyTool(tool: ChildInput['parentTools'][number]): boolean {
+  return (
+    isRootOnlyTaskTool(tool) ||
+    (tool.version === '1' &&
+      ((tool.extensionId === mcpSourcesExtensionId && tool.id === mcpSourceRegistrationToolId) ||
+        (tool.extensionId === conversationSkillRegistrationExtensionId &&
+          tool.id === conversationSkillToolId)))
+  );
+}
+
 export interface ChildSelection {
   readonly role: ChildRole;
   readonly modelId: string;
@@ -192,7 +208,7 @@ export function createChildConfiguration(options: {
         let toolIds = parentTools
           .filter(
             (tool) =>
-              !isRootOnlyTaskTool(tool as Record<string, Json>) &&
+              !isRootOnlyTool(tool) &&
               (role.toolPolicy !== 'read_only' ||
                 isReadOnlyTaskTool(tool as Record<string, Json>)) &&
               (!role.toolIds || role.toolIds.includes((tool as { id: string }).id)),

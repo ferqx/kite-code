@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import type { EmbeddedRuntimeManifest } from '@kite-ai/service/runtime-assets';
 import {
   assertManagedCLIPrefix,
   CLI_REGISTRATION_FILE,
@@ -324,10 +325,7 @@ function publish(
     rmSync(temporary, { force: true });
   }
 }
-export function verifyCLIRegistrationTargetWhileLocked(
-  prefix: string,
-  locks: readonly FileLock[],
-): void {
+export function verifyCLIRegistrationTargetWhileLocked(prefix: string, locks: readonly FileLock[]) {
   held(prefix, locks);
   managed(prefix, locks);
   if (process.platform === 'win32') {
@@ -339,11 +337,50 @@ export function verifyCLIRegistrationTargetWhileLocked(
   }
   observedRegistration(prefix, locks);
   const candidate = active(prefix, locks);
-  if (
-    observeWindows(prefix, locks, () => verifyTerminalBundle(join(prefix, 'releases', candidate)))
-      .digest !== candidate
-  )
-    throw Error('cli_registration_candidate_invalid');
+  const terminal = observeWindows(prefix, locks, () =>
+    verifyTerminalBundle(join(prefix, 'releases', candidate)),
+  );
+  if (terminal.digest !== candidate) throw Error('cli_registration_candidate_invalid');
+  return terminal;
+}
+
+export function assertCLIRegistrationRuntime(
+  terminal: EmbeddedRuntimeManifest,
+  native: EmbeddedRuntimeManifest,
+) {
+  if (!terminal.electronRuntime || !native.electronRuntime)
+    throw Error('cli_registration_runtime_incompatible');
+}
+
+/** Keep both active selections and the registration fixed through Terminal publication. */
+export function lockTerminalSelection(prefix: string) {
+  const registration = readCLIRegistration(prefix);
+  const locks = acquireCLIRegistrationLocks([
+    prefix,
+    ...(registration ? [registration.nativePrefix] : []),
+  ]);
+  try {
+    if (!sameCLIRegistration(registration, readCLIRegistration(prefix)))
+      throw Error('cli_registration_changed');
+    let native: EmbeddedRuntimeManifest | undefined;
+    if (registration) {
+      managed(registration.nativePrefix, locks, true);
+      if (!sameCLIRegistration(registration, readCLIRegistration(registration.nativePrefix, true)))
+        throw Error('cli_registration_owner_mismatch');
+      const candidate = active(registration.nativePrefix, locks);
+      if (candidate !== registration.candidateId) throw Error('cli_registration_changed');
+      const bundle = verifyNativeRuntimeBundle(
+        join(registration.nativePrefix, 'releases', candidate),
+      );
+      if (bundle.digest !== candidate || !('cli' in bundle.terminal.manifest.entries))
+        throw Error('cli_registration_candidate_invalid');
+      native = bundle.terminal.manifest;
+    }
+    return { native, release: () => releaseLocks(locks) };
+  } catch (error) {
+    releaseLocks(locks, { error });
+    throw error;
+  }
 }
 /** Two prefix EX owners; this operation never reads PATH, RC files or application data. */
 export function registerNativeCLIWhileLocked(
@@ -367,12 +404,11 @@ export function registerNativeCLIWhileLocked(
   if (candidate.digest !== candidateId || !('cli' in candidate.terminal.manifest.entries))
     throw Error('cli_registration_candidate_invalid');
   const independent = active(terminalPrefix, locks);
-  if (
-    observeWindows(terminalPrefix, locks, () =>
-      verifyTerminalBundle(join(terminalPrefix, 'releases', independent)),
-    ).digest !== independent
-  )
-    throw Error('cli_registration_candidate_invalid');
+  const terminal = observeWindows(terminalPrefix, locks, () =>
+    verifyTerminalBundle(join(terminalPrefix, 'releases', independent)),
+  );
+  if (terminal.digest !== independent) throw Error('cli_registration_candidate_invalid');
+  assertCLIRegistrationRuntime(terminal.manifest, candidate.terminal.manifest);
   if (
     !sameCLIRegistration(before, observedRegistration(terminalPrefix, locks)) ||
     !sameCLIRegistration(previous, observedRegistration(nativePrefix, locks, true))

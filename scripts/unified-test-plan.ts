@@ -44,7 +44,6 @@ export const UNIFIED_EXCLUSIVE_TEST_FILES = [
   'apps/cli/test/isolated/cli-caller-host.test.ts',
   'apps/cli/test/isolated/tui-export-host.test.ts',
   'tests/isolated/unified-agent/cli-registration-lifecycle.test.ts',
-  'tests/isolated/unified-agent/native-cross-version.test.ts',
   'tests/isolated/unified-agent/native-install-lifecycle.test.ts',
   'tests/isolated/unified-agent/native-restore-interruption.test.ts',
   'tests/isolated/unified-agent/terminal-bundle.test.ts',
@@ -69,11 +68,20 @@ const deferredClientTests = new Set([
   'tests/isolated/unified-agent/unified-tui-runner.test.ts',
 ]);
 
+// The Bun predecessor suites are historical. Current installers qualify the
+// Electron candidate lifecycle and rejection of an old runtime instead.
+const historicalBunCompatibility = new Set([
+  'tests/isolated/unified-agent/native-cross-version.test.ts',
+  'tests/isolated/unified-agent/terminal-cross-version.test.ts',
+  'tests/isolated/unified-agent/terminal-predecessor-inputs.test.ts',
+]);
+
 export function unifiedTestInventory(root: string, scope?: string): string[] {
   if (scope !== undefined && scope !== 'required-agent')
     throw Error('KITE_TEST_SCOPE must be required-agent when set');
   const files = UNIFIED_TEST_SUITES.flatMap((suite) => collectTestFiles(resolve(root, suite)))
     .map((file) => relative(root, file).replaceAll('\\', '/'))
+    .filter((file) => !historicalBunCompatibility.has(file))
     .sort();
   if (scope === undefined) return files;
   return files.filter(
@@ -104,7 +112,11 @@ export function unifiedTestPlan(root: string, concurrency: number): TestPlan {
     plan.counts.exclusive++;
   }
   plan.exclusive.sort((left, right) => left.label.localeCompare(right.label));
-  return plan;
+  const historical = new Set([...historicalBunCompatibility].map((file) => resolve(root, file)));
+  const selected = [...plan.concurrent, ...plan.exclusive]
+    .flatMap((job) => job.files)
+    .filter((file) => !historical.has(file));
+  return selectDefaultShard(plan, new Set(selected));
 }
 
 /** Partition exact files before selecting their original isolated/exclusive jobs. */

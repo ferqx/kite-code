@@ -77,7 +77,11 @@ async function main() {
     );
     const length = Buffer.alloc(4);
     length.writeUInt32BE(header.length);
-    await Bun.write(Bun.stdout, Buffer.concat([length, header, data]));
+    await new Promise<void>((resolve, reject) =>
+      process.stdout.write(Buffer.concat([length, header, data]), (error) =>
+        error ? reject(error) : resolve(),
+      ),
+    );
     return;
   }
   throw new AgentError('image_output_too_large');
@@ -87,6 +91,6 @@ try {
 } catch (error) {
   // Native diagnostics can contain internal details; only a closed public code leaves the child.
   const code = error instanceof AgentError ? error.code : 'image_decode_failed';
-  await Bun.write(Bun.stderr, code);
+  process.stderr.write(code);
   process.exitCode = 1;
 }

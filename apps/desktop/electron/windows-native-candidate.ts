@@ -17,6 +17,7 @@ const admissions = new WeakMap<
     root: string;
     id: string;
     serviceEntrypoint: string;
+    serviceExecutable: string;
     borrowers: Set<object>;
     closed: boolean;
     lease: ReturnType<ReturnType<typeof loadWindowsAccess>['candidateShared']>;
@@ -37,7 +38,7 @@ export function retainWindowsNativePairedArtifact(
     proof.root !== state.root ||
     proof.manifestSha256 !== state.id ||
     actual.buildId !== `native-${state.id}` ||
-    actual.executable !== join(state.root, 'terminal/runtime/bun.exe') ||
+    actual.executable !== state.serviceExecutable ||
     actual.entrypoint !== state.serviceEntrypoint
   )
     unavailable();
@@ -45,7 +46,10 @@ export function retainWindowsNativePairedArtifact(
   const borrower = {};
   state.borrowers.add(borrower);
   return Object.freeze({
-    arguments: windowsTerminalRuntimeArguments(join(state.root, 'terminal')),
+    arguments:
+      basename(actual.executable) === 'bun.exe'
+        ? windowsTerminalRuntimeArguments(join(state.root, 'terminal'))
+        : [],
     release() {
       state.borrowers.delete(borrower);
     },
@@ -86,6 +90,7 @@ export function parseWindowsNativeHandoff(argv: readonly string[]): WindowsNativ
 export function acquireWindowsNativeCandidate(input: {
   root: string;
   serviceEntrypoint: string;
+  serviceExecutable: string;
   windowsAsset: { path: string; sha256: string };
   files: readonly (readonly [string, string, string])[];
   handoff: WindowsNativeHandoff;
@@ -105,6 +110,7 @@ export function acquireWindowsNativeCandidate(input: {
     root: input.root,
     id,
     serviceEntrypoint: input.serviceEntrypoint,
+    serviceExecutable: input.serviceExecutable,
     borrowers: new Set<object>(),
     closed: false,
     lease,

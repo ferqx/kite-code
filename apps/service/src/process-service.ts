@@ -9,7 +9,7 @@ import {
 } from '@kite-ai/agent';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
-import { verifyDocumentHelper } from '@kite-ai/agent/documents';
+import { verifyDocumentHelper, verifyDocumentNodeLauncher } from '@kite-ai/agent/documents';
 import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import {
   bundledOfficeCliAsset,
@@ -19,6 +19,8 @@ import {
   withBundledRipgrep,
 } from '@kite-ai/agent/jobs/shell';
 import { McpStdioPortError, mcpStdioGuardianAsset, mcpStdioLinuxAssets } from '@kite-ai/agent/mcp';
+import { nodeFfiAsset } from '@kite-ai/agent/native-ffi';
+import { electronFrameworks, findExecutable } from '@kite-ai/agent/platform-runtime';
 import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
@@ -456,7 +458,6 @@ async function packagedShellAssets(
   preference: DesktopShellPreference,
 ): Promise<ShellConfigurationOptions | undefined> {
   if (!['darwin', 'linux', 'win32'].includes(process.platform)) return;
-  if (process.platform === 'win32' && !process.versions.bun) return;
   let supervisorPath: string;
   let windows: Awaited<ReturnType<typeof windowsShellAssets>> | undefined;
   try {
@@ -480,16 +481,22 @@ async function packagedShellAssets(
       throw error;
     return;
   }
-  const bubblewrap = process.platform === 'linux' ? Bun.which('bwrap') : undefined;
+  const bubblewrap = process.platform === 'linux' ? findExecutable('bwrap') : undefined;
   if (process.platform === 'linux' && !bubblewrap) return;
   const helper = await verifyDocumentHelper().catch(() => undefined);
+  const documentRuntime = process.versions.electron
+    ? await verifyDocumentNodeLauncher().catch(() => undefined)
+    : process.execPath;
   const officeSkills = bundledOfficeSkillDirectory();
   const officeCli = bundledOfficeCliAsset();
+  const frameworks = electronFrameworks(process.execPath);
   const ownedKeys = new Set([
     'KITE_DOCUMENTS_BUN',
     'KITE_DOCUMENTS_HELPER',
+    'KITE_DOCUMENTS_NODE',
     'KITE_OFFICE_SKILLS_DIR',
     'KITE_OFFICE_CLI',
+    'ELECTRON_RUN_AS_NODE',
   ]);
   const ripgrep = withBundledRipgrep(
     Object.fromEntries(
@@ -510,7 +517,13 @@ async function packagedShellAssets(
         : 'default.macos-host-shell-v1',
     env: {
       ...ripgrep.env,
-      ...(helper ? { KITE_DOCUMENTS_BUN: process.execPath, KITE_DOCUMENTS_HELPER: helper } : {}),
+      ...(helper && documentRuntime
+        ? {
+            KITE_DOCUMENTS_BUN: documentRuntime,
+            KITE_DOCUMENTS_HELPER: helper,
+            ...(process.versions.electron ? { KITE_DOCUMENTS_NODE: process.execPath } : {}),
+          }
+        : {}),
       ...(officeSkills ? { KITE_OFFICE_SKILLS_DIR: officeSkills } : {}),
       ...(officeCli ? { KITE_OFFICE_CLI: officeCli } : {}),
     },
@@ -524,8 +537,9 @@ async function packagedShellAssets(
       temporaryRoot: prepareOutputStaging(join(profile.coordinationPath, 'shell-staging')),
       trustedExecutables: [],
       protectedRoots: [],
-      readonlyAssets: [],
+      readonlyAssets: frameworks ? [nodeFfiAsset()] : [],
       runtimeReadOnlyRoots: [
+        ...(frameworks ? [frameworks] : []),
         ...(officeCli ? [dirname(officeCli)] : []),
         ...(helper ? [dirname(helper)] : []),
         ...(officeSkills ? [officeSkills] : []),

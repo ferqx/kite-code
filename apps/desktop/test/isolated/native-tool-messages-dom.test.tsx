@@ -5,11 +5,13 @@ import { createShellExtension } from '@kite-ai/agent/shell';
 import type { AgentClient, Execution, Message } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
+import { requestMcpProviderAction } from '../../../../packages/agent/src/mcp/provider-action';
 import { createModelToolSurface } from '../../../../packages/agent/src/model-tools';
 import { shellOperationKey } from '../../../../packages/agent/src/shell-input';
 import { nativeToolMessageFact } from '../../electron/tool-message-fact';
 import { NativeToolMessages } from '../../electron/tool-messages';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
+import { nativeMcpToolLoginReceipt } from '../../src/native-mcp-auth-status';
 import type { NativeToolMessageFact, NativeToolMessagePage } from '../../src/tool-messages-bridge';
 import { nextDesktopPresentation, prepareDesktopDom } from '../native-page-dom.fixture';
 
@@ -3113,12 +3115,72 @@ test('persisted same-file batch companions are neutral without masking real fail
   }
 });
 
+const mcpLoginDefinitionId = `mcp.server.${'a'.repeat(32)}`;
+
+async function mcpLoginToolReceipt(
+  choice: 'login' | 'later',
+  loginStatus: 'succeeded' | 'outcome_unknown',
+  confirmedRejection = false,
+) {
+  const originalTool = {
+    kind: 'tool',
+    sessionId: 'session',
+    originStoreId: 'store',
+    definitionId: mcpLoginDefinitionId,
+    definitionVersion: 'v',
+  } as const;
+  const receipt = await requestMcpProviderAction(
+    {
+      serverId: 'server',
+      serverName: 'Server',
+      code: 'mcp_oauth_reauth_required',
+      login: async () => ({ status: loginStatus, commandId: 'login', executionId: 'login-job' }),
+      ...(confirmedRejection
+        ? {
+            rejection: {
+              httpStatus: 401,
+              rpcMethod: 'tools/call',
+              requestId: 'original-rpc',
+              serverId: 'server',
+              originalStoreId: originalTool.originStoreId,
+              sessionId: originalTool.sessionId,
+              connectionExecutionId: 'connection',
+              configDigest: 'b'.repeat(64),
+            },
+          }
+        : {}),
+    },
+    {
+      executionId: 'mcp',
+      sessionId: originalTool.sessionId,
+      getExecution: async () => originalTool,
+      requestInteraction: async () => ({ action: choice }),
+    } as unknown as ToolContext,
+  );
+  const status = confirmedRejection ? 'failed' : 'outcome_unknown';
+  expect(receipt.outcome).toBe(status);
+  const mcpLogin = nativeMcpToolLoginReceipt(
+    { ...originalTool, status },
+    receipt.content,
+    receipt.details as Record<string, unknown>,
+  );
+  return desktopToolMessage(
+    { ...originalTool, status, target: undefined, mcpLogin },
+    'mcp',
+    receipt.content,
+  );
+}
+
 test('a single MCP tool row shows auth progress and does not claim the original call succeeded', async () => {
   const f = fixture();
   try {
-    const definitionId = `mcp.server.${'a'.repeat(32)}`;
     const base = desktopToolMessage(
-      { definitionId, definitionVersion: 'v', status: 'running', target: undefined },
+      {
+        definitionId: mcpLoginDefinitionId,
+        definitionVersion: 'v',
+        status: 'running',
+        target: undefined,
+      },
       'mcp',
       '',
     );
@@ -3135,17 +3197,7 @@ test('a single MCP tool row shows auth progress and does not claim the original 
       expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
     }
 
-    const result = desktopToolMessage(
-      {
-        definitionId,
-        definitionVersion: 'v',
-        status: 'failed',
-        target: undefined,
-        mcpLogin: 'authenticated',
-      },
-      'mcp',
-      'provider_auth_required: mcp_oauth_reauth_required',
-    );
+    const result = await mcpLoginToolReceipt('login', 'succeeded', true);
     await act(async () => f.root.render(<NativeToolMessage message={result} />));
     expect(f.host.textContent).toContain('已登录 · 工具未执行');
     expect(f.host.textContent).not.toContain('等待登录');
@@ -3162,6 +3214,95 @@ test('a single MCP tool row shows auth progress and does not claim the original 
     expect(f.host.textContent).toContain('登录失败 · 授权超时');
     expect(f.host.textContent).not.toContain('provider_auth_required');
     expect(f.host.querySelector('[data-status="error"]')).toBeNull();
+    const skipped = await mcpLoginToolReceipt('later', 'succeeded', true);
+    await act(async () => f.root.render(<NativeToolMessage message={skipped} />));
+    expect(f.host.textContent).toContain('未登录 · 工具未执行');
+  } finally {
+    await f.close();
+  }
+});
+
+test.each([
+  ['successful login', 'login', 'succeeded', '已登录', 'MCP 登录成功', 'completed'],
+  ['skipped login', 'later', 'succeeded', '未登录', 'MCP 登录已跳过', 'completed'],
+  [
+    'unknown login',
+    'login',
+    'outcome_unknown',
+    '授权结果待确认',
+    'MCP 登录结果待确认',
+    'completed',
+  ],
+  ['parallel approval', 'login', 'succeeded', '已登录', '等待审批', 'waiting'],
+] as const)('an unknown MCP call keeps its outcome with %s', async (_scenario, choice, loginStatus, loginLabel, traceLabel, turnStatus) => {
+  const f = fixture();
+  try {
+    const result = await mcpLoginToolReceipt(choice, loginStatus);
+    expect(result.status).toBe('unknown');
+    const unknownCall = '原调用结果待确认';
+    const rowLabel = `${loginLabel} · ${unknownCall}`;
+    await act(async () => f.root.render(<NativeToolMessage message={result} />));
+    const singleRow = f.host.textContent;
+
+    const messages = [{ ...result, turnId: 'mcp-auth' }];
+    if (turnStatus === 'waiting') {
+      const sibling = desktopToolMessage(
+        {
+          definitionId: 'files.read',
+          definitionVersion: '1',
+          status: 'planned',
+          target: 'example.txt',
+          authorization: {
+            dispatched: false,
+            human: {
+              interactionId: 'approval',
+              state: 'pending',
+              revision: '1',
+              acceptedDecisionRevision: null,
+              accepted: false,
+              decision: null,
+            },
+          },
+        },
+        'awaiting',
+        '',
+      );
+      messages.push({ ...sibling, turnId: 'mcp-auth' });
+    }
+    await act(async () =>
+      f.root.render(
+        <Conversation
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={messages}
+          saveReading={() => {}}
+          turnActivity={{ turnId: 'mcp-auth', status: turnStatus }}
+          initialReading={{ top: 0, follow: false, expanded: { 'turn:mcp-auth:complete': true } }}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: [],
+              retainedFact: () => undefined,
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+            })
+          }
+        />,
+      ),
+    );
+    const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
+    expect(trace.getAttribute('aria-expanded')).toBe('false');
+    expect(trace.textContent).toBe(`${traceLabel} · ${unknownCall}`);
+    await act(async () => trace.click());
+    expect(trace.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('.conversation-trace-steps')?.textContent).toContain(rowLabel);
+    expect(f.host.textContent).not.toContain('工具未执行');
+    expect(singleRow).toContain(rowLabel);
+    expect(singleRow).not.toContain('工具未执行');
   } finally {
     await f.close();
   }

@@ -128,7 +128,7 @@ const client = createClient({
   bootstrap: service.bootstrap,
   expected: { profile, apiMajor: 1, requiredCapabilities: ['history'] },
 });
-let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
 let closeBrowser: (() => Promise<void>) | undefined;
 const releaseHistory = Promise.withResolvers<void>();
 try {
@@ -157,7 +157,7 @@ try {
     if (id === 2) await runtime.waitForCommand('run-2', { timeoutMs: 5000 });
   }
   const built = await buildWebAssets();
-  gateway = startDevelopmentWeb({
+  gateway = await startDevelopmentWeb({
     admittedClient: client,
     assets: built.assets,
   });

@@ -24,7 +24,7 @@
 
 Desktop DB10 使用独立 closed manifest v19；定时任务快照与旧格式隔离见[DB10合同](#desktop-db10-与-manifest-v19)。
 
-2026-11-07 授权方案联验发现当前 Native 的既有范围差异：[私有数据 owner](../../../../apps/desktop/electron/private-data.ts)已经写入 DB11／DB12，而本维护入口的 [Desktop 资产验证](assets.ts)仍只接纳 DB1–10。真实普通 Native 的后台任务、准确停止及正常退出完成后，`native-background-bundle` 的公开备份恢复因此返回 `backup_ui_incompatible`，没有完成该例的备份冷开。两处行为在基线 `fb4bebd0dcea5b59a3fa717b7e19321d7dc7229e` 已同时存在，Core 新 schema（当前 formatMajor=1）与审批字段替换没有扩大 Desktop 维护格式。当前授权的同 Store 正常冷开验证不代替这项备份恢复资格，历史 DB8／DB9／DB10 的有限证据也不证明 DB11／DB12 已可维护。
+2026-11-07 联验时，Native 已写入 DB11／DB12，后台任务的公开备份返回 `backup_ui_incompatible`。该轮完成了准确停止和正常退出，失败证据仍属当时只接纳 DB1–10 的维护范围。当前 DB11–13 的维护见 [manifest v21 合同](#desktop-db1113-与-manifest-v21)。
 
 MCP 五类申请与文件恢复申请的 document reader 共用内部 [intent-document](intent-document.ts)：沿原 `openPrivate/closePrivate` 保有同一 FD／Windows pin，执行 16MiB 完整读取、实体前后复核、fatal UTF-8 和闭合 version/records envelope；各资产继续独立核原 records grammar、摘要、数量及错误码。普通 caller reader 保留自己的 `backup_content_changed`、实体字段、平台前置检查及布尔返回合同，不以共享 reader 改写其兼容语义。
 
@@ -64,7 +64,7 @@ backup、inspect、restore／reconcile 和 GC 在各自调用的资源 owner 内
 
 SQLite 官方 [VACUUM 说明](https://www.sqlite.org/lang_vacuum.html) 定义 `VACUUM INTO` 为一致快照，提示中断可能留下损坏候选、非整数主键 rowid 可变，并说明 synchronous FULL 的输出同步。实现仍独立验证与同步，不以命令完成代替发布证明。实际发行 SQLite/驱动版本、已知缺陷、Linux/Windows、安装包和强杀发布窗口仍需 W19/W20 资格验证；Windows Bun x64 文件端口已接入，原生验收与正式安装资格尚未取得，具体见下节。
 
-Linux 当前 installed Terminal 的有限验证使用准确 selected Bun builtin SQLite 3.53.2：两个公共 Worker 完成 24 次并发 WAL 写，实际安装 CLI 的 backup/inspect 保源 DB 完整字节，restore 后 cold readonly 核新 Store、原业务历史、配置原字节和 Session fencing，status 无未完成 journal。维护不增加模型调用，`profileComplete:false` 保持。环境、完整安装链与原生 CI 未验范围见 [Terminal owner](../../../../apps/cli/docs/terminal-release.md#linux-当前引擎与安装维护链)；它不替代 Native 私有资产、Windows 或全部 W19/W20 资格。
+Linux 迁移前的已安装 Terminal 用固定 Bun 内置 SQLite 3.53.2 验证了两 Worker 的 24 次并发 WAL 写。实际 CLI 的 backup、inspect 保留原数据库字节，恢复后冷读核到新 Store、原历史和配置。status 无未完成 journal，模型调用为零，`profileComplete:false`。当时的环境和当前 Electron Node 候选的验证范围见 [Terminal owner](../../../../apps/cli/docs/terminal-release.md#linux-当前引擎与安装维护链)。
 
 SQLite 的[只读 WAL 说明](https://www.sqlite.org/wal.html#read_only_databases)允许只读连接在可写目录创建 WAL/SHM；[文件复制说明](https://www.sqlite.org/howtocorrupt.html#_backup_or_restore_while_a_transaction_is_active)要求没有活动事务并保留配对 WAL。当前复制依赖已关闭数据库和现有排他 Profile 权，保留严格源检查；不以 immutable 忽略 WAL、原库 checkpoint、预热连接或 GC 消除变化。2026-10-05 通过公开 Artifact SH/reverify 和引擎选择，在首个 DB 前实际装载候选 SQLite 3.51.3 / `2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618`，原两份维护文件顺序通过 9项84断言与15项264断言。真实 Core `Store.close` 和 Desktop owner 关闭后，没有重开原库预热；backup/inspect 保原完整字节及 WAL/SHM 缺失，已有 WAL 的提交事实、133份原草稿/unknown creation、17MiB媒体与取消无ready保持。精确输入与日志见[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)；未注入跨文件实体替换 barrier 或 scratch/lease 清理故障，不据此完成发行和三平台资格。
 
@@ -80,7 +80,7 @@ SQLite 的[只读 WAL 说明](https://www.sqlite.org/wal.html#read_only_database
 
 ## Windows 维护文件端口与验收边界
 
-同一公开 maintenance leaf 和 CLI 开发入口现接入 Windows Bun x64；备份、完整检查、新 Store 恢复、status 和显式 complete/rollback 沿原清单与 journal 合同。普通宿主共享使用权与维护排他权继续在 Profile 外的稳定 LockFileEx 文件上，不随目录移动。Windows ARM64 仍不支持；Node/Electron 的私有库、正式 Windows launcher/installer 与 Native 加载前身份门禁由各 owner 独立负责。
+Windows x64 的维护叶和开发 CLI 接入同一私有文件端口。安装版 `kite.exe` 按候选准入后，用包内 Electron Node 执行备份、检查、恢复和原 journal 决定。Profile 外的稳定 LockFileEx 文件保存共享使用权和维护排他权。Windows 安装、退出和维护仍待原机验收。 [Windows 制品入口](../../../../apps/cli/docs/terminal-release.md)
 
 [files.ts](files.ts) 的私有读端口在 Node/Bun FD 生命周期内保留 [Windows 原文件与祖先 HANDLE](../platform/windows-path-security.ts)：实际 current SID、FA DACL、regular、nlink1、非 reparse 和 volume/file identity 决定准入，祖先拒绝 delete sharing，文件拒绝 write/delete sharing。关闭前重核身份、ACL、完整长度和时间；Native close 失败保留未关闭资源以便重试。读取完整资产不使用配置 scope reader 的 8MiB 上限，各资产原有 128 records/16MiB、fatal UTF-8、闭合字段及内部摘要校验仍独立执行。只读 Core/UI SQL 连接另保留同一原文件 pin 至 `Database.close(true)`；SQL 仍只打开维护 scratch 或候选，原库及其 WAL 不由 SQL 打开。
 
@@ -306,6 +306,20 @@ macOS真实代码版本链另由未修改的包内 `bin/kite maintenance backup/
 2026-10-31，Windows x64／Bun1.4.3／Node24.15.0，`65c6bee72`加当前工作树：上述真实Node DB10整文件1项／32断言通过。修复前夹具未传Windows原生访问资产，在备份断言前以`windows_access_asset_unavailable`失败；现使用所属私有临时目录，并沿既有MSVC环境准备与固定Node-API builder构建、传入准确路径和SHA，不绕过Profile／私有库准入。原备份、inspect、新Store恢复、原SQL字节、旧Run拒绝接续、零Service请求和明确重新绑定后再次备份全部实际执行。手动旧任务检查发生在运行器仍启用时，必须由`store_identity_mismatch`拒绝，不能由已停止状态代替Store门禁。原60秒整例与20秒子进程预算保持；此为本机真实Node与SQLite维护链，不代完整Native安装／发布资格。
 
 Provider原配置意图新增有限可选kind（upsert/remove）与name；省略kind仍表示原保存语义。DB6及其后继格式的配置codec核命名和删除形状，删除要求准确连接ID、无新凭据、空模型数组；备份恢复仍只保留同一原GET身份，不重建连接、不重发删除、不接触Vault。该闭合扩展由[实际Node配置备份回归](../../test/isolated/maintenance/desktop-configurations.test.ts)覆盖，旧manifest/数据库版本接纳范围不扩大。
+
+## Desktop DB11–13 与 manifest v21
+
+[备份、检查与恢复入口](index.ts)对 Desktop 私有 DB11、DB12 和 DB13 创建、校验 closed manifest v21。`desktopUi` 绑定原 DB 版本和完整数据库摘要；`workingFiles` 绑定现有工作文件清单，或在没有登记时明确为 `null`。其他资产沿用 v19 的闭合字段与物理路径。v20 继续用原 `assetFormatVersion` 和 `workingFiles` 准确验证 v2–v19 资产。
+
+[CLI JSON 输出](../../../../apps/cli/host/maintenance.ts)的 `coverage.desktopUi.supportedUserVersions` 当前仍列 DB1–9。具体备份的格式和数据库版本以 `backup.manifest` 的实际校验结果为准。
+
+[采集](assets.ts)使用稳定 Profile 排他锁，将 DB/WAL 配对复制至同次维护的私有临时目录，复核源文件实体和摘要。只有副本会结算 WAL 并切换至 DELETE journal，保留 Main 用来读取较新 caller 历史的原 rowid 顺序。备份中的 DB13 附件内容与四张私有表同库保存。[独立验证](desktop-private.ts)核队列原意图与请求摘要、已读轮次身份、草稿和附件绑定范围、附件 BLOB 分块顺序、长度和 SHA-256。已消耗附件的绑定允许保存实际消耗的子集，继续保留首次绑定的原 ID 顺序。源关闭、私有实体、准确 SQL、工作文件与数据库全量证明都通过后才发布 ready。损坏、越域绑定、未知结构和异常 SQLite 伴随文件会拒绝检查与恢复。
+
+恢复保留私有库及附件、原 Store、Session、队列 phase 和草稿修订，随 Core 与已登记工作文件一起在现有恢复 journal 内切换。新 Store 建立自身执行权限，旧记录仍以原身份存放。取舍见 [DB11–13 备份决定](../../../../.agents/notes/implemented/architecture/2026-11-30-current-desktop-private-backup.md)。
+
+[DB11–13 隔离回归](../../test/isolated/maintenance/desktop-private.test.ts)覆盖新 Store 恢复、尚在 WAL 的附件与 rowid、最新工作文件、原件保持，以及重算外层摘要后的损坏和越域拒绝。[macOS Electron 实窗](../../../../apps/desktop/test/isolated/native-profile-access-electron.test.ts)用 Electron Node Service 生成真实 DB13，验证正常退出和 SIGKILL 后的两份 v21 备份含准确未发送附件及草稿字节，运行中同 Profile 保持 busy，其他 Profile 可维护，未完成恢复拒绝建立空私有库，全程零 Provider 请求。这些是本机实窗和隔离维护证据。
+
+2026-11-30，macOS arm64 的隔离 DB11–13 测试 4 项通过，共 89 个断言。新建 Native 候选的 [Profile 使用权实窗](../../../../apps/desktop/test/isolated/native-profile-access-electron.test.ts)再次确认原 Electron Node Service 已停止，并以公开维护入口采集 DB13，Provider 请求为零。[后台任务实窗](../../../../apps/desktop/test/isolated/native-background-bundle.test.ts)用公开 CLI 从原 Profile 创建 v21／DB12 备份并恢复到新 Store，冷读核对原回执、准确任务身份和零重放。原始证据分别是 `dist/acceptance/macos-desktop-agent-review.B1vtVWKX/desktop-private-v21-maintenance-v3.log`、`dist/acceptance/macos-desktop-final.GG1wvOKi/full-jobs/209-isolated_apps_desktop_test_isolated_native-profile-access-electron.test.ts.log` 和 `dist/acceptance/macos-desktop-final.GG1wvOKi/targeted-168.log`。
 
 ## 会话核实 checkpoint 的维护
 

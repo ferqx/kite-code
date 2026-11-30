@@ -11,27 +11,24 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 const cases = ['approved', 'rejected', 'manual', 'unavailable', 'stopped'] as const;
-const originalTask = (id: string) =>
-  `NATIVE_AUTO_${id.toUpperCase()} original task`.replaceAll('_', '\\_');
+const originalTask = (id: string) => `NATIVE AUTO ${id.toUpperCase()} original task`;
 
 test.skipIf(process.platform !== 'darwin')(
-  'original current-Session controls drive actual Auto decisions, fallback and precise stop, with source-free cold history and no replay',
+  'original current-Session controls drive Auto decisions, technical failure and precise stop, with source-free cold history and no replay',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-auto-approval-'));
     const reuseCandidate = process.env.KITE_TEST_AUTO_CHECK_CANDIDATE;
@@ -55,14 +52,19 @@ test.skipIf(process.platform !== 'darwin')(
         sessionId: string;
         executionId: string;
         runId: string;
-        originStoreId: string;
         definitionId: string;
         definitionVersion: string;
         input: { path: string };
       };
-      originCommandRequest: { content: string };
+      policy: { appliesToExecutionId: string };
+      authorizationContext: {
+        availability: string;
+        actor: { sessionId: string; runId: string };
+        taskInputs: { content: string; source: string; sessionId: string; runId: string }[];
+      };
     }[] = [];
     const held = new Map<string, () => void>();
+    const providerFailures: string[] = [];
     let provider: ReturnType<typeof Bun.serve> | undefined,
       driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     let owned: NativeOwnedProcesses | undefined;
@@ -74,12 +76,17 @@ test.skipIf(process.platform !== 'darwin')(
           import.meta.dir,
           '../../../../scripts/release/terminal-bundle.ts',
         );
-        const { buildTerminalBundle } = await import(releaseModule);
-        const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+        const { buildTerminalBundle, installedElectronDist } = await import(releaseModule);
+        const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+        const terminal = await buildTerminalBundle({
+          desktopOnly: true,
+          destination: join(root, 'terminal-build'),
+          electronDist,
+        });
         const built = await buildNativeCandidate({
           testDiagnostics: true,
           terminalRoot: terminal.root,
-          electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+          electronDist,
           outdir: join(root, 'source'),
         });
         renameSync(join(root, 'source'), moved);
@@ -87,14 +94,11 @@ test.skipIf(process.platform !== 'darwin')(
         expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
       }
       const bundle = verifyNativeRuntimeBundle(moved);
+      expect(bundle.terminal.manifest.electronRuntime).toBeDefined();
       leases.push(
         acquireArtifactAccess({ root: moved, mode: 'shared' }),
         acquireArtifactAccess({ root: bundle.terminal.root, mode: 'shared' }),
       );
-      initializeSqliteEngine({
-        root: join(bundle.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: bundle.terminal.manifest.sqlite.manifestSha256,
-      });
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -120,9 +124,22 @@ test.skipIf(process.platform !== 'darwin')(
       provider = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
+        idleTimeout: 0,
+        error(error) {
+          providerFailures.push(error.message);
+          return new Response('unexpected fixture model request', { status: 500 });
+        },
         async fetch(request) {
           const url = new URL(request.url);
           if (url.pathname === '/count') return new Response(String(bodies.length));
+          if (url.pathname === '/held') {
+            const id = url.searchParams.get('case')!;
+            return Response.json(
+              held.has(id)
+                ? reviews.find((review) => review.target.sessionId === id)?.target
+                : null,
+            );
+          }
           if (url.pathname === '/release') {
             const id = url.searchParams.get('case')!;
             const release = held.get(id);
@@ -152,11 +169,23 @@ test.skipIf(process.platform !== 'darwin')(
             const original = review[0] as (typeof reviews)[number];
             const id = original.target.sessionId;
             expect(cases.includes(id as (typeof cases)[number])).toBe(true);
-            expect(original.target.originStoreId).toBe(storeId!);
             expect(original.target.definitionId).toBe('files.write');
             expect(original.target.definitionVersion).toBe('3');
             expect(original.target.input.path).toBe(`auto-${id}.txt`);
-            expect(original.originCommandRequest.content).toBe(originalTask(id));
+            expect(original.policy.appliesToExecutionId).toBe(original.target.executionId);
+            expect(original.authorizationContext.availability).toBe('available');
+            expect(original.authorizationContext.actor).toMatchObject({
+              sessionId: id,
+              runId: original.target.runId,
+            });
+            expect(original.authorizationContext.taskInputs).toContainEqual(
+              expect.objectContaining({
+                content: originalTask(id),
+                source: 'user',
+                sessionId: id,
+                runId: original.target.runId,
+              }),
+            );
             reviews.push(original);
             await new Promise<void>((release) => held.set(id, release));
             delta = {
@@ -196,7 +225,6 @@ test.skipIf(process.platform !== 'darwin')(
                       name: 'write_file',
                       arguments: JSON.stringify({
                         path: `auto-${id}.txt`,
-                        base: null,
                         content: `Actual ${id} effect\r\n雪🙂`,
                       }),
                     },
@@ -205,7 +233,7 @@ test.skipIf(process.platform !== 'darwin')(
               };
             } else delta = { content: `Original ${id} final` };
           }
-          return new Response(frame(delta, null) + frame({}, finish) + 'data: [DONE]\n\n', {
+          return new Response(`${frame(delta, null)}${frame({}, finish)}data: [DONE]\n\n`, {
             headers: { 'content-type': 'text/event-stream' },
           });
         },
@@ -223,10 +251,9 @@ test.skipIf(process.platform !== 'darwin')(
             },
           ],
           // Tool configuration merges by ID; explicitly disable the ordinary tools outside this case.
-          tools: ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
+          tools: ordinaryHostConfigurationDefaults(true, true, true, true).tools.map(({ id }) => ({
             id,
             enabled: id === 'ask_user' || id === 'files.write',
-            ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
           })),
         }),
       );
@@ -240,6 +267,10 @@ test.skipIf(process.platform !== 'darwin')(
           .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
+          )
+          .replace(
+            "'./native-root-page.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
           )
           .replace(
             "import { _electron } from 'playwright';",
@@ -305,43 +336,61 @@ test.skipIf(process.platform !== 'darwin')(
       }
       expect(reviews.map((review) => review.target.sessionId)).toEqual([...cases]);
       expect(bodies).toHaveLength(14);
+      expect(providerFailures).toEqual([]);
       const report = JSON.parse(readFileSync(join(home, 'auto-report.json'), 'utf8')) as {
         records: { id: string; executionId: string; runId: string; authorization: unknown }[];
         stopCommandId: string;
         answerPosts: number;
         coldReads: number;
       };
-      expect(report.answerPosts).toBe(2);
+      expect(report.answerPosts).toBe(1);
       expect(report.coldReads).toBe(5);
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      try {
-        expect((await cold.getMetadata()).storeId).toBe(storeId!);
-        for (const record of report.records) {
-          const execution = await cold.getExecution(record.executionId),
-            run = await cold.getRun(record.runId);
-          expect(execution?.sessionId).toBe(record.id);
-          expect(execution?.runId).toBe(record.runId);
-          expect(run?.isActive).toBe(false);
-          expect(run?.status).toBe(record.id === 'stopped' ? 'cancelled' : 'completed');
-          expect(execution?.status).toBe(
-            record.id === 'stopped'
-              ? 'cancelled'
-              : record.id === 'rejected'
-                ? 'failed'
-                : 'succeeded',
-          );
-          expect(
-            reviews.find((review) => review.target.sessionId === record.id)?.target.executionId,
-          ).toBe(record.executionId);
+      await withStoppedNativeStore(profile, async (copy) => {
+        const cold = await openSqliteStore({
+          dataRoot: copy.dataRoot,
+          profile: copy.profile,
+          mode: 'readonly',
+        });
+        try {
+          expect((await cold.getMetadata()).storeId).toBe(storeId!);
+          for (const record of report.records) {
+            const execution = await cold.getExecution(record.executionId),
+              run = await cold.getRun(record.runId);
+            expect(execution?.sessionId).toBe(record.id);
+            expect(execution?.runId).toBe(record.runId);
+            expect(run?.isActive).toBe(false);
+            expect(run?.status).toBe(record.id === 'stopped' ? 'cancelled' : 'completed');
+            expect(execution?.status).toBe(
+              record.id === 'stopped'
+                ? 'cancelled'
+                : record.id === 'rejected' || record.id === 'unavailable'
+                  ? 'failed'
+                  : 'succeeded',
+            );
+            expect(execution?.authorization?.dispatched).toBe(
+              record.id === 'approved' || record.id === 'manual',
+            );
+            if (record.id === 'stopped')
+              expect(execution?.authorization?.check?.status).toBe('cancelled');
+            else
+              expect(execution?.authorization?.check?.decision).toBe(
+                record.id === 'approved'
+                  ? 'approve_once'
+                  : record.id === 'rejected'
+                    ? 'reject'
+                    : record.id === 'manual'
+                      ? 'ask_user'
+                      : 'unavailable',
+              );
+            expect(
+              reviews.find((review) => review.target.sessionId === record.id)?.target.executionId,
+            ).toBe(record.executionId);
+          }
+          expect((await cold.getCommand(report.stopCommandId))?.kind).toBe('command.cancel');
+        } finally {
+          await cold.close();
         }
-        expect((await cold.getCommand(report.stopCommandId))?.kind).toBe('command.cancel');
-      } finally {
-        await cold.close();
-      }
+      });
       expect(verifyNativeRuntimeBundle(moved).digest).toBe(bundle.digest);
       completed = true;
     } catch (cause) {
@@ -357,6 +406,15 @@ test.skipIf(process.platform !== 'darwin')(
       provider?.stop(true);
       for (const lease of leases.reverse()) lease.release();
       mkdirSync(evidence, { recursive: true, mode: 0o700 });
+      if (!completed) {
+        const fixtureFacts = {
+          requests: bodies.length,
+          reviews: reviews.map(({ target }) => target),
+          failures: providerFailures,
+        };
+        writeFileSync(join(evidence, 'provider-failure.json'), JSON.stringify(fixtureFacts));
+        console.error(fixtureFacts);
+      }
       if (existsSync(home))
         for (const name of readdirSync(home)) {
           if (

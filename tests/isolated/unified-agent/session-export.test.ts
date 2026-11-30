@@ -160,7 +160,7 @@ test('actual HTTP and Cookie exports preserve >200 raw records, 9MiB future text
   } finally {
     physical.close();
   }
-  const gateway = startDevelopmentWeb({ admittedClient: f.client });
+  const gateway = await startDevelopmentWeb({ admittedClient: f.client });
   const document = await fetch(gateway.endpoint);
   await document.body?.cancel();
   const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

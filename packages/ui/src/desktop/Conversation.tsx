@@ -1590,8 +1590,7 @@ export function Conversation({
           const completedSummary =
             !interaction && !runningTool && !activeReasoning && !currentTrace;
           const summary =
-            interaction ??
-            mcpLoginTraceOutcome(tools) ??
+            mcpLoginTraceOutcome(tools, interaction) ??
             (runningTool
               ? toolTraceTitle(runningTool)
               : activeReasoning

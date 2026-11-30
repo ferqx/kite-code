@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeDraft, NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -12,13 +13,8 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [candidate, home, control, storeId, observer] = process.argv.slice(2) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [candidate, home, control, storeId, observer, electronExecutable, serviceEntry] =
+  process.argv.slice(2) as [string, string, string, string, string, string, string];
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
 let childPid: number | undefined;
 const startedAt = performance.now();
@@ -34,7 +30,7 @@ type TextInputEvent = {
 };
 try {
   app = await _electron.launch({
-    executablePath: join(candidate, 'electron/Electron.app/Contents/MacOS/Electron'),
+    executablePath: electronExecutable,
     args: [
       '-r',
       observer,
@@ -45,7 +41,7 @@ try {
     env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
     timeout: 10000,
   });
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   await page.bringToFront();
   page.setDefaultTimeout(10000);
   page.on('pageerror', (error) => console.error('questionnaire_renderer_error', error.message));
@@ -78,8 +74,11 @@ try {
         true,
       );
   });
-  await page.getByRole('button', { name: 'Question A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Question A', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Question A', 'a');
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Question A', { exact: true })
+    .waitFor();
   await openSessionTools(page);
   const state = () =>
     page.evaluate(
@@ -87,17 +86,9 @@ try {
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
   assert.equal((await state()).selection?.storeId, storeId);
-  const ps = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === app!.process().pid &&
-        parts.slice(2).join(' ') === join(candidate, 'terminal/runtime/bun'),
-    );
-  assert.equal(ps.length, 1);
-  childPid = Number(ps[0]![0]);
+  const children = nativeServicePids(app.process().pid!, electronExecutable, serviceEntry);
+  assert.equal(children.length, 1);
+  childPid = children[0]!;
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
@@ -190,10 +181,10 @@ try {
     app!.evaluate(
       () => (globalThis as typeof globalThis & { questionnairePosts: number }).questionnairePosts,
     );
-  async function select(name: string) {
+  async function select(name: 'Question A' | 'Question B') {
     await page.bringToFront();
-    await page.getByRole('button', { name, exact: true }).click();
-    await page.locator('.session-header').getByTitle(name, { exact: true }).waitFor();
+    await selectNativeFixtureSession(page, name, name === 'Question A' ? 'a' : 'b');
+    await page.locator('.session-header .breadcrumb').getByText(name, { exact: true }).waitFor();
   }
   async function completed(runId: string) {
     const deadline = Date.now() + 10000;
@@ -394,7 +385,7 @@ try {
   console.error('questionnaire_failure_time', JSON.stringify({ failureAtDriverMs }));
   if (app)
     try {
-      const page = app.windows()[0]!;
+      const page = await nativeRootPage(app, 1000);
       const stateRequestedAtDriverMs = performance.now() - startedAt;
       const sampledState = await page.evaluate(async () => {
         const current = (await window.kiteNative!.request({

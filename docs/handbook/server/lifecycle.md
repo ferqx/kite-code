@@ -4,11 +4,11 @@
 
 ## 默认客户端与源码入口
 
-安装版 `kite-tui` 自动启动同发布包内的配套 stdio App Server，不需要先启动 daemon；CLI 执行 Runtime 命令时使用相同的配套方式。默认客户端不构建 Web，也不隐式连接共享服务。显式 `--server <endpoint>` 才连接共享 daemon。
+安装版 `kite-tui` 自动启动同发布包内的配套 Service。CLI 执行任务时使用相同的配套方式。新建制品的配套 Service 和共享 daemon 使用随包 Electron 内置的 Node。Desktop 的配套 Service 以独立进程运行，使用当前窗口所在候选的同一 Electron。显式 `--server <endpoint>` 连接共享 daemon。
 
 Windows 安装版 Kite Desktop、`kite` 任务和 `kite-tui` 启动本地配套服务时，最多等待 60 秒接收服务的启动就绪消息。
 
-源码 `bun run tui` 启动 TUI 和配套服务；`bun run server` 构建 Web、显式启动 daemon 并打印地址。构建或启动失败即停止，返回该步骤退出码。Vite 只是资源开发入口。
+源码入口从已构建的候选启动。`bun run tui` 打开 TUI 和配套服务，`bun run server` 显式启动 daemon 并打印同候选的 Web 地址。Bun 继续用于源码构建和测试。启动失败时保留相应退出码。 [构建与运行](../../development/local-development.md)
 
 ## 共享 daemon
 
@@ -43,6 +43,8 @@ restart 先校验资源和可检查的存储格式，再请求停止旧实例。
 
 ## 通用 Agent 开发生命周期
 
+开发 CLI 启动的配套服务或共享 daemon 使用 Electron 内置 Node.js。桌面开发窗口用同一 Electron 运行自己的配套 Service。 [本地开发](../../development/local-development.md)
+
 通用 Agent 开发入口已支持 `bun run cli:dev server start/status/stop/restart` 与 `bun run cli:dev web`。启动前显式构建新 Service 和 Web；默认使用用户目录 `~/.kite-code` 数据根中的 `development` profile，数据库直接位于 `~/.kite-code/development/core.db`，与 CLI/TUI/Desktop/Web 开发入口共用，启动工作目录不改变存储位置。显式 `--data-root` 可选择其他根，旧 checkout 数据的读取方式见[本地开发](../../development/local-development.md)。正式 `kite`、根 `server` 与安装发布入口选择完整候选，开发入口独立选择已构建的 Service 和 profile；不能混用两条入口推断同一实例。
 
 开发命令保留上面的复用、固定工作区、空闲重启和明确取消语义。默认地址按原 profile 选择当前用户私有 Unix socket；`--server` 指定准确本地 socket，不接受 HTTP URL。status/stop/web 在没有实例时不创建目录或启动 Service；web 缺席返回错误。已有兼容实例的 start 复用不要求目标构建存在；真正启动或重启才验证目标文件。普通 start 在 Store 损坏时仍启动安全诊断服务，状态明确为数据不可用，业务读取返回错误而非空列表；restart 则先只读检查目标 Store 格式，失败保留旧实例。
@@ -51,7 +53,7 @@ restart 先校验资源和可检查的存储格式，再请求停止旧实例。
 
 私有端口只交付原身份与 HTTP 连接信息，业务和关闭使用公共 Client。父启动客户端退出不会停止 daemon。正常 stop 等待原 PID/启动身份实际退出；关闭后身份暂不可读时继续核对原进程，不能据此宣称已经退出。持续无法确认会返回身份不明错误，清理失败保留原资源；不会重复关闭、强杀或启动替代实例。当前真实完整验证限 macOS；Linux/Windows 尚未取得完整平台资格。
 
-Windows x64 正式安装入口的Daemon源码现已接本机当前用户私有 named pipe。默认地址按真实SID和原profile固定，status JSON的endpoint可直接用于共享CLI/TUI的 `--server`；显式地址只接受 `\\.\pipe\kite-daemon-<小写字母、数字或连字符>`，不接受远端pipe、HTTP URL或自动改投。相同默认/显式地址指向同一记录，absent状态不建目录。正式启动及restart预检使用所选候选的固定Bun配置和独立使用权；未具备候选证明的Windows开发制品明确返回 `daemon_artifact_unqualified`。运行中的旧候选继续固定原实例，安装指针切换只影响后续启动；stop以原kernel进程HANDLE确认退出。源码和有限mock不证明实际Windows安全、detach或完整用户链，原生资格按[发布边界](../../active/release-control.md)保留。
+Windows x64 正式安装入口的Daemon源码现已接本机当前用户私有 named pipe。默认地址按真实SID和原profile固定，status JSON的endpoint可直接用于共享CLI/TUI的 `--server`；显式地址只接受 `\\.\pipe\kite-daemon-<小写字母、数字或连字符>`，不接受远端pipe、HTTP URL或自动改投。相同默认/显式地址指向同一记录，absent状态不建目录。正式启动和 restart 预检使用所选候选绑定的运行时和独立使用权；未具备候选证明的Windows开发制品明确返回 `daemon_artifact_unqualified`。运行中的旧候选继续固定原实例，安装指针切换只影响后续启动；stop以原kernel进程HANDLE确认退出。源码和有限mock不证明实际Windows安全、detach或完整用户链，原生资格按[发布边界](../../active/release-control.md)保留。
 
 空闲关闭在服务内重新检查：运行、审批等待、后台工作、写入准备或清理中都会返回 busy，保留原服务。明确取消关闭只处理该实例拥有的工作；同 profile 的另一服务及其已接管命令不会因本实例退出被取消。普通历史读取不等于忙碌任务，但关闭会等待已有读取结束再释放数据库。
 
@@ -63,4 +65,4 @@ Windows x64 正式安装入口的Daemon源码现已接本机当前用户私有 n
 
 实现、隔离进程验证与当前平台范围见[Service owner](../../../apps/service/README.md)和[V1.3 实施进度](../../plans/unified-agent-refactor-v1-progress.md)。
 
-通用 Terminal 或完整 Native 安装后，可用明确 `<prefix>/bin/kite server start|status|stop` 操作新 profile 的服务；Native 使用自身候选内的 Daemon 和 Bun，并保持完整候选的使用锁。参数仍按本节通用入口规定。升级/回滚只影响后续启动，原 daemon 保持原实例和制品，其使用锁会阻止卸载；停止须使用公开生命周期命令，不强杀无关进程。安装与平台限制见[终端制品说明](../../../apps/cli/docs/terminal-release.md)。
+通用 Terminal 或完整 Native 安装后，可用 `<prefix>/bin/kite server start|status|stop` 操作该 profile 的服务。daemon 由所选制品的 Electron 内置 Node 启动。安装和回退只接受 Electron Node 制品。daemon 持有候选的使用锁。升级和回滚选择下一次启动的候选，运行中的 daemon 继续使用原候选并阻止卸载。停止使用公开的 `server stop`。 [终端制品说明](../../../apps/cli/docs/terminal-release.md)

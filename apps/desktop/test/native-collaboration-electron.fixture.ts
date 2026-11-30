@@ -2,27 +2,25 @@ import { strict as assert } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { ElementHandle } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
-const [candidate, home, control, storeId, desktopPackage] = process.argv.slice(2) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [candidate, home, control, storeId, desktopPackage, electron, serviceEntry] =
+  process.argv.slice(2) as [string, string, string, string, string, string, string];
 const require = createRequire(desktopPackage);
 const { _electron } = require('playwright') as typeof import('playwright');
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
+let servicePid: number | undefined;
 let phase = 'launch',
   frameNumber = 0;
 const frames: { file: string; phase: string; at: number }[] = [];
 const historyFrameErrors: { phase: string; at: number; errors: string[] }[] = [];
-type HistoryWindow = Window & { __staticCreationRows?: Record<string, Element> };
+type HistoryWindow = Window & { __staticCreationButtons?: Record<string, Element> };
 let frameTimer: ReturnType<typeof setInterval> | undefined;
 let frameSaving: Promise<void> | undefined;
 const frameDirectory = join(home, 'process-frames');
@@ -54,18 +52,26 @@ async function close() {
   await frameSaving;
   writeFileSync(join(frameDirectory, 'manifest.json'), JSON.stringify(frames));
   const owned = app,
-    exit = new Promise<void>((resolve) => owned.process().once('exit', () => resolve()));
+    main = owned.process(),
+    exit = new Promise<void>((resolve) => main.once('exit', () => resolve()));
   await owned.evaluate(({ dialog }) => {
     dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
   });
   await owned.evaluate(({ app }) => app.quit());
   await exit;
   app = undefined;
+  assert.equal(main.exitCode, 0, 'normal Electron quit');
+  const pid = servicePid;
+  if (pid !== undefined) {
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    console.log(JSON.stringify({ stage: 'collaboration_native_node_service_exited', pid }));
+    servicePid = undefined;
+  }
 }
 try {
   async function launch() {
     app = await _electron.launch({
-      executablePath: join(candidate, 'electron/Electron.app/Contents/MacOS/Electron'),
+      executablePath: electron,
       args: [join(candidate, 'app'), `--user-data-dir=${join(home, 'electron-data')}`],
       cwd: home,
       env: {
@@ -84,13 +90,25 @@ try {
       const file = `${String(frameNumber++).padStart(4, '0')}-${samplePhase}.png`;
       frameSaving = page
         .evaluate(() =>
-          Object.entries((window as HistoryWindow).__staticCreationRows ?? {}).flatMap(
+          Object.entries((window as HistoryWindow).__staticCreationButtons ?? {}).flatMap(
             ([name, node]) => {
               const errors: string[] = [];
-              if (!node.isConnected) errors.push(`${name}: original creation row disconnected`);
-              if (node.querySelector('.tool-agent-operation')?.textContent !== '创建子 Agent')
+              const row = node.closest('.child-agent-activity');
+              if (!node.isConnected || !row) errors.push(`${name}: original creation disconnected`);
+              if (
+                node.getAttribute('aria-label') !== `查看子 Agent 详情：${name}` ||
+                row?.querySelector('[data-slot="trace-description"]')?.textContent !== '已创建'
+              )
                 errors.push(`${name}: creation operation changed`);
-              if (node.classList.contains('is-running') || node.querySelector('[class*="shimmer"]'))
+              if (
+                row?.classList.contains('is-running') ||
+                row
+                  ?.getAnimations({ subtree: true })
+                  .some(
+                    (animation) =>
+                      animation instanceof CSSAnimation && /shimmer/.test(animation.animationName),
+                  )
+              )
                 errors.push(`${name}: historical creation animates`);
               return errors;
             },
@@ -126,48 +144,51 @@ try {
       await page.waitForTimeout(20);
     }
   }
-  const creationRows = new Map<string, ElementHandle<HTMLElement | SVGElement>>();
+  const creationButtons = new Map<string, ElementHandle<HTMLElement | SVGElement>>();
   const staticHistoryStages: { phase: string; cold: boolean; names: string[] }[] = [];
   async function assertCreationHistory(cold = false) {
     // These are the original completed parent Turn's operation records. Child
     // detail and later follow-up Turns have separate presentation ownership.
-    const originalTurn = page.locator('.agent-turn:not(.session-tab-child *)').first();
-    const summary = originalTurn.locator('.agent-turn-summary[aria-expanded="false"]');
-    if (await summary.count()) await summary.click();
+    const originalReply = page.locator('article[data-final-reply="true"]').filter({
+      has: page.getByText('NATIVE_COLLAB_START_DONE_1', { exact: true }),
+    });
+    const originalTurn = page.locator('.agent-turn:not(.session-tab-child *)').filter({
+      has: originalReply,
+    });
+    const summary = originalTurn.locator('button.agent-turn-summary');
+    await summary.waitFor();
+    if ((await summary.getAttribute('aria-expanded')) === 'false') await summary.click();
+    const row = originalTurn.getByRole('article', { name: '已创建的子 Agent', exact: true });
+    await row.waitFor();
+    assert.equal(await row.locator('[data-slot="trace-description"]').innerText(), '已创建');
+    assert.deepEqual(await row.locator('.tool-agent-name').allTextContents(), [
+      'CHILD_A',
+      'CHILD_B',
+    ]);
+    assert.equal(await row.evaluate((element) => element.classList.contains('is-running')), false);
+    assert.equal(await row.getByRole('status').count(), 0);
     for (const name of ['CHILD_A', 'CHILD_B']) {
-      const row = originalTurn.locator('.child-agent-activity').filter({
-        has: page.locator('.tool-agent-name').filter({ hasText: new RegExp(`^${name}$`) }),
+      const navigation = row.getByRole('button', {
+        name: `查看子 Agent 详情：${name}`,
+        exact: true,
       });
-      await until(
-        () => row.count(),
-        (count) => count === 1,
-        `original ${name} creation directory ready`,
-      );
-      assert.equal(await row.locator('.tool-agent-operation').innerText(), '创建子 Agent');
-      assert.equal(
-        await row.getAttribute('class').then((value) => value?.split(/\s+/).includes('is-running')),
-        false,
-      );
-      assert.equal(await row.locator('[class*="shimmer"]').count(), 0);
-      assert.equal(await row.locator('.tool-agent-operation[role="status"]').count(), 0);
-      const navigation = row.locator('.tool-activity-summary');
-      assert.equal(await navigation.getAttribute('aria-label'), `查看子 Agent 详情：${name}`);
+      assert.equal(await navigation.count(), 1);
       assert.equal(await navigation.getAttribute('aria-expanded'), null);
-      const previous = creationRows.get(name);
+      const previous = creationButtons.get(name);
       if (previous && !cold)
         assert.equal(
-          await row.evaluate((node, original) => node === original, previous),
+          await navigation.evaluate((node, original) => node === original, previous),
           true,
-          `${name} creation row survives child lifecycle`,
+          `${name} creation link survives child lifecycle`,
         );
       else {
-        const node = await row.elementHandle();
+        const node = await navigation.elementHandle();
         assert.ok(node);
-        creationRows.set(name, node);
+        creationButtons.set(name, node);
         await node.evaluate((element, name) => {
           const target = window as HistoryWindow;
-          target.__staticCreationRows ??= {};
-          target.__staticCreationRows[name] = element;
+          target.__staticCreationButtons ??= {};
+          target.__staticCreationButtons[name] = element;
         }, name);
       }
     }
@@ -194,9 +215,16 @@ try {
       .waitFor();
     await until(
       state,
-      (value) => value.selection?.session.id === 'collaboration' && !value.selection.viewLoading,
+      (value) =>
+        value.selection?.storeId === storeId &&
+        value.selection.session.id === 'collaboration' &&
+        !value.selection.viewLoading,
       'selected original root',
     );
+    const pids = nativeServicePids(app!.process().pid!, electron, serviceEntry);
+    assert.equal(pids.length, 1, 'exact embedded Electron Node Service');
+    servicePid = pids[0]!;
+    console.log(JSON.stringify({ stage: 'collaboration_native_node_service', pid: servicePid }));
   }
   async function mode(index: number, expected: string) {
     await page.locator('[data-permission-trigger]').click();
@@ -238,19 +266,26 @@ try {
     'ordinary parent completed while both children live',
   );
   const carriers = created.selection!.executions.filter((row) => !!row.childSessionId);
-  const carrier = (prompt: string) =>
-    carriers.find((row) =>
-      created.selection!.executions.some(
-        (tool) =>
-          tool.id === row.parentExecutionId &&
-          tool.toolInput &&
-          typeof tool.toolInput === 'object' &&
-          !Array.isArray(tool.toolInput) &&
-          tool.toolInput.prompt === prompt,
-      ),
-    )!;
-  const a = carrier('CHILD_A'),
-    b = carrier('CHILD_B');
+  const spawnStore = new DatabaseSync(join(home, '.kite-code/unified-agent/default/core.db'), {
+    readOnly: true,
+  });
+  const originalChildren = new Map<string, (typeof carriers)[number]>();
+  try {
+    const originalSpawn = spawnStore.prepare(
+      "SELECT intent_json,call_id FROM execution WHERE id=? AND session_id='collaboration' AND origin_store_id=? AND adapter_id='task.spawn' AND state='succeeded'",
+    );
+    for (const child of carriers) {
+      const saved = originalSpawn.get(child.parentExecutionId!, storeId)!;
+      const input = JSON.parse(String(saved.intent_json)) as { prompt: string; taskName: string };
+      assert.equal(input.taskName, input.prompt);
+      assert.equal(saved.call_id, input.prompt === 'CHILD_A' ? 'spawn-0' : 'spawn-1');
+      originalChildren.set(input.prompt, child);
+    }
+  } finally {
+    spawnStore.close();
+  }
+  const a = originalChildren.get('CHILD_A'),
+    b = originalChildren.get('CHILD_B');
   assert.ok(a && b);
   assert.notEqual(a.childSessionId, b.childSessionId);
   await assertCreationHistory();
@@ -323,7 +358,9 @@ try {
     .first()
     .waitFor();
   await page.getByRole('button', { name: '浏览面板', exact: true }).click();
-  await page.getByRole('button', { name: '隐藏会话摘要', exact: true }).click();
+  const hideSummary = page.getByRole('button', { name: '隐藏会话摘要', exact: true });
+  if (await hideSummary.isVisible()) await hideSummary.click();
+  await group.waitFor({ state: 'hidden' });
   await (await showApproval(oldA.id))
     .getByRole('button', { name: '更多批准方式', exact: true })
     .click();
@@ -334,8 +371,8 @@ try {
   ).options.find((option) => option.kind === 'scope');
   assert.ok(scope, 'original child card offers a frozen scope');
   const sessionOption = page.getByRole('menuitem', {
-    name: scope.presentation.label,
-    exact: false,
+    name: '允许后续运行此命令',
+    exact: true,
   });
   await sessionOption.waitFor();
   await page.screenshot({ path: join(home, '02-child-session-approval-menu.png') });
@@ -585,7 +622,11 @@ try {
   const overview = page.getByRole('region', { name: '后台总览', exact: true });
   await overview.getByRole('button', { name: '打开后台总览', exact: true }).click();
   const bCard = overview.getByRole('article', { name: `后台执行 · ${b.id}`, exact: true });
-  await bCard.getByRole('button', { name: `停止后台执行 · ${b.id}`, exact: true }).click();
+  await bCard.waitFor();
+  assert.equal(await bCard.getByRole('button', { name: /^停止后台执行/ }).count(), 0);
+  await overview.getByRole('button', { name: '关闭后台总览', exact: true }).click();
+  // The root Agent handles interruption of its exact child. The overview observes the original work.
+  await send('Stop the original CHILD_B work');
   await until(
     state,
     (value) =>
@@ -736,32 +777,42 @@ try {
     true,
   );
   const activeProcess = page.locator('.agent-turn[data-turn-status="running"]');
-  const eventGroup = activeProcess.locator(
-    'article.tool-activity-aggregate[aria-label="查看 Agent 进展"] > .tool-activity-summary',
-  );
-  await eventGroup.waitFor();
-  if ((await eventGroup.getAttribute('aria-expanded')) === 'false') await eventGroup.click();
-  const events = activeProcess
-    .locator('article.tool-activity:not(.tool-activity-aggregate) > .tool-activity-summary')
-    .filter({ hasText: '等待 Agent 事件' })
-    .first();
-  await events.waitFor();
-  await events.click();
+  const eventGroup = activeProcess
+    .locator('button.conversation-trace-trigger')
+    .filter({ hasText: /^等待 Agent 事件$/ });
+  const eventReceipt = activeProcess.getByRole('article', {
+    name: '等待 Agent 事件 · 成功',
+    exact: true,
+  });
   await until(
-    () => activeProcess.innerText(),
-    (text) => text.includes(a.childSessionId!) && text.includes('"kind":"completed"'),
-    'the ordinary parent process still contains the completed Agent event',
+    async () => (await eventGroup.isVisible()) || (await eventReceipt.isVisible()),
+    Boolean,
+    'the running parent projects its wait_agent receipt',
   );
+  const openGroup =
+    (await eventGroup.isVisible()) && (await eventGroup.getAttribute('aria-expanded')) === 'false';
+  if (openGroup) await eventGroup.click();
+  await eventReceipt.waitFor();
+  // A single omitted tool opens its result directly. Grouped tools have their
+  // own disclosure inside the trace.
+  const events = eventReceipt.locator('button.tool-activity-summary');
+  const openEvent =
+    (await events.isVisible()) && (await events.getAttribute('aria-expanded')) === 'false';
+  if (openEvent) await events.click();
+  await eventReceipt.getByText(/^收到 [1-9][0-9]* 条子 Agent 事件$/).waitFor();
   assert.equal(
     await page.locator(`article[data-agent-result-source="${activeSourceId}"]`).count(),
     0,
   );
   assert.equal(await page.locator('article[data-agent-result-source]').count(), 2);
-  await events.click();
+  if (openEvent) await events.click();
+  if (openGroup) await eventGroup.click();
   await page.screenshot({ path: join(home, '03c-active-result-in-process.png') });
   // Event notifications carry lifecycle facts; the original process links to
   // the exact child carrier for its actual returned body.
-  await activeProcess.getByRole('button', { name: /^查看子 Agent 详情：/ }).click();
+  await activeProcess
+    .getByRole('button', { name: '查看子 Agent 详情：CHILD_A', exact: true })
+    .click();
   await page
     .locator('.session-tab-child')
     .getByText('CHILD_A_ACTIVE_DONE_1', { exact: true })

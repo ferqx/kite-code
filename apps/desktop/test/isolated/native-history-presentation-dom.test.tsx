@@ -47,6 +47,7 @@ function fixture(
     missingTools?: boolean;
     lateChild?: boolean;
     historyCatchup?: boolean;
+    openMessageFile?: () => Promise<NativeResult>;
   } = {},
 ) {
   const dom = new JSDOM('<div id="root"></div>', {
@@ -171,7 +172,14 @@ function fixture(
       ),
       sourceIds: [`execution-${number}`],
     })),
-    message('final', 'assistant', '5', final),
+    message(
+      'final',
+      'assistant',
+      '5',
+      options.openMessageFile
+        ? `${final}\n\n[缺失文件](missing.txt) [代码文件](src/main.ts:28)`
+        : final,
+    ),
   ];
   if (options.lateChild) {
     messages[3] = { ...messages[3]!, seq: '5' };
@@ -302,6 +310,8 @@ function fixture(
           }
           return page;
         }
+        case 'messageFile.open':
+          return options.openMessageFile?.() ?? null;
         case 'input.image.open':
           return {
             kind: 'input.image.open',
@@ -583,6 +593,73 @@ function expectInitialStructurePending(host: HTMLElement) {
   expect(host.textContent).not.toContain(summary);
   expect(host.textContent).not.toContain(raw);
 }
+
+test('message file failures use the current conversation Toast and retire old file feedback after revisiting', async () => {
+  const finish: ((error: Error) => void)[] = [];
+  const f = fixture(false, false, false, {
+    openMessageFile: () => new Promise((_resolve, reject) => finish.push(reject)),
+  });
+  const link = (text: string) =>
+    [...f.host.querySelectorAll<HTMLElement>('.agent-turn-final .file-link')].find(
+      (button) =>
+        button.textContent?.trim() === text && button.getAttribute('aria-disabled') !== 'true',
+    );
+  const toast = () => document.querySelector<HTMLElement>('.native-toast-card');
+  const opens = () => f.requests.filter((request) => request.method === 'messageFile.open');
+  const click = async (text: string) => {
+    await f.until(() => !!link(text));
+    await act(async () => link(text)!.click());
+  };
+  try {
+    await f.render();
+    await f.release('runs');
+    await f.release('tools');
+    await click('缺失文件');
+    expect(toast()).toBeNull();
+    expect(opens()).toEqual([
+      {
+        method: 'messageFile.open',
+        generation: 1,
+        historyEpoch: 0,
+        viewSelection: expect.any(Number),
+        messageId: 'final',
+        path: 'missing.txt',
+        editor: 'vscode',
+      },
+    ]);
+    await act(async () => finish.shift()!(Error('file_editor_target_unavailable')));
+    expect(toast()?.textContent).toContain('无法打开文件，请确认文件仍在当前项目中。');
+    expect(f.host.querySelector('.native-file-preview')).toBeNull();
+    await act(async () =>
+      toast()!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click(),
+    );
+
+    await click('缺失文件');
+    await f.select('Other session');
+    await f.until(() => !!f.host.textContent?.includes('Other ready'));
+    await f.select('Original');
+    await f.release('runs');
+    await f.release('tools');
+    await f.until(() => !!link('缺失文件'));
+    await act(async () => finish.shift()!(Error('file_editor_target_unavailable')));
+    expect(toast()).toBeNull();
+
+    await click('代码文件（第 28 行）');
+    expect(opens()).toHaveLength(3);
+    expect(opens()[2]).toMatchObject({ messageId: 'final', path: 'src/main.ts', line: 28 });
+    expect(opens()[2]!.viewSelection).not.toBe(opens()[1]!.viewSelection);
+    await act(async () =>
+      finish.shift()!(
+        Object.assign(Error('fixture editor error'), { code: 'file_editor_open_failed' }),
+      ),
+    );
+    expect(toast()?.textContent).toContain('无法打开文件，请确认所选编辑器已安装。');
+    expect(f.host.querySelector('.native-file-preview')).toBeNull();
+    expect(opens()).toHaveLength(3);
+  } finally {
+    await f.close();
+  }
+});
 
 test('retained transcript does not cover changed complete reply bytes, message sources or a new owner boundary', () => {
   const display = new NativeTranscriptDisplay();

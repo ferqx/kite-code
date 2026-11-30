@@ -1,19 +1,17 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'relocated actual Native candidate completes the default questionnaire and cancels another questionnaire while each original Run continues',
   async () => {
@@ -41,9 +39,12 @@ test.skipIf(process.platform !== 'darwin')(
         import.meta.dir,
         '../../../../scripts/release/terminal-bundle.ts',
       );
-      const { buildTerminalBundle } = await import(releaseModule);
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
-      const electronDist = resolve(dirname(dirname(require('electron') as string)), '../..');
+      const { buildTerminalBundle, installedElectronDist } = await import(releaseModule);
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+      const terminal = await buildTerminalBundle({
+        destination: join(root, 'terminal-build'),
+        electronDist,
+      });
       const source = join(root, 'source-candidate');
       const built = await buildNativeCandidate({
         testDiagnostics: true,
@@ -54,15 +55,11 @@ test.skipIf(process.platform !== 'darwin')(
       renameSync(source, moved);
       rmSync(terminal.root, { recursive: true, force: true });
       expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
-      // SQLite selection is process-wide: use the candidate's pinned engine before
-      // the fixture's first database/Worker, and retain that original asset for cold reads.
       const original = verifyNativeRuntimeBundle(moved);
+      expect(original.terminal.manifest.electronRuntime).toBeDefined();
+      expect(original.manifest.sqlite.driver).toBe('node:sqlite');
       fixtureLeases.push(acquireArtifactAccess({ root: moved, mode: 'shared' }));
       fixtureLeases.push(acquireArtifactAccess({ root: original.terminal.root, mode: 'shared' }));
-      initializeSqliteEngine({
-        root: join(original.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: original.terminal.manifest.sqlite.manifestSha256,
-      });
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -198,6 +195,19 @@ test.skipIf(process.platform !== 'darwin')(
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
           )
           .replace(
+            "'./native-root-page.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
             "import { _electron } from 'playwright';",
             `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
           ),
@@ -230,6 +240,8 @@ test.skipIf(process.platform !== 'darwin')(
           provider.url.href.replace(/\/$/, ''),
           storeId,
           observer,
+          join(original.root, original.manifest.entries.electron),
+          join(original.terminal.root, original.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -287,62 +299,62 @@ test.skipIf(process.platform !== 'darwin')(
       // Cold reads happen only after the actual owned Service child is dead.
       const verified = verifyNativeRuntimeBundle(moved);
       const leases: ReturnType<typeof acquireArtifactAccess>[] = [];
-      let cold: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
       try {
         leases.push(acquireArtifactAccess({ root: moved, mode: 'shared' }));
         leases.push(acquireArtifactAccess({ root: verified.terminal.root, mode: 'shared' }));
-        const engine = initializeSqliteEngine({
-          root: join(verified.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-          manifestSha256: verified.terminal.manifest.sqlite.manifestSha256,
+        expect(verified.manifest.sqlite).toEqual(original.manifest.sqlite);
+        await withStoppedNativeStore(profile, async (coldProfile) => {
+          const cold = await openSqliteStore({
+            dataRoot: coldProfile.dataRoot,
+            profile: coldProfile.profile,
+            mode: 'readonly',
+          });
+          try {
+            const cursor = (await cold.getMetadata()).lastChangeCursor;
+            expect((await cold.getMetadata()).storeId).toBe(storeId);
+            const interactions = (
+              await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'a' })
+            ).interactions;
+            expect(interactions).toHaveLength(2);
+            for (const [index, original] of report.cards.entries()) {
+              const card = interactions.find((value) => value.id === original.id)!;
+              expect(card).toMatchObject({
+                runId: original.runId,
+                executionId: original.executionId,
+                state: 'answered',
+                acceptedDecisionRevision: '2',
+              });
+              expect(card.answer).toEqual({
+                kind: 'question',
+                answers: index === 0 ? { q1: 'q1-o1', q2: 'q2-o1', q3: { text } } : null,
+              });
+              expect((await cold.getCommand(original.commandId))?.receipt).toMatchObject({
+                outcome: 'answer_saved',
+                interactionId: original.id,
+                cancelled: false,
+              });
+              expect((await cold.getRun(original.runId))?.status).toBe('completed');
+              expect((await cold.getExecution(original.executionId))?.result).toMatchObject({
+                outcome: 'succeeded',
+                details: index === 0 ? JSON.parse(semantic.content as string) : { cancelled: true },
+              });
+              expect(
+                (await cold.listExecutions('a')).filter(
+                  (value) => value.kind === 'model' && value.runId === original.runId,
+                ),
+              ).toHaveLength(2);
+            }
+            expect(
+              (await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'b' }))
+                .interactions,
+            ).toHaveLength(0);
+            expect(bodies).toHaveLength(4);
+            expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
+          } finally {
+            await cold.close();
+          }
         });
-        expect(engine.version).toBe(verified.terminal.manifest.sqlite.version);
-        expect(engine.sourceId).toBe(verified.terminal.manifest.sqlite.sourceId);
-        cold = await openSqliteStore({
-          dataRoot: profile.dataRoot,
-          profile: profile.profile,
-          mode: 'readonly',
-        });
-        const cursor = (await cold.getMetadata()).lastChangeCursor;
-        expect((await cold.getMetadata()).storeId).toBe(storeId);
-        const interactions = (
-          await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'a' })
-        ).interactions;
-        expect(interactions).toHaveLength(2);
-        for (const [index, original] of report.cards.entries()) {
-          const card = interactions.find((value) => value.id === original.id)!;
-          expect(card).toMatchObject({
-            runId: original.runId,
-            executionId: original.executionId,
-            state: 'answered',
-            acceptedDecisionRevision: '2',
-          });
-          expect(card.answer).toEqual({
-            kind: 'question',
-            answers: index === 0 ? { q1: 'q1-o1', q2: 'q2-o1', q3: { text } } : null,
-          });
-          expect((await cold.getCommand(original.commandId))?.receipt).toMatchObject({
-            outcome: 'answer_saved',
-            interactionId: original.id,
-            cancelled: false,
-          });
-          expect((await cold.getRun(original.runId))?.status).toBe('completed');
-          expect((await cold.getExecution(original.executionId))?.result).toMatchObject({
-            outcome: 'succeeded',
-            details: index === 0 ? JSON.parse(semantic.content as string) : { cancelled: true },
-          });
-          expect(
-            (await cold.listExecutions('a')).filter(
-              (value) => value.kind === 'model' && value.runId === original.runId,
-            ),
-          ).toHaveLength(2);
-        }
-        expect(
-          (await cold.listInteractions({ expectedStoreId: storeId, sessionId: 'b' })).interactions,
-        ).toHaveLength(0);
-        expect(bodies).toHaveLength(4);
-        expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
       } finally {
-        await cold?.close();
         for (const lease of leases.reverse()) lease.release();
       }
       expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);

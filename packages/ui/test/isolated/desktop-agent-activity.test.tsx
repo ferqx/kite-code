@@ -21,7 +21,12 @@ const receipt: Message = {
 };
 test('environment child rows share the stable message and approval icon across names and statuses', () => {
   const identity = JSON.stringify(['store', 'child']);
-  for (const status of ['running', 'completed', 'restored'] as const) {
+  for (const [status, statusLabel] of [
+    ['running', '运行中'],
+    ['completed', '已完成'],
+    ['restored', '恢复历史，只读'],
+  ] as const) {
+    const name = status === 'running' ? 'Original' : 'Renamed';
     const dom = new JSDOM(
       renderToStaticMarkup(
         <>
@@ -44,7 +49,7 @@ test('environment child rows share the stable message and approval icon across n
               {
                 executionId: 'task',
                 kind: 'subagent',
-                displayName: status === 'running' ? 'Original' : 'Renamed',
+                displayName: name,
                 childAgentIdentity: identity,
                 status,
                 cleanupConfirmed: false,
@@ -67,9 +72,14 @@ test('environment child rows share the stable message and approval icon across n
         icons[0]!.getAttribute('data-child-color'),
       );
     }
-    expect(
-      dom.window.document.querySelector('.background-execution-detail > [data-child-icon]'),
-    ).not.toBeNull();
+    const details = dom.window.document.querySelector(
+      '[data-execution-id="task"] button.background-execution-detail',
+    );
+    expect(details?.getAttribute('aria-label')).toBe(`查看子 Agent 详情：${name}`);
+    expect(details?.getAttribute('aria-description')).toBe(statusLabel);
+    expect(details?.querySelector('.background-execution-identity [data-child-icon]')).toBe(
+      icons[2],
+    );
     dom.window.close();
   }
 });

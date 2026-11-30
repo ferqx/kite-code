@@ -13,6 +13,8 @@
 >
 > 本次重构的目标不是把旧代码塞进更少的包，而是形成：**一个通用执行循环、一套持久会话与任务管理、一份业务数据事实、一套 HTTP/SSE 客户端契约，以及能独立演进的扩展边界。**
 
+2026-11-30，方案中以 Bun 运行配套 Service 的部署设计已更新为 Electron 内置 Node.js，Bun 继续用于依赖安装、构建和测试。配套进程、SQLite Worker 和关闭契约沿现行负责文档执行，平台验收范围以[桌面发行文档](../../apps/desktop/docs/native-release.md)和[发布边界](../active/release-control.md)为准。运行时取舍见[迁移记录](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-runtime.md)。
+
 ## 阅读导航
 
 | 范围         | 章节  | 解决的问题                                                     |

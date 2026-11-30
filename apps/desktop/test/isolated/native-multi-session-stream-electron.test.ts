@@ -439,10 +439,10 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
                       id: `${original}-shell`,
                       type: 'function',
                       function: {
-                        name: 'shell_execute',
+                        name: 'exec_command',
                         arguments: JSON.stringify({
-                          command: shell.shellCommand(original),
-                          background: true,
+                          cmd: shell.shellCommand(original),
+                          yield_time_ms: 0,
                         }),
                       },
                     },
@@ -455,7 +455,7 @@ test.skipIf(process.platform !== 'darwin').each(scenarios)(
                 function: {
                   name: 'spawn_agent',
                   arguments: JSON.stringify({
-                    prompt: `MULTI_CHILD_${rootIndex}_${index}`,
+                    message: `MULTI_CHILD_${rootIndex}_${index}`,
                     task_name: `child-${index}`,
                   }),
                 },

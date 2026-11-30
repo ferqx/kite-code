@@ -253,6 +253,15 @@ test('startup failures retry explicitly once; a late previous observation and po
       if (mode === 'connection-fails') throw Error('native_connection_unavailable');
       return state(generation, empty);
     }
+    if (request.method === 'draft.read' && request.sessionId === 'new-conversation')
+      return {
+        id: 'preparation-draft',
+        storeId: 'store',
+        workspaceId: 'new-conversation',
+        rootSessionId: 'new-conversation',
+        content: '',
+        revision: 0,
+      };
     return null;
   });
   try {
@@ -288,22 +297,27 @@ test('startup failures retry explicitly once; a late previous observation and po
     );
     expect(f.host.textContent).not.toContain('old scope');
     expect(f.host.querySelector('main[aria-label="Kite 启动页"]')).toBeNull();
-    const draft = f.host.querySelector<HTMLElement>('[role="textbox"][aria-label="新对话草稿"]')!;
+    const draft = () =>
+      f.host.querySelector<HTMLTextAreaElement>('[role="textbox"][aria-label="新对话草稿"]')!;
+    expect(draft().readOnly).toBe(false);
     await act(async () => {
-      await setPromptText(draft, '保留原草稿\n雪🙂');
+      await setPromptText(draft(), '保留原草稿\n雪🙂');
     });
+    expect(promptValue(draft())).toBe('保留原草稿\n雪🙂');
     mode = 'connection-fails';
     await f.notify(generation);
     expect(f.host.querySelector('main[aria-label="Kite 启动页"]')).toBeNull();
     expect(f.host.querySelector('.kite-client.shell')).not.toBeNull();
     expect(f.host.querySelector('.native-window-titlebar')).not.toBeNull();
-    expect(promptValue(draft)).toBe('保留原草稿\n雪🙂');
+    expect(promptValue(draft())).toBe('保留原草稿\n雪🙂');
     expect(f.calls.filter((request) => request.method === 'attach').length).toBe(3);
     expect(
       f.calls.every((request) =>
-        ['attach', 'directory', 'state', 'detach', 'conversation.models.read'].includes(
-          request.method,
-        ),
+        request.method === 'draft.read'
+          ? request.sessionId === 'new-conversation' && request.generation === generation
+          : ['attach', 'directory', 'state', 'detach', 'conversation.models.read'].includes(
+              request.method,
+            ),
       ),
     ).toBe(true);
   } finally {

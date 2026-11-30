@@ -1,4 +1,6 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
+import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import {
   existsSync,
@@ -10,19 +12,12 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
-import {
-  createProfileBackup,
-  type ProfileBackup,
-  type ProfileGarbageCollection,
-  restoreProfileBackup,
-} from '@kite-ai/agent/maintenance';
+import type { ProfileBackup, ProfileGarbageCollection } from '@kite-ai/agent/maintenance';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import {
   directoryLink,
@@ -31,19 +26,29 @@ import {
 } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
+const installedMaintenanceTimeoutMs = 30_000;
+
+function desktopDatabaseVersion(path: string) {
+  const db = new Database(path, { readonly: true });
+  try {
+    return db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version;
+  } finally {
+    db.close(true);
+  }
+}
+
 test.skipIf(process.platform !== 'darwin')(
   'source-free default Native background overview retains original tasks, full child logs and exact stop across actual backup restore cold reopen plus original PC Workspace removal and installed offline maintenance',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-background-bundle-')),
       home = join(root, 'home'),
-      moved = join(root, 'relocated');
-    const runtimeRoots = [
-      moved,
-      join(root, 'installed-native/releases'),
-      join(root, 'installed-terminal/releases'),
-    ];
+      moved = join(root, 'relocated'),
+      terminalMoved = join(root, 'relocated-terminal'),
+      nativePrefix = join(root, 'installed-native'),
+      terminalPrefix = join(root, 'installed-terminal');
+    const runtimeRoots = [moved, join(nativePrefix, 'releases'), join(terminalPrefix, 'releases')];
     privateDirectory(home);
     const workspace = join(home, 'workspace'),
       secondWorkspace = join(home, 'workspace-two');
@@ -53,9 +58,21 @@ test.skipIf(process.platform !== 'darwin')(
       dataRoot: join(home, '.kite-code/unified-agent'),
       profile: 'default',
     });
+    const nativeCLI = join(nativePrefix, 'bin/kite'),
+      registeredCLI = join(terminalPrefix, 'bin/kite'),
+      profileArguments = ['--data-root', profile.dataRoot, '--profile', profile.profile];
+    const maintenance = async (launcher: string, args: string[]) => {
+      const result = JSON.parse(await execute([launcher, 'maintenance', ...args], home));
+      expect(result.kind).toBe('offline_maintenance');
+      expect(result.coverage.profileComplete).toBe(false);
+      return result;
+    };
     const unicode = '原始子模型完整日志🙂漢字𠮷\n'.repeat(6000);
     expect(Buffer.byteLength(unicode)).toBeGreaterThan(65536);
     const calls: { marker: string; tools: number }[] = [];
+    const stopPrompt = 'Stop the original STOP_CHILD work';
+    const stopCallId = 'interrupt-original-child';
+    let originalStopTarget: string | undefined;
     const releases = new Map<string, () => void>();
     let baseline: Awaited<ReturnType<typeof snapshot>> | undefined,
       restoredStoreId: string | undefined;
@@ -63,7 +80,7 @@ test.skipIf(process.platform !== 'darwin')(
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      async fetch(request) {
+      async fetch(request, server) {
         const url = new URL(request.url);
         if (url.pathname === '/verify-cold-baseline') {
           const current = await snapshot(profile);
@@ -81,28 +98,51 @@ test.skipIf(process.platform !== 'darwin')(
         if (url.pathname === '/restore') {
           if (restoreStarted) return new Response('restore_already_started', { status: 409 });
           restoreStarted = true;
+          // This control request includes two serialized CLI calls and stopped Store snapshots.
+          server.timeout(request, (2 * installedMaintenanceTimeoutMs) / 1000 + 10);
           const pid = Number(url.searchParams.get('pid'));
           expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
           expect(() => process.kill(pid, 0)).toThrow();
           try {
-            const before = await snapshot(profile);
-            const backup = await createProfileBackup({
+            const { before, desktopUserVersion } = await withStoppedNativeStore(
               profile,
-              destinationRoot: join(root, 'backup'),
-            });
+              async (copy) => ({
+                before: await snapshot(copy),
+                desktopUserVersion: desktopDatabaseVersion(
+                  join(copy.profilePath, 'desktop-private/data.sqlite'),
+                ),
+              }),
+              { desktopPrivate: true },
+            );
+            expect(desktopUserVersion).toBe(12);
+            const backupResult = await maintenance(nativeCLI, [
+              'backup',
+              ...profileArguments,
+              '--destination',
+              join(root, 'backup'),
+            ]);
+            expect(backupResult.status).toBe('verified');
+            const backup = backupResult.backup as ProfileBackup;
+            expect(backup.manifest.version).toBe(21);
+            expect(desktopUserVersion).toBe(backup.manifest.assets.desktopUi.format?.userVersion);
             // Public maintenance obtains the exclusive profile-use lease after the
             // ordinary Electron/Service exit; no metadata or SQL relabeling.
-            const restored = await restoreProfileBackup({
-              profile,
-              expectedStoreId: before.storeId,
-              backup,
-              intent: 'replace_with_selected_backup',
-            });
-            expect(restored.outcome).toBe('restored');
-            expect(restored.storeId).not.toBe(before.storeId);
-            restoredStoreId = restored.storeId;
-            baseline = await snapshot(profile);
-            expect(baseline.storeId).toBe(restoredStoreId);
+            const restored = await maintenance(nativeCLI, [
+              'restore',
+              backup.directory,
+              ...profileArguments,
+              '--expected-store',
+              before.storeId,
+              '--confirm-data-loss',
+            ]);
+            expect(restored.status).toBe('restored');
+            expect(restored.previousDirectoryPreserved).toBe(true);
+            const newStoreId: unknown = restored.storeId;
+            assert.ok(typeof newStoreId === 'string' && newStoreId.length > 0);
+            expect(newStoreId).not.toBe(before.storeId);
+            restoredStoreId = newStoreId;
+            baseline = await withStoppedNativeStore(profile, snapshot);
+            expect(baseline.storeId).toBe(newStoreId);
             const identities = (value: typeof before) =>
               value.sessions.map((session) => ({
                 id: session.id,
@@ -121,6 +161,7 @@ test.skipIf(process.platform !== 'darwin')(
               restoredStoreId,
               restoreId: restored.restoreId,
               backupVersion: backup.manifest.version,
+              desktopUserVersion,
               originalServicePid: pid,
               serviceAbsent: true,
               exclusiveProfileLease: true,
@@ -143,7 +184,20 @@ test.skipIf(process.platform !== 'darwin')(
             return Response.json(evidence, { status: 500 });
           }
         }
-        const body = (await request.json()) as { messages: { role: string; content: unknown }[] };
+        const body = (await request.json()) as {
+          messages: { role: string; content: unknown; tool_call_id?: string }[];
+          tools?: { function: { name: string } }[];
+        };
+        const spawn = body.messages.find(
+          (message) => message.role === 'tool' && message.tool_call_id === 'original-1',
+        );
+        if (typeof spawn?.content === 'string') {
+          const receipt = JSON.parse(spawn.content);
+          assert.equal(receipt.accepted, true);
+          assert.match(receipt.target, /^a[1-9][0-9]*$/);
+          assert.equal(originalStopTarget ?? receipt.target, receipt.target);
+          originalStopTarget = receipt.target;
+        }
         const actualTask = [...body.messages]
           .reverse()
           .find(
@@ -151,29 +205,59 @@ test.skipIf(process.platform !== 'darwin')(
               row.role === 'user' &&
               typeof row.content === 'string' &&
               [
-                'ORIGINAL\\_PARENT',
-                'NEWER\\_PARENT',
+                'ORIGINAL_PARENT',
+                'NEWER_PARENT',
+                stopPrompt,
                 'UNICODE_CHILD',
                 'STOP_CHILD',
                 'DETACHED_CHILD',
                 'NEWER_CHILD',
               ].includes(row.content),
           );
-        const marker =
-          typeof actualTask?.content === 'string'
-            ? actualTask.content
-            : JSON.stringify(actualTask?.content);
+        if (typeof actualTask?.content !== 'string')
+          throw Error('background_fixture_original_model_input_missing');
+        const marker = actualTask.content;
         const tools = body.messages
-          .slice(body.messages.lastIndexOf(actualTask!) + 1)
+          .slice(body.messages.lastIndexOf(actualTask) + 1)
           .filter((row) => row.role === 'tool').length;
         calls.push({ marker, tools });
         const frame = (delta: unknown, reason: string | null) =>
           `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\n`;
-        const isOriginal = marker === 'ORIGINAL\\_PARENT';
-        const isNewer = marker === 'NEWER\\_PARENT';
+        const isOriginal = marker === 'ORIGINAL_PARENT';
+        const isNewer = marker === 'NEWER_PARENT';
         let delta: unknown,
           reason = 'stop';
-        if ((isOriginal || isNewer) && tools === 0) {
+        if (marker === stopPrompt) {
+          if (tools === 0) {
+            assert.ok(originalStopTarget);
+            assert.ok(body.tools?.some((tool) => tool.function.name === 'interrupt_agent'));
+            assert.equal(
+              calls.filter((call) => call.marker === stopPrompt && call.tools === 0).length,
+              1,
+            );
+            delta = {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: stopCallId,
+                  type: 'function',
+                  function: {
+                    name: 'interrupt_agent',
+                    arguments: JSON.stringify({ target: originalStopTarget }),
+                  },
+                },
+              ],
+            };
+            reason = 'tool_calls';
+          } else {
+            assert.ok(
+              body.messages
+                .slice(body.messages.lastIndexOf(actualTask) + 1)
+                .some((message) => message.role === 'tool' && message.tool_call_id === stopCallId),
+            );
+            delta = { content: 'ORIGINAL_STOP_DONE' };
+          }
+        } else if ((isOriginal || isNewer) && tools === 0) {
           const children = isOriginal
             ? ['UNICODE_CHILD', 'STOP_CHILD', 'DETACHED_CHILD']
             : ['NEWER_CHILD'];
@@ -185,7 +269,7 @@ test.skipIf(process.platform !== 'darwin')(
               function: {
                 name: 'spawn_agent',
                 arguments: JSON.stringify({
-                  prompt: content,
+                  message: content,
                   task_name: content,
                 }),
               },
@@ -218,23 +302,30 @@ test.skipIf(process.platform !== 'darwin')(
       candidatePaths: string[] = [],
       cleanupFailures: unknown[] = [];
     try {
-      const { buildTerminalBundle, installTerminalBundle, uninstallTerminalBundle } = await import(
-        resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
-      );
+      const {
+        buildTerminalBundle,
+        installedElectronDist,
+        installTerminalBundle,
+        uninstallTerminalBundle,
+      } = await import(resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts'));
       const { installNativeBundle, uninstallNativeBundle } = await import(
         resolve(import.meta.dir, '../../../../scripts/release/native-install.ts')
       );
       // Production default process Service: no source, resolver, Runtime, credential,
       // model, OAuth, network-policy or processHostFixture injection.
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+      const terminal = await buildTerminalBundle({
+        destination: join(root, 'terminal-build'),
+        electronDist,
+      });
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
-        electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+        electronDist,
         outdir: join(root, 'source'),
       });
       renameSync(join(root, 'source'), moved);
-      rmSync(terminal.root, { recursive: true, force: true });
+      renameSync(terminal.root, terminalMoved);
       expect(existsSync(join(root, 'source'))).toBe(false);
       expect(existsSync(terminal.root)).toBe(false);
       const candidate = verifyNativeRuntimeBundle(moved);
@@ -244,9 +335,15 @@ test.skipIf(process.platform !== 'darwin')(
         acquireArtifactAccess({ root: candidate.terminal.root, mode: 'shared' }),
       );
       candidatePaths.push(moved, candidate.terminal.root);
-      initializeSqliteEngine({
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
+      const terminalInstallation = installTerminalBundle({
+        bundleRoot: terminalMoved,
+        prefix: terminalPrefix,
+      });
+      expect(terminalInstallation.candidateId).toBe(terminal.digest);
+      const nativeInstallation = installNativeBundle({
+        bundleRoot: moved,
+        prefix: nativePrefix,
+        cliPrefix: terminalInstallation.root,
       });
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
@@ -304,7 +401,10 @@ test.skipIf(process.platform !== 'darwin')(
         }),
         { mode: 0o600 },
       );
-      writeFileSync(join(home, 'original-background.json'), JSON.stringify({ unicode }));
+      writeFileSync(
+        join(home, 'original-background.json'),
+        JSON.stringify({ unicode, stopPrompt, stopCallId }),
+      );
       const fixture = join(root, 'driver.ts');
       writeFileSync(
         fixture,
@@ -321,6 +421,15 @@ test.skipIf(process.platform !== 'darwin')(
             "'../../../tests/fixtures/loopback-model-environment'",
             JSON.stringify(
               resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
+            ),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
             ),
           )
           .replace(
@@ -362,6 +471,8 @@ test.skipIf(process.platform !== 'darwin')(
           home,
           storeId!,
           provider.url.href.replace(/\/$/, ''),
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -420,7 +531,7 @@ test.skipIf(process.platform !== 'darwin')(
       expect(baseline).toBeDefined();
       const removal = JSON.parse(readFileSync(join(home, 'workspace-removal-report.json'), 'utf8'));
       expect(removal.beforeRemovalSnapshot).toEqual(baseline!);
-      expect(await snapshot(profile)).toEqual({
+      expect(await withStoppedNativeStore(profile, snapshot)).toEqual({
         ...baseline!,
         cursor: String(BigInt(baseline!.cursor) + 2n),
         sessions: [],
@@ -436,75 +547,58 @@ test.skipIf(process.platform !== 'darwin')(
       expect(removal.lookupPhysical.every((r: { method: string }) => r.method === 'GET')).toBe(
         true,
       );
-      const removedStore = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      let originalBeforeMaintenance: Awaited<ReturnType<typeof removedStore.getView>> | undefined,
-        executionsBeforeMaintenance:
-          | Awaited<ReturnType<typeof removedStore.listExecutions>>
-          | undefined;
-      const commandsBeforeMaintenance: NonNullable<
-        Awaited<ReturnType<typeof removedStore.getCommand>>
-      >[] = [];
-      try {
-        originalBeforeMaintenance = await removedStore.getView('original-root');
-        executionsBeforeMaintenance = await removedStore.listExecutions('original-root');
-        for (const run of originalBeforeMaintenance.runs) {
-          const command = await removedStore.getCommand(run.originCommandId);
-          expect(command).not.toBeNull();
-          commandsBeforeMaintenance.push(command!);
-        }
-        for (const original of baseline!.sessions) {
-          expect((await removedStore.getSession(original.id))!.deletedAt).toBe(
-            removal.applied.receipt.removedAt,
-          );
-          for (const execution of original.executions) {
-            expect(
-              (await removedStore.getExecution(execution.id))!.cancelRequestedAt,
-            ).not.toBeNull();
-            if (execution.childSessionId)
-              expect((await removedStore.getSession(execution.childSessionId))!.deletedAt).toBe(
-                removal.applied.receipt.removedAt,
-              );
+      const { originalBeforeMaintenance, executionsBeforeMaintenance, commandsBeforeMaintenance } =
+        await readStoppedStore(profile, async (removedStore) => {
+          const originalBeforeMaintenance = await removedStore.getView('original-root');
+          const executionsBeforeMaintenance = await removedStore.listExecutions('original-root');
+          const commandsBeforeMaintenance: NonNullable<
+            Awaited<ReturnType<typeof removedStore.getCommand>>
+          >[] = [];
+          for (const run of originalBeforeMaintenance.runs) {
+            const command = await removedStore.getCommand(run.originCommandId);
+            expect(command).not.toBeNull();
+            commandsBeforeMaintenance.push(command!);
           }
-        }
-      } finally {
-        await removedStore.close();
-      }
-      const terminalInstallation = installTerminalBundle({
-          bundleRoot: join(moved, 'terminal'),
-          prefix: join(root, 'installed-terminal'),
-        }),
-        nativeInstallation = installNativeBundle({
-          bundleRoot: moved,
-          prefix: join(root, 'installed-native'),
-          cliPrefix: terminalInstallation.root,
-        }),
-        nativeCLI = join(nativeInstallation.root, 'bin/kite'),
-        registeredCLI = join(terminalInstallation.root, 'bin/kite'),
-        profileArguments = ['--data-root', profile.dataRoot, '--profile', profile.profile],
-        privatePath = join(profile.profilePath, 'desktop-private/data.sqlite'),
+          for (const original of baseline!.sessions) {
+            expect((await removedStore.getSession(original.id))!.deletedAt).toBe(
+              removal.applied.receipt.removedAt,
+            );
+            for (const execution of original.executions) {
+              expect(
+                (await removedStore.getExecution(execution.id))!.cancelRequestedAt,
+              ).not.toBeNull();
+              if (execution.childSessionId)
+                expect((await removedStore.getSession(execution.childSessionId))!.deletedAt).toBe(
+                  removal.applied.receipt.removedAt,
+                );
+            }
+          }
+          return {
+            originalBeforeMaintenance,
+            executionsBeforeMaintenance,
+            commandsBeforeMaintenance,
+          };
+        });
+      const privatePath = join(profile.profilePath, 'desktop-private/data.sqlite'),
         privateBytes = readFileSync(privatePath),
         privateInode = lstatSync(privatePath).ino,
         originalCoreBytes = readFileSync(profile.databasePath);
-      const maintenance = async (launcher: string, args: string[]) => {
-        const result = JSON.parse(await execute([launcher, 'maintenance', ...args], home));
-        expect(result.kind).toBe('offline_maintenance');
-        expect(result.coverage.profileComplete).toBe(false);
-        return result;
-      };
       const backupResult = await maintenance(nativeCLI, [
         'backup',
         ...profileArguments,
         '--destination',
-        join(root, 'db8-backup'),
+        join(root, 'desktop-private-backup'),
       ]);
       expect(backupResult.status).toBe('verified');
       const currentBackup = backupResult.backup as ProfileBackup;
-      expect(currentBackup.manifest.version).toBe(17);
-      expect(currentBackup.manifest.assets.desktopUi.format!.userVersion).toBe(8);
+      const desktopUserVersion = await withStoppedNativeStore(
+        profile,
+        (copy) => desktopDatabaseVersion(join(copy.profilePath, 'desktop-private/data.sqlite')),
+        { desktopPrivate: true },
+      );
+      expect(desktopUserVersion).toBe(12);
+      expect(currentBackup.manifest.version).toBe(21);
+      expect(desktopUserVersion).toBe(currentBackup.manifest.assets.desktopUi.format?.userVersion);
       expect(
         (await maintenance(registeredCLI, ['inspect', currentBackup.directory])).backup,
       ).toEqual(currentBackup);
@@ -547,7 +641,9 @@ process.exitCode = await runNativeTerminalCLI(process.argv.slice(3), process.arg
       const agedResult = JSON.parse(
         await execute(
           [
-            join(nativeInstallation.releaseRoot, 'terminal/runtime/bun'),
+            '/usr/bin/env',
+            'ELECTRON_RUN_AS_NODE=1',
+            join(nativeInstallation.releaseRoot, candidate.manifest.entries.electron),
             join(probeDirectory, 'grace.js'),
             nativeInstallation.releaseRoot,
             'maintenance',
@@ -572,12 +668,7 @@ process.exitCode = await runNativeTerminalCLI(process.argv.slice(3), process.arg
       expect(lstatSync(privatePath).ino).toBe(privateInode);
       expect(readFileSync(join(currentBackup.directory, 'core.db'))).toEqual(backupBytes);
       expect(calls.length).toBe(report.callsBeforeCold);
-      const collectedStore = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      try {
+      await readStoppedStore(profile, async (collectedStore) => {
         expect(
           await collectedStore.getWorkspaceRemoval({
             expectedStoreId: report.restoredStoreId,
@@ -596,10 +687,8 @@ process.exitCode = await runNativeTerminalCLI(process.argv.slice(3), process.arg
           expect(view.session.historyPurgedAt).toBeGreaterThan(0);
           expect(view.messages).toEqual([]);
         }
-      } finally {
-        await collectedStore.close();
-      }
-      expect((await snapshot(profile)).sessions).toEqual([]);
+      });
+      expect((await withStoppedNativeStore(profile, snapshot)).sessions).toEqual([]);
       const beforeRestoreBytes = readFileSync(profile.databasePath),
         beforeRestoreInode = lstatSync(profile.databasePath).ino;
       const restored = await maintenance(registeredCLI, [
@@ -626,24 +715,19 @@ process.exitCode = await runNativeTerminalCLI(process.argv.slice(3), process.arg
       expect(readFileSync(privatePath)).toEqual(backupPrivateBytes);
       const status = await maintenance(nativeCLI, ['status', ...profileArguments]);
       expect(status.restore).toBeNull();
-      const restoredStore = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      try {
+      await readStoppedStore(profile, async (restoredStore) => {
         expect((await restoredStore.getMetadata()).storeId).toBe(restored.storeId);
         const original = await restoredStore.getView('original-root');
         expect(original.session.deletedAt).toBe(removal.applied.receipt.removedAt);
         expect(original.session.historyPurgedAt).toBe(
-          originalBeforeMaintenance!.session.historyPurgedAt,
+          originalBeforeMaintenance.session.historyPurgedAt,
         );
-        expect(original.messages).toEqual(originalBeforeMaintenance!.messages);
-        expect(original.runs).toEqual(originalBeforeMaintenance!.runs);
+        expect(original.messages).toEqual(originalBeforeMaintenance.messages);
+        expect(original.runs).toEqual(originalBeforeMaintenance.runs);
         for (const command of commandsBeforeMaintenance)
           expect(await restoredStore.getCommand(command.id)).toEqual(command);
         expect(await restoredStore.listExecutions('original-root')).toEqual(
-          executionsBeforeMaintenance!,
+          executionsBeforeMaintenance,
         );
         let foreignCode: string | undefined;
         try {
@@ -657,9 +741,7 @@ process.exitCode = await runNativeTerminalCLI(process.argv.slice(3), process.arg
           foreignCode = (cause as { code?: string }).code;
         }
         expect(foreignCode).toBe('store_identity_mismatch');
-      } finally {
-        await restoredStore.close();
-      }
+      });
       const restoredCoreBytes = readFileSync(profile.databasePath),
         restoredCoreInode = lstatSync(profile.databasePath).ino,
         configurationPath = userConfigurationPath(home),
@@ -851,7 +933,7 @@ async function execute(argv: string[], home: string) {
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const timer = setTimeout(() => child.kill('SIGKILL'), 30000);
+  const timer = setTimeout(() => child.kill('SIGKILL'), installedMaintenanceTimeoutMs);
   try {
     const [code, stdout, stderr] = await Promise.all([
       child.exited,
@@ -869,13 +951,31 @@ async function execute(argv: string[], home: string) {
   }
 }
 
-async function snapshot(profile: ReturnType<typeof selectProfile>) {
+async function readStore<T>(
+  profile: ReturnType<typeof selectProfile>,
+  read: (store: Awaited<ReturnType<typeof openSqliteStore>>) => Promise<T>,
+): Promise<T> {
   const store = await openSqliteStore({
     dataRoot: profile.dataRoot,
     profile: profile.profile,
     mode: 'readonly',
   });
   try {
+    return await read(store);
+  } finally {
+    await store.close();
+  }
+}
+
+function readStoppedStore<T>(
+  profile: ReturnType<typeof selectProfile>,
+  read: (store: Awaited<ReturnType<typeof openSqliteStore>>) => Promise<T>,
+): Promise<T> {
+  return withStoppedNativeStore(profile, (copy) => readStore(copy, read));
+}
+
+async function snapshot(profile: ReturnType<typeof selectProfile>) {
+  return readStore(profile, async (store) => {
     const rows = await store.listSessions({ limit: 100 });
     const sessions = [];
     for (const row of rows)
@@ -886,7 +986,5 @@ async function snapshot(profile: ReturnType<typeof selectProfile>) {
       });
     const metadata = await store.getMetadata();
     return { storeId: metadata.storeId, cursor: metadata.lastChangeCursor, sessions };
-  } finally {
-    await store.close();
-  }
+  });
 }

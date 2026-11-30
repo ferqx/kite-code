@@ -30,17 +30,23 @@ import {
 } from '../../../scripts/release/native-install';
 import {
   installTerminalBundle,
+  rollbackTerminalBundle,
   uninstallTerminalBundle,
   verifyTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
 import { temporaryDirectory } from '../../fixtures/test-filesystem';
-import { finiteNativeFixture } from '../../fixtures/unified-agent/native-artifact-fixture';
+import {
+  finiteNativeFixture,
+  finiteTerminalFixture,
+} from '../../fixtures/unified-agent/native-artifact-fixture';
 
 function fixture() {
   const root = realpathSync(temporaryDirectory('kite-cli-registration-'));
-  const source = finiteNativeFixture(root);
+  const source = finiteNativeFixture(root, 'candidate', 'legacy', true);
+  const terminalSource = join(root, 'terminal-source');
+  finiteTerminalFixture(terminalSource);
   const terminal = installTerminalBundle({
-    bundleRoot: join(source, 'terminal'),
+    bundleRoot: terminalSource,
     prefix: join(root, 'standalone'),
   });
   const nativePrefix = join(root, 'native-a');
@@ -56,6 +62,52 @@ function fixture() {
     close: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+
+test.skipIf(process.platform === 'win32')(
+  'legacy install and rollback cannot change the registered Electron pair',
+  () => {
+    const f = fixture();
+    const terminal = f.terminal.root;
+    const native = f.nativePrefix;
+    const oldNative = finiteNativeFixture(f.root, 'legacy-native');
+    const oldTerminal = join(f.root, 'legacy-terminal');
+    finiteTerminalFixture(oldTerminal, { electron: false });
+    const paths = [
+      join(terminal, 'active'),
+      join(native, 'active'),
+      join(terminal, CLI_REGISTRATION_FILE),
+      join(native, OWNED_CLI_REGISTRATION_FILE),
+    ];
+    const observe = () => paths.map((path) => (existsSync(path) ? readFileSync(path) : undefined));
+    const refuses = (operation: () => unknown) => {
+      const selection = observe();
+      expect(operation).toThrow('electron_node_runtime_required');
+      expect(observe()).toEqual(selection);
+    };
+    try {
+      const selected = installNativeBundle({
+        bundleRoot: f.source,
+        prefix: native,
+        cliPrefix: terminal,
+      });
+      refuses(() => installTerminalBundle({ bundleRoot: oldTerminal, prefix: terminal }));
+      refuses(() => installNativeBundle({ bundleRoot: oldNative, prefix: native }));
+      const legacy = verifyTerminalBundle(oldTerminal);
+      cpSync(oldTerminal, join(terminal, 'releases', legacy.digest), { recursive: true });
+      writeFileSync(join(terminal, 'active'), `${f.terminal.candidateId}\n${legacy.digest}\n`);
+      expect(readCLIRegistration(terminal)?.candidateId).toBe(selected.candidateId);
+      refuses(() => rollbackTerminalBundle(terminal));
+      writeFileSync(join(terminal, 'active'), `${legacy.digest}\n${f.terminal.candidateId}\n`);
+      const before = observe();
+      expect(() => registerNativeCLI({ nativePrefix: native, terminalPrefix: terminal })).toThrow(
+        'cli_registration_runtime_incompatible',
+      );
+      expect(observe()).toEqual(before);
+    } finally {
+      f.close();
+    }
+  },
+);
 test.skipIf(process.platform === 'win32')(
   'finite owned registration selects full Native proof, holds both roots, then uninstall restores original Terminal and independent data',
   () => {

@@ -117,7 +117,7 @@ for (const scenario of ['reused_approval', 'timeout_continue'] as const)
       },
     });
     await client.connect();
-    const gateway = startDevelopmentWeb({ admittedClient: client });
+    const gateway = await startDevelopmentWeb({ admittedClient: client });
     const document = await fetch(gateway.endpoint);
     await document.body?.cancel();
     const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

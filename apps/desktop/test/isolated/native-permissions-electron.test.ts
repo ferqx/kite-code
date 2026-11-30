@@ -1,15 +1,12 @@
 import { expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
-import { buildNativeDesktop } from '../../scripts/build-native';
+import { buildNativePermissionFixture } from '../native-permission-build.fixture';
 
-const require = createRequire(import.meta.url);
 function gate() {
   let release!: () => void, enter!: () => void;
   return {
@@ -142,73 +139,29 @@ test.skipIf(process.platform !== 'darwin')(
         ],
       }),
     );
-    const serviceEntrypoint = join(root, 'apps/service/dist/service.js'),
-      bunExecutable = realpathSync(process.execPath),
-      outdir = join(root, 'app');
-    const serviceOutdir = join(root, 'apps/service/dist');
-    mkdirSync(serviceOutdir, { recursive: true });
-    directoryLink(
-      resolve(import.meta.dir, '../../../service/node_modules'),
-      join(root, 'apps/service/node_modules'),
-    );
-    const serviceBuild = await Bun.build({
-      entrypoints: [resolve(import.meta.dir, '../../../service/src/main.ts')],
-      target: 'bun',
-      format: 'esm',
-      packages: 'external',
-      outdir: serviceOutdir,
-      naming: 'service.js',
-    });
-    if (!serviceBuild.success)
-      throw new AggregateError(serviceBuild.logs, 'private_service_build_failed');
-    await buildNativeDesktop(
-      {
-        serviceEntrypoint,
-        bunExecutable,
-        serviceSha256: createHash('sha256').update(readFileSync(serviceEntrypoint)).digest('hex'),
-        bunSha256: createHash('sha256').update(readFileSync(bunExecutable)).digest('hex'),
-        buildId: 'native-electron-fixture',
-        apiMajor: 1,
-        requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
-        profile: { dataRoot: profile.dataRoot, profile: profile.profile },
-      },
-      outdir,
-      { testDiagnostics: true },
-    );
-    const fixture = join(root, 'driver.ts'),
-      driverPath = join(root, 'driver.js');
-    writeFileSync(
-      fixture,
-      readFileSync(
-        resolve(import.meta.dir, '../native-permissions-electron.fixture.ts'),
-        'utf8',
-      ).replace(
-        "import { _electron } from 'playwright';",
-        `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-      ),
-    );
+    const { app, electron, serviceEntry } = await buildNativePermissionFixture(root, profile);
     const built = await Bun.build({
-      entrypoints: [fixture],
+      entrypoints: [resolve(import.meta.dir, '../native-permissions-electron.fixture.ts')],
       target: 'node',
       format: 'esm',
       outdir: root,
-      naming: 'driver.js',
+      naming: 'driver.mjs',
       packages: 'external',
     });
     if (!built.success) throw new AggregateError(built.logs, 'driver_build_failed');
-    directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));
+    directoryLink(resolve(import.meta.dir, '../../node_modules'), join(root, 'node_modules'));
     const driver = Bun.spawn(
       [
         realpathSync(Bun.which('node')!),
-        driverPath,
-        outdir,
+        join(root, 'driver.mjs'),
+        app,
         root,
         profile.dataRoot,
         storeId,
         `127.0.0.1:${provider.port}`,
-        require('electron') as string,
+        electron,
         `http://127.0.0.1:${provider.port}`,
-        bunExecutable,
+        serviceEntry,
       ],
       {
         stdout: 'pipe',

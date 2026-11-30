@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import {
   type OwnedProcessIdentity,
   observeOwnedProcessIdentity,
@@ -89,22 +90,26 @@ export async function createOtelIntegration(
     child = spawn(
       realpathSync.native(process.execPath),
       [
-        '--no-env-file',
-        '--no-install',
-        `--config=${join(assets, 'empty-bunfig.toml')}`,
-        `--tsconfig-override=${join(assets, 'empty-tsconfig.json')}`,
+        ...(process.versions.bun
+          ? [
+              '--no-env-file',
+              '--no-install',
+              `--config=${join(assets, 'empty-bunfig.toml')}`,
+              `--tsconfig-override=${join(assets, 'empty-tsconfig.json')}`,
+            ]
+          : []),
         join(assets, 'runner.js'),
       ],
       {
         cwd: root,
-        env: {
+        env: runtimeEnvironment(process.execPath, {
           HOME: root,
           TMPDIR: root,
           TZ: 'UTC',
           ...(process.platform === 'win32'
             ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
             : {}),
-        },
+        }),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       },

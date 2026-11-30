@@ -4,11 +4,15 @@
 #include <aclapi.h>
 #include <bcrypt.h>
 #include <string>
+#include <set>
 #include <vector>
 #include <stdexcept>
 #include <utility>
 #ifdef KITE_NATIVE_LAUNCHER
 #include "native-bootstrap-certificate.h"
+#endif
+#ifdef KITE_ELECTRON_BOOTSTRAP
+#include "kite-electron-bootstrap.h"
 #endif
 
 #ifndef KITE_TERMINAL_VERIFIER_SHA256
@@ -176,12 +180,16 @@ static void verifyBytes(const Pin& file, unsigned long long expectedSize, const 
   const char* hex = "0123456789abcdef";
   for (size_t i = 0; i < 32; ++i) need(expected[2*i] == hex[digest[i] >> 4] && expected[2*i+1] == hex[digest[i] & 15]);
 }
-#ifdef KITE_DESKTOP_LAUNCHER
+#if defined(KITE_DESKTOP_LAUNCHER) || defined(KITE_ELECTRON_BOOTSTRAP)
 static std::wstring selectedDesktop(const Pin& active) {
   unsigned char bytes[67];
   DWORD count = 0;
-  need(ReadFile(active.handle.value, bytes, sizeof(bytes), &count, nullptr) &&
-    count == 66 && bytes[64] == '\n' && bytes[65] == '\n');
+  need(ReadFile(active.handle.value, bytes, sizeof(bytes), &count, nullptr));
+#ifdef KITE_ELECTRON_BOOTSTRAP
+  need(count == 65 && bytes[64] == '\n');
+#else
+  need(count == 66 && bytes[64] == '\n' && bytes[65] == '\n');
+#endif
   std::wstring id;
   for (size_t i = 0; i < 64; ++i) {
     const unsigned char value = bytes[i];
@@ -189,6 +197,38 @@ static std::wstring selectedDesktop(const Pin& active) {
     id.push_back(value);
   }
   return id;
+}
+#endif
+#ifdef KITE_ELECTRON_BOOTSTRAP
+static void verifyElectron(const std::wstring& runtime, const Policy& policy, std::vector<Pin>& pinned) {
+  std::set<std::wstring> expected;
+  for (const auto* directory : electronDirectories) {
+    const auto path = *directory ? runtime + L"\\" + directory : runtime;
+    pinned.emplace_back(path, true, policy, true);
+    if (*directory) need(expected.insert(path).second);
+  }
+  for (const auto& file : electronFiles) {
+    const auto path = runtime + L"\\" + file.path;
+    need(expected.insert(path).second);
+    pinned.emplace_back(path, false, policy, true);
+    verifyBytes(pinned.back(), file.size, file.sha256);
+  }
+  // The initial Electron image can load its own DLLs and resources before Node runs.
+  // Only the exact copied distribution may be visible in its application directory.
+  for (const auto* directory : electronDirectories) {
+    const auto path = *directory ? runtime + L"\\" + directory : runtime;
+    WIN32_FIND_DATAW item{};
+    const HANDLE list = FindFirstFileW((path + L"\\*").c_str(), &item);
+    if (list == INVALID_HANDLE_VALUE) { need(GetLastError() == ERROR_FILE_NOT_FOUND); continue; }
+    bool matches = true;
+    do {
+      const std::wstring name(item.cFileName);
+      if (name != L"." && name != L"..") matches = expected.erase(path + L"\\" + name) == 1 && matches;
+    } while (FindNextFileW(list, &item));
+    const bool ended = GetLastError() == ERROR_NO_MORE_FILES;
+    need(FindClose(list) && ended && matches);
+  }
+  need(expected.empty());
 }
 #endif
 // MSVC argv rules: double every backslash before a quote and before the closing quote.
@@ -224,7 +264,8 @@ struct Attributes {
 };
 int wmain(int argc, wchar_t** argv) {
   try {
-    for (const wchar_t* name : {L"NODE_PATH", L"NODE_OPTIONS", L"BUN_OPTIONS", L"BUN_BE_BUN", L"ELECTRON_RUN_AS_NODE"}) {
+    for (const wchar_t* name : {L"NODE_PATH", L"NODE_OPTIONS", L"NODE_COMPILE_CACHE", L"NODE_V8_COVERAGE",
+         L"NODE_REDIRECT_WARNINGS", L"BUN_OPTIONS", L"BUN_BE_BUN", L"ELECTRON_RUN_AS_NODE", L"KITE_BOOTSTRAP_CWD"}) {
       // Deleting an already absent variable is also a clean environment.
       need(SetEnvironmentVariableW(name, nullptr) || GetLastError() == ERROR_ENVVAR_NOT_FOUND);
     }
@@ -238,7 +279,22 @@ int wmain(int argc, wchar_t** argv) {
     const auto bin = parent(executable), root = parent(bin);
     need(bin.substr(bin.find_last_of(L'\\') + 1) == L"bin");
     const auto name = executable.substr(executable.find_last_of(L'\\') + 1);
+#ifdef KITE_ELECTRON_BOOTSTRAP
+#ifdef KITE_NATIVE_LAUNCHER
+    need(name == L"kite-desktop.exe"
+#ifndef KITE_DESKTOP_LAUNCHER
+      || name == L"kite.exe" || name == L"kite-tui.exe"
+#endif
+    );
+    const auto verifierPath = bin + L"\\native-verifier.mjs";
+#else
+    need(name == L"kite.exe" || name == L"kite-tui.exe");
+    const auto verifierPath = bin + L"\\terminal-verifier.mjs";
+#endif
 #ifdef KITE_DESKTOP_LAUNCHER
+    need(argc == 1);
+#endif
+#elif defined(KITE_DESKTOP_LAUNCHER)
     need(name == L"kite-desktop.exe" && argc == 1);
     const auto verifierPath = bin + L"\\native-verifier.js";
 #elif defined(KITE_NATIVE_LAUNCHER)
@@ -256,7 +312,26 @@ int wmain(int argc, wchar_t** argv) {
       if (parent(path) == path) break;
     }
     Pin self(executable, false, policy, true);
-#ifdef KITE_DESKTOP_LAUNCHER
+#ifdef KITE_ELECTRON_BOOTSTRAP
+    Pin selector(bin + L"\\runtime-candidate", false, policy, true);
+    const auto selected = selectedDesktop(selector);
+    const auto releases = root + L"\\releases";
+    const auto candidate = releases + L"\\" + selected;
+    const auto runtime = candidate + L"\\electron";
+    for (const auto& path : {releases, candidate}) ancestors.emplace_back(path, true, policy, true);
+    const auto helperPath = runtime + L"\\electron.exe";
+    Pin verifier(verifierPath, false, policy, true);
+    verifyBytes(verifier, KITE_TERMINAL_VERIFIER_SIZE, KITE_TERMINAL_VERIFIER_SHA256);
+    std::vector<Pin> electron;
+    verifyElectron(runtime, policy, electron);
+    wchar_t originalDirectory[32768];
+    const DWORD cwdLength = GetCurrentDirectoryW(32768, originalDirectory);
+    need(cwdLength && cwdLength < 32768 && SetEnvironmentVariableW(L"KITE_BOOTSTRAP_CWD", originalDirectory));
+    need(SetEnvironmentVariableW(L"ELECTRON_RUN_AS_NODE", L"1"));
+    for (const auto& asset : electron) asset.verify(policy, true);
+    verifier.verify(policy, true);
+    selector.verify(policy, true);
+#elif defined(KITE_DESKTOP_LAUNCHER)
     Pin active(root + L"\\active", false, policy, true);
     const auto selected = selectedDesktop(active);
     const auto releases = root + L"\\releases";
@@ -270,17 +345,21 @@ int wmain(int argc, wchar_t** argv) {
     verifyBytes(verifier, KITE_TERMINAL_VERIFIER_SIZE, KITE_TERMINAL_VERIFIER_SHA256);
     verifier.verify(policy, true);
 #endif
+#ifndef KITE_ELECTRON_BOOTSTRAP
     Pin helper(helperPath, false, policy, true);
 #ifdef KITE_DESKTOP_LAUNCHER
     verifyBytes(helper, KITE_DESKTOP_RUNTIME_SIZE, KITE_DESKTOP_RUNTIME_SHA256);
 #else
     verifyBytes(helper, KITE_TERMINAL_VERIFIER_SIZE, KITE_TERMINAL_VERIFIER_SHA256);
 #endif
+    helper.verify(policy, true);
+#endif
     for (size_t i = 0; i < ancestors.size(); ++i) ancestors[i].verify(policy, i < 2);
     self.verify(policy, true);
-    helper.verify(policy, true);
     std::wstring command = quoted(helperPath);
-#ifdef KITE_DESKTOP_LAUNCHER
+#ifdef KITE_ELECTRON_BOOTSTRAP
+    command += L" --no-global-search-paths " + quoted(verifierPath);
+#elif defined(KITE_DESKTOP_LAUNCHER)
     command += L" --no-env-file --no-install " + quoted(L"--config=\\\\.\\NUL") + L" " +
       quoted(L"--tsconfig-override=\\\\.\\NUL") + L" " + quoted(verifierPath);
 #endif
@@ -322,7 +401,13 @@ int wmain(int argc, wchar_t** argv) {
 #ifdef KITE_DESKTOP_LAUNCHER
       | CREATE_NO_WINDOW
 #endif
-      , nullptr, nullptr, &startup.StartupInfo, &child));
+      , nullptr,
+#ifdef KITE_ELECTRON_BOOTSTRAP
+      runtime.c_str(),
+#else
+      nullptr,
+#endif
+      &startup.StartupInfo, &child));
     Handle process(child.hProcess), thread(child.hThread);
 #ifdef KITE_NATIVE_LAUNCHER
     try { certificate->bind(process.value); }

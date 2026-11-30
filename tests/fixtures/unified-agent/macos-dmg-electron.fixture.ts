@@ -40,6 +40,7 @@ const input: {
   executable: string;
   mainExecutable: string;
   runtime: string;
+  serviceEntry: string;
   rendererUrl: string;
   home: string;
   storeId: string;
@@ -118,15 +119,20 @@ try {
     contextIsolation: true,
     nodeIntegration: false,
   });
-  const processes = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm='], { encoding: 'utf8' })
+  const processes = execFileSync('/bin/ps', ['-wwaxo', 'pid=,ppid=,args='], { encoding: 'utf8' })
     .trim()
     .split('\n')
     .map((line) => line.trim().split(/\s+/));
   const mainRow = processes.find((row) => Number(row[0]) === security.pid);
-  assert.equal(mainRow?.slice(2).join(' '), input.mainExecutable);
-  const children = processes.filter(
-    (row) => Number(row[1]) === security.pid && row.slice(2).join(' ') === input.runtime,
-  );
+  assert(mainRow?.slice(2).join(' ').startsWith(`${input.mainExecutable} `));
+  const children = processes.filter(([, parent, ...args]) => {
+    const command = args.join(' ');
+    return (
+      Number(parent) === security.pid &&
+      command.startsWith(`${input.runtime} `) &&
+      ` ${command} `.includes(` ${input.serviceEntry} `)
+    );
+  });
   assert.equal(children.length, 1);
   service = Number(children[0]![0]);
   console.log(

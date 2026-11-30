@@ -24,7 +24,7 @@ quality 仅缓存 `BUN_INSTALL_CACHE_DIR` 指定的下载目录，位于 runner 
 | 正式 daemon/Web | `bun run server` | 先显式启动候选 daemon，再读取 Web 地址；不自动构建缺失资源 |
 | CLI 开发 | `bun run cli:dev run --task "任务"` | 已构建 Service 与独立 development profile |
 | TUI 开发 | `bun run tui:dev --workspace .` | 同一 development profile 与 Ink；`--thread <id>` 选择原 Session |
-| Desktop 开发 | `bun run desktop:dev` | 已准备 workspace 资产、已安装 Electron；检查运行时依赖加载与真实 Service 就绪，UI 热更新，Service 及其 workspace 源码变更自动重载 |
+| Desktop 开发 | `bun run desktop:dev` | 先安装锁定 Electron 并完成 workspace 构建。窗口、配套 Service 共用 Electron Node，Bun 负责开发构建与源码监听 |
 | 只读 Web 开发 | `bun run web:dev` | 已构建 Service/Web assets、development profile 与只读 Gateway |
 | Native 候选 | `bun run release:build --product native` | macOS arm64 和 Windows x64 默认构建桌面专用候选。Linux 先构建独立 Terminal。使用 `--terminal` 可显式构建组合候选，启动和 Windows 构建条件见 [Native owner](../../apps/desktop/docs/native-release.md#构建与安装) |
 | Desktop 定向验证 | `bun run test:desktop:native` | 新 Native bundle/process/Files 的隔离实际场景，使用本地固定 Provider |
@@ -54,6 +54,8 @@ npm run desktop:dev
 
 四个开发入口使用同一 development profile；任务仍需要已配置模型和工作区信任。CLI/TUI 修改代码后退出客户端，重新执行 `npm run build` 并启动。Desktop 每次启动编译 Main/preload，在 checkout 的 `.cache/unified-desktop-*` 临时应用目录运行，由本地 Vite 提供 renderer；退出后清理该次应用目录和开发服务器，会话、设置和显式保存的草稿保留在用户目录的开发 profile。
 
+从干净 checkout 用 `bun install --frozen-lockfile` 安装锁定的 Electron，再运行 `bun run build` 和 `bun run desktop:dev`。桌面开发宿主使用 Bun 编译并监听源码，窗口、Service 和 POSIX Profile 助手均使用窗口所选的 Electron。`bun run test:runtime:node` 在已构建 checkout 中测试 Electron Node 的 HTTP 转发、流式回复、SQLite 冷读取与 Desktop 的实际 PDF Worker。部分 Playwright 实窗用例从 `PATH` 查找 `node` 运行测试驱动，驱动再启动被测 Electron。 [运行时测试](../../tests/e2e/electron-node-runtime.test.ts) · [双 Main 实窗驱动](../../apps/desktop/test/isolated/answer-journal-electron.test.ts)
+
 Desktop 在准备 Electron／Vite 前先只读预检这个实际 development Profile。遇到 `store_incompatible` 时取得该 Profile 的独占使用锁并重新核对，在交互终端展示备份位置、历史隔离和全局模型配置保留说明，询问是否备份后新建。只有明确输入 `y`／`yes`（不区分大小写）才将旧目录整体改名保留在同一数据根的 `development-backup-<时间戳>-<随机标识>`，然后继续启动；Service 按原流程创建干净的 development 数据。回车、其他回答、Ctrl+C 或关闭输入均取消；非交互环境返回 `development_profile_confirmation_required`，不自动接受。旧会话、附件和 Profile 内配置保留在备份中，不会出现在新环境；数据根中的全局模型配置保持原位。兼容数据直接复用，不询问或反复备份。其他客户端仍在使用、恢复日志待处理、访问／I/O 失败或无法完整改名备份时停止，不清库、不强杀其他进程；占用时关闭使用同一 Profile 的客户端再重试。此确认后自动处置仅限 `desktop:dev`，不是旧数据迁移能力，正式客户端和其他开发入口的格式检查保持。具体实现与回归归 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
 
 macOS 上，若 Apple SQLite 因冷库缺少 WAL／SHM 而无法只读打开，`desktop:dev` 会在独占使用锁内复查，补建私有空 WAL 后重试。预检通过时继续使用原开发 Profile 和会话历史。触发条件见 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
@@ -64,13 +66,13 @@ Desktop 的主页面与全局确认框均由该 Vite 服务提供，启动时预
 
 Windows 数据目录若被其他程序增加授权（例如 Agent 沙箱读取组），Desktop 会在启动 Service／SQLite 前显示准确路径和处理选项，默认退出；符合有限安全条件时可主动备份并修复该对象，操作见[桌面手册](../handbook/clients/desktop/README.md)。取消后开发命令返回 `native_profile_permissions_cancelled`，不删除 Profile。验证权限错误须使用测试自有的数据根，不在真实用户目录制造故障；正式 Native 默认数据根 `~/.kite-code/unified-agent` 与开发入口保持独立。
 
-`desktop:dev` 在启动 Electron 前，用独立 Bun 进程加载实际 Service 版本及其外部 workspace 导入；不执行入口的 `import.meta.main` 分支，不启动业务服务，不自动安装缺失依赖。缺失导出或模块加载失败会阻止启动，并在终端保留具体加载诊断。OfficeCLI、rg 或其清单缺失或校验失败时，终端提示用 `bun install` 修复已有构建的工具，或用 `bun run build` 重建，完成后重新启动。Electron 的父控制连接只有在实际 Service 握手、连接及 Native caller 初始化成功后才报告就绪；初次失败返回非零并等待所属进程退出，再清理应用目录。打开窗口或启动 Vite 不表示后台就绪。这不是完整类型检查或任意业务逻辑验证。
+`desktop:dev` 在打开窗口前，用同一 Electron 的独立 Node 进程检查实际 Service 版本及所选的 workspace 导入。检查只加载模块。缺失导出或模块加载失败会阻止启动，并在终端保留具体加载诊断。OfficeCLI、rg 或其清单缺失或校验失败时，终端提示用 `bun install` 修复已有构建的工具，或用 `bun run build` 重建，完成后重新启动。Electron 的父控制连接只有在实际 Service 握手、连接及 Native caller 初始化成功后才报告就绪。初次失败返回非零并等待所属进程退出，再清理应用目录。
 
-页面、组件和样式（包括共享 UI）使用 Vite／React Fast Refresh，保存后即时更新，通常保留组件的页面状态；不能进行 Fast Refresh 的模块由 Vite 重新加载。Service 以及 Agent、AI、Client 的 `src` 源码保存后合并连续变更，构建到新的私有 Service 版本并再次检查运行时加载；同时比较这些源码的内容摘要，外部依赖变化不会因入口字节未变而被跳过，内容未变不重启。检查失败保持旧服务，修正保存后可再次检查。在同一 Electron 窗口内关闭并核实旧配套服务实际退出，再按新 SHA／build 身份准入新服务并重载页面。运行中的开发任务会正常取消和收尾，不自动重发或接续；Service 重载会重置页面内存中的未保存状态，持久数据保留。
+页面、组件和样式（包括共享 UI）使用 Vite／React Fast Refresh，保存后即时更新，通常保留组件的页面状态；不能进行 Fast Refresh 的模块由 Vite 重新加载。Service、Agent、AI、Client 和 Trajectory 的 `src` 源码保存后合并连续变更，构建到新的私有 Service 版本并再次检查运行时加载。是否重启由这些源码的内容摘要决定。检查失败保持旧服务，修正保存后可再次检查。在同一 Electron 窗口内关闭并核实旧配套服务实际退出，再按新 SHA／build 身份准入新服务并重载页面。运行中的开发任务会正常取消和收尾，不自动重发或接续；Service 重载会重置页面内存中的未保存状态，持久数据保留。
 
-开发 Service 的 Shell 资产定位器使用当前 checkout 已构建的 Agent 入口，主 Agent 和默认通用／code 子 Agent 因而能够在宿主资产可用时取得 Shell；其余工作区代码继续使用源码。修改开发构建脚本或更新 Shell 资产后，退出并重新运行 `desktop:dev`；资产未准备时先执行 `npm run build`。该选择不改变工作区信任和审批要求，具体装配与回归归 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+开发 Service 在私有版本目录编译 workspace 的当前导出、SQLite Worker 与迁移，并复用已构建的 Shell 等原生资产。迁移 SQL 的改动也触发服务重建。该版本的 Node Worker 通过生成的预加载器解析其 workspace 依赖。PDF 解析器、Canvas 和 Sharp 由 Agent 已安装依赖提供。开发版本按实际解析的 Sharp 入口确认其包清单，Files 将对应的原生依赖目录纳入保护。相同源码内容不触发构建。新 Service 完成握手、旧服务退出且窗口重载得到确认后，开发宿主清理旧版本目录。编译或加载检查失败会删除未使用的版本，切换结果待确认时保留可能仍被使用的目录。 [Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)
 
-Vite 以 middleware 模式接入宿主拥有的 loopback HTTP／WebSocket 服务，不另接管 SIGTERM 或 stdin EOF。退出由开发宿主统一收尾，信号处理器保留到清理完成，等待所属 Electron 退出后再删除该次应用目录。Service 编译／加载检查失败时旧服务继续运行，修正代码再保存即可重试。启动、收尾或回执无法确认时终端报告失败，停止该实例的后续自动切换；请完全退出并重新运行开发命令后检查结果。Main／preload（包括由其导入打包的 `src` 共享 helper）、原生模块、构建脚本或依赖清单变更仍需退出后重新启动；Browser 隔离代码 worker 由当前开发 builder 随 Service 版本重建，其他 workspace Worker 沿所属资产要求重建。需要更新包资产时先执行 `npm run build`，依赖清单变更先安装依赖。UI／Service 热更新只属于显式开发入口，正式 Native 仍加载固定制品。实现与验证归[Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
+Vite 以 middleware 模式接入宿主拥有的 loopback HTTP／WebSocket 服务，不另接管 SIGTERM 或 stdin EOF。退出由开发宿主统一收尾，信号处理器保留到清理完成，等待所属 Electron 退出后再删除该次应用目录。Service 编译／加载检查失败时旧服务继续运行，修正代码再保存即可重试。启动、收尾或回执无法确认时终端报告失败，停止该实例的后续自动切换；请完全退出并重新运行开发命令后检查结果。Main／preload（包括由其导入打包的 `src` 共享 helper）、原生模块、构建脚本或依赖清单变更仍需退出后重新启动。Browser 隔离 Worker 和 SQLite Worker 随 Service 版本重建；其余 workspace Worker 沿所属资产要求重建。需要更新包资产时先执行 `npm run build`，依赖清单变更先安装依赖。UI／Service 热更新只属于显式开发入口，正式 Native 仍加载固定制品。实现与验证归[Desktop owner](../../apps/desktop/README.md#开发热更新与服务重载)。
 
 切换分支或 workspace 清单变更后，先重新执行 `bun install --frozen-lockfile`，确保 `node_modules/@kite-ai/*` 链接当前十个 workspace；缺少这些链接会在启动前报 `Cannot find module '@kite-ai/cli/host'`。
 
@@ -96,7 +98,7 @@ Windows 的 `desktop:dev` 在构建／创建应用目录前执行 [Electron 权�
 
 2026-10-26 已删除旧 Desktop、Service、Web 及旧 Runtime/Kernel/contract 等 workspace，同时清理其独占的测试、构建和发布脚本；旧架构只保留 [apps/kite-cli](../../apps/kite-cli/README.md) 供源码阅读。其依赖闭包已删除，不再提供旧 library 导入、构建或普通启动。旧命令的拒绝行为和旧制品证据属于[删除前历史](https://github.com/ferqx/kite-code/tree/d5407cfe4319c5a84d530f63b1d0a0123218ad34/scripts)，不作为当前命令列表。正式和开发入口只使用上表的新架构；删除旧源码不改变 unknown、数据保护、平台或发布门禁。
 
-`cli:dev`、`tui:dev` 和 `web:dev` 验证实际 Bun 与已构建 Service 的 SHA，通过私有 bootstrap 准入。缺资产局部失败；help/version 与严格参数拒绝先于 Profile 或 Provider I/O。开发 entry SHA 只标识所选入口，完整发行资格另行核对。
+`cli:dev`、`tui:dev` 和 `web:dev` 核对所选 Electron 与已构建 Service 入口的 SHA，再通过私有 bootstrap 准入。缺失资产时保留启动错误。help/version 与参数拒绝先于 Profile 或 Provider I/O。开发入口 SHA 只标识所选入口，完整发行资格另行核对。
 
 开发 CLI 的 `run/resume` 消费公开 Client；`resume` 在原 Session 输入新任务，冷接续原 Run 使用明确 recovery 命令。`--skill` 只选已配置知识，Workflow 使用明确 `--activate-skill`。首次 mutation 前保存完整原申请，回执未知只查原 ID。stdin EOF 保留原待人工作；Ctrl+C 精确取消原 work。显式 `--server` 连接所选 data root 的原共享服务，不读取本地 Service 资产。`caller list` 和 `files intents` 仍先连接服务，不是离线查询。参数和退出码见[CLI 手册](../handbook/cli/commands.md)，真实 argv 证据见[CLI owner](../../apps/cli/README.md)。
 
@@ -104,11 +106,13 @@ Windows 的 `desktop:dev` 在构建／创建应用目录前执行 [Electron 权�
 
 `web:dev` 使用新只读 Gateway，不发现旧 daemon。它只接受可选 `--data-root <绝对路径>`，stdout 输出 Browser 地址。关闭浏览器结束读取；launcher EOF、Ctrl+C 或 SIGTERM 清理其所属 Service/Gateway。只读范围和资产条件见[Web owner](../../apps/web/README.md#新开发-web-宿主入口)。
 
+`bun run cli:dev`、`bun run tui:dev` 和 `bun run web:dev` 由 Bun 启动固定的 Electron Node 入口。构建阶段校验并编译固定的 Core SQLite 3.53.4 原生源码。当前本机 Electron Node 证据来自 macOS arm64、Electron 44.3.0（Node 24.20.0），也覆盖 Browser 的隔离代码执行器及 Git Worktree 的列表、创建和删除。Windows 受管 Shell 已接入 Node 的原生调用入口，原机派发、取消和退出验证仍待执行。 [发布边界](../active/release-control.md)
+
 ## 制品与启动验证
 
 [`ensure-web`](../../scripts/development/ensure-web.ts) 先验证两个闭合 CLI 调用，再经固定 Terminal 依次执行 `server start` 和 `web`；任一步非零即保留退出码。回归见[release tools 测试](../../tests/isolated/unified-agent/release-tools.test.ts)，显式服务操作见[生命周期](../handbook/server/lifecycle.md)。源码入口忽略安装登记；已安装标准前门可按明确 nonce 登记 Native，具体规则见[Native owner](../../apps/desktop/docs/native-release.md)。
 
-Terminal 的构建、归档、安装和 lease 见[终端制品说明](../../apps/cli/docs/terminal-release.md)。SQLite 发布必须实际选择已审查引擎并核对 sourceId；macOS 复制明确构建依赖或 `--sqlite-library`，不安装系统依赖。未选引擎的开发源码仍 unqualified，不能用于解释或改写正式候选 WAL。
+Terminal 的构建、归档、安装和 lease 见[终端制品说明](../../apps/cli/docs/terminal-release.md)。Electron Node 候选构建并核对固定的 Core SQLite 3.53.4 动态库和实际 sourceId。旧 Bun 制品的引擎可按原清单离线核验。
 
 平台支持、完整默认 Shell、原生 Windows 和发行证明分别按[发布边界](../active/release-control.md)核对。当前完整默认 effectful platform 缺资格会被 formal verifier 拒绝，进程监督不能被称为操作系统沙箱。
 

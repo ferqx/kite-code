@@ -2,6 +2,8 @@
 
 状态：implementation_delivered；按用户最新开发验收口径结束本轮实施。业务／清理和已有重复运行趋势已核对；RSS32MiB正式门禁及完整资源／出生观测仍为尚未取得的资格，wholeV13=false／phaseExit=false。总体设计为 [V1.3](unified-agent-refactor-v1.md)，[能力映射](unified-agent-refactor-v1-capabilities.tsv)记录旧调用者、目标 owner 和退役条件。本页只登记实际交付和验证范围。
 
+2026-11-30，Desktop 和配套 Service 的 Electron Node 迁移、macOS 定向复验与尚未取得的平台资格分别归[运行时决定](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-runtime.md)、[测试体系](../../tests/README.md#electron-node-运行时回归)和[发布边界](../active/release-control.md)。以下历次验证保留各自的运行时与适用范围。
+
 ## 当前 Goal 收尾范围（2026-10-13）
 
 用户最新明确：业务与清理正常，重复运行后内存趋于稳定，没有已确认的持续保留问题；原32MiB正式门禁可保留为尚未取得的发布资格，不继续作为当前开发阶段的唯一完成标准。按此口径结束当前开发实施，不再扩大系统采集、性能诊断、观测类别或负载矩阵。

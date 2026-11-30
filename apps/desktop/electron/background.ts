@@ -41,6 +41,7 @@ type Scope = {
   subjectId: string;
   rootSessionId?: string;
   viewSelection?: number;
+  historyEpoch?: number;
 };
 type Directory = {
   readId: string;
@@ -163,16 +164,18 @@ export class NativeBackground {
   private readonly client: AgentClient;
   private readonly current: () => Scope | undefined;
   private readonly cancellation: {
-    prepare(item: BackgroundExecutionItem, commandId: string): Promise<unknown>;
-    submit(commandId: string): Promise<Command>;
+    prepare(
+      item: BackgroundExecutionItem,
+      commandId: string,
+      verify?: () => void,
+    ): Promise<unknown>;
+    submit(commandId: string, verify?: () => void): Promise<Command>;
+    retire?(commandId: string, verify: () => void): void;
   };
   constructor(
     client: AgentClient,
     current: () => Scope | undefined,
-    cancellation: {
-      prepare(item: BackgroundExecutionItem, commandId: string): Promise<unknown>;
-      submit(commandId: string): Promise<Command>;
-    },
+    cancellation: NativeBackground['cancellation'],
   ) {
     this.client = client;
     this.current = current;
@@ -378,22 +381,39 @@ export class NativeBackground {
       throw new ClientError('background_stop_unavailable');
     return item;
   }
-  async stop(observationId: number, executionId: string, commandId: string) {
+  async stop(
+    observationId: number,
+    executionId: string,
+    commandId: string,
+    authorize?: () => void,
+  ) {
     const lease = this.target(observationId, executionId);
+    const verify =
+      authorize &&
+      (() => {
+        this.check(lease);
+        if (this.observed?.id !== lease.observationId)
+          throw new ClientError('background_observation_changed');
+        authorize();
+      });
     try {
+      verify?.();
       const fresh = await this.fresh(lease, true);
-      await this.cancellation.prepare(fresh, commandId);
+      verify?.();
+      await this.cancellation.prepare(fresh, commandId, verify);
       await this.fresh(lease, true);
-      return await this.cancellation.submit(commandId);
+      verify?.();
+      return await this.cancellation.submit(commandId, verify);
     } finally {
       lease.abort.abort();
+      if (verify) this.cancellation.retire?.(commandId, verify);
     }
   }
   private outputScope(lease: Detail): NativeJobOutputScope {
     return {
       generation: lease.scope.generation,
       viewSelection: lease.observationId,
-      historyEpoch: 0,
+      historyEpoch: lease.scope.historyEpoch ?? 0,
       storeId: lease.scope.storeId,
       originStoreId: lease.item.execution.originStoreId,
       sessionId: lease.item.session.id,

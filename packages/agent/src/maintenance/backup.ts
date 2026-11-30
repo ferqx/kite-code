@@ -1,4 +1,3 @@
-import { type Database, constants as sqliteConstants } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -15,6 +14,7 @@ import { canonicalJson } from '../json';
 import { acquireProfileAccess, assertNoSymlinkPath } from '../platform/profile';
 import { selectProfile } from '../platform/profile-identity';
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
+import { type Database, constants as sqliteConstants } from '../storage/sqlite/driver';
 import { captureAssets, verifyAssets } from './assets';
 import { verifyCallerIntentsDocument } from './caller-intents';
 import {
@@ -286,7 +286,7 @@ async function verify(
       signal,
       (manifest.assetFormatVersion ?? manifest.version) >= 13,
     );
-    verifyWorkingFiles(directory, database, manifest.workingFiles, signal);
+    verifyWorkingFiles(directory, database, manifest.workingFiles ?? undefined, signal);
     exactTree(directory, database, manifest);
   } catch (error) {
     preserveMaintenanceFailure(error);
@@ -417,19 +417,21 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
       );
     }
     const assets = await captureAssets(access.profilePath, staging, input.signal);
-    const legacyManifest = parseManifest({
-      version:
-        assets.desktopUi.format?.userVersion === 10
+    const desktopVersion = assets.desktopUi.format?.userVersion;
+    const assetFormatVersion =
+      desktopVersion && desktopVersion >= 11
+        ? 21
+        : desktopVersion === 10
           ? 19
-          : assets.desktopUi.format?.userVersion === 9
+          : desktopVersion === 9
             ? 18
-            : assets.desktopUi.format?.userVersion === 8
+            : desktopVersion === 8
               ? 17
               : assets.mcpConfiguration
                 ? 16
-                : assets.desktopUi.format?.userVersion === 7
+                : desktopVersion === 7
                   ? 15
-                  : assets.desktopUi.format?.userVersion === 6
+                  : desktopVersion === 6
                     ? 14
                     : assets.callerIntents?.present &&
                         verifyCallerIntentsDocument(join(staging, assets.callerIntents.path), true)
@@ -444,11 +446,13 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
                               ? 9
                               : assets.mcpSelectionIntents
                                 ? 8
-                                : assets.desktopUi.format?.userVersion === 5
+                                : desktopVersion === 5
                                   ? 7
                                   : assets.fileRecoveryIntents
                                     ? 6
-                                    : 5,
+                                    : 5;
+    const manifest = parseManifest({
+      version: assetFormatVersion === 21 || !workingFiles ? assetFormatVersion : 20,
       kind: 'profile_backup',
       createdAt: new Date().toISOString(),
       source: { ...sourceCapture, profileAccessKey: access.profileAccessKey },
@@ -463,15 +467,12 @@ async function createProfileBackupOwned(input: CreateProfileBackupInput): Promis
       assets,
       consistency: 'sqlite_snapshot_with_verified_media_and_separate_assets',
       excluded,
+      ...(assetFormatVersion === 21
+        ? { workingFiles: workingFiles ?? null }
+        : workingFiles
+          ? { assetFormatVersion, workingFiles }
+          : {}),
     });
-    const manifest = workingFiles
-      ? parseManifest({
-          ...legacyManifest,
-          version: 20,
-          assetFormatVersion: legacyManifest.version,
-          workingFiles,
-        })
-      : legacyManifest;
     await verify(staging, manifest, input.signal);
     const after = sourceFiles(access.databasePath, input.signal);
     if (canonicalJson(before) !== canonicalJson(after))

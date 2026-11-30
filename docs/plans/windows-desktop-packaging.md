@@ -11,7 +11,7 @@
 | 发布面 | 验收约定 |
 | --- | --- |
 | User Setup | `KiteUserSetup-x64-<版本>.exe` 由 Inno Setup 编译，使用 `Compression=lzma` 与 `SolidCompression=yes`。应用名为 Kite，默认安装到用户程序目录 `%LOCALAPPDATA%\Programs\Kite`。 |
-| ZIP | `Kite-win32-x64-<版本>.zip` 使用 Deflate，根目录直接展开产品文件。解压后从稳定入口启动，ZIP 用户手动更新。下载 ZIP 与安装器均离线运行，运行所需的 Bun 和 Electron 随制品提供。 |
+| ZIP | `Kite-win32-x64-<版本>.zip` 使用 Deflate，根目录直接展开产品文件。解压后从稳定入口启动，ZIP 用户手动更新。ZIP 和安装器都可离线运行，配套 Service 与安装维护程序使用随包 Electron 内置的 Node.js。构建与测试使用 Bun。 |
 | 目录骨架 | 产品根放 `Kite.exe`、命令入口 `bin/` 与随包维护工具 `tools/`。10 位版本目录内放 Electron 运行库、`locales/` 和 `resources/app/`。编译后的桌面应用位于该版本的应用资源目录，Kite 专有的运行时文件随版本封装。产品没有相应能力时不制造 `appx/`、`policies/` 等空目录。 |
 | 构建与校验 | 同一次 Windows 桌面构建产生一份候选树，ZIP 和 Inno Setup 从同一份树打包。短目录名用于定位，可信加载继续核对完整制品身份和字节。预检拒绝同一安装位置的短标识歧义。对外入口是 ZIP 和 Setup EXE，构建中间件按原 owner 管理。 |
 

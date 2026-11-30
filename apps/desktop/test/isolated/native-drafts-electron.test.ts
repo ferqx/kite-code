@@ -200,6 +200,10 @@ await store.close();console.log(storeId);`,
       fixture,
       readFileSync(resolve(import.meta.dir, '../native-drafts-electron.fixture.ts'), 'utf8')
         .replace(
+          "'./native-root-page.fixture'",
+          JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
+        )
+        .replace(
           "'./native-model-selection.fixture'",
           JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
         )

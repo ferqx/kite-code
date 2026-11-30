@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "kite-windows-runner"
 path = "src/main.rs"
 
+[[bin]]
+name = "kite-documents-node"
+path = "src/documents-node.rs"
+
 [dependencies]
 windows = { version = "0.58", features = [
   "Win32_Foundation",

@@ -24,27 +24,27 @@ Kite Code 使用多种模型帮助你理解代码、修改文件、运行命令�
 
 ## 快速开始
 
-使用 Bun 1.4.2，安装锁定依赖并构建新 workspace 与 Terminal 候选：
+使用 Bun 1.4.4 安装锁定依赖、构建 workspace 并启动开发版桌面窗口。
 
 ```bash
 bun install --frozen-lockfile
 bun run build
-bun run release:build
-bun run tui
+bun run desktop:dev
 ```
 
-正式 TUI/CLI 固定选择 `dist/unified-terminal` 的完整候选，启动其配套 Service，业务经同一 HTTP/SSE Client。默认 profile 与原实现分开；本次切换不迁移旧用户数据。模型配置和当前客户端行为见[产品手册](docs/handbook/README.md)。
+桌面窗口使用 Electron 自带的 Node.js 启动配套 Service，安装版自带该运行时。源码仓库继续用 Bun 管理依赖、构建和测试。安装步骤见[桌面手册](docs/handbook/clients/desktop/README.md)，源码启动见[本地开发](docs/development/local-development.md)。
 
-Headless CLI：
+要在终端非交互执行任务，先构建 Terminal 候选，再启动 CLI。
 
 ```bash
+bun run release:build
 bun run agent run \
   --workspace . \
   --trust-workspace \
   --task "检查并修复测试"
 ```
 
-当前参数以 `bun run agent --help` 为准。V1.3 仍在实施：默认生产 Shell 当前 unavailable，完整能力与平台资格尚未取得。准确证据与限制见[实施进度](docs/plans/unified-agent-refactor-v1-progress.md)。
+当前参数以 `bun run agent --help` 为准。Shell 能否使用取决于平台和候选。当前证据与限制见[平台支持](docs/active/execution-platform-support.md)和[实施进度](docs/plans/unified-agent-refactor-v1-progress.md)。
 
 ## 本地 Service 与 Web
 
@@ -55,7 +55,7 @@ bun run agent run \
 ## 文档
 
 - [产品手册](docs/handbook/README.md)：共享概念、各客户端指南、命令与问题处理。
-- [TUI 手册](docs/handbook/clients/tui/README.md) · [Web 手册](docs/handbook/clients/web/README.md)
+- [桌面手册](docs/handbook/clients/desktop/README.md) · [Web 手册](docs/handbook/clients/web/README.md) · [TUI 手册](docs/handbook/clients/tui/README.md)
 - [CLI](docs/handbook/cli/README.md) · [Server](docs/handbook/server/README.md) · [能力对照](docs/handbook/capabilities.md)
 - [开发文档](docs/development/README.md)：架构、模块入口和验证。
 - [有效计划](docs/plans/README.md)

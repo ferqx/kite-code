@@ -21,7 +21,7 @@ const result = await Bun.build({
   ],
   root: resolve(import.meta.dir, '../src/tui'),
   outdir,
-  target: 'bun',
+  target: 'node',
   splitting: true,
   packages: 'bundle',
   external: ['react', 'react-dom', '@kite-ai/client'],

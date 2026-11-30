@@ -1,23 +1,21 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { readNativeCallerRequest } from './native-caller-body.fixture';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
-import { nativeRootPage } from './native-root-page.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
 
-async function openSettings(page: import('playwright').Page) {
-  if (!(await page.locator('.desktop-settings-dialog').isVisible()))
-    await page
-      .locator('.session-header')
-      .getByRole('button', { name: '设置', exact: true })
-      .click();
+async function openSettings(rootPage: import('playwright').Page) {
+  const page = await openNativeSettingsPage(app, rootPage);
   const category = page
     .getByRole('navigation', { name: '设置分类', exact: true })
     .getByRole('button', { name: '提供商与模型', exact: true });
   if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
+  return page;
 }
 async function openConnectionModels(page: import('playwright').Page, label: string) {
   const catalog = page.getByRole('button', { name: `管理 ${label} 的模型`, exact: true });
@@ -25,17 +23,19 @@ async function openConnectionModels(page: import('playwright').Page, label: stri
   if ((await catalog.getAttribute('aria-expanded')) !== 'true') await catalog.click();
 }
 
-async function closeSettings(page: import('playwright').Page) {
-  if (await page.locator('.desktop-settings-dialog').isVisible())
-    await page.getByRole('button', { name: '返回应用', exact: true }).click();
-}
-
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [outdir, root, _dataRoot, storeId, _endpoint, electronExecutable, control, bunExecutable] =
+async function selectSession(page: import('playwright').Page, title: string, id: string) {
+  await closeNativeSettingsPage(app);
+  await selectNativeFixtureSession(page, title, id);
+  await page.locator('.session-header .breadcrumb').getByText(title, { exact: true }).waitFor();
+  await openSessionTools(page);
+}
+
+const [outdir, root, _dataRoot, storeId, _endpoint, electronExecutable, control, serviceEntry] =
   process.argv.slice(2) as [string, string, string, string, string, string, string, string];
 const launch = () =>
   _electron.launch({
@@ -77,7 +77,9 @@ const count = async () => Number(await (await controlFetch('count')).text());
 async function inputDiagnostics(page: import('playwright').Page, phase: string) {
   const value = await state(page);
   const dom = await page.evaluate(() => {
-    const draft = document.querySelector('[role="textbox"][contenteditable]');
+    const draft = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
     const button = [...document.querySelectorAll('button')].find(
       (v) => v.getAttribute('aria-label') === '发送明确的新轮次',
     );
@@ -85,7 +87,7 @@ async function inputDiagnostics(page: import('playwright').Page, phase: string) 
       focused: document.hasFocus(),
       activeTag: document.activeElement?.tagName,
       activeText: document.activeElement?.textContent?.slice(0, 64),
-      draftLength: draft?.textContent?.length,
+      draftLength: draft?.value.length,
       disabled: button?.disabled,
       events: Reflect.get(window, '__settingsInputEvents'),
     };
@@ -140,16 +142,9 @@ async function waitState(
   }
 }
 async function quitOwned() {
-  const parent = await app.evaluate(() => process.pid);
-  const line = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .split('\n')
-    .find((line) => {
-      const fields = line.trim().split(/\s+/);
-      return Number(fields[1]) === parent && fields.slice(2).join(' ') === bunExecutable;
-    });
-  const pid = Number(line?.trim().split(/\s+/)[0]);
-  assert.ok(pid > 0);
-  assertions++;
+  const children = nativeServicePids(app.process().pid!, electronExecutable, serviceEntry);
+  eq(children.length, 1);
+  const pid = children[0]!;
   pids.push(pid);
   await app.evaluate(({ app }) => app.quit());
   await bounded(app.close());
@@ -168,10 +163,7 @@ async function quitOwned() {
 try {
   let page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
-  await openSessionTools(page);
+  await selectSession(page, 'Native A', 's');
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
@@ -242,16 +234,23 @@ try {
           }
         }
       }
-      const verified = (await window.kiteNative!.request({
-        method: 'permission.refresh',
-        generation,
-      })) as NativeState;
-      identity(verified);
-      if (
-        verified.selection!.permissions!.mode.mode !== 'full' ||
-        !verified.selection!.permissions!.trust.trusted
-      )
-        throw Error('permission_fixture_controls_unverified');
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        const verified = (await window.kiteNative!.request({
+          method: 'permission.refresh',
+          generation,
+        })) as NativeState;
+        identity(verified);
+        const facts = verified.selection!.permissions;
+        if (
+          !verified.selection!.permissionUnavailable &&
+          facts?.mode.mode === 'full' &&
+          facts.trust.trusted
+        )
+          break;
+        if (Date.now() >= deadline) throw Error('permission_fixture_controls_unverified');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
     },
     { generation: 1, storeId: storeId, sessionId: 's', workspaceId: 'w' },
   );
@@ -280,10 +279,10 @@ try {
       );
   });
   const draft = page.getByRole('textbox', { name: '当前会话私有草稿' });
-  await closeSettings(page);
+  await closeNativeSettingsPage(app);
   await draft.fill('Held original model A');
   await selectNativeFixtureModel(page, 'fixed-A', 'A');
-  eq(await draft.innerText(), 'Held original model A');
+  eq(await draft.inputValue(), 'Held original model A');
   await inputDiagnostics(page, 'draft-filled');
   await page.getByRole('button', { name: '发送明确的新轮次' }).click();
   eq(
@@ -299,32 +298,23 @@ try {
   await fetch(`${control}/entered`, { signal: AbortSignal.timeout(30000) });
   step('provider-held');
   const held = await waitState(page, (s) => s.selection?.runs.some((r) => r.isActive) === true);
-  eq(
-    held.inputSubmissions.filter(
-      (v) =>
-        v.sessionId === 's' &&
-        v.intent.expectedStoreId === storeId &&
-        v.intent.kind === 'run.start',
-    ).length,
-    1,
+  const prepared = held.inputSubmissions.filter(
+    (v) =>
+      v.sessionId === 's' && v.intent.expectedStoreId === storeId && v.intent.kind === 'run.start',
   );
-  const heldRequest = await readNativeCallerRequest(
-    page,
-    held.generation,
-    held.inputSubmissions.find((v) => v.sessionId === 's' && v.intent.kind === 'run.start')!.intent
-      .commandId,
-  );
+  eq(prepared.length, 1);
+  const heldCommand = prepared[0]!.intent.commandId;
+  const heldRequest = await readNativeCallerRequest(page, held.generation, heldCommand);
   eq('content' in heldRequest && heldRequest.content, 'Held original model A');
   eq('modelId' in heldRequest && heldRequest.modelId, 'A');
   const oldRun = held.selection!.runs.find((r) => r.isActive)!.id;
   eq(await count(), 1);
-  await openSettings(page);
-  let panel = page.getByRole('region', { name: '提供商与模型设置', exact: true });
-  await openSettings(page);
+  let settingsPage = await openSettings(page);
+  let panel = settingsPage.getByRole('region', { name: '提供商与模型设置', exact: true });
   eq(await panel.locator('.settings-model-current').count(), 0);
   eq(await panel.getByRole('button', { name: '默认模型', exact: true }).count(), 0);
-  await openConnectionModels(page, 'OpenAI-compatible');
-  await page
+  await openConnectionModels(settingsPage, 'OpenAI-compatible');
+  await settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .locator('[role="switch"][aria-label="启用模型 B"]:not(:disabled)')
     .waitFor();
@@ -398,12 +388,9 @@ try {
   eq(JSON.parse(await (await controlFetch('configuration')).text()).modelId, 'B');
   await openSettings(page);
   eq(await panel.getByRole('combobox', { name: '模型配置范围' }).count(), 0);
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native B', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native B', { exact: true }).waitFor();
-  await openSessionTools(page);
-  await openSettings(page);
-  await page
+  await selectSession(page, 'Native B', 'other');
+  settingsPage = await openSettings(page);
+  await settingsPage
     .getByRole('region', { name: '待确认的模型更改', exact: true })
     .getByRole('button', { name: '查看结果', exact: true })
     .click();
@@ -423,22 +410,15 @@ try {
   eq(await app.evaluate('globalThis.__settingsGets'), 1);
   eq(await count(), 1);
   await app.evaluate('globalThis.fetch=globalThis.__settingsOriginal');
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
-  await openSessionTools(page);
-  await openSettings(page);
-  panel = page.getByRole('region', { name: '提供商与模型设置', exact: true });
-  await openSettings(page);
-  await openConnectionModels(page, 'OpenAI-compatible');
-  await page
+  await selectSession(page, 'Native A', 's');
+  settingsPage = await openSettings(page);
+  await openConnectionModels(settingsPage, 'OpenAI-compatible');
+  await settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 A', exact: true })
     .waitFor();
   await controlFetch('edit');
-  await openSettings(page);
-  await openConnectionModels(page, 'OpenAI-compatible');
-  await page
+  await settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 A', exact: true })
     .uncheck();
@@ -470,7 +450,7 @@ try {
     page,
     (s) => s.selection?.runs.find((r) => r.id === oldRun)?.status === 'completed',
   );
-  await closeSettings(page);
+  await closeNativeSettingsPage(app);
   const picker = page.getByRole('region', { name: '下一轮模型选择', exact: true });
   // The global default is B; this existing Session still owns its original next-run preference A.
   eq(await picker.getByRole('button', { name: /^模型：fixed-A/ }).isVisible(), true);
@@ -487,9 +467,9 @@ try {
   await page.evaluate(() => {
     (Reflect.get(window, '__settingsInputEvents') as unknown[]).length = 0;
   });
-  await closeSettings(page);
+  await closeNativeSettingsPage(app);
   await draft.fill('Explicit next model B');
-  eq(await draft.innerText(), 'Explicit next model B');
+  eq(await draft.inputValue(), 'Explicit next model B');
   await inputDiagnostics(page, 'next-draft-filled');
   await page.getByRole('button', { name: '发送明确的新轮次' }).click();
   eq(
@@ -506,34 +486,19 @@ try {
     page,
     (s) => s.selection?.runs.length === 2 && s.selection.runs.every((r) => !r.isActive),
   );
-  eq(
-    finished.inputSubmissions.filter(
-      (v) =>
-        v.sessionId === 's' &&
-        v.intent.expectedStoreId === storeId &&
-        v.intent.kind === 'run.start',
-    ).length,
-    2,
+  const latestCommands = finished.inputSubmissions.filter(
+    (v) =>
+      v.sessionId === 's' && v.intent.expectedStoreId === storeId && v.intent.kind === 'run.start',
   );
-  const finishedRequests = await Promise.all(
-    finished.inputSubmissions
-      .filter((v) => v.sessionId === 's' && v.intent.kind === 'run.start')
-      .map((v) => readNativeCallerRequest(page, finished.generation, v.intent.commandId)),
-  );
-  eq(
-    finishedRequests.filter((r) => 'content' in r && r.content === 'Explicit next model B').length,
-    1,
-  );
-  eq(
-    finishedRequests.some(
-      (r) =>
-        'content' in r &&
-        r.content === 'Explicit next model B' &&
-        'modelId' in r &&
-        r.modelId === 'B',
-    ),
-    true,
-  );
+  eq(latestCommands.length, 1);
+  const nextCommand = latestCommands[0]!.intent.commandId;
+  eq(heldCommand === nextCommand, false);
+  const nextRequest = await readNativeCallerRequest(page, finished.generation, nextCommand);
+  eq('content' in nextRequest && nextRequest.content, 'Explicit next model B');
+  eq('modelId' in nextRequest && nextRequest.modelId, 'B');
+  const retainedRun = finished.selection!.runs.find((value) => value.id === oldRun);
+  eq(retainedRun?.status, 'completed');
+  eq(finished.selection!.runs.filter((value) => value.originCommandId === nextCommand).length, 1);
   eq(await count(), 2);
   const bodies = await (await controlFetch('requests')).json();
   eq(bodies[0].model, 'fixed-A');
@@ -543,17 +508,13 @@ try {
   app = await launch();
   page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
-  await openSessionTools(page);
-  await openSettings(page);
-  panel = page.getByRole('region', { name: '提供商与模型设置', exact: true });
-  await openSettings(page);
+  await selectSession(page, 'Native A', 's');
+  settingsPage = await openSettings(page);
+  panel = settingsPage.getByRole('region', { name: '提供商与模型设置', exact: true });
   eq(await panel.locator('.settings-model-current').count(), 0);
   eq(await panel.getByRole('button', { name: '默认模型', exact: true }).count(), 0);
-  await openConnectionModels(page, 'OpenAI-compatible');
-  const enabledB = page
+  await openConnectionModels(settingsPage, 'OpenAI-compatible');
+  const enabledB = settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 B', exact: true });
   await enabledB.waitFor();
@@ -564,7 +525,7 @@ try {
   eq(JSON.parse(coldConfiguration.replace(/\n\/\/ external editor retained\n$/, '')).modelId, 'B');
   eq(await count(), 2);
   eq((await state(page)).selection!.runs.length, 2);
-  await closeSettings(page);
+  await closeNativeSettingsPage(app);
   await page
     .getByRole('region', { name: '下一轮模型选择', exact: true })
     .getByRole('button', { name: /^模型：fixed-B/ })
@@ -592,16 +553,18 @@ try {
   );
 } catch (error) {
   console.error(error, 'assertions', assertions);
-  await inputDiagnostics(app.windows()[0]!, 'failure').catch((diagnosticError) =>
-    console.error('Settings diagnostic failed', diagnosticError),
-  );
-  console.error(
-    await app
-      .windows()[0]
-      ?.locator('main')
-      .innerText()
-      .catch(() => ''),
-  );
+  const page = await nativeRootPage(app, 1000).catch(() => undefined);
+  if (page) {
+    await inputDiagnostics(page, 'failure').catch((diagnosticError) =>
+      console.error('Settings diagnostic failed', diagnosticError),
+    );
+    console.error(
+      await page
+        .locator('main')
+        .innerText()
+        .catch(() => ''),
+    );
+  }
   await controlFetch('release').catch(() => {});
   await app.close().catch(() => {});
   throw error;

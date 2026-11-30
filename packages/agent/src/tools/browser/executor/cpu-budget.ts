@@ -1,4 +1,4 @@
-import { dlopen, ptr } from 'bun:ffi';
+import { dlopen, ptr } from '../../../platform/native-ffi';
 import {
   type OwnedProcessIdentity,
   observeOwnedProcessIdentity,

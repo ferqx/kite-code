@@ -90,13 +90,13 @@ import type {
   NativeOutputResult,
   OutputDraftFile,
 } from './output-files-bridge';
+import type { NativePluginRequest, NativePluginResult } from './plugin-bridge';
 import type {
   NativeDraftReferencesRequest,
   NativeDraftReferencesResult,
   NativePromptReferencesRequest,
   NativePromptReferencesResult,
 } from './prompt-references-bridge';
-import type { NativePluginRequest, NativePluginResult } from './plugin-bridge';
 import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
 import type {
   NativeSkillMarketplaceRequest,
@@ -224,6 +224,8 @@ export type NativeCallerMetadata = Omit<NativeCallerIntent, 'request'> & {
     queuedInputCommandId?: string;
   };
   phase: NativeCallerRecord['phase'];
+  /** Set only after Main checks a rejected queue input's original public receipt. */
+  withdrawn?: boolean;
 };
 export type NativeCallerBody = {
   kind: 'caller.body';

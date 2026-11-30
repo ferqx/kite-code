@@ -140,28 +140,34 @@ export async function runUnifiedPlatformProbe(
     if (moved.digest !== candidate.digest) throw Error('relocated_candidate_digest_mismatch');
     parentLease = acquireArtifactAccess({ root: relocated, mode: 'shared' });
     symlinkSync(join(relocated, 'node_modules'), join(app, 'node_modules'));
+    const electron = moved.manifest.electronRuntime;
     const compiled = await Bun.build({
       entrypoints: [helperPath],
-      target: 'bun',
-      packages: 'external',
+      target: electron ? 'node' : 'bun',
+      packages: 'bundle',
+      external: ['@kite-ai/agent', '@kite-ai/service'],
       outdir: app,
-      naming: 'probe.js',
+      naming: 'probe.mjs',
     });
     if (!compiled.success)
       throw Error(`platform_helper_build_failed:${compiled.logs.join('\n').slice(0, 512)}`);
-    const helperSha256 = sha(readFileSync(join(app, 'probe.js')));
+    const helperSha256 = sha(readFileSync(join(app, 'probe.mjs')));
     const runtimeSha256 = sha(readFileSync(join(relocated, moved.manifest.entries.runtime)));
     const spawned = Bun.spawn(
       [
         join(relocated, moved.manifest.entries.runtime),
-        join(app, 'probe.js'),
+        join(app, 'probe.mjs'),
         workspace,
         relocated,
         barrier,
       ],
       {
         cwd: workspace,
-        env: { HOME: join(workspace, 'home'), PATH: process.env.PATH ?? '' },
+        env: {
+          HOME: join(workspace, 'home'),
+          PATH: process.env.PATH ?? '',
+          ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+        },
         stdout: 'pipe',
         stderr: 'pipe',
       },

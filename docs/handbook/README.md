@@ -10,7 +10,7 @@ Kite Code 帮助你在工作区内理解代码、执行任务、检查结果并�
 
 ## 产品边界
 
-当前提供 TUI、Web、CLI 和本机服务，各自能力以[对照表](capabilities.md)为准；未来客户端不提前承诺。工具发现、授权与实际运行环境相互独立，不能以能力目录替代操作系统隔离，也不承诺任意第三方调用都具有通用 exactly-once 保证。
+当前提供桌面客户端、TUI、Web、CLI 和本机服务，各自能力以[对照表](capabilities.md)为准；未来客户端不提前承诺。工具发现、授权与实际运行环境相互独立，不能以能力目录替代操作系统隔离，也不承诺任意第三方调用都具有通用 exactly-once 保证。
 
 需要的验证与恢复取决于具体功能、配置和可用证据，不把默认关闭或尚未交付能力列为无条件承诺。外部内容、Skill 或模型不能自行扩大用户授权。
 
@@ -18,6 +18,7 @@ Kite Code 帮助你在工作区内理解代码、执行任务、检查结果并�
 
 ## 选择入口
 
+- [桌面客户端](clients/desktop/README.md)用于本机工作区任务、审批和会话恢复。
 - [TUI](clients/tui/README.md)：在终端中交互开发、阅读过程、处理审批与恢复。
 - [Web](clients/web/README.md)：在浏览器中查看本机已有会话、结果和诊断，当前不提供执行控制。
 - [CLI](cli/README.md)：通过命令启动或继续任务，消费事件输出。
@@ -25,7 +26,7 @@ Kite Code 帮助你在工作区内理解代码、执行任务、检查结果并�
 
 不同入口能力不同，见[能力对照](capabilities.md)。未来客户端不会因为共享产品名称就自动拥有 TUI 的操作或 Web 的限制。
 
-[Electron Native](clients/desktop/README.md)的根入口现已选择完整新候选，macOS 源码外安装、标准 CLI/TUI 登记及 Linux arm64 安装生命周期的有限实际范围见[Native owner](../../apps/desktop/docs/native-release.md)。完整 Linux/Windows、publisher/signing 和全部产品能力仍待资格，不能把当前候选入口称为已完成发行；旧 Tauri/Electron 配套服务结果保留历史，不自动成为新闭包证据。
+当前桌面候选使用 Electron 内置的 Node.js 启动配套服务。已验证的 macOS 安装和生命周期范围，以及 Windows、Linux 与签名的资格状态见[桌面发行文档](../../apps/desktop/docs/native-release.md)。
 
 ## 客户端状态反馈
 

@@ -14,7 +14,9 @@ import {
 } from './platform/windows-installation-coordination';
 import {
   windowsDesktopFrontdoorNames,
+  windowsNativeBootstrapNames,
   windowsNativeFrontdoorNames,
+  windowsNodeNativeVerifier,
 } from './platform/windows-native-frontdoors';
 import { defaultWindowsPathSecurity } from './platform/windows-path-security';
 
@@ -71,10 +73,10 @@ export function acquireArtifactAccess(input: {
     )
       throw Error('artifact_access_invalid');
     const files = Reflect.get(bootstrap, 'files');
-    const names =
-      files.length === windowsDesktopFrontdoorNames.length
-        ? windowsDesktopFrontdoorNames
-        : windowsNativeFrontdoorNames;
+    const names = windowsNativeBootstrapNames(
+      files.length === windowsDesktopFrontdoorNames.length,
+      files.at(-1)?.name === windowsNodeNativeVerifier,
+    );
     for (const [index, file] of files.entries()) {
       if (
         !file ||

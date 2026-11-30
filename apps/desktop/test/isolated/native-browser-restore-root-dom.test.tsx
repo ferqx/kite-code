@@ -571,10 +571,13 @@ test('real NativeDesktop never restores A into the immediately presented B tree 
     expect(current.sessionId).toBe('a');
     expect(host.textContent).toContain('Reply b');
     expect(tabTitle('RETAINED PAGE A')).toBe(false);
+    expect(tabTitle('RETAINED PAGE B')).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="新建标签页"]')?.disabled).toBe(true);
     expect(events.slice(before).some((value) => value.startsWith('restore:'))).toBe(false);
     releaseB();
-    await until(() => tabTitle('RETAINED PAGE B'));
+    await until(() => events.slice(before).includes('restore:b/main:b'));
     const tail = events.slice(before);
+    expect(tail).toContain('select-confirmed:b');
     expect(tail.indexOf('restore:b/main:b')).toBeGreaterThan(tail.indexOf('select-confirmed:b'));
     expect(tail.filter((value) => value === 'restore:b/main:b')).toHaveLength(1);
     expect(tail.some((value) => value === 'restore:a/main:a')).toBe(false);

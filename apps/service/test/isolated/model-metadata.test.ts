@@ -83,7 +83,7 @@ test('production paired Service freezes actual SDK settings and dispatch control
     );
   save('a', 0.1);
   let host: Awaited<ReturnType<typeof launchPairedService>> | undefined;
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let browser: ReturnType<typeof createBrowserClient> | undefined;
   try {
     host = await launchPairedService({
@@ -211,7 +211,7 @@ test('production paired Service freezes actual SDK settings and dispatch control
     });
     expect(requests).toHaveLength(2);
     expect(requests[1]).toMatchObject({ model: 'remote-b', temperature: 0.75 });
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const document = await fetch(gateway.endpoint);
     await document.body?.cancel();
     const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

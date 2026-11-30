@@ -11,6 +11,7 @@ import {
 import { dirname, isAbsolute, join } from 'node:path';
 import {
   type NativeRuntimeProtection,
+  nativeServiceExecutable,
   readNativeRuntimeBundleContent,
   verifyNativeRuntimeBundle,
 } from '@kite-ai/service/native-runtime-assets';
@@ -35,44 +36,32 @@ export function resolveNativeCandidate(appPath: string): NativeAssets & {
   windowsAsset?: { path: string; sha256: string };
   windowsCandidateFiles?: readonly (readonly [string, string, string])[];
 } {
-  // Electron's patched fs expands .asar paths. Integrity observes the physical archive,
-  // synchronously, and restores the host flag before any application work can run.
-  const original = Reflect.get(process, 'noAsar');
-  const hadFlag = Object.hasOwn(process, 'noAsar');
-  let bundle: ReturnType<typeof verifyNativeRuntimeBundle>;
-  let manifestSize: number, terminalManifestSize: number;
-  try {
-    if (process.versions.electron) Reflect.set(process, 'noAsar', true);
-    bundle = (
-      process.platform === 'win32' ? readNativeRuntimeBundleContent : verifyNativeRuntimeBundle
-    )(dirname(appPath));
-    manifestSize = readFileSync(join(bundle.root, 'native-manifest.json')).length;
-    terminalManifestSize = readFileSync(
-      join(bundle.terminal.root, 'terminal-manifest.json'),
-    ).length;
-  } finally {
-    if (process.versions.electron) {
-      if (hadFlag) Reflect.set(process, 'noAsar', original);
-      else Reflect.deleteProperty(process, 'noAsar');
-    }
-  }
+  const bundle = (
+    process.platform === 'win32' ? readNativeRuntimeBundleContent : verifyNativeRuntimeBundle
+  )(dirname(appPath));
+  const manifestSize = readFileSync(join(bundle.root, 'native-manifest.json')).length;
+  const terminalManifestSize = readFileSync(
+    join(bundle.terminal.root, 'terminal-manifest.json'),
+  ).length;
   if (join(bundle.root, 'app') !== appPath) throw Error('native_app_identity_mismatch');
   if (
     process.versions.electron &&
     (process.versions.electron !== bundle.manifest.electronVersion ||
+      (bundle.terminal.manifest.electronRuntime &&
+        process.versions.node !== bundle.terminal.manifest.electronRuntime.nodeVersion) ||
       realpathSync(process.execPath) !== join(bundle.root, bundle.manifest.entries.electron))
   )
     throw Error('native_electron_identity_mismatch');
   const terminal = bundle.terminal,
     files = new Map(bundle.manifest.files.map((file) => [file.path, file]));
-  const serviceEntrypoint = join(terminal.root, terminal.manifest.entries.service),
-    bunExecutable = join(terminal.root, terminal.manifest.entries.runtime);
+  const serviceEntrypoint = join(terminal.root, terminal.manifest.entries.service);
+  const serviceRuntime = nativeServiceExecutable(bundle);
   const inner = new Map(terminal.manifest.files.map((file) => [file.path, file]));
   return Object.freeze({
     serviceEntrypoint,
-    bunExecutable,
+    bunExecutable: serviceRuntime.executable,
     serviceSha256: inner.get(terminal.manifest.entries.service)!.sha256,
-    bunSha256: inner.get(terminal.manifest.entries.runtime)!.sha256,
+    bunSha256: serviceRuntime.sha256,
     buildId: `native-${bundle.digest}`,
     apiMajor: 1,
     requiredCapabilities: Object.freeze(['file_recovery']),

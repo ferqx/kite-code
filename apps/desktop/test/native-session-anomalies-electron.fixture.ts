@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { ElectronApplication, Page } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 import {
@@ -14,8 +15,19 @@ import {
   setNativeAnomalyOffline,
 } from './native-session-anomaly-network.fixture';
 
-const [outdir, home, executablePath, control, evidence, , bunExecutable, packagePath, mode] =
-  process.argv.slice(2) as string[];
+const [
+  outdir,
+  home,
+  executablePath,
+  control,
+  evidence,
+  serviceEntry,
+  serviceRuntime,
+  packagePath,
+  mode,
+] = process.argv.slice(2) as string[];
+const disconnectedLabel = '连接暂不可用，当前状态待核实。';
+const sendUnknownLabel = '发送结果尚未确认，稍后将自动核对原提交。';
 const { _electron } = createRequire(packagePath!)('playwright') as typeof import('playwright');
 const live = mode === 'live';
 const scenario = live
@@ -88,6 +100,9 @@ type Facts = {
 };
 type Probe = {
   active: boolean;
+  allowDisconnected: boolean;
+  allowSendUnknown: boolean;
+  sendUnknownNotices: number;
   scans: number;
   hits: unknown[];
   frames: unknown[];
@@ -163,18 +178,19 @@ function noteOwnedProcess(identity: OwnedProcessIdentity | undefined, event: str
 }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let factReadRetries = 0;
-const readFacts = async (): Promise<Facts> => {
+const readFacts = async (stopped = false): Promise<Facts> => {
+  const url = `${control}/facts${stopped ? '?cold=1' : ''}`;
   for (let attempt = 0; attempt < 20; attempt++) {
-    const response = await fetch(`${control}/facts`);
+    const response = await fetch(url);
     if (response.status === 503) {
       factReadRetries++;
       await wait(50);
       continue;
     }
-    if (!response.ok) assert.fail(`cold facts HTTP ${response.status}: ${await response.text()}`);
+    if (!response.ok) assert.fail(`facts HTTP ${response.status}: ${await response.text()}`);
     return (await response.json()) as Facts;
   }
-  throw Error('cold facts remained locked after bounded read-only retries');
+  throw Error('facts remained locked after bounded read-only retries');
 };
 const markerText = (text: string) => text.replaceAll('\\_', '_');
 const promptFor = (marker: string) => (live ? scenario!.prompts[marker]! : marker);
@@ -251,8 +267,18 @@ async function launch() {
   });
   await installNativeAnomalyNetwork(application);
   await page.evaluate(
-    ({ live, markers }) => {
-      const probe: Probe = { active: false, scans: 0, hits: [], frames: [], scan: () => {} };
+    ({ live, markers, disconnectedLabel, sendUnknownLabel }) => {
+      const probe: Probe = {
+        active: false,
+        allowDisconnected: false,
+        allowSendUnknown: false,
+        sendUnknownNotices: 0,
+        scans: 0,
+        hits: [],
+        frames: [],
+        scan: () => {},
+      };
+      const sendUnknownNotices = new Set<Element>();
       const hit = (entry: unknown) => {
         if (probe.hits.length < 100) probe.hits.push(entry);
       };
@@ -277,6 +303,7 @@ async function launch() {
         while (walker.nextNode()) inspect(walker.currentNode);
         for (const dialog of document.querySelectorAll('[role="alertdialog"]'))
           hit({ time: performance.now(), unexpectedDialog: dialog.textContent });
+        let disconnected = 0;
         for (const notice of document.querySelectorAll('[role="alert"],[role="status"]')) {
           // A durably interrupted Turn keeps its own precise recovery warning visible.
           const interruptedTurn =
@@ -285,6 +312,24 @@ async function launch() {
             ) &&
             notice.textContent?.trim() ===
               '本轮执行已中断，未生成最终回复。请先核对本轮工具执行结果，再决定是否重新发送。';
+          if (
+            probe.allowDisconnected &&
+            notice.matches('.session-header [role="status"]') &&
+            notice.textContent?.trim() === disconnectedLabel &&
+            notice.getBoundingClientRect().height > 0 &&
+            ++disconnected === 1
+          )
+            continue;
+          if (
+            probe.allowSendUnknown &&
+            notice.matches('.native-toast-card') &&
+            notice.textContent?.trim() === sendUnknownLabel &&
+            notice.getBoundingClientRect().height > 0
+          ) {
+            sendUnknownNotices.add(notice);
+            probe.sendUnknownNotices = sendUnknownNotices.size;
+            if (probe.sendUnknownNotices === 1) continue;
+          }
           if (
             !interruptedTurn &&
             !notice.closest(
@@ -412,7 +457,12 @@ async function launch() {
       }
       window.__sessionAnomalyProbe = probe;
     },
-    { live, markers: Object.keys(scenario?.prompts ?? {}).sort((a, b) => b.length - a.length) },
+    {
+      live,
+      disconnectedLabel,
+      sendUnknownLabel,
+      markers: Object.keys(scenario?.prompts ?? {}).sort((a, b) => b.length - a.length),
+    },
   );
   return page;
 }
@@ -685,14 +735,9 @@ async function capture(page: Page, name: string) {
   }
 }
 function ownedService(app: ElectronApplication) {
-  const rows = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (row) => Number(row[1]) === app.process().pid && row.slice(2).join(' ') === bunExecutable,
-    );
-  assert.equal(rows.length, 1, 'one exact owned paired Service executable');
-  const pid = Number(rows[0]![0]);
+  const rows = nativeServicePids(app.process().pid!, serviceRuntime!, serviceEntry!);
+  assert.equal(rows.length, 1, 'one exact owned paired Service executable and entrypoint');
+  const pid = rows[0]!;
   const identity = observeOwnedProcess('service', pid, 'owned_service_observed');
   ownedServices.set(app.process().pid!, {
     pid,
@@ -720,7 +765,7 @@ async function forceOwnedCleanup() {
       const executable = String(
         execFileSync('/bin/ps', ['-p', String(service.pid), '-o', 'comm=']),
       ).trim();
-      if (birth === service.birth && executable === bunExecutable) {
+      if (birth === service.birth && executable === serviceRuntime) {
         process.kill(service.pid, 'SIGKILL');
         noteOwnedProcess(service.identity, 'sigkill_sent');
       }
@@ -745,6 +790,9 @@ async function close() {
   const service = ownedService(app);
   const child = app.process();
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+  });
   await app.evaluate(({ app }) => app.quit());
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -760,7 +808,7 @@ async function close() {
   assert.equal(child.exitCode, 0);
   noteOwnedProcess(mainIdentities.get(child.pid!), 'normal_exit_observed');
   application = undefined;
-  assert.throws(() => process.kill(service, 0), 'owned Service really exited');
+  assert.throws(() => process.kill(service, 0), { code: 'ESRCH' }, 'owned Service really exited');
   noteOwnedProcess(ownedServices.get(child.pid!)?.identity, 'normal_exit_observed');
 }
 function businessIdentity(facts: Facts) {
@@ -800,10 +848,19 @@ try {
       : facts.provider.counts.ANOMALY_DISCONNECT === 1;
   }, 'original Model held');
   const liveService = ownedService(application!);
+  const disconnected = page.locator('.session-header').getByRole('status').filter({
+    hasText: disconnectedLabel,
+  });
+  await page.evaluate(() => {
+    window.__sessionAnomalyProbe!.allowDisconnected = true;
+  });
   assert.ok(
     (await setNativeAnomalyOffline(application!, true)) > 0,
     'existing real Service socket disconnected',
   );
+  await disconnected.waitFor();
+  assert.equal(await disconnected.count(), 1);
+  assert.equal(await page.locator('.agent-turn-running').count(), 0);
   await capture(page, '01-disconnected-held');
   assert.equal(
     (await (await fetch(`${control}/release?marker=ANOMALY_DISCONNECT`)).json()).released,
@@ -819,6 +876,10 @@ try {
   await capture(page, '02-disconnected-completed-backend');
   await setNativeAnomalyOffline(application!, false);
   await completed(page, 'ANOMALY_DISCONNECT');
+  await disconnected.waitFor({ state: 'hidden' });
+  await page.evaluate(() => {
+    window.__sessionAnomalyProbe!.allowDisconnected = false;
+  });
   await capture(page, '03-reconnected');
   await send(page, 'ANOMALY_DISCONNECT_CONTINUE');
   await completed(page, 'ANOMALY_DISCONNECT_CONTINUE');
@@ -826,6 +887,9 @@ try {
 
   stage = 'receipt_loss';
   await select(page, '回执验证');
+  await page.evaluate(() => {
+    window.__sessionAnomalyProbe!.allowSendUnknown = true;
+  });
   await loseNativeAnomalyReceipt(
     application!,
     promptFor('ANOMALY_RECEIPT'),
@@ -835,6 +899,10 @@ try {
   await until(
     async () => (await readNativeAnomalyNetwork(application!)).lostReceipts.length === 1,
     'physical receipt socket lost',
+  );
+  await until(
+    () => page.evaluate(() => window.__sessionAnomalyProbe!.sendUnknownNotices === 1),
+    'one send confirmation pending notice',
   );
   await capture(page, '05-receipt-lost');
   const receipt = await completed(page, 'ANOMALY_RECEIPT');
@@ -862,6 +930,12 @@ try {
       ).trim(),
     'original acknowledged draft consumed without resending',
   );
+  await page.locator('.native-toast-card').filter({ hasText: sendUnknownLabel }).waitFor({
+    state: 'hidden',
+  });
+  await page.evaluate(() => {
+    window.__sessionAnomalyProbe!.allowSendUnknown = false;
+  });
   await capture(page, '06-receipt-confirmed');
   await send(page, 'ANOMALY_RECEIPT_CONTINUE');
   await completed(page, 'ANOMALY_RECEIPT_CONTINUE');
@@ -889,25 +963,27 @@ try {
   main.kill('SIGKILL');
   noteOwnedProcess(mainIdentities.get(main.pid!), 'sigkill_sent');
   await exited;
+  assert.equal(main.signalCode, 'SIGKILL');
   noteOwnedProcess(mainIdentities.get(main.pid!), 'exit_observed');
   application = undefined;
   await until(async () => {
     try {
       process.kill(service, 0);
       return false;
-    } catch {
-      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+      throw error;
     }
   }, 'killed paired Service exited');
   noteOwnedProcess(ownedServices.get(main.pid!)?.identity, 'exit_observed');
-  let coldKilled = await readFacts();
+  let coldKilled = await readFacts(true);
   assert.equal(
     coldKilled.provider.counts.ANOMALY_CRASH,
     live ? before.provider.counts.ANOMALY_CRASH : 1,
   );
   if (live)
     await until(async () => {
-      const old = (await readFacts()).provider.calls.filter(
+      const old = (await readFacts(true)).provider.calls.filter(
         (call) => call.marker === 'ANOMALY_CRASH',
       );
       return (
@@ -918,7 +994,7 @@ try {
         )
       );
     }, 'real held upstream request cancelled without forwarding');
-  if (live) coldKilled = await readFacts();
+  if (live) coldKilled = await readFacts(true);
   writeFileSync(
     join(evidence!, 'killed-cold.json'),
     JSON.stringify(
@@ -970,8 +1046,9 @@ try {
     'ANOMALY_CRASH_CONTINUE',
   ])
     assertCompleted(stable, marker);
+  stage = 'normal_exit_snapshot';
   await close();
-  const afterClose = await readFacts();
+  const afterClose = await readFacts(true);
   assert.deepEqual(businessIdentity(afterClose), businessIdentity(stable));
   page = await launch();
   stage = 'final_cold_read';

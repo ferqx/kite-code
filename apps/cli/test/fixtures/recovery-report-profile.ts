@@ -71,7 +71,10 @@ export async function recoveryReportProfile() {
       }
       if (!review && !child && parentCalls === 1) {
         const spawn = body.tools?.find((tool) => tool.function.name === 'spawn_agent');
-        if (!spawn?.function.parameters.required?.includes('prompt'))
+        if (
+          !spawn?.function.parameters.required?.includes('message') ||
+          !spawn.function.parameters.required.includes('task_name')
+        )
           throw Error('original_typed_task_model_surface_missing');
       }
       const content = review
@@ -95,7 +98,8 @@ export async function recoveryReportProfile() {
                   function: {
                     name: 'spawn_agent',
                     arguments: JSON.stringify({
-                      prompt: 'Original child effect',
+                      message: 'Original child effect',
+                      task_name: 'Original child',
                     }),
                   },
                 },

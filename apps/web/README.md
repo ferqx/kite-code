@@ -97,7 +97,9 @@ bfcache 的 `pagehide.persisted` 保留现有 React document、选择和阅读 m
 
 ## 新开发 Web 宿主入口
 
-[scripts/development/unified-web.ts](../../scripts/development/unified-web.ts) 将已构建的 `apps/service/dist/main.js`、公共 paired bootstrap 和本包可信资产组合成前台只读 Browser Gateway。开发入口命令为 `bun run scripts/development/unified-web.ts`；根 `web:dev` 由根集成 owner 指向该命令。启动前须显式构建 Service 和 Web，不在运行时构建、回退源码或发现旧 daemon。
+`web:dev` 的只读网关和配套服务使用已安装 Electron 的 Node.js。Bun 生成有限浏览器资产，Web 页面通过原网关取得读权限及会话数据。 [本地开发](../../docs/development/local-development.md)
+
+运行 `bun run build` 后，用 `bun run web:dev` 启动前台只读 Browser Gateway。启动脚本用 Electron 的 Node 模式加载已构建的开发入口，再通过公共 paired bootstrap 启动 `dist/node-development/node-service.js`。网关提供已构建的 Web 资产，配套 Service 由此开发入口独立管理。 [开发启动脚本](../../scripts/development/node-runtime.ts) · [网关入口](../../scripts/development/unified-web.ts)
 
 缺省选择当前用户目录的 `~/.kite-code` dataRoot 和 `development` profile，数据库直接位于 `~/.kite-code/development/core.db`，与 CLI/TUI/Desktop 开发入口共用，不随 checkout 或工作目录改变。唯一可选参数为 `--data-root <absolute-path>`，显式值优先于默认根；不接收 token、任意 entrypoint、环境权限或 Provider 配置参数。旧 checkout 数据保留原位，目录结构和读取方式见[本地开发](../../docs/development/local-development.md)。启动选择先固定 profile/API/capabilities/instance；buildId 是所选 Service entry 文件字节的 SHA256，仅代表开发 entry 身份，不代表完整发行 candidate 身份。Native bearer 只走 paired 私有 bootstrap，stdout 仅一行 Browser endpoint，错误只输出有限错误码；不会打印 token 或 profile 路径。
 

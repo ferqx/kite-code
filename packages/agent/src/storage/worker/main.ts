@@ -1,3 +1,4 @@
+import { workerChannel } from '../../platform/process/worker-channel';
 import type { ProfileAccess } from '../../platform/profile';
 import { assertSelectedSqliteEngine, type SqliteEngineSelection } from '../../sqlite-engine';
 import {
@@ -20,7 +21,6 @@ import { WorkerQueue } from './queue';
 import type { DbTiming } from './timing';
 
 let operations: SqliteOperations | undefined;
-declare const self: Worker;
 const queue = new WorkerQueue();
 let scheduled = false;
 const arrivals = new Map<number, number>();
@@ -34,7 +34,7 @@ function pump(): void {
     else setTimeout(pump, 25);
   }
 }
-self.onmessage = (event: MessageEvent<WorkerRequest>) => {
+workerChannel.receive((event: MessageEvent<WorkerRequest>) => {
   try {
     queue.push(event.data);
     arrivals.set(event.data.id, performance.now());
@@ -43,7 +43,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       setImmediate(pump);
     }
   } catch (error) {
-    self.postMessage({
+    workerChannel.postMessage({
       id: event.data.id,
       error: {
         code: 'storage_queue_full',
@@ -51,7 +51,7 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
       },
     });
   }
-};
+});
 function execute(request: WorkerRequest): void {
   const { id, method, args } = request;
   const arrived = arrivals.get(id) ?? performance.now();
@@ -121,7 +121,7 @@ function execute(request: WorkerRequest): void {
       totalMs: performance.now() - arrived,
       outcome: message.error ? 'failed' : 'succeeded',
     };
-    self.postMessage({ ...message, timing });
+    workerChannel.postMessage({ ...message, timing });
   };
   try {
     if (method === 'close') tracked?.resetTiming();

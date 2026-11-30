@@ -28,16 +28,25 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-function nativeServiceProcesses(candidateRoot: string, parentPid?: number) {
-  const processColumn = process.platform === 'linux' ? 'args=' : 'comm=';
-  return String(execFileSync('/bin/ps', ['-axo', `pid=,ppid=,${processColumn}`]))
+interface ExpectedCandidate {
+  root: string;
+  id: string;
+  electron: string;
+  serviceRuntime: string;
+  serviceEntry: string;
+}
+
+function nativeServiceProcesses(candidate: ExpectedCandidate, parentPid?: number) {
+  const runtime = join(candidate.root, candidate.serviceRuntime);
+  const entry = join(candidate.root, candidate.serviceEntry);
+  return String(execFileSync('/bin/ps', ['-wwaxo', 'pid=,ppid=,args=']))
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
     .filter(
       (parts) =>
         (parentPid === undefined || Number(parts[1]) === parentPid) &&
-        (process.platform === 'linux' ? parts[2]! : parts.slice(2).join(' ')) ===
-          join(candidateRoot, 'terminal/runtime/bun'),
+        parts.slice(2).join(' ').startsWith(`${runtime} `) &&
+        ` ${parts.slice(2).join(' ')} `.includes(` ${entry} `),
     );
 }
 
@@ -46,7 +55,7 @@ const { _electron } = createRequire(desktopPackage!)('playwright') as typeof imp
 const expected = JSON.parse(readFileSync(join(home!, 'expected.json'), 'utf8')) as {
   storeId: string;
   sessionId: string;
-  candidates: { root: string; id: string; electron: string }[];
+  candidates: ExpectedCandidate[];
   tasks: string[];
   bodies: string[];
 };
@@ -195,7 +204,7 @@ async function launch(index: number) {
   });
   const parentPid = app.process().pid;
   assert.ok(parentPid);
-  const children = nativeServiceProcesses(candidate.root, parentPid);
+  const children = nativeServiceProcesses(candidate, parentPid);
   assert.equal(children.length, 1);
   childPid = Number(children[0]![0]);
   const identity = await query<{ pid: number; startIdentity: string }>(`process?pid=${childPid}`);
@@ -599,7 +608,7 @@ try {
         windows: [{ sandbox: true, contextIsolation: true, nodeIntegration: false }],
       },
     );
-    const serviceProcesses = () => nativeServiceProcesses(candidate.root);
+    const serviceProcesses = () => nativeServiceProcesses(candidate);
     const observed = new Set<number>();
     const observe = () => {
       for (const row of serviceProcesses()) observed.add(Number(row[0]));

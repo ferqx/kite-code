@@ -394,7 +394,7 @@ test('default and unified list argv enumerate identical files without invoking s
   expect(lists[0]).toBe(lists[1]);
 });
 
-test('workspace runner dispatches only the eight current packages in order and stops at failure', async () => {
+test('workspace runner dispatches current packages in order and stops a build at the first failure', async () => {
   const { runWorkspaceScript } = await import('../../../scripts/run-runtime-workspace-script');
   const { UNIFIED_RUNTIME_WORKSPACES } = await import('../../../scripts/unified-test-plan');
   const root = fixture();
@@ -408,12 +408,12 @@ test('workspace runner dispatches only the eight current packages in order and s
     );
     writeFileSync(
       join(dir, 'package.json'),
-      JSON.stringify({ scripts: { build: 'bun run run.ts' } }),
+      JSON.stringify({ scripts: { build: 'bun run run.ts', typecheck: 'bun run run.ts' } }),
     );
   }
   expect(await runWorkspaceScript(root, ['build', 'extra'])).toBe(2);
   expect(existsSync(ledger)).toBe(false);
-  expect(await runWorkspaceScript(root, ['build'])).toBe(0);
+  expect(await runWorkspaceScript(root, ['typecheck'])).toBe(0);
   expect(readFileSync(ledger, 'utf8').trim().split('\n')).toEqual([...UNIFIED_RUNTIME_WORKSPACES]);
   rmSync(ledger);
   const original = process.env.KITE_FIXTURE_FAIL;
@@ -423,6 +423,7 @@ test('workspace runner dispatches only the eight current packages in order and s
     expect(readFileSync(ledger, 'utf8').trim().split('\n')).toEqual(
       UNIFIED_RUNTIME_WORKSPACES.slice(0, 3),
     );
+    expect(existsSync(join(root, 'dist', 'node-development'))).toBe(false);
   } finally {
     if (original === undefined) delete process.env.KITE_FIXTURE_FAIL;
     else process.env.KITE_FIXTURE_FAIL = original;

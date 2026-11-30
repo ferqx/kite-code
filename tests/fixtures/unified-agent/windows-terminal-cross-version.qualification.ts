@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, win32 } from 'node:path';
+import { dirname, isAbsolute, join, win32 } from 'node:path';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { defaultWindowsPathSecurity, privateDirectory } from '@kite-ai/agent/windows-path-security';
-import { verifyTerminalRuntimeBundle } from '@kite-ai/service/runtime-assets';
+import {
+  verifyTerminalRuntimeBundle,
+  windowsTerminalRuntimeArguments,
+} from '@kite-ai/service/runtime-assets';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import {
   startWindowsOwnedChild,
@@ -116,6 +119,9 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
   const home = join(root, 'home'),
     workspace = join(root, 'workspace'),
     prefix = join(root, 'installed');
+  const splitRuntime =
+    Boolean(current.manifest.electronRuntime) !== Boolean(previous.manifest.electronRuntime);
+  const currentPrefix = splitRuntime ? join(root, 'installed-current') : prefix;
   privateDirectory(home);
   privateDirectory(workspace);
   const profile = selectProfile({
@@ -123,7 +129,7 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
     profile: 'default',
   });
   privateDirectory(profile.profilePath);
-  const cli = join(prefix, 'bin', 'kite.exe'),
+  const cli = (installed: string) => join(installed, 'bin', 'kite.exe'),
     sessionId = 'windows-terminal-real-code';
   const tasks = [
     'Windows original A task',
@@ -191,7 +197,12 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
       clearTimeout(timer);
     }
   };
-  const begin = async (phase: string, executable: string, argv: string[], frontdoor = true) => {
+  const begin = async (
+    phase: string,
+    executable: string,
+    argv: string[],
+    mode: 'frontdoor' | 'bun' | 'electron' = 'frontdoor',
+  ) => {
     const commandEnd = performance.now() + Math.min(30000, remaining());
     const commandRemaining = () => {
       const value = Math.min(commandEnd - performance.now(), remaining());
@@ -204,7 +215,12 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
         executable,
         argv,
         cwd: workspace,
-        env: frontdoor ? poisoned : clean,
+        env:
+          mode === 'frontdoor'
+            ? poisoned
+            : mode === 'electron'
+              ? { ...clean, ELECTRON_RUN_AS_NODE: '1' }
+              : clean,
         stdin: 'ignore',
       });
     } catch (error) {
@@ -295,8 +311,12 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
     void completion.catch(() => {});
     return { owner, completion };
   };
-  const execute = async (phase: string, executable: string, argv: string[], frontdoor = true) =>
-    await (await begin(phase, executable, argv, frontdoor)).completion;
+  const execute = async (
+    phase: string,
+    executable: string,
+    argv: string[],
+    mode?: 'frontdoor' | 'bun' | 'electron',
+  ) => await (await begin(phase, executable, argv, mode)).completion;
   const leases = (roots: readonly string[], busy: boolean) => {
     for (const selected of roots) {
       if (busy) {
@@ -432,19 +452,20 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
     security.writePrivateFile(reader, Buffer.from(WINDOWS_TERMINAL_CODE_READER));
     const read = async (phase: string, releaseRoot: string, candidate: typeof a) => {
       const runtime = join(releaseRoot, candidate.manifest.entries.runtime);
+      const electron = candidate.manifest.electronRuntime;
       const result = await execute(
         phase,
         runtime,
         [
-          '--no-env-file',
-          `--config=${join(win32.dirname(runtime), 'windows-bunfig.toml')}`,
-          `--tsconfig-override=${join(win32.dirname(runtime), 'windows-tsconfig.json')}`,
+          ...(electron
+            ? ['--no-global-search-paths']
+            : windowsTerminalRuntimeArguments(releaseRoot)),
           reader,
           releaseRoot,
           profile.dataRoot,
           sessionId,
         ],
-        false,
+        electron ? 'electron' : 'bun',
       );
       const snapshot = JSON.parse(result.stdout) as Snapshot;
       assert.equal(snapshot.session.id, sessionId);
@@ -562,7 +583,7 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
       commandIds.push(parsed.commandId);
       executionIds.push(answer.executionId);
     };
-    const runA = await begin('original_A_held_task', cli, argv(0));
+    const runA = await begin('original_A_held_task', cli(prefix), argv(0));
     let admissionTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
@@ -581,10 +602,15 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
       clearTimeout(admissionTimer);
     }
     const members = runA.owner.retainMembers();
-    const verifier = members.filter((member) =>
-      samePath(member.executablePath, join(prefix, 'bin', 'terminal-verifier.exe')),
-    );
     const runtimePath = join(installedA.releaseRoot, a.manifest.entries.runtime);
+    const verifier = members.filter(
+      (member) =>
+        member.parentPid === runA.owner.pid &&
+        samePath(
+          member.executablePath,
+          a.manifest.electronRuntime ? runtimePath : join(prefix, 'bin', 'terminal-verifier.exe'),
+        ),
+    );
     const cliMembers = members.filter(
       (member) =>
         samePath(member.executablePath, runtimePath) &&
@@ -609,9 +635,17 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
       assert.equal(member.inspect(), 'alive');
     leases([installedA.releaseRoot], true);
     assert.throws(() => uninstallTerminalBundle(prefix), /busy|in.use/i);
-    const installedB = installTerminalBundle({ bundleRoot: b.root, prefix });
-    assert.equal(installedB.previousCandidateId, a.candidateId);
-    assert.equal(readFileSync(join(prefix, 'active'), 'utf8').split('\n')[0], b.candidateId);
+    if (splitRuntime) {
+      const before = readFileSync(join(prefix, 'active'));
+      assert.throws(
+        () => installTerminalBundle({ bundleRoot: b.root, prefix }),
+        /install_runtime_change_requires_reinstall/,
+      );
+      assert.deepEqual(readFileSync(join(prefix, 'active')), before);
+    }
+    const installedB = installTerminalBundle({ bundleRoot: b.root, prefix: currentPrefix });
+    assert.equal(installedB.previousCandidateId, splitRuntime ? null : a.candidateId);
+    assert.equal(readFileSync(join(currentPrefix, 'active'), 'utf8').split('\n')[0], b.candidateId);
     for (const member of [...cliMembers, ...services]) assert.equal(member.inspect(), 'alive');
     leases([installedA.releaseRoot], true);
     leases([installedB.releaseRoot], false);
@@ -630,7 +664,7 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
     snapshots.push(await read('B_cold_original_A', installedB.releaseRoot, b));
     const cold = async (phase: string, releaseRoot: string, candidate: typeof a) => {
       const before = await read(`${phase}_before`, releaseRoot, candidate);
-      const result = await execute(phase, cli, [
+      const result = await execute(phase, cli(dirname(dirname(releaseRoot))), [
         'context',
         'read',
         sessionId,
@@ -655,17 +689,19 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
       return after;
     };
     await cold('B_formal_cold_before_new_task', installedB.releaseRoot, b);
-    accept(1, (await execute('B_actual_continuation', cli, argv(1))).stdout);
+    accept(1, (await execute('B_actual_continuation', cli(currentPrefix), argv(1))).stdout);
     snapshots.push(await read('B_complete_history', installedB.releaseRoot, b));
-    const beforeRollback = readFileSync(profile.databasePath),
-      rollback = rollbackTerminalBundle(prefix);
-    assert.equal(rollback.candidateId, a.candidateId);
-    assert.equal(rollback.previousCandidateId, b.candidateId);
+    const beforeRollback = readFileSync(profile.databasePath);
+    if (!splitRuntime) {
+      const rollback = rollbackTerminalBundle(prefix);
+      assert.equal(rollback.candidateId, a.candidateId);
+      assert.equal(rollback.previousCandidateId, b.candidateId);
+    }
     assert.deepEqual(readFileSync(profile.databasePath), beforeRollback);
     await cold('rollback_A_formal_cold_B_full_body', installedA.releaseRoot, a);
-    accept(2, (await execute('rollback_A_actual_continuation', cli, argv(2))).stdout);
+    accept(2, (await execute('rollback_A_actual_continuation', cli(prefix), argv(2))).stdout);
     snapshots.push(await read('rollback_A_complete_history', installedA.releaseRoot, a));
-    assert.equal(rollbackTerminalBundle(prefix).candidateId, b.candidateId);
+    if (!splitRuntime) assert.equal(rollbackTerminalBundle(prefix).candidateId, b.candidateId);
     const final = await cold('final_B_formal_cold_all_history', installedB.releaseRoot, b);
     assert.equal(requestFacts.length, 3);
     assert.equal(new Set(final.runs.map((run) => run.id)).size, 3);
@@ -673,8 +709,9 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
     const database = readFileSync(profile.databasePath);
     assert.deepEqual(readFileSync(configPath), configBytes);
     assert.deepEqual(readFileSync(userConfiguration.path), configBytes);
-    uninstallTerminalBundle(prefix);
-    assert(!existsSync(prefix));
+    uninstallTerminalBundle(currentPrefix);
+    if (splitRuntime) uninstallTerminalBundle(prefix);
+    assert(!existsSync(prefix) && !existsSync(currentPrefix));
     assert.deepEqual(readFileSync(profile.databasePath), database);
     assert.deepEqual(readFileSync(configPath), configBytes);
     assert.deepEqual(readFileSync(userConfiguration.path), configBytes);
@@ -682,6 +719,7 @@ export async function qualifyWindowsTerminalCrossVersion(input: {
     assert.equal(verifyTerminalRuntimeBundle(previousInput).digest, previous.digest);
     const evidence = {
       crossCodeQualified: true,
+      separateRuntimeInstallations: splitRuntime,
       localUnpublishedComparison: true,
       previousSource: previous.manifest.source,
       currentSource: current.manifest.source,

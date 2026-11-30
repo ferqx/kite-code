@@ -2,7 +2,7 @@
 
 状态：Electron 本机开发和内部测试持续进行；日常体验目标与正式发布资格仍待逐项验收。已交付事实与验证归位 desktop owner。
 
-当前宿主为 Electron。架构、构建和本机验证以[desktop owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/README.md)、[原生验收](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/docs/native-validation.md#electron-本机迁移验收)及[桌面手册](../handbook/clients/desktop/README.md)为准；本计划仅维护未完成的体验目标和发布资格。
+桌面宿主及配套 Service 使用同一份 Electron 的内置 Node.js。当前架构、构建、本机验证与用户行为见[桌面 owner](../../apps/desktop/README.md)、[Native 发行](../../apps/desktop/docs/native-release.md)及[桌面手册](../handbook/clients/desktop/README.md)。本计划维护未完成的体验与发布条件。
 
 ## 首轮验证后的日常体验方向
 
@@ -53,4 +53,4 @@ Tauri/Rust 宿主曾完成 macOS 阶段 0–2 的本机接入、交互和稳定�
 
 用户确认暂不急于正式发布，当前以本机开发和内部测试为主。Electron 制品仍须分别验证签名、公证、下载后 Gatekeeper、正式分发升级与回退、签名包的 MCP 原生凭据流程，以及目标平台的安装、执行和生命周期。没有 Apple 签名身份不阻塞未签名开发测试，但不能以本机未签名包或迁移前 Tauri 包的结果替代正式资格。
 
-发布方案须按当前 Electron 宿主和配套 Service 制品核实签名顺序、manifest 摘要、所需 hardened runtime 权限和升级后 Store 兼容；不能沿用历史 Tauri 打包步骤。已交付的本机行为、尚未覆盖的原生场景与测试条件见[桌面 owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/README.md)和[原生验收](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-desktop/docs/native-validation.md)。
+发布方案须按当前 Electron 宿主和配套 Service 制品核实签名顺序、manifest 摘要、所需 hardened runtime 权限和升级后的 Store。已交付的本机行为、尚未覆盖的原生场景与测试条件见[桌面 owner](../../apps/desktop/README.md)和[Native 发行](../../apps/desktop/docs/native-release.md)。

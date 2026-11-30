@@ -20,6 +20,8 @@ Status: implemented
 
 2026-11-13 补充：Vite 给生成的 Client 校验文件构造内联 fallback sourcemap，重复嵌入完整源码并生成大量映射，在 Windows 提交内存紧张时使开发启动失败。只对这个生成模块返回空映射。Vite 7.3.6 会忽略代码原样返回时的 transform map，因此同时追加换行，使空映射在真实响应中生效。普通模块保留映射，生成校验继续进入模块图。
 
+Electron Node 开发版本的 workspace 导出与 SQLite Worker／迁移使用同一份源码。SQLite 的入口相对于该版本的 `sqlite.js` 加载 Worker，单独从上一次 `dist` 复制会让新 Runtime 和旧 Store 实现混用。复用[资产构建](../../../../packages/agent/src/storage/worker/build-assets.ts)将 Worker、预加载器与迁移落到同一私有版本。迁移 SQL 一并进入版本摘要和变更监听，未切换的旧版本继续持有自己的文件。
+
 ## Alternatives considered
 
 - 仅自动重启整个 Electron：会在 UI 编辑时丢失窗口和未保存状态，无法满足已确认的 UI 热更新体验。当前 UI 保窗口，仅 backend 变更重载页面。
@@ -32,7 +34,7 @@ Status: implemented
 
 ## Consequences
 
-UI 更新通常保持 React 状态；Service 重载会停止当前开发任务并重置未保存页面内存，持久数据继续属于原开发 Profile。Main／preload、原生模块、Worker 资产和依赖清单变更仍需重新启动／构建。编译失败保持旧服务并允许修正保存重试；未知生命周期不被包装成成功。
+UI 更新通常保持 React 状态；Service 重载会停止当前开发任务并重置未保存页面内存，持久数据继续属于原开发 Profile。Main／preload、原生模块、随包复用的 Worker 资产和依赖清单变更仍需重新启动／构建。编译失败保持旧服务并允许修正保存重试；未知生命周期不被包装成成功。
 
 2026-10-14 Windows x64、Bun 1.4.2、Electron 44.3.0 实际窗口已验证共享组件即时更新、未发送草稿保留、UI 更新零 Service 重启、Service 自动换 PID／旧 PID 退出、同 Main／Store、编译失败保服务及下一次保存恢复，未调用 Provider。纯配置／父认证／队列／真实版本与 Vite 拒绝边界归[配置测试](../../../../apps/desktop/test/development.test.ts)及[协调测试](../../../../tests/isolated/unified-agent/development-desktop-reload.test.ts)。这些证据仅覆盖开发热更新，不代正式 Native、其他平台或模型执行资格。
 

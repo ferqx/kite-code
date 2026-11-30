@@ -3,7 +3,11 @@ import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from
 import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
 import type { WindowsInstallationRemoval } from '@kite-ai/agent/artifact-access';
 import { verifySqliteEngineAsset } from '@kite-ai/agent/sqlite-engine';
-import { createAssetFileHasher } from './asset-file-hash';
+import {
+  windowsBootstrapFfi,
+  windowsNodeTerminalVerifier,
+} from '../../../packages/agent/src/platform/windows-native-frontdoors';
+import { createAssetFileHasher, withPhysicalRuntimeFiles } from './asset-file-hash';
 import {
   desktopSqliteEngineRoot,
   parseSqliteReleaseIdentity,
@@ -19,13 +23,42 @@ export class TerminalRuntimeAssetError extends Error {
   }
 }
 
+export interface ElectronRuntimeIdentity {
+  readonly version: string;
+  readonly nodeVersion: string;
+}
+
+export function requireElectronRuntime(manifest: {
+  readonly electronRuntime?: ElectronRuntimeIdentity;
+}): ElectronRuntimeIdentity {
+  if (!manifest.electronRuntime) fail('electron_node_runtime_required');
+  return manifest.electronRuntime;
+}
+
+export function assertRunningElectronRuntime(identity: ElectronRuntimeIdentity | undefined) {
+  if (
+    identity &&
+    (process.versions.bun ||
+      process.versions.electron !== identity.version ||
+      process.versions.node !== identity.nodeVersion)
+  )
+    fail('terminal_runtime_version_mismatch');
+}
+
+export function electronExecutablePath(platform: string): string {
+  if (platform === 'darwin') return 'electron/Electron.app/Contents/MacOS/Electron';
+  return `electron/${platform === 'win32' ? 'electron.exe' : 'electron'}`;
+}
+
 interface RuntimeBundleManifest {
   readonly version: 1;
   readonly apiMajor: 1;
   readonly target: { readonly platform: string; readonly arch: string };
-  readonly bunVersion: string;
+  readonly bunVersion?: string;
+  readonly electronRuntime?: ElectronRuntimeIdentity;
+  readonly electronDirectories?: readonly string[];
   readonly sqlite: SqliteReleaseIdentity & {
-    readonly driver: 'bun:sqlite';
+    readonly driver: 'bun:sqlite' | 'sqlite3';
     readonly manifestSha256: string;
   };
   readonly productVersion: string;
@@ -57,7 +90,14 @@ export interface WindowsDesktopRuntimeManifest extends RuntimeBundleManifest {
 interface MacosDesktopRuntimeManifest extends RuntimeBundleManifest {
   readonly entries: typeof macosDesktopRuntimeEntries;
 }
-export type DesktopRuntimeManifest = MacosDesktopRuntimeManifest | WindowsDesktopRuntimeManifest;
+interface ElectronDesktopRuntimeManifest extends RuntimeBundleManifest {
+  readonly electronRuntime: ElectronRuntimeIdentity;
+  readonly entries: { readonly runtime: string; readonly service: typeof desktopServiceEntrypoint };
+}
+export type DesktopRuntimeManifest =
+  | MacosDesktopRuntimeManifest
+  | WindowsDesktopRuntimeManifest
+  | ElectronDesktopRuntimeManifest;
 export interface TerminalBundleManifest extends RuntimeBundleManifest {
   readonly entries: {
     readonly runtime: string;
@@ -78,10 +118,10 @@ export interface VerifiedTerminalRuntimeBundle<
 }
 /** Fixed empty installation assets, derived from the authenticated v1 file closure. */
 export function terminalEmptyAssetDirectories(
-  manifest: Pick<TerminalBundleManifest, 'files'>,
+  manifest: Pick<TerminalBundleManifest, 'files' | 'electronDirectories'>,
 ): string[] {
   const files = new Set(manifest.files.map((file) => file.path));
-  return ['code', 'node_modules'].flatMap((root) => {
+  const worktree = ['code', 'node_modules'].flatMap((root) => {
     const directory = `${root}/@kite-ai/agent/tools/git-worktree`;
     return ['worker.js', 'empty-bunfig.toml', 'manifest.json'].every((name) =>
       files.has(`${directory}/${name}`),
@@ -89,20 +129,32 @@ export function terminalEmptyAssetDirectories(
       ? [`${directory}/empty-hooks`]
       : [];
   });
+  return [...worktree, ...(manifest.electronDirectories ?? [])];
 }
-function sqliteEngineRoot(entries: EmbeddedRuntimeManifest['entries']): string {
-  return entries.service === desktopServiceEntrypoint
-    ? desktopSqliteEngineRoot
-    : terminalSqliteEngineRoot;
+function sqliteEngineRoot(
+  manifest: Pick<EmbeddedRuntimeManifest, 'entries' | 'electronRuntime'>,
+): string {
+  const directory =
+    manifest.entries.service === desktopServiceEntrypoint
+      ? desktopSqliteEngineRoot
+      : terminalSqliteEngineRoot;
+  return manifest.electronRuntime ? directory.replace(/\/engine$/, '/node-engine') : directory;
 }
 export interface TerminalRuntimeProtection {
   readonly kind: 'terminal.candidate';
   readonly root: string;
   readonly manifestSha256: string;
 }
-export const terminalBundleEntries = (platform: string): TerminalBundleManifest['entries'] =>
+export const terminalBundleEntries = (
+  platform: string,
+  electron = false,
+): TerminalBundleManifest['entries'] =>
   Object.freeze({
-    runtime: platform === 'win32' ? 'runtime/bun.exe' : 'runtime/bun',
+    runtime: electron
+      ? electronExecutablePath(platform)
+      : platform === 'win32'
+        ? 'runtime/bun.exe'
+        : 'runtime/bun',
     service: 'node_modules/@kite-ai/service/main.js',
     daemon: 'node_modules/@kite-ai/service/daemon-main.js',
     webManifest: 'web/manifest.json',
@@ -115,10 +167,23 @@ export const terminalHostEntrypoints = Object.freeze([
   'entrypoints/native-cli.js',
   'entrypoints/native-tui.js',
 ]);
+export const standaloneTerminalElectronLaunchers = Object.freeze([
+  'entrypoints/launch-standard-cli.sh',
+  'entrypoints/launch-standard-tui.sh',
+]);
+const nativeTerminalElectronLaunchers = Object.freeze([
+  'entrypoints/launch-native-cli.sh',
+  'entrypoints/launch-native-tui.sh',
+]);
 export const windowsTerminalFrontdoorFiles = Object.freeze([
   'windows-frontdoor/kite.exe',
   'windows-frontdoor/kite-tui.exe',
   'windows-frontdoor/terminal-verifier.exe',
+]);
+export const windowsNodeTerminalFrontdoorFiles = Object.freeze([
+  'windows-frontdoor/kite.exe',
+  'windows-frontdoor/kite-tui.exe',
+  `windows-frontdoor/${windowsNodeTerminalVerifier}`,
 ]);
 export const windowsTerminalRuntimeConfigFiles = Object.freeze([
   'runtime/windows-bunfig.toml',
@@ -174,12 +239,14 @@ export function parseTerminalBundleManifest(
   value: unknown,
   embedded = false,
 ): EmbeddedRuntimeManifest {
+  const electron = record(value) && Object.hasOwn(value, 'electronRuntime');
+  const versionPattern = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/;
   if (
     !closed(value, [
       'version',
       'apiMajor',
       'target',
-      'bunVersion',
+      ...(electron ? ['electronRuntime', 'electronDirectories'] : ['bunVersion']),
       'sqlite',
       'productVersion',
       'source',
@@ -194,10 +261,15 @@ export function parseTerminalBundleManifest(
     typeof value.target.arch !== 'string' ||
     !['darwin', 'linux', 'win32'].includes(value.target.platform) ||
     !['x64', 'arm64'].includes(value.target.arch) ||
-    typeof value.bunVersion !== 'string' ||
-    !/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/.test(value.bunVersion) ||
+    (electron
+      ? !closed(value.electronRuntime, ['version', 'nodeVersion']) ||
+        typeof value.electronRuntime.version !== 'string' ||
+        !versionPattern.test(value.electronRuntime.version) ||
+        typeof value.electronRuntime.nodeVersion !== 'string' ||
+        !versionPattern.test(value.electronRuntime.nodeVersion)
+      : typeof value.bunVersion !== 'string' || !versionPattern.test(value.bunVersion)) ||
     !closed(value.sqlite, ['driver', 'linkage', 'version', 'sourceId', 'manifestSha256']) ||
-    value.sqlite.driver !== 'bun:sqlite' ||
+    value.sqlite.driver !== (electron ? 'sqlite3' : 'bun:sqlite') ||
     typeof value.sqlite.manifestSha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(value.sqlite.manifestSha256) ||
     typeof value.productVersion !== 'string' ||
@@ -208,7 +280,8 @@ export function parseTerminalBundleManifest(
     typeof value.source.dirty !== 'boolean' ||
     !record(value.entries) ||
     !Array.isArray(value.files) ||
-    !Array.isArray(value.links)
+    !Array.isArray(value.links) ||
+    (electron && !Array.isArray(value.electronDirectories))
   )
     fail('terminal_manifest_invalid');
   let sqlite: TerminalBundleManifest['sqlite'];
@@ -216,7 +289,7 @@ export function parseTerminalBundleManifest(
     const { manifestSha256, ...identity } = value.sqlite;
     sqlite = Object.freeze({
       ...parseSqliteReleaseIdentity(identity),
-      driver: 'bun:sqlite',
+      driver: electron ? 'sqlite3' : 'bun:sqlite',
       manifestSha256: manifestSha256 as string,
     });
   } catch {
@@ -225,7 +298,16 @@ export function parseTerminalBundleManifest(
   const desktop = embedded && closed(value.entries, ['runtime', 'service']);
   const rawEntries = value.entries;
   let entries: EmbeddedRuntimeManifest['entries'];
-  if (!desktop) entries = terminalBundleEntries(value.target.platform);
+  if (!desktop) entries = terminalBundleEntries(value.target.platform, electron);
+  else if (
+    electron &&
+    ((value.target.platform === 'darwin' && value.target.arch === 'arm64') ||
+      (value.target.platform === 'win32' && value.target.arch === 'x64'))
+  )
+    entries = Object.freeze({
+      runtime: electronExecutablePath(value.target.platform),
+      service: desktopServiceEntrypoint,
+    });
   else if (value.target.platform === 'win32')
     entries =
       rawEntries.service === legacyWindowsDesktopRuntimeEntries.service
@@ -259,11 +341,16 @@ export function parseTerminalBundleManifest(
       fail('terminal_manifest_invalid');
     paths.add(item.path);
   }
+  // Only an embedded manifest can borrow Electron from its enclosing Native proof.
+  const externalElectron = electron && (desktop || (embedded && !paths.has(entries.runtime)));
   for (const item of value.links) {
     if (
       !closed(item, ['path', 'target']) ||
       !relativePath(item.path) ||
-      !item.path.startsWith('node_modules/') ||
+      !(
+        item.path.startsWith('node_modules/') ||
+        (electron && !externalElectron && item.path.startsWith('electron/'))
+      ) ||
       paths.has(item.path) ||
       typeof item.target !== 'string' ||
       !item.target ||
@@ -274,14 +361,50 @@ export function parseTerminalBundleManifest(
     )
       fail('terminal_manifest_invalid');
     const target = posix.normalize(posix.join(posix.dirname(item.path), item.target));
-    if (!relativePath(target) || !target.startsWith('node_modules/'))
-      fail('terminal_manifest_invalid');
+    const scope = item.path.startsWith('electron/') ? 'electron/' : 'node_modules/';
+    if (!relativePath(target) || !target.startsWith(scope)) fail('terminal_manifest_invalid');
     paths.add(item.path);
   }
-  if (Object.values(entries).some((path) => !files.some((item) => item.path === path)))
+  if (
+    Object.entries(entries).some(
+      ([key, path]) =>
+        !(key === 'runtime' && externalElectron) && !files.some((item) => item.path === path),
+    )
+  )
     fail('terminal_manifest_invalid');
-  if (!files.some((item) => item.path === entries.runtime && item.mode === 493))
+  if (
+    !externalElectron &&
+    !files.some((item) => item.path === entries.runtime && item.mode === 493)
+  )
     fail('terminal_manifest_invalid');
+  if (
+    electron &&
+    files.some(
+      (item) =>
+        item.path.startsWith('runtime/') ||
+        (externalElectron && (item.path === 'electron' || item.path.startsWith('electron/'))),
+    )
+  )
+    fail('terminal_manifest_invalid');
+  if (
+    electron &&
+    !externalElectron &&
+    !files.some((item) => item.path === 'electron/version' && item.mode === 420)
+  )
+    fail('terminal_manifest_invalid');
+  const electronDirectories = electron ? (value.electronDirectories as unknown[]) : [];
+  const empty = new Set<string>();
+  for (const directory of electronDirectories) {
+    if (
+      externalElectron ||
+      !relativePath(directory) ||
+      !directory.startsWith('electron/') ||
+      paths.has(directory) ||
+      empty.has(directory)
+    )
+      fail('terminal_manifest_invalid');
+    empty.add(directory);
+  }
   if (
     !desktop &&
     terminalHostEntrypoints.some(
@@ -290,16 +413,48 @@ export function parseTerminalBundleManifest(
   )
     fail('terminal_manifest_invalid');
   if (
+    electron &&
+    !desktop &&
+    value.target.platform !== 'win32' &&
+    (nativeTerminalElectronLaunchers.some(
+      (path) => !files.some((item) => item.path === path && item.mode === 493),
+    ) ||
+      standaloneTerminalElectronLaunchers.some((path) =>
+        externalElectron
+          ? paths.has(path)
+          : !files.some((item) => item.path === path && item.mode === 493),
+      ))
+  )
+    fail('terminal_manifest_invalid');
+  if (
     value.target.platform === 'win32' &&
     (value.target.arch !== 'x64' ||
       value.links.length !== 0 ||
       (!desktop &&
-        windowsTerminalFrontdoorFiles.some(
-          (path) => !files.some((item) => item.path === path && item.mode === 493),
+        !externalElectron &&
+        (electron ? windowsNodeTerminalFrontdoorFiles : windowsTerminalFrontdoorFiles).some(
+          (path) =>
+            !files.some(
+              (item) => item.path === path && item.mode === (path.endsWith('.exe') ? 493 : 420),
+            ),
         )) ||
-      windowsTerminalRuntimeConfigFiles.some(
-        (path) => !files.some((item) => item.path === path && item.mode === 420),
-      ))
+      (electron &&
+        files.some(
+          (item) =>
+            item.path.startsWith('windows-frontdoor/') &&
+            (externalElectron ||
+              !windowsNodeTerminalFrontdoorFiles.some((path) => path === item.path)),
+        )) ||
+      (electron &&
+        !externalElectron &&
+        !files.some(
+          (item) =>
+            item.path === `electron/${windowsBootstrapFfi}` && item.mode === 420 && item.size > 0,
+        )) ||
+      (!electron &&
+        windowsTerminalRuntimeConfigFiles.some(
+          (path) => !files.some((item) => item.path === path && item.mode === 420),
+        )))
   )
     fail('terminal_manifest_invalid');
   if (
@@ -316,7 +471,10 @@ export function parseTerminalBundleManifest(
     )
   )
     fail('terminal_manifest_invalid');
-  const engineRoot = sqliteEngineRoot(entries);
+  const electronRuntime = electron
+    ? Object.freeze({ ...(value.electronRuntime as ElectronRuntimeIdentity) })
+    : undefined;
+  const engineRoot = sqliteEngineRoot({ entries, electronRuntime });
   if (
     !['engine-selection.json', 'engine-manifest.json'].every((name) =>
       files.some((item) => item.path === `${engineRoot}/${name}` && item.mode === 420),
@@ -332,7 +490,9 @@ export function parseTerminalBundleManifest(
     version: 1,
     apiMajor: 1,
     target: Object.freeze({ ...value.target }),
-    bunVersion: value.bunVersion,
+    ...(electronRuntime
+      ? { electronRuntime, electronDirectories: Object.freeze([...empty]) }
+      : { bunVersion: value.bunVersion }),
     sqlite,
     productVersion: value.productVersion,
     source: Object.freeze({ ...value.source }),
@@ -427,12 +587,8 @@ export function verifyTerminalRuntimeBundle(
   removal?: WindowsInstallationRemoval,
   retainedFiles?: ReturnType<typeof retainWindowsTerminalRuntimeFiles>,
 ): VerifiedTerminalRuntimeBundle {
-  return terminalRuntimeBundleContent(
-    bundleRoot,
-    removal,
-    false,
-    retainedFiles,
-    false,
+  return withPhysicalRuntimeFiles(() =>
+    terminalRuntimeBundleContent(bundleRoot, removal, false, retainedFiles, false),
   ) as VerifiedTerminalRuntimeBundle;
 }
 export function verifyEmbeddedRuntimeBundle(
@@ -440,22 +596,22 @@ export function verifyEmbeddedRuntimeBundle(
   removal?: WindowsInstallationRemoval,
   retainedFiles?: ReturnType<typeof retainWindowsTerminalRuntimeFiles>,
 ) {
-  return terminalRuntimeBundleContent(bundleRoot, removal, false, retainedFiles, true);
+  return withPhysicalRuntimeFiles(() =>
+    terminalRuntimeBundleContent(bundleRoot, removal, false, retainedFiles, true),
+  );
 }
 /** Complete content/hash/inventory only. No ACL, native file pin or usage authority. */
 export function readTerminalRuntimeBundleContent(
   bundleRoot: string,
 ): VerifiedTerminalRuntimeBundle {
-  return terminalRuntimeBundleContent(
-    bundleRoot,
-    undefined,
-    true,
-    undefined,
-    false,
+  return withPhysicalRuntimeFiles(() =>
+    terminalRuntimeBundleContent(bundleRoot, undefined, true, undefined, false),
   ) as VerifiedTerminalRuntimeBundle;
 }
 export function readEmbeddedRuntimeBundleContent(bundleRoot: string) {
-  return terminalRuntimeBundleContent(bundleRoot, undefined, true, undefined, true);
+  return withPhysicalRuntimeFiles(() =>
+    terminalRuntimeBundleContent(bundleRoot, undefined, true, undefined, true),
+  );
 }
 function terminalRuntimeBundleContent(
   bundleRoot: string,
@@ -504,7 +660,7 @@ function terminalRuntimeBundleContent(
       expected = new Map(manifest.files.map((item) => [item.path, item]));
     const links = new Map(manifest.links.map((item) => [item.path, item]));
     const directories = new Set<string>(terminalEmptyAssetDirectories(manifest));
-    for (const path of [...expected.keys(), ...links.keys()]) {
+    for (const path of [...expected.keys(), ...links.keys(), ...directories]) {
       let parent = posix.dirname(path);
       while (parent !== '.') {
         directories.add(parent);
@@ -548,10 +704,8 @@ function terminalRuntimeBundleContent(
           if (!link || readlinkSync(absolute) !== link.target)
             fail('terminal_bundle_identity_mismatch');
           const target = resolve(dirname(absolute), link.target);
-          if (
-            !inside(join(root, 'node_modules'), target) ||
-            !inside(join(root, 'node_modules'), realpathSync(absolute))
-          )
+          const scope = join(root, path.startsWith('electron/') ? 'electron' : 'node_modules');
+          if (!inside(scope, target) || !inside(scope, realpathSync(absolute)))
             fail('terminal_bundle_link_invalid');
           actual.add(path);
         } else if (stat.isDirectory()) {
@@ -588,7 +742,14 @@ function terminalRuntimeBundleContent(
       [...expected.keys(), ...links.keys()].some((path) => !actual.has(path))
     )
       fail('terminal_bundle_identity_mismatch');
-    const engineRoot = join(root, sqliteEngineRoot(manifest.entries));
+    if (
+      manifest.electronRuntime &&
+      expected.has(manifest.entries.runtime) &&
+      readFileSync(join(root, 'electron/version'), 'utf8').trim() !==
+        manifest.electronRuntime.version
+    )
+      fail('terminal_target_mismatch');
+    const engineRoot = join(root, sqliteEngineRoot(manifest));
     const selection = JSON.parse(readFileSync(join(engineRoot, 'engine-selection.json'), 'utf8'));
     if (
       !closed(selection, ['version', 'manifestSha256']) ||
@@ -601,6 +762,7 @@ function terminalRuntimeBundleContent(
       manifestSha256: manifest.sqlite.manifestSha256,
     }).manifest;
     if (
+      engine.driver !== manifest.sqlite.driver ||
       engine.sqlite.version !== manifest.sqlite.version ||
       engine.sqlite.sourceId !== manifest.sqlite.sourceId ||
       ('linkage' in engine && engine.linkage === 'builtin' ? 'builtin' : 'dynamic') !==
@@ -657,6 +819,11 @@ export function verifyTerminalRuntimeProtection(
       realpathSync(actual.executable) !== join(bundle.root, bundle.manifest.entries.runtime)
     )
       fail('terminal_runtime_protection_mismatch');
+    if (
+      bundle.manifest.electronRuntime &&
+      canonicalPath(process.execPath) === canonicalPath(actual.executable)
+    )
+      assertRunningElectronRuntime(bundle.manifest.electronRuntime);
     return bundle.root;
   } catch (error) {
     if (error instanceof TerminalRuntimeAssetError) throw error;

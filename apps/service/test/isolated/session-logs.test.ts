@@ -27,7 +27,7 @@ async function failure(read: Promise<unknown> | (() => Promise<unknown>)) {
   throw Error('expected read refusal');
 }
 async function browserFor(client: ReturnType<typeof createClient>) {
-  const gateway = startDevelopmentWeb({ admittedClient: client });
+  const gateway = await startDevelopmentWeb({ admittedClient: client });
   const document = await fetch(gateway.endpoint);
   await document.body?.cancel();
   const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

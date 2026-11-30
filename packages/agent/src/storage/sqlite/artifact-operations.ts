@@ -1,7 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { and, eq, sql } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import {
   artifactPath,
   verifyPublishedArtifact,
@@ -21,6 +20,7 @@ import type { Store } from '../port';
 import { AgentError, type ArtifactReference, type ArtifactScope } from '../types';
 import { isHumanBoundReviewRequest } from './authorization-review';
 import type { SqliteOperations } from './operations';
+import { drizzle } from './queries';
 import { blobReferences, blobs } from './schema';
 
 type Register = Parameters<Store['registerArtifact']>[0];

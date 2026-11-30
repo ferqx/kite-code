@@ -18,7 +18,10 @@ import {
 } from '@kite-ai/service/sqlite-release-assets';
 import { signMacosTerminalCode } from '../../../scripts/release/macos-dmg/terminal-signing';
 import { runNativeRelease } from '../../../scripts/release/native';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
+import {
+  buildTerminalBundle,
+  installedElectronDist,
+} from '../../../scripts/release/terminal-bundle';
 import { runUnifiedRelease } from '../../../scripts/release/unified';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 import {
@@ -263,6 +266,7 @@ test(
         destination: join(output, 'candidate'),
         repositoryRoot,
         bunExecutable: runtime,
+        electronDist: installedElectronDist(repositoryRoot),
       });
       const result = await runUnifiedRelease(['smoke', '--directory', bundle.root]);
       expect(result).toEqual({

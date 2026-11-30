@@ -53,7 +53,7 @@ export interface NativePendingAttachmentData {
     references?: readonly { name: string; uri: string }[],
   ): void;
   proof(commandId: string): NativeAttachmentProof | undefined;
-  consume(record: NativeCallerRecord): void;
+  consume(record: NativeCallerRecord, withdrawn?: boolean): void;
   recoveryItems(commandId: string): NativePendingAttachment[] | undefined;
   recover(record: NativeCallerRecord, items: readonly StoredPendingAttachment[]): void;
   recoveryFailed(record: NativeCallerRecord, error: string): void;
@@ -555,14 +555,14 @@ export function createPendingAttachments(
           : {}),
       };
     },
-    consume(record) {
+    consume(record, withdrawn) {
       if (!exists() || !['accepted', 'applied', 'rejected'].includes(record.phase)) return;
       const binding = database()
         .prepare('SELECT * FROM pending_attachment_commands WHERE command_id=?')
         .get(record.intent.request.commandId);
       if (!binding) return;
       const boundState = bindingState(binding.entries);
-      if (record.phase === 'rejected') {
+      if (record.phase === 'rejected' && !withdrawn) {
         // This marker shares the receipt transaction. A crash before Artifact reads
         // must leave the cold renderer blocked with a reachable read-only retry.
         if (boundState.consumed && boundState.items.length)
@@ -575,7 +575,7 @@ export function createPendingAttachments(
         return;
       }
       if (boundState.consumed) {
-        if (record.phase === 'applied')
+        if (record.phase === 'applied' || withdrawn)
           updateRecovery(record, {
             phase: 'not_needed',
             sessionId: record.intent.scope.sessionId,
@@ -613,7 +613,7 @@ export function createPendingAttachments(
             ...boundState,
             items: consumed,
             consumed: true,
-            ...(record.phase === 'applied' || !consumed.length
+            ...(record.phase === 'applied' || withdrawn || !consumed.length
               ? {
                   recovery: {
                     phase: 'not_needed',

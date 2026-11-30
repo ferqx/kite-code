@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createServiceLifecycleClient, type ServiceLifecycle } from '@kite-ai/client';
 import type {
@@ -154,12 +155,12 @@ async function launch(
       {
         detached: operation === 'start',
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: {
+        env: runtimeEnvironment(artifact.executable, {
           PATH: process.env.PATH ?? '',
           LANG: 'C.UTF-8',
           HOME: home,
           ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
-        },
+        }),
       },
     );
   } catch (error) {

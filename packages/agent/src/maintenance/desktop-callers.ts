@@ -1,6 +1,6 @@
-import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../json';
+import type { Database } from '../storage/sqlite/driver';
 import type { Json } from '../storage/types';
 import { verifyCallerIntentRecords } from './caller-intents';
 import { MaintenanceError } from './types';
@@ -12,6 +12,7 @@ export function verifyDesktopCallerRows(
   db: Database,
   allowRunEffort = false,
   allowExtension = false,
+  currentDesktop = false,
 ): void {
   let bytes = 0;
   const records: unknown[] = [];
@@ -25,13 +26,13 @@ export function verifyDesktopCallerRows(
         typeof row.command_id !== 'string' ||
         typeof row.state !== 'string' ||
         Buffer.from(row.state).toString('hex').toUpperCase() !== row.state_hex ||
-        records.length >= 128
+        (!currentDesktop && records.length >= 128)
       )
         throw Error();
       bytes += Buffer.byteLength(row.state);
-      if (bytes > 16 * 1024 * 1024) throw Error();
+      if (!currentDesktop && bytes > 16 * 1024 * 1024) throw Error();
       const record = JSON.parse(row.state);
-      verifyCallerIntentRecords([record], false, allowRunEffort, allowExtension);
+      verifyCallerIntentRecords([record], false, allowRunEffort, allowExtension, currentDesktop);
       const intent = record.intent as {
         request: Record<string, Json>;
         bodyDigest: string;
@@ -46,9 +47,9 @@ export function verifyDesktopCallerRows(
         intent.requestDigest !== digest(request)
       )
         throw Error();
-      records.push(record);
+      if (!currentDesktop) records.push(record);
     }
-    verifyCallerIntentRecords(records, false, allowRunEffort, allowExtension);
+    if (!currentDesktop) verifyCallerIntentRecords(records, false, allowRunEffort, allowExtension);
   } catch {
     throw new MaintenanceError('backup_ui_invalid');
   }

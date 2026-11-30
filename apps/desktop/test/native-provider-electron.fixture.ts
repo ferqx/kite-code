@@ -1,11 +1,11 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EffectiveConfiguration, ModelConfiguration } from '@kite-ai/agent/config';
 import type { Page } from 'playwright';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type {
   NativeCallerMetadata,
   NativeProviderSubmission,
@@ -45,13 +45,21 @@ async function openConnectionModels(page: import('playwright').Page, label: stri
   if ((await catalog.getAttribute('aria-expanded')) !== 'true') await catalog.click();
 }
 
-/** Exercise the retained default-settings IPC contract without restoring a removed product control. */
+/** Change the global default through the user configuration and reopen its readers. */
 async function setDefaultModel(root: Page, page: Page, modelId: string, label: string) {
   await openConnectionModels(page, label);
   await page
     .getByRole('dialog', { name: `${label} 的模型管理`, exact: true })
     .locator('.settings-model-options[aria-busy="false"]')
     .waitFor();
+  await closeNativeSettingsPage(app!);
+  const config = readConfiguration();
+  const model = config.models?.find((value) => value.id === modelId);
+  assert.ok(model && model.enabled !== false);
+  const nextPath = `${configPath}.next`;
+  writeFileSync(nextPath, JSON.stringify({ ...config, modelId }), { mode: 0o600, flag: 'wx' });
+  renameSync(nextPath, configPath);
+  page = await openNativeSettingsPage(app!, root);
   await root.evaluate(
     async ({ modelId, storeId }) => {
       const state = (await window.kiteNative!.request({
@@ -70,40 +78,13 @@ async function setDefaultModel(root: Page, page: Page, modelId: string, label: s
         facts.kind !== 'settings.models' ||
         facts.storeId !== storeId ||
         facts.scope !== 'user' ||
-        !facts.canWrite ||
+        facts.defaultModelId !== modelId ||
         !facts.models.some((model) => model.id === modelId && model.enabled && model.configured)
       )
         throw Error('fixture_default_observation_unavailable');
-      const result = await window.kiteNative!.request({
-        method: 'settings.models.default',
-        generation: state.generation,
-        observationId: facts.observationId,
-        modelId,
-      });
-      if (
-        !result ||
-        !('kind' in result) ||
-        !('phase' in result) ||
-        result.kind !== 'settings.models.submission' ||
-        result.phase !== 'applied' ||
-        result.storeId !== storeId ||
-        result.operation.kind !== 'default' ||
-        result.operation.modelId !== modelId
-      )
-        throw Error('fixture_default_not_applied');
     },
     { modelId, storeId },
   );
-  // Direct fixture IPC has no component onSaved callback; reopening owns fresh UI observations.
-  await closeNativeSettingsPage(app!);
-  page = await openNativeSettingsPage(app!, root);
-  await page.getByRole('button', { name: '常规', exact: true }).click();
-  const model = readConfiguration().models?.find((value) => value.id === modelId);
-  assert.ok(model);
-  const defaultRow = page.locator('.settings-row').filter({
-    has: page.getByText('当前默认模型', { exact: true }),
-  });
-  await defaultRow.getByText(`${label} · ${model.model ?? model.id}`, { exact: true }).waitFor();
   assert.equal(readConfiguration().modelId, modelId);
   await page.getByRole('button', { name: '提供商与模型', exact: true }).click();
   await openConnectionModels(page, label);
@@ -119,13 +100,9 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [candidate, home, control, storeId, configPath] = process.argv.slice(2) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [candidate, home, control, storeId, configPath, electron, serviceEntry] = process.argv.slice(
+  2,
+) as [string, string, string, string, string, string, string];
 const readConfiguration = (): EffectiveConfiguration =>
   JSON.parse(readFileSync(configPath, 'utf8'));
 const started = Date.now();
@@ -140,7 +117,7 @@ const pids: number[] = [],
 const counts: PhysicalRequest[][] = [];
 async function launch() {
   app = await _electron.launch({
-    executablePath: join(candidate!, 'electron/Electron.app/Contents/MacOS/Electron'),
+    executablePath: electron,
     args: [join(candidate!, 'app'), `--user-data-dir=${join(home!, 'electron-data')}`],
     cwd: home,
     env: {
@@ -155,18 +132,9 @@ async function launch() {
   page.setDefaultTimeout(15000);
   await page.getByRole('button', { name: 'Provider A', exact: true }).waitFor();
   await openSessionTools(page);
-  childPid = Number(
-    String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-      .trim()
-      .split('\n')
-      .map((x) => x.trim().split(/\s+/))
-      .find(
-        (x) =>
-          Number(x[1]) === app!.process().pid &&
-          x.slice(2).join(' ') === join(candidate!, 'terminal/runtime/bun'),
-      )?.[0],
-  );
-  assert.ok(childPid);
+  const children = nativeServicePids(app.process().pid!, electron, serviceEntry);
+  assert.equal(children.length, 1);
+  childPid = children[0]!;
   pids.push(childPid!);
   stage('owned_service', { electronPid: app.process().pid, childPid });
   await app.evaluate(() => {
@@ -548,6 +516,16 @@ try {
   assert.equal((unbound as { selectedModelId?: string }).selectedModelId, undefined);
   await choose('openai');
   await send('NATIVE_openai_newsession');
+  const newSession = runs.at(-1)!;
+  await until(
+    state,
+    (value) =>
+      value.selection?.session.id === newSession.sessionId &&
+      value.selection.session.title === 'Providers',
+    'original first-input session did not receive its model title',
+  );
+  await page.locator('.session-header').getByText('Providers', { exact: true }).waitFor();
+  stage('original_session_named', { sessionId: newSession.sessionId, runId: newSession.id });
   await select('a');
   // Drop exactly the first completed physical save response; never replace its Service result.
   settingsUi = await openNativeSettingsPage(app!, page);
@@ -700,12 +678,11 @@ try {
     try {
       const configuration = readConfiguration();
       const refs = configuration.models!.flatMap((m) => (m.credentialRef ? [m.credentialRef] : []));
-      await app
-        .windows()[0]!
-        .evaluate(
-          async () =>
-            await window.kiteNative!.request({ method: 'settings.providers.read', generation: 1 }),
-        );
+      const root = await nativeRootPage(app, 3000);
+      await root.evaluate(
+        async () =>
+          await window.kiteNative!.request({ method: 'settings.providers.read', generation: 1 }),
+      );
       await app.evaluate(
         async (_, { refs, storeId }) => {
           const t = (globalThis as ProviderFixtureGlobal).ownedTransport;
@@ -733,7 +710,9 @@ try {
     try {
       console.error(
         'provider_actual_failure',
-        JSON.stringify({ visible: await app.windows()[0]!.locator('body').innerText() }),
+        JSON.stringify({
+          visible: await (await nativeRootPage(app, 3000)).locator('body').innerText(),
+        }),
       );
     } catch {}
   throw error;

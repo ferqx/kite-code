@@ -1,14 +1,14 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'actual two Electron Main lifetimes retain complete original answer and reconcile only its command GET',
   async () => {
@@ -39,49 +39,71 @@ test.skipIf(process.platform !== 'darwin')(
         resolve(import.meta.dir, '../../../../node_modules'),
         join(root, 'node_modules'),
       );
-      const source = join(root, 'service.ts');
+      const repository = resolve(import.meta.dir, '../../../..');
+      const electron = developmentElectronExecutable(repository);
+      const serviceGeneration = await buildDevelopmentService(repository, root, electron);
+      const serviceDirectory = join(root, 'services', serviceGeneration.id);
+      const source = join(serviceDirectory, 'answer-journal-fixture.ts');
       writeFileSync(
         source,
-        readFileSync(
-          resolve(import.meta.dir, '../answer-journal-child.fixture.ts'),
-          'utf8',
-        ).replace("'LEDGER_PATH'", JSON.stringify(join(root, 'ledger'))),
+        readFileSync(resolve(import.meta.dir, '../answer-journal-child.fixture.ts'), 'utf8')
+          .replace("'LEDGER_PATH'", JSON.stringify(join(root, 'ledger')))
+          .replace("'@kite-ai/service/main'", "'./service.js'"),
       );
       const service = await Bun.build({
         entrypoints: [source],
-        target: 'bun',
+        target: 'node',
         format: 'esm',
         packages: 'external',
-        outdir: root,
-        naming: 'service.js',
+        external: ['./service.js'],
+        outdir: serviceDirectory,
+        naming: 'answer-journal-fixture.js',
       });
       if (!service.success)
         throw new AggregateError(service.logs, 'answer_journal_service_build_failed');
-      const serviceEntrypoint = join(root, 'service.js'),
-        bunExecutable = realpathSync(process.execPath),
+      const serviceEntrypoint = join(serviceDirectory, 'answer-journal-main.js'),
         outdir = join(root, 'app');
+      // Load the shared generation and its verified workspace resolver before the extension fixture.
+      writeFileSync(
+        serviceEntrypoint,
+        "await import('./main.js');\nawait import('./answer-journal-fixture.js');\n",
+      );
       const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
       await buildNativeDesktop(
         {
           serviceEntrypoint,
-          bunExecutable,
+          bunExecutable: electron,
           serviceSha256: hash(serviceEntrypoint),
-          bunSha256: hash(bunExecutable),
+          bunSha256: hash(electron),
           buildId: 'answer-journal-fixture',
           apiMajor: 1,
           requiredCapabilities: ['sessions', 'history', 'commands', 'interactions'],
           profile,
         },
         outdir,
-        { testDiagnostics: true },
+        { testDiagnostics: true, nodeService: true },
       );
+      directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
       const fixture = join(root, 'driver.ts');
       writeFileSync(
         fixture,
         readFileSync(resolve(import.meta.dir, '../answer-journal-electron.fixture.ts'), 'utf8')
           .replace(
+            "'./native-root-page.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
+          )
+          .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
           )
           .replace(
             "import { _electron } from 'playwright';",
@@ -105,7 +127,8 @@ test.skipIf(process.platform !== 'darwin')(
           outdir,
           root,
           storeId,
-          require('electron') as string,
+          electron,
+          serviceEntrypoint,
         ],
         { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' } },
       );

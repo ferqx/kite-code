@@ -2,6 +2,8 @@
 export const serviceBundledDependencies: readonly string[] = Object.freeze([
   '@modelcontextprotocol/sdk',
   'hono',
+  '@hono/node-server',
+  'smol-toml',
   'zod',
   'quickjs-emscripten-core',
   '@jitl/quickjs-wasmfile-release-sync',

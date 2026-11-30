@@ -10,23 +10,25 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import type { ProfileBackup, ProfileRestoreJournal } from '@kite-ai/agent/maintenance';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
+import { withStoppedNativeStore } from '../../../apps/desktop/test/native-stopped-store.fixture';
 import { acquireProfileAccess } from '../../../packages/agent/src/platform/profile';
 import {
   installNativeBundle,
   uninstallNativeBundle,
 } from '../../../scripts/release/native-install';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
+import {
+  buildTerminalBundle,
+  installedElectronDist,
+} from '../../../scripts/release/terminal-bundle';
 import { privateDirectory } from '../../fixtures/test-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
@@ -42,6 +44,7 @@ test.skipIf(process.platform !== 'darwin')(
       dataRoot: join(home, '.kite-code/unified-agent'),
       profile: 'default',
     });
+    const restorePhase = 'old_directory_moved';
     let holder: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined,
       driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined,
       holderOutput: Promise<string> | undefined,
@@ -225,9 +228,11 @@ test.skipIf(process.platform !== 'darwin')(
       },
     });
     try {
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') }),
-        req = createRequire(join(repositoryRoot, 'apps/desktop/package.json')),
-        electronDist = resolve(dirname(dirname(req('electron') as string)), '../..'),
+      const electronDist = installedElectronDist(repositoryRoot),
+        terminal = await buildTerminalBundle({
+          destination: join(root, 'terminal-build'),
+          electronDist,
+        }),
         built = await buildNativeCandidate({
           terminalRoot: terminal.root,
           electronDist,
@@ -245,11 +250,6 @@ test.skipIf(process.platform !== 'darwin')(
         acquireArtifactAccess({ root: candidate.root, mode: 'shared' }),
         acquireArtifactAccess({ root: candidate.terminal.root, mode: 'shared' }),
       );
-      const engine = {
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
-      };
-      initializeSqliteEngine(engine);
       installedCLI = join(prefix, 'bin/kite');
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       try {
@@ -305,85 +305,74 @@ test.skipIf(process.platform !== 'darwin')(
 
       // Only the fault publisher uses the existing internal source observation seam.
       // Actual Main/Service and installed backup/status/reconcile bytes are never patched.
-      const holderEntry = join(root, 'restore-holder.ts');
+      const holderDirectory = join(root, 'holder');
+      privateDirectory(holderDirectory);
+      const holderEntry = join(holderDirectory, 'restore-holder.ts');
+      const agent = join(candidate.terminal.root, 'node_modules/@kite-ai/agent');
+      symlinkSync(join(agent, 'storage'), join(root, 'storage'));
+      symlinkSync(join(candidate.terminal.root, 'node_modules'), join(root, 'node_modules'));
+      symlinkSync(join(agent, 'node_modules'), join(holderDirectory, 'node_modules'));
       writeFileSync(
         holderEntry,
-        `import { initializeSqliteEngine } from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/sqlite-engine.ts'))};\n` +
-          `import { runProfileRestore } from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/maintenance/restore.ts'))};\n` +
-          `initializeSqliteEngine(${JSON.stringify(engine)});\n` +
-          `await runProfileRestore(${JSON.stringify({ profile: { dataRoot: profile.dataRoot, profile: profile.profile }, expectedStoreId: originalStoreId, backup, intent: 'replace_with_selected_backup' })}, async point => { if (point === 'old_directory_moved') { console.log(point); await new Promise(() => setInterval(() => {}, 1000)); } });\n`,
+        `import { runProfileRestore } from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/maintenance/restore.ts'))};\n` +
+          `import { initializeSqliteEngine } from ${JSON.stringify(join(repositoryRoot, 'packages/agent/src/sqlite-engine.ts'))};\n` +
+          `initializeSqliteEngine(${JSON.stringify({ root: join(agent, 'storage/node-engine'), manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256 })});\n` +
+          `await runProfileRestore(${JSON.stringify({ profile: { dataRoot: profile.dataRoot, profile: profile.profile }, expectedStoreId: originalStoreId, backup, intent: 'replace_with_selected_backup' })}, async point => { if (point === ${JSON.stringify(restorePhase)}) { console.log(point); await new Promise(() => setInterval(() => {}, 1000)); } });\n`,
       );
-      holder = Bun.spawn([join(candidate.terminal.root, 'runtime/bun'), holderEntry], {
-        cwd: home,
-        env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
+      const holderBuild = await Bun.build({
+        entrypoints: [holderEntry],
+        target: 'node',
+        external: ['koffi', 'bun:ffi', 'bun:sqlite'],
+        outdir: holderDirectory,
+        naming: '[name].mjs',
       });
-      holderError = new Response(holder.stderr).text();
-      const reader = holder.stdout.getReader(),
-        timer = setTimeout(() => holder!.kill('SIGKILL'), 15000);
-      try {
-        expect(new TextDecoder().decode((await reader.read()).value)).toContain(
-          'old_directory_moved',
-        );
-      } finally {
-        clearTimeout(timer);
-        reader.releaseLock();
-      }
-      holderOutput = (async () => {
-        const remainder = holder!.stdout.getReader();
-        try {
-          while (!(await remainder.read()).done) {
-            // The phase line was consumed above; drain the same owned pipe through EOF.
-          }
-          return 'old_directory_moved';
-        } finally {
-          remainder.releaseLock();
-        }
-      })();
-      const status = await maintenance(['status', ...profileArguments]);
-      journal = status.restore;
-      preservedDirectory = join(profile.dataRoot, journal!.journal.preservedName);
-      expect(existsSync(profile.profilePath)).toBe(false);
+      if (!holderBuild.success) throw new AggregateError(holderBuild.logs, 'restore_holder_build');
+      const executable = join(candidate.root, candidate.manifest.entries.electron);
       prepareNextRestore = async () => {
-        holder = Bun.spawn([join(candidate.terminal.root, 'runtime/bun'), holderEntry], {
-          cwd: home,
-          env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
-          stdin: 'ignore',
-          stdout: 'pipe',
-          stderr: 'pipe',
-        });
-        holderError = new Response(holder.stderr).text();
-        const reader = holder.stdout.getReader(),
-          timer = setTimeout(() => holder!.kill('SIGKILL'), 15000);
+        const child = Bun.spawn(
+          [executable, '--no-global-search-paths', join(holderDirectory, 'restore-holder.mjs')],
+          {
+            cwd: home,
+            env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ELECTRON_RUN_AS_NODE: '1' },
+            stdin: 'ignore',
+            stdout: 'pipe',
+            stderr: 'pipe',
+          },
+        );
+        holder = child;
+        const stderr = new Response(child.stderr).text();
+        holderError = stderr;
+        const { promise: moved, resolve: signalMoved } = Promise.withResolvers<void>();
+        holderOutput = (async () => {
+          const decoder = new TextDecoder();
+          let output = '';
+          for await (const chunk of child.stdout) {
+            output += decoder.decode(chunk, { stream: true });
+            if (output.split('\n').includes(restorePhase)) signalMoved();
+          }
+          return output + decoder.decode();
+        })();
+        const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
         try {
-          expect(new TextDecoder().decode((await reader.read()).value)).toContain(
-            'old_directory_moved',
-          );
+          await Promise.race([
+            moved,
+            holderOutput.then(async (output) => {
+              throw Error('restore_holder_exited_before_move', {
+                cause: { output, stderr: await stderr, exit: await child.exited },
+              });
+            }),
+          ]);
         } finally {
           clearTimeout(timer);
-          reader.releaseLock();
         }
-        holderOutput = (async () => {
-          const remainder = holder!.stdout.getReader();
-          try {
-            while (!(await remainder.read()).done) {
-              // The phase line was consumed above; drain the same owned pipe through EOF.
-            }
-            return 'old_directory_moved';
-          } finally {
-            remainder.releaseLock();
-          }
-        })();
         const status = await maintenance(['status', ...profileArguments]);
         journal = status.restore;
         preservedDirectory = join(profile.dataRoot, journal!.journal.preservedName);
         expect(existsSync(profile.profilePath)).toBe(false);
       };
+      await prepareNextRestore();
       const other = await openSqliteStore({ dataRoot: profile.dataRoot, profile: 'other' });
       await other.close();
-      symlinkSync(join(candidate.terminal.root, 'node_modules'), join(root, 'node_modules'));
       const driverBuild = await Bun.build({
         entrypoints: [
           join(repositoryRoot, 'tests/fixtures/unified-agent/native-restore-electron.ts'),
@@ -404,6 +393,8 @@ test.skipIf(process.platform !== 'darwin')(
           control.url.href,
           originalStoreId,
           join(repositoryRoot, 'apps/desktop/package.json'),
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -429,18 +420,20 @@ test.skipIf(process.platform !== 'darwin')(
       expect(identity()).toEqual(lockIdentity);
       expect(readFileSync(join(preservedDirectory, 'core.db'))).toEqual(preservedCore);
       expect(readFileSync(join(profile.profilePath, 'config.jsonc'), 'utf8')).toBe(config);
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
+      await withStoppedNativeStore(profile, async (copy) => {
+        const cold = await openSqliteStore({
+          dataRoot: copy.dataRoot,
+          profile: copy.profile,
+          mode: 'readonly',
+        });
+        try {
+          expect((await cold.getMetadata()).storeId).toBe(journal!.journal.newStoreId);
+          expect((await cold.getSession('s'))!.title).toBe('Original backup session');
+          expect(await cold.getCommand('rename-after-backup')).toBeNull();
+        } finally {
+          await cold.close();
+        }
       });
-      try {
-        expect((await cold.getMetadata()).storeId).toBe(journal!.journal.newStoreId);
-        expect((await cold.getSession('s'))!.title).toBe('Original backup session');
-        expect(await cold.getCommand('rename-after-backup')).toBeNull();
-      } finally {
-        await cold.close();
-      }
       const use = acquireProfileAccess(
         { dataRoot: profile.dataRoot, profile: profile.profile },
         'exclusive',

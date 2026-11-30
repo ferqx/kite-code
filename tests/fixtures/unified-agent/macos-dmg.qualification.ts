@@ -21,7 +21,10 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import {
+  nativeServiceExecutable,
+  verifyNativeRuntimeBundle,
+} from '@kite-ai/service/native-runtime-assets';
 import { userConfigurationPath } from '../../../apps/service/src/user-configuration-path';
 import { temporarySocketDirectory } from '../test-filesystem';
 
@@ -274,8 +277,9 @@ async function runQualification(args: string[]) {
     const entries = bundle.terminal.manifest.entries;
     if (phase !== 'previous') {
       checkDesktopPayload(app);
+      assert(bundle.terminal.manifest.electronRuntime);
       assert.deepEqual(entries, {
-        runtime: 'runtime/bun',
+        runtime: bundle.manifest.entries.electron,
         service: 'code/@kite-ai/service/main.js',
       });
     }
@@ -286,7 +290,8 @@ async function runQualification(args: string[]) {
       source: bundle.terminal.manifest.source,
       mainSha256: main.sha256,
       entries,
-      runtime: join(bundle.terminal.root, entries.runtime),
+      runtime: nativeServiceExecutable(bundle).executable,
+      serviceEntry: join(bundle.terminal.root, entries.service),
       mainExecutable: join(bundle.root, bundle.manifest.entries.electron),
       rendererUrl: pathToFileURL(join(bundle.root, bundle.manifest.entries.html)).href,
     };
@@ -443,6 +448,7 @@ async function runQualification(args: string[]) {
             executable,
             mainExecutable: candidate.mainExecutable,
             runtime: candidate.runtime,
+            serviceEntry: candidate.serviceEntry,
             rendererUrl: candidate.rendererUrl,
             home,
             storeId,

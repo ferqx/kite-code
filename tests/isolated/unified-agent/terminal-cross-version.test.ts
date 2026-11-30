@@ -29,6 +29,7 @@ import {
 } from '../../../scripts/release/terminal-archive';
 import {
   buildTerminalBundle,
+  installedElectronDist,
   installTerminalBundle,
   rollbackTerminalBundle,
   uninstallTerminalBundle,
@@ -65,10 +66,21 @@ interface Snapshot {
   outputs: ModelOutputSnapshot[];
   titleOutputs: ModelOutputSnapshot[];
 }
-async function execute(argv: string[], cwd: string, home: string, timeoutMs = 30000) {
+async function execute(
+  argv: string[],
+  cwd: string,
+  home: string,
+  timeoutMs = 30000,
+  electron = false,
+) {
   const child = Bun.spawn(argv, {
     cwd,
-    env: { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' },
+    env: {
+      PATH: '/usr/bin:/bin',
+      HOME: home,
+      LANG: 'C.UTF-8',
+      ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -127,6 +139,7 @@ test('real Terminal code upgrade and cold rollback preserve new data and continu
       destination: join(root, 'current-output'),
       repositoryRoot,
       bunExecutable: process.execPath,
+      electronDist: installedElectronDist(repositoryRoot),
     });
     expect(current.manifest.source.commit).toBe(currentHead);
     expect(currentHead).not.toBe(CURRENT_SCHEMA_TERMINAL_PREDECESSOR_COMMIT);
@@ -168,13 +181,13 @@ test('real Terminal code upgrade and cold rollback preserve new data and continu
       entrypoints: [
         resolve(repositoryRoot, 'tests/fixtures/unified-agent/terminal-cross-version-read.ts'),
       ],
-      target: 'bun',
+      target: 'node',
       packages: 'external',
       outdir: join(root, 'reader'),
-      naming: 'read.js',
+      naming: 'read.mjs',
     });
     expect(compiled.success).toBe(true);
-    const readerHash = hash(readFileSync(join(root, 'reader/read.js')));
+    const readerHash = hash(readFileSync(join(root, 'reader/read.mjs')));
     const text = (value: unknown): string =>
       typeof value === 'string'
         ? value
@@ -269,7 +282,7 @@ test('real Terminal code upgrade and cold rollback preserve new data and continu
         await execute(
           [
             runtime,
-            join(root, 'reader/read.js'),
+            join(root, 'reader/read.mjs'),
             profile.dataRoot,
             socket,
             sessionId,
@@ -278,6 +291,8 @@ test('real Terminal code upgrade and cold rollback preserve new data and continu
           ],
           workspace,
           home,
+          undefined,
+          Boolean(candidate.manifest.electronRuntime),
         ),
       ) as Snapshot;
       expect(result.server.buildId).toBe(candidate.buildId);

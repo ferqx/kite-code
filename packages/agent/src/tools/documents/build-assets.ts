@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { desktopModulePlugin } from '../../../scripts/desktop-bundling';
 import officeSkills from '../../skills/office-manifest.json';
@@ -11,7 +11,7 @@ mkdirSync(destination, { recursive: true });
 const result = await Bun.build({
   entrypoints: [resolve(import.meta.dir, 'pdf-worker.ts')],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
   packages: 'bundle',
   external: ['pdfjs-dist'],
   define: desktop ? { __KITE_DESKTOP_ASSETS__: 'true' } : {},
@@ -29,7 +29,7 @@ writeFileSync(
 const helper = await Bun.build({
   entrypoints: [resolve(import.meta.dir, 'kite-documents.ts')],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
   packages: 'bundle',
   define: desktop ? { __KITE_DESKTOP_ASSETS__: 'true' } : {},
   naming: 'kite-documents.js',
@@ -62,3 +62,53 @@ for (const file of skillFiles) {
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, bytes);
 }
+
+const validator = await Bun.build({
+  entrypoints: [resolve(skillsDestination, 'xlsx/verify-sum.ts')],
+  outdir: destination,
+  target: 'node',
+  naming: 'verify-sum.js',
+});
+if (!validator.success) throw Error('documents_validator_build_failed');
+const launcher = resolve(
+  destination,
+  process.platform === 'win32' ? 'node-launcher.exe' : 'node-launcher',
+);
+if (process.platform === 'win32') {
+  // The Shell asset build compiles both binaries from this crate before preparing documents.
+  copyFileSync(
+    resolve(
+      import.meta.dir,
+      '../../../../../native/windows-sandbox-runner/target/release/kite-documents-node.exe',
+    ),
+    launcher,
+  );
+} else {
+  writeFileSync(
+    launcher,
+    `#!/bin/sh
+set -eu
+[ "$#" -ge 2 ] && [ "$1" = --no-install ] || exit 2
+shift
+case "$1" in
+  "$KITE_DOCUMENTS_HELPER") script=$1 ;;
+  "\${KITE_OFFICE_SKILLS_DIR:-}/xlsx/verify-sum.ts") script="\${0%/*}/verify-sum.js" ;;
+  *) exit 2 ;;
+esac
+shift
+unset NODE_PATH NODE_OPTIONS BUN_OPTIONS
+export ELECTRON_RUN_AS_NODE=1
+exec "$KITE_DOCUMENTS_NODE" --no-global-search-paths "$script" "$@"
+`,
+    { mode: 0o755 },
+  );
+  chmodSync(launcher, 0o755);
+}
+for (const [name, file] of [
+  ['node-launcher', launcher],
+  ['verify-sum', resolve(destination, 'verify-sum.js')],
+] as const)
+  writeFileSync(
+    resolve(destination, `${name}.sha256`),
+    createHash('sha256').update(readFileSync(file)).digest('hex') + '\n',
+  );

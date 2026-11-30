@@ -12,6 +12,8 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 ## 当前新图与Windows资格
 
+新版 Terminal 和 Native 由 Electron Node 配套 Service 启动 Runner V7 并监督所属 Job。Bun 用于构建和测试。本节迁移前的 Windows 实测保留其原 Service、原生后端和权限范围。新版 Node 下的原生派发、取消、关闭与安装资格待 Windows x64 原机验证。 [当前发布资格](release-control.md#平台与完成约束)
+
 Windows Git Shell 在 Auto 下由实际 Shell Job 审核默认工作区范围的调用。普通风险直接执行，高风险等待人工决定，严重风险拒绝。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装解释器和普通用户令牌仍须满足其独立授权。受限准备失败不回退到原装执行，打开设置不运行 Bash。
 
 2026-11-28，Windows x64 的真实 Service／SQLite 以受控审核器验证 `date +%A` 只审核一次、零人工审批、实际输出星期、退出 0 并确认清理。带重定向的日期命令判为高风险，等待原卡期间文件没有变化，拒绝后仍无写入。严重风险零卡并拒绝，原装进程批准、任务取消及冷读也经过同一夹具。[原装 Git Shell 回归](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)
@@ -82,7 +84,7 @@ Job 只有在 READY 核验与 GO 写入确认后进入 running。失败准入仍
 
 2026-11-02 已按用户确认的无账户 unelevated 边界，将原协议6 runner 接入普通 Job 和默认 Git Bash。工作区范围沿原 WRITE_RESTRICTED 令牌及 capability ACL 限制写入；读取沿宿主 ACL，离线范围提供代理及常用包管理器的环境提示，不承诺系统级断网或禁止读取路径。Full 明确绕过沙箱；准确批准的完整文件范围与网络范围分别传递，不能由联网批准隐式扩大文件权限。没有新增账户、WFP 规则或设置入口。
 
-当前执行宿主为 Windows x64 的 Bun Service；正式 Terminal／Native 客户端使用该宿主。Node 嵌入不宣告这一依赖 Bun FFI 的 Shell 能力，避免先提供定义再在派发时失败。工作区加联网范围仍保持受限令牌；依赖系统 Schannel 的工具可能保留该令牌的兼容性限制，不能自动升为完整文件范围。
+配套 Service 通过固定的 Node 原生绑定调用 Win32。PowerShell、Git Bash、Git Worktree 和文档 helper 继续使用 Runner V7 与所属 Job。工作区加联网范围仍使用受限令牌，依赖系统 Schannel 的工具受该令牌的兼容性约束。 [Node 原生绑定](../../packages/agent/src/platform/native-ffi.ts)
 
 统一环境路径、后台隐藏窗口、可取消的工作区准备及未完成权限传播恢复归 [Shell owner](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)。PowerShell 与 Git Bash 的已核实只读调用使用现有 Runner V7 的 `read_only`，不加入可写工作区 capability。Git 查询还以原 Job 的活动进程上限阻止第三个进程。可写准备取消不能把部分继承标为完成，也不能忽略本次临时 ACL 撤销失败。已有业务进程继续核原完整 Job。
 
@@ -373,6 +375,6 @@ config、prompt、pager、optional locks 与 fsmonitor；该分类不跳过 mode
 
 ## Git Worktree worker 的新增范围
 
-`builtin.shell/git.worktree@1` 沿 `shell.command@1` 运行固定 Bun worker。启动前核对 Bun/Git/worker/config/空 hooks 及摘要，使用 `--no-env-file --config=<absolute>` 和独立环境。仅准确固定的 list 为只读。Full 保留该 worker 的原申请，network 固定 none。Windows Git Bash 与 PowerShell 都使用所属 Native Job。PowerShell 仅转换匹配原操作身份的 worker 命令，审批和历史仍使用原调用身份。
+`builtin.shell/git.worktree@1` 沿 `shell.command@1` 使用候选的 Electron Node 运行固定 worker。启动前核对实际运行时、Git、worker、配置和空 hooks 资产，使用隔离环境及 Node 的固定启动参数。仅准确固定的 list 为只读。Full 保留该 worker 的原申请，network 固定 none。Windows Git Bash 与 PowerShell 都使用所属 Native Job。PowerShell 仅转换匹配原操作身份的 worker 命令，审批和历史使用原调用身份。 [Worker 参数](../../packages/agent/src/tools/git-worktree/protocol.ts)
 
-2026-11-06，本次新 worker 已在 macOS arm64／Bun1.4.4／Git2.54.0 验证真实三个 action、launchd 启动保护和发行资产搬迁后的实际Job；Linux和Windows本次未有对应实机环境，原平台的普通Shell证据不授予该新worker的监管、Windows reparse或完整发行资格。具体算法和不支持配置由 [Worktree owner](../../packages/agent/src/tools/git-worktree/README.md)维护，Windows删除仍遵循[只读清理门禁](../development/worktree-safety.md)。
+2026-11-06 的迁移前验收在 macOS arm64／Bun1.4.4／Git2.54.0 验证三个实际 action、launchd 启动保护和发行资产搬迁后的 Job。新版 Node worker 的 Linux 与 Windows 原生资格待各自验证。算法及配置边界由 Worktree owner 维护，Windows 删除仍遵循只读清理门禁。 [Worktree owner](../../packages/agent/src/tools/git-worktree/README.md) · [工作树清理规则](../development/worktree-safety.md)

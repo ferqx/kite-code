@@ -21,6 +21,7 @@ import {
 } from '../../src/agent-browser-observer';
 import type { NativeExtensionScope } from '../../src/extensions-bridge';
 import type { NativeBridge, NativeRequest } from '../../src/native-bridge';
+import { browserModelResult } from '../agent-browser.fixture';
 
 const until = async (check: () => boolean | Promise<boolean>) => {
   const end = Date.now() + 4000;
@@ -100,32 +101,35 @@ test('switching A to B and back only releases observers while the original Runti
     usage: { inputTokens: 1, outputTokens: 1 },
   };
   const model: ModelAdapter = {
-    async *stream(_request, { signal }) {
+    async *stream(request, { signal }) {
       const turn = ++modelTurns;
       if (turn === 1) {
         yield {
           type: 'tool_call',
           id: 'open-a',
           name: 'browser_open',
-          arguments: JSON.stringify({ key: 'original-a', url: page }),
+          arguments: JSON.stringify({ url: page }),
         };
       } else if (turn === 2) {
-        await until(() => controller.view('a')?.state === 'agent');
+        yield {
+          type: 'tool_call',
+          id: 'observe-a',
+          name: 'browser_snapshot',
+          arguments: JSON.stringify({ page_ref: browserModelResult(request, 'open-a').page_ref }),
+        };
+      } else if (turn === 3) {
         signal.throwIfAborted();
-        const view = controller.view('a')!;
         yield {
           type: 'tool_call',
           id: 'navigate-a',
           name: 'browser_navigate',
           arguments: JSON.stringify({
-            key: 'navigate-original',
-            browser_id: view.browserId,
-            generation: view.generation,
+            page_ref: browserModelResult(request, 'observe-a').page_ref,
             url: destination,
           }),
         };
-      } else if (turn !== 3) throw Error('unexpected_model_redispatch');
-      yield { ...finish, reason: turn < 3 ? 'tool_calls' : 'stop' };
+      } else if (turn !== 4) throw Error('unexpected_model_redispatch');
+      yield { ...finish, reason: turn < 4 ? 'tool_calls' : 'stop' };
     },
   };
   const runtime = createRuntime({
@@ -279,13 +283,15 @@ test('switching A to B and back only releases observers while the original Runti
       return !!navigationSignal;
     });
     const before = await store.listExecutions('a');
+    const open = before.find((execution) => execution.definitionId === 'browser.open')!;
     const job = before.find((execution) => execution.definitionId === 'browser.session')!;
     const action = before.find((execution) => execution.definitionId === 'browser.navigate')!;
     expect(job.status).toBe('running');
     expect(action.status).toBe('dispatching');
     await select('a');
     const original = observed.view!;
-    expect(original.browserId).toBe('original-a');
+    expect(job.parentExecutionId).toBe(open.id);
+    expect(job.input).toMatchObject({ browserId: original.browserId });
     expect(original.title).toBe('A is working');
     await select('b');
     expect(observed.view).toBeUndefined();
@@ -297,7 +303,7 @@ test('switching A to B and back only releases observers while the original Runti
     expect((await store.getExecution(action.id))?.status).toBe('dispatching');
     releaseNavigation();
     await runtime.waitForCommand('work-in-a', { timeoutMs: 4000 });
-    expect(modelTurns).toBe(3);
+    expect(modelTurns).toBe(4);
     expect(scope.sessionId).toBe('b');
     expect(observed.view).toBeUndefined();
     const completed = await store.getExecution(action.id);

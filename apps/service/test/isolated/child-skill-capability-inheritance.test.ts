@@ -279,6 +279,9 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         (parentFacts.tools as { id: string }[]).some((tool) => tool.id === 'browser.execute'),
       ).toBe(true);
       expect(parents.get(role)!.requests.length).toBeGreaterThanOrEqual(2);
+      const parentToolNames = parents.get(role)!.requests[0]!.tools.map((tool) => tool.id);
+      expect(parentToolNames).toContain('propose_mcp_source');
+      expect(parentToolNames).toContain('register_skill');
       expect(
         (await store.listExecutions(role)).filter(
           (execution) => execution.definitionId === 'task.spawn',
@@ -358,13 +361,14 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
           childSkillIds.includes(skill.id),
         ),
       );
-      for (const request of children.get(role)!.requests)
-        expect(
-          request.tools
-            .filter((tool) => tool.id.startsWith('browser_'))
-            .map((tool) => tool.id)
-            .sort(),
-        ).toEqual(readonly ? [] : browserModelToolIds);
+      for (const request of children.get(role)!.requests) {
+        const childToolNames = request.tools.map((tool) => tool.id);
+        expect(childToolNames).not.toContain('propose_mcp_source');
+        expect(childToolNames).not.toContain('register_skill');
+        expect(childToolNames.filter((id) => id.startsWith('browser_')).sort()).toEqual(
+          readonly ? [] : browserModelToolIds,
+        );
+      }
     }
     expect(browserRequests).toBe(0);
     expect(existsSync(hostOptions.browser.runtimeDirectory)).toBe(false);

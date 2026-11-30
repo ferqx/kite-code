@@ -46,6 +46,7 @@ function deferred() {
 
 for (const policy of [
   'default',
+  'desktop-first-input',
   'custom',
   'custom-deny-title',
   'title-body',
@@ -177,6 +178,7 @@ for (const policy of [
           sessionId: 's',
           workspaceId: 'w',
           title: '',
+          ...(policy === 'desktop-first-input' ? { firstInputCommandId: 'work' } : {}),
         });
         await client.startRun('s', {
           expectedStoreId,

@@ -9,6 +9,8 @@ network boundary、TUI/CLI composition root、Skill/local stdio MCP child 或平
 
 三平台 PR 的执行边界反例、平台诊断及源 head 发布候选分别有独立检查；手动平台验证和每次发布候选检查执行 formal verifier。搬迁时按候选清单重建必需的空资产目录（含 Git hooks），复制后重新核对整个闭包。产物位置及当前未获资格的原因见[Agent CI 矩阵](../../tests/agent-ci-coverage.md)。
 
+新建候选的 Shell、浏览器和其他辅助进程由 Electron Node 配套 Service 管理。Bun 继续用于依赖准备、构建和测试。macOS arm64 已实际核对受管 Shell 和浏览器的调用与退出。Windows x64 已接入 Electron Node 前门、Runner V7 和原 Job 监督。Windows 与 Linux 的 Node 制品仍待对应原生验证。本页的 Bun 进程证据对应当时的制品和实现。 [当前发布范围](release-control.md)
+
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 
@@ -18,7 +20,7 @@ network boundary、TUI/CLI composition root、Skill/local stdio MCP child 或平
 
 CLI/TUI/Service 与平台/execution/release workflow 已选择新完整 Terminal/Native 闭包。macOS 默认 Shell 现选择宿主 Seatbelt/launchd resource coalition，允许 fork 并核完整 setsid/orphan 后代；Files 保准确 runtimeAssets 与原权限/read-set。非 Full/Full、私有根/祖先、网络及停止的实际范围归 [Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)及[执行边界](execution-boundary.md)。显式 POSIX 和固定 confined 保各自合同，不能互借资格。
 
-Linux 默认 Shell 已接 Bubblewrap／固定 C init／原 PID namespace 源码，build 在 Linux 生成并核对准确架构 ELF；安装机器只使用包内封存资产。Service 在装配时封存原 Bun、Shell、Bubblewrap 与 init，派发前复核原字节及实际定义 scope；缺资产或后端拒绝，不回退普通进程组。Profile Skill 的准确原目录只读投影已接 macOS／Linux 源码，macOS 正式 verifier 已迁入完整 coalition；来源读取例外、祖先与 native exec-map 保护归[Jobs owner](../../packages/agent/src/jobs/README.md#profile-skill-的准确只读来源)。真实 macOS leaf 和正式 Service 通过仅证明其列明范围。
+Linux 默认 Shell 已接 Bubblewrap、固定 C init 和原 PID namespace。构建在 Linux 生成并核对准确架构的 ELF，装配时封存候选的 Electron、Shell、Bubblewrap 和 init，派发前复核原字节与实际定义 scope。缺少资产或后端时拒绝派发。Profile Skill 的准确原目录只读投影已接 macOS／Linux 源码，macOS 正式 verifier 已迁入完整 coalition。来源读取例外、祖先与 native exec-map 保护由 Jobs owner 维护。 [Profile Skill 来源](../../packages/agent/src/jobs/README.md#profile-skill-的准确只读来源) · [Linux 宿主](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)
 
 Linux 实现、限定原生证据与剩余资格归[Jobs owner](../../packages/agent/src/jobs/README.md#linux-宿主与严格补偿源码)。2026-11-11 的 x64 非root／Bubblewrap0.12.0 整文件通过覆盖本次 mount namespace owner 修复及其列明文件、网络、全树、PTY边界；[原生 Shell 验收](../../packages/agent/test/isolated/jobs/linux-native-shell.test.ts)通过不代表其他架构、root、安装产品完整链或 production qualification。init 只在 P 接纳后复制既有 mount view到当前user namespace所有的新mount namespace，再保原seal和清cap，失败仍unknown且不启动业务；不移除 `--dev`、不忽略EPERM、不扩大Full权限。[正式 Workflow 历史整例](https://github.com/ferqx/kite-code/blob/840f71b315e5b2a48f370449ddb3dd5048dfdee8/apps/service/test/isolated/skill-workflow-profile-host.test.ts)不成为已退役入口的新资格。Linux缺compiler／Bubblewrap或真实失败必须失败，不能availability skip；formal门禁、空production support set和RSS／完整观测门禁保持。
 
@@ -28,7 +30,7 @@ Windows Job 使用无账户受限令牌与原生 Job。桌面 Service 自动优�
 
 Windows private Profile/Store/config native实现与普通Workspace scope的边界见[路径owner](../../packages/agent/src/platform/windows-path-security.README.md)；本机POSIX邻接不证明Windows。Windows ArtifactStore 已接入原生 x64 HANDLE 流读写、私有 temporary、protected FR 发布与完整 hash 校验，实际原生执行仍待资格，见[Artifact owner](../../packages/agent/src/artifacts/README.md)。Windows candidate public scope 的 root/parent 多ACE政策与祖先原HANDLE已实现，3个原生场景仍未本机执行。
 
-Node/Electron Main 的有限独立使用权及 managed Native 加载前源码已接，见[原生owner](../../apps/desktop/native/windows-access/README.md)、[原锁提案](../../.agents/notes/proposed/architecture/2026-10-04-windows-node-owned-profile-and-artifact-leases.md)及[创建链决定](../../.agents/notes/implemented/architecture/2026-10-10-windows-managed-native-admission.md)。固定 C 前门、compiled Bun verifier、Electron Main 以两跳实际创建证书和各自完整原文件 pin 绑定准入；Main／Bun Service 各取 LockFileEx SH，继承或 DuplicateHandle 不作授权。私有UI保原Profile/UI目录和主DB HANDLE及volume/FileID，数据库关闭后再释放。缺 handoff、错误证书或原对象漂移仍在 addon／SQLite／factory／child 前拒绝，无 formal bypass；本机负例与有限控制流不证明 Windows MSVC、Electron ABI 或真实文件生命周期。Windows 维护、安装及全部正式消费者已逐项接源码，但实机资格与发布者信任仍未闭合；旧 KASD／runner／candidate 只保历史和安全经验，不作为新闭包或三平台通过依据，支持集合与安全准入没有放宽。
+Windows managed Native 的原生 C 前门以首装候选的 Electron Node 启动验证器。验证器和活动候选的 Electron Main 用两跳实际创建证书和原文件 pin 绑定准入。Main 与配套 Electron Node Service 分别取得 LockFileEx SH。私有 UI 保留原 Profile、UI 目录和主数据库 HANDLE 及 volume/FileID，数据库关闭后再释放。缺少 handoff、证书不符或原对象漂移时在 addon、SQLite、factory 和 Service 启动前拒绝。新版 Windows 安装、维护、原生进程生命周期及发布者认证仍待实机证据。 [原生 owner](../../apps/desktop/native/windows-access/README.md) · [原锁提案](../../.agents/notes/proposed/architecture/2026-10-04-windows-node-owned-profile-and-artifact-leases.md) · [创建链决定](../../.agents/notes/implemented/architecture/2026-10-10-windows-managed-native-admission.md)
 
 Windows stdio MCP 同一正式 Source／connection Job／Tool caller 已接[独立原 Job 后端](../../packages/agent/src/mcp/README.md#windows-stdio-所属-job)源码和 closed v3。绝对 native executable、创建前 Job 归属、原 HANDLE／FILETIME／空树和实际关闭是其准确合同；它不提供 Shell 文件／网络隔离、不覆盖外部系统 broker 代启动，也不计为全部 Runtime 后代观测。本机 ABI mock、macOS 封装消费者及静态构建不代 Windows native资格；Shell 后端与本机原生验证单独归 [Windows active](windows-shell-sandbox.md)，原 RSS／完整观测门禁继续保留。
 
@@ -74,11 +76,7 @@ availability。
 关闭。[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md) 明确该空集合只阻止对应 Shell、writer、MCP write、effectful Skill 等能力，不再阻止
 生成和安装普通开源 TUI/CLI 候选包。候选包与 effectful capability 支持声明是两个独立结论：
 
-Windows、Linux 与 macOS 同时是本地 Bun TUI/CLI 的发行目标，正式 GitHub workflow 统一 pin Bun `1.4.2`。发行/启动/PTY/路径/ACL/keyring
-兼容性与 effectful execution capability 是两个 Gate：某个平台可以通过普通 TUI/CLI 发行验证，
-但其 Shell、writer、Skill child 或 local stdio MCP 仍可因原生隔离证据不足而关闭。常规三平台
-验证使用 GitHub-hosted `macos-15`、`ubuntu-24.04`、`windows-2025`，不要求 self-hosted Ubuntu；
-Docker、WSL2 和架构模拟只作开发预检。
+Windows、Linux 与 macOS 的普通候选资格覆盖安装、启动、进程和相应入口的 PTY，并按相应平台核验路径、ACL 和 keyring。Shell、writer、Skill child 或 local stdio MCP 各自依据原生隔离证据取得执行资格。当前工作流及 Bun 构建基线见发布边界。下文旧 App Server 与 Bun standalone 的运行记录对应迁移前的候选。Docker、WSL2 和架构模拟只作开发预检。 [平台与完成约束](release-control.md#平台与完成约束)
 
 Local Runtime Service不扩大该production effectful支持集合。shipped terminal consumer仍只有本地TUI与用户在场的
 foreground CLI；二者默认通过parent-owned stdio App Server进入`apps/kite-service`的Host/Store/Builtin composition，显式`--server`可改连
@@ -95,8 +93,7 @@ execution admission。
 
 专用 Git Broker、typed schema 与发布 probe 已退役。Git 命令通过普通 Shell 治理；发行证据仍需证明原生沙箱对受保护 `.git` 路径的读取和写入约束。封存生产的 restricted read scope 仅在 Workspace Trust 历史精确授权后加入 linked worktree 外部 metadata root；开发期 broad read 不按 Git 命令名追加权限。
 
-源码安装仍以 Bun 为包管理器；候选版本另使用 Bun standalone executable、manifest/checksum 和安全
-安装器，不要求目标机预装 Node。当前源码安装的 root `postinstall` 见[本地开发](../development/local-development.md)。Git hook 安装由
+源码安装继续使用 Bun。新版候选通过已核验的 Electron 分发提供 Node，目标机无需预装 Bun 或 Node。当前源码安装的 root `postinstall` 见[本地开发](../development/local-development.md)。Git hook 安装由
 `lefthook` 包自身的安装生命周期负责，不下载仓库管理的备用二进制，也不修改 `node_modules` 内的上游文件。
 lefthook 安装失败继续是非关键开发工具故障，不能阻断应用构建或发行验证。
 

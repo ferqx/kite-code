@@ -9,10 +9,14 @@ import { probeNativeSqliteEngine } from '../../../apps/desktop/scripts/sqlite-en
 import { retainWindowsCandidateFiles } from '../../../packages/agent/src/platform/windows-candidate-files';
 import { defaultWindowsPathSecurity } from '../../../packages/agent/src/platform/windows-path-security';
 import { copyWindowsSystemExecutable } from '../../../scripts/release/build-windows-terminal-launcher';
+import {
+  buildWindowsBootstrapScript,
+  copyWindowsBootstrapFfi,
+} from '../../../scripts/release/windows-electron-bootstrap';
 import { releaseDirectory, releaseScratch } from '../../fixtures/unified-agent/release-filesystem';
 
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'actual sealed Electron distribution resolves eager imports and its independent SQLite with a poisoned cwd and empty PATH',
+  'sealed Electron runs SQLite and owns a Windows Job with a poisoned cwd and empty PATH',
   async () => {
     const source = join(
       dirname(
@@ -97,6 +101,64 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       expect(
         await probeNativeSqliteEngine({ executable: binary, root: cwd, electronVersion: version }),
       ).toMatchObject({ driver: 'node:sqlite', linkage: 'builtin' });
+      copyWindowsBootstrapFfi(runtime);
+      const proofSource = join(root, 'node-job.ts');
+      const proof = join(root, 'node-job.mjs');
+      const processOwner = resolve(
+        import.meta.dir,
+        '../../../packages/agent/src/platform/process/windows-owned-child.ts',
+      ).replaceAll('\\', '/');
+      defaultWindowsPathSecurity()!.writePrivateFile(
+        proofSource,
+        Buffer.from(`
+import assert from 'node:assert/strict';
+import {startWindowsOwnedChild} from ${JSON.stringify(processOwner)};
+assert.equal(process.versions.electron, ${JSON.stringify(version)});
+assert.equal(process.versions.bun, undefined);
+const child = startWindowsOwnedChild({executable: process.execPath, argv: ['-p', 'process.versions.node'],
+  cwd: process.cwd(), env: {...process.env}, stdin: 'ignore'});
+const collect = async (stream) => {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8').trim();
+};
+try {
+  const [code, output, error] = await Promise.all([child.exited, collect(child.stdout), collect(child.stderr)]);
+  assert.equal(code, 0, error);
+  assert.equal(output, process.versions.node);
+  const stopped = await child.stop({graceMs:0});
+  assert.equal(stopped.root.waitConfirmed, true);
+  assert.equal(stopped.job.treeStopped, true);
+  assert.equal(stopped.job.activeProcesses, 0);
+  assert.equal(stopped.job.terminationRequested, false);
+} finally {
+  await child.close();
+}
+assert.equal(child.readEvidence().closed, true);
+console.log('NODE_WINDOWS_JOB_OK');
+`),
+      );
+      await buildWindowsBootstrapScript(proofSource, proof);
+      const job = await new Promise<string>((done, reject) =>
+        execFile(
+          binary,
+          ['--no-global-search-paths', proof],
+          {
+            cwd,
+            timeout: 15_000,
+            windowsHide: true,
+            maxBuffer: 65536,
+            env: {
+              SystemRoot: process.env.SystemRoot,
+              PATH: '',
+              USERPROFILE: cwd,
+              ELECTRON_RUN_AS_NODE: '1',
+            },
+          },
+          (error, stdout) => (error ? reject(error) : done(stdout.trim())),
+        ),
+      );
+      expect(job).toBe('NODE_WINDOWS_JOB_OK');
       pin.verify();
       for (const [relative, expected] of sourceHashes)
         expect(hash(join(source, relative))).toBe(expected);

@@ -25,6 +25,7 @@ export function scanNativeShellOwned(
     uidOf(pid: number): number | undefined;
     incarnation(pid: number): NativeShellProcessIncarnation | undefined;
     preExisting: ReadonlyMap<number, NativeShellProcessIncarnation>;
+    preExistingZombie?(pid: number): boolean;
     observe(pid: number): NativeShellProcessIdentity | undefined;
     mayBeAlive(pid: number): boolean;
   },
@@ -52,6 +53,7 @@ export function scanNativeShellOwned(
         prior.pid === current.pid
       )
         continue;
+      if (reader.preExistingZombie?.(pid)) continue;
     }
     const identity = reader.observe(pid);
     if (identity && scoped(identity.executable)) identities.push(identity);
@@ -62,6 +64,7 @@ export function scanNativeShellOwned(
 
 /** Read-only kernel identities; fixture cleanup uses atomic PID-version signals. */
 export function openNativeShellObservation() {
+  const openedAt = Date.now();
   const library = dlopen('/usr/lib/libproc.dylib', {
     proc_pidinfo: { args: ['i32', 'i32', 'u64', 'ptr', 'i32'], returns: 'i32' },
     proc_pidpath: { args: ['i32', 'ptr', 'u32'], returns: 'i32' },
@@ -199,29 +202,34 @@ export function openNativeShellObservation() {
       };
     },
     owned(executables: readonly string[], roots: readonly string[]) {
-      let fallbackUids: Map<number, number> | undefined;
-      const fallbackUid = (pid: number) => {
-        if (!fallbackUids) {
-          fallbackUids = new Map();
+      let fallbackRows: Map<number, { uid: number; preExistingZombie: boolean }> | undefined;
+      const fallback = (pid: number) => {
+        if (!fallbackRows) {
+          fallbackRows = new Map();
           uidFallbackReads++;
-          // libproc cannot read some zombies. ps supplies only current UID
-          // classification, never signal authority or an absence claim.
-          const result = spawnSync('/bin/ps', ['-axo', 'pid=,uid='], {
+          // Some unreaped host processes have no readable libproc identity.
+          // Their start time can exclude an earlier zombie from this fixture, never authorize signals.
+          const result = spawnSync('/bin/ps', ['-axo', 'pid=,uid=,stat=,lstart='], {
             encoding: 'utf8',
+            env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
             timeout: 1000,
             maxBuffer: 1024 * 1024,
           });
           if (!result.error && result.status === 0)
             for (const row of result.stdout.trim().split('\n')) {
-              const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(row);
+              const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)\s*$/.exec(row);
               if (!match) continue;
               const id = Number(match[1]),
-                owner = Number(match[2]);
+                owner = Number(match[2]),
+                startedAt = Date.parse(`${match[4]!.trim()} UTC`);
               if (Number.isSafeInteger(id) && Number.isSafeInteger(owner))
-                fallbackUids.set(id, owner);
+                fallbackRows.set(id, {
+                  uid: owner,
+                  preExistingZombie: match[3]!.startsWith('Z') && startedAt + 1000 <= openedAt,
+                });
             }
         }
-        return fallbackUids.get(pid);
+        return fallbackRows.get(pid);
       };
       const result = scanNativeShellOwned(listPids(), executables, roots, {
         uid,
@@ -229,11 +237,12 @@ export function openNativeShellObservation() {
         uidOf(pid) {
           const info = Buffer.alloc(136);
           if (api.proc_pidinfo(pid, 3, 0, ptr(info), info.length) !== info.length)
-            return fallbackUid(pid);
+            return fallback(pid)?.uid;
           return info.readUInt32LE(20);
         },
         incarnation,
         preExisting,
+        preExistingZombie: (pid) => fallback(pid)?.preExistingZombie === true,
         observe,
         mayBeAlive,
       });

@@ -85,7 +85,8 @@ function verify() {
     const xml = command('raw', '//' + target[1], '--start', target[3]!, '--end', target[3]!, '--cols', target[2]!);
     try {
       const proof = JSON.parse(execFileSync(process.execPath,
-        ['--no-install', validator, 'xlsx-formula-guard', '--input', '-'], {
+        [process.versions.bun ? '--no-install' : '--no-global-search-paths',
+          validator, 'xlsx-formula-guard', '--input', '-'], {
           input: JSON.stringify({ xml, address: target[2]! + target[3]!, formula }),
           encoding: 'utf8', timeout: 10000, maxBuffer: 4096,
           stdio: ['pipe', 'pipe', 'pipe'],

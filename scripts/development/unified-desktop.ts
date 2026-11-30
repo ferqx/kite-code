@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   readSync,
   realpathSync,
   renameSync,
@@ -19,7 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { releaseErrorCode } from '../release/release-arguments';
-import { selectDevelopmentServiceArtifact } from './unified-cli';
+import { selectDevelopmentServiceArtifact } from './development-service-artifact';
 import { initializeDesktopBuildEnvironment } from './windows-desktop-environment';
 import { ensureWindowsElectronPermissions } from './windows-electron-permissions';
 
@@ -221,6 +222,7 @@ export async function runDevelopmentDesktop(
   const { buildNativeDesktop } = await import('../../apps/desktop/scripts/build-native');
   const {
     buildDevelopmentService,
+    developmentSourceSha256,
     developmentServiceSourceRoots,
     startDesktopRenderer,
     startDevelopmentServiceWatcher,
@@ -285,18 +287,26 @@ export async function runDevelopmentDesktop(
     if (watchError) throw watchError;
     reportTiming('Renderer and source watcher ready', rendererStartedAt);
     const serviceStartedAt = performance.now();
-    const service = await buildDevelopmentService(root, outdir);
+    const nodeExecutable = input.executable === undefined ? electron : undefined;
+    const service = await buildDevelopmentService(root, outdir, nodeExecutable);
     if (watchError) throw watchError;
     reportTiming('Service built and checked', serviceStartedAt);
-    let sourceSha256 = service.sourceSha256;
+    let sourceSha256: string | undefined = service.sourceSha256;
+    const serviceGenerations = new Set([service.id]);
+    const removeGeneration = (id: string) => {
+      rmSync(join(outdir, 'services', id), { recursive: true, force: true });
+      serviceGenerations.delete(id);
+    };
     const nativeStartedAt = performance.now();
     await buildNativeDesktop(
       {
         kind: 'development',
         serviceEntrypoint: join(outdir, 'services', service.id, 'main.js'),
         serviceSha256: service.sha256,
-        bunExecutable: artifact.executable,
-        bunSha256: artifact.executableSha256,
+        bunExecutable: nodeExecutable ?? artifact.executable,
+        bunSha256: nodeExecutable
+          ? createHash('sha256').update(readFileSync(nodeExecutable)).digest('hex')
+          : artifact.executableSha256,
         buildId: `development-${service.sha256}`,
         apiMajor: artifact.apiMajor,
         requiredCapabilities: ['file_recovery'],
@@ -305,6 +315,7 @@ export async function runDevelopmentDesktop(
       outdir,
       {
         development: { ...renderer.configuration, control: control.configuration },
+        nodeService: nodeExecutable !== undefined,
         macosResize: macosRuntime?.resize ?? null,
       },
     );
@@ -329,10 +340,19 @@ export async function runDevelopmentDesktop(
     if (watchError) throw watchError;
     reloadQueue = createDesktopReloadQueue({
       async reload() {
-        const fresh = await buildDevelopmentService(root, outdir);
-        if (fresh.sourceSha256 === sourceSha256) return;
+        channel!.assertAvailable();
+        if (developmentSourceSha256(root) === sourceSha256) return;
+        const fresh = await buildDevelopmentService(root, outdir, nodeExecutable);
+        serviceGenerations.add(fresh.id);
+        if (fresh.sourceSha256 === sourceSha256) {
+          removeGeneration(fresh.id);
+          return;
+        }
+        sourceSha256 = undefined;
         await channel!.reload({ id: fresh.id, sha256: fresh.sha256 });
         sourceSha256 = fresh.sourceSha256;
+        // Main accepts the replacement only after the previous Service has drained.
+        for (const id of serviceGenerations) if (id !== fresh.id) removeGeneration(id);
         process.stdout.write('[desktop:dev] Service updated; page reloaded.\n');
       },
       failed(error) {

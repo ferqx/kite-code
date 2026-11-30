@@ -5,7 +5,11 @@
 
 TUI 适合在终端中发起任务、查看执行过程并处理审批。需要可交互终端、可用模型配置，以及对工作区的访问权限。它不会自动打开 Web。
 
+本轮暂不发行 TUI。下面的启动方法适用于源码开发及工程验证。 [本轮发行范围](../../../active/release-control.md#本轮发行范围)
+
 ## 第一次任务
+
+开发入口从已安装的 Electron 取得 Node.js，`bun install --frozen-lockfile` 和 `bun run build` 会准备所需依赖和产物。 [本地开发](../../../development/local-development.md)
 
 1. 在仓库根目录执行 `bun install --frozen-lockfile` 和 `npm run build`，开发时用 `npm run tui:dev -- --workspace .`。如果使用正式源码命令 `npm run tui`，还须先执行 `npm run release:build` 生成默认Terminal候选。已安装版本直接使用 `kite-tui`，自动启动发布包内配套服务，无需 Bun 或先运行 server start。
 2. 如果工作区尚未信任，先阅读范围并明确确认；默认退出，不确认不会开始任务。
@@ -36,4 +40,4 @@ TUI 适合在终端中发起任务、查看执行过程并处理审批。需要�
 
 如果只有事件流失效而普通读取仍可用，手动刷新可以更新读到的内容，但界面会继续标记失联；单次读取成功不表示后续事件已恢复。只有原服务的事件观察重新确认就绪后，才清除此失联状态。
 
-新通用终端候选的 `<prefix>/bin/kite-tui` 已可在独立安装目录启动，并复用上述 paired/shared 行为。它自带 Bun，默认使用独立 `~/.kite-code/unified-agent` 的 `default` profile；根 `bun run tui` 已选择同一新候选。构建、安装及当前本机验证范围见[终端制品说明](../../../../apps/cli/docs/terminal-release.md)。
+新通用终端候选的 `<prefix>/bin/kite-tui` 使用制品所带 Electron 的 Node.js 启动，默认使用 `~/.kite-code/unified-agent` 下的 `default` profile，并沿用上述配套服务与共享连接行为。构建、安装及当前本机验证范围见[终端制品说明](../../../../apps/cli/docs/terminal-release.md)。

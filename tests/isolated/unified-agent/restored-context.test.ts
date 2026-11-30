@@ -102,7 +102,7 @@ test('restored TUI and Cookie Context readers preserve original result provenanc
   });
   let service: Awaited<ReturnType<typeof startService>> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let browser: ReturnType<typeof createBrowserClient> | undefined;
   const originalFetch = globalThis.fetch;
   try {
@@ -234,7 +234,7 @@ test('restored TUI and Cookie Context readers preserve original result provenanc
       });
       await client.connect();
       expect(client.serverInfo?.storeId).toBe(restored.storeId);
-      gateway = startDevelopmentWeb({ admittedClient: client });
+      gateway = await startDevelopmentWeb({ admittedClient: client });
       const document = await fetch(gateway.endpoint);
       await document.body?.cancel();
       const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

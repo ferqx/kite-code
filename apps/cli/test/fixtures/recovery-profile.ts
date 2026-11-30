@@ -205,6 +205,7 @@ export async function recoveryProfile(
     // the crash without changing the ordinary host's classification.
     const chosen = join(root, 'artifact/recovery-service.js');
     const daemonEntrypoint = join(root, 'artifact/recovery-daemon.js');
+    const checkerId = 'fixture.recovery.task-review';
     const configure = `import { selectProfile } from '@kite-ai/agent/profile';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
@@ -224,7 +225,7 @@ function configure(startup, context) {
       hostConfiguration: startup.hostConfiguration,
       runtimeAssets: ${JSON.stringify([chosen, daemonEntrypoint])},
       authorizationCheck: {
-        id: 'fixture.recovery.task-review', version: '1', modelId: 'fixed',
+        id: ${JSON.stringify(checkerId)}, version: '1', modelId: 'fixed',
         model: createSdkModelAdapter({
           models: new Map([['fixed', model]]),
           presets: new Map([['fixed', { maxOutputTokens: 256 }]]),
@@ -330,14 +331,30 @@ function configure(startup, context) {
       rows(
         "SELECT e.state,json_extract(e.result_json,'$.outcome') AS outcome,json_extract(json_extract(e.result_json,'$.content'),'$.decision') AS decision,e.parent_execution_id AS target FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE c.kind='authorization.check'",
       ) as { state: string; outcome: string | null; decision: string | null; target: string }[];
+    const checker = database()
+      .query(
+        "SELECT json_extract(c.request_json,'$.input.checker.id') AS id FROM command c WHERE c.kind='authorization.check'",
+      )
+      .get() as { id: string } | null;
     if (
       reviews.length !== 1 ||
+      checker?.id !== checkerId ||
       reviews[0]!.body.max_tokens !== 256 ||
       JSON.stringify(reviews[0]!.body.tools ?? []) !== '[]' ||
       existsSync(join(workspace, 'effect')) ||
       readFileSync(ledger, 'utf8') !== 'decision\n'
     )
-      throw Error('original_actual_review_not_ready');
+      throw Error(
+        `original_actual_review_not_ready ${JSON.stringify({
+          reviewCount: reviews.length,
+          checkerId: checker?.id ?? null,
+          maxTokens: reviews[0]?.body.max_tokens ?? null,
+          maxCompletionTokens: reviews[0]?.body.max_completion_tokens ?? null,
+          modelTools: reviews[0]?.body.tools ?? [],
+          effectExists: existsSync(join(workspace, 'effect')),
+          ledger: readFileSync(ledger, 'utf8'),
+        })}`,
+      );
     const target = reviews[0]!.input.target as {
       executionId: string;
       sessionId: string;

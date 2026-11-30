@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import {
   type OwnedProcessIdentity,
   observeOwnedProcessIdentity,
@@ -97,23 +98,27 @@ export async function createTraceEngine(options: {
     child = spawn(
       realpathSync.native(process.execPath),
       [
-        '--no-env-file',
-        '--no-install',
-        `--config=${join(assetRoot, 'empty-bunfig.toml')}`,
-        `--tsconfig-override=${join(assetRoot, 'empty-tsconfig.json')}`,
+        ...(process.versions.bun
+          ? [
+              '--no-env-file',
+              '--no-install',
+              `--config=${join(assetRoot, 'empty-bunfig.toml')}`,
+              `--tsconfig-override=${join(assetRoot, 'empty-tsconfig.json')}`,
+            ]
+          : []),
         join(assetRoot, 'runner.js'),
       ],
       {
         cwd: root,
         // Never inherit credentials, proxy/NODE_OPTIONS/BUN_OPTIONS, preload, project configuration.
-        env: {
+        env: runtimeEnvironment(process.execPath, {
           HOME: root,
           TMPDIR: root,
           TZ: 'UTC',
           ...(process.platform === 'win32'
             ? { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
             : {}),
-        },
+        }),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       },

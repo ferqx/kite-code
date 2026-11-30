@@ -1,6 +1,6 @@
-import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../json';
+import type { Database } from '../storage/sqlite/driver';
 import type { Json } from '../storage/types';
 import { verifyIntentDocument } from './intent-document';
 import { MaintenanceError } from './types';

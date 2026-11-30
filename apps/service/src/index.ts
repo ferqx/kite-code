@@ -11,6 +11,7 @@ import {
   desktopShellSettingsPath,
   desktopShellSettingsSchema,
 } from './desktop-shell';
+import { listenFetch } from './fetch-listener';
 import { type HostStatusSource, unavailableHostStatus } from './host-status';
 import {
   apiSchemas,
@@ -34,9 +35,9 @@ import { HostStatusQuerySchema, HostStatusSchema } from './http/schema/host-stat
 import { PdfSnapshotRequest } from './http/schema/pdf-snapshot';
 import { SessionLogPageSchema, SessionLogQuerySchema } from './http/schema/session-logs';
 import {
-  SkillCataloguePageSchema,
   PluginReadinessQuerySchema,
   PluginReadinessSchema,
+  SkillCataloguePageSchema,
   SkillCatalogueQuerySchema,
   UserSkillCataloguePageSchema,
   UserSkillCatalogueQuerySchema,
@@ -2919,7 +2920,7 @@ export async function startService(options: ServiceOptions) {
     const scope = sessionIds ? { sessionIds } : {};
     const baseline = await runtime.getChanges({ after: scanCursor, limit: 100, ...scope });
     if (baseline.metadata.storeId !== storeId) throw new HttpFailure('store_changed', 410);
-    server.timeout(context.req.raw, 0);
+    server.noIdleTimeout(context.req.raw);
     const abort = new AbortController();
     subscribers.add(abort);
     const onDisconnect = () => abort.abort();
@@ -3024,7 +3025,7 @@ export async function startService(options: ServiceOptions) {
       },
     });
   });
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch });
+  const server = await listenFetch({ fetch: (request) => app.fetch(request) });
   endpoint = `http://127.0.0.1:${server.port}`;
   const info = await serverInfo().catch(async (error) => {
     await server.stop(true);

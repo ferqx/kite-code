@@ -86,7 +86,7 @@ export async function qualifyWindowsInstalledTui(input: { terminal: string; nati
     LANG: 'C.UTF-8',
   });
   // Only the stable product frontdoor receives poisoned startup options. The trusted
-  // candidate Bun driver receives the clean environment and fixed native config.
+  // Bun test driver receives the clean environment and fixed native config.
   const poison = join(workspace, 'poison.mjs'),
     poisonMarker = join(root, 'preload-ran');
   security.writePrivateFile(
@@ -251,8 +251,7 @@ export async function qualifyWindowsInstalledTui(input: { terminal: string; nati
     remaining();
     assert.equal(installedTerminal.candidateId, terminalCandidate.candidateId);
     const terminalRoot = installedTerminal.releaseRoot,
-      launcher = join(terminalPrefix, 'bin', 'kite-tui.exe'),
-      driverRuntime = join(terminalRoot, terminalCandidate.manifest.entries.runtime);
+      launcher = join(terminalPrefix, 'bin', 'kite-tui.exe');
     const load = (selected: string) =>
       pathToFileURL(join(selected, 'node_modules', '@kite-ai', 'agent', 'sqlite.js')).href;
     const sqlite = (await import(
@@ -423,7 +422,6 @@ export async function qualifyWindowsInstalledTui(input: { terminal: string; nati
       const screen = new Terminal({ cols: 80, rows: 24, scrollback: 1000, allowProposedApi: true });
       let revision = 0;
       const pty = await startWindowsInstalledTuiPty({
-        runtimeExecutable: driverRuntime,
         launcher,
         argv: ['--workspace', workspace, '--thread', scenario.sessionId],
         cwd: workspace,
@@ -481,11 +479,36 @@ export async function qualifyWindowsInstalledTui(input: { terminal: string; nati
         'original_tui_and_service',
         () => {
           const all = pty.originalOwner.retainMembers();
+          const native = nativeCandidate.terminal.manifest;
+          const runtimePath =
+            nativeRoot && native.electronRuntime
+              ? join(nativeRoot, nativeCandidate.manifest.entries.electron)
+              : join(
+                  runtimeRoot,
+                  nativeRoot ? native.entries.runtime : terminalCandidate.manifest.entries.runtime,
+                );
           const verifierPath = nativeRoot
-            ? join(nativePrefix, 'bin', 'native-verifier.exe')
-            : join(terminalPrefix, 'bin', 'terminal-verifier.exe');
-          const verifier = all.filter((member) => samePath(member.executablePath, verifierPath));
-          const runtimePath = join(runtimeRoot, 'runtime', 'bun.exe');
+            ? native.electronRuntime
+              ? runtimePath
+              : join(nativePrefix, 'bin', 'native-verifier.exe')
+            : terminalCandidate.manifest.electronRuntime
+              ? runtimePath
+              : join(terminalPrefix, 'bin', 'terminal-verifier.exe');
+          const product = all.find(
+            (member) => member.pid === pty.productPid && samePath(member.executablePath, launcher),
+          );
+          const nativeFrontdoor = nativeRoot
+            ? all.filter((member) =>
+                samePath(member.executablePath, join(nativePrefix, 'bin', 'kite-tui.exe')),
+              )
+            : [];
+          const verifier = all.filter(
+            (member) =>
+              samePath(member.executablePath, verifierPath) &&
+              (nativeRoot
+                ? nativeFrontdoor.some(({ pid }) => pid === member.parentPid)
+                : member.parentPid === product?.pid),
+          );
           const tui = all.filter(
             (member) =>
               samePath(member.executablePath, runtimePath) &&
@@ -504,14 +527,6 @@ export async function qualifyWindowsInstalledTui(input: { terminal: string; nati
                   BigInt(member.creationTime) >= BigInt(parent.creationTime),
               ),
           );
-          const product = all.find(
-            (member) => member.pid === pty.productPid && samePath(member.executablePath, launcher),
-          );
-          const nativeFrontdoor = nativeRoot
-            ? all.filter((member) =>
-                samePath(member.executablePath, join(nativePrefix, 'bin', 'kite-tui.exe')),
-              )
-            : [];
           if (
             tui.length !== 1 ||
             service.length !== 1 ||

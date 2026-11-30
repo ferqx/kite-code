@@ -107,6 +107,7 @@ import { type PublicForkInput, prepareNamespaceFork } from './extensions/fork-pr
 import { ExtensionHost } from './extensions/host';
 import {
   LifecycleObservers,
+  lifecycleActionCommandId,
   modelSettledEvent,
   modelStartedEvent,
   runSettledEvent,
@@ -8322,13 +8323,10 @@ export class AgentRuntime {
     // Runs have observations, but cannot recursively dispatch lifecycle Actions.
     if (origin.kind !== 'run.start' && origin.kind !== 'input.follow_up') return;
     if (await this.isLegacyInputProcessing(origin, run ?? undefined)) return;
-    // These persisted keys predate the public callback names. Keep their original
-    // values so a rename cannot create a second Command for already accepted work.
-    const phase = hook === 'beforeRun' ? 'before_start' : 'before_complete';
     for (const extension of this.extensions) {
       const prepare = extension.lifecycle?.[hook];
       if (!prepare) continue;
-      const commandId = `lifecycle-${await semanticDigest({ phase, commandId: origin.id, extensionId: extension.id })}`;
+      const commandId = lifecycleActionCommandId(hook, origin.id, extension.id);
       let command = await this.options.store.getCommand(commandId);
       if (command && command.status !== 'accepted') continue;
       // Before admission, cancellation still belongs to the original input.
@@ -8357,13 +8355,16 @@ export class AgentRuntime {
             input: structuredClone(selected.input),
           };
           this.extensionHost.validateAction(request);
-          command = await this.options.store.acceptCommand({
-            expectedStoreId: origin.originStoreId,
-            sessionId: origin.sessionId,
-            subjectId: origin.subjectId,
-            commandId,
-            request,
-          });
+          command = await this.options.store.acceptCommand(
+            {
+              expectedStoreId: origin.originStoreId,
+              sessionId: origin.sessionId,
+              subjectId: origin.subjectId,
+              commandId,
+              request,
+            },
+            hook === 'beforeRun' ? { commandId: origin.id, owner } : undefined,
+          );
         }
         release = this.trackLive(command, owner, controller);
         await this.extensionHost.run(command, owner, controller);

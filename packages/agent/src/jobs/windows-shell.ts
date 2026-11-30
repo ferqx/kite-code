@@ -13,11 +13,13 @@ import type {
   ToolResult,
 } from '../extensions';
 import { JobStartError } from '../extensions';
+import { dlopen, ptr } from '../platform/native-ffi';
 import {
   startWindowsOwnedChild,
   type WindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../platform/process/windows-owned-child';
+import { findExecutable } from '../platform/runtime';
 import { privateDirectory } from '../platform/windows-path-security';
 import type { DesktopShellPreference } from '../storage/types';
 import {
@@ -187,7 +189,7 @@ export async function windowsShellAssets(
     };
   };
   if (preference === 'powershell' || preference === 'powershell-7') {
-    const git = Bun.which('git');
+    const git = findExecutable('git');
     return powerShellAssets(
       git && isAbsolute(git) && /^git\.exe$/i.test(basename(git)) ? git : undefined,
     );
@@ -214,7 +216,6 @@ export async function windowsShellAssets(
 
 /** Refuse to inherit an elevated Service token, even when a caller has administrator membership. */
 function requireUnelevatedWindowsUser() {
-  const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
   const kernel = dlopen('kernel32.dll', {
     GetCurrentProcess: { args: [], returns: 'u64' },
     CloseHandle: { args: ['u64'], returns: 'bool' },
@@ -247,7 +248,6 @@ function requireUnelevatedWindowsUser() {
 
 export function windowsUserLocale(): string | undefined {
   try {
-    const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
     const kernel = dlopen('kernel32.dll', {
       GetUserDefaultLocaleName: { args: ['ptr', 'i32'], returns: 'i32' },
     });
@@ -368,7 +368,6 @@ async function createWindowsShellJobBackend(
   if (
     process.platform !== 'win32' ||
     process.arch !== 'x64' ||
-    !process.versions.bun ||
     ![
       options.cwd,
       workspaceRoot,

@@ -16,6 +16,7 @@ import {
 } from './remote-skill-document';
 import { createSkillMarketplace, prepareWorkspaceLocalSkill } from './skill-marketplace';
 
+export const conversationSkillRegistrationExtensionId = 'builtin.skills.registration';
 export const conversationSkillToolId = 'skills.register.github';
 const version = '1';
 const failure = (content: string) => ({ outcome: 'failed' as const, content });
@@ -367,7 +368,7 @@ export function createConversationSkillRegistration(options: {
     },
   };
   return defineExtension({
-    id: 'builtin.skills.registration',
+    id: conversationSkillRegistrationExtensionId,
     version,
     apiMajor: 1,
     tools: [tool],

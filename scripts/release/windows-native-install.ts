@@ -11,14 +11,16 @@ import {
   readWindowsNativeInstallation,
   retainWindowsNativeFrontdoor,
   type WindowsNativeInstallationMarker,
-  windowsNativeFrontdoorNames,
 } from '../../apps/cli/host/windows-native-installation';
 import {
   retainWindowsNativeRuntimeFiles,
   type VerifiedNativeRuntimeBundle,
   verifyNativeRuntimeBundle,
 } from '../../apps/service/src/native-runtime-assets';
-import { retainWindowsTerminalRuntimeFiles } from '../../apps/service/src/runtime-assets';
+import {
+  requireElectronRuntime,
+  retainWindowsTerminalRuntimeFiles,
+} from '../../apps/service/src/runtime-assets';
 import { acquireFileLock, LockBusyError } from '../../packages/agent/src/platform/locks';
 import {
   type WindowsInstallationCoordination,
@@ -30,13 +32,19 @@ import {
   WindowsInstallationRemovalAcquireUnknownError,
   windowsInstallationRemovalReader,
 } from '../../packages/agent/src/platform/windows-installation-removal';
-import { windowsDesktopFrontdoorNames } from '../../packages/agent/src/platform/windows-native-frontdoors';
+import {
+  windowsBootstrapSelector,
+  windowsDesktopFrontdoorNames,
+  windowsNativeBootstrapNames,
+  windowsNodeNativeVerifier,
+} from '../../packages/agent/src/platform/windows-native-frontdoors';
 import {
   defaultWindowsPathSecurity,
   privateDirectory,
 } from '../../packages/agent/src/platform/windows-path-security';
 import {
   acquireCLIRegistrationLocks,
+  assertCLIRegistrationRuntime,
   registerNativeCLIWhileLocked,
   unregisterNativeCLIWhileLocked,
   verifyCLIRegistrationTargetWhileLocked,
@@ -212,7 +220,7 @@ function nativeFrontdoorFile(
   name: string,
 ) {
   const outer = bundle.manifest.files.find((file) => file.path === `app/${name}`);
-  if (outer?.mode === (name === 'native-verifier.js' ? 420 : 493)) return outer;
+  if (outer?.mode === (name.endsWith('.exe') ? 493 : 420)) return outer;
   if (!outer && name === 'native-verifier.exe') {
     const shared = sharedWindowsNativeVerifier(bundle.terminal.manifest);
     if (shared) return { ...shared, path: `terminal/${shared.path}` };
@@ -229,9 +237,9 @@ function bootstrap(
       root,
       bootstrap: {
         candidateId: bundle.digest,
-        files: ('cli' in bundle.terminal.manifest.entries
-          ? windowsNativeFrontdoorNames
-          : windowsDesktopFrontdoorNames
+        files: windowsNativeBootstrapNames(
+          !('cli' in bundle.terminal.manifest.entries),
+          Boolean(bundle.terminal.manifest.electronRuntime),
         ).map((name) => {
           const file = nativeFrontdoorFile(bundle, name);
           return { name, size: file.size, sha256: file.sha256 };
@@ -302,7 +310,10 @@ export function installWindowsNativeBundle(
   const sourceBundle =
     'bundleRoot' in input ? verifyNativeRuntimeBundle(input.bundleRoot) : undefined;
   const requested = resolve(input.prefix);
-  if (sourceBundle) rejectBundleOutput(sourceBundle.root, requested);
+  if (sourceBundle) {
+    requireElectronRuntime(sourceBundle.terminal.manifest);
+    rejectBundleOutput(sourceBundle.root, requested);
+  }
   const owned = existsSync(join(requested, markerName))
     ? readCLIRegistration(requested, true)
     : undefined;
@@ -338,6 +349,7 @@ export function installWindowsNativeBundle(
             const terminal = retainWindowsTerminalRuntimeFiles(join(present, 'terminal'));
             owner.retain(terminal);
             bundle = verifyNativeRuntimeBundle(present, undefined, { outer, terminal });
+            requireElectronRuntime(bundle.terminal.manifest);
             if (
               bundle.digest !== id ||
               JSON.stringify(bootstrap(bundle, root)) !== JSON.stringify(marker)
@@ -368,6 +380,7 @@ export function installWindowsNativeBundle(
         }
         if (id && bundle.digest !== id) denied('candidate_changed');
       }
+      requireElectronRuntime(bundle.terminal.manifest);
       input.onPublish?.();
     } else {
       bundle = sourceBundle!;
@@ -385,7 +398,13 @@ export function installWindowsNativeBundle(
     if (root !== coordination.prefix) denied('install_identity_mismatch');
     if (!sameCLIRegistration(owned, readCLIRegistration(root, true)))
       throw Error('cli_registration_changed');
-    if (target) verifyCLIRegistrationTargetWhileLocked(target, owner.locks);
+    const terminal = target && verifyCLIRegistrationTargetWhileLocked(target, owner.locks);
+    if (
+      target &&
+      terminal &&
+      (input.cliPrefix || sameCLIRegistration(owned, readCLIRegistration(target)))
+    )
+      assertCLIRegistrationRuntime(terminal.manifest, bundle.terminal.manifest);
     let marker: WindowsNativeInstallationMarker;
     if (existsSync(join(root, markerName))) marker = installed(root);
     else {
@@ -394,6 +413,9 @@ export function installWindowsNativeBundle(
       publish(owner, join(root, markerName), Buffer.from(JSON.stringify(marker)));
     }
     const old = selection(root);
+    const electron = marker.bootstrap.files.some(({ name }) => name === windowsNodeNativeVerifier);
+    if (electron !== Boolean(bundle.terminal.manifest.electronRuntime))
+      denied('install_runtime_change_requires_reinstall');
     privateDirectory(join(root, 'releases'), security);
     const ids = candidates(root);
     if (
@@ -439,6 +461,9 @@ export function installWindowsNativeBundle(
     if (JSON.stringify(bootstrap(original, root)) !== JSON.stringify(marker))
       denied('bootstrap_changed');
     privateDirectory(join(root, 'bin'), security);
+    const selector = join(root, 'bin', windowsBootstrapSelector);
+    if (electron && !existsSync(selector) && !old)
+      publish(owner, selector, Buffer.from(`${marker.bootstrap.candidateId}\n`));
     for (const file of marker.bootstrap.files) {
       const target = join(root, 'bin', file.name);
       if (!existsSync(target)) {
@@ -477,13 +502,22 @@ export function rollbackWindowsNativeBundle(prefix: string): InstalledNativeBund
       throw Error('cli_registration_changed');
     const registrationTarget =
       target && sameCLIRegistration(owned, readCLIRegistration(target)) ? target : undefined;
-    if (registrationTarget) verifyCLIRegistrationTargetWhileLocked(registrationTarget, owner.locks);
+    const terminal =
+      registrationTarget && verifyCLIRegistrationTargetWhileLocked(registrationTarget, owner.locks);
     const old = selection(root);
     if (!old?.previous) denied('previous_unavailable');
     const ids = candidates(root);
     if (!ids.includes(old.current) || !ids.includes(old.previous)) denied('active_invalid');
     const releaseRoot = join(root, 'releases', old.previous);
-    if (verifyNativeRuntimeBundle(releaseRoot).digest !== old.previous) denied('candidate_changed');
+    const previous = verifyNativeRuntimeBundle(releaseRoot);
+    if (previous.digest !== old.previous) denied('candidate_changed');
+    requireElectronRuntime(previous.terminal.manifest);
+    if (
+      Boolean(previous.terminal.manifest.electronRuntime) !==
+      marker.bootstrap.files.some(({ name }) => name === windowsNodeNativeVerifier)
+    )
+      denied('install_runtime_change_requires_reinstall');
+    if (terminal) assertCLIRegistrationRuntime(terminal.manifest, previous.terminal.manifest);
     frontdoor.verify();
     coordination.verify();
     publishSelection(owner, root, old.previous, old.current);
@@ -616,13 +650,20 @@ function withWindowsNativeRemoval<T>(
       )
         denied('bootstrap_changed');
     }
-    if (
-      readdirSync(join(root, 'bin')).sort().join(',') !==
-      marker.bootstrap.files
-        .map((file) => file.name)
-        .sort()
-        .join(',')
-    )
+    const bin = join(root, 'bin');
+    const names = marker.bootstrap.files.map(({ name }) => name);
+    if (names.includes(windowsNodeNativeVerifier)) {
+      names.push(windowsBootstrapSelector);
+      const original = originals(join(bin, windowsBootstrapSelector));
+      if (
+        !original ||
+        original.directory ||
+        original.size !== 65n ||
+        original.sha256() !== hash(Buffer.from(`${marker.bootstrap.candidateId}\n`))
+      )
+        denied('bootstrap_changed');
+    }
+    if (readdirSync(bin).sort().join(',') !== names.sort().join(','))
       denied('install_unknown_entry');
     return run(() => {
       coordination.verify();

@@ -9,21 +9,19 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
-  'source-free relocated default Native Skills window reads global user byte-paged metadata without selection, ignores project scopes and cold DB7 with zero execution',
+  'source-free relocated Native Skills reads the global byte-paged catalogue and skill documents without a selection or execution',
   async () => {
     const root = realpathSync(temporaryDirectory('kite-native-skills-bundle-')),
       home = join(root, 'home'),
@@ -48,16 +46,20 @@ test.skipIf(process.platform !== 'darwin')(
       candidatePaths: string[] = [],
       cleanupFailures: unknown[] = [];
     try {
-      const { buildTerminalBundle } = await import(
+      const { buildTerminalBundle, installedElectronDist } = await import(
         resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
       );
       // Production default process Service: no source, resolver, Runtime, credential,
       // model, OAuth, network-policy or processHostFixture injection.
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+      const terminal = await buildTerminalBundle({
+        destination: join(root, 'terminal-build'),
+        electronDist,
+      });
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
-        electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+        electronDist,
         outdir: join(root, 'source'),
       });
       renameSync(join(root, 'source'), moved);
@@ -71,10 +73,8 @@ test.skipIf(process.platform !== 'darwin')(
         acquireArtifactAccess({ root: candidate.terminal.root, mode: 'shared' }),
       );
       candidatePaths.push(moved, candidate.terminal.root);
-      initializeSqliteEngine({
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
-      });
+      expect(candidate.terminal.manifest.electronRuntime).toBeDefined();
+      expect(candidate.manifest.sqlite.driver).toBe('node:sqlite');
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -175,13 +175,28 @@ test.skipIf(process.platform !== 'darwin')(
       const fixture = join(root, 'driver.ts');
       writeFileSync(
         fixture,
-        readFileSync(
-          resolve(import.meta.dir, '../native-skills-electron.fixture.ts'),
-          'utf8',
-        ).replace(
-          "import { _electron } from 'playwright';",
-          `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-        ),
+        readFileSync(resolve(import.meta.dir, '../native-skills-electron.fixture.ts'), 'utf8')
+          .replace(
+            "'./native-root-page.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
+          )
+          .replace(
+            "'./native-settings-page.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-settings-page.fixture.ts')),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
+            "import { _electron } from 'playwright';",
+            `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
+          ),
       );
       expect(
         (
@@ -217,6 +232,8 @@ test.skipIf(process.platform !== 'darwin')(
           home,
           storeId!,
           userConfigurationPath(home),
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -255,45 +272,48 @@ test.skipIf(process.platform !== 'darwin')(
           executions: number;
         };
         count: number;
+        builtinCount: number;
         bytePages: { entries: number; complete: boolean; revision: string }[];
       };
       expect(report.pids).toHaveLength(2);
       for (const pid of report.pids) expect(() => process.kill(pid, 0)).toThrow();
       // A separate cold public Store owner is admitted only after both ordinary
       // Native Service exits, independently of the live-window SQLite inspection.
-      const coldStore = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      try {
-        const before = await coldStore.getMetadata();
-        expect(before.storeId).toBe(storeId!);
-        for (const sessionId of ['skills-window', 'second-skills-window']) {
-          const view = await coldStore.getView(sessionId);
-          expect(view.storeId).toBe(storeId!);
-          expect(view.session.id).toBe(sessionId);
-          expect(view.runs).toHaveLength(0);
-          expect(view.executions).toHaveLength(0);
-          expect(await coldStore.listExecutions(sessionId)).toHaveLength(0);
+      await withStoppedNativeStore(profile, async (coldProfile) => {
+        const coldStore = await openSqliteStore({
+          dataRoot: coldProfile.dataRoot,
+          profile: coldProfile.profile,
+          mode: 'readonly',
+        });
+        try {
+          const before = await coldStore.getMetadata();
+          expect(before.storeId).toBe(storeId!);
+          for (const sessionId of ['skills-window', 'second-skills-window']) {
+            const view = await coldStore.getView(sessionId);
+            expect(view.storeId).toBe(storeId!);
+            expect(view.session.id).toBe(sessionId);
+            expect(view.runs).toHaveLength(0);
+            expect(view.executions).toHaveLength(0);
+            expect(await coldStore.listExecutions(sessionId)).toHaveLength(0);
+          }
+          const after = await coldStore.getMetadata();
+          expect(after.storeId).toBe(before.storeId);
+          expect(after.lastChangeCursor).toBe(before.lastChangeCursor);
+          console.log(
+            JSON.stringify({
+              stage: 'post_exit_cold_readonly_store',
+              root,
+              storeId: before.storeId,
+              lastChangeCursorBefore: before.lastChangeCursor,
+              lastChangeCursorAfter: after.lastChangeCursor,
+              runs: 0,
+              executions: 0,
+            }),
+          );
+        } finally {
+          await coldStore.close();
         }
-        const after = await coldStore.getMetadata();
-        expect(after.storeId).toBe(before.storeId);
-        expect(after.lastChangeCursor).toBe(before.lastChangeCursor);
-        console.log(
-          JSON.stringify({
-            stage: 'post_exit_cold_readonly_store',
-            root,
-            storeId: before.storeId,
-            lastChangeCursorBefore: before.lastChangeCursor,
-            lastChangeCursorAfter: after.lastChangeCursor,
-            runs: 0,
-            executions: 0,
-          }),
-        );
-      } finally {
-        await coldStore.close();
-      }
+      });
       expect(report.persisted).toEqual({
         version: 7,
         modelRoutes: 0,
@@ -302,8 +322,11 @@ test.skipIf(process.platform !== 'darwin')(
         executions: 0,
       });
       expect(report.count).toBe(306);
+      expect(report.builtinCount).toBeGreaterThan(0);
       expect(report.bytePages.length).toBeGreaterThan(2);
-      expect(report.bytePages.reduce((sum, page) => sum + page.entries, 0)).toBe(306);
+      expect(report.bytePages.reduce((sum, page) => sum + page.entries, 0)).toBe(
+        306 + report.builtinCount,
+      );
       expect(new Set(report.bytePages.map((page) => page.revision)).size).toBe(1);
       expect(report.physical.filter((row) => row.method !== 'GET')).toMatchObject([
         { method: 'POST', path: '/v1/sessions/second-skills-window/reconcile' },

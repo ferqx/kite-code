@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -38,7 +38,7 @@ test(
 );
 
 async function verifyOutputFiles(rejectPreparation: boolean) {
-  const root = await mkdtemp(join(tmpdir(), 'kite-office-http-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-office-http-')));
   const profile = { dataRoot: join(root, 'profile'), profile: 'test' },
     store = await openSqliteStore(profile),
     paths = resolveProfile(profile);

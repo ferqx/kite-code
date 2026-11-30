@@ -2,38 +2,31 @@ import { strict as assert } from 'node:assert';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
+import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
 import type { NativeState } from '../src/native-bridge';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { promptText } from './prompt-editor-text.fixture';
 
 const [outdir, root, executablePath, control, protocol, mode] = process.argv.slice(2) as string[];
 const app = await _electron.launch({
   executablePath,
   args: [outdir!, `--user-data-dir=${join(root!, 'electron-data')}`],
   cwd: outdir,
-  env: { HOME: root!, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+  env: {
+    HOME: root!,
+    PATH: '/usr/bin:/bin',
+    LANG: 'C.UTF-8',
+    ...loopbackModelEnvironment(new URL(control!)),
+  },
   timeout: 15000,
 });
-// Read editor text without CSS paragraph margins adding visual blank lines.
-// Keep every actual line break and leading/trailing space in the original draft.
-const promptText = (input: import('playwright').Locator) =>
-  input.evaluate((element) => {
-    const text = (node: Node): string =>
-      node.nodeName === 'BR'
-        ? '\n'
-        : node.nodeType === 3
-          ? (node.textContent ?? '')
-          : [...node.childNodes].map(text).join('');
-    return [...element.children]
-      .map((child) => (child.textContent ? text(child) : ''))
-      .join('\n')
-      .replace(/\r\n?/g, '\n');
-  });
-
 let phase = 'launch';
 const diagnostics: string[] = [];
 app.process().stderr?.on('data', (value) => diagnostics.push(String(value).slice(0, 300)));
 try {
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => diagnostics.push(error.message));
   const state = () =>
@@ -55,12 +48,7 @@ try {
       calls: string[];
       children: string[];
     }>;
-  await page.getByRole('button', { name: 'Stream Parent', exact: true }).click();
-  await until(
-    state,
-    (value) => value.selection?.session.id === 'parent' && !value.selection.viewLoading,
-    'parent selected',
-  );
+  await selectNativeFixtureSession(page, 'Stream Parent', 'parent');
   assert.equal(await page.getByRole('button', { name: '会话工具', exact: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '保留草稿', exact: true }).count(), 0);
   phase = 'permissions';
@@ -270,16 +258,29 @@ try {
     (row) => row.kind === 'tool' && row.definitionId === 'task.spawn',
   );
   assert.equal(spawnTools.length, 2);
-  const tasks = selected
-    .selection!.executions.filter((row) => !!row.childSessionId)
-    .map((carrier) => {
-      const tool = spawnTools.find((row) => row.id === carrier.parentExecutionId);
-      assert.ok(tool, 'each actual child carrier belongs to its precise spawn Tool');
-      assert.equal(tool.definitionVersion, '1');
-      const input = tool.toolInput as { prompt: string; taskName: string };
-      return { ...carrier, prompt: input.prompt, taskName: input.taskName };
-    })
-    .sort((a, b) => a.taskName.localeCompare(b.taskName));
+  const spawnStore = new DatabaseSync(join(root!, 'data', 'desktop', 'core.db'), {
+    readOnly: true,
+  });
+  const carriers = selected.selection!.executions.filter((row) => !!row.childSessionId);
+  let tasks: ((typeof carriers)[number] & { prompt: string; taskName: string })[];
+  try {
+    const execution = spawnStore.prepare(
+      "SELECT intent_json FROM execution WHERE id=? AND session_id='parent' AND origin_store_id=? AND adapter_id='task.spawn' AND state='succeeded'",
+    );
+    tasks = carriers
+      .map((carrier) => {
+        const tool = spawnTools.find((row) => row.id === carrier.parentExecutionId);
+        assert.ok(tool, 'each actual child carrier belongs to its precise spawn Tool');
+        assert.equal(tool.definitionVersion, '1');
+        const saved = execution.get(tool.id, selected.selection!.storeId);
+        assert.ok(saved, 'the original completed spawn input is saved');
+        const input = JSON.parse(String(saved.intent_json)) as { prompt: string; taskName: string };
+        return { ...carrier, prompt: input.prompt, taskName: input.taskName };
+      })
+      .sort((a, b) => a.taskName.localeCompare(b.taskName));
+  } finally {
+    spawnStore.close();
+  }
   assert.deepEqual(
     tasks.map((task) => [task.taskName, task.prompt]),
     [
@@ -293,13 +294,13 @@ try {
     state,
     (value) =>
       value.selection!.executions.some((row) => {
-        const input = row.toolInput as { afterSeq?: string; waitMs?: number } | undefined;
+        const input = row.toolInput as { waitMs?: number } | undefined;
         return (
           row.kind === 'tool' &&
           row.definitionId === 'task.events' &&
           ['dispatching', 'running'].includes(row.status) &&
-          input?.afterSeq === '0' &&
-          input.waitMs === 180000 &&
+          row.toolCallId === 'wait-for-children' &&
+          input?.waitMs === 180000 &&
           value.selection!.runs.some((run) => run.id === row.runId && run.isActive)
         );
       }),
@@ -311,7 +312,7 @@ try {
       row.definitionId === 'task.events' &&
       ['dispatching', 'running'].includes(row.status),
   )!;
-  assert.equal((parentWait.toolInput as { waitMs: number }).waitMs, 180000);
+  assert.deepEqual(parentWait.toolInput, { waitMs: 180000 });
   console.error(
     'actual_parent_wait',
     JSON.stringify({
@@ -322,8 +323,13 @@ try {
     }),
   );
   const environment = page.getByRole('region', { name: '会话摘要', exact: true });
-  if (!(await environment.isVisible()))
-    await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
+  const childButton = async (index: number) => {
+    if (!(await environment.isVisible()))
+      await page.getByRole('button', { name: '显示会话摘要', exact: true }).click();
+    return environment
+      .locator(`[data-execution-id="${tasks[index]!.id}"]`)
+      .getByRole('button', { name: `查看子 Agent 详情：${tasks[index]!.taskName}`, exact: true });
+  };
   const parentContent = () => page.locator('.history-panel .conversation').innerText();
   const content = async () =>
     (await page.locator('.session-tab-child .conversation').count())
@@ -331,10 +337,7 @@ try {
       : parentContent();
   const appended = new Map<string, string[]>();
   const open = async (index: number) => {
-    await environment
-      .locator(`[data-execution-id="${tasks[index]!.id}"]`)
-      .getByRole('button', { name: /^查看子 Agent 详情/ })
-      .click();
+    await (await childButton(index)).click();
     await page
       .locator('.session-tab-child')
       .getByRole('region', { name: '子 Agent 详情', exact: true })
@@ -366,7 +369,7 @@ try {
       assert.ok(body.includes(marker), `retained actual appended tail ${marker}`);
   };
   const close = async (viaSidebar = false) => {
-    if (viaSidebar) await page.getByRole('button', { name: 'Stream Parent', exact: true }).click();
+    if (viaSidebar) await selectNativeFixtureSession(page, 'Stream Parent', 'parent');
     await page.getByRole('button', { name: '浏览面板', exact: true }).click();
     await until(
       () => page.locator('.session-tab-child').count(),
@@ -378,7 +381,10 @@ try {
       1,
       'collapsing the child retains only parent conversation',
     );
-    await page.locator('.session-header').getByTitle('Stream Parent', { exact: true }).waitFor();
+    await page
+      .locator('.session-header .breadcrumb')
+      .getByText('Stream Parent', { exact: true })
+      .waitFor();
     await until(
       async () => ({ facts: await state(), body: await content() }),
       ({ facts, body }) => {
@@ -416,9 +422,7 @@ try {
     );
   };
   phase = 'cold-first-child-held-full-directory';
-  const firstCard = environment
-    .locator(`[data-execution-id="${tasks[0]!.id}"]`)
-    .getByRole('button', { name: /^查看子 Agent 详情/ });
+  const firstCard = await childButton(0);
   const firstLabel = await firstCard.getAttribute('aria-label');
   assert.ok(firstLabel?.startsWith('查看子 Agent 详情：'));
   const firstTitle = firstLabel!.slice('查看子 Agent 详情：'.length);
@@ -680,7 +684,7 @@ try {
       const wait = facts.selection!.executions.find((row) => row.id === parentWait.id);
       const run = facts.selection!.runs.find((row) => row.id === parentWait.runId);
       assert.ok(wait && ['dispatching', 'running'].includes(wait.status));
-      assert.equal((wait.toolInput as { waitMs: number }).waitMs, 180000);
+      assert.deepEqual(wait.toolInput, { waitMs: 180000 });
       assert.equal(run?.isActive, true, 'original parent Run still waits for child events');
     };
     await assertOriginalWaitActive();
@@ -908,6 +912,7 @@ try {
       const gate = {
         renameStarted: false,
         renamePosts: 0,
+        otherBusinessPosts: [] as string[],
         held: 0,
         released: false,
         path: undefined as string | undefined,
@@ -927,11 +932,18 @@ try {
             gate.renameStarted = true;
             gate.renamePosts++;
           }
+          if (
+            method === 'POST' &&
+            path.startsWith('/v1/sessions/') &&
+            path !== '/v1/sessions/parent/rename' &&
+            !path.endsWith('/reconcile')
+          )
+            gate.otherBusinessPosts.push(path);
           const hold =
             gate.renameStarted &&
             !gate.released &&
             method === 'GET' &&
-            path === '/v1/sessions/parent/view';
+            ['/v1/sessions/parent/view', '/v1/sessions/parent/state'].includes(path);
           if (hold) {
             gate.held++;
             gate.path = path;
@@ -998,7 +1010,7 @@ try {
             );
           }),
         (value) => (value?.held ?? 0) >= 1 && value?.status === 200 && !value.released,
-        'actual post-rename parent GET view responses held after HTTP200',
+        'actual post-rename parent facts held after HTTP200',
       );
       assert.equal(gate!.renamePosts, 1, 'one isolated same-title metadata POST');
       console.log(JSON.stringify({ heldParentRefreshGate: gate, controlledSameTitleRename: 1 }));
@@ -1034,14 +1046,38 @@ try {
         );
       }
       const permission = page.locator('[data-permission-trigger]');
-      assert.ok(
-        (await permission.count()) === 0 || !(await permission.isEnabled()),
-        'permission writes remain gated',
+      await until(
+        () =>
+          permission.evaluateAll((buttons) =>
+            buttons.every((button) => (button as HTMLButtonElement).disabled),
+          ),
+        Boolean,
+        'renderer receives the write gate before the parent refresh response is released',
       );
+      // Keep the parent read held beyond the first automatic recovery delay.
+      await page.waitForTimeout(300);
+      await permission.evaluateAll((buttons) => {
+        for (const button of buttons) (button as HTMLButtonElement).click();
+      });
+      const permissionChoices = page.locator('.permission-menu').getByRole('menuitemradio');
+      for (const choice of await permissionChoices.all())
+        assert.equal(await choice.isEnabled(), false, 'actual permission change is gated');
+      if (await permissionChoices.count()) await page.keyboard.press('Escape');
+      const beforeChild = (await state()).selection;
+      assert.ok(beforeChild, 'permission control preserves the selected parent');
+      assert.equal(beforeChild.viewSelection, refreshing.selection!.viewSelection);
+      assert.equal(beforeChild.viewLoading, true);
       await open(0);
       const stillRefreshing = await state();
-      assert.equal(stillRefreshing.selection!.viewLoading, true);
-      assert.equal(stillRefreshing.selection!.permissionUnavailable, true);
+      assert.ok(stillRefreshing.selection, 'readonly child open retains the selected parent');
+      assert.equal(stillRefreshing.selection.session.id, 'parent');
+      assert.equal(stillRefreshing.selection.viewSelection, refreshing.selection!.viewSelection);
+      assert.equal(stillRefreshing.selection.viewLoading, true);
+      assert.equal(stillRefreshing.selection.permissionUnavailable, true);
+      const otherBusinessPosts = await app.evaluate(
+        'globalThis.navigationRefreshGate.otherBusinessPosts',
+      );
+      assert.deepEqual(otherBusinessPosts, []);
       console.log(
         JSON.stringify({
           heldParentRefresh: {
@@ -1050,6 +1086,8 @@ try {
             permissionUnavailable: stillRefreshing.selection!.permissionUnavailable,
             environmentReadUnavailable: stillRefreshing.environmentReadUnavailable,
             selectedEnvironmentRevision: stillRefreshing.selectedEnvironmentRevision,
+            enabledPermissionChoices: 0,
+            otherBusinessPosts,
           },
         }),
       );
@@ -1106,7 +1144,7 @@ try {
   }
 } catch (cause) {
   console.error('native_child_stream_failed', phase, cause, diagnostics.slice(-15));
-  const page = await app.firstWindow().catch(() => undefined);
+  const page = await nativeRootPage(app, 1000).catch(() => undefined);
   if (page) {
     console.error('failure_alerts', await page.getByRole('alert').allTextContents());
     console.error(

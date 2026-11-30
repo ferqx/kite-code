@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { type AgentClient, ClientError, parseCursorSequence } from '@kite-ai/client';
 import { apiDocumentationAssets } from './api-docs';
+import { listenFetch } from './fetch-listener';
 import { fileCheckpointResponse, supportsFileCheckpoints } from './file-checkpoint-response';
 import {
   apiSchemas,
@@ -50,7 +51,7 @@ export interface DevelopmentWebOptions {
 }
 
 /** Development Service owns this explicit listener. Only finite public reads can reach Client. */
-export function startDevelopmentWeb(options: DevelopmentWebOptions) {
+export async function startDevelopmentWeb(options: DevelopmentWebOptions) {
   const admitted = options.admittedClient.serverInfo;
   if (!admitted) throw new ClientError('connection_not_admitted');
   const original = structuredClone(admitted);
@@ -198,14 +199,11 @@ export function startDevelopmentWeb(options: DevelopmentWebOptions) {
       seen.add(key);
     }
   }
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    development: false,
-    async fetch(request, activeServer) {
+  const server = await listenFetch({
+    async fetch(request, peer) {
       if (closed) return problem('browser_unavailable', 503);
       if (
-        activeServer.requestIP(request)?.address !== '127.0.0.1' ||
+        peer !== '127.0.0.1' ||
         request.headers.get('host') !== new URL(endpoint).host ||
         (request.headers.get('origin') && request.headers.get('origin') !== endpoint) ||
         request.headers.has('authorization')

@@ -9,7 +9,7 @@ export async function buildTraceEngineAssets(directory: string): Promise<TraceEn
   const result = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./runner.ts', import.meta.url))],
     outdir: directory,
-    target: 'bun',
+    target: 'node',
     format: 'esm',
     packages: 'bundle',
     minify: false,

@@ -85,7 +85,7 @@ function fixture(
     url: 'http://localhost',
     pretendToBeVisual: true,
   });
-  const restoreLayout = prepareDesktopDom(dom);
+  const restoreLayout = prepareDesktopDom(dom, { browserPanelIntersects: browser });
   const prior = {
     window: globalThis.window,
     document: globalThis.document,
@@ -493,9 +493,13 @@ test('a mutation transport failure automatically checks the original intent with
     await f.click('发送首条消息');
     expect(submitted).toBeDefined();
     expect(f.dom.window.document.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull();
-    expect(f.dom.window.document.querySelector('.native-toast [role="status"]') === null).toBe(
-      true,
-    );
+    expect(
+      [...f.dom.window.document.querySelectorAll('.native-toast [role="status"]')].map(
+        (status) => status.textContent,
+      ),
+    ).toEqual(['发送结果尚未确认，稍后将自动核对原提交。']);
+    const pending = f.dom.window.document.querySelector('.conversation .message.user');
+    expect(pending?.textContent).toContain('first prepared message');
     await until(() => f.calls.some((request) => request.method === 'conversation.lookup'));
     const lookups = f.calls.filter((request) => request.method === 'conversation.lookup');
     expect(lookups).toHaveLength(1);
@@ -688,9 +692,13 @@ test('an already submitted mutation keeps its unknown receipt through quit and c
     await f.notify({ kind: 'lifecycle', phase: 'quitting' });
     await act(async () => held.reject(Error('network_outcome_unknown')));
     expect(f.dom.window.document.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull();
-    expect(f.dom.window.document.querySelector('.native-toast [role="status"]') === null).toBe(
-      true,
-    );
+    expect(
+      [...f.dom.window.document.querySelectorAll('.native-toast [role="status"]')].map(
+        (status) => status.textContent,
+      ),
+    ).toEqual(['发送结果尚未确认，稍后将自动核对原提交。']);
+    const pending = f.dom.window.document.querySelector('.conversation .message.user');
+    expect(pending?.textContent).toContain('first prepared message');
     expect(f.calls.filter((request) => request.method === 'conversation.lookup')).toHaveLength(0);
     await f.notify({ kind: 'lifecycle', phase: 'active' });
     await until(() => f.calls.some((request) => request.method === 'conversation.lookup'));
@@ -1548,8 +1556,14 @@ test('failed selection and unavailable observation share one read while the orig
       'background.close',
       'lookupInteraction',
       'outputs.sources',
+      'outputs.query',
     ]);
     expect(f.calls.filter((request) => !reads.has(request.method))).toEqual([]);
+    expect(
+      f.calls
+        .filter((request) => request.method === 'outputs.query')
+        .map(({ generation, scope }) => ({ generation, scope })),
+    ).toEqual([{ generation: 1, scope: { storeId: 'store', sessionId: 'a' } }]);
   } finally {
     held.resolve(f.snapshot());
     await f.close();

@@ -78,7 +78,7 @@ test('public Fork history proves original full Model output beyond 17MiB; Native
     bootstrap: service.bootstrap,
     expected: { profile: host, apiMajor: 1, requiredCapabilities: ['context', 'model_outputs'] },
   });
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined,
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined,
     browser: ReturnType<typeof createBrowserClient> | undefined,
     coldRuntime: ReturnType<typeof createRuntime> | undefined,
     closed = false;
@@ -153,7 +153,7 @@ test('public Fork history proves original full Model output beyond 17MiB; Native
     expect(originalOutput.output.toolCalls).toEqual([
       { id: 'original-call', name: 'effect', arguments: '{}' },
     ]);
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const document = await fetch(gateway.endpoint);
     await document.body?.cancel();
     const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

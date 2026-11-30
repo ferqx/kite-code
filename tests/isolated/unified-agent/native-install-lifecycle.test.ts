@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import {
+  constants,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -9,14 +10,16 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
+import {
+  nativeServiceExecutable,
+  verifyNativeRuntimeBundle,
+} from '@kite-ai/service/native-runtime-assets';
 import { verifyTerminalRuntimeBundle } from '@kite-ai/service/runtime-assets';
 import { readCLIRegistration } from '../../../apps/cli/host/cli-registration';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
@@ -29,6 +32,7 @@ import {
 } from '../../../scripts/release/native-install';
 import {
   buildTerminalBundle,
+  installedElectronDist,
   installTerminalBundle,
   uninstallTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
@@ -236,15 +240,10 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
         readFileSync(join(profile.profilePath, 'config.jsonc')),
         { mode: 0o600 },
       );
+      const electronDist = installedElectronDist(repositoryRoot);
       const terminal = await prep('terminal_build', () =>
-          buildTerminalBundle({ destination: join(root, 'terminal-build') }),
-        ),
-        req = createRequire(join(repositoryRoot, 'apps/desktop/package.json')),
-        electronExecutable = req('electron') as string,
-        electronDist =
-          process.platform === 'darwin'
-            ? resolve(dirname(dirname(electronExecutable)), '../..')
-            : dirname(electronExecutable);
+        buildTerminalBundle({ destination: join(root, 'terminal-build'), electronDist }),
+      );
       const built = await prep('first_candidate_build', () =>
         buildNativeCandidate({
           testDiagnostics: true,
@@ -270,34 +269,37 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
           return verifyNativeRuntimeBundle(join(root, 'relocated'));
         });
         expect(relocated.digest).toBe(built.digest);
-        expect(relocated.terminal.digest).toBe(terminal.digest);
+        expect(relocated.terminal.digest).toBe(built.terminal.digest);
+        expect(relocated.terminal.manifest.electronRuntime).toEqual(
+          terminal.manifest.electronRuntime,
+        );
+        expect(existsSync(join(relocated.terminal.root, 'electron'))).toBe(false);
+        expect(() => verifyTerminalRuntimeBundle(relocated.terminal.root)).toThrow();
         return { packed, relocated };
       })();
-      const secondBuild = (async () => {
-        const synthetic = join(root, 'terminal-samebaseline-v2');
-        await prep('synthetic_terminal', () => {
-          cpSync(built.terminal.root, synthetic, {
-            recursive: true,
-            dereference: false,
-            verbatimSymlinks: true,
-          });
-          const manifestPath = join(synthetic, 'terminal-manifest.json'),
-            inner = JSON.parse(readFileSync(manifestPath, 'utf8'));
-          inner.productVersion = '0.1.1';
-          writeFileSync(manifestPath, `${JSON.stringify(inner, null, 2)}\n`);
+      const secondBuild = prep('synthetic_samebaseline_candidate', () => {
+        const synthetic = join(root, 'second-source');
+        cpSync(built.root, synthetic, {
+          recursive: true,
+          dereference: false,
+          verbatimSymlinks: true,
+          mode: constants.COPYFILE_FICLONE,
         });
-        const v2Terminal = verifyTerminalRuntimeBundle(synthetic);
-        const second = await prep('second_candidate_build', () =>
-          buildNativeCandidate({
-            testDiagnostics: true,
-            terminalRoot: synthetic,
-            electronDist,
-            outdir: join(root, 'second-source'),
+        const innerPath = join(synthetic, 'terminal/terminal-manifest.json');
+        const inner = Buffer.from(
+          JSON.stringify({ ...built.terminal.manifest, productVersion: '0.1.1' }),
+        );
+        writeFileSync(innerPath, inner);
+        writeFileSync(
+          join(synthetic, 'native-manifest.json'),
+          JSON.stringify({
+            ...built.manifest,
+            terminalManifestSha256: hash(inner),
           }),
         );
-        return { v2Terminal, second };
-      })();
-      // Both real closures settle, including either failure, before any source cleanup.
+        return verifyNativeRuntimeBundle(synthetic);
+      });
+      // Both closures settle before either can lose its source.
       const [secondResult, archiveResult] = await Promise.allSettled([secondBuild, archiveBuild]);
       if (secondResult.status === 'rejected' || archiveResult.status === 'rejected')
         throw new AggregateError(
@@ -306,17 +308,17 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
           ),
           'native_install_prep_failed',
         );
-      const { second, v2Terminal } = secondResult.value,
+      const second = secondResult.value,
         { packed, relocated } = archiveResult.value;
-      expect(v2Terminal.manifest.files).toEqual(relocated.terminal.manifest.files);
+      expect(second.terminal.manifest.files).toEqual(relocated.terminal.manifest.files);
       rmSync(built.root, { recursive: true, force: true });
-      rmSync(terminal.root, { recursive: true, force: true });
       secondRoot = second.root;
       secondId = second.digest;
       expect(secondId).not.toBe(built.digest);
       await prep('standalone_install', () =>
-        installTerminalBundle({ bundleRoot: relocated.terminal.root, prefix: terminalPrefix }),
+        installTerminalBundle({ bundleRoot: terminal.root, prefix: terminalPrefix }),
       );
+      rmSync(terminal.root, { recursive: true, force: true });
       const installed = await prep('first_install', () =>
         installNativeBundle({ bundleRoot: relocated.root, prefix, cliPrefix: terminalPrefix }),
       );
@@ -326,21 +328,10 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
       firstId = installed.candidateId;
       expect(firstId).toBe(built.digest);
       expect(verifyNativeRuntimeBundle(firstRoot).digest).toBe(firstId);
-      const fixture = join(root, 'electron-driver.ts');
-      writeFileSync(
-        fixture,
-        readFileSync(
-          join(repositoryRoot, 'tests/fixtures/unified-agent/native-install-electron.ts'),
-          'utf8',
-        ).replace(
-          "'../../../apps/desktop/test/native-model-selection.fixture'",
-          JSON.stringify(
-            join(repositoryRoot, 'apps/desktop/test/native-model-selection.fixture.ts'),
-          ),
-        ),
-      );
       const result = await Bun.build({
-        entrypoints: [fixture],
+        entrypoints: [
+          join(repositoryRoot, 'tests/fixtures/unified-agent/native-install-electron.ts'),
+        ],
         target: 'node',
         format: 'esm',
         packages: 'external',
@@ -357,6 +348,22 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
           provider.url.href.replace(/\/$/, ''),
           storeId,
           join(repositoryRoot, 'apps/desktop/package.json'),
+          JSON.stringify(
+            [relocated, second].map((candidate) => {
+              const release = join(prefix, 'releases', candidate.digest);
+              return {
+                runtime: join(
+                  release,
+                  relative(candidate.root, nativeServiceExecutable(candidate).executable),
+                ),
+                entry: join(
+                  release,
+                  relative(candidate.root, candidate.terminal.root),
+                  candidate.terminal.manifest.entries.service,
+                ),
+              };
+            }),
+          ),
         ],
         {
           cwd: home,
@@ -449,7 +456,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
           firstId,
           secondId,
           terminal: relocated.terminal.digest,
-          syntheticSameBaselineVersion: v2Terminal.manifest.productVersion,
+          syntheticSameBaselineVersion: second.terminal.manifest.productVersion,
           archiveSHA: packed.sha256,
           providerCalls,
           storeId,
@@ -465,5 +472,7 @@ test.skipIf(!['darwin', 'linux'].includes(process.platform))(
       provider.stop(true);
     }
   },
-  120000,
+  // Building, archiving and installing the two candidates may take about 100 seconds
+  // before the independently bounded 45-second Electron driver starts.
+  180000,
 );

@@ -104,7 +104,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
       ],
     });
   let child: Awaited<ReturnType<typeof launch>> | undefined, reader: Store | undefined;
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   try {
     child = await launch('live');
     const client = child.client,
@@ -373,7 +373,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
       { expectedReference: { size: preimage.size, mediaType: preimage.mediaType } },
     );
     expect(Buffer.from(body.content)).toEqual(original);
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const pageResponse = await fetch(gateway.endpoint);
     const cookie = pageResponse.headers.get('set-cookie')!.split(';')[0]!;
     await pageResponse.body?.cancel();
@@ -675,7 +675,7 @@ test('Cookie Browser reads actual default checkpoints, keyset preview and origin
       { expectedReference: { size: preimage.size, mediaType: preimage.mediaType } },
     );
     expect(Buffer.from(coldBody.content)).toEqual(original);
-    gateway = startDevelopmentWeb({ admittedClient: child.client });
+    gateway = await startDevelopmentWeb({ admittedClient: child.client });
     const coldPage = await fetch(gateway.endpoint),
       coldCookie = coldPage.headers.get('set-cookie')!.split(';')[0]!;
     await coldPage.body?.cancel();
@@ -786,7 +786,7 @@ test('Cookie capability refuses future or incomplete Files Query registrations b
     instanceId: 'future',
     buildId: 'fixture',
   });
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   try {
     const client = createClient({
       endpoint: service.endpoint,
@@ -801,7 +801,7 @@ test('Cookie capability refuses future or incomplete Files Query registrations b
       },
     });
     await client.connect();
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const page = await fetch(gateway.endpoint),
       cookie = page.headers.get('set-cookie')!.split(';')[0]!;
     await page.body?.cancel();

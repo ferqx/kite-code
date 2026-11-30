@@ -1,4 +1,6 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { AgentError } from '../../storage/types';
+import { NodeWorker } from './node-worker';
 import { retainWorkerThread } from './worker-thread.darwin';
 
 /** Private adapter failure: business cancellation cannot turn uncertain cleanup into success. */
@@ -43,9 +45,9 @@ export function ownedWorkerAssets() {
 /** One original Worker and its own thread right; no global registry or execution authority. */
 export function createOwnedWorker(script: string | URL) {
   const native = process.platform === 'darwin';
-  const worker = native
-    ? new Worker(script, { preload: [ownedWorkerPreloadAsset().href] })
-    : new Worker(script);
+  const worker = process.versions.bun
+    ? new Worker(script, native ? { preload: [ownedWorkerPreloadAsset().href] } : undefined)
+    : new NodeWorker(script, native ? ownedWorkerPreloadAsset() : undefined);
   let termination: Promise<void> | undefined;
   let originalThread: unknown;
   let resolveOrigin!: (lease: ReturnType<typeof retainWorkerThread>) => void;
@@ -58,10 +60,11 @@ export function createOwnedWorker(script: string | URL) {
   void origin.catch(() => {});
   if (native) {
     const missingOrigin = () => rejectOrigin(new AgentError('worker_exit_unconfirmed'));
-    const capture = (event: MessageEvent) => {
+    const capture = (event: Event) => {
+      const { data } = event as MessageEvent;
       // This listener runs before the business handler. The trusted preload's first
       // frame never enters the original parser/SQL message protocol.
-      if (event.data?.protocol !== 'kite_worker_thread@1') {
+      if (data?.protocol !== 'kite_worker_thread@1') {
         missingOrigin();
         return;
       }
@@ -69,20 +72,20 @@ export function createOwnedWorker(script: string | URL) {
       worker.removeEventListener('message', capture);
       worker.removeEventListener('error', missingOrigin);
       worker.removeEventListener('close', missingOrigin);
-      originalThread = event.data.thread;
+      originalThread = data.thread;
       try {
-        if (event.data.failure)
+        if (data.failure)
           throw Object.assign(new AgentError('worker_exit_unconfirmed'), {
-            cause: event.data.failure,
+            cause: data.failure,
           });
-        resolveOrigin(retainWorkerThread(event.data.thread));
+        resolveOrigin(retainWorkerThread(data.thread));
       } catch (cause) {
         // Retain failure does not release the trusted capture's original send right.
         // Preserve that exact custody and all native cleanup diagnostics through close.
         rejectOrigin(
           Object.assign(new AgentError('worker_exit_unconfirmed'), {
             cause,
-            originalThread: event.data.thread,
+            originalThread: data.thread,
           }),
         );
       }
@@ -99,37 +102,35 @@ export function createOwnedWorker(script: string | URL) {
         if (!native) {
           // Deferred platform paths retain their existing behavior and unclosed gate.
           // No Bun close/exit notification is promoted to native termination evidence.
-          worker.terminate();
+          await worker.terminate();
           return;
         }
-        let lease: Awaited<typeof origin>;
-        const deadline = Date.now() + 5000;
-        let startupTimer: ReturnType<typeof setTimeout> | undefined;
+        const timeoutMs = 5000;
+        const deadline = performance.now() + timeoutMs;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new AgentError('worker_exit_unconfirmed')), timeoutMs);
+        });
         try {
-          // Earliest cancellation still lets the trusted preload capture the original
-          // right before requesting termination; no business input is re-sent.
-          lease = await Promise.race([
-            origin,
-            new Promise<never>((_, reject) => {
-              startupTimer = setTimeout(
-                () => reject(new AgentError('worker_exit_unconfirmed')),
-                Math.max(0, deadline - Date.now()),
-              );
-            }),
-          ]);
-        } catch (cause) {
-          worker.terminate();
-          throw Object.assign(new AgentError('worker_exit_unconfirmed'), { cause });
+          let lease: Awaited<typeof origin>;
+          try {
+            // Allow the trusted preload to capture the original right before stopping it.
+            lease = await Promise.race([origin, expired]);
+          } catch (cause) {
+            void Promise.resolve(worker.terminate()).catch(() => {});
+            throw Object.assign(new AgentError('worker_exit_unconfirmed'), { cause });
+          }
+          await Promise.race([worker.terminate(), expired]);
+          for (;;) {
+            if (performance.now() >= deadline) throw new AgentError('worker_exit_unconfirmed');
+            if (lease.inspect() === 'terminated') break;
+            await delay(1);
+          }
+          // Observation and accurate right release are separate necessary facts.
+          lease.release();
         } finally {
-          if (startupTimer) clearTimeout(startupTimer);
+          clearTimeout(timer);
         }
-        worker.terminate();
-        while (lease.inspect() !== 'terminated') {
-          if (Date.now() >= deadline) throw new AgentError('worker_exit_unconfirmed');
-          await Bun.sleep(1);
-        }
-        // Observation and accurate right release are separate necessary facts.
-        lease.release();
       })().catch((cause: unknown) => {
         throw new WorkerCleanupError(cause, originalThread);
       });

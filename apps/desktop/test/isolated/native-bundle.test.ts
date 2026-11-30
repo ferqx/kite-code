@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -12,8 +11,8 @@ import { sessionTitleInstructions } from '../../../../packages/agent/src/busines
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'real embedded Native candidate relocates without checkout/assets fallback, asks independently, protects both roots through Main kill and owned child terminal',
   async () => {
@@ -47,6 +46,7 @@ test.skipIf(process.platform !== 'darwin')(
     let requests = 0;
     let titleCalls = 0;
     let authorizationReviewCalls = 0;
+    let fileReview: { executionId: string; sessionId: string; runId: string } | undefined;
     let physicalRequests = 0;
     try {
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile }),
@@ -70,20 +70,21 @@ test.skipIf(process.platform !== 'darwin')(
         import.meta.dir,
         '../../../../scripts/release/terminal-bundle.ts',
       );
-      const { buildTerminalBundle } = await import(releaseModule);
+      const { buildTerminalBundle, installedElectronDist } = await import(releaseModule);
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
       observe('terminal_build_begin');
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const terminal = await buildTerminalBundle({
+        destination: join(root, 'terminal-build'),
+        electronDist,
+      });
       observe('terminal_build_end');
-      const electronDist = dirname(dirname(require('electron') as string));
-      // Actual npm Electron dist, not a fixture-labelled system executable.
-      const actualDist = resolve(electronDist, '../..');
       const source = join(root, 'source-candidate');
       console.log('native_bundle_stage: build');
       observe('native_build_begin');
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
-        electronDist: actualDist,
+        electronDist,
         outdir: source,
       });
       observe('native_build_end');
@@ -91,7 +92,9 @@ test.skipIf(process.platform !== 'darwin')(
       renameSync(source, moved);
       rmSync(terminal.root, { recursive: true, force: true });
       observe('relocated_verify_begin');
-      expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
+      const candidate = verifyNativeRuntimeBundle(moved);
+      expect(candidate.digest).toBe(built.digest);
+      expect(candidate.terminal.manifest.electronRuntime).toBeDefined();
       observe('relocated_verify_end');
       expect(readFileSync(join(moved, '.use-terminal.lock')).length).toBe(0);
       provider = Bun.serve({
@@ -144,7 +147,7 @@ test.skipIf(process.platform !== 'darwin')(
             if (message.role !== 'user' || typeof message.content !== 'string') return [];
             try {
               const value = JSON.parse(message.content);
-              return value?.purpose === 'shell_risk' ? [value] : [];
+              return ['shell_risk', 'authorization_check'].includes(value?.purpose) ? [value] : [];
             } catch {
               return [];
             }
@@ -152,29 +155,55 @@ test.skipIf(process.platform !== 'darwin')(
           if (reviews.length) {
             expect(reviews).toHaveLength(1);
             expect(body.tools ?? []).toEqual([]);
-            expect(reviews[0].operation).toMatchObject({
-              definitionId: 'shell.execute',
-              definitionVersion: '1',
-              input: {
-                command: "printf '%s' 'bundle approval probe'",
-                filesystem: 'workspace_write',
-                network: 'none',
-              },
-            });
+            const [review] = reviews;
+            let answer: { risk: string; reason: string } | { decision: string; reason: string };
+            if (review.purpose === 'shell_risk') {
+              expect(review.operation).toMatchObject({
+                definitionId: 'shell.execute',
+                definitionVersion: '1',
+                input: {
+                  command: "printf '%s' 'bundle approval probe'",
+                  filesystem: 'workspace_write',
+                  network: 'none',
+                },
+              });
+              answer = {
+                risk: 'high',
+                reason: 'This Shell probe requires independent human approval.',
+              };
+            } else {
+              expect(fileReview).toBeUndefined();
+              const { executionId, sessionId, runId } = review.target;
+              expect(review.target).toMatchObject({
+                definitionId: 'files.write',
+                definitionVersion: '3',
+                input: { path: 'bundled.txt', content: 'actual bundled bytes\r\n' },
+              });
+              expect(review.policy.appliesToExecutionId).toBe(executionId);
+              expect(review.requireApproval).toBe(false);
+              expect(review.authorizationContext).toMatchObject({
+                availability: 'available',
+                actor: { participant: 'root', sessionId, runId, rootSessionId: sessionId },
+                taskInputs: [
+                  expect.objectContaining({
+                    source: 'user',
+                    sessionId,
+                    runId,
+                    content: 'write one real bundled file',
+                  }),
+                ],
+              });
+              fileReview = { executionId, sessionId, runId };
+              answer = {
+                decision: 'approve_once',
+                reason: 'The original input authorizes this exact workspace file write.',
+              };
+            }
             authorizationReviewCalls++;
             const frame = (delta: unknown, finish_reason: string | null) =>
               `data: ${JSON.stringify({ id: `native-review-${authorizationReviewCalls}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
             return new Response(
-              frame(
-                {
-                  content: JSON.stringify({
-                    risk: 'high',
-                    reason:
-                      'Controlled reviewer requests independent human approval for this exact Shell probe.',
-                  }),
-                },
-                null,
-              ) +
+              frame({ content: JSON.stringify(answer) }, null) +
                 frame({}, 'stop') +
                 'data: [DONE]\n\n',
               { headers: { 'content-type': 'text/event-stream' } },
@@ -202,9 +231,9 @@ test.skipIf(process.platform !== 'darwin')(
                         id: 'bundled-permission-probe',
                         type: 'function',
                         function: {
-                          name: 'shell_execute',
+                          name: 'exec_command',
                           arguments: JSON.stringify({
-                            command: "printf '%s' 'bundle approval probe'",
+                            cmd: "printf '%s' 'bundle approval probe'",
                             filesystem: 'workspace_write',
                             network: 'none',
                           }),
@@ -297,6 +326,15 @@ test.skipIf(process.platform !== 'darwin')(
             JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
           )
           .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
           )
@@ -330,6 +368,8 @@ test.skipIf(process.platform !== 'darwin')(
           home,
           provider.url.href.replace(/\/$/, ''),
           storeId,
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -368,56 +408,100 @@ test.skipIf(process.platform !== 'darwin')(
         clearTimeout(timer);
       }
       expect(titleCalls).toBe(1);
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      try {
-        const titleSession = (await cold.listSessions()).find(
-          (row) => row.parentSessionId === null && row.id !== 's',
-        )!;
-        expect(titleSession.title).toBe('File write');
-        const titleExecutions = await cold.listExecutions(titleSession.id);
-        const titleIds = ['builtin.session-title/fallback', 'builtin.session-title/generate'];
-        const titleJobs = titleExecutions.filter((row) => titleIds.includes(row.definitionId));
-        expect(titleJobs.map((row) => row.definitionId).sort()).toEqual(titleIds);
-        for (const row of titleJobs)
-          expect(row).toMatchObject({
-            kind: 'job',
-            runId: null,
-            childSessionId: null,
+      await withStoppedNativeStore(profile, async (coldProfile) => {
+        const cold = await openSqliteStore({
+          dataRoot: coldProfile.dataRoot,
+          profile: coldProfile.profile,
+          mode: 'readonly',
+        });
+        try {
+          const titleSession = (await cold.listSessions()).find(
+            (row) => row.parentSessionId === null && row.id !== 's',
+          )!;
+          expect(titleSession.title).toBe('File write');
+          const titleExecutions = await cold.listExecutions(titleSession.id);
+          const write = titleExecutions.find((row) => row.callId === 'bundled-write');
+          const check = write?.authorization?.check;
+          if (!write?.runId || !check) throw Error('original_file_write_review_unavailable');
+          expect(write).toMatchObject({
+            kind: 'tool',
+            definitionId: 'files.write',
+            sessionId: titleSession.id,
+            status: 'succeeded',
+            authorization: {
+              dispatched: true,
+              check: { status: 'succeeded', decision: 'approve_once', requireApproval: false },
+            },
+          });
+          expect(fileReview).toEqual({
+            executionId: write.id,
+            sessionId: write.sessionId,
+            runId: write.runId,
+          });
+          expect(await cold.getExecution(check.executionId)).toMatchObject({
+            kind: 'model',
+            parentExecutionId: write.id,
+            sessionId: titleSession.id,
             status: 'succeeded',
           });
-        const generation = titleJobs.find(
-          (row) => row.definitionId === 'builtin.session-title/generate',
-        )!;
-        const titleModels = titleExecutions.filter(
-          (row) => row.kind === 'model' && row.parentExecutionId === generation.id,
-        );
-        expect(titleModels).toHaveLength(1);
-        expect(titleModels[0]).toMatchObject({
-          kind: 'model',
-          definitionId: 'fixed',
-          definitionVersion: '1',
-          sessionId: titleSession.id,
-          runId: null,
-          childSessionId: null,
-          parentExecutionId: generation.id,
-          status: 'succeeded',
-        });
-        expect((await cold.getView(titleSession.id)).runs).toHaveLength(1);
-        expect(
-          (await cold.listSessions()).filter((row) => row.parentSessionId === titleSession.id),
-        ).toEqual([]);
-        expect(titleExecutions.filter((row) => row.definitionId === 'agent/session-title')).toEqual(
-          [],
-        );
-      } finally {
-        await cold.close();
-      }
+          const originalWrite = JSON.parse((write.result as { content: string }).content) as {
+            path: string;
+            baseline: { size: number; hash: string };
+          };
+          expect(originalWrite.path).toBe('bundled.txt');
+          const originalFile = {
+            storeId,
+            sessionId: titleSession.id,
+            executionId: write.id,
+            size: originalWrite.baseline.size,
+            hash: originalWrite.baseline.hash,
+          };
+          expect(
+            readFileSync(join(home, 'original-file-deliveries.jsonl'), 'utf8')
+              .trim()
+              .split('\n')
+              .map((line) => JSON.parse(line)),
+          ).toEqual([originalFile, originalFile]);
+          const titleIds = ['builtin.session-title/fallback', 'builtin.session-title/generate'];
+          const titleJobs = titleExecutions.filter((row) => titleIds.includes(row.definitionId));
+          expect(titleJobs.map((row) => row.definitionId).sort()).toEqual(titleIds);
+          for (const row of titleJobs)
+            expect(row).toMatchObject({
+              kind: 'job',
+              runId: null,
+              childSessionId: null,
+              status: 'succeeded',
+            });
+          const generation = titleJobs.find(
+            (row) => row.definitionId === 'builtin.session-title/generate',
+          )!;
+          const titleModels = titleExecutions.filter(
+            (row) => row.kind === 'model' && row.parentExecutionId === generation.id,
+          );
+          expect(titleModels).toHaveLength(1);
+          expect(titleModels[0]).toMatchObject({
+            kind: 'model',
+            definitionId: 'fixed',
+            definitionVersion: '1',
+            sessionId: titleSession.id,
+            runId: null,
+            childSessionId: null,
+            parentExecutionId: generation.id,
+            status: 'succeeded',
+          });
+          expect((await cold.getView(titleSession.id)).runs).toHaveLength(1);
+          expect(
+            (await cold.listSessions()).filter((row) => row.parentSessionId === titleSession.id),
+          ).toEqual([]);
+          expect(
+            titleExecutions.filter((row) => row.definitionId === 'agent/session-title'),
+          ).toEqual([]);
+        } finally {
+          await cold.close();
+        }
+      });
       expect(requests).toBe(4);
-      expect(authorizationReviewCalls).toBe(1);
+      expect(authorizationReviewCalls).toBe(2);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
       const quitFixture = join(root, 'quit-driver.ts');
       writeFileSync(
@@ -427,6 +511,15 @@ test.skipIf(process.platform !== 'darwin')(
             "'../../../tests/fixtures/loopback-model-environment'",
             JSON.stringify(
               resolve(import.meta.dir, '../../../../tests/fixtures/loopback-model-environment.ts'),
+            ),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
             ),
           )
           .replace(
@@ -457,6 +550,8 @@ test.skipIf(process.platform !== 'darwin')(
           moved,
           home,
           provider.url.href.replace(/\/$/, ''),
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -493,7 +588,7 @@ test.skipIf(process.platform !== 'darwin')(
         clearTimeout(quitTimer);
       }
       expect(requests).toBe(4);
-      expect(authorizationReviewCalls).toBe(1);
+      expect(authorizationReviewCalls).toBe(2);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
       expect(readFileSync(join(home, 'old-user-data/old-database'), 'utf8')).toBe(
         'must remain independent',
@@ -643,7 +738,7 @@ test.skipIf(process.platform !== 'darwin')(
         clearTimeout(diagnosticTimer);
       }
       expect(requests).toBe(4);
-      expect(authorizationReviewCalls).toBe(1);
+      expect(authorizationReviewCalls).toBe(2);
       expect(physicalRequests).toBe(requests + authorizationReviewCalls + titleCalls);
       expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
     } finally {

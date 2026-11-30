@@ -4,7 +4,7 @@
 
 Owner/DACL 查询由[固定 reader](windows-security-descriptor.ts)对原 HANDLE 调用系统 `GetKernelObjectSecurity`，逐项保留原 SID、protected/present DACL、ACE 与全部有效 grant 检查，不修既有 ACL。`writePrivateArtifactFiles`/`copyPrivateArtifactFiles` 在一次有限库存内共享原父目录持有，叶子仍 CREATE_NEW、protected SID DACL、准确短读写、每文件 Flush、原身份/ACL 复核和严格关闭；source 原只读 pin 在复制结束前保持。关闭未知保原 source/target owner，不按路径递归清理未知对象。完整合同及反例归 [platform owner](README.md)与[闭包成本决定](../../../../.agents/notes/implemented/bug-fix/2026-10-17-windows-bundle-admission-cost.md)。
 
-The Bun host selects a lazy, fixed native Windows x64 policy. Importing this leaf in Node or POSIX does not load a DLL or inspect a token. Windows uses kernel32 and the actual SystemDirectory advapi32, the current process token SID, and handle-based owner/DACL inspection. There is no configuration, Model, HTTP, arbitrary descriptor or SID input.
+Windows x64 宿主显式调用本模块时采用固定原生策略。Electron Node 经 [Koffi 桥接](native-ffi.ts)加载系统库。模块导入不加载 DLL 或读取 token。 Windows uses kernel32 and the actual SystemDirectory advapi32, the current process token SID, and handle-based owner/DACL inspection. There is no configuration, Model, HTTP, arbitrary descriptor or SID input.
 
 `TOKEN_USER` 的 SID 指向原返回缓冲区内部；原生调用前即分配显式 ArrayBuffer backing，避免当前 Bun 小 TypedArray 首次读取 `.buffer` 时移动存储而使指针失效。私有路径、媒体、候选scope与daemon security同样保持这一要求，并保留原缓冲区到全部SID比较结束；不靠放宽owner／DACL检查或修复既有ACL解决失败。
 
@@ -14,7 +14,7 @@ The Bun host selects a lazy, fixed native Windows x64 policy. Importing this lea
 
 New managed directories and coordination files are created with an owner-only protected descriptor. Directory inheritance gives SQLite-created WAL/SHM and configuration temporary files their private initial ACL. Existing objects are verified, never repaired into apparent safety. Verification rejects reparse paths, hardlinked files, foreign owners, null DACLs, additional ACEs, and unexpected rights. A live lock compares the original handle's volume/file identity to the current path and checks both ACLs. Concurrent creation may adopt only an already-existing object that passes the same verification.
 
-上述 Bun 普通准入保持拒绝且不修既有 ACL。Windows Desktop 另有[用户明确选择的权限维护](../../../../apps/desktop/README.md#windows-数据权限预检与恢复)：仅原 current SID 私有对象的额外只读授权可在私有备份、原对象／快照复核和数据根排他 pin 后定点移除，不递归、不接 arbitrary descriptor，不修可写暴露。维护成功仍须重新通过这里的原私有政策；不能以 ACL 修复证明曾暴露给写入者的数据完整。
+普通准入仍根据原 ACL 严格拒绝，既有 ACL 的维护须经单独的原用户授权。Windows Desktop 另有[用户明确选择的权限维护](../../../../apps/desktop/README.md#windows-数据权限预检与恢复)：仅原 current SID 私有对象的额外只读授权可在私有备份、原对象／快照复核和数据根排他 pin 后定点移除，不递归、不接 arbitrary descriptor，不修可写暴露。维护成功仍须重新通过这里的原私有政策；不能以 ACL 修复证明曾暴露给写入者的数据完整。
 
 Public Profile and configuration leaves choose this backend by default. Trusted explicit injection remains possible, but the fixed native Worker/lock checks still apply. SQLite validates profile/database/WAL/SHM and profile metadata before opening and after initialization. Private Profile and coordination directories still require the fixed current-user DACL.
 

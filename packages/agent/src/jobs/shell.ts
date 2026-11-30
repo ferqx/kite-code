@@ -14,6 +14,7 @@ import type {
 import { JobStartError } from '../extensions';
 import { MACOS_SHELL_START_TIMEOUT_MS } from '../platform/process/darwin-launchd-supervisor';
 import { ownedProcessKernelState } from '../platform/process/owned-process-observation';
+import { runtimeEnvironment } from '../platform/runtime';
 import {
   type ConfinedLaunch,
   type ConfinedPaths,
@@ -404,7 +405,7 @@ function shellJob(
         : env;
       const proc = spawn(bun, [...(trusted?.bunFlags ?? []), supervisor], {
         cwd: workdir,
-        env: launchEnv,
+        env: runtimeEnvironment(bun, launchEnv),
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });

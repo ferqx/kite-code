@@ -1,5 +1,5 @@
-import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { Database, type SQLQueryBindings } from '@kite-ai/agent/sqlite-database';
 import {
   canonicalSerialize,
   decimal64Schema,

@@ -3,10 +3,17 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import { nativeRootPage } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
-const [candidate, home, control] = process.argv.slice(2) as [string, string, string];
+const [candidate, home, control, electron, serviceEntry] = process.argv.slice(2) as [
+  string,
+  string,
+  string,
+  string,
+  string,
+];
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined;
 let child: { pid: number; identity: string } | undefined;
 const locks = async () => await (await fetch(`${control}/locks`)).json();
@@ -48,17 +55,9 @@ const candidateProcesses = () =>
 const identity = (pid: number) =>
   String(execFileSync('/bin/ps', ['-p', String(pid), '-o', 'pid=,lstart=,comm='])).trim();
 function ownedChild(mainPid: number) {
-  const children = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === mainPid &&
-        parts.slice(2).join(' ') === join(candidate, 'terminal/runtime/bun'),
-    );
+  const children = nativeServicePids(mainPid, electron, serviceEntry);
   assert.equal(children.length, 1);
-  const pid = Number(children[0]![0]);
+  const pid = children[0]!;
   return { pid, identity: identity(pid) };
 }
 function signalOwned(signal: NodeJS.Signals) {
@@ -72,9 +71,36 @@ async function until(read: () => Promise<boolean>, milliseconds: number, message
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+const quitPresentationPrefix = 'owned_quit_presentation:';
+async function observeQuitPresentation(owner: NonNullable<typeof app>) {
+  await owner.evaluate(({ app, BaseWindow }, prefix) => {
+    const dock = app.dock!;
+    const hide = dock.hide.bind(dock);
+    dock.hide = () => {
+      hide();
+      const windows = BaseWindow.getAllWindows();
+      process.getBuiltinModule('node:fs').writeSync(
+        1,
+        `${prefix}${JSON.stringify({
+          at: Date.now(),
+          windows: windows.length,
+          visible: windows.some((window) => window.isVisible()),
+          dock: dock.isVisible(),
+        })}\n`,
+      );
+    };
+  }, quitPresentationPrefix);
+}
+function quitPresentation(output: string) {
+  const records = output.split('\n').filter((line) => line.startsWith(quitPresentationPrefix));
+  assert.equal(records.length, 1);
+  const { at, ...facts } = JSON.parse(records[0]!.slice(quitPresentationPrefix.length));
+  assert.deepEqual(facts, { windows: 1, visible: false, dock: false });
+  return { at: Number(at), ...facts };
+}
 async function launch() {
   return _electron.launch({
-    executablePath: join(candidate, 'electron/Electron.app/Contents/MacOS/Electron'),
+    executablePath: electron,
     args: [join(candidate, 'app'), `--user-data-dir=${join(home, 'electron-data')}`],
     cwd: home,
     env: {
@@ -108,6 +134,19 @@ try {
     true,
   );
   assert.equal(await promptText(draft), '关闭和退出仍保留原草稿\n雪🙂');
+  await until(
+    () =>
+      page.evaluate(async (content) => {
+        const saved = await window.kiteNative!.request({
+          method: 'draft.read',
+          generation: 1,
+          sessionId: 'new-conversation',
+        });
+        return !!saved && 'content' in saved && saved.content === content;
+      }, '关闭和退出仍保留原草稿\n雪🙂'),
+    5000,
+    'the original draft was not saved before stopping Service',
+  );
   stage('ordinary-close-activate', {
     main: app.process().pid,
     child,
@@ -144,35 +183,34 @@ try {
       throw Error('explicit_quit_must_not_prompt');
     }) as typeof dialog.showMessageBox;
   }, child.pid);
+  await observeQuitPresentation(app);
   const stoppedProcesses = candidateProcesses();
   signalOwned('SIGSTOP');
   const quitProcess = app.process();
   const exit = new Promise<number | null>((resolve) => quitProcess.once('close', resolve));
   const committedAt = Date.now();
-  const returned = await app.evaluate(({ app, BaseWindow }) => {
+  await app.evaluate(({ app, BaseWindow }) => {
     const record = Reflect.get(globalThis, 'ownedRecordQuitEvent') as (
       event: string,
       facts?: unknown,
     ) => void;
     record('quit-requested', { visible: BaseWindow.getAllWindows()[0]!.isVisible() });
     app.quit();
-    const facts = {
-      windows: BaseWindow.getAllWindows().length,
-      visible: BaseWindow.getAllWindows().some((window) => window.isVisible()),
-      dock: app.dock?.isVisible() ?? false,
-      prompts: Reflect.get(globalThis, 'ownedQuitPromptCount'),
-    };
-    record('quit-returned', facts);
-    return facts;
+    record('quit-returned');
   });
-  assert.deepEqual(returned, { windows: 1, visible: false, dock: false, prompts: 0 });
+  await until(
+    async () => quitEvents.includes(quitPresentationPrefix),
+    Math.max(0, committedAt + 1000 - Date.now()),
+    'explicit quit did not hide the UI after its draft save barrier',
+  );
+  const presentation = quitPresentation(quitEvents);
   assert.equal(page.isClosed(), false, 'original renderer must remain alive for lease release');
   assert.ok(Date.now() - committedAt < 1000, 'explicit quit kept UI visible for one second');
   process.kill(quitProcess.pid!, 0);
   assert.deepEqual(await locks(), { outer: true, inner: true });
   stage('explicit-quit-returned', {
-    ...returned,
-    elapsedMs: Date.now() - committedAt,
+    ...presentation,
+    elapsedMs: presentation.at - committedAt,
     locks: await locks(),
   });
 
@@ -285,7 +323,9 @@ try {
       throw Error('explicit_quit_must_not_prompt');
     }) as typeof dialog.showMessageBox;
   }, child.pid);
-  const normalExit = new Promise<number | null>((resolve) => app!.process().once('close', resolve));
+  await observeQuitPresentation(app);
+  const normalProcess = app.process();
+  const normalExit = new Promise<number | null>((resolve) => normalProcess.once('close', resolve));
   const normalCommittedAt = Date.now();
   await app.evaluate(({ app, BaseWindow }) => {
     setTimeout(() => {
@@ -295,16 +335,11 @@ try {
       ) => void;
       record('quit-requested', { visible: BaseWindow.getAllWindows()[0]!.isVisible() });
       app.quit();
-      record('quit-returned', {
-        windows: BaseWindow.getAllWindows().length,
-        visible: BaseWindow.getAllWindows().some((window) => window.isVisible()),
-        dock: app.dock?.isVisible() ?? false,
-        prompts: Reflect.get(globalThis, 'ownedQuitPromptCount'),
-      });
+      record('quit-returned', { prompts: Reflect.get(globalThis, 'ownedQuitPromptCount') });
     }, 0);
   });
   await new Promise((resolve) => setTimeout(resolve, 250));
-  if (app.process().exitCode === null) {
+  if (normalProcess.exitCode === null) {
     const pending = await app.evaluate(() => {
       const owned = Reflect.get(globalThis, 'ownedObservedPairedChild') as {
         stdin: { writableEnded: boolean };
@@ -348,11 +383,9 @@ try {
     assert.ok(normalTrace.some(({ event }) => event === 'window-closed'));
   }
   assert.deepEqual(normalTrace.find(({ event }) => event === 'quit-returned')!.facts, {
-    windows: 1,
-    visible: false,
-    dock: false,
     prompts: 0,
   });
+  assert.ok(quitPresentation(normalEvents).at - normalCommittedAt < 1000);
   await until(
     async () => normalProcesses.every((process) => dead(process.pid)),
     remaining(normalCommittedAt),
@@ -400,6 +433,7 @@ try {
       throw Error('explicit_quit_must_not_prompt');
     }) as typeof dialog.showMessageBox;
   }, child.pid);
+  await observeQuitPresentation(app);
   signalOwned('SIGKILL');
   await until(
     async () => failedEvents.includes('owned_failed_event:service-closed'),
@@ -409,33 +443,13 @@ try {
   const failedExit = new Promise<number | null>((resolve) => app!.process().once('close', resolve));
   // Failed cleanup can end Main immediately; schedule after the evaluate response.
   const failedCommittedAt = Date.now();
-  await app.evaluate(({ app, BaseWindow }) => {
-    setTimeout(() => {
-      app.quit();
-      const returned = {
-        windows: BaseWindow.getAllWindows().length,
-        visible: BaseWindow.getAllWindows().some((window) => window.isVisible()),
-        dock: app.dock?.isVisible() ?? false,
-      };
-      // The nonzero exit may precede macOS's asynchronous hide notification.
-      // Record the synchronous visibility boundary before background cleanup runs.
-      process
-        .getBuiltinModule('node:fs')
-        .writeSync(1, `owned_failed_quit_returned:${JSON.stringify(returned)}\n`);
-    }, 0);
+  await app.evaluate(({ app }) => {
+    setTimeout(() => app.quit(), 0);
   });
   assert.equal(await exitWithin(failedExit, failedCommittedAt), 1);
   app = undefined;
   assert.ok(Date.now() - failedCommittedAt < 1000, 'failed Service quit did not exit immediately');
-  const returnedFailure = failedEvents
-    .split('\n')
-    .find((line) => line.startsWith('owned_failed_quit_returned:'));
-  assert.ok(returnedFailure, 'failed quit did not record its synchronous presentation state');
-  assert.deepEqual(JSON.parse(returnedFailure.slice('owned_failed_quit_returned:'.length)), {
-    windows: 1,
-    visible: false,
-    dock: false,
-  });
+  assert.ok(quitPresentation(failedEvents).at - failedCommittedAt < 1000);
   assert.ok(failedEvents.includes('owned_failed_event:window-closed'));
   assert.equal(failedEvents.includes('owned_failed_event:unexpected-prompt'), false);
   assert.throws(() => process.kill(child!.pid, 0));

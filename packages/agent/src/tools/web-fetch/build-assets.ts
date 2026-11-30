@@ -8,7 +8,7 @@ mkdirSync(destination, { recursive: true });
 const build = await Bun.build({
   entrypoints: [resolve(import.meta.dir, 'extractor-worker.ts')],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
   packages: 'bundle',
   // jsdom owns runtime CSS/DOM assets. Readability and Turndown/Domino are pure JS.
   external: ['jsdom'],

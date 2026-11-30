@@ -9,19 +9,21 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCredentialVault, createOsCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
 import { buildNativeDesktop } from '../../../../apps/desktop/scripts/build-native';
+import { withStoppedNativeStore } from '../../../../apps/desktop/test/native-stopped-store.fixture';
 import {
   createUserConfiguration,
   parseModelPreset,
 } from '../../../../apps/service/src/configuration';
 import { ordinaryHostConfigurationDefaults } from '../../../../apps/service/src/configuration-defaults';
 import { ownedUserConfiguration } from '../../../../apps/service/test/fixtures/user-configuration-fixture';
+import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink } from '../../../fixtures/test-filesystem';
 import { liveCodeEvidence } from './live-code-evidence';
 
@@ -53,7 +55,6 @@ type Attempt = {
   failed: boolean;
 };
 const repository = resolve(import.meta.dir, '../../../..');
-const require = createRequire(resolve(repository, 'apps/desktop/package.json'));
 const markers = [
   'ANOMALY_DISCONNECT',
   'ANOMALY_DISCONNECT_CONTINUE',
@@ -175,13 +176,14 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     passed = false,
     cleanupSucceeded = true,
     driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined,
+    serviceEntrypoint: string | undefined,
     proxy: ReturnType<typeof Bun.serve> | undefined,
     warm: Awaited<ReturnType<typeof launchPairedService>> | undefined,
     driverTimer: ReturnType<typeof setTimeout> | undefined;
   let modelMetadata: Record<string, unknown> = {},
     storeId = '';
-  const readFacts = () => {
-    const db = new Database(profile.databasePath, { readonly: true });
+  const readFacts = (currentProfile = profile) => {
+    const db = new Database(currentProfile.databasePath, { readonly: true });
     let core: Record<string, Row[]>;
     try {
       db.run('PRAGMA busy_timeout=1000');
@@ -197,7 +199,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       db.close();
     }
     const journal: Record<string, Row[]> = { caller: [], inputQueue: [], creations: [] },
-      privatePath = join(profile.profilePath, 'desktop-private/data.sqlite');
+      privatePath = join(currentProfile.profilePath, 'desktop-private/data.sqlite');
     if (existsSync(privatePath)) {
       const db = new Database(privatePath, { readonly: true });
       try {
@@ -226,6 +228,8 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     );
     return { ...core, journal, effects, provider: { calls, counts }, failures, budgetReached };
   };
+  const readStoppedFacts = () =>
+    withStoppedNativeStore(profile, readFacts, { desktopPrivate: true });
   const currentModel = () => {
     const db = new Database(profile.databasePath, { readonly: true });
     try {
@@ -254,6 +258,8 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       if (!driver || driver.exitCode !== null || driver.signalCode !== null) return;
       const identities: { pid: number; executable: string; birth: string }[] = [];
       try {
+        const entrypoint = serviceEntrypoint;
+        check(entrypoint, 'live_anomaly_cleanup_service_entrypoint_missing');
         const rows = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command=']))
           .split('\n')
           .map((line) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line))
@@ -267,9 +273,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
           ? [
               main,
               ...rows.filter(
-                (row) =>
-                  Number(row[2]) === Number(main[1]) &&
-                  row[3]!.includes(join(root, 'apps/service/dist/service.js')),
+                (row) => Number(row[2]) === Number(main[1]) && row[3]!.includes(entrypoint),
               ),
             ]
           : [];
@@ -477,7 +481,9 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
           return Response.json({ kind: 'live', prompts, responseTimeoutMs: 90000 });
         if (request.method === 'GET' && path === '/facts') {
           try {
-            return Response.json(readFacts());
+            return Response.json(
+              url.searchParams.get('cold') === '1' ? await readStoppedFacts() : readFacts(),
+            );
           } catch (error) {
             const code = safeCode(error),
               temporary = /^(?:SQLITE_BUSY|SQLITE_LOCKED)(?:_|$)/.test(code);
@@ -768,29 +774,15 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       { mode: 0o600 },
     );
     stage = 'build_service';
-    const serviceOutdir = join(root, 'apps/service/dist');
-    mkdirSync(serviceOutdir, { recursive: true });
-    directoryLink(
-      resolve(repository, 'apps/service/node_modules'),
-      join(root, 'apps/service/node_modules'),
-    );
-    const serviceEntrypoint = join(serviceOutdir, 'service.js'),
-      built = await Bun.build({
-        entrypoints: [resolve(repository, 'apps/service/src/main.ts')],
-        target: 'bun',
-        format: 'esm',
-        packages: 'external',
-        outdir: serviceOutdir,
-        naming: 'service.js',
-      });
-    check(built.success, 'live_anomaly_service_build');
-    const bunExecutable = realpathSync(process.execPath),
-      hashFile = (path: string) => digest(readFileSync(path)),
+    const electron = developmentElectronExecutable(repository),
+      serviceBuild = await buildDevelopmentService(repository, root, electron);
+    serviceEntrypoint = join(root, 'services', serviceBuild.id, 'main.js');
+    const hashFile = (path: string) => digest(readFileSync(path)),
       artifact = {
         entrypoint: serviceEntrypoint,
-        executable: bunExecutable,
-        entrypointSha256: hashFile(serviceEntrypoint),
-        executableSha256: hashFile(bunExecutable),
+        executable: electron,
+        entrypointSha256: serviceBuild.sha256,
+        executableSha256: hashFile(electron),
         buildId: 'live-session-anomalies',
         apiMajor: 1,
       };
@@ -799,7 +791,8 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
       ...artifact,
       profile,
       instanceId: randomUUID(),
-      spawnChild: userConfiguration.spawnChild,
+      spawnChild: (command, { env }) =>
+        userConfiguration.spawnChild(command, { env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }),
       requiredCapabilities: ['sessions', 'commands', 'permission_controls'],
     });
     const client = warm.client;
@@ -858,7 +851,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     await buildNativeDesktop(
       {
         serviceEntrypoint,
-        bunExecutable,
+        bunExecutable: electron,
         serviceSha256: artifact.entrypointSha256,
         bunSha256: artifact.executableSha256,
         buildId: artifact.buildId,
@@ -867,8 +860,9 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
         profile: { dataRoot: profile.dataRoot, profile: profile.profile },
       },
       outdir,
-      { testDiagnostics: false },
+      { testDiagnostics: false, nodeService: true },
     );
+    directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
     writeEvidence('metadata.json', {
       sourceCommit: codeEvidence.head,
       codeEvidence,
@@ -882,6 +876,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
           'tests/e2e/live/model/session-anomalies-native-window.live.ts',
           'apps/desktop/test/native-session-anomalies-electron.fixture.ts',
           'apps/desktop/test/native-session-anomaly-network.fixture.ts',
+          'apps/desktop/test/native-stopped-store.fixture.ts',
         ].map((path) => [path, hashFile(join(repository, path))]),
       ),
       root,
@@ -914,11 +909,11 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
         join(root, 'driver.js'),
         outdir,
         home,
-        require('electron') as string,
+        electron,
         controlBase,
         evidence,
-        profile.databasePath,
-        bunExecutable,
+        serviceEntrypoint,
+        electron,
         resolve(repository, 'apps/desktop/package.json'),
         'live',
       ],
@@ -980,7 +975,7 @@ export async function runLiveSessionAnomalies(options: { output: string; checkpo
     clearTimeout(timeout);
     let facts: unknown;
     try {
-      facts = readFacts();
+      facts = passed && cleanupSucceeded ? await readStoppedFacts() : readFacts();
       writeEvidence('final-facts.json', facts);
     } catch (error) {
       failures.push(safeCode(error));

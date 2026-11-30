@@ -33,6 +33,8 @@ Web 标签页使用与桌面客户端一致的白底 Kite 图标。
 
 ## 新 Agent 开发观察入口
 
+开发观察入口通过 Electron 内置 Node.js 启动本机只读网关。依赖准备与构建见[本地开发](../../../development/local-development.md)。
+
 通用 Agent 重构的新开发页面使用 `bun run build` 后的 `bun run web:dev`。它选择独立的 `development` profile，可读取该新 profile 已有的工作区、会话、完整 History、当前选择 Context 与准确 Job 输出。正式 TUI/CLI 的旧会话库不会被导入到这里；旧 `server`、`kite web` 的操作仍按上文执行。新页面已提供按需 Runtime logs、原 Model 输入检查器与当前 Service 构建的 API Docs；文件恢复点尚未迁入。日志、输入检查、当前 Context 与准确 Job 输出各按原会话和执行范围展示。实际完成范围见[实施证据](../../../plans/unified-agent-refactor-v1-progress.md)。
 
 launcher 打印地址后需保持运行。关闭浏览器只结束该浏览器读取；在 launcher 中按 Ctrl+C 或结束其输入流，才会关闭它拥有的 Service 和 Browser Gateway。缺少已构建资产或身份准入失败时不会开放页面；具体开发选择见[本地开发](../../../development/local-development.md)。

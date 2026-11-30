@@ -1,4 +1,3 @@
-import { dlopen, ptr } from 'bun:ffi';
 import {
   chmodSync,
   constants,
@@ -13,6 +12,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dlopen, ptr } from '@kite-ai/agent/native-ffi';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { bootstrapSchema, type DaemonBootstrap, handleBootstrapConnection } from './bootstrap';
 import { assertPosixRecordUnlocked, closePosixRecord, withPosixRecordLock } from './posix-record';

@@ -13,8 +13,8 @@ const hash = (value: Uint8Array | string) => createHash('sha256').update(value).
 export function bundledOfficeSkillDirectory(): string | undefined {
   const roots =
     import.meta.file === 'office-source.ts'
-      ? [join(import.meta.dir, '..', '..', 'assets', 'office')]
-      : [join(import.meta.dir, 'office'), join(import.meta.dir, 'skills', 'office')];
+      ? [join(import.meta.dirname, '..', '..', 'assets', 'office')]
+      : [join(import.meta.dirname, 'office'), join(import.meta.dirname, 'skills', 'office')];
   for (const root of roots) {
     if (!existsSync(root)) continue;
     const stat = lstatSync(root);

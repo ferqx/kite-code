@@ -1,9 +1,9 @@
-import { constants, Database } from 'bun:sqlite';
 import {
   defaultWindowsPathSecurity,
   type WindowsPrivateRead,
 } from '../platform/windows-path-security';
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
+import { constants, Database } from '../storage/sqlite/driver';
 import { matchingSchema } from '../storage/sqlite/migrations';
 import {
   closePrivate as closeSync,

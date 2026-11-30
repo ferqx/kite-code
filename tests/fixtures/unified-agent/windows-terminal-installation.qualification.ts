@@ -121,13 +121,17 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
   const execute = async (
     phase: string,
     argv: string[],
-    options: { frontdoor?: boolean; cleanup?: boolean; cwd?: string } = {},
+    options: { frontdoor?: boolean; electronNode?: boolean; cleanup?: boolean; cwd?: string } = {},
   ) => {
     const budget = Math.min(30000, remaining(Boolean(options.cleanup)));
     assert(budget > 0, 'windows_terminal_qualification_deadline');
     const child = Bun.spawn(argv, {
       cwd: options.cwd ?? workspace,
-      env: options.frontdoor === false ? env : poisoned,
+      env: options.electronNode
+        ? { ...env, ELECTRON_RUN_AS_NODE: '1' }
+        : options.frontdoor === false
+          ? env
+          : poisoned,
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -379,17 +383,21 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
     const selectedB = installTerminalBundle({ bundleRoot: upgrade, prefix });
     assert.equal(selectedB.candidateId, b.candidateId);
     const runtime = join(selectedB.releaseRoot, b.manifest.entries.runtime);
+    const electronNode = Boolean(b.manifest.electronRuntime);
     const reader = join(home, 'read.mjs');
     security.writePrivateFile(
       reader,
       Buffer.from(
-        `import {openSqliteStore} from ${JSON.stringify(pathToFileURL(join(selectedB.releaseRoot, 'node_modules/@kite-ai/agent/sqlite.js')).href)};const s=await openSqliteStore({dataRoot:${JSON.stringify(dataRoot)},profile:'default',mode:'readonly'});try{const executions=await s.listExecutions('windows-installed');console.log(JSON.stringify({metadata:await s.getMetadata(),session:await s.getSession('windows-installed'),messages:await s.listMessages('windows-installed'),executions,command:await s.getCommand(executions[0].originCommandId)}));}finally{await s.close();}`,
+        `import assert from 'node:assert/strict';import {openSqliteStore} from ${JSON.stringify(pathToFileURL(join(selectedB.releaseRoot, 'node_modules/@kite-ai/agent/sqlite.js')).href)};if(${electronNode}){assert.equal(process.versions.bun,undefined);assert.equal(process.versions.electron,${JSON.stringify(b.manifest.electronRuntime?.version)});assert.equal(process.versions.node,${JSON.stringify(b.manifest.electronRuntime?.nodeVersion)});}const s=await openSqliteStore({dataRoot:${JSON.stringify(dataRoot)},profile:'default',mode:'readonly'});try{const executions=await s.listExecutions('windows-installed');console.log(JSON.stringify({metadata:await s.getMetadata(),session:await s.getSession('windows-installed'),messages:await s.listMessages('windows-installed'),executions,command:await s.getCommand(executions[0].originCommandId)}));}finally{await s.close();}`,
       ),
     );
-    const cold = await execute('installed_cold_history', [runtime, reader], {
-      frontdoor: false,
-      cwd: home,
-    });
+    const read = (phase: string) =>
+      execute(phase, [runtime, ...(electronNode ? ['--no-global-search-paths'] : []), reader], {
+        frontdoor: false,
+        electronNode,
+        cwd: home,
+      });
+    const cold = await read('installed_cold_history');
     assert.equal(cold.code, 0);
     const history = JSON.parse(cold.stdout) as {
       metadata: { storeId: string; lastChangeCursor: string };
@@ -493,10 +501,7 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
     assert.deepEqual(readFileSync(preferencesPath), preferences);
     verifyOriginalMedia();
     assert.equal((await maintenance('status', scope)).restore, null);
-    const restoredCold = await execute('installed_restored_cold_history', [runtime, reader], {
-      frontdoor: false,
-      cwd: home,
-    });
+    const restoredCold = await read('installed_restored_cold_history');
     assert.equal(restoredCold.code, 0);
     const restoredHistory = JSON.parse(restoredCold.stdout) as typeof history;
     assert.equal(restoredHistory.metadata.storeId, restore.storeId);
@@ -556,10 +561,7 @@ export async function qualifyWindowsTerminalInstallation(candidateInput: string)
     verifyOriginalMedia();
     assert.deepEqual(readFileSync(recentPath), recent);
     assert.deepEqual(readFileSync(profile.databasePath), beforeGcDatabase);
-    const gcCold = await execute('installed_gc_cold_history', [runtime, reader], {
-      frontdoor: false,
-      cwd: home,
-    });
+    const gcCold = await read('installed_gc_cold_history');
     assert.equal(gcCold.code, 0);
     const gcHistory = JSON.parse(gcCold.stdout) as typeof history;
     assert.equal(gcHistory.metadata.lastChangeCursor, beforeGcCursor);

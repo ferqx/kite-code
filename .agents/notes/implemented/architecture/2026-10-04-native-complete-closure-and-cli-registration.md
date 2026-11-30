@@ -2,6 +2,8 @@
 
 Status: implemented
 
+现行组合候选由[运行时迁移](2026-11-29-electron-node-runtime.md)固定外层 Electron。下述双层校验、独立使用权和标准命令登记仍适用，所述 Bun 进程是当时的实现。
+
 ## Problem
 
 Desktop 安装需要让标准 `kite` / `kite-tui` 选择它自己的 CLI、Bun 与配套 Service，同时让已运行的旧实例保留原资源。仅登记可执行路径会混入独立 Terminal 或环境依赖；卸载、更新和多个 Native 安装还会相互覆写前门选择。Node Main 与 Bun helper 对继承 descriptor 的解锁不能破坏原进程仍在使用的候选。

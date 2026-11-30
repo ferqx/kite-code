@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { _electron } from 'playwright';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import { nativeRootPage } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -9,9 +9,9 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [outdir, blockedApp, root, electronExecutable, control, bunExecutable] = process.argv.slice(
-  2,
-) as string[];
+const [outdir, blockedApp, root, electronExecutable, control, serviceEntrypoint, packagePath] =
+  process.argv.slice(2) as string[];
+const { _electron } = createRequire(packagePath!)('playwright') as typeof import('playwright');
 let assertions = 0;
 const servicePids: number[] = [],
   nodePids: number[] = [];
@@ -46,8 +46,9 @@ function alive(pid: number) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
   }
 }
 async function stopped(pid: number) {
@@ -62,15 +63,9 @@ let app = await launch();
 async function servicePid() {
   const parent = app.process().pid!;
   nodePids.push(parent);
-  const line = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .split('\n')
-    .find((line) => {
-      const parts = line.trim().split(/\s+/);
-      return Number(parts[1]) === parent && parts.slice(2).join(' ') === bunExecutable;
-    });
-  const pid = Number(line?.trim().split(/\s+/)[0]);
-  assert.ok(pid > 0);
-  assertions++;
+  const pids = nativeServicePids(parent, electronExecutable!, serviceEntrypoint!);
+  eq(pids.length, 1);
+  const pid = pids[0]!;
   servicePids.push(pid);
   return pid;
 }
@@ -78,7 +73,10 @@ async function ready() {
   const page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await openSessionTools(page);
   return page;
 }
@@ -88,6 +86,17 @@ try {
     .getByRole('textbox', { name: '当前会话私有草稿' })
     .fill('Retained UI data while Service is dead');
   await page.getByRole('button', { name: '保留草稿', exact: true }).click();
+  await page.getByRole('button', { name: '添加附件', exact: true }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('menuitem', { name: '添加文件', exact: true }).click();
+  await (await chooser).setFiles({
+    name: 'profile-lock-attachment.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Owned private pending attachment\n'),
+  });
+  const pending = (page: import('playwright').Page) =>
+    page.getByRole('button', { name: '移除附件 profile-lock-attachment.txt', exact: true });
+  await pending(page).waitFor();
   eq(await request('maintenance'), 'owner_busy');
   const first = await servicePid();
   process.kill(first, 'SIGKILL');
@@ -95,6 +104,7 @@ try {
   eq(await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length), 1);
   eq(page.isClosed(), false);
   eq(await nativeRootPage(app, 30000), page);
+  await pending(page).waitFor();
   eq(
     await page.getByRole('textbox', { name: '当前会话私有草稿' }).textContent(),
     'Retained UI data while Service is dead',
@@ -112,6 +122,7 @@ try {
   eq(await request('maintenance'), 'available');
   app = await launch(outdir!, 'kill');
   page = await ready();
+  await pending(page).waitFor();
   const second = await servicePid();
   process.kill(second, 'SIGKILL');
   await stopped(second);
@@ -123,7 +134,7 @@ try {
   eq(await request('maintenance'), 'available');
   await request('hold');
   app = await launch(blockedApp!, 'blocked');
-  page = await app.firstWindow();
+  page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
   await page
     .getByText(/owner_busy|restore_reconciliation_required/i)
@@ -134,7 +145,7 @@ try {
   await request('release');
   await request('journal');
   app = await launch(blockedApp!, 'journal');
-  page = await app.firstWindow();
+  page = await nativeRootPage(app, 30000);
   page.setDefaultTimeout(30000);
   await page
     .getByText(/owner_busy|restore_reconciliation_required/i)
@@ -151,9 +162,9 @@ try {
   );
 } catch (error) {
   console.error(error, 'assertions', assertions);
+  const page = await nativeRootPage(app, 1000).catch(() => undefined);
   console.error(
-    await app
-      .windows()[0]
+    await page
       ?.locator('main')
       .innerText()
       .catch(() => ''),

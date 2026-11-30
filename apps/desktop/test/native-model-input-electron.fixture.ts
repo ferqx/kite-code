@@ -1,17 +1,23 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
-import { nativeRootPage } from './native-root-page.fixture';
+import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import {
+  nativeRootPage,
+  observeNativeFixtureGeneration,
+  selectNativeFixtureSession,
+  waitForNativeFixtureSelection,
+} from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, bunExecutable] =
+const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, serviceEntry] =
   process.argv.slice(2) as [string, string, string, string, string, string, string, string];
 function expect(value: unknown) {
   return {
@@ -46,6 +52,12 @@ async function count() {
 async function waitForModel() {
   await bounded(fetch(`${control}/entered`));
 }
+let lastPhase = 'launch';
+function phase(value: string) {
+  lastPhase = value;
+  console.error('native_model_input_phase', value);
+}
+phase('launch');
 const application = await _electron.launch({
   timeout: 10000,
   executablePath: electronExecutable,
@@ -64,60 +76,45 @@ application.process().stderr?.on('data', (chunk) => diagnostics.push(String(chun
 try {
   const page = await nativeRootPage(application, 10000);
   page.setDefaultTimeout(10000);
+  await observeNativeFixtureGeneration(page);
+  phase('window');
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
     else console.error('renderer', text.slice(0, 300));
   });
   page.on('pageerror', (error) => console.error('renderer_error', error.message.slice(0, 300)));
-  await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
+  const initial = await selectNativeFixtureSession(page, 'Native A', 's');
+  assert.equal(initial.selection?.storeId, storeId);
   await openSessionTools(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
-    return (
-      input?.getAttribute('contenteditable') === 'true' &&
-      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
+    const draft = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
     );
+    return !!draft && !draft.readOnly && !draft.disabled;
   });
-  await openSessionTools(page);
-  await page.evaluate(async () => {
-    const first = (await window.kiteNative!.request({ method: 'attach' })) as NativeState;
-    return (await window.kiteNative!.request({
-      method: 'select',
-      generation: first.generation,
-      sessionId: 's',
-    })) as NativeState;
-  });
-  // Reattach is a real main/preload operation. Reload restores the renderer's own generation.
-  await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
-  await openSessionTools(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
-  await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
-    return (
-      input?.getAttribute('contenteditable') === 'true' &&
-      !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
-    );
-  });
-  await openSessionTools(page);
-  const generation = await page.evaluate(
-    async () =>
-      ((await window.kiteNative!.request({ method: 'attach' })) as NativeState).generation,
-  );
-  const selected = await page.evaluate(
+  await page.evaluate(
     async (generation) =>
-      (await window.kiteNative!.request({
-        method: 'select',
+      await window.kiteNative!.request({
+        method: 'draft.write',
         generation,
         sessionId: 's',
-      })) as NativeState,
-    generation,
+        revision: 0,
+        content: 'PRIVATE NATIVE DRAFT',
+      }),
+    initial.generation,
   );
-  expect(selected.selection!.storeId).toBe(storeId);
+  phase('initial_reload');
+  await page.reload();
+  await page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .click();
+  const selected = await waitForNativeFixtureSelection(page, { storeId, sessionId: 's' });
+  const generation = selected.generation;
+  assert.notEqual(generation, initial.generation);
+  await openSessionTools(page);
+  phase('permission_controls');
   await page.evaluate(
     async ({ generation, storeId }) => {
       const identity = (state: NativeState) => {
@@ -184,30 +181,29 @@ try {
           }
         }
       }
-      const verified = (await window.kiteNative!.request({
-        method: 'permission.refresh',
-        generation,
-      })) as NativeState;
-      identity(verified);
-      if (
-        verified.selection!.permissions!.mode.mode !== 'full' ||
-        !verified.selection!.permissions!.trust.trusted
-      )
-        throw Error('permission_fixture_controls_unverified');
     },
     { generation, storeId },
   );
-  await page.evaluate(
-    async (generation) =>
-      await window.kiteNative!.request({
-        method: 'draft.write',
-        generation,
-        sessionId: 's',
-        revision: 0,
-        content: 'PRIVATE NATIVE DRAFT',
-      }),
+  const observed = (await page.evaluate(
+    async (generation) => window.kiteNative!.request({ method: 'permission.refresh', generation }),
     generation,
+  )) as NativeState;
+  assert.equal(observed.generation, generation);
+  await selectNativeFixtureModel(page, 'local');
+  const ready = await waitForNativeFixtureSelection(page, {
+    storeId,
+    sessionId: 's',
+    readyToSend: true,
+  });
+  assert.equal(ready.generation, generation);
+  assert.equal(ready.selection?.permissions?.mode.scopeSessionId, 's');
+  assert.equal(ready.selection?.permissions?.trust.workspaceId, 'w');
+  assert.equal(
+    ready.callerSubmissions?.some((row) => row.request.commandId === 'native-original'),
+    false,
   );
+  expect(await count()).toBe(0);
+  phase('submit_original');
   const start = await page.evaluate(
     async ({ generation, storeId }) =>
       await window.kiteNative!.request({
@@ -225,6 +221,7 @@ try {
   );
   expect(start).toMatchObject({ sessionId: 's' });
   await waitForModel();
+  phase('provider_entered');
   expect(await count()).toBe(1);
   const large = await page.evaluate(async (generation) => {
     try {
@@ -245,14 +242,10 @@ try {
   }, generation);
   expect(large).toBe('native_request_too_large');
   expect(await count()).toBe(1);
-  const electronPid = await application.evaluate(() => process.pid);
-  const ps = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']));
-  const line = ps.split('\n').find((line) => {
-    const parts = line.trim().split(/\s+/);
-    return Number(parts[1]) === electronPid && parts.slice(2).join(' ') === bunExecutable;
-  });
-  servicePid = line ? Number(line.trim().split(/\s+/)[0]) : 0;
-  expect(servicePid).toBeGreaterThan(0);
+  const children = nativeServicePids(application.process().pid!, electronExecutable, serviceEntry);
+  assert.equal(children.length, 1);
+  servicePid = children[0]!;
+  phase('live_reload');
   process.kill(servicePid, 0);
   await page.reload();
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
@@ -260,16 +253,23 @@ try {
   expect(await count()).toBe(1);
   process.kill(servicePid, 0);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
     return (
-      input?.getAttribute('contenteditable') === 'true' &&
+      !!input &&
+      !input.readOnly &&
+      !input.disabled &&
       !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
     );
   });
   await openSessionTools(page);
-  expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).innerText()).toBe(
+  expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).inputValue()).toBe(
     'PRIVATE NATIVE DRAFT',
   );
   // A second real BrowserWindow with the same preload/document is still not the admitted sender.
@@ -303,6 +303,7 @@ try {
   expect(denied).toBe('native_sender_denied');
   expect(await count()).toBe(1);
   await fetch(`${control}/release`);
+  phase('run_completion');
   await page
     .getByText('NATIVE STREAM START NATIVE STREAM END', { exact: true })
     .first()
@@ -317,6 +318,7 @@ try {
     const original=globalThis.fetch;globalThis.__inputReads=0;
     globalThis.fetch=(input,init)=>{const request=new Request(input,init);if(new URL(request.url).pathname.endsWith('/model-input'))globalThis.__inputReads++;return original(input,init);};
   })()`);
+  phase('model_input_confirmation');
   const logs = page.getByRole('region', { name: 'Runtime logs' });
   const log = logs.locator('details').first();
   await log.locator('summary').click();
@@ -356,11 +358,17 @@ try {
     .getByRole('button', { name: 'Confirm read original input', exact: true })
     .press('Enter');
   await application.evaluate('globalThis.__inputEntered');
+  phase('stale_model_input');
   await page.getByRole('button', { name: 'Native B', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native B', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native B', { exact: true })
+    .waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
-    return input?.getAttribute('contenteditable') === 'true';
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
+    return !!input && !input.readOnly && !input.disabled;
   });
   await openSessionTools(page);
   await application.evaluate('globalThis.__inputRelease()');
@@ -394,25 +402,48 @@ try {
   expect(stopped).toBe(true);
 } catch (error) {
   console.error(
-    'native_attach',
-    await (await nativeRootPage(application, 10000)).evaluate(async () => {
-      try {
-        return await window.kiteNative!.request({ method: 'attach' });
-      } catch (error) {
-        return String(error);
-      }
-    }),
+    'native_model_input_error',
+    lastPhase,
+    error instanceof Error ? error.stack : error,
+  );
+  const rootPage = await nativeRootPage(application, 1000).catch(() => undefined);
+  console.error(
+    'native_state',
+    await rootPage
+      ?.evaluate(async () => {
+        const generation = (window as Window & { nativeFixtureRendererGeneration?: number })
+          .nativeFixtureRendererGeneration;
+        if (!generation) return undefined;
+        try {
+          const state = (await window.kiteNative!.request({
+            method: 'state',
+            generation,
+          })) as NativeState;
+          return {
+            generation,
+            selection: state.selection?.session.id,
+            loading: state.selection?.viewLoading,
+            permissionsUnavailable: state.selection?.permissionUnavailable,
+            runs: state.selection?.runs.map(({ id, status }) => ({ id, status })),
+            caller: state.callerSubmissions?.map(({ request, phase }) => ({
+              id: request.commandId,
+              phase,
+            })),
+          };
+        } catch (error) {
+          return String(error);
+        }
+      })
+      .catch(() => undefined),
   );
   console.error(
     'native_page',
     (
-      await (
-        await nativeRootPage(application, 10000)
-      )
-        .locator('body')
+      await rootPage
+        ?.locator('body')
         .innerText()
         .catch(() => '')
-    ).slice(0, 1500),
+    )?.slice(0, 1500),
   );
   application.process().kill('SIGKILL');
   console.error(diagnostics.join('\n').slice(0, 4000));

@@ -92,6 +92,7 @@ async function mainFixture(
     rendererLoad = deferred(),
     rendererHeld = deferred();
   const appReady = deferred();
+  const runnerStopping = deferred();
   const permissionEntered = deferred();
   const permissionResult = deferred<{ response: number; checkboxChecked: boolean }>();
   let pendingPermission = permissionIssue;
@@ -156,6 +157,10 @@ async function mainFixture(
       return true;
     },
     getAppPath: () => root,
+    getPath: (name: string) => {
+      if (name !== 'userData') throw Error(`unexpected_app_path: ${name}`);
+      return root;
+    },
     getVersion: () => 'fixture',
     setAboutPanelOptions: () => {},
     hide: () => {
@@ -507,6 +512,7 @@ async function mainFixture(
     },
     clockFor: (client: AgentClient) => clocks.get(client)!.clock,
     registerRunner: (runner: ScheduledTaskRunner) => runners.push(runner),
+    runnerStopping: () => runnerStopping.resolve(),
     createNativeCallerGenerationOwner,
     NativeCaller: class {
       private readonly client: AgentClient;
@@ -603,7 +609,11 @@ async function mainFixture(
       `import { ScheduledTaskRunner as Runner } from ${JSON.stringify(runnerPath)};
       export class ScheduledTaskRunner extends Runner {
         constructor(client, data) { super(client, data, { clock: f.clockFor(client), timeZone: () => 'UTC' }); f.registerRunner(this); }
-        async stop() { try { await super.stop(); } catch (error) { f.errors.push(String(error)); throw error; } }
+        async stop() {
+          const stopping = super.stop();
+          f.runnerStopping();
+          try { await stopping; } catch (error) { f.errors.push(String(error)); throw error; }
+        }
       }`,
   };
   try {
@@ -790,6 +800,7 @@ async function mainFixture(
       ) as NativeBrowserTransport;
     },
     entered: entered.promise,
+    runnerStopping: runnerStopping.promise,
     release: () => release.resolve(),
     services,
     runners,
@@ -995,6 +1006,7 @@ test('Main grant identity survives a real same-selection Caller refresh while re
   let readGate: ReturnType<typeof deferred<void>> | undefined;
   let readEntered = deferred();
   let publication = () => {};
+  let snapshotCursor = '0';
   const client = {
     serverInfo: { storeId: 'store', subjectId: 'local-user', capabilities: [] },
     connect: async () => ({}),
@@ -1012,7 +1024,7 @@ test('Main grant identity survives a real same-selection Caller refresh while re
       }
       return {
         storeId: 'store',
-        snapshotCursor: '0',
+        snapshotCursor,
         session: {
           id,
           workspaceId: 'workspace',
@@ -1096,19 +1108,21 @@ test('Main grant identity survives a real same-selection Caller refresh while re
         interactionId: 'question',
         decisionRevision: '1',
       }) as Promise<{ state: string }>;
-    const change = () =>
-      observer.onChange({
+    const change = (cursor: string) => {
+      snapshotCursor = cursor;
+      return observer.onChange({
         type: 'execution.updated',
         sessionId: 'a',
         objectId: 'tool',
-        cursor: '1',
-        revision: '1',
+        cursor,
+        revision: cursor,
         payload: {},
       });
+    };
     const proposal = await prepare();
     expect(proposal.state).toBe('question');
     readGate = deferred();
-    await change();
+    await change('1');
     await readEntered.promise;
     const loading = caller.state();
     expect(loading.selection).toMatchObject({
@@ -1122,12 +1136,23 @@ test('Main grant identity survives a real same-selection Caller refresh while re
     expect((await commit(proposal.requestId)).state).toBe('committed');
     const refreshed = deferred();
     publication = () => {
-      if (!caller.state().selection?.viewLoading) refreshed.resolve();
+      const { selection, executionObservation } = caller.state();
+      if (
+        selection?.storeId === identity!.storeId &&
+        selection.session.id === identity!.sessionId &&
+        selection.viewSelection === identity!.viewSelection &&
+        !selection.viewLoading &&
+        !selection.permissionUnavailable &&
+        executionObservation?.phase === 'fresh' &&
+        executionObservation.observedCursor === '1'
+      )
+        refreshed.resolve();
     };
     readGate.resolve();
     await refreshed.promise;
     readGate = undefined;
     expect(grantScope()).toEqual(identity);
+    expect(registration.selectedScope!()).toEqual(identity);
     expect(
       (
         (await host.request({ op: 'inspectGrant', requestId: proposal.requestId })) as {
@@ -1151,7 +1176,7 @@ test('Main grant identity survives a real same-selection Caller refresh while re
       const view = caller.state().selection;
       if (view?.permissionUnavailable && !view.viewLoading) failed.resolve();
     };
-    await change();
+    await change('2');
     await readEntered.promise;
     readGate.reject(Error('fixture_permission_read_failed'));
     await failed.promise;
@@ -1235,7 +1260,7 @@ test('Main reload drains the original scheduler creation before closing its data
     const reload = f.reload(replacement).then(() => {
       reloaded = true;
     });
-    await Promise.resolve();
+    await f.runnerStopping;
     expect(reloaded).toBe(false);
     expect(f.services[0]!.closed).toBe(false);
     expect(f.resources[0]!.closed).toBe(false);

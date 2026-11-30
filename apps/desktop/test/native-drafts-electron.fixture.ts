@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 import { promptText } from './prompt-editor-text.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
@@ -40,15 +41,18 @@ async function launch() {
     env: { HOME: root!, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
   });
   application = app;
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   page.setDefaultTimeout(10000);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Native A', 's');
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openDraftTools(page);
   return { app, page };
@@ -85,13 +89,19 @@ try {
   ({ app, page } = await launch());
   assert.equal(await promptText(page.getByRole('textbox').first()), text);
   await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .click();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   assert.equal(await promptText(page.getByRole('textbox').first()), text);
@@ -111,13 +121,19 @@ try {
   }, _storeId);
   assert.equal((rejected as { phase: string }).phase, 'rejected');
   await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .click();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(
     () =>
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true',
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null,
   );
   await openSessionTools(page);
   assert.equal(await promptText(page.getByRole('textbox').first()), text);
@@ -157,7 +173,6 @@ try {
     .fill('first original draft after unknown creation');
   await selectNativeFixtureModel(page, 'local');
   await page.getByRole('button', { name: '发送首条消息', exact: true }).click();
-  await page.getByRole('button', { name: '确定', exact: true }).click();
   await openDraftTools(page);
   await page.getByRole('button', { name: '核实原创建命令', exact: true }).waitFor();
   assert.equal(await app.evaluate('globalThis.__creationPosts'), 1);
@@ -210,7 +225,7 @@ try {
   console.error(error);
   if (application) {
     console.error(
-      (await (await application.firstWindow()).locator('body').innerText()).slice(0, 3000),
+      (await (await nativeRootPage(application, 1000)).locator('body').innerText()).slice(0, 3000),
     );
     application.process().kill('SIGKILL');
   }

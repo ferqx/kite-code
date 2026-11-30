@@ -13,6 +13,7 @@ import {
   startAuthorization,
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { type FetchListener, listenFetch } from './fetch-listener';
 import type { McpOAuthLauncherObserver } from './mcp-oauth-browser';
 import {
   decodeMcpOAuthLauncherObservation,
@@ -159,7 +160,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
       assertFresh: flowFresh,
     });
     let provider: ReturnType<typeof makeProvider> | undefined;
-    let listener: ReturnType<typeof Bun.serve> | undefined;
+    let listener: FetchListener | undefined;
     let browser: Promise<void> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let accept!: (code: string) => void;
@@ -179,9 +180,7 @@ export function createMcpOAuthSession(options: McpOAuthSessionOptions) {
         reject(new McpOAuthSessionError('mcp_oauth_timeout'));
         local.abort();
       }, timeout);
-      listener = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
+      listener = await listenFetch({
         fetch(request) {
           const url = new URL(request.url);
           const values = [...url.searchParams.keys()];

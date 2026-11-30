@@ -17,7 +17,7 @@ import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-type Message = { role: string; content: string };
+type Message = { role: string; content: string; tool_call_id?: string };
 function receiptRunId(receipt: unknown): string | null {
   return receipt &&
     typeof receipt === 'object' &&
@@ -75,12 +75,12 @@ test.skipIf(process.platform !== 'darwin')(
       const calls = [
         {
           name: 'write_file',
-          input: { path: 'neighbor.txt', base: null, content: '实际邻居 UTF8 😀\r\n' },
+          input: { path: 'neighbor.txt', content: '实际邻居 UTF8 😀\r\n' },
         },
         { name: 'read_file', input: { path: 'neighbor.txt' } },
         ...paths.flatMap((path) => [
           { name: 'read_file', input: { path } },
-          { name: 'write_file', input: { path, base: null, content: 'MUST NEVER REPLACE ASSET' } },
+          { name: 'write_file', input: { path, content: 'MUST NEVER REPLACE ASSET' } },
         ]),
       ];
       provider = Bun.serve({
@@ -213,10 +213,27 @@ test.skipIf(process.platform !== 'darwin')(
       expect(requests).toHaveLength(calls.length + 1);
       const toolMessages = requests.at(-1)!.filter((message) => message.role === 'tool');
       expect(toolMessages).toHaveLength(calls.length);
-      expect(toolMessages[0]!.content).not.toContain('file_path_protected');
-      expect(toolMessages[1]!.content).toContain('实际邻居');
-      for (const message of toolMessages.slice(2))
-        expect(message.content).toMatch(/^file_path_protected(?:$| \()/);
+      const replies = new Map(
+        toolMessages.map((message) => [message.tool_call_id, message.content]),
+      );
+      expect(replies.size).toBe(calls.length);
+      expect(replies.get('call-1')).toBeDefined();
+      expect(replies.get('call-1')).not.toContain('This path is protected.');
+      expect(replies.get('call-2')).toContain('实际邻居');
+      const genericRefusal =
+        'The operation failed.\nThis path is protected. Approval does not remove the protection; do not bypass it using an alias or another tool.';
+      const protectedCalls = calls.slice(2).map((call, index) => ({
+        ...call,
+        id: `call-${index + 3}`,
+      }));
+      for (const call of protectedCalls) {
+        const content = replies.get(call.id);
+        expect(content).toBeDefined();
+        if (content !== genericRefusal) {
+          expect(content).toContain(`file_path_protected (${JSON.stringify(call.input.path)})`);
+          expect(content).toContain('Approval does not bypass this boundary.');
+        }
+      }
       const view = await client.getView('s'),
         tools = view.executions.filter((execution) => execution.kind === 'tool');
       expect(tools).toHaveLength(calls.length);
@@ -264,12 +281,22 @@ test.skipIf(process.platform !== 'darwin')(
       expect(
         coldTools.map((execution) => [execution.id, execution.definitionId, execution.status]),
       ).toEqual(tools.map((execution) => [execution.id, execution.definitionId, execution.status]));
-      for (const execution of coldTools.filter((execution) => execution.status === 'failed'))
-        expect(execution.result).toMatchObject({
-          outcome: 'failed',
-          content: expect.stringMatching(/^file_path_protected(?:$| \()/),
-          details: { code: 'file_path_protected' },
+      for (const call of protectedCalls) {
+        const execution = coldTools.find((record) => record.callId === call.id);
+        expect(execution).toMatchObject({
+          definitionId: call.name === 'read_file' ? 'files.read' : 'files.write',
+          status: 'failed',
+          originStoreId: storeId,
+          sessionId: 's',
+          runId: run.id,
+          input: { path: call.input.path },
+          result: {
+            outcome: 'failed',
+            content: expect.stringMatching(/^file_path_protected(?:$| \()/),
+            details: { code: 'file_path_protected' },
+          },
         });
+      }
       const providerCount = requests.length;
       for (let i = 0; i < 2; i++) {
         await reader.getCommand(command.id);

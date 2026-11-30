@@ -8,9 +8,9 @@ Desktop 私有草稿库和 Core 数据库属于同一个可替换 profile。只�
 
 ## Decision
 
-[Desktop main](../../../../apps/desktop/electron/main.ts)在打开私有 SQLite 前独立取得同一 profileAccessKey 下的 profile-use 共享 OS 锁，数据库真正关闭后才释放。Node 保持原文件描述符，经过私有构建、固定摘要的一次性 Bun helper，在继承的 fd 3 上取得 shared/nonblocking flock。helper 的 close/退出只释放它自己的 fd 副本，Node 继续持同一 open file description；不调用 LOCK_UN，不建立常驻服务或新的锁命名空间。
+[Desktop Main](../../../../apps/desktop/electron/main.ts)在打开私有 SQLite 前独立取得同一 profileAccessKey 下的 profile-use 共享 OS 锁，数据库真正关闭后才释放。POSIX 的 Main 保持原文件描述符，由固定摘要的一次性 helper 在继承的 fd 3 上取得 shared/nonblocking flock。helper 只关闭自己的 fd 副本，Main 继续持同一 open file description。正式 helper 随[运行时迁移](2026-11-29-electron-node-runtime.md)改用同一 Electron 的 Node 模式。Windows 由原生访问模块持有并验证原 Profile HANDLE。
 
-[Agent profile-access](../../../../packages/agent/src/platform/README.md)复用平台锁的 canonical 路径、私有 uid/权限、单链接、dev/ino 和未完成 journal 校验。继承入口不创建缺失 namespace 或 profile。纯 `./profile` 仍只选择身份，Node 不直接加载 bun:ffi。Desktop 构建器将 helper 构建到当前发行目录并给 main 固定相对资产名和 SHA；运行时验证 helper 与选定 Bun，不能回退到源码或 PATH 程序。
+[Agent profile-access](../../../../packages/agent/src/platform/README.md)复用平台锁的 canonical 路径、私有 uid/权限、单链接、dev/ino 和未完成 journal 校验。继承入口不创建缺失 namespace 或 profile，纯 `./profile` 只选择身份。Desktop 构建器给 Main 提供固定的 helper 路径与 SHA，启动验证选定 helper 和 Electron 可执行文件。
 
 [Node lease](../../../../apps/desktop/electron/profile-access.ts)使用模块私有身份约束一份 lease 对应一个 SQLite 生命周期。已 attach 的 lease 不能提前关闭；失败开库释放所属 fd，SQLite close 失败保留锁。helper 的 close 事件确认输出流和进程退出，超时或超长输出先结束所属 helper，再处理失败。Service 独立死亡不会释放 Node 所有的共享锁；Node 被强杀由 OS 释放其 fd。
 

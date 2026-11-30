@@ -189,6 +189,7 @@ function harness(
           return closed;
         },
         webContents: {
+          isDestroyed: () => closed,
           close() {
             closed = true;
           },

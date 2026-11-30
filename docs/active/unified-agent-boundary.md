@@ -2,7 +2,7 @@
 
 Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，完整权限／交互／活动目标准入仍由原完整 Snapshot 提供。两者不能混合成新的操作证明；Run／Execution 或相关控制变化必须撤销旧准确目标。投影按连接 generation、Store、Session、Workspace、viewSelection 和 historyEpoch 隔离，更高 cursor 可表达同 Run 的明确恢复；终态不等待辅助读取，活动动画仍需准确热 owner 资格。实现候选及当前有限验证归 [Desktop owner](../../apps/desktop/README.md#执行观察与操作准入)，不新增公开协议版本或业务 writer。
 
-本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；明确空 Bun/tsconfig 防止目录 preload／别名改变入口。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 保护实际处理资产及 native 依赖根；其他平台资格独立核实。
+本地图片读取由[Files owner](../../packages/agent/src/tools/files/README.md#图片读取)的 `files.view_images@1` 承担：原权限／路径／附件选择先约束全字节读取，固定严格解码程序只收字节，不收用户路径或 Provider 状态；固定子程序和启动环境隔离目录 preload 与别名配置。Windows 原 Job owner 提供512MiB和单进程限制，取消后核原 wait／tree；退出无法确认时结算 unknown、保 owner／图片名额并拒绝后续读取，不无限等待缺失证明。监督进程隔离崩溃与资源，不把它称为文件／网络 OS 沙箱。Service 保护实际处理资产及 native 依赖根；其他平台资格独立核实。
 
 图片结果保存原 Execution 的不可变 Artifact，沿既有 `modelImages` 与两协议交接，当前运行、历史、Fork和冷读保原出处；单次批次只对该准确版本接纳最多10张／每张8MiB／整批16MiB，其他工具仍为4张；批次先约束完整有序路径及输入原件revision，串行读取并在全部解码成功后才交付视觉结果，已归档本地图及其授权复看按 32 MiB 原 PNG 单帧预算交付，不再以会话总量拒绝；分段不伪造原工具调用或重复其效果。当前权限、未知投递、供应商明确拒绝与可恢复证据见[完整正文 owner](../../packages/agent/src/model-body/README.md#工具视觉结果)。不修改其他图片入口。Native 的计数、缩略图和折叠从准确原成功回执派生，窗口预览缓存不承担历史保存或授权。上传原件与实际视觉结果均沿原 Blob／引用／显式无引用 GC，不新增会过期的历史图片缓存；原协议和既有工具版本保持。
 
@@ -16,7 +16,7 @@ Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desk
 
 Web 初始 DNS 复用只在一个 Tool Execution 内将已验证候选从同源 robots 交给正文初始请求，二者各自核准入、取消和 socket 前持久审计。重定向重新解析；Service 通过原 Web 快照核对新运行语义和冷恢复。
 
-模型绑定在首次请求时创建独立 `Bun.FetchSession`，普通 Run、标题 model-only 绑定和模型目录查询沿原 owner 收尾关闭空闲池；关闭封住该绑定的新请求并复用原清理结果。原 AbortSignal 继续负责活跃请求取消，连接池关闭不冒充业务取消、成功或完整进程退出。代理选择、摘要字节和恢复拒绝仍用原规则；不共享其他绑定的连接，不因连接失败改出口或重放。具体接线与真实本地网络回归归[Service owner](../../apps/service/README.md#模型连接池与原取消恢复边界)。
+模型绑定的连接池按实际请求延迟创建，并限定在原绑定内。普通 Run、标题 model-only 绑定和模型目录查询由各自 owner 关闭连接池。关闭封住该绑定的新请求并复用原清理结果。原 AbortSignal 继续负责活跃请求取消，连接池关闭不冒充业务取消、成功或完整进程退出。代理选择、摘要字节和恢复拒绝仍用原规则；不共享其他绑定的连接，不因连接失败改出口或重放。具体接线与真实本地网络回归归[Service owner](../../apps/service/README.md#模型连接池与原取消恢复边界)。
 
 默认SDK模型请求与传输失败由[AI边界](../../packages/ai/README.md)提供重连分类，明确HTTP401／403认证或权限拒绝除外；未知网络错误不因缺少系统code而退出重连路径。Runtime仍必须核原Model Execution失败、关闭及来源资格，并限制同串故障最多5次重连；此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
 
@@ -88,7 +88,9 @@ Extension 通过 `lifecycle.onRunStart/onRunEnd/onModelStart/onModelEnd` 观察�
 
 Run 扩展的 lifecycle.beforeRun/beforeRunComplete 仍在显式任务启动前／正常完成前选择自身普通 Action，内部 child／自动 Job report 不递归进入；通用钩子和普通 Action 围栏保持。默认命名改为 beforeRun 短 Action 登记一个 detached Job；准确原 Command／首 Run 激活后经受限 runInternalModel 生成，原 Run 正式成功后在同 Job 执行内部元数据 CAS。不创建 child Session／Run，不投递标题正文／Job 结果到业务聊天或邮箱。独立许可／配置绑定保持权限 ceiling 相交、许可前后授权及原 inputDigest／controlReads 最终核验；内部 Model 不替换主恢复 checkpoint。
 
-自动标题不推进 execution controlRevision，公共 rename 保持原 CAS／递增，准确 Command 锚点保护手动同名 ABA。只有完整默认 fallback Action→稳定 detached operation→Job→内部 Model 证明可取得命名效果域；已关闭／发布的准确命名 unknown 不成为普通 owner 门槛，普通 Shell／自报用途无此资格。冷 acquire 在 frontend 物理根锁排除旧 supervisor 后关闭准确遗留资格，普通恢复门禁失败整体回滚；原 unknown 不改写。真实 Provider／配置释放未确认继续由宿主持有，局部标题 disposer 不置普通 preparationCleanupFailed，drain 不假装结束。Service 核原封存模型／路由和当前 ceiling；无新公共 DTO、版本升级或重放入口。Service 协议检查只读原首 Run，保配置／digest／历史 wrapper 校验，不物化消息或执行全集。当前证据及启动预算、故障组合与全过程的限定范围归[Agent](../../packages/agent/README.md#入口与职责)、[Storage](../../packages/agent/src/storage/README.md#session-标题写入)、[Service](../../apps/service/README.md#默认装配与业务规则归属)和[独立命名决定](../../.agents/notes/implemented/architecture/2026-11-09-detached-session-title-metadata.md)。
+自动标题不推进 execution controlRevision，公共 rename 保持原 CAS／递增，准确 Command 锚点保护手动同名 ABA。只有完整默认 fallback Action→稳定 detached operation→Job→内部 Model 证明可取得命名效果域；已关闭／发布的准确命名 unknown 不成为普通 owner 门槛，普通 Shell／自报用途无此资格。冷 acquire 在 frontend 物理根锁排除旧 supervisor 后关闭准确遗留资格，普通恢复门禁失败整体回滚；原 unknown 不改写。真实 Provider／配置释放未确认继续由宿主持有，局部标题 disposer 不置普通 preparationCleanupFailed，drain 不假装结束。Service 核原封存模型／路由和当前 ceiling；无新公共 DTO、版本升级或重放入口。Service 协议检查只读原首 Run，保配置／digest／历史 wrapper 校验，不物化消息或执行全集。首条输入撤回的冷接管中，已入库的命名 Action 可留内部 Job，标题模型和发布仍以合法原 Run 为前提。 [冷接管回归记录](../../packages/agent/src/storage/README.md#首条输入撤回后的冷接管)
+
+当前证据及启动预算、故障组合与全过程的限定范围归[Agent](../../packages/agent/README.md#入口与职责)、[Storage](../../packages/agent/src/storage/README.md#session-标题写入)、[Service](../../apps/service/README.md#默认装配与业务规则归属)和[独立命名决定](../../.agents/notes/implemented/architecture/2026-11-09-detached-session-title-metadata.md)。
 
 Windows daemon 的可信装配可借用本进程已经完成准入的原 live artifact owner，绑定 proof、entry、executable 与 build；借用未归还、关闭开始、复制或伪造均拒绝。新的实际进程仍独立取得锁/原文件 pin 并全量核验，不向 startup JSON、配置或 HTTP 增加借用能力。原 HANDLE 内容事实和批量私有复制不改变 Files 授权、维护 EX、精确取消或关闭未知保资源的合同。实现归 [Service owner](../../apps/service/README.md)和 [platform owner](../../packages/agent/src/platform/README.md)，取舍归[闭包成本决定](../../.agents/notes/implemented/bug-fix/2026-10-17-windows-bundle-admission-cost.md)。
 
@@ -142,7 +144,7 @@ Native 原大Model正文将当前连接Store与封存出处分别核实。Servic
 
 当前无origin且尚无工具调用的未完成原Message可接纳同Store／Session／Run／Execution的已核正文前进：旧预览为真实内容前缀、UTF8字节不倒退且确有追加或完成。Native Main的live preview只来自自己已观察副本，renderer不供应许可；完整SDK、EOF、SHA、UTF8、当前阅读scope与取消继续核。已complete或封存origin不走此前进分支，仍精确匹配原摘要；真正身份冲突、改写、缩短、终态和传输错误不吞。该只读呈现修复不改变IPC字段、Tool／协议版本、Core结果或执行权；取舍与验证归[正文前进决定](../../.agents/notes/implemented/bug-fix/2026-10-29-live-model-output-projection.md)。
 
-验证：`bun run test:unified-agent`、`bun run check:unified-agent-boundary`，实际运行范围见[实施证据](../plans/unified-agent-refactor-v1-progress.md)。
+验证：`bun run test:unified-agent`、`bun run check:unified-agent-boundary`、`bun run test:runtime:node`，实际运行范围见[实施证据](../plans/unified-agent-refactor-v1-progress.md)和[Node 回归](../../tests/README.md#electron-node-运行时回归)。
 
 总体设计按[V1.3](../plans/unified-agent-refactor-v1.md)实施。当前根 formal/default/CI 调度已使用精确十个 workspace；新链路不包装旧 Host/Kernel/State，不双写旧数据、不自动 fallback。除 `apps/kite-cli` 历史源码外，其他旧架构模块及其独占测试已删除；保留目录不具有运行依赖闭包，不进入正式产物或默认调度。旧实现与原验证证据通过删除前固定 revision 追溯。各能力完整保真、平台与 §35 最终退役仍须实际证据，静态退出不代表总体完成。
 
@@ -268,7 +270,7 @@ Native 只将涉及目录投影的已知变化交给目录核对。已知 Artifa
 
 显式 `git_worktree use/exit` 仅提交当前 Session 的可信执行根，保原 Workspace 归属及工具版本。Host 核真实 linked worktree／来源根、目标目录身份和授权摘要；Store 在原成功 Tool 终态事务内 CAS epoch 与不可变历史，同一 Model 响应只能含该 Tool。下一 step 的 Files、Shell、权限、指令源、检查点一起切换；原 Model 恢复读原封存 epoch，已派发 Job 保旧绑定及 lease。父子权限交集不变，新 child／Fork 继承准确派发根，既有子会话不迁移。创建通知、任意 workdir 与阅读导航都不授切根权；退出不删除文件。私有 host binding 不进入通用扩展写入；`session.execution_root` 控制读在最终派发和提交事务复验。实现、验证和平台限制分别归[Service owner](../../apps/service/README.md#会话执行工作树)、[Store](../../packages/agent/src/storage/README.md)与[Worktree](../../packages/agent/src/tools/git-worktree/README.md)。
 
-工作树仓库发现受已授权执行根约束。切换复核同时使用源与目标的 Git 登记和真实目录身份。普通文件快速读取及实际操作使用同一会话根身份核验，Windows 在原生句柄固定目录期间读取会话所用的 Bun 身份。 [仓库边界](../../packages/agent/src/tools/git-worktree/README.md) [文件身份](../../packages/agent/src/tools/files/README.md#windows-workspace-文件源码)
+工作树仓库发现受已授权执行根约束。切换复核同时使用源与目标的 Git 登记和真实目录身份。普通文件快速读取及实际操作使用同一会话根身份核验，Windows 在原生句柄固定目录期间读取当前 Runtime 使用的目录身份。 [仓库边界](../../packages/agent/src/tools/git-worktree/README.md) [文件身份](../../packages/agent/src/tools/files/README.md#windows-workspace-文件源码)
 
 `read_file` 提供工程文本的分页与基线，范围外格式在读取正文前反馈处理入口。文档的工作副本供原受管 Shell 按权限处理，PDF 页图经显式 `view_images` 进入后续模型。私有原件解析、附件绑定和原生路径校验分别在原 owner 核实。 [文件范围](../../packages/agent/src/tools/files/README.md) [文档读取](../../packages/agent/src/tools/documents/README.md#pdf-读取渲染与交付)
 
@@ -298,7 +300,7 @@ Native 的已保存 Job 读取只从当前实际 kind=job 详情进入；Main �
 
 公共 `getView` 的 Run/Execution 显示投影使用同 Session 最近200个身份与全部未结束／原unknown身份的并集，去重并保原顺序；不以 lifetime前200项隐藏当前工作。它仍是有限历史与当前事实的投影，不充当完整历史目录，读取不会推进业务或恢复authority。完整Message与输出继续分别分页，当前类型和执行权没有新owner。负责合同与实际长会话证据见[Store owner](../../packages/agent/src/storage/README.md#当前会话视图)。
 
-[Native Desktop](../../apps/desktop/README.md)的 Node main 持有预选 profile、配套 Service、公共 Native Client 与原意图，renderer 只有封闭有限 IPC。原 window/webContents/mainFrame/actual document、generation、CSP/sandbox 与请求预算本地核实。Main 只向同一个已完成真实准入的 paired Client 交接一次初次许可；消费、detach、网络释放或关闭撤销该许可，缓存 serverInfo 不替代后续身份核验。main 的 Model input/output GET 共用最多一个当前 body lease，通过不超过 64KiB IPC chunks 传同一公共 snapshot；renderer 使用公共 Client verifier 核完整结果。视图 detach、refresh 或读取取消不提交业务 cancel，不关闭所属 Service。私有草稿与未知创建 intent 在明确选定的 profile 下保存，发布前核原 Store/CAS/路径，冷重开只查询原创建回执，不第二 POST；损坏和硬链接保留原字节并拒绝。完整目录穷尽固定 upper，超过 200 项仍核每页身份。完整历史同样固定原 Store/Session/selection 与顺序上界，累计数量和字节不构成截断门槛；单 IPC 预算不足时缩小同一 cursor 页面。切换取消所属 GET，迟到页不发布；读取失败保留已有历史并撤销写操作资格。SSE reset 先保存原 Store 全局目录基线，再重读 view/history；startAfter 只定扫描起点，onReady 确认连接，二者都不推进 ACK。模式/trust 与授权目录清除已用真实窗口键盘、丢响应原查询和实际 CAS 核对；旧入口切换、其余完整管理、安装与平台资格仍按证据判断。
+[Native Desktop](../../apps/desktop/README.md)的 Electron Main 持有预选 Profile、配套 Service、公共 Native Client 与原意图。配套 Service 使用当前 Electron 的 Node 模式，开发和制品的运行时选择沿[Desktop owner](../../apps/desktop/README.md)核对。renderer 只有封闭有限 IPC。原 window/webContents/mainFrame/actual document、generation、CSP/sandbox 与请求预算本地核实。Main 只向同一个已完成真实准入的 paired Client 交接一次初次许可；消费、detach、网络释放或关闭撤销该许可，缓存 serverInfo 不替代后续身份核验。main 的 Model input/output GET 共用最多一个当前 body lease，通过不超过 64KiB IPC chunks 传同一公共 snapshot；renderer 使用公共 Client verifier 核完整结果。视图 detach、refresh 或读取取消不提交业务 cancel，不关闭所属 Service。私有草稿与未知创建 intent 在明确选定的 profile 下保存，发布前核原 Store/CAS/路径，冷重开只查询原创建回执，不第二 POST；损坏和硬链接保留原字节并拒绝。完整目录穷尽固定 upper，超过 200 项仍核每页身份。完整历史同样固定原 Store/Session/selection 与顺序上界，累计数量和字节不构成截断门槛；单 IPC 预算不足时缩小同一 cursor 页面。切换取消所属 GET，迟到页不发布；读取失败保留已有历史并撤销写操作资格。SSE reset 先保存原 Store 全局目录基线，再重读 view/history；startAfter 只定扫描起点，onReady 确认连接，二者都不推进 ACK。模式/trust 与授权目录清除已用真实窗口键盘、丢响应原查询和实际 CAS 核对；旧入口切换、其余完整管理、安装与平台资格仍按证据判断。
 
 Native 本地草稿可在同一根会话的 View 刷新期间使用 Main 已确认的 Store、选择和观察代次读取或按原修订保存。观察重置、换代或换会话会撤销上一份范围。观察到当前会话删除时，正文草稿的原会话关联立即失效，迟到的 View 不恢复关联；私有原草稿保留。输出附件仍按当前 View 核业务来源。冷重开只查原输入回执，Main 已提交的精确清空凭据用于移除 Renderer 中未改动的原草稿。该读取和保存路径不授予重新发送或其他业务操作的权限。 [Native 草稿边界](../../apps/desktop/README.md#native-普通问题与页面草稿)
 
@@ -365,7 +367,9 @@ Native 的 `configuration_management` 通过公共 Client 固定原 Store/genera
 
 显式恢复生成新 Store，旧origin与已完成receipt保留，备份中的未完成工作不得自动执行。切换全程持同一外部排他锁，先保存原目录再发布候选；未完成journal阻止普通入口建库。核实完成/回退必须匹配观察restoreId/digest及准确目录内容/Store，不能靠路径存在猜测。已交付publication和七个强杀窗口；新 Store 准入和封存原来源现分别校验，原 Model/Artifact/压缩/child/Fork/导出完整读取及新明确 Run 已经真实恢复复验；旧来源执行和新引用发布守卫保持。离线 CLI 直接调用维护 leaf，准确 Store 和明确数据回退确认不可省略，journal 核实另需原 ID/digest/decision；不启动 Service/Provider。配置/Desktop UI采集已由真实owner及携资产的强杀窗口验证；Node独立使用锁的真实窗口已核Service强杀后仍busy、所属UI退出/Node强杀后释放、其他profile不受影响；TUI原文资产及七个强杀窗口已纳入验证；显式GC持同一外置排他锁，核原Store与私有数据库副本；副本源证明结束后，单个SQL事务清理过宽限且无未结束／未知／待核对工作的已移除Workspace正文，保留原删除边界、Command去重／receipt与执行终态。空间外关系依赖拒绝，原通知正文删除同时提高replay floor；独立 `historyCollection@1` 经可选Session DTO说明清理，不改变原Workspace receipt。当前Core页与WAL收尾后，再清全量hash／实体核实的无引用过期附件；未结束和其他空间引用保留，私有草稿与项目文件不修改。DB8 原 Workspace 申请仅由 closed manifest v17 采集／恢复，不扩大旧 grammar。单会话root组也按相同宽限与终态规则清理，来源依赖保留向祖先传播，全部符合条件的删除链可同批清理；独立 `sessionHistoryCollection@1` 映射root清理时间，经既有DTO说明结果。当前namespace未删除，原历史祖先tombstone仍允许sealed只读，已清理来源拒绝；不继承执行权。安装版维护、引擎和平台资格继续闭合，不能据目录切换成功宣称完整恢复。[维护owner](../../packages/agent/src/maintenance/README.md)维护准确范围。
 
-[私有UI使用锁](../../.agents/notes/implemented/architecture/2026-10-02-private-ui-profile-use-lock.md)由Node原fd持有，私有产物中的一次性Bun helper仅对继承fd取得shared flock并关闭自己的副本，不UNLOCK；不依赖Service生命周期。SQLiteclose成功后才释放，失败留锁；维护/journal拒绝不建空UI。当前macOS实际Node/Electron已验证，Linux未资格、Windows inherited-fd明确拒绝。
+[Desktop DB11–13 的 closed manifest v21](../../packages/agent/src/maintenance/README.md#desktop-db1113-与-manifest-v21)沿原 Profile 排他权采集准确私有库和工作文件证明。私有 DB/WAL 副本结算后保留原 rowid、队列申请、已读轮次、附件草稿及 BLOB。恢复沿原 journal 切换，Desktop 记录保原 Store、Session、阶段与修订；新 Store 的执行、审批和重放仍由当前身份门禁控制。v2–v20 各自验证原格式。
+
+[私有 UI 使用锁](../../.agents/notes/implemented/architecture/2026-10-02-private-ui-profile-use-lock.md)由 Main 持有。POSIX 的一次性 Electron Node helper 在继承的原 fd 上取得 shared flock，只关闭自己的副本。Windows 由原生访问模块持有并验证原 Profile HANDLE。SQLite 关闭成功后才释放使用权，失败留锁。维护或 journal 拒绝时保留现有私有库。实际进程退出与各平台验证见[Desktop owner](../../apps/desktop/README.md)。
 
 
 正式Terminal与开发daemon通过Service私有有限socket／Windows pipe交换bootstrap，业务与关闭仍用公共HTTP Client；不把native发现协议暴露为公共业务carrier。paired/daemon共用一次Store/Runtime装配，父EOF策略分别保持；目标子进程只读SQLite预检在旧实例停止前执行。Windows父launcher和实际Daemon各持自身完整candidate使用权，原native关闭未知保原owner／诊断并保活；实际边界与各平台待验范围归[Service owner](../../apps/service/README.md)，CLI惰性资产与原实例一次关闭归[CLI owner](../../apps/cli/README.md)。CLI run/resume与TUI的显式`--server`经私有宿主发现后固定原实例、profile与Workspace，连接失败不启动替代；共享close仅disposeNetwork，TUI独立草稿lease保持至UI退出。公共Client/UI不引入native发现依赖，Windows实际安装整链与完整平台／全部调用者迁移资格仍未完成；设计依据见[私有bootstrap Note](../../.agents/notes/implemented/architecture/2026-10-02-daemon-private-bootstrap.md)。
@@ -438,7 +442,7 @@ TUI 用户模型/effort 设置按准确 Store+user scope 保存和查询原意�
 
 ## 新终端候选边界
 
-`release:terminal` 将八个新 workspace、实际 npm 图、固定 Bun 和全部宿主资产封存在独立候选，完整 manifest 身份交给 CLIServiceArtifact 与客户端准入。安装发布 current/previous 指针，已经运行的 CLI/TUI/Service 固定原 candidate；独立 daemon 的 artifact lease 不依赖启动 CLI 存活。归档、目录持久化、卸载白名单与平台限制由[终端 owner](../../apps/cli/docs/terminal-release.md)完整维护。制品锁不取得 Profile 或业务权限；unsigned SHA 只证明完整性，真实沙箱、发布者身份及旧正式入口退役仍须原有资格。
+`release:terminal` 将八个运行 workspace、实际 npm 图、固定 Electron 分发和全部宿主资产封存在独立候选，完整 manifest 身份交给 CLIServiceArtifact 与客户端准入。安装发布 current/previous 指针，已经运行的 CLI/TUI/Service 固定原 candidate；独立 daemon 的 artifact lease 不依赖启动 CLI 存活。归档、目录持久化、卸载白名单与平台限制由[终端 owner](../../apps/cli/docs/terminal-release.md)完整维护。制品锁不取得 Profile 或业务权限；unsigned SHA 只证明完整性，真实沙箱、发布者身份及旧正式入口退役仍须原有资格。
 
 Service 与 CLI 现在共用 [runtime-assets](../../apps/service/src/runtime-assets.ts) 的唯一完整 tree verifier。trusted launcher 的私有 pipe 只传闭合 candidate root/manifest SHA/kind；实际 Service 独立取得 shared lease、核 build/entrypoint/executable 后才将全 closure 作为默认 Files 的保护范围，Model/JSONC/HTTP 不能提供该证明。Runtime、Workspace FD、readers/stream 全部确认关闭才释放，失败保持原资源与 listener。实际 public builder→default native paired/daemon、CLI 父退出后 live busy/stop 后 free 的 1/23 资格归 [Service owner](../../apps/service/README.md)；不能只从 parent wrapper 正常存活推定 child 已保护完整资产。
 
@@ -494,7 +498,7 @@ UI只持可选connection port和原读取代次；Host用公开完整Workspace�
 
 根 `agent/tui/prod:tui` 固定完整新 Terminal，`desktop` 固定完整 Native，`server` 显式复用新默认 daemon/Web。十 workspace 的 build/typecheck 与统一默认计划共用同一发现源；root 仅有限脚本安全测试及新公开制品场景。静态守卫检查 root/workspace scripts、递归 aliases、CI run 与实际 import 闭包，包含四个标准/Native CLI/TUI entry；计算模块的 fixture 仍记 pending，不把静态检查当运行资格。
 
-Terminal 与 Native 分别固定真实 Bun/Node SQLite，包内 selection 在 Store/maintenance/Worker 开库前生效；损坏选定资产不回退开发库。Windows ordinary Workspace 配置与 private Profile/协调/数据库角色分开，既有 ACL 不自动修复；实际 native Windows 仍待 CI 证据。三平台 workflow 保原检查名称、固定 Bun/action、源 head 与 clean-source 约束。平台诊断、bounded soak 和源码外制品通过均不等于完整 Shell/confinement、正式 soak 或发布者认证；formal verifier 保持拒绝缺资格。当前边界见[release control](release-control.md)、[Terminal owner](../../apps/cli/docs/terminal-release.md)与[Native owner](../../apps/desktop/docs/native-release.md)。
+Terminal 与 Native 的 Core Store 选择候选内固定的 SQLite 3.53.4 动态库，核对摘要和实际 source ID。选择在 Store、维护与 Worker 开库前生效，选定资产损坏则拒绝开库。Desktop 私有库由 Electron Main 使用内置 `node:sqlite` 打开。本地构建和测试使用 Bun。 [SQLite owner](../../packages/agent/src/sqlite-engine.README.md)Windows ordinary Workspace 配置与 private Profile/协调/数据库角色分开，既有 ACL 不自动修复；实际 native Windows 仍待 CI 证据。三平台 workflow 保原检查名称、固定 Bun/action、源 head 与 clean-source 约束。平台诊断、bounded soak 和源码外制品通过均不等于完整 Shell/confinement、正式 soak 或发布者认证；formal verifier 保持拒绝缺资格。当前边界见[release control](release-control.md)、[Terminal owner](../../apps/cli/docs/terminal-release.md)与[Native owner](../../apps/desktop/docs/native-release.md)。
 
 
 Native Provider/Model 的完整设置消费者由 Main 冻结原观察，热秘密只传一次公共 Provider POST；原非秘密申请先落 Desktop DB6，再允许本次提交，冷记录只显式原 GET。Service/Core composite marker 固定原 readSet/operation/身份，vault保存与JSONC发布分别保留已知/未知结果；stored-unpublished 的原 revoke handle 只向认证SDK开放，renderer不获该authority。新模型disabled，其他连接保留，完整目录不按512项裁切。输入区每Session的下一次model/页面临时effort经真实HTTP原命令进入冻结root快照和实际wire，active steer保持文本语义、child自选preset。Profile无三项raw MCP文件时DB6离线资产用专属manifest14，旧版本grammar不扩大，详见[Service owner](../../apps/service/README.md#native-provider-与下一次模型绑定)、[维护 owner](../../packages/agent/src/maintenance/README.md#desktop-db6-与-manifest-v14)。macOS默认OSvault/受控loopback真实Native窗口已验，尚不外推生产远端、MCP窗口或其他平台。

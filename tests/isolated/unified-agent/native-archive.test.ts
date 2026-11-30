@@ -111,7 +111,10 @@ test.skipIf(process.platform !== 'win32')(
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-archive-retry-')));
     try {
       const archivePath = join(root, 'native.tar.gz');
-      const packed = await packNativeBundle({ bundleRoot: finiteNativeFixture(root), archivePath });
+      const packed = await packNativeBundle({
+        bundleRoot: finiteNativeFixture(root, undefined, 'legacy', true),
+        archivePath,
+      });
       const prefix = join(root, 'install');
       const original = Error('interrupted archive write');
       let rollbackEvents = 0;
@@ -335,7 +338,7 @@ test('exact verified Native file modes and installed launcher survive a private 
   );
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-umask-')));
   try {
-    const source = finiteNativeFixture(parent),
+    const source = finiteNativeFixture(parent, 'candidate', 'legacy', true),
       packed = await packNativeBundle({
         bundleRoot: source,
         archivePath: join(parent, 'bundle.tgz'),

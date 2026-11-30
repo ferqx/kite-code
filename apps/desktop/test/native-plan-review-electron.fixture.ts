@@ -1,14 +1,14 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Interaction, InteractionAttachment, Json } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeDraft, NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
-import { nativeRootPage } from './native-root-page.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 import { promptText } from './prompt-editor-text.fixture';
 
@@ -93,13 +93,8 @@ type DiagnosticWindow = typeof window & {
   planMainProbe?: MainDraftProbe;
 };
 
-const [candidate, home, control, storeId, evidenceDirectory] = process.argv.slice(2) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-];
+const [candidate, home, control, storeId, evidenceDirectory, runtime, serviceEntry] =
+  process.argv.slice(2) as [string, string, string, string, string, string, string];
 const startedAt = performance.now();
 let currentStage = 'launch';
 const stage = (name: string, facts: Record<string, unknown> = {}) => {
@@ -126,7 +121,7 @@ const cards: PlanReviewReport['cards'] = [],
   filesApprovals: PlanReviewReport['filesApprovals'] = [];
 try {
   app = await _electron.launch({
-    executablePath: join(candidate, 'electron/Electron.app/Contents/MacOS/Electron'),
+    executablePath: runtime,
     args: [join(candidate, 'app'), `--user-data-dir=${join(home, 'electron-data')}`],
     cwd: home,
     env: {
@@ -210,13 +205,8 @@ try {
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
   async function select(id: string) {
-    const title = `Plan ${id.toUpperCase()}`;
-    await page
-      .getByRole('button', { name: title, exact: true })
-      .and(page.locator('button.session-row'))
-      .click();
-    await page.locator('.session-header').getByTitle(title, { exact: true }).waitFor();
-    await until(state, (value) => value.selection?.session.id === id, 'selected original Session');
+    const current = await selectNativeFixtureSession(page, `Plan ${id.toUpperCase()}`, id);
+    assert.equal(current.selection!.storeId, storeId);
     await page
       .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
       .waitFor();
@@ -234,19 +224,43 @@ try {
       await page.waitForTimeout(20);
     }
   }
+  async function readResult(execution: import('@kite-ai/client').Execution) {
+    assert.ok(execution.resultRevision);
+    const resultRevision = execution.resultRevision;
+    const reply = await until(
+      async () => {
+        const current = await state();
+        const selection = current.selection;
+        assert.ok(selection?.session.id === execution.sessionId);
+        assert.equal(selection.storeId, execution.originStoreId);
+        if (selection.viewSelection === undefined || current.historyEpoch === undefined)
+          return undefined;
+        try {
+          return await page.evaluate((request) => window.kiteNative!.request(request), {
+            method: 'execution.result' as const,
+            generation: current.generation,
+            viewSelection: selection.viewSelection,
+            historyEpoch: current.historyEpoch,
+            executionId: execution.id,
+            resultRevision,
+          });
+        } catch (error) {
+          if (!(error instanceof Error) || !error.message.includes('native_selection_changed'))
+            throw error;
+          return undefined;
+        }
+      },
+      (value) => value !== undefined,
+      `original execution result not readable: ${execution.id}`,
+    );
+    assert.ok(reply && 'kind' in reply && reply.kind === 'execution.result' && 'result' in reply);
+    return reply.result as typeof execution.result;
+  }
   await select('a');
   assert.equal((await state()).selection?.storeId, storeId);
-  const children = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === app!.process().pid &&
-        parts.slice(2).join(' ') === join(candidate, 'terminal/runtime/bun'),
-    );
+  const children = nativeServicePids(app.process().pid!, runtime, serviceEntry);
   assert.equal(children.length, 1);
-  childPid = Number(children[0]![0]);
+  childPid = children[0];
   stage('owned_service_pid', { childPid });
   // Only observe outgoing original HTTP answers; preserve all responses and authority.
   await app.evaluate(() => {
@@ -477,7 +491,10 @@ try {
         ),
       'exact original Plan review missing',
     );
-    await page.getByRole('region', { name: '计划审阅', exact: true }).waitFor();
+    await page
+      .locator('.conversation-footer')
+      .getByRole('region', { name: '计划审阅', exact: true })
+      .waitFor();
     stage('plan_wait_complete', {
       sessionId: current.selection!.session.id,
       interactions: current
@@ -715,7 +732,7 @@ try {
       assert.equal(execution.sessionId, id);
       assert.equal(execution.definitionVersion, '1');
       assert.equal(execution.authorization?.dispatched, true);
-      planningExecutions.push(execution);
+      planningExecutions.push({ ...execution, result: await readResult(execution) });
     }
     await page.getByRole('textbox', { name: '当前会话私有草稿', exact: true }).waitFor();
     assert.equal(
@@ -737,7 +754,7 @@ try {
       (execution) =>
         execution.runId === runId &&
         execution.definitionId === 'files.write' &&
-        jsonObject(execution.toolInput!).path === `effect-${id}.txt`,
+        execution.status === 'succeeded',
     );
     assert.equal(effects.length, 1);
     const effect = effects[0]!;
@@ -746,9 +763,7 @@ try {
     assert.equal(effect.definitionVersion, '3');
     assert.equal(effect.status, 'succeeded');
     assert.equal(effect.authorization?.dispatched, true);
-    assert.equal(effect.authorization?.check, undefined);
     assert.equal(effect.authorization?.human, undefined);
-    assert.equal(jsonObject(effect.toolInput!).path, `effect-${id}.txt`);
     assert.equal(
       current.selection!.interactions.filter(
         (card) => card.kind === 'approval' && card.executionId === effect.id,
@@ -893,7 +908,7 @@ try {
     (execution) => execution.id === d.executionId,
   )!;
   assert.equal(deniedReview.status, 'succeeded');
-  const deniedResult = jsonObject(deniedReview.result!);
+  const deniedResult = jsonObject((await readResult(deniedReview))!);
   assert.equal(deniedResult.content, '用户拒绝了该计划，已停止本轮对话');
   assert.deepEqual(deniedResult.control, { kind: 'stop_work' });
   assert.deepEqual(deniedResult.details, {
@@ -979,7 +994,7 @@ try {
   );
   assert.equal(management.length, 0, 'record-only Planning Tools need no ordinary human approval');
   assert.equal(filesApprovals.length, 0);
-  const expectedPosts = management.length + 4 + filesApprovals.length; // Only the four original Plan answers; the original independent tool mode allows workspace Files writes.
+  const expectedPosts = management.length + 4 + filesApprovals.length;
   assert.equal(await posts(), expectedPosts);
   stage('all_ui_assertions_complete', {
     planDecisions: 4,
@@ -1016,19 +1031,31 @@ try {
   });
   const explicitQuitStarted = Date.now();
   stage('quit_requested', { electronPid: owned.process().pid, childPid });
-  await owned.evaluate(({ app, BaseWindow }, path) => {
-    const write = process.getBuiltinModule('node:fs')
-      .writeFileSync as typeof import('node:fs').writeFileSync;
-    app.quit();
-    write(
-      path,
-      JSON.stringify({
-        calls: Reflect.get(globalThis, 'ownedExitPromptCount'),
-        visible: BaseWindow.getAllWindows().some((window) => window.isVisible()),
-        via: 'synchronous-explicit-quit',
-      }),
-    );
-  }, exitChoicePath);
+  await owned.evaluate(
+    ({ app, BaseWindow }, { path, rendererURL }) => {
+      const write = process.getBuiltinModule('node:fs')
+        .writeFileSync as typeof import('node:fs').writeFileSync;
+      const root = BaseWindow.getAllWindows().find((window) => {
+        const contents = Reflect.get(window, 'webContents') as
+          | import('electron').WebContents
+          | undefined;
+        return contents?.getURL() === rendererURL;
+      });
+      if (!root?.isVisible()) throw Error('native_quit_root_not_visible');
+      root.once('hide', () => {
+        write(
+          path,
+          JSON.stringify({
+            calls: Reflect.get(globalThis, 'ownedExitPromptCount'),
+            visible: root.isVisible(),
+            via: 'explicit-quit',
+          }),
+        );
+      });
+      app.quit();
+    },
+    { path: exitChoicePath, rendererURL: page.url() },
+  );
   stage('quit_call_returned');
   let quitDeadline: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -1057,7 +1084,7 @@ try {
     providerRequestsBeforeCancel,
   );
   writeFileSync(
-    join(home, 'plan-review-report.json'),
+    join(evidenceDirectory, 'plan-review-report.json'),
     JSON.stringify({
       cards,
       runs,

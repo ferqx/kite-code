@@ -527,6 +527,10 @@ test('Native mixed tool activity keeps its first shell through receipt eviction 
       tool(3, { definitionId: 'custom.remote', definitionVersion: '99' }),
     ]);
     const summary = f.host.querySelector('.conversation-trace-trigger')!;
+    // The open shell keeps its details visible when more tools become one trace.
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('.shell-output')?.textContent).toContain('printf aggregate');
+    await f.toggle();
     expect(summary.getAttribute('aria-expanded')).toBe('false');
     await f.toggle();
     expect(summary.getAttribute('aria-expanded')).toBe('true');

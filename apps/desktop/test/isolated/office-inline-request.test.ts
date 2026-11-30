@@ -188,6 +188,11 @@ test('isolated Office chrome follows the client palette and platform font withou
   const dark = desktop.slice(
     desktop.indexOf('[data-theme="dark"] .kite-client .client-content-frame'),
   );
+  const darkValue = (name: string) => {
+    const declaration = value(dark, name);
+    const reference = /^var\(--([\w-]+)\)$/.exec(declaration);
+    return reference ? value(desktop, reference[1]!) : declaration;
+  };
   for (const [office, client] of [
     ['background', 'background'],
     ['card', 'card'],
@@ -204,7 +209,7 @@ test('isolated Office chrome follows the client palette and platform font withou
         ': light-dark(' +
         value(shared, client!) +
         ', ' +
-        value(dark, client!) +
+        darkValue(client!) +
         ')',
     );
   }
@@ -212,14 +217,14 @@ test('isolated Office chrome follows the client palette and platform font withou
     '--office-composer: light-dark(' +
       value(shared, 'card') +
       ', ' +
-      value(dark, 'composer-background') +
+      darkValue('composer-background') +
       ')',
   );
   expect(officeChromeCss).toContain(
     '--office-composer-border: light-dark(' +
       value(shared, 'composer-border-color') +
       ', ' +
-      value(dark, 'composer-border-color') +
+      darkValue('composer-border-color') +
       ')',
   );
   expect(officeChromeCss).toContain(`--office-font: ${value(shared, 'font-ui')};`);

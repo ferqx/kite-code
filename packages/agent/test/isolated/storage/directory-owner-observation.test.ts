@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { lifecycleActionCommandId } from '../../../src/extensions/lifecycle';
 import { selectProfile } from '../../../src/profile';
 import { openSqliteStore } from '../../../src/sqlite';
 import type { Store } from '../../../src/storage/port';
@@ -189,6 +190,44 @@ test('a first-input session enters both directories only after its bound input i
       ]);
     }
     expectDirectory(['ordinary']);
+    const beforeRun = {
+      commandId: 'input-successful-first',
+      owner: { sessionId: 'successful-first', instanceId: 'host', generation: '1' },
+    };
+    const action = {
+      ...caller,
+      sessionId: 'successful-first',
+      commandId: lifecycleActionCommandId('beforeRun', beforeRun.commandId, 'fixture'),
+      request: {
+        kind: 'extension.invoke',
+        extensionId: 'fixture',
+        actionId: 'prepare',
+        definitionVersion: '1',
+        input: {},
+      },
+    };
+    db.run(
+      "UPDATE session SET owner_instance='host',owner_generation=1 WHERE id='successful-first'",
+    );
+    expect(() => operations.call('acceptCommand', [action])).toThrow('session_not_found');
+    expect(() =>
+      operations.call('acceptCommand', [
+        action,
+        { ...beforeRun, owner: { ...beforeRun.owner, generation: '2' } },
+      ]),
+    ).toThrow('owner_changed');
+    expect(() =>
+      operations.call('acceptCommand', [action, { ...beforeRun, commandId: 'input-failed-first' }]),
+    ).toThrow('session_not_found');
+    expect(operations.call('acceptCommand', [action, beforeRun])).toMatchObject({
+      id: action.commandId,
+      status: 'accepted',
+    });
+    expect(() => operations.call('validateCommandAdmission', [action])).toThrow(
+      'session_not_found',
+    );
+    expect(() => operations.call('acceptCommand', [action])).toThrow('session_not_found');
+    expectDirectory(['ordinary']);
     db.run("UPDATE command SET status='rejected' WHERE id='input-failed-first'");
     expectDirectory(['ordinary']);
     db.run("UPDATE command SET status='applied' WHERE id='input-successful-first'");
@@ -196,5 +235,57 @@ test('a first-input session enters both directories only after its bound input i
   } finally {
     operations.releaseStatements();
     db.close();
+  }
+});
+
+test('an unpublished action is admitted only by the Store handle that holds the owner lock', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-first-input-owner-')));
+  const options = { dataRoot: join(root, 'data'), profile: 'test' };
+  const store = await openSqliteStore(options);
+  const peer = await openSqliteStore(options);
+  try {
+    const { storeId: expectedStoreId } = await store.getMetadata();
+    const scope = { expectedStoreId, subjectId: 'user', sessionId: 'pending' };
+    await store.createWorkspace({
+      expectedStoreId,
+      id: 'w',
+      name: 'pending',
+      rootUri: pathToFileURL(root).href,
+    });
+    await store.createSession({
+      ...scope,
+      workspaceId: 'w',
+      title: '',
+      commandId: 'create',
+      firstInputCommandId: 'first',
+    });
+    await store.acceptCommand({
+      ...scope,
+      commandId: 'first',
+      request: { kind: 'run.start', content: 'first input' },
+    });
+    const owner = (await store.acquireSessionOwner(scope.sessionId, 'real-owner'))!;
+    const source = { commandId: 'first', owner };
+    const action = {
+      ...scope,
+      commandId: lifecycleActionCommandId('beforeRun', source.commandId, 'fixture'),
+      request: {
+        kind: 'extension.invoke',
+        extensionId: 'fixture',
+        actionId: 'prepare',
+        definitionVersion: '1',
+        input: {},
+      },
+    } as const;
+    await expect(peer.acceptCommand(action, source)).rejects.toThrow('owner_changed');
+    expect((await store.acceptCommand(action, source)).status).toBe('accepted');
+    await expect(peer.acceptCommand(action, source)).rejects.toThrow('owner_changed');
+    const denial = await store.acceptCommand(action).catch((error: { code: string }) => error.code);
+    expect(denial).toBe('session_not_found');
+    expect(await store.listSessions()).toEqual([]);
+  } finally {
+    await peer.close();
+    await store.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

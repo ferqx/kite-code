@@ -24,6 +24,7 @@ import {
   LinuxOwnedProgramStartError,
   startLinuxOwnedProgram,
 } from '../../platform/process/linux-owned-program';
+import { runtimeEnvironment } from '../../platform/runtime';
 import {
   type DarwinBrowserEvidence,
   type DarwinBrowserOwner,
@@ -171,7 +172,7 @@ export function nativeBrowserUnavailableReason(): string | undefined {
   if (
     !['linux', 'darwin'].includes(process.platform) ||
     !['x64', 'arm64'].includes(process.arch) ||
-    !process.versions.bun
+    !(process.versions.bun || process.versions.electron)
   )
     return 'browser_native_platform_unavailable';
   try {
@@ -398,12 +399,14 @@ export function createNativeBrowserTransport(
         !/^\/kite-native\/[a-f0-9-]{72}$/.test(endpoint.pathname)
       )
         throw failure('browser_attachment_invalid');
-      const providerSource = `const input=JSON.parse(await Bun.stdin.text());if(input.protocol!=='agent-browser.plugin.v1'||input.type!=='browser.launch'||input.capability!=='browser.provider'||input.request.provider!=='kite-native-page'||!process.env.KITE_PAGE_CDP_URL)process.exit(2);process.stdout.write(JSON.stringify({protocol:'agent-browser.plugin.v1',success:true,browser:{cdpUrl:process.env.KITE_PAGE_CDP_URL,directPage:true}}));`;
+      const providerSource = `const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));if(input.protocol!=='agent-browser.plugin.v1'||input.type!=='browser.launch'||input.capability!=='browser.provider'||input.request.provider!=='kite-native-page'||!process.env.KITE_PAGE_CDP_URL)process.exit(2);process.stdout.write(JSON.stringify({protocol:'agent-browser.plugin.v1',success:true,browser:{cdpUrl:process.env.KITE_PAGE_CDP_URL,directPage:true}}));`;
+      const providerExecutable = darwin ? bunExecutable : process.execPath;
+      Object.assign(env, runtimeEnvironment(providerExecutable, {}));
       env.AGENT_BROWSER_PROVIDER = 'kite-native-page';
       env.AGENT_BROWSER_PLUGINS = JSON.stringify([
         {
           name: 'kite-native-page',
-          command: darwin ? bunExecutable : process.execPath,
+          command: providerExecutable,
           args: ['--eval', providerSource],
           capabilities: ['browser.provider'],
         },

@@ -27,6 +27,7 @@ import {
   type EmbeddedRuntimeManifest,
   readEmbeddedRuntimeBundleContent,
   retainWindowsTerminalRuntimeFiles,
+  standaloneTerminalElectronLaunchers,
   terminalEmptyAssetDirectories,
   type VerifiedTerminalRuntimeBundle,
   verifyEmbeddedRuntimeBundle,
@@ -52,14 +53,30 @@ import { probeNativeSqliteEngine } from './sqlite-engine';
 export function copyWindowsNativeTerminal(
   terminal: VerifiedTerminalRuntimeBundle<EmbeddedRuntimeManifest>,
   target: string,
-) {
+): string {
   privateDirectory(target);
-  defaultWindowsPathSecurity()!.copyPrivateArtifactFiles(terminal.root, target, [
-    'terminal-manifest.json',
-    ...terminal.manifest.files.map((file) => file.path),
+  const security = defaultWindowsPathSecurity()!;
+  const embedded =
+    terminal.manifest.electronRuntime && 'cli' in terminal.manifest.entries
+      ? {
+          ...terminal.manifest,
+          files: terminal.manifest.files.filter(
+            ({ path }) => !/^(?:electron|windows-frontdoor)\//u.test(path),
+          ),
+          electronDirectories: [],
+        }
+      : undefined;
+  const manifest = embedded ?? terminal.manifest;
+  security.copyPrivateArtifactFiles(terminal.root, target, [
+    ...(embedded ? [] : ['terminal-manifest.json']),
+    ...manifest.files.map((file) => file.path),
   ]);
-  for (const directory of terminalEmptyAssetDirectories(terminal.manifest))
+  for (const directory of terminalEmptyAssetDirectories(manifest))
     privateDirectory(join(target, directory));
+  if (!embedded) return terminal.digest;
+  const bytes = Buffer.from(`${JSON.stringify(embedded, null, 2)}\n`);
+  security.writePrivateArtifactFile(join(target, 'terminal-manifest.json'), bytes);
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 export async function buildNativeDesktop(
@@ -67,6 +84,7 @@ export async function buildNativeDesktop(
   outdir: string,
   options: {
     readonly development?: DesktopDevelopment;
+    readonly nodeService?: boolean;
     readonly testDiagnostics?: boolean;
     readonly macosResize?: MacosElectronResize | null;
   } = {},
@@ -82,14 +100,16 @@ export async function buildNativeDesktop(
     options.testDiagnostics === true,
     prepared,
     options.macosResize ?? null,
+    options.nodeService,
   );
 }
 async function buildNativeApp(
-  assets: NativeAssets | { kind: 'candidate' },
+  assets: NativeAssets | { kind: 'candidate'; nodeAdapter?: 'desktop' | 'terminal' },
   outdir: string,
   testDiagnostics = false,
   development: DesktopDevelopment | null = null,
   macosResize: MacosElectronResize | null = null,
+  nodeService = false,
 ) {
   if (process.platform === 'win32') privateDirectory(outdir);
   else await mkdir(outdir, { recursive: true });
@@ -100,7 +120,11 @@ async function buildNativeApp(
   const windowsAccessAsset = process.platform === 'win32' ? await buildWindowsAccess(outdir) : null;
   const helper = await Bun.build({
     entrypoints: [join(root, 'electron/profile-access-helper.ts')],
-    target: 'bun',
+    target: nodeService ? 'node' : 'bun',
+    external: ['koffi', 'bun:ffi'],
+    ...(assets.kind === 'candidate' && assets.nodeAdapter
+      ? { define: { __KITE_NATIVE_ACCESS_HELPER__: JSON.stringify(assets.nodeAdapter) } }
+      : {}),
     format: 'esm',
     packages: 'bundle',
     outdir,
@@ -109,7 +133,11 @@ async function buildNativeApp(
   if (!helper.success) throw new AggregateError(helper.logs, 'native_profile_helper_build_failed');
   const artifactHelper = await Bun.build({
     entrypoints: [join(root, 'electron/artifact-access-helper.ts')],
-    target: 'bun',
+    target: nodeService ? 'node' : 'bun',
+    external: ['koffi', 'bun:ffi'],
+    ...(assets.kind === 'candidate' && assets.nodeAdapter
+      ? { define: { __KITE_NATIVE_ACCESS_HELPER__: JSON.stringify(assets.nodeAdapter) } }
+      : {}),
     format: 'esm',
     packages: 'bundle',
     outdir,
@@ -123,6 +151,7 @@ async function buildNativeApp(
       .update(await readFile(join(outdir, 'profile-access.js')))
       .digest('hex'),
   };
+  const runtimeAssets = assets.kind === 'candidate' ? { kind: assets.kind } : assets;
   for (const entry of [
     'main',
     'preload',
@@ -141,7 +170,7 @@ async function buildNativeApp(
       outdir,
       naming: `${entry}.cjs`,
       define: {
-        __KITE_DESKTOP_NATIVE_ASSETS__: JSON.stringify(assets),
+        __KITE_DESKTOP_NATIVE_ASSETS__: JSON.stringify(runtimeAssets),
         __KITE_DESKTOP_IMAGE_DISPLAY__: JSON.stringify(imageDisplayAsset),
         __KITE_DESKTOP_DEVELOPMENT__: JSON.stringify(development),
         __KITE_DESKTOP_PROFILE_ACCESS__: JSON.stringify(profileAccessAsset),
@@ -262,7 +291,8 @@ export async function buildNativeCandidate(input: {
     )
   )
     throw Error('native_output_inside_source');
-  function copy(source: string, destination: string) {
+  function copy(source: string, destination: string, omitted?: ReadonlySet<string>) {
+    if (omitted?.has(source)) return;
     const stat = lstatSync(source);
     if (stat.isSymbolicLink()) {
       if (process.platform === 'win32') throw Error('native_bundle_link_invalid');
@@ -270,7 +300,8 @@ export async function buildNativeCandidate(input: {
     } else if (stat.isDirectory()) {
       if (process.platform === 'win32') privateDirectory(destination);
       else mkdirSync(destination, { recursive: true, mode: 0o700 });
-      for (const name of readdirSync(source)) copy(join(source, name), join(destination, name));
+      for (const name of readdirSync(source))
+        copy(join(source, name), join(destination, name), omitted);
     } else if (stat.isFile()) {
       if (process.platform === 'win32') {
         if (source.startsWith(electron + sep) && /\.(?:exe|dll)$/iu.test(source))
@@ -318,9 +349,29 @@ export async function buildNativeCandidate(input: {
       privateDirectory(input.outdir);
     } else mkdirSync(input.outdir, { mode: 0o700 });
     const root = realpathSync(input.outdir);
+    const terminalOutput = join(root, 'terminal');
+    let terminalDigest = terminal.digest;
     if (process.platform === 'win32') {
-      copyWindowsNativeTerminal(terminal, join(root, 'terminal'));
-    } else copy(terminal.root, join(root, 'terminal'));
+      terminalDigest = copyWindowsNativeTerminal(terminal, terminalOutput);
+    } else if (terminal.manifest.electronRuntime && 'cli' in terminal.manifest.entries) {
+      const omit = ['electron', 'terminal-manifest.json', ...standaloneTerminalElectronLaunchers];
+      const omitted = new Set(omit.map((path) => join(terminal.root, path)));
+      const embedded = {
+        ...terminal.manifest,
+        files: terminal.manifest.files.filter(
+          ({ path }) => !path.startsWith('electron/') && !omitted.has(join(terminal.root, path)),
+        ),
+        links: terminal.manifest.links.filter(({ path }) => !path.startsWith('electron/')),
+        electronDirectories: [],
+      };
+      const bytes = `${JSON.stringify(embedded, null, 2)}\n`;
+      copy(terminal.root, terminalOutput, omitted);
+      writeFileSync(join(terminalOutput, 'terminal-manifest.json'), bytes, {
+        mode: 0o644,
+        flag: 'wx',
+      });
+      terminalDigest = createHash('sha256').update(bytes).digest('hex');
+    } else copy(terminal.root, terminalOutput);
     copy(electron, join(root, 'electron'));
     let macosResize =
       process.platform === 'darwin' && process.arch === 'arm64'
@@ -336,15 +387,20 @@ export async function buildNativeCandidate(input: {
       executable: join(root, entries.electron),
       root,
       electronVersion,
+      nodeVersion: terminal.manifest.electronRuntime?.nodeVersion,
     });
-    if (verifyEmbeddedRuntimeBundle(join(root, 'terminal')).digest !== terminal.digest)
+    if (verifyEmbeddedRuntimeBundle(terminalOutput).digest !== terminalDigest)
       throw Error('native_terminal_copy_mismatch');
+    const nodeAdapter = 'daemon' in terminal.manifest.entries ? 'terminal' : 'desktop';
     await buildNativeApp(
-      { kind: 'candidate' },
+      terminal.manifest.electronRuntime
+        ? { kind: 'candidate', nodeAdapter }
+        : { kind: 'candidate' },
       join(root, 'app'),
       input.testDiagnostics === true,
       null,
       macosResize,
+      !!terminal.manifest.electronRuntime,
     );
     if (process.platform === 'win32') {
       await input.windowsBuildPort!.buildFrontdoors(root, terminal, resources);
@@ -400,7 +456,7 @@ export async function buildNativeCandidate(input: {
       electronVersion,
       sqlite,
       terminalRoot: 'terminal',
-      terminalManifestSha256: terminal.digest,
+      terminalManifestSha256: terminalDigest,
       entries,
       files: files.sort((a, b) => a.path.localeCompare(b.path)),
       links: links.sort((a, b) => a.path.localeCompare(b.path)),

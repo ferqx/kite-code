@@ -93,8 +93,24 @@ test('a readable owned path is never excluded by the pre-existing snapshot', () 
       uidOf: () => 501,
       incarnation: () => identity,
       preExisting: new Map([[61, identity]]),
+      preExistingZombie: () => true,
       observe: () => undefined,
       mayBeAlive: () => true,
     }),
   ).toEqual({ identities: [], unconfirmed: [61] });
+});
+
+test('an unreadable zombie known to predate the fixture does not block its scoped cleanup', () => {
+  expect(
+    scanNativeShellOwned([70, 71], [], ['/owned/native'], {
+      uid: 501,
+      executable: () => undefined,
+      uidOf: () => 501,
+      incarnation: () => undefined,
+      preExisting: new Map(),
+      preExistingZombie: (pid) => pid === 70,
+      observe: () => undefined,
+      mayBeAlive: () => true,
+    }),
+  ).toEqual({ identities: [], unconfirmed: [71] });
 });

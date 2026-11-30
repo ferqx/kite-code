@@ -1,18 +1,19 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import type { ProfileBackup } from '@kite-ai/agent/maintenance';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
+
+const maintenanceTimeoutMs = 15_000;
 
 test.skipIf(process.platform !== 'darwin')(
   'installed default PC preserves the original answered questionnaire in source and sealed Fork after installed backup/restore and cold reopen',
@@ -58,13 +59,16 @@ test.skipIf(process.platform !== 'darwin')(
         installModule = join(releaseRoot, 'native-install.ts'),
         terminalModule = join(releaseRoot, 'terminal-bundle.ts'),
         { installNativeBundle, uninstallNativeBundle } = await import(installModule),
-        { buildTerminalBundle } = await import(terminalModule);
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') }),
-        req = createRequire(resolve(import.meta.dir, '../../package.json')),
+        { buildTerminalBundle, installedElectronDist } = await import(terminalModule);
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..')),
+        terminal = await buildTerminalBundle({
+          destination: join(root, 'terminal-build'),
+          electronDist,
+        }),
         built = await buildNativeCandidate({
           testDiagnostics: true,
           terminalRoot: terminal.root,
-          electronDist: resolve(dirname(dirname(req('electron') as string)), '../..'),
+          electronDist,
           outdir: join(root, 'source'),
         });
       renameSync(built.root, join(root, 'relocated'));
@@ -74,10 +78,6 @@ test.skipIf(process.platform !== 'darwin')(
       expect(candidate.digest).toBe(built.digest);
       expect(existsSync(built.root)).toBe(false);
       expect(existsSync(terminal.root)).toBe(false);
-      initializeSqliteEngine({
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
-      });
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let originalStoreId: string;
       try {
@@ -119,7 +119,7 @@ test.skipIf(process.platform !== 'darwin')(
           }),
           output = new Response(child.stdout).text(),
           error = new Response(child.stderr).text(),
-          timer = setTimeout(() => child.kill('SIGKILL'), 15000);
+          timer = setTimeout(() => child.kill('SIGKILL'), maintenanceTimeoutMs);
         try {
           const exit = await child.exited,
             stderr = await error,
@@ -142,7 +142,7 @@ test.skipIf(process.platform !== 'darwin')(
       provider = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
-        async fetch(request) {
+        async fetch(request, server) {
           const path = new URL(request.url).pathname;
           if (path === '/count') return new Response(String(requests));
           if (path === '/facts') return Response.json({ content, questions, answers });
@@ -152,6 +152,8 @@ test.skipIf(process.platform !== 'darwin')(
           }
           if (path === '/restore' && request.method === 'POST') {
             expect(restores++).toBe(0);
+            // This control request remains open across both sequential installed CLI commands.
+            server.timeout(request, (2 * maintenanceTimeoutMs) / 1000 + 5);
             unlocked();
             const common = ['--data-root', profile.dataRoot, '--profile', profile.profile],
               backup: ProfileBackup = (
@@ -168,6 +170,13 @@ test.skipIf(process.platform !== 'darwin')(
             expect(restored.status).toBe('restored');
             expect(restored.storeId).not.toBe(originalStoreId);
             currentStoreId = restored.storeId;
+            console.log(
+              JSON.stringify({
+                stage: 'native_restored_questionnaire_maintenance',
+                manifestVersion: backup.manifest.version,
+                desktopUserVersion: backup.manifest.assets.desktopUi.format?.userVersion,
+              }),
+            );
             return Response.json({ storeId: currentStoreId, originalStoreId });
           }
           expect(path).toBe('/v1/chat/completions');
@@ -232,6 +241,15 @@ test.skipIf(process.platform !== 'darwin')(
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
           )
           .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
             "import { _electron } from 'playwright';",
             `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
           ),
@@ -253,6 +271,8 @@ test.skipIf(process.platform !== 'darwin')(
           home,
           provider.url.href.replace(/\/$/, ''),
           originalStoreId,
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -279,17 +299,19 @@ test.skipIf(process.platform !== 'darwin')(
       }
       expect(requests).toBe(2);
       expect(restores).toBe(1);
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
+      await withStoppedNativeStore(profile, async (coldProfile) => {
+        const cold = await openSqliteStore({
+          dataRoot: coldProfile.dataRoot,
+          profile: coldProfile.profile,
+          mode: 'readonly',
+        });
+        try {
+          expect((await cold.getMetadata()).storeId).toBe(currentStoreId);
+          expect((await cold.getSession('s'))!.title).toBe('Source questions');
+        } finally {
+          await cold.close();
+        }
       });
-      try {
-        expect((await cold.getMetadata()).storeId).toBe(currentStoreId);
-        expect((await cold.getSession('s'))!.title).toBe('Source questions');
-      } finally {
-        await cold.close();
-      }
       unlocked();
       uninstallNativeBundle(prefix);
     } finally {

@@ -9,13 +9,11 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
@@ -24,8 +22,8 @@ import {
   type NativeShellProcessIdentity,
   openNativeShellObservation,
 } from '../native-shell-observation.fixture';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'installed default Native creates host Shell Jobs, stops the exact full tree and cold reads original output after Main and Service faults',
   async () => {
@@ -218,7 +216,12 @@ test.skipIf(process.platform !== 'darwin')(
               await until(() => !observation.present(identity!));
               return Response.json({ absent: identity });
             }
-            if (operation === 'snapshot') return Response.json(await snapshot(profile));
+            if (operation === 'snapshot')
+              return Response.json(
+                await (url.searchParams.get('cold') === '1'
+                  ? withStoppedNativeStore(profile, snapshot)
+                  : snapshot(profile)),
+              );
             return new Response('unknown_control', { status: 404 });
           } catch (cause) {
             return Response.json({ error: String(cause) }, { status: 500 });
@@ -226,47 +229,58 @@ test.skipIf(process.platform !== 'darwin')(
         }
         const body = (await request.json()) as {
           messages: { role: string; content: unknown }[];
+          tools?: { function: { name: string } }[];
         };
         const latest = [...body.messages]
             .reverse()
             .find(
               (message) =>
                 message.role === 'user' &&
-                ['HOST\\_FIRST', 'New task: HOST\\_SERVICE'].includes(String(message.content)),
+                ['HOST FIRST', 'New task: HOST SERVICE'].includes(String(message.content)),
             ),
           content =
             typeof latest?.content === 'string' ? latest.content : JSON.stringify(latest?.content),
           start = body.messages.lastIndexOf(latest!),
-          tools = body.messages
-            .slice(start + 1)
-            .filter((message) => message.role === 'tool').length;
-        if (!['HOST\\_FIRST', 'New task: HOST\\_SERVICE'].includes(content))
+          receipts = body.messages.slice(start + 1).filter((message) => message.role === 'tool');
+        if (!['HOST FIRST', 'New task: HOST SERVICE'].includes(content))
           return new Response('unexpected_model_input', { status: 500 });
         // Preserve the complete human instruction while keeping protocol call IDs stable.
-        const marker = content === 'HOST\\_FIRST' ? 'HOST_FIRST' : 'HOST_SERVICE';
-        calls.push({ marker, content, tools });
-        const delta = tools
+        const marker = content === 'HOST FIRST' ? 'HOST_FIRST' : 'HOST_SERVICE';
+        const requested = marker === 'HOST_FIRST' ? ['exact', 'main'] : ['service'];
+        calls.push({ marker, content, tools: receipts.length });
+        if (receipts.length) {
+          expect(receipts).toHaveLength(requested.length);
+          const sessions = receipts.map(({ content }) => {
+            const receipt = JSON.parse(String(content));
+            expect(receipt.terminal).toBe(false);
+            expect(Number.isSafeInteger(receipt.session_id)).toBe(true);
+            return receipt.session_id;
+          });
+          expect(new Set(sessions).size).toBe(requested.length);
+        } else {
+          expect(body.tools?.some(({ function: tool }) => tool.name === 'exec_command')).toBe(true);
+        }
+        const delta = receipts.length
           ? { content: `${marker}_DONE` }
           : {
-              tool_calls: (marker === 'HOST_FIRST' ? ['exact', 'main'] : ['service']).map(
-                (label, index) => ({
-                  index,
-                  id: `${marker}-${label}`,
-                  type: 'function',
-                  function: {
-                    name: 'shell_execute',
-                    arguments: JSON.stringify({
-                      command: `${quote(executable)} ${quote(join(workspace, `${label}.pids`))} ${quote(effects)} ${quote(label)} ${quote(provider.url.port)}`,
-                      background: true,
-                    }),
-                  },
-                }),
-              ),
+              tool_calls: requested.map((label, index) => ({
+                index,
+                id: `${marker}-${label}`,
+                type: 'function',
+                function: {
+                  name: 'exec_command',
+                  arguments: JSON.stringify({
+                    cmd: `${quote(executable)} ${quote(join(workspace, `${label}.pids`))} ${quote(effects)} ${quote(label)} ${quote(provider.url.port)}`,
+                    yield_time_ms: 0,
+                    network: 'internet',
+                  }),
+                },
+              })),
             };
         const frame = (value: unknown, finish: string | null) =>
           `data: ${JSON.stringify({ id: 'fixed', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`;
         return new Response(
-          `${frame(delta, null)}${frame({}, tools ? 'stop' : 'tool_calls')}data: [DONE]\n\n`,
+          `${frame(delta, null)}${frame({}, receipts.length ? 'stop' : 'tool_calls')}data: [DONE]\n\n`,
           {
             headers: { 'content-type': 'text/event-stream' },
           },
@@ -289,14 +303,19 @@ test.skipIf(process.platform !== 'darwin')(
       const compilerError = await new Response(compiler.stderr).text();
       await new Response(compiler.stdout).text();
       expect(await compiler.exited, compilerError).toBe(0);
-      const { buildTerminalBundle } = await import(
+      const { buildTerminalBundle, installedElectronDist } = await import(
         resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
       );
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+      const terminal = await buildTerminalBundle({
+        desktopOnly: true,
+        destination: join(root, 'terminal-build'),
+        electronDist,
+      });
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
-        electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+        electronDist,
         outdir: join(root, 'source'),
       });
       renameSync(join(root, 'source'), moved);
@@ -312,10 +331,6 @@ test.skipIf(process.platform !== 'darwin')(
       expect(readFileSync(join(prefix, 'active'), 'utf8')).toBe(`${candidate.digest}\n\n`);
       rmSync(moved, { recursive: true, force: true });
       expect(existsSync(moved)).toBe(false);
-      initializeSqliteEngine({
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
-      });
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       try {
         storeId = (await store.getMetadata()).storeId;
@@ -365,7 +380,7 @@ test.skipIf(process.platform !== 'darwin')(
           installedCandidateRoot: candidateRoot,
           storeId,
           producer:
-            'ordinary workspace native program via actual Native Full selection and shell.execute background',
+            'workspace program via the Native Full selection and exec_command with zero wait',
         }),
       );
       const fixture = join(root, 'driver.ts');
@@ -388,6 +403,15 @@ test.skipIf(process.platform !== 'darwin')(
           .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
+          )
+          .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
           )
           .replace(
             "import { _electron } from 'playwright';",
@@ -415,6 +439,8 @@ test.skipIf(process.platform !== 'darwin')(
           storeId,
           provider.url.href.replace(/\/$/, ''),
           join(prefix, 'bin/kite-desktop'),
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -451,10 +477,10 @@ test.skipIf(process.platform !== 'darwin')(
       expect(readFileSync(effects, 'utf8').trim().split('\n').sort()).toEqual(labels.sort());
       expect(calls).toHaveLength(4);
       expect(calls.map(({ marker, content }) => ({ marker, content }))).toEqual([
-        { marker: 'HOST_FIRST', content: 'HOST\\_FIRST' },
-        { marker: 'HOST_FIRST', content: 'HOST\\_FIRST' },
-        { marker: 'HOST_SERVICE', content: 'New task: HOST\\_SERVICE' },
-        { marker: 'HOST_SERVICE', content: 'New task: HOST\\_SERVICE' },
+        { marker: 'HOST_FIRST', content: 'HOST FIRST' },
+        { marker: 'HOST_FIRST', content: 'HOST FIRST' },
+        { marker: 'HOST_SERVICE', content: 'New task: HOST SERVICE' },
+        { marker: 'HOST_SERVICE', content: 'New task: HOST SERVICE' },
       ]);
       expect(trees.size).toBe(3);
       expect(
@@ -462,7 +488,7 @@ test.skipIf(process.platform !== 'darwin')(
           (row) => (row as { stage: string }).stage === 'original_tree_absent',
         ),
       ).toHaveLength(3);
-      const cold = await snapshot(profile);
+      const cold = await withStoppedNativeStore(profile, snapshot);
       expect(cold).toEqual(report.finalSnapshot);
       expect(cold.storeId).toBe(storeId);
       expect([...processes.values()].every((identity) => !observation.present(identity))).toBe(

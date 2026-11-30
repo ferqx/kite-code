@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ModelBodyReference } from '@kite-ai/agent';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
@@ -10,13 +9,13 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { Json } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { sessionTitleInstructions } from '../../../../packages/agent/src/business/session-title/title';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import type { ProviderReport } from '../native-provider-electron.fixture';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { linkOwnedDefaultKeychain } from '../owned-default-keychain';
 
 type ProviderWireRequest = {
@@ -31,13 +30,8 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-const require = createRequire(import.meta.url);
-// Expected complete Markdown source for these plain Composer tasks.
-const composerSource = (content: string) => content.replaceAll('_', '\\_');
 const hasOriginalTask = (body: ProviderWireRequest, content: string) =>
-  body.messages.some(
-    (message) => message.role === 'user' && message.content === composerSource(content),
-  );
+  body.messages.some((message) => message.role === 'user' && message.content === content);
 test.skipIf(process.platform !== 'darwin')(
   'relocated default Native Provider forms, four physical protocol families, transient effort and cold original save lookup',
   async () => {
@@ -60,28 +54,28 @@ test.skipIf(process.platform !== 'darwin')(
     const leases: ReturnType<typeof acquireArtifactAccess>[] = [];
     let completed = false;
     try {
-      const { buildTerminalBundle } = await import(
+      const { buildTerminalBundle, installedElectronDist } = await import(
         resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
       );
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+      const terminal = await buildTerminalBundle({
+        electronDist,
+        destination: join(root, 'terminal-build'),
+      });
       const built = await buildNativeCandidate({
         testDiagnostics: true,
         terminalRoot: terminal.root,
-        electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+        electronDist,
         outdir: join(root, 'source'),
       });
       renameSync(join(root, 'source'), moved);
       rmSync(terminal.root, { recursive: true, force: true });
-      expect(verifyNativeRuntimeBundle(moved).digest).toBe(built.digest);
       const candidate = verifyNativeRuntimeBundle(moved);
+      expect(candidate.digest).toBe(built.digest);
       leases.push(
         acquireArtifactAccess({ root: moved, mode: 'shared' }),
         acquireArtifactAccess({ root: candidate.terminal.root, mode: 'shared' }),
       );
-      initializeSqliteEngine({
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
-      });
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -138,7 +132,7 @@ test.skipIf(process.platform !== 'darwin')(
             const users = body.messages.filter((message) => message.role === 'user');
             console.log('provider_title_wire', JSON.stringify(body.messages));
             expect(users).toHaveLength(1);
-            expect(users[0]!.content).toBe(composerSource('NATIVE_openai_newsession'));
+            expect(users[0]!.content).toBe('NATIVE_openai_newsession');
             const frame = (delta: unknown, finish_reason: string | null) =>
               `data: ${JSON.stringify({ id: 'provider-title', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
             return new Response(
@@ -184,6 +178,15 @@ test.skipIf(process.platform !== 'darwin')(
             ),
           )
           .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
             "import { _electron } from 'playwright';",
             `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
           ),
@@ -209,6 +212,8 @@ test.skipIf(process.platform !== 'darwin')(
           server.url.href.replace(/\/$/, ''),
           storeId!,
           userConfigurationPath(home),
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -244,8 +249,8 @@ test.skipIf(process.platform !== 'darwin')(
       ]);
       expect(bodies.slice(0, 4).map((x) => x.body.reasoning_effort)).toEqual([
         'high',
-        undefined,
-        undefined,
+        'medium',
+        'medium',
         'low',
       ]);
       expect(bodies.slice(4).map((x) => x.alias)).toEqual([
@@ -258,154 +263,156 @@ test.skipIf(process.platform !== 'darwin')(
         'low',
         'low',
         'high',
-        undefined,
+        'medium',
       ]);
       expect(report.refsRevoked).toBe(2);
       for (const pid of report.pids) expect(() => process.kill(pid, 0)).toThrow();
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
-      });
-      const artifacts = createArtifactStore({ profile, store: cold });
-      try {
-        expect(titleCalls).toBe(1);
-        const titleRun = report.runs.find((run) => run.marker === 'NATIVE_openai_newsession')!;
-        const titleSession = (await cold.getSession(titleRun.sessionId))!;
-        expect(titleSession.title).toBe('Providers');
-        const titleExecutions = await cold.listExecutions(titleSession.id);
-        const titleIds = ['builtin.session-title/fallback', 'builtin.session-title/generate'];
-        const titleJobs = titleExecutions.filter((row) => titleIds.includes(row.definitionId));
-        expect(titleJobs.map((row) => row.definitionId).sort()).toEqual(titleIds);
-        for (const row of titleJobs)
-          expect(row).toMatchObject({
-            kind: 'job',
+      await withStoppedNativeStore(profile, async (coldProfile) => {
+        const cold = await openSqliteStore({
+          dataRoot: coldProfile.dataRoot,
+          profile: coldProfile.profile,
+          mode: 'readonly',
+        });
+        const artifacts = createArtifactStore({ profile: coldProfile, store: cold });
+        try {
+          expect(titleCalls).toBe(1);
+          const titleRun = report.runs.find((run) => run.marker === 'NATIVE_openai_newsession')!;
+          const titleSession = (await cold.getSession(titleRun.sessionId))!;
+          expect(titleSession.title).toBe('Providers');
+          const titleExecutions = await cold.listExecutions(titleSession.id);
+          const titleIds = ['builtin.session-title/fallback', 'builtin.session-title/generate'];
+          const titleJobs = titleExecutions.filter((row) => titleIds.includes(row.definitionId));
+          expect(titleJobs.map((row) => row.definitionId).sort()).toEqual(titleIds);
+          for (const row of titleJobs)
+            expect(row).toMatchObject({
+              kind: 'job',
+              runId: null,
+              childSessionId: null,
+              status: 'succeeded',
+            });
+          const generation = titleJobs.find(
+            (row) => row.definitionId === 'builtin.session-title/generate',
+          )!;
+          const titleModels = titleExecutions.filter(
+            (row) => row.kind === 'model' && row.runId === null,
+          );
+          expect(titleModels).toHaveLength(1);
+          expect(titleModels[0]).toMatchObject({
+            definitionId: report.models.find((model) => model.provider === 'openai')!.id,
+            definitionVersion: '1',
+            sessionId: titleSession.id,
             runId: null,
             childSessionId: null,
+            parentExecutionId: generation.id,
             status: 'succeeded',
           });
-        const generation = titleJobs.find(
-          (row) => row.definitionId === 'builtin.session-title/generate',
-        )!;
-        const titleModels = titleExecutions.filter(
-          (row) => row.kind === 'model' && row.runId === null,
-        );
-        expect(titleModels).toHaveLength(1);
-        expect(titleModels[0]).toMatchObject({
-          definitionId: report.models.find((model) => model.provider === 'openai')!.id,
-          definitionVersion: '1',
-          sessionId: titleSession.id,
-          runId: null,
-          childSessionId: null,
-          parentExecutionId: generation.id,
-          status: 'succeeded',
-        });
-        expect((await cold.getView(titleSession.id)).runs).toHaveLength(1);
-        expect(
-          (await cold.listSessions()).filter(
-            (session) => session.parentSessionId === titleSession.id,
-          ),
-        ).toEqual([]);
-        expect(
-          titleExecutions
-            .filter((row) => row.kind !== 'model')
-            .map((row) => row.definitionId)
-            .sort(),
-        ).toEqual(titleIds);
-        const cursor = (await cold.getMetadata()).lastChangeCursor;
-        let wireCursor = 0;
-        async function expand(value: Json): Promise<unknown> {
-          if (!value || typeof value !== 'object' || Array.isArray(value) || !value.body)
-            return value;
-          const ref = object(value.body).reference as ModelBodyReference['reference'];
-          const bytes = await artifacts.read({
-            expectedStoreId: storeId!,
-            refId: ref.id,
-            sessionId: ref.sessionId,
-            subjectId: ref.subjectId,
-            scope: ref.scope,
-          });
-          expect(createHash('sha256').update(bytes).digest('hex')).toBe(ref.hash);
-          expect<unknown>(bytes.byteLength).toBe(ref.size);
-          return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-        }
-        for (const run of report.runs) {
-          const original = await cold.getRun(run.id);
-          expect(original?.status).toBe('completed');
-          const command = await cold.getCommand(original!.originCommandId);
-          expect(command!.originStoreId).toBe(storeId!);
-          expect(command!.sessionId).toBe(run.sessionId);
-          expect(object(command!.request).content).toBe(composerSource(run.content));
-          const publicCommand = (await cold.getCommand(original!.rootWorkCommandId))!;
-          expect(publicCommand).toMatchObject({
-            status: 'applied',
-            sessionId: run.sessionId,
-            originStoreId: storeId!,
-          });
-          expect(publicCommand.id).toBe(command!.id);
-          expect(publicCommand.receipt).toMatchObject({ runId: original!.id });
-          expect(object(command!.request).modelId).toBe(run.modelId);
-          const executions = (await cold.listExecutions(run.sessionId)).filter(
-            (x) => x.runId === run.id && x.kind === 'model',
-          );
-          expect(executions.length).toBe(run.marker.endsWith('_held') ? 2 : 1);
-          const config = object(original!.configuration);
-          const configuration = object(object(config.snapshot).configuration);
-          expect(config.modelId).toBe(run.modelId);
-          expect(configuration.modelId).toBe(run.modelId);
-          for (const execution of executions) {
-            const sealed = await cold.getModelInputSnapshot({
+          expect((await cold.getView(titleSession.id)).runs).toHaveLength(1);
+          expect(
+            (await cold.listSessions()).filter(
+              (session) => session.parentSessionId === titleSession.id,
+            ),
+          ).toEqual([]);
+          expect(
+            titleExecutions
+              .filter((row) => row.kind !== 'model')
+              .map((row) => row.definitionId)
+              .sort(),
+          ).toEqual(titleIds);
+          const cursor = (await cold.getMetadata()).lastChangeCursor;
+          let wireCursor = 0;
+          async function expand(value: Json): Promise<unknown> {
+            if (!value || typeof value !== 'object' || Array.isArray(value) || !value.body)
+              return value;
+            const ref = object(value.body).reference as ModelBodyReference['reference'];
+            const bytes = await artifacts.read({
               expectedStoreId: storeId!,
-              sessionId: run.sessionId,
-              executionId: execution.id,
-              subjectId: 'local-user',
+              refId: ref.id,
+              sessionId: ref.sessionId,
+              subjectId: ref.subjectId,
+              scope: ref.scope,
             });
-            const request = object(await expand(sealed.input)),
-              metadata = object(await expand(sealed.metadata)),
-              wire = bodies[wireCursor++]!;
-            expect(object(command!.request).reasoningEffort).toBe(wire.body.reasoning_effort);
-            expect(sealed.identity.modelId).toBe(run.modelId);
-            expect(request.modelId).toBe(run.modelId);
-            expect(JSON.stringify(request)).toContain(JSON.stringify(composerSource(run.content)));
-            expect(object(object(metadata.adapter).provider).family).toBe(
-              wire.alias === 'compatible' ? 'openai-compatible' : wire.alias,
-            );
-            expect(object(object(metadata.adapter).provider).modelId).toBe(wire.body.model);
-            expect(object(object(metadata.adapter).settings).reasoningEffort).toBe(
-              wire.body.reasoning_effort,
-            );
-            if (!Array.isArray(configuration.models)) throw Error('expected fixture models');
-            const selected = configuration.models.map(object).find((m) => m.id === run.modelId)!;
-            expect(selected.provider).toBe(wire.alias);
-            expect(selected.model).toBe(wire.body.model);
-            expect(selected.options ? object(selected.options).reasoningEffort : undefined).toBe(
-              wire.body.reasoning_effort,
-            );
-            expect(selected.baseURL).toBe(
-              `${server!.url.href.replace(/\/$/, '')}/${wire.alias}/v1`,
-            );
-            expect(JSON.stringify({ sealed, request, metadata })).not.toContain('owned-fixture-');
-            console.log(
-              'provider_cold_model_input',
-              JSON.stringify({ runId: run.id, identity: sealed.identity, metadata }),
-            );
+            expect(createHash('sha256').update(bytes).digest('hex')).toBe(ref.hash);
+            expect(String(bytes.byteLength)).toBe(ref.size);
+            return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
           }
+          for (const run of report.runs) {
+            const original = await cold.getRun(run.id);
+            expect(original?.status).toBe('completed');
+            const command = await cold.getCommand(original!.originCommandId);
+            expect(command!.originStoreId).toBe(storeId!);
+            expect(command!.sessionId).toBe(run.sessionId);
+            expect(object(command!.request).content).toBe(run.content);
+            const publicCommand = (await cold.getCommand(original!.rootWorkCommandId))!;
+            expect(publicCommand).toMatchObject({
+              status: 'applied',
+              sessionId: run.sessionId,
+              originStoreId: storeId!,
+            });
+            expect(publicCommand.id).toBe(command!.id);
+            expect(publicCommand.receipt).toMatchObject({ runId: original!.id });
+            expect(object(command!.request).modelId).toBe(run.modelId);
+            const executions = (await cold.listExecutions(run.sessionId)).filter(
+              (x) => x.runId === run.id && x.kind === 'model',
+            );
+            expect(executions.length).toBe(run.marker.endsWith('_held') ? 2 : 1);
+            const config = object(original!.configuration);
+            const configuration = object(object(config.snapshot).configuration);
+            expect(config.modelId).toBe(run.modelId);
+            expect(configuration.modelId).toBe(run.modelId);
+            for (const execution of executions) {
+              const sealed = await cold.getModelInputSnapshot({
+                expectedStoreId: storeId!,
+                sessionId: run.sessionId,
+                executionId: execution.id,
+                subjectId: 'local-user',
+              });
+              const request = object(await expand(sealed.input)),
+                metadata = object(await expand(sealed.metadata)),
+                wire = bodies[wireCursor++]!;
+              expect(object(command!.request).reasoningEffort).toBe(wire.body.reasoning_effort);
+              expect(sealed.identity.modelId).toBe(run.modelId);
+              expect(request.modelId).toBe(run.modelId);
+              expect(JSON.stringify(request)).toContain(JSON.stringify(run.content));
+              expect(object(object(metadata.adapter).provider).family).toBe(
+                wire.alias === 'compatible' ? 'openai-compatible' : wire.alias,
+              );
+              expect(object(object(metadata.adapter).provider).modelId).toBe(wire.body.model);
+              expect(object(object(metadata.adapter).settings).reasoningEffort).toBe(
+                wire.body.reasoning_effort,
+              );
+              if (!Array.isArray(configuration.models)) throw Error('expected fixture models');
+              const selected = configuration.models.map(object).find((m) => m.id === run.modelId)!;
+              expect(selected.provider).toBe(wire.alias);
+              expect(selected.model).toBe(wire.body.model);
+              expect(selected.options ? object(selected.options).reasoningEffort : undefined).toBe(
+                wire.body.reasoning_effort,
+              );
+              expect(selected.baseURL).toBe(
+                `${server!.url.href.replace(/\/$/, '')}/${wire.alias}/v1`,
+              );
+              expect(JSON.stringify({ sealed, request, metadata })).not.toContain('owned-fixture-');
+              console.log(
+                'provider_cold_model_input',
+                JSON.stringify({ runId: run.id, identity: sealed.identity, metadata }),
+              );
+            }
+          }
+          expect(report.steers).toHaveLength(1);
+          const steer = await cold.getCommand(report.steers[0]!.request.commandId);
+          expect(steer!.request).toMatchObject({
+            kind: 'input.steer',
+            content: 'Follow up: NATIVE_plain_steer',
+            targetRunId: report.runs.find((r) => r.marker.endsWith('_held'))!.id,
+          });
+          expect('modelId' in object(steer!.request)).toBe(false);
+          expect('reasoningEffort' in object(steer!.request)).toBe(false);
+          expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
+          expect(bodies).toHaveLength(8);
+        } finally {
+          await artifacts.close();
+          await cold.close();
         }
-        expect(report.steers).toHaveLength(1);
-        const steer = await cold.getCommand(report.steers[0]!.request.commandId);
-        expect(steer!.request).toMatchObject({
-          kind: 'input.steer',
-          content: composerSource('Follow up: NATIVE_plain_steer'),
-          targetRunId: report.runs.find((r) => r.marker.endsWith('_held'))!.id,
-        });
-        expect('modelId' in object(steer!.request)).toBe(false);
-        expect('reasoningEffort' in object(steer!.request)).toBe(false);
-        expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
-        expect(bodies).toHaveLength(8);
-      } finally {
-        await artifacts.close();
-        await cold.close();
-      }
+      });
       for (const lease of leases.splice(0)) lease.release();
       for (const path of [moved, candidate.terminal.root]) {
         const exclusive = acquireArtifactAccess({ root: path, mode: 'exclusive' });

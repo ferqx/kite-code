@@ -157,6 +157,7 @@ export async function buildMacosDmgCandidate(
           const original = verifyNativeRuntimeBundle(candidate);
           const { files, links, directories } = original.manifest;
           if (
+            !original.terminal.manifest.electronRuntime ||
             original.terminal.manifest.entries.service !== macosDesktopRuntimeEntries.service ||
             [
               ...files.map(({ path }) => path),

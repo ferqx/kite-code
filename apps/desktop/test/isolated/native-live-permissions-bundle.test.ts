@@ -12,22 +12,20 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { readLivePermissionFacts } from '../native-live-permission-facts.fixture';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { cleanupOwnedNativeCandidate } from '../owned-native-cleanup.fixture';
 
-const require = createRequire(import.meta.url);
 type ModelBody = {
   messages: { role: string; content: unknown }[];
   tools?: { function: { name: string } }[];
@@ -61,14 +59,19 @@ test.skipIf(process.platform !== 'darwin')(
     const requests: { actor: string; tools: number; tool?: string }[] = [];
     try {
       if (!reuseCandidate) {
-        const { buildTerminalBundle } = await import(
+        const { buildTerminalBundle, installedElectronDist } = await import(
           resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
         );
-        const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') });
+        const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
+        const terminal = await buildTerminalBundle({
+          desktopOnly: true,
+          destination: join(root, 'terminal-build'),
+          electronDist,
+        });
         const built = await buildNativeCandidate({
           testDiagnostics: false,
           terminalRoot: terminal.root,
-          electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+          electronDist,
           outdir: join(root, 'source'),
         });
         renameSync(join(root, 'source'), moved);
@@ -77,14 +80,11 @@ test.skipIf(process.platform !== 'darwin')(
         expect(bundle.digest).toBe(built.digest);
       }
       const bundle = verifyNativeRuntimeBundle(moved);
+      expect(bundle.terminal.manifest.electronRuntime).toBeDefined();
       leases.push(
         acquireArtifactAccess({ root: moved, mode: 'shared' }),
         acquireArtifactAccess({ root: bundle.terminal.root, mode: 'shared' }),
       );
-      initializeSqliteEngine({
-        root: join(bundle.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: bundle.terminal.manifest.sqlite.manifestSha256,
-      });
       const seed = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let storeId: string;
       try {
@@ -114,9 +114,9 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         await seed.close();
       }
-      function facts() {
+      function facts(dbPath = profile.databasePath) {
         return readLivePermissionFacts({
-          dbPath: profile.databasePath,
+          dbPath,
           workspace,
           mainEffectPath,
           childEffectPath,
@@ -198,8 +198,8 @@ test.skipIf(process.platform !== 'darwin')(
             if (queueJourney && !review.length) {
               const tools = body.messages.filter((row) => row.role === 'tool');
               if (!tools.length) {
-                assert.ok(body.tools?.some((tool) => tool.function.name === 'shell_execute'));
-                requests.push({ actor: 'queue', tools: 0, tool: 'shell_execute' });
+                assert.ok(body.tools?.some((tool) => tool.function.name === 'exec_command'));
+                requests.push({ actor: 'queue', tools: 0, tool: 'exec_command' });
                 finishReason = 'tool_calls';
                 delta = {
                   tool_calls: [
@@ -208,10 +208,10 @@ test.skipIf(process.platform !== 'darwin')(
                       id: `queue-${calls}`,
                       type: 'function',
                       function: {
-                        name: 'shell_execute',
+                        name: 'exec_command',
                         arguments: JSON.stringify({
-                          command: `printf '%s' '${'LONG SAFE QUEUE SHELL '.repeat(18)}' > queue.marker; while [ ! -f queue.release ]; do sleep 0.05; done`,
-                          execution_timeout_ms: 60000,
+                          cmd: `printf '%s' '${'LONG SAFE QUEUE SHELL '.repeat(18)}' > queue.marker; while [ ! -f queue.release ]; do sleep 0.05; done`,
+                          yield_time_ms: 30000,
                           filesystem: 'full_access',
                           network: 'none',
                         }),
@@ -220,6 +220,7 @@ test.skipIf(process.platform !== 'darwin')(
                   ],
                 };
               } else {
+                assert.equal(JSON.parse(String(tools.at(-1)!.content)).status, 'succeeded');
                 requests.push({ actor: 'queue', tools: tools.length });
                 delta = { content: 'QUEUE DONE' };
               }
@@ -268,16 +269,19 @@ test.skipIf(process.platform !== 'darwin')(
               };
               if (actor === 'main' && tools.length === 0) {
                 delta = call('spawn_agent', {
-                  prompt: 'CHILD PERMISSIONS',
+                  message: 'CHILD PERMISSIONS',
                   task_name: 'permission-child',
                 });
               } else if (tools.length === (actor === 'main' ? 1 : 0)) {
                 const label = actor.toUpperCase();
-                delta = call('shell_execute', {
-                  command: `printf '${label} STARTED\\n' > ${actor}.marker; while [ ! -f ${actor}.release ]; do sleep 0.05; done; printf '${label} FINISHED\\n' >> ${actor}.marker`,
-                  execution_timeout_ms: 60000,
+                delta = call('exec_command', {
+                  cmd: `printf '${label} STARTED\\n' > ${actor}.marker; while [ ! -f ${actor}.release ]; do sleep 0.05; done; printf '${label} FINISHED\\n' >> ${actor}.marker`,
+                  yield_time_ms: 30000,
                 });
               } else if (tools.length === (actor === 'main' ? 2 : 1)) {
+                const shell = JSON.parse(String(tools.at(-1)!.content));
+                assert.equal(shell.terminal, true);
+                assert.equal(shell.status, 'succeeded');
                 delta = call('write_file', {
                   path: actor === 'main' ? mainEffectPath : childEffectPath,
                   content: `${actor.toUpperCase()} EFFECT\n`,
@@ -287,32 +291,25 @@ test.skipIf(process.platform !== 'darwin')(
                 delta = { content: 'CHILD PERMISSIONS DONE' };
               } else {
                 const spawned = JSON.parse(String(tools[0]!.content));
-                assert.equal(typeof spawned.agent_id, 'string');
-                const events = tools.flatMap((row) => {
+                assert.match(spawned.target, /^a[1-9]\d*$/);
+                const events = tools.slice(3).flatMap((row) => {
                   try {
                     const value = JSON.parse(String(row.content));
-                    return typeof value?.next_seq === 'string' && Array.isArray(value.events)
-                      ? [value]
-                      : [];
+                    return Array.isArray(value.events) ? value.events : [];
                   } catch {
                     return [];
                   }
                 });
                 if (
-                  events.some((value) =>
-                    value.events.some(
-                      (event: { kind: string; agent_id: string }) =>
-                        event.kind === 'completed' && event.agent_id === spawned.agent_id,
-                    ),
+                  events.some(
+                    (event: { kind: string; target: string }) =>
+                      event.kind === 'completed' && event.target === spawned.target,
                   )
                 ) {
                   requests.push({ actor, tools: tools.length });
                   delta = { content: 'MAIN PERMISSIONS DONE' };
                 } else {
-                  delta = call('wait_agent_events', {
-                    after_seq: events.at(-1)?.next_seq ?? '0',
-                    wait_ms: 180000,
-                  });
+                  delta = call('wait_agent', { timeout_ms: 30000 });
                 }
               }
             }
@@ -389,6 +386,8 @@ test.skipIf(process.platform !== 'darwin')(
           home,
           provider.url.href.replace(/\/$/, ''),
           evidence,
+          join(bundle.root, bundle.manifest.entries.electron),
+          join(bundle.terminal.root, bundle.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -435,18 +434,77 @@ test.skipIf(process.platform !== 'darwin')(
       expect(report.reviews).toBe(2);
       expect(report.childCount).toBe(1);
       expect(report.queueWindowVerified).toBe(true);
+      expect(report.queueColdWindowVerified).toBe(true);
       expect(report.queueAnswerPosts).toBe(1);
       expect(report.queueEvidence.hoverOpened).toBe(true);
       expect(readFileSync(mainEffectPath, 'utf8')).toBe('MAIN EFFECT\n');
       expect(readFileSync(childEffectPath, 'utf8')).toBe('CHILD EFFECT\n');
-      const cold = facts();
+      const processes = String(execFileSync('/bin/ps', ['-axo', 'comm='])).split('\n');
+      expect(processes.filter((command) => command.trim().startsWith(`${moved}/`))).toEqual([]);
+      const cold = await withStoppedNativeStore(
+        profile,
+        (copy) => {
+          using core = new Database(copy.databasePath, { readonly: true });
+          using journal = new Database(join(copy.profilePath, 'desktop-private/data.sqlite'), {
+            readonly: true,
+          });
+          const commands = core
+            .query<
+              { id: string; kind: string; status: string; cancelled: number; receipt: string },
+              [string]
+            >(
+              `SELECT id, kind, status, cancelled, receipt_json AS receipt FROM command
+                 WHERE origin_store_id=? AND session_id='queue-root'
+                   AND kind IN ('input.follow_up', 'input.withdraw') ORDER BY seq`,
+            )
+            .all(storeId!);
+          const inputs = commands.filter((row) => row.kind === 'input.follow_up');
+          const withdrawals = commands.filter((row) => row.kind === 'input.withdraw');
+          expect(inputs.map((row) => row.id)).toEqual([
+            ...report.queueEvidence.originalIds,
+            report.queueEvidence.resubmittedId,
+          ]);
+          expect(withdrawals).toHaveLength(inputs.length);
+          for (const input of inputs) {
+            const receipt = JSON.parse(input.receipt);
+            expect(input).toMatchObject({ status: 'rejected', cancelled: 1 });
+            expect(receipt.outcome).toBe('withdrawn_before_apply');
+            const original = withdrawals.find((row) => row.id === receipt.withdrawCommandId);
+            expect(original?.status).toBe('applied');
+            expect(original && JSON.parse(original.receipt)).toEqual({
+              outcome: 'input_withdrawn',
+              targetCommandId: input.id,
+            });
+            const local = journal
+              .query<{ state: string }, [string]>(
+                'SELECT state FROM input_queue_intents WHERE command_id=?',
+              )
+              .get(receipt.withdrawCommandId);
+            const edited = input.id === report.queueEvidence.editedOriginalId;
+            expect(local && JSON.parse(local.state)).toMatchObject({
+              phase: 'applied',
+              operation: edited ? 'edit' : 'delete',
+              ...(edited ? { delivered: true } : {}),
+            });
+          }
+          const draft = journal
+            .query<{ content: string }, [string]>(
+              "SELECT content FROM drafts WHERE store_id=? AND workspace_id='w' AND root_session_id='queue-root'",
+            )
+            .get(storeId!);
+          expect(draft && JSON.parse(draft.content)).toBe('');
+          writeFileSync(join(evidence, 'cold-queue-receipts.json'), JSON.stringify(commands), {
+            mode: 0o600,
+          });
+          return facts(copy.databasePath);
+        },
+        { desktopPrivate: true },
+      );
       expect(cold.terminal).toBe(true);
       expect(cold.calls).toBe(report.calls);
       expect(cold.actors.main?.target?.controlRevisions).toContain(cold.mode.revision);
       expect(cold.actors.child?.target?.controlRevisions).toContain(cold.mode.revision);
       writeFileSync(join(evidence, 'cold-facts.json'), JSON.stringify(cold, null, 2));
-      const processes = String(execFileSync('/bin/ps', ['-axo', 'comm='])).split('\n');
-      expect(processes.filter((command) => command.trim().startsWith(`${moved}/`))).toEqual([]);
       completed = true;
       console.log(
         JSON.stringify({ stage: 'live_permissions_electron_passed', evidence, calls, reviews }),

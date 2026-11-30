@@ -124,7 +124,7 @@ async function until<T>(read: () => Promise<T>, match: (value: T) => boolean) {
     await Bun.sleep(5);
   }
 }
-let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
 let proxy: ReturnType<typeof Bun.serve> | undefined;
 const reader = await openSqliteStore({
   dataRoot: profile.dataRoot,
@@ -249,7 +249,7 @@ try {
     ]),
   );
   await validateTrustedAssets(assets, assetManifest);
-  gateway = startDevelopmentWeb({ admittedClient: client, assets });
+  gateway = await startDevelopmentWeb({ admittedClient: client, assets });
   proxy = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,

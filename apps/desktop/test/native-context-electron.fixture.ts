@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -21,10 +22,13 @@ const app = await _electron.launch({
 });
 let servicePid = 0;
 try {
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   page.setDefaultTimeout(10000);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Native A', 's');
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await openSessionTools(page);
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('first harmless ledger');
   await selectNativeFixtureModel(page, 'fixed');
@@ -109,7 +113,10 @@ try {
   assert.ok((await selected.innerText()).includes(result!.sourceIds![0]!));
   assert.equal(Number(await (await fetch(`${control}/effects`)).text()), 1);
   await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true })
+    .click();
   assert.equal(Number(await (await fetch(`${control}/count`)).text()), 4);
   const electronPid = await app.evaluate(() => process.pid),
     ps = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']));
@@ -135,9 +142,10 @@ try {
   );
 } catch (error) {
   console.error(error);
+  const page = await nativeRootPage(app, 1000).catch(() => undefined);
   console.error(
     'native_context_direct',
-    await (await app.firstWindow()).evaluate(async () => {
+    await page?.evaluate(async () => {
       try {
         return await window.kiteNative!.request({
           method: 'context.read',
@@ -153,13 +161,11 @@ try {
   console.error(
     'native_context_page',
     (
-      await (
-        await app.firstWindow()
-      )
-        .locator('body')
+      await page
+        ?.locator('body')
         .innerText()
         .catch(() => '')
-    ).slice(0, 7500),
+    )?.slice(0, 7500),
   );
   console.error('native_context_requests', await (await fetch(`${control}/requests`)).text());
   app.process().kill('SIGKILL');

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -10,16 +11,16 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createProfileBackup } from '@kite-ai/agent/maintenance';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
 
-const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
   'actual Electron private SQLite retains profile lock after Service crash until UI close or Node death; maintenance and journals cannot create an empty UI store',
   async () => {
@@ -53,6 +54,7 @@ test.skipIf(process.platform !== 'darwin')(
     }
     let hold: ReturnType<typeof acquireProfileAccess> | undefined,
       backups = 0,
+      verifiedDesktopBackups = 0,
       provider = 0;
     const control = Bun.serve({
       hostname: '127.0.0.1',
@@ -85,10 +87,38 @@ test.skipIf(process.platform !== 'darwin')(
         if (path === '/count') return new Response(String(provider));
         if (path === '/maintenance' || path === '/other-maintenance') {
           try {
-            await createProfileBackup({
+            const backup = await createProfileBackup({
               profile: path === '/maintenance' ? profile : other,
               destinationRoot: join(root, `backup-${backups++}`),
             });
+            if (path === '/maintenance') {
+              expect(backup.manifest.version).toBe(21);
+              expect(backup.manifest.assets.desktopUi.format?.userVersion).toBe(13);
+              const db = new Database(join(backup.directory, 'desktop-private/data.sqlite'), {
+                readonly: true,
+              });
+              try {
+                const chunks = db
+                  .query<{ bytes: Uint8Array }, []>(
+                    "SELECT c.bytes FROM pending_attachment_chunks c JOIN pending_attachment_drafts d ON d.id=c.draft_id WHERE d.session_id='s' ORDER BY c.offset",
+                  )
+                  .all();
+                expect(Buffer.concat(chunks.map(({ bytes }) => bytes)).toString()).toBe(
+                  'Owned private pending attachment\n',
+                );
+                const draft = db
+                  .query<{ content: string }, []>(
+                    "SELECT content FROM drafts WHERE root_session_id='s'",
+                  )
+                  .get();
+                expect(draft && JSON.parse(draft.content)).toBe(
+                  'Retained UI data while Service is dead',
+                );
+              } finally {
+                db.close(true);
+              }
+              verifiedDesktopBackups++;
+            }
             return new Response('available');
           } catch (error) {
             return new Response((error as { code?: string }).code ?? (error as Error).message);
@@ -98,30 +128,16 @@ test.skipIf(process.platform !== 'darwin')(
         return new Response('unexpected Provider', { status: 500 });
       },
     });
-    const bunExecutable = realpathSync(process.execPath),
-      serviceEntrypoint = join(root, 'apps/service/dist/service.js');
-    const serviceOutdir = join(root, 'apps/service/dist');
-    mkdirSync(serviceOutdir, { recursive: true });
-    directoryLink(
-      resolve(import.meta.dir, '../../../service/node_modules'),
-      join(root, 'apps/service/node_modules'),
-    );
-    const serviceBuild = await Bun.build({
-      entrypoints: [resolve(import.meta.dir, '../../../service/src/main.ts')],
-      target: 'bun',
-      format: 'esm',
-      packages: 'external',
-      outdir: serviceOutdir,
-      naming: 'service.js',
-    });
-    if (!serviceBuild.success)
-      throw new AggregateError(serviceBuild.logs, 'private_service_build_failed');
+    const repository = resolve(import.meta.dir, '../../../..'),
+      electron = developmentElectronExecutable(repository),
+      serviceBuild = await buildDevelopmentService(repository, root, electron),
+      serviceEntrypoint = join(root, 'services', serviceBuild.id, 'main.js');
     const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
     const assets = {
       serviceEntrypoint,
-      bunExecutable,
-      serviceSha256: sha(serviceEntrypoint),
-      bunSha256: sha(bunExecutable),
+      bunExecutable: electron,
+      serviceSha256: serviceBuild.sha256,
+      bunSha256: sha(electron),
       buildId: 'native-profile-lock-fixture',
       apiMajor: 1,
       requiredCapabilities: ['sessions', 'history', 'commands', 'permission_controls'],
@@ -131,32 +147,21 @@ test.skipIf(process.platform !== 'darwin')(
     await buildNativeDesktop(
       { ...assets, profile: { dataRoot: profile.dataRoot, profile: profile.profile } },
       outdir,
-      { testDiagnostics: true },
+      { testDiagnostics: true, nodeService: true },
     );
     await buildNativeDesktop(
       { ...assets, profile: { dataRoot: blocked.dataRoot, profile: blocked.profile } },
       blockedApp,
-      { testDiagnostics: true },
+      { testDiagnostics: true, nodeService: true },
     );
-    const source = readFileSync(
-      resolve(import.meta.dir, '../native-profile-access-electron.fixture.ts'),
-      'utf8',
-    )
-      .replace(
-        "import { _electron } from 'playwright';",
-        `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
-      )
-      .replace(
-        "'./native-root-page.fixture'",
-        JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
-      );
-    writeFileSync(join(root, 'driver.ts'), source);
+    for (const app of [outdir, blockedApp])
+      directoryLink(join(repository, 'packages/agent/node_modules'), join(app, 'node_modules'));
     directoryLink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'));
     const built = await Bun.build({
-      entrypoints: [join(root, 'driver.ts')],
+      entrypoints: [resolve(import.meta.dir, '../native-profile-access-electron.fixture.ts')],
       target: 'node',
       format: 'esm',
-      packages: 'bundle',
+      packages: 'external',
       outdir: root,
       naming: 'driver.js',
     });
@@ -168,9 +173,10 @@ test.skipIf(process.platform !== 'darwin')(
         outdir,
         blockedApp,
         root,
-        require('electron') as string,
+        electron,
         `http://127.0.0.1:${control.port}`,
-        bunExecutable,
+        serviceEntrypoint,
+        join(repository, 'apps/desktop/package.json'),
       ],
       { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' } },
     );
@@ -186,6 +192,7 @@ test.skipIf(process.platform !== 'darwin')(
       console.info(output.trim());
       expect(output).toContain('Native Profile Access Node assertions:');
       expect(provider).toBe(0);
+      expect(verifiedDesktopBackups).toBe(2);
     } finally {
       clearTimeout(timer);
       hold?.lock.release();

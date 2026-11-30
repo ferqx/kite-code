@@ -1,3 +1,4 @@
+import { workerChannel } from '../../platform/process/worker-channel';
 import { captureCurrentWorkerThread } from '../../platform/process/worker-thread.darwin';
 
 // Runs synchronously before the unchanged main module, including main syntax errors.
@@ -26,4 +27,4 @@ try {
       error instanceof Error && 'retainedResources' in error ? error.retainedResources : null,
   };
 }
-self.postMessage({ protocol: 'kite_worker_thread@1', thread, failure });
+workerChannel.postMessage({ protocol: 'kite_worker_thread@1', thread, failure });

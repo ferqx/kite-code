@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { _electron } from 'playwright';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -36,13 +37,16 @@ phase('launch_completed');
 let pid = 0;
 const count = async () => Number(await (await fetch(`${control}/count`)).text());
 try {
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   await app.evaluate(
     `(()=>{const original=globalThis.fetch;globalThis.__nativeRequests={};globalThis.fetch=(input,init)=>{const request=new Request(input,init);const key=request.method+' '+new URL(request.url).pathname;globalThis.__nativeRequests[key]=(globalThis.__nativeRequests[key]??0)+1;return original(input,init);};})()`,
   );
   page.setDefaultTimeout(10000);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Native A', 's');
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await openSessionTools(page);
   const permissions = page.getByRole('region', { name: '权限与工作区信任', exact: true });
   await permissions
@@ -91,7 +95,10 @@ try {
   assert.equal(await app.evaluate('globalThis.__forkPosts'), 1);
   await app.evaluate('globalThis.fetch=globalThis.__sessionOriginal');
   await panel.getByRole('button', { name: '打开已确认分叉' }).press('Enter');
-  await page.locator('.session-header').getByTitle('Forked original', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Forked original', { exact: true })
+    .waitFor();
   await page.waitForFunction(async (sessionId) => {
     const state = (await window.kiteNative!.request({
       method: 'state',
@@ -100,9 +107,9 @@ try {
     return (
       state.selection?.session.id === sessionId &&
       !state.selection.viewLoading &&
-      document
-        .querySelector('[role="textbox"][aria-label="当前会话私有草稿"]')
-        ?.getAttribute('contenteditable') === 'true'
+      document.querySelector(
+        'textarea[aria-label="当前会话私有草稿"]:not([readonly]):not([disabled])',
+      ) !== null
     );
   }, confirmed.newSessionId);
   phase('fork_opened');
@@ -149,7 +156,10 @@ try {
   phase('rename_begin');
   await panel.getByRole('textbox', { name: '会话管理名称' }).fill('Renamed fork');
   await panel.getByRole('button', { name: '保存当前会话名称' }).press('Enter');
-  await page.locator('.session-header').getByTitle('Renamed fork', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Renamed fork', { exact: true })
+    .waitFor();
   phase('rename_applied');
   await openSessionTools(page);
   assert.equal(await count(), 1);
@@ -231,22 +241,21 @@ try {
     'native_requests',
     await app.evaluate('globalThis.__nativeRequests').catch(() => null),
   );
+  const page = await nativeRootPage(app, 1000).catch(() => undefined);
   console.error(
     'native_session_panel',
-    await (await app.firstWindow())
-      .getByRole('region', { name: '会话管理' })
+    await page
+      ?.getByRole('region', { name: '会话管理' })
       .innerText()
       .catch(() => ''),
   );
   console.error(
     (
-      await (
-        await app.firstWindow()
-      )
-        .locator('body')
+      await page
+        ?.locator('body')
         .innerText()
         .catch(() => '')
-    ).slice(0, 7000),
+    )?.slice(0, 7000),
   );
   app.process().kill('SIGKILL');
   throw error;

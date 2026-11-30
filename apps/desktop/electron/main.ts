@@ -211,6 +211,7 @@ const acquireFormalWindowsAccess = () => {
   const lease = acquireWindowsNativeCandidate({
     root: formalAssets.candidateRoot,
     serviceEntrypoint: formalAssets.serviceEntrypoint,
+    serviceExecutable: formalAssets.bunExecutable,
     windowsAsset,
     files: formalAssets.windowsCandidateFiles,
     handoff: windowsHandoff,

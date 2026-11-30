@@ -25,12 +25,17 @@ import {
   verifyNativeRuntimeBundle,
 } from '@kite-ai/service/native-runtime-assets';
 import {
+  type EmbeddedRuntimeManifest,
+  requireElectronRuntime,
+} from '@kite-ai/service/runtime-assets';
+import {
   OWNED_CLI_REGISTRATION_FILE,
   readCLIRegistration,
   sameCLIRegistration,
 } from '../../apps/cli/host/cli-registration';
 import {
   acquireCLIRegistrationLocks,
+  assertCLIRegistrationRuntime,
   registerNativeCLIWhileLocked,
   unregisterNativeCLIWhileLocked,
   verifyCLIRegistrationTargetWhileLocked,
@@ -145,9 +150,25 @@ function active(root: string) {
     fail('active_invalid');
   return { current: lines[0]!, previous: lines[1] || null };
 }
-function launcher(name: 'desktop' | 'cli' | 'tui' = 'desktop') {
+function legacyLauncher(name: 'desktop' | 'cli' | 'tui') {
   const electron = nativeBundleEntries(process.platform).electron;
   return `#!/bin/sh\nset -eu\nunset NODE_PATH NODE_OPTIONS BUN_OPTIONS ELECTRON_RUN_AS_NODE\nroot=$(CDPATH= cd -P -- "\${0%/*}/.." && pwd)\nIFS= read -r candidate < "$root/active"\ncase "$candidate" in ''|*[!0-9a-f]*) echo native_active_invalid >&2; exit 1;; esac\n[ "\${#candidate}" -eq 64 ] || exit 1\n${name === 'desktop' ? `exec "$root/releases/$candidate/${electron}" "$root/releases/$candidate/app" "$@"` : `exec "$root/releases/$candidate/terminal/runtime/bun" "$root/releases/$candidate/terminal/entrypoints/native-${name}.js" "$@"`}\n`;
+}
+function transitionalLauncher(name: 'desktop' | 'cli' | 'tui') {
+  const program = legacyLauncher(name);
+  if (name === 'desktop') return program;
+  return program.replace(
+    'exec "$root/releases/$candidate/terminal/runtime/bun"',
+    `launch="$root/releases/$candidate/terminal/entrypoints/launch-native-${name}.sh"\nif [ -x "$launch" ]; then exec "$launch" "$@"; fi\nexec "$root/releases/$candidate/terminal/runtime/bun"`,
+  );
+}
+function launcher(name: 'desktop' | 'cli' | 'tui' = 'desktop') {
+  const program = legacyLauncher(name);
+  if (name === 'desktop') return program;
+  return program.replace(
+    `exec "$root/releases/$candidate/terminal/runtime/bun" "$root/releases/$candidate/terminal/entrypoints/native-${name}.js" "$@"`,
+    `launch="$root/releases/$candidate/terminal/entrypoints/launch-native-${name}.sh"\n[ -x "$launch" ] || { echo electron_node_runtime_required >&2; exit 1; }\nexec "$launch" "$@"`,
+  );
 }
 const terminalLaunchers = [
   ['kite', 'cli'],
@@ -156,7 +177,14 @@ const terminalLaunchers = [
 function addTerminalLaunchers(root: string) {
   for (const [file, name] of terminalLaunchers) {
     const path = join(root, 'bin', file);
-    if (!present(path)) durable(path, launcher(name), 0o755);
+    const program = launcher(name);
+    if (present(path)) {
+      const observed = text(path);
+      if (observed === program) continue;
+      if (![transitionalLauncher(name), legacyLauncher(name)].includes(observed))
+        fail('launcher_changed');
+    }
+    durable(path, program, 0o755);
   }
 }
 function removeTerminalLaunchers(root: string) {
@@ -207,7 +235,12 @@ function inventory(root: string, verifyContent = true) {
   for (const [file, name] of launchers) {
     if (!bin.includes(file)) continue;
     regular(join(root, 'bin', file), 0o755);
-    if (text(join(root, 'bin', file)) !== launcher(name)) fail('launcher_changed');
+    if (
+      ![launcher(name), transitionalLauncher(name), legacyLauncher(name)].includes(
+        text(join(root, 'bin', file)),
+      )
+    )
+      fail('launcher_changed');
   }
   directory(join(root, 'releases'));
   const entries = readdirSync(join(root, 'releases'));
@@ -217,7 +250,7 @@ function inventory(root: string, verifyContent = true) {
     (selection.previous && !candidates.includes(selection.previous))
   )
     fail('active_invalid');
-  let previousUsesTerminal = false;
+  let previousTerminal: EmbeddedRuntimeManifest | undefined;
   for (const name of entries) {
     if (pattern.test(name)) {
       const candidate = join(root, 'releases', name);
@@ -229,13 +262,13 @@ function inventory(root: string, verifyContent = true) {
         const usesTerminal = 'cli' in bundle.terminal.manifest.entries;
         if (name === selection.current && usesTerminal && !hasTerminalLaunchers)
           fail('install_unknown_entry');
-        if (name === selection.previous) previousUsesTerminal = usesTerminal;
+        if (name === selection.previous) previousTerminal = bundle.terminal.manifest;
       }
     } else if (/^\.use-[a-f0-9]{64}\.lock$/.test(name) && candidates.includes(name.slice(5, -5))) {
       if (regular(join(root, 'releases', name), 0o600).size !== 0) fail('install_file_unsafe');
     } else fail('install_unknown_entry');
   }
-  return { selection, candidates, previousUsesTerminal, hasTerminalLaunchers };
+  return { selection, candidates, previousTerminal, hasTerminalLaunchers };
 }
 function platform() {
   if (!['darwin', 'linux'].includes(process.platform)) fail('install_platform_unsupported');
@@ -261,6 +294,7 @@ export function installNativeBundle(input: {
     leases.push(acquireArtifactAccess({ root: join(source, 'terminal'), mode: 'shared' }));
     const bundle = verifyNativeRuntimeBundle(source),
       root = resolve(input.prefix);
+    requireElectronRuntime(bundle.terminal.manifest);
     const usesTerminal = 'cli' in bundle.terminal.manifest.entries;
     if (!usesTerminal && input.cliPrefix !== undefined)
       throw Error('cli_registration_candidate_invalid');
@@ -280,9 +314,16 @@ export function installNativeBundle(input: {
     try {
       if (owned && cliPrefix !== owned.terminalPrefix)
         throw Error('cli_registration_already_owned');
-      if (registrationTarget) verifyCLIRegistrationTargetWhileLocked(registrationTarget, locks);
+      const target =
+        registrationTarget && verifyCLIRegistrationTargetWhileLocked(registrationTarget, locks);
       if (!sameCLIRegistration(owned, existing ? readCLIRegistration(root, true) : undefined))
         throw Error('cli_registration_changed');
+      const register =
+        usesTerminal &&
+        registrationTarget &&
+        (input.cliPrefix || sameCLIRegistration(owned, readCLIRegistration(registrationTarget)));
+      if (register && target)
+        assertCLIRegistrationRuntime(target.manifest, bundle.terminal.manifest);
       const previous = existing ? inventory(root).selection : undefined;
       if (!existing) {
         if (readdirSync(root).some((name) => name !== '.install.lock')) fail('install_not_empty');
@@ -314,11 +355,7 @@ export function installNativeBundle(input: {
       else if (owned) unregisterNativeCLIWhileLocked(root, locks);
       durable(join(root, 'active'), `${bundle.digest}\n${previousCandidateId ?? ''}\n`);
       if (!usesTerminal) removeTerminalLaunchers(root);
-      if (
-        usesTerminal &&
-        registrationTarget &&
-        (input.cliPrefix || sameCLIRegistration(owned, readCLIRegistration(registrationTarget)))
-      )
+      if (register && registrationTarget)
         registerNativeCLIWhileLocked(
           { nativePrefix: root, terminalPrefix: registrationTarget },
           locks,
@@ -351,9 +388,14 @@ export function rollbackNativeBundle(prefix: string): InstalledNativeBundle {
       sameCLIRegistration(owned, readCLIRegistration(owned.terminalPrefix))
         ? owned.terminalPrefix
         : undefined;
-    if (registrationTarget) verifyCLIRegistrationTargetWhileLocked(registrationTarget, locks);
-    const { selection, previousUsesTerminal } = inventory(root);
-    if (!selection.previous) fail('previous_unavailable');
+    const target =
+      registrationTarget && verifyCLIRegistrationTargetWhileLocked(registrationTarget, locks);
+    const { selection, previousTerminal } = inventory(root);
+    if (!selection.previous || !previousTerminal) fail('previous_unavailable');
+    requireElectronRuntime(previousTerminal);
+    const previousUsesTerminal = 'cli' in previousTerminal.entries;
+    if (previousUsesTerminal && target)
+      assertCLIRegistrationRuntime(target.manifest, previousTerminal);
     const releaseRoot = join(root, 'releases', selection.previous);
     if (previousUsesTerminal) addTerminalLaunchers(root);
     else if (owned) unregisterNativeCLIWhileLocked(root, locks);

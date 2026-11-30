@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { appendFileSync, existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { browserToolIds } from '@kite-ai/agent/browser';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { connectSharedService } from '../../../apps/cli/host/shared-service';
@@ -12,7 +11,10 @@ import {
   installNativeBundle,
   uninstallNativeBundle,
 } from '../../../scripts/release/native-install';
-import { buildTerminalBundle } from '../../../scripts/release/terminal-bundle';
+import {
+  buildTerminalBundle,
+  installedElectronDist,
+} from '../../../scripts/release/terminal-bundle';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
 test.skipIf(process.platform !== 'darwin')(
@@ -172,11 +174,14 @@ test.skipIf(process.platform !== 'darwin')(
         }),
         { mode: 0o600 },
       );
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-source') });
-      const require = createRequire(resolve(import.meta.dir, '../../../apps/desktop/package.json'));
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../..'));
+      const terminal = await buildTerminalBundle({
+        destination: join(root, 'terminal-source'),
+        electronDist,
+      });
       const native = await buildNativeCandidate({
         terminalRoot: terminal.root,
-        electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+        electronDist,
         outdir: join(root, 'native-source'),
       });
       const selected = installNativeBundle({ bundleRoot: native.root, prefix });
@@ -245,16 +250,16 @@ test.skipIf(process.platform !== 'darwin')(
         'ask_user',
         'read_file',
         'view_images',
+        'reinspect_images',
         'write_file',
         'edit_file',
         'git_worktree',
-        'shell_execute',
-        'shell_read',
-        'shell_stop',
-        'shell_wait',
+        'exec_command',
+        'poll_command',
+        'terminate_session',
         'load_skill',
         'read_skill_resource',
-        'wait_agent_events',
+        'wait_agent',
         'follow_up_agent',
         'interrupt_agent',
         'list_agents',

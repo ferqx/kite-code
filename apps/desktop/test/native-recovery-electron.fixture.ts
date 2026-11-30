@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { NativeState } from '../src/native-bridge';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function observedState(
   page: import('playwright').Page,
@@ -41,24 +41,13 @@ async function launch() {
     timeout: 15000,
   });
   application = app;
-  const rendererURL = pathToFileURL(join(outdir!, 'index.html')).href;
-  const page =
-    app.windows().find((page) => page.url() === rendererURL) ??
-    (await app.waitForEvent('window', {
-      predicate: (page) => page.url() === rendererURL,
-      timeout: 15000,
-    }));
+  const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
-  await page
-    .getByRole('button', {
-      name: kind === 'report' ? 'Original report' : 'Original recovery',
-      exact: true,
-    })
-    .click();
-  await page
-    .locator('.session-header')
-    .getByTitle(kind === 'report' ? 'Original report' : 'Original recovery', { exact: true })
-    .waitFor();
+  await selectNativeFixtureSession(
+    page,
+    kind === 'report' ? 'Original report' : 'Original recovery',
+    's',
+  );
   await openSessionTools(page);
   return { app, page };
 }

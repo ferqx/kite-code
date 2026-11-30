@@ -14,7 +14,7 @@ export async function buildOtelAdapterAssets(directory: string): Promise<OtelAda
   const build = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./runner.ts', import.meta.url))],
     outdir: directory,
-    target: 'bun',
+    target: 'node',
     packages: 'bundle',
     naming: 'runner.js',
   });

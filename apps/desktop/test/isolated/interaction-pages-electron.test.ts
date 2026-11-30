@@ -5,9 +5,11 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { directoryLink } from '../../../../tests/fixtures/test-filesystem';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 const require = createRequire(import.meta.url);
 test.skipIf(process.platform !== 'darwin')(
@@ -81,6 +83,10 @@ test.skipIf(process.platform !== 'darwin')(
         fixture,
         readFileSync(resolve(import.meta.dir, '../interaction-pages-electron.fixture.ts'), 'utf8')
           .replace(
+            "'./native-root-page.fixture'",
+            JSON.stringify(resolve(import.meta.dir, '../native-root-page.fixture.ts')),
+          )
+          .replace(
             "'./native-model-selection.fixture'",
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
           )
@@ -130,9 +136,60 @@ test.skipIf(process.platform !== 'darwin')(
       expect(exit).toBe(0);
       const result = await stdout;
       console.info(result.trim());
-      expect(result).toContain('Native interaction pages assertions:');
+      const prefix = 'Native interaction pages assertions: passed ';
+      const receipt = result.split('\n').find((line) => line.startsWith(prefix));
+      expect(receipt).toBeDefined();
+      const terminal = JSON.parse(receipt!.slice(prefix.length)) as {
+        storeId: string;
+        originalRun: string;
+      };
+      expect(terminal.storeId).toBe(storeId);
       expect(readFileSync(join(root, 'ledger'), 'utf8').trim().split('\n')).toHaveLength(40);
       expect(result).toContain('Native interaction pages ordinary exit:');
+      await withStoppedNativeStore(selectProfile(profile), async (coldProfile) => {
+        const cold = await openSqliteStore({
+          dataRoot: coldProfile.dataRoot,
+          profile: coldProfile.profile,
+          mode: 'readonly',
+        });
+        try {
+          const view = await cold.getView('s');
+          expect(view.storeId).toBe(storeId);
+          expect(view.session.id).toBe('s');
+          expect(view.runs.map((run) => [run.id, run.status])).toEqual([
+            [terminal.originalRun, 'completed'],
+          ]);
+          const jobs = view.executions.filter(
+            (execution) => execution.definitionId === 'fixture.job',
+          );
+          expect(jobs).toHaveLength(40);
+          expect(new Set(jobs.map((job) => job.id)).size).toBe(40);
+          const parent = view.executions.find(
+            (execution) =>
+              execution.definitionId === 'fixture.parent' &&
+              execution.runId === terminal.originalRun,
+          );
+          expect(parent?.status).toBe('succeeded');
+          expect(
+            jobs.every(
+              (job) =>
+                job.parentExecutionId === parent!.id &&
+                job.rootWorkCommandId === parent!.rootWorkCommandId &&
+                job.status === 'succeeded',
+            ),
+          ).toBe(true);
+          console.info(
+            'Native interaction pages cold Store:',
+            JSON.stringify({
+              storeId: view.storeId,
+              originalRun: terminal.originalRun,
+              succeededJobs: jobs.length,
+            }),
+          );
+        } finally {
+          await cold.close();
+        }
+      });
     } finally {
       clearTimeout(timer);
       driver?.kill('SIGKILL');

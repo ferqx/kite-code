@@ -29,6 +29,7 @@ struct Handle {
   explicit Handle(HANDLE handle) : value(handle) {}
   Handle(const Handle&) = delete;
   Handle& operator=(const Handle&) = delete;
+  Handle(Handle&& other) noexcept : value(std::exchange(other.value, nullptr)) {}
   ~Handle() { close(); }
   explicit operator bool() const { return value && value != INVALID_HANDLE_VALUE; }
   void close() {
@@ -59,7 +60,8 @@ bool matchesHash(Bytes bytes, const wchar_t* expected) {
   BCRYPT_ALG_HANDLE provider = nullptr;
   if (BCryptOpenAlgorithmProvider(&provider, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
   std::array<unsigned char, 32> digest{};
-  const NTSTATUS status = BCryptHash(provider, nullptr, 0, const_cast<PUCHAR>(bytes.data),
+  unsigned char empty = 0;
+  const NTSTATUS status = BCryptHash(provider, nullptr, 0, bytes.size ? const_cast<PUCHAR>(bytes.data) : &empty,
                                     bytes.size, digest.data(), static_cast<ULONG>(digest.size()));
   BCryptCloseAlgorithmProvider(provider, 0);
   if (status != 0) return false;
@@ -78,38 +80,6 @@ void reportBytes(SetupProgress* progress, ULONGLONG& previous, uint64_t bytes, u
   previous = now;
   progress->count(bytes, total, SetupCount::bytes);
   progress->pump();
-}
-
-std::vector<unsigned char> readRuntime(Bytes archive, SetupProgress& progress) {
-  std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder(ZSTD_createDCtx(), ZSTD_freeDCtx);
-  require(decoder != nullptr &&
-          !ZSTD_isError(ZSTD_DCtx_setParameter(decoder.get(), ZSTD_d_windowLogMax, 27)),
-          L"无法初始化安装包解压。");
-  ZSTD_inBuffer input{archive.data, archive.size, 0};
-  std::vector<unsigned char> runtime(runtimeSize);
-  std::vector<unsigned char> block(ZSTD_DStreamOutSize());
-  size_t offset = 0;
-  const size_t end = runtimeOffset + runtimeSize;
-  ULONGLONG previous = 0;
-  reportBytes(&progress, previous, 0, end);
-  while (offset < end) {
-    ZSTD_outBuffer output{block.data(), block.size(), 0};
-    const size_t before = input.pos;
-    const size_t result = ZSTD_decompressStream(decoder.get(), &output, &input);
-    require(!ZSTD_isError(result) && (input.pos != before || output.pos != 0),
-            L"无法解压包内运行时。");
-    const size_t first = (std::max)(offset, runtimeOffset);
-    const size_t last = (std::min)(offset + output.pos, end);
-    if (last > first) {
-      std::copy_n(block.data() + (first - offset), last - first, runtime.data() + (first - runtimeOffset));
-    }
-    offset += output.pos;
-    require(result != 0 || offset >= end, L"安装包中的运行时不完整。");
-    reportBytes(&progress, previous, (std::min)(offset, end), end);
-  }
-  require(matchesHash({runtime.data(), static_cast<DWORD>(runtime.size())}, runtimeHash),
-          L"包内运行时校验失败。");
-  return runtime;
 }
 
 std::wstring temporaryDirectory() {
@@ -134,18 +104,55 @@ void verifyPhysicalPath(const std::wstring& path, HANDLE handle, bool directory)
     throw std::wstring(L"安装暂存目录包含路径别名。\n\n") + path + L"\n" + (buffer.data() + 4);
 }
 
+Handle pinDirectory(const std::wstring& path);
+
 struct Stage {
   std::wstring path;
   bool owned = false;
+  std::vector<Handle> runtimeDirectoryPins;
+  void createRuntimeDirectories() {
+    runtimeDirectoryPins.reserve(std::size(runtimeDirectories));
+    for (const auto* directory : runtimeDirectories) {
+      const auto nested = path + L"\\" + directory;
+      require(CreateDirectoryW(nested.c_str(), nullptr), L"无法创建运行时暂存目录。");
+      auto original = pinDirectory(nested);
+      require(static_cast<bool>(original), L"无法锁定运行时暂存目录。");
+      verifyPhysicalPath(nested, original.value, true);
+      runtimeDirectoryPins.push_back(std::move(original));
+    }
+  }
   bool clean() {
     if (!owned) return true;
-    for (const wchar_t* file : {L"bundle.tar.zst", L"bun.exe", L"install.js", L"bunfig.toml",
+    auto root = pinDirectory(path);
+    if (!root) return false;
+    try { verifyPhysicalPath(path, root.value, true); }
+    catch (...) { return false; }
+    bool succeeded = true;
+    const auto removed = [&succeeded](BOOL result) {
+      if (!result) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) succeeded = false;
+      }
+    };
+    for (const wchar_t* file : {L"bundle.tar.zst", L"install.mjs", L"uninstall.mjs",
                               L"install.log", desktopExecutableName}) {
-      if (!DeleteFileW((path + L"\\" + file).c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+      removed(DeleteFileW((path + L"\\" + file).c_str()));
     }
-    if (!RemoveDirectoryW(path.c_str())) return false;
-    owned = false;
-    return true;
+    while (!runtimeDirectoryPins.empty()) {
+      // Delete only beneath the directories this stage created and pinned.
+      const std::wstring_view directory(runtimeDirectories[runtimeDirectoryPins.size() - 1]);
+      for (const auto& file : runtimeFiles) {
+        const std::wstring_view relative(file.path);
+        if (relative.substr(0, relative.find_last_of(L'\\')) == directory)
+          removed(DeleteFileW((path + L"\\" + file.path).c_str()));
+      }
+      runtimeDirectoryPins.pop_back();
+      removed(RemoveDirectoryW((path + L"\\" + directory.data()).c_str()));
+    }
+    root.close();
+    removed(RemoveDirectoryW(path.c_str()));
+    if (succeeded) owned = false;
+    return succeeded;
   }
   ~Stage() { clean(); }
 };
@@ -204,8 +211,70 @@ Handle pin(const std::wstring& path) {
 }
 
 Handle pinDirectory(const std::wstring& path) {
-  return Handle(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+  return Handle(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | FILE_TRAVERSE, FILE_SHARE_READ | FILE_SHARE_WRITE,
       nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+}
+
+void readVerifiedFile(const std::wstring& path, const Handle& file, DWORD size,
+                      const wchar_t* hash, std::vector<unsigned char>& contents) {
+  require(static_cast<bool>(file), L"无法锁定已验证的安装文件。");
+  verifyPhysicalPath(path, file.value, false);
+  BY_HANDLE_FILE_INFORMATION info{};
+  require(GetFileInformationByHandle(file.value, &info) && info.nNumberOfLinks == 1 &&
+      !info.nFileSizeHigh && info.nFileSizeLow == size, L"安装文件身份无效。");
+  contents.resize(size);
+  DWORD offset = 0;
+  while (offset < size) {
+    const DWORD amount = (std::min)(size - offset, DWORD{1024 * 1024});
+    DWORD count = 0;
+    require(ReadFile(file.value, contents.data() + offset, amount, &count, nullptr) && count == amount,
+        L"无法读取完整的安装文件。");
+    offset += count;
+  }
+  require(matchesHash({contents.data(), size}, hash), L"安装文件校验失败。");
+}
+
+void extractRuntime(Bytes archive, Stage& stage, SetupProgress& progress) {
+  stage.createRuntimeDirectories();
+  std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder(ZSTD_createDCtx(), ZSTD_freeDCtx);
+  require(decoder != nullptr &&
+          !ZSTD_isError(ZSTD_DCtx_setParameter(decoder.get(), ZSTD_d_windowLogMax, 27)),
+          L"无法初始化安装包解压。");
+  ZSTD_inBuffer input{archive.data, archive.size, 0};
+  std::vector<unsigned char> contents(runtimeFiles[0].size);
+  std::vector<unsigned char> block(ZSTD_DStreamOutSize());
+  const size_t count = std::size(runtimeFiles);
+  const size_t end = runtimeFiles[count - 1].offset + runtimeFiles[count - 1].size;
+  size_t offset = 0;
+  size_t current = 0;
+  ULONGLONG previous = 0;
+  reportBytes(&progress, previous, 0, end);
+  while (current < count) {
+    ZSTD_outBuffer output{block.data(), block.size(), 0};
+    const size_t before = input.pos;
+    const size_t result = ZSTD_decompressStream(decoder.get(), &output, &input);
+    require(!ZSTD_isError(result) && (input.pos != before || output.pos != 0),
+            L"无法解压包内运行时。");
+    const size_t blockEnd = offset + output.pos;
+    while (current < count && runtimeFiles[current].offset <= blockEnd) {
+      const auto& file = runtimeFiles[current];
+      const size_t fileEnd = file.offset + file.size;
+      const size_t first = (std::max)(offset, file.offset);
+      const size_t last = (std::min)(blockEnd, fileEnd);
+      if (last > first) {
+        std::copy_n(block.data() + (first - offset), last - first,
+            contents.data() + (first - file.offset));
+      }
+      if (blockEnd < fileEnd) break;
+      const Bytes bytes{contents.data(), file.size};
+      require(matchesHash(bytes, file.hash), L"包内运行时校验失败。");
+      writeFile(stage.path + L"\\" + file.path, bytes);
+      if (++current < count) contents.resize(runtimeFiles[current].size);
+    }
+    offset = blockEnd;
+    require(result != 0 || current == count, L"安装包中的运行时不完整。");
+    reportBytes(&progress, previous, (std::min)(offset, end), end);
+  }
 }
 
 std::wstring saveInstallLog(const std::wstring& location, const SetupProgress& progress,
@@ -262,7 +331,8 @@ std::vector<wchar_t> installEnvironment(const std::wstring& stage) {
   require(count >= 3 && count < MAX_PATH, L"无法定位 Windows 系统目录。");
   const std::wstring system(windows);
   const std::wstring entries[] = {
-    L"APPDATA=" + stage, L"HOME=" + stage, L"LOCALAPPDATA=" + stage,
+    L"APPDATA=" + stage, L"ELECTRON_RUN_AS_NODE=1",
+    L"HOME=" + stage, L"LOCALAPPDATA=" + stage,
     L"PATH=" + system + L"\\System32;" + system,
     L"SystemDrive=" + system.substr(0, 2), L"SystemRoot=" + system,
     L"TEMP=" + stage, L"TMP=" + stage, L"USERPROFILE=" + stage, L"WINDIR=" + system,
@@ -408,17 +478,30 @@ struct ScriptResult {
   std::wstring output;
 };
 
-ScriptResult runScript(const std::wstring& stage, const std::wstring& parameters,
-                       SetupProgress& progress) {
-  const auto bun = stage + L"\\bun.exe";
-  const auto script = stage + L"\\install.js";
-  const auto config = stage + L"\\bunfig.toml";
-  const auto runtimePin = pin(bun);
+ScriptResult runScript(const std::wstring& stage, const wchar_t* scriptName, DWORD scriptSize,
+                       const wchar_t* hash, const std::wstring& parameters, SetupProgress& progress) {
+  const auto electronRoot = stage + L"\\electron";
+  const auto electron = electronRoot + L"\\electron.exe";
+  const auto script = stage + L"\\" + scriptName;
   const auto scriptPin = pin(script);
-  const auto configPin = pin(config);
-  require(runtimePin && scriptPin && configPin, L"无法锁定已验证的安装文件。");
-  const std::wstring command = quote(bun) + L" --no-install --no-env-file " + quote(L"--config=" + config) +
-    L" run " + quote(script) + L" " + parameters;
+  std::vector<Handle> runtimePins;
+  runtimePins.reserve(std::size(runtimeDirectories) + std::size(runtimeFiles));
+  for (const auto* directory : runtimeDirectories) {
+    const auto path = stage + L"\\" + directory;
+    runtimePins.push_back(pinDirectory(path));
+    require(static_cast<bool>(runtimePins.back()), L"无法锁定运行时暂存目录。");
+    verifyPhysicalPath(path, runtimePins.back().value, true);
+  }
+  {
+    std::vector<unsigned char> contents;
+    for (const auto& file : runtimeFiles) {
+      const auto path = stage + L"\\" + file.path;
+      runtimePins.push_back(pin(path));
+      readVerifiedFile(path, runtimePins.back(), file.size, file.hash, contents);
+    }
+    readVerifiedFile(script, scriptPin, scriptSize, hash, contents);
+  }
+  const std::wstring command = quote(electron) + L" --no-global-search-paths " + quote(script) + L" " + parameters;
   std::vector<wchar_t> arguments(command.begin(), command.end());
   arguments.push_back(L'\0');
   auto env = installEnvironment(stage);
@@ -461,9 +544,9 @@ ScriptResult runScript(const std::wstring& stage, const std::wstring& parameters
   require(job && SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits,
           sizeof(limits)), L"无法建立安装进程的回收范围。");
   PROCESS_INFORMATION child{};
-  require(CreateProcessW(bun.c_str(), arguments.data(), nullptr, nullptr, TRUE,
+  require(CreateProcessW(electron.c_str(), arguments.data(), nullptr, nullptr, TRUE,
           CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-          env.data(), stage.c_str(), &startup.StartupInfo, &child), L"无法启动包内安装程序。");
+          env.data(), electronRoot.c_str(), &startup.StartupInfo, &child), L"无法启动包内安装程序。");
   const Handle process(child.hProcess);
   const Handle thread(child.hThread);
   if (!AssignProcessToJobObject(job.value, process.value) || ResumeThread(thread.value) == DWORD(-1)) {
@@ -550,15 +633,11 @@ Installed install(const std::wstring& location, SetupProgress& progress,
   verifyPhysicalPath(stage.path, stagePin.value, true);
   progress.stage(L"正在准备安装文件", {5, 15});
   progress.pump();
-  {
-    const auto runtime = readRuntime(archive, progress);
-    writeFile(stage.path + L"\\bun.exe", {runtime.data(), static_cast<DWORD>(runtime.size())});
-  }
+  extractRuntime(archive, stage, progress);
   const auto archivePath = stage.path + L"\\bundle.tar.zst";
   progress.stage(L"正在暂存安装文件", {15, 25});
   writeFile(archivePath, archive, &progress);
-  writeFile(stage.path + L"\\install.js", script);
-  writeFile(stage.path + L"\\bunfig.toml", {nullptr, 0});
+  writeFile(stage.path + L"\\install.mjs", script);
   progress.step(2, L"安装应用");
   progress.stage(L"正在检查安装目录", {25, 25});
   progress.pump();
@@ -568,7 +647,7 @@ Installed install(const std::wstring& location, SetupProgress& progress,
     require(static_cast<bool>(archivePin), L"无法锁定已验证的安装包。");
     const auto parameters = quote(archivePath) + L" " + archiveHash + L" " + quote(location) +
       (previousPrefix.empty() ? L"" : L" " + quote(previousPrefix));
-    result = runScript(stage.path, parameters, progress);
+    result = runScript(stage.path, L"install.mjs", script.size, scriptHash, parameters, progress);
   }
   if (result.code == 3) throw LocationUnavailable{L"错误代码：" + scriptFailureCode(result.output)};
   const std::wstring receipt = L"KITE_DESKTOP_SETUP_OK " + std::wstring(expectedCandidate);
@@ -777,29 +856,25 @@ DesktopRegistration publishDesktop(const SetupSelection& selection, const Instal
   return record;
 }
 
-std::vector<unsigned char> installedRuntime(const std::wstring& prefix, SetupProgress& progress) {
-  const auto path = prefix + L"\\releases\\" + expectedCandidate + L"\\terminal\\runtime\\bun.exe";
-  const auto file = pin(path);
-  require(static_cast<bool>(file), L"找不到此安装对应的卸载运行时。");
-  verifyPhysicalPath(path, file.value, false);
-  BY_HANDLE_FILE_INFORMATION info{};
-  require(GetFileInformationByHandle(file.value, &info) && info.nNumberOfLinks == 1 &&
-          !info.nFileSizeHigh && info.nFileSizeLow == runtimeSize, L"卸载运行时身份无效。");
-  std::vector<unsigned char> bytes(runtimeSize);
-  DWORD offset = 0;
+void copyInstalledRuntime(const std::wstring& prefix, Stage& stage, SetupProgress& progress) {
+  const auto root = prefix + L"\\releases\\" + expectedCandidate;
+  const auto candidate = pinDirectory(root);
+  require(static_cast<bool>(candidate), L"找不到此安装对应的卸载运行时。");
+  verifyPhysicalPath(root, candidate.value, true);
+  stage.createRuntimeDirectories();
+  std::vector<unsigned char> contents;
+  uint64_t total = 0;
+  for (const auto& file : runtimeFiles) total += file.size;
+  uint64_t completed = 0;
   ULONGLONG previous = 0;
-  reportBytes(&progress, previous, 0, bytes.size());
-  while (offset < bytes.size()) {
-    const DWORD amount = (std::min)(static_cast<DWORD>(bytes.size()) - offset, DWORD{1024 * 1024});
-    DWORD count = 0;
-    require(ReadFile(file.value, bytes.data() + offset, amount, &count, nullptr) && count == amount,
-            L"无法读取完整的卸载运行时。");
-    offset += count;
-    reportBytes(&progress, previous, offset, bytes.size());
+  reportBytes(&progress, previous, 0, total);
+  for (const auto& file : runtimeFiles) {
+    const auto path = root + L"\\" + file.path;
+    readVerifiedFile(path, pin(path), file.size, file.hash, contents);
+    writeFile(stage.path + L"\\" + file.path, {contents.data(), file.size});
+    completed += file.size;
+    reportBytes(&progress, previous, completed, total);
   }
-  require(matchesHash({bytes.data(), static_cast<DWORD>(bytes.size())}, runtimeHash),
-          L"卸载运行时校验失败。");
-  return bytes;
 }
 
 struct UninstallFilesInUse { std::wstring code; };
@@ -821,15 +896,12 @@ void uninstallFiles(const std::wstring& prefix, SetupProgress& progress) {
   progress.pump();
   const auto script = resource(105);
   require(matchesHash(script, uninstallHash), L"卸载程序校验失败。");
-  {
-    const auto runtime = installedRuntime(prefix, progress);
-    writeFile(stage.path + L"\\bun.exe", {runtime.data(), static_cast<DWORD>(runtime.size())});
-  }
-  writeFile(stage.path + L"\\install.js", script);
-  writeFile(stage.path + L"\\bunfig.toml", {nullptr, 0});
+  copyInstalledRuntime(prefix, stage, progress);
+  writeFile(stage.path + L"\\uninstall.mjs", script);
   progress.stage(L"正在检查已安装的文件", {10, 10});
   progress.pump();
-  const auto result = runScript(stage.path, quote(prefix), progress);
+  const auto result = runScript(stage.path, L"uninstall.mjs", script.size, uninstallHash,
+                                quote(prefix), progress);
   if (result.code || lastScriptLine(result.output) != L"KITE_DESKTOP_UNINSTALL_OK") {
     const auto code = scriptFailureCode(result.output);
     if (setupFilesInUse(code)) throw UninstallFilesInUse{code};

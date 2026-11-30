@@ -28,7 +28,7 @@
 
 [处理进程](../images/child.ts)使用固定 `sharp@0.35.5`，关闭 libvips 缓存、并发为1。只支持 PNG/JPEG/WebP/GIF；完整容器、PNG CRC 与 native `failOn:warning` 都通过后才发布。源文件最多16MiB、3200万像素、单边16384；应用 EXIF、动画仅首帧，不放大，最长边2048；输出保透明 PNG、最多8MiB，超量时按实际大小确定性缩小并只重试一次。结果说明原格式、原／实际尺寸、方向、首帧及缩放。SVG、损坏或截断图片失败；不把 native 填充的缺失像素当完整图片。
 
-[监督器](../images/processor.ts)启动固定校验摘要的程序，stdin 只传字节，不传路径、URL、Provider 配置或凭据。入口显式选择系统空设备作为 Bun config 和 tsconfig，禁用自动 env／安装；[Bun 的目录 preload](https://bun.sh/docs/runtime/bunfig)不能在已核程序前执行或改写 Sharp 解析。单宿主只允许一个处理进程，30秒取消预算；Windows 使用原 Job owner，512MiB Job 内存和单进程限制，核原 HANDLE wait 与 Job tree 停止后才释放名额。退出／关闭无法确认时保 owner、返回 unknown 并停止新的图片处理；停止证明失败独立于 stdout／exit Promise 结算，不无限等待已经缺失的证明。普通失败确认退出后允许下一次读取。POSIX 使用固定单程序、原 ChildProcess 与管道 close 收口，操作错误与 close 证明分开等待，无 PID 时不发送 kill；stdin 的结束回调拒绝写入失败，error 监听保留至管道 close，避免随后 EPIPE 成为未处理异常。输出越限先发起停止并退出迭代器关闭溢出管道，再等原退出证明，避免等待 close 与未消费管道相互阻塞。当前 Linux 的监督器、严格解码和 Service 链路验证见下文，没有硬内存资格。合作取消不对单次慢磁盘调用承诺实时上限。
+[监督器](../images/processor.ts)启动固定校验摘要的程序，stdin 只传字节，不传路径、URL、Provider 配置或凭据。Electron Node 使用同一 Electron 运行已核入口和固定原生处理资产，启动环境只从明确允许集合构造。Bun 夹具使用空 config／tsconfig 并禁用自动环境加载和安装。单宿主只允许一个处理进程，30秒取消预算；Windows 使用原 Job owner，512MiB Job 内存和单进程限制，核原 HANDLE wait 与 Job tree 停止后才释放名额。退出／关闭无法确认时保 owner、返回 unknown 并停止新的图片处理；停止证明失败独立于 stdout／exit Promise 结算，不无限等待已经缺失的证明。普通失败确认退出后允许下一次读取。POSIX 使用固定单程序、原 ChildProcess 与管道 close 收口，操作错误与 close 证明分开等待，无 PID 时不发送 kill；stdin 的结束回调拒绝写入失败，error 监听保留至管道 close，避免随后 EPIPE 成为未处理异常。输出越限先发起停止并退出迭代器关闭溢出管道，再等原退出证明，避免等待 close 与未消费管道相互阻塞。当前 Linux 的监督器、严格解码和 Service 链路验证见下文，没有硬内存资格。合作取消不对单次慢磁盘调用承诺实时上限。
 
 成功结果发布当前 Execution 的 PNG `artifactRefs/modelImages`，沿[完整模型正文链](../../model-body/README.md)进入下一次模型请求，保原 Tool 来源、调用顺序和完整 Artifact 校验；历史／冷重开／Fork 不重读源路径。所选历史超出单请求图片预算时，由模型正文层选择原图、安排独立只读观察并核对投递回执，不静默丢图。用户图片、PDF 和浏览器原预算保持。AI 两协议编码和版本保持，真实视觉能力由 Provider 决定。
 
@@ -236,7 +236,7 @@ Agent／Service／Desktop typecheck、原包边界与 API／测试归属、文�
 
 Windows 工厂当前接受 x64 本地盘符下的 canonical Workspace，其他架构或路径范围不从源码接入推定可用。工厂固定当前 token SID 和 System DLL，只在实际创建能力时加载。它持有原根及祖先目录 HANDLE，以 `NtCreateFile` 的原父 HANDLE 逐段打开，不跟随 reparse；普通 Workspace 使用已有 DACL，不修 ACL。新 temporary 与 POSIX 的 0600 对应，使用当前 SID 私有权限。完整 baseline 使用实际 volume、128-bit FileID、完整 EOF／hash／size，并比较原 HANDLE 的 LastWriteTime 与 ChangeTime。字节恢复的严格身份检查要求父目录和文件的当前 SID owner、文件单链接；普通 Workspace 默认读取保宿主已有权限。
 
-可信 Service 传入会话执行根身份时，文件工厂在同一原生 owner 持有禁止删除共享的根及祖先句柄期间复核 Bun `lstat` 的 `dev/ino`。跨平台的会话身份继续用于目录绑定，Windows `FILE_ID_INFO` 继续用于原生文件基线。复核失败会释放本次打开的 owner，正常文件读取与检查点沿原 owner 执行。 [Service 回归](../../../../../apps/service/test/isolated/files-native-boundary.test.ts) [取舍记录](../../../../../.agents/notes/implemented/bug-fix/2026-11-25-worktree-execution-root-proof.md)
+可信 Service 传入会话执行根身份时，文件工厂在同一原生 owner 持有禁止删除共享的根及祖先句柄期间复核 `node:fs` 的 `lstat` 返回的 `dev/ino`。跨平台的会话身份继续用于目录绑定，Windows `FILE_ID_INFO` 继续用于原生文件基线。复核失败会释放本次打开的 owner，正常文件读取与检查点沿原 owner 执行。 [Service 回归](../../../../../apps/service/test/isolated/files-native-boundary.test.ts) [取舍记录](../../../../../.agents/notes/implemented/bug-fix/2026-11-25-worktree-execution-root-proof.md)
 
 组件拒绝 ADS、DOS 设备名、尾点／空格及非规范路径。实际原 HANDLE 的 canonical 长名对照拒绝 8.3 别名；保护范围按实际组件与 Windows 大小写等价核对，普通合法大小写变体仍可读取同一对象。目录枚举使用原 HANDLE，保护范围与原分页、search、glob 语义共用。未知类型、对象漂移、关闭或内存释放未确认均保明确失败，不从数字 HANDLE 重建资源。
 

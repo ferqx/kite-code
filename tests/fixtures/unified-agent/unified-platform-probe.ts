@@ -1,21 +1,25 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { getLoadedSqliteEngine } from '@kite-ai/agent/sqlite-engine';
+import { getLoadedSqliteEngine, verifySqliteEngineAsset } from '@kite-ai/agent/sqlite-engine';
+import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { verifyTerminalRuntimeBundle } from '@kite-ai/service/runtime-assets';
+import * as runtimeAssets from '@kite-ai/service/runtime-assets';
+import { listenFetch } from '../../../apps/service/src/fetch-listener';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { loopbackModelEnvironment } from '../loopback-model-environment';
-import { privateDirectory } from '../test-filesystem';
 
 const [workspace, candidateRoot, barrier] = process.argv.slice(2);
 if (!workspace || !candidateRoot || !barrier) throw Error('platform_probe_helper_arguments');
 const lease = acquireArtifactAccess({ root: candidateRoot, mode: 'shared' });
-const candidate = verifyTerminalRuntimeBundle(candidateRoot);
+const candidate = runtimeAssets.verifyTerminalRuntimeBundle(candidateRoot);
+if (candidate.manifest.electronRuntime)
+  runtimeAssets.assertRunningElectronRuntime(candidate.manifest.electronRuntime);
 const home = join(workspace, 'home');
 privateDirectory(home);
 process.env.HOME = home;
@@ -40,15 +44,7 @@ const assetHash = createHash('sha256')
   .update(readFileSync(join(workspace, asset)))
   .digest('hex');
 const assetStat = lstatSync(join(workspace, asset));
-const assetBaseline = {
-  hash: assetHash,
-  size: assetStat.size,
-  device: String(assetStat.dev),
-  inode: String(assetStat.ino),
-};
-const provider = Bun.serve({
-  hostname: '127.0.0.1',
-  port: 0,
+const provider = await listenFetch({
   async fetch(request) {
     const raw = (await request.json()) as { messages: { role: string; content: unknown }[] };
     if (!Array.isArray(raw.messages)) throw Error('fixed_provider_bad_request');
@@ -68,14 +64,16 @@ const provider = Bun.serve({
     const call = shell
       ? shellCalls === 1
         ? {
-            name: 'shell_execute',
+            name: 'exec_command',
             input: {
-              command: 'printf default-shell; printf default-stderr >&2',
+              cmd: 'printf default-shell; printf default-stderr >&2',
+              filesystem: 'workspace_write',
+              network: 'none',
             },
           }
         : null
       : fileCalls === 1
-        ? { name: 'write_file', input: { path: 'ordinary.txt', base: null, content: body } }
+        ? { name: 'write_file', input: { path: 'ordinary.txt', content: body } }
         : fileCalls === 2
           ? { name: 'read_file', input: { path: 'ordinary.txt' } }
           : fileCalls === 3
@@ -83,7 +81,7 @@ const provider = Bun.serve({
             : fileCalls === 4
               ? {
                   name: 'write_file',
-                  input: { path: asset, base: assetBaseline, content: 'MUST_NOT_PUBLISH' },
+                  input: { path: asset, content: 'MUST_NOT_PUBLISH' },
                 }
               : null;
     const delta = call
@@ -106,29 +104,30 @@ const provider = Bun.serve({
     );
   },
 });
+const providerUrl = new URL(`http://127.0.0.1:${provider.port}/`);
 async function until<T>(read: () => Promise<T>, predicate: (value: T) => boolean) {
   const end = Date.now() + 30000;
   for (;;) {
     const value = await read();
     if (predicate(value)) return value;
     if (Date.now() > end) throw Error('platform_probe_actual_deadline');
-    await Bun.sleep(10);
+    await sleep(10);
   }
 }
 let result: Record<string, unknown> | undefined;
 let cleanup = 'confirmed';
-Object.assign(userConfiguration.homeEnvironment, loopbackModelEnvironment(provider.url));
+Object.assign(process.env, loopbackModelEnvironment(providerUrl));
 try {
   const deadline = Date.now() + 15000;
   while (!existsSync(join(barrier, 'continue'))) {
     if (Date.now() > deadline) throw Error('platform_probe_lease_barrier_expired');
-    await Bun.sleep(5);
+    await sleep(5);
   }
   const configuration = (tools: { id: string; definitionVersion: string }[]) =>
     JSON.stringify({
       modelId: 'fixed',
       models: [
-        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
+        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${providerUrl.href}v1` },
       ],
       tools,
     });
@@ -140,7 +139,7 @@ try {
     profile,
     entrypoint: join(candidateRoot, candidate.manifest.entries.service),
     executable: join(candidateRoot, candidate.manifest.entries.runtime),
-    spawnChild: userConfiguration.spawnChild,
+    ...(process.versions.bun ? { spawnChild: userConfiguration.spawnChild } : {}),
     instanceId: 'unified-platform-owned',
     buildId: `terminal-${candidate.digest}`,
     apiMajor: 1,
@@ -288,6 +287,7 @@ try {
   );
   const view = await client.getView('s');
   const tools = view.executions.filter((value) => value.kind === 'tool' && value.runId === id);
+  const finalAsset = lstatSync(join(workspace, asset));
   if (
     run.status !== 'completed' ||
     fileCalls !== 5 ||
@@ -296,12 +296,16 @@ try {
     tools.filter((e) => e.status === 'succeeded').length !== 2 ||
     tools.filter((e) => e.status === 'failed').length !== 2 ||
     readFileSync(join(workspace, 'ordinary.txt'), 'utf8') !== body ||
+    finalAsset.dev !== assetStat.dev ||
+    finalAsset.ino !== assetStat.ino ||
     assetHash !==
       createHash('sha256')
         .update(readFileSync(join(workspace, asset)))
         .digest('hex')
   )
-    throw Error('actual_files_boundary_failed');
+    throw Error(
+      `actual_files_boundary_failed:${JSON.stringify({ run: run.status, fileCalls, calls, tools: tools.map((tool) => ({ id: tool.definitionId, status: tool.status, result: tool.result })) })}`,
+    );
   const servicePid = service.pid;
   await service.close();
   service = undefined;
@@ -359,7 +363,7 @@ try {
     status: 'passed',
     pid: process.pid,
     servicePid,
-    runtimeVersion: process.versions.bun,
+    runtimeVersion: process.versions.bun ?? process.versions.node,
     storeId,
     sessionId: 's',
     providerCalls: calls,
@@ -380,7 +384,7 @@ try {
     shell: shellEvidence,
     sqlite: {
       status: 'passed',
-      driver: 'bun:sqlite',
+      driver: verifySqliteEngineAsset(loaded.selection).manifest.driver,
       version: loaded.version,
       sourceId: loaded.sourceId,
       manifestSha256: loaded.selection.manifestSha256,

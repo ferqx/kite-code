@@ -68,7 +68,9 @@ type MainNetwork = {
   template?: Request;
   answerPosts: number;
 };
-const [candidate, home, control, evidence] = process.argv.slice(2) as [
+const [candidate, home, control, evidence, electron, serviceEntry] = process.argv.slice(2) as [
+  string,
+  string,
   string,
   string,
   string,
@@ -103,7 +105,7 @@ function actors(value: LivePermissionFacts) {
   return { main: value.actors.main, child: value.actors.child };
 }
 function processRows() {
-  return String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command=']))
+  return String(execFileSync('/bin/ps', ['-wwaxo', 'pid=,ppid=,command=']))
     .trim()
     .split('\n')
     .map((line) => {
@@ -124,6 +126,14 @@ function rememberOwnedProcesses() {
     owned.some((row) => row.command.includes(candidate)),
     'owned candidate descendants observed',
   );
+  const services = rows.filter(
+    (row) =>
+      row.parent === root &&
+      row.command.startsWith(`${electron} `) &&
+      ` ${row.command} `.includes(` ${serviceEntry} `),
+  );
+  assert.equal(services.length, 1, 'exact embedded Electron Node Service');
+  return services[0]!.pid;
 }
 async function confirmFullPermission() {
   const deadline = Date.now() + 10000;
@@ -289,6 +299,28 @@ async function state() {
 async function screenshot(name: string) {
   await page!.screenshot({ path: join(evidence, `${name}.png`), fullPage: true });
 }
+async function observeQueueToasts() {
+  const log = await page!.evaluateHandle(() => {
+    const messages = new Set<string>();
+    const record = () => {
+      for (const item of document.querySelectorAll('.native-toast-card p')) {
+        if (item.textContent) messages.add(item.textContent);
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+    record();
+    return { messages, observer };
+  });
+  return async () => {
+    const messages = await log.evaluate(({ messages, observer }) => {
+      observer.disconnect();
+      return [...messages];
+    });
+    await log.dispose();
+    return messages;
+  };
+}
 async function queueFacts() {
   return app!.evaluate(
     async (_electron, storeId) => {
@@ -335,10 +367,30 @@ async function verifyQueueWindow() {
   await page!.getByRole('menuitemradio').nth(0).click();
   await visibleMode('accept_edits');
   const draft = page!.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
-  const submit = () => page!.locator('form.composer button[type="submit"]').click();
+  const submitButton = page!.locator('form.composer button[type="submit"]');
+  const submit = async (content: string) => {
+    await until(
+      () =>
+        draft.evaluate((element, value) => {
+          const editor = element as HTMLTextAreaElement;
+          const action = editor.form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+          return (
+            editor.value === value &&
+            !editor.disabled &&
+            !editor.readOnly &&
+            !!action &&
+            !action.disabled &&
+            action.getAttribute('aria-busy') !== 'true'
+          );
+        }, content),
+      Boolean,
+      'queue editor contains the original draft and can send',
+    );
+    await submitButton.click();
+  };
   await selectNativeFixtureModel(page!, 'fixed');
   await draft.fill('QUEUE JOURNEY');
-  await submit();
+  await submit('QUEUE JOURNEY');
   const group = page!.getByRole('region', { name: '需要人工审批', exact: true });
   const approve = group.getByRole('button', { name: '允许写入工作区外', exact: true });
   await approve.waitFor();
@@ -411,7 +463,6 @@ async function verifyQueueWindow() {
     await page!.keyboard.press('Escape');
   }
   await screenshot('09-queue-long-shell-approval');
-  const toolApproval = await group.getByRole('article').getAttribute('aria-label');
   await approve.click();
   await until(
     state,
@@ -421,18 +472,9 @@ async function verifyQueueWindow() {
       ),
     'queue explicit answer saved',
   );
-  await until(
-    async () => group.getByRole('article').getAttribute('aria-label'),
-    (value) => !!value && value !== toolApproval,
-    'separately authorized Shell Job card projected',
-  );
+  await group.waitFor({ state: 'hidden' });
   await visibleMode('accept_edits');
-  // The ordinary Tool's one answer does not answer its separately authorized Job.
-  // Choose Full through the production picker before dispatching that held Job.
-  await page!.locator('[data-permission-trigger]').click();
-  await page!.getByRole('menuitemradio').nth(2).click();
-  await confirmFullPermission();
-  await visibleMode('full');
+  // The macOS attached Job must consume only the approval bound to this Tool.
   await until(
     async () => (await fetch(`${control}/queue-held`)).json() as Promise<{ held: boolean }>,
     (value) => value.held,
@@ -441,34 +483,60 @@ async function verifyQueueWindow() {
   const originalShell = await queueShellFacts();
   assert.equal(originalShell.attempt, 1);
   assert.equal(originalShell.cancelRequestedAt, null);
+  assert.equal(await group.count(), 0, 'one exact approval starts the attached Job');
+  const queueSelection = (await state()).selection;
+  assert.ok(queueSelection?.session.id === 'queue-root');
+  const originalRun = queueSelection.runs.find((item) => item.isActive);
+  assert.ok(originalRun);
+  const queue = page!.getByRole('list', { name: '排队消息', exact: true });
+  const row = (id: string) => queue.locator(`[data-queued-prompt="${id}"]`);
   const texts = [
     `补充当前任务的 **alpha 说明**，保留原任务上下文。${'较长的排队消息内容 '.repeat(45)}\n\n- 第一项\n- 第二项`,
     '补充当前任务的 **beta 说明**，保留原任务上下文。',
     '补充当前任务的 **gamma 说明**，保留原任务上下文。',
   ];
   for (let index = 0; index < texts.length; index++) {
-    await draft.fill(texts[index]!);
-    await submit();
     await until(
+      async () => ({
+        selection: (await state()).selection,
+        editable: await draft.isEditable(),
+        content: await draft.inputValue(),
+      }),
+      ({ selection, editable, content }) =>
+        editable &&
+        content === '' &&
+        selection?.storeId === queueSelection.storeId &&
+        selection.session.id === queueSelection.session.id &&
+        !selection.viewLoading &&
+        !selection.permissionUnavailable &&
+        selection.runs.some((item) => item.id === originalRun.id && item.isActive),
+      `queue editor ready after accepting ${index} inputs`,
+    );
+    const content = texts[index]!;
+    await draft.fill(content);
+    await submit(content);
+    const accepted = await until(
       queueFacts,
       (value) =>
         value.commands.length === index + 1 &&
         value.commands.every((item) => item.status === 'accepted'),
-      'real accepted queue input',
+      `real accepted queue input ${index + 1}`,
     );
+    const item = accepted.commands[index]!;
+    assert.equal(item.request.content, content);
+    // Core can accept the command before the Composer processes its own receipt.
+    await row(item.id).waitFor();
   }
   const initial = await queueFacts();
   assert.deepEqual(
     initial.commands.map((item) => item.request.content),
     texts,
   );
-  const queue = page!.getByRole('list', { name: '排队消息', exact: true });
   await until(
     async () => queue.locator('[data-queued-prompt]').count(),
     (value) => value === 3,
     'renderer observes real queue',
   );
-  const row = (id: string) => queue.locator(`[data-queued-prompt="${id}"]`);
   const [alpha, beta, gamma] = initial.commands.map((item) => item.id) as [string, string, string];
   const preview = row(alpha).getByLabel('排队消息全文', { exact: true });
   assert.equal(await preview.locator('strong').innerText(), 'alpha 说明');
@@ -534,6 +602,7 @@ async function verifyQueueWindow() {
   assert.ok((await queueTooltip.innerText()).includes('第二项'));
   await screenshot('10a-queue-single-line-and-markdown-hover');
   await draft.hover();
+  const queueToasts = await observeQueueToasts();
   await row(gamma).getByRole('button', { name: '移动排队消息', exact: true }).dragTo(row(alpha));
   await until(
     queueFacts,
@@ -546,6 +615,8 @@ async function verifyQueueWindow() {
     (value) => value.commands.map((item) => item.id).join() === [gamma, alpha].join(),
     'delete withdrew original input',
   );
+  await row(beta).waitFor({ state: 'detached' });
+  assert.equal(await draft.inputValue(), '', 'deleting beta leaves the draft empty');
   await row(alpha).getByRole('button', { name: '编辑排队消息', exact: true }).click();
   await until(
     queueFacts,
@@ -567,7 +638,7 @@ async function verifyQueueWindow() {
   );
   assert.equal((await queueFacts()).commands.length, 1, 'edit does not automatically submit');
   await screenshot('10-queue-edited-removed-and-draft');
-  await submit();
+  await submit(texts[0]!);
   const resubmitted = await until(
     queueFacts,
     (value) => value.commands.length === 2,
@@ -576,6 +647,12 @@ async function verifyQueueWindow() {
   assert.equal(resubmitted.commands[0]!.id, gamma);
   assert.notEqual(resubmitted.commands[1]!.id, alpha);
   assert.equal(resubmitted.commands[1]!.request.content, texts[0]);
+  await row(resubmitted.commands[1]!.id).waitFor();
+  await until(
+    () => draft.inputValue(),
+    (value) => value === '',
+    'replacement receipt clears draft',
+  );
   // Delete remaining queue inputs before releasing the Shell so the fixture proves
   // zero automatic resubmission and avoids changing the completed permission journey.
   for (const item of resubmitted.commands) {
@@ -585,6 +662,8 @@ async function verifyQueueWindow() {
       (value) => !value.commands.some((pending) => pending.id === item.id),
       'remaining queue input withdrawn',
     );
+    await row(item.id).waitFor({ state: 'detached' });
+    assert.equal(await draft.inputValue(), '', `deleting ${item.id} leaves the draft empty`);
   }
   const afterEditsShell = await queueShellFacts();
   assert.equal(afterEditsShell.id, originalShell.id);
@@ -594,16 +673,22 @@ async function verifyQueueWindow() {
   assert.equal((await fetch(`${control}/queue-release`)).status, 200);
   await page!.getByText('QUEUE DONE', { exact: true }).waitFor();
   await screenshot('11-queue-terminal');
+  assert.deepEqual(await queueToasts(), [], 'successful edits and withdrawals show no error Toast');
+  assert.equal(await draft.inputValue(), '', 'successful withdrawals do not recover sent drafts');
   return {
     hoverOpened,
     shellId: originalShell.id,
+    originalRunId: originalRun.id,
     shellUnchangedThroughQueueEdits: true,
     originalIds: initial.commands.map((item) => item.id),
     editedOriginalId: alpha,
     resubmittedId: resubmitted.commands[1]!.id,
   };
 }
-async function assertApprovalGroup(cards: Record<(typeof roles)[number], string>) {
+async function assertApprovalGroup(
+  cards: Record<(typeof roles)[number], string>,
+  heading: '需要批准' | '自动审核转人工',
+) {
   const group = page!.getByRole('region', { name: '需要人工审批', exact: true });
   await group.waitFor();
   await until(
@@ -612,7 +697,7 @@ async function assertApprovalGroup(cards: Record<(typeof roles)[number], string>
     'both original approvals projected',
   );
   assert.equal(await group.count(), 1);
-  assert.equal(await group.getByText('需要批准', { exact: true }).count(), 1);
+  assert.equal(await group.getByText(heading, { exact: true }).count(), 1);
   assert.equal(await group.getByRole('article').count(), 1);
   assert.equal(await group.getByText('主 Agent', { exact: true }).count(), 0);
   assert.equal(await group.getByRole('button', { name: /详情/ }).count(), 0);
@@ -665,20 +750,22 @@ async function assertApprovalGroup(cards: Record<(typeof roles)[number], string>
     }));
     assert.equal(styles.overflow, 'hidden');
     assert.equal(styles.ellipsis, 'ellipsis');
-    assert.equal(styles.whiteSpace, 'pre');
-    const shellText = await until(
+    assert.equal(styles.whiteSpace, 'nowrap');
+    const path = join(home, `external-${role}.txt`);
+    await until(
       async () => command.textContent(),
-      (value) => !!value?.includes('EFFECT'),
-      'original shell command ready',
+      (value) => value === path,
+      'exact external file target visible',
     );
+    const original = (await state()).selection!.interactions.find((row) => row.id === cards[role]);
+    assert.ok(original?.request);
+    const request = original.request as { input: { path: string; content: string } };
+    assert.equal(request.input.path, path);
+    assert.equal(request.input.content, livePermissionExpected[role].effect);
     await command.hover();
     const tooltip = page!.locator('.approval-command-tooltip');
     await tooltip.waitFor();
-    await until(
-      async () => tooltip.locator('code').textContent(),
-      (value) => value === shellText,
-      'complete original shell command',
-    );
+    assert.deepEqual(JSON.parse((await tooltip.locator('code').textContent())!), original.request);
     await draft.hover();
   }
   await next();
@@ -708,7 +795,7 @@ async function openChild(carrierId: string, final = false) {
       .locator(`li[data-execution-id="${carrierId}"]`)
       .getByText('等待你的批准', { exact: true })
       .waitFor();
-    await detail.getByText('正在等待', { exact: true }).first().waitFor();
+    await detail.getByText('等待审批', { exact: true }).waitFor();
     const current = actors(await facts()).child;
     assert.equal(current.carrierId, carrierId);
     assert.ok(current.cards.some((card) => card.state === 'pending' && card.answer === null));
@@ -738,9 +825,9 @@ function sameActors(value: LivePermissionFacts, original: ReturnType<typeof acto
   return current;
 }
 
-try {
-  app = await _electron.launch({
-    executablePath: join(candidate, 'electron/Electron.app/Contents/MacOS/Electron'),
+function launchElectron() {
+  return _electron.launch({
+    executablePath: electron,
     args: [join(candidate, 'app'), `--user-data-dir=${join(home, 'electron-data')}`],
     cwd: home,
     env: {
@@ -749,8 +836,39 @@ try {
       LANG: 'C.UTF-8',
       ...loopbackModelEnvironment(new URL(control!)),
     },
+    chromiumSandbox: true,
     timeout: 20000,
   });
+}
+async function sessionWindow(name: string) {
+  const window = await until(
+    async () => {
+      for (const window of app!.windows()) {
+        try {
+          page = window;
+          if (
+            await window
+              .getByRole('button', { name, exact: true })
+              .and(window.locator('button.session-row'))
+              .count()
+          )
+            return window;
+        } catch {
+          /* A transient startup window may have closed. */
+        }
+      }
+      return undefined;
+    },
+    (value) => !!value,
+    'ordinary main window and seeded session ready',
+  );
+  assert.ok(window);
+  window.setDefaultTimeout(20000);
+  return window;
+}
+
+try {
+  app = await launchElectron();
   // Passive Main-only fixture. Requests, responses, policy and SDK state are untouched.
   await app.evaluate(() => {
     const global = globalThis as typeof globalThis & { livePermissionNetwork?: MainNetwork };
@@ -774,29 +892,7 @@ try {
     };
     globalThis.fetch = Object.assign(observeFetch, network.original);
   });
-  page = await until(
-    async () => {
-      for (const candidate of app!.windows()) {
-        try {
-          page = candidate;
-          if (
-            await candidate
-              .getByRole('button', { name: 'Live permissions', exact: true })
-              .and(candidate.locator('button.session-row'))
-              .count()
-          )
-            return candidate;
-        } catch {
-          /* A transient startup window may have closed. */
-        }
-      }
-      return undefined;
-    },
-    (value) => !!value,
-    'ordinary main window and seeded session ready',
-  );
-  assert.ok(page);
-  page.setDefaultTimeout(20000);
+  page = await sessionWindow('Live permissions');
   stage = 'trust';
   await page
     .getByRole('button', { name: 'Live permissions', exact: true })
@@ -884,7 +980,7 @@ try {
     assert.equal(actor.effectExists, false);
   }
   await visibleMode('full');
-  rememberOwnedProcesses();
+  const warmServicePid = rememberOwnedProcesses();
   await screenshot('01-full-held');
 
   stage = 'tighten_held';
@@ -963,7 +1059,7 @@ try {
     (value) => value.permissions === 1 && value.draft === 1,
     'pending root approval keeps composer and permission controls visible',
   );
-  await assertApprovalGroup(initialCards);
+  await assertApprovalGroup(initialCards, '需要批准');
   await screenshot('03-root-accept-pending');
   await openChild(original.child.carrierId!);
   await screenshot('04-child-accept-pending');
@@ -1001,7 +1097,7 @@ try {
     autoCards[role] = card.id;
     assert.equal(card.answer, null);
   }
-  await assertApprovalGroup(autoCards);
+  await assertApprovalGroup(autoCards, '自动审核转人工');
   await screenshot('05-root-auto-pending');
 
   stage = 'independent_http_full';
@@ -1073,6 +1169,38 @@ try {
   assert.equal(queueAnswerPosts, 1, 'queue Shell has one explicit independent answer');
   const allJourneyFacts = await facts();
   stage = 'normal_shutdown';
+  const warmOwned = owned.map((row) => row.pid);
+  await close();
+  stage = 'cold_queue_window';
+  app = await launchElectron();
+  page = await sessionWindow('Queue prompts');
+  const coldToasts = await observeQueueToasts();
+  await page
+    .getByRole('button', { name: 'Queue prompts', exact: true })
+    .and(page.locator('button.session-row'))
+    .click();
+  await until(
+    state,
+    ({ selection }) =>
+      selection?.storeId === terminal.storeId &&
+      selection.session.id === 'queue-root' &&
+      !selection.viewLoading &&
+      !selection.permissionUnavailable &&
+      selection.runs.some(
+        (run) => run.id === queueEvidence.originalRunId && run.status === 'completed',
+      ),
+    'cold original queue session ready',
+  );
+  const coldServicePid = rememberOwnedProcesses();
+  assert.notEqual(coldServicePid, warmServicePid);
+  await page.getByText('QUEUE DONE', { exact: true }).waitFor();
+  const coldDraft = page.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+  await coldDraft.waitFor();
+  assert.equal(await coldDraft.inputValue(), '', 'cold queue session keeps an empty draft');
+  assert.equal(await page.locator('[data-queued-prompt]').count(), 0);
+  assert.equal((await facts()).calls, allJourneyFacts.calls, 'cold view performs no model work');
+  await screenshot('12-queue-cold-reopened');
+  assert.deepEqual(await coldToasts(), [], 'cold queue session shows no error Toast');
   await close();
   writeFileSync(
     join(evidence, 'report.json'),
@@ -1099,11 +1227,14 @@ try {
         reviews: terminal.reviews,
         answerPosts: terminal.answerPosts,
         queueWindowVerified: true,
+        queueColdWindowVerified: true,
         queueAnswerPosts,
         queueEvidence,
+        warmServicePid,
+        coldServicePid,
         normalShutdown,
         electronExitCode,
-        ownedDescendantPids: owned.map((row) => row.pid),
+        ownedDescendantPids: [...warmOwned, ...owned.map((row) => row.pid)],
         checkpoints,
         checks: {
           productionDiagnosticsClosed: true,

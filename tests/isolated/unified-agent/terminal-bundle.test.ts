@@ -43,6 +43,7 @@ async function execute(
   cwd: string,
   home: string,
   gracefulProbe?: { evidencePath: string; deadlines?: readonly [number, number, number] },
+  electron = false,
 ) {
   const child = Bun.spawn(argv, {
     cwd,
@@ -53,6 +54,7 @@ async function execute(
       // The owned loopback fixture must not consult an unrelated OS SOCKS proxy.
       HTTP_PROXY: 'http://127.0.0.1:9',
       NO_PROXY: '*',
+      ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     },
     stdin: 'ignore',
     stdout: 'pipe',
@@ -198,6 +200,7 @@ test('sealed terminal bundle remains independent after archive relocation and te
     const {
       buildTerminalBundle,
       installTerminalBundle,
+      installedElectronDist,
       rollbackTerminalBundle,
       uninstallTerminalBundle,
     } = await import('../../../scripts/release/terminal-bundle');
@@ -210,6 +213,7 @@ test('sealed terminal bundle remains independent after archive relocation and te
           destination: output,
           repositoryRoot,
           bunExecutable: process.execPath,
+          electronDist: installedElectronDist(repositoryRoot),
         });
     expect(built.root).toBe(reuse ? realpathSync(reuse) : output);
     expect(built.candidateId).toBeTruthy();
@@ -247,8 +251,15 @@ test('sealed terminal bundle remains independent after archive relocation and te
     const candidate = installed.releaseRoot;
     verifyLocalLinks(candidate);
     const runtime = join(candidate, built.manifest.entries.runtime);
-    expect((await execute([runtime, '--version'], home, home)).stdout.trim()).toBe(
-      built.manifest.bunVersion,
+    const electron = built.manifest.electronRuntime;
+    if (process.platform !== 'win32') expect(electron).toBeDefined();
+    const executeRuntime = (
+      args: string[],
+      cwd: string,
+      gracefulProbe?: { evidencePath: string },
+    ) => execute([runtime, ...args], cwd, home, gracefulProbe, Boolean(electron));
+    expect((await executeRuntime(['--version'], home)).stdout.trim()).toBe(
+      electron ? `v${electron.nodeVersion}` : built.manifest.bunVersion!,
     );
     for (const asset of [
       'storage/worker/main.js',
@@ -333,6 +344,7 @@ test('sealed terminal bundle remains independent after archive relocation and te
         worktreeProbe,
         `
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {existsSync,mkdirSync,readFileSync,realpathSync,renameSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -355,8 +367,8 @@ try{
 const configuration=await createShellConfiguration({workspaceRoot:workspace,toolIds:['git.worktree'],worktreeHost:{async readRegisteredWorkspaceRoots(){const {storeId}=await store.getMetadata();const page=await store.listWorkspaceDirectory({expectedStoreId:storeId,limit:200});assert.equal(page.nextAfterSeq,null);const roots=[];for(const item of page.items){const current=await store.getWorkspace(item.workspace.id);assert.equal(current.rootUri,item.workspace.rootUri);roots.push(realpathSync(fileURLToPath(current.rootUri)));}return {originStoreId:page.storeId,complete:true,roots,snapshotCursor:page.snapshotCursor};}},options:{platform:process.platform,configurationId:'installed-worktree',env:{PATH:'/usr/bin:/bin',HOME:${JSON.stringify(home)}},bunExecutable:process.execPath,shellExecutable:'/bin/sh',supervisorPath:${JSON.stringify(join(candidate, 'node_modules/@kite-ai/agent/platform/process/shell-supervisor.js'))},host:{controlBase:join(base,'control'),protectedRoots:[join(base,'control'),join(base,'data')],readonlyAssets:[${JSON.stringify(candidate)}],runtimeReadOnlyRoots:[${JSON.stringify(dirname(runtime))}]}}});
 assert.equal(configuration.snapshot.available,true);
 store=await openSqliteStore({dataRoot:join(base,'data'),profile:'probe'});
-const target=join(base,'created'),permissionsInput={filesystem:'full_access',network:'none'};
-const intents=[{action:'list'},{action:'create',key:'installed-create',path:target,newBranch:'installed-branch',permissions:permissionsInput},{action:'remove',key:'installed-remove',path:target,permissions:permissionsInput}];
+const target=join(base,'created');
+const intents=[{action:'list'},{action:'create',path:target,new_branch:'installed-branch',filesystem:'full_access'},{action:'remove',path:target,filesystem:'full_access'}];
 const model=createFixedModel(intents.flatMap(input=>[[{type:'tool_call',id:input.action,name:'git_worktree',arguments:JSON.stringify(input)},{type:'finish',reason:'tool_calls',usage:{inputTokens:1,outputTokens:1}}],[{type:'finish',reason:'stop',usage:{inputTokens:1,outputTokens:1}}]]));
 const permissions=createPermissionPolicy({readPolicy:()=>({mode:'full',workspaceTrust:true,revision:'installed-probe',allowed:[{kind:'model',definitionId:'fixed',definitionVersion:'1'},{kind:'tool',definitionId:'git.worktree',definitionVersion:'1'},{kind:'job',definitionId:'shell.command',definitionVersion:'1'}]}),describeCapability:async(request)=>({kind:request.kind,definitionId:request.definitionId,definitionVersion:request.definitionVersion,revision:'installed-probe',hardAllowed:true,...builtinCapability('builtin.shell',request.definitionId,request.kind,'builtin.planning',request.definitionVersion),...await configuration.describeRequest(request)})});
 agent=createRuntime({store,model,modelId:'fixed',permissions,extensions:configuration.extensions,toolIds:['git.worktree']});
@@ -379,21 +391,23 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
  assert.equal(existsSync(target),false);
  assert.equal((await store.listExecutions('s')).filter(e=>e.definitionId==='shell.command').length,5);
  const git=configuration.snapshot.assets.gitWorktree.configuration.git.path;
- assert.equal(Bun.spawnSync([git,'show-ref','--verify','--quiet','refs/heads/installed-branch'],{cwd:workspace,env:${JSON.stringify({ PATH: '/usr/bin:/bin', HOME: gitHome, XDG_CONFIG_HOME: gitHome, LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: emptyConfig, GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: '0' })}}).exitCode,0);
+ assert.equal(spawnSync(git,['show-ref','--verify','--quiet','refs/heads/installed-branch'],{cwd:workspace,env:${JSON.stringify({ PATH: '/usr/bin:/bin', HOME: gitHome, XDG_CONFIG_HOME: gitHome, LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_SYSTEM: emptyConfig, GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: '0' })}}).status,0);
  facts.outcome='succeeded';await checkpoint('actions_completed');
  console.log('INSTALLED_WORKTREE_JOB_OK');
 }catch(error){facts.failure=error instanceof Error?error.message:String(error);facts.outcome='outcome_unknown';save();throw error;}finally{await close();}
 `,
       );
-      const worktreeResult = await execute(
+      const worktreeResult = await executeRuntime(
         [
-          runtime,
-          '--no-env-file',
-          `--config=${join(candidate, 'node_modules/@kite-ai/agent/tools/git-worktree/empty-bunfig.toml')}`,
+          ...(!electron
+            ? [
+                '--no-env-file',
+                `--config=${join(candidate, 'node_modules/@kite-ai/agent/tools/git-worktree/empty-bunfig.toml')}`,
+              ]
+            : []),
           worktreeProbe,
         ],
         workspace,
-        home,
         { evidencePath: probeEvidence },
       );
       writeFileSync(join(worktreeRoot, 'probe-stdout.log'), worktreeResult.stdout);
@@ -423,7 +437,7 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
       setup,
       `import {selectProfile} from ${JSON.stringify(join(candidate, 'node_modules/@kite-ai/agent/profile.js'))};import {mkdirSync} from 'node:fs';const p=selectProfile({dataRoot:${JSON.stringify(dataRoot)},profile:'default'});mkdirSync(p.profilePath,{recursive:true,mode:0o700});console.log(JSON.stringify(p));`,
     );
-    const setupResult = await execute([runtime, setup], workspace, home);
+    const setupResult = await executeRuntime([setup], workspace);
     expect(setupResult.code).toBe(0);
     const profile = JSON.parse(setupResult.stdout) as { profilePath: string; databasePath: string };
     let providerCalls = 0,
@@ -485,10 +499,25 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
         }),
         { mode: 0o600 },
       );
+      const started = await execute(
+        [cli, 'server', 'start', '--server', socket, '--workspace', workspace],
+        workspace,
+        home,
+      );
+      if (started.code) console.error(started.stdout, started.stderr);
+      expect(started.code).toBe(0);
+      daemonStarted = true;
+      const identity = JSON.parse(started.stdout) as { instanceId: string; state: string };
+      expect(identity.state).toBe('accepting');
+      const status = await execute([cli, 'server', 'status', '--server', socket], workspace, home);
+      expect(status.code).toBe(0);
+      expect(JSON.parse(status.stdout).instanceId).toBe(identity.instanceId);
       const task = await execute(
         [
           cli,
           'run',
+          '--server',
+          socket,
           '--thread',
           'bundle-session',
           '--task',
@@ -509,9 +538,28 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
       const read = join(home, 'read.mjs');
       writeFileSync(
         read,
-        `import {openSqliteStore} from ${JSON.stringify(join(candidate, 'node_modules/@kite-ai/agent/sqlite.js'))};const s=await openSqliteStore({dataRoot:${JSON.stringify(dataRoot)},profile:'default',mode:'readonly'});try{const session=await s.getSession('bundle-session');const messages=await s.listMessages('bundle-session');const executions=await s.listExecutions('bundle-session');const titleModel=executions.find(e=>e.kind==='model'&&e.runId===null);const titleCommand=titleModel?await s.getCommand(titleModel.originCommandId):null;const view=await s.getView('bundle-session');const sessions=await s.listSessions({limit:100});console.log(JSON.stringify({session,messages,executions,titleCommand,view,sessions}));}finally{await s.close();}`,
+        `import {setTimeout as delay} from 'node:timers/promises';
+import {openSqliteStore} from ${JSON.stringify(join(candidate, 'node_modules/@kite-ai/agent/sqlite.js'))};
+const store=await openSqliteStore({dataRoot:${JSON.stringify(dataRoot)},profile:'default',mode:'readonly'});
+try {
+  const id='bundle-session', deadline=Date.now()+5000;
+  let executions;
+  // The background title publishes only after its original Run finishes.
+  for (;;) {
+    executions=await store.listExecutions(id);
+    if(executions.some(e=>e.definitionId==='builtin.session-title/generate'&&e.status==='succeeded'))break;
+    if(Date.now()>=deadline)throw Error('installed_terminal_title_unconfirmed');
+    await delay(20);
+  }
+  const titleModel=executions.find(e=>e.kind==='model'&&e.runId===null);
+  console.log(JSON.stringify({
+    session:await store.getSession(id),messages:await store.listMessages(id),executions,
+    titleCommand:titleModel?await store.getCommand(titleModel.originCommandId):null,
+    view:await store.getView(id),sessions:await store.listSessions({limit:100}),
+  }));
+} finally { await store.close(); }`,
       );
-      const history = await execute([runtime, read], workspace, home);
+      const history = await executeRuntime([read], workspace);
       expect(history.code).toBe(0);
       expect(history.stdout).toContain('SEALED BUNDLE MODEL BODY');
       const saved = JSON.parse(history.stdout) as {
@@ -592,19 +640,6 @@ assert.equal(facts.cancellationRequested,null,'cancelled before admission');
       expect(JSON.stringify(saved.messages)).not.toContain('Bundle run');
       expect(providerCalls).toBe(1);
       expect(titleCalls).toBe(1);
-      const started = await execute(
-        [cli, 'server', 'start', '--server', socket, '--workspace', workspace],
-        workspace,
-        home,
-      );
-      if (started.code) console.error(started.stdout, started.stderr);
-      expect(started.code).toBe(0);
-      daemonStarted = true;
-      const identity = JSON.parse(started.stdout) as { instanceId: string; state: string };
-      expect(identity.state).toBe('accepting');
-      const status = await execute([cli, 'server', 'status', '--server', socket], workspace, home);
-      expect(status.code).toBe(0);
-      expect(JSON.parse(status.stdout).instanceId).toBe(identity.instanceId);
       const program = `import os,pty,subprocess,select,time,signal,re,fcntl,termios,struct
 master,slave=pty.openpty();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',24,80,0,0));p=subprocess.Popen([${JSON.stringify(tui)},'--thread','bundle-session','--workspace',${JSON.stringify(workspace)},'--server',${JSON.stringify(socket)}],env={'PATH':'/usr/bin:/bin','HOME':${JSON.stringify(home)},'LANG':'C.UTF-8','TERM':'xterm-256color'},stdin=slave,stdout=slave,stderr=slave,start_new_session=True);os.close(slave);buffer=b''
 try:
@@ -680,17 +715,9 @@ finally:
       refusesUninstall();
       expect(
         (
-          await execute(
-            [
-              runtime,
-              join(candidate, built.manifest.entries.cli),
-              'server',
-              'stop',
-              '--server',
-              socket,
-            ],
+          await executeRuntime(
+            [join(candidate, built.manifest.entries.cli), 'server', 'stop', '--server', socket],
             workspace,
-            home,
           )
         ).code,
       ).toBe(0);
@@ -742,18 +769,17 @@ finally:
           entrypoints: [
             join(repositoryRoot, 'tests/fixtures/unified-agent/terminal-bundle-store.ts'),
           ],
-          target: 'bun',
+          target: 'node',
           packages: 'external',
           outdir: readerRoot,
-          naming: 'read.js',
+          naming: 'read.mjs',
         });
         expect(reader.success).toBe(true);
         symlinkSync(join(candidate, 'node_modules'), join(readerRoot, 'node_modules'), 'dir');
         const inspect = async (mode: 'prepare' | 'cold') => {
-          const value = await execute(
-            [runtime, join(readerRoot, 'read.js'), mode, dataRoot, workspace],
+          const value = await executeRuntime(
+            [join(readerRoot, 'read.mjs'), mode, dataRoot, workspace],
             workspace,
-            home,
           );
           if (value.code) console.error(value.stdout, value.stderr);
           expect(value.code).toBe(0);

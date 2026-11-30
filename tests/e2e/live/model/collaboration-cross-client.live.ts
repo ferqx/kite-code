@@ -106,7 +106,7 @@ export async function runLiveCrossClient(options: CrossClientOptions) {
   let reservation: Awaited<ReturnType<typeof reserveDaemonEndpoint>> | undefined;
   let locks: ReturnType<typeof createWorkspaceSerialLocks> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
-  let web: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let web: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let browser: BrowserHandle | undefined;
   let page: BrowserPage | undefined;
   let terminal: TuiPTY | undefined;
@@ -633,7 +633,7 @@ export async function runLiveCrossClient(options: CrossClientOptions) {
     if (!built.success || built.outputs.length !== 1 || !output)
       throw new Boundary('branch_not_hit', 'actual_web_bundle_unavailable');
     const assets = await createTrustedAssets(await output.text());
-    web = startDevelopmentWeb({ admittedClient: client, assets: assets.assets });
+    web = await startDevelopmentWeb({ admittedClient: client, assets: assets.assets });
     const require = createRequire(join(repository, 'apps/desktop/package.json'));
     const { chromium } = require('playwright') as BrowserAPI;
     const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';

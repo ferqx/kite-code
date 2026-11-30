@@ -30,6 +30,7 @@ import {
   nativeBrowserChannel,
   nativeBrowserEventChannel,
 } from '../../src/native-browser-bridge';
+import { browserModelResult } from '../agent-browser.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 import { FakePlainView } from '../native-plain-view.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
@@ -170,6 +171,7 @@ class FakeContents extends EventEmitter {
         };
       }
       if (method === 'Page.navigate') await this.loadURL(String(params.url));
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { url: this.url } } };
       if (method === 'Input.dispatchMouseEvent') {
         this.inputEvents.push({ ...params });
         if (params.type === 'mouseReleased') {
@@ -362,6 +364,10 @@ mock.module('@kite-ai/agent/browser', () => ({
       completion,
       async request(input: Record<string, Json>) {
         nativeActions.push(String(input.action));
+        if (input.action === 'url') {
+          const current = await cdp('Page.getFrameTree');
+          return { success: true, data: { url: current.frameTree.frame.url } };
+        }
         if (input.action === 'navigate') await cdp('Page.navigate', { url: input.url });
         if (input.action === 'click') {
           await cdp('Input.dispatchMouseEvent', {
@@ -447,7 +453,7 @@ for (const mode of [
       url: 'http://localhost/',
       pretendToBeVisual: true,
     });
-    const restore = prepareDesktopDom(dom);
+    const restore = prepareDesktopDom(dom, { browserPanelIntersects: true });
     Object.assign(globalThis, {
       window: dom.window,
       document: dom.window.document,
@@ -641,6 +647,7 @@ for (const mode of [
     let runtime!: AgentRuntime;
     const controller = actualBrowser.createBrowserController({
       sharedPage: true,
+      runtime: () => runtime,
       captureIntervalMs: 60000,
       createTransport: (context, binding) =>
         createDesktopBrowserTransport(
@@ -702,53 +709,34 @@ for (const mode of [
         const turn = ++phaseTurn;
         let name = '',
           args: Json = {};
-        const view = () => controller.view('a')!;
+        const callId = (n: number) => `call-${modelPhase}-${n}`;
         if (turn === 1) {
           name = 'browser_open';
-          args = {
-            key: modelPhase === 0 ? 'same-page' : 'new-run-page',
-            url: 'http://localhost/fixture',
-          };
+          args = { url: 'http://localhost/fixture' };
         }
-        if (modelPhase === 0 && turn === 2) {
+        if (turn === 2) {
+          name = 'browser_snapshot';
+          args = { page_ref: browserModelResult(request, callId(1)).page_ref };
+        }
+        if (modelPhase === 0 && turn === 3) {
           await askGate;
           options.signal.throwIfAborted();
           name = 'independent_work';
         }
-        if (modelPhase === 0 && turn === 3) {
-          name = 'browser_close';
-          args = {
-            key: 'release-before-final',
-            browser_id: view().browserId,
-            generation: view().generation,
-          };
-        }
-        if (modelPhase === 1 && turn === 2) {
-          name = 'browser_snapshot';
-          args = { key: 'fresh-in-new-run', browser_id: view().browserId };
-        }
         if (modelPhase === 1 && turn === 3) {
           name = 'browser_click';
-          args = {
-            key: 'one-click-new-run',
-            browser_id: view().browserId,
-            generation: view().generation,
-            seq: view().seq,
-            ref: '@e1',
-          };
+          const element = browserModelResult(request, callId(2)).element_refs?.[0];
+          if (!element) throw Error('missing_fresh_browser_element');
+          args = { element_ref: element.element_ref };
         }
-        if (modelPhase === 1 && turn === 4) {
+        if (turn === 4) {
           name = 'browser_close';
-          args = {
-            key: 'release-new-run',
-            browser_id: view().browserId,
-            generation: view().generation,
-          };
+          args = { page_ref: browserModelResult(request, callId(2)).page_ref };
         }
         yield* createFixedModel([
           name
             ? [
-                { type: 'tool_call', id: `call-${turn}`, name, arguments: JSON.stringify(args) },
+                { type: 'tool_call', id: callId(turn), name, arguments: JSON.stringify(args) },
                 { ...finish, reason: 'tool_calls' },
               ]
             : [{ type: 'text_delta', text: 'ROOT_ASYNC_DONE' }, finish],
@@ -1069,17 +1057,20 @@ for (const mode of [
             'Use the granted page; ask human; continue unrelated work; reobserve before one click.',
         },
       });
-      await until(() => requests.length === 2 && controller.view('a')?.state === 'agent');
+      await until(() => requests.length === 3 && controller.view('a')?.state === 'agent');
       await flush(() => control.publish());
       await until(() => !!button('浏览器控制'));
       await until(() => !!button('指向注释'));
       const beforeNotes = calls.filter((call) => call.method === 'extensions.open').length;
+      const beforeCapture = captureProofs.length;
       await flush(() => button('指向注释')!.click());
       expect(
         dom.window.document.querySelector('.native-browser-annotations')?.parentElement?.className,
       ).toBe('native-browser-surface');
       await until(
-        () => !!dom.window.document.querySelector('section[aria-label="冻结快照注释"] img'),
+        () =>
+          captureProofs.length > beforeCapture &&
+          !!dom.window.document.querySelector('section[aria-label="冻结快照注释"] img'),
       );
       const captured = controller.view('a')!.frame!;
       expect(captureProofs.at(-1)).toMatchObject({
@@ -1094,7 +1085,7 @@ for (const mode of [
       expect(posted.map((request) => request.actionId)).toEqual(['browser.capture']);
       const originalBrowser = controller.view('a')!;
       allowAsk();
-      await until(() => unrelated && requests.length === 2);
+      await until(() => unrelated && requests.length === 3);
       await flush(() => control.publish());
       const openReadyMenu = async () => {
         const end = Date.now() + 5000;
@@ -1179,6 +1170,15 @@ for (const mode of [
       expect((await runtime.getRun(initialJob.runId!))?.status).toBe(
         mode === 'cancel-late' ? 'cancelled' : 'completed',
       );
+      const close = (await store.listExecutions('a')).find(
+        (row) => row.definitionId === 'browser.close' && row.runId === initialJob.runId,
+      );
+      if (mode === 'pre-post-immediate-switch-to-b') expect(close?.status).toBe('succeeded');
+      else if (mode !== 'cancel-late')
+        expect(close?.result).toMatchObject({
+          outcome: 'failed',
+          content: 'browser_stale_or_foreign_target',
+        });
       await until(() => host.state(pageId)?.browserId === undefined);
       expect(host.state(pageId)?.phase).toBe('human');
       expect(daemonCreated).toBe(1);
@@ -1214,6 +1214,7 @@ for (const mode of [
         expect(nativeActions.filter((action) => action === 'click')).toHaveLength(oldClicks);
         // A separate human message creates a new Run and a fresh lease on the same page.
         await browserRequest({ action: 'grant', id: pageId });
+        const beforeFreshRun = nativeActions.length;
         modelPhase = 1;
         phaseTurn = 0;
         const next = await runtime.submitCommand({
@@ -1242,8 +1243,10 @@ for (const mode of [
         expect(
           page.webContents.inputEvents.filter((event) => event.type === 'mousePressed'),
         ).toHaveLength(1);
-        expect(nativeActions.filter((action) => action === 'snapshot')).toHaveLength(1);
-        expect(nativeActions.indexOf('snapshot')).toBeLessThan(nativeActions.indexOf('click'));
+        const freshActions = nativeActions.slice(beforeFreshRun);
+        expect(freshActions.filter((action) => action === 'snapshot')).toHaveLength(1);
+        expect(freshActions.indexOf('snapshot')).toBeLessThan(freshActions.indexOf('click'));
+        expect(freshActions).not.toContain('navigate');
         expect(host.state(pageId)?.incarnation).toBe(originalIncarnation);
         expect(host.state(pageId)?.phase).toBe('human');
         expect(host.state(pageId)?.browserId).toBeUndefined();
@@ -1272,6 +1275,15 @@ for (const mode of [
             commandId: request.commandId,
           })),
           humanControl: controller.view('a')?.state,
+          page: host.state(pageId),
+          executions: (await store.listExecutions('a')).map((row) => ({
+            definitionId: row.definitionId,
+            status: row.status,
+            result:
+              row.result && typeof row.result === 'object' && 'content' in row.result
+                ? row.result.content
+                : undefined,
+          })),
           calls: calls.map((call) => call.method),
           last: control.requests.slice(-4).map((call) => call.method),
           views: views.map((view) => ({ url: view.webContents.url, visible: view.visible })),

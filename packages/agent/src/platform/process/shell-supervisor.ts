@@ -6,6 +6,7 @@ import {
   removeRuntimeTemp,
   verifyLaunchIdentities,
 } from '../../jobs/launch-identity';
+import { isolatedNodeRuntimeArgument } from '../runtime';
 import {
   connectLaunchdControl,
   LaunchdStartupCancelled,
@@ -32,10 +33,11 @@ interface Request {
   controlBase?: string;
 }
 const MAX_FRAME = 1024 * 1024;
-const trustedWorkerRuntime =
-  process.execArgv.length === 2 &&
-  process.execArgv[0] === '--no-env-file' &&
-  process.execArgv[1]?.startsWith('--config=/');
+const trustedWorkerRuntime = process.versions.electron
+  ? process.execArgv.length === 1 && process.execArgv[0] === isolatedNodeRuntimeArgument
+  : process.execArgv.length === 2 &&
+    process.execArgv[0] === '--no-env-file' &&
+    process.execArgv[1]?.startsWith('--config=/');
 const launchdOwned = process.argv[2] === '--launchd-owned';
 const coalition = launchdOwned ? claimDarwinOwnedCoalition() : undefined;
 const launchdControl = launchdOwned ? await connectLaunchdControl(process.argv[3]!) : undefined;

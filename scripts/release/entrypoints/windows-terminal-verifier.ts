@@ -25,17 +25,17 @@ import {
 import { acquireArtifactAccess } from '../../../packages/agent/src/artifact-access';
 import { acquireFileLock } from '../../../packages/agent/src/platform/locks';
 import { windowsInstallationCoordination } from '../../../packages/agent/src/platform/windows-installation-coordination';
+import { windowsNodeTerminalVerifier } from '../../../packages/agent/src/platform/windows-native-frontdoors';
+import {
+  spawnWindowsVerifierChild,
+  verifyWindowsNodeBootstrap,
+  windowsVerifierChildEnvironment,
+  windowsVerifierEnvironment,
+} from './windows-verifier-process';
 
 type Resource = { release(): void };
 type FileResource = Resource & { verify(): void };
 const retained = new Set<object>();
-const environmentKeys = [
-  'NODE_PATH',
-  'NODE_OPTIONS',
-  'BUN_OPTIONS',
-  'BUN_BE_BUN',
-  'ELECTRON_RUN_AS_NODE',
-];
 const unknownCodes = new Set([
   'windows_path_security_denied',
   'windows_path_security_close_failed',
@@ -76,20 +76,20 @@ export async function runWindowsTerminalVerifier(
 ): Promise<number> {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('terminal_windows_frontdoor_unsupported');
+  const electron = windowsVerifierEnvironment();
   if (
     !['cli', 'tui'].includes(kind) ||
-    realpathSync(process.execPath) !== join(prefix, 'bin', 'terminal-verifier.exe') ||
+    (!electron &&
+      realpathSync(process.execPath) !== join(prefix, 'bin', 'terminal-verifier.exe')) ||
     argv.some(
       (arg) => arg.startsWith('--kite-native-candidate') || arg.startsWith('--kite-native-handoff'),
     )
   )
     throw Error('terminal_windows_frontdoor_invalid');
-  for (const key of environmentKeys)
-    if (process.env[key] !== undefined) throw Error('terminal_windows_frontdoor_environment');
   const files: FileResource[] = [],
     uses: Resource[] = [],
     selections: Resource[] = [];
-  let child: ReturnType<typeof Bun.spawn> | undefined,
+  let child: ReturnType<typeof spawnWindowsVerifierChild> | undefined,
     result = 1,
     failure: unknown;
   const owner = {
@@ -119,6 +119,12 @@ export async function runWindowsTerminalVerifier(
   try {
     const initial = select(prefix);
     const marker = readWindowsTerminalInstallation(prefix);
+    if (
+      electron !== marker.bootstrap.files.some(({ name }) => name === windowsNodeTerminalVerifier)
+    )
+      throw Error('terminal_windows_frontdoor_invalid');
+    if (electron)
+      verifyWindowsNodeBootstrap(prefix, marker.bootstrap.candidateId, windowsNodeTerminalVerifier);
     const frontdoor = retainWindowsTerminalFrontdoor(marker);
     files.push(frontdoor);
     const id = readManagedCLIActive(prefix),
@@ -129,8 +135,11 @@ export async function runWindowsTerminalVerifier(
     const bundle = verifyTerminalRuntimeBundle(root, undefined, terminalFiles);
     if (bundle.digest !== id || readManagedCLIActive(prefix) !== id)
       throw Error('terminal_windows_selection_changed');
+    if (electron !== Boolean(bundle.manifest.electronRuntime))
+      throw Error('terminal_windows_frontdoor_invalid');
     const registration = readCLIRegistration(prefix);
     let command: string[];
+    let nodeChild = false;
     if (registration) {
       // The first read is only a selector. Reacquire both selection regions in the installer's fixed order.
       initial.release();
@@ -161,6 +170,8 @@ export async function runWindowsTerminalVerifier(
         outer: outerFiles,
         terminal: innerFiles,
       });
+      if (electron !== Boolean(nativeBundle.terminal.manifest.electronRuntime))
+        throw Error('cli_registration_runtime_incompatible');
       if (
         nativeBundle.digest !== registration.candidateId ||
         !sameCLIRegistration(registration, readCLIRegistration(prefix)) ||
@@ -178,9 +189,10 @@ export async function runWindowsTerminalVerifier(
     } else {
       if (readCLIRegistration(prefix) !== undefined)
         throw Error('terminal_windows_selection_changed');
+      nodeChild = Boolean(bundle.manifest.electronRuntime);
       command = [
         join(root, bundle.manifest.entries.runtime),
-        ...windowsTerminalRuntimeArguments(root),
+        ...(nodeChild ? ['--no-global-search-paths'] : windowsTerminalRuntimeArguments(root)),
         join(root, `entrypoints/standard-${kind}.js`),
         ...argv,
       ];
@@ -190,16 +202,8 @@ export async function runWindowsTerminalVerifier(
       selections.at(-1)!.release();
       selections.pop();
     }
-    const env = { ...process.env };
-    for (const key of environmentKeys) delete env[key];
     process.on('SIGINT', ignoreInterrupt);
-    child = Bun.spawn(command, {
-      cwd: process.cwd(),
-      env,
-      stdin: 'inherit',
-      stdout: 'inherit',
-      stderr: 'inherit',
-    });
+    child = spawnWindowsVerifierChild(command, windowsVerifierChildEnvironment(nodeChild));
     result = await child.exited;
   } catch (error) {
     failure = error;

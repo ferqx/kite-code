@@ -201,6 +201,9 @@ try {
     const probe = global.reasoningRenderProbe;
     let last = '';
     let originalTimer: HTMLElement | undefined;
+    let runningTurn: Element | null | undefined;
+    let summaryOffset: number | undefined;
+    let staticSummaryPromoted = false;
     let lastElapsed = 0;
     let details: ProtectedDetails | undefined;
     probe.protect = (reasoning, tool, toolBody) => {
@@ -292,8 +295,44 @@ try {
       const timerText = timer?.innerText.replace(/\s+/g, ' ').trim() ?? '';
       if (timers.length > 1) probe.violations.push(`${kind}:${probe.phase}:duplicate_timer`);
       if (timer) {
-        originalTimer ??= timer;
-        if (timer !== originalTimer) probe.violations.push(`${kind}:${probe.phase}:replaced_timer`);
+        const turn = timer.closest('.agent-turn');
+        const summary = timer.closest('.agent-turn-summary');
+        if (!originalTimer) {
+          originalTimer = timer;
+          runningTurn = turn;
+          if (turn && summary)
+            summaryOffset = summary.getBoundingClientRect().top - turn.getBoundingClientRect().top;
+        }
+        if (timer !== originalTimer) {
+          // The first process content turns the static summary into its disclosure button.
+          if (
+            !staticSummaryPromoted &&
+            !originalTimer.isConnected &&
+            originalTimer.parentElement?.matches('.agent-turn-summary-static') &&
+            summary instanceof HTMLButtonElement &&
+            turn === runningTurn
+          ) {
+            staticSummaryPromoted = true;
+            originalTimer = timer;
+          } else probe.violations.push(`${kind}:${probe.phase}:replaced_timer`);
+        }
+        if (
+          !turn ||
+          turn !== runningTurn ||
+          !summary ||
+          (summary !== turn.firstElementChild && summary.parentElement !== turn.firstElementChild)
+        )
+          probe.violations.push(`${kind}:${probe.phase}:timer_left_original_turn_start`);
+        if (
+          kind === 'frame' &&
+          turn &&
+          summary &&
+          summaryOffset !== undefined &&
+          Math.abs(
+            summary.getBoundingClientRect().top - turn.getBoundingClientRect().top - summaryOffset,
+          ) > 1
+        )
+          probe.violations.push(`${kind}:${probe.phase}:timer_position_shifted`);
         if (timer.parentElement?.firstElementChild !== timer)
           probe.violations.push(`${kind}:${probe.phase}:timer_moved_from_turn_start`);
         const duration = /^进行中 (?:(\d+) 天 )?(?:(\d+) 小时 )?(?:(\d+) 分 )?(\d+) 秒$/.exec(
@@ -802,8 +841,13 @@ try {
   );
   await until(
     () => traceHeadings.allTextContents(),
-    (labels) => labels.length === 2 && labels[1] === latestReadTitle,
-    'the latest read stays visible when the third Model emits reasoning',
+    (labels) => labels.length === 2 && labels[1] === '思考中',
+    'the original Trace heading reflects the third Model phase',
+  );
+  assert.equal(await activeToolSteps.filter({ hasText: 'read-only.txt' }).count(), 2);
+  assert.equal(
+    await activeToolSteps.last().getByText('read-only.txt', { exact: true }).isVisible(),
+    true,
   );
   await page.waitForTimeout(200);
   const changes = await probe();

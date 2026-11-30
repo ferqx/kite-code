@@ -11,10 +11,10 @@ import {
   readWindowsTerminalInstallation,
   retainWindowsTerminalFrontdoor,
   type WindowsTerminalInstallationMarker,
-  windowsTerminalFrontdoorNames,
+  windowsTerminalBootstrapNames,
 } from '../../apps/cli/host/windows-terminal-installation';
-import { createAssetFileHasher } from '../../apps/service/src/asset-file-hash';
 import {
+  requireElectronRuntime,
   retainWindowsTerminalRuntimeFiles,
   verifyTerminalRuntimeBundle,
 } from '../../apps/service/src/runtime-assets';
@@ -27,7 +27,12 @@ import {
   retainWindowsInstallationRemoval,
   type WindowsInstallationInventoryEntry,
   WindowsInstallationRemovalAcquireUnknownError,
+  windowsInstallationRemovalReader,
 } from '../../packages/agent/src/platform/windows-installation-removal';
+import {
+  windowsBootstrapSelector,
+  windowsNodeTerminalVerifier,
+} from '../../packages/agent/src/platform/windows-native-frontdoors';
 import {
   defaultWindowsPathSecurity,
   privateDirectory,
@@ -178,13 +183,15 @@ function bootstrap(
       root,
       bootstrap: {
         candidateId: bundle.digest,
-        files: windowsTerminalFrontdoorNames.map((name) => {
-          const file = bundle.manifest.files.find(
-            (file) => file.path === `windows-frontdoor/${name}`,
-          );
-          if (file?.mode !== 493) denied('frontdoor_unavailable');
-          return { name, size: file.size, sha256: file.sha256 };
-        }),
+        files: windowsTerminalBootstrapNames(Boolean(bundle.manifest.electronRuntime)).map(
+          (name) => {
+            const file = bundle.manifest.files.find(
+              (file) => file.path === `windows-frontdoor/${name}`,
+            );
+            if (file?.mode !== (name.endsWith('.exe') ? 493 : 420)) denied('frontdoor_unavailable');
+            return { name, size: file.size, sha256: file.sha256 };
+          },
+        ),
       },
     },
     root,
@@ -230,6 +237,7 @@ export function installWindowsTerminalBundle(input: {
 }): InstalledTerminalBundle {
   platform();
   const bundle = verifyTerminalBundle(input.bundleRoot);
+  requireElectronRuntime(bundle.manifest);
   const requested = resolve(input.prefix);
   rejectBundleOutput(bundle.root, requested);
   return underSelection(requested, (owner) => {
@@ -249,6 +257,11 @@ export function installWindowsTerminalBundle(input: {
       publish(owner, join(root, markerName), Buffer.from(JSON.stringify(marker)));
     }
     const old = selection(root);
+    const electron = marker.bootstrap.files.some(
+      ({ name }) => name === windowsNodeTerminalVerifier,
+    );
+    if (electron !== Boolean(bundle.manifest.electronRuntime))
+      denied('install_runtime_change_requires_reinstall');
     privateDirectory(join(root, 'releases'), security);
     const ids = candidates(root);
     if (old) {
@@ -274,6 +287,9 @@ export function installWindowsTerminalBundle(input: {
     if (JSON.stringify(bootstrap(original, root)) !== JSON.stringify(marker))
       denied('bootstrap_changed');
     privateDirectory(join(root, 'bin'), security);
+    const selector = join(root, 'bin', windowsBootstrapSelector);
+    if (electron && !existsSync(selector) && !old)
+      publish(owner, selector, Buffer.from(`${marker.bootstrap.candidateId}\n`));
     for (const file of marker.bootstrap.files) {
       const target = join(root, 'bin', file.name);
       if (!existsSync(target)) {
@@ -304,7 +320,14 @@ export function rollbackWindowsTerminalBundle(prefix: string): InstalledTerminal
     const ids = candidates(root);
     if (!ids.includes(old.current) || !ids.includes(old.previous)) denied('active_invalid');
     const releaseRoot = join(root, 'releases', old.previous);
-    if (verifyTerminalBundle(releaseRoot).digest !== old.previous) denied('candidate_changed');
+    const previous = verifyTerminalBundle(releaseRoot);
+    if (previous.digest !== old.previous) denied('candidate_changed');
+    requireElectronRuntime(previous.manifest);
+    if (
+      Boolean(previous.manifest.electronRuntime) !==
+      marker.bootstrap.files.some(({ name }) => name === windowsNodeTerminalVerifier)
+    )
+      denied('install_runtime_change_requires_reinstall');
     frontdoor.verify();
     coordination.verify();
     publishSelection(owner, root, old.previous, old.current);
@@ -353,17 +376,31 @@ export function uninstallWindowsTerminalBundle(prefix: string): void {
     }
     // Verification uses the same exact DELETE-purpose originals; a second ordinary
     // deny-delete pin would be incompatible with those original Windows handles.
-    const fileHash = createAssetFileHasher();
+    const originals = windowsInstallationRemovalReader(removal, root);
     for (const file of marker.bootstrap.files) {
-      const path = join(root, 'bin', file.name),
-        stat = lstatSync(path);
-      if (!stat.isFile() || stat.size !== file.size || fileHash(path, file.size) !== file.sha256)
+      const original = originals(join(root, 'bin', file.name));
+      if (
+        !original ||
+        original.directory ||
+        original.size !== BigInt(file.size) ||
+        original.sha256() !== file.sha256
+      )
         denied('bootstrap_changed');
     }
-    if (
-      readdirSync(join(root, 'bin')).sort().join(',') !==
-      [...windowsTerminalFrontdoorNames].sort().join(',')
-    )
+    const bin = join(root, 'bin');
+    const names = marker.bootstrap.files.map(({ name }) => name);
+    if (names.includes(windowsNodeTerminalVerifier)) {
+      names.push(windowsBootstrapSelector);
+      const original = originals(join(bin, windowsBootstrapSelector));
+      if (
+        !original ||
+        original.directory ||
+        original.size !== 65n ||
+        original.sha256() !== hash(Buffer.from(`${marker.bootstrap.candidateId}\n`))
+      )
+        denied('bootstrap_changed');
+    }
+    if (readdirSync(bin).sort().join(',') !== names.sort().join(','))
       denied('install_unknown_entry');
     removal.verify();
     coordination.verify();

@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -11,6 +10,11 @@ import {
   CLI_REGISTRATION_FILE,
   readCLIRegistration,
 } from '../../../apps/cli/host/cli-registration';
+import {
+  ptyDeadline,
+  spawnTuiPTY,
+  terminateTuiTree,
+} from '../../../apps/cli/test/fixtures/tui-pty';
 import { buildNativeCandidate } from '../../../apps/desktop/scripts/build-native';
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import {
@@ -19,6 +23,7 @@ import {
 } from '../../../scripts/release/native-install';
 import {
   buildTerminalBundle,
+  installedElectronDist,
   installTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
@@ -50,6 +55,7 @@ test.skipIf(process.platform !== 'darwin')(
     });
     let calls = 0,
       nativeRoot = '',
+      nativeExecutable = '',
       observedNativeCLI = false,
       observedNativeService = false,
       observedNativeTUI = false;
@@ -98,18 +104,16 @@ test.skipIf(process.platform !== 'darwin')(
           .filter((line) => line.includes(nativeRoot));
         observedNativeCLI ||= owned.some(
           (line) =>
-            line.includes('/terminal/runtime/bun') &&
-            line.includes('/terminal/entrypoints/native-cli.js'),
+            line.includes(nativeExecutable) && line.includes('/terminal/entrypoints/native-cli.js'),
         );
         observedNativeService ||= owned.some(
           (line) =>
-            line.includes('/terminal/runtime/bun') &&
+            line.includes(nativeExecutable) &&
             line.includes('/node_modules/@kite-ai/service/main.js'),
         );
         observedNativeTUI ||= owned.some(
           (line) =>
-            line.includes('/terminal/runtime/bun') &&
-            line.includes('/terminal/entrypoints/native-tui.js'),
+            line.includes(nativeExecutable) && line.includes('/terminal/entrypoints/native-tui.js'),
         );
         const frame = (delta: unknown, finish_reason: string | null) =>
           `data: ${JSON.stringify({ id: 'registration', object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -201,10 +205,12 @@ test.skipIf(process.platform !== 'darwin')(
         readFileSync(join(profile.profilePath, 'config.jsonc')),
         { mode: 0o600 },
       );
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-source') });
+      const electronDist = installedElectronDist(repositoryRoot);
+      const terminal = await buildTerminalBundle({
+        destination: join(root, 'terminal-source'),
+        electronDist,
+      });
       phase('terminal_built');
-      const req = createRequire(join(repositoryRoot, 'apps/desktop/package.json'));
-      const electronDist = resolve(dirname(dirname(req('electron') as string)), '../..');
       const native = await buildNativeCandidate({
         terminalRoot: terminal.root,
         electronDist,
@@ -224,6 +230,7 @@ test.skipIf(process.platform !== 'darwin')(
       phase('native_installed');
       nativePrefix = installed.root;
       nativeRoot = installed.releaseRoot;
+      nativeExecutable = join(nativeRoot, native.manifest.entries.electron);
       rmSync(terminal.root, { recursive: true });
       const body = {
         kind: 'run.start',
@@ -280,44 +287,86 @@ test.skipIf(process.platform !== 'darwin')(
       expect(second.stdout).toContain(`${installed.root}/bin/kite`);
       expect(second.stdout).toContain('completed');
       expect(calls).toBe(2);
-      const program = `import os,pty,subprocess,select,time,signal,re,fcntl,termios,struct
-master,slave=pty.openpty();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',24,80,0,0));p=subprocess.Popen([${JSON.stringify(join(standalone.root, 'bin/kite-tui'))},'--thread','s','--workspace',${JSON.stringify(workspace)}],env={'PATH':'/usr/bin:/bin','HOME':${JSON.stringify(home)},'LANG':'C.UTF-8','TERM':'xterm-256color'},stdin=slave,stdout=slave,stderr=slave,start_new_session=True);os.close(slave);buffer=b''
-def read_until(text, seconds):
- global buffer
- end=time.monotonic()+seconds
- while text not in re.sub(r'\\x1b\\[[0-?]*[ -/]*[@-~]','',buffer.decode(errors='replace')):
-  if time.monotonic()>end:raise RuntimeError('registered PTY deadline '+buffer[-4000:].decode(errors='replace'))
-  if select.select([master],[],[],.05)[0]:buffer+=os.read(master,65536)
-try:
- # The formal TUI requires an explicit human Workspace trust decision.
- # All startup observations share the original twenty-second deadline.
- startup_end=time.monotonic()+20
- def startup_wait(text):read_until(text,max(0,startup_end-time.monotonic()))
- startup_wait('是否打开此工作区？')
- startup_wait('› 退出 Kite Code')
- os.write(master,b'\\x1b[A')
- startup_wait('› 信任此工作区并继续')
- os.write(master,b'\\r')
- startup_wait('Registered Native complete')
- os.write(master,b'New task: Registered TUI task')
- read_until('New task: Registered TUI task',10)
- os.write(master,b'\\r')
- read_until('Registered TUI complete',10)
- os.write(master,b'\\x11');end=time.monotonic()+5
- while p.poll() is None and time.monotonic()<end:
-  if select.select([master],[],[],.05)[0]:
-   try:buffer+=os.read(master,65536)
-   except OSError:break
- p.wait(timeout=3);assert p.returncode==0;open(${JSON.stringify(join(root, 'registered-pty-output'))},'wb').write(buffer);print('REGISTERED_PTY_COMPLETE')
-finally:
- if p.poll() is None:os.killpg(p.pid,signal.SIGKILL);p.wait()
- open(${JSON.stringify(join(root, 'registered-pty-output'))},'wb').write(buffer)
- os.close(master)
-`;
-      const pty = await execute(['/usr/bin/python3', '-c', program], '/usr/bin:/bin');
-      if (pty.code !== 0) console.error({ phase: 'cli_registration_pty', root, ...pty });
-      expect(pty.code).toBe(0);
-      expect(pty.stdout).toContain('REGISTERED_PTY_COMPLETE');
+      const pty = spawnTuiPTY({
+        cmd: [
+          join(standalone.root, 'bin/kite-tui'),
+          '--thread',
+          's',
+          '--workspace',
+          workspace,
+          '--data-root',
+          profile.dataRoot,
+        ],
+        cwd: workspace,
+        env: {
+          ...userConfiguration.homeEnvironment,
+          PATH: '/usr/bin:/bin',
+          LANG: 'C.UTF-8',
+          TERM: 'xterm-256color',
+        },
+      });
+      const waitFrame = async (
+        label: string,
+        deadline: number,
+        matches: (frame: string) => boolean,
+      ) => {
+        for (;;) {
+          await pty.drain();
+          const frame = pty.viewport();
+          if (matches(frame)) return frame;
+          if (pty.ended || performance.now() >= deadline)
+            throw Error(`registered TUI ${label} (provider requests: ${calls})\n${frame}`);
+          await Bun.sleep(30);
+        }
+      };
+      const idle = (frame: string) => /^❯\s*$/m.test(frame.trim());
+      const startupDeadline = performance.now() + 20_000;
+      const trust = '› 信任此工作区并继续';
+      const exit = '› 退出 Kite Code';
+      try {
+        const trustFrame = await waitFrame(
+          'workspace trust',
+          startupDeadline,
+          (frame) =>
+            frame.includes('是否打开此工作区？') && (frame.includes(trust) || frame.includes(exit)),
+        );
+        if (trustFrame.includes(exit)) {
+          await pty.key('\x1b[A');
+          await waitFrame('trust selected', startupDeadline, (frame) => frame.includes(trust));
+        }
+        await pty.key('\r');
+        await waitFrame(
+          'original history',
+          startupDeadline,
+          (frame) => idle(frame) && frame.includes('Registered Native complete'),
+        );
+        await pty.key('\x1b[200~New task: Registered TUI task\x1b[201~');
+        await waitFrame('editable input', performance.now() + 10_000, (frame) =>
+          frame.includes('❯ New task: Registered TUI task'),
+        );
+        expect(calls).toBe(2);
+        await pty.key('\r');
+        await waitFrame(
+          'submitted reply',
+          performance.now() + 10_000,
+          (frame) => idle(frame) && frame.includes('Registered TUI complete'),
+        );
+        await pty.key('\x11');
+        expect(
+          await ptyDeadline(
+            Promise.all([pty.host.exited, pty.eof]),
+            8000,
+            'registered TUI did not exit',
+          ),
+        ).toEqual([0, undefined]);
+      } finally {
+        try {
+          if (!pty.ended) await terminateTuiTree(pty, { exitTimeoutMs: 5000 });
+        } finally {
+          writeFileSync(join(root, 'registered-pty-output'), pty.text());
+          pty.close();
+        }
+      }
       expect(calls).toBe(3);
       expect(observedNativeTUI).toBe(true);
       const persisted = JSON.parse(
@@ -328,7 +377,10 @@ finally:
       const observe = async () => {
         const result = await execute(
           [
-            join(standalone.releaseRoot, 'runtime/bun'),
+            '/usr/bin/env',
+            'ELECTRON_RUN_AS_NODE=1',
+            join(standalone.releaseRoot, terminal.manifest.entries.runtime),
+            '--input-type=module',
             '-e',
             `import {openSqliteStore} from ${JSON.stringify(pathToFileURL(join(standalone.releaseRoot, 'node_modules/@kite-ai/agent/sqlite.js')).href)}; const store=await openSqliteStore(${JSON.stringify({ dataRoot: profile.dataRoot, profile: profile.profile, mode: 'readonly' })}); try { const commands=await Promise.all(${JSON.stringify(commandIds)}.map(id=>store.getCommand(id))); const runs=await Promise.all(commands.map(command=>store.getRun(command.receipt.runId))); console.log(JSON.stringify({command:commands[0],commands,runs,session:await store.getSession('s'),metadata:await store.getMetadata()})); } finally {await store.close();}`,
           ],

@@ -395,16 +395,15 @@ test('built preload and Main file IPC retry failed Artifact writes and preserve 
       // Retry the same prepared ID without rereading or replenishing its bytes.
       // This injects the native write boundary, not a physical full-volume qualification.
     }
-    // Await normally so the SQLite Worker can deliver replies before asserting the error.
-    let unknownUpload: unknown;
-    try {
-      await bridge.request(submission);
-    } catch (error) {
-      unknownUpload = error;
-    }
-    expect(unknownUpload).toMatchObject({ code: 'network_outcome_unknown' });
+    expect(await bridge.request(submission)).toMatchObject({
+      sessionId: 's',
+      phase: 'failed',
+      error: 'network_outcome_unknown',
+      intent: { kind: 'run.start', commandId: intent.commandId, expectedStoreId: storeId },
+    });
     expect(await store.getCommand(intent.commandId)).toBeNull();
     expect(data.callers()).toHaveLength(0);
+    expect(models).toBe(0);
     await bridge.request(submission);
     await runtime.waitForCommand(intent.commandId, { timeoutMs: 5000 });
     expect(data.callers()[0]!.phase).toBe('unknown');

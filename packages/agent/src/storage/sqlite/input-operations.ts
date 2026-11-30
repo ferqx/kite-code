@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { reasoningEfforts } from '@kite-ai/ai';
+import { lifecycleActionCommandId } from '../../extensions/lifecycle';
 import { canonicalJson } from '../../json';
-import type { AcceptCommandInput, ApplyInputInput, Store } from '../port';
+import type { AcceptCommandInput, ApplyInputInput, BeforeRunActionOrigin, Store } from '../port';
 import { AgentError, type InputApplication, type Json, type PendingInputPage } from '../types';
 import { validateAgentSource } from './agent-input-operations';
 import { hasPendingAgentMail, sealParentAgentMailAdoption } from './agent-mail-operations';
@@ -44,25 +45,53 @@ function finiteJson(value: unknown): boolean {
     return false;
   return Object.values(value).every(finiteJson);
 }
-export function validateInputAdmission(
+export function assertFirstInputAdmission(
   db: SqliteOperations,
   input: AcceptCommandInput,
-  trustedChild = false,
-) {
+  beforeRun?: BeforeRunActionOrigin,
+): void {
   const value = input.request;
   const unpublished = db.row(
-    `SELECT c.subject_id,json_extract(c.request_json,'$.firstInputCommandId') AS first_id
+    `SELECT c.subject_id, c.origin_store_id, json_extract(c.request_json,'$.firstInputCommandId') AS first_id
       FROM session s JOIN command c ON c.session_id=s.id AND c.kind='session.create'
       WHERE s.id=? AND NOT ${publishedSessionCreation}`,
     input.sessionId,
   );
+  if (!unpublished) return;
   if (
-    unpublished &&
-    (input.subjectId !== unpublished.subject_id ||
-      input.commandId !== unpublished.first_id ||
-      value.kind !== 'run.start')
+    unpublished.subject_id !== input.subjectId ||
+    unpublished.origin_store_id !== input.expectedStoreId
   )
     throw new AgentError('session_not_found');
+  if (value.kind === 'run.start' && input.commandId === unpublished.first_id) return;
+  if (
+    value.kind !== 'extension.invoke' ||
+    !beforeRun ||
+    beforeRun.commandId !== unpublished.first_id ||
+    input.commandId !==
+      lifecycleActionCommandId('beforeRun', beforeRun.commandId, value.extensionId)
+  )
+    throw new AgentError('session_not_found');
+  db.owner(beforeRun.owner, input.sessionId);
+  const origin = db.row(
+    `SELECT id FROM command WHERE id=? AND session_id=? AND origin_store_id=? AND subject_id=?
+      AND kind='run.start' AND status='accepted' AND cancelled=0 AND cancel_requested_at IS NULL`,
+    beforeRun.commandId,
+    input.sessionId,
+    input.expectedStoreId,
+    input.subjectId,
+  );
+  if (!origin) throw new AgentError('session_not_found');
+}
+
+export function validateInputAdmission(
+  db: SqliteOperations,
+  input: AcceptCommandInput,
+  trustedChild = false,
+  beforeRun?: BeforeRunActionOrigin,
+) {
+  assertFirstInputAdmission(db, input, beforeRun);
+  const value = input.request;
   if (
     ['run.start', 'input.steer', 'input.follow_up'].includes(value.kind) &&
     'files' in value &&

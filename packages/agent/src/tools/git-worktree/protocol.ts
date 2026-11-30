@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isAbsolute, resolve } from 'node:path';
 import type { Json } from '../../extensions';
 import { canonicalJson } from '../../json';
+import { isolatedNodeRuntimeArgument } from '../../platform/runtime';
 import { AgentError } from '../../storage/types';
 import { validWorktreeFailure } from './errors';
 
@@ -44,6 +45,7 @@ export interface GitWorktreeConfiguration {
   bunPath: string;
   workerPath: string;
   configPath: string;
+  electronNode?: true;
   git: { path: string; sha256: string };
   hooksPath: string;
   /** Trusted host location; never supplied by a model. Older explicit-path configurations omit it. */
@@ -574,23 +576,24 @@ function workerArguments(configuration: GitWorktreeConfiguration, request: Workt
   if (Buffer.byteLength(body) > limits.payloadBytes) throw new AgentError('inspection_limit');
   return [
     configuration.bunPath,
-    '--no-env-file',
-    `--config=${configuration.configPath}`,
+    ...worktreeRuntimeArguments(configuration),
     configuration.workerPath,
     Buffer.from(body).toString('base64url'),
   ];
+}
+export function worktreeRuntimeArguments(
+  configuration: GitWorktreeConfiguration,
+): readonly string[] {
+  return configuration.electronNode
+    ? [isolatedNodeRuntimeArgument]
+    : ['--no-env-file', `--config=${configuration.configPath}`];
 }
 export function parseWorkerCommand(
   command: string,
   configuration: GitWorktreeConfiguration,
 ): WorktreeRequest | null {
   const prefix =
-    [
-      configuration.bunPath,
-      '--no-env-file',
-      `--config=${configuration.configPath}`,
-      configuration.workerPath,
-    ]
+    [configuration.bunPath, ...worktreeRuntimeArguments(configuration), configuration.workerPath]
       .map(shellQuote)
       .join(' ') + ' ';
   if (!command.startsWith(prefix)) return null;

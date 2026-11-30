@@ -1,7 +1,7 @@
-import type { Database } from 'bun:sqlite';
 import { isAbsolute, relative } from 'node:path';
 import { removeRuntimeTempAsync } from '../jobs/launch-identity';
 import type { OutputCollection } from '../output-files';
+import type { Database } from '../storage/sqlite/driver';
 /** Profile EX lock excludes active collectors; persisted uncertain producers still retain staging. */
 export async function collectOutputStaging(
   db: Database,

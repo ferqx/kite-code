@@ -94,14 +94,14 @@ GC 默认宽限7天，可显式设为1–365天。先普通退出使用该Profil
 
 恢复表示明确回退到选定备份内容；必须提供当前原 StoreId，错误身份拒绝，成功后产生新 Store，旧写身份继续拒绝。原历史 ID 与来源身份保留，旧目录单独保存，路径在结果中输出。恢复不会自动重做旧工作或模型请求。
 
-JSON 中的 `coverage` 列出 Desktop 私有 UI 的 DB1–8 支持范围，以及 MCP 选择意图 `ui/mcp-selection-intents.json@1`。支持范围不表示文件必然存在；选定备份的 manifest 另列实际存在、格式和完整摘要。冷读这些意图不会重发原申请或重新连接 MCP。
+`coverage.desktopUi.supportedUserVersions` 当前仍列 DB1–9。实际 Desktop DB11–13 使用 manifest v21，选定备份的 manifest 记录实际采集的私有库版本和完整摘要。`coverage` 还列出 MCP 选择意图 `ui/mcp-selection-intents.json@1`，冷读该记录只核对原申请。 [实际备份格式](../../../packages/agent/src/maintenance/README.md#desktop-db1113-与-manifest-v21)
 
 Profile 的 `mcp.json`、`mcp-approvals.json`、`mcp-auth-bindings.json` 也按完整原字节备份；存在或缺失如实记录，损坏内容不会被修复。恢复后无认证用户来源继续按原规则可用；项目批准和凭据绑定需重新回答当前问题，旧决定保留原出处。项目文件仍由原工作区提供，凭据正文不在备份内，目标 Vault缺少原凭据时仍不可用。查看来源不会自动连接或读取凭据。
 
 当前范围包括SQLite与被引用不可变媒体，并分别采集实际profile的config.jsonc原字节、Desktop私有UI一致副本、真实TUI未提交文本文件和终端显示偏好 `ui/preferences.jsonc` 原字节；每项记录存在/缺失、采集时间与摘要，不能当作跨介质同一瞬间原子。原配置可能含敏感内容，备份按私有0600保存，不解析vault或自动脱敏。恢复发布备份中存在的这些文件，保留原草稿/创建身份，不重放旧意图。credentials/vault及未采集宿主私有文件仍排除，旧当前字节保存在保留目录。TUI草稿保留原Store/Workspace/Session且不自动发送或改绑，JSON保留 `coverage.profileComplete:false`；本命令尚不满足整个W19或三平台发行资格。实现与实际临时制品验证见 [CLI owner](../../../apps/cli/README.md#开发-cli-离线维护)。
 
 
-Windows Bun x64 的开发维护和安装版标准命令源码已接入同一备份、检查、恢复、GC及明确 journal 决定；私有权限由当前用户 SID/DACL 核验，既有不安全文件会拒绝且不修权限。正式安装版要求通过 `kite.exe` 核完整制品后执行，原生 Windows 安装及维护流程尚未验收；macOS 或 Linux 结果不代表 Windows 通过。准确实现与平台范围见[维护 owner](../../../packages/agent/src/maintenance/README.md#windows-维护文件端口与验收边界)。
+Windows x64 的开发维护和安装版标准命令已接入相同的离线入口。安装版 `kite.exe` 先验证候选，再用随包 Electron 内置的 Node 执行维护。私有文件须通过当前用户的 SID/DACL 校验，权限异常会拒绝。当前 Windows 安装及完整维护仍待原机验收。 [维护 owner](../../../packages/agent/src/maintenance/README.md#windows-维护文件端口与验收边界)
 
 ## 通用开发入口核实原 Job
 

@@ -1,5 +1,11 @@
 # Desktop 与 Native 制品
 
+## 本机运行时
+
+`desktop:dev` 和新 Native 候选的窗口、配套 Service 和 POSIX 权限助手复用所选 Electron 的内置 Node。Main 用 Node 子进程启动 Service，经私有 stdin 交付配对配置，再核对本机连接和启动回执。成品自带 JavaScript 运行时。仓库依赖安装、构建、开发重载的编译和测试继续使用 Bun。 [子进程适配](electron/node-process.ts) · [开发步骤](../../docs/development/local-development.md) · [制品与 SQLite 边界](#完整-native-发行边界)
+
+Main 为窗口保留 Chromium 沙箱和上下文隔离，关闭 renderer 的 Node 集成。页面通过封闭的 preload IPC 请求操作，执行权限继续由 Service 核对。受管 Shell 按该次授权和实际平台的隔离能力执行，监督器核对原任务及进程树。模型的 `exec_command`／`poll_command` 以 `yield_time_ms` 控制单次等待，后续使用原 `session_id` 观察或停止。内部前台执行期限从观察到原 Job 已派发或运行时起算，审批和资源排队计在期限之外。到期请求取消原 Job，再以实际终态和清理证明结算。 [窗口配置](electron/main.ts) · [前台 Shell](../../packages/agent/src/tools/shell-foreground.ts) · [公共工具与授权](../../docs/handbook/features/tools-and-approvals.md)
+
 ## 图片交付失败反馈
 
 [图片失败投影](src/native-image-failure.ts)仅对白名单中的持久 Run reason 提供原轮次 `turn_failure` 文案，沿用[会话投影](src/native-transcript.ts)和现有错误块；不新增客户端操作或自动重试。旧 `image_context_too_large` 单列为此前累计超限：提示发送文字继续按需读取归档图片，不要求先缩图或重跑原工具；旧失败轮次与新成功轮次各自保留，归档缺失及当前权限／服务限制仍单独处理。未确认、明确请求限制、受管副本缺失、来源不可核验及压缩待交付分别说明下一步，未知代码仍使用原未知原因提示。展示不读取供应商正文、文件路径或 hash，也不从无响应推断 413；原已保存回复和工具记录不变。
@@ -591,7 +597,7 @@ Windows 开发启动还会先运行 [Electron 权限预检](../../scripts/develo
 
 [Main](electron/main.ts) 在正式候选原交接／制品准入之后、BrowserWindow／paired Service／Core 与 UI SQLite 之前，通过 [启动控制器](electron/profile-permissions.ts)调用固定 Node-API `profilePermissions(dataRoot,profile)`。它只读取所选数据根、`.coordination`、准确 Profile 协调键、Profile 与 `desktop-private` 目录、原 `profile-use.lock`、Core/UI 主数据库及 WAL/SHM/journal 的元数据；缺失对象不创建，不枚举或改写其他 Profile。元数据不可核实不能当作安全空目录。该流程适用于正常正式制品和显式开发制品，不是测试诊断入口，不接 renderer、Model 或 HTTP 修复请求。
 
-原普通 `profileShared`、Bun 私有路径、Service 独立准入、reparse／单链接／SID／DACL／使用锁验证保持。初始问题只提供默认退出和重新检查；只有原生检查证明 current SID owner、原 owner-FA 和适用的 protected DACL 完整，所有额外 ACE 均仅授读取／执行时，才提供用户明确选择的修复。foreign write、deny／未知 ACE、foreign owner、未受保护目录、链接或访问不可核实时保留阻断，不通过重置 ACL 把可能遭改写的数据变成“安全”。
+原普通 `profileShared`、Profile 私有路径验证和 Service 独立准入继续核对 reparse／单链接／SID／DACL／使用锁。初始问题只提供默认退出和重新检查；只有原生检查证明 current SID owner、原 owner-FA 和适用的 protected DACL 完整，所有额外 ACE 均仅授读取／执行时，才提供用户明确选择的修复。foreign write、deny／未知 ACE、foreign owner、未受保护目录、链接或访问不可核实时保留阻断，不通过重置 ACL 把可能遭改写的数据变成“安全”。
 
 [原生维护实现](native/windows-access/profile-permissions.h)封存原 root/target FileID、owner/group/DACL，不持有跨确认窗口的 OS 资源。用户选择后重新 pin 全部祖先，以原数据根 `MAXIMUM_ALLOWED` HANDLE 排除已有消费者并阻止新消费者；重核原 root/target 身份与权限快照。备份通过 current SID 私有 CREATE_NEW、完整写入和 Flush 先持久化于数据根的随机 `permissions-backup-*.txt`，包含原路径、Volume/FileID 和原 owner/group/DACL。备份失败或碰撞不修改目标、不覆盖已有备份。之后只对原 target HANDLE 写 DACL，owner/group/SACL 不改；使用 [SetSecurityInfo 的 MAXIMUM_ALLOWED 语义](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)阻止 ACE 向子项传播。原生私有政策和 FileID 重新通过、所有 HANDLE 严格关闭后再重新执行全套启动预检。修改后核验失败保留 unknown，不自动回滚或重提；关闭未知保原资源，不放行替代启动。关闭／取消期间的迟到确认不发起修复。
 
@@ -602,6 +608,8 @@ Windows 开发启动还会先运行 [Electron 权限预检](../../scripts/develo
 同日本机逐步观察普通固定renderer测试制品（开发资产、独立HOME／AppData／数据根、测试诊断关闭）：额外只读ACL→启动权限弹窗→默认Enter退出1，数据根仍为空且ACL未变；重开→明确点击备份并修复→实际生成同提示文件名的私有备份并恢复currentSID-only→正常新对话页面→菜单退出0；第三次冷启动无重复权限弹窗，普通页面正常、Ctrl+Q退出0。按测试根过滤的进程查询确认自有Electron／Service均已退出，未操作其他用户窗口或调用模型。过程与最终状态由本次窗口操作观察、三次退出日志和原权限备份互证；首次缺少测试AppData的提前退出记录保留。此范围不代完整受信安装前门、安装包／升级、其他平台或真实模型资格。本机原始证据已缺失。
 
 ## 开发热更新与服务重载
+
+开发窗口的配套 Service 与 POSIX Profile helper 复用该窗口的 Electron Node。Bun 在同一个 Service 版本目录编译当前 workspace 导出和 SQLite Worker，并复制对应的迁移文件。Node Worker 通过当前版本随附的预加载器加载依赖。Main 先确认旧 Service 退出，再准入新版本。父宿主确认新 Service 握手及窗口重载后清理旧版本目录。macOS arm64 实测连续两次切换均只保留当前 Service 版本，保存相同内容沿用同一进程，退出后清理该次应用目录。 [本地开发](../../docs/development/local-development.md) · [实际 PDF Worker 回归](../../tests/e2e/electron-node-runtime.test.ts)
 
 `desktop:dev` 在选定既有 Service 资产后，对实际 `~/.kite-code/development` 复用 Store 的只读格式预检，再准备 Electron、Vite 与新 Service。按用户要求，`store_incompatible` 由开发入口提示确认后自动解决：[准备函数](../../scripts/development/unified-desktop.ts)取得原 Profile 的 EX 使用锁，重新核对后，在交互终端展示准确备份位置、旧历史隔离及全局模型配置保留说明。只有明确输入 `y`／`yes`（忽略大小写）才将整个原目录原子改名为同一数据根下的 `development-backup-<时间戳>-<随机标识>`，再继续原启动流程，由 Service 初始化新 Profile。回车、其他输入、Ctrl+C 和 EOF 均取消并释放锁；非交互环境返回 `development_profile_confirmation_required`，不能通过管道自动接受。完整旧目录、附件、sidecar 与权限保留；不把旧授权事实转换成新版合同，不删除备份。新环境不显示备份中的历史，全局模型配置保持原位。兼容 Profile 直接复用且不询问；活跃 SH／EX 使用者、待处理 restore journal、权限／I/O／关闭未知或改名备份失败仍停止，不抢占资源或先清空目录。此处使用仓库内 Profile 锁与同步预检实现，不扩展公开 Store／维护 API，也不改变其他开发入口和正式客户端的格式拒绝。预检不代替 Service 启动时的正式准入，help、无效参数和缺失选定资产仍不触碰 Profile。
 
@@ -653,7 +661,7 @@ Renderer模块热更新与整页重载分别处理。`NativeBrowserPane`的展�
 
 页面保留不等于旧观察有效：旧Caller读取句柄和scope不能跨新generation复用，新Run必须重新绑定原pageId／incarnation并取得当前语义快照；新Service不恢复旧解释器变量或热租约。仍在同一Run／Main中的语义引用按实际文档与控制身份核实，正式截图坐标另核原captureId、导航、真实viewport／滚动及输入基准，失效时重新观察，不以保留页图冒充当前依据。页面实际销毁按独立闭页路径反馈，不把Renderer观察丢失当成页面消失。可信确认原页缺失后只让准确旧候选失效，模型可按当前明确任务和URL另发新调用建立新页面身份／观察；替换、变址或未知不能冒充缺页，也不借恢复重放已执行或未知效果，准确准入归[Browser owner](../../packages/agent/src/tools/browser/README.md#统一执行入口与隔离环境)。
 
-根 `desktop:dev` 在已准备 workspace 资产后，由[开发宿主](../../scripts/development/unified-desktop.ts)通过 builder 的 `development` 选项构建 Main／preload 和首个独立 Service 版本，由[本地 Vite renderer](scripts/development-renderer.ts)提供页面。[重载协调器](../../scripts/development/desktop-reload.ts)在初次构建和每次重建后，以新 Bun 进程实际加载 Service 及外部 workspace 导入；不执行 `import.meta.main` 分支、不自动安装依赖，最长等待10秒，失败保留最多16K字符诊断并回收探测进程。缺失导出不能只因入口 bundle 生成而放行。加载检查不代替完整类型检查或业务验证。
+根 `desktop:dev` 在已准备 workspace 资产后，由[开发宿主](../../scripts/development/unified-desktop.ts)通过 builder 的 `development` 选项构建 Main／preload 和首个独立 Service 版本，由[本地 Vite renderer](scripts/development-renderer.ts)提供页面。[重载协调器](../../scripts/development/desktop-reload.ts)在初次构建和每次重建后，以所选 Electron 的独立 Node 进程加载 Service 和外部 workspace 导入。探测只检查模块加载，最长等待 10 秒，失败保留最多 16K 字符诊断并确认探测进程退出。导出缺失时保留启动或重载失败，类型和业务行为沿各自验证入口检查。
 
 Browser 配置使用的 guardian locator 在本次开发 Service 的 JS 入口内编译；同一源码快照的 POSIX／Windows guardian 随每次初构及重载生成在该入口的同一私有版本目录。隔离代码执行器的 facade 也只在 Browser 配置导入处参与 bundle，其 locator 指向本版本的 `tools/browser/executor/worker.js`，worker 同步从当前源码构建，不能误读仓库中旧 dist。其他 MCP workspace 引用继续读取当前源码，Shell 沿原编译资产选择。原 locator 的 `.ts` 拒绝规则保持；直接源码调用不会获得编译资产资格。任一资产构建失败拒绝新版本，缺少该版本的 `.js` 资产时能力明确不可用，不能退回旧版本或同名 `.ts`。Service 入口摘要封存编译后的定位代码，所选资产继续进入原运行资产保护。[开发 Browser 回归](../../tests/isolated/unified-agent/development-desktop-browser.test.ts)覆盖当前资产重建、旧版本保持、构建失败、源码拒绝，以及真实配对 Service 的只读可用／缺资产反例；新增执行器闭包与真实源码离线构建2项23断言、既有开发重载12项120断言通过。测试不打开浏览器或请求模型，不代表新 Chrome 实机资格；开发父构建脚本自身变化须下一次启动才会加载，已有 Main 的 Service 重载不会替换父进程内已加载的构建函数。
 
@@ -1593,7 +1601,9 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 [Main／IPC 回归](test/native-input-queue.test.ts)、[实际 Node journal](test/isolated/native-input-queue-journal.test.ts)与[renderer DOM](test/isolated/native-input-queue-dom.test.tsx)分别覆盖封闭输入、分页 revision、完整原文、未知只查原 ID、ack、附件、防迟到及受控交互；后端消费与持久顺序的实现和测试归 [Store owner](../../packages/agent/src/storage/README.md#待消费输入的撤回与排序)。真实窗口通过[原运行中权限夹具](test/isolated/native-live-permissions-bundle.test.ts)核验，不据 DOM／Node 结果推导窗口或其他平台资格。
 
-在 Windows 普通窗口的计划审阅与队列并存场景，成功删除排队消息后，原输入的终态仍可能使主输入显示「发送失败」。实窗中两次撤回已保存 `input_withdrawn`，原输入对应 `withdrawn_before_apply`。对应提示沿 [Native 主输入状态投影](src/native.tsx)核查，
+[Main](electron/caller-journal.ts) 沿原输入的 `withdrawn_before_apply` 读取对应撤回 Command，在同一 Store、Session 与主体下核实 `applied`、`input_withdrawn` 及反向目标 ID。若客户端先收到已撤回的终态，已受理草稿和附件仍按原身份、修订与摘要结算，后续编辑保留。[Renderer](src/native.tsx) 在双回执核实后移除原发送占位，真实发送拒绝继续走原错误反馈和草稿恢复。重新打开时只读核实原回执，明确编辑沿队列回执取回原文，删除保留当前草稿。
+
+此前 Windows 普通窗口曾在已保存撤回回执后显示「发送失败」。macOS arm64 新构建实窗核实四对原输入和撤回回执，只有显式编辑取回草稿。重新打开使用新的 Electron 内置 Node Service 进程，原 Store 和 Run 保留，输入区仍为空且无错误提示，模型调用数保持。验证沿[原运行中权限夹具](test/isolated/native-live-permissions-bundle.test.ts)。
 
 取舍和未采用方案见[紧凑审批与队列决定](../../.agents/notes/implemented/feature/2026-10-22-native-approval-input-queue.md)。
 
@@ -1968,7 +1978,7 @@ Main 从实际选中根的 controller snapshot 固定 Store／subject／generati
 
 子详情只缓存已验证展示数据，最多12项、64MiB估算载荷、单项16MiB；不保存 observation 或操作资格。重新进入先由当前父范围目录核准子成员，再展示命中的正文，同时完整校准；显式刷新也完整重读，不以相同序号跳过。generation、history epoch 或 bridge 替换清理旧缓存。打开、刷新或返回不改变 Main 阅读根、不取得 child 写权；详情位于共享 SessionTabs 的独立子标签，主阅读根、标题和 `readingKey` 保持父会话，父输入、审批、环境卡、History 与工具／轮次／文件／用量读取继续按原资格运行。标签以原 Session／Execution 去重。只有当前可见子标签激活环境 hook 的唯一 child reader，切换网页／变更／其他子任务、关闭标签、收起或设置覆盖会卸载详情并同步释放读取。`NativeChildDetail` 复用共享 Conversation、轮次／工具投影和已验证正文快照；读取资格经 `ConversationActivityContext` 传递，权限失效或选择交接保留正文并撤销复制与正文 reader，只有展示元数据失败不撤销已核正文。标签归属使用稳定 Store／父 Session，generation／history epoch 则由原环境 scope 撤销并重新校准当前目标，避免代次变更后当前子标签失去读取。关闭、切换子页、换根、reset 或卸载会 abort 所属读取，迟到结果不能替换后来视图，读取取消不停止业务任务。消息与正文按 ID 建索引，避免逐行扫描全历史；阅读位置和展开状态由共享 UI 的有界数据缓存保存；主会话继续使用原 KeepAlive，子标签卸载消息树，只保留有界已验证数据与阅读状态。标签与读取归属取舍见[子详情标签决定](../../.agents/notes/implemented/feature/2026-10-21-native-child-detail-tabs.md)，原校准、来源和预算理由仍见[主子会话阅读决定](../../.agents/notes/implemented/architecture/2026-10-15-native-session-reading-lifecycle.md)。
 
-Main 自动刷新父元数据会暂时清空 controller snapshot，但不会因此撤销同一已准入根的 child lease或固定H的Job输出读取。仅在刷新在途、同 selection／Session 且未有真实失败时，环境与Job reader沿 Main 上次已验证根保持范围，每次读取仍核后端绑定；真实换根、reset 或刷新失败立即失效并abort相应读取。自动元数据刷新或显式权限刷新失败时，Main 主动释放 environment 的目录、子正文及输出 lease，清除观察与正文缓冲，不依赖 Renderer close；权限不可用时即使 controller 仍有旧快照也不能重新准入。恢复后旧 readId 与 observation 不复活，必须重新取得完整目录；Renderer 保留上次正文并对当前子页全量校准。[Main 回归](test/native-caller.test.ts)用 held 父 GET 核 child chunk／目录可独立完成，并让失败前的目录和 child GET 忽略 abort、跨过恢复后才返回，核旧结果拒绝、新观察可读及零业务取消；[Job输出回归](test/native-caller-job-output.test.ts)让SDK最新H从2推进至4，确认父刷新未结束仍只读原H2且可同scope重开。两者均核三种真实撤销拒绝迟到结果、零业务取消。主页面在子标签打开期间继续校准历史；父元数据或历史本身不可用时，发送／停止／权限仍等待当前新鲜资格，不因标签切换恢复旧 complete 状态。
+Main 自动刷新父元数据会暂时清空 controller snapshot，但不会因此撤销同一已准入根的 child lease或固定H的Job输出读取。普通元数据刷新、独立执行刷新及已排队的后继都可在同一 Store、Session、selection 与 history epoch 上沿用 Main 上次验证的根。每次读取继续核对后端绑定。Main 在刷新开始时通知 Renderer 更新写入资格。Renderer 等待同一已在途的读取，收到实际失败后才重新选中以恢复观察。换根、reset、根或 Workspace 移除、相关权限变化或刷新实际失败立即撤销原读取资格并中止相应请求。自动元数据刷新或显式权限刷新失败时，Main 主动释放 environment 的目录、子正文及输出 lease，清除观察与正文缓冲，不依赖 Renderer close；权限不可用时即使 controller 仍有旧快照也不能重新准入。恢复后旧 readId 与 observation 不复活，必须重新取得完整目录；Renderer 保留上次正文并对当前子页全量校准。[Main 回归](test/native-caller.test.ts)用 held 父 GET 核 child chunk／目录可独立完成，并让失败前的目录和 child GET 忽略 abort、跨过恢复后才返回，核旧结果拒绝、新观察可读及零业务取消；[Job输出回归](test/native-caller-job-output.test.ts)让SDK最新H从2推进至4，确认父刷新未结束仍只读原H2且可同scope重开。两者均核三种真实撤销拒绝迟到结果、零业务取消。主页面在子标签打开期间继续校准历史；父元数据或历史本身不可用时，发送／停止／权限仍等待当前新鲜资格，不因标签切换恢复旧 complete 状态。
 
 Main 的 `state` 与 `messages` 只读请求不等待父元数据刷新结束。`state` 立即投影当时已核实的选择，刷新在途保留原会话并标明 `viewLoading/permissionUnavailable`；完成或失败仍由原观察通知更新。`messages` 只使用当前准确 selection／Session／Store 和原 high water，不能读取后来选择或越过已观察水位；写操作继续等待刷新及自己的权限核验。[Main 回归](test/native-caller.test.ts)持有真实 observer 触发的父 GET，验证返回父历史与状态可独立完成、权限修改仍等待、旧 generation／错误 Store／换 Session 均拒绝。[实际窗口](test/isolated/native-child-stream-electron.test.ts)在父 `task.events` 保持原 180000ms 等待时核准确父正文、草稿响应、两 child 的100次往返及完成后的历史重进；另持有真实父元数据 GET，核刷新在途父子往返仍可阅读、普通写入不可用。完整等待覆盖在触发该元数据变更前完成；导航不重放模型任务，不缩短业务等待。
 
@@ -1980,7 +1990,7 @@ Main 的 `state` 与 `messages` 只读请求不等待父元数据刷新结束。
 
 子标签切换、关闭或隐藏同步撤销当前child导航意图，再取消job／读取；自动恢复只依据当前意图，不能使用旧render捕获的child重新打开详情。目录提交与返回在layout／passive交错时，原代码实际复现返回后重新打开子页；精确交错回归在旧实现失败，修复后通过。临时权限丢失保留尚未撤销的意图，恢复时仍正常校准；换根和明确关闭或隐藏子标签则终止该意图。
 
-环境卡准确停止接纳期间，同scope目录刷新排队，先等待已经在途的完整读取，再按最新完整facts核目标与停止资格；原停止申请只提交一次。目录结果立即更新读取owner的最新facts，避免React尚未commit而使用旧observation。停止返回后恢复目录校准，换根只撤销尚未提交的等待；已提交的原停止继续收束，迟到提示不能进入新scope。Main原有prepare前后两次新鲜度校验、准确身份和unknown不重试保持。[停止竞态DOM回归](test/isolated/native-environment-stop-dom.test.tsx)在旧实现复现轮询替换观察及未等在途目录即提交，修复后3项／24断言通过；真实混合压力复测归下方监督进程对照。
+环境卡准确停止接纳期间，同scope目录刷新排队，先等待已经在途的完整读取，再按最新完整facts核目标与停止资格；原停止申请只提交一次。目录结果立即更新读取owner的最新facts，避免React尚未commit而使用旧observation。停止返回后恢复目录校准，换根只撤销尚未提交的等待；已提交的原停止继续收束，迟到提示不能进入新scope。Main 在接纳停止、持久化停止意图和实际首次 POST 前分别核对原观察与当前新鲜根。原资格中途失效时，原意图如果已落盘但尚未发送，则记录为拒绝。结果未知的原停止继续使用原身份核对。[停止竞态DOM回归](test/isolated/native-environment-stop-dom.test.tsx)在旧实现复现轮询替换观察及未等在途目录即提交，修复后3项／24断言通过；真实混合压力复测归下方监督进程对照。
 
 实际多根窗口还发现滚动后立即离开会保留旧消息DOM：GC后脱离document的节点500→2217，heap snapshot定位13棵Conversation经Document动画controller→RAF closure→旧viewport持有。原Radix ScrollAreaThumb卸载遗漏持续RAF清理；消息区现使用组件库 ScrollArea，并通过版本绑定补丁补齐卸载清理，原阅读位置／自动跟随／跳最新／细滚动条保持，资源归属和100轮立即卸载回归归[UI owner](../../packages/ui/README.md#完整模型正文展示)。修复前的GET已排空与单一SSE并不能证明DOM释放，两项证据分别保留。
 
@@ -2372,13 +2382,13 @@ Electron exit0、所属 Service／后代消失、冷只读事实与两层独占�
 
 非development的renderer构建显式固定 `esbuild.jsxDev=false` 与 `process.env.NODE_ENV=production`，不继承Bun test等调用进程的测试／开发模式。Vite开发服务器保持原开发管线；显式隔离制品的 `testDiagnostics` 常量独立控制诊断入口，不因生产React模式失效，也不由NODE_ENV开放普通客户端。原[child-stream窗口测试](test/isolated/native-child-stream-electron.test.ts)另核真实renderer字节不含React的 `runWithFiberInDEV` 或开发act提示，然后执行原窗口及资源门禁。取舍见[构建模式修正](../../.agents/notes/implemented/bug-fix/2026-10-21-native-renderer-production-build.md)。
 
-[build-native.ts](scripts/build-native.ts) 的开发入口仍为 `bun run --cwd apps/desktop build:native --assets /absolute/trusted-assets.json --outdir /absolute/distribution`。`buildNativeDesktop` 把显式 Service JS、Bun executable、实际 SHA/build/API/capabilities 和可选 disposable profile 标为 development；这条兼容 API 不代表完整发行闭包。main/preload 是 Node CJS，renderer 是浏览器 ESM；实际 HTML/preload 从 `app.getAppPath()` 读取，不能使用构建器固化的源码 `__dirname`。
+[build-native.ts](scripts/build-native.ts) 的显式开发制品构建入口为 `bun run --cwd apps/desktop build:native --assets /absolute/trusted-assets.json --outdir /absolute/distribution`。`buildNativeDesktop` 绑定 Service 入口、经摘要校验的可执行文件、build/API/capabilities 和可选隔离 Profile。普通 `desktop:dev` 选择实际窗口的 Electron，按 Node 目标打包配套服务所需的助手。Main/preload 是 Node CJS，renderer 是浏览器 ESM，实际 HTML/preload 从 `app.getAppPath()` 读取。完整发行使用下述候选构建。
 
-完整候选使用同文件的 `buildNativeCandidate({terminalRoot,electronDist,outdir})`，输入是已核实的新 terminal bundle 与实际安装 Electron dist，输出目录必须全新且不在输入源内。`terminal/` 原完整 Service/Bun/npm/Worker/监督/baseline/Web closure 独立验证；`app/` 固定 main/preload/renderer/html/package 与两个可信 helper，`electron/` 保存实际 executable、Frameworks 和 resources。公共 [Native verifier](../service/src/native-runtime-assets.ts) 固定 platform/arch/Electron version、inner manifest SHA、完整 file size/SHA/mode 与有限内部 Electron links。原 Electron 空 locale 目录通过必带 `directories` 精确声明，缺失、移位、新内容和未声明空目录都拒绝；builder 不删除原安装内容。`.use-terminal.lock` 在发布前建为空 0600、nlink1，单独列入闭合 inventory，不忽略任意 dotfiles。manifest 与 SHA 是未签名完整性证明，不证明发布者身份。
+完整候选使用同文件的 `buildNativeCandidate({terminalRoot,electronDist,outdir})`，输入是已核实的内层 Node 运行资产与实际 Electron dist，输出目录必须全新且不在输入源内。`terminal/` 保存配套 Service、Workspace 模块、Worker 和监督资产，按实际桌面专用或组合清单独立验证。`app/` 固定 main/preload/renderer/html/package 与两个可信 helper，`electron/` 保存窗口和 Service 共用的 executable、Frameworks 和 resources。公共 [Native verifier](../service/src/native-runtime-assets.ts) 固定 platform/arch/Electron version、inner manifest SHA、完整 file size/SHA/mode 与有限内部 Electron links。原 Electron 空 locale 目录通过必带 `directories` 精确声明，缺失、移位、新内容和未声明空目录都拒绝；builder 不删除原安装内容。`.use-terminal.lock` 在发布前建为空 0600、nlink1，单独列入闭合 inventory，不忽略任意 dotfiles。manifest 与 SHA 是未签名完整性证明，不证明发布者身份。
 
 candidate Main 只接受固定 `{kind:'candidate'}`，从实际 appPath 推导原 root 一次，核实际 executable 就是内嵌 Electron 且运行版本相等，不退回开发绝对路径或 PATH。Electron 会把 `.asar` 展开为虚拟目录，因此只在同步完整物理验证期间暂设 `process.noAsar`，finally 恢复原值；不把 archive 内虚拟目录当发行资产。无显式开发 Profile 时，source 与 installed Main 都选择 `~/.kite-code/unified-agent` 的 `default`，与新 terminal 一致，不发现、转换或接入旧 Electron userData/旧配置/数据库。
 
-[POSIX Node artifact lease](electron/artifact-access.ts)通过原 FD 与 [one-shot Bun helper](electron/artifact-access-helper.ts)消费公共 inherited-artifact 端口。Main 保留 outer 与 inner 的两份 shared lease；helper 只关闭自身继承副本，不 LOCK_UN，不授 Profile 或执行权。准确 `native.candidate` proof 通过现有 paired stdin 交 Service，Service 自持全部 roots 的 lease 并将完整 roots 交默认保护。退出先关闭 caller、私有数据库/Profile lease、所属 child，最后才释放 Main artifact FD；Main 强杀后 child 仍持两 root，child 已终止才可独占。安装/归档/升级工具负责先取得全部 exclusive lease，再操作不可变候选；这些工具的资格由其 owner 单独记录。
+[POSIX 制品使用锁](electron/artifact-access.ts)通过原 FD 与[一次性 Electron Node helper](electron/artifact-access-helper.ts)消费公共 inherited-artifact 端口。Main 保留 outer 与 inner 的两份 shared lease；helper 只关闭自身继承副本，不 LOCK_UN，不授 Profile 或执行权。准确 `native.candidate` proof 通过现有 paired stdin 交 Service，Service 自持全部 roots 的 lease 并将完整 roots 交默认保护。退出先关闭 caller、私有数据库/Profile lease、所属 child，最后才释放 Main artifact FD；Main 强杀后 child 仍持两 root，child 已终止才可独占。安装/归档/升级工具负责先取得全部 exclusive lease，再操作不可变候选；这些工具的资格由其 owner 单独记录。
 
 Windows 的[Node-API 后端](native/windows-access/README.md)由 Main 和 Service 各自取得 LockFileEx SH，不借继承 HANDLE 授权。私有 UI prepare 保原 Profile/UI 目录与主 DB HANDLE、volume/FileID，SQLite关闭后再释放，sidecar不永久钉名称。正式 candidate Main 已接 installed C→compiled verifier→Electron 原创建链：父 verifier 完整 pin 先于 addon/Main/preload 加载，Main 核两跳 kernel PID/原 FILETIME 证书后取得自己的 full outer/inner pins及双 SH，再准入窗口／Profile／SQLite／Service。没有交接仍 `native_windows_bootstrap_unqualified`，伪造匹配 marker 或 PPID 不授权。完整构建、选择、登记和维护入口源码范围归 [Native release](docs/native-release.md#windows-managed-native-当前实现)；原强制负例、Windows MSVC／DACL／pipe／Electron ABI及完整用户链仍须原生验收，类型和POSIX邻接不放行平台资格。
 
@@ -2605,7 +2615,7 @@ Main 将用户配置目录加入文件打开和 Git 分支切换的 protected ro
 
 原基础、模型、Provider、MCP 窗口 driver 已适配自动列表、开关和默认菜单，并沿各自自有配置文件/用户 HOME 运行。此前 macOS 两模型窗口的 held A/下一 Run B、一次原未知查询、外部编辑 CAS、冷读与所属退出记录仍见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md)；这些历史通过不代表当前 user-only driver 已重新执行。
 
-Desktop 私有 SQLite 使用与 Core/维护相同的 profile 共享锁。[Node profile access](electron/profile-access.ts)只打开 Service 已初始化的原 `profile-use.lock`，不创建新的命名空间或替代锁；[一次性 Bun helper](electron/profile-access-helper.ts)通过公开 `@kite-ai/agent/profile-access` 校验继承 fd、原路径与恢复 journal，再取得 POSIX shared flock。helper关闭自己的描述符并退出后，Node仍持有原打开文件描述的锁；没有常驻 Service 或源码/PATH 回退。[私有构建](scripts/build-native.ts)打包固定相对 helper 与 SHA，main同时验证 helper 与固定 Bun 身份。该继承 fd 实现限定 macOS/Linux POSIX，本轮实测为 macOS；Windows失败关闭，不宣称 Windows 生命周期资格。
+Desktop 私有 SQLite 使用与 Core/维护相同的 Profile 共享锁。[Profile access](electron/profile-access.ts) 在 POSIX 上打开 Service 已初始化的 `profile-use.lock`。使用已核对摘要的 Electron 和[一次性 Node helper](electron/profile-access-helper.ts)，经公开 `@kite-ai/agent/profile-access` 校验继承 FD、原路径与恢复 journal，再取得 shared flock。helper 关闭自己的描述符并退出后，Main 仍持有原打开文件描述的锁。Windows 由 [Node-API 模块](native/windows-access/README.md)取得原生 Profile 锁和对象身份。当前 Node 迁移的实窗证据是 macOS，Windows 的实际派发和退出资格见[发布边界](../../docs/active/release-control.md)。
 
 [私有库](electron/private-data.ts)要求本模块实际取得的有效生命周期句柄；伪造、已关闭、重复附着或不同 profile 的句柄拒绝打开。SQLite成功关闭之后才关闭 Node 原 fd；关闭失败保留句柄与锁并报告失败。初始化检查失败关闭已打开数据库与句柄，未知格式、损坏原文和不安全文件仍不建空库替代。main退出先停止自己的调用者，再关闭私有库，最后清理所属 Service；Service意外退出不释放Node私有库的共享权限。renderer attach或Service失败仍可显示只读诊断，不能扩大为私有库创建权限。
 
@@ -2665,7 +2675,7 @@ Files journal 在 [PrivateData](electron/private-data.ts) 的 DB4 引入准确�
 
 prepared/submitting/pending/unknown 重开后只能查询原 Command 和准确原 restore ID，不取得热许可、不重新 POST，也不自动继续第二腿。代码成功与 Fork 尚未完成分别显示，关闭、编辑或切换观察不会撤回原申请；迟到结果只更新原保存意图，不能切换新视图。恢复到不同 Store 的旧意图保留原 Store 身份，只读展示，不重新绑定或获得热许可。both 必须明确继续，重读原 Command/status 与原 point 的完整当前 preview，核当前作用域、selector、原 checkpoint 身份和每个文件均为 unchanged。外部编辑或后续合法 Files Run 使它拒绝继续，保留 code succeeded/fork not_started，不重写代码或更换 ID。这里没有全局工作区锁，也不声称消除最后读取与 Fork 之间不合作编辑器的竞态。
 
-[真实 default paired/Node](test/isolated/native-file-recovery-paired.test.ts)覆盖三个 scope、原 Code/Fork HTTP 回应丢失、两份独立 Ask、完整 BOM/CRLF preimage、新 inode、原 ID 冷 GET 零 POST，以及外部编辑和后续实际完成 Run 的继续拒绝。另在完整两腿 intent 已提交 SQLite、首 POST 尚未调用的实际 Node 窗口 SIGKILL，冷重开保原 IDs/unknown、零效果重做。[实际 Electron](test/isolated/native-file-recovery-electron.test.ts)经 Main/preload/renderer/default Service 验证原卡合法 approve_once、代码和 Fork 丢回复、owned Main/Service SIGKILL、冷查原 ID 零 POST与正常退出 owned PID 消失。只读测试观察曾被实际 AbortError 取消；有限 fixture observer 仅在确认真实 abort 后重新 GET，产品没有轮询或自动重试效果。首次 Native 审批解码遗漏 grant 已按有限枚举修复，原失败日志保留。
+配对恢复测试以 Bun Service 和 Node 私有 SQLite 覆盖三个 scope、原 Code/Fork HTTP 回应丢失、两份独立 Ask、完整 BOM/CRLF preimage、新 inode、原 ID 冷 GET 零 POST，以及外部编辑和后续实际完成 Run 的继续拒绝。另在完整两腿 intent 已提交 SQLite、首 POST 尚未调用时强杀 Node 调用者，冷重开保原 IDs/unknown、零效果重做。Electron 恢复夹具使用显式 Bun 测试 Service，经 Main/preload/renderer 验证原卡合法 approve_once、代码和 Fork 丢回复、owned Main/Service SIGKILL、冷查原 ID 零 POST与正常退出 owned PID 消失。只读测试观察曾被实际 AbortError 取消；有限 fixture observer 仅在确认真实 abort 后重新 GET，产品没有轮询或自动重试效果。首次 Native 审批解码遗漏 grant 已按有限枚举修复，原失败日志保留。 [配对恢复测试](test/isolated/native-file-recovery-paired.test.ts) · [Electron 恢复夹具](test/isolated/native-file-recovery-electron.test.ts)
 
 [真实 Node 私有库](test/isolated/file-recovery-private.test.ts)检查三 scope 持久字节、digest/UTF-8/主键/全局第二腿冲突、容量、单调 CAS、冷 unknown 和旧 DB3 迁移；[DOM](test/native-file-recovery-dom.test.tsx)与[有限 IPC/最终提交 scope](test/native-file-recovery.test.ts)覆盖 edit/hide/scope 变化、迟到观察与持久 submitting 后新选择零 POST。这是 macOS 隔离开发制品与固定本机 Provider 的资格，尚不证明正式安装、旧入口切换、Linux/Windows 或全部 Files/Native 功能。
 
@@ -2673,9 +2683,13 @@ prepared/submitting/pending/unknown 重开后只能查询原 Command 和准确�
 
 ## 完整 Native 发行边界
 
-根 `release:build --product native` 和 `release:native` 使用 Native 构建器，物化实际 Electron、main/preload/renderer、包内运行时与准确目录及框架链接。macOS arm64 与 Windows x64 默认使用桌面专用运行时，显式 `--terminal` 和 Linux 默认使用完整 Terminal。主进程同时持外层和内层两个 artifact SH。一次性 Bun helper 关闭继承的 descriptor 副本，Node 主进程继续持有原使用权。Service 独立持这两个 root 的使用权，确认自身资源清理后释放。见 [Native 构建器](scripts/build-native.ts)和 [Native 发行说明](docs/native-release.md#构建与安装)。
+根 `release:build --product native` 和 `release:native` 使用 Native 构建器，物化实际 Electron、main/preload/renderer、包内运行时与准确目录及框架链接。macOS arm64 与 Windows x64 默认使用桌面专用运行时，显式 `--terminal` 和 Linux 默认使用完整 Terminal。两种新布局的配套 Service 都由 [Native verifier](../service/src/native-runtime-assets.ts)选择外层 Electron。Main 与 Service 各自持有外层和内层制品使用权，确认各自资源清理后释放。 [Native 构建器](scripts/build-native.ts) · [Native 发行说明](docs/native-release.md#构建与安装)
 
-归档、双 root 卸载、独立 CLI 注册和 shell cache 的当前产品边界见[Native 制品 owner](docs/native-release.md)。Node 私有 UI 数据库在选 Profile 前测量并核对 manifest 的实际 `node:sqlite`；它与 Bun Worker 是独立引擎。当前本机 Electron 44.3.0 / Node 24.20.0 使用 SQLite 3.53.4，Bun Terminal 使用包内 3.51.3；版本与 sourceId 分别固定。类型、纯版本 smoke 与窗口生命周期是不同证据。Linux arm64 已取得[原完整安装生命周期的有限资格](docs/native-release.md#linux-arm64-安装生命周期)，两次实际窗口均保 Chromium sandbox；Linux x64/Windows、正式签名和完整发布仍待验证。
+Main 私有 UI 库使用 Electron 内置的 `node:sqlite`。在打开 Profile／UI 数据前，Main 核对引擎版本和 `sourceId` 是否与外层清单一致。Core SQLite 由 Service 和 Node SQLite Worker 校验并加载包内固定的 3.53.4 动态库，各自核对实际 `sourceId`。业务数据和恢复继续沿既有 Profile 格式及准入。 [私有 UI 库](electron/private-data.ts) · [引擎核验](electron/sqlite-engine.ts) · [Core SQLite](../../packages/agent/src/sqlite-engine.README.md)
+
+归档、双 root 卸载、独立 CLI 注册和 Shell cache 由 Native 制品说明维护。此前 Linux arm64 两次有限安装验证的实际窗口均开启 Chromium 沙箱。当前平台、签名和正式发行资格按发布边界核对。 [Native 制品说明](docs/native-release.md) · [Linux arm64 安装记录](docs/native-release.md#linux-arm64-安装生命周期) · [发布边界](../../docs/active/release-control.md)
+
+2026-11-30 在 `882feda01` 加 Node 迁移工作树上，以 Bun 运行 macOS arm64 的[安装版 Shell 生命周期测试](test/isolated/native-shell-lifecycle-bundle.test.ts)。真实 Electron 44.3.0 窗口从已安装候选启动，核对准确停止一个 Job 时另一个仍运行，Main 强杀后所属 Service 与进程树退出，以及 Service 强杀后保留原执行结果未确认。冷开读取同一 Store 的原记录，两次正常退出确认所属进程结束。证据限本机安装版的这些路径，平台及发行范围沿各自门禁。
 
 Native 提供“下一页待决请求（替换当前窗口）”与“停止读取待决后页”。闭合 IPC 只接受 generation、viewGeneration 与实际 afterId，不授予 renderer 注入 Store/Session/工作区或取消 Run 的权限。后页替换最多 20 卡，原实例、Store、Session、工作区、context selection、snapshotCursor 的观察变化使旧页读取失效；它不是 SQLite 跨页快照。显式选择与关闭会 abort 原查询，迟到页不能发布。 原后页整例在丢失原答复并查回 accepted 后，于原 10 秒准备预算内确认获批的原 Job 已成功、首条效果已落盘，以及同 Store/Session/Workspace 的可用视图与事件观察连续 250ms 稳定；答案 accepted 不作为 Job 完成证明。fetch 真正进入后的原未取消/准确关闭或切换后已取消、晚回包不发布和零业务取消断言保持，不重试已经进入的读取。稳定窗口是准备条件，不宣称穷尽所有事件时序。自动事件 refresh 对同一作用域重新读取当前窗口的起点并发布新 generation/revision；作用域变动回到首页，旧卡 revision 不能作为新回答证据。完整附件 gate、原答案 commandId 与只 GET 查回保留。
 
@@ -2685,7 +2699,9 @@ Native 提供“下一页待决请求（替换当前窗口）”与“停止读�
 
 冷 Main 将 `submitting` 显示为 unknown，仅展示原身份、摘要与“只查原答复”；没有冷 POST 方法，也不为同一原卡/revision 换 commandId。显式查回先核 admitted Store/subject，再读原 presentation Session 与 Workspace，最后只 GET 原 Command。只有准确 `interaction.answer` 的 applied/`answer_saved`、原目标、decision revision +1、subject 与 request SHA 都匹配才确认；accepted 或错误 kind/target/revision/outcome 仍 unknown。不同 Store/selection 保留原关联 unavailable，查回不切换阅读视图。持久行不恢复旧卡观察、完整附件 EOF/hash 读取证明或授权；新的审批仍须当前有界页、新鲜观察与完整附件 gate。
 
-[有限原意图回归](test/answer-journal.test.ts)核对保存失败零 POST、热提交与冷 GET 的错误回执、subject/Store drift、冷旧卡不能换 ID，以及不恢复附件证明。[实际 Node 私有资产](test/isolated/private-data.test.ts)核对完整 Unicode/CRLF 原答案与大整数 revision 冷开、重复目标/command、容量不淘汰与 DB5 迁移。[实际双 Main](test/isolated/answer-journal-electron.test.ts)使用 macOS 私有开发制品、owned Service/Core、Main SIGKILL 和 Node SQLite 观察，核 POST 前已提交完整原行、提交丢响应后冷 GET 丢一次再查原 ID、cold POST 零、其他 selection 不 rebind、原 Run completed 与原 execution 效果账本一行。此证据不声称正式安装或 Linux/Windows Electron 资格。
+[有限原意图回归](test/answer-journal.test.ts)核对保存失败零 POST、热提交与冷 GET 的错误回执、subject/Store drift、冷旧卡不能换 ID，以及不恢复附件证明。[实际 Node 私有资产](test/isolated/private-data.test.ts)核对完整 Unicode/CRLF 原答案与大整数 revision 冷开、重复目标/command、容量不淘汰与 DB5 迁移。
+
+2026-11-30 在 macOS arm64 以 Bun 运行双 Main 测试，实际窗口为显式诊断构建。两个 Main 各启动所属的 Electron Node Service。首个 Main 收到 `SIGKILL` 前，原 Run 已完成且原执行只产生一次效果。重开保留完整答案与原命令摘要，首个原命令 GET 丢回执，第二次仍只查原 ID。冷进程零答案 POST，原选中会话保持。暖、冷两次均确认本次 Service 退出。 [双 Main 实窗复验](test/isolated/answer-journal-electron.test.ts)
 
 原答案随整份一致私有 SQLite 由[维护 v7](../../packages/agent/src/maintenance/README.md#原人类答案请求的独立离线资产)保存、inspect与恢复；新Core Store保旧UI身份，不升级为热权利。纯/实际Node组合13项164断言、相邻8文件38项358断言和真实后页/双Main2项6条Bun断言是各自独立范围，冷Main专项1项3条Bun断言另有真实driver内部断言。丢回执hook转发实际SDK后丢响应，不能冒称物理socket破坏。独立资产的持久理由见[原答案决定](../../.agents/notes/implemented/architecture/2026-10-04-original-human-answer-intent-assets.md)。
 
@@ -3815,7 +3831,7 @@ Word、Excel、PPT、PDF、图片和静态文件预览在初始 HTML 中装入�
 
 消息中的本地文件链接沿原 message/run、工作区或受管理目录与保护根授权检查。非代码文件通过有界只读 handle 在右侧预览，不注册为输出产物，不附加另存或原文件写入权限；代码仍走原编辑器。本地 PDF 可以提交标注要求，Main 从原 handle 构造原路径及准确选区上下文，而不是伪造产物 target。handle 绑定当前会话与代际及文件身份，每次读取、PDF 分页前后重新校验授权与源文件，关闭标签或切会话释放；当前显示另有周期权限复核。原文件替换、内容变更或权限撤销时失效，不静默转读新文件。PDF 使用安全快照和现有 PNG 渲染器，不启用浏览器 PDF 插件。
 
-本地 PDF 读取授权仍由 Main 持有，只把已校验的有限快照字节交给经过连接身份核验的回环 Service（拒绝远程 endpoint 与 HTTP 重定向）。PDF 页解析复用 Bun 的原有隔离 worker/严格缓存 IO，不在 Electron 中加载 Bun 原生运行依赖；Service 不接受源路径、不登记输出或 Artifact。返回页面前再次核原句柄授权及文件身份。Word 只读导航监听渲染器分页状态与代次，不依赖编辑交互轮询后才显示缩略图。
+本地 PDF 读取授权仍由 Main 持有，只把已校验的有限快照字节交给经过连接身份核验的回环 Service（拒绝远程 endpoint 与 HTTP 重定向）。配套 Service 通过同一 Electron Node 运行其隔离 PDF Worker，按原边界读取快照与缓存。Service 不接受源路径、不登记输出或 Artifact。返回页面前再次核原句柄授权及文件身份。Word 只读导航监听渲染器分页状态与代次，不依赖编辑交互轮询后才显示缩略图。 [实际开发版本的 PDF Worker 回归](../../tests/e2e/electron-node-runtime.test.ts)
 
 PDF 请求输入打开时保留原页和归一化选区坐标。窗口尺寸改变后，根据同一选区重新计算输入框位置。原页来源失效仍结束请求。本地 PDF 页或区域请求明确发送时，[Main 预览](electron/output-preview.ts)从原摘要对应的逐页缓存取得 PNG。区域按物理页坐标向内裁剪，仅将所选画面注册为原命令的图片输入。[提交路径](electron/native-ipc.ts)按原预览、句柄和冻结请求核验，完整 PDF 只用于回环预览。文字选区沿用明确摘录。原命令的回执未知时仅查回原身份，独立主草稿和附件不参与提交。
 

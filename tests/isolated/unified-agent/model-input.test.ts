@@ -87,7 +87,7 @@ test('actual Core original Model input reaches Native and Browser intact, remain
     bootstrap: service.bootstrap,
     expected: { profile: host, apiMajor: 1, requiredCapabilities: ['model_inputs'] },
   });
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let cold: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let coldRuntime: ReturnType<typeof createRuntime> | undefined;
   let serviceClosed = false;
@@ -138,7 +138,7 @@ test('actual Core original Model input reaches Native and Browser intact, remain
       authorization: { availability: 'available', revision: 'local-fixture', policy: null },
     });
     expect(BigInt(snapshot.bodyBytes) > 17n * 1024n * 1024n).toBe(true);
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const document = await fetch(gateway.endpoint);
     await document.body?.cancel();
     const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

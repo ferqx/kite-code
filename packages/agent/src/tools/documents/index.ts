@@ -1,2 +1,2 @@
-export { verifyDocumentHelper } from './document-runtime';
+export { verifyDocumentHelper, verifyDocumentNodeLauncher } from './document-runtime';
 export { pdfRecipe, readCachedPdf } from './pdf';

@@ -51,11 +51,12 @@ export type LegacyBackupVersion =
   | 17
   | 18
   | 19;
+export type DesktopPrivateVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
 export interface BackupManifest {
-  version: LegacyBackupVersion | 20;
+  version: LegacyBackupVersion | 20 | 21;
   /** v20 extends the exact selected legacy asset format without weakening its closed grammar. */
   assetFormatVersion?: LegacyBackupVersion;
-  workingFiles?: import('./working-files').WorkingFileInventory;
+  workingFiles?: import('./working-files').WorkingFileInventory | null;
   kind: 'profile_backup';
   createdAt: string;
   source: {
@@ -83,7 +84,7 @@ export interface BackupManifest {
     desktopUi: CapturedAsset & {
       format: {
         applicationId: 1263888689;
-        userVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+        userVersion: DesktopPrivateVersion;
       } | null;
     };
     tuiUi: CapturedAsset & { format: { version: 1 } | null };

@@ -7,8 +7,10 @@ import { closePrivate as closeSync, openPrivate, privateDirectory } from './file
 import { MaintenanceError } from './types';
 
 const invalid = () => new MaintenanceError('backup_caller_intents_invalid');
-const id = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
-const hash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const id = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+const hash = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 function object(
   value: unknown,
   required: string[],
@@ -64,7 +66,9 @@ function requestTarget(
   allowAuth: boolean,
   allowRunEffort: boolean,
   allowExtension: boolean,
+  currentDesktop: boolean,
 ) {
+  const media = currentDesktop ? ['images', 'files'] : [];
   const kind = object(
     value,
     ['kind'],
@@ -76,6 +80,7 @@ function requestTarget(
       ...(allowRunEffort ? ['reasoningEffort'] : []),
       'selectedSkills',
       'extensionInputs',
+      ...media,
       'targetRunId',
       ...(allowExtension ? ['queuedInputCommandId'] : []),
       'contextSelectionId',
@@ -92,6 +97,7 @@ function requestTarget(
     'modelId',
     'selectedSkills',
     'extensionInputs',
+    ...media,
     ...(allowRunEffort ? ['reasoningEffort'] : []),
   ];
   let request: Record<string, unknown>, target: Record<string, unknown>;
@@ -104,11 +110,11 @@ function requestTarget(
     request = object(
       value,
       [...common, 'content', 'targetRunId', 'contextSelectionId'],
-      allowExtension ? ['queuedInputCommandId'] : [],
+      [...media, ...(allowExtension ? ['queuedInputCommandId'] : [])],
     );
     if (request.queuedInputCommandId !== undefined && !id(request.queuedInputCommandId))
       throw invalid();
-    text(request.content, 1, 1048576);
+    text(request.content, currentDesktop ? 0 : 1, 1048576);
     if (!id(request.targetRunId) || !id(request.contextSelectionId)) throw invalid();
     target = {
       kind: 'run',
@@ -117,7 +123,7 @@ function requestTarget(
     };
   } else if (kind === 'input.follow_up') {
     request = object(value, [...common, 'content', 'afterRunId', 'contextSelectionId'], optional);
-    text(request.content, 1, 1048576);
+    text(request.content, currentDesktop ? 0 : 1, 1048576);
     selection(request);
     if ((request.afterRunId !== null && !id(request.afterRunId)) || !id(request.contextSelectionId))
       throw invalid();
@@ -210,12 +216,85 @@ function requestTarget(
     throw invalid();
   return { request, target };
 }
+
+function verifyDesktopCallerMedia(
+  request: Record<string, unknown>,
+  scope: Record<string, unknown>,
+  subjectId: string,
+) {
+  const imageHashes: string[] = [];
+  for (const key of ['images', 'files'] as const) {
+    const items = request[key];
+    if (items === undefined) continue;
+    const image = key === 'images';
+    if (!Array.isArray(items) || items.length > (image ? 10 : 128)) throw invalid();
+    for (const item of items) {
+      const entry = image
+        ? object(item, ['name', 'reference'])
+        : object(item, ['name', 'uri'], ['reference']);
+      text(entry.name, 1, 512);
+      if (
+        !image &&
+        (typeof entry.uri !== 'string' ||
+          entry.uri.length > 8192 ||
+          !entry.uri.startsWith('file://'))
+      )
+        throw invalid();
+      if (!image && entry.reference === undefined) continue;
+      const ref = object(entry.reference, [
+        'id',
+        'storeId',
+        'sessionId',
+        'subjectId',
+        'scope',
+        'hash',
+        'size',
+        'mediaType',
+      ]);
+      const refScope = object(ref.scope, ['kind', 'id']);
+      if (
+        !id(ref.id) ||
+        ref.storeId !== scope.storeId ||
+        ref.sessionId !== scope.sessionId ||
+        ref.subjectId !== subjectId ||
+        refScope.kind !== 'session' ||
+        refScope.id !== scope.sessionId ||
+        !hash(ref.hash) ||
+        typeof ref.size !== 'string' ||
+        !/^(0|[1-9][0-9]{0,15})$/.test(ref.size) ||
+        !Number.isSafeInteger(Number(ref.size)) ||
+        typeof ref.mediaType !== 'string' ||
+        !ref.mediaType ||
+        ref.mediaType.length > 256 ||
+        (image
+          ? Number(ref.size) <= 0 ||
+            Number(ref.size) > 16 * 1024 * 1024 ||
+            !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(ref.mediaType)
+          : !/^input-file-[A-Za-z0-9_-]{1,100}$/.test(ref.id))
+      )
+        throw invalid();
+      if (image) imageHashes.push(ref.hash);
+    }
+  }
+  if (request.kind === 'input.steer' || request.kind === 'input.follow_up') {
+    const content = request.content as string;
+    if (
+      Buffer.byteLength(content) > 1048576 ||
+      (!content.trim() &&
+        !(Array.isArray(request.images) && request.images.length) &&
+        !(Array.isArray(request.files) && request.files.length))
+    )
+      throw invalid();
+  }
+  return imageHashes;
+}
 /** Closed metadata rows, shared by the two explicitly captured private caller assets. */
 export function verifyCallerIntentRecords(
   records: unknown,
   allowAuth = false,
   allowRunEffort = false,
   allowExtension = false,
+  currentDesktop = false,
 ): boolean {
   let hasAuth = false;
   if (!Array.isArray(records) || records.length > 128) throw invalid();
@@ -248,7 +327,11 @@ export function verifyCallerIntentRecords(
       allowAuth,
       allowRunEffort,
       allowExtension,
+      currentDesktop,
     );
+    const imageHashes = currentDesktop
+      ? verifyDesktopCallerMedia(request, scope, intent.subjectId)
+      : [];
     if (request.expectedStoreId !== scope.storeId || commands.has(String(request.commandId)))
       throw invalid();
     commands.add(String(request.commandId));
@@ -269,7 +352,17 @@ export function verifyCallerIntentRecords(
     const actualTarget = object(intent.target, Object.keys(target));
     if (Object.keys(target).some((key) => actualTarget[key] !== target[key])) throw invalid();
     if (Object.hasOwn(intent, 'draft')) {
-      const draft = object(intent.draft, ['id', 'revision', 'textDigest']);
+      const annotated =
+        currentDesktop &&
+        !!intent.draft &&
+        typeof intent.draft === 'object' &&
+        Object.hasOwn(intent.draft, 'browserAnnotations');
+      const draft = object(intent.draft, [
+        'id',
+        'revision',
+        'textDigest',
+        ...(annotated ? ['browserAnnotations', 'promptTextDigest'] : []),
+      ]);
       if (
         !hash(draft.id) ||
         !hash(draft.textDigest) ||
@@ -278,6 +371,32 @@ export function verifyCallerIntentRecords(
         BigInt(draft.revision) > 9223372036854775807n
       )
         throw invalid();
+      if (annotated) {
+        const refs = draft.browserAnnotations;
+        if (
+          !Array.isArray(refs) ||
+          !refs.length ||
+          refs.length > 4 ||
+          imageHashes.length < refs.length ||
+          !hash(draft.promptTextDigest) ||
+          typeof request.content !== 'string' ||
+          createHash('sha256').update(request.content).digest('hex') !== draft.textDigest
+        )
+          throw invalid();
+        const used = new Set<string>();
+        for (const [index, raw] of refs.entries()) {
+          const ref = object(raw, ['id', 'version', 'imageHash']);
+          if (
+            !id(ref.id) ||
+            used.has(ref.id) ||
+            !Number.isSafeInteger(ref.version) ||
+            Number(ref.version) < 1 ||
+            ref.imageHash !== imageHashes[imageHashes.length - refs.length + index]
+          )
+            throw invalid();
+          used.add(ref.id);
+        }
+      }
     }
   }
   return hasAuth;

@@ -45,7 +45,7 @@ async function fixture() {
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
   const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
   const host = createDefaultProcessConfiguration({
-    userConfigurationPath: profile.profilePath + '/config.jsonc',
+    userConfigurationPath: join(profile.profilePath, 'config.jsonc'),
     profile,
   });
   const runtime = createRuntime({
@@ -255,24 +255,26 @@ test('capability absent is local read-only; actual child root projection denies 
   const client = {
     serverInfo: { storeId: 'store', capabilities: [] as string[] },
     getView: async () => view,
-    getPermissionMode: async () => ({
-      storeId: 'store',
-      sessionId: 'child',
-      scopeSessionId: 'root',
-      mode: 'accept_edits',
-      revision: '0',
-      defaultMode: 'accept_edits',
-      defaultRevision: '0',
-    }),
-    getWorkspaceTrust: async () => ({
-      storeId: 'store',
-      workspaceId: 'w',
-      status: 'untrusted',
-      trusted: false,
-      revision: '0',
-      canonicalIdentity: 'a'.repeat(64),
-      externalReadScopeDigest: 'b'.repeat(64),
-      readScopes: [],
+    getSelectionPermissions: async () => ({
+      mode: {
+        storeId: 'store',
+        sessionId: 'child',
+        scopeSessionId: 'root',
+        mode: 'accept_edits',
+        revision: '0',
+        defaultMode: 'accept_edits',
+        defaultRevision: '0',
+      },
+      trust: {
+        storeId: 'store',
+        workspaceId: 'w',
+        status: 'untrusted',
+        trusted: false,
+        revision: '0',
+        canonicalIdentity: 'a'.repeat(64),
+        externalReadScopeDigest: 'b'.repeat(64),
+        readScopes: [],
+      },
     }),
     setPermissionMode: async () => {
       writes++;
@@ -320,24 +322,26 @@ test('bounded saved intents reject the 129th choice; disposal before queued tran
   const client = {
     serverInfo: { storeId: 'store', capabilities: ['permission_controls'] },
     getView: async () => view,
-    getPermissionMode: async () => ({
-      storeId: 'store',
-      sessionId: 's',
-      scopeSessionId: 's',
-      mode: 'accept_edits',
-      revision: String(writes),
-      defaultMode: 'accept_edits',
-      defaultRevision: '0',
-    }),
-    getWorkspaceTrust: async () => ({
-      storeId: 'store',
-      workspaceId: 'w',
-      status: 'untrusted',
-      trusted: false,
-      revision: '0',
-      canonicalIdentity: 'a'.repeat(64),
-      externalReadScopeDigest: 'b'.repeat(64),
-      readScopes: [],
+    getSelectionPermissions: async () => ({
+      mode: {
+        storeId: 'store',
+        sessionId: 's',
+        scopeSessionId: 's',
+        mode: 'accept_edits',
+        revision: String(writes),
+        defaultMode: 'accept_edits',
+        defaultRevision: '0',
+      },
+      trust: {
+        storeId: 'store',
+        workspaceId: 'w',
+        status: 'untrusted',
+        trusted: false,
+        revision: '0',
+        canonicalIdentity: 'a'.repeat(64),
+        externalReadScopeDigest: 'b'.repeat(64),
+        readScopes: [],
+      },
     }),
     async setPermissionMode(
       _session: string,

@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { selectNativeFixtureModel } from '../native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from '../native-root-page.fixture';
 
 const [outdir, home, executablePath, control, evidence] = process.argv.slice(2) as string[];
 const text = 'Please answer HUMAN INPUT ELECTRON.\n\n> Reference only, not a new instruction.';
@@ -51,7 +52,7 @@ async function launch() {
     env: { HOME: home!, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
     timeout: 15000,
   });
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(20000);
   return page;
 }
@@ -86,7 +87,7 @@ mkdirSync(evidence!, { recursive: true });
 try {
   let page = await launch();
   stage = 'select_seed';
-  await page.getByRole('button', { name: 'Seed session', exact: true }).click();
+  await selectNativeFixtureSession(page, 'Seed session', 'seed');
   assert.equal(
     await page.getByRole('button', { name: '确认项目读取范围', exact: true }).count(),
     0,

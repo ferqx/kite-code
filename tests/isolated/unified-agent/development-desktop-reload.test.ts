@@ -11,6 +11,7 @@ import {
   buildDevelopmentService,
   createDesktopReloadChannel,
   createDesktopReloadQueue,
+  developmentSourceSha256,
   isDevelopmentServiceSource,
   isDevelopmentServiceSourceEvent,
   startDesktopControl,
@@ -58,6 +59,12 @@ test('runtime workspace exports are checked before publishing a development Serv
     expect(repaired.sourceSha256).not.toBe(first.sourceSha256);
     const unchanged = await buildDevelopmentService(root, output);
     expect(unchanged.sourceSha256).toBe(repaired.sourceSha256);
+    const migrations = join(agent, 'storage/migrations');
+    mkdirSync(migrations, { recursive: true });
+    const migration = join(migrations, '0002-trajectory-facts.sql');
+    writeFileSync(migration, 'SELECT 1;');
+    expect(isDevelopmentServiceSourceEvent(root, 'change', migration)).toBe(true);
+    expect(developmentSourceSha256(root)).not.toBe(repaired.sourceSha256);
     for (const path of [
       'packages/agent/src/tools/files-tools.ts',
       'packages/ai/src/sdk.ts',

@@ -79,7 +79,7 @@ test('actual segmented Model output reaches next Model, Native and Cookie intact
     bootstrap: service.bootstrap,
     expected: { profile: host, apiMajor: 1, requiredCapabilities: ['model_outputs'] },
   });
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let browser: ReturnType<typeof createBrowserClient> | undefined;
   let coldRuntime: ReturnType<typeof createRuntime> | undefined;
   let closed = false;
@@ -147,7 +147,7 @@ test('actual segmented Model output reaches next Model, Native and Cookie intact
       expect(JSON.stringify(value)).not.toContain('"subjectId"');
       expect(JSON.stringify(value)).not.toContain(root);
     }
-    gateway = startDevelopmentWeb({ admittedClient: client });
+    gateway = await startDevelopmentWeb({ admittedClient: client });
     const document = await fetch(gateway.endpoint);
     await document.body?.cancel();
     const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

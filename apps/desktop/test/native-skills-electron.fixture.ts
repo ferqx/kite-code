@@ -1,21 +1,11 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { _electron } from 'playwright';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
-
-async function openSettings(page: import('playwright').Page) {
-  if (!(await page.locator('.desktop-settings-dialog').isVisible()))
-    await page
-      .locator('.session-header')
-      .getByRole('button', { name: '设置', exact: true })
-      .click();
-}
-async function closeSettings(page: import('playwright').Page) {
-  if (await page.locator('.desktop-settings-dialog').isVisible())
-    await page.getByRole('button', { name: '返回应用', exact: true }).click();
-}
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
+import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -32,16 +22,13 @@ type Physical = {
   revision?: string;
 };
 type FixtureGlobals = typeof globalThis & { skillsPhysical: Physical[] };
-const [candidate, home, storeId, userConfiguration] = process.argv.slice(2) as [
-  string,
-  string,
-  string,
-  string,
-];
+const [candidate, home, storeId, userConfiguration, electronExecutable, serviceEntry] =
+  process.argv.slice(2) as [string, string, string, string, string, string];
 const started = Date.now(),
   pids: number[] = [],
   physical: Physical[] = [];
 let app: Awaited<ReturnType<typeof _electron.launch>> | undefined, childPid: number | undefined;
+let observedSettings: import('playwright').Page | undefined;
 const stage = (name: string, facts = {}) =>
   console.log(JSON.stringify({ stage: name, elapsedMs: Date.now() - started, ...facts }));
 const workspace = join(home!, 'workspace');
@@ -50,27 +37,19 @@ const originalUser = readFileSync(userConfiguration, 'utf8');
 const originalProject = readFileSync(join(workspace, 'kite-agent.jsonc'), 'utf8');
 async function launch() {
   app = await _electron.launch({
-    executablePath: join(candidate!, 'electron/Electron.app/Contents/MacOS/Electron'),
+    executablePath: electronExecutable,
     args: [join(candidate!, 'app'), `--user-data-dir=${join(home!, 'electron-data')}`],
     cwd: home,
     env: { HOME: home!, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
     timeout: 15000,
   });
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
   await page.getByRole('button', { name: 'Skills Window', exact: true }).waitFor();
   await openSessionTools(page);
-  childPid = Number(
-    String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-      .trim()
-      .split('\n')
-      .map((value) => value.trim().split(/\s+/))
-      .find(
-        (value) =>
-          Number(value[1]) === app!.process().pid &&
-          value.slice(2).join(' ') === join(candidate!, 'terminal/runtime/bun'),
-      )?.[0],
-  );
+  const children = nativeServicePids(app.process().pid!, electronExecutable, serviceEntry);
+  assert.equal(children.length, 1);
+  childPid = children[0]!;
   assert.ok(childPid);
   pids.push(childPid);
   stage('owned_service', { childPid, electronPid: app.process().pid });
@@ -127,10 +106,30 @@ try {
       async () =>
         (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
     );
-  const panel = () => page.getByRole('region', { name: 'Skills 目录', exact: true });
-  async function select(name: string, workspaceId: string) {
-    await closeSettings(page);
-    await page.getByRole('button', { name, exact: true }).click();
+  async function skills() {
+    const settings = await openNativeSettingsPage(app!, page);
+    observedSettings = settings;
+    await settings
+      .getByRole('navigation', { name: '设置分类', exact: true })
+      .getByRole('button', { name: '插件', exact: true })
+      .click();
+    await settings
+      .getByRole('region', { name: '插件设置', exact: true })
+      .getByRole('button', { name: '技能', exact: true })
+      .click();
+    return settings;
+  }
+  assert.equal((await state()).selection, undefined);
+  let settingsPage = await skills();
+  const panel = () => settingsPage.getByRole('region', { name: 'Skills 目录', exact: true });
+  async function select(name: string, sessionId: string, workspaceId: string) {
+    await closeNativeSettingsPage(app!);
+    const workspace = page.getByRole('button', {
+      name: workspaceId === 'w' ? 'Skills' : 'Second Skills',
+      exact: true,
+    });
+    if ((await workspace.getAttribute('aria-expanded')) !== 'true') await workspace.click();
+    await selectNativeFixtureSession(page, name, sessionId);
     await page
       .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
       .waitFor();
@@ -140,71 +139,72 @@ try {
     assert.equal(observed.selection?.runs.length, 0);
     assert.equal(observed.selection?.executions.length, 0);
   }
-  async function skills() {
-    await openSettings(page);
-    await page.getByRole('button', { name: '插件', exact: true }).click();
-    await page.getByRole('button', { name: '技能', exact: true }).click();
-  }
+  const builtinSource = '来源：内置技能';
+  const builtinRows = () => panel().locator('li').filter({ hasText: builtinSource });
+  const userRows = () => panel().locator('li').filter({ hasNotText: builtinSource });
   async function complete(count: number) {
-    await page.waitForFunction((expected) => {
-      const catalogue = document.querySelector('[aria-label="Skills 目录"]');
-      return (
-        catalogue &&
-        catalogue.getAttribute('aria-busy') !== 'true' &&
-        catalogue.querySelectorAll('li').length === expected
-      );
-    }, count);
-    assert.equal(await panel().locator('li').count(), count);
+    await settingsPage.waitForFunction(
+      ({ expected, builtinSource }) => {
+        const catalogue = document.querySelector('[aria-label="Skills 目录"]');
+        const rows = [...(catalogue?.querySelectorAll('li') ?? [])];
+        return (
+          catalogue?.getAttribute('aria-busy') !== 'true' &&
+          rows.some((row) => row.textContent?.includes(builtinSource)) &&
+          rows.filter((row) => !row.textContent?.includes(builtinSource)).length === expected
+        );
+      },
+      { expected: count, builtinSource },
+    );
+    assert.equal(await userRows().count(), count);
   }
   async function refresh(count: number) {
     await panel().getByRole('button', { name: '刷新 Skills 目录', exact: true }).click();
     await complete(count);
   }
-  async function details(summary: string, expected: string[]) {
-    const separator = summary.lastIndexOf(' · ');
-    const name = summary.slice(0, separator);
-    const state = summary.slice(separator + 3);
+  async function details(name: string, expected: string[], status?: '已禁用' | '需处理') {
     const row = panel().getByRole('button', { name: `查看 ${name} 详情`, exact: true });
     assert.equal(await row.count(), 1);
-    assert.ok((await row.innerText()).includes(state));
+    assert.equal(await row.getByText('可用', { exact: true }).count(), 0);
+    assert.equal(await row.getByText('不可用', { exact: true }).count(), 0);
+    if (status) await row.getByText(status, { exact: true }).waitFor();
     await row.click();
-    const entry = page
+    const entry = settingsPage
       .locator('.settings-editor-panel')
       .getByRole('complementary', { name: `${name} 详情`, exact: true });
     await entry.waitFor();
     assert.equal(await entry.locator('details').count(), 0);
+    if (!status)
+      await entry
+        .getByRole('region', { name: '技能正文', exact: true })
+        .getByText('PRIVATE_SKILL_BODY', { exact: true })
+        .waitFor();
+    if (status === '需处理') await entry.locator('.skill-detail-notice').waitFor();
     const text = await entry.innerText();
     for (const value of expected)
-      assert.ok(text.includes(value), JSON.stringify({ summary, value, text }));
+      assert.ok(text.includes(value), JSON.stringify({ name, value, text }));
     for (const hidden of ['技术详情', '配置 ID：', '版本：', '只读目录信息'])
-      assert.ok(!text.includes(hidden), JSON.stringify({ summary, hidden, text }));
+      assert.ok(!text.includes(hidden), JSON.stringify({ name, hidden, text }));
     assert.ok(!text.includes(home!));
-    assert.ok(!text.includes('PRIVATE_SKILL_BODY'));
-    await entry.getByRole('button', { name: '返回列表', exact: true }).click();
+    await entry.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
     await entry.waitFor({ state: 'hidden' });
   }
-  assert.equal((await state()).selection, undefined);
-  await skills();
   await complete(306);
-  await details('Skill 000 · 可用', [
-    'Skill 000',
-    'LONG_DESCRIPTION_TAIL_000',
-    '配置来源：用户 · .agents',
-  ]);
-  await details('Kite metadata · 可用', ['Kite metadata', '配置来源：用户 · .kite-code']);
-  await details('Profile metadata · 可用', ['Profile metadata', '配置来源：用户 · Profile Skills']);
-  await details('Configured metadata · 可用', ['Configured metadata', '配置来源：用户 · 配置位置']);
-  await details('disabled · 已禁用', ['disabled', '摘要未记录', '配置来源：用户 · .agents']);
-  await details('missing · 不可用', ['missing', '配置来源：用户 · 配置位置', '原因：']);
+  await details('Skill 000', ['Skill 000', 'LONG_DESCRIPTION_TAIL_000', '来源：个人 · .agents']);
+  await details('Kite metadata', ['Kite metadata', '来源：个人 · .kite-code']);
+  await details('Profile metadata', ['Profile metadata', '来源：个人 · Profile Skills']);
+  await details('Configured metadata', ['Configured metadata', '来源：个人 · 自定义位置']);
+  await details('disabled', ['disabled', '无描述', '来源：个人 · .agents'], '已禁用');
+  await details('missing', ['missing', '来源：个人 · 自定义位置'], '需处理');
   const first = await app!.evaluate(() =>
     (globalThis as FixtureGlobals).skillsPhysical.filter(
       (row) => row.path === '/v1/config/user/skills' && row.bytes !== undefined,
     ),
   );
   assert.ok(first.length > 2, JSON.stringify(first));
+  const builtinCount = await builtinRows().count();
   assert.equal(
     first.reduce((sum, row) => sum + row.entries!, 0),
-    306,
+    306 + builtinCount,
   );
   assert.equal(new Set(first.map((row) => row.revision)).size, 1);
   assert.equal(first.at(-1)!.complete, true);
@@ -225,22 +225,27 @@ try {
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
     .waitFor();
-  await details('Refreshed metadata · 可用', ['OWNED_FILE_REFRESH_TAIL']);
+  await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
   const edited = JSON.parse(originalUser);
   edited.skills.push({ id: 'config-refresh', path: 'absent-refresh' });
   writeFileSync(userConfiguration, JSON.stringify(edited));
   await refresh(307);
-  await details('config-refresh · 不可用', ['config-refresh']);
+  await details('config-refresh', ['config-refresh'], '需处理');
   stage('owned_file_and_configuration_refresh');
   writeFileSync(userConfiguration, '{ malformed');
   await panel().getByRole('button', { name: '刷新 Skills 目录', exact: true }).click();
-  await panel().getByRole('alert').filter({ hasText: 'configuration_unavailable' }).waitFor();
-  assert.equal(await panel().locator('li').count(), 307);
-  assert.ok((await panel().innerText()).includes('保留上次完整目录，尚未确认最新状态'));
+  await settingsPage
+    .getByRole('status')
+    .filter({ hasText: /暂时无法读取 Skills 目录|Skills 目录读取失败/ })
+    .waitFor();
+  assert.equal(await userRows().count(), 307);
+  await panel()
+    .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
+    .waitFor();
   writeFileSync(join(workspace, 'kite-agent.jsonc'), JSON.stringify({ models: [], skills: [] }));
   writeFileSync(userConfiguration, JSON.stringify({ models: [], skills: [] }));
   await refresh(0);
-  await panel().getByText('尚未配置用户 Skill。', { exact: true }).waitFor();
+  assert.equal(await builtinRows().count(), builtinCount);
   assert.equal(
     await panel()
       .getByText(/Skills 目录当前不可用/)
@@ -260,23 +265,23 @@ try {
     JSON.stringify(beforeSelection),
   );
   stage('global_settings_gets_only', { requests: beforeSelection.length });
-  await select('Second Skills Window', 'w2');
-  await skills();
+  await select('Second Skills Window', 'second-skills-window', 'w2');
+  settingsPage = await skills();
   await complete(306);
-  await details('Refreshed metadata · 可用', ['OWNED_FILE_REFRESH_TAIL']);
+  await details('Refreshed metadata', ['OWNED_FILE_REFRESH_TAIL']);
   assert.equal(
     await panel().getByRole('button', { name: '查看 Second workspace 详情', exact: true }).count(),
     0,
   );
-  await select('Skills Window', 'w');
-  await skills();
+  await select('Skills Window', 'skills-window', 'w');
+  settingsPage = await skills();
   await complete(306);
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
     .waitFor();
-  await page.getByRole('button', { name: '提供商与模型', exact: true }).click();
+  await settingsPage.getByRole('button', { name: '提供商与模型', exact: true }).click();
   assert.equal(await panel().count(), 0);
-  await skills();
+  settingsPage = await skills();
   await complete(306);
   stage('user_scope_survives_session_and_workspace_switches');
   physical.push(...(await app!.evaluate(() => (globalThis as FixtureGlobals).skillsPhysical)));
@@ -293,7 +298,7 @@ try {
   await page.context().tracing.stop({ path: join(home!, 'window-trace.zip') });
   await close();
   page = await launch();
-  await skills();
+  settingsPage = await skills();
   await complete(306);
   await panel()
     .getByRole('button', { name: '查看 Refreshed metadata 详情', exact: true })
@@ -338,7 +343,15 @@ try {
   await close();
   writeFileSync(
     join(home!, 'skills-report.json'),
-    JSON.stringify({ pids, physical, coldPhysical, persisted, count: 306, bytePages: first }),
+    JSON.stringify({
+      pids,
+      physical,
+      coldPhysical,
+      persisted,
+      count: 306,
+      builtinCount,
+      bytePages: first,
+    }),
   );
   stage('complete', {
     coldDatabase: persisted,
@@ -348,8 +361,18 @@ try {
   });
 } catch (error) {
   if (app) {
+    if (observedSettings && !observedSettings.isClosed()) {
+      await observedSettings
+        .locator('body')
+        .innerText({ timeout: 1000 })
+        .then((text) => writeFileSync(join(home!, 'settings-window-failure.txt'), text))
+        .catch(() => {});
+      await observedSettings
+        .screenshot({ path: join(home!, 'settings-window-failure.png'), timeout: 1000 })
+        .catch(() => {});
+    }
     try {
-      const page = app.windows()[0]!;
+      const page = await nativeRootPage(app, 1000);
       writeFileSync(join(home!, 'window-failure.txt'), await page.locator('body').innerText());
       await page.screenshot({ path: join(home!, 'window-failure.png'), fullPage: true });
       await page.context().tracing.stop({ path: join(home!, 'window-failure-trace.zip') });

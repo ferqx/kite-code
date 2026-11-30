@@ -5,8 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { selectProfile } from '@kite-ai/agent/profile';
 import {
   type AgentClient,
+  ClientError,
   type Command,
   canonicalCallerCommandRequest,
+  type FollowUpCommandRequest,
   type SessionView,
   type StartCommandRequest,
 } from '@kite-ai/client';
@@ -15,6 +17,7 @@ import {
   callerTarget,
   callerTextDigest,
   NativeCallerJournal,
+  nativeDraftProof,
 } from '../electron/caller-journal';
 import { openPrivateData } from '../electron/private-data';
 import { acquireDesktopProfileAccess } from '../electron/profile-access';
@@ -671,6 +674,123 @@ try {
   checked.push(
     'recovery-authority-history-conflicts-byte-failure-and-late-deletion-retain-originals',
   );
+
+  for (const mode of ['withdrawn', 'newer-edit', 'rejected'] as const) {
+    const target = scope(`queue-${mode}`);
+    const sessionId = target.rootSessionId;
+    const draft = data.save(target, 0, 'original queued text');
+    const attachments = data.attachments!.save(target, 0, [image]);
+    const intent: FollowUpCommandRequest = {
+      kind: 'input.follow_up',
+      commandId: `queued-${mode}`,
+      expectedStoreId: target.storeId,
+      content: draft.content,
+      afterRunId: null,
+      contextSelectionId: 'queue-context',
+    };
+    const withdrawCommandId = `withdraw-${mode}`;
+    let sends = 0;
+    let withdrawalSession = 'foreign-session';
+    const reads: string[] = [];
+    const client = {
+      serverInfo: { storeId: target.storeId, subjectId: 'local-user' },
+      async getView() {
+        return {
+          storeId: target.storeId,
+          session: {
+            id: sessionId,
+            workspaceId: target.workspaceId,
+            parentSessionId: null,
+            deletedAt: null,
+            contextSelectionId: intent.contextSelectionId,
+          },
+        };
+      },
+      async followUp() {
+        sends++;
+        throw new ClientError('network_outcome_unknown');
+      },
+      async getCommand(commandId: string): Promise<Command> {
+        reads.push(commandId);
+        const owner = { originStoreId: target.storeId, subjectId: 'local-user' };
+        if (commandId === withdrawCommandId)
+          return {
+            ...owner,
+            id: commandId,
+            sessionId: withdrawalSession,
+            kind: 'input.withdraw',
+            status: 'applied',
+            cancelRequestedAt: null,
+            receipt: { outcome: 'input_withdrawn', targetCommandId: intent.commandId },
+          };
+        assert.equal(commandId, intent.commandId);
+        return {
+          ...owner,
+          id: commandId,
+          sessionId,
+          kind: intent.kind,
+          status: 'rejected',
+          requestDigest: callerTextDigest(canonicalCallerCommandRequest(intent)),
+          cancelRequestedAt: mode === 'rejected' ? null : 1000,
+          receipt:
+            mode === 'rejected'
+              ? { reason: 'workspace_not_trusted' }
+              : { outcome: 'withdrawn_before_apply', withdrawCommandId },
+        };
+      },
+    } as unknown as AgentClient;
+    const warm = new NativeCallerJournal(client, data);
+    await warm.prepare(sessionId, intent, nativeDraftProof(draft));
+    data.attachments!.bind(intent.commandId, target, attachments.revision, ['image'], []);
+    await assert.rejects(warm.submit(intent.commandId), /network_outcome_unknown/);
+    if (mode === 'newer-edit') {
+      data.save(target, draft.revision, 'newer draft');
+      data.attachments!.save(target, attachments.revision, [image, file]);
+    }
+    close();
+    data = await open();
+    const cold = new NativeCallerJournal(client, data);
+    assert.equal(cold.withdrawal(intent.commandId), undefined);
+    if (mode !== 'rejected') {
+      await assert.rejects(cold.lookup(intent.commandId), /caller_receipt_unavailable/);
+      assert.equal(data.caller(intent.commandId)?.phase, 'unknown');
+      assert.equal(cold.withdrawal(intent.commandId), undefined);
+      assert.equal(
+        data.read(target).content,
+        mode === 'newer-edit' ? 'newer draft' : draft.content,
+      );
+      assert.ok(data.attachments!.read(target).attachments.some(({ id }) => id === image.id));
+      withdrawalSession = sessionId;
+    }
+    await cold.lookup(intent.commandId);
+    assert.equal(cold.withdrawal(intent.commandId), mode !== 'rejected');
+    assert.equal(data.caller(intent.commandId)?.phase, 'rejected');
+    const resultingDraft = data.read(target);
+    assert.equal(
+      resultingDraft.content,
+      mode === 'withdrawn' ? '' : mode === 'newer-edit' ? 'newer draft' : draft.content,
+    );
+    assert.equal(
+      resultingDraft.revision,
+      mode === 'rejected' ? draft.revision : draft.revision + 1,
+    );
+    assert.deepEqual(
+      data.attachments!.read(target).attachments.map(({ id }) => id),
+      mode === 'withdrawn' ? [] : mode === 'newer-edit' ? ['file'] : ['image'],
+    );
+    assert.equal(
+      data.attachments!.proof(intent.commandId)?.recovery?.phase,
+      mode === 'rejected' ? undefined : 'not_needed',
+    );
+    assert.deepEqual(
+      reads,
+      mode === 'rejected'
+        ? [intent.commandId]
+        : [intent.commandId, withdrawCommandId, intent.commandId, withdrawCommandId],
+    );
+    assert.equal(sends, 1);
+  }
+  checked.push('withdrawal-of-unacknowledged-input-consumes-exact-draft-and-attachments-only');
 
   console.log(JSON.stringify({ checked }));
 } finally {

@@ -2,10 +2,6 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { launchPairedService } from '@kite-ai/service/paired';
-import {
-  parseShellModelFeedback,
-  shellModelFeedbackMatchesResult,
-} from '../../../tests/fixtures/unified-agent/shell-model-feedback';
 /** Explicit Shell selection, actual default permission controls and confined supervisor. */
 export async function nativeCallerJobsProfile() {
   const module = await import(
@@ -45,6 +41,7 @@ export async function nativeCallerJobsProfile() {
       const results = history.filter((message) => message.role === 'tool');
       const done = launched.length === 2 && results.length === 2;
       if (launched.length || results.length) {
+        const sessions = new Set<number>();
         if (
           !done ||
           !['a', 'b'].every((key) => {
@@ -54,21 +51,36 @@ export async function nativeCallerJobsProfile() {
             if (
               call.length !== 1 ||
               result.length !== 1 ||
-              call[0]!.function.name !== 'shell_execute'
+              call[0]!.function.name !== 'exec_command'
             )
               return false;
-            const input = JSON.parse(call[0]!.function.arguments) as { background?: boolean };
-            const output = parseShellModelFeedback(result[0]!.content!);
+            const input = JSON.parse(call[0]!.function.arguments) as { yield_time_ms: number };
+            const output = JSON.parse(result[0]!.content!) as {
+              session_id: number;
+              execution_id: string;
+              status: string;
+              terminal: boolean;
+            };
             const originals = f.rows(
-              `SELECT result_json FROM execution WHERE session_id='s' AND kind='tool' AND adapter_id='shell.execute' AND call_id='${id}'`,
-            ) as { result_json: string }[];
+              `SELECT tool.id,tool.result_json,job.id AS job_id FROM execution tool
+                JOIN execution job ON job.parent_execution_id=tool.id AND job.adapter_id='shell.command'
+               WHERE tool.session_id='s' AND tool.kind='tool' AND tool.adapter_id='shell.execute' AND tool.call_id='${id}'`,
+            ) as { id: string; result_json: string; job_id: string }[];
+            if (originals.length !== 1) return false;
+            const saved = JSON.parse(originals[0]!.result_json);
+            sessions.add(output.session_id);
             return (
-              input.background === true &&
-              output.status === 'accepted' &&
-              originals.length === 1 &&
-              shellModelFeedbackMatchesResult(output, JSON.parse(originals[0]!.result_json))
+              input.yield_time_ms === 0 &&
+              Number.isSafeInteger(output.session_id) &&
+              output.session_id > 0 &&
+              output.execution_id === originals[0]!.id &&
+              output.terminal === false &&
+              ['planned', 'dispatching', 'running'].includes(output.status) &&
+              saved.content === result[0]!.content &&
+              saved.details?.ref?.executionId === originals[0]!.job_id
             );
-          })
+          }) ||
+          sessions.size !== 2
         )
           throw Error('native_jobs_original_tool_results_unavailable');
       }
@@ -80,10 +92,10 @@ export async function nativeCallerJobsProfile() {
               id: `native-launch-${key}`,
               type: 'function',
               function: {
-                name: 'shell_execute',
+                name: 'exec_command',
                 arguments: JSON.stringify({
-                  command: `printf 'NATIVE_JOB_${key}_中🙂\\n'; while :; do /bin/sleep 1; done`,
-                  background: true,
+                  cmd: `printf 'NATIVE_JOB_${key}_中🙂\\n'; while :; do /bin/sleep 1; done`,
+                  yield_time_ms: 0,
                 }),
               },
             })),

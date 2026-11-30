@@ -10,6 +10,21 @@ import type {
   OfficePreviewInteraction,
   OfficeSelection,
 } from '../../src/output-files-bridge';
+import { prepareDesktopDom } from '../native-page-dom.fixture';
+
+// Radix chooses its DOM effects when imported. Load it in the browser realm before SSR checks.
+const bootstrap = new JSDOM('<!doctype html>');
+const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+Object.defineProperty(globalThis, 'document', {
+  configurable: true,
+  value: bootstrap.window.document,
+});
+const { NativeOfficeToolbar, NativePreviewToolbar } = await import(
+  '../../src/native-office-toolbar'
+);
+if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument);
+else Reflect.deleteProperty(globalThis, 'document');
+bootstrap.window.close();
 
 test('Office surfaces use application tokens without dark-only fallback colors', async () => {
   const css = await Bun.file(
@@ -26,9 +41,6 @@ test('Office surfaces use application tokens without dark-only fallback colors',
 });
 
 test('Office toolbar renders shared compact controls with neutral actions and accessible states', async () => {
-  const { NativeOfficeToolbar, NativePreviewToolbar } = await import(
-    '../../src/native-office-toolbar'
-  );
   const dom = new JSDOM(
     renderToStaticMarkup(
       <>
@@ -74,37 +86,13 @@ test('Office toolbar renders shared compact controls with neutral actions and ac
 
 test('Read-only Office keeps source selections, viewport movement and late-result guards without local edit IPC', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
-  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
-  const keys = [
-    'window',
-    'document',
-    'navigator',
-    'HTMLElement',
-    'HTMLFormElement',
-    'DocumentFragment',
-    'NodeFilter',
-    'HTMLInputElement',
-    'Element',
-    'Node',
-    'CustomEvent',
-    'MutationObserver',
-    'getComputedStyle',
-    'ResizeObserver',
-    'IS_REACT_ACT_ENVIRONMENT',
-  ] as const;
+  const restoreLayout = prepareDesktopDom(dom);
+  const keys = ['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const old = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   for (const key of keys)
     Object.defineProperty(globalThis, key, {
       configurable: true,
-      value:
-        key === 'IS_REACT_ACT_ENVIRONMENT'
-          ? true
-          : key === 'ResizeObserver'
-            ? class {
-                observe() {}
-                disconnect() {}
-              }
-            : Reflect.get(dom.window, key),
+      value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : Reflect.get(dom.window, key),
     });
   const { createRoot } = await import('react-dom/client');
   const { NativeFilePreview } = await import('../../src/native-file-preview');
@@ -311,6 +299,7 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
       act(async () => (document.querySelector('[aria-label="放映"]') as HTMLButtonElement).click()),
     );
     await expectControl({ kind: 'zoom', value: 1.25 }, async () => {
+      expect(button('预览缩放').disabled).toBe(false);
       await act(async () => {
         button('预览缩放').dispatchEvent(
           new dom.window.KeyboardEvent('keydown', {
@@ -319,10 +308,13 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
           }),
         );
       });
+      expect(button('预览缩放').getAttribute('aria-expanded')).toBe('true');
       await act(async () => {
-        [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-          .find((option) => option.textContent === '125%')!
-          .click();
+        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+          (entry) => entry.textContent === '125%',
+        );
+        expect(option?.textContent).toBe('125%');
+        option!.click();
       });
     });
     hold = true;
@@ -428,6 +420,8 @@ test('Read-only Office keeps source selections, viewport movement and late-resul
     );
   } finally {
     await act(() => root.unmount());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    restoreLayout();
     dom.window.close();
     for (const [key, descriptor] of old) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

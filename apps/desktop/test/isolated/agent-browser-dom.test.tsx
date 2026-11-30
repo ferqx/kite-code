@@ -8,7 +8,7 @@ import { prepareDesktopDom } from '../native-page-dom.fixture';
 
 async function setup() {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
-  const restore = prepareDesktopDom(dom);
+  const restore = prepareDesktopDom(dom, { browserPanelIntersects: true });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,

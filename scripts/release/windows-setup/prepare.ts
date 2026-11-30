@@ -1,30 +1,35 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 import { parseNativeBundleManifest } from '@kite-ai/service/native-runtime-assets';
 import {
   parseTerminalBundleManifest,
   windowsDesktopRuntimeEntries,
 } from '@kite-ai/service/runtime-assets';
+import { windowsBootstrapFfi } from '../../../packages/agent/src/platform/windows-native-frontdoors';
 import { readCandidateArchiveFiles } from '../terminal-archive';
+import { buildWindowsBootstrapScript, isWindowsBootstrapPath } from '../windows-electron-bootstrap';
 
 const [archive, sha256, license, work] = process.argv.slice(2);
 assert(archive?.toLowerCase().endsWith('.tar.zst') && sha256 && license && work);
 assert(process.platform === 'win32' && process.arch === 'x64');
 const files = readCandidateArchiveFiles({ archivePath: archive, sha256 });
-const runtime = files.get('terminal/runtime/bun.exe');
 const terminalManifestBytes = files.get('terminal/terminal-manifest.json');
 const nativeManifestBytes = files.get('native-manifest.json');
-assert(runtime && terminalManifestBytes && nativeManifestBytes);
+assert(terminalManifestBytes && nativeManifestBytes);
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const parse = (bytes: Uint8Array): unknown => JSON.parse(new TextDecoder().decode(bytes));
 const nativeManifest = parseNativeBundleManifest(parse(nativeManifestBytes));
 const terminalManifest = parseTerminalBundleManifest(parse(terminalManifestBytes), true);
 assert(
-  terminalManifest.entries.service === windowsDesktopRuntimeEntries.service,
-  'Windows desktop setup requires the bundled desktop runtime',
+  terminalManifest.electronRuntime &&
+    terminalManifest.entries.runtime === nativeManifest.entries.electron &&
+    terminalManifest.entries.service === windowsDesktopRuntimeEntries.service &&
+    terminalManifest.electronRuntime.version === nativeManifest.electronVersion &&
+    nativeManifest.links.length === 0,
+  'Windows desktop setup requires the compact Electron Node candidate',
 );
 assert(
   ![...files.keys(), ...nativeManifest.directories].some((path) =>
@@ -33,54 +38,71 @@ assert(
 );
 assert.deepEqual(
   [...files.keys()].filter((path) =>
-    /(?:^|\/)(?:bun\.exe|native-verifier\.exe|terminal-verifier\.exe|kite\.exe|kite-tui\.exe)$/iu.test(
+    /(?:^|\/)(?:bun\.exe|native-verifier\.(?:exe|js)|terminal-verifier\.(?:exe|mjs)|kite\.exe|kite-tui\.exe)$/iu.test(
       path,
     ),
   ),
-  ['terminal/runtime/bun.exe'],
+  [],
 );
 assert(nativeManifest.target.platform === 'win32' && nativeManifest.target.arch === 'x64');
 assert(terminalManifest.target.platform === 'win32' && terminalManifest.target.arch === 'x64');
 assert.equal(nativeManifest.terminalManifestSha256, hash(terminalManifestBytes));
-const metadata = terminalManifest.files.find((file) => file.path === 'runtime/bun.exe');
-assert(metadata && metadata.size === runtime.length && metadata.sha256 === hash(runtime));
-
-// Archive entries are views of the decoded tar. Check the fixed USTAR entry before
-// storing the byte range used by the bootstrap's streaming decoder.
-const tar = Buffer.from(runtime.buffer);
-const offset = runtime.byteOffset;
-assert(offset >= 512 && offset % 512 === 0);
-assert.equal(tar.toString('ascii', offset - 512, offset - 488), 'terminal/runtime/bun.exe');
-assert.equal(Number.parseInt(tar.toString('ascii', offset - 388, offset - 376), 8), runtime.length);
+// The strict tar reader returns views of the decoded regular-file entries.
+// Bind their ranges to the Electron inventory carried by the candidate.
+const runtime = nativeManifest.files
+  .filter(({ path }) => path.startsWith('electron/'))
+  .map(({ path, size, sha256 }) => {
+    const bytes = files.get(path);
+    assert(bytes && bytes.buffer === nativeManifestBytes.buffer);
+    assert(bytes.byteOffset >= 512 && bytes.byteOffset % 512 === 0);
+    assert(bytes.length === size && hash(bytes) === sha256);
+    return { path, size, sha256, offset: bytes.byteOffset };
+  })
+  .sort((left, right) => left.offset - right.offset);
+assert.equal(
+  runtime.length,
+  [...files.keys()].filter((path) => path.startsWith('electron/')).length,
+);
+assert(runtime.some(({ path, size }) => path === `electron/${windowsBootstrapFfi}` && size > 0));
+const runtimeDirectories = new Set<string>(['electron', ...nativeManifest.directories]);
+for (const { path } of runtime) runtimeDirectories.add(posix.dirname(path));
+for (const path of runtimeDirectories) {
+  if (path !== 'electron') runtimeDirectories.add(posix.dirname(path));
+}
+const runtimePaths = [...runtimeDirectories, ...runtime.map(({ path }) => path)];
+assert(runtimePaths.every(isWindowsBootstrapPath));
+assert.equal(new Set(runtimePaths.map((path) => path.toLowerCase())).size, runtimePaths.length);
+const nativePath = (path: string) => `L${JSON.stringify(path.replaceAll('/', '\\'))}`;
 
 const candidateId = hash(nativeManifestBytes);
-const entry = await Bun.build({
-  entrypoints: [join(import.meta.dir, 'install.ts'), join(import.meta.dir, 'uninstall.ts')],
-  outdir: work,
-  target: 'bun',
-  format: 'esm',
-  naming: '[name].js',
-  define: { __KITE_SETUP_CANDIDATE__: JSON.stringify(candidateId) },
-  minify: true,
-});
-assert(entry.success && entry.outputs.length === 2, String(entry.logs));
-const script = join(work, 'install.js');
-const uninstall = join(work, 'uninstall.js');
+const [script, uninstall] = await Promise.all([
+  buildWindowsBootstrapScript(join(import.meta.dir, 'install.ts'), join(work, 'install.mjs'), {
+    __KITE_SETUP_CANDIDATE__: JSON.stringify(candidateId),
+  }),
+  buildWindowsBootstrapScript(join(import.meta.dir, 'uninstall.ts'), join(work, 'uninstall.mjs')),
+]);
 const version = terminalManifest.productVersion;
 assert(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/u.test(version));
 writeFileSync(
   join(work, 'payload.h'),
   [
     '#pragma once',
-    `constexpr wchar_t uninstallHash[] = L"${hash(readFileSync(uninstall))}";`,
+    `constexpr wchar_t uninstallHash[] = L"${uninstall.sha256}";`,
     `constexpr wchar_t productVersion[] = L"${version}";`,
     `constexpr wchar_t archiveHash[] = L"${sha256}";`,
-    `constexpr wchar_t runtimeHash[] = L"${metadata.sha256}";`,
-    `constexpr wchar_t scriptHash[] = L"${hash(readFileSync(script))}";`,
+    `constexpr wchar_t scriptHash[] = L"${script.sha256}";`,
     `constexpr wchar_t expectedCandidate[] = L"${candidateId}";`,
-    `constexpr size_t runtimeOffset = ${offset};`,
-    `constexpr size_t runtimeSize = ${runtime.length};`,
     `constexpr uint64_t installedPayloadBytes = ${[...files.values()].reduce((size, file) => size + file.byteLength, 0)}ULL;`,
+    'struct RuntimeFile { const wchar_t* path; size_t offset; DWORD size; const wchar_t* hash; };',
+    'constexpr RuntimeFile runtimeFiles[] = {',
+    ...runtime.map(
+      ({ path, offset, size, sha256 }) =>
+        `  {${nativePath(path)}, ${offset}, ${size}, L"${sha256}"},`,
+    ),
+    '};',
+    'constexpr const wchar_t* runtimeDirectories[] = {',
+    ...[...runtimeDirectories].sort().map((path) => `  ${nativePath(path)},`),
+    '};',
     '',
   ].join('\n'),
 );
@@ -124,7 +146,7 @@ writeFileSync(
     '#include "location-dialog.rc"',
     `1 RT_MANIFEST ${JSON.stringify(join(import.meta.dir, 'setup.manifest'))}`,
     `10 ICON ${JSON.stringify(icon)}`,
-    `105 RCDATA ${JSON.stringify(uninstall)}`,
+    `105 RCDATA ${JSON.stringify(uninstall.path)}`,
     ...versionInfo('Kite', 'Kite.exe'),
     '',
   ].join('\n'),
@@ -138,7 +160,7 @@ writeFileSync(
     `1 RT_MANIFEST ${JSON.stringify(join(import.meta.dir, 'setup.manifest'))}`,
     `IDI_KITE ICON ${JSON.stringify(icon)}`,
     `101 RCDATA ${JSON.stringify(archive)}`,
-    `102 RCDATA ${JSON.stringify(script)}`,
+    `102 RCDATA ${JSON.stringify(script.path)}`,
     `103 RCDATA ${JSON.stringify(license)}`,
     ...versionInfo('Kite Setup', 'KiteDesktopSetup.exe'),
     '',

@@ -2,14 +2,15 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import * as nodeModule from 'node:module';
 import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { desktopAsset } from '../../platform/desktop-assets';
 import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../../platform/process/windows-owned-child';
+import { runtimeEnvironment } from '../../platform/runtime';
 import { AgentError, type Json } from '../../storage/types';
 import { imageInputBytes, imageOutputBytes, imageTimeoutMs } from './format';
 
@@ -18,6 +19,23 @@ export interface ImageAssets {
   checksum: string;
   dependencies: string[];
 }
+
+function imagePackageManifest(name: string, parent: string | URL): string {
+  const find = nodeModule.findPackageJSON;
+  if (!find) return nodeModule.createRequire(parent).resolve(`${name}/package.json`);
+  try {
+    const manifest = find(name, parent);
+    if (manifest) return manifest;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    // Node's manifest lookup bypasses the workspace hooks used by a development generation.
+    const entry = nodeModule.createRequire(parent).resolve(name);
+    const manifest = find(pathToFileURL(entry));
+    if (manifest && JSON.parse(readFileSync(manifest, 'utf8')).name === name) return manifest;
+  }
+  throw new AgentError('image_assets_invalid');
+}
+
 export function imageAssets(): ImageAssets {
   const child = fileURLToPath(
     new URL(
@@ -35,19 +53,19 @@ export function imageAssets(): ImageAssets {
     const root = dirname(manifest);
     if (dependencies.has(root)) return;
     dependencies.add(root);
-    const require = createRequire(manifest),
-      pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    const parent = pathToFileURL(manifest);
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
     for (const name of Object.keys(pkg.dependencies ?? {}))
-      visit(require.resolve(`${name}/package.json`));
+      visit(imagePackageManifest(name, parent));
     for (const name of Object.keys(pkg.optionalDependencies ?? {})) {
       try {
-        visit(require.resolve(`${name}/package.json`));
+        visit(imagePackageManifest(name, parent));
       } catch {
         /* Uninstalled platform companions. */
       }
     }
   };
-  visit(createRequire(import.meta.url).resolve('sharp/package.json'));
+  visit(imagePackageManifest('sharp', import.meta.url));
   return { child, checksum, dependencies: [...dependencies] };
 }
 
@@ -166,23 +184,26 @@ async function execute(
   asset: ImageAssets,
   signal: AbortSignal,
 ): Promise<{ png: Uint8Array; metadata: Record<string, Json> }> {
-  const env: Record<string, string> = {
+  const baseEnv: Record<string, string> = {
     VIPS_CONCURRENCY: '1',
     UV_THREADPOOL_SIZE: '1',
     MALLOC_ARENA_MAX: '2',
   };
   for (const key of ['SystemRoot', 'WINDIR', 'SystemDrive', 'TEMP', 'TMP'])
-    if (process.env[key]) env[key] = process.env[key]!;
+    if (process.env[key]) baseEnv[key] = process.env[key]!;
   // A fixed codec must not load cwd preloads or tsconfig aliases before its checked program.
   const emptyConfig = process.platform === 'win32' ? '\\\\.\\NUL' : '/dev/null';
-  const argv = [
-    `--config=${emptyConfig}`,
-    `--tsconfig-override=${emptyConfig}`,
-    '--no-env-file',
-    '--no-install',
-    '--smol',
-    asset.child,
-  ];
+  const env = runtimeEnvironment(process.execPath, baseEnv);
+  const argv = process.versions.bun
+    ? [
+        `--config=${emptyConfig}`,
+        `--tsconfig-override=${emptyConfig}`,
+        '--no-env-file',
+        '--no-install',
+        '--smol',
+        asset.child,
+      ]
+    : [asset.child];
   let owner: {
     stdout: AsyncIterable<Uint8Array>;
     stderr: AsyncIterable<Uint8Array>;

@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { readWindowsNativeInstallation } from '../../../apps/cli/host/windows-native-installation';
+import { dlopen, ptr } from '../../../packages/agent/src/platform/native-ffi';
 import { windowsInstallationCoordination } from '../../../packages/agent/src/platform/windows-installation-coordination';
 import {
   defaultWindowsPathSecurity,
@@ -18,7 +19,6 @@ export function hideSetupCoordination(prefix: string) {
   const coordination = windowsInstallationCoordination(prefix);
   try {
     coordination.verify();
-    const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
     const kernel = dlopen('kernel32.dll', {
       GetFileAttributesW: { args: ['ptr'], returns: 'u32' },
       SetFileAttributesW: { args: ['ptr', 'u32'], returns: 'bool' },

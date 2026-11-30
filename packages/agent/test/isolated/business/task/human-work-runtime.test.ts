@@ -353,7 +353,10 @@ test('a late child result enters the active conversation Run with its original p
         type: 'tool_call',
         id: 'spawn',
         name: 'spawn_agent',
-        arguments: JSON.stringify({ prompt: 'Inspect login in the background' }),
+        arguments: JSON.stringify({
+          task_name: 'Inspect login',
+          message: 'Inspect login in the background',
+        }),
       };
       yield { ...finish, reason: 'tool_calls' };
       return;
@@ -367,9 +370,10 @@ test('a late child result enters the active conversation Run with its original p
   }, child);
   try {
     await f.start('A', 'Inspect login');
-    await childEntered.promise;
-    await f.runtime.waitForCommand('A', { timeoutMs: 5000 });
+    expect((await f.runtime.waitForCommand('A', { timeoutMs: 5000 })).status).toBe('applied');
     const carrier = (await f.store.listExecutions('root')).find((e) => e.childSessionId)!;
+    expect(carrier).toBeDefined();
+    await childEntered.promise;
     await f.follow('B', 'Now discuss search');
     await nextEntered.promise;
     const b = (await f.store.getView('root')).runs.find((r) => r.originCommandId === 'B')!;
@@ -443,7 +447,7 @@ test('historical unresolved attribution does not block a new ordinary input or r
   }
 });
 
-test('a question carried by an old child result is associated once with the later ordinary parent turn', async () => {
+test('a queued child question and the later report each reach the ordinary parent turn once under their own Source', async () => {
   const sendQuestion = gate(),
     questionSaved = gate(),
     finishChild = gate(),
@@ -459,7 +463,7 @@ test('a question carried by an old child result is associated once with the late
           type: 'tool_call',
           id: 'question',
           name: 'send_agent_message',
-          arguments: JSON.stringify({ target: 'parent', content: question }),
+          arguments: JSON.stringify({ target: 'parent', message: question }),
         };
         yield { ...finish, reason: 'tool_calls' };
       } else {
@@ -477,7 +481,10 @@ test('a question carried by an old child result is associated once with the late
           type: 'tool_call',
           id: 'spawn',
           name: 'spawn_agent',
-          arguments: JSON.stringify({ prompt: 'Inspect the palette' }),
+          arguments: JSON.stringify({
+            task_name: 'Inspect palette',
+            message: 'Inspect the palette',
+          }),
         };
         yield { ...finish, reason: 'tool_calls' };
         return;
@@ -498,15 +505,29 @@ test('a question carried by an old child result is associated once with the late
   );
   try {
     await f.start('A', 'Inspect palette');
-    await f.runtime.waitForCommand('A', { timeoutMs: 5000 });
+    expect((await f.runtime.waitForCommand('A', { timeoutMs: 5000 })).status).toBe('applied');
     sendQuestion.release();
     await questionSaved.promise;
-    const mail = (await f.store.listAgentMessages({ ...f.scope })).items[0]!;
-    expect(mail.targetRunId).toBeNull();
-    expect(mail.receivedRunId).toBeNull();
+    const queued = (await f.store.listAgentMessages(f.scope)).items;
+    expect(queued).toHaveLength(1);
+    const mail = queued[0]!;
+    expect(mail).toMatchObject({
+      kind: 'message',
+      state: 'accepted',
+      targetRunId: null,
+      receivedRunId: null,
+    });
     await f.follow('B', 'Discuss the final palette');
     await parentEntered.promise;
     const b = (await f.store.getView('root')).runs.find((run) => run.originCommandId === 'B')!;
+    const received = await f.store.getAgentMessage({ ...f.scope, messageId: mail.id });
+    expect(received).toMatchObject({ state: 'received', targetRunId: null, receivedRunId: b.id });
+    expect(
+      f.requests
+        .at(-1)!
+        .messages.filter((message) => message.content.includes(question))
+        .map((message) => message.sourceIds),
+    ).toEqual([[mail.id]]);
     finishChild.release();
     await until(
       async () =>
@@ -514,27 +535,26 @@ test('a question carried by an old child result is associated once with the late
           .length === 1,
     );
     finishParent.release();
-    await f.runtime.waitForCommand('B', { timeoutMs: 5000 });
+    expect((await f.runtime.waitForCommand('B', { timeoutMs: 5000 })).status).toBe('applied');
     const carrier = (await f.store.listExecutions('root')).find(
       (execution) => execution.childSessionId,
     )!;
+    expect(carrier.childSessionId).toBe(mail.sourceSessionId);
+    expect(carrier.rootWorkCommandId).toBe('A');
+    expect(b.rootWorkCommandId).toBe('B');
     expect(carrier.resultAcceptance?.runId).toBe(b.id);
-    expect((await f.store.getCommand(mail.id))?.receipt).toMatchObject({
-      carriedByResult: {
-        executionId: carrier.id,
-        runId: b.id,
-        sourceId: carrier.resultAcceptance!.sourceId,
-      },
-    });
+    expect((await f.store.getCommand(mail.id))?.receipt).not.toHaveProperty('carriedByResult');
+    expect(await f.store.getAgentMessage({ ...f.scope, messageId: mail.id })).toEqual(received);
     expect(
-      (await f.store.getAgentMessage({ ...f.scope, messageId: mail.id }))?.receivedRunId,
-    ).toBeNull();
-    expect(
-      f.requests.at(-1)!.messages.filter((message) => message.content.includes(question)),
-    ).toHaveLength(1);
-    expect(
-      f.requests.at(-1)!.messages.some((message) => message.sourceIds?.includes(mail.id)),
-    ).toBe(false);
+      f.requests
+        .at(-1)!
+        .messages.filter((message) => message.content.includes(question))
+        .map((message) => message.sourceIds),
+    ).toEqual([[mail.id], [carrier.resultAcceptance!.sourceId]]);
+    expect((await f.store.getView('root')).runs.map((run) => run.originCommandId)).toEqual([
+      'A',
+      'B',
+    ]);
     f.noInterpretation();
   } finally {
     sendQuestion.release();

@@ -10,6 +10,7 @@ test.each([
   'success',
   'failed',
   'absent',
+  'legacy',
 ] as const)('smoke preserves the original resource lifetime when cleanup is %s', (scenario) => {
   const root = releaseScratch(join(tmpdir(), 'kite-smoke-owned-'));
   const source = (name: string) => fileURLToPath(new URL(`../../../${name}`, import.meta.url));
@@ -20,10 +21,11 @@ import {mkdirSync,existsSync} from 'node:fs';import {join,dirname} from 'node:pa
 const root=${JSON.stringify(root)},scenario=${JSON.stringify(scenario)},bundle=join(root,'candidate');mkdirSync(bundle);
 let releases=0,home,stopped=false;const lease={release(){assert(children.every(child=>child.exitCode!==null));releases++;}};
 mock.module('@kite-ai/agent/artifact-access',()=>({acquireArtifactAccess:()=>lease}));
-mock.module(${JSON.stringify(source('apps/cli/host/terminal-artifact.ts'))},()=>({verifyTerminalBundle:()=>({root:bundle,manifest:{entries:{runtime:'runtime/bun.exe',cli:'entrypoints/cli.js'}},candidateId:'a'.repeat(64),digest:'a'.repeat(64),buildId:'terminal-'+'a'.repeat(64)})}));
+mock.module(${JSON.stringify(source('apps/cli/host/terminal-artifact.ts'))},()=>({verifyTerminalBundle:()=>({root:bundle,manifest:{electronRuntime:scenario==='legacy'?undefined:{version:'44.3.0',nodeVersion:'24.20.0'},entries:{runtime:'electron/kite',cli:'entrypoints/cli.js'}},candidateId:'a'.repeat(64),digest:'a'.repeat(64),buildId:'terminal-'+'a'.repeat(64)})}));
 const original=Bun.spawn,children=[];
 const server=scenario==='success'?Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('<main id="root"></main>')}):undefined;
 Bun.spawn=(argv,options)=>{
+ assert.equal(options.env.ELECTRON_RUN_AS_NODE,'1');
  home=options.env.HOME;
  let body;
  if(argv.includes('--help'))body='console.log("kite run --workspace");';
@@ -44,8 +46,10 @@ try {
   assert(error instanceof AggregateError);assert.equal(error.message,'release_smoke_cleanup_unknown');assert.equal(error.errors.length,2);
   assert.equal(error.errors[0].message,'release_smoke_child_failed');assert.match(error.errors[0].cause.message,/PRIMARY_STARTUP_FAILURE/);
   assert.equal(error.errors[1].message,'release_smoke_child_failed');assert.match(error.errors[1].cause.message,/CLEANUP_STOP_FAILURE/);
+ }else if(scenario==='legacy'){
+  assert.equal(error.message,'electron_node_runtime_required');assert.equal(children.length,0);assert.equal(releases,1);
  }else{assert.equal(error.message,'release_smoke_child_failed');assert.match(error.cause.message,/PRIMARY_STARTUP_FAILURE/);}
- if(scenario!=='success'){assert.equal(releases,0);assert(existsSync(dirname(home)));assert.equal(children.length,4);}
+ if(scenario==='failed'||scenario==='absent'){assert.equal(releases,0);assert(existsSync(dirname(home)));assert.equal(children.length,4);}
  assert(children.every(child=>child.exitCode!==null));
  console.log('SMOKE_ORIGINAL_OWNERS_RETAINED');
 }finally{Bun.spawn=original;await server?.stop(true);for(const child of children)if(child.exitCode===null){child.kill();await child.exited;}}

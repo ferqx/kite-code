@@ -645,9 +645,12 @@ static void candidate(napi_env env, Lease& lease, const std::wstring& root, cons
   const auto frontdoorCount = arrayLength(env, frontdoors);
   const bool desktopOnly = frontdoorCount == 2;
   need(frontdoorCount == 4 || (desktopOnly && bootstrapId == id));
+  const auto verifierName = argument(env, property(env, element(env, frontdoors, frontdoorCount - 1), "name"));
+  const bool electron = verifierName == L"native-verifier.mjs";
   const wchar_t* nativeNames[] = {L"kite.exe", L"kite-tui.exe", L"kite-desktop.exe", L"native-verifier.exe"};
   const wchar_t* desktopNames[] = {L"kite-desktop.exe", L"native-verifier.js"};
   const auto names = desktopOnly ? desktopNames : nativeNames;
+  if (electron) names[frontdoorCount - 1] = L"native-verifier.mjs";
   lease.pin(prefix + L"\\bin", false, true);
   for (uint32_t i = 0; i < frontdoorCount; ++i) {
     auto file = element(env, frontdoors, i); keys(env, file, {L"name", L"size", L"sha256"});
@@ -658,7 +661,12 @@ static void candidate(napi_env env, Lease& lease, const std::wstring& root, cons
     const auto bytes = readFile(lease.pinFile(prefix + L"\\bin\\" + names[i], true), 512 * 1048576);
     need(bytes.size() == size && digestBytes(bytes) == hash);
   }
-  const auto broker = desktopOnly ? root + L"\\terminal\\runtime\\bun.exe" : prefix + L"\\bin\\native-verifier.exe";
+  if (electron) {
+    const auto selector = readFile(lease.pinFile(prefix + L"\\bin\\runtime-candidate", true), 65);
+    need(selector == utf8(bootstrapId + L"\n"));
+  }
+  const auto broker = electron ? prefix + L"\\releases\\" + bootstrapId + L"\\electron\\electron.exe"
+    : desktopOnly ? root + L"\\terminal\\runtime\\bun.exe" : prefix + L"\\bin\\native-verifier.exe";
   originalBroker(lease, broker);
   // The broker holds the full candidate throughout startup. Consume its bounded
   // handoff before the independent scan, and return only after both locks verify.

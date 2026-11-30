@@ -8,7 +8,6 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import type { createClient, ExtensionCommandRequest, Json } from '@kite-ai/client';
 import { launchPairedService } from '@kite-ai/service/paired';
 import {
@@ -17,6 +16,7 @@ import {
 } from '../../../packages/agent/src/platform/process/windows-owned-child';
 import {
   buildTerminalBundle,
+  installedElectronDist,
   installTerminalBundle,
   uninstallTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
@@ -67,10 +67,10 @@ function alive(pid: number) {
     return false;
   }
 }
-async function execute(argv: string[], cwd: string, home: string) {
+async function execute(argv: string[], cwd: string, home: string, env: NodeJS.ProcessEnv = {}) {
   const child = Bun.spawn(argv, {
     cwd,
-    env: { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8' },
+    env: { PATH: '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8', ...env },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
@@ -226,7 +226,7 @@ test(
       const built = await buildTerminalBundle({
         destination: join(root, 'candidate'),
         repositoryRoot,
-        bunExecutable: process.execPath,
+        electronDist: installedElectronDist(repositoryRoot),
       });
       const installed = installTerminalBundle({
         bundleRoot: built.root,
@@ -238,10 +238,6 @@ test(
       const runtime = join(installed.releaseRoot, built.manifest.entries.runtime),
         service = join(installed.releaseRoot, built.manifest.entries.service),
         cli = join(installed.root, 'bin/kite');
-      initializeSqliteEngine({
-        root: join(installed.releaseRoot, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: built.manifest.sqlite.manifestSha256,
-      });
       const compiled = await Bun.build({
         entrypoints: [
           join(repositoryRoot, 'apps/service/test/fixtures/mcp-source-packaged-server.ts'),
@@ -256,7 +252,7 @@ test(
         peerPath = compiled.outputs[0]!.path,
         entry = {
           type: 'stdio',
-          command: runtime,
+          command: process.execPath,
           args: [peerPath, ledger],
           cwd: workspace,
           auth: { type: 'none' },
@@ -323,7 +319,7 @@ test(
           spawnChild: (argv, options) =>
             Bun.spawn([...argv], {
               cwd: workspace,
-              env: { ...options.env, HOME: home },
+              env: { ...options.env, HOME: home, ELECTRON_RUN_AS_NODE: '1' },
               stdin: 'pipe',
               stdout: 'pipe',
               stderr: 'pipe',
@@ -737,9 +733,34 @@ test(
       expect(await child.exited).toBe(0);
       expect(alive(child.pid)).toBe(false);
       child = undefined;
-      reader = await openSqliteStore({ ...profile, mode: 'readonly' });
-      const stoppedCursor = (await reader.getMetadata()).lastChangeCursor;
-      expect(await reader.getExecution(connectionId)).toEqual(stoppedRecord);
+      const agentSqlite = pathToFileURL(
+        join(installed.releaseRoot, 'node_modules/@kite-ai/agent/sqlite.js'),
+      ).href;
+      const storeOptions = {
+        dataRoot: profile.dataRoot,
+        profile: profile.profile,
+        mode: 'readonly',
+      };
+      const readStoppedState = () =>
+        execute(
+          [
+            runtime,
+            '--input-type=module',
+            '-e',
+            `import { openSqliteStore } from ${JSON.stringify(agentSqlite)};
+            const store = await openSqliteStore(${JSON.stringify(storeOptions)});
+            try {
+              const { lastChangeCursor } = await store.getMetadata();
+              const execution = await store.getExecution(${JSON.stringify(connectionId)});
+              console.log(JSON.stringify({ lastChangeCursor, execution }));
+            } finally { await store.close(); }`,
+          ],
+          workspace,
+          home,
+          { ELECTRON_RUN_AS_NODE: '1' },
+        );
+      const stoppedState = await readStoppedState();
+      expect(stoppedState.execution).toEqual(stoppedRecord);
       child = await launch('mcp-restored-B-cold');
       const coldStart = wire.length;
       expect(await child.client.getExecution(connectionId)).toEqual(stopped);
@@ -750,9 +771,7 @@ test(
       expect(alive(owned.guardian)).toBe(false);
       expect(modelCalls).toBe(0);
       expect(wire.slice(coldStart).every((row) => row.method === 'GET')).toBe(true);
-      expect((await reader.getMetadata()).lastChangeCursor).toBe(stoppedCursor);
-      await reader.close();
-      reader = undefined;
+      expect((await readStoppedState()).lastChangeCursor).toBe(stoppedState.lastChangeCursor);
       await child.close();
       expect(await child.exited).toBe(0);
       expect(alive(child.pid)).toBe(false);

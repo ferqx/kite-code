@@ -8,6 +8,11 @@ import {
   removeRuntimeTemp,
   verifyLaunchIdentities,
 } from '../../../jobs/launch-identity';
+import {
+  electronFrameworks,
+  isolatedNodeRuntimeArgument,
+  runtimeEnvironment,
+} from '../../../platform/runtime';
 import { startDarwinBrowserOwner } from '../darwin-owner';
 import type { BrowserCodeExecutor, BrowserCodeResult } from '../execute';
 import { BrowserExecutorFailure } from '../executor-failure';
@@ -39,6 +44,8 @@ export function browserExecutorProfile(
   const systems = ['/System/Library', '/usr/lib', '/usr/share']
     .filter(existsSync)
     .map((path) => realpathSync.native(path));
+  const frameworks = electronFrameworks(bun);
+  if (frameworks) systems.push(frameworks);
   const ancestors = new Set<string>();
   for (const root of [bun, worker, join(cwd, 'placeholder'), ...systems]) {
     for (let current = dirname(root); ; current = dirname(current)) {
@@ -102,6 +109,7 @@ export async function createBrowserExecutor(options: {
     throw new BrowserExecutorStartupError('browser_executor_unavailable', true);
   }
   const [bun, worker, guardian, sandbox] = facts;
+  const node = !!runtimeEnvironment(bun!.canonical, {}).ELECTRON_RUN_AS_NODE;
   const root = launchIdentity(
     realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-browser-executor-'))),
   );
@@ -113,12 +121,15 @@ export async function createBrowserExecutor(options: {
       '-p',
       browserExecutorProfile(bun!.canonical, worker!.canonical, root.canonical),
       bun!.canonical,
-      '--no-env-file',
-      '--no-install',
+      ...(node ? [isolatedNodeRuntimeArgument, '--no-addons'] : ['--no-env-file', '--no-install']),
       worker!.canonical,
     ],
     cwd: root.canonical,
-    env: { HOME: root.canonical, TMPDIR: root.canonical, TZ: 'UTC' },
+    env: runtimeEnvironment(bun!.canonical, {
+      HOME: root.canonical,
+      TMPDIR: root.canonical,
+      TZ: 'UTC',
+    }),
     nonce: randomUUID(),
     graceMs: 50,
     startupTimeoutMs: 5000,

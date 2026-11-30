@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import Ajv from 'ajv';
 import { and, eq, or } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { executionConfirmationBinding } from '../../execution-confirmation';
 import { canonicalJson } from '../../json';
 import { selectedApprovalOption } from '../../permission-grants';
@@ -17,6 +16,7 @@ import { executionBehaviorManifest } from './execution-behavior-manifest';
 import { verifyHostControlReads } from './host-control-dispatch';
 import type { SqliteOperations } from './operations';
 import { revokePermissionGrant, savePermissionGrant } from './permission-grants';
+import { drizzle } from './queries';
 import { interactions } from './schema';
 
 type Row = Record<string, string | number | bigint | null | undefined>;

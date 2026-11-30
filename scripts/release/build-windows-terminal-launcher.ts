@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { retainWindowsCandidateFiles } from '../../packages/agent/src/platform/windows-candidate-files';
 import {
   defaultWindowsPathSecurity,
   privateDirectory,
 } from '../../packages/agent/src/platform/windows-path-security';
+import { windowsElectronBootstrapFiles } from './windows-electron-bootstrap';
 
 const pendingLauncherBuilds = new Set<object>();
 
@@ -531,6 +532,7 @@ export async function buildWindowsTerminalLauncher(
     verifierSize: number;
     kind?: 'native' | 'desktop';
     desktopRuntime?: { sha256: string; size: number };
+    electronRoot?: string;
   },
   compiler = process.env.KITE_WINDOWS_MSVC,
 ) {
@@ -552,7 +554,7 @@ export async function buildWindowsTerminalLauncher(
     throw Error('windows_terminal_launcher_input_invalid');
   const desktop = input.kind === 'desktop';
   if (
-    desktop !== Boolean(input.desktopRuntime) ||
+    (input.electronRoot ? !!input.desktopRuntime : desktop !== Boolean(input.desktopRuntime)) ||
     (input.desktopRuntime &&
       (!/^[a-f0-9]{64}$/.test(input.desktopRuntime.sha256) ||
         !Number.isSafeInteger(input.desktopRuntime.size) ||
@@ -561,7 +563,7 @@ export async function buildWindowsTerminalLauncher(
   )
     throw Error('windows_terminal_launcher_input_invalid');
   const verifier = readFileSync(input.verifierPath);
-  if (!desktop) systemImportSearch(verifier, true);
+  if (!desktop && !input.electronRoot) systemImportSearch(verifier, true);
   if (
     verifier.length !== input.verifierSize ||
     createHash('sha256').update(verifier).digest('hex') !== input.verifierSha256
@@ -571,6 +573,25 @@ export async function buildWindowsTerminalLauncher(
   // A copy must not add siblings inside its own pinned, immutable source inventory.
   const compileRoot = join(input.outdir, 'compiler');
   privateDirectory(compileRoot);
+  if (input.electronRoot) {
+    const { files, directories } = windowsElectronBootstrapFiles(input.electronRoot);
+    writeFileSync(
+      join(compileRoot, 'kite-electron-bootstrap.h'),
+      [
+        'struct ElectronFile { const wchar_t* path; unsigned long long size; const char* sha256; };',
+        'static constexpr ElectronFile electronFiles[] = {',
+        ...files.map(
+          ({ path, size, sha256 }) =>
+            `  {L${JSON.stringify(path.replaceAll('/', '\\'))}, ${size}ULL, "${sha256}"},`,
+        ),
+        '};',
+        'static constexpr const wchar_t* electronDirectories[] = { L"",',
+        ...directories.map((path) => `  L${JSON.stringify(path.replaceAll('/', '\\'))},`),
+        '};',
+        '',
+      ].join('\n'),
+    );
+  }
   const output = join(compileRoot, 'kite.exe');
   const verifierPin = retainWindowsCandidateFiles(dirname(input.verifierPath), [
     basename(input.verifierPath),
@@ -606,6 +627,8 @@ export async function buildWindowsTerminalLauncher(
         '/D_UNICODE',
         '/D_WIN32_WINNT=0x0A00',
         ...(input.kind ? ['/DKITE_NATIVE_LAUNCHER'] : []),
+        ...(input.electronRoot ? ['/DKITE_ELECTRON_BOOTSTRAP', `/I${compileRoot}`] : []),
+        ...(desktop && input.electronRoot ? ['/DKITE_DESKTOP_LAUNCHER'] : []),
         ...(input.desktopRuntime
           ? [
               '/DKITE_DESKTOP_LAUNCHER',

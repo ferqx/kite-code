@@ -66,7 +66,7 @@ export function ripgrepReleaseAsset(platform = process.platform, arch = process.
 
 export function ripgrepCachePath(asset: ReturnType<typeof ripgrepReleaseAsset>): string {
   return resolve(
-    import.meta.dir,
+    import.meta.dirname,
     '../../../../.cache/ripgrep-assets',
     asset.archiveSha256,
     asset.executable,

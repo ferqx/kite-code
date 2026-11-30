@@ -48,7 +48,10 @@ test('actual active Model remains dispatched while persistent notifications and 
     firstEntered = gate(),
     successor = gate(),
     successorEntered = gate(),
-    dirty = gate();
+    dirty = gate(),
+    armed = gate(),
+    journalEntered = gate(),
+    releaseJournal = gate();
   const finish: ModelEvent = {
     type: 'finish',
     reason: 'stop',
@@ -63,8 +66,8 @@ test('actual active Model remains dispatched while persistent notifications and 
       const iterator = model.stream(request, options)[Symbol.asyncIterator]();
       const first = await iterator.next();
       if (model.requests.length === 1) {
-        modelEntered.release();
         if (!first.done) yield first.value;
+        modelEntered.release();
         await modelGate.promise;
       } else if (!first.done) yield first.value;
       for (;;) {
@@ -100,7 +103,7 @@ test('actual active Model remains dispatched while persistent notifications and 
     subjectId: 'owner',
     buildId: 'active-refresh',
   });
-  const gatedViews: { ordinal: number; source: string | null }[] = [];
+  const gatedViews: { ordinal: number; revision: string }[] = [];
   let journalViews = 0;
   let views = 0,
     gateEnabled = false;
@@ -118,14 +121,24 @@ test('actual active Model remains dispatched while persistent notifications and 
         ...(request.method === 'GET' ? {} : { body: await request.arrayBuffer() }),
       });
       const channel = request.headers.get('x-owned-view-source');
-      if (gateEnabled && url.pathname.endsWith('/view') && channel === 'journal') journalViews++;
-      if (gateEnabled && url.pathname.endsWith('/view') && channel === 'observer') {
-        views++;
-        gatedViews.push({ ordinal: views, source: request.headers.get('x-owned-view-source') });
-        if (views === 1) {
+      if (gateEnabled && url.pathname === '/v1/sessions/s/view' && channel === 'journal') {
+        journalViews++;
+        if (journalViews === 1) {
+          journalEntered.release();
+          await releaseJournal.promise;
+        }
+      }
+      if (gateEnabled && url.pathname === '/v1/sessions/s/state' && channel === 'observer') {
+        const value = (await response.clone().json()) as { session?: { controlRevision?: string } };
+        const revision = value.session?.controlRevision;
+        if (views === 0 && revision === '1') {
+          views = 1;
+          gatedViews.push({ ordinal: views, revision });
           firstEntered.release();
           await first.promise;
-        } else if (views === 2) {
+        } else if (views === 1 && revision === '2') {
+          views = 2;
+          gatedViews.push({ ordinal: views, revision });
           successorEntered.release();
           await successor.promise;
         }
@@ -156,6 +169,7 @@ test('actual active Model remains dispatched while persistent notifications and 
   let native: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | undefined;
   let nativeOutput: Promise<void> | undefined, nativeErrors: Promise<string> | undefined;
   let sequence = 0;
+  let observerCursor = '0';
   let closeFact: unknown, heldFact: unknown, cleanupFailure: unknown;
   let stage = 'build',
     failure: unknown;
@@ -167,12 +181,12 @@ test('actual active Model remains dispatched while persistent notifications and 
       reject(error: Error): void;
     }
   >();
-  const invoke = (request: Parameters<NativeCaller['invoke']>[0]) => {
+  const invoke = (request: Parameters<NativeCaller['invoke']>[0], afterFresh = false) => {
     const id = ++sequence;
     const result = new Promise<Awaited<ReturnType<NativeCaller['invoke']>>>((resolve, reject) => {
       pending.set(id, { resolve, reject });
     });
-    native!.stdin.write(`${JSON.stringify({ id, request })}\n`);
+    native!.stdin.write(`${JSON.stringify({ id, request, afterFresh })}\n`);
     return result;
   };
   try {
@@ -216,17 +230,38 @@ try {
  await client.connect();
  access=await acquireDesktopProfileAccess(setup.access);
  data=openPrivateData(selectProfile(setup.access.profile).profilePath,access);
- const getView=client.getView.bind(client);
- client.getView=(...args)=>{const source=reads.getStore()??'observer';reply({viewReadSource:source});return reads.run(source,()=>getView(...args));};
+ for(const method of ['getView','getSessionState']){const original=client[method].bind(client);client[method]=(...args)=>{const source=reads.getStore()??'observer';reply({viewReadSource:source});return reads.run(source,()=>original(...args));};}
  const observe=client.observe.bind(client);
- client.observe=(options)=>observe({...options,onChange:(change)=>{const result=options.onChange(change);reply({changeSessionId:change.sessionId});return result;}});
- caller=new NativeCaller(client,()=>{},data);
+ client.observe=(options)=>observe({...options,onChange:(change)=>{
+   const result=options.onChange(change);
+   if(change.type==='session.renamed') reply({renamed: change.sessionId, revision: change.payload?.controlRevision});
+   return result;
+ }});
+ let armedSubmit;
+ const submitWhenFresh=()=>{
+   if(!armedSubmit)return;
+   const {id,request}=armedSubmit;
+   const selection=caller.state().selection;
+   if(!selection || selection.storeId!==request.intent.expectedStoreId ||
+      selection.session.id!==request.sessionId || selection.permissionUnavailable || selection.viewLoading ||
+      selection.session.controlRevision !== '1' ||
+      !selection.runs.some(run=>run.id===request.intent.targetRunId && run.isActive))return;
+   armedSubmit=undefined;
+   void caller.invoke(request).then(value=>reply({id,value}),error=>reply({id,error:error.message}));
+ };
+ caller=new NativeCaller(client,submitWhenFresh,data);
  for (;;) {
   const next=await iterator.next();if(next.done)break;
-  const {id,request}=JSON.parse(next.value);
+  const {id,request,afterFresh}=JSON.parse(next.value);
+  if(afterFresh) {
+    armedSubmit={id,request};
+    reply({armed:true});
+    submitWhenFresh();
+    continue;
+  }
   try {
    if(request.method==='owned.close'){await caller.close();caller=undefined;const commands=data.callers().map(record=>({commandId:record.intent.request.commandId,phase:record.phase}));data.close();data=undefined;reply({id,value:{commands,privateDataClosed:true,profileAccessClosed:true}});break;}
-   reply({id,value:await caller.invoke(request)});
+   reply({id,value:await caller.invoke(request),applied:client.lastAppliedCursor});
   }catch(error){reply({id,error:error instanceof Error?error.message:'owned_native_failure'});}
  }
 } finally {
@@ -264,8 +299,10 @@ try {
             if (end < 0) break;
             const row = JSON.parse(buffer.slice(0, end));
             buffer = buffer.slice(end + 1);
+            if (row.applied?.storeId === storeId) observerCursor = row.applied.sequence;
             if (row.viewReadSource) viewSources.push(row.viewReadSource);
-            if (row.changeSessionId === 's' && gateEnabled) dirty.release();
+            if (row.renamed === 's' && row.revision === '2') dirty.release();
+            if (row.armed === true) armed.release();
             const original = pending.get(row.id);
             if (original) {
               pending.delete(row.id);
@@ -300,7 +337,7 @@ try {
       })}\n`,
     );
     caller = {
-      invoke,
+      invoke: (request) => invoke(request),
       close: async () => {
         const id = ++sequence;
         const closed = new Promise<Awaited<ReturnType<NativeCaller['invoke']>>>((resolve, reject) =>
@@ -325,12 +362,32 @@ try {
     });
     stage = 'model';
     await bounded(modelEntered.promise);
-    const active = (await control.getView('s')).runs.find((value) => value.isActive)!;
+    const originalView = await control.getView('s');
+    const active = originalView.runs.find((value) => value.isActive)!;
     expect(active.originCommandId).toBe('work');
     expect(await control.getCommand('work')).toMatchObject({
       status: 'applied',
       receipt: { runId: active.id },
     });
+    // Let the live observer cover the original Model startup before controlling renames.
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const state = await invoke({ method: 'state', generation: 1 });
+      if (
+        state &&
+        'selection' in state &&
+        state.selection &&
+        state.selection.storeId === storeId &&
+        state.selection.session.id === 's' &&
+        !state.selection.permissionUnavailable &&
+        !state.selection.viewLoading &&
+        BigInt(observerCursor) >= BigInt(originalView.snapshotCursor) &&
+        state.selection.runs.some((run) => run.id === active.id && run.isActive)
+      )
+        break;
+      if (Date.now() >= deadline) throw Error('original_run_not_observed');
+      await Bun.sleep(10);
+    }
     gateEnabled = true;
     const original = (await control.getView('s')).session;
     await control.renameSession('s', {
@@ -349,32 +406,52 @@ try {
       title: 'Second persistent notification',
     });
     stage = 'dirty';
+    // The second rename must already be observed while the first read is held.
     await bounded(dirty.promise);
-    const input = caller.invoke({
-      method: 'submit',
-      generation: 1,
-      sessionId: 's',
-      intent: {
-        kind: 'input.steer',
-        expectedStoreId: storeId,
-        commandId: 'explicit-steer',
-        targetRunId: active.id,
-        contextSelectionId: original.contextSelectionId,
-        content: '补充：new exact user input',
+    const input = invoke(
+      {
+        method: 'submit',
+        generation: 1,
+        sessionId: 's',
+        intent: {
+          kind: 'input.steer',
+          expectedStoreId: storeId,
+          commandId: 'explicit-steer',
+          targetRunId: active.id,
+          contextSelectionId: original.contextSelectionId,
+          content: '补充：new exact user input',
+        },
       },
+      true,
+    ).then(
+      (result) => ({ result }),
+      (error) => ({ error }),
+    );
+    const settledBeforeRelease = input.then((outcome) => {
+      if ('error' in outcome) throw outcome.error;
+      throw Error('steer_completed_before_journal_release');
     });
+    await bounded(Promise.race([armed.promise, settledBeforeRelease]));
     first.release();
+    stage = 'journal-admission';
+    await bounded(Promise.race([journalEntered.promise, settledBeforeRelease]));
     stage = 'successor';
-    await bounded(successorEntered.promise);
+    await bounded(Promise.race([successorEntered.promise, settledBeforeRelease]));
+    releaseJournal.release();
     stage = 'accepted';
-    const accepted = await bounded(input);
+    const outcome = await bounded(input);
+    if ('error' in outcome) throw outcome.error;
+    const accepted = outcome.result;
     expect(accepted).toMatchObject({ phase: 'accepted', intent: { commandId: 'explicit-steer' } });
     expect((await control.getCommand('explicit-steer')).status).toBe('accepted');
     expect(model.requests).toHaveLength(1);
     expect(
       (await control.getView('s')).runs.find((value) => value.id === active.id)?.isActive,
     ).toBe(true);
-    expect(views).toBeGreaterThanOrEqual(2);
+    expect(gatedViews).toEqual([
+      { ordinal: 1, revision: '1' },
+      { ordinal: 2, revision: '2' },
+    ]);
     expect(journalViews).toBeGreaterThan(0);
     heldFact = {
       storeId,
@@ -421,6 +498,7 @@ try {
   } finally {
     first.release();
     successor.release();
+    releaseJournal.release();
     modelGate.release();
     const cleanupErrors: unknown[] = [];
     const collect = async (work: () => Promise<unknown>) => {

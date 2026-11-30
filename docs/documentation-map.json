@@ -30,6 +30,24 @@
       ]
     },
     {
+      "id": "electron-node-development",
+      "sources": [
+        "scripts/development/desktop-reload.ts",
+        "scripts/development/development-service-artifact.ts",
+        "scripts/development/node-daemon.ts",
+        "scripts/development/node-runtime.ts",
+        "scripts/development/node-service.ts",
+        "scripts/development/node-workspace-resolution.ts",
+        "scripts/development/node-workspaces.ts",
+        "scripts/development/unified-desktop.ts"
+      ],
+      "authorities": [
+        "docs/development/local-development.md",
+        "apps/desktop/README.md",
+        "apps/service/README.md"
+      ]
+    },
+    {
       "id": "unified-client",
       "sources": ["packages/client/src/**", "packages/client/package.json"],
       "authorities": ["packages/client/README.md", "docs/active/unified-agent-boundary.md"]

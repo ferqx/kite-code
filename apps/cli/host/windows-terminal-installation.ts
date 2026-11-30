@@ -2,12 +2,21 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
+import {
+  windowsBootstrapSelector,
+  windowsNodeTerminalVerifier,
+} from '../../../packages/agent/src/platform/windows-native-frontdoors';
 
 export const windowsTerminalFrontdoorNames = Object.freeze([
   'kite.exe',
   'kite-tui.exe',
   'terminal-verifier.exe',
 ] as const);
+export function windowsTerminalBootstrapNames(electron: boolean): readonly string[] {
+  return electron
+    ? ['kite.exe', 'kite-tui.exe', windowsNodeTerminalVerifier]
+    : windowsTerminalFrontdoorNames;
+}
 export interface WindowsTerminalInstallationMarker {
   readonly version: 2;
   readonly root: string;
@@ -45,10 +54,13 @@ export function parseWindowsTerminalInstallationMarker(
     value.bootstrap.files.length !== windowsTerminalFrontdoorNames.length
   )
     denied();
+  const names = windowsTerminalBootstrapNames(
+    value.bootstrap.files[2]?.name === windowsNodeTerminalVerifier,
+  );
   const files = value.bootstrap.files.map((file, index) => {
     if (
       !closed(file, ['name', 'size', 'sha256']) ||
-      file.name !== windowsTerminalFrontdoorNames[index] ||
+      file.name !== names[index] ||
       typeof file.size !== 'number' ||
       !Number.isSafeInteger(file.size) ||
       file.size <= 0 ||
@@ -88,11 +100,19 @@ export function retainWindowsTerminalFrontdoor(marker: WindowsTerminalInstallati
   const { retainWindowsCandidateFiles } =
     require('@kite-ai/agent/artifact-access') as typeof import('@kite-ai/agent/artifact-access');
   const bin = join(marker.root, 'bin');
-  const retained = retainWindowsCandidateFiles(bin, windowsTerminalFrontdoorNames);
+  const names = marker.bootstrap.files.map(({ name }) => name);
+  const electron = names.includes(windowsNodeTerminalVerifier);
+  if (electron) names.push(windowsBootstrapSelector);
+  const retained = retainWindowsCandidateFiles(bin, names);
   try {
     const verify = () => {
       retained.verify();
-      if (readdirSync(bin).sort().join(',') !== [...windowsTerminalFrontdoorNames].sort().join(','))
+      if (readdirSync(bin).sort().join(',') !== names.sort().join(',')) denied();
+      if (
+        electron &&
+        readFileSync(join(bin, windowsBootstrapSelector), 'utf8') !==
+          `${marker.bootstrap.candidateId}\n`
+      )
         denied();
       for (const file of marker.bootstrap.files) {
         const path = join(bin, file.name);

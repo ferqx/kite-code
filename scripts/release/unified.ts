@@ -9,15 +9,7 @@ import {
 
 const repositoryRoot = resolve(import.meta.dir, '../..');
 const options = {
-  build: [
-    'product',
-    'directory',
-    'archive',
-    'terminal',
-    'electron',
-    'sqlite-library',
-    'desktop-only',
-  ],
+  build: ['product', 'directory', 'archive', 'terminal', 'electron', 'desktop-only'],
   'macos-dmg': ['directory', 'native', 'electron', 'signing-identity', 'notary-profile'],
   'windows-setup': ['directory', 'zstd-archive', 'bun', 'electron'],
   pack: ['product', 'directory', 'archive'],
@@ -44,9 +36,8 @@ const help = `Unified Agent release tooling
 Default product: terminal. Build destinations: dist/unified-terminal and dist/unified-native.
 Archive compression: .tar.zst for Zstandard or .tar.gz for gzip.
 Native build additionally accepts --terminal <verified-terminal> and --electron <installed-dist>.
-Native defaults to the desktop runtime on macOS arm64 and Windows x64; --terminal selects a complete Terminal.
-Windows x64 desktop installer: bun run release:windows-setup.
-Terminal build accepts --sqlite-library <reviewed macOS library>; the selected library is copied into the bundle.
+Native defaults to the desktop runtime on macOS arm64. --terminal selects a complete Terminal.
+New Windows builds require the Electron Node frontdoor to be qualified.
 Verify additionally accepts --source-commit <40-hex-commit> and --clean-source true.
 Native register-cli --prefix <desktop> --cli-prefix <terminal>; unregister-cli --prefix <desktop>.
 Checksums establish integrity, not publisher authenticity. Profiles and legacy data are preserved.
@@ -72,7 +63,6 @@ export async function runUnifiedRelease(
     !['terminal', 'native'].includes(product) ||
     (product === 'terminal' &&
       (values.terminal || values.electron || values['cli-prefix'] || values['desktop-only'])) ||
-    (product === 'native' && values['sqlite-library']) ||
     (product !== 'native' && ['register-cli', 'unregister-cli'].includes(command))
   )
     throw Error('release_arguments_invalid');
@@ -107,11 +97,11 @@ export async function runUnifiedRelease(
     return result;
   }
   if (command === 'build') {
-    const { buildTerminalBundle } = await import('./terminal-bundle');
+    const { buildTerminalBundle, installedElectronDist } = await import('./terminal-bundle');
     const bundle = await buildTerminalBundle({
       destination: directory,
       repositoryRoot: root,
-      ...(values['sqlite-library'] ? { sqliteLibrary: values['sqlite-library'] } : {}),
+      electronDist: installedElectronDist(root),
     });
     if (values.archive) {
       const { packTerminalBundle } = await import('./terminal-archive');

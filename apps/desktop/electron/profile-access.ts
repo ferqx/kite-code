@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, lstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
+import { runtimeEnvironment } from '@kite-ai/agent/platform-runtime';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { verifyNativeAsset } from './native-assets';
 import {
@@ -107,7 +108,10 @@ export async function acquireDesktopProfileAccess(input: {
           input.helperPath,
           JSON.stringify({ dataRoot: profile.dataRoot, profile: profile.profile }),
         ],
-        { stdio: ['ignore', 'pipe', 'pipe', fd], env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' } },
+        {
+          stdio: ['ignore', 'pipe', 'pipe', fd],
+          env: runtimeEnvironment(input.bunExecutable, { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }),
+        },
       );
       let output = '',
         failure: string | undefined;

@@ -8,7 +8,9 @@ mkdirSync(destination, { recursive: true });
 const result = await Bun.build({
   entrypoints: [resolve(import.meta.dir, '../platform/process/shell-supervisor.ts')],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
+  ...(process.argv.includes('--desktop') ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
+  external: ['koffi', 'bun:ffi'],
   naming: 'shell-supervisor.js',
 });
 if (!result.success) throw new Error('shell_supervisor_build_failed');

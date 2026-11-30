@@ -585,7 +585,9 @@ export function createBrowserExtension(options: {
     const originalProperties = tool.inputSchema.properties as Record<string, Json>;
     const fields = Object.fromEntries(
       Object.entries(originalProperties).filter(
-        ([key]) => !['key', 'browserId', 'generation', 'ref', 'seq'].includes(key),
+        ([key]) =>
+          !['key', 'browserId', 'generation', 'ref', 'seq'].includes(key) &&
+          !tool.model?.omitParameters?.includes(key),
       ),
     );
     if (name !== 'open') fields[element ? 'elementRef' : 'pageRef'] = referenceSchema;

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import { withCtrlC } from '../src';
 import { parseCLIArguments } from '../src/arguments';
 import { CLITraceError, runTrace } from '../src/trace';
@@ -92,7 +93,7 @@ export async function runCLIProcess(
           (() => {
             try {
               return parseCLIServiceArtifact(
-                JSON.parse(readFileSync(join(import.meta.dir, 'cli-assets.json'), 'utf8')),
+                JSON.parse(readFileSync(join(import.meta.dirname, 'cli-assets.json'), 'utf8')),
               );
             } catch {
               throw new CLIHostError('daemon_artifact_unavailable');
@@ -117,7 +118,7 @@ export async function runCLIProcess(
     (() => {
       try {
         return parseCLIServiceArtifact(
-          JSON.parse(readFileSync(join(import.meta.dir, 'cli-assets.json'), 'utf8')),
+          JSON.parse(readFileSync(join(import.meta.dirname, 'cli-assets.json'), 'utf8')),
         );
       } catch {
         throw new CLIHostError('cli_artifact_unavailable');
@@ -183,7 +184,7 @@ export async function runCLIProcess(
     process.removeListener('SIGTERM', stopHost);
   }
 }
-if (import.meta.main) {
+if (isRuntimeEntrypoint(import.meta.url)) {
   try {
     process.exitCode = await runCLIProcess();
   } catch (error) {

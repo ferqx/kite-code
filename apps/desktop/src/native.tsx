@@ -14,6 +14,7 @@ import {
 import {
   Button as DesktopButton,
   ErrorFeedbackContext,
+  joinPromptReferences,
   MessageContent,
   PlanExecutionProgress,
   PromptMarkdown,
@@ -21,11 +22,9 @@ import {
   type SessionChildTabRequest,
   type SessionChildTarget,
   SessionPage,
-  joinPromptReferences,
-  removeInlineCapabilities,
-  splitPromptReferences,
   type SessionPageProps,
   SessionSummaryOverview,
+  splitPromptReferences,
   type TrajectoryViewState,
   WebLinkContext,
 } from '@kite-ai/ui/desktop';
@@ -153,6 +152,7 @@ import {
 import { useNativePageHistory } from './native-page-history';
 import { NativePlanHistory, useNativePlanProgress } from './native-plan-progress';
 import type { NativePlanProgress } from './native-plan-progress-bridge';
+import type { PluginStoreDestination } from './native-plugin-storefront';
 import { NativePluginsPage } from './native-plugins-page';
 import {
   desktopConversationMessages,
@@ -169,7 +169,6 @@ import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeSessionSearch, UnavailableNativeSessionSearch } from './native-session-search';
 import { NativeSessionPanel } from './native-sessions';
 import type { NativePluginSettingsRoute, NativeSettingsState } from './native-settings-bridge';
-import type { PluginStoreDestination } from './native-plugin-storefront';
 import { NativeSettingsRoot } from './native-settings-root';
 import { NativeSettingsWorkspace } from './native-settings-workspace';
 import { nativeBackgroundShellCommands } from './native-shell-receipt';
@@ -1113,15 +1112,16 @@ function NativeDesktopContent({
       noteReceipts.current = value.callerSubmissions ?? [];
       for (const caller of value.callerSubmissions ?? []) {
         const key = imageScope(caller.scope.storeId, caller.scope.sessionId);
+        const phase = caller.withdrawn ? 'accepted' : caller.phase;
         if (caller.draft?.browserAnnotations)
           browserNotesRef.current.restoreBinding(
             caller.request.commandId,
             key,
             caller.draft.browserAnnotations,
-            caller.phase,
+            phase,
           );
-        browserNotesRef.current.settle(caller.request.commandId, caller.phase, key);
-        if (caller.attachmentDraft && ['accepted', 'applied'].includes(caller.phase)) {
+        browserNotesRef.current.settle(caller.request.commandId, phase, key);
+        if (caller.attachmentDraft && ['accepted', 'applied'].includes(phase)) {
           const proof = caller.attachmentDraft;
           const attachmentKey =
             proof.sessionId === 'new-conversation'
@@ -1133,10 +1133,10 @@ function NativeDesktopContent({
         }
       }
       for (const input of value.inputSubmissions)
-        if (['accepted', 'applied', 'terminal'].includes(input.phase))
+        if (input.withdrawn || ['accepted', 'applied', 'terminal'].includes(input.phase))
           consumeInputDraft(input.intent.commandId, input.intent.expectedStoreId, input.sessionId);
       for (const caller of value.callerSubmissions ?? [])
-        if (['accepted', 'applied'].includes(caller.phase)) {
+        if (caller.withdrawn || ['accepted', 'applied'].includes(caller.phase)) {
           rememberConsumedDraft(caller.request.commandId, caller.scope, caller.draft);
           consumeInputDraft(caller.request.commandId, caller.scope.storeId, caller.scope.sessionId);
           reconcileRestoredPlainDraft(caller);
@@ -1419,8 +1419,13 @@ function NativeDesktopContent({
       retained?.workspaceId === target?.workspaceId
         ? retained
         : undefined;
+    const firstHandoff =
+      preparing && !keepCurrentDraft && firstRef.current?.creation.sessionId === sessionId;
     const freshPresentation =
-      utilityView || (!frame.preparation && frame.pendingSessionId !== undefined) || !!preview;
+      utilityView ||
+      (preparing && !firstHandoff && state?.selection?.session.id !== sessionId) ||
+      (!frame.preparation && frame.pendingSessionId !== undefined) ||
+      !!preview;
     if (!keepTaskPage)
       setFrame((previous) =>
         freshPresentation || (!previous.preparation && previous.pendingSessionId !== undefined)
@@ -1435,8 +1440,6 @@ function NativeDesktopContent({
             }
           : { ...previous, pendingSessionId: sessionId, preview: undefined },
       );
-    const firstHandoff =
-      preparing && !keepCurrentDraft && firstRef.current?.creation.sessionId === sessionId;
     // Keep the submitted preparation visible until its own selected facts arrive.
     if (firstHandoff) firstOpenPage.current = pageIntent.current;
     if (!keepTaskPage) {
@@ -2834,15 +2837,17 @@ function NativeDesktopContent({
         );
       }
       if (readingParent && selection && selection.session.id === sessionId) {
+        // Main already owns an in-flight refresh for this selection.
         if (
-          historyState.phase === 'unavailable' ||
-          historyState.error === 'history_high_water_unavailable' ||
-          selection.permissionUnavailable ||
-          state?.callerUnavailable ||
-          state?.backgroundUnavailable ||
-          executionUnconfirmed ||
-          (retrying(`selection-read:${sessionId}`) &&
-            (historyState.phase === 'loading' || selection.viewLoading))
+          !state?.selection?.viewLoading &&
+          (historyState.phase === 'unavailable' ||
+            historyState.error === 'history_high_water_unavailable' ||
+            selection.permissionUnavailable ||
+            state?.callerUnavailable ||
+            state?.backgroundUnavailable ||
+            executionUnconfirmed ||
+            (retrying(`selection-read:${sessionId}`) &&
+              (historyState.phase === 'loading' || selection.viewLoading)))
         )
           // Both reasons own the same original selection read and recovery slot.
           add(`selection-read:${selection.session.id}`, () =>
@@ -2920,6 +2925,9 @@ function NativeDesktopContent({
           row.scope.sessionId === sessionId &&
           row.scope.storeId === receiptStoreId &&
           (row.phase === 'unknown' ||
+            (row.phase === 'rejected' &&
+              row.withdrawn === undefined &&
+              ['input.follow_up', 'input.steer'].includes(row.request.kind)) ||
             (row.phase === 'accepted' &&
               ['run.start', 'input.follow_up'].includes(row.request.kind) &&
               !state?.inputSubmissions.some(
@@ -3283,7 +3291,7 @@ function NativeDesktopContent({
     };
   }
   function reconcileRestoredPlainDraft(caller: NativeCallerMetadata) {
-    if (!['accepted', 'applied'].includes(caller.phase)) return;
+    if (!caller.withdrawn && !['accepted', 'applied'].includes(caller.phase)) return;
     const { storeId, workspaceId, sessionId } = caller.scope;
     const key = imageScope(storeId, sessionId);
     const owner = noteDraftStates.current.get(key);
@@ -3405,13 +3413,9 @@ function NativeDesktopContent({
     const unavailable = await unavailablePromptReferences(workspaceId, sessionId, ids);
     if (!unavailable.length) return content;
     const { text, references } = splitPromptReferences(content);
-    const invalid = (ref: (typeof references)[number]) =>
-      unavailable.includes(`${ref.kind}:${ref.id}`);
-    const available = references.filter((ref) => !invalid(ref));
-    const stale = references.filter(
-      (ref) => invalid(ref) && !available.some((item) => item.name === ref.name),
-    );
-    return joinPromptReferences(removeInlineCapabilities(text, stale), available);
+    // Draft references identify capabilities without recording their positions in the body.
+    const available = references.filter((ref) => !unavailable.includes(`${ref.kind}:${ref.id}`));
+    return joinPromptReferences(text, available);
   }
   const referenceDraftWorkspace = preparing ? newWorkspace : selection?.session.workspaceId;
   const referenceDraftSession = preparing ? 'new-conversation' : selection?.session.id;
@@ -5063,28 +5067,34 @@ function NativeDesktopContent({
       } finally {
         setDispatchingInputDraft(undefined);
       }
+      const withdrawn = value && 'withdrawn' in value && value.withdrawn === true;
+      const accepted =
+        withdrawn ||
+        (value && 'phase' in value && ['accepted', 'applied', 'terminal'].includes(value.phase));
       setInputDeliveries((previous) => {
         const next = new Map(previous),
           original = next.get(commandId);
-        if (original)
+        if (withdrawn) next.delete(commandId);
+        else if (original)
           next.set(commandId, {
             ...original,
             error:
               value && 'error' in value && typeof value.error === 'string'
                 ? value.error
                 : undefined,
-            phase:
-              value && 'phase' in value && ['accepted', 'applied', 'terminal'].includes(value.phase)
-                ? 'accepted'
-                : value && 'phase' in value && ['failed', 'rejected'].includes(value.phase)
-                  ? 'failed'
-                  : 'unknown',
+            phase: accepted
+              ? 'accepted'
+              : value && 'phase' in value && ['failed', 'rejected'].includes(value.phase)
+                ? 'failed'
+                : 'unknown',
           });
         return next;
       });
-      browserNotes.settle(commandId, value && 'phase' in value ? value.phase : 'unknown', draftKey);
-      const accepted =
-        value && 'phase' in value && ['accepted', 'applied', 'terminal'].includes(value.phase);
+      browserNotes.settle(
+        commandId,
+        withdrawn ? 'accepted' : value && 'phase' in value ? value.phase : 'unknown',
+        draftKey,
+      );
       if (accepted) imageDrafts.accepted(draftKey, attachmentRevision, attachmentIds);
       if (accepted && current === generation.current) {
         if (value && 'draft' in value)
@@ -5541,18 +5551,34 @@ function NativeDesktopContent({
       transcriptComplete,
     ],
   );
+  const withdrawnInputs = useMemo(
+    () =>
+      new Set(
+        (state?.callerSubmissions ?? [])
+          .filter(
+            (row) =>
+              row.withdrawn &&
+              row.scope.storeId === selection?.storeId &&
+              row.scope.sessionId === selection.session.id &&
+              row.scope.workspaceId === selection.session.workspaceId,
+          )
+          .map((row) => row.request.commandId),
+      ),
+    [selection, state?.callerSubmissions],
+  );
   useEffect(() => {
-    if (!displayMessages.length || !selection) return;
+    if (!selection || (!displayMessages.length && !withdrawnInputs.size)) return;
     setInputDeliveries((previous) => {
       const next = new Map(
         [...previous].filter(
           ([id, input]) =>
+            !withdrawnInputs.has(id) &&
             !displayMessages.some((message) => savedNativeInput(message, id, input, selection)),
         ),
       );
       return next.size === previous.size ? previous : next;
     });
-  }, [displayMessages, selection]);
+  }, [displayMessages, selection, withdrawnInputs]);
   const pendingInputModels = useMemo(
     () =>
       [...inputDeliveries].flatMap(([id, input]) => {
@@ -5560,6 +5586,7 @@ function NativeDesktopContent({
           preparing ||
           input.storeId !== selection?.storeId ||
           input.sessionId !== selection.session.id ||
+          withdrawnInputs.has(id) ||
           state?.callerSubmissions?.some(
             (row) =>
               row.scope.storeId === input.storeId &&
@@ -5583,6 +5610,12 @@ function NativeDesktopContent({
             row.scope.sessionId === input.sessionId &&
             row.scope.storeId === input.storeId,
         );
+        if (
+          caller?.phase === 'rejected' &&
+          caller.withdrawn === undefined &&
+          ['input.follow_up', 'input.steer'].includes(input.kind)
+        )
+          return [];
         const observedPhases = [metadata?.phase, caller?.phase];
         // Promise receipts and observation snapshots arrive independently. A stale
         // submitting/accepted snapshot cannot revive an explicitly rejected send.
@@ -5628,6 +5661,7 @@ function NativeDesktopContent({
       displayMessages,
       state?.inputSubmissions,
       state?.callerSubmissions,
+      withdrawnInputs,
     ],
   );
   const rejectedInputs = useMemo(() => {
@@ -5649,7 +5683,8 @@ function NativeDesktopContent({
       if (
         row.phase === 'rejected' &&
         !transferred.has(row.request.commandId) &&
-        ['run.start', 'input.follow_up'].includes(row.request.kind) &&
+        (row.request.kind === 'run.start' ||
+          (row.request.kind === 'input.follow_up' && row.withdrawn === false)) &&
         row.scope.storeId === selection.storeId &&
         row.scope.sessionId === selection.session.id
       )
@@ -5657,6 +5692,7 @@ function NativeDesktopContent({
     for (const input of state?.inputSubmissions ?? [])
       if (
         input.phase === 'rejected' &&
+        !input.withdrawn &&
         !transferred.has(input.intent.commandId) &&
         ['run.start', 'input.follow_up'].includes(input.intent.kind) &&
         input.intent.expectedStoreId === selection.storeId &&
@@ -5679,7 +5715,7 @@ function NativeDesktopContent({
           run.originStoreId === cleared.storeId &&
           run.sessionId === cleared.sessionId,
       );
-      if (saved || started) {
+      if (saved || started || withdrawnInputs.has(id)) {
         clearedInputDrafts.current.delete(id);
         continue;
       }
@@ -5697,7 +5733,7 @@ function NativeDesktopContent({
       if (draftOwner.current === key && selected.current === cleared.sessionId)
         setDraft(cleared.draft.content);
     }
-  }, [selection, displayMessages, rejectedInputs, pendingInputModels, setDraft]);
+  }, [selection, displayMessages, rejectedInputs, pendingInputModels, withdrawnInputs, setDraft]);
   const firstRun =
     firstVisible &&
     !preparing &&
@@ -7153,42 +7189,54 @@ function NativeDesktopContent({
       )
         return;
       const intent = viewIntent.current;
-      void report(async () => {
-        const result = await bridge.request({
-          method: 'messageFile.open',
-          generation: state.generation,
-          viewSelection: selection.viewSelection ?? selection.viewGeneration,
-          historyEpoch: state.historyEpoch ?? 0,
-          messageId: message.id,
-          path,
-          ...(line === undefined ? {} : { line }),
-          editor,
-        });
-        if (
-          !result ||
-          !('kind' in result) ||
-          result.kind !== 'messageFile.preview' ||
-          !('handleId' in result)
-        )
-          return;
-        if (
-          generation.current !== state.generation ||
-          viewIntent.current !== intent ||
-          selected.current !== selection.session.id ||
-          result.storeId !== selection.storeId ||
-          result.sessionId !== selection.session.id
-        ) {
-          void bridge
+      const sourceEpoch = state.historyEpoch ?? 0;
+      const current = () =>
+        generation.current === state.generation &&
+        viewIntent.current === intent &&
+        (historyEpoch.current ?? 0) === sourceEpoch &&
+        selected.current === selection.session.id;
+      void report(
+        async () => {
+          const result = await bridge
             .request({
-              method: 'localPreview.release',
+              method: 'messageFile.open',
               generation: state.generation,
-              handleId: result.handleId,
+              viewSelection: selection.viewSelection ?? selection.viewGeneration,
+              historyEpoch: sourceEpoch,
+              messageId: message.id,
+              path,
+              ...(line === undefined ? {} : { line }),
+              editor,
             })
-            .catch(() => {});
-          return;
-        }
-        outputFiles.openLocal({ ...result, kind: 'local-preview' });
-      });
+            .catch((error: unknown) => {
+              if (current()) throw error;
+            });
+          if (
+            !result ||
+            !('kind' in result) ||
+            result.kind !== 'messageFile.preview' ||
+            !('handleId' in result)
+          )
+            return;
+          if (
+            !current() ||
+            result.storeId !== selection.storeId ||
+            result.sessionId !== selection.session.id
+          ) {
+            void bridge
+              .request({
+                method: 'localPreview.release',
+                generation: state.generation,
+                handleId: result.handleId,
+              })
+              .catch(() => {});
+            return;
+          }
+          outputFiles.openLocal({ ...result, kind: 'local-preview' });
+        },
+        false,
+        '打开文件',
+      );
     };
     if (
       model.role === 'user' &&

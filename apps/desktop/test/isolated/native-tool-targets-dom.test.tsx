@@ -173,6 +173,9 @@ test('a running read settles to a neutral missing-file fact and reopens without 
     await render(initial);
     expect(host.textContent).not.toContain('文件不存在');
     const original = history(tool);
+    original.model.toolCalls = [
+      { id: tool.toolCallId!, name: 'files.read', arguments: JSON.stringify({ path }) },
+    ];
     const content = `File does not exist: ${JSON.stringify(path)}.`;
     const receipt = { ...original.receipt, content };
     const saved = {
@@ -191,23 +194,31 @@ test('a running read settles to a neutral missing-file fact and reopens without 
       messages: [original.model, receipt],
       sessionId: 'child',
     })!;
+    expect(fact.fileMissing).toBe(true);
     const result = desktopToolMessage(fact, initial.id, content);
     for (let reopen = 0; reopen < 2; reopen++) {
       await render(result);
+      expect(host.querySelector('.tool-activity')?.getAttribute('aria-label')).toContain(
+        '文件不存在',
+      );
+      await render(result, false, true);
       expect(host.textContent).toContain('文件不存在');
       expect(host.textContent).toContain(path);
       expect(host.textContent).not.toMatch(/0 行|读取成功|File does not exist|成功/);
       expect(host.querySelector('[data-status="error"], .failed, .unknown')).toBeNull();
-      expect(host.querySelector('.tool-step-status')?.getAttribute('data-status')).toBe(
-        'completed',
-      );
+      expect(host.querySelector('.tool-detail') === null).toBe(true);
       expect(readerCalls).toHaveLength(0);
       expect(saved.status).toBe('succeeded');
       await render(undefined);
     }
     for (const status of ['failed', 'unknown', 'cancelled'] as const) {
-      await render({ ...result, fileMissing: undefined, status, text: status, settled: true });
+      await render(
+        { ...result, fileMissing: undefined, status, text: status, settled: true },
+        false,
+        true,
+      );
       expect(host.textContent).not.toContain('文件不存在');
+      expect(host.querySelector('.tool-detail')?.textContent).toBe(status);
     }
   });
 });
@@ -336,24 +347,47 @@ test('browser rows hide ordinary execution data even with restored expanded stat
         false,
         true,
       );
-      expect(host.querySelector('.tool-activity-chevron')).toBeNull();
-      expect(host.querySelector('.tool-detail')).toBeNull();
-      expect(host.querySelector('button[aria-expanded]')).toBeNull();
+      expect({ status, detail: host.querySelector('.tool-detail')?.textContent }).toEqual({
+        status,
+        detail: undefined,
+      });
+      expect(host.querySelector('.tool-activity-chevron') === null).toBe(true);
+      expect(host.querySelector('button[aria-expanded]') === null).toBe(true);
       expect(host.textContent).toContain('读取北京天气');
       expect(host.textContent).not.toContain('PRIVATE AX TREE');
+      if (status === 'cancelled') {
+        expect(host.textContent).toContain('已停止');
+        expect(host.querySelector('.tool-activity')?.getAttribute('aria-label')).toContain(
+          '已停止',
+        );
+      }
     }
     expect(readerCalls).toEqual([]);
-    for (const status of ['failed', 'unknown'] as const) {
+    for (const status of ['failed', 'rejected', 'unknown'] as const) {
       const error = `Original ${status}: the page was closed. Observe a new page; do not replay unknown actions.`;
       await render({ ...base, status, text: error, settled: true }, false, true);
       expect(host.querySelector('button[aria-expanded="true"]')).not.toBeNull();
       expect(host.querySelector('.tool-detail')?.textContent).toBe(error);
-      expect(host.textContent).toContain(status === 'unknown' ? '结果未知' : '失败');
+      expect(host.textContent).toContain(
+        { failed: '失败', rejected: '拒绝', unknown: '结果未知' }[status],
+      );
     }
     await render({ ...base, status: 'completed', settled: true }, false, true);
     expect(host.querySelector('.tool-detail')).toBeNull();
     expect(host.textContent).not.toContain('Original unknown');
     expect(host.textContent).not.toContain('PRIVATE AX TREE');
+    await render(
+      {
+        ...base,
+        toolName: 'other',
+        text: '普通工具的原取消原因',
+        status: 'cancelled',
+        settled: true,
+      },
+      false,
+      true,
+    );
+    expect(host.querySelector('.tool-detail')?.textContent).toBe('普通工具的原取消原因');
   });
 });
 
@@ -439,7 +473,7 @@ test.each([
       sessionId: 'child',
     })!;
     await render(desktopToolMessage(unknownFact, receipt.id, receipt.content));
-    expect(host.textContent).toContain('结果未知');
+    expect(host.querySelector('.tool-activity')?.getAttribute('aria-label')).toContain('结果未知');
     expect(host.querySelector('.tool-step-target')?.textContent).toBe(purpose);
 
     model.toolCalls = [
@@ -474,7 +508,7 @@ test.each([
 test('legacy browser and Skill rows keep readable names without inventing a purpose or exposing code', async () => {
   await fixture(async ({ host, render }) => {
     for (const [id, input, label, target] of [
-      ['browser.execute', { code: 'PRIVATE CODE' }, '已完成浏览器操作', undefined],
+      ['browser.execute', { code: 'PRIVATE CODE' }, '已完成浏览器操作', '操作浏览器'],
       ['skills.load', { id: 'computer-use' }, '已加载技能', 'computer-use'],
       [
         'skills.resource',

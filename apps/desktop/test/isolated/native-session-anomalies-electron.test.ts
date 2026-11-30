@@ -10,17 +10,18 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { launchPairedService } from '@kite-ai/service/paired';
+import { buildDevelopmentService } from '../../../../scripts/development/desktop-reload';
+import { developmentElectronExecutable } from '../../../../scripts/development/node-runtime';
 import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { ownedUserConfiguration } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeDesktop } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
-const require = createRequire(import.meta.url);
 type ProviderMessage = {
   role: string;
   content?: unknown;
@@ -97,8 +98,8 @@ test.skipIf(process.platform !== 'darwin')(
       failures: string[] = [],
       providerInputs: { role: string; content?: unknown }[][] = [],
       releases = new Map<string, () => void>();
-    const readFacts = () => {
-      const db = new Database(profile.databasePath, { readonly: true });
+    const readFacts = (currentProfile = profile) => {
+      const db = new Database(currentProfile.databasePath, { readonly: true });
       let facts: Record<string, unknown>;
       try {
         db.run('PRAGMA query_only=ON');
@@ -112,7 +113,7 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         db.close();
       }
-      const journalPath = join(profile.profilePath, 'desktop-private', 'data.sqlite'),
+      const journalPath = join(currentProfile.profilePath, 'desktop-private', 'data.sqlite'),
         journal: Record<string, unknown[]> = { caller: [], inputQueue: [], creations: [] };
       if (existsSync(journalPath)) {
         const privateDb = new Database(journalPath, { readonly: true });
@@ -142,6 +143,8 @@ test.skipIf(process.platform !== 'darwin')(
       );
       return { ...facts, journal, provider: { calls, counts }, effects, failures };
     };
+    const readStoppedFacts = () =>
+      withStoppedNativeStore(profile, readFacts, { desktopPrivate: true });
     const frame = (delta: unknown, finish_reason: string | null) =>
       `data: ${JSON.stringify({ id: 'session-anomaly', object: 'chat.completion.chunk', model: 'local', choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
     const provider = Bun.serve({
@@ -152,7 +155,9 @@ test.skipIf(process.platform !== 'darwin')(
         const url = new URL(request.url);
         if (url.pathname === '/facts') {
           try {
-            return Response.json(readFacts());
+            return Response.json(
+              url.searchParams.get('cold') === '1' ? await readStoppedFacts() : readFacts(),
+            );
           } catch (error) {
             const code =
                 error && typeof error === 'object' && 'code' in error ? String(error.code) : '',
@@ -259,37 +264,25 @@ test.skipIf(process.platform !== 'darwin')(
             modelCapabilities: { contextWindowTokens: 1_000_000 },
           },
         ],
-        tools: ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
-          id,
-          enabled: id === 'files.write',
-          ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
-        })),
+        tools: [
+          ...ordinaryHostConfigurationDefaults(true, true).tools.map(({ id }) => ({
+            id,
+            enabled: id === 'files.write',
+            ...(id === 'files.write' ? { definitionVersion: '3' } : {}),
+          })),
+          { id: 'browser.execute', enabled: false },
+        ],
       });
       writeFileSync(userConfiguration.path, configuration);
-      const serviceOutdir = join(root, 'apps/service/dist');
-      mkdirSync(serviceOutdir, { recursive: true });
-      directoryLink(
-        resolve(import.meta.dir, '../../../service/node_modules'),
-        join(root, 'apps/service/node_modules'),
-      );
-      const serviceEntrypoint = join(serviceOutdir, 'service.js'),
-        serviceBuild = await Bun.build({
-          entrypoints: [resolve(import.meta.dir, '../../../service/src/main.ts')],
-          target: 'bun',
-          format: 'esm',
-          packages: 'external',
-          outdir: serviceOutdir,
-          naming: 'service.js',
-        });
-      if (!serviceBuild.success)
-        throw new AggregateError(serviceBuild.logs, 'anomaly_service_build');
-      const bunExecutable = realpathSync(process.execPath),
-        hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex'),
+      const repository = resolve(import.meta.dir, '../../../..'),
+        electron = developmentElectronExecutable(repository),
+        serviceBuild = await buildDevelopmentService(repository, root, electron),
+        serviceEntrypoint = join(root, 'services', serviceBuild.id, 'main.js'),
         artifact = {
           entrypoint: serviceEntrypoint,
-          executable: bunExecutable,
-          entrypointSha256: hash(serviceEntrypoint),
-          executableSha256: hash(bunExecutable),
+          executable: electron,
+          entrypointSha256: serviceBuild.sha256,
+          executableSha256: createHash('sha256').update(readFileSync(electron)).digest('hex'),
           buildId: 'native-session-anomalies',
           apiMajor: 1,
         };
@@ -297,7 +290,8 @@ test.skipIf(process.platform !== 'darwin')(
         ...artifact,
         profile,
         instanceId: randomUUID(),
-        spawnChild: userConfiguration.spawnChild,
+        spawnChild: (command, { env }) =>
+          userConfiguration.spawnChild(command, { env: { ...env, ELECTRON_RUN_AS_NODE: '1' } }),
         requiredCapabilities: ['sessions', 'commands', 'permission_controls'],
       });
       const client = warm.client,
@@ -353,7 +347,7 @@ test.skipIf(process.platform !== 'darwin')(
       await buildNativeDesktop(
         {
           serviceEntrypoint,
-          bunExecutable,
+          bunExecutable: electron,
           serviceSha256: artifact.entrypointSha256,
           bunSha256: artifact.executableSha256,
           buildId: artifact.buildId,
@@ -362,8 +356,9 @@ test.skipIf(process.platform !== 'darwin')(
           profile: { dataRoot: profile.dataRoot, profile: profile.profile },
         },
         outdir,
-        { testDiagnostics: false },
+        { testDiagnostics: false, nodeService: true },
       );
+      directoryLink(join(repository, 'packages/agent/node_modules'), join(outdir, 'node_modules'));
       writeFileSync(
         join(evidence, 'metadata.json'),
         JSON.stringify(
@@ -417,11 +412,11 @@ test.skipIf(process.platform !== 'darwin')(
           join(root, 'driver.js'),
           outdir,
           home,
-          require('electron') as string,
+          electron,
           `http://127.0.0.1:${provider.port}`,
           evidence,
-          profile.databasePath,
-          bunExecutable,
+          serviceEntrypoint,
+          electron,
           resolve(import.meta.dir, '../../package.json'),
         ],
         { stdout: 'pipe', stderr: 'pipe', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' } },
@@ -433,10 +428,13 @@ test.skipIf(process.platform !== 'darwin')(
         const code = await driver.exited;
         writeFileSync(join(evidence, 'driver-output.txt'), await stdout);
         writeFileSync(join(evidence, 'driver-errors.txt'), await stderr);
-        writeFileSync(join(evidence, 'final-facts.json'), JSON.stringify(readFacts(), null, 2));
         if (code !== 0)
           console.error(evidence, readFileSync(join(evidence, 'driver-errors.txt'), 'utf8'));
         expect(code).toBe(0);
+        writeFileSync(
+          join(evidence, 'final-facts.json'),
+          JSON.stringify(await readStoppedFacts(), null, 2),
+        );
         expect(failures).toEqual([]);
         expect(readFileSync(join(evidence, 'driver-output.txt'), 'utf8')).toContain(
           'native-session-anomalies-qualified',

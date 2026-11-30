@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { buildNodeDevelopmentEntrypoints } from './development/node-runtime';
 import { UNIFIED_RUNTIME_WORKSPACES } from './unified-test-plan';
 
 const supportedScripts = new Set(['build', 'test', 'typecheck']);
@@ -40,6 +41,7 @@ export async function runWorkspaceScript(root: string, args: readonly string[]):
     if (exitCode !== 0) return exitCode;
   }
 
+  if (scriptName === 'build') await buildNodeDevelopmentEntrypoints(root);
   console.log(
     `\n[workspace] ${scriptName} passed for ${UNIFIED_RUNTIME_WORKSPACES.length} workspaces`,
   );

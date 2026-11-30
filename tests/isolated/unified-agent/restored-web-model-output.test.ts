@@ -88,7 +88,7 @@ test('actual restored Web page reads original plain and sealed full Model bodies
   });
   let service: Awaited<ReturnType<typeof startService>> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
-  let gateway: ReturnType<typeof startDevelopmentWeb> | undefined;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>> | undefined;
   let browser: ReturnType<typeof createBrowserClient> | undefined;
   let dom: JSDOM | undefined;
   let handle: Awaited<ReturnType<typeof mountWebPage>> | undefined;
@@ -257,7 +257,7 @@ test('actual restored Web page reads original plain and sealed full Model bodies
       });
       await client.connect();
       expect(client.serverInfo?.storeId).toBe(restored.storeId);
-      gateway = startDevelopmentWeb({ admittedClient: client });
+      gateway = await startDevelopmentWeb({ admittedClient: client });
       const document = await fetch(gateway.endpoint);
       await document.body?.cancel();
       const cookie = document.headers.get('set-cookie')!.split(';')[0]!;

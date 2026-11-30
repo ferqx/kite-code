@@ -33,9 +33,18 @@ const base: SessionPageProps = {
 
 test('read-only page permits reading and web links without exposing local or mutation operations', () => {
   const html = renderToStaticMarkup(<SessionPage {...base} readOnlyReason="只读访问" />);
+  const dom = new JSDOM(html);
+  try {
+    const document = dom.window.document;
+    const localFile = document.querySelector('button.file-link');
+    expect(localFile?.textContent).toBe('文件');
+    expect(localFile?.getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelector('a[href="src/main.ts"]')).toBeNull();
+    expect(document.querySelector('a[href="https://example.com"]')?.textContent).toBe('网页');
+  } finally {
+    dom.window.close();
+  }
   expect(html).toContain('只读访问');
-  expect(html).toContain('https://example.com');
-  expect(html).not.toContain('class="file-link"');
   expect(html).not.toContain('任务输入');
   expect(html).not.toContain('新对话');
   expect(html).not.toContain('模型与 Provider 设置');
@@ -87,7 +96,13 @@ test('the same page renders granted operations while an unavailable send stays d
 });
 
 test('new and running conversations share one composer prompt', () => {
-  for (const active of [false, true]) {
+  for (const { active, draft, action } of [
+    { active: false, draft: '开始新任务', action: '发送首条消息' },
+    { active: true, draft: '', action: '停止任务' },
+    { active: true, draft: '补充要求', action: '排队后续输入' },
+  ]) {
+    const inputLabel = active ? '当前会话私有草稿' : '新对话草稿';
+    const inputPlaceholder = active ? '输入新的想法' : undefined;
     const html = renderToStaticMarkup(
       <SessionPage
         {...base}
@@ -105,15 +120,34 @@ test('new and running conversations share one composer prompt', () => {
               }
         }
         composer={{
-          draft: '',
+          draft,
+          inputLabel,
+          inputPlaceholder,
+          sendLabel: active ? '排队后续输入' : '发送首条消息',
           onChange: () => {},
+          onSend: () => {},
+          onCancel: active ? () => {} : undefined,
           active,
           stopping: false,
           disabled: false,
         }}
       />,
     );
-    expect(html).toContain('placeholder="描述你想完成的工作…"');
+    const dom = new JSDOM(html);
+    try {
+      const composer = dom.window.document.querySelector('form.composer');
+      const inputs = composer?.querySelectorAll<HTMLTextAreaElement>('textarea[role="textbox"]');
+      expect(inputs).toHaveLength(1);
+      expect(inputs?.[0]?.getAttribute('aria-label')).toBe(inputLabel);
+      expect(inputs?.[0]?.getAttribute('placeholder')).toBe(inputPlaceholder ?? inputLabel);
+      expect(inputs?.[0]?.value).toBe(draft);
+      const buttons = composer?.querySelectorAll<HTMLButtonElement>('.composer-actions button');
+      expect(buttons).toHaveLength(1);
+      expect(buttons?.[0]?.getAttribute('aria-label')).toBe(action);
+      expect(buttons?.[0]?.disabled).toBe(false);
+    } finally {
+      dom.window.close();
+    }
     expect(html).not.toContain('可以先写下下一步要求');
     expect(html).not.toContain('Enter 发送');
     expect(html).not.toContain('仅保留草稿');

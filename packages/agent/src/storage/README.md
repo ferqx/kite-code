@@ -102,6 +102,12 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 [只读发布核验](sqlite/session-title-publication.ts)的 readAutomaticSessionTitlePublication 在同一只读事务核原 Job、首 Run、完整 Model／候选和私有发布 namespace／稳定收据；冷 readonly 同样可读，不借 owner 发起新写入。Runtime 发布协调始终只调用一次原发布：已有收据按原结果结算；Worker 确认原请求已结束且准确约束／CAS失败、核验仍 pending 时才关闭；原调用仍可能提交则沿原事实唤醒继续查，查空不证明未提交。原请求结束证据由 Worker 的 assertRequestSettled 后以私有错误 WeakSet／封闭传输字段交接，不信任异常自报属性，不标记仍在写锁等待的原请求。owner／共享完整性／不可可靠读取仍失败关闭。新版只读方法使用 query 类别，不靠控制优先级伪造读取收益。
 
+### 首条输入撤回后的冷接管
+
+首条输入应用前，目录仍隐藏该 Session。[首条准入](sqlite/input-operations.ts)只允许原 Store、主体与真实 owner 登记准确的 `beforeRun` Action，使用原命令和扩展导出的稳定 Command ID。已登记的 Action 与原输入分别持久化。接管时若原输入已撤回，通用 [Runtime 泵](../runtime.ts)当前仍可取得此前已受理、尚未执行的 Action。
+
+2026-11-30 本机 macOS 的 Bun 1.4.4 探针实际终止了刚提交首条命令和标题 Action 的原进程，彼时两个命令均为 accepted，执行记录为空。同 ID 重试后，在新 owner 准入前取得原取消回执。随后仍落下 `builtin.session-title/fallback` 与 `builtin.session-title/generate` 两个内部 Job。[命名协调](../business/session-title/operation.ts)检查原输入取消与 Run 激活，发布标记以 `source_not_activated` 关闭，原 fallback 保留。目录仍为空，主模型、标题模型和标题配置解析均为零。原结果为 `dist/acceptance/macos-desktop-test-contracts.KUuI8yVc/first-input-title-cold-cancel-audit.log`。正常首条命名和原主体／owner 准入由 [Service 回归](../../../../apps/service/test/isolated/session-title.test.ts)与[目录回归](../../test/isolated/storage/directory-owner-observation.test.ts)覆盖。
+
 ## 恢复后的只读 Interaction
 
 [Interaction owner](sqlite/interactions/README.md)区分当前原卡观察与明确 `origin:'all'` 的历史读取。当前 Store 仍是准入身份，实际保存的恢复记录保原 origin／来源与 presentation 关系，不隐式查 Fork／Include 祖先；默认查询、回答、决定接纳和派发继续要求当前出处。完整附件沿既有 Artifact 原引用校验，不建立回答 proof。SQL baseline 和维护格式不变；真实公共恢复与 Native 的分别验证范围见 [HTTP／Client 回归](../../../../tests/isolated/unified-agent/client-interactions.test.ts)和 [Native owner](../../../../apps/desktop/README.md#原交互记录只读历史)。
@@ -134,7 +140,7 @@ Execution 的可选 `authorization.check` 由[权限检查 owner](sqlite/authori
 
 DB ACK 和原 Worker 退出均已确认后，若仅原生解锁失败，Store 保留尚未释放的准确锁；再次 `close()` 只重试这项剩余清理，不重新打开 Worker、数据库或业务准入。Session owner 的 SQL 逻辑释放与 OS 解锁也分别记录：SQL 已释放的旧 generation 不能再次写入或重取；原锁实际释放成功后才删除持有记录。Runtime 保留准确 OwnerRef 的失败事实并显示 cleanup busy，关闭时只进行一次准确释放重试；持续失败明确 `shutdown_cleanup_unconfirmed / drain_failed`，不改写已经完成的 Run，也不重放模型、工具或 disposer。[真实 OS 解锁故障回归](../../test/isolated/storage/session-owner-release.test.ts)核单次与持续失败、另一 Store 的实际锁竞争、准确重试和原完成正文。
 
-固定可信 preload 保持原 Worker main 与消息协议，只向其唯一父 owner 交接原身份。原身份取得与退出观察共用五秒收尾预算；缺身份、查询错误、超时或原权释放失败保 `worker_exit_unconfirmed`／清理错误，Bun close 不授死亡。源码的 preload、native leaf 和 owner，或 built 的共享 chunk／bundled preload均由准确 loader metadata 进入保护范围。Win/Linux 原调用路径保持，原线程与平台资格仍未闭合，不从 macOS 结果推定。
+固定可信 preload 保持原 Worker main 与消息协议，只向其唯一父 owner 交接原身份。Electron Node 使用 `node:worker_threads` 与原消息协议。macOS 的原身份取得、终止请求与原 Mach 退出观察共用五秒 Worker 收尾预算。缺身份、查询错误、超时或原权释放失败保留 `worker_exit_unconfirmed` 及原清理错误。close 或 exit 事件不能单独证明原线程已终止。源码的 preload、native leaf 和 owner，或 built 的共享 chunk／bundled preload均由准确 loader metadata 进入保护范围。Win/Linux 原调用路径保持，原线程与平台资格仍未闭合，不从 macOS 结果推定。
 
 Run resume／Job recovery lease同样分开记录SQL逻辑释放与原OS锁：逻辑释放后禁止旧lease commit/dispatch，重复exact release只重试物理解锁，确认成功才删除登记。resume commit先封住并发release，移交给普通owner的锁不能再由旧lease释放。begin恢复失败、recoverSession已提交后的finally、acquire owner失败等局部锁保留准确清理权。migration unlock也属于启动收尾：先确认原Worker终止，再释放migration/profile；持续失败保原业务与清理错误及准确retryCleanup，未知Worker不重复发terminate。[真实恢复锁回归](../../test/isolated/storage/recovery-lock-release.test.ts)核实际双Store排他、SQL一次、旧lease拒绝、启动失败及未知Worker保留。没有新增锁或修改SQL格式。
 
@@ -150,7 +156,7 @@ Run resume／Job recovery lease同样分开记录SQL逻辑释放与原OS锁：�
 
 ## Worker 请求内的原生语句
 
-`SqliteOperations` 持有同步请求创建的 `query` 和 `prepare` 原生语句，包括 Drizzle query helper 的 prepared statement。`row/rows` 直接使用 operation-owned `prepare`：每次 ACK 已 finalize，缓存该包装不能复用原生语句，因此不再进入 Bun query cache。具名操作在事务结束后返回已物化的值；Worker 在成功或失败 ACK 前逐项 finalize，在 strict close 前先释放本请求语句。safeIntegers、SQL／参数及原计时保持，连接初始化的原生语句仍由 strict close 收束。这项缓存 owner 精简不独立证明 RSS 原因或改善。
+`SqliteOperations` 持有同步请求创建的 `query` 和 `prepare` 原生语句，包括 Drizzle query helper 的 prepared statement。`row/rows` 直接使用 operation-owned `prepare`：每次 ACK 已 finalize，缓存该包装不能复用原生语句，因此不进入连接级 query cache。具名操作在事务结束后返回已物化的值；Worker 在成功或失败 ACK 前逐项 finalize，在 strict close 前先释放本请求语句。safeIntegers、SQL／参数及原计时保持，连接初始化的原生语句仍由 strict close 收束。这项缓存 owner 精简不独立证明 RSS 原因或改善。
 
 释放计入 Worker total timing；原 SQL/COMMIT 分项、事务回滚、Command 身份和提交未知时查询规则保持。释放失败不能发送成功 ACK，也不重发原操作或效果。[原生 Worker 回归](../../test/isolated/storage/statement-lifecycle.test.ts)以真实 statement 的 `isFinalized` 在响应发送前核成功、错误与关闭路径，继续查询、只读重开和 cursor 保持。采用请求边界的理由见[语句 owner Note](../../../../.agents/notes/implemented/bug-fix/2026-10-08-request-scoped-sql-statements.md)；这项释放不代表完整 RSS 或全部 Runtime 资源资格。
 
@@ -242,7 +248,7 @@ Session 每项附有限 `activity`：准确 active Run 优先、否则 latest Ru
 
 Session 完整原始记录的只读导出与分块文本范围见 [export owner](sqlite/export/README.md)。SQL 冻结读集完成验证、完整下载 footer 和原 scope 媒体 EOF 是独立证明；导出不恢复或消费旧工作。
 
-`@kite-ai/agent/sqlite` 的 `preflightSqliteStore(ProfileOptions)` 是启动准备阶段的只读格式预检：持有选定 profile 的外置 shared profile-use lease，返回 `absent`、`uninitialized` 或 `{ status: 'compatible', storeId, formatMajor: 1 }`。它复用正式打开的显式受支持 schema 与 checksum 校验，读取所选 Bun SQLite 引擎可见的当前 WAL 状态；不启动 Worker/Runtime/Model，不创建 profile、core.db、profile.json，不初始化或迁移业务表。准确 `0001-baseline` 和 `0001-baseline`→`0002-trajectory-facts` 两种结构可只读打开；其他旧 major／schema／checksum 明确拒绝。已存在的私有 `profile.json` 必须声明当前 major 1 与这两种结构之一的 `schemaChecksum`，在打开 SQLite 前拒绝不匹配的标记，不创建或改动 WAL／SHM；这只用于提前拒绝，数据库实际 major、完整 schema 与 migration checksum 仍独立校验。缺失该文件时仍沿原未完成建库路径核实际数据库。其他 SQLite 只读 WAL 发现可能建立空 sidecar，不改变原库／profile 字节或业务记录。启动准备允许建立 dataRoot/协调锁目录；status 发现入口仍不使用此函数。
+`@kite-ai/agent/sqlite` 的 `preflightSqliteStore(ProfileOptions)` 是启动准备阶段的只读格式预检：持有选定 profile 的外置 shared profile-use lease，返回 `absent`、`uninitialized` 或 `{ status: 'compatible', storeId, formatMajor: 1 }`。它复用正式打开的显式受支持 schema 与 checksum 校验，读取[所选 SQLite 引擎](../sqlite-engine.README.md)可见的当前 WAL 状态；不启动 Worker/Runtime/Model，不创建 profile、core.db、profile.json，不初始化或迁移业务表。准确 `0001-baseline` 和 `0001-baseline`→`0002-trajectory-facts` 两种结构可只读打开；其他旧 major／schema／checksum 明确拒绝。已存在的私有 `profile.json` 必须声明当前 major 1 与这两种结构之一的 `schemaChecksum`，在打开 SQLite 前拒绝不匹配的标记，不创建或改动 WAL／SHM；这只用于提前拒绝，数据库实际 major、完整 schema 与 migration checksum 仍独立校验。缺失该文件时仍沿原未完成建库路径核实际数据库。其他 SQLite 只读 WAL 发现可能建立空 sidecar，不改变原库／profile 字节或业务记录。启动准备允许建立 dataRoot/协调锁目录；status 发现入口仍不使用此函数。
 
 未完成 restore journal、exclusive 维护占用、rollback journal、链接/非私有文件和未知/损坏格式明确拒绝。只读连接使用 strict close 后才释放 lease；若数据库关闭未获确认，返回 `store_preflight_cleanup_failed` 并保留该进程的 profile-use 锁，不能冒充已释放。`compatible` 仅证明该次观察的格式与身份，未来 launch 仍须重新执行正式格式和身份准入，也不是完整业务历史的健康证明。源码与发布 SQLite leaf 分别使用各自真实包内 migration SQL，不回退到源码树。
 

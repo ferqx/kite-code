@@ -21,15 +21,21 @@ import { terminalBundledNotices } from './terminal-dependencies';
 
 export function desktopModuleMap(
   workspaces: readonly { name: string; exports: Record<string, string> }[],
+  electron = false,
 ): ReadonlyMap<string, string> {
   const modules = new Map([
     ['jsdom', './vendor/jsdom.cjs'],
+    ['jsonc-parser', './vendor/jsonc-parser.mjs'],
     ['sharp', './vendor/sharp.cjs'],
     ['@napi-rs/keyring', './vendor/keyring.cjs'],
     ['pdfjs-dist/legacy/build/pdf.mjs', './vendor/pdf.mjs'],
     ['web-tree-sitter', './vendor/tree-sitter.mjs'],
     ['zod', './vendor/zod.mjs'],
   ]);
+  if (electron) {
+    modules.set('undici', './vendor/undici.mjs');
+    modules.set('ws', './vendor/ws.mjs');
+  }
   for (const { name, exports } of workspaces)
     for (const [subpath, path] of Object.entries(exports))
       modules.set(
@@ -59,7 +65,7 @@ export async function buildDesktopWorkspace(
   });
   const { target, packages, outdir, root, external, splitting } = values;
   if (
-    (target !== 'bun' && target !== 'browser') ||
+    (target !== 'bun' && target !== 'node' && target !== 'browser') ||
     (packages !== 'bundle' && packages !== 'external') ||
     !outdir ||
     !positionals.length
@@ -172,6 +178,7 @@ export async function buildDesktopRuntime(
   root: string,
   workspaces: readonly string[],
   modules: ReadonlyMap<string, string>,
+  electron = false,
 ) {
   const windows = process.platform === 'win32' && process.arch === 'x64';
   const macos = process.platform === 'darwin' && process.arch === 'arm64';
@@ -222,6 +229,17 @@ export async function buildDesktopRuntime(
   const jsdom = require.resolve('jsdom');
   const jsdomRoot = dirname(jsdom);
   const pdfMain = join(pdf, 'legacy/build/pdf.mjs');
+  const jsonc = dirname(require.resolve('jsonc-parser/package.json'));
+  const privateService = from(join(repository, 'apps/service'));
+  const ffi = electron ? require.resolve('koffi') : undefined;
+  const ffiPackage = `@koromix/koffi-${target}`;
+  if (ffi) {
+    const ffiBinding = dependency(createRequire(ffi).resolve(ffiPackage));
+    copy(
+      join(dirname(ffiBinding), `${process.platform}_${process.arch}`, 'koffi.node'),
+      'ffi/koffi.node',
+    );
+  }
 
   for (const file of ['package.json', 'LICENSE', `bin/${browserExecutable}`])
     copy(join(browser, file), `agent-browser/${file}`);
@@ -252,8 +270,13 @@ export async function buildDesktopRuntime(
     const result = await Bun.build({
       entrypoints: [dependency(entry)],
       outdir: dirname(output),
-      target: 'bun',
+      target: electron ? 'node' : 'bun',
       format,
+      ...(format === 'cjs'
+        ? {
+            banner: `const kiteDesktopAssetRoot = require('node:path').resolve(__dirname, '../..');`,
+          }
+        : {}),
       naming: basename(output),
       minify: true,
       plugins: transforms.size
@@ -277,9 +300,9 @@ export async function buildDesktopRuntime(
   };
   const transforms = (entries: [string, (source: string) => string][]) =>
     new Map(entries.map(([path, transform]) => [dependency(path).toLowerCase(), transform]));
-  // Bun inlines __dirname from bundled CJS dependencies. Resolve from the installed Bun instead.
+  // Bind nested CJS dependencies to the generated vendor module's physical location.
   const installedPath = (path: string) =>
-    `require('node:path').resolve(process.execPath, '../..', ${JSON.stringify(path)})`;
+    `require('node:path').resolve(kiteDesktopAssetRoot, ${JSON.stringify(path)})`;
   const nativeLoader = (file: string, asset: string) =>
     `module.exports = require(${installedPath(`assets/${asset}/${basename(file)}`)});`;
   const jsdomTransforms = transforms([
@@ -349,12 +372,29 @@ export async function buildDesktopRuntime(
     ]),
   );
   await bundle(join(pdf, 'legacy/build/pdf.worker.mjs'), join(vendor, 'pdf.worker.mjs'), 'esm');
+  await bundle(join(jsonc, 'lib/esm/main.js'), join(vendor, 'jsonc-parser.mjs'), 'esm');
   await bundle(join(treeSitter, 'tree-sitter.js'), join(vendor, 'tree-sitter.mjs'), 'esm');
   await bundle(
     join(dirname(from(trajectory).resolve('zod')), 'index.js'),
     join(vendor, 'zod.mjs'),
     'esm',
   );
+  if (electron) {
+    await bundle(
+      join(dirname(privateService.resolve('undici/package.json')), 'index.js'),
+      join(vendor, 'undici.cjs'),
+      'cjs',
+    );
+    writeFileSync(
+      join(vendor, 'undici.mjs'),
+      `import undici from './undici.cjs';\nexport const { Agent, ProxyAgent } = undici;\n`,
+    );
+    await bundle(
+      join(dirname(privateService.resolve('ws/package.json')), 'wrapper.mjs'),
+      join(vendor, 'ws.mjs'),
+      'esm',
+    );
+  }
 
   for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
     for (const name of readdirSync(join(pdf, directory))) {
@@ -379,6 +419,8 @@ export async function buildDesktopRuntime(
         'web-tree-sitter',
         'tree-sitter-bash',
         'agent-browser',
+        'jsonc-parser',
+        ...(electron ? ['koffi'] : []),
       ],
     }),
     terminalBundledNotices({
@@ -386,6 +428,15 @@ export async function buildDesktopRuntime(
       workspaceRoot: trajectory,
       names: ['zod'],
     }),
+    ...(electron
+      ? [
+          terminalBundledNotices({
+            repositoryRoot: repository,
+            workspaceRoot: join(repository, 'apps/service'),
+            names: ['undici', 'ws'],
+          }),
+        ]
+      : []),
   ];
   writeFileSync(
     join(vendor, 'THIRD_PARTY_BUNDLED.txt'),

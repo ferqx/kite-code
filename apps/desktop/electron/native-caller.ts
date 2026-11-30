@@ -1,13 +1,3 @@
-import {
-  type NativeDraftReferencesRequest,
-  type NativeDraftReferencesResult,
-  type NativePromptReference,
-  type NativePromptReferencesRequest,
-  type NativePromptReferencesResult,
-  nativeReferenceMatches,
-} from '../src/prompt-references-bridge';
-import { searchPromptFiles } from './prompt-reference-files';
-import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -24,6 +14,7 @@ import {
   type SessionView,
   type Workspace,
 } from '@kite-ai/client';
+import { managedPluginSkillId } from '@kite-ai/service/agent-plugins';
 import { browserDraftMatches, composeBrowserDraft } from '../src/browser-annotation-content';
 import {
   createDesktopController,
@@ -32,7 +23,12 @@ import {
   permissionChangeAffectsView,
 } from '../src/controller';
 import type { DesktopEditor } from '../src/file-changes-bridge';
-import { DesktopInput, inputMetadata } from '../src/input';
+import {
+  DesktopInput,
+  type InputMetadata,
+  type InputSubmission,
+  inputMetadata,
+} from '../src/input';
 import type {
   NativeCallerRecord,
   NativeCreation,
@@ -49,6 +45,14 @@ import { nativePlanProgress } from '../src/native-plan-progress-bridge';
 import { nativeReadDeadline } from '../src/native-read-deadline';
 import { isWorkspaceDisplayName } from '../src/native-workspace-name-policy';
 import type { OutputDraftFile } from '../src/output-files-bridge';
+import {
+  type NativeDraftReferencesRequest,
+  type NativeDraftReferencesResult,
+  type NativePromptReference,
+  type NativePromptReferencesRequest,
+  type NativePromptReferencesResult,
+  nativeReferenceMatches,
+} from '../src/prompt-references-bridge';
 import { nativeShellExitCode } from '../src/tool-messages-bridge';
 import { NativeAnswerJournal } from './answer-journal';
 import { NativeBackground } from './background';
@@ -86,6 +90,7 @@ import { NativeOutputSources } from './output-sources';
 import type { StoredPendingAttachment } from './pending-attachments';
 import { NativePermissionGrants } from './permission-grants';
 import type { DraftScope, PrivateData } from './private-data';
+import { searchPromptFiles } from './prompt-reference-files';
 import { NativeProviderSettings } from './provider-settings';
 import { NativeRecovery } from './recovery';
 import type { ScheduledTaskRunner } from './scheduled-task-runner';
@@ -423,12 +428,17 @@ export class NativeCaller {
               subjectId: info.subjectId,
               rootSessionId: snapshot.sessionId,
               viewSelection: this.selection,
+              historyEpoch: this.historyEpoch,
             }
           : undefined;
       },
       {
-        prepare: (item, commandId) => this.requireCaller().prepareBackgroundStop(item, commandId),
-        submit: (commandId) => this.requireCaller().submit(commandId),
+        prepare: (item, commandId, verify) =>
+          this.requireCaller().prepareBackgroundStop(item, commandId, verify),
+        submit: (commandId, verify) => this.requireCaller().submit(commandId, verify),
+        retire: (commandId, verify) => {
+          this.callerJournal?.rejectUndispatched(commandId, verify);
+        },
       },
     );
     this.outputSources = new NativeOutputSources(client, () => {
@@ -1319,18 +1329,20 @@ export class NativeCaller {
         this.observeExecution(view);
         this.admissionView = { selection, revision: admissionRevision, view };
       } catch {
-        if (
-          selection === this.selection &&
-          epoch === this.historyEpoch &&
-          this.executionObservation
-        )
-          this.executionObservation = {
-            ...this.executionObservation,
-            phase: 'unavailable',
-          };
+        if (selection === this.selection && epoch === this.historyEpoch) {
+          if (this.executionObservation)
+            this.executionObservation = {
+              ...this.executionObservation,
+              phase: 'unavailable',
+            };
+          this.permissionUnavailable = true;
+          this.environment.release();
+          this.jobOutput.release();
+        }
       }
     })();
     this.executionRefreshing = reading;
+    this.changed();
     void reading.finally(() => {
       if (this.executionRefreshing !== reading) return;
       this.executionRefreshing = undefined;
@@ -1343,12 +1355,19 @@ export class NativeCaller {
         this.scheduleSelectionRefresh(signal);
     });
   }
-  private environmentSnapshot(): DesktopSnapshot | undefined {
-    if (this.permissionUnavailable) return undefined;
+  private environmentSnapshot(retainDuringRefresh = true): DesktopSnapshot | undefined {
+    if (
+      this.observationUnavailable ||
+      this.permissionUnavailable ||
+      this.deletedDraftSelection === this.selection
+    )
+      return undefined;
     const snapshot =
       this.controller.snapshot ??
-      (this.refreshing &&
+      (retainDuringRefresh &&
+      (this.refreshing || this.executionRefreshing || this.refreshRequested) &&
       this.lastView?.selection === this.selection &&
+      this.lastView.historyEpoch === this.historyEpoch &&
       this.lastView.snapshot.sessionId === this.selected
         ? this.lastView.snapshot
         : undefined);
@@ -1359,6 +1378,24 @@ export class NativeCaller {
       snapshot.view.session.deletedAt === null
       ? snapshot
       : undefined;
+  }
+  private environmentStopAuthorization() {
+    const generation = this.generation,
+      selection = this.selection,
+      epoch = this.historyEpoch;
+    return () => {
+      if (
+        this.closed ||
+        this.generation !== generation ||
+        this.selection !== selection ||
+        this.historyEpoch !== epoch ||
+        this.refreshing ||
+        this.executionRefreshing ||
+        this.refreshRequested ||
+        !this.environmentSnapshot(false)
+      )
+        throw new ClientError('background_stop_unavailable');
+    };
   }
   private scheduleSelectionRefresh(signal: AbortSignal) {
     this.refreshRequested = true;
@@ -1379,13 +1416,13 @@ export class NativeCaller {
           try {
             const offered = this.admissionView;
             this.admissionView = undefined;
-            await this.controller.refreshSession(
+            const snapshot = await this.controller.refreshSession(
               selected,
               offered?.selection === view && offered.revision === this.admissionRevision
                 ? offered.view
                 : undefined,
             );
-            if (selected === this.selected && view === this.selection)
+            if (snapshot && selected === this.selected && view === this.selection)
               this.permissionUnavailable = false;
           } catch {
             if (selected === this.selected && view === this.selection) {
@@ -1399,6 +1436,7 @@ export class NativeCaller {
       this.changed();
     })();
     this.refreshing = refresh;
+    if (this.selected) this.changed();
     void refresh.finally(() => {
       if (this.refreshing !== refresh) return;
       this.refreshing = undefined;
@@ -1714,8 +1752,12 @@ export class NativeCaller {
               )
                 this.outputFilesRevision++;
               if (change.type === 'session.delete_requested') {
-                if (change.sessionId && change.sessionId === this.selected)
+                if (change.sessionId && change.sessionId === this.selected) {
                   this.deletedDraftSelection = this.selection;
+                  this.environment.release();
+                  this.jobOutput.release();
+                  this.changed();
+                }
                 if (change.sessionId)
                   this.privateData?.attachments?.deleteSession(
                     this.client.serverInfo!.storeId!,
@@ -1777,10 +1819,20 @@ export class NativeCaller {
               const ownWorkspacePreparation =
                 change.type === 'host_control.changed' &&
                 this.workspaceAccessPreparations.has(change.objectId);
+              const removesSelectedWorkspace =
+                change.type === 'workspace.removed' &&
+                change.objectId === this.controller.permissionView?.session.workspaceId;
+              if ((!ownWorkspacePreparation && permissionChange) || removesSelectedWorkspace) {
+                this.permissionUnavailable = true;
+                this.environment.release();
+                this.jobOutput.release();
+                this.changed();
+              }
               if (
                 !ownWorkspacePreparation &&
                 ((change.sessionId === this.selected && change.type.startsWith('interaction.')) ||
-                  permissionChange)
+                  permissionChange ||
+                  removesSelectedWorkspace)
               )
                 this.controller.invalidateSelection();
               // The global cursor is still acknowledged for every change. Only
@@ -2034,7 +2086,7 @@ export class NativeCaller {
       mcpSubmissions: this.mcp.submissions,
       userMcpSubmissions: this.userMcp.submissions,
       mcpUnavailable: this.mcp.storageUnavailable,
-      inputSubmissions: this.input.submissions.map(inputMetadata),
+      inputSubmissions: this.input.submissions.map((row) => this.inputMetadata(row)),
       ...this.callerState(),
       permissionSubmissions: [
         ...this.controller.permissionSubmissions,
@@ -3137,6 +3189,7 @@ export class NativeCaller {
           request.observationId,
           request.executionId,
           request.commandId,
+          background === this.environment ? this.environmentStopAuthorization() : undefined,
         );
         this.changed();
         break;
@@ -4378,7 +4431,7 @@ export class NativeCaller {
           });
           break;
         }
-        result = inputMetadata(
+        result = this.inputMetadata(
           intent.kind === 'run.start'
             ? await this.input.start(request.sessionId, intent)
             : intent.kind === 'input.steer'
@@ -4399,7 +4452,7 @@ export class NativeCaller {
             generation === this.generation &&
             originalSelection === this.selection &&
             this.selected === request.sessionId &&
-            (result.phase === 'accepted' || result.phase === 'applied')
+            (result.phase === 'accepted' || result.phase === 'applied' || result.withdrawn)
               ? this.privateData?.confirmedDraftConsumption?.(
                   {
                     storeId: prepared.intent.scope.storeId,
@@ -4457,7 +4510,7 @@ export class NativeCaller {
         break;
       }
       case 'lookupInput':
-        result = inputMetadata(await this.input.lookup(request.commandId));
+        result = this.inputMetadata(await this.input.lookup(request.commandId));
         break;
       case 'lookupInteraction': {
         const saved = this.controller.interactionSubmissions.find(
@@ -5162,23 +5215,37 @@ export class NativeCaller {
     this.invalidateDirectory();
     this.changed();
   }
+  private inputMetadata(row: InputSubmission): InputMetadata {
+    const metadata = inputMetadata(row);
+    return this.callerJournal?.withdrawal(row.intent.commandId) === true
+      ? { ...metadata, withdrawn: true }
+      : metadata;
+  }
   private callerMetadata(row: NativeCallerRecord) {
-    const attachmentDraft = this.privateData?.attachments?.proof(row.intent.request.commandId);
+    const { commandId, kind } = row.intent.request;
+    const withdrawn =
+      row.phase === 'rejected' ? this.callerJournal?.withdrawal(commandId) : undefined;
+    const attachmentDraft = this.privateData?.attachments?.proof(commandId);
     // Older interrupted clients may have committed rejection before recording the
     // recovery marker. The persisted consumed binding is still an unresolved proof.
-    const attachmentRecovery =
-      attachmentDraft?.recovery ??
-      (row.phase === 'rejected' &&
-      this.privateData?.attachments?.recoveryItems(row.intent.request.commandId)?.length
-        ? {
-            phase: 'unavailable' as const,
-            sessionId: row.intent.scope.sessionId,
-            workspaceId: row.intent.scope.workspaceId,
-            error: 'attachment_recovery_pending',
-          }
-        : undefined);
+    const recoveryAllowed =
+      row.phase !== 'rejected' ||
+      !['input.follow_up', 'input.steer'].includes(kind) ||
+      withdrawn === false;
+    const attachmentRecovery = recoveryAllowed
+      ? (attachmentDraft?.recovery ??
+        (row.phase === 'rejected' && this.privateData?.attachments?.recoveryItems(commandId)?.length
+          ? {
+              phase: 'unavailable' as const,
+              sessionId: row.intent.scope.sessionId,
+              workspaceId: row.intent.scope.workspaceId,
+              error: 'attachment_recovery_pending',
+            }
+          : undefined))
+      : undefined;
     return {
       ...callerMetadata(row),
+      ...(withdrawn === undefined ? {} : { withdrawn }),
       ...(attachmentDraft ? { attachmentDraft } : {}),
       ...(attachmentRecovery ? { attachmentRecovery } : {}),
     };

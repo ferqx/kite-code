@@ -1,32 +1,27 @@
 import { expect, setDefaultTimeout, test } from 'bun:test';
-import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import {
-  type TerminalBundleManifest,
-  terminalBundleEntries,
-  verifyTerminalBundle,
-} from '../../../apps/cli/host/terminal-artifact';
+import { verifyTerminalBundle } from '../../../apps/cli/host/terminal-artifact';
 import { acquireArtifactAccess } from '../../../packages/agent/src/artifact-access';
 import { windowsInstallationCoordination } from '../../../packages/agent/src/platform/windows-installation-coordination';
+import { windowsNodeTerminalVerifier } from '../../../packages/agent/src/platform/windows-native-frontdoors';
 import {
   installTerminalBundle,
   rollbackTerminalBundle,
   uninstallTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
 import { privateDirectory } from '../../fixtures/test-filesystem';
+import { finiteTerminalFixture } from '../../fixtures/unified-agent/native-artifact-fixture';
 import {
   directoryAlias,
   expectReleaseMode,
   releaseScratch as mkdtempSync,
 } from '../../fixtures/unified-agent/release-filesystem';
-import { fixtureTerminalSqlite } from '../../fixtures/unified-agent/sqlite-engine-fixture';
 
 // Real Windows ACL and installation I/O needs a fixture budget; product qualification deadlines remain fixed.
 setDefaultTimeout(30_000);
-const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-/** These are inert byte fixtures: fake Bun is never executed and no Runtime/Store is opened. */
+/** Install uses inert candidate bytes and opens no application Store. */
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-terminal-install-'))),
     prefix = join(root, 'managed');
@@ -35,33 +30,7 @@ function fixture() {
   writeFileSync(data, 'ORIGINAL_APPLICATION_DATA');
   function candidate(name: string) {
     const candidate = join(root, name);
-    privateDirectory(candidate);
-    const entries = terminalBundleEntries(process.platform),
-      files: TerminalBundleManifest['files'][number][] = [];
-    for (const path of Object.values(entries)) {
-      const bytes = Buffer.from(`INERT ${name} ${path}`),
-        mode = path === entries.runtime ? 493 : 420;
-      const target = join(candidate, path);
-      privateDirectory(dirname(target));
-      writeFileSync(target, bytes, { mode });
-      chmodSync(target, mode);
-      files.push({ path, size: bytes.length, sha256: sha(bytes), mode });
-    }
-    const manifest: TerminalBundleManifest = {
-      version: 1,
-      apiMajor: 1,
-      target: { platform: process.platform, arch: process.arch },
-      bunVersion: Bun.version,
-      sqlite: fixtureTerminalSqlite(candidate, files),
-      productVersion: '0.1.0',
-      source: { commit: 'a'.repeat(40), dirty: true },
-      entries,
-      files,
-      links: [],
-    };
-    writeFileSync(join(candidate, 'terminal-manifest.json'), JSON.stringify(manifest) + '\n', {
-      mode: 0o644,
-    });
+    finiteTerminalFixture(candidate);
     return verifyTerminalBundle(candidate);
   }
   return {
@@ -74,6 +43,52 @@ function fixture() {
   };
 }
 const pointer = (prefix: string) => readFileSync(join(prefix, 'active'), 'utf8');
+test('installation rejects a verified Bun candidate before creating its managed prefix', () => {
+  const f = fixture();
+  try {
+    const legacy = join(f.root, 'legacy');
+    finiteTerminalFixture(legacy, { electron: false });
+    expect(verifyTerminalBundle(legacy).manifest.bunVersion).toBe(Bun.version);
+    expect(() => installTerminalBundle({ bundleRoot: legacy, prefix: f.prefix })).toThrow(
+      'electron_node_runtime_required',
+    );
+    expect(existsSync(f.prefix)).toBe(false);
+    expect(readFileSync(f.data, 'utf8')).toBe('ORIGINAL_APPLICATION_DATA');
+  } finally {
+    f.close();
+  }
+});
+test('legacy rollback target never becomes active and POSIX frontdoors refuse to start it', async () => {
+  const f = fixture();
+  try {
+    const current = installTerminalBundle({ bundleRoot: f.first.root, prefix: f.prefix });
+    const legacy = join(f.root, 'legacy');
+    finiteTerminalFixture(legacy, { electron: false });
+    const old = verifyTerminalBundle(legacy);
+    renameSync(legacy, join(f.prefix, 'releases', old.candidateId));
+    const active = join(f.prefix, 'active');
+    const before = `${current.candidateId}\n${old.candidateId}\n`;
+    writeFileSync(active, before);
+    expect(() => rollbackTerminalBundle(f.prefix)).toThrow('electron_node_runtime_required');
+    expect(pointer(f.prefix)).toBe(before);
+    if (process.platform !== 'win32') {
+      writeFileSync(active, `${old.candidateId}\n\n`);
+      const child = Bun.spawn([join(f.prefix, 'bin/kite'), '--version'], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      expect(code).toBe(1);
+      expect(stderr).toBe('electron_node_runtime_required\n');
+      writeFileSync(active, before);
+    }
+    uninstallTerminalBundle(f.prefix);
+    expect(existsSync(f.prefix)).toBe(false);
+    expect(readFileSync(f.data, 'utf8')).toBe('ORIGINAL_APPLICATION_DATA');
+  } finally {
+    f.close();
+  }
+});
 test('private umask077 preserves authenticated installed files, both launchers755 and coordination600 through upgrade rollback uninstall', () => {
   const f = fixture();
   const previous = process.umask(0o077);
@@ -82,9 +97,11 @@ test('private umask077 preserves authenticated installed files, both launchers75
     for (const file of f.first.manifest.files)
       expectReleaseMode(join(first.releaseRoot, file.path), file.mode);
     for (const name of process.platform === 'win32'
-      ? ['kite.exe', 'kite-tui.exe', 'terminal-verifier.exe']
+      ? ['kite.exe', 'kite-tui.exe']
       : ['kite', 'kite-tui'])
       expectReleaseMode(join(f.prefix, 'bin', name), 0o755);
+    if (process.platform === 'win32')
+      expectReleaseMode(join(f.prefix, 'bin', windowsNodeTerminalVerifier), 0o644);
     const coordination =
       process.platform === 'win32' ? windowsInstallationCoordination(f.prefix) : undefined;
     try {

@@ -1,5 +1,16 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer, type Socket } from 'node:net';
 import { homedir } from 'node:os';
@@ -139,14 +150,20 @@ export async function startDesktopControl() {
   };
 }
 
-const serviceWorkspaces = ['apps/service', 'packages/agent', 'packages/ai', 'packages/client'];
+const serviceWorkspaces = [
+  'apps/service',
+  'packages/agent',
+  'packages/ai',
+  'packages/client',
+  'packages/trajectory',
+];
 export function developmentServiceSourceRoots(root: string): string[] {
   return serviceWorkspaces.map((workspace) => join(root, workspace, 'src'));
 }
-const sourceFile = /\.(?:[cm]?[jt]sx?|json)$/;
+const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql)$/;
 
 /** External workspace imports do not change the generated entry bytes. */
-function developmentSourceSha256(root: string): string {
+export function developmentSourceSha256(root: string): string {
   const hash = createHash('sha256');
   function visit(directory: string) {
     for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
@@ -170,11 +187,51 @@ function developmentSourceSha256(root: string): string {
   return hash.digest('hex');
 }
 
+/** A hot reload builds the current JS exports beside the same admitted build assets. */
+async function buildDevelopmentWorkspaceGeneration(
+  root: string,
+  directory: string,
+  loader: string,
+) {
+  const outputs: Record<string, string> = {};
+  for (const workspace of serviceWorkspaces.slice(1)) {
+    const packageRoot = join(root, workspace);
+    const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as {
+      name: string;
+      exports: Record<string, string>;
+    };
+    const destination = join(directory, 'code', manifest.name);
+    cpSync(join(packageRoot, 'dist'), destination, {
+      recursive: true,
+      mode: constants.COPYFILE_FICLONE,
+    });
+    const built = await Bun.build({
+      entrypoints: Object.values(manifest.exports).map((entry) => join(packageRoot, entry)),
+      root: join(packageRoot, 'src'),
+      outdir: destination,
+      target: 'node',
+      packages: 'external',
+      splitting: true,
+      define: { __KITE_DEVELOPMENT_WORKSPACE_LOADER__: JSON.stringify(loader) },
+    });
+    if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
+    if (manifest.name === '@kite-ai/agent') {
+      const { buildStorageAssets } = await import(
+        '../../packages/agent/src/storage/worker/build-assets'
+      );
+      await buildStorageAssets(destination);
+    }
+    outputs[manifest.name] = destination;
+  }
+  return outputs;
+}
+
 /** Check the built tools and external dependencies in a fresh process without starting Service. */
 async function verifyDevelopmentService(
   entrypoint: string,
   root: string,
   shellModuleUrl: string | undefined,
+  electron?: string,
 ): Promise<void> {
   const checkShell = shellModuleUrl
     ? `
@@ -191,14 +248,17 @@ try {
 `
     : '';
   const loadService = `await import(${JSON.stringify(pathToFileURL(entrypoint).href)});`;
-  const child = Bun.spawn([process.execPath, '--no-install', '--eval', checkShell + loadService], {
+  const command = electron
+    ? [electron, '--input-type=module', '--eval', loadService + checkShell]
+    : [process.execPath, '--no-install', '--eval', checkShell + loadService];
+  const child = Bun.spawn(command, {
     cwd: root,
     env: {
       PATH: process.env.PATH ?? '',
       HOME: homedir(),
       LANG: 'C.UTF-8',
       ...(process.platform === 'win32' ? { USERPROFILE: homedir() } : {}),
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
+      ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' }),
     },
     stdin: 'ignore',
     stdout: 'ignore',
@@ -235,6 +295,7 @@ try {
 export async function buildDevelopmentService(
   root: string,
   outdir: string,
+  electron?: string,
 ): Promise<DevelopmentServiceReload & { readonly sourceSha256: string }> {
   const sourceSha256 = developmentSourceSha256(root);
   const id = randomUUID().replaceAll('-', ''),
@@ -243,6 +304,33 @@ export async function buildDevelopmentService(
   privateDirectory(outdir);
   privateDirectory(services);
   privateDirectory(directory);
+  try {
+    const sha256 = await buildDevelopmentServiceGeneration(root, directory, electron);
+    if (developmentSourceSha256(root) !== sourceSha256)
+      throw Error('development_service_source_changed');
+    return { id, sourceSha256, sha256 };
+  } catch (error) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], 'development_service_generation_cleanup_failed');
+    }
+    throw error;
+  }
+}
+
+async function buildDevelopmentServiceGeneration(
+  root: string,
+  directory: string,
+  electron?: string,
+) {
+  const loader = join(directory, 'workspace-loader.js');
+  const generations: Record<string, string> = electron
+    ? {
+        ...(await buildDevelopmentWorkspaceGeneration(root, directory, pathToFileURL(loader).href)),
+        '@kite-ai/service': directory,
+      }
+    : {};
   const browserConfiguration = join(root, 'apps/service/src/browser-configuration.ts');
   let browserManifest: string | undefined;
   if (existsSync(browserConfiguration)) {
@@ -254,7 +342,8 @@ export async function buildDevelopmentService(
           join(root, 'packages/agent/src/mcp/stdio-guardian.ts'),
           join(root, 'packages/agent/src/mcp/windows-stdio-guardian.ts'),
         ],
-        target: 'bun',
+        target: electron ? 'node' : 'bun',
+        external: ['koffi', 'bun:ffi'],
         outdir: directory,
         naming: '[name].js',
       });
@@ -263,7 +352,8 @@ export async function buildDevelopmentService(
       // this immutable Service version rather than the checkout's earlier dist.
       const executor = await Bun.build({
         entrypoints: [join(root, 'packages/agent/src/tools/browser/executor/worker.ts')],
-        target: 'bun',
+        target: electron ? 'node' : 'bun',
+        external: ['koffi', 'bun:ffi'],
         outdir: join(directory, 'tools/browser/executor'),
         naming: 'worker.js',
       });
@@ -299,9 +389,9 @@ export async function buildDevelopmentService(
   try {
     result = await Bun.build({
       entrypoints: [join(root, 'apps/service/src/main.ts')],
-      target: 'bun',
+      target: electron ? 'node' : 'bun',
       packages: 'bundle',
-      external: ['@kite-ai/*'],
+      external: ['@kite-ai/*', 'undici', 'ws', 'koffi'],
       define: {
         __KITE_SERVICE_STARTUP_TIMING__: 'true',
         ...(browserManifest
@@ -328,29 +418,51 @@ export async function buildDevelopmentService(
             // The packaged locator must keep its original module URL next to built assets.
             // Other workspace imports continue using current sources during development.
             build.onResolve({ filter: /^@kite-ai\/agent\/jobs\/shell$/ }, () => {
-              shellModuleUrl = pathToFileURL(join(root, 'packages/agent/dist/jobs/shell.js')).href;
+              shellModuleUrl = pathToFileURL(
+                join(
+                  generations['@kite-ai/agent'] ?? join(root, 'packages/agent/dist'),
+                  'jobs/shell.js',
+                ),
+              ).href;
               return { path: shellModuleUrl, external: true };
             });
           },
         },
       ],
       outdir: directory,
-      naming: 'main.js',
+      naming: electron ? 'service.js' : 'main.js',
     });
   } catch (error) {
     throw new AggregateError([error], 'development_service_build_failed');
   }
   if (!result.success) throw new AggregateError(result.logs, 'development_service_build_failed');
-  await verifyDevelopmentService(join(directory, 'main.js'), root, shellModuleUrl);
-  if (developmentSourceSha256(root) !== sourceSha256)
-    throw Error('development_service_source_changed');
-  return {
-    id,
-    sourceSha256,
-    sha256: createHash('sha256')
-      .update(readFileSync(join(directory, 'main.js')))
-      .digest('hex'),
-  };
+  if (electron) {
+    const resolver = pathToFileURL(
+      join(root, 'dist/node-development/node-workspace-resolution.js'),
+    ).href;
+    const loaderSource = `
+import { registerDevelopmentWorkspaces } from ${JSON.stringify(resolver)};
+registerDevelopmentWorkspaces(${JSON.stringify(root)}, ${JSON.stringify(generations)});
+`;
+    writeFileSync(loader, loaderSource);
+    writeFileSync(
+      join(directory, 'main.js'),
+      `
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const loader = new URL('./workspace-loader.js', import.meta.url);
+if (createHash('sha256').update(readFileSync(loader)).digest('hex') !== ${JSON.stringify(createHash('sha256').update(loaderSource).digest('hex'))})
+  throw Error('development_workspace_loader_changed');
+await import(loader.href);
+const { runServiceProcess } = await import('./service.js');
+if (import.meta.main) await runServiceProcess();
+`,
+    );
+  }
+  await verifyDevelopmentService(join(directory, 'main.js'), root, shellModuleUrl, electron);
+  return createHash('sha256')
+    .update(readFileSync(join(directory, 'main.js')))
+    .digest('hex');
 }
 
 export function isDevelopmentServiceSource(root: string, file: string): boolean {
@@ -430,6 +542,10 @@ export function createDesktopReloadChannel(
 ) {
   type PendingReload = { id: string; resolve: () => void; reject: (error: Error) => void };
   let pending: PendingReload | undefined, failure: Error | undefined;
+  const assertAvailable = () => {
+    if (failure) throw failure;
+    if (pending) throw Error('development_service_reload_busy');
+  };
   const fail = (error: Error) => {
     failure ??= error;
     pending?.reject(failure);
@@ -491,9 +607,9 @@ export function createDesktopReloadChannel(
   return {
     read,
     stop: () => fail(Error('development_desktop_stopping')),
+    assertAvailable,
     async reload(request: DevelopmentServiceReload) {
-      if (failure) throw failure;
-      if (pending) throw Error('development_service_reload_busy');
+      assertAvailable();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let original: PendingReload | undefined;
       const acknowledged = new Promise<void>((resolve, reject) => {

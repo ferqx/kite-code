@@ -7,8 +7,10 @@ mkdirSync(destination, { recursive: true });
 const built = await Bun.build({
   entrypoints: [resolve(import.meta.dir, 'worker.ts')],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
   packages: 'bundle',
+  external: ['koffi', 'bun:ffi'],
+  ...(process.argv.includes('--desktop') ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
   naming: 'worker.js',
 });
 if (!built.success) throw new Error('git_worktree_worker_build_failed');

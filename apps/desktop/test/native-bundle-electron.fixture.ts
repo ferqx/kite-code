@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
@@ -31,16 +32,33 @@ async function openSessionTools(page: import('playwright').Page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
+function originalSessionState(page: import('playwright').Page, sessionId: string) {
+  return observedState(
+    page,
+    (value) =>
+      value.selection?.storeId === storeId &&
+      value.selection.session.id === sessionId &&
+      value.selection.session.workspaceId === 'w' &&
+      !value.selection.viewLoading,
+    Date.now() + 10000,
+  );
+}
+
+async function openSettingsCategory(page: import('playwright').Page, name: string) {
+  const settings = await openNativeSettingsPage(app!, page);
+  const category = settings.getByRole('button', { name, exact: true });
+  if (!(await category.isVisible()))
+    await settings.locator('.native-settings-back[data-back-to="categories"]').click();
+  await category.click();
+  return settings;
+}
+
 async function readOriginalCacheMetrics(page: import('playwright').Page) {
   const ring = page.locator('.composer-context-usage');
   await page.locator('.composer-context-usage[aria-description*="缓存命中率 40%"]').waitFor();
   assert((await ring.getAttribute('aria-description'))?.includes('缓存命中 200 / 500 tokens'));
   assert.equal(await page.locator('.composer-cache-rate').count(), 0);
-  const state = await page.evaluate(
-    async () =>
-      (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
-  );
-  assert.equal(state.selection?.session.id, conversationId);
+  await originalSessionState(page, conversationId);
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
 }
 
@@ -49,9 +67,10 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   await process.waitFor();
   const final = page.locator('.agent-turn-final');
   await final.waitFor();
+  if ((await process.getAttribute('aria-expanded')) === 'true') await process.click();
   assert.equal(await process.getAttribute('aria-expanded'), 'false');
   await process.click();
-  for (const group of await page.locator('.tool-activity-aggregate > .tool-activity-summary').all())
+  for (const group of await page.locator('button.conversation-trace-trigger').all())
     if ((await group.getAttribute('aria-expanded')) === 'false') await group.click();
   assert.equal(await process.getAttribute('aria-expanded'), 'true');
   assert.equal(await final.count(), 1);
@@ -107,7 +126,19 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
     await app!.evaluate(({ clipboard }) => clipboard.readText()),
     'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt)',
   );
-  await page.getByRole('button', { name: 'bundled.txt', exact: true }).waitFor();
+  const writeDisclosure = page.getByRole('button', {
+    name: /^(展开|收起)已编辑的文件：bundled\.txt$/,
+  });
+  if ((await writeDisclosure.getAttribute('aria-expanded')) !== 'true')
+    await writeDisclosure.click();
+  const originalDiff = page.getByRole('region', { name: '文件差异', exact: true });
+  const writtenFile = page.getByRole('button', { name: 'bundled.txt', exact: true });
+  await writtenFile.waitFor();
+  assert.equal(await writtenFile.isEnabled(), true);
+  await originalDiff
+    .locator('.diff-added .file-diff-code')
+    .getByText('actual bundled bytes', { exact: true })
+    .waitFor();
   const failed = page.locator('.tool-activity:not(.tool-activity-aggregate)').filter({
     has: page.locator('.tool-activity-summary').filter({ hasText: 'missing-tool-target.txt' }),
   });
@@ -133,7 +164,7 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   }
   const failedHeading = failed.locator(':scope > .tool-activity-summary');
   assert.ok((await failedHeading.textContent())!.includes('读取'));
-  assert.ok((await failedHeading.textContent())!.includes('失败'));
+  assert.ok((await failed.getAttribute('aria-label'))!.includes('失败'));
   assert.equal(await failedHeading.getAttribute('data-status'), 'error');
   assert.equal(await failed.locator('button.file-link').count(), 0);
   assert.equal(
@@ -149,73 +180,139 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   );
   assert.equal(await page.getByRole('button', { name: '查看文件', exact: true }).count(), 1);
   await page.getByRole('button', { name: '查看缺失文件', exact: true }).click();
-  const failure = page.getByRole('alertdialog');
-  await failure.waitFor();
-  const failureText = await failure.textContent();
-  assert.ok(
-    failureText!.includes('file_editor_target_unavailable'),
-    failureText ?? 'missing dialog text',
-  );
-  await failure.getByRole('button', { name: '确定', exact: true }).click();
-  assert.equal(await failure.count(), 0);
-  assert.equal(await (await fetch(`${control}/count`)).text(), '4');
-  await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('combobox', { name: '默认编辑器', exact: true }).waitFor();
-  await page.getByText('compatible · fixed', { exact: true }).waitFor();
-  assert.equal(
-    (await page.getByRole('combobox', { name: '默认编辑器', exact: true }).textContent())?.trim(),
-    'VS Code',
-  );
-  await page.getByRole('combobox', { name: '默认编辑器', exact: true }).click();
-  await page.getByRole('option', { name: 'TextEdit', exact: true }).click();
-  await page.getByRole('button', { name: '返回应用', exact: true }).click();
-  await page.getByRole('button', { name: '变更', exact: true }).click();
-  const pane = page.getByRole('complementary', { name: '变更', exact: true });
-  await pane.getByText('1 次文件操作', { exact: true }).waitFor();
-  assert.equal(await pane.locator('details.file-change').count(), 1);
-  await pane.locator('details.file-change > summary').click();
-  const delivery = pane.getByRole('region', { name: '交付文件历史内容', exact: true });
-  await delivery.waitFor();
-  const deliveredText = await delivery.locator('pre.tool-file-snapshot').textContent();
-  assert.equal(deliveredText, 'actual bundled bytes\r\n');
-  assert.equal(await pane.getByRole('button', { name: '读取下一段', exact: true }).count(), 0);
-  const originalFile = await page.evaluate(async () => {
-    const state = (await window.kiteNative!.request({
-      method: 'state',
-      generation: 1,
-    })) as NativeState;
-    const execution = state.selection?.executions.find(
-      (row) =>
-        row.definitionId === 'files.write' &&
-        row.definitionVersion === '3' &&
-        row.status === 'succeeded',
-    );
-    const result = execution?.result;
-    if (
-      !execution ||
-      !result ||
-      typeof result !== 'object' ||
-      Array.isArray(result) ||
-      typeof result.content !== 'string'
-    )
-      throw Error('original_file_delivery_missing');
-    const snapshot = JSON.parse(result.content) as {
-      path: string;
-      baseline: { hash: string; size: number };
-    };
-    return { storeId: state.selection!.storeId, sessionId: execution.sessionId, ...snapshot };
+  const failure = page.locator('.native-toast-card').filter({
+    hasText: '无法打开文件，请确认文件仍在当前项目中。',
   });
-  assert.equal(originalFile.storeId, storeId);
-  assert.equal(originalFile.sessionId, conversationId);
-  assert.equal(originalFile.path, 'bundled.txt');
-  assert.equal(originalFile.baseline.size, Buffer.byteLength(deliveredText!, 'utf8'));
-  assert.equal(
-    originalFile.baseline.hash,
-    createHash('sha256').update(deliveredText!).digest('hex'),
+  await failure.waitFor();
+  assert.equal(await page.locator('.native-file-preview').count(), 0);
+  await failure.getByRole('button', { name: '关闭提示', exact: true }).click();
+  assert.equal(await failure.count(), 0);
+  console.log('native_driver_stage: missing original message link shows scoped file error');
+  assert.equal(await (await fetch(`${control}/count`)).text(), '4');
+  const models = await openSettingsCategory(page, '提供商与模型');
+  await models.getByRole('region', { name: '提供商与模型设置', exact: true }).waitFor();
+  const modelFacts = await page.evaluate(async () => {
+    return await window.kiteNative!.request({
+      method: 'settings.models.read',
+      generation: 1,
+      scope: 'user',
+    });
+  });
+  assert.ok(modelFacts && 'models' in modelFacts && 'defaultModelId' in modelFacts);
+  assert.equal(modelFacts.storeId, storeId);
+  assert.equal(modelFacts.defaultModelId, 'fixed');
+  assert.ok(
+    modelFacts.models.some((model) => model.id === 'fixed' && model.enabled && model.configured),
   );
-  assert.equal(
-    await pane.getByRole('button', { name: '打开当前文件：bundled.txt', exact: true }).count(),
-    1,
+  const settings = await openSettingsCategory(page, '常规');
+  const editor = settings.getByRole('combobox', { name: '默认编辑器', exact: true });
+  assert.equal((await editor.textContent())?.trim(), 'VS Code');
+  await editor.click();
+  await settings.getByRole('option', { name: 'TextEdit', exact: true }).click();
+  await closeNativeSettingsPage(app!);
+  const {
+    selection,
+    generation,
+    historyEpoch = 0,
+  } = await originalSessionState(page, conversationId);
+  assert.ok(selection);
+  const execution = selection.executions.find(
+    (row) =>
+      row.toolCallId === 'bundled-write' &&
+      row.definitionId === 'files.write' &&
+      row.definitionVersion === '3' &&
+      row.status === 'succeeded',
+  );
+  assert.ok(execution?.runId);
+  const scope = {
+    generation,
+    viewSelection: selection.viewSelection ?? selection.viewGeneration,
+    historyEpoch,
+    storeId,
+    sessionId: conversationId,
+    workspaceId: 'w',
+  };
+  const delivery = await page.evaluate(
+    async ({ scope, executionId, runId, callId, upperSeq }) => {
+      const bridge = window.kiteNative!;
+      const history = await bridge.request({
+        method: 'messages',
+        generation: scope.generation,
+        expectedStoreId: scope.storeId,
+        sessionId: scope.sessionId,
+        upperSeq,
+        limit: 100,
+      });
+      if (
+        !history ||
+        !('messages' in history) ||
+        !('highWaterSeq' in history) ||
+        history.highWaterSeq !== upperSeq ||
+        history.nextAfterSeq !== null
+      )
+        throw Error('original_file_history_missing');
+      const tools = history.messages.filter((message) => message.role === 'tool');
+      const written = tools.find(
+        (message) =>
+          message.runId === runId &&
+          message.toolCallId === callId &&
+          message.sourceIds?.length === 1 &&
+          message.sourceIds[0] === executionId,
+      );
+      if (!written) throw Error('original_file_message_missing');
+      const list = await bridge.request({
+        method: 'fileChanges.list',
+        generation: scope.generation,
+        viewSelection: scope.viewSelection,
+        historyEpoch: scope.historyEpoch,
+        readId: crypto.randomUUID(),
+        messageIds: tools.map((message) => message.id),
+      });
+      if (!list || !('kind' in list) || list.kind !== 'fileChanges.page' || !('entries' in list))
+        throw Error('original_file_change_missing');
+      const change = list.entries.find((entry) => entry.messageId === written.id);
+      if (!change) throw Error('original_file_change_missing');
+      const detail = await bridge.request({
+        method: 'fileChanges.detail',
+        generation: scope.generation,
+        changeId: change.changeId,
+        readId: crypto.randomUUID(),
+        view: 'snapshot',
+      });
+      if (!detail || !('changeId' in detail) || detail.kind !== 'fileChanges.detail')
+        throw Error('original_file_delivery_missing');
+      return { scope: list.scope, operations: list.entries.length, change, detail };
+    },
+    {
+      scope,
+      executionId: execution.id,
+      runId: execution.runId,
+      callId: execution.toolCallId,
+      upperSeq: selection.session.nextSeq,
+    },
+  );
+  assert.deepEqual(delivery.scope, scope);
+  assert.equal(delivery.operations, 1);
+  assert.equal(delivery.change.path, 'bundled.txt');
+  assert.equal(delivery.change.operation, 'write');
+  assert.equal(delivery.change.openable, true);
+  assert.equal(delivery.detail.changeId, delivery.change.changeId);
+  assert.equal(delivery.detail.snapshot, true);
+  assert.equal(delivery.detail.nextOffset, null);
+  const deliveredText = delivery.detail.text;
+  assert.equal(deliveredText, 'actual bundled bytes\r\n');
+  assert.equal(execution.sessionId, conversationId);
+  // The parent compares both window observations with the saved tool result in the stopped Store.
+  appendFileSync(
+    join(home, 'original-file-deliveries.jsonl'),
+    `${JSON.stringify({
+      storeId: selection.storeId,
+      sessionId: execution.sessionId,
+      executionId: execution.id,
+      size: Buffer.byteLength(deliveredText, 'utf8'),
+      hash: createHash('sha256').update(deliveredText).digest('hex'),
+    })}\n`,
+    { mode: 0o600 },
   );
   const denied = await page.evaluate(async () => {
     try {
@@ -231,22 +328,36 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
     }
   });
   assert.equal(denied, 'file_change_observation_unavailable');
-  await delivery.focus();
+  await writeDisclosure.click();
+  await originalDiff.waitFor({ state: 'hidden' });
+  const changes = page
+    .getByRole('button', { name: '变更', exact: true })
+    .and(page.locator('button[aria-controls="session-changes-panel"]'));
+  if ((await changes.getAttribute('aria-expanded')) !== 'true') await changes.click();
+  const changesPanel = page.getByRole('complementary', { name: '变更', exact: true });
+  await changesPanel.waitFor();
+  await changesPanel.getByRole('button', { name: '关闭变更', exact: true }).focus();
   await page.keyboard.press('Escape');
-  assert.equal(await pane.count(), 0);
-  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await changesPanel.waitFor({ state: 'hidden' });
+  const reopenedSettings = await openSettingsCategory(page, '常规');
   assert.equal(
-    (await page.getByRole('combobox', { name: '默认编辑器', exact: true }).textContent())?.trim(),
+    (
+      await reopenedSettings
+        .getByRole('combobox', { name: '默认编辑器', exact: true })
+        .textContent()
+    )?.trim(),
     'TextEdit',
   );
-  await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await closeNativeSettingsPage(app!);
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
   console.log(
     'native_driver_stage: original file changes, exact saved body, current file action, retained editor choice and GET-only reading',
   );
 }
 
-const [candidate, home, control, storeId] = process.argv.slice(2) as [
+const [candidate, home, control, storeId, electron, serviceEntry] = process.argv.slice(2) as [
+  string,
+  string,
   string,
   string,
   string,
@@ -400,7 +511,7 @@ async function readOriginalTheme(page: import('playwright').Page, cold: boolean)
       await page.evaluate(
         () => getComputedStyle(document.querySelector('.client-main-panel')!).backgroundColor,
       ),
-      appearance.dark ? 'rgb(25, 25, 25)' : 'rgb(250, 250, 250)',
+      appearance.dark ? 'rgb(24, 24, 24)' : 'rgb(250, 250, 250)',
     );
   }
   async function choose(preference: 'dark' | 'light' | 'system', label: string) {
@@ -445,7 +556,7 @@ async function readOriginalTheme(page: import('playwright').Page, cold: boolean)
 async function launch() {
   console.log('native_driver_stage: launch');
   app = await _electron.launch({
-    executablePath: join(candidate, 'electron/Electron.app/Contents/MacOS/Electron'),
+    executablePath: electron,
     args: [join(candidate, 'app'), `--user-data-dir=${join(home, 'electron-data')}`],
     cwd: home,
     env: {
@@ -464,7 +575,10 @@ async function launch() {
     .getByRole('button', { name: conversationTitle, exact: true })
     .and(page.locator('button.session-row'))
     .click();
-  await page.locator('.session-header').getByTitle(conversationTitle, { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText(conversationTitle, { exact: true })
+    .waitFor();
   await openSessionTools(page);
   await page.locator('.composer').waitFor();
   const layout = await page.evaluate(async () => {
@@ -503,28 +617,16 @@ async function launch() {
     'native_driver_stage: retained startup styles, completed directory, desktop layout, compiled CSS/fonts and current bridge',
   );
   console.log('native_driver_stage: selection');
-  const state = await page.evaluate(
-    async () =>
-      (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
-  );
-  assert.equal(state.selection?.storeId, storeId);
+  const state = await originalSessionState(page, conversationId);
   if (conversationUpdatedAt !== undefined)
     assert.equal(
       state.directory?.sessions.find((session) => session.id === conversationId)?.activity
         ?.updatedAt,
       conversationUpdatedAt,
     );
-  const ps = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === app!.process().pid &&
-        parts.slice(2).join(' ') === join(candidate, 'terminal/runtime/bun'),
-    );
-  assert.equal(ps.length, 1);
-  childPid = Number(ps[0]![0]);
+  const children = nativeServicePids(app.process().pid!, electron, serviceEntry);
+  assert.equal(children.length, 1);
+  childPid = children[0]!;
   assert.deepEqual(await lockState(), { outer: true, inner: true });
   console.log('native_driver_stage: locks held');
   return page;
@@ -585,11 +687,7 @@ try {
     await promptText(page.getByRole('textbox', { name: '当前会话私有草稿', exact: true })),
     retainedDraft,
   );
-  const afterSchedule = await page.evaluate(
-    async () =>
-      (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
-  );
-  assert.equal(afterSchedule.selection?.session.id, 's');
+  const afterSchedule = await originalSessionState(page, 's');
   assert.equal(afterSchedule.inputSubmissions.length, 0);
   assert.equal(afterSchedule.creationSubmissions.length, 0);
   assert.equal(await (await fetch(`${control}/count`)).text(), '0');
@@ -725,13 +823,15 @@ try {
     deadline = Date.now() + 10000;
   while (Date.now() < deadline) {
     if (await page.getByText('轮次：completed', { exact: true }).isVisible()) break;
-    const approve = page.getByRole('button', { name: '仅此次', exact: true });
+    const approve = page.getByRole('button', { name: '允许运行', exact: true });
     if (await approve.isVisible()) {
       const state = await page.evaluate(
           async () =>
             (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
         ),
-        card = state.selection?.interactions.find((value) => value.state === 'pending');
+        card = state.selection?.interactions.find(
+          (value) => value.state === 'pending' && value.definitionId === 'shell.execute',
+        );
       if (!card) {
         console.log(
           'native_driver_card_projection',
@@ -790,7 +890,7 @@ try {
         assert.ok(!(await write.textContent())!.includes('等待人工审批'));
         if (approvals.length === 0) {
           const pendingRow = page
-            .getByRole('button', { name: 'write one', exact: true })
+            .getByRole('button', { name: /^(write one|File write)$/ })
             .and(page.locator('button.session-row'));
           await pendingRow.getByText('待用户输入', { exact: true }).waitFor();
           const actualSession = state.selection!.session.id;
@@ -799,8 +899,8 @@ try {
             .and(page.locator('button.session-row'))
             .click();
           await page
-            .locator('.session-header')
-            .getByTitle('Native bundled', { exact: true })
+            .locator('.session-header .breadcrumb')
+            .getByText('Native bundled', { exact: true })
             .waitFor();
           assert.equal(await pendingRow.getByText('待用户输入', { exact: true }).isVisible(), true);
           const reading = await observedState(
@@ -817,7 +917,7 @@ try {
           assert.equal(activity.updatedAt! > 0, true);
           assert.equal(
             await page.locator('button.session-row[aria-label]').first().getAttribute('aria-label'),
-            'write one',
+            await pendingRow.getAttribute('aria-label'),
           );
           assert.equal(await (await fetch(`${control}/count`)).text(), '1');
           await pendingRow.click();
@@ -839,7 +939,11 @@ try {
           );
         }
         approvals.push(card.id);
-        await approve.click();
+        const originalApproval = page
+          .getByRole('article', { name: `approval ${card.id}`, exact: true })
+          .getByRole('button', { name: '允许运行', exact: true });
+        assert.equal(await originalApproval.getAttribute('aria-description'), '仅批准此次');
+        await originalApproval.click();
       }
     }
     await page.waitForTimeout(20);
@@ -885,29 +989,31 @@ try {
     'actual bundled bytes\r\n',
   );
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
-  const afterFirst = await page.evaluate(
-    async () =>
-      (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
+  const afterFirst = await observedState(
+    page,
+    (value) => {
+      const original = value.creationSubmissions[0];
+      const selection = value.selection;
+      const activity = value.directory?.sessions.find(
+        (session) => session.id === original?.input.sessionId,
+      )?.activity;
+      return (
+        original?.phase === 'created' &&
+        selection?.storeId === storeId &&
+        selection.session.id === original.input.sessionId &&
+        !selection.viewLoading &&
+        !value.directory?.unavailable &&
+        activity?.run?.status === 'completed' &&
+        !activity.run.isActive &&
+        activity.pendingInteractions === 0
+      );
+    },
+    Date.now() + 10000,
   );
   assert.equal(afterFirst.creationSubmissions.length, 1);
   assert.equal(afterFirst.creationSubmissions[0]!.phase, 'created');
   conversationId = afterFirst.creationSubmissions[0]!.input.sessionId;
   conversationTitle = 'File write';
-  await page.waitForFunction(async (sessionId) => {
-    const state = (await window.kiteNative!.request({
-      method: 'state',
-      generation: 1,
-    })) as NativeState;
-    const activity = state.directory?.sessions.find(
-      (session) => session.id === sessionId,
-    )?.activity;
-    return (
-      !state.directory?.unavailable &&
-      activity?.run?.status === 'completed' &&
-      !activity.run.isActive &&
-      activity.pendingInteractions === 0
-    );
-  }, conversationId);
   assert.equal(afterFirst.selection?.session.id, conversationId);
   assert.equal(afterFirst.inputSubmissions.length, 1);
   assert.equal(afterFirst.callerSubmissions?.length, 1);
@@ -920,17 +1026,16 @@ try {
     .getByRole('button', { name: 'Native bundled', exact: true })
     .and(page.locator('button.session-row'))
     .click();
-  await page.locator('.session-header').getByTitle('Native bundled', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native bundled', { exact: true })
+    .waitFor();
   await page
     .getByText('历史已完整读取至固定高水位；当前执行事实仍须核实。', { exact: true })
     .waitFor();
   await page.locator('.composer-context-usage[aria-description*="暂无缓存用量数据"]').waitFor();
   assert.equal(await page.locator('.composer-cache-rate').count(), 0);
-  const empty = await page.evaluate(
-    async () =>
-      (await window.kiteNative!.request({ method: 'state', generation: 1 })) as NativeState,
-  );
-  assert.equal(empty.selection?.session.id, 's');
+  await originalSessionState(page, 's');
   await page
     .getByRole('button', { name: conversationTitle, exact: true })
     .and(page.locator('button.session-row'))
@@ -993,7 +1098,7 @@ try {
   console.log(
     JSON.stringify({
       approvals: approvals.length,
-      provider: 3,
+      businessModelCalls: Number(await (await fetch(`${control}/count`)).text()),
       sourceFree: true,
       normalQuit: true,
       mainKilledChildRetainsBoth: true,

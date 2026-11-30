@@ -1,14 +1,17 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Execution, Run } from '@kite-ai/client';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
 
-const [launcher, home, control, storeId] = process.argv.slice(2) as [
+const [launcher, home, control, storeId, serviceRuntime, serviceEntry] = process.argv.slice(2) as [
+  string,
+  string,
   string,
   string,
   string,
@@ -73,22 +76,17 @@ async function launch() {
     .getByRole('button', { name: 'Extension source', exact: true })
     .and(page.locator('button.session-row'))
     .waitFor();
-  const children = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (row) =>
-        Number(row[1]) === app!.process().pid &&
-        row.slice(2).join(' ').endsWith('/terminal/runtime/bun'),
-    );
+  const children = nativeServicePids(app.process().pid!, serviceRuntime, serviceEntry);
   assert.equal(children.length, 1);
-  servicePid = Number(children[0]![0]);
+  servicePid = children[0]!;
   await page
     .getByRole('button', { name: 'Extension source', exact: true })
     .and(page.locator('button.session-row'))
     .click();
-  await page.locator('.session-header').getByTitle('Extension source', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Extension source', { exact: true })
+    .waitFor();
   await page.getByRole('button', { name: '会话工具', exact: true }).click();
   return page;
 }
@@ -161,13 +159,27 @@ try {
     .locator('.agent-turn-final')
     .getByText('Original extension source result', { exact: true })
     .waitFor();
-  const source = await state(page),
-    run = source.selection!.runs.find((value) => value.status === 'completed')!,
-    model = source.selection!.executions.find(
-      (value) => value.kind === 'model' && value.runId === run.id && value.status === 'succeeded',
-    )!;
-  assert.ok(run && model);
-  assert.equal(source.selection!.storeId, storeId);
+  const sourceDeadline = Date.now() + 10000;
+  let source: { run: Run; model: Execution };
+  for (;;) {
+    const selection = (await state(page)).selection;
+    if (selection?.storeId === storeId && selection.session.id === 's') {
+      const run = selection.runs.find((value) => value.status === 'completed');
+      const model =
+        run &&
+        selection.executions.find(
+          (value) =>
+            value.kind === 'model' && value.runId === run.id && value.status === 'succeeded',
+        );
+      if (run && model) {
+        source = { run, model };
+        break;
+      }
+    }
+    assert.ok(Date.now() < sourceDeadline, 'original completed Run and Model were not observed');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+  const { run, model } = source;
   assert.equal(await count(), 1);
   await app!.evaluate('globalThis.__extensionPhysical=[]');
   let panel = page.locator('details[aria-label="扩展能力"]');

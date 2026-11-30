@@ -1,4 +1,3 @@
-import { constants, Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -42,8 +41,11 @@ try {
       });
     console.log(JSON.stringify({ storeId: before.storeId, engine: getLoadedSqliteEngine() }));
   } else {
+    const { constants, Database } = process.versions.bun
+      ? await import('bun:sqlite')
+      : await import('@kite-ai/agent/sqlite-database');
     const access = acquireProfileAccess({ dataRoot: profile.dataRoot, profile: profile.profile });
-    let database: Database | undefined;
+    let database: import('bun:sqlite').Database | undefined;
     let persistedExecutions: { id: string; rowJson: string; rowBytes: number; rowSha256: string }[];
     let persistedMessages: {
       id: string;

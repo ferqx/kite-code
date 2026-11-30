@@ -1,3 +1,4 @@
+import type { ModelRequest } from '@kite-ai/ai';
 import type {
   AgentClient,
   Command,
@@ -11,6 +12,17 @@ import { decodeNativeRequest } from '../electron/native-ipc';
 import type { AgentBrowserView } from '../src/agent-browser-view';
 import type { NativeExtensionScope } from '../src/extensions-bridge';
 import type { NativeBridge, NativeCallerRecord, NativeRequest } from '../src/native-bridge';
+
+export function browserModelResult(request: ModelRequest, callId: string) {
+  const reply = request.messages.find(
+    (message) => message.role === 'tool' && message.toolCallId === callId,
+  );
+  if (!reply) throw Error(`missing_browser_model_result:${callId}`);
+  const value = JSON.parse(reply.content);
+  const details = value.details ?? value;
+  if (typeof details.page_ref !== 'string') throw Error(`missing_browser_page_reference:${callId}`);
+  return details as { page_ref: string; element_refs?: { element_ref: string }[] };
+}
 
 export const browserScope: NativeExtensionScope = {
   generation: 1,

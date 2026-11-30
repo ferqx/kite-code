@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
 import { AgentError, type ContextSelection, type Json, type ResultContextSource } from '../types';
@@ -8,6 +7,7 @@ import { originalCompressionInput } from './compression-inputs';
 import { activeCompression, historyOnlyCompression } from './compression-operations';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
+import { drizzle } from './queries';
 import { contextSnapshots } from './schema';
 import { retireReconciliationForRewind } from './session-reconciliation';
 

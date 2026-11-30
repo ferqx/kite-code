@@ -39,6 +39,7 @@ import {
 } from '../jobs/windows-powershell';
 import { type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
 import type { WorkingEnvironment } from '../model-context';
+import { runtimeEnvironment } from '../platform/runtime';
 import { parseShellCommandInput } from '../shell-input';
 import { AgentError } from '../storage/types';
 import type { GitWorktreeHost } from '../tools/git-worktree';
@@ -50,6 +51,7 @@ import {
   type GitWorktreeConfiguration,
   parseGitWorktreeRequest,
   parseWorkerCommand,
+  worktreeRuntimeArguments,
 } from '../tools/git-worktree/protocol';
 import { shellToolCapability as describe } from './capabilities';
 import { dispatchScopeLeaves } from './dispatch-scope';
@@ -264,11 +266,7 @@ function assertShellConfiguration(options: ShellConfigurationOptions) {
     (options.platform === 'linux' && (!options.host || !options.linux)) ||
     (options.platform === 'darwin' && (options.linux || options.windows)) ||
     (options.platform === 'win32' &&
-      (!options.host ||
-        !options.windows ||
-        options.linux ||
-        process.arch !== 'x64' ||
-        !process.versions.bun)) ||
+      (!options.host || !options.windows || options.linux || process.arch !== 'x64')) ||
     (options.platform !== 'win32' && options.windows)
   )
     throw new AgentError('shell_platform_unqualified');
@@ -483,6 +481,7 @@ async function worktreeAssets(
       }
     }
     if (!git) return unavailable('git_not_found');
+    const env = runtimeEnvironment(bun.path, workerEnvironment(options, git.path, bun.path));
     const configuration: GitWorktreeConfiguration = {
       configurationId: options.configurationId,
       defaultRoot: join(homedir(), '.kite-code', 'worktrees'),
@@ -490,13 +489,14 @@ async function worktreeAssets(
       bunPath: bun.path,
       workerPath: worker.path,
       configPath: config.path,
+      ...(env.ELECTRON_RUN_AS_NODE ? { electronNode: true } : {}),
       git: { path: git.path, sha256: git.digest },
       hooksPath: hookIdentity.canonical,
     };
     const profileBase = {
       version: 1 as const,
-      env: workerEnvironment(options, git.path, bun.path),
-      bunFlags: Object.freeze(['--no-env-file', `--config=${config.path}`]),
+      env: Object.freeze(env),
+      bunFlags: Object.freeze(worktreeRuntimeArguments(configuration)),
     };
     const profile: TrustedWorkerLaunch = Object.freeze({
       ...profileBase,

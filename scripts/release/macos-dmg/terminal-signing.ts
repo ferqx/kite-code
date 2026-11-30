@@ -12,7 +12,7 @@ const sha = (path: string) => createHash('sha256').update(readFileSync(path)).di
 /** Sign only physical files in the new Terminal tree, before SQLite exists. */
 export function signMacosTerminalCode(
   root: string,
-  executable: string,
+  executable: string | undefined,
   agent: string,
   signing: MacosTerminalSigning,
 ) {
@@ -35,7 +35,8 @@ export function signMacosTerminalCode(
   )
     throw Error('terminal_macos_signing_asset_changed');
 
-  const required = new Set([executable, filesBinary, searchBinary, officeBinary]);
+  const required = new Set([filesBinary, searchBinary, officeBinary]);
+  if (executable) required.add(executable);
   function walk(directory: string) {
     for (const name of readdirSync(directory).sort()) {
       const path = join(directory, name);

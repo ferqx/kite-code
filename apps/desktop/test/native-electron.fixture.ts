@@ -1,19 +1,24 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
+import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import {
+  nativeRootPage,
+  observeNativeFixtureGeneration,
+  selectNativeFixtureSession,
+  waitForNativeFixtureSelection,
+} from './native-root-page.fixture';
+import { closeNativeSettingsPage, openNativeSettingsPage } from './native-settings-page.fixture';
 
-async function openSettings(page: import('playwright').Page) {
-  if (!(await page.locator('.desktop-settings-dialog').isVisible()))
-    await page
-      .locator('.session-header')
-      .getByRole('button', { name: '设置', exact: true })
-      .click();
+async function openSettings(rootPage: import('playwright').Page) {
+  const page = await openNativeSettingsPage(application, rootPage);
   const category = page
     .getByRole('navigation', { name: '设置分类', exact: true })
     .getByRole('button', { name: '提供商与模型', exact: true });
   if ((await category.getAttribute('aria-pressed')) !== 'true') await category.click();
+  return page;
 }
 async function openConnectionModels(page: import('playwright').Page, label: string) {
   const catalog = page.getByRole('button', { name: `管理 ${label} 的模型`, exact: true });
@@ -21,25 +26,17 @@ async function openConnectionModels(page: import('playwright').Page, label: stri
   if ((await catalog.getAttribute('aria-expanded')) !== 'true') await catalog.click();
 }
 
-async function closeSettings(page: import('playwright').Page) {
-  if (await page.locator('.desktop-settings-dialog').isVisible())
-    await page.getByRole('button', { name: '返回应用', exact: true }).click();
-}
-
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, bunExecutable] =
+const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, serviceEntry] =
   process.argv.slice(2) as [string, string, string, string, string, string, string, string];
 function expect(value: unknown) {
   return {
     toBe(expected: unknown) {
       assert.equal(value, expected);
-    },
-    toBeGreaterThan(expected: number) {
-      assert.ok(Number(value) > expected);
     },
     toMatchObject(expected: Record<string, unknown>) {
       for (const [key, child] of Object.entries(expected))
@@ -78,48 +75,53 @@ let observedGeneration = 1;
 const diagnostics: string[] = [];
 application.process().stderr?.on('data', (chunk) => diagnostics.push(String(chunk).slice(0, 1000)));
 try {
-  const page = await application.firstWindow();
+  const page = await nativeRootPage(application, 10000);
   page.setDefaultTimeout(10000);
+  await observeNativeFixtureGeneration(page);
+  const nativeA = page
+    .getByRole('navigation', { name: '当前项目会话', exact: true })
+    .getByRole('button', { name: 'Native A', exact: true });
+  const title = page.locator('.session-header .breadcrumb').getByText('Native A', { exact: true });
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
     else console.error('renderer', text.slice(0, 300));
   });
   page.on('pageerror', (error) => console.error('renderer_error', error.message.slice(0, 300)));
-  await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
+  await nativeA.waitFor();
   await openSessionTools(page);
-  await openSettings(page);
-  const settings = page.getByRole('region', { name: '提供商与模型设置' });
-  await openConnectionModels(page, 'OpenAI-compatible');
-  await page
+  let settingsPage = await openSettings(page);
+  const settings = settingsPage.getByRole('region', { name: '提供商与模型设置' });
+  await openConnectionModels(settingsPage, 'OpenAI-compatible');
+  await settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 local', exact: true })
     .waitFor();
   expect(
-    await page
+    await settingsPage
       .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
       .getByRole('switch', { name: '启用模型 local', exact: true })
       .isChecked(),
   ).toBe(true);
   const localConnection = settings.locator('.provider-instance').filter({
-    has: page.getByRole('button', { name: '管理 OpenAI-compatible 的模型', exact: true }),
+    has: settingsPage.getByRole('button', { name: '管理 OpenAI-compatible 的模型', exact: true }),
   });
   await localConnection.waitFor();
   expect(await localConnection.count()).toBe(1);
-  await page
+  await settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 local', exact: true })
     .waitFor();
   expect(await settings.locator('.settings-model-current').count()).toBe(0);
   expect(await settings.getByRole('button', { name: '默认模型', exact: true }).count()).toBe(0);
   expect(await count()).toBe(0);
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await closeNativeSettingsPage(application);
+  await selectNativeFixtureSession(page, 'Native A', 's');
+  await title.waitFor();
   await openSessionTools(page);
-  await openSettings(page);
-  await openConnectionModels(page, 'OpenAI-compatible');
-  await page
+  settingsPage = await openSettings(page);
+  await openConnectionModels(settingsPage, 'OpenAI-compatible');
+  await settingsPage
     .getByRole('dialog', { name: 'OpenAI-compatible 的模型管理', exact: true })
     .getByRole('switch', { name: '启用模型 local', exact: true })
     .waitFor();
@@ -139,37 +141,30 @@ try {
   assert.equal(JSON.stringify(modelFacts).includes(endpoint), false);
   assert.equal(await count(), 0);
   console.log('Native Settings read Node assertions: 6; original scope and zero Model');
-  await page.evaluate(async () => {
-    const first = (await window.kiteNative!.request({ method: 'attach' })) as NativeState;
-    return (await window.kiteNative!.request({
-      method: 'select',
-      generation: first.generation,
-      sessionId: 's',
-    })) as NativeState;
-  });
-  // Reattach is a real main/preload operation. Reload restores the renderer's own generation.
-  await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
-  await openSessionTools(page);
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
-  await openSessionTools(page);
-  const generation = await page.evaluate(
-    async () =>
-      ((await window.kiteNative!.request({ method: 'attach' })) as NativeState).generation,
-  );
-  observedGeneration = generation;
-  const selected = await page.evaluate(
+  const beforeReload = (await page.evaluate(() =>
+    window.kiteNative!.request({ method: 'state', generation: 1 }),
+  )) as NativeState;
+  await page.evaluate(
     async (generation) =>
-      (await window.kiteNative!.request({
-        method: 'select',
+      await window.kiteNative!.request({
+        method: 'draft.write',
         generation,
         sessionId: 's',
-      })) as NativeState,
-    generation,
+        revision: 0,
+        content: 'PRIVATE NATIVE DRAFT',
+      }),
+    beforeReload.generation,
   );
-  expect(selected.selection!.storeId).toBe(storeId);
+  await page.reload();
+  await nativeA.waitFor();
+  await closeNativeSettingsPage(application);
+  await nativeA.click();
+  await title.waitFor();
+  await openSessionTools(page);
+  const selected = await waitForNativeFixtureSelection(page, { storeId, sessionId: 's' });
+  const generation = selected.generation;
+  assert.notEqual(generation, beforeReload.generation);
+  observedGeneration = generation;
   await page.evaluate(
     async ({ generation, storeId }) => {
       const identity = (state: NativeState) => {
@@ -265,17 +260,18 @@ try {
       generation,
     )) as NativeState;
   }
-  await page.evaluate(
-    async (generation) =>
-      await window.kiteNative!.request({
-        method: 'draft.write',
-        generation,
-        sessionId: 's',
-        revision: 0,
-        content: 'PRIVATE NATIVE DRAFT',
-      }),
-    generation,
+  await selectNativeFixtureModel(page, 'local');
+  const sendReady = await waitForNativeFixtureSelection(page, {
+    storeId,
+    sessionId: 's',
+    readyToSend: true,
+  });
+  assert.equal(sendReady.generation, generation);
+  assert.equal(
+    sendReady.callerSubmissions?.some((row) => row.request.commandId === 'native-original'),
+    false,
   );
+  expect(await count()).toBe(0);
   const start = await page.evaluate(
     async ({ generation, storeId }) =>
       await window.kiteNative!.request({
@@ -313,25 +309,20 @@ try {
   }, generation);
   expect(large).toBe('native_request_too_large');
   expect(await count()).toBe(1);
-  const electronPid = await application.evaluate(() => process.pid);
-  const ps = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']));
-  const line = ps.split('\n').find((line) => {
-    const parts = line.trim().split(/\s+/);
-    return Number(parts[1]) === electronPid && parts.slice(2).join(' ') === bunExecutable;
-  });
-  servicePid = line ? Number(line.trim().split(/\s+/)[0]) : 0;
-  expect(servicePid).toBeGreaterThan(0);
+  const children = nativeServicePids(application.process().pid!, electronExecutable, serviceEntry);
+  expect(children.length).toBe(1);
+  servicePid = children[0]!;
   process.kill(servicePid, 0);
   await page.reload();
-  await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
+  await nativeA.waitFor();
   await openSessionTools(page);
   expect(await count()).toBe(1);
   process.kill(servicePid, 0);
-  await closeSettings(page);
-  await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await closeNativeSettingsPage(application);
+  await nativeA.click();
+  await title.waitFor();
   await openSessionTools(page);
-  expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).innerText()).toBe(
+  expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).inputValue()).toBe(
     'PRIVATE NATIVE DRAFT',
   );
   // A second real BrowserWindow with the same preload/document is still not the admitted sender.
@@ -389,16 +380,17 @@ try {
   let stopped = false;
   try {
     process.kill(servicePid, 0);
-  } catch {
-    stopped = true;
+  } catch (error) {
+    stopped = (error as NodeJS.ErrnoException).code === 'ESRCH';
   }
   expect(stopped).toBe(true);
   console.log('Native Settings read owned Service:', JSON.stringify({ servicePid, stopped }));
 } catch (error) {
   console.error('native_error', error instanceof Error ? error.stack : error);
+  const page = await nativeRootPage(application, 1000).catch(() => undefined);
   console.error(
     'native_state',
-    await (await application.firstWindow()).evaluate(async (generation) => {
+    await page?.evaluate(async (generation) => {
       try {
         return await window.kiteNative!.request({ method: 'state', generation });
       } catch (error) {
@@ -409,13 +401,11 @@ try {
   console.error(
     'native_page',
     (
-      await (
-        await application.firstWindow()
-      )
-        .locator('body')
+      await page
+        ?.locator('body')
         .innerText()
         .catch(() => '')
-    ).slice(0, 1500),
+    )?.slice(0, 1500),
   );
   application.process().kill('SIGKILL');
   console.error(diagnostics.join('\n').slice(0, 4000));

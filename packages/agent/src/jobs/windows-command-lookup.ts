@@ -1,4 +1,5 @@
 import { win32 } from 'node:path';
+import { dlopen, ptr } from '../platform/native-ffi';
 import { windowsSystemDirectory } from './windows-powershell';
 
 const executableExtensions = ['.exe', '.com', '.cmd', '.bat', '.ps1'];
@@ -72,7 +73,6 @@ export function windowsCommandLookup(
   }
 
   try {
-    const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
     const wide = (text: string) => Buffer.from(`${text}\0`, 'utf16le');
     const kernel = dlopen('kernel32.dll', {
       GetDriveTypeW: { args: ['ptr'], returns: 'u32' },

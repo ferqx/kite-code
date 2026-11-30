@@ -12,6 +12,7 @@ export class WindowsNativeScratchInUseError extends Error {
 export function retainWindowsNativeScratchRemoval(
   input: Parameters<typeof retainWindowsInstallationRemoval>[0],
 ) {
+  const retry = new Int32Array(new SharedArrayBuffer(4));
   const deadline = performance.now() + 5_500;
   for (;;) {
     try {
@@ -21,7 +22,7 @@ export function retainWindowsNativeScratchRemoval(
       if (!(error instanceof WindowsInstallationFilesInUseError)) throw error;
       const remaining = deadline - performance.now();
       if (remaining <= 0) throw new WindowsNativeScratchInUseError(error);
-      Bun.sleepSync(Math.min(350, remaining));
+      Atomics.wait(retry, 0, 0, Math.min(350, remaining));
     }
   }
 }

@@ -6,6 +6,31 @@ import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native
 
 test('file references show only files across reads, pagination, and scope changes', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
+  const intersections = new Map<Element, (visible: boolean) => void>();
+  Object.defineProperty(dom.window, 'IntersectionObserver', {
+    value: class {
+      private readonly callback: IntersectionObserverCallback;
+      private target?: Element;
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        this.target = target;
+        intersections.set(target, (isIntersecting) =>
+          this.callback(
+            [{ target, isIntersecting } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.target) intersections.delete(this.target);
+      }
+      takeRecords() {
+        return [];
+      }
+    },
+  });
   const keys = [
     'window',
     'document',
@@ -26,26 +51,6 @@ test('file references show only files across reads, pagination, and scope change
       configurable: true,
       value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : Reflect.get(dom.window, key),
     });
-  const intersections = new Map<Element, () => void>();
-  Object.defineProperty(dom.window, 'IntersectionObserver', {
-    value: class {
-      private target?: Element;
-      private notify: (entries: { isIntersecting: boolean }[]) => void;
-      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
-        this.notify = notify;
-      }
-      observe(target: Element) {
-        this.target = target;
-        intersections.set(target, () => this.notify([{ isIntersecting: true }]));
-      }
-      disconnect() {
-        if (this.target) intersections.delete(this.target);
-      }
-      takeRecords() {
-        return [];
-      }
-    },
-  });
   const { createRoot } = await import('react-dom/client');
   const { NativeRecentFiles, nativeRecentUploads, useNativeOutputFiles } = await import(
     '../../src/native-output-files'
@@ -194,7 +199,7 @@ test('file references show only files across reads, pagination, and scope change
               ? output.request.target.fileId
               : output.request.target.handleId)}
         </output>
-        {output.references}
+        <div data-testid="summary-scroll-container">{output.references}</div>
         <NativeRecentFiles
           uploads={nativeRecentUploads(uploads, 'store', sessionId)}
           order={output.recentOrder}
@@ -419,12 +424,22 @@ test('file references show only files across reads, pagination, and scope change
     const sameName = '[title="同名文件.docx"]';
     const firstPath = newTabReferences()!.querySelector<HTMLButtonElement>(sameName)!;
     expect(firstPath).toBeTruthy();
-    const intersectEnds = [references(), newTabReferences()].map((view) =>
-      intersections.get(view!.querySelector('div[aria-hidden="true"]')!),
+    const viewport = references()!.parentElement!;
+    const [reportSummaryEnd, reportRecentEnd] = [references(), newTabReferences()].map((view) =>
+      intersections.get(view!.querySelector(':scope > div[aria-hidden="true"]')!),
     );
-    expect(intersectEnds.every(Boolean)).toBe(true);
+    expect(reportSummaryEnd).toBeDefined();
+    expect(reportRecentEnd).toBeDefined();
     await act(async () => {
-      for (const intersect of intersectEnds) intersect!();
+      reportSummaryEnd!(false);
+      reportRecentEnd!(false);
+    });
+    expect(failedContinuation).toBe(false);
+    await act(async () => {
+      viewport.scrollTop = 1472;
+      reportSummaryEnd!(true);
+      reportSummaryEnd!(true);
+      reportRecentEnd!(true);
     });
     expect(failedContinuation).toBe(true);
     expect(references()?.querySelectorAll('li')).toHaveLength(50);
@@ -432,6 +447,8 @@ test('file references show only files across reads, pagination, and scope change
     while (references()?.querySelectorAll('li').length === 50 && Date.now() < deadline)
       await settle();
     expect(references()?.querySelectorAll('li')).toHaveLength(100);
+    expect(references()?.parentElement).toBe(viewport);
+    expect(viewport.scrollTop).toBe(1472);
     expect(newTabReferences()?.querySelectorAll('li')).toHaveLength(99);
     expect(newTabReferences()?.querySelectorAll(sameName)).toHaveLength(2);
     expect(newTabReferences()?.querySelector(sameName)).toBe(firstPath);

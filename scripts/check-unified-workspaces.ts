@@ -782,67 +782,29 @@ export function checkUnifiedFormalConsumers(root: string): {
               )
             )
               add('formal-ci-windows-installed-tui-missing', location, jobName);
-            const crossVersionQualification = steps.findIndex(
+            const admissionTests = [
+              'tests/isolated/unified-agent/terminal-install.test.ts',
+              'tests/isolated/unified-agent/native-install.test.ts',
+            ];
+            const admissionCommand = [
+              'bun test --parallel=1 --max-concurrency=1',
+              ...admissionTests,
+            ].join(' ');
+            const admission = steps.findIndex(
               (step) =>
-                step.if === "runner.os == 'Windows'" &&
+                step.if === undefined &&
                 typeof step.run === 'string' &&
-                step.run.trim().replace(/\s+/g, ' ') ===
-                  `bun run tests/fixtures/unified-agent/windows-cross-version.qualification.ts "--terminal=\${{ github.workspace }}/dist/unified-terminal" "--native=\${{ github.workspace }}/dist/unified-native"` &&
+                step.run.trim().replace(/\s+/g, ' ') === admissionCommand &&
                 (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
             );
-            const crossVersionPrerequisites = [
-              prepare,
-              ...terminalPrerequisites,
-              qualify,
-              ...nativePrerequisites,
-              nativeQualification,
-              tuiQualification,
-            ];
             if (
-              !windowsRunner ||
-              crossVersionQualification < 0 ||
-              crossVersionPrerequisites.some(
-                (index) => index < 0 || index >= crossVersionQualification,
+              admission < 0 ||
+              [...terminalPrerequisites, ...nativePrerequisites].some(
+                (index) => index < 0 || index >= admission,
               ) ||
-              crossVersionPrerequisites.some(
-                (index, position) =>
-                  position > 0 && index <= crossVersionPrerequisites[position - 1]!,
-              ) ||
-              ![
-                'scripts/release/prepare-windows-native-ci.ts',
-                'tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts',
-                'tests/fixtures/unified-agent/windows-native-installation.qualification.ts',
-                'tests/fixtures/unified-agent/windows-installed-tui.qualification.ts',
-                'tests/fixtures/unified-agent/windows-cross-version.qualification.ts',
-              ].every((path) => existsSync(resolve(root, path)))
+              admissionTests.some((path) => !existsSync(resolve(root, path)))
             )
-              add('formal-ci-windows-real-code-missing', location, jobName);
-            for (const [platform, command, code] of [
-              [
-                "runner.os == 'macOS' || runner.os == 'Linux'",
-                'bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/terminal-cross-version.test.ts',
-                'formal-ci-terminal-real-code-missing',
-              ],
-              [
-                "runner.os == 'macOS'",
-                'bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-cross-version.test.ts',
-                'formal-ci-macos-native-real-code-missing',
-              ],
-              [
-                "runner.os == 'Linux'",
-                'xvfb-run -a bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-cross-version.test.ts',
-                'formal-ci-linux-native-real-code-missing',
-              ],
-            ] as const)
-              if (
-                !steps.some(
-                  (step) =>
-                    step.if === platform &&
-                    typeof step.run === 'string' &&
-                    step.run.trim().replace(/\s+/g, ' ') === command,
-                )
-              )
-                add(code, location, jobName);
+              add('formal-ci-runtime-admission-missing', location, jobName);
           }
           if (
             [

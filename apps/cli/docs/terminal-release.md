@@ -2,7 +2,15 @@
 
 本页负责 V1.3 新 CLI/TUI 的候选构建、搬迁与安装。根 `agent`、`tui`、`prod:tui`、`server` 与 `release:build/verify/smoke/install` 已使用新候选工具；`release:terminal` 保留明确 Terminal 操作入口。新候选的本机通过不继承旧制品的三平台资格。实际执行证据与未完成范围见[实施进度](../../../docs/plans/unified-agent-refactor-v1-progress.md)。
 
+当前包含 TUI 的完整 Terminal 候选用于开发和工程验证。 [本轮发行范围](../../../docs/active/release-control.md#本轮发行范围)
+
 ## 构建与操作
+
+新建 Terminal 候选携带完整 Electron，CLI/TUI、配套 Service 和 daemon 使用其内置 Node。安装入口从当前候选启动固定程序，归档保存 Electron 的空资源目录和 POSIX 受限相对链接。安装、登记和回退只接收 Electron Node 候选。旧 Bun 候选的原清单仍供离线核验及受管卸载。macOS arm64 已实际核对新候选归档搬迁、安装、受管 Shell、daemon 和 Web 的启动及退出。Windows x64 的新启动链已接入构建，安装和退出仍待原机验收。 [当前发布边界](../../../docs/active/release-control.md)
+
+2026-11-29 本机在仅含系统目录的 PATH 下检查安装版 CLI 的流式请求、受管 Shell 和 daemon/Web 生命周期。本次准入调整前，经真实安装指针核对过 Electron Node → 旧 Bun → Electron Node，三次均确认原 daemon 退出。搬迁后的 [平台诊断](../../../scripts/release/unified-platform-probe.ts) 核对普通文件读写、制品内资产原 inode 和摘要、受管 Shell 全树停止、双使用锁、SQLite 3.53.4 和冷读零重放。
+
+准入调整前，同日本机以迁移前干净提交的 Bun 候选与 Electron Node 候选安装并登记，验证五种混用操作都在写入两个 active 或登记之前拒绝。解除登记并同步切换两侧后，实际 CLI 完成 Bun、Electron Node、回退 Bun 三轮请求，原 Store ID 和 SQLite 文件 inode 一致，前一版本的回复实际进入后续请求的模型上下文。独立 Terminal 的归档搬迁、安装、真实 TUI、受管 Git Worktree 和 daemon 停止也已通过。 [登记回归](../../../tests/isolated/unified-agent/cli-registration.test.ts) · [归档安装用例](../../../tests/isolated/unified-agent/terminal-bundle.test.ts)
 
 POSIX Terminal 构建为锁定 `agent-browser` 包中当前宿主的原生程序设置 `0755`，校验 inventory 时使用制品中的实际权限。源依赖及其他包文件按各自的权限规则处理。
 
@@ -51,7 +59,7 @@ bun run release:terminal uninstall --prefix /absolute/install/kite-terminal
 
 ## 制品闭包与身份
 
-[构建器](../../../scripts/release/terminal-bundle.ts)从八个 workspace 的 build 生成 Trajectory、Trace SDK、AI、Agent、Client、UI、Service、CLI，固定实际 Bun 文件，加入 Agent SQLite Worker、迁移、Shell/MCP 监督资源、Web extractor 和 Web 静态资产。workspace 的 exports 指向实际 JS。CLI/TUI 入口引用公开 CLI 子路径，保留 package-local npm 解析位置。
+构建器生成 Trajectory、Trace SDK、AI、Agent、Client、UI、Service 和 CLI 的运行代码。新建 POSIX 候选封入锁定的 Electron 分发、SQLite Worker、迁移、Shell/MCP 监督资源、Web extractor 和 Web 静态资产。Workspace 的 exports 指向构建后的 JS，CLI/TUI 通过公开 CLI 子路径加载并保留各 workspace 的 npm 解析位置。 [构建器](../../../scripts/release/terminal-bundle.ts)
 
 Windows 同次候选最多并发构建两个 workspace；每个包只读取源码／已安装依赖，并写入自己的准确 outdir，同一包内的 build segments 保持串行。任一失败后不再领取其他包，等待全部在途包及其原子进程退出后才执行原失败清理；退出结果未知返回 `terminal_build_close_unconfirmed` 并保留候选。POSIX 仍逐包构建。许可全文、残余 import 扫描、exports、完整库存和 SHA／原生权限 verifier 均不跳过，也不复用旧候选。真实子进程[顺序与失败回归](../../../tests/isolated/unified-agent/terminal-workspace-build.test.ts)核最多两包、六份独立原输出、逐包段顺序，以及一包失败后原兄弟包完成、所有原进程确实退出才清理。
 
@@ -83,9 +91,9 @@ manifest 中声明的裸 npm 名称必须按包自己的实际解析位置复制
 
 安装器使用独立 `.install.lock`、managed marker、`releases/<candidateId>` 和唯一两行 `active` 文件；两行分别为 current 与 previous。新候选在独立 stage 复制、完整校验，文件和目录自底向上 fsync 后 rename，同步 releases，再持久发布 active。新安装根的父目录项也同步。已存在候选只复验，不原地覆盖；失败前已经存在的 active 不被改成未校验候选。
 
-stable shell launcher 固定一次 active，清除 NODE_PATH/NODE_OPTIONS/BUN_OPTIONS/ELECTRON_RUN_AS_NODE 后执行候选内 Bun 和固定入口。实际业务启动取得候选 shared 使用锁再验证，生命周期内不重读 active。纯帮助、版本、trace 和 TUI 非终端拒绝保持在完整验证与 profile 创建之前返回。独立 Service/daemon wrapper 也持有自己的同候选 lease，因此 CLI 退出后 daemon 仍阻止卸载。锁实现见 [Agent 平台 owner](../../../packages/agent/src/platform/README.md)。
+安装启动脚本只读取一次 active，清除 `NODE_PATH`、`NODE_OPTIONS`、`BUN_OPTIONS` 和 `ELECTRON_RUN_AS_NODE`，再经固定入口以包内 Electron 的 Node 模式运行。候选缺少该入口时，前门返回 `electron_node_runtime_required`。业务启动取得同一候选的 shared 使用锁再执行完整核验。纯帮助、版本、trace 和 TUI 非终端拒绝仍在完整验证和 profile 创建前返回。独立 Service 与 daemon 各持有使用锁，CLI 退出后，仍在运行的 daemon 会阻止卸载。 [Agent 平台](../../../packages/agent/src/platform/README.md)
 
-升级只影响后续启动，原进程保持原 candidate。回滚完整验证 previous 后交换指针；它不恢复旧数据库或回放业务意图，本轮只验证相同新基线格式的候选组合，不宣称任意未来格式均可回滚。用户应先通过原实例的公开 `server stop` 结束要卸载的 daemon。卸载完整枚举已管理内容、拒绝未知条目/坏 active/坏候选，取得所有候选 exclusive 使用锁后重命名安装根再删除；任何 live lease 都立即拒绝，不强杀或猜测进程。独立 profile 数据保留。
+升级只影响后续启动，原进程保持原 candidate。回滚完整验证 previous 并确认其使用 Electron Node 后交换指针；它不恢复旧数据库或回放业务意图，本轮只验证相同新基线格式的候选组合，不宣称任意未来格式均可回滚。用户应先通过原实例的公开 `server stop` 结束要卸载的 daemon。卸载完整枚举已管理内容、拒绝未知条目/坏 active/坏候选，取得所有候选 exclusive 使用锁后重命名安装根再删除；任何 live lease 都立即拒绝，不强杀或猜测进程。独立 profile 数据保留。
 
 ## Windows managed Terminal 当前实现
 
@@ -97,15 +105,17 @@ stable shell launcher 固定一次 active，清除 NODE_PATH/NODE_OPTIONS/BUN_OP
 
 补齐原 manifest 许可来源后，r23 完整构建及校验候选为 `9f594260a611c2c5742785daa46cf7a681711fadcce7f5885e5f340e073c7025`（仍2,225文件）。五个 bundled workspace 的481份原 manifest 均核准确SHA及通知全文，其中7份只有 manifest 许可声明，不能省略。修正跨平台测试路径后，原发布八个完整文件在 Windows 40pass／6原平台skip／0fail，包含原20秒每命令 smoke；这不把上一候选的 installed／TUI 失败改记为 r23 通过。
 
-Windows x64 的 [安装 owner](../../../scripts/release/windows-terminal-install.ts)现接入相同 build/pack/install/rollback/uninstall 命令。prefix 必须是准确盘符路径，父目录属当前 SID 且其他用户不可写；UNC、短名别名、reparse、hardlink、未知条目或宽权限拒绝。format=2 marker 固定首次候选的三个前门资产与完整身份，升级只发布 current/previous，保留最初 bootstrap；旧 POSIX marker 不被当作 Windows 安装根。
+Windows x64 的 [安装 owner](../../../scripts/release/windows-terminal-install.ts)提供 build、pack、install、rollback 和 uninstall 命令。prefix 使用当前 SID 持有的准确本地盘符路径。UNC、短名别名、reparse、hardlink、未知条目和其他用户可写权限都会被拒绝。format=2 marker 固定首个候选的 `kite.exe`、`kite-tui.exe` 和 `terminal-verifier.mjs`。私有 `bin/runtime-candidate` 记录该候选的摘要。后续同运行时安装更新及回退只发布 current/previous。使用旧 Bun 前门的安装需要重新安装到 Electron Node 前门，原 Profile 保存在安装目录之外。
 
-固定 `kite.exe`／`kite-tui.exe` 是 [原生第一阶段](../../../scripts/release/native/terminal-launcher.cc)，在 Bun 初始化前清除 NODE_PATH/NODE_OPTIONS/BUN_OPTIONS/BUN_BE_BUN/ELECTRON_RUN_AS_NODE，以自身位置确定 prefix，保持原祖先、自身与准确 helper 的只读 HANDLE，并核固定 helper 大小/SHA。独立编译的 [verifier](../../../scripts/release/entrypoints/windows-terminal-verifier.ts)关闭 dotenv/bunfig/tsconfig/package.json 自动加载，取得 selection SH 后核 marker、三前门文件、current、原候选 SH 和所有清单文件，再以固定空配置启动候选内 Bun。完整准入先于帮助/版本返回，仍不为纯帮助建立 Profile。Native 登记现在固定顺序持双 prefix SH，核双方 nonce／active 和完整两层候选，转发 Native 稳定 C 前门；内部 expected-candidate 在 Native 自身准入再次核原选择，漂移明确拒绝。整个实际 child 生命周期保持原文件与 use SH，关闭未知保完整 owner。源码范围及实际 Windows 待验见 [Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)。
+固定 `kite.exe` 和 `kite-tui.exe` 由原生第一阶段提供。它清理注入环境，固定自身、`terminal-verifier.mjs` 和首装候选的 Electron 完整目录，再以这份 Electron 的 Node 模式启动验证器。验证器恢复调用方目录，取得 selection SH 后核对 marker、current、使用锁和完整清单。独立模式执行活动 Terminal 的 Electron Node，Native 登记模式在核对双方安装锁、登记及选中的两个候选后，将已核 ID 转交 Native C 前门。已安装 `kite maintenance` 与 `kite server` 都使用所选候选的 Electron Node，帮助和版本同样通过准入。子进程生命周期保留原文件和使用权，关闭未知保留原所有者。 [原生前门](../../../scripts/release/native/terminal-launcher.cc) · [Node 验证器](../../../scripts/release/entrypoints/windows-terminal-verifier.ts) · [Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)
 
-第一阶段使用静态 CRT；[builder](../../../scripts/release/build-windows-terminal-launcher.ts)仍要求闭合系统 DLL import、无 delay import 与 `DependentLoadFlags=0x800`。候选 Bun 与 compiled helper 在原完整 pin 下读取；对新 console 副本，builder 可将经严格验证的 RVA v2 delay descriptors 转为普通 import descriptors，再封闭已有 LoadConfig 字段。转换只复用原 delay descriptor 的只读非执行存储；原 IAT／INT 地址、代码、节布局、文件长度和 Bun 嵌入程序保持不变。bound／unload 状态、未知属性、路径或重复 DLL、别名／重叠／重定位冲突、空间不足、缺字段均拒绝；转换后的 delay directory 必须为空。原 Bun 不修改，不能修复任意既有 ACL 或补造 LoadConfig。这一静态 import 搜索约束要求 Windows 10 RS1+，不宣称动态 DLL 或发布者已获资格，依据 [Microsoft 编译器合同](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170)。真实 Bun 1.4.2 的11组 delay imports 可按该形状转换；长期取舍归[构建决定](../../../.agents/notes/implemented/bug-fix/2026-10-16-windows-bun-eager-system-imports.md)。
+第一阶段使用静态 CRT。构建器继续要求闭合系统 DLL import、无 delay import 与 `DependentLoadFlags=0x800`。这些前门约束要求 Windows 10 RS1+。 [构建器](../../../scripts/release/build-windows-terminal-launcher.ts) · [Microsoft 编译器合同](https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag?view=msvc-170)
 
-`compileWindowsVerifier` 通过已封闭且持续 pin 的候选私有 Bun 子进程编译固定 verifier source，关闭配置自动加载，等待真实进程关闭后核输出权限，再物化新 helper。Bun 1.4.2 实际编译会沿用编译进程 executable 的权限，仅传 `compile.executablePath` 不能保证私有输出；构建器不事后放宽或修补它。实际 standalone 的 `import.meta.main` 为 false，因此[共享 executable entry](../../../scripts/release/entrypoints/windows-verifier-main.ts)按固定安装映像名显式调用 Terminal 或 Native verifier。Terminal 构建生成一份 `windows-frontdoor/terminal-verifier.exe` 和绑定它的 `native-verifier.sha256`，两者纳入完整清单。独立 Terminal 安装仍以 `bin/terminal-verifier.exe` 为前门进程。内含该 Terminal 的 Native 构建和安装复用同一校验器字节，范围见 [Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)。C 编译中间文件另置私有子目录，复制输出不改变正在 pin 的源目录库存。
+以下两段记录迁移前的 Bun 验证器。旧版对私有 console 副本及 compiled helper 使用完整 pin，并将经严格验证的 RVA v2 delay descriptors 转为普通 import descriptors。转换只复用原 delay descriptor 的只读非执行存储，保留原 IAT／INT 地址、代码、节布局、文件长度和 Bun 嵌入程序。bound／unload 状态、未知属性、路径或重复 DLL、别名／重叠／重定位冲突、空间不足、缺字段均拒绝，转换后的 delay directory 必须为空。原 Bun 不修改，不能修复任意既有 ACL 或补造 LoadConfig。实测 Bun 1.4.2 的 11 组 delay imports 可转换。 [历史构建决定](../../../.agents/notes/implemented/bug-fix/2026-10-16-windows-bun-eager-system-imports.md)
 
-固定运行参数将路径绑定为 `--config=<包内空配置>` 和 `--tsconfig-override=<包内配置>`；Bun 的可选 `--config` 值若拆为两个 argv，会把 TOML 当作入口并静默返回0。实际回归必须断言应用正文执行且 cwd 恶意 preload 未执行，退出0本身不构成成功。两个完整 verifier 用 BigInt 的 `dev/ino` 比较文件身份，避免真实 NTFS 64位文件 ID 在 Number 精度范围外被误判为重复；single-link、完整 hash／库存、ACL 和原 HANDLE 检查保持。
+旧版 `compileWindowsVerifier` 在持续 pin 的私有 Bun 子进程中编译，关闭配置自动加载，等待实际退出后核对输出权限。Bun 1.4.2 的编译产物沿用编译进程 executable 的权限，单独传 `compile.executablePath` 无法保证输出私有。standalone 的 `import.meta.main` 为 false，共享入口按安装映像名分派 Terminal 或 Native。旧制品以 `windows-frontdoor/terminal-verifier.exe`、`native-verifier.sha256` 和 `bin/terminal-verifier.exe` 绑定验证器，组合 Native 复用同一验证器字节。C 编译中间文件单独暂存。历史 Bun 运行参数固定 `--config=<包内空配置>` 与 `--tsconfig-override=<包内配置>`，实际回归同时核对入口正文已经执行及 cwd preload 未运行。 [旧验证器入口](../../../scripts/release/entrypoints/windows-verifier-main.ts)
+
+验证器以 BigInt 的 `dev/ino` 比较 NTFS 原文件身份，保留单链接、完整 hash 和库存、ACL 与原 HANDLE 检查。
 
 Windows 归档与安装有限夹具使用真实私有 SID 目录、junction／hardlink 拒绝反例、ACL 宽权限反例和准确 `.exe` 资产及外部协调锁位置；不靠 `chmod` 代证 Windows 权限。跨平台专用测试的夹具时限允许真实 Windows I/O；[release smoke](../../../scripts/release/release-smoke.ts)采用 Windows 私有 pipe、空 PATH、固定配置及原每命令20秒预算，保原实际 daemon／Web／stop 断言。该预算不改变下面 installed qualification 的120秒整链／30秒命令，准备阶段超时也明确失败，不计完整安装通过。精确身份、夹具与共同祖先的取舍归[发布合同决定](../../../.agents/notes/implemented/testing/2026-10-17-windows-release-contracts.md)。
 
@@ -131,13 +141,13 @@ selection EX、候选 use SH/EX 位于 prefix 外的稳定私有协调目录，�
 
 完整 installed 生命周期仍须独立执行。显式 [qualification 工具](../../../tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts)消费已构建候选，核前门、环境拒绝、真实 paired Run、A 保锁时发布 B／回退及冷读零重放、全部 EX 和卸载保数据。真实 Run 期间 busy backup 拒绝，退出后以同一 `kite.exe` 完成 backup／inspect／status／restore／status／GC及新 Store 原完整历史冷读，核原媒体和 config／preferences 字节、旧 Store 拒绝与零重放。前门 GC 只核 referenced／recent保留，过宽限删除由维护 owner 的 Windows 公共用例单独验收。
 
-正式 [Daemon编排](../host/daemon.ts)已接Windows当前SID私有pipe/原record/kernel process HANDLE，保HTTP生命周期和共享CLI/TUI准入。启动父在完整验证/固定Bun配置后持候选SH/full pin至原child实际退出或准确handoff；Daemon和只读preflight自身在endpoint/Store前取得独立使用权，pipe/record/候选关闭未知保原owner。原qualification在同一120秒整链／30秒命令内再调用[完整Daemon helper](../../../tests/fixtures/unified-agent/windows-daemon-qualification.ts)：B实际start/status/Web→rollbackA仍reuse原B→A前门共享完整Model→client detach／busy保原→明确cancel restart实际原birth退出→新A冷读完整原结果零重放→正常stop／两候选EX／恢复原config。原paired模型计数与全部维护/卸载断言保持，Daemon使用独立Provider计数。
+正式 Daemon 使用当前 SID 私有 pipe、原 record 和 kernel process HANDLE，保留 HTTP 生命周期和共享 CLI 准入。安装版 `kite server` 先核选中候选，以其 Electron Node 启动固定 daemon 入口。启动父持候选 SH 和原文件 pin 至子进程实际退出或准确交接。Daemon 与只读 preflight 在 endpoint/Store 前取得独立使用权，pipe、record 或候选关闭未知时保留原所有者。现有验收覆盖 B 的 start/status/Web、回退 A 时继续复用 B、共享 Model、detach 和 busy、明确 cancel restart 后原进程退出、新 A 冷读零重放、正常 stop 及两候选 EX。新版 Windows 原机仍待执行该链。 [Daemon 编排](../host/daemon.ts) · [安装版 Daemon 验收](../../../tests/fixtures/unified-agent/windows-daemon-qualification.ts)
 
 B仅修改manifest版本标签，TUI仅help/version；此工具即使通过也不代证跨代码、PTY、Native、Shell/stdio MCP、完整恢复发布窗口或RSS。release candidate准确命令和先MSVC后Terminal build顺序保持，按用户安排留重构后Actions验证。本机mock/依赖布局/PE字节只证各自断言；长期取舍及未完成验收见[安装提案](../../../.agents/notes/proposed/architecture/2026-10-10-windows-managed-terminal-frontdoor.md)和[私有Daemon决定](../../../.agents/notes/implemented/architecture/2026-10-02-daemon-private-bootstrap.md)。
 
 ## Windows installed TUI 正式调用者
 
-独立 [完整 TUI qualification](../../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts)消费 release job 的准确 Terminal／Native 已构建候选，先安装 Terminal，再把 Native 注册到同一个稳定 `kite-tui.exe`。两种选择各使用实际所选候选内的 SQLite reader／Bun／TUI／Service，分别核同一 Store 的独立原会话；不借源码 Store 或全局 Bun。前门环境和 Workspace 预加载污染不进入产品，用户 HOME／Profile 保持私有。原仅 help/version 的 Windows installation 工具仍保其原范围，完整 PTY 由这条单独必需调用者负责。
+独立 [完整 TUI qualification](../../../tests/fixtures/unified-agent/windows-installed-tui.qualification.ts)消费 release job 的准确 Terminal／Native 已构建候选，先安装 Terminal，再把 Native 注册到同一个稳定 `kite-tui.exe`。两种选择各使用实际所选候选内的 SQLite reader／Electron Node／TUI／Service，分别核同一 Store 的独立原会话；不借源码 Store 或全局运行时。前门环境和 Workspace 预加载污染不进入产品，用户 HOME／Profile 保持私有。原仅 help/version 的 Windows installation 工具仍保其原范围，完整 PTY 由这条单独必需调用者负责。
 
 每种选择沿真实键盘完成普通任务、普通界面的完整正文自动读取、含已加载原思考的 Markdown 导出、准确原第二项任务 Ctrl+C、未提交 Unicode 草稿及 Ctrl+Q 正常退出；同一稳定前门冷启动读原草稿、全文／思考和完整 Command／Run／Execution，Provider／持久游标／journal／配置零重放与原字节保持。该 qualification 不启用测试诊断，最新 VT 解析缓冲按原全文与唯一尾标记绑定 complete Message，核完整正文及完成后的 Thinking 摘要；完整思考以原输出及导出逐字核验，不要求屏幕展开，也不能拿历史 stdout 确认当前画面。诊断模式的精确 ID 展示及 preview→Ctrl+O 读取门禁由[隔离 host 测试](../test/isolated/tui-host.test.ts)验证。第二项已取消 Model 的合法未完成 preview 保留。
 
@@ -147,13 +157,19 @@ B仅修改manifest版本标签，TUI仅help/version；此工具即使通过也�
 
 ## Windows 真实代码升级与冷回退调用者
 
-[统一调用者](../../../tests/fixtures/unified-agent/windows-cross-version.qualification.ts)消费同 release job 已 build／verify／smoke 的准确 Terminal／Native，两者 inner 身份必须一致。[兼容前驱](../../../tests/fixtures/unified-agent/compatible-predecessor-input.ts)固定真实提交 `4a4c0e440b2098e5b4ec58c5831452773b39228f`：11项锁输入沿下文同一守卫核原字节相同或已审查的完整 raw 配对；`0001-baseline` 与 `0002-recovery-audit` 两份 SQL 仍同时核原字节和固定 checksum。该提交已具 Windows 两类 builder／build port 及 DB9，但仅支持当时的 `0001`／`0002` 基线，不具当前六迁移的完整往返资格；原源码自己的两个 builder 构建，成功后删除旧源码，不修改 manifest、版本或生产 helper。两版均为 `0.1.0`，完整候选和实际 Agent 字节必须不同。原 `837a2b8c` 输入、历史 SHA 与独立路径许可仍保为 legacy 守卫，不将仅支持旧 Core schema 的代码计作当前兼容回退。当前 Windows 原生资格仍待实际执行，不沿用 macOS 或历史前驱结果。
+以下保留固定 Bun 前驱的历史组合及原调用合同。当前发布使用 Electron Node 的安装、版本选择和维护整链，固定 Bun 前驱已退出发布门禁。
+
+[统一调用者](../../../tests/fixtures/unified-agent/windows-cross-version.qualification.ts)消费同 release job 已 build／verify／smoke 的准确 Terminal／Native，核对 Native 内层保留的相同运行资产和清单。固定 [兼容前驱](../../../tests/fixtures/unified-agent/compatible-predecessor-input.ts) 为 `4a4c0e440b2098e5b4ec58c5831452773b39228f`，仍核对审核过的锁输入和原迁移摘要。该前驱仅支持当时的 `0001`／`0002` 基线。遇到跨运行时比较时，调用者先证实原 prefix 拒绝直接切换并保留 active，再让两个独立安装依次冷读和续写同一隔离 Store。同运行时仍经过原指针回退验证。当前 Windows 原生资格待实际执行。
 
 [Terminal 链](../../../tests/fixtures/unified-agent/windows-terminal-cross-version.qualification.ts)从稳定 `kite.exe` 执行 A 原任务，原 A paired CLI／Service 和使用锁仍 live 时选择 B，正常退出后 B 读取原历史并明确继续，再冷回退 A 读取 B、继续原会话，最终 B 冷读全部三任务。B 的352041 UTF-8字节完整 Unicode 正文必须实际进入回退后 A 的新 Provider 请求。各自安装候选的公开 Runtime 读取普通完整短正文及 sealed 长正文，核原 Store／Command／Run／Execution、完整 body／bytes／hash／出处及 readonly 游标；正式 `context read` 核完整原消息身份，不冒称该页面打印 sealed 全文。冷读零模型重放，指针切换不恢复数据；原 Job／HANDLE／FILETIME核进程，成功必须实际 exit0、双流 EOF、自然 Job0／未 Terminate、严格 Close、所有候选 EX及唯一卸载保原 DB／config。
 
-执行 `bun run tests/fixtures/unified-agent/windows-cross-version.qualification.ts --terminal=<absolute-terminal> --native=<absolute-native>`；统一绝对期限1140000ms，分别保物化180秒、Terminal360秒／每命令30秒、Native基础420秒和维护180秒，并包含收尾。原同代码安装120秒、TUI及POSIX调用者／预算／断言保持；新mandatory步骤位于三条原Windows caller之后，CI守卫核准确双输入、六个无条件 build／verify／smoke、真实 Windows matrix／MSVC和顺序。当前源码与macOS读取验证不授Windows原生资格；实际构建／安装／回退交后续GitHub Actions，原RSS／观测／Shell合同和完整阶段门禁保持。Native窗口与维护行为归[Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)，准确证据归[当前进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-真实代码升级与冷回退正式调用者)。
+执行 `bun run tests/fixtures/unified-agent/windows-cross-version.qualification.ts --terminal=<absolute-terminal> --native=<absolute-native>`；统一绝对期限1140000ms，分别保物化180秒、Terminal360秒／每命令30秒、Native基础420秒和维护180秒，并包含收尾。原同代码安装120秒、TUI及POSIX调用者／预算／断言保持；原 CI 步骤位于三条 Windows caller 之后，曾核准确双输入、六个无条件 build／verify／smoke、真实 Windows matrix／MSVC 和顺序。当前源码与macOS读取验证不授Windows原生资格；当前原生安装和回退按 [发布门禁](../../../docs/active/release-control.md#winlinux-后续-actions-接线) 验证。Native窗口与维护行为归[Native owner](../../desktop/docs/native-release.md#windows-managed-native-当前实现)，准确证据归[当前进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11windows-真实代码升级与冷回退正式调用者)。
 
 ## 验证边界
+
+macOS arm64 实测新版 Terminal 从归档搬迁后安装、升级、回退并保数据卸载。迁移前的实际 Bun 1.4.4 制品离线核验通过，新的安装和 smoke 入口均拒绝该制品，拒绝安装时未创建安装根。
+
+当前使用[新版安装准入](../../../tests/isolated/unified-agent/terminal-install.test.ts)核对旧运行时拒绝，并通过[真实安装链](../../../tests/isolated/unified-agent/terminal-bundle.test.ts)核对 Electron Node 候选的版本切换、数据和退出。以下固定前驱组合及锁输入记录供历史追溯。
 
 2026-10-26 全量修复重新核对了前驱资格：POSIX 完整往返改用真实提交 `12628a616e7614cbd60666d71896b1db9f74b0f5`，其12项 manifest／lock／patch 输入全部与当前原字节一致，六份 `0001`–`0006` SQL 同时核历史字节、当前字节及固定 checksum。该版本早于当前 Model 输出公共投影修复，仍须证明实际 Agent／候选不同、原源码干净及由自身 builder 构建；没有改写旧 reader 或数据库。旧 `4a4c0e440` 只有当时的恢复审计迁移，不能再把它当作当前新增迁移后的可回退版本；其原输入守卫和历史证据继续保留。Windows 的独立前驱／平台资格不随 POSIX 调整而取得。
 
@@ -168,7 +184,7 @@ B仅修改manifest版本标签，TUI仅help/version；此工具即使通过也�
 - [安装负例](../../../tests/isolated/unified-agent/terminal-install.test.ts)、[归档负例](../../../tests/isolated/unified-agent/terminal-archive.test.ts)
 - [依赖闭包](../../../tests/isolated/unified-agent/terminal-dependencies.test.ts)、[完整选择器](../../../tests/isolated/unified-agent/terminal-artifact.test.ts)
 
-原 bundle 生命周期测试的同源码版本标记只证明指针机制。当前[跨代码版本整例](../../../tests/isolated/unified-agent/terminal-cross-version.test.ts)固定真实兼容前驱 `12628a616e7614cbd60666d71896b1db9f74b0f5`，由其原源码和原 builder 生成候选；12项 lock／workspace／patch 输入全部逐字相同，`0001`–`0006` 六份 SQL 另核双方原字节和各自固定 checksum。下文旧前驱的封闭配对继续用于其历史守卫及不兼容拒绝链，不代替当前往返的同字节要求。format major 1 不代表任意迁移版本互通，只有双方实际支持同一闭合 schema 才进入 A→B→A→B 兼容链。两者 productVersion 均为 `0.1.0`，实际 Agent 字节及候选 ID 必须不同；原 npm 闭包、干净旧源码、原 builder、源码删除、归档搬迁与输出删除守卫保持。不能修改旧 reader、恢复旧 DB 或删除审计 schema 来获得兼容。取舍归[兼容前驱决定](../../../.agents/notes/implemented/testing/2026-10-16-schema-compatible-predecessors.md)。
+原 bundle 生命周期测试的同源码版本标记只证明指针机制。历史[跨代码版本整例](../../../tests/isolated/unified-agent/terminal-cross-version.test.ts)固定真实兼容前驱 `12628a616e7614cbd60666d71896b1db9f74b0f5`，由其原源码和原 builder 生成候选；12项 lock／workspace／patch 输入全部逐字相同，`0001`–`0006` 六份 SQL 另核双方原字节和各自固定 checksum。下文旧前驱的封闭配对继续用于其历史守卫及不兼容拒绝链，当时的完整往返另核同字节要求。format major 1 不代表任意迁移版本互通，只有双方实际支持同一闭合 schema 才进入 A→B→A→B 兼容链。两者 productVersion 均为 `0.1.0`，实际 Agent 字节及候选 ID 必须不同；原 npm 闭包、干净旧源码、原 builder、源码删除、归档搬迁与输出删除守卫保持。不能修改旧 reader、恢复旧 DB 或删除审计 schema 来获得兼容。取舍归[兼容前驱决定](../../../.agents/notes/implemented/testing/2026-10-16-schema-compatible-predecessors.md)。
 
 2026-10-18用户确认增加[精确原始输入守卫](../../../tests/fixtures/unified-agent/predecessor-reviewed-input.ts)：`compatible`、`terminal_legacy`、`windows_legacy` 分别绑定各自固定前驱，仅为 `bun.lock`、根 package、Agent／AI／UI／Service 六项准确路径登记双方完整 SHA-256。它只承认 `eeea65f5f` 的 Responses OpenAI 声明及两个完整 resolved 包、`9ff6904a0` 的构建／UI 声明、`bcf70ce84` 的 session-title 入口，以及本轮 `test:model:tools:live` 准确脚本行。OpenAI `4.0.19` 与其嵌套 provider-utils `5.0.12` 是实际依赖新增，不能称为声明投影或依赖未变。其余五项原输入保持逐字比较；两 SQL 不进入此例外。2026-10-19（UTC）真实模型测试新增 `test:model:collaboration:live` 后，根 package 的完整当前 SHA 更新为 `4c7e7320475e5c030c4221e30f408bb21b290de5a4c73fcd830f5efb4f0e4a14`，仅该路径的审查 scope 更新为当日，并在 provenance 登记第二条准确 live 脚本及增量；其余五项配对、原前驱字节和 SQL 校验保持。缺失、重复、改名、追加命令及未知字节仍拒绝，不能普遍忽略 scripts。
 
@@ -192,7 +208,7 @@ B仅修改manifest版本标签，TUI仅help/version；此工具即使通过也�
 
 原 a2b Terminal 另有独立240秒拒绝整例：当前公共 Runtime 生成真实0002和已完成原历史，经实际安装旧 CLI／旧 Store leaf 核 `store_incompatible`、诊断 `data_unavailable`、原历史拒绝，旧进程正常退出后核EX、原Core／配置bytes与inode、当前完整View／cursor不变；不恢复或复制数据库。
 
-上述新测试沿默认 isolated 每文件进程、进程内 concurrency=1 运行，可与其他隔离文件共享槽；构建输出、旧 clone、reader、安装和数据均位于自有临时根。Linux arm64 的历史 1b796 组合沿完整文件通过336条Bun断言，实际0／60.741秒；该结果只适用于当时锁输入与源码。当前固定 12628a616 的 Linux 兼容组合尚未运行，按用户顺序在重构完成后由 GitHub Actions 核对；原360秒整例和30秒命令期限保持。准确环境、候选、失败和执行归[本轮进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。release candidate现对macOS/Linux另调用整个跨代码文件，守卫拒绝错误平台、关闭、echo或过滤命令。原生平台CI仍待执行，Windows 安装源码与待验资格归上节。已发布旧样本、断电恢复、平台签名、生产sandbox/exporter、全部平台资格及完整T/E仍未由本机Terminal组合证明。
+历史跨代码测试曾沿默认 isolated 每文件进程、进程内 concurrency=1 运行，可与其他隔离文件共享槽；构建输出、旧 clone、reader、安装和数据均位于自有临时根。Linux arm64 的历史 1b796 组合沿完整文件通过336条Bun断言，实际0／60.741秒；该结果只适用于当时锁输入与源码。固定 12628a616 的 Linux 兼容组合未取得实测资格。原整例期限为 360 秒，命令期限为 30 秒。准确环境、候选、失败和执行归[本轮进度](../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-真实代码升级与冷回退)。release candidate现对macOS/Linux另调用整个跨代码文件，守卫拒绝错误平台、关闭、echo或过滤命令。原生平台CI仍待执行，Windows 安装源码与待验资格归上节。已发布旧样本、断电恢复、平台签名、生产sandbox/exporter、全部平台资格及完整T/E仍未由本机Terminal组合证明。
 
 ## Linux 当前引擎与安装维护链
 
@@ -208,9 +224,9 @@ Linux 分支的[源码外公共 Store reader](../../../tests/fixtures/unified-ag
 
 `release:build` 默认生成 `dist/unified-terminal`，供独立 CLI/TUI 使用。`release:build --product native` 构建桌面候选，显式 `--terminal` 可组合交付，默认布局和平台范围见 [Native 发行说明](../../desktop/docs/native-release.md#构建与安装)。`release:verify --source-commit <40位提交> --clean-source true` 核实际源提交及 clean 事实，参数在任何制品或 Profile I/O 前验证。正式发布要求源码干净。
 
-Terminal manifest 的 `sqlite` 固定 driver、linkage、实际 version/sourceId 与 engine manifest SHA。macOS builder 从明确 `--sqlite-library` 或有限构建依赖位置复制已审查库，验证实际引擎和仅系统动态依赖；安装运行只选择包内库。Linux/Windows 固定 Bun 实际 builtin 引擎，未知 sourceId 或未证明 WAL 修复拒绝构建资格，不按版本大小或“最新”放行。当前本机包内库为 SQLite 3.51.3；Node/Electron 私有库单独绑定。selection 缺失、损坏、篡改和第一 Database 后迟设置均拒绝；不存在资产的开发模式只提供 unqualified 诊断。
+Terminal manifest 的 `sqlite` 固定 driver、linkage、实际 version/sourceId 与 engine manifest SHA。新建 Electron Node 制品编译固定的 SQLite 3.53.4 动态库，实测 sourceId 后封存引擎清单。安装时校验实际文件和清单，Worker 独立验证同一选择。旧 Bun 3.51.3 动态库和各平台 builtin 记录仍由原候选清单核对。
 
-标准安装前门可显式登记完整 Native 闭包。双方 prefix 的 nonce/active/managed marker 与完整 manifest 必须一致；坏登记直接拒绝。升级/回滚仅更新自己仍拥有的登记，卸载仅以原 nonce 撤销，不删除另一安装后写入的登记。已有进程保持原候选与使用锁。源码/显式 candidate 不参与自动登记选择。操作与恢复限制见[Native owner](../../desktop/docs/native-release.md)。
+标准安装前门可显式登记完整 Native 闭包。双方当前候选均须使用 Electron Node，prefix 的 nonce、active、managed marker 与完整 manifest 必须一致。注册后的 `kite` 及其配套 Service 使用 Native 外层 Electron，独立模式使用自己的候选。升级/回滚仅更新自己仍拥有的登记，卸载仅以原 nonce 撤销，不删除另一安装后写入的登记。已有进程保持原候选与使用锁。源码/显式 candidate 不参与自动登记选择。 [Native 登记与恢复](../../desktop/docs/native-release.md#标准命令登记与卸载恢复)
 
 Native 明确回退时，仍由其 nonce 持有的既存 Terminal 必须在 Native active 发布前通过双 EX 内的完整预检；损坏拒绝且双方登记及原选择保持。修复后原独立前门继续可用，再明确回退更新选择。正常卸载目标和其他 Native 的登记仍按原归属处理，验证范围见同一 owner。
 

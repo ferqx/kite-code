@@ -453,6 +453,8 @@ test('online fixed as-of retains filtered-out selection and original ref while g
     await h.replace(2, 3);
     await until(() => h.opens.length === 4);
     await h.release(3);
+    await until(() => h.host.textContent?.includes('THOUGHT_GENERATION_2') === true);
+    expect(h.closes).toContainEqual({ generation: 2, readId: h.opens[3]!.readId });
     expect(h.host.textContent).toContain('THOUGHT_GENERATION_2');
     expect(h.host.textContent).not.toContain('BODY_GENERATION_2');
     expect(h.state()).toMatchObject({

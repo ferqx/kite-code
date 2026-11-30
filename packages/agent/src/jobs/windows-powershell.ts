@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
+import { dlopen, ptr } from '../platform/native-ffi';
 import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
@@ -47,7 +48,6 @@ export function powerShellLaunchIdentities(shell: InspectionShell): readonly Lau
 }
 
 export function windowsSystemDirectory() {
-  const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
   const kernel = dlopen('kernel32.dll', {
     GetSystemDirectoryW: { args: ['ptr', 'u32'], returns: 'u32' },
   });
@@ -112,7 +112,6 @@ export async function discoverWindowsPowerShell(): Promise<WindowsPowerShell> {
 }
 
 function powerShellDirectories(directory: string): string[] {
-  const { dlopen, ptr } = require('bun:ffi') as typeof import('bun:ffi');
   const advapi = dlopen(join(directory, 'advapi32.dll'), {
     RegGetValueW: { args: ['u64', 'ptr', 'ptr', 'u32', 'ptr', 'ptr', 'ptr'], returns: 'i32' },
     RegOpenKeyExW: { args: ['u64', 'ptr', 'u32', 'u32', 'ptr'], returns: 'i32' },

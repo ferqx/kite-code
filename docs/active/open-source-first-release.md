@@ -8,7 +8,7 @@
 
 相关：[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md)、[Agent Note 0069](../../.agents/notes/implemented/process/2026-08-04-first-release-terminal-scope.md)、[Agent Note 0093](../../.agents/notes/implemented/process/2026-08-09-opencode-go-release-provider-smoke.md)、`release/oss-first-release/task-status.json`、`.github/workflows/release-candidate.yml`。
 
-当前新发行入口与资格以[release control](release-control.md)、[V1.3](../plans/unified-agent-refactor-v1.md)及实际进度为准。下文旧 State/App Server/standalone 格式与 `release/oss-first-release/` 记录仅保留历史，不能用于新候选构建或放行；仍适用的安全/三平台/发布者认证约束没有撤销。面向使用者的 README 不重复发布门禁。
+当前发行入口和资格以[本轮发行范围](release-control.md#本轮发行范围)、[V1.3](../plans/unified-agent-refactor-v1.md)及实际进度为准。下文旧 State/App Server/standalone 格式与 `release/oss-first-release/` 记录仅保留历史，不能用于新候选构建或放行；仍适用的安全/三平台/发布者认证约束没有撤销。面向使用者的 README 不重复发布门禁。
 
 2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
@@ -30,10 +30,9 @@ Required workflow 的 `push` 精确覆盖 `main`、`compact`、`man` 与 `el-ref
 其中 `man` 的单父直接推送会失败，只接受通过 Pull Request 产生的合并提交；该守卫不扩展到 `el-refactor`。
 本地 pre-commit 守卫提供更早的反馈，远端分支保护仍是最终写入控制面；workflow 触发范围不修改远端分支保护。
 
-`G1` 只判断普通发布可用性：GitHub-hosted macOS、Ubuntu、Windows 原生构建、安装、启动和
-TUI/CLI smoke 通过；release notes 与已知限制和候选内容一致。
+`G1` 判断普通发布可用性。GitHub-hosted macOS、Ubuntu、Windows 各自核验 Electron Node 候选的原生构建、安装、启动和退出。release notes 记录所发候选和实际限制。TUI／CLI smoke 适用于含相应入口的候选，公开分发范围由本轮发行边界确定。 [本轮发行范围](release-control.md#本轮发行范围)
 
-任一测试失败或缺失三平台 run 时，结果保持未验证或 blocked，不得包装成成功。
+适用测试失败或缺失三平台 run 时，结果保持未验证或 blocked。
 
 以下拓扑与数据格式属于历史候选。项目采用未发布clean cutover。默认terminal fresh profile直接创建exact `kite-session.sqlite`；正式CLI/candidate不导入旧
 `kite.sqlite`，不提供Store 7/8 migration或启动期source cleanup。旧Store原样保留但不是fallback。
@@ -118,4 +117,4 @@ Release/Security 人员或 production evaluator authority。旧 fail-closed cont
 
 ## 新通用终端候选的独立资格
 
-V1.3 的 `release:terminal` 构建/归档/安装与原正式发布入口并存，已在 macOS 验证源码树外闭包、实际模型/Worker/TUI、升级固定旧实例、回滚和使用锁卸载。其清单为 unsigned integrity；Linux/Windows、生产 sandbox/exporter、签名、正式切换及完整交付资格继续独立验收，不继承本页历史 release 结果。命令与边界见[终端制品 owner](../../apps/cli/docs/terminal-release.md)。
+V1.3 继续用 Bun 构建、校验和测试候选。新安装的独立 Terminal 与 Native 使用候选内 Electron Node 运行 Service 和受支持的安装版命令。macOS arm64 已有源码树外的实际执行、安装、回退、退出和保数据卸载证据。新版 Linux／Windows 的原生资格、生产 sandbox/exporter 和正式分发仍按当前发布门禁分别核验。清单及归档摘要提供完整性校验，签名与发布者认证依所发平台和制品核验。 [终端制品 owner](../../apps/cli/docs/terminal-release.md) · [平台与完成约束](release-control.md#平台与完成约束)

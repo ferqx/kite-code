@@ -220,7 +220,9 @@ function fixture(mode: Mode, testDiagnostics = false) {
                         : mode === 'mixed'
                           ? 'files.write'
                           : 'files.read',
-                arguments: JSON.stringify({ path: 'MODEL_ARGS_SENTINEL' }),
+                arguments: JSON.stringify(
+                  webSearch ? { query: 'fixture' } : { path: 'MODEL_ARGS_SENTINEL' },
+                ),
               },
               ...(mode === 'mixed'
                 ? [
@@ -824,8 +826,13 @@ for (const mode of ['mail', 'mail-unverified', 'mail-failed', 'mail-unknown'] as
       await f.settlePresentation();
       expect(f.host.textContent).toContain(content);
       if (mode === 'mail') {
-        expect(f.host.querySelector('.tool-activity')).toBeNull();
-        expect(f.host.querySelector('.tool-detail')).toBeNull();
+        expect(f.host.querySelector('.tool-activity')?.textContent).toContain('发送');
+        await f.toggle();
+        expect(f.host.querySelector('.tool-detail')?.textContent).toBe('消息已提交');
+        expect(f.host.querySelectorAll('.conversation .message.assistant')).toHaveLength(1);
+        expect(f.host.querySelector('.conversation .message.assistant')?.textContent).toContain(
+          content,
+        );
       } else {
         expect(f.host.querySelector('.tool-activity')).not.toBeNull();
         await f.toggle();
@@ -1003,8 +1010,7 @@ for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search
           '.conversation-trace .tool-activity-summary',
         )!;
         expect(f.host.querySelector('.conversation-trace-trigger')).toBeNull();
-        expect(trigger.textContent).toContain('搜索了');
-        expect(trigger.textContent).toContain('fixture');
+        expect(trigger.textContent).toBe('搜索了网页');
         await act(async () => trigger.click());
       } else await f.toggle();
       await f.until(() => reads().length === 1);
@@ -1023,13 +1029,12 @@ for (const mode of ['web-search-missing', 'web-search-read-failure', 'web-search
         expect(body()?.textContent?.trim()).toBe('');
       }
       if (mode === 'web-search-trace') {
-        expect(f.host.querySelector('.conversation-trace .web-search-sources a')).not.toBeNull();
-        expect(
-          f.host.querySelector('.conversation-trace')!.textContent!.match(/搜索了/g),
-        ).toHaveLength(1);
-        expect(
-          f.host.querySelector('.conversation-trace')!.textContent!.match(/fixture/g),
-        ).toHaveLength(1);
+        const trace = f.host.querySelector('.conversation-trace')!;
+        expect(trace.querySelectorAll('.tool-activity-summary')).toHaveLength(1);
+        expect(trace.querySelector('.tool-detail-status')?.textContent).toBe('搜索了 fixture');
+        expect(trace.querySelector('.web-search-sources a')?.getAttribute('href')).toBe(
+          'https://example.test/source',
+        );
         expect(reads()[0]).toMatchObject({ executionId: 'execution', sessionId: 'root' });
       }
       expect(f.host.textContent).not.toContain(sentinel);
@@ -1332,7 +1337,7 @@ for (const mode of ['write-diff', 'edit-diff'] as const) {
         expect(f.host.querySelector('.conversation-trace > button')).toBeNull();
       }
       expect(f.host.querySelector('.tool-edit-heading .tool-label')?.textContent).toBe(
-        '已编辑的文件',
+        mode === 'edit-diff' ? '编辑了文件' : '已编辑的文件',
       );
       expect(f.host.querySelector('.tool-file-disclosure')?.getAttribute('aria-expanded')).toBe(
         'false',
@@ -1436,6 +1441,7 @@ test('Native rechecks file opening eligibility after returning to the session', 
       (button) => button.textContent === 'Original',
     )!;
     await act(async () => original.click());
+    await f.settlePresentation();
     for (let attempt = 0; attempt < 10; attempt++) {
       await f.flush();
       await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));

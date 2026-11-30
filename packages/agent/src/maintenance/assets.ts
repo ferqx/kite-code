@@ -1,14 +1,21 @@
-import { type Database, constants as sqlConstants } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, fstatSync, lstatSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { canonicalJson } from '../json';
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
+import { type Database, constants as sqlConstants } from '../storage/sqlite/driver';
 import { verifyCallerIntentsDocument } from './caller-intents';
 import { verifyDesktopAnswerRows } from './desktop-answers';
 import { verifyDesktopCallerRows } from './desktop-callers';
 import { verifyDesktopConfigurationRows } from './desktop-configurations';
 import { verifyDesktopMcpRows } from './desktop-mcp';
+import {
+  desktopPendingAttachmentSchema,
+  desktopPrivateIndexes,
+  verifyDesktopInputQueueRows,
+  verifyDesktopPendingAttachments,
+  verifyDesktopTurnReads,
+} from './desktop-private';
 import { verifyDesktopScheduleRows } from './desktop-schedules';
 import { verifyDesktopWorkspaceRows } from './desktop-workspaces';
 import {
@@ -33,7 +40,12 @@ import { verifyMcpSourceApprovalIntentsDocument } from './mcp-source-approval-in
 import { verifyMcpSourceMutationIntentsDocument } from './mcp-source-mutation-intents';
 import { createMaintenanceDatabase, openPrivateDatabase } from './sqlite';
 import { verifyTuiDocument } from './tui';
-import { type BackupManifest, type CapturedAsset, MaintenanceError } from './types';
+import {
+  type BackupManifest,
+  type CapturedAsset,
+  type DesktopPrivateVersion,
+  MaintenanceError,
+} from './types';
 
 const uiSchema = [
   [
@@ -137,6 +149,10 @@ function verifyRecoveryRows(db: Database) {
   }
 }
 const compact = (sql: string) => sql.replace(/\s/g, '').toLowerCase();
+const compactCurrentSql = (sql: string) =>
+  sql.replace(/'(?:''|[^'])*'|[^'\s]+|\s+/g, (token) =>
+    token.startsWith("'") ? token : token.trim().toLowerCase(),
+  );
 function present(path: string): boolean {
   try {
     lstatSync(path);
@@ -151,6 +167,25 @@ function uiFiles(path: string, signal?: AbortSignal) {
     present(path + suffix) ? fingerprint(path + suffix, signal) : null,
   );
 }
+function normalizeUiDatabase(path: string): void {
+  initializeDefaultSqliteEngine();
+  const normalize = createMaintenanceDatabase(
+    path,
+    sqlConstants.SQLITE_OPEN_READWRITE | sqlConstants.SQLITE_OPEN_NOFOLLOW,
+  );
+  try {
+    if (
+      normalize.query<{ journal_mode: string }, []>('PRAGMA journal_mode=DELETE').get()
+        ?.journal_mode !== 'delete'
+    )
+      throw new MaintenanceError('backup_ui_invalid');
+  } catch (error) {
+    preserveMaintenanceFailure(error);
+    throw error;
+  } finally {
+    normalize.close(true);
+  }
+}
 export function openUiDatabase(path: string): Database {
   privateDirectory(dirname(path));
   for (const suffix of ['-wal', '-shm'])
@@ -159,76 +194,80 @@ export function openUiDatabase(path: string): Database {
   const db = openPrivateDatabase(path);
   try {
     db.run('PRAGMA busy_timeout=100');
-    const actual = db
-      .query<{ name: string; sql: string }, []>(
-        "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
-      )
-      .all();
     const version = db
       .query<{ user_version: number }, []>('PRAGMA user_version')
       .get()?.user_version;
-    const schema =
-      version === 6 || version === 7 || version === 8 || version === 9 || version === 10
-        ? [
-            answerSchema,
-            callerSchema,
-            configurationSchema,
-            ...uiSchema,
-            fileRecoverySchema,
-            ...(version === 7 || version === 8 || version === 9 || version === 10
-              ? [mcpSchema]
-              : []),
-            routeSchema,
-            recoverySchema,
-            ...(version === 10
-              ? [
-                  [
-                    'scheduled_task_runs',
-                    'CREATE TABLE scheduled_task_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,occurrence_at INTEGER NOT NULL,state TEXT NOT NULL)',
-                  ],
-                  [
-                    'scheduled_tasks',
-                    'CREATE TABLE scheduled_tasks(id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-                  ],
-                ]
-              : []),
-            ...(version === 8 || version === 9 || version === 10
-              ? [
-                  [
-                    'workspace_removal_intents',
-                    'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
-                  ],
-                ]
-              : []),
-          ]
-        : version === 5
-          ? [answerSchema, callerSchema, ...uiSchema, fileRecoverySchema, recoverySchema]
-          : version === 4
-            ? [callerSchema, ...uiSchema, fileRecoverySchema, recoverySchema]
-            : version === 3
-              ? [callerSchema, ...uiSchema, recoverySchema]
-              : version === 2
-                ? [...uiSchema, recoverySchema]
-                : uiSchema;
     if (
       db.query<{ application_id: number }, []>('PRAGMA application_id').get()?.application_id !==
         1263888689 ||
-      (version !== 1 &&
-        version !== 2 &&
-        version !== 3 &&
-        version !== 4 &&
-        version !== 5 &&
-        version !== 6 &&
-        version !== 7 &&
-        version !== 8 &&
-        version !== 9 &&
-        version !== 10) ||
+      version === undefined ||
+      !Number.isInteger(version) ||
+      version < 1 ||
+      version > 13
+    )
+      throw new MaintenanceError('backup_ui_incompatible');
+    const actual = db
+      .query<{ name: string; sql: string }, []>(
+        version >= 11
+          ? "SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL OR name NOT GLOB 'sqlite_autoindex_*' ORDER BY name"
+          : "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all();
+    const schema: readonly (readonly [name: string, sql: string])[] = [
+      ...uiSchema,
+      ...(version >= 2 ? [recoverySchema] : []),
+      ...(version >= 3 ? [callerSchema] : []),
+      ...(version >= 4 ? [fileRecoverySchema] : []),
+      ...(version >= 5 ? [answerSchema] : []),
+      ...(version >= 6 ? [configurationSchema, routeSchema] : []),
+      ...(version >= 7 ? [mcpSchema] : []),
+      ...(version >= 8
+        ? [
+            [
+              'workspace_removal_intents',
+              'CREATE TABLE workspace_removal_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+            ] as const,
+          ]
+        : []),
+      ...(version >= 10
+        ? [
+            [
+              'scheduled_task_runs',
+              'CREATE TABLE scheduled_task_runs(id TEXT PRIMARY KEY,task_id TEXT NOT NULL,occurrence_at INTEGER NOT NULL,state TEXT NOT NULL)',
+            ] as const,
+            [
+              'scheduled_tasks',
+              'CREATE TABLE scheduled_tasks(id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+            ] as const,
+          ]
+        : []),
+      ...(version >= 11
+        ? [
+            [
+              'input_queue_intents',
+              'CREATE TABLE input_queue_intents(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+            ] as const,
+            ...desktopPrivateIndexes.filter(([name]) => actual.some((row) => row.name === name)),
+          ]
+        : []),
+      ...(version >= 12
+        ? [
+            [
+              'session_read_turns',
+              'CREATE TABLE session_read_turns(store_id TEXT NOT NULL,session_id TEXT NOT NULL,run_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(store_id,session_id))',
+            ] as const,
+          ]
+        : []),
+      ...(version >= 13 ? desktopPendingAttachmentSchema : []),
+    ].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    const normalizeSql = version >= 11 ? compactCurrentSql : compact;
+    if (
       actual.length !== schema.length ||
       actual.some(
         (row, i) =>
           row.name !== schema[i]![0] ||
           typeof row.sql !== 'string' ||
-          compact(row.sql) !== compact(schema[i]![1]),
+          normalizeSql(row.sql) !== normalizeSql(schema[i]![1]),
       )
     )
       throw new MaintenanceError('backup_ui_incompatible');
@@ -238,57 +277,17 @@ export function openUiDatabase(path: string): Database {
       db.query('SELECT * FROM pragma_foreign_key_check LIMIT 1').get()
     )
       throw new MaintenanceError('backup_ui_invalid');
-    if (
-      version === 2 ||
-      version === 3 ||
-      version === 4 ||
-      version === 5 ||
-      version === 6 ||
-      version === 7 ||
-      version === 8 ||
-      version === 9 ||
-      version === 10
-    )
-      verifyRecoveryRows(db);
-    if (
-      version === 3 ||
-      version === 4 ||
-      version === 5 ||
-      version === 6 ||
-      version === 7 ||
-      version === 8 ||
-      version === 9 ||
-      version === 10
-    )
-      verifyDesktopCallerRows(
-        db,
-        version === 6 || version === 7 || version === 8 || version === 9 || version === 10,
-        version === 9 || version === 10,
-      );
-    if (
-      version === 4 ||
-      version === 5 ||
-      version === 6 ||
-      version === 7 ||
-      version === 8 ||
-      version === 9 ||
-      version === 10
-    )
-      verifyDesktopFileRecoveryRows(db);
-    if (
-      version === 5 ||
-      version === 6 ||
-      version === 7 ||
-      version === 8 ||
-      version === 9 ||
-      version === 10
-    )
-      verifyDesktopAnswerRows(db);
-    if (version === 6 || version === 7 || version === 8 || version === 9 || version === 10)
-      verifyDesktopConfigurationRows(db);
-    if (version === 7 || version === 8 || version === 9 || version === 10) verifyDesktopMcpRows(db);
-    if (version === 8 || version === 9 || version === 10) verifyDesktopWorkspaceRows(db);
-    if (version === 10) verifyDesktopScheduleRows(db);
+    if (version >= 2) verifyRecoveryRows(db);
+    if (version >= 3) verifyDesktopCallerRows(db, version >= 6, version >= 9, version >= 11);
+    if (version >= 4) verifyDesktopFileRecoveryRows(db);
+    if (version >= 5) verifyDesktopAnswerRows(db);
+    if (version >= 6) verifyDesktopConfigurationRows(db);
+    if (version >= 7) verifyDesktopMcpRows(db);
+    if (version >= 8) verifyDesktopWorkspaceRows(db);
+    if (version >= 10) verifyDesktopScheduleRows(db);
+    if (version >= 11) verifyDesktopInputQueueRows(db);
+    if (version >= 12) verifyDesktopTurnReads(db);
+    if (version >= 13) verifyDesktopPendingAttachments(db);
     return db;
   } catch (error) {
     db.close(true);
@@ -419,37 +418,30 @@ export async function captureAssets(
       if (present(original + suffix)) closeSync(openPrivate(original + suffix));
     if (present(`${original}-journal`)) throw new MaintenanceError('backup_ui_journal_present');
     privateDirectory(dirname(destination), true);
-    await withPrivateDatabaseSnapshot(
+    const currentDesktop = await withPrivateDatabaseSnapshot(
       original,
       join(target, `.ui-source-${randomUUID()}`),
-      (databasePath) => {
+      async (databasePath) => {
         const db = openUiDatabase(databasePath);
+        let version: DesktopPrivateVersion;
         try {
-          db.query('VACUUM INTO ?').run(destination);
+          version = db
+            .query<{ user_version: DesktopPrivateVersion }, []>('PRAGMA user_version')
+            .get()!.user_version;
+          if (version <= 10) db.query('VACUUM INTO ?').run(destination);
         } finally {
           db.close(true);
         }
+        if (version <= 10) return false;
+        // Current Main reads its archive by rowid. Checkpoint only the private copy to preserve it.
+        normalizeUiDatabase(databasePath);
+        await copyAssetFile(databasePath, destination, signal);
+        return true;
       },
       signal,
     );
     chmodSync(destination, 0o600);
-    initializeDefaultSqliteEngine();
-    const normalize = createMaintenanceDatabase(
-      destination,
-      sqlConstants.SQLITE_OPEN_READWRITE | sqlConstants.SQLITE_OPEN_NOFOLLOW,
-    );
-    try {
-      if (
-        normalize.query<{ journal_mode: string }, []>('PRAGMA journal_mode=DELETE').get()
-          ?.journal_mode !== 'delete'
-      )
-        throw new MaintenanceError('backup_ui_invalid');
-    } catch (error) {
-      preserveMaintenanceFailure(error);
-      throw error;
-    } finally {
-      normalize.close(true);
-    }
+    if (!currentDesktop) normalizeUiDatabase(destination);
     const candidate = openUiDatabase(destination);
     candidate.close(true);
     if (canonicalJson(uiFiles(original, signal)) !== canonicalJson(before))
@@ -474,28 +466,22 @@ export async function captureAssets(
   const mcpApprovals = await capture('mcp-approvals.json', false);
   const mcpAuthBindings = await capture('mcp-auth-bindings.json', false);
   const rawMcp = mcpConfiguration.present || mcpApprovals.present || mcpAuthBindings.present;
-  let uiVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | undefined;
+  let uiVersion: DesktopPrivateVersion | undefined;
   if (desktopUi.present) {
     const db = openUiDatabase(join(target, desktopUi.path));
     try {
       uiVersion = db
-        .query<{ user_version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 }, []>('PRAGMA user_version')
+        .query<{ user_version: DesktopPrivateVersion }, []>('PRAGMA user_version')
         .get()!.user_version;
     } finally {
       db.close(true);
     }
   }
-  const currentAssets =
-    uiVersion === 6 ||
-    uiVersion === 7 ||
-    uiVersion === 8 ||
-    uiVersion === 9 ||
-    uiVersion === 10 ||
-    rawMcp;
+  const currentAssets = (uiVersion !== undefined && uiVersion >= 6) || rawMcp;
   return {
     configuration: await capture('config.jsonc', false),
     skillWorkflowConfiguration: await capture('skill-workflow.jsonc', false),
-    ...(rawMcp || uiVersion === 8 || uiVersion === 9 || uiVersion === 10
+    ...(rawMcp || (uiVersion !== undefined && uiVersion >= 8)
       ? { mcpConfiguration, mcpApprovals, mcpAuthBindings }
       : {}),
     desktopUi: {
@@ -615,7 +601,13 @@ export function verifyAssets(
       throw new MaintenanceError('backup_asset_mismatch');
   }
   if (assets.desktopUi.present) {
-    const db = openUiDatabase(join(directory, assets.desktopUi.path));
+    const path = join(directory, assets.desktopUi.path);
+    if (
+      (assets.desktopUi.format?.userVersion ?? 0) >= 11 &&
+      ['-wal', '-shm', '-journal'].some((suffix) => present(path + suffix))
+    )
+      throw new MaintenanceError('backup_unexpected_asset');
+    const db = openUiDatabase(path);
     try {
       if (
         db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version !==

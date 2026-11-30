@@ -1,23 +1,13 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { NativeState } from '../../../apps/desktop/src/native-bridge';
 import { selectNativeFixtureModel } from '../../../apps/desktop/test/native-model-selection.fixture';
+import { nativeRootPage } from '../../../apps/desktop/test/native-root-page.fixture';
+import { nativeServicePids } from './native-service-process';
 
-// Finite harness facade: the runtime remains the installed workspace Playwright, not a test implementation.
-interface Locator {
-  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
-  click(): Promise<void>;
-  fill(value: string): Promise<void>;
-  waitFor(): Promise<void>;
-}
-interface Page {
-  setDefaultTimeout(value: number): void;
-  getByRole(role: string, options: { name: string; exact?: boolean }): Locator;
-  getByText(text: string, options: { exact: boolean }): Locator;
-  evaluate<T>(fn: () => Promise<T>): Promise<T>;
-}
+type ElectronApplication = Parameters<typeof nativeRootPage>[0];
+type Page = Awaited<ReturnType<typeof nativeRootPage>>;
 // Poll the asynchronous IPC in the host: Playwright waitForFunction treats a
 // returned Promise as truthy before it resolves. Keep the original 10s boundary.
 async function selectedState(page: Page, matches: (state: NativeState) => boolean) {
@@ -31,27 +21,6 @@ async function selectedState(page: Page, matches: (state: NativeState) => boolea
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
-interface ElectronApp {
-  process(): import('node:child_process').ChildProcess;
-  firstWindow(): Promise<Page>;
-  evaluate<T>(
-    fn: (input: {
-      app: { quit(): void; commandLine: { hasSwitch(name: string): boolean } };
-      BrowserWindow: {
-        getAllWindows(): {
-          webContents: {
-            getLastWebPreferences(): {
-              sandbox?: boolean;
-              contextIsolation?: boolean;
-              nodeIntegration?: boolean;
-            };
-          };
-        }[];
-      };
-    }) => T,
-  ): Promise<T>;
-  close(): Promise<void>;
-}
 const { _electron } = createRequire(process.argv[6]!)('playwright') as {
   _electron: {
     launch(input: {
@@ -61,7 +30,7 @@ const { _electron } = createRequire(process.argv[6]!)('playwright') as {
       env: Record<string, string>;
       timeout: number;
       chromiumSandbox: boolean;
-    }): Promise<ElectronApp>;
+    }): Promise<ElectronApplication>;
   };
 };
 const [launcher, home, control, storeId] = process.argv.slice(2) as [
@@ -70,15 +39,34 @@ const [launcher, home, control, storeId] = process.argv.slice(2) as [
   string,
   string,
 ];
+const services = JSON.parse(process.argv[7]!) as { runtime: string; entry: string }[];
+
+function ownedServicePid(app: ElectronApplication, index: number): number {
+  const { runtime, entry } = services[index]!;
+  const children = nativeServicePids(app.process().pid!, runtime, entry);
+  assert.equal(children.length, 1);
+  return children[0]!;
+}
 const displayEnvironment: Record<string, string> =
   process.platform === 'linux'
     ? { DISPLAY: process.env.DISPLAY ?? '', XAUTHORITY: process.env.XAUTHORITY ?? '' }
     : {};
-const security = async (current: ElectronApp) => {
-  const actual = await current.evaluate(({ app, BrowserWindow }) => ({
+const security = async (current: ElectronApplication) => {
+  const actual = await current.evaluate(({ app, BaseWindow }) => ({
     sandboxDisabled: app.commandLine.hasSwitch('no-sandbox'),
-    windows: BrowserWindow.getAllWindows().map((window) => {
-      const options = window.webContents.getLastWebPreferences();
+    windows: BaseWindow.getAllWindows().map((window) => {
+      const view = (
+        window as import('../../../apps/desktop/electron/native-root-window').NativeRootWindow
+      ).webContents;
+      const options = (
+        view as typeof view & {
+          getLastWebPreferences(): {
+            sandbox: boolean;
+            contextIsolation: boolean;
+            nodeIntegration: boolean;
+          };
+        }
+      ).getLastWebPreferences();
       return {
         sandbox: options.sandbox,
         contextIsolation: options.contextIsolation,
@@ -151,7 +139,7 @@ try {
     chromiumSandbox: true,
   });
   diagnostic('first_launch_ready');
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   await security(app);
   page.setDefaultTimeout(10000);
   await page
@@ -166,26 +154,10 @@ try {
       !current.selection.viewLoading,
   );
   assert.equal((state as NativeState).selection?.storeId, storeId);
-  const processColumn = process.platform === 'linux' ? 'args=' : 'comm=';
-  const ps = String(execFileSync('/bin/ps', ['-axo', `pid=,ppid=,${processColumn}`]))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === app!.process().pid &&
-        (process.platform === 'linux' ? parts[2]! : parts.slice(2).join(' ')).endsWith(
-          '/terminal/runtime/bun',
-        ),
-    );
-  assert.equal(ps.length, 1);
-  childPid = Number(ps[0]![0]);
+  childPid = ownedServicePid(app, 0);
   assert.deepEqual(await query('locks'), { outer: true, inner: true });
   assert.equal((await query('uninstall')).blocked, true);
-  await selectNativeFixtureModel(
-    page as unknown as Parameters<typeof selectNativeFixtureModel>[0],
-    'fixed',
-  );
+  await selectNativeFixtureModel(page, 'fixed');
   await page.getByRole('textbox', { name: '当前会话私有草稿' }).fill('real installed Native task');
   await page.getByRole('button', { name: '发送明确的新轮次' }).click();
   await page.getByText('轮次：completed', { exact: true }).waitFor();
@@ -217,7 +189,7 @@ try {
   second
     .process()
     .once('close', (code, signal) => diagnostic('second_main_close', { code, signal }));
-  const cold = await second.firstWindow();
+  const cold = await nativeRootPage(second, 10000);
   await security(second);
   cold.setDefaultTimeout(10000);
   await cold
@@ -227,19 +199,7 @@ try {
   await cold.getByText('Native installed complete', { exact: true }).waitFor();
   assert.equal((await query('count')).providerCalls, 1);
   assert.equal((await query('uninstall')).blocked, true);
-  const secondChildren = String(execFileSync('/bin/ps', ['-axo', `pid=,ppid=,${processColumn}`]))
-    .trim()
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      (parts) =>
-        Number(parts[1]) === second.process().pid &&
-        (process.platform === 'linux' ? parts[2]! : parts.slice(2).join(' ')).endsWith(
-          '/terminal/runtime/bun',
-        ),
-    );
-  assert.equal(secondChildren.length, 1);
-  childPid = Number(secondChildren[0]![0]);
+  childPid = ownedServicePid(second, 1);
   process.kill(childPid, 'SIGSTOP');
   const exited = new Promise<void>((resolve) => second.process().once('exit', () => resolve()));
   second.process().kill('SIGKILL');

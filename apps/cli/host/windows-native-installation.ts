@@ -3,8 +3,11 @@ import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
 import {
+  windowsBootstrapSelector,
   windowsDesktopFrontdoorNames,
+  windowsNativeBootstrapNames,
   windowsNativeFrontdoorNames,
+  windowsNodeNativeVerifier,
 } from '../../../packages/agent/src/platform/windows-native-frontdoors';
 
 export { windowsNativeFrontdoorNames };
@@ -46,10 +49,10 @@ export function parseWindowsNativeInstallationMarker(
       value.bootstrap.files.length !== windowsNativeFrontdoorNames.length)
   )
     denied();
-  const names =
-    value.bootstrap.files.length === windowsDesktopFrontdoorNames.length
-      ? windowsDesktopFrontdoorNames
-      : windowsNativeFrontdoorNames;
+  const names = windowsNativeBootstrapNames(
+    value.bootstrap.files.length === windowsDesktopFrontdoorNames.length,
+    value.bootstrap.files.at(-1)?.name === windowsNodeNativeVerifier,
+  );
   const files = value.bootstrap.files.map((file, index) => {
     if (
       !closed(file, ['name', 'size', 'sha256']) ||
@@ -94,11 +97,19 @@ export function retainWindowsNativeFrontdoor(marker: WindowsNativeInstallationMa
     require('@kite-ai/agent/artifact-access') as typeof import('@kite-ai/agent/artifact-access');
   const bin = join(marker.root, 'bin');
   const names = marker.bootstrap.files.map((file) => file.name);
+  const electron = names.includes(windowsNodeNativeVerifier);
+  if (electron) names.push(windowsBootstrapSelector);
   const retained = retainWindowsCandidateFiles(bin, names);
   try {
     const verify = () => {
       retained.verify();
       if (readdirSync(bin).sort().join(',') !== names.sort().join(',')) denied();
+      if (
+        electron &&
+        readFileSync(join(bin, windowsBootstrapSelector), 'utf8') !==
+          `${marker.bootstrap.candidateId}\n`
+      )
+        denied();
       for (const file of marker.bootstrap.files) {
         const path = join(bin, file.name);
         const stat = lstatSync(path);

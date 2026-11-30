@@ -20,15 +20,30 @@ export function documentAsset(name: string) {
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
-export async function verifyDocumentHelper() {
-  const helper = documentAsset('kite-documents.js');
+async function verifyDocumentProgram(name: string, entry: string) {
+  const helper = documentAsset(entry);
   if (!helper) throw Error('documents_helper_unavailable');
   const [source, sha256] = await Promise.all([
     readFile(helper),
-    readFile(join(dirname(helper), 'kite-documents.sha256'), 'utf8'),
+    readFile(join(dirname(helper), `${name}.sha256`), 'utf8'),
   ]);
   if (digest(source) !== sha256.trimEnd()) throw Error('documents_helper_checksum_mismatch');
   return helper;
+}
+
+export function verifyDocumentHelper() {
+  return verifyDocumentProgram('kite-documents', 'kite-documents.js');
+}
+
+export async function verifyDocumentNodeLauncher() {
+  const [launcher] = await Promise.all([
+    verifyDocumentProgram(
+      'node-launcher',
+      process.platform === 'win32' ? 'node-launcher.exe' : 'node-launcher',
+    ),
+    verifyDocumentProgram('verify-sum', 'verify-sum.js'),
+  ]);
+  return launcher;
 }
 
 export async function readDocumentFont() {

@@ -3,13 +3,14 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Json } from '@kite-ai/agent/extensions';
+import { isRuntimeEntrypoint } from '@kite-ai/agent/platform-runtime';
 import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { startDevelopmentWeb } from '@kite-ai/service/development-web';
 import { launchPairedService } from '@kite-ai/service/paired';
-import { validateTrustedAssets } from '@kite-ai/web';
 import type { AssetManifest, TrustedAsset } from '@kite-ai/web/assets';
+import { validateTrustedAssets } from '../../apps/web/src/assets';
 
-const repositoryRoot = resolve(import.meta.dir, '../..');
+const repositoryRoot = resolve(import.meta.dirname, '../..');
 export interface DevelopmentWebSelection {
   readonly profile: ProfileSelection;
   readonly entrypoint: string;
@@ -37,7 +38,10 @@ export function selectDevelopmentWeb(
       throw new WebLaunchError('invalid_web_development_arguments');
     dataRoot = argv[1];
   }
-  const entrypoint = join(root, 'apps/service/dist/main.js');
+  const entrypoint = join(
+    root,
+    process.versions.bun ? 'apps/service/dist/main.js' : 'dist/node-development/node-service.js',
+  );
   let bytes: Uint8Array;
   try {
     const stat = lstatSync(entrypoint);
@@ -77,9 +81,9 @@ export async function launchDevelopmentWeb(input: {
   );
   await validateTrustedAssets(assets, structuredClone(input.manifest));
   const paired = await launchPairedService(selected);
-  let gateway: ReturnType<typeof startDevelopmentWeb>;
+  let gateway: Awaited<ReturnType<typeof startDevelopmentWeb>>;
   try {
-    gateway = startDevelopmentWeb({ admittedClient: paired.client, assets });
+    gateway = await startDevelopmentWeb({ admittedClient: paired.client, assets });
   } catch (error) {
     await paired.close();
     throw error;
@@ -148,7 +152,7 @@ export async function runDevelopmentWeb(
     process.stdin.pause();
   }
 }
-if (import.meta.main) {
+if (isRuntimeEntrypoint(import.meta.url)) {
   try {
     await runDevelopmentWeb();
   } catch (error) {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { _electron } from 'playwright';
 import type { NativeRequest, NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -32,7 +33,7 @@ let quitRequested = false;
 const quitReceipt = join(root!, 'ordinary-quit.json');
 const quitObservationReceipt = join(root!, 'ordinary-quit-observations.json');
 try {
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 10000);
   pageForDiagnostics = page;
   console.error('pages_stage', 'window');
   page.on('console', (message) => {
@@ -70,12 +71,43 @@ try {
     });
   });
   page.setDefaultTimeout(10000);
-  const request = (input: NativeRequest) =>
-    page.evaluate((text) => window.kiteNative!.request(JSON.parse(text)), JSON.stringify(input));
+  const request = async (input: NativeRequest) => {
+    const result = await page.evaluate(
+      async (text): Promise<{ data: unknown } | { error: string }> => {
+        try {
+          return { data: await window.kiteNative!.request(JSON.parse(text)) };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
+      },
+      JSON.stringify(input),
+    );
+    if ('error' in result) throw Error(result.error);
+    return result.data;
+  };
   const state = async () => (await request({ method: 'state', generation: 1 })) as NativeState;
-  await page.getByRole('button', { name: 's', exact: true }).click();
+  const select = async (id: 's' | 'other') => {
+    const previous = (await state()).selection?.viewSelection;
+    await selectNativeFixtureSession(page, id, id);
+    await page.waitForFunction(
+      async ({ id, previous }) => {
+        const result = (await window.kiteNative!.request({
+          method: 'state',
+          generation: 1,
+        })) as NativeState;
+        const selection = result.selection;
+        return (
+          selection?.session.id === id &&
+          selection.viewSelection !== previous &&
+          !selection.viewLoading
+        );
+      },
+      { id, previous },
+    );
+  };
+  await selectNativeFixtureSession(page, 's', 's');
   await app.evaluate(
-    ({ app, ipcMain, BrowserWindow }, input) => {
+    ({ app, ipcMain, webContents }, input) => {
       const { writeFileSync } = process.getBuiltinModule('node:fs') as typeof import('node:fs');
       const observations: {
         beforeQuit: boolean;
@@ -91,9 +123,11 @@ try {
         }
       };
       publish();
-      const window = BrowserWindow.getAllWindows()[0];
-      if (!window) throw Error('pages_original_window_missing');
-      window.webContents.on('console-message', (_event, ...args: unknown[]) => {
+      const renderer = webContents
+        .getAllWebContents()
+        .find((candidate) => candidate.getURL() === input.renderer);
+      if (!renderer) throw Error('pages_original_window_missing');
+      renderer.on('console-message', (_event, ...args: unknown[]) => {
         const first = args[0];
         const message =
           first && typeof first === 'object' ? Reflect.get(first, 'message') : args[1];
@@ -167,6 +201,7 @@ try {
     {
       channel: 'kite:native:request',
       entrypoint: join(root!, 'service.js'),
+      renderer: page.url(),
       receipt: quitReceipt,
       observationReceipt: quitObservationReceipt,
     },
@@ -181,42 +216,16 @@ try {
     return state && 'selection' in state && state.selection?.runs.some((run) => run.isActive);
   });
   console.error('pages_stage', 'run admitted');
-  let first: NativeState | undefined, tail: NativeState | undefined;
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    first = (await request({ method: 'select', generation: 1, sessionId: 's' })) as NativeState;
-    if (first.selection?.interactions.length === 20 && first.selection.interactionsAfterId) {
-      try {
-        tail = (await request({
-          method: 'interactions.next',
-          generation: 1,
-          viewGeneration: first.selection.viewGeneration,
-          afterId: first.selection.interactionsAfterId,
-        })) as NativeState;
-        if (
-          tail.selection?.interactions.length === 20 &&
-          tail.selection.interactionsAfterId === null
-        )
-          break;
-      } catch {}
-    }
-  }
-  assert.equal(first?.selection?.interactions.length, 20);
-  assert.equal(tail?.selection?.interactions.length, 20);
-  const firstIds = first!.selection!.interactions.map((c) => c.id);
-  assert.equal(
-    tail!.selection!.interactions.some((c) => firstIds.includes(c.id)),
-    false,
-  );
-  assert.equal(tail!.selection!.storeId, storeId);
-  console.error('pages_stage', '40 cards');
   await app.evaluate(
     `(()=>{const old=globalThis.fetch;globalThis.__pagesDirectoryReads=[];globalThis.fetch=async(input,init)=>{const r=new Request(input,init);if(new URL(r.url).pathname.endsWith('/interactions'))globalThis.__pagesDirectoryReads.push({after:new URL(r.url).searchParams.get('afterId'),at:Date.now()});return old(input,init);};})()`,
   );
-  // Exercise the renderer's actual next-page button after refreshing to its first window.
-  await request({ method: 'select', generation: 1, sessionId: 's' });
+  // Capture the first page, then let the actual renderer request and publish the replacement.
   await openSessionTools(page);
-  await page.getByRole('button', { name: '下一页待决请求（替换当前窗口）', exact: true }).waitFor();
+  const nextPage = page.getByRole('button', {
+    name: '下一页待决请求（替换当前窗口）',
+    exact: true,
+  });
+  await nextPage.waitFor();
   await page.waitForFunction(async () => {
     const state = await window.kiteNative!.request({ method: 'state', generation: 1 });
     if (
@@ -224,7 +233,10 @@ try {
       !('selection' in state) ||
       !state.selection ||
       state.selection.session.id !== 's' ||
-      state.selection.interactionsAfterId === null
+      state.selection.interactionsAfterId === null ||
+      state.selection.interactions.length !== 20 ||
+      state.selection.executions.filter((value) => value.definitionId === 'fixture.job').length !==
+        40
     )
       return false;
     const cache = window as unknown as { pagesStable?: { generation: number; at: number } };
@@ -234,20 +246,46 @@ try {
     }
     return performance.now() - cache.pagesStable.at >= 250;
   });
-  await page.getByRole('button', { name: '下一页待决请求（替换当前窗口）', exact: true }).click();
+  const first = await state();
+  assert.equal(first.selection?.interactions.length, 20);
+  const firstIds = first.selection!.interactions.map((card) => card.id);
+  const firstCursor = first.selection!.interactionsAfterId;
+  assert.ok(firstCursor);
+  await nextPage.click();
   const shownDeadline = Date.now() + 10000;
+  let retryAfter = Date.now() + 1000;
   let shown = await state();
   while (
     shown.selection?.interactionsAfterId !== null ||
+    shown.selection.interactions.length !== 20 ||
     shown.selection?.viewLoading ||
     shown.selection?.permissionUnavailable
   ) {
     if (Date.now() > shownDeadline) throw Error('actual_later_page_publish_timeout');
-    await new Promise((r) => setTimeout(r, 5));
+    const selection = shown.selection;
+    if (
+      Date.now() >= retryAfter &&
+      selection &&
+      selection.storeId === storeId &&
+      selection.session.id === 's' &&
+      selection.interactionsAfterId === firstCursor &&
+      !selection.viewLoading &&
+      (await nextPage.isVisible()) &&
+      (await nextPage.isEnabled())
+    ) {
+      // A concurrent refresh can retire this read before the renderer publishes it.
+      await nextPage.click();
+      retryAfter = Date.now() + 1000;
+    }
+    await page.waitForTimeout(20);
     shown = await state();
   }
+  assert.equal(shown.selection.storeId, storeId);
+  assert.equal(
+    shown.selection.interactions.some((card) => firstIds.includes(card.id)),
+    false,
+  );
   const original = shown.selection!.interactions[0]!;
-  assert.equal(firstIds.includes(original.id), false);
   console.error('pages_stage', 'renderer next');
   // Forward the actual original POST, then lose only its response. Saved answer identity survives selection changes.
   await app.evaluate(
@@ -270,7 +308,7 @@ try {
   assert.ok(saved);
   assert.equal(saved.phase, 'unknown');
   const commandId = saved.intent.commandId;
-  await request({ method: 'select', generation: 1, sessionId: 'other' });
+  await select('other');
   await request({ method: 'lookupInteraction', generation: 1, commandId });
   saved = (await state()).interactionSubmissions.find((s) => s.intent.commandId === commandId)!;
   assert.equal(saved.phase, 'accepted');
@@ -280,7 +318,7 @@ try {
   await app.evaluate('globalThis.fetch=globalThis.__pagesFetch');
   // Closing and switching abort only a pending page query, including a late response.
   for (const change of ['close', 'switch'] as const) {
-    await request({ method: 'select', generation: 1, sessionId: 's' });
+    await select('s');
     const enteredDeadline = Date.now() + 10000;
     let prepared: { key: string; at: number } | undefined;
     while (true) {
@@ -379,7 +417,7 @@ try {
         generation: 1,
         viewGeneration: current.selection!.viewGeneration,
       });
-    else await request({ method: 'select', generation: 1, sessionId: 'other' });
+    else await select('other');
     assert.equal(await app.evaluate('globalThis.__pagesReadAborted'), true);
     await app.evaluate('globalThis.__pagesRelease();globalThis.fetch=globalThis.__pagesFetch');
     const result = await pending;
@@ -392,56 +430,74 @@ try {
     );
   }
   // Finish the remaining original cards through the closed Native bridge, retaining the original Run.
-  const originalRun = first!.selection!.runs[0]!.id;
-  for (let count = 0; count < 39; count++) {
-    const current = (await request({
-      method: 'select',
-      generation: 1,
-      sessionId: 's',
-    })) as NativeState;
-    const card = current.selection!.interactions[0]!;
-    assert.ok(card);
-    await request({
-      method: 'interaction.answer',
-      generation: 1,
-      interactionId: card.id,
-      revision: card.revision,
-      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
-    });
+  const originalRun = first.selection!.runs[0]!.id;
+  await select('s');
+  const answered = new Set([original.id]);
+  const drainDeadline = Date.now() + 10000;
+  while (answered.size < 40) {
+    if (Date.now() >= drainDeadline) throw Error('original_jobs_pending_answers_timeout');
+    const current = await state();
+    const selection = current.selection;
+    if (selection?.session.id !== 's' || selection.storeId !== storeId)
+      throw Error('interaction_pages_answer_scope_changed');
+    const card = selection.interactions.find((card) => !answered.has(card.id));
+    if (selection.viewLoading || selection.permissionUnavailable || !card) {
+      await page.waitForTimeout(20);
+      continue;
+    }
+    try {
+      await request({
+        method: 'interaction.answer',
+        generation: 1,
+        interactionId: card.id,
+        revision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+      });
+      answered.add(card.id);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !['native_selection_changed', 'interaction_observation_changed'].includes(error.message) ||
+        (await state()).interactionSubmissions.some((row) => row.interaction.id === card.id)
+      )
+        throw error;
+      // These guards rejected the observation before any answer intent was admitted.
+      await page.waitForTimeout(20);
+    }
   }
-  await page.waitForFunction(async (id) => {
-    const s = await window.kiteNative!.request({ method: 'select', generation: 1, sessionId: 's' });
-    return (
-      s &&
-      'selection' in s &&
-      s.selection?.runs.some((r) => r.id === id && r.status === 'completed')
-    );
-  }, originalRun);
+  let terminal: NonNullable<NativeState['selection']> | undefined;
+  const terminalDeadline = Date.now() + 10000;
+  while (Date.now() < terminalDeadline) {
+    const current = await state();
+    const selection = current.selection;
+    if (
+      current.generation === 1 &&
+      selection &&
+      selection.storeId === storeId &&
+      selection.session.workspaceId === 'w' &&
+      selection.session.id === 's' &&
+      !selection.viewLoading &&
+      !selection.permissionUnavailable
+    ) {
+      const run = selection.runs.find((value) => value.id === originalRun);
+      const jobs = selection.executions.filter((value) => value.definitionId === 'fixture.job');
+      if (
+        run?.status === 'completed' &&
+        jobs.length === 40 &&
+        jobs.every((value) => value.status === 'succeeded')
+      ) {
+        terminal = selection;
+        break;
+      }
+    }
+    await page.waitForTimeout(20);
+  }
+  assert.ok(terminal, 'same fresh original Run and all 40 Jobs reached terminal status');
   const effectDeadline = Date.now() + 10000;
   while (readFileSync(join(root!, 'ledger'), 'utf8').trim().split('\n').length !== 40) {
     if (Date.now() > effectDeadline) throw Error('original_jobs_effect_timeout');
     await new Promise((r) => setTimeout(r, 5));
   }
-  const finalState = (await request({
-    method: 'select',
-    generation: 1,
-    sessionId: 's',
-  })) as NativeState;
-  assert.equal(
-    finalState.selection!.runs.find((run) => run.id === originalRun)!.status,
-    'completed',
-  );
-  assert.equal(
-    finalState.selection!.executions.filter((execution) => execution.definitionId === 'fixture.job')
-      .length,
-    40,
-  );
-  assert.equal(
-    finalState
-      .selection!.executions.filter((execution) => execution.definitionId === 'fixture.job')
-      .every((execution) => execution.status === 'succeeded'),
-    true,
-  );
   assert.equal(readFileSync(join(root!, 'ledger'), 'utf8').trim().split('\n').length, 40);
   assert.equal(await app.evaluate('globalThis.__pagesCancels'), 0);
   console.log(

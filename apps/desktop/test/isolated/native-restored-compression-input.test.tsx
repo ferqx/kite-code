@@ -1,16 +1,18 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type ContextCompressor, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
+import { createConfigurationSnapshot } from '@kite-ai/agent/config';
 import { createProfileBackup, restoreProfileBackup } from '@kite-ai/agent/maintenance';
 import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
 import { canonicalModelBody, createClient, type ModelInputSnapshot } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
+import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { NativeCaller } from '../../electron/native-caller';
@@ -23,6 +25,7 @@ import type {
   NativeRequest,
 } from '../../src/native-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
+import { memoryPrivateData } from '../private-data.fixture';
 
 const bootstrap = new JSDOM('<div></div>', { pretendToBeVisual: true });
 const originals = {
@@ -54,7 +57,22 @@ test('restored compression opens the exact sensitive original input through the 
   const rootPath = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-restored-compression-')));
   const selected = { dataRoot: join(rootPath, 'data'), profile: 'new' };
   const originalStore = await openSqliteStore(selected);
+  const privateData = memoryPrivateData();
   const originalStoreId = (await originalStore.getMetadata()).storeId;
+  const fixedModel = {
+    id: 'fixed',
+    model: 'fixed',
+    provider: 'compatible' as const,
+    baseURL: 'http://127.0.0.1/v1',
+    protocol: 'chat-completions' as const,
+  };
+  const fixedConfiguration = { modelId: fixedModel.id, models: [fixedModel] };
+  const userConfigurationPath = join(rootPath, 'config.jsonc');
+  writeFileSync(userConfigurationPath, JSON.stringify(fixedConfiguration));
+  const configuration = createDefaultProcessConfiguration({
+    profile: resolveProfile(selected),
+    userConfigurationPath,
+  });
   const profile = {
     dataRoot: realpathSync(selected.dataRoot),
     name: selected.profile,
@@ -97,6 +115,13 @@ test('restored compression opens the exact sensitive original input through the 
     store: originalStore,
     artifacts: createArtifactStore({ profile: selected, store: originalStore }),
     model: originalModel,
+    async resolveRunConfiguration() {
+      return {
+        ...runtimeOptions,
+        model: originalModel,
+        snapshot: JSON.parse(JSON.stringify(createConfigurationSnapshot(fixedConfiguration))),
+      };
+    },
   });
   let service: Awaited<ReturnType<typeof startService>> | undefined;
   let client: ReturnType<typeof createClient> | undefined;
@@ -114,7 +139,13 @@ test('restored compression opens the exact sensitive original input through the 
   const requests: { method: string; pathname: string }[] = [];
   const reconciliations: { request: unknown; response: unknown }[] = [];
   const connect = async (currentRuntime: ReturnType<typeof createRuntime>, buildId: string) => {
-    service = await startService({ runtime: currentRuntime, profile, buildId, subjectId: 'owner' });
+    service = await startService({
+      runtime: currentRuntime,
+      profile,
+      buildId,
+      subjectId: 'owner',
+      configurationManagement: configuration.configurationManagement!(currentRuntime),
+    });
     client = createClient({
       endpoint: service.endpoint,
       token: service.bootstrap.token,
@@ -157,9 +188,13 @@ test('restored compression opens the exact sensitive original input through the 
     let holdNext = false;
     let held: NativeModelInputOpen | undefined;
     let holding = false;
-    const native = new NativeCaller(current, (event) => {
-      for (const listener of listeners) listener(event);
-    });
+    const native = new NativeCaller(
+      current,
+      (event) => {
+        for (const listener of listeners) listener(event);
+      },
+      privateData,
+    );
     caller = native;
     const bridge: NativeBridge = {
       watch(listener) {
@@ -249,9 +284,8 @@ test('restored compression opens the exact sensitive original input through the 
             )
         );
       });
-      // The admitted read-only Main has no Node private UI database. A failed
-      // draft read keeps its recovery path without adding a diagnostic-only toast.
-      expect(host.ownerDocument.querySelector('.native-toast-card') === null).toBe(true);
+      // Main completed the ordinary private draft read before opening the original input.
+      expect(host.ownerDocument.querySelector('.native-toast-card')?.textContent).toBeUndefined();
     };
     await act(async () => rendered!.render(<NativeDesktop testDiagnostics />));
     await select('Original compression');
@@ -510,6 +544,7 @@ test('restored compression opens the exact sensitive original input through the 
   } finally {
     releaseHeld?.();
     await close();
+    privateData.close();
     globalThis.fetch = originalFetch;
     Object.assign(globalThis, prior);
     rmSync(rootPath, { recursive: true, force: true });

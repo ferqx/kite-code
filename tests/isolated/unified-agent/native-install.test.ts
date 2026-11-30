@@ -3,7 +3,9 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
+import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { windowsInstallationCoordination } from '../../../packages/agent/src/platform/windows-installation-coordination';
+import { windowsNodeNativeVerifier } from '../../../packages/agent/src/platform/windows-native-frontdoors';
 import { packNativeBundle } from '../../../scripts/release/native-archive';
 import {
   installNativeBundle,
@@ -11,7 +13,6 @@ import {
   uninstallNativeBundle,
 } from '../../../scripts/release/native-install';
 import { installWindowsNativeBundle } from '../../../scripts/release/windows-native-install';
-import { windowsTerminalVerifierPath } from '../../../scripts/release/windows-verifier-assets';
 import { finiteNativeFixture } from '../../fixtures/unified-agent/native-artifact-fixture';
 import {
   directoryAlias,
@@ -24,21 +25,52 @@ import {
 
 // Real filesystem fixtures; this does not change product qualification deadlines.
 setDefaultTimeout(30_000);
+const candidate = (parent: string, name?: string) =>
+  finiteNativeFixture(parent, name, 'legacy', true);
+
+test('Native refuses a legacy runtime before publishing an install or rollback', () => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-runtime-')));
+  try {
+    const legacy = finiteNativeFixture(parent, 'old');
+    const old = verifyNativeRuntimeBundle(legacy);
+    const prefix = join(parent, 'installed');
+    expect(() => installNativeBundle({ bundleRoot: legacy, prefix })).toThrow(
+      'electron_node_runtime_required',
+    );
+    expect(existsSync(prefix)).toBe(false);
+    const current = installNativeBundle({ bundleRoot: candidate(parent), prefix });
+    renameSync(legacy, join(prefix, 'releases', old.digest));
+    const active = join(prefix, 'active');
+    const before = `${current.candidateId}\n${old.digest}\n`;
+    writeFileSync(active, before);
+    expect(() => rollbackNativeBundle(prefix)).toThrow('electron_node_runtime_required');
+    expect(readFileSync(active, 'utf8')).toBe(before);
+    uninstallNativeBundle(prefix);
+    expect(existsSync(prefix)).toBe(false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
 
 test('finite Native managed install preserves lock0600 and closed launcher, rollback is pointer-only; holder is only a lock proof', () => {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-')));
   try {
-    const root = finiteNativeFixture(parent),
+    const root = candidate(parent),
       prefix = join(parent, 'installed'),
       installed = installNativeBundle({ bundleRoot: root, prefix });
     expect(installed.previousCandidateId).toBeNull();
     expect(readFileSync(join(prefix, 'active'), 'utf8')).toBe(`${installed.candidateId}\n\n`);
     if (process.platform === 'win32') {
-      for (const name of ['kite.exe', 'kite-tui.exe', 'kite-desktop.exe', 'native-verifier.exe']) {
+      for (const name of [
+        'kite.exe',
+        'kite-tui.exe',
+        'kite-desktop.exe',
+        windowsNodeNativeVerifier,
+      ]) {
         expect(readFileSync(join(prefix, 'bin', name))).toEqual(
           readFileSync(join(root, 'app', name)),
         );
-        expectReleaseMode(join(prefix, 'bin', name), 0o755);
+        expectReleaseMode(join(prefix, 'bin', name), name.endsWith('.exe') ? 0o755 : 0o644);
       }
     } else
       expect(readFileSync(join(prefix, 'bin/kite-desktop'), 'utf8')).toContain(
@@ -74,41 +106,30 @@ test('finite Native managed install preserves lock0600 and closed launcher, roll
   }
 });
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
-  'Native installs the shared verifier from Terminal and preserves either bootstrap across selection changes',
+  'Native keeps the first installed Electron verifier through selection changes',
   async () => {
     const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-shared-verifier-')));
     try {
-      const shared = finiteNativeFixture(parent, 'shared', 'shared');
-      const legacy = finiteNativeFixture(parent, 'legacy');
-      const invalid = finiteNativeFixture(parent, 'invalid', 'bad-checksum');
-      const rejected = join(parent, 'rejected');
-      expect(() => installNativeBundle({ bundleRoot: invalid, prefix: rejected })).toThrow(
-        'windows_shared_verifier_invalid',
-      );
-      expect(existsSync(join(rejected, 'active'))).toBe(false);
-      for (const [first, second, verifierPath] of [
-        [shared, legacy, `terminal/${windowsTerminalVerifierPath}`],
-        [legacy, shared, 'app/native-verifier.exe'],
-      ] as const) {
-        const prefix = `${first}-installed`;
-        const initial = installNativeBundle({ bundleRoot: first, prefix });
-        const helper = join(prefix, 'bin/native-verifier.exe');
-        const original = readFileSync(join(first, verifierPath));
-        const marker = join(prefix, '.kite-native-install.json');
-        const originalMarker = readFileSync(marker);
-        expect(readFileSync(helper)).toEqual(original);
-        expectReleaseMode(helper, 0o755);
-        const archivePath = join(parent, second === shared ? 'shared.tar.zst' : 'legacy.tar.zst');
-        const archive = await packNativeBundle({ bundleRoot: second, archivePath });
-        const updated = installWindowsNativeBundle({ archivePath, sha256: archive.sha256, prefix });
-        expect(updated.previousCandidateId).toBe(initial.candidateId);
-        expect(readFileSync(helper)).toEqual(original);
-        expect(readFileSync(marker)).toEqual(originalMarker);
-        expect(rollbackNativeBundle(prefix).candidateId).toBe(initial.candidateId);
-        expect(readFileSync(helper)).toEqual(original);
-        expect(readFileSync(marker)).toEqual(originalMarker);
-        uninstallNativeBundle(prefix);
-      }
+      const first = candidate(parent, 'first');
+      const second = candidate(parent, 'second');
+      const prefix = join(parent, 'installed');
+      const initial = installNativeBundle({ bundleRoot: first, prefix });
+      const helper = join(prefix, 'bin', windowsNodeNativeVerifier);
+      const original = readFileSync(join(first, 'app', windowsNodeNativeVerifier));
+      const marker = join(prefix, '.kite-native-install.json');
+      const originalMarker = readFileSync(marker);
+      expect(readFileSync(helper)).toEqual(original);
+      expectReleaseMode(helper, 0o644);
+      const archivePath = join(parent, 'second.tar.zst');
+      const archive = await packNativeBundle({ bundleRoot: second, archivePath });
+      const updated = installWindowsNativeBundle({ archivePath, sha256: archive.sha256, prefix });
+      expect(updated.previousCandidateId).toBe(initial.candidateId);
+      expect(readFileSync(helper)).toEqual(original);
+      expect(readFileSync(marker)).toEqual(originalMarker);
+      expect(rollbackNativeBundle(prefix).candidateId).toBe(initial.candidateId);
+      expect(readFileSync(helper)).toEqual(original);
+      expect(readFileSync(marker)).toEqual(originalMarker);
+      uninstallNativeBundle(prefix);
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }
@@ -117,7 +138,7 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
 test('Native uninstall rejects a live inner holder before reading corrupted candidate content and releases its outer lease', () => {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-busy-')));
   try {
-    const source = finiteNativeFixture(parent),
+    const source = candidate(parent),
       prefix = join(parent, 'installed'),
       installed = installNativeBundle({ bundleRoot: source, prefix }),
       manifest = join(installed.releaseRoot, 'native-manifest.json'),
@@ -152,7 +173,7 @@ test('Native uninstall rejects candidate and inner directory aliases before taki
   for (const nested of [false, true]) {
     const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-alias-')));
     try {
-      const source = finiteNativeFixture(parent),
+      const source = candidate(parent),
         prefix = join(parent, 'installed'),
         installed = installNativeBundle({ bundleRoot: source, prefix }),
         path = nested ? join(installed.releaseRoot, 'terminal') : installed.releaseRoot,
@@ -191,7 +212,7 @@ test('finite Native install refuses unknown files, badactive/marker, lock aliase
   for (const mutate of mutations) {
     const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-bad-')));
     try {
-      const source = finiteNativeFixture(parent),
+      const source = candidate(parent),
         prefix = join(parent, 'installed'),
         original = installNativeBundle({ bundleRoot: source, prefix });
       mutate(prefix);
@@ -204,7 +225,7 @@ test('finite Native install refuses unknown files, badactive/marker, lock aliase
   }
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-install-user-')));
   try {
-    const source = finiteNativeFixture(parent),
+    const source = candidate(parent),
       prefix = join(parent, 'user');
     mkdirSync(prefix);
     writeFileSync(join(prefix, 'user-file'), 'keep');
@@ -226,7 +247,7 @@ test('finite Native install refuses unknown files, badactive/marker, lock aliase
 test('Native install marker rejects invalid UTF8 even when replacement text would equal the owned Unicode root', () => {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-marker-')));
   try {
-    const source = finiteNativeFixture(parent),
+    const source = candidate(parent),
       prefix = join(parent, 'owned-�'),
       installed = installNativeBundle({ bundleRoot: source, prefix }),
       path = join(prefix, '.kite-native-install.json'),

@@ -1,9 +1,10 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 import { nativeRootPage } from './native-root-page.fixture';
@@ -34,10 +35,11 @@ const isObservation = (row: Physical) =>
   row.method === 'GET' ||
   (row.method === 'POST' &&
     /^\/v1\/sessions\/(original-root|newer-root)\/reconcile$/.test(row.path));
-const [candidate, home, originalStoreId, control] = process.argv.slice(2) as string[];
-const { unicode } = JSON.parse(readFileSync(join(home!, 'original-background.json'), 'utf8')) as {
-  unicode: string;
-};
+const [candidate, home, originalStoreId, control, serviceRuntime, serviceEntry] =
+  process.argv.slice(2) as string[];
+const { unicode, stopPrompt, stopCallId } = JSON.parse(
+  readFileSync(join(home!, 'original-background.json'), 'utf8'),
+) as { unicode: string; stopPrompt: string; stopCallId: string };
 const started = Date.now(),
   pids: number[] = [];
 const stage = (name: string, facts = {}) => {
@@ -63,22 +65,15 @@ async function launch(removalPending = false) {
   const page = await nativeRootPage(app, 15000);
   stage('root_renderer', { url: page.url(), windows: app.windows().map((window) => window.url()) });
   page.setDefaultTimeout(15000);
-  if (removalPending) await page.getByRole('button', { name: '查看结果', exact: true }).waitFor();
+  if (removalPending)
+    await page.getByRole('button', { name: '查询项目移除结果', exact: true }).waitFor();
   else {
     await page.getByRole('button', { name: 'Original Background', exact: true }).waitFor();
     await openSessionTools(page);
   }
-  childPid = Number(
-    String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']))
-      .trim()
-      .split('\n')
-      .map((row) => row.trim().split(/\s+/))
-      .find(
-        (row) =>
-          Number(row[1]) === app!.process().pid &&
-          row.slice(2).join(' ') === join(candidate!, 'terminal/runtime/bun'),
-      )?.[0],
-  );
+  const children = nativeServicePids(app.process().pid!, serviceRuntime!, serviceEntry!);
+  assert.equal(children.length, 1);
+  childPid = children[0]!;
   assert.ok(childPid);
   pids.push(childPid);
   await page.context().tracing.start({ screenshots: true, snapshots: true });
@@ -258,17 +253,54 @@ try {
     settled.selection!.runs.find((row) => row.id === originalRun.id)!.status,
     'completed',
   );
-  const stopId = tasks.find((row) =>
-    originalState.selection!.executions.some(
-      (tool) =>
-        tool.id === row.parentExecutionId &&
-        typeof tool.toolInput === 'object' &&
-        tool.toolInput !== null &&
-        !Array.isArray(tool.toolInput) &&
-        tool.toolInput.prompt === 'STOP_CHILD',
-    ),
-  )!.id;
-  const detachedId = tasks.find((row) => row.id !== completed.id && row.id !== stopId)!.id;
+  const spawnStore = new DatabaseSync(join(home!, '.kite-code/unified-agent/default/core.db'), {
+    readOnly: true,
+  });
+  const originalChildren = new Map<string, string>();
+  let stopTarget: string | undefined;
+  try {
+    const originalSpawn = spawnStore.prepare(
+      "SELECT intent_json,result_json,call_id FROM execution WHERE id=? AND session_id='original-root' AND origin_store_id=? AND adapter_id='task.spawn' AND state='succeeded'",
+    );
+    for (const child of tasks) {
+      const saved = originalSpawn.get(child.parentExecutionId!, originalStoreId!)!;
+      const input = JSON.parse(String(saved.intent_json)) as { prompt: string; taskName: string };
+      assert.equal(input.taskName, input.prompt);
+      const spawnIndex = ['UNICODE_CHILD', 'STOP_CHILD', 'DETACHED_CHILD'].indexOf(input.prompt);
+      assert.ok(spawnIndex >= 0);
+      assert.equal(saved.call_id, `original-${spawnIndex}`);
+      originalChildren.set(input.prompt, child.id);
+      if (input.prompt === 'STOP_CHILD') {
+        const details = JSON.parse(String(saved.result_json)).details;
+        assert.equal(details.accepted, true);
+        assert.equal(details.agent_id, child.childSessionId);
+        assert.match(details.target, /^a[1-9][0-9]*$/);
+        stopTarget = details.target;
+      }
+    }
+  } finally {
+    spawnStore.close();
+  }
+  assert.equal(originalChildren.size, 3);
+  assert.equal(originalChildren.get('UNICODE_CHILD'), completed.id);
+  const stopId = originalChildren.get('STOP_CHILD');
+  const detachedId = originalChildren.get('DETACHED_CHILD');
+  assert.ok(stopId && detachedId && stopTarget);
+  const stopChild = tasks.find((row) => row.id === stopId)!;
+  const originalStopExecutions = (commandId: string) => {
+    const db = new DatabaseSync(join(home!, '.kite-code/unified-agent/default/core.db'), {
+      readOnly: true,
+    });
+    try {
+      return db
+        .prepare(
+          'SELECT id,session_id,run_id,origin_store_id,origin_command_id,adapter_id,state,intent_json,result_json FROM execution WHERE call_id=? AND origin_command_id=? ORDER BY id',
+        )
+        .all(stopCallId, commandId);
+    } finally {
+      db.close();
+    }
+  };
   await until(
     state,
     (value) =>
@@ -380,9 +412,13 @@ try {
   assert.equal(await log(completed.id).locator('pre').count(), 0);
   await fullLog(completed.id);
   await overview().getByRole('button', { name: '刷新后台总览', exact: true }).click();
-  await card(stopId)
-    .getByRole('button', { name: `停止后台执行 · ${stopId}`, exact: true })
-    .waitFor();
+  await card(stopId).waitFor();
+  assert.equal(
+    await card(stopId)
+      .getByRole('button', { name: /^停止后台执行/ })
+      .count(),
+    0,
+  );
   assert.equal(
     (await count()).count,
     beforeReadonly,
@@ -394,37 +430,54 @@ try {
     'overview, full log, close and refresh add no business mutations',
   );
   const beforeStop = readonlyPhysical.length;
-  await card(stopId)
-    .getByRole('button', { name: `停止后台执行 · ${stopId}`, exact: true })
-    .click();
-  await overview()
-    .getByText(`停止请求已受理：${stopId}；实际执行和清理仍以随后状态为准。`, { exact: true })
-    .waitFor();
+  await overview().getByRole('button', { name: '关闭后台总览', exact: true }).click();
+  await select('Original Background', 'original-root');
+  await send(stopPrompt);
+  await page.getByText('ORIGINAL_STOP_DONE', { exact: true }).waitFor();
+  const stopPhysical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
+  const stops = stopPhysical.slice(beforeStop).filter((row) => !isObservation(row));
+  assert.equal(stops.length, 1, 'one original parent input for the requested stop');
+  assert.equal(stops[0]!.method, 'POST');
+  assert.equal(stops[0]!.path, '/v1/sessions/original-root/commands');
+  const stopBody = JSON.parse(stops[0]!.body!);
+  assert.equal(stopBody.content, stopPrompt);
+  assert.equal(stopBody.expectedStoreId, storeId);
+  const stopExecutions = originalStopExecutions(stopBody.commandId);
+  assert.equal(stopExecutions.length, 1);
+  const stopExecution = stopExecutions[0]!;
+  assert.equal(stopExecution.session_id, 'original-root');
+  assert.equal(stopExecution.origin_store_id, originalStoreId);
+  assert.equal(stopExecution.adapter_id, 'task.interrupt');
+  assert.equal(stopExecution.state, 'succeeded');
+  assert.equal(JSON.parse(String(stopExecution.intent_json)).agentId, stopTarget);
+  const result = JSON.parse(String(stopExecution.result_json)).details;
+  assert.equal(result.accepted, true);
+  assert.equal(result.agent_id, stopChild.childSessionId);
+  assert.equal(result.outcome, 'cancel_requested');
+  const stopJournal = (await state()).callerSubmissions!.filter(
+    (row) => row.request.commandId === stopBody.commandId,
+  );
+  assert.equal(stopJournal.length, 1, 'original stop instruction journal retained');
+  assert.equal(stopJournal[0]!.scope.sessionId, 'original-root');
+  assert.equal(stopJournal[0]!.scope.storeId, storeId);
+  await openSessionTools(page);
+  await overview().getByRole('button', { name: '打开后台总览', exact: true }).click();
   await until(
     async () => card(stopId).innerText(),
-    (value) => /停止已请求/.test(value),
-    'original stop observed',
+    (value) => /· cancelled/.test(value),
+    'original requested child cancelled',
   );
   assert.match(await card(detachedId).innerText(), /· running/);
   assert.doesNotMatch(await card(detachedId).innerText(), /停止已请求/);
   assert.match(await card(newerTask.id).innerText(), /· running/);
   assert.doesNotMatch(await card(newerTask.id).innerText(), /停止已请求/);
-  const stopPhysical = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
-  const stops = stopPhysical.slice(beforeStop).filter((row) => row.method === 'POST');
-  assert.equal(stops.length, 1, 'one physical original stop');
-  const stopBody = JSON.parse(stops[0]!.body!);
-  assert.ok(JSON.stringify(stopBody).includes(stopId));
-  assert.ok(!JSON.stringify(stopBody).includes(newerTask.id));
-  assert.ok(stops[0]!.path.includes('original-root'), 'stop targets original actual Session');
-  const journal = (await state()).callerSubmissions!;
-  const stopJournal = journal.filter(
-    (row) => row.target.kind === 'execution' && row.target.id === stopId,
-  );
-  assert.equal(stopJournal.length, 1, 'original caller stop journal retained');
-  assert.equal(stopJournal[0]!.scope.sessionId, 'original-root');
-  assert.equal(stopJournal[0]!.scope.storeId, storeId);
-  assert.equal(stopJournal[0]!.request.commandId, stopBody.commandId);
-  stage('exact_original_stop', { stopId, detachedId, newerId: newerTask.id, stops });
+  stage('exact_original_stop', {
+    stopId,
+    detachedId,
+    newerId: newerTask.id,
+    stops,
+    interruptExecutionId: stopExecution.id,
+  });
   await fetch(`${control}/release/all`);
   await select('Original Background', 'original-root');
   await until(
@@ -470,10 +523,12 @@ try {
   const baseline = (await restoreResponse.json()) as {
     cursor: string;
     calls: number;
+    desktopUserVersion: number;
     originalStoreId: string;
     restoredStoreId: string;
   };
   assert.equal(baseline.originalStoreId, originalStoreId);
+  assert.equal(baseline.desktopUserVersion, 12);
   assert.notEqual(baseline.restoredStoreId, originalStoreId);
   storeId = baseline.restoredStoreId;
   stage('restored_cold_launch', {
@@ -499,10 +554,13 @@ try {
     );
   }
   const coldJournal = (await state()).callerSubmissions!.filter(
-    (row) => row.target.kind === 'execution' && row.target.id === stopId,
+    (row) => row.request.commandId === stopBody.commandId,
   );
   assert.equal(coldJournal.length, 1);
   assert.equal(coldJournal[0]!.scope.storeId, originalStoreId);
+  assert.equal(coldJournal[0]!.scope.sessionId, 'original-root');
+  assert.deepEqual(originalStopExecutions(stopBody.commandId), stopExecutions);
+  assert.match(await card(stopId).innerText(), /· cancelled/);
   assert.equal(coldJournal[0]!.request.expectedStoreId, originalStoreId);
   assert.equal(coldJournal[0]!.request.commandId, stopBody.commandId);
   const coldSavedOutput = card(completed.id).getByRole('region', {
@@ -587,58 +645,57 @@ try {
   const targetRoots = removedDirectory.sessions.filter((s) => s.workspaceId === workspace.id);
   assert.ok(targetRoots.length >= 2);
   writeFileSync(join(home!, 'workspace', 'retained-project-file'), 'original project bytes');
-  await app!.evaluate(({ dialog }) => {
-    const global = globalThis as Globals & {
-      removeDialogs: unknown[];
-      removeResponse: number;
-    };
+  await app!.evaluate(() => {
     // The completed cold observation is already retained in coldPhysical.
     // Measure removal controls from their own original operation boundary.
-    global.backgroundPhysical = [];
-    global.removeDialogs = [];
-    global.removeResponse = 0;
-    dialog.showMessageBox = async (...args: unknown[]) => {
-      global.removeDialogs.push(args.at(-1));
-      return { response: global.removeResponse, checkboxChecked: false };
-    };
+    (globalThis as Globals).backgroundPhysical = [];
   });
-  await page
-    .getByRole('button', { name: `${workspace.name} 更多操作`, exact: true })
-    .locator('..')
-    .hover();
-  await page.getByRole('button', { name: `${workspace.name} 更多操作`, exact: true }).click();
-  await page.getByRole('menuitem', { name: `移除 ${workspace.name}`, exact: true }).click();
-  await until(
-    async () =>
-      app!.evaluate(
-        () => (globalThis as typeof globalThis & { removeDialogs: unknown[] }).removeDialogs.length,
-      ),
-    (n) => n === 1,
-    'default keep confirmation',
+  const workspaceMore = page.getByRole('button', {
+    name: `${workspace.name} 更多操作`,
+    exact: true,
+  });
+  const removalDialogPage = await until(
+    async () => app!.windows().find((view) => view.url().endsWith('/global-dialog.html')),
+    (view) => !!view,
+    'real workspace confirmation window',
   );
-  const cancellation = await app!.evaluate(() => ({
-    dialogs: (
-      globalThis as typeof globalThis & {
-        removeDialogs: { defaultId: number; cancelId: number; buttons: string[]; detail: string }[];
-      }
-    ).removeDialogs,
-    physical: (globalThis as Globals).backgroundPhysical,
-  }));
-  assert.equal(cancellation.dialogs[0]!.defaultId, 0);
-  assert.equal(cancellation.dialogs[0]!.cancelId, 0);
-  assert.deepEqual(cancellation.dialogs[0]!.buttons, ['保留项目', '移除项目']);
-  assert.ok(cancellation.dialogs[0]!.detail.includes('未结束或结果未知的执行证据会继续保留'));
-  assert.equal(cancellation.physical.filter((r) => r.method === 'POST').length, 0);
+  const removalDialog = removalDialogPage!.getByRole('alertdialog', {
+    name: `移除项目“${workspace.name}”？`,
+    exact: true,
+  });
+  const keepProject = removalDialog.getByRole('button', { name: '保留项目', exact: true });
+  const confirmRemove = removalDialog.getByRole('button', { name: '移除项目', exact: true });
+  const openRemoval = async () => {
+    await page.locator('.space-heading').filter({ has: workspaceMore }).hover();
+    await workspaceMore.click();
+    await page.getByRole('menuitem', { name: `移除 ${workspace.name}`, exact: true }).click();
+    await removalDialog.waitFor();
+  };
+  await openRemoval();
+  await until(
+    () => keepProject.evaluate((button) => button.ownerDocument.activeElement === button),
+    (focused) => focused,
+    'default focus keeps the project',
+  );
+  assert.match(await removalDialog.innerText(), /未结束或结果未知的执行证据会继续保留/);
+  assert.match(await removalDialog.innerText(), /不会删除工作目录中的文件/);
+  await keepProject.click();
+  await removalDialog.waitFor({ state: 'hidden' });
+  const cancellation = await app!.evaluate(() => (globalThis as Globals).backgroundPhysical);
+  assert.equal(cancellation.filter((r) => r.method === 'POST').length, 0);
   assert.ok((await state()).directory!.workspaces.some((w) => w.id === workspace.id));
-  await app!.evaluate(() => {
-    const global = globalThis as typeof globalThis & { removeResponse: number };
-    global.removeResponse = 1;
+  await app!.evaluate((_electron, workspaceId) => {
     const original = globalThis.fetch;
     let drop = true;
     globalThis.fetch = Object.assign(
       async (...args: Parameters<typeof fetch>) => {
         const response = await original(...args);
-        if (drop && new URL(String(args[0])).pathname.endsWith('/remove') && response.ok) {
+        if (
+          drop &&
+          args[1]?.method === 'POST' &&
+          new URL(String(args[0])).pathname === `/v1/workspaces/${workspaceId}/remove` &&
+          response.ok
+        ) {
           drop = false;
           throw Error('owned lost removal reply');
         }
@@ -646,14 +703,12 @@ try {
       },
       { preconnect: original.preconnect },
     );
-  });
-  await page
-    .getByRole('button', { name: `${workspace.name} 更多操作`, exact: true })
-    .locator('..')
-    .hover();
-  await page.getByRole('button', { name: `${workspace.name} 更多操作`, exact: true }).click();
-  await page.getByRole('menuitem', { name: `移除 ${workspace.name}`, exact: true }).click();
-  await page.getByRole('button', { name: '查看结果', exact: true }).waitFor();
+  }, workspace.id);
+  await openRemoval();
+  await confirmRemove.click();
+  await page.getByText('移除结果待确认。', { exact: true }).waitFor();
+  const removalLookup = () => page.getByRole('button', { name: '查询项目移除结果', exact: true });
+  await removalLookup().waitFor();
   const unknown = (await state()).workspaceRemovalSubmissions!.find(
     (r) => r.workspaceId === workspace.id,
   )!;
@@ -682,7 +737,10 @@ try {
     ).length,
     0,
   );
-  await page.getByRole('button', { name: '查看结果', exact: true }).click();
+  await removalLookup().click();
+  await page
+    .getByRole('menuitem', { name: `查看 ${unknown.label} 的移除结果`, exact: true })
+    .click();
   await until(
     state,
     (value) =>
@@ -725,7 +783,6 @@ try {
     },
     join(home!, 'workspace'),
   );
-  await page.getByRole('button', { name: '添加项目', exact: true }).locator('..').hover();
   await page.getByRole('button', { name: '添加项目', exact: true }).click();
   await until(
     state,

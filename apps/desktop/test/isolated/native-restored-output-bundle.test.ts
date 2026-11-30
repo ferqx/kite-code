@@ -1,18 +1,17 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import type { ProfileBackup } from '@kite-ai/agent/maintenance';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
+import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 test.skipIf(process.platform !== 'darwin')(
   'installed default PC reads the original large sealed Fork after explicit installed backup/restore and cold reopen, without new work',
@@ -40,13 +39,16 @@ test.skipIf(process.platform !== 'darwin')(
         installModule = join(releaseRoot, 'native-install.ts'),
         terminalModule = join(releaseRoot, 'terminal-bundle.ts'),
         { installNativeBundle, uninstallNativeBundle } = await import(installModule),
-        { buildTerminalBundle } = await import(terminalModule);
-      const terminal = await buildTerminalBundle({ destination: join(root, 'terminal-build') }),
-        req = createRequire(resolve(import.meta.dir, '../../package.json')),
+        { buildTerminalBundle, installedElectronDist } = await import(terminalModule);
+      const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..')),
+        terminal = await buildTerminalBundle({
+          destination: join(root, 'terminal-build'),
+          electronDist,
+        }),
         built = await buildNativeCandidate({
           testDiagnostics: true,
           terminalRoot: terminal.root,
-          electronDist: resolve(dirname(dirname(req('electron') as string)), '../..'),
+          electronDist,
           outdir: join(root, 'source'),
         });
       renameSync(built.root, join(root, 'relocated'));
@@ -56,10 +58,6 @@ test.skipIf(process.platform !== 'darwin')(
       expect(candidate.digest).toBe(built.digest);
       expect(existsSync(built.root)).toBe(false);
       expect(existsSync(terminal.root)).toBe(false);
-      initializeSqliteEngine({
-        root: join(candidate.terminal.root, 'node_modules/@kite-ai/agent/storage/engine'),
-        manifestSha256: candidate.terminal.manifest.sqlite.manifestSha256,
-      });
       const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
       let originalStoreId: string;
       try {
@@ -200,6 +198,15 @@ test.skipIf(process.platform !== 'darwin')(
             JSON.stringify(resolve(import.meta.dir, '../native-model-selection.fixture.ts')),
           )
           .replace(
+            "'../../../tests/fixtures/unified-agent/native-service-process'",
+            JSON.stringify(
+              resolve(
+                import.meta.dir,
+                '../../../../tests/fixtures/unified-agent/native-service-process.ts',
+              ),
+            ),
+          )
+          .replace(
             "import { _electron } from 'playwright';",
             `import {createRequire} from 'node:module';const {_electron}=createRequire(${JSON.stringify(resolve(import.meta.dir, '../../package.json'))})('playwright');`,
           ),
@@ -221,6 +228,8 @@ test.skipIf(process.platform !== 'darwin')(
           home,
           provider.url.href.replace(/\/$/, ''),
           originalStoreId,
+          join(candidate.root, candidate.manifest.entries.electron),
+          join(candidate.terminal.root, candidate.terminal.manifest.entries.service),
         ],
         {
           cwd: home,
@@ -247,17 +256,19 @@ test.skipIf(process.platform !== 'darwin')(
       }
       expect(requests).toBe(1);
       expect(restores).toBe(1);
-      const cold = await openSqliteStore({
-        dataRoot: profile.dataRoot,
-        profile: profile.profile,
-        mode: 'readonly',
+      await withStoppedNativeStore(profile, async (coldProfile) => {
+        const cold = await openSqliteStore({
+          dataRoot: coldProfile.dataRoot,
+          profile: coldProfile.profile,
+          mode: 'readonly',
+        });
+        try {
+          expect((await cold.getMetadata()).storeId).toBe(currentStoreId);
+          expect((await cold.getSession('s'))!.title).toBe('Source original');
+        } finally {
+          await cold.close();
+        }
       });
-      try {
-        expect((await cold.getMetadata()).storeId).toBe(currentStoreId);
-        expect((await cold.getSession('s'))!.title).toBe('Source original');
-      } finally {
-        await cold.close();
-      }
       unlocked();
       uninstallNativeBundle(prefix);
     } finally {

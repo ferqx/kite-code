@@ -1,17 +1,22 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { _electron } from 'playwright';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { nativeServicePids } from '../../../tests/fixtures/unified-agent/native-service-process';
 import type { NativeState } from '../src/native-bridge';
-import { nativeRootPage } from './native-root-page.fixture';
+import { selectNativeFixtureModel } from './native-model-selection.fixture';
+import {
+  nativeRootPage,
+  observeNativeFixtureGeneration,
+  waitForNativeFixtureSelection,
+} from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
-const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, bunExecutable] =
+const [outdir, root, dataRoot, storeId, endpoint, electronExecutable, control, serviceEntry] =
   process.argv.slice(2) as [string, string, string, string, string, string, string, string];
 function expect(value: unknown) {
   return {
@@ -71,6 +76,7 @@ try {
   const page = await nativeRootPage(application, 10000);
   phase('window');
   page.setDefaultTimeout(10000);
+  await observeNativeFixtureGeneration(page);
   page.on('console', (message) => {
     const text = message.text();
     if (text.startsWith('native_permission_attempt ')) console.error(text);
@@ -80,53 +86,61 @@ try {
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
   await openSessionTools(page);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
     return (
-      input?.getAttribute('contenteditable') === 'true' &&
+      !!input &&
+      !input.readOnly &&
+      !input.disabled &&
       !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
     );
   });
   await openSessionTools(page);
-  await page.evaluate(async () => {
-    const first = (await window.kiteNative!.request({ method: 'attach' })) as NativeState;
-    return (await window.kiteNative!.request({
-      method: 'select',
-      generation: first.generation,
-      sessionId: 's',
-    })) as NativeState;
-  });
-  // Reattach is a real main/preload operation. Reload restores the renderer's own generation.
+  const beforeReload = (await page.evaluate(() =>
+    window.kiteNative!.request({ method: 'state', generation: 1 }),
+  )) as NativeState;
+  await page.evaluate(
+    async (generation) =>
+      await window.kiteNative!.request({
+        method: 'draft.write',
+        generation,
+        sessionId: 's',
+        revision: 0,
+        content: 'PRIVATE NATIVE DRAFT',
+      }),
+    beforeReload.generation,
+  );
   phase('initial_reload_begin');
   await page.reload();
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
   await openSessionTools(page);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
     return (
-      input?.getAttribute('contenteditable') === 'true' &&
+      !!input &&
+      !input.readOnly &&
+      !input.disabled &&
       !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
     );
   });
   await openSessionTools(page);
   phase('initial_reload_ready');
-  const generation = await page.evaluate(
-    async () =>
-      ((await window.kiteNative!.request({ method: 'attach' })) as NativeState).generation,
-  );
-  const selected = await page.evaluate(
-    async (generation) =>
-      (await window.kiteNative!.request({
-        method: 'select',
-        generation,
-        sessionId: 's',
-      })) as NativeState,
-    generation,
-  );
-  expect(selected.selection!.storeId).toBe(storeId);
+  const selected = await waitForNativeFixtureSelection(page, { storeId, sessionId: 's' });
+  const generation = selected.generation;
+  assert.notEqual(generation, beforeReload.generation);
   await page.evaluate(
     async ({ generation, storeId }) => {
       const identity = (state: NativeState) => {
@@ -206,17 +220,19 @@ try {
     },
     { generation, storeId },
   );
-  await page.evaluate(
-    async (generation) =>
-      await window.kiteNative!.request({
-        method: 'draft.write',
-        generation,
-        sessionId: 's',
-        revision: 0,
-        content: 'PRIVATE NATIVE DRAFT',
-      }),
-    generation,
+  await selectNativeFixtureModel(page, 'local');
+  const sendReady = await waitForNativeFixtureSelection(page, {
+    storeId,
+    sessionId: 's',
+    readyToSend: true,
+  });
+  assert.equal(sendReady.generation, generation);
+  assert.equal(
+    sendReady.callerSubmissions?.some((row) => row.request.commandId === 'native-original'),
+    false,
   );
+  expect(await count()).toBe(0);
+  phase('submit_gate_ready');
   const start = await page.evaluate(
     async ({ generation, storeId }) =>
       await window.kiteNative!.request({
@@ -255,14 +271,9 @@ try {
   }, generation);
   expect(large).toBe('native_request_too_large');
   expect(await count()).toBe(1);
-  const electronPid = await application.evaluate(() => process.pid);
-  const ps = String(execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,comm=']));
-  const line = ps.split('\n').find((line) => {
-    const parts = line.trim().split(/\s+/);
-    return Number(parts[1]) === electronPid && parts.slice(2).join(' ') === bunExecutable;
-  });
-  servicePid = line ? Number(line.trim().split(/\s+/)[0]) : 0;
-  expect(servicePid).toBeGreaterThan(0);
+  const children = nativeServicePids(application.process().pid!, electronExecutable, serviceEntry);
+  assert.equal(children.length, 1);
+  servicePid = children[0]!;
   process.kill(servicePid, 0);
   phase('live_reload_begin');
   await page.reload();
@@ -271,17 +282,24 @@ try {
   expect(await count()).toBe(1);
   process.kill(servicePid, 0);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
     return (
-      input?.getAttribute('contenteditable') === 'true' &&
+      !!input &&
+      !input.readOnly &&
+      !input.disabled &&
       !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
     );
   });
   await openSessionTools(page);
   phase('live_reload_ready');
-  expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).innerText()).toBe(
+  expect(await page.getByRole('textbox', { name: '当前会话私有草稿' }).inputValue()).toBe(
     'PRIVATE NATIVE DRAFT',
   );
   // A second real BrowserWindow with the same preload/document is still not the admitted sender.
@@ -329,82 +347,79 @@ try {
   expect(await page.getByRole('button', { name: '收起完整回复', exact: true }).count()).toBe(0);
   // Exercise the actual closed IPC parser and exact sequential offsets, then release this read.
   phase('protocol_begin');
-  const protocol = await page.evaluate(async (storeId) => {
-    const generation = ((await window.kiteNative!.request({ method: 'attach' })) as NativeState)
-      .generation;
-    const state = (await window.kiteNative!.request({
-      method: 'select',
-      generation,
-      sessionId: 's',
-    })) as NativeState;
-    const executionId = state.selection!.executions.find(
-      (execution) => execution.kind === 'model',
-    )!.id;
-    const readId = 'probe-read';
-    const opened = (await window.kiteNative!.request({
-      method: 'modelOutput.open',
-      generation,
-      readId,
-      expectedStoreId: storeId,
-      sessionId: 's',
-      executionId,
-    })) as { wireBytes: string };
-    const first = (await window.kiteNative!.request({
-      method: 'modelOutput.read',
-      generation,
-      readId,
-      offset: 0,
-      limit: 65536,
-    })) as { nextOffset: number };
-    let bad = 'success';
-    try {
-      await window.kiteNative!.request({
+  const outputState = await waitForNativeFixtureSelection(page, { storeId, sessionId: 's' });
+  const executionId = outputState.selection!.executions.find(
+    (execution) => execution.kind === 'model',
+  )!.id;
+  const protocol = await page.evaluate(
+    async ({ generation, storeId, executionId }) => {
+      const readId = 'probe-read';
+      const opened = (await window.kiteNative!.request({
+        method: 'modelOutput.open',
+        generation,
+        readId,
+        expectedStoreId: storeId,
+        sessionId: 's',
+        executionId,
+      })) as { wireBytes: string };
+      const first = (await window.kiteNative!.request({
         method: 'modelOutput.read',
         generation,
         readId,
         offset: 0,
-        limit: 1,
-      });
-    } catch (error) {
-      bad = (error as Error).message;
-    }
-    await window.kiteNative!.request({ method: 'modelOutput.close', generation, readId });
-    let closed = 'success';
-    try {
+        limit: 65536,
+      })) as { nextOffset: number };
+      let bad = 'success';
+      try {
+        await window.kiteNative!.request({
+          method: 'modelOutput.read',
+          generation,
+          readId,
+          offset: 0,
+          limit: 1,
+        });
+      } catch (error) {
+        bad = (error as Error).message;
+      }
+      await window.kiteNative!.request({ method: 'modelOutput.close', generation, readId });
+      let closed = 'success';
+      try {
+        await window.kiteNative!.request({
+          method: 'modelOutput.read',
+          generation,
+          readId,
+          offset: first.nextOffset,
+          limit: 1,
+        });
+      } catch (error) {
+        closed = (error as Error).message;
+      }
+      const late = 'late-read';
       await window.kiteNative!.request({
-        method: 'modelOutput.read',
-        generation,
-        readId,
-        offset: first.nextOffset,
-        limit: 1,
-      });
-    } catch (error) {
-      closed = (error as Error).message;
-    }
-    const late = 'late-read';
-    await window.kiteNative!.request({
-      method: 'modelOutput.open',
-      generation,
-      readId: late,
-      expectedStoreId: storeId,
-      sessionId: 's',
-      executionId,
-    });
-    await window.kiteNative!.request({ method: 'detach', generation });
-    let stale = 'success';
-    try {
-      await window.kiteNative!.request({
-        method: 'modelOutput.read',
+        method: 'modelOutput.open',
         generation,
         readId: late,
-        offset: 0,
-        limit: 1,
+        expectedStoreId: storeId,
+        sessionId: 's',
+        executionId,
       });
-    } catch (error) {
-      stale = (error as Error).message;
-    }
-    return { wireBytes: opened.wireBytes, bad, closed, stale };
-  }, storeId);
+      await window.kiteNative!.request({ method: 'detach', generation });
+      let stale = 'success';
+      try {
+        await window.kiteNative!.request({
+          method: 'modelOutput.read',
+          generation,
+          readId: late,
+          offset: 0,
+          limit: 1,
+        });
+      } catch (error) {
+        stale = (error as Error).message;
+      }
+      return { wireBytes: opened.wireBytes, bad, closed, stale };
+    },
+    { generation: outputState.generation, storeId, executionId },
+  );
   expect(Number(protocol.wireBytes)).toBeGreaterThan(17 * 1048576);
   expect(protocol.bad).toBe('model_output_offset_invalid');
   expect(protocol.closed).toBe('model_output_read_missing');
@@ -417,11 +432,18 @@ try {
   await page.getByRole('button', { name: 'Native A', exact: true }).waitFor();
   await openSessionTools(page);
   await page.getByRole('button', { name: 'Native A', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Native A', { exact: true }).waitFor();
+  await page
+    .locator('.session-header .breadcrumb')
+    .getByText('Native A', { exact: true })
+    .waitFor();
   await page.waitForFunction(() => {
-    const input = document.querySelector('[role="textbox"][aria-label="当前会话私有草稿"]');
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="当前会话私有草稿"]',
+    );
     return (
-      input?.getAttribute('contenteditable') === 'true' &&
+      !!input &&
+      !input.readOnly &&
+      !input.disabled &&
       !document.querySelector<HTMLButtonElement>('[data-permission-trigger]')?.disabled
     );
   });
@@ -455,8 +477,8 @@ try {
   let stopped = false;
   try {
     process.kill(servicePid, 0);
-  } catch {
-    stopped = true;
+  } catch (error) {
+    stopped = (error as NodeJS.ErrnoException).code === 'ESRCH';
   }
   expect(stopped).toBe(true);
   phase('service_gone');
@@ -467,8 +489,8 @@ try {
       phase: lastPhase,
       name: error instanceof Error ? error.name : typeof error,
       code:
-        error instanceof Error && /^[A-Za-z0-9_]+$/.test(error.message)
-          ? error.message.slice(0, 256)
+        error instanceof Error
+          ? error.message.match(/(?:^|Error: )([a-z][a-z0-9_]{0,80})(?:$|\n)/)?.[1]
           : undefined,
     }),
   );

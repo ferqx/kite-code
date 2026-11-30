@@ -96,8 +96,9 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
     !/^[a-f0-9]{40}$/.test(candidate.source.commit) ||
     typeof candidate.source.dirty !== 'boolean' ||
     !closed(candidate.sqlite, ['driver', 'linkage', 'version', 'sourceId', 'manifestSha256']) ||
-    candidate.sqlite.driver !== 'bun:sqlite' ||
-    !['builtin', 'dynamic'].includes(String(candidate.sqlite.linkage)) ||
+    (candidate.sqlite.driver !== 'bun:sqlite' && candidate.sqlite.driver !== 'sqlite3') ||
+    (candidate.sqlite.linkage !== 'dynamic' &&
+      (candidate.sqlite.driver !== 'bun:sqlite' || candidate.sqlite.linkage !== 'builtin')) ||
     !text(candidate.sqlite.version) ||
     !text(candidate.sqlite.sourceId) ||
     !hash(candidate.sqlite.manifestSha256)
@@ -199,9 +200,9 @@ export function verifyUnifiedPlatformReport(value: unknown, mode: 'diagnostic' |
   if (
     !closed(sqlite, ['status', 'driver', 'version', 'sourceId', 'manifestSha256']) ||
     sqlite.status !== 'passed' ||
-    sqlite.driver !== 'bun:sqlite' ||
     !object(candidate) ||
     !object(candidate.sqlite) ||
+    sqlite.driver !== candidate.sqlite.driver ||
     sqlite.version !== candidate.sqlite.version ||
     sqlite.sourceId !== candidate.sqlite.sourceId ||
     sqlite.manifestSha256 !== candidate.sqlite.manifestSha256

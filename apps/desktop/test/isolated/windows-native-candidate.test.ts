@@ -40,7 +40,7 @@ mock.module(${JSON.stringify(access)},()=>({
 const {acquireWindowsNativeCandidate,retainWindowsNativePairedArtifact}=await import(${JSON.stringify(native)});
 const id='a'.repeat(64),root=resolve('owned-prefix','releases',id);
 const serviceEntrypoint=join(root,'terminal/code/@kite-ai/service/main.js');
-const owner=acquireWindowsNativeCandidate({root,serviceEntrypoint,windowsAsset:{path:'fixed',sha256:id},files:[],handoff:{launcherPipe:'fixed',mainPipe:'fixed'}});
+const owner=acquireWindowsNativeCandidate({root,serviceEntrypoint,serviceExecutable:join(root,'terminal/runtime/bun.exe'),windowsAsset:{path:'fixed',sha256:id},files:[],handoff:{launcherPipe:'fixed',mainPipe:'fixed'}});
 const proof={kind:'native.candidate',root,manifestSha256:id},actual={entrypoint:serviceEntrypoint,executable:join(root,'terminal/runtime/bun.exe'),buildId:'native-'+id};
 for(const fake of [{...owner},{close(){},verify(){}}])assert.throws(()=>retainWindowsNativePairedArtifact(fake,proof,actual),/bootstrap_unqualified/);
 for(const [p,a] of [[{...proof,root:root+'-other'},actual],[{...proof,manifestSha256:'b'.repeat(64)},actual],[{...proof,kind:'terminal.candidate'},actual],[proof,{...actual,buildId:'native-other'}],[proof,{...actual,entrypoint:join(root,'terminal/entrypoints/cli.js')}],[proof,{...actual,executable:join(root,'external-bun.exe')}]])assert.throws(()=>retainWindowsNativePairedArtifact(owner,p,a),/bootstrap_unqualified/);
@@ -50,6 +50,12 @@ assert.deepEqual(first.arguments,['--no-env-file','--no-install','--config='+joi
 assert.equal(verifies,2);assert.throws(()=>owner.close(),/candidate_in_use/);first.release();first.release();assert.throws(()=>owner.close(),/candidate_in_use/);assert.equal(closes,0);second.release();
 fail=true;assert.throws(()=>owner.close(),/original_close_unknown/);assert.equal(closes,0);owner.verify();fail=false;owner.close();owner.close();assert.equal(closes,1);
 assert.throws(()=>retainWindowsNativePairedArtifact(owner,proof,actual),/bootstrap_unqualified/);assert.throws(()=>owner.verify(),/bootstrap_unqualified/);
+const electron=join(root,'electron','electron.exe');
+const nodeOwner=acquireWindowsNativeCandidate({root,serviceEntrypoint,serviceExecutable:electron,windowsAsset:{path:'fixed',sha256:id},files:[],handoff:{launcherPipe:'fixed',mainPipe:'fixed'}});
+assert.throws(()=>retainWindowsNativePairedArtifact(nodeOwner,proof,actual),/bootstrap_unqualified/);
+const nodeBorrow=retainWindowsNativePairedArtifact(nodeOwner,proof,{...actual,executable:electron});
+assert.deepEqual(nodeBorrow.arguments,[]);assert.throws(()=>nodeOwner.close(),/candidate_in_use/);
+nodeBorrow.release();nodeOwner.close();
 console.log('original-main-borrowers-confirmed');`;
   const child = spawnSync(process.execPath, ['--eval', code], { encoding: 'utf8', timeout: 5000 });
   if (child.status !== 0) throw Error(`native_owner_borrow_failed:${child.error}:${child.stderr}`);

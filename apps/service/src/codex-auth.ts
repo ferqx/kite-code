@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import type { ReasoningEffort } from '@kite-ai/ai/sdk';
+import { parse as parseToml } from 'smol-toml';
 import { parseModelPreset } from './model-options';
 
 export const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
@@ -276,7 +277,7 @@ export function createCodexLocalSource(
       let preferred: string | undefined;
       let reasoningEffort: ReasoningEffort | undefined;
       try {
-        const config: unknown = Bun.TOML.parse(localText(join(base, 'config.toml'), authLimit));
+        const config: unknown = parseToml(localText(join(base, 'config.toml'), authLimit));
         if (
           object(config) &&
           (config.model_provider === undefined ||

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+候选固定的运行时已由 [Electron Node 迁移](2026-11-29-electron-node-runtime.md)更新。此处的制品闭包、使用权和运行中固定原候选的取舍仍适用，原 Bun 制品验证记录保留其当时范围。
+
 ## Problem
 
 V1.3 新 CLI/TUI 在 checkout 内以构建后的 Service entry 启动，不能据此保证离开源码目录仍有正确 npm 依赖、Worker、监督进程和 Web 资源。安装升级需要保留运行中的原制品；启动 CLI 退出后，独立 daemon 仍可能读取该制品。业务 profile 锁也不能代表发行目录仍在使用。

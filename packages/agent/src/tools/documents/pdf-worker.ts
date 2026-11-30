@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { getDocument, VerbosityLevel, version } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { desktopAsset } from '../../platform/desktop-assets';
+import { workerChannel } from '../../platform/process/worker-channel';
 import { createPdfTextLayer, type PdfTextLayer } from './pdf-text-layer';
 
 // Only trusted local package assets and transferred source bytes are accepted.
@@ -16,8 +17,7 @@ globalThis.fetch = Object.assign(
   },
   { preconnect() {} },
 );
-declare const self: Worker;
-self.onmessage = async (
+async function readPdf(
   event: MessageEvent<{
     bytes: Uint8Array;
     start: number;
@@ -25,10 +25,10 @@ self.onmessage = async (
     mode: 'text' | 'image';
     textLayer?: boolean;
   }>,
-) => {
+) {
   const { bytes, start, count, mode, textLayer: includeTextLayer } = event.data;
   if (version !== '6.4.299') {
-    self.postMessage({ error: 'pdf_assets_invalid' });
+    workerChannel.postMessage({ error: 'pdf_assets_invalid' });
     return;
   }
   // PDF.js catches some embedded-font errors even with stopAtErrors. Its fixed
@@ -153,14 +153,14 @@ self.onmessage = async (
       });
       page.cleanup();
     }
-    self.postMessage({
+    workerChannel.postMessage({
       totalPages: pdf.numPages,
       pages,
       nextPage: start + pages.length <= pdf.numPages ? start + pages.length : null,
     });
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
-    self.postMessage({
+    workerChannel.postMessage({
       error:
         name === 'PasswordException'
           ? 'pdf_password_required'
@@ -177,4 +177,5 @@ self.onmessage = async (
       console.warn = originalWarn;
     }
   }
-};
+}
+workerChannel.receive(readPdf);

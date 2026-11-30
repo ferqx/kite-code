@@ -11,7 +11,9 @@ const result = await Bun.build({
     resolve(import.meta.dir, 'windows-stdio-guardian.ts'),
   ],
   outdir: destination,
-  target: 'bun',
+  target: 'node',
+  ...(process.argv.includes('--desktop') ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
+  external: ['koffi', 'bun:ffi'],
   naming: '[name].js',
 });
 if (!result.success) throw new Error('mcp_stdio_guardian_build_failed');

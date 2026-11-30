@@ -16,7 +16,7 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 
 ## PDF 读取、渲染与交付
 
-受管 Shell 可用已有 Bun 调用 PDF helper。`--input -` 可从标准输入读入 JSON。
+受管 Shell 通过已校验的文档入口调用 PDF helper。Electron Node 下，`KITE_DOCUMENTS_BUN` 指向随包入口，Windows 使用原生 `node-launcher.exe`，POSIX 使用脚本。入口按现有技能调用形式启动同一 Electron 的 Node 模式，只分派到已打包的 PDF helper 或 XLSX 校验器。`--input -` 可从标准输入读入 JSON。
 
 ~~~sh
 "$KITE_DOCUMENTS_BUN" --no-install "$KITE_DOCUMENTS_HELPER" pdf-text --input report.pdf --pages 1-2
@@ -38,9 +38,9 @@ Excel 编辑后，先在工作副本上复核重要汇总格。内置 XLSX 技�
 
 ## 固定资产与执行边界
 
-标准 Terminal 和 Native 构建生成 PDF.js 分页 worker、PDF helper、固定 Noto Sans SC 字体和字体许可。构建将内置 OfficeCLI 与 PDF 技能的只读资源放入同一制品库存。Service 核过 helper 摘要后才登记 helper 与 Bun 路径，运行时读取字体时再核其 SHA-256。 [构建](build-assets.ts) · [运行时校验](document-runtime.ts)
+标准 Terminal 和 Native 构建生成 PDF.js 分页 worker、PDF helper、固定 Noto Sans SC 字体和字体许可。构建将内置 OfficeCLI 与 PDF 技能的只读资源放入同一制品库存。Service 核对 helper 和 Node 启动入口摘要后才登记包内路径，运行时读取字体时再核其 SHA-256。 [构建](build-assets.ts) · [运行时校验](document-runtime.ts)
 
-Desktop 使用各格式的独立原件预览。PDF 页面与文字层由已核验的分页 worker 读取。 [Desktop 预览与验证](../../../../../apps/desktop/README.md#办公输出文件) · [PDF 分页缓存](pdf.ts)
+Desktop 使用各格式的独立原件预览。PDF 页面与文字层由已核验的分页 Worker 读取，开发 Service 在自身 Electron Node Worker 中装载已构建的 PDF 资源。 [Electron Node PDF 回归](../../../../../tests/e2e/electron-node-runtime.test.ts) [Desktop 预览与验证](../../../../../apps/desktop/README.md#办公输出文件) · [PDF 分页缓存](pdf.ts)
 
 ## 验证
 

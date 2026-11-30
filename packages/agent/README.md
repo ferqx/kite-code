@@ -2,6 +2,8 @@ Shell最终文件沿[宿主输出收集](src/business/output-collection.README.m
 
 # 通用 Agent
 
+Desktop 配套 Service 在当前 Electron 的 Node 模式中运行 Core。开发构建与测试继续使用 Bun。运行时适配位于 SQLite Worker、系统进程与 I/O 端口，Agent 的执行、授权和恢复语义仍由原入口负责。 [Service](../../apps/service/README.md) · [SQLite 引擎](src/sqlite-engine.README.md) · [原生平台端口](src/platform/README.md)
+
 默认命名使用一个受管detached Job和[自动标题元数据事务](src/storage/README.md#session-标题写入)，独立于主Run完成和业务模型额度；标题写入不推进执行控制修订，未知、原收据和真实清理各沿准确来源收口。当前职责与验证见[入口与职责](#入口与职责)，持久取舍见[独立命名决定](../../.agents/notes/implemented/architecture/2026-11-09-detached-session-title-metadata.md)。
 
 [Trajectory owner](src/trajectory/README.md)已接原业务事务的不可变历史事实、固定上界的无状态分页及 typed Evidence；模型输入／输出、Files 原 receipt、Job 有界预览均按原版本读取，恢复保原来源。Service 的独立 Trace 消费不进入业务 ExtensionHost；原生命周期通知与 Session Logs 保持各自合同。
@@ -92,6 +94,8 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 首条普通输入的标题兜底由启动前 Action 的原子 claim 保存，配置失败、首轮失败和空白仍保原文兜底，手动名称优先。新输入不调用旧分类流程或捕获分类修订；保留的 sessionInputMetadata 接点及 raw／decision／clarification 收据只服务准确历史来源解析。已发布／关闭的尝试不重开，历史读取不补发命名。
 
+Desktop 给会话绑定 `firstInputCommandId` 时，Store 按原输入、当前 owner 和稳定 Action Command ID 核验内部启动前 Action。首条输入应用前，会话在目录中保持隐藏，普通命令受理拒绝提交同 ID 的内部动作。[Service 标题回归](../../apps/service/test/isolated/session-title.test.ts)核首发的标题与业务 Run，[目录回归](test/isolated/storage/directory-owner-observation.test.ts)核首次准入和已登记动作的重复调用。
+
 原全量429任务为342通过／87失败，整体返回1；完整文件摘要2563pass／450fail／183skip，Browser execute在已失败后的清理挂起中终止，故该摘要不是含其全部用例的完整总数。85个失败文件对照中，449个当前失败名称有448个HEAD同名失败；唯一独有名称所在协作整文件宿主复验11项／239断言通过。私有路径、平台、旧断言及原生构建限制保留，不能把名称交集当作原因全部一致。维护资产夹具不创建Runtime或调度命名，其超时后原生构建错误不构成本次命名路径的通过证据。本机原始证据已缺失。
 
 千次顺序子轮次在当前工作树达到原250秒时限；HEAD曾以原测试在228.44秒通过，随后同缓存路径、同依赖及原生资产的未改原测试中，HEAD和当前非TUI源码均达到250秒。前600次SQL累计接近，尚无稳定当前独有差异；不放宽时限、不授予千次耗时资格。诊断不替代原测试。本机原始证据已缺失。
@@ -113,8 +117,8 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 - [Store 端口](src/storage/port.ts)：宿主使用的具名查询和事务；[记录](src/storage/types.ts)保存业务事实，非完整内存 State。
 - [上下文选择与结果](src/storage/sqlite/context/README.md)：当前选择、完整历史和准确结果引用分开保存；双游标读取固定同一选择与顺序上界。
 - [Profile 入口](src/profile.ts)：`selectProfile({dataRoot, profile})` 只读确定规范 data-root、逻辑名称与稳定 `profileAccessKey`，供 launcher 在启动前固定目标；import 与选择均不创建目录、取得锁或打开数据库。
-- [离线维护入口](src/maintenance/README.md)：显式备份／恢复、DB9公共扩展申请的v18及DB8原Workspace申请的v17资产，以及持准确Store排他权的空间／单会话历史与无引用附件GC；维护自身连接／句柄关闭未确认时保原资源、临时目录及Profile排他权至实际宿主退出，安装维护和完整平台资格按实施进度记录。
-- [Profile 使用权入口](src/platform/README.md)：`@kite-ai/agent/profile-access` 供 Bun 宿主显式取得共享使用权，可信一次性 helper 可取得继承 fd 的同一锁；纯 Node 身份入口不引入 FFI 或 acquire。
+- [离线维护入口](src/maintenance/README.md)负责显式备份、恢复和 GC。当前 Desktop DB11–13 的完整私有资产由 [manifest v21](src/maintenance/README.md#desktop-db1113-与-manifest-v21)承载。维护连接或句柄关闭未确认时，保留原资源、临时目录与 Profile 排他权至宿主实际退出。
+- [Profile 使用权入口](src/platform/README.md)供 SQLite 等宿主显式取得共享使用权。Electron Node 宿主调用原生锁端口，Desktop 的可信一次性 helper 可把同一锁交给 Main 持有的继承 fd。纯身份入口只做规范路径和 Profile 标识解析。
 - [制品使用权入口](src/artifact-access.ts)：显式候选 shared/exclusive OS 使用锁，import 不 acquire，不授予 Profile/Store/执行权限；终端安装器与运行中的宿主共享此协议。
 - [资源入口](src/resources.ts)：`createWorkspaceSerialLocks(profile)` 显式建立同 profile/Workspace 的共享 OS 串行键后端，宿主注入 Runtime；import 不打开资源，普通扩展不取得锁对象。
 - [执行资源](src/execution/resources.ts)发布冻结总容量，经 `ToolContext.resourceCapacity` 可信注入；它不是当前空闲量或授权。统一 Browser 入口须 process 总容量至少 2，不足时在代码／Browser Job 创建前准确返回 `browser_resource_capacity_unavailable`；有容量时仍受原审批、资源与取消边界约束。

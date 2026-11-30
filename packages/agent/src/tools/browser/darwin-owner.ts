@@ -7,6 +7,7 @@ import {
   observeOwnedProcessIdentity,
   ownedProcessKernelState,
 } from '../../platform/process/owned-process-observation';
+import { runtimeEnvironment } from '../../platform/runtime';
 
 export interface DarwinBrowserEvidence {
   ownerPid: number;
@@ -55,7 +56,7 @@ export function startDarwinBrowserOwner(input: {
 }): DarwinBrowserOwner {
   const child = spawn(input.bunExecutable, [input.guardianPath, '--browser-owner'], {
     cwd: input.cwd,
-    env: {},
+    env: runtimeEnvironment(input.bunExecutable, {}),
     detached: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });

@@ -4,6 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { NativeResult, NativeState } from '../src/native-bridge';
+import { nativeRootPage, selectNativeFixtureSession } from './native-root-page.fixture';
 
 async function openSessionTools(page: import('playwright').Page) {
   const toggle = page.getByRole('button', { name: '会话工具', exact: true });
@@ -28,11 +29,10 @@ async function launch() {
     .stderr?.on('data', (chunk) =>
       console.error('owned_main_stderr', String(chunk).slice(0, 1500)),
     );
-  const page = await app.firstWindow();
+  const page = await nativeRootPage(app, 15000);
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => console.error('renderer_error', error.message));
-  await page.getByRole('button', { name: 'Actual checkpoint', exact: true }).click();
-  await page.locator('.session-header').getByTitle('Actual checkpoint', { exact: true }).waitFor();
+  await selectNativeFixtureSession(page, 'Actual checkpoint', 's');
   await openSessionTools(page);
   return { app, page };
 }
@@ -53,7 +53,30 @@ try {
   const before = readFileSync(path!),
     inode = statSync(path!).ino;
   await app.evaluate(
-    `(()=>{const original=globalThis.fetch;globalThis.__filePosts=0;globalThis.__fileReadAborts=0;globalThis.__loseFiles=true;globalThis.fetch=async(input,init)=>{if(init?.method==='POST')globalThis.__filePosts++;let response;try{response=await original(input,init);}catch(error){if(error?.name==='AbortError'&&init?.signal?.aborted)globalThis.__fileReadAborts++;throw error;}if(globalThis.__loseFiles&&init?.method==='POST'&&(String(input).endsWith('/fork')||String(input).endsWith('/commands')&&JSON.parse(init.body).kind==='extension.invoke')){await response.text();throw Error('owned_response_loss');}return response;};})()`,
+    `(()=>{
+      const original=globalThis.fetch;
+      globalThis.__filePosts=0;
+      globalThis.__fileReadAborts=0;
+      globalThis.__fileWire=[];
+      globalThis.__loseFiles=true;
+      globalThis.fetch=async(input,init)=>{
+        const pathname=new URL(String(input)).pathname;
+        const post=init?.method==='POST';
+        const kind=post&&typeof init.body==='string'?JSON.parse(init.body).kind:undefined;
+        if(post)globalThis.__filePosts++;
+        let response;
+        try{response=await original(input,init);}
+        catch(error){if(error?.name==='AbortError'&&init?.signal?.aborted)globalThis.__fileReadAborts++;throw error;}
+        if(post){
+          const receipt=await response.clone().json().catch(()=>null);
+          globalThis.__fileWire.push({pathname,kind,status:response.status,id:receipt?.id,receiptStatus:receipt?.status,error:receipt?.error});
+        }
+        if(globalThis.__loseFiles&&post&&(pathname.endsWith('/fork')||pathname.endsWith('/commands')&&kind==='extension.invoke')){
+          await response.text();throw Error('owned_response_loss');
+        }
+        return response;
+      };
+    })()`,
   );
   const panel = page.getByRole('region', { name: '文件检查点恢复' });
   await panel.getByRole('button', { name: '文件检查点', exact: true }).click();
@@ -182,6 +205,21 @@ try {
   console.log(
     'Native Files Electron assertions: original code/Fork lost replies, independent Ask, full bytes/new inode, SIGKILL cold original IDs and zero POST',
   );
+} catch (error) {
+  if (application) {
+    const page = await nativeRootPage(application, 1000).catch(() => undefined);
+    if (page) {
+      console.error(
+        'native_file_recovery_renderer',
+        (await page.locator('body').innerText()).slice(0, 3000),
+      );
+      console.error(
+        'native_file_recovery_wire',
+        JSON.stringify(await application.evaluate('globalThis.__fileWire').catch(() => undefined)),
+      );
+    }
+  }
+  throw error;
 } finally {
   if (application) {
     const child = ownedChild(application);

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
+import type { NativeDraft, NativeRequest } from '../../src/native-bridge';
 import type {
   NativeSessionSearchAction,
   NativeSessionSearchBridge,
@@ -56,6 +57,33 @@ function fixture(
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const control = sessionSwitchBridge(options);
+  const request = control.bridge.request.bind(control.bridge);
+  let preparationDraft: NativeDraft = {
+    id: 'new-conversation',
+    storeId: 'store',
+    workspaceId: 'new-conversation',
+    rootSessionId: 'new-conversation',
+    revision: 0,
+    content: '',
+  };
+  control.bridge.request = async (input) => {
+    if (
+      (input.method === 'draft.read' || input.method === 'draft.write') &&
+      input.sessionId === 'new-conversation'
+    ) {
+      control.requests.push(input);
+      if (input.method === 'draft.write') {
+        if (input.revision !== preparationDraft.revision) throw Error('draft_revision_conflict');
+        preparationDraft = {
+          ...preparationDraft,
+          content: input.content,
+          revision: preparationDraft.revision + 1,
+        };
+      }
+      return preparationDraft;
+    }
+    return request(input);
+  };
   Object.defineProperty(dom.window, 'kiteNative', { value: control.bridge });
   let searchState: NativeSessionSearchPresentation | undefined;
   let searchListener: ((action: NativeSessionSearchAction) => void) | undefined;
@@ -162,8 +190,7 @@ function fixture(
       await until(
         () =>
           !!query('.new-conversation-page .composer') &&
-          !!query('[data-model-trigger]') &&
-          !query<HTMLButtonElement>('[data-model-trigger]').disabled,
+          query<HTMLTextAreaElement>('[aria-label="新对话草稿"]')?.readOnly === false,
       );
     },
     async restart() {
@@ -198,6 +225,7 @@ const businessMethods = new Set([
   'permission.trust',
   'submit',
   'conversation.create',
+  'conversation.send',
   'permission.prepare',
   'permission.submit',
   'input.prepare',
@@ -205,6 +233,12 @@ const businessMethods = new Set([
   'background.stop',
   'draft.write',
 ]);
+
+function expectDraftOnly(requests: readonly NativeRequest[], sessionId: string, content: string) {
+  expect(requests.filter((request) => businessMethods.has(request.method))).toEqual([
+    expect.objectContaining({ method: 'draft.write', generation: 1, sessionId, content }),
+  ]);
+}
 
 test('a turn finishing in the visible current session never flashes a reminder while its receipt saves', async () => {
   const readTurns = new Map<string, string>();
@@ -354,7 +388,7 @@ test('terminal turn reminders survive failed reads and reopening, and clear only
     });
     await act(async () => f.host.ownerDocument.dispatchEvent(new window.Event('visibilitychange')));
     await f.until(() => !unread('b'));
-    expect(f.requests.filter((request) => businessMethods.has(request.method))).toEqual([]);
+    expectDraftOnly(f.requests, 'a', 'Keep private draft');
   } finally {
     await f.close();
   }
@@ -456,7 +490,7 @@ test('a cached Session restores its own model, permission and draft before Main 
       action.click();
       stop.click();
     });
-    expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
+    expectDraftOnly(f.requests, 'a', 'Local A');
     expect(f.host.querySelector('[role="menu"]')).toBeNull();
     await f.release('selection');
     await f.until(() => f.pending('models') > 0);
@@ -478,7 +512,7 @@ test('a cached Session restores its own model, permission and draft before Main 
     expect(model.disabled).toBe(false);
     await f.resume();
     await f.ready('b');
-    expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
+    expectDraftOnly(f.requests, 'a', 'Local A');
     await f.click('a');
     await f.ready('a');
     expect(promptValue(editor)).toBe('Local A');
@@ -572,8 +606,16 @@ test('a departed cold draft read cannot publish its footer or replace the later 
 });
 
 for (const initialSelection of [false, true]) {
-  test(`leaving preparation retains its own draft and input while the first target is held (previous selection: ${initialSelection})`, async () => {
+  test(`a cold conversation does not borrow another draft when leaving preparation (previous selection: ${initialSelection})`, async () => {
     const f = fixture({ initialSelection });
+    const editor = () => f.query<HTMLTextAreaElement>('.composer [role="textbox"]');
+    const expectColdTarget = (title: string) => {
+      expect(f.query('.breadcrumb strong').textContent).toBe(title);
+      expect(promptValue(editor()) ?? '').toBe('');
+      expect(f.query('.conversation-loading') !== null).toBe(true);
+      expect(f.query('[data-model-trigger]')?.textContent ?? '').not.toContain('Model A');
+      expect(f.query<HTMLButtonElement>('.composer-actions button')?.disabled ?? true).toBe(true);
+    };
     try {
       if (initialSelection) {
         await f.render();
@@ -582,7 +624,9 @@ for (const initialSelection of [false, true]) {
             .find((button) => button.textContent === '新对话')!
             .click(),
         );
-        await f.until(() => !!f.query('.new-conversation-page .composer'));
+        await f.until(
+          () => f.query<HTMLTextAreaElement>('[aria-label="新对话草稿"]')?.readOnly === false,
+        );
       } else await f.startPreparation();
       await f.edit('New conversation private draft');
       await act(async () => nextDesktopPresentation(f.dom));
@@ -600,51 +644,33 @@ for (const initialSelection of [false, true]) {
       );
       const send = f.query<HTMLButtonElement>('.composer-actions button');
       expect(send.disabled).toBe(false);
-      const composer = f.query('.composer');
-      const editor = f.query('.composer [role="textbox"]');
-      const model = f.query('[data-model-trigger]');
-      const modelLabel = model.textContent;
+      expect(promptValue(editor())).toBe('New conversation private draft');
       f.hold();
       await f.click('b');
       await f.until(() => f.pending('selection') > 0);
-      expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
-      expect(f.query('.composer') === composer).toBe(true);
-      expect(f.query('.composer [role="textbox"]') === editor).toBe(true);
-      expect(promptValue(editor)).toBe('New conversation private draft');
-      expect((editor as HTMLTextAreaElement).readOnly).toBe(true);
-      expect(model.textContent).toBe(modelLabel);
-      expect(f.query<HTMLButtonElement>('[data-model-trigger]').disabled).toBe(true);
-      expect(editor.dataset.disabled).toBeUndefined();
-      expect(send.disabled).toBe(true);
-      expect(send.dataset.disabled).toBeUndefined();
-      expect(send.dataset.readGated).toBe('true');
-      expect(f.query('.environment-information')).toBeNull();
-      await act(async () => f.query<HTMLButtonElement>('.composer-actions button').click());
-      expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
+      expectColdTarget('Session B');
+      await act(async () => f.query<HTMLButtonElement>('.composer-actions button')?.click());
+      expectDraftOnly(f.requests, 'new-conversation', 'New conversation private draft');
       const target = initialSelection ? 'b' : 'a';
       if (!initialSelection) {
         await f.click('a');
         await f.until(() => f.pending('selection') === 2);
-        expect(f.query('.breadcrumb strong').textContent).toBe('Session A');
-        expect(f.query('.composer') === composer).toBe(true);
-        expect(promptValue(editor)).toBe('New conversation private draft');
+        expectColdTarget('Session A');
       }
       await f.release('selection');
       await f.until(() => f.pending('models') > 0);
-      expect(f.query('.composer') === composer).toBe(true);
-      expect(promptValue(editor)).toBe('New conversation private draft');
+      expectColdTarget(`Session ${target.toUpperCase()}`);
       await f.resume();
       await f.ready(target);
-      expect(f.query('.composer') === composer).toBe(true);
-      expect(f.query('.composer [role="textbox"]') === editor).toBe(true);
-      expect(promptValue(editor)).toBe(`Draft ${target.toUpperCase()}`);
+      expect(promptValue(editor())).toBe(`Draft ${target.toUpperCase()}`);
       await act(async () =>
         [...f.host.querySelectorAll('button')]
           .find((button) => button.textContent === '新对话')!
           .click(),
       );
-      await f.until(() => !!f.query('.new-conversation-page .composer'));
-      expect(promptValue(editor)).toBe('New conversation private draft');
+      await f.until(() => editor()?.readOnly === false);
+      expect(promptValue(editor())).toBe('New conversation private draft');
+      expectDraftOnly(f.requests, 'new-conversation', 'New conversation private draft');
     } finally {
       await f.close();
     }
@@ -832,7 +858,10 @@ test('routine recalibration retains the approval mode, while an actual permissio
     await f.until(() => !f.host.querySelector('[data-permission-trigger]'));
     expect(f.query('.composer').dataset.sessionLoading).toBeUndefined();
     await f.until(() => f.query('.environment-information').getAttribute('data-stale') === 'true');
-    expect(f.host.querySelector('.background-execution-stop')).toBeNull();
+    const retiredStop = f.host.querySelector<HTMLButtonElement>('.background-execution-stop');
+    expect(retiredStop?.disabled).toBe(true);
+    await act(async () => retiredStop?.click());
+    expect(f.requests.filter((request) => request.method === 'background.stop')).toHaveLength(0);
     await f.refresh(true);
     await f.until(() => !!f.host.querySelector('[data-permission-trigger]'));
     expect(f.query('[data-permission-trigger]').textContent).toBe('审核方式');
@@ -887,12 +916,14 @@ test('a known environment failure stays visible while another selection is await
     await f.until(() =>
       f.query('.environment-information').textContent!.includes('environment_unavailable'),
     );
-    const failed = f.query('.environment-information').textContent;
     f.hold();
     await f.click('b');
     await f.until(() => f.pending('selection') > 0);
-    expect(f.query('.environment-information').textContent).toBe(failed);
-    expect(f.host.querySelector('.background-execution-stop')).toBeNull();
+    expect(f.query('.environment-information').textContent).toContain('上次状态 · 待核实');
+    expect(f.query('.environment-information').textContent).toContain('environment_unavailable');
+    expect(
+      f.host.querySelector<HTMLButtonElement>('.background-execution-stop')?.disabled ?? true,
+    ).toBe(true);
     await f.resume();
     await f.fail(false);
     await f.ready('b');
@@ -902,7 +933,7 @@ test('a known environment failure stays visible while another selection is await
 });
 
 test('scheduled returns prepare cold frames and restore coherent cached frames immediately while revalidating', async () => {
-  const f = fixture({ active: false });
+  const f = fixture({ active: false, manageSessions: true });
   const openTasks = async () => {
     await act(async () => {
       [...f.host.querySelectorAll('button')]
@@ -965,7 +996,7 @@ test('scheduled returns prepare cold frames and restore coherent cached frames i
     expect(promptValue(f.query('.composer [role="textbox"]'))).toBe('Preserved session A draft');
     expect(f.host.textContent).not.toContain('Reply b');
     expect(alerts).toEqual([]);
-    expect(f.requests.filter((input) => businessMethods.has(input.method))).toEqual([]);
+    expectDraftOnly(f.requests, 'a', 'Preserved session A draft');
   } finally {
     observer.disconnect();
     await f.close();
@@ -1298,7 +1329,10 @@ test('a cold model read failure opens the target history with an explicit local 
     await f.click('b');
     await f.ready('b');
     expect(f.host.textContent).toContain('Reply b');
-    expect(f.host.textContent).toContain('模型目录不可用：fixture_model_error');
+    expect(
+      f.dom.window.document.querySelector('.native-toast [role="status"]')?.textContent,
+    ).toContain('暂时无法读取模型列表，请稍后再试。');
+    expect(f.dom.window.document.body.textContent).not.toContain('fixture_model_error');
     expect(f.query('[data-model-trigger]').textContent).toBe('选择模型');
     expect(f.query<HTMLButtonElement>('.composer-actions button').disabled).toBe(true);
     expect(f.requests.filter((request) => businessMethods.has(request.method))).toHaveLength(0);
@@ -1388,9 +1422,7 @@ test('window page history includes search results and skips a superseded convers
     await f.edit('Unsent history draft A');
     await f.search('Session B');
     await f.closeSearch();
-    expect(f.dom.window.document.activeElement).toBe(
-      f.query('.sidebar-header button[aria-label="搜索会话"]'),
-    );
+    expect(f.dom.window.document.activeElement === titlebar('搜索会话')).toBe(true);
     expect(titlebar('后退').getAttribute('aria-disabled')).toBe('true');
     expect(draft()).toBe('Unsent history draft A');
     await f.search('Session B');
