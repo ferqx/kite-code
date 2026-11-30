@@ -60,6 +60,21 @@ test('post-sign diagnostics reject truncated data with the first size check and 
   );
 });
 
+test('the hosted signature size reaches the unchanged layout checks but growth is bounded', () => {
+  const { maxSignedFrameworkBytes } = macosElectronResize;
+  const data = Buffer.alloc(maxSignedFrameworkBytes + 1);
+  expect(identityFailure(data.subarray(0, 201614912), 'patched-after-signing')).toBe(
+    'macos_electron_resize_identity_invalid:post_sign_layout:signature_command_type:expected=29:actual=0',
+  );
+  expect(identityFailure(data.subarray(0, maxSignedFrameworkBytes), 'patched-after-signing')).toBe(
+    'macos_electron_resize_identity_invalid:post_sign_layout:signature_command_type:expected=29:actual=0',
+  );
+  expect(identityFailure(data, 'patched-after-signing')).toBe(
+    `macos_electron_resize_identity_invalid:post_sign_layout:framework_bytes_lte:expected=${maxSignedFrameworkBytes}:actual=${data.length}`,
+  );
+  expect(identityFailure(data, 'patched')).toBe('macos_electron_resize_identity_invalid');
+});
+
 test.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')(
   'fixed framework verifier rejects stock, partial patches, wrong UUID, payload drift and signature boundary drift',
   () => {
@@ -104,5 +119,21 @@ test.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')(
     data.writeBigUInt64LE(vmSize, 0xcf0);
     expect(() => verifyMacosElectronFramework(data, 'patched')).not.toThrow();
     expect(() => verifyMacosElectronFramework(data, 'patched-after-signing')).not.toThrow();
+    // Reconstruct precisely the hosted allocation size. This tests binary identity
+    // normalization only; the runtime builder separately checks the system signature.
+    const grown = Buffer.alloc(201614912);
+    data.copy(grown);
+    grown.writeUInt32LE(grown.length - macosElectronResize.signatureOffset, 0x274c);
+    const grownLinkedit = grown.length - 197902336;
+    grown.writeBigUInt64LE(BigInt(grownLinkedit), 0xd00);
+    grown.writeBigUInt64LE(BigInt(Math.ceil(grownLinkedit / 16384) * 16384), 0xcf0);
+    expect(() => verifyMacosElectronFramework(grown, 'patched')).not.toThrow();
+    expect(() => verifyMacosElectronFramework(grown, 'patched-after-signing')).not.toThrow();
+    expect(() => verifyMacosElectronFramework(grown, 'original')).toThrow('identity_invalid');
+    const lastPayloadByte = macosElectronResize.signatureOffset - 1;
+    grown[lastPayloadByte] = grown[lastPayloadByte]! ^ 1;
+    expect(() => verifyMacosElectronFramework(grown, 'patched-after-signing')).toThrow(
+      'identity_invalid',
+    );
   },
 );

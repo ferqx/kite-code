@@ -3,7 +3,8 @@ import {
   type CaseEvidence,
   REQUIRED_CASE_ASSERTIONS,
   type ResourceObservation,
-  UNIFIED_SOAK_CASES,
+  type SoakCaseScope,
+  unifiedSoakCases,
 } from './unified-soak-cases';
 import { type ContinuousEvidence, verifyContinuousEvidence } from './unified-soak-continuous';
 import { verifyMcpStdioJobHandoff } from './unified-soak-mcp-handoff';
@@ -110,6 +111,7 @@ export interface UnifiedSoakReport {
   version: 1 | 2;
   runnerRevision: typeof UNIFIED_SOAK_REVISION | 'unified-soak-v1';
   profile: 'ci' | 'qualification';
+  caseScope?: SoakCaseScope;
   status: 'passed' | 'failed' | 'inconclusive';
   seed: 1729;
   source: SourceIdentity | null;
@@ -265,6 +267,7 @@ function verifyReport(
   value: UnifiedSoakReport,
   expectedSource: SourceIdentity | null,
   formal: boolean,
+  expectedCaseScope?: SoakCaseScope,
 ): string[] {
   const errors: string[] = [];
   if (
@@ -286,7 +289,7 @@ function verifyReport(
         'attempts',
         'digest',
       ],
-      ['qualificationPreflight'],
+      value.version === 2 ? ['qualificationPreflight', 'caseScope'] : ['qualificationPreflight'],
     ) ||
     !closed(value.environment, ['platform', 'arch', 'bunVersion']) ||
     !closed(
@@ -298,6 +301,11 @@ function verifyReport(
     !closed(value.checkout, ['commit', 'dirty'])
   )
     return ['report_structure_invalid'];
+  if (Object.hasOwn(value, 'caseScope') && value.caseScope !== 'runtime-only')
+    return ['case_scope_invalid'];
+  if (expectedCaseScope !== undefined && value.caseScope !== expectedCaseScope)
+    errors.push('case_scope_mismatch');
+  const caseIds = unifiedSoakCases(value.caseScope);
   if (Object.hasOwn(value, 'qualificationPreflight')) {
     if (!value.qualificationPreflight) return ['qualification_preflight_invalid'];
     const preflight = value.qualificationPreflight;
@@ -384,7 +392,7 @@ function verifyReport(
     )
       return ['attempt_structure_invalid'];
     if (value.version === 2) {
-      if (!Array.isArray(attempt.cases) || attempt.cases.length !== 7)
+      if (!Array.isArray(attempt.cases) || attempt.cases.length !== caseIds.length)
         return ['case_matrix_missing'];
       if (attempt.probeExits !== undefined) {
         const runnerPid = attempt.cases.find(
@@ -463,7 +471,7 @@ function verifyReport(
             ],
             ['points', 'identities', 'mcpStdioHandoff'],
           ) ||
-          item.caseId !== UNIFIED_SOAK_CASES[caseIndex] ||
+          item.caseId !== caseIds[caseIndex] ||
           !Array.isArray(item.unavailable) ||
           item.unavailable.length > 256 ||
           !item.unavailable.every((value) => typeof value === 'string') ||
@@ -806,9 +814,10 @@ export function verifyUnifiedSoakReport(
   value: UnifiedSoakReport,
   expectedSource: SourceIdentity | null,
   formal: boolean,
+  expectedCaseScope?: SoakCaseScope,
 ): string[] {
   try {
-    return verifyReport(value, expectedSource, formal);
+    return verifyReport(value, expectedSource, formal, expectedCaseScope);
   } catch {
     return ['report_structure_invalid'];
   }

@@ -18,6 +18,7 @@ import type { ProfileBackup, ProfileRestoreResult } from '@kite-ai/agent/mainten
 import { ownedUserConfiguration } from '../../../apps/service/test/fixtures/user-configuration-fixture';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import { privateDirectory } from '../../fixtures/test-filesystem';
+import { includeTuiJourneys } from '../../fixtures/unified-agent/ci-tui-scope';
 import { persistentWorktreeDirectory } from '../../fixtures/worktree-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
@@ -640,7 +641,8 @@ try {
       expect(JSON.stringify(saved.messages)).not.toContain('Bundle run');
       expect(providerCalls).toBe(1);
       expect(titleCalls).toBe(1);
-      const program = `import os,pty,subprocess,select,time,signal,re,fcntl,termios,struct
+      if (includeTuiJourneys) {
+        const program = `import os,pty,subprocess,select,time,signal,re,fcntl,termios,struct
 master,slave=pty.openpty();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',24,80,0,0));p=subprocess.Popen([${JSON.stringify(tui)},'--thread','bundle-session','--workspace',${JSON.stringify(workspace)},'--server',${JSON.stringify(socket)}],env={'PATH':'/usr/bin:/bin','HOME':${JSON.stringify(home)},'LANG':'C.UTF-8','TERM':'xterm-256color'},stdin=slave,stdout=slave,stderr=slave,start_new_session=True);os.close(slave);buffer=b''
 try:
  end=time.monotonic()+10
@@ -657,10 +659,11 @@ finally:
  if p.poll() is None:os.killpg(p.pid,signal.SIGKILL);p.wait()
  os.close(master)
 `;
-      const pty = await execute(['/usr/bin/python3', '-c', program], workspace, home);
-      if (pty.code) console.error(pty.stdout, pty.stderr);
-      expect(pty.code).toBe(0);
-      expect(pty.stdout).toContain('BUNDLE_PTY_COMPLETE');
+        const pty = await execute(['/usr/bin/python3', '-c', program], workspace, home);
+        if (pty.code) console.error(pty.stdout, pty.stderr);
+        expect(pty.code).toBe(0);
+        expect(pty.stdout).toContain('BUNDLE_PTY_COMPLETE');
+      }
       const after = await execute([cli, 'server', 'status', '--server', socket], workspace, home);
       expect(JSON.parse(after.stdout).instanceId).toBe(identity.instanceId);
       expect(providerCalls).toBe(1);

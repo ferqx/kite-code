@@ -13,6 +13,7 @@ jobs:
   candidate:
     name: candidate-${{ matrix.target }}
     env:
+      KITE_CI_NO_TUI: '1'
       KITE_EXPECTED_CANDIDATE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       KITE_CANDIDATE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
     strategy:
@@ -67,9 +68,10 @@ jobs:
           apps/desktop/test/isolated/windows-node-access.test.ts
           apps/desktop/test/isolated/windows-native-candidate.test.ts
           apps/desktop/test/isolated/node-process.test.ts
+      # Pack into a new child so the archiver can establish its private Windows DACL.
       - name: Build source-bound Terminal candidate and archive
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/terminal-build.log "{0}"
-        run: bun run release:build --directory dist/unified-terminal --archive dist/unified-terminal.tar.gz
+        run: bun run release:build --directory dist/unified-terminal --archive dist/unified-archives/unified-terminal.tar.gz
       - name: Verify exact source and selected SQLite identity
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/terminal-verify.log "{0}"
         run: bun run release:verify --directory dist/unified-terminal --source-commit "${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true
@@ -77,7 +79,7 @@ jobs:
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/terminal-smoke.log "{0}"
         run: bun run release:smoke --directory dist/unified-terminal
       - if: runner.os == 'macOS' || runner.os == 'Linux'
-        name: Actual installed Terminal CLI, TUI, upgrade, rollback and data retention
+        name: Actual installed Terminal CLI, upgrade, rollback and data retention
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/terminal-installed.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/terminal-bundle.test.ts
       - if: runner.os == 'Windows'
@@ -86,11 +88,12 @@ jobs:
         run: bun run tests/fixtures/unified-agent/windows-terminal-installation.qualification.ts "--candidate=${{ github.workspace }}/dist/unified-terminal"
       - name: Build complete Native candidate and archive
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-build.log "{0}"
-        run: bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz
+        run: bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-archives/unified-native.tar.gz
       - name: Verify complete Native source and physical closure
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-verify.log "{0}"
         run: bun run release:verify --product native --directory dist/unified-native --source-commit "${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true
       - name: Verify embedded Electron and independent SQLite engine
+        id: release-native-smoke
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-smoke.log "{0}"
         run: bun run release:smoke --product native --directory dist/unified-native
       - name: Verify Electron-only installation and rollback admission
@@ -103,12 +106,8 @@ jobs:
         name: Actual installed Windows Native windows, version selection and maintenance restore
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/windows-native-installed.log "{0}"
         run: bun run tests/fixtures/unified-agent/windows-native-installation.qualification.ts "--candidate=${{ github.workspace }}/dist/unified-native"
-      - if: runner.os == 'Windows'
-        name: Actual installed Windows Terminal and Native complete TUI caller
-        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/windows-installed-tui.log "{0}"
-        run: bun run tests/fixtures/unified-agent/windows-installed-tui.qualification.ts "--terminal=${{ github.workspace }}/dist/unified-terminal" "--native=${{ github.workspace }}/dist/unified-native"
       - if: runner.os == 'macOS'
-        name: Actual source-free Native Main, upgrade, rollback, installed CLI and TUI
+        name: Actual source-free Native Main, upgrade, rollback and installed CLI
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/macos-native-installed.log "{0}"
         run: >-
           bun test --parallel=1 --max-concurrency=1
@@ -118,12 +117,13 @@ jobs:
         name: Actual source-free Linux Native Main, upgrade, rollback, cold history and leases
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/linux-native-installed.log "{0}"
         run: xvfb-run -a bun test --parallel=1 --max-concurrency=1 tests/isolated/unified-agent/native-install-lifecycle.test.ts
-      - if: runner.os == 'macOS' || runner.os == 'Windows'
+      - if: "!cancelled() && (runner.os == 'macOS' || runner.os == 'Windows') && steps.release-native-smoke.outcome == 'success'"
         name: Build the default desktop Native candidate
+        id: release-desktop-build
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-desktop-build.log "{0}"
-        run: bun run release:build --product native --directory dist/unified-desktop
+        run: bun run release:build --product native --directory dist/unified-desktop --desktop-only true
       - if: runner.os == 'macOS' || runner.os == 'Windows'
-        name: Verify registered CLI, TUI and maintenance after switching to desktop Native
+        name: Verify registered CLI and maintenance after switching to desktop Native
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-terminal-split.log "{0}"
         run: >-
           bun run tests/fixtures/unified-agent/native-terminal-split.qualification.ts
@@ -143,6 +143,20 @@ jobs:
           bun run scripts/release/unified-platform-verify.ts
           "--report=${{ github.workspace }}/dist/unified-evidence/platform.json"
           --mode=diagnostic
+      - name: Verify exact source and closure of the default Windows desktop candidate
+        if: "!cancelled() && runner.os == 'Windows' && steps.release-desktop-build.outcome == 'success'"
+        id: release-desktop-verify
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-desktop-verify.log "{0}"
+        run: bun run release:verify --product native --directory dist/unified-desktop --source-commit "${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true
+      - name: Smoke the default Windows desktop candidate
+        if: "!cancelled() && runner.os == 'Windows' && steps.release-desktop-verify.outcome == 'success'"
+        id: release-desktop-smoke
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/native-desktop-smoke.log "{0}"
+        run: bun run release:smoke --product native --directory dist/unified-desktop
+      - name: Windows installed Agent Loop stops and reopens the original run
+        if: "!cancelled() && runner.os == 'Windows' && steps.release-desktop-smoke.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/windows-agent-loop-stop-cold.log "{0}"
+        run: bun run tests/fixtures/unified-agent/windows-native-installation.qualification.ts "--candidate=${{ github.workspace }}/dist/unified-desktop" --agent-loop-stop-cold
       - name: Require complete native execution qualification
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/platform-formal.log "{0}"
         if: always()
@@ -156,10 +170,13 @@ jobs:
         with:
           name: kite-code-${{ matrix.target }}
           path: |
-            dist/unified-terminal.tar.gz
-            dist/unified-native.tar.gz
+            dist/unified-archives/unified-terminal.tar.gz
+            dist/unified-archives/unified-terminal.tar.gz.sha256
+            dist/unified-archives/unified-native.tar.gz
+            dist/unified-archives/unified-native.tar.gz.sha256
             dist/unified-terminal/terminal-manifest.json
             dist/unified-native/native-manifest.json
+            dist/unified-desktop/native-manifest.json
             dist/unified-evidence/
           if-no-files-found: error
           retention-days: 14

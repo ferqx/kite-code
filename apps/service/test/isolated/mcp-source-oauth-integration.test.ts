@@ -59,7 +59,8 @@ async function peer(ownedLauncher = false) {
     toolRequests: 0,
     authenticatedExactToolRequests: 0,
   };
-  let invalidRefresh = false,
+  let rejectNextTool = false,
+    invalidRefresh = false,
     tokenGeneration = 0;
   const tokens = new Set<string>(),
     codes = new Map<string, { challenge: string; redirect: string }>();
@@ -177,18 +178,21 @@ async function peer(ownedLauncher = false) {
       const authenticated =
         !!authorization?.startsWith('Bearer ') && tokens.has(authorization.slice(7));
       const rpc = request.method === 'POST' ? object(await request.clone().json()) : {};
+      const forcedChallenge = rpc.method === 'tools/call' && rejectNextTool;
+      if (forcedChallenge) rejectNextTool = false;
       if (rpc.method === 'tools/call') {
         const params = object(rpc.params);
         calls.toolRequests++;
         if (
           authenticated &&
+          !forcedChallenge &&
           params.name === 'owned_effect' &&
           mcpCanonical(params.arguments ?? null) === mcpCanonical({ value: 'exact' })
         ) {
           calls.authenticatedExactToolRequests++;
         }
       }
-      if (!authenticated) {
+      if (!authenticated || forcedChallenge) {
         calls.unauthorized++;
         return new Response(null, {
           status: 401,
@@ -208,6 +212,9 @@ async function peer(ownedLauncher = false) {
     expectRedacted(value: unknown) {
       const serialized = JSON.stringify(value);
       expect([...privateValues].some((secret) => serialized.includes(secret))).toBe(false);
+    },
+    rejectNextToolCall() {
+      rejectNextTool = true;
     },
     invalidateRefresh() {
       invalidRefresh = true;
@@ -583,6 +590,209 @@ function originalProof(
   expect(object(fact.execution).inputDigest).toBe(sha(original.execution.input));
 }
 
+test('conversation OAuth settles the original denied MCP call without replay and naturally ends the same Run', async () => {
+  const f = await fixture('implicit', { ask: true });
+  let modelRequests = 0;
+  const modelBodies: Record<string, Json>[] = [];
+  const provider = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = object(await request.json());
+      f.remote.expectRedacted([body, request.headers.get('authorization')]);
+      modelBodies.push(body);
+      const step = ++modelRequests;
+      const tool = (body.tools as Json[])
+        .map(object)
+        .find(({ name }) => typeof name === 'string' && name.includes('_owned_effect_'));
+      if (step > 4 || typeof tool?.name !== 'string') throw Error('unexpected_fixture_model_step');
+      const turn =
+        step === 1 || step === 3
+          ? {
+              id: `tool-${step}`,
+              calls: [{ id: `effect-${step}`, name: tool.name, arguments: '{"value":"exact"}' }],
+            }
+          : {
+              id: `final-${step}`,
+              text: [
+                step === 2
+                  ? 'Finished without retrying the original call.'
+                  : 'Explicit later tool completed.',
+              ],
+            };
+      return new Response(encodeFrames(responseFrames(turn, body)), {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    },
+  });
+  try {
+    const host = await f.launch('s', {
+      configuration: {
+        modelId: 'owned',
+        models: [
+          {
+            id: 'owned',
+            provider: 'compatible',
+            protocol: 'responses',
+            model: 'owned',
+            baseURL: new URL('/v1', provider.url).href,
+          },
+        ],
+      },
+    });
+    const pending = async () =>
+      until(
+        async () =>
+          (await host.client.listInteractions('s', { storeId: host.storeId, state: 'pending' }))
+            .interactions[0] ?? null,
+      );
+    const decide = async (
+      card: Awaited<ReturnType<typeof pending>>,
+      answer: Parameters<typeof host.client.answerInteraction>[2]['answer'],
+    ) =>
+      host.client.answerInteraction('s', card.id, {
+        expectedStoreId: host.storeId,
+        commandId: `fixture-answer-${card.id}`,
+        expectedRevision: card.revision,
+        answer,
+      });
+    const approve = async (definition: string | RegExp) => {
+      const card = await pending();
+      expect(card.kind).toBe('approval');
+      if (typeof definition === 'string') expect(card.definitionId).toBe(definition);
+      else expect(card.definitionId).toMatch(definition);
+      await decide(card, { kind: 'approval', decision: 'approve', optionId: 'once' });
+      return card;
+    };
+    const connect = async (id: string) => {
+      const connecting = host.connect(id);
+      await approve('builtin.mcp/mcp.connect');
+      await approve('mcp.source.connection');
+      return connecting;
+    };
+    expect((await connect('seed-challenge')).fact.phase).not.toBe('ready');
+    const seed = host.auth('seed-login');
+    await approve('builtin.mcp.sources/mcp.auth.login');
+    expect((await seed).execution.status).toBe('succeeded');
+    expect((await connect('ready')).fact.phase).toBe('ready');
+    const before = f.counts();
+    expect(before.remote.toolRequests).toBe(0);
+    expect(modelRequests).toBe(0);
+    f.remote.rejectNextToolCall();
+
+    await host.client.startRun('s', {
+      expectedStoreId: host.storeId,
+      commandId: 'conversation-reauth',
+      kind: 'run.start',
+      content: 'Call the connected fixture tool once and report the result.',
+    });
+    const toolApproval = await approve(/^mcp\.mcp-/);
+    const card = await pending();
+    expect(card.kind).toBe('question');
+    expect(card.runId).toBe(toolApproval.runId);
+    expect(card.executionId).toBe(toolApproval.executionId);
+    expect(card.request).toMatchObject({
+      kind: 'mcp_provider_action',
+      originalStoreId: host.storeId,
+      sessionId: 's',
+      sourceCode: 'mcp_oauth_reauth_required',
+      failedTool: {
+        executionId: toolApproval.executionId,
+        definitionId: toolApproval.definitionId,
+        definitionVersion: toolApproval.definitionVersion,
+      },
+    });
+    expect(modelRequests).toBe(1);
+    expect(f.counts().browser).toBe(before.browser);
+    expect(f.remote.counts().toolRequests).toBe(1);
+    expect(f.remote.counts().tool).toBe(0);
+    await decide(card, { kind: 'question', answers: { action: 'login' } });
+    const loginApproval = await pending();
+    expect(loginApproval.kind).toBe('approval');
+    expect(loginApproval.definitionId).toBe('builtin.mcp.sources/mcp.auth.login');
+    expect(loginApproval.executionId).not.toBe(toolApproval.executionId);
+    expect(f.counts().browser).toBe(before.browser);
+    await decide(loginApproval, { kind: 'approval', decision: 'approve', optionId: 'once' });
+
+    await host.runtime.waitForCommand('conversation-reauth', { timeoutMs: 8000 });
+    const view = await host.client.getView('s');
+    const run = view.runs.find((value) => value.originCommandId === 'conversation-reauth');
+    expect(view.runs).toHaveLength(1);
+    expect(run).toMatchObject({ id: toolApproval.runId, status: 'completed' });
+    const tool = await host.client.getExecution(toolApproval.executionId!);
+    const login = await host.client.getExecution(loginApproval.executionId!);
+    expect(tool.status).toBe('failed');
+    const durableLogin = (await host.store.getExecution(login.id))!;
+    expect(durableLogin.originCommandId).toBeString();
+    expect(login).toMatchObject({
+      status: 'succeeded',
+      parentExecutionId: tool.id,
+    });
+    const details = object(object(tool.result).details);
+    expect(details).toMatchObject({
+      providerAuthRequired: true,
+      replayed: false,
+      authorizationRejection: {
+        httpStatus: 401,
+        rpcMethod: 'tools/call',
+        originalStoreId: host.storeId,
+        sessionId: 's',
+        serverId: object(card.request).serverId,
+      },
+      choice: 'login',
+      authentication: {
+        status: 'succeeded',
+        commandId: durableLogin.originCommandId,
+        executionId: login.id,
+      },
+    });
+    expect(f.counts().browser).toBe(before.browser + 1);
+    expect(f.remote.counts()).toMatchObject({
+      toolRequests: 1,
+      authenticatedExactToolRequests: 0,
+      tool: 0,
+      token: before.remote.token + 1,
+    });
+    expect(modelBodies).toHaveLength(2);
+    expect(JSON.stringify(modelBodies[1])).toContain('OAuth login outcome: succeeded.');
+    expect(JSON.stringify(modelBodies[1])).toContain('no tool result and was not retried.');
+    expect(
+      (await host.runtime.getView('s')).messages.some(
+        (message) =>
+          message.runId === run!.id &&
+          message.role === 'assistant' &&
+          message.content === 'Finished without retrying the original call.',
+      ),
+    ).toBe(true);
+
+    await host.client.startRun('s', {
+      expectedStoreId: host.storeId,
+      commandId: 'explicit-later-tool',
+      kind: 'run.start',
+      content: 'Explicitly call the now connected fixture tool once.',
+    });
+    const subsequent = await approve(/^mcp\.mcp-/);
+    await host.runtime.waitForCommand('explicit-later-tool', { timeoutMs: 8000 });
+    const later = await host.client.getExecution(subsequent.executionId!);
+    expect(later.status).toBe('succeeded');
+    expect(later.runId).not.toBe(run!.id);
+    expect(object(later.result).content).toContain('owned effect');
+    expect(await host.client.getExecution(tool.id)).toEqual(tool);
+    expect(f.counts().browser).toBe(before.browser + 1);
+    expect(f.remote.counts()).toMatchObject({
+      toolRequests: 2,
+      authenticatedExactToolRequests: 1,
+      tool: 1,
+      token: before.remote.token + 1,
+    });
+    expect(modelBodies).toHaveLength(4);
+    f.remote.expectRedacted([view, tool, login, later, modelBodies]);
+  } finally {
+    provider.stop(true);
+    await f.close();
+  }
+}, 20000);
+
 test('implicit real 401 permits approved Login; only a fresh approved Run calls the Tool after cold token resume', async () => {
   const f = await fixture('implicit', { ask: true, ownedLauncher: true });
   let modelSteps = 0;
@@ -881,7 +1091,11 @@ test('ordinary Auth Ask is independent; explicit execution.cancel closes only ow
       expectedRevision: card.revision,
       answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
     });
-    await until(async () => (f.counts().browser === 1 ? true : null));
+    // The owned launcher reaches the authorization server but holds before submitting the callback.
+    await until(async () => (f.remote.counts().authorize === 1 ? true : null));
+    expect(f.counts().browser).toBe(1);
+    expect(f.remote.counts().register).toBe(1);
+    expect(f.counts().vault.write).toBe(0);
     const command = await host.runtime.getCommand('cancel-login'),
       executionId = object(command?.receipt).executionId;
     expect(typeof executionId).toBe('string');
@@ -908,7 +1122,7 @@ test('ordinary Auth Ask is independent; explicit execution.cancel closes only ow
       launcher as unknown as Json,
     );
     expect(f.remote.counts().token).toBe(0);
-    expect(f.counts().vault.write).toBeGreaterThan(0);
+    expect(f.counts().vault.write).toBe(0);
     expect(f.remote.counts().tool).toBe(0);
   } finally {
     await f.close();

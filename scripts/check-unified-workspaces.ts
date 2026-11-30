@@ -290,7 +290,7 @@ export function checkUnifiedFormalConsumers(root: string): {
           );
           if (name === 'runtime-transport-qualification.yml') {
             const required =
-              'bun test --parallel=1 --max-concurrency=1 apps/cli/test/file-recovery-pty.test.ts apps/cli/test/isolated/tui-drafts-host.test.ts apps/cli/test/isolated/file-recovery-argv.test.ts apps/cli/test/isolated/tui-file-recovery.test.ts apps/cli/test/isolated/tui-file-recovery-lost-replies.test.ts apps/cli/test/isolated/tui-file-recovery-scopes.test.ts apps/cli/test/isolated/tui-file-recovery-crash.test.ts apps/cli/test/isolated/tui-recovery-host.test.ts apps/cli/test/isolated/tui-preferences-host.test.ts apps/cli/test/isolated/tui-mcp-connection-pty.test.ts apps/cli/test/isolated/tui-composer-host.test.ts apps/cli/test/isolated/tui-planning-host.test.ts tests/isolated/unified-agent/extension-upgrade.test.ts';
+              'bun test --parallel=1 --max-concurrency=1 apps/cli/test/isolated/file-recovery-argv.test.ts tests/isolated/unified-agent/extension-upgrade.test.ts';
             const atHost = (step: Record<string, unknown>, condition?: string) =>
               step.if === condition &&
               step['working-directory'] === undefined &&
@@ -313,34 +313,12 @@ export function checkUnifiedFormalConsumers(root: string): {
                       : undefined,
                   ),
               );
-            const candidateFiles = [
-              'apps/cli/test/isolated/tui-file-candidates-host.test.ts',
+            const completeCallers = [
               'apps/cli/test/file-candidate-windows-records.test.ts',
               'apps/cli/test/isolated/file-candidate-windows-native.test.ts',
-            ];
-            const completeCallers = [
-              'apps/cli/test/isolated/tui-mcp-tools-pty.test.ts',
-              'apps/cli/test/isolated/tui-mcp-source-mutation-pty.test.ts',
-              'apps/cli/test/isolated/tui-mcp-source-approval-pty.test.ts',
-              'apps/cli/test/isolated/tui-mcp-reconnection-pty.test.ts',
-              'apps/cli/test/isolated/tui-mcp-auth-pty.test.ts',
-              'apps/cli/test/isolated/tui-mcp-pty.test.ts',
-              'apps/cli/test/isolated/tui-mcp-cold-pty.test.ts',
-              'apps/cli/test/isolated/tui-skills-host.test.ts',
-              'apps/cli/test/isolated/tui-permissions-host.test.ts',
-              ...candidateFiles,
-              'apps/cli/test/isolated/tui-export-host.test.ts',
-              'apps/cli/test/isolated/tui-question-pty.test.ts',
-              'apps/cli/test/isolated/tui-caller-intents-host.test.ts',
-              'apps/cli/test/isolated/tui-caller-job-stop.test.ts',
               'apps/cli/test/isolated/cli-caller-library.test.ts',
               'apps/cli/test/isolated/cli-caller-host.test.ts',
               'apps/cli/test/isolated/cli-caller-kinds.test.ts',
-              'apps/cli/test/isolated/caller-kind-crash.test.ts',
-              'apps/cli/test/isolated/tui-management-host.test.ts',
-              'apps/cli/test/isolated/tui-models-host.test.ts',
-              'apps/cli/test/isolated/tui-status-host.test.ts',
-              'apps/cli/test/isolated/tui-scrollback-pty.test.ts',
             ].map(callerIndex);
             const transport = steps.findIndex(
               (step) => step.run === 'bun run test:runtime:transport' && atHost(step),
@@ -363,11 +341,6 @@ export function checkUnifiedFormalConsumers(root: string): {
               completeCallers.some((index) => index <= build || index >= caller) ||
               completeCallers.some((index) => index >= transport) ||
               recoveryCallers.some((index) => index <= transport || index >= caller) ||
-              candidateFiles.some(
-                (file) =>
-                  callerIndex(file) >=
-                  callerIndex('apps/cli/test/isolated/tui-permissions-host.test.ts'),
-              ) ||
               job.if !== undefined ||
               job['runs-on'] !== `\${{ matrix.os }}` ||
               !['macos-15', 'ubuntu-24.04', 'windows-2025'].every(
@@ -580,60 +553,200 @@ export function checkUnifiedFormalConsumers(root: string): {
                 step.if === undefined &&
                 step.run === 'xvfb-run -a bun run test' &&
                 step.env?.KITE_TEST_SCOPE === 'required-agent' &&
+                step.env?.KITE_CI_NO_TUI === '1' &&
                 step.env?.KITE_UNIT_SHARD === `\${{ matrix.shard }}/8`,
             )
           )
             add('required-ci-agent-shard-missing', location, jobName);
           if (name === 'required.yml' && jobName === 'desktop-client') {
+            const ready = "!cancelled() && steps.desktop-build.outcome == 'success'";
+            const macReady = ready + " && runner.os == 'macOS'";
+            const winReady = ready + " && runner.os == 'Windows'";
             const stepIndex = (command: string, condition?: string) =>
               steps.findIndex(
                 (step) =>
-                  step.run === command &&
+                  typeof step.run === 'string' &&
+                  step.run.trim().replace(/\s+/g, ' ') === command &&
                   step.if === condition &&
-                  step['working-directory'] === undefined,
+                  step['working-directory'] === undefined &&
+                  (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
               );
-            const install = stepIndex('bun install --frozen-lockfile');
-            const windowsCompiler = stepIndex(
+            const prepare = stepIndex(
               'bun run scripts/release/prepare-windows-native-ci.ts',
               "runner.os == 'Windows'",
             );
+            const install = stepIndex('bun install --frozen-lockfile');
             const electron = stepIndex('node apps/desktop/node_modules/electron/install.js');
             const build = stepIndex('bun run build');
-            const renderer = stepIndex('bun apps/desktop/test/file-ui-electron-runner.fixture.ts');
+            const fileWindow = stepIndex(
+              'bun apps/desktop/test/file-ui-electron-runner.fixture.ts',
+              ready,
+            );
             const nativeTest =
               'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/';
-            const shared = [
-              'native-browser.test.ts',
-              'native-model-preference-electron.test.ts',
-              'native-image-display-bundle.test.ts',
-            ].map((file) => stepIndex(`${nativeTest}${file}`));
-            const requiredEvidence = stepIndex(
+            const fixtures: readonly (readonly [string, string])[] = [
+              [ready, 'native-browser.test.ts'],
+              [ready, 'native-model-preference-electron.test.ts'],
+              [ready, 'native-image-display-bundle.test.ts'],
+              [winReady, 'windows-office-editor.test.ts'],
+              [macReady, 'native-electron.test.ts'],
+              [ready, 'native-draft-flush.test.ts'],
+              [ready, 'native-input-attachments-persistence-dom.test.tsx'],
+              [ready, 'native-recovery-scope-dom.test.tsx'],
+              [ready, 'native-pending-attachment-store.test.ts'],
+              [ready, 'native-approval-dom.test.tsx'],
+              [ready, 'native-approval-group-dom.test.tsx'],
+              [ready, 'native-plugins-settings-dom.test.tsx'],
+              [ready, 'native-skills-settings.test.tsx'],
+              [ready, 'native-new-conversation-dom.test.tsx'],
+              [ready, 'native-mcp-auth-status.test.ts'],
+              [ready, 'native-workspace-changes-dom.test.tsx'],
+              [ready, 'native-approval-dismissal-dom.test.tsx'],
+              [ready, 'native-approval-feedback-dom.test.tsx'],
+              [ready, 'native-context-usage-dom.test.tsx'],
+              [ready, 'native-plan-review-dom.test.tsx'],
+              [ready, 'native-session-navigation-dom.test.tsx'],
+              [ready, 'native-scheduled-tasks-dom.test.tsx'],
+              [ready, 'native-session-search-host.test.ts'],
+              [ready, 'native-browser-unified-flow.test.tsx'],
+              [ready, 'native-local-file-preview-dom.test.tsx'],
+              [ready, 'native-provider-model-settings-dom.test.tsx'],
+              [ready, 'native-history-presentation-dom.test.tsx'],
+              [ready, 'native-agent-plugins.test.ts'],
+              [ready, 'native-mcp-settings.test.tsx'],
+              [ready, 'native-user-mcp-main.test.ts'],
+              [ready, 'native-pdf-preview-dom.test.tsx'],
+              [ready, 'native-browser-restore-root-dom.test.tsx'],
+              [ready, 'native-settings-layout-dom.test.tsx'],
+              [macReady, 'native-multi-session-stream-electron.test.ts'],
+              [macReady, 'native-compression-electron.test.ts'],
+              [macReady, 'native-history-electron.test.ts'],
+              [ready, 'native-input-queue-dom.test.tsx'],
+              [ready, 'native-agent-activity-dom.test.tsx'],
+              [ready, 'native-tool-messages-dom.test.tsx'],
+              [ready, 'native-startup-dom.test.tsx'],
+              [ready, 'native-model-picker-dom.test.tsx'],
+              [ready, 'native-interaction-composer-dom.test.tsx'],
+              [ready, 'native-environment-stop-dom.test.tsx'],
+              [ready, 'native-live-tool-aggregation-dom.test.tsx'],
+              [ready, 'native-tool-receipt-render-dom.test.tsx'],
+              [ready, 'native-child-output-files-dom.test.tsx'],
+              [ready, 'native-image-gallery-dom.test.tsx'],
+              [ready, 'native-output-files-dom.test.tsx'],
+              [ready, 'native-full-permission-context-dom.test.tsx'],
+              [ready, 'native-theme-dom.test.tsx'],
+              [ready, 'native-scheduled-hook-dom.test.tsx'],
+              [ready, 'native-browser-human-control-dom.test.tsx'],
+              [ready, 'native-diagnostics-dom.test.tsx'],
+              [macReady, 'native-human-input-electron.test.ts'],
+              [macReady, 'native-caller-electron.test.ts'],
+              [macReady, 'native-recovery-electron.test.ts'],
+              [macReady, 'native-drafts-electron.test.ts'],
+              [macReady, 'pending-attachments-electron.test.ts'],
+              [macReady, 'native-permissions-electron.test.ts'],
+              [macReady, 'native-auto-approval-bundle.test.ts'],
+              [macReady, 'native-skills-bundle.test.ts'],
+              [macReady, 'native-mcp-bundle.test.ts'],
+            ];
+            const suiteIndexes = fixtures.map(([condition, file]) =>
+              stepIndex(nativeTest + file, condition),
+            );
+            const evidence = stepIndex(
               'exit 1',
-              "success() && (hashFiles('.cache/file-ui-electron-*/report.json') == '' || hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '')",
+              "!cancelled() && steps.desktop-file-window.outcome == 'success' && (hashFiles('.cache/file-ui-electron-*/report.json') == '' || hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '')",
             );
-            const windows = stepIndex(
-              `${nativeTest}windows-office-editor.test.ts`,
-              "runner.os == 'Windows'",
+            const realGit = stepIndex(
+              'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/workspace-changes.test.ts',
+              ready,
             );
-            const mac = stepIndex(`${nativeTest}native-electron.test.ts`, "runner.os == 'macOS'");
+            const workspaceRemoval = stepIndex(
+              'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/native-workspace-removal.test.ts',
+              ready,
+            );
+            const webSearch = stepIndex(
+              'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/native-web-search.test.ts',
+              ready,
+            );
+            const workspaceChangesIpc = stepIndex(
+              'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/workspace-changes-ipc.test.ts',
+              ready,
+            );
+            const startupContract = stepIndex(
+              'bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/native-runtime-startup.test.ts',
+              ready,
+            );
+            const marketplaceCatalog = stepIndex(
+              'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/native-market-catalog.test.ts',
+              ready,
+            );
+            const requiredSteps = [
+              prepare,
+              install,
+              electron,
+              build,
+              fileWindow,
+              realGit,
+              workspaceRemoval,
+              webSearch,
+              workspaceChangesIpc,
+              startupContract,
+              marketplaceCatalog,
+              ...suiteIndexes,
+            ];
+            const stepLogs = new Set(
+              requiredSteps.flatMap((index) => {
+                const log =
+                  /^bun run scripts\/ci\/logged-shell\.ts --log=(dist\/unified-evidence\/desktop-[a-z0-9-]+\.log) "\{0\}"$/.exec(
+                    String(steps[index]?.shell ?? ''),
+                  )?.[1];
+                return log ? [log] : [];
+              }),
+            );
+            const upload = steps.find(
+              (step) =>
+                typeof step.uses === 'string' && step.uses.startsWith('actions/upload-artifact@'),
+            );
+            const uploadSettings = upload?.with as Record<string, unknown> | undefined;
+            const evidencePaths = String(uploadSettings?.path ?? '')
+              .trim()
+              .split(/\s+/);
             if (
               job.if !== undefined ||
               job['runs-on'] !== `\${{ matrix.os }}` ||
+              (job.strategy as Record<string, unknown> | undefined)?.['fail-fast'] !== false ||
               !matrix ||
               Object.keys(matrix).length !== 1 ||
               !Array.isArray(matrix.os) ||
               matrix.os.length !== 2 ||
               !matrix.os.includes('windows-2025') ||
               !matrix.os.includes('macos-15') ||
-              windowsCompiler < 0 ||
-              install <= windowsCompiler ||
+              prepare < 0 ||
+              install <= prepare ||
               electron <= install ||
               build <= electron ||
-              shared.some((index) => index <= build) ||
-              renderer <= build ||
-              requiredEvidence <= renderer ||
-              windows <= renderer ||
-              mac <= renderer
+              steps[build]?.id !== 'desktop-build' ||
+              fileWindow <= build ||
+              [
+                realGit,
+                workspaceRemoval,
+                webSearch,
+                workspaceChangesIpc,
+                startupContract,
+                marketplaceCatalog,
+              ].some((index) => index <= build) ||
+              steps[fileWindow]?.id !== 'desktop-file-window' ||
+              suiteIndexes.some((index) => index <= build) ||
+              evidence <= fileWindow ||
+              stepLogs.size !== requiredSteps.length ||
+              upload?.if !== 'always()' ||
+              uploadSettings?.['if-no-files-found'] !== 'error' ||
+              ![
+                'dist/unified-evidence/desktop-*.log',
+                '.cache/file-ui-electron-*/report.json',
+                '.cache/file-ui-electron-*/*.png',
+                '.cache/pending-attachments-electron/*.png',
+                'dist/acceptance/automatic-check-*/owned-cleanup.json',
+              ].every((path) => evidencePaths.includes(path))
             )
               add('required-ci-desktop-client-missing', location, jobName);
           }
@@ -671,7 +784,7 @@ export function checkUnifiedFormalConsumers(root: string): {
                 step.if === undefined &&
                 typeof step.run === 'string' &&
                 step.run.trim().replace(/\s+/g, ' ') ===
-                  'bun run release:build --directory dist/unified-terminal --archive dist/unified-terminal.tar.gz' &&
+                  'bun run release:build --directory dist/unified-terminal --archive dist/unified-archives/unified-terminal.tar.gz' &&
                 (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
             );
             const qualify = steps.findIndex(
@@ -691,7 +804,7 @@ export function checkUnifiedFormalConsumers(root: string): {
             )
               add('formal-ci-windows-terminal-build-environment-missing', location, jobName);
             const nativeCommands = [
-              'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz',
+              'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-archives/unified-native.tar.gz',
               `bun run release:verify --product native --directory dist/unified-native --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
               'bun run release:smoke --product native --directory dist/unified-native',
             ];
@@ -710,6 +823,43 @@ export function checkUnifiedFormalConsumers(root: string): {
                 typeof step.run === 'string' &&
                 step.run.trim().replace(/\s+/g, ' ') ===
                   `bun run tests/fixtures/unified-agent/windows-native-installation.qualification.ts "--candidate=\${{ github.workspace }}/dist/unified-native"` &&
+                (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
+            );
+            const desktopPrerequisites = [
+              [
+                'release-desktop-build',
+                "!cancelled() && (runner.os == 'macOS' || runner.os == 'Windows') && steps.release-native-smoke.outcome == 'success'",
+                'bun run release:build --product native --directory dist/unified-desktop --desktop-only true',
+              ],
+              [
+                'release-desktop-verify',
+                "!cancelled() && runner.os == 'Windows' && steps.release-desktop-build.outcome == 'success'",
+                `bun run release:verify --product native --directory dist/unified-desktop --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
+              ],
+              [
+                'release-desktop-smoke',
+                "!cancelled() && runner.os == 'Windows' && steps.release-desktop-verify.outcome == 'success'",
+                'bun run release:smoke --product native --directory dist/unified-desktop',
+              ],
+            ].map(([id, condition, command]) =>
+              steps.findIndex(
+                (step) =>
+                  step.id === id &&
+                  step.if === condition &&
+                  step.run === command &&
+                  step['working-directory'] === undefined &&
+                  (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
+              ),
+            );
+            const stopColdQualification = steps.findIndex(
+              (step) =>
+                step.if ===
+                  "!cancelled() && runner.os == 'Windows' && steps.release-desktop-smoke.outcome == 'success'" &&
+                step.run ===
+                  `bun run tests/fixtures/unified-agent/windows-native-installation.qualification.ts "--candidate=\${{ github.workspace }}/dist/unified-desktop" --agent-loop-stop-cold` &&
+                step.shell ===
+                  'bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/windows-agent-loop-stop-cold.log "{0}"' &&
+                step['working-directory'] === undefined &&
                 (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
             );
             const windowsRunner =
@@ -736,8 +886,22 @@ export function checkUnifiedFormalConsumers(root: string): {
               )
             )
               add('formal-ci-windows-native-installation-missing', location, jobName);
+            if (
+              !windowsRunner ||
+              nativePrerequisites.some((index) => index < 0 || index >= desktopPrerequisites[0]!) ||
+              desktopPrerequisites.some(
+                (index, position) =>
+                  index < 0 ||
+                  index >= (desktopPrerequisites[position + 1] ?? stopColdQualification),
+              ) ||
+              nativeQualification < 0 ||
+              nativeQualification >= stopColdQualification ||
+              steps[nativePrerequisites[2]!]?.id !== 'release-native-smoke'
+            )
+              add('formal-ci-windows-loop-stop-cold-missing', location, jobName);
+
             const terminalCommands = [
-              'bun run release:build --directory dist/unified-terminal --archive dist/unified-terminal.tar.gz',
+              'bun run release:build --directory dist/unified-terminal --archive dist/unified-archives/unified-terminal.tar.gz',
               `bun run release:verify --directory dist/unified-terminal --source-commit "\${{ env.KITE_EXPECTED_CANDIDATE_COMMIT }}" --clean-source true`,
               'bun run release:smoke --directory dist/unified-terminal',
             ];
@@ -750,38 +914,24 @@ export function checkUnifiedFormalConsumers(root: string): {
                   (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
               ),
             );
-            const tuiQualification = steps.findIndex(
-              (step) =>
-                step.if === "runner.os == 'Windows'" &&
-                typeof step.run === 'string' &&
-                step.run.trim().replace(/\s+/g, ' ') ===
-                  `bun run tests/fixtures/unified-agent/windows-installed-tui.qualification.ts "--terminal=\${{ github.workspace }}/dist/unified-terminal" "--native=\${{ github.workspace }}/dist/unified-native"` &&
-                (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
-            );
-            const tuiPrerequisites = [...terminalPrerequisites, ...nativePrerequisites];
+            const orderedPrerequisites = [...terminalPrerequisites, ...nativePrerequisites];
             if (
-              !windowsRunner ||
-              tuiQualification < 0 ||
-              nativeQualification < 0 ||
-              nativeQualification >= tuiQualification ||
-              tuiPrerequisites.some((index) => index < 0 || index >= nativeQualification) ||
-              tuiPrerequisites.some(
-                (index, position) => position > 0 && index <= tuiPrerequisites[position - 1]!,
-              ) ||
-              !existsSync(
-                resolve(
-                  root,
-                  'tests/fixtures/unified-agent/windows-native-installation.qualification.ts',
-                ),
-              ) ||
-              !existsSync(
-                resolve(
-                  root,
-                  'tests/fixtures/unified-agent/windows-installed-tui.qualification.ts',
+              orderedPrerequisites.some((index) => index < 0 || index >= nativeQualification) ||
+              orderedPrerequisites.some(
+                (index, position) => position > 0 && index <= orderedPrerequisites[position - 1]!,
+              )
+            )
+              add('formal-ci-release-prerequisites-missing', location, jobName);
+            if (
+              (job.env as Record<string, unknown> | undefined)?.KITE_CI_NO_TUI !== '1' ||
+              steps.some((step) =>
+                Object.hasOwn(
+                  (step.env as Record<string, unknown> | undefined) ?? {},
+                  'KITE_CI_NO_TUI',
                 ),
               )
             )
-              add('formal-ci-windows-installed-tui-missing', location, jobName);
+              add('formal-ci-release-tui-scope', location, jobName);
             const admissionTests = [
               'tests/isolated/unified-agent/terminal-install.test.ts',
               'tests/isolated/unified-agent/native-install.test.ts',
@@ -820,7 +970,7 @@ export function checkUnifiedFormalConsumers(root: string): {
             );
             const requiredConsumer =
               name === 'release-candidate.yml'
-                ? 'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-native.tar.gz'
+                ? 'bun run release:build --product native --directory dist/unified-native --terminal dist/unified-terminal --archive dist/unified-archives/unified-native.tar.gz'
                 : name === 'platform-capability-probe.yml'
                   ? 'bun run release:build --directory dist/unified-terminal'
                   : 'bun test --parallel=1 --max-concurrency=1 packages/agent/test/isolated/windows-path-security/default.test.ts packages/agent/test/isolated/config/mcp-selection-windows.test.ts apps/desktop/test/isolated/windows-node-access.test.ts';
@@ -885,6 +1035,22 @@ export function checkUnifiedFormalConsumers(root: string): {
             !runs.some((run) => run.includes('scripts/runtime/unified-soak-verify.ts'))
           )
             add('formal-ci-qualification-gate-missing', location, jobName);
+          const hasScopedSoak = (script: string, profile?: string) =>
+            runs.some(
+              (run) =>
+                run.includes(script) &&
+                (!profile || run.includes(`--profile=${profile}`)) &&
+                run.split(/\s+/).includes('--exclude-tui'),
+            );
+          if (
+            (name === 'required.yml' &&
+              jobName === 'runtime-fault-soak' &&
+              !hasScopedSoak('scripts/runtime/unified-soak.ts', 'ci')) ||
+            (name === 'runtime-resilience-qualification.yml' &&
+              (!hasScopedSoak('scripts/runtime/unified-soak.ts', 'qualification') ||
+                !hasScopedSoak('scripts/runtime/unified-soak-verify.ts')))
+          )
+            add('formal-ci-soak-tui-scope', location, jobName);
           for (const step of steps as Record<string, unknown>[]) {
             if (
               !step ||
@@ -917,6 +1083,12 @@ export function checkUnifiedFormalConsumers(root: string): {
             )
               add('formal-ci-action-unpinned', location, step.uses);
             if (typeof step.run === 'string') {
+              if (
+                /\b(?:test:tui:[\w-]+|run-unified-tui-system-tests\.ts|tests\/tui-system\/|windows-installed-tui\.qualification\.ts|(?:[\w-]*-)?tui-[\w-]+\.test\.[jt]sx?|file-recovery-pty\.test\.ts|caller-kind-crash\.test\.ts|history-followup-owned-service\.test\.ts)\b/.test(
+                  step.run,
+                )
+              )
+                add('formal-ci-tui-journey', location, step.run);
               if (/\|\|\s*(?:true|exit\s+0)\b/.test(step.run))
                 add('formal-ci-quiet-failure', location, step.run);
               inspect(

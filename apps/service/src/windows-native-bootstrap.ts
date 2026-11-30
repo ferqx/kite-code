@@ -319,11 +319,14 @@ export function createWindowsNativeMainHandoff() {
   }
   const original = handle!;
   const task = (async () => {
-    const deadline = Date.now() + 5000;
-    await owner.io(original, 'connect', undefined, deadline);
-    while (!processOwner && !owner.stopped && Date.now() < deadline) await delay();
+    // Main first loads and verifies its sealed bundle. Waiting for that
+    // original process to connect must not consume the certificate I/O budget.
+    const connectDeadline = Date.now() + 15000;
+    await owner.io(original, 'connect', undefined, connectDeadline);
+    while (!processOwner && !owner.stopped && Date.now() < connectDeadline) await delay();
     if (owner.stopped) return;
     if (processOwner?.inspect() !== 'alive') throw error('windows_native_handoff_child_mismatch');
+    const deadline = Date.now() + 5000;
     const peer = new Uint32Array(1);
     if (!k.GetNamedPipeClientProcessId(original, ptr(peer)) || peer[0] !== childPid)
       throw error('windows_native_handoff_child_mismatch');

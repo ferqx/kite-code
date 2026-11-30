@@ -1,8 +1,8 @@
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '@kite-ai/ui/desktop';
 import { useId, useRef, useState } from 'react';
-import { type NativeMcpMarketId, nativeMcpMarketPicks } from './native-mcp-market-picks';
 import rawMcpDescriptions from './marketplace/mcp-descriptions.json';
 import rawSkillDescriptions from './marketplace/skill-descriptions.json';
+import { type NativeMcpMarketId, nativeMcpMarketPicks } from './native-mcp-market-picks';
 import './native-plugin-storefront.css';
 
 const iconPaths = {

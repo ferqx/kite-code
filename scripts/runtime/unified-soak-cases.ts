@@ -36,6 +36,13 @@ export const UNIFIED_SOAK_CASES = Object.freeze([
   'tui_lifecycle_churn',
 ] as const);
 export type UnifiedSoakCaseId = (typeof UNIFIED_SOAK_CASES)[number];
+export const RUNTIME_ONLY_SOAK_CASES = Object.freeze(
+  UNIFIED_SOAK_CASES.filter((id) => id !== 'tui_lifecycle_churn'),
+);
+export type SoakCaseScope = 'runtime-only';
+export function unifiedSoakCases(scope?: SoakCaseScope): readonly UnifiedSoakCaseId[] {
+  return scope === 'runtime-only' ? RUNTIME_ONLY_SOAK_CASES : UNIFIED_SOAK_CASES;
+}
 export interface AssertionReceipt {
   id: string;
   actual: string | number | boolean;

@@ -153,6 +153,8 @@ export {
 } from './PlanExecutionProgress';
 export { PromptEditor, type PromptEditorHandle, type PromptEditorProps } from './PromptEditor';
 export { PromptMarkdown } from './PromptMarkdown';
+export { removeInlineCapabilities } from './prompt-capability-mentions';
+export { joinPromptReferences, splitPromptReferences } from './prompt-references';
 export { QueuedMessages, type QueuedMessagesProps, type QueuedPrompt } from './QueuedMessages';
 export { ReadGate } from './ReadGate';
 export {
@@ -250,6 +252,3 @@ export { Button } from './ui';
 export { useDockSectionMotion } from './useDockSectionMotion';
 export { WebSearchSources } from './WebSearchSources';
 export * from './web-search-citations';
-
-export { removeInlineCapabilities } from './prompt-capability-mentions';
-export { joinPromptReferences, splitPromptReferences } from './prompt-references';

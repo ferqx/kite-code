@@ -805,12 +805,15 @@ test('an accepted asynchronous add freezes its draft and closes only after the o
     expect(panel.textContent).not.toContain('正在处理');
     expect(panel.querySelector('[aria-label="MCP 操作结果"]')).toBeNull();
     expect(panel.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.disabled).toBe(true);
-    expect(button(panel, '添加').disabled).toBe(true);
+    expect(button(panel, '正在添加…').disabled).toBe(true);
     expect(button(panel, '取消添加')).not.toBeUndefined();
     await act(async () => Bun.sleep(800));
     expect(panel.textContent).toBe('');
     expect(host.ownerDocument.activeElement).toBe(button(host, '新增 MCP'));
     expect(calls.filter((input) => input.method === 'settings.userMcp.submit')).toHaveLength(1);
+    expect(calls.filter((input) => input.method === 'settings.userMcp.lookup')).toEqual([
+      { method: 'settings.userMcp.lookup', commandId: original.commandId, generation: 1 },
+    ]);
   }));
 
 test('an accepted asynchronous deletion closes its service when its original completes', async () =>

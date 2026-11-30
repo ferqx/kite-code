@@ -3,6 +3,7 @@ import {
   decodeWindowsToolOutput,
   parseWindowsBuildEnvironment,
   prepareWindowsNativeCI,
+  verifyWindowsNativeSdk,
   windowsBuildEnvironmentCommand,
 } from '../../../scripts/release/prepare-windows-native-ci';
 
@@ -98,6 +99,39 @@ test('batch command quotes the installed path and rejects computed, device or sh
     'C:\\VsDevCmd.bat\nGITHUB_ENV=value',
   ])
     expect(() => windowsBuildEnvironmentCommand(value)).toThrow('windows_native_ci_path_invalid');
+});
+
+test('SDK preflight requires the shared CNG header and the x64 user-mode import library', () => {
+  const sdk = 'C:/Program Files (x86)/Windows Kits/10'.replaceAll('/', '\\');
+  const version = '10.0.26100.0';
+  const sdkPath = (relative: string) =>
+    [sdk, relative.replace('{version}', version)].join('/').replaceAll('/', '\\');
+  const inputs = [
+    sdkPath('Include/{version}/ucrt/stdio.h'),
+    sdkPath('Include/{version}/shared/sdkddkver.h'),
+    sdkPath('Include/{version}/um/windows.h'),
+    sdkPath('Include/{version}/shared/bcrypt.h'),
+    sdkPath('Lib/{version}/um/x64/advapi32.lib'),
+    sdkPath('Lib/{version}/um/x64/bcrypt.lib'),
+    sdkPath('Lib/{version}/ucrt/x64/ucrt.lib'),
+  ];
+  const installed = new Set(inputs);
+  const probed: string[] = [];
+  const requireFile = (path: string) => {
+    if (!installed.has(path)) throw Error(`sdk_input_missing:${path}`);
+    probed.push(path);
+  };
+  verifyWindowsNativeSdk(sdk, version, requireFile);
+  expect(probed).toEqual(inputs);
+
+  // Neither the old incorrect header location nor another architecture is a fallback.
+  installed.delete(inputs[3]!);
+  installed.add(sdkPath('Include/{version}/um/bcrypt.h'));
+  expect(() => verifyWindowsNativeSdk(sdk, version, requireFile)).toThrow(inputs[3]!);
+  installed.add(inputs[3]!);
+  installed.delete(inputs[5]!);
+  installed.add(sdkPath('Lib/{version}/um/x86/bcrypt.lib'));
+  expect(() => verifyWindowsNativeSdk(sdk, version, requireFile)).toThrow(inputs[5]!);
 });
 
 test.skipIf(process.platform === 'win32')(

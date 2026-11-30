@@ -129,13 +129,32 @@ test('retained startup hides the entire product until admitted attach and the co
     reading = new Promise<NativeDirectory>((resolve) => {
       directory = resolve;
     });
-  let observed = { ...empty, unavailable: true };
+  let recovered!: (value: NativeDirectory) => void, retryStarted!: () => void;
+  const retryResponse = new Promise<NativeDirectory>((resolve) => {
+      recovered = resolve;
+    }),
+    retryRequest = new Promise<void>((resolve) => {
+      retryStarted = resolve;
+    });
+  let directoryReads = 0;
   const openedMenus: NativeWindowMenuRequest[] = [];
   const f = fixture(
     (request) => {
       if (request.method === 'attach') return attaching;
-      if (request.method === 'directory') return reading;
-      if (request.method === 'state') return state(1, observed);
+      if (request.method === 'directory') {
+        if (++directoryReads === 1) return reading;
+        retryStarted();
+        return retryResponse;
+      }
+      if (request.method === 'draft.read' && request.sessionId === 'new-conversation')
+        return {
+          id: 'preparation-draft',
+          storeId: 'store',
+          workspaceId: 'new-conversation',
+          rootSessionId: 'new-conversation',
+          content: '',
+          revision: 0,
+        };
       return null;
     },
     {
@@ -170,7 +189,7 @@ test('retained startup hides the entire product until admitted attach and the co
     expect(f.host.querySelector('.shell')).toBeNull();
     expect(f.host.querySelector('.native-window-titlebar')).toBeNull();
     expect(f.calls.map((request) => request.method)).toEqual(['attach', 'directory']);
-    await act(async () => directory(observed));
+    await act(async () => directory({ ...empty, unavailable: true }));
     expect(f.host.querySelector('.shell')).toBeNull();
     expect(f.host.querySelector('.native-window-titlebar')).toBeNull();
     expect(f.host.querySelector('main[aria-label="Kite 启动页"]')?.getAttribute('aria-busy')).toBe(
@@ -183,8 +202,16 @@ test('retained startup hides the entire product until admitted attach and the co
       [...f.host.querySelectorAll('button')].some((button) => button.textContent === '重新尝试'),
     ).toBe(true);
     expect(f.calls.filter((request) => request.method === 'attach')).toHaveLength(1);
-    observed = { ...empty, unavailable: false };
-    await f.notify(1);
+    // Synchronize on the original same-generation read rather than racing the
+    // recovery timer against a synthetic directory-changed notification.
+    await act(async () => retryRequest);
+    expect(f.calls).toEqual([
+      { method: 'attach' },
+      { method: 'directory', generation: 1 },
+      { method: 'directory', generation: 1 },
+    ]);
+    expect(f.host.querySelector('.shell')).toBeNull();
+    await act(async () => recovered(empty));
     expect(f.host.querySelector('main[aria-label="Kite 启动页"]')).toBeNull();
     expect(f.host.querySelector('.kite-client.shell')).not.toBeNull();
     expect(f.host.querySelector('.native-window-titlebar')).not.toBeNull();
@@ -222,11 +249,18 @@ test('retained startup hides the entire product until admitted attach and the co
     expect(f.host.querySelector('input[aria-label="先审核计划"]')).toBeNull();
     expect(f.host.textContent).not.toContain('请选择模型。');
     expect(f.calls).toEqual(ordinaryCalls);
-    expect(
-      f.calls.every((request) =>
-        ['attach', 'directory', 'state', 'conversation.models.read'].includes(request.method),
-      ),
-    ).toBe(true);
+    expect(f.calls.map(({ method }) => method)).toEqual([
+      'attach',
+      'directory',
+      'directory',
+      'conversation.models.read',
+      'draft.read',
+    ]);
+    expect(f.calls.at(-1)).toMatchObject({
+      method: 'draft.read',
+      generation: 1,
+      sessionId: 'new-conversation',
+    });
   } finally {
     await f.close();
   }

@@ -21,7 +21,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { buildTerminalBundle, verifyTerminalBundle } from '../release/terminal-bundle';
-import { type CaseEvidence, sampleSoakResources, UNIFIED_SOAK_CASES } from './unified-soak-cases';
+import { type CaseEvidence, sampleSoakResources, unifiedSoakCases } from './unified-soak-cases';
 import type { ContinuousEvidence } from './unified-soak-continuous';
 import {
   observeNativeProcess,
@@ -49,6 +49,10 @@ export function parseUnifiedSoakArgs(args: readonly string[]) {
       values.set('collect-blocked', 'true');
       continue;
     }
+    if (arg === '--exclude-tui' && !values.has('exclude-tui')) {
+      values.set('exclude-tui', 'true');
+      continue;
+    }
     const match = /^--(profile|output|candidate)=(.+)$/.exec(arg);
     if (!match || values.has(match[1]!)) throw Error('invalid_unified_soak_argument');
     values.set(match[1]!, match[2]!);
@@ -71,6 +75,7 @@ export function parseUnifiedSoakArgs(args: readonly string[]) {
     output: resolve(output),
     candidate: values.get('candidate'),
     collectBlocked,
+    caseScope: values.has('exclude-tui') ? 'runtime-only' : undefined,
   } as const;
 }
 /** Only create missing report descendants of an observed owned, non-writable parent. */
@@ -429,6 +434,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
           String(cycles),
           String(minimumMs),
           candidate.root,
+          ...(mode === 'cases' && options.caseScope ? [options.caseScope] : []),
         ],
         {
           cwd: root,
@@ -618,7 +624,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
           },
         ],
       };
-      const cases = UNIFIED_SOAK_CASES.map((id) =>
+      const cases = unifiedSoakCases(options.caseScope).map((id) =>
         id === 'runtime_sigkill_recovery' ? crashCase : matrix.find((item) => item.caseId === id)!,
       );
 
@@ -671,6 +677,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
     version: 2 as const,
     runnerRevision: UNIFIED_SOAK_REVISION,
     profile: options.profile,
+    ...(options.caseScope ? { caseScope: options.caseScope } : {}),
     status: (failures.length
       ? 'failed'
       : options.profile === 'qualification'

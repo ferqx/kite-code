@@ -229,6 +229,8 @@ export function startWindowsOwnedChild(input: {
   /** Optional limits for a trusted, fixed one-shot helper. Ordinary consumers keep their limits. */
   maxMemoryBytes?: number;
   maxProcesses?: number;
+  /** For desktop qualification only: observe a natural console/job drain, never allow unbounded or detached work. */
+  observeNaturalJobDrainUntil?: number;
 }): WindowsOwnedChild {
   const absolute = (path: string) =>
     win32.isAbsolute(path) && (/^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\]+\\[^\\]+\\/.test(path));
@@ -237,6 +239,9 @@ export function startWindowsOwnedChild(input: {
     !absolute(input.cwd) ||
     input.argv.length > 256 ||
     !['pipe', 'ignore'].includes(input.stdin) ||
+    (input.observeNaturalJobDrainUntil !== undefined &&
+      (!Number.isSafeInteger(input.observeNaturalJobDrainUntil) ||
+        input.observeNaturalJobDrainUntil <= 0)) ||
     (input.maxMemoryBytes !== undefined &&
       (!Number.isSafeInteger(input.maxMemoryBytes) || input.maxMemoryBytes < 64 * 1024 * 1024)) ||
     (input.maxProcesses !== undefined &&
@@ -907,8 +912,19 @@ export function startWindowsOwnedChild(input: {
   }
   const exited = (async () => {
     while (!rootExit()) await delay();
-    // Natural root exit owns the same descendant stop path as explicit cancellation.
-    void stop({ graceMs: 0 }).catch(() => {});
+    try {
+      if (exitCode === 0 && input.observeNaturalJobDrainUntil !== undefined) {
+        // Only opt-in qualification observes short-lived original Job members
+        // (like Windows' headless console host). No extra wait for explicit
+        // stop, nonzero exit or a caller deadline already reached.
+        const limit = Math.min(input.observeNaturalJobDrainUntil, Date.now() + 250);
+        while (!stopping && Date.now() < limit && !jobEmpty()) await delay();
+      }
+    } finally {
+      // Even an unknown observation takes the original descendant stop path.
+      // A failed observation still rejects exited; it never counts as natural.
+      void stop({ graceMs: 0 }).catch(() => {});
+    }
     return exitCode!;
   })();
   void exited.catch(() => {

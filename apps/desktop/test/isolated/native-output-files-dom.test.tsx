@@ -430,6 +430,13 @@ test('file references show only files across reads, pagination, and scope change
     );
     expect(reportSummaryEnd).toBeDefined();
     expect(reportRecentEnd).toBeDefined();
+    await act(async () => root.render(<Harness sessionId="pages" revision={2} />));
+    expect(
+      intersections.get(references()!.querySelector(':scope > div[aria-hidden="true"]')!),
+    ).toBe(reportSummaryEnd);
+    expect(
+      intersections.get(newTabReferences()!.querySelector(':scope > div[aria-hidden="true"]')!),
+    ).toBe(reportRecentEnd);
     await act(async () => {
       reportSummaryEnd!(false);
       reportRecentEnd!(false);
@@ -535,6 +542,20 @@ test('file references show only files across reads, pagination, and scope change
     queryPage = (request) => ({
       ...page,
       scope: request.scope,
+      revision: '1003',
+      items: Array.from({ length: 50 }, (_, i) => file(2000 + i, request.scope.sessionId)),
+      collections: [],
+      nextCursor: 'retired-page-cursor',
+    });
+    await act(async () => root.render(<Harness sessionId="retired" />));
+    await settle();
+    const retiredEnd = intersections.get(
+      references()!.querySelector(':scope > div[aria-hidden="true"]')!,
+    );
+    expect(retiredEnd).toBeDefined();
+    queryPage = (request) => ({
+      ...page,
+      scope: request.scope,
       items: [],
       collections: [
         ...page.collections,
@@ -558,6 +579,14 @@ test('file references show only files across reads, pagination, and scope change
     expect(references()).toBeNull();
     expect(document.querySelector('[role="alert"], [role="status"]')).toBeNull();
     expect(document.body.textContent).not.toMatch(/文件整理|重试|暂存文件/);
+    await act(async () => retiredEnd!(true));
+    await settle();
+    expect(
+      calls.some(
+        (request) =>
+          request.method === 'outputs.query' && request.beforeKey === 'retired-page-cursor',
+      ),
+    ).toBe(false);
     queryPage = undefined;
     hold = true;
     await act(async () => root.render(<Harness sessionId="old" />));

@@ -560,10 +560,18 @@ test('real NativeDesktop never restores A into the immediately presented B tree 
     expect(events.filter((value) => value.startsWith('restore:'))).toHaveLength(
       settledRestores + 1,
     );
+    // A cached tab can render optimistically, before Main confirms the new selection.
+    let switchStart = events.length;
     await flush(() => button('Session B').click());
-    await until(() => tabTitle('RETAINED PAGE B'));
+    await until(
+      () => tabTitle('RETAINED PAGE B') && events.slice(switchStart).includes('restore:b/main:b'),
+    );
+    switchStart = events.length;
     await flush(() => button('Session A').click());
-    await until(() => tabTitle('RETAINED PAGE A'));
+    await until(
+      () => tabTitle('RETAINED PAGE A') && events.slice(switchStart).includes('restore:a/main:a'),
+    );
+    expect(current.sessionId).toBe('a');
     const before = events.length;
     holdB = true;
     await flush(() => button('Session B').click());

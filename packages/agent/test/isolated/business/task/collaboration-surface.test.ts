@@ -28,6 +28,33 @@ const call = (name: string, input: unknown, id: string = crypto.randomUUID()): M
   { ...finish, reason: 'tool_calls' },
 ];
 
+// Only these private owner-contract tests may address the exact work reference and cursor.
+// Keep production extension/tool identity, schema, dispatch, result and recovery intact;
+// expose them to the fixed fixture model under distinct names, never as public Agent tools.
+function createExactTaskFixture(options: Parameters<typeof createTaskExtension>[0]) {
+  const task = createTaskExtension(options);
+  const names: Record<string, string> = {
+    'task.spawn': 'fixture_exact_spawn_agent',
+    'task.follow_up': 'fixture_exact_follow_up_agent',
+    'task.interrupt': 'fixture_exact_interrupt_agent',
+    'task.events': 'fixture_exact_wait_agent_events',
+    'task.list': 'fixture_exact_list_agents',
+  };
+  return {
+    ...task,
+    tools: task.tools?.map((tool) => {
+      const name = names[tool.id];
+      return name
+        ? {
+            ...tool,
+            model: { name, snakeCase: true, resultVersion: 'fixture-1' },
+            formatModelResult: undefined,
+          }
+        : tool;
+    }),
+  };
+}
+
 test('managed Agent waits isolate target sets and resume committed receipts after reopening SQLite', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-agent-wait-resume-')));
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
@@ -61,7 +88,7 @@ test('managed Agent waits isolate target sets and resume committed receipts afte
       modelConcurrency: 4,
       sources: { capture: async () => [agentContractSource(root)] },
       extensions: [
-        createTaskExtension({
+        createExactTaskFixture({
           roles: [{ id: 'worker', configurationId: 'worker', description: 'Worker' }],
         }),
       ],
@@ -81,7 +108,11 @@ test('managed Agent waits isolate target sets and resume committed receipts afte
     throw Error(`Expected ${count} persisted child completions`);
   };
   const wait = (workRefs?: string[], id?: string) =>
-    call('wait_agent_events', { ...(workRefs ? { work_refs: workRefs } : {}), wait_ms: 0 }, id);
+    call(
+      'fixture_exact_wait_agent_events',
+      { ...(workRefs ? { work_refs: workRefs } : {}), wait_ms: 0 },
+      id,
+    );
   const receipt = (request: Parameters<ModelAdapter['stream']>[0]) => {
     const tool = request.messages.filter((message) => message.role === 'tool').at(-1);
     return tool ? JSON.parse(tool.content) : undefined;
@@ -116,24 +147,30 @@ test('managed Agent waits isolate target sets and resume committed receipts afte
       const body = receipt(request);
       switch (initialStage++) {
         case 0: {
-          const definition = request.tools.find((tool) => tool.id === 'wait_agent_events')!;
-          expect(Object.keys(definition.inputSchema.properties!)).toEqual(['work_refs', 'wait_ms']);
+          const definition = request.tools.find(
+            (tool) => tool.id === 'fixture_exact_wait_agent_events',
+          )!;
+          expect(Object.keys(definition.inputSchema.properties!)).toEqual([
+            'work_refs',
+            'cursor',
+            'wait_ms',
+          ]);
           const instructions = request.messages
             .filter((message) => message.role === 'system')
             .map((message) => message.content)
             .join('\n');
-          expect(definition.description).toContain('Observe this mailbox or the exact work_refs');
+          expect(definition.inputSchema.properties).toMatchObject({ work_refs: { type: 'array' } });
           expect(definition.description).toContain(
             'An empty timeout does not establish failure or completion',
           );
           expect(instructions).not.toContain('An empty timeout');
           expect(instructions).not.toContain('next_cursor');
-          yield* call('spawn_agent', { prompt: 'Child A' });
+          yield* call('fixture_exact_spawn_agent', { prompt: 'Child A' });
           break;
         }
         case 1:
           childA = { id: body.agent_id, work: body.work_ref };
-          yield* call('spawn_agent', { prompt: 'Child B' });
+          yield* call('fixture_exact_spawn_agent', { prompt: 'Child B' });
           break;
         case 2:
           childB = { id: body.agent_id, work: body.work_ref };
@@ -198,6 +235,7 @@ test('managed Agent waits isolate target sets and resume committed receipts afte
     expect(initialStage).toBe(8);
     expect(checkedBeforeCommit).toBe(true);
     await runtime.close();
+    await store.close();
 
     store = await openSqliteStore(profile);
     let childCWork = '';
@@ -210,7 +248,7 @@ test('managed Agent waits isolate target sets and resume committed receipts afte
             break;
           case 1:
             expect(body).toEqual({ reason: 'completed', events: [] });
-            yield* call('spawn_agent', { prompt: 'Child C' });
+            yield* call('fixture_exact_spawn_agent', { prompt: 'Child C' });
             break;
           case 2:
             childCWork = body.work_ref;
@@ -231,6 +269,7 @@ test('managed Agent waits isolate target sets and resume committed receipts afte
   } finally {
     childAGate.resolve();
     await runtime.close();
+    await store.close();
     rmSync(root, { recursive: true, force: true });
   }
 }, 25000);
@@ -275,15 +314,18 @@ test('exact work references keep old completion separate and cannot interrupt a 
       let events: ModelEvent[];
       switch (stage++) {
         case 0:
-          events = call('spawn_agent', { prompt: 'Finish first work' });
+          events = call('fixture_exact_spawn_agent', { prompt: 'Finish first work' });
           break;
         case 1:
           agentId = body.agent_id;
           oldWork = body.work_ref;
-          events = call('wait_agent_events', { work_refs: [oldWork], wait_ms: 10000 });
+          events = call('fixture_exact_wait_agent_events', {
+            work_refs: [oldWork],
+            wait_ms: 10000,
+          });
           break;
         case 2:
-          events = call('follow_up_agent', {
+          events = call('fixture_exact_follow_up_agent', {
             agent_id: agentId,
             content: 'Wait until interrupted',
           });
@@ -293,7 +335,7 @@ test('exact work references keep old completion separate and cannot interrupt a 
           expect(newWork.length).toBeLessThan(35);
           expect(newWork).not.toBe(oldWork);
           await childActive;
-          events = call('interrupt_agent', {
+          events = call('fixture_exact_interrupt_agent', {
             agent_id: agentId,
             work_ref: `aw_${modelIdentifier('00000000-0000-0000-0000-000000000000')}`,
           });
@@ -304,27 +346,33 @@ test('exact work references keep old completion separate and cannot interrupt a 
             error: { code: 'invalid_work_reference' },
           });
           expect(interrupted).toBe(false);
-          events = call('list_agents', { agent_ids: [agentId] });
+          events = call('fixture_exact_list_agents', { agent_ids: [agentId] });
           break;
         case 5:
           expect(body.items[0]).toMatchObject({ work_ref: newWork, last_result_work_ref: oldWork });
-          events = call('interrupt_agent', { agent_id: agentId, work_ref: oldWork });
+          events = call('fixture_exact_interrupt_agent', { agent_id: agentId, work_ref: oldWork });
           break;
         case 6:
           expect(body).toMatchObject({ accepted: false, error: { code: 'target_changed' } });
           expect(interrupted).toBe(false);
           snapshotStarted = Date.now();
-          events = call('wait_agent_events', { work_refs: [oldWork], wait_ms: 30000 });
+          events = call('fixture_exact_wait_agent_events', {
+            work_refs: [oldWork],
+            wait_ms: 30000,
+          });
           break;
         case 7:
           expect(Date.now() - snapshotStarted).toBeLessThan(1500);
           expect(body.reason).toBe('completed');
           expect(interrupted).toBe(false);
-          events = call('interrupt_agent', { agent_id: agentId, work_ref: newWork });
+          events = call('fixture_exact_interrupt_agent', { agent_id: agentId, work_ref: newWork });
           break;
         case 8:
           expect(body.accepted).toBe(true);
-          events = call('wait_agent_events', { work_refs: [newWork], wait_ms: 10000 });
+          events = call('fixture_exact_wait_agent_events', {
+            work_refs: [newWork],
+            wait_ms: 10000,
+          });
           break;
         default:
           expect(interrupted).toBe(true);
@@ -357,7 +405,7 @@ test('exact work references keep old completion separate and cannot interrupt a 
     modelId: 'parent',
     modelConcurrency: 2,
     extensions: [
-      createTaskExtension({
+      createExactTaskFixture({
         roles: [{ id: 'worker', configurationId: 'worker', description: 'Worker' }],
       }),
     ],
@@ -401,6 +449,7 @@ test('exact work references keep old completion separate and cannot interrupt a 
     expect(childCalls).toBe(2);
   } finally {
     await runtime.close();
+    await store.close();
     rmSync(root, { recursive: true, force: true });
   }
 }, 15000);
@@ -823,6 +872,7 @@ test('idle child mail sent in one ordinary parent turn is adopted once by a late
   const childRequests: import('@kite-ai/ai').ModelRequest[] = [];
   const stages = { A: 0, B: 0, C: 0 };
   let agentId = '';
+  let target = '';
   const parent: ModelAdapter = {
     async *stream(request) {
       const hasInput = (content: string) =>
@@ -831,18 +881,27 @@ test('idle child mail sent in one ordinary parent turn is adopted once by a late
       const last = request.messages.filter((message) => message.role === 'tool').at(-1);
       if (last) {
         const body = JSON.parse(last.content);
-        if (body.agent_id) agentId = body.agent_id;
+        if (turn === 'A' && body.accepted === true) {
+          const { items } = await store.listStableAgents({
+            ...identity,
+            extensionId: 'builtin.task',
+          });
+          expect(items).toHaveLength(1);
+          agentId = items[0]!.agentId;
+          expect(body.target).toBe(`a${items[0]!.seq}`);
+          target = body.target;
+        }
       }
       const events =
         stages[turn]++ > 0
           ? [finish]
           : turn === 'A'
-            ? call('spawn_agent', { prompt: 'Original assignment' })
+            ? call('spawn_agent', { message: 'Original assignment', task_name: 'original' })
             : turn === 'B'
-              ? call('send_agent_message', { agent_id: agentId, content: mailContent })
+              ? call('send_agent_message', { target, message: mailContent })
               : call('follow_up_agent', {
-                  agent_id: agentId,
-                  content: 'Continue using your queued instruction',
+                  target,
+                  message: 'Continue using your queued instruction',
                 });
       for (const event of events) yield event;
     },
@@ -957,7 +1016,8 @@ test('queued guidance pins the original carrier; interrupt prevents late activat
   const storeId = (await store.getMetadata()).storeId;
   let stage = 0,
     childCalls = 0,
-    queuedId = '';
+    queuedId = '',
+    queuedTarget = '';
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -969,43 +1029,59 @@ test('queued guidance pins the original carrier; interrupt prevents late activat
       let events: ModelEvent[];
       switch (stage++) {
         case 0:
-          events = call('spawn_agent', { prompt: 'Hold the first real child slot' });
-          break;
-        case 1:
-          events = call('spawn_agent', { prompt: 'Must remain queued' });
-          break;
-        case 2:
-          queuedId = body.agent_id;
-          expect(body).toMatchObject({ state: 'queued', accepted: true });
-          events = call('follow_up_agent', {
-            agent_id: queuedId,
-            content: 'Guidance for this exact queued generation',
+          events = call('spawn_agent', {
+            message: 'Hold the first real child slot',
+            task_name: 'Hold slot',
           });
           break;
+        case 1:
+          events = call('spawn_agent', { message: 'Must remain queued', task_name: 'Queued slot' });
+          break;
+        case 2: {
+          queuedTarget = body.target;
+          const entry = (
+            await store.listStableAgents({
+              expectedStoreId: storeId,
+              sessionId: 'root',
+              subjectId: 'owner',
+              extensionId: 'builtin.task',
+            })
+          ).items.find((item) => `a${item.seq}` === queuedTarget);
+          expect(entry).toBeDefined();
+          queuedId = entry!.agentId;
+          expect(body).toMatchObject({ state: 'queued', accepted: true });
+          events = call('follow_up_agent', {
+            target: queuedTarget,
+            message: 'Guidance for this exact queued generation',
+          });
+          break;
+        }
         case 3:
           expect(body).toMatchObject({
-            agent_id: queuedId,
+            target: queuedTarget,
             accepted: true,
             mode: 'steer',
             state: 'queued',
           });
-          events = call('interrupt_agent', { agent_id: queuedId });
+          events = call('interrupt_agent', { target: queuedTarget });
           break;
         case 4:
           expect(body).toMatchObject({
-            agent_id: queuedId,
+            target: queuedTarget,
             accepted: true,
             outcome: 'cancel_requested',
           });
           release();
-          events = call('wait_agent_events', { wait_ms: 10000 });
+          events = call('wait_agent', { timeout_ms: 10000 });
           break;
         case 5:
-          events = call('list_agents', { agent_ids: [queuedId] });
+          events = call('list_agents', {});
           break;
         case 6:
-          expect(body.items[0]).toMatchObject({
-            agent_id: queuedId,
+          expect(
+            body.items.find((item: { target: string }) => item.target === queuedTarget),
+          ).toMatchObject({
+            target: queuedTarget,
             last_outcome: 'cancelled',
             state: 'idle',
           });
@@ -1097,7 +1173,8 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
   let a = 0,
     b = 0,
     childCalls = 0,
-    agentId = '';
+    agentId = '',
+    target = '';
   const results: unknown[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -1112,9 +1189,23 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
       );
       let events: ModelEvent[];
       if (!isB) {
-        if (a++ === 0) events = call('spawn_agent', { prompt: 'Original A assignment' });
+        if (a++ === 0)
+          events = call('spawn_agent', {
+            message: 'Original A assignment',
+            task_name: 'Original A',
+          });
         else {
-          agentId = body.agent_id;
+          target = body.target;
+          const entry = (
+            await store.listStableAgents({
+              expectedStoreId: storeId,
+              sessionId: 'root',
+              subjectId: 'owner',
+              extensionId: 'builtin.task',
+            })
+          ).items.find((item) => `a${item.seq}` === target);
+          expect(entry).toBeDefined();
+          agentId = entry!.agentId;
           events = [finish];
         }
       } else {
@@ -1122,18 +1213,18 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
         switch (b++) {
           case 0:
             events = call('follow_up_agent', {
-              agent_id: agentId,
-              content: 'Guide the existing child',
+              target,
+              message: 'Guide the existing child',
             });
             break;
           case 1:
             events = call('send_agent_message', {
-              agent_id: agentId,
-              content: 'Context from the current parent turn',
+              target,
+              message: 'Context from the current parent turn',
             });
             break;
           case 2:
-            events = call('interrupt_agent', { agent_id: agentId });
+            events = call('interrupt_agent', { target });
             break;
           default:
             release();
@@ -1208,7 +1299,7 @@ test('later ordinary turn can guide, message and interrupt its existing direct c
     const result = await runtime.waitForCommand('B', { timeoutMs: 25000 });
     expect(results.slice(0, 3)).toHaveLength(3);
     for (const result of results.slice(0, 3)) expect(result).toMatchObject({ accepted: true });
-    expect(results[0]).toMatchObject({ state: 'queued', agent_id: agentId });
+    expect(results[0]).toMatchObject({ state: 'queued', target });
     expect((await store.getRun((result.receipt as { runId: string }).runId))?.status).toBe(
       'completed',
     );
@@ -1346,9 +1437,11 @@ test('mailbox wait wakes for a durable raw human input before business applicati
     async *stream() {
       const turn = calls++;
       if (turn === 0) {
-        for (const event of call('spawn_agent', { prompt: 'Wait for cancellation' })) yield event;
-      } else if (turn === 1)
-        for (const event of call('wait_agent_events', { wait_ms: 30000 })) yield event;
+        yield* call('spawn_agent', {
+          message: 'Wait for cancellation',
+          task_name: 'wait-for-cancellation',
+        });
+      } else if (turn === 1) yield* call('wait_agent', { timeout_ms: 30000 });
       else {
         await gate;
         yield { type: 'text_delta', text: 'finished' };
@@ -1553,7 +1646,10 @@ for (const unknown of [false, true])
           type: 'tool_call',
           id: 'original-task-call',
           name: 'spawn_agent',
-          arguments: '{"prompt":"Inspect without modifications"}',
+          arguments: JSON.stringify({
+            message: 'Inspect without modifications',
+            task_name: 'inspect',
+          }),
         },
         { ...finish, reason: 'tool_calls' },
       ],
@@ -1650,7 +1746,10 @@ test('stable idle child mail queues without activation and is adopted once by th
   const followUp = 'Continue the same assignment using the queued instruction';
   const childRequests: import('@kite-ai/ai').ModelRequest[] = [];
   let stage = 0,
-    agentId = '';
+    agentId = '',
+    target = '',
+    initialDispatch = '',
+    nextDispatch = '';
   let firstCarrier: Awaited<ReturnType<typeof store.getExecution>> = null;
   let firstRunId: string | null = null;
   let queuedMailId = '';
@@ -1668,28 +1767,36 @@ test('stable idle child mail queues without activation and is adopted once by th
       let events: ModelEvent[];
       switch (stage++) {
         case 0:
-          events = call('spawn_agent', { prompt: assignment });
+          events = call('spawn_agent', { message: assignment, task_name: 'Original assignment' });
           break;
-        case 1:
+        case 1: {
           expect(body).toMatchObject({ accepted: true, state: 'queued' });
-          agentId = body.agent_id;
-          events = call('wait_agent_events', { work_refs: [body.work_ref], wait_ms: 10000 });
+          target = body.target;
+          const entry = (
+            await store.listStableAgents({
+              expectedStoreId: storeId,
+              sessionId: 'root',
+              subjectId: 'owner',
+              extensionId: 'builtin.task',
+            })
+          ).items.find((item) => `a${item.seq}` === target);
+          expect(entry).toBeDefined();
+          agentId = entry!.agentId;
+          initialDispatch = body.dispatch_id;
+          events = call('wait_agent', { timeout_ms: 10000 });
           break;
+        }
         case 2:
-          // A terminal original carrier returns immediately even before its mailbox notice arrives.
-          expect(
-            body.reason === 'completed' ||
-              body.events.some(
-                (event: { agent_id: string; kind: string }) =>
-                  event.agent_id === agentId && event.kind === 'completed',
-              ),
-          ).toBe(true);
-          events = call('list_agents', { agent_ids: [agentId], limit: 1 });
+          expect(body.reason).toBe('events');
+          expect(body.events).toContainEqual(
+            expect.objectContaining({ target, dispatch_id: initialDispatch, kind: 'completed' }),
+          );
+          events = call('list_agents', {});
           break;
         case 3: {
           expect(body.items).toHaveLength(1);
           expect(body.items[0]).toMatchObject({
-            agent_id: agentId,
+            target,
             state: 'idle',
             last_outcome: 'succeeded',
           });
@@ -1705,7 +1812,7 @@ test('stable idle child mail queues without activation and is adopted once by th
           expect(firstCarrier?.status).toBe('succeeded');
           expect((await store.getRun(firstRunId!))?.status).toBe('completed');
           expect(childRequests).toHaveLength(1);
-          events = call('send_agent_message', { agent_id: agentId, content: mailContent });
+          events = call('send_agent_message', { target, message: mailContent });
           break;
         }
         case 4: {
@@ -1734,22 +1841,24 @@ test('stable idle child mail queues without activation and is adopted once by th
           expect(childRequests).toHaveLength(1);
           expect((await store.getView(agentId)).runs).toHaveLength(1);
           expect((await store.getExecution(firstCarrier!.id))?.status).toBe('succeeded');
-          events = call('follow_up_agent', { agent_id: agentId, content: followUp });
+          events = call('follow_up_agent', { target, message: followUp });
           break;
         }
         case 5:
-          expect(body).toMatchObject({ accepted: true, agent_id: agentId, mode: 'new_turn' });
-          events = call('wait_agent_events', { work_refs: [body.work_ref], wait_ms: 10000 });
+          expect(body).toMatchObject({ accepted: true, target, mode: 'new_turn' });
+          nextDispatch = body.dispatch_id;
+          expect(nextDispatch).not.toBe(initialDispatch);
+          events = call('wait_agent', { timeout_ms: 10000 });
           break;
         case 6:
           expect(body.events).toContainEqual(
-            expect.objectContaining({ agent_id: agentId, kind: 'completed' }),
+            expect.objectContaining({ target, dispatch_id: nextDispatch, kind: 'completed' }),
           );
-          events = call('list_agents', { agent_ids: [agentId], limit: 1 });
+          events = call('list_agents', {});
           break;
         case 7:
           expect(body.items[0]).toMatchObject({
-            agent_id: agentId,
+            target,
             state: 'idle',
             assignment_source: { content: assignment },
             current_work_source: { content: followUp },

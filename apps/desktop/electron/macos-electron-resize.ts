@@ -4,6 +4,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 export type MacosElectronResize = { readonly frameworkSha256: string };
 
+const linkeditPageBytes = 16384;
+
 export const macosElectronResize = Object.freeze({
   version: '44.3.0',
   framework:
@@ -11,6 +13,9 @@ export const macosElectronResize = Object.freeze({
   executable: 'Electron.app/Contents/MacOS/Electron',
   originalSha256: '8c8ba438c3b55fab5a1f5d0d43a9d149a504936eccc1cadb17b90b534faff74f',
   originalBytes: 201596784,
+  // macOS 15 codesign on the hosted runner used 18,128 extra signature bytes.
+  // Permit at most two LINKEDIT pages of growth, only at the fixed signature offset.
+  maxSignedFrameworkBytes: 201596784 + 2 * linkeditPageBytes,
   signatureOffset: 200033856,
   // Original payload includes all load commands and __LINKEDIT up to the signature.
   originalPayloadSha256: '79474043a869ab80769c3aad80af2c51598275ec72432fca6171b9d7533b9cab',
@@ -31,7 +36,7 @@ function fail(): never {
 }
 
 /** Validate the entire reviewed payload, including __LINKEDIT, not just two instructions.
- * Only codesign's three size fields and existing signature allocation may vary. */
+ * Only codesign's three size fields and bounded trailing signature region may vary. */
 export function verifyMacosElectronFramework(
   data: Buffer,
   kind: 'original' | 'patched' | 'patched-after-signing',
@@ -68,10 +73,11 @@ export function verifyMacosElectronFramework(
   const sameLayout = (field: LayoutField, expected: number | bigint, actual: number | bigint) => {
     if (actual !== expected) rejectLayout(field, expected, actual);
   };
-  const { signatureOffset, originalBytes } = macosElectronResize;
+  const { signatureOffset, maxSignedFrameworkBytes } = macosElectronResize;
   if (data.length <= signatureOffset)
     rejectLayout('framework_bytes_gt', signatureOffset, data.length);
-  if (data.length > originalBytes) rejectLayout('framework_bytes_lte', originalBytes, data.length);
+  if (data.length > maxSignedFrameworkBytes)
+    rejectLayout('framework_bytes_lte', maxSignedFrameworkBytes, data.length);
   sameLayout('signature_command_type', 0x1d, data.readUInt32LE(0x2740));
   sameLayout('signature_command_bytes', 16, data.readUInt32LE(0x2744));
   sameLayout('signature_offset', signatureOffset, data.readUInt32LE(0x2748));
@@ -80,7 +86,7 @@ export function verifyMacosElectronFramework(
   sameLayout('linkedit_file_bytes', BigInt(linkeditBytes), data.readBigUInt64LE(0xd00));
   sameLayout(
     'linkedit_vm_bytes',
-    BigInt(Math.ceil(linkeditBytes / 16384) * 16384),
+    BigInt(Math.ceil(linkeditBytes / linkeditPageBytes) * linkeditPageBytes),
     data.readBigUInt64LE(0xcf0),
   );
   for (const patch of macosElectronResize.patches)

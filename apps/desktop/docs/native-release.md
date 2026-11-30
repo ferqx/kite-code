@@ -40,7 +40,7 @@ Native 构建将 Word、Excel、PPT 原件预览脚本放入桌面应用目录�
 
 下面的组合包示例用 `--terminal` 显式选择完整 Terminal，供组合安装和 `register-cli` 的工程验证。本轮桌面分发采用桌面专用布局。 [本轮发行范围](../../../docs/active/release-control.md#本轮发行范围)
 
-macOS arm64 的 Electron 仍固定44.3.0；[构建准备](../scripts/macos-electron-runtime.ts)只接受完整原始Framework SHA与封闭分发，在新候选的独立 `electron` 副本内应用[resize补丁](../patches/electron-44.3.0-macos-resize.patch)，重新进行 ad-hoc 签名及校验，再执行SQLite探针、Main构建和完整manifest。两处指令及签名以外的payload、源分发与副本独立性均复核；重新签名产生的CodeResources与最终Framework字节进入原清单，不跳过任何文件。开发入口也准备每次专属副本；不修改 `node_modules` 或已存在的不可变候选。 系统验签成功后，如果 Framework 布局仍不符合仓库门禁，构建只报告第一条失败检查的字段名、期望值和实测数值，不输出原始字节、摘要或进程环境；该候选仍拒绝，其他核验不变。
+macOS arm64 的 Electron 仍固定44.3.0；[构建准备](../scripts/macos-electron-runtime.ts)只接受完整原始Framework SHA与封闭分发，在新候选的独立 `electron` 副本内应用[resize补丁](../patches/electron-44.3.0-macos-resize.patch)，重新进行 ad-hoc 签名及校验，再执行SQLite探针、Main构建和完整manifest。两处指令及签名以外的payload、源分发与副本独立性均复核；重新签名产生的CodeResources与最终Framework字节进入原清单，不跳过任何文件。开发入口也准备每次专属副本；不修改 `node_modules` 或已存在的不可变候选。 macOS 15 托管环境的系统签名曾让 Framework 增长 18,128 字节；只允许从原有固定签名偏移起增长，最大增量为两个 16 KiB 的 `__LINKEDIT` 页。原始分发大小与 SHA、签名命令／段大小、签名前完整 payload、系统验签及最终清单摘要均保持原校验。系统验签成功后，如果 Framework 布局仍不符合仓库门禁，构建只报告第一条失败检查的字段名、期望值和实测数值，不输出原始字节、摘要或进程环境；该候选仍拒绝，其他核验不变。
 
 [Main准入](../electron/macos-electron-resize.ts)在 `app.whenReady` 前核实际加载Framework路径、构建时摘要、完整已审payload和两处指令，随后启用配套 `CATransactionV2`；禁用冲突、未知原始字节、半补丁或错误加载路径均拒绝。Windows、Linux及macOS非arm64沿原链路；通用app-only测试构建没有配对证明时不启用该feature。普通启动、归档、安装及回退不临时修补制品，旧候选须重新构建才包含本次优化。该同版本定点修正不提供正式签名、公证、其他引擎字节或跨平台发行资格，当前像素与集成测试范围归[Desktop owner](../README.md#固定-renderer-布局收敛2026-11-02)。
 
@@ -190,7 +190,7 @@ Windows release build 由 Bun 生成固定的 Node 验证脚本和静态 C 前�
 
 新完整调用者仍失败：pack从51.056秒到399.228秒，399.230秒按原120秒门禁拒绝，未进入unpack/install/UIA/维护。该次与整组回归并行，耗时只说明实际这次调用，不能当独立性能基准；资格也不因并行负载豁免。失败根和原阶段记录保留，无正式窗口启动或模型调用，Windows完整安装/窗口/维护资格继续未取得。
 
-已安装 `kite-desktop.exe` 先由 C 清除运行时环境注入并固定实际启动文件。[验证器](../../../scripts/release/entrypoints/windows-native-verifier.ts)取得当前完整的外层和内层文件 pin 与双 SH 后才创建桌面进程。C 用实际创建的验证器 HANDLE 出具第一份私有证书，验证器用实际创建的桌面进程 HANDLE 出具第二份。[Main 原生端口](../native/windows-access/README.md)在 BrowserWindow、Profile、UI SQLite 和 Service 前分别核对真实管道 server/client PID、原 FILETIME 与固定映像，并取得自己的完整文件 pin 和双 SH。Service 再取得独立使用权。缺交接、伪造 parent、漂移或错误证书继续拒绝。
+已安装 `kite-desktop.exe` 先由 C 清除运行时环境注入并固定实际启动文件。[验证器](../../../scripts/release/entrypoints/windows-native-verifier.ts)取得当前完整的外层和内层文件 pin 与双 SH 后才创建桌面进程。C 用实际创建的验证器 HANDLE 出具第一份私有证书，验证器用实际创建的桌面进程 HANDLE 出具第二份。[Main 原生端口](../native/windows-access/README.md)在 BrowserWindow、Profile、UI SQLite 和 Service 前分别核对真实管道 server/client PID、原 FILETIME 与固定映像，并取得自己的完整文件 pin 和双 SH。Service 再取得独立使用权。缺交接、伪造 parent、漂移或错误证书继续拒绝。 验证器单独等待原 Main 建立连接，最多 15 秒；连接后才开始原 5 秒证书协议期限。冷启动解析制品不会提前耗尽证书期限；不重试、不更换 PID、凭证或使用权。
 
 历史 Windows 改写和重命名反例确立了祖先 pin 的 `FILE_TRAVERSE`、普通候选文件 pin 的 `GENERIC_READ` 及区域锁必要的只读权。Main 配套启动通过可信装配端口借用自身已接纳的原生 owner，绑定候选 root、digest、Service 入口、实际 Electron 可执行文件和 build。复制、伪造或已关闭的 owner 拒绝。实际子进程退出未确认时 Main 保留所有权，Service 独立完成原候选准入。 [原生 owner](../native/windows-access/README.md)
 

@@ -158,6 +158,15 @@ function fixture(failedResult = false) {
             },
           ],
         };
+      // The ordinary conversation owns these reads before opening Scheduled Tasks.
+      // Return a valid empty catalogue so missing fixture data cannot schedule retries.
+      if (input.method === 'outputs.sources')
+        return { kind: 'outputs.sources', scope: input.scope, sources: [] };
+      if (input.method === 'outputs.query')
+        return {
+          kind: 'outputs.page',
+          page: { scope: input.scope, revision: '0', items: [], collections: [] },
+        };
       if (input.method === 'scheduled.list') {
         const task = {
           id: 'task',
@@ -310,6 +319,7 @@ test('Native reuses the scheduled page and editor with real projects, model vali
               'draft.read',
               'messages.close',
               'outputs.sources',
+              'outputs.query',
             ].includes(method),
         ),
       ).toEqual([]);
@@ -337,11 +347,19 @@ test('Native reuses the scheduled page and editor with real projects, model vali
           .filter((call) => call.method === 'select')
           .every(({ sessionId }) => sessionId === 'a'),
       ).toBe(true);
+      const outputReads = reads.filter(
+        (call) => call.method === 'outputs.sources' || call.method === 'outputs.query',
+      );
       expect(
-        reads
-          .filter((call) => call.method === 'outputs.sources')
-          .every(({ scope }) => scope.storeId === 'store' && scope.sessionId === 'a'),
+        outputReads.every(
+          ({ scope, generation }) =>
+            scope.storeId === 'store' && scope.sessionId === 'a' && generation === 1,
+        ),
       ).toBe(true);
+      for (const method of ['outputs.sources', 'outputs.query'])
+        expect(outputReads.filter((call) => call.method === method).length).toBeLessThanOrEqual(
+          count,
+        );
     };
     await f.click('定时任务');
     expect(f.host.querySelector('.primary-navigation [aria-current="page"]')?.textContent).toBe(
@@ -403,10 +421,15 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     expect(f.host.querySelector('.scheduled-page')!.textContent).not.toContain(
       '仅在应用运行时执行',
     );
-    expect(f.calls.slice(baseline).map((call) => call.method)).toEqual([
-      'scheduled.list',
-      'conversation.models.read',
-    ]);
+    const duringEditor = f.calls.slice(baseline);
+    // Saving the original draft can finish while the scheduled editor is open.
+    // The resumed-read assertions still require one exact, original-session write.
+    expect(duringEditor.filter((call) => call.method === 'draft.write').length).toBeLessThanOrEqual(
+      1,
+    );
+    expect(
+      duringEditor.filter((call) => call.method !== 'draft.write').map((call) => call.method),
+    ).toEqual(['scheduled.list', 'conversation.models.read']);
     expect(
       Array.from(document.querySelectorAll('button')).some((button) =>
         /返回新对话|返回会话/.test(button.textContent ?? ''),

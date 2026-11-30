@@ -1,14 +1,18 @@
 import { expect, test } from 'bun:test';
-import type { Interaction } from '@kite-ai/client';
+import type { Execution, Interaction, Message } from '@kite-ai/client';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { traceInteractionTitle } from '../../../../packages/ui/src/desktop/ConversationTrace';
 import { mcpLoginTraceOutcome } from '../../../../packages/ui/src/desktop/mcp-login-presentation';
 import { questionForm } from '../../../../packages/ui/src/question';
+import { nativeToolMessageFact } from '../../electron/tool-message-fact';
 import {
   nativeMcpLoginFailureCopy,
   nativeMcpLoginQuestionCopy,
   nativeMcpToolLoginLive,
   nativeMcpToolLoginReceipt,
 } from '../../src/native-mcp-auth-status';
+import { desktopToolMessage, NativeToolMessage } from '../../src/native-tool-messages';
 import type { NativeToolExecution } from '../../src/tool-messages-bridge';
 
 const tool = {
@@ -184,4 +188,80 @@ test('only the exact built-in MCP question gets localized without changing answe
   expect(nativeMcpLoginQuestionCopy(owned, 'other', 'session')).toBe(owned);
   const unbound = { ...owned, executionId: 'unbound' };
   expect(nativeMcpLoginQuestionCopy(unbound, 'store', 'session')).toBe(unbound);
+});
+
+test('native Main projection and rendered tool row preserve the original MCP outcome after login', () => {
+  const content = [
+    'provider_auth_required: mcp_oauth_reauth_required',
+    'OAuth login outcome: succeeded.',
+    'The original MCP call returned no tool result and was not retried.',
+  ].join('\n');
+  const storedMessage: Message = {
+    id: 'tool-receipt',
+    seq: '1',
+    sessionId: tool.sessionId,
+    runId: tool.runId!,
+    role: 'tool',
+    status: 'complete',
+    sourceIds: [tool.id],
+    content,
+  };
+  const details = {
+    adapterAttempted: true,
+    providerAuthRequired: true,
+    replayed: false,
+    sourceCode: 'mcp_oauth_reauth_required',
+    choice: 'login',
+    authentication: { status: 'succeeded', commandId: 'login-cmd', executionId: job.id },
+  };
+  const execution: Execution = {
+    ...tool,
+    runId: tool.runId!,
+    resultRevision: '1',
+    rootWorkCommandId: 'work',
+    rootWorkSeq: '2',
+    status: 'failed',
+    result: { outcome: 'failed', content, details },
+  } as Execution;
+  const project = (record: Execution) =>
+    nativeToolMessageFact({
+      execution: record,
+      message: storedMessage,
+      messages: [storedMessage],
+      sessionId: tool.sessionId,
+    });
+  const render = (fact: NonNullable<ReturnType<typeof project>>) => {
+    const message = desktopToolMessage(fact, storedMessage.id, content);
+    return {
+      message,
+      markup: renderToStaticMarkup(createElement(NativeToolMessage, { message })),
+    };
+  };
+
+  const negative = project(execution)!;
+  expect(negative).toMatchObject({ status: 'failed', mcpLogin: 'authenticated' });
+  const known = render(negative);
+  expect(known.message).toMatchObject({ status: 'failed', settled: true, text: '' });
+  expect(known.markup).toContain('已登录 · 工具未执行');
+  expect(known.markup).not.toContain('provider_auth_required');
+  expect(known.markup).not.toContain('成功');
+  expect(mcpLoginTraceOutcome([known.message])).toBe('MCP 登录成功');
+
+  const unconfirmed = render(
+    project({
+      ...execution,
+      status: 'outcome_unknown',
+      result: { outcome: 'outcome_unknown', content, details },
+    })!,
+  );
+  expect(unconfirmed.markup).toContain('已登录 · 原调用结果待确认');
+  expect(unconfirmed.markup).not.toContain('工具未执行');
+  expect(mcpLoginTraceOutcome([unconfirmed.message])).toBe('MCP 登录成功 · 原调用结果待确认');
+
+  const providerOnly = project({
+    ...execution,
+    result: { outcome: 'failed', content, details: { ...details, content: [{ type: 'text' }] } },
+  })!;
+  expect(providerOnly.mcpLogin).toBeUndefined();
+  expect(render(providerOnly).markup).not.toContain('已登录');
 });

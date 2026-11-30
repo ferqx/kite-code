@@ -9,8 +9,12 @@ import { createClient } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { runFunctionalCase } from '../../tests/fixtures/unified-agent/soak/cases';
 import { runContinuousSchedule } from '../../tests/fixtures/unified-agent/soak/continuous';
-import { runTuiCase } from '../../tests/fixtures/unified-agent/soak/tui';
-import { type CaseEvidence, sampleSoakResources, UNIFIED_SOAK_CASES } from './unified-soak-cases';
+import {
+  type CaseEvidence,
+  type SoakCaseScope,
+  sampleSoakResources,
+  unifiedSoakCases,
+} from './unified-soak-cases';
 
 function assert(condition: unknown, code: string): asserts condition {
   if (!condition) throw Error(code);
@@ -347,11 +351,17 @@ export async function runProbe(
     await store.close();
   }
 }
-export async function runCaseMatrix(root: string, cycles: number, artifact: CLIServiceArtifact) {
+export async function runCaseMatrix(
+  root: string,
+  cycles: number,
+  artifact: CLIServiceArtifact,
+  scope?: SoakCaseScope,
+) {
   const cases: CaseEvidence[] = [];
-  for (const caseId of UNIFIED_SOAK_CASES) {
+  for (const caseId of unifiedSoakCases(scope)) {
     if (caseId === 'runtime_sigkill_recovery') continue; // The parent owns kill/reap and cold observer.
     if (caseId === 'tui_lifecycle_churn') {
+      const { runTuiCase } = await import('../../tests/fixtures/unified-agent/soak/tui');
       cases.push(
         await runTuiCase(
           join(root, caseId),
@@ -432,7 +442,9 @@ if (import.meta.main) {
       writeFileSync(join(root, 'continuous.json'), JSON.stringify(result), { mode: 0o600 });
     } else if ((mode as string) === 'cases') {
       const artifact = JSON.parse(readFileSync(process.argv[5]!, 'utf8')) as CLIServiceArtifact;
-      const result = await runCaseMatrix(root, Number(process.argv[4] ?? 2), artifact);
+      const scope = process.argv[7];
+      if (scope !== undefined && scope !== 'runtime-only') throw Error('invalid_soak_case_scope');
+      const result = await runCaseMatrix(root, Number(process.argv[4] ?? 2), artifact, scope);
       writeFileSync(join(root, 'cases.json'), JSON.stringify(result), { mode: 0o600 });
     } else {
       if (!['lifecycle', 'crash', 'recover'].includes(mode)) throw Error('invalid_probe_mode');

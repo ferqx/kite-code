@@ -21,6 +21,7 @@ import {
 } from '../../../scripts/runtime/unified-soak';
 import {
   REQUIRED_CASE_ASSERTIONS,
+  RUNTIME_ONLY_SOAK_CASES,
   UNIFIED_SOAK_CASES,
 } from '../../../scripts/runtime/unified-soak-cases';
 import {
@@ -179,6 +180,13 @@ test('malformed packet fails closed and argv has no arbitrary probe, seed or ite
   ])
     expect(() => parseUnifiedSoakArgs(args)).toThrow();
   expect(parseUnifiedSoakArgs(['--profile=ci', '--output=/tmp/x']).profile).toBe('ci');
+  for (const profile of ['ci', 'qualification']) {
+    const args = [`--profile=${profile}`, '--output=/tmp/x'];
+    expect(parseUnifiedSoakArgs(args).caseScope).toBeUndefined();
+    expect(parseUnifiedSoakArgs([...args, '--exclude-tui']).caseScope).toBe('runtime-only');
+    expect(() => parseUnifiedSoakArgs([...args, '--exclude-tui', '--exclude-tui'])).toThrow();
+    expect(() => parseUnifiedSoakArgs([...args, '--exclude-tui=true'])).toThrow();
+  }
 });
 
 test('explicit blocked collection selects qualification only and exposes no duration or iteration override', () => {
@@ -256,11 +264,15 @@ test.skipIf(process.platform === 'win32')(
     const root = mkdtempSync(join(tmpdir(), 'kite-unified-soak-evidence-'));
     try {
       const output = join(root, 'report.json');
-      const report = await runUnifiedSoak(['--profile=ci', `--output=${output}`]);
+      const report = await runUnifiedSoak(['--profile=ci', '--exclude-tui', `--output=${output}`]);
       if (report.status !== 'passed')
         console.error(JSON.stringify({ diagnostic: 'ci_failed_report', report }));
       expect(report.status).toBe('passed');
-      expect(verifyUnifiedSoakReport(report, report.source, false)).toEqual([]);
+      expect(report.caseScope).toBe('runtime-only');
+      expect(report.attempts[0]!.cases!.map((item) => item.caseId)).toEqual([
+        ...RUNTIME_ONLY_SOAK_CASES,
+      ]);
+      expect(verifyUnifiedSoakReport(report, report.source, false, 'runtime-only')).toEqual([]);
       expect(JSON.parse(readFileSync(output, 'utf8'))).toEqual(report);
       expect(statSync(output).mode & 0o777).toBe(0o600);
       expect(report.attempts[0]?.lifecycle.completedCycles).toBe(2);
@@ -445,10 +457,18 @@ test.skipIf(process.platform === 'win32')(
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-soak-preflight-')));
     try {
       const output = join(root, 'dist/unified-evidence/qualification.json');
-      const report = await runUnifiedSoak(['--profile=qualification', `--output=${output}`]);
+      const report = await runUnifiedSoak([
+        '--profile=qualification',
+        '--exclude-tui',
+        `--output=${output}`,
+      ]);
       if (report.status !== 'inconclusive')
         console.error(JSON.stringify({ diagnostic: 'qualification_failed_report', report }));
       expect(report.status).toBe('inconclusive');
+      expect(report.caseScope).toBe('runtime-only');
+      expect(report.attempts[0]!.cases!.map((item) => item.caseId)).toEqual([
+        ...RUNTIME_ONLY_SOAK_CASES,
+      ]);
       expect(report.failures).toEqual([]);
       expect(report.attempts.length).toBe(1);
       expect(report.attempts[0]?.lifecycle.completedCycles).toBe(2);
@@ -533,6 +553,43 @@ test('v2 matrix has fixed nested seven cases; legacy diagnostic never upgrades t
   expect(QUALIFICATION_MISSING.some((reason) => reason.includes('budget'))).toBe(false);
   expect(verifyUnifiedSoakReport(matrixPacket(), null, true)).toContain(
     'mcp_stdio_handoff_missing',
+  );
+});
+
+test('runtime-only evidence requires six exact cases and cannot be inferred from missing TUI', () => {
+  const historical = matrixPacket();
+  expect(verifyUnifiedSoakReport(historical, null, false, 'runtime-only')).toContain(
+    'case_scope_mismatch',
+  );
+  expect([...RUNTIME_ONLY_SOAK_CASES]).toEqual([
+    'long_runtime_replay',
+    'subagent_cancel_recovery',
+    'model_transient_stream',
+    'mcp_churn',
+    'runtime_sigkill_recovery',
+    'storage_and_logger_faults',
+  ]);
+  const runtimeOnly = structuredClone(historical);
+  runtimeOnly.attempts[0]!.cases = runtimeOnly.attempts[0]!.cases!.filter(
+    (caseEvidence) => caseEvidence.caseId !== 'tui_lifecycle_churn',
+  );
+  expect(verifyUnifiedSoakReport(reseal(runtimeOnly), null, false)).toContain(
+    'case_matrix_missing',
+  );
+  runtimeOnly.caseScope = 'runtime-only';
+  expect(verifyUnifiedSoakReport(reseal(runtimeOnly), null, false, 'runtime-only')).toEqual([]);
+  expect(verifyUnifiedSoakReport(reseal(runtimeOnly), null, true, 'runtime-only')).toContain(
+    'descendant_identity_qualification_not_implemented',
+  );
+
+  const falseClaim = { ...historical, caseScope: 'runtime-only' as const };
+  expect(verifyUnifiedSoakReport(reseal(falseClaim), null, false, 'runtime-only')).toContain(
+    'case_matrix_missing',
+  );
+  const wrongCase = structuredClone(runtimeOnly);
+  wrongCase.attempts[0]!.cases![0] = historical.attempts[0]!.cases!.at(-1)!;
+  expect(verifyUnifiedSoakReport(reseal(wrongCase), null, false, 'runtime-only')).toContain(
+    'case_structure_invalid',
   );
 });
 

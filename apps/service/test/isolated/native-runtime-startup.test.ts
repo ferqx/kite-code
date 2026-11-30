@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { releaseScratch } from '../../../../tests/fixtures/unified-agent/release-filesystem';
 
 test('macOS Native startup resolves the selected runtime without enumerating client directories', () => {
-  const root = releaseScratch(join(tmpdir(), 'kite-macos-startup-assets-'));
+  const root = realpathSync(releaseScratch(join(tmpdir(), 'kite-macos-startup-assets-')));
   const fixture = new URL(
     '../../../../tests/fixtures/unified-agent/native-artifact-fixture.ts',
     import.meta.url,

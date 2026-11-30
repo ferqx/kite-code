@@ -31,6 +31,11 @@ public static class KiteNativeUIA {
   keys[3]=keys[2]; keys[3].data.key.flags=3;
   if(SendInput(4,keys,Marshal.SizeOf(typeof(INPUT)))!=4) throw new Exception("uia_send_input_failed");
  }
+ public static void PressModelPickerKey(ushort key) {
+  var a = new INPUT[2]; a[0].type=1; a[0].data.key.vk=key;
+  a[1]=a[0]; a[1].data.key.flags=2;
+  if(SendInput(2,a,Marshal.SizeOf(typeof(INPUT)))!=2) throw new Exception("uia_send_input_failed");
+ }
  public static void UnicodeText(string text) {
   foreach(char c in text) {
    var a = new INPUT[2]; a[0].type=1; a[0].data.key.scan=c; a[0].data.key.flags=4;
@@ -70,7 +75,7 @@ function Describe($e, [bool]$cached=$false) {
  foreach($field in @('name','text','value')) { if ($row.ContainsKey($field) -and $row[$field].Length -gt 2097152) { Fail 'uia_full_property_too_large' } }
  return $row
 }
-function Find-Named($root,$r) {
+function Find-Named($root,$r,$allowMissing=$false) {
  $found=@(); $all=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
  if ($all.Count -gt 512) { Fail 'uia_tree_too_large' }
  $regex=$null
@@ -88,6 +93,7 @@ function Find-Named($root,$r) {
   }
   if ($eligible) { $found+=,$e }
  }
+ if ($found.Count -eq 0 -and $allowMissing) { return $null }
  if ($found.Count -ne 1) { Fail 'uia_named_element_not_unique' }
  return $found[0]
 }
@@ -96,6 +102,21 @@ function Invoke-Element($e) {
  $pattern=$null
  if (-not $e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { Fail 'uia_invoke_pattern_missing' }
  $pattern.Invoke()
+}
+# The installed Stop fixture uses the ordinary composer model picker; this
+# helper never falls back to the first name match or generic input injection.
+function Find-FixedModelControl($root,$r,[string]$name,$role) {
+ $nameCondition=New-Object System.Windows.Automation.PropertyCondition -ArgumentList @([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+ $roleCondition=New-Object System.Windows.Automation.PropertyCondition -ArgumentList @([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$role)
+ $condition=New-Object System.Windows.Automation.AndCondition -ArgumentList @($nameCondition,$roleCondition)
+ $controls=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition) | Where-Object {
+  $_.Current.ProcessId -eq $r.pid -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and $_.Current.Name -ceq $name
+ })
+ if ($controls.Count -ne 1) { Fail ('uia_fixed_model_control_not_unique:' + $controls.Count) }
+ return $controls[0]
+}
+function Find-FixedModelPopup($root,$r) {
+ return (Find-FixedModelControl $root $r '模型与思考程度' ([System.Windows.Automation.ControlType]::Window))
 }
 function Find-NativeMenuItem($h, $r, $actionClock, [string]$name, [bool]$canExpand) {
  # Popups can be desktop children. Find them again at each level in the retained Main.
@@ -127,13 +148,14 @@ while ($null -ne ($line=[Console]::ReadLine())) {
   if ($line.Length -gt 1048576) { Fail 'uia_request_too_large' }
   $r=$line | ConvertFrom-Json; $id=$r.id
   $keys=@($r.PSObject.Properties.Name)
-  foreach($key in $keys) { if ($key -notin @('id','pid','creationTime','executablePath','action','name','match','text','budgetMs')) { Fail 'uia_request_unknown_field' } }
+  foreach($key in $keys) { if ($key -notin @('id','pid','creationTime','executablePath','action','name','match','text','inputMethod','budgetMs')) { Fail 'uia_request_unknown_field' } }
   if (($r.budgetMs -isnot [int] -and $r.budgetMs -isnot [long]) -or $r.budgetMs -lt 1 -or $r.budgetMs -gt 10000) { Fail 'uia_action_budget_invalid' }
   $actionClock=[System.Diagnostics.Stopwatch]::StartNew()
   if ($id -isnot [string] -or $id -notmatch '^[a-f0-9]{32}$' -or $r.pid -lt 1 -or $r.pid -gt 4294967295 -or $r.creationTime -isnot [string] -or $r.creationTime -notmatch '^[0-9]{1,20}$' -or $r.executablePath -isnot [string] -or $r.executablePath.Length -gt 32768 -or -not [IO.Path]::IsPathRooted($r.executablePath)) { Fail 'uia_identity_invalid' }
-  if ($r.action -notin @('snapshot','clickByName','fillByName','quit')) { Fail 'uia_action_invalid' }
+  if ($r.action -notin @('snapshot','clickByName','fillByName','quit','openFixedModelPicker','selectFixedModel','closeFixedModelPicker','openWorkspacePermissionMenu','selectWorkspacePermission')) { Fail 'uia_action_invalid' }
   if ($r.action -in @('clickByName','fillByName')) { if ($r.name -isnot [string] -or $r.name.Length -lt 1 -or $r.name.Length -gt 256 -or $r.match -notin @('exact','regex')) { Fail 'uia_selector_invalid' } }
   if ($r.action -eq 'fillByName' -and ($r.text -isnot [string] -or $r.text.Length -gt 65536)) { Fail 'uia_text_invalid' }
+  if ('inputMethod' -in $keys -and ($r.action -ne 'fillByName' -or $r.inputMethod -cne 'keyboard' -or $r.match -cne 'exact')) { Fail 'uia_input_method_invalid' }
   $h=[KiteNativeUIA]::OpenProcess(0x101000,$false,[uint32]$r.pid)
   if ($h -eq [IntPtr]::Zero) { Fail 'uia_original_process_unavailable' }
   Verify-Original $h $r
@@ -183,6 +205,72 @@ while ($null -ne ($line=[Console]::ReadLine())) {
     if(-not $providerChanged){throw}
     $result=@{elements=@();observation=@{code='uia_snapshot_changed';type=$cause.GetType().FullName;hresult=$cause.HResult}}
    }
+  } elseif ($r.action -in @('selectFixedModel','closeFixedModelPicker')) {
+   $popup=Find-FixedModelPopup $root $r
+   if ($r.action -eq 'closeFixedModelPicker') {
+    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_model_popup_not_foreground' }
+    $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $focused -or $focused.Current.ProcessId -ne $r.pid) { Fail 'uia_model_popup_focus_not_owned' }
+    $walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
+    $inScope=$false; $depth=0
+    for ($parent=$focused; $null -ne $parent -and $depth -lt 128; $parent=$walker.GetParent($parent)) {
+     $depth++
+     if ([System.Windows.Automation.Automation]::Compare($parent,$popup)) { $inScope=$true; break }
+    }
+    if (-not $inScope) { Fail 'uia_model_popup_focus_outside' }
+    Verify-Original $h $r
+    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_model_popup_not_foreground' }
+    [KiteNativeUIA]::PressModelPickerKey(0x1b)
+    Verify-Original $h $r
+    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_model_popup_foreground_after' }
+    $result=@{modelPickerDismissed=$true}
+   } else {
+    $option=Find-FixedModelControl $popup $r '选择模型 fixed' ([System.Windows.Automation.ControlType]::ListItem)
+    Verify-Original $h $r
+    Invoke-Element $option
+    $result=@{optionInvoked=$true}
+   }
+  } elseif ($r.action -eq 'selectWorkspacePermission') {
+   $menu=Find-FixedModelControl $root $r '权限：自动审核' ([System.Windows.Automation.ControlType]::Menu)
+   $choice=Find-FixedModelControl $menu $r '工作区内修改 允许工作区写入；外部写入和联网须批准' ([System.Windows.Automation.ControlType]::RadioButton)
+   Verify-Original $h $r
+   Invoke-Element $choice
+   $result=@{workspacePermissionSelected=$true}
+  } elseif ($r.action -in @('openFixedModelPicker','openWorkspacePermissionMenu')) {
+   if ($r.action -eq 'openWorkspacePermissionMenu') {
+    if ($r.name -cne '权限：自动审核' -or $r.match -cne 'exact') { Fail 'uia_workspace_permission_name_invalid' }
+   } elseif ($r.name -cnotin @('模型：选择模型','选择模型，当前 未选择') -or $r.match -cne 'exact') { Fail 'uia_fixed_model_name_invalid' }
+   $searchRoot=$root
+   if ($r.name -ceq '选择模型，当前 未选择') { $searchRoot=Find-FixedModelPopup $root $r }
+   $e=Find-FixedModelControl $searchRoot $r $r.name ([System.Windows.Automation.ControlType]::Button)
+   Verify-Original $h $r
+   $expand=$null
+   if ($e.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expand)) {
+    if ($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed) { Fail 'uia_expected_model_picker_collapsed' }
+    Verify-Original $h $r
+    $expand.Expand()
+    if ($r.action -eq 'openWorkspacePermissionMenu') { $result=@{workspacePermissionMenuActivated=$true} }
+    else { $result=@{modelPickerActivated=$true} }
+   } else {
+    if (-not $e.Current.IsKeyboardFocusable) { Fail 'uia_model_button_not_keyboard_focusable' }
+    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window -and -not [KiteNativeUIA]::SetForegroundWindow($window)) { Fail 'uia_foreground_failed' }
+    $e.SetFocus()
+    do {
+     Verify-Original $h $r
+     if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_model_foreground_before' }
+     $focus=[System.Windows.Automation.AutomationElement]::FocusedElement
+     if ($null -ne $focus -and $focus.Current.ProcessId -eq $r.pid -and $focus.Current.Name -ceq $r.name -and $focus.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and [System.Windows.Automation.Automation]::Compare($e,$focus)) { break }
+     Start-Sleep -Milliseconds 20
+    } while ($actionClock.ElapsedMilliseconds -lt $r.budgetMs)
+    if ($actionClock.ElapsedMilliseconds -ge $r.budgetMs) { Fail 'uia_model_button_focus_timeout' }
+    Verify-Original $h $r
+    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_model_foreground_before' }
+    [KiteNativeUIA]::PressModelPickerKey(0x20)
+    Verify-Original $h $r
+    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_model_foreground_after' }
+    if ($r.action -eq 'openWorkspacePermissionMenu') { $result=@{workspacePermissionMenuActivated=$true} }
+    else { $result=@{modelPickerActivated=$true} }
+   }
   } elseif ($r.action -eq 'quit') {
    if ([KiteNativeUIA]::GetForegroundWindow() -ne $window -and -not [KiteNativeUIA]::SetForegroundWindow($window)) { Fail 'uia_foreground_failed' }
    Verify-Original $h $r
@@ -200,20 +288,60 @@ while ($null -ne ($line=[Console]::ReadLine())) {
    else {
     if (-not $e.Current.IsEnabled -or -not $e.Current.IsKeyboardFocusable -or $e.Current.IsOffscreen) { Fail 'uia_input_not_actionable' }
     $pattern=$null
-    if ($e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and -not $pattern.Current.IsReadOnly) { $pattern.SetValue($r.text) }
+    if ($r.inputMethod -ne 'keyboard' -and $e.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern) -and -not $pattern.Current.IsReadOnly) { $pattern.SetValue($r.text) }
     else {
      if (-not [KiteNativeUIA]::SetForegroundWindow($window)) { Fail 'uia_foreground_failed' }
      $e.SetFocus(); Verify-Original $h $r
-     if (-not [System.Windows.Automation.Automation]::Compare($e,[System.Windows.Automation.AutomationElement]::FocusedElement)) { Fail 'uia_focus_changed' }
+     if ($r.inputMethod -eq 'keyboard') {
+      # Chromium's exact focus fact arrives asynchronously after SetFocus.
+      # Only readiness is retried: input is issued once, after the exact Edit is active.
+      $focusReady=$false
+      $focusRole='unavailable'
+      $focusOwn=$false
+      $focusNameMatches=$false
+      do {
+       Verify-Original $h $r
+       if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_keyboard_foreground_before' }
+       $candidate=Find-Named $root $r $true
+       $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+       if ($null -ne $focused) {
+        $focusOwn=$focused.Current.ProcessId -eq $r.pid
+        if ($focusOwn) {
+         $focusRole=$focused.Current.ControlType.ProgrammaticName
+         $focusNameMatches=$focused.Current.Name -ceq $r.name
+        }
+        if ($null -ne $candidate -and $focusOwn -and [System.Windows.Automation.Automation]::Compare($candidate,$focused)) {
+         $e=$candidate
+         $focusReady=$true
+         break
+        }
+       }
+       Start-Sleep -Milliseconds 20
+      } while ($actionClock.ElapsedMilliseconds -lt $r.budgetMs)
+      if (-not $focusReady) { Fail ("uia_keyboard_element_focus_before:own=$focusOwn,role=$focusRole,nameMatches=$focusNameMatches") }
+     } elseif (-not [System.Windows.Automation.Automation]::Compare($e,[System.Windows.Automation.AutomationElement]::FocusedElement)) { Fail 'uia_focus_changed' }
      $old=Describe $e
-     if (($old.ContainsKey('text') -and $old.text -ne '') -or ($old.ContainsKey('value') -and $old.value -ne '')) { Fail 'uia_keyboard_input_not_empty' }
+     if ($r.inputMethod -eq 'keyboard') {
+      # A blank Chromium Edit can echo its exact accessible Name through
+      # TextPattern; require the independently empty ValuePattern.
+      $emptyTextOrName=(-not $old.ContainsKey('text')) -or $old.text -ceq '' -or $old.text -ceq $r.name
+      if (-not $old.ContainsKey('value') -or $old.value -cne '' -or -not $emptyTextOrName) { Fail 'uia_keyboard_input_not_empty' }
+     } elseif (($old.ContainsKey('text') -and $old.text -ne '') -or ($old.ContainsKey('value') -and $old.value -ne '')) { Fail 'uia_keyboard_input_not_empty' }
+     if ($r.inputMethod -eq 'keyboard' -and [KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_keyboard_foreground_before' }
      [KiteNativeUIA]::UnicodeText($r.text)
+     if ($r.inputMethod -eq 'keyboard') {
+      Verify-Original $h $r
+      if ([KiteNativeUIA]::GetForegroundWindow() -ne $window) { Fail 'uia_keyboard_foreground_after' }
+      if (-not [System.Windows.Automation.Automation]::Compare($e,[System.Windows.Automation.AutomationElement]::FocusedElement)) { Fail 'uia_keyboard_element_focus_after' }
+     }
     }
     # Chromium applies UIA SetValue/keyboard input asynchronously. Observe the
     # single original write within its existing action budget; never send twice.
     do {
      Verify-Original $h $r; $actual=Describe $e
-     if (($actual.ContainsKey('value') -and $actual.value -ceq $r.text) -or ($actual.ContainsKey('text') -and $actual.text -ceq $r.text)) { $result=@{filled=$r.text;element=$actual}; break }
+     $exactValue=$actual.ContainsKey('value') -and $actual.value -ceq $r.text
+     $exactLegacyText=$r.inputMethod -ne 'keyboard' -and $actual.ContainsKey('text') -and $actual.text -ceq $r.text
+     if ($exactValue -or $exactLegacyText) { $result=@{filled=$r.text;element=$actual}; break }
      Start-Sleep -Milliseconds 10
     } while ($actionClock.ElapsedMilliseconds -lt $r.budgetMs)
     if ($null -eq $result) { Fail 'uia_full_input_mismatch' }

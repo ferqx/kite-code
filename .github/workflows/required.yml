@@ -93,6 +93,7 @@ jobs:
         env:
           KITE_UNIT_SHARD: ${{ matrix.shard }}/8
           KITE_TEST_SCOPE: required-agent
+          KITE_CI_NO_TUI: '1'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
@@ -112,6 +113,81 @@ jobs:
         env:
           RESULT: ${{ needs.unit-shard.result }}
         run: test "$RESULT" = success
+
+  agent-loop:
+    name: Agent Loop (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [turns-and-tools, steering-and-cancel, durable-recovery]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build MCP runtime assets
+        id: loop-assets
+        run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
+      - if: matrix.case == 'turns-and-tools'
+        name: Run multiple turns, tool results and provider retries with fixed models
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-turns.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          apps/service/test/isolated/session-model-protocol.test.ts
+          packages/agent/test/isolated/execution/long-running.test.ts
+          packages/agent/test/isolated/execution/loop-tool-results.test.ts
+          packages/agent/test/isolated/execution/parallel-tools.test.ts
+          packages/agent/test/isolated/execution/model-attempt.test.ts
+          packages/agent/test/isolated/execution/model-length-retry.test.ts
+          packages/agent/test/isolated/execution/public-failure-causes.test.ts
+      - if: matrix.case == 'steering-and-cancel'
+        name: Steer a live stream, retain exact input, and stop the original Run
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-steer.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          packages/agent/test/isolated/execution/steering-boundaries.test.ts
+      - if: "!cancelled() && matrix.case == 'steering-and-cancel' && steps.loop-assets.outcome == 'success'"
+        name: Verify collaboration ownership, mailbox delivery and durable Task receipts
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-task-receipts.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          packages/agent/test/isolated/business/task/collaboration-surface.test.ts
+      - if: matrix.case == 'durable-recovery'
+        name: Recover crash, stop and rollback without replaying side effects
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-recovery.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          packages/agent/test/isolated/recovery/crash.test.ts
+          packages/agent/test/isolated/execution/stop-work.test.ts
+      - if: "!cancelled() && matrix.case == 'durable-recovery' && steps.loop-assets.outcome == 'success'"
+        name: Build native Files for source-level recovery tests
+        id: loop-recovery-files
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-recovery-files-build.log "{0}"
+        run: bun run build:files-native
+      - if: "!cancelled() && matrix.case == 'durable-recovery' && steps.loop-recovery-files.outcome == 'success'"
+        name: Resume original approvals, Skills, steering and results across cold HTTP recovery
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-http-recovery.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          apps/service/test/isolated/run-resume.test.ts
+      - if: "!cancelled() && matrix.case == 'durable-recovery' && steps.loop-assets.outcome == 'success'"
+        name: Continue the original conversation after MCP login without replaying its denied call
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/agent-loop-mcp-oauth.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          apps/service/test/isolated/mcp-source-oauth-integration.test.ts
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: agent-loop-${{ matrix.case }}
+          path: dist/unified-evidence/agent-loop-*.log
+          if-no-files-found: error
+          retention-days: 7
 
   compaction-contract:
     name: compaction-contract
@@ -154,7 +230,7 @@ jobs:
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/runtime-fault.log "{0}"
       - name: Collect the independent bounded diagnostic
         if: "!cancelled() && steps.native-deps.outcome == 'success'"
-        run: bun run scripts/runtime/unified-soak.ts --profile=ci --output=dist/unified-evidence/unified-soak-ci.json
+        run: bun run scripts/runtime/unified-soak.ts --profile=ci --exclude-tui --output=dist/unified-evidence/unified-soak-ci.json
       - name: Preserve bounded diagnostic soak evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -174,7 +250,7 @@ jobs:
   desktop-client:
     name: Desktop client (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -186,38 +262,303 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.4
-      - if: runner.os == 'Windows'
-        name: Prepare Windows x64 native compiler
+      - name: Prepare Windows x64 native compiler
+        if: runner.os == 'Windows'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-windows-compiler.log "{0}"
         run: bun run scripts/release/prepare-windows-native-ci.ts
-      - run: bun install --frozen-lockfile
+      - name: Install required desktop dependencies
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-dependencies.log "{0}"
+        run: bun install --frozen-lockfile
       - name: Install the locked Electron binary for this host
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-electron.log "{0}"
         run: node apps/desktop/node_modules/electron/install.js
-      - run: bun run build
+      - name: Build workspace packages for desktop tests
+        id: desktop-build
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-build.log "{0}"
+        run: bun run build
       - name: Exercise the sandboxed browser and its native window ownership
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-browser.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-browser.test.ts
       - name: Restore model preferences across Electron restarts
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-preferences.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-model-preference-electron.test.ts
       - name: Render images with the original and relocated private codec
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-images.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-image-display-bundle.test.ts
       - name: Exercise file edit and write states in a real Electron window
+        id: desktop-file-window
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-window.log "{0}"
         run: bun apps/desktop/test/file-ui-electron-runner.fixture.ts
       - name: Fail if the Electron report or its final screenshot is missing
         if: >-
-          success() && (hashFiles('.cache/file-ui-electron-*/report.json') == '' ||
+          !cancelled() && steps.desktop-file-window.outcome == 'success' &&
+          (hashFiles('.cache/file-ui-electron-*/report.json') == '' ||
           hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '')
         run: exit 1
-      - if: runner.os == 'Windows'
-        name: Check native Office file history and permissions in Electron
-        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-host.log "{0}"
+      - name: Check native Office file history and permissions in Electron
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'Windows'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-windows-office.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/windows-office-editor.test.ts
-      - if: runner.os == 'macOS'
-        name: Check Electron preload, service refresh and shutdown
-        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-host.log "{0}"
+      - name: Check Electron preload, service refresh and shutdown
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-host.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-electron.test.ts
+      - name: Verify draft save and quit IPC
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-draft-flush.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-draft-flush.test.ts
+      - name: Verify persisted attachments in the renderer
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-attachments.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-input-attachments-persistence-dom.test.tsx
+      - name: Verify recovery scope in the renderer
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-recovery-scope.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-recovery-scope-dom.test.tsx
+      - name: Restore private attachment state in a fresh Node process
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-ipc-attachment-store.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-pending-attachment-store.test.ts
+      - name: Verify tool approval interactions
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-approval.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-approval-dom.test.tsx
+      - name: Verify batch approval interactions
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-approval-group.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-approval-group-dom.test.tsx
+      - name: Verify plugin settings and update interactions
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-plugins.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-plugins-settings-dom.test.tsx
+      - name: Verify skill settings and uninstall interactions
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-skills.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-skills-settings.test.tsx
+      - name: Verify new conversation, settings navigation, drafts and references
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-conversation.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-new-conversation-dom.test.tsx
+      - name: Verify MCP login card states and trace outcomes
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-renderer-mcp-login.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-mcp-auth-status.test.ts
+      - name: Exercise macOS Electron cold recovery
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-recovery.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-recovery-electron.test.ts
+      - name: Restore drafts in real macOS Electron
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-drafts.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-drafts-electron.test.ts
+      - name: Restore pending attachments in real macOS Electron
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-attachments.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/pending-attachments-electron.test.ts
+      - name: Exercise macOS Electron Desktop manual approvals
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-permissions.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-permissions-electron.test.ts
+      - name: Exercise macOS Electron automatic approval
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-auto-approval.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-auto-approval-bundle.test.ts
+      - name: Exercise macOS Electron Skills from a local fixture
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-skills.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-skills-bundle.test.ts
+      - name: Exercise macOS Electron MCP lifecycle with local fixtures
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-macos-mcp.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-mcp-bundle.test.ts
+      - name: Compare real Git repositories through the Desktop Main owner
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-git-data.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/workspace-changes.test.ts
+      - name: Exercise Desktop change-list and diff presentation
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-git-renderer.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-workspace-changes-dom.test.tsx
+      - name: Verify queued steering and follow-up stay bound to their original Run
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-loop-input-queue.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-input-queue-dom.test.tsx
+      - name: Verify Desktop activity keeps original owners during updates
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-loop-activity.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-agent-activity-dom.test.tsx
+      - name: Verify visible tool progress, exact results and cold receipts
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-loop-tool-messages.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-tool-messages-dom.test.tsx
+      - name: Verify first-window admission, retry and draft preservation
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-startup-presentation.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-startup-dom.test.tsx
+      - name: Verify exact desktop model choice and send eligibility
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-model-picker.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-model-picker-dom.test.tsx
+      - name: Verify prompt availability during questions and approval states
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-interaction-composer.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-interaction-composer-dom.test.tsx
+      - name: Verify stop ownership and never replay submitted stops
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-environment-stop.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-environment-stop-dom.test.tsx
+      - name: Verify live tool order and the handoff to saved receipts
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-live-tool-aggregation.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-live-tool-aggregation-dom.test.tsx
+      - name: Verify original tool receipts, sources, previews and file changes
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-tool-receipt-render.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-tool-receipt-render-dom.test.tsx
+      - name: Verify child output links retain their original owner
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-child-output-files.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-child-output-files-dom.test.tsx
+      - name: Verify local gallery decoding, crop and exact original-image ownership
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-image-gallery.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-image-gallery-dom.test.tsx
+      - name: Verify delivered file links, paging and scope changes
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-output-files.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-output-files-dom.test.tsx
+      - name: Verify full permission consent cannot cross a session change
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-full-permission-context.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-full-permission-context-dom.test.tsx
+      - name: Verify theme preference, system appearance and remount
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-theme.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-theme-dom.test.tsx
+      - name: Verify scheduled task IPC and original retry identity
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-scheduled-hook.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-scheduled-hook-dom.test.tsx
+      - name: Verify browser takeover retains the original owner and cannot duplicate writes
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-browser-human-control.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-browser-human-control-dom.test.tsx
+      - name: Verify public diagnostics and exact original tool result details
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-diagnostics.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-diagnostics-dom.test.tsx
+      - name: macOS actual window sends and reopens ordinary conversation input
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-loop-macos-human-input.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-human-input-electron.test.ts
+      - name: macOS actual window recovers original send, steering and cancellation receipts
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-loop-macos-caller.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-caller-electron.test.ts
+      - name: Verify approval recovery and stale card dismissal
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-approval-dismissal.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-approval-dismissal-dom.test.tsx
+      - name: Verify approval feedback, deduplication and original lookup
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-approval-feedback.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-approval-feedback-dom.test.tsx
+      - name: Verify context usage and compaction presentation
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-context-usage.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-context-usage-dom.test.tsx
+      - name: Verify plan review binds the original plan and answer
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-plan-review.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-plan-review-dom.test.tsx
+      - name: Verify session navigation preserves identity and drafts
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-session-navigation.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-session-navigation-dom.test.tsx
+      - name: Verify scheduled task editor preserves the original conversation and draft
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-scheduled-tasks.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-scheduled-tasks-dom.test.tsx
+      - name: Verify scoped conversation search and original result selection
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-session-search.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-session-search-host.test.ts
+      - name: Verify browser control transfer and exact page restoration
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-browser-owner.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-browser-unified-flow.test.tsx
+      - name: Verify local preview ownership and one-time PDF request submission
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-preview-owner.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-local-file-preview-dom.test.tsx
+      - name: Verify provider and model settings preserve original writes across refresh
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-provider-settings.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-provider-model-settings-dom.test.tsx
+      - name: Verify saved history and the original tool and attachment receipts
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-history.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-history-presentation-dom.test.tsx
+      - name: Verify plugin registration, inspected revision updates and local data loss
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-plugin-owner.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-agent-plugins.test.ts
+      - name: Verify marketplace items preserve their exact public source and descriptions
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-marketplace-catalog.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/native-market-catalog.test.ts
+      - name: Verify workspace removal recovery only reads the original request
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-workspace-removal.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/native-workspace-removal.test.ts
+      - name: Verify global MCP settings and same-request login lifecycle
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-mcp-settings.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-mcp-settings.test.tsx
+      - name: Verify global MCP write and original-receipt ownership in Main
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-mcp-global-owner.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-user-mcp-main.test.ts
+      - name: Verify PDF pagination, preview input and theme boundaries
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-pdf-preview.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-pdf-preview-dom.test.tsx
+      - name: Verify browser restoration is scoped to the confirmed session
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-browser-session-restore.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-browser-restore-root-dom.test.tsx
+      - name: Verify settings use a retained list and detail panel
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-settings-layout.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-settings-layout-dom.test.tsx
+      - name: Verify web search settings and scoped result presentation
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-web-search.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/native-web-search.test.ts
+      - name: Verify Git change IPC requires the current selection and generation
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-workspace-changes-ipc.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/workspace-changes-ipc.test.ts
+      - name: Exercise macOS Electron large history and stream recovery
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-mac-history-window.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-history-electron.test.ts
+      - name: macOS actual window compresses context without replaying original work
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-compression-electron.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-compression-electron.test.ts
+      - name: macOS actual windows retain concurrent Agent sessions without growing the renderer
+        if: "!cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-multi-session-stream.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-multi-session-stream-electron.test.ts
+      - name: Verify packaged Native startup identity with the synthetic startup contract
+        if: "!cancelled() && steps.desktop-build.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-runtime-startup-contract.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/native-runtime-startup.test.ts
       - name: Preserve desktop logs, screenshots and assertions
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -227,6 +568,11 @@ jobs:
             dist/unified-evidence/desktop-*.log
             .cache/file-ui-electron-*/report.json
             .cache/file-ui-electron-*/*.png
+            .cache/pending-attachments-electron/driver.log
+            .cache/pending-attachments-electron/provider.json
+            .cache/pending-attachments-electron/*.png
+            dist/acceptance/automatic-check-*/owned-cleanup.json
+            dist/acceptance/automatic-check-*/*.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
