@@ -81,6 +81,7 @@ Workflow 的 replan/waive 问题使用普通 stdin JSON 答案，例如 `{"decis
 | --- | --- |
 | 创建 DB/媒体及配置/UI 备份 | `backup --data-root <绝对根路径> --profile <名称> --destination <绝对备份根路径>` |
 | 显式清理已删除空间／会话历史与无引用附件 | `gc --data-root <绝对根路径> --profile <名称> --expected-store <原观察StoreId> [--grace-period-ms <毫秒>]` |
+| 估算或回收旧模型归档的重复磁盘占用 | `compact-model-bodies --data-root <绝对根路径> --profile <名称> [--limit <1至256>] [--apply --expected-store <估算返回的StoreId>]` |
 | 完整验证所选备份 | `inspect <绝对备份目录>` |
 | 只读未完成恢复观察 | `status --data-root <绝对根路径> --profile <名称>` |
 | 显式替换当前数据 | `restore <绝对备份目录> --data-root <绝对根路径> --profile <名称> --expected-store <原观察StoreId> --confirm-data-loss` |
@@ -91,6 +92,8 @@ Workflow 的 replan/waive 问题使用普通 stdin JSON 答案，例如 `{"decis
 维护报告数据库或句柄关闭失败时，同一 Profile 继续保持忙碌，相关临时目录保留，直到实际维护宿主退出。先确认该宿主已退出，再按原 Store／备份和恢复观察重新核实；不要依据失败回复启动并行维护或手动清除锁。关闭失败不会自动重做原任务。
 
 GC 默认宽限7天，可显式设为1–365天。先普通退出使用该Profile的客户端，再明确调用；运行中的客户端会使维护返回busy。已移除且所有任务结束的空间可清理历史正文和其附件，原删除边界、申请去重摘要与回执保留。活动任务、未知执行结果或待核对申请保留原证据，JSON中的 `retainedUnsettledWorkspaces` 给出数量；最近空间以 `retainedRecentWorkspaces` 给出数量。空间外的历史来源依赖会明确拒绝。单独删除的完整根会话执行组按相同条件清理；存活Fork及其他未清理会话依赖的来源保留，最后一个依赖删除并符合条件后可一起清理。对应 `retainedRecentSessionGroups`、`retainedUnsettledSessionGroups`、`retainedReferencedSessionGroups` 说明留存原因。未发送草稿、项目文件和独立备份保留。无引用附件须过宽限并完整核SHA及原实体才删除。本机macOS已验证；Windows GC已接入同一明确维护入口，原生运行尚未验收。
+
+`compact-model-bodies` 默认估算一批旧模型归档的可回收空间，并返回当前 Store ID。退出使用该 Profile 的客户端后，可用该 ID 加 `--apply` 执行同样的核对和分批回收。默认每批 64 份。原会话、附件、审批和已保存的模型请求继续可读。中断后可运行同一命令接续。结果中的 `removedRawBytes` 是本批删除的原正文文件字节，最终磁盘空闲量还取决于新存储块、SQLite 和文件系统分配。
 
 恢复表示明确回退到选定备份内容；必须提供当前原 StoreId，错误身份拒绝，成功后产生新 Store，旧写身份继续拒绝。原历史 ID 与来源身份保留，旧目录单独保存，路径在结果中输出。恢复不会自动重做旧工作或模型请求。
 

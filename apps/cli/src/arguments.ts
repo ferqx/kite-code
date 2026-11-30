@@ -28,6 +28,15 @@ export type MaintenanceCLIArguments =
   | { kind: 'maintenance'; action: 'status'; dataRoot: string; profile: string }
   | {
       kind: 'maintenance';
+      action: 'compact-model-bodies';
+      dataRoot: string;
+      profile: string;
+      expectedStoreId?: string;
+      apply: boolean;
+      limit: number;
+    }
+  | {
+      kind: 'maintenance';
       action: 'gc';
       dataRoot: string;
       profile: string;
@@ -165,6 +174,7 @@ const valued = new Set([
   '--destination',
   '--expected-store',
   '--grace-period-ms',
+  '--limit',
   '--restore-id',
   '--journal-digest',
   '--decision',
@@ -183,6 +193,7 @@ const valued = new Set([
 ]);
 const toggles = new Set([
   '--confirm-data-loss',
+  '--apply',
   '--trust-workspace',
   '--ask',
   '--auto',
@@ -321,7 +332,17 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
   }
   if (command === 'maintenance') {
     const action = words[1];
-    if (!['backup', 'inspect', 'status', 'restore', 'reconcile', 'gc'].includes(action ?? ''))
+    if (
+      ![
+        'backup',
+        'inspect',
+        'status',
+        'restore',
+        'reconcile',
+        'gc',
+        'compact-model-bodies',
+      ].includes(action ?? '')
+    )
       fail('maintenance_action_invalid');
     const allowed = new Set(
       action === 'inspect'
@@ -333,11 +354,13 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
               ? ['--destination']
               : action === 'gc'
                 ? ['--expected-store', '--grace-period-ms']
-                : action === 'restore'
-                  ? ['--expected-store', '--confirm-data-loss']
-                  : action === 'reconcile'
-                    ? ['--restore-id', '--journal-digest', '--decision', '--confirm-data-loss']
-                    : []),
+                : action === 'compact-model-bodies'
+                  ? ['--expected-store', '--apply', '--limit']
+                  : action === 'restore'
+                    ? ['--expected-store', '--confirm-data-loss']
+                    : action === 'reconcile'
+                      ? ['--restore-id', '--journal-digest', '--decision', '--confirm-data-loss']
+                      : []),
           ],
     );
     for (const flag of values.keys()) if (!allowed.has(flag)) fail('option_not_supported', flag);
@@ -353,6 +376,18 @@ export function parseCLIArguments(argv: readonly string[]): CLIArguments {
       fail('maintenance_profile_required');
     const base = { kind: 'maintenance' as const, dataRoot, profile };
     if (action === 'status') return { ...base, action };
+    if (action === 'compact-model-bodies') {
+      const expectedStoreId = value('--expected-store');
+      const limit = value('--limit') ?? '64';
+      if (
+        (has('--apply') || expectedStoreId !== undefined) &&
+        !/^[A-Za-z0-9_-]{1,128}$/.test(expectedStoreId ?? '')
+      )
+        fail('maintenance_expected_store_required');
+      if (!/^[1-9][0-9]{0,2}$/.test(limit) || Number(limit) > 256)
+        fail('maintenance_model_body_limit_invalid');
+      return { ...base, action, expectedStoreId, apply: has('--apply'), limit: Number(limit) };
+    }
     if (action === 'gc') {
       const expectedStoreId = value('--expected-store');
       if (!expectedStoreId || !/^[A-Za-z0-9_-]{1,128}$/.test(expectedStoreId))

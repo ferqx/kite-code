@@ -323,6 +323,12 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     ),
     trajectoryMigration,
   );
+  copyFileSync(
+    fileURLToPath(
+      new URL('../../../src/storage/migrations/0003-model-body-parts.sql', import.meta.url),
+    ),
+    join(packageRoot, 'dist/storage/migrations/0003-model-body-parts.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

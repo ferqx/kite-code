@@ -6,6 +6,9 @@ Native 的只读执行观察沿原 bounded View／snapshotCursor 独立发布，
 
 图片结果保存原 Execution 的不可变 Artifact，沿既有 `modelImages` 与两协议交接，当前运行、历史、Fork和冷读保原出处；单次批次只对该准确版本接纳最多10张／每张8MiB／整批16MiB，其他工具仍为4张；批次先约束完整有序路径及输入原件revision，串行读取并在全部解码成功后才交付视觉结果，已归档本地图及其授权复看按 32 MiB 原 PNG 单帧预算交付，不再以会话总量拒绝；分段不伪造原工具调用或重复其效果。当前权限、未知投递、供应商明确拒绝与可恢复证据见[完整正文 owner](../../packages/agent/src/model-body/README.md#工具视觉结果)。不修改其他图片入口。Native 的计数、缩略图和折叠从准确原成功回执派生，窗口预览缓存不承担历史保存或授权。上传原件与实际视觉结果均沿原 Blob／引用／显式无引用 GC，不新增会过期的历史图片缓存；原协议和既有工具版本保持。
 
+模型请求的私有分块布局由 Core 持有，原调用正文、回执的长度与 SHA、Store／Session／主体边界均通过完整重建复核。Service 与 Client 继续消费同一公共正文。Profile 离线回收保留原调用证据，可接续逐份转换；备份、恢复和 GC 共用物理分块引用闭包。 [正文 owner](../../packages/agent/src/model-body/README.md) · [离线回收 owner](../../packages/agent/src/maintenance/README.md#模型请求归档的分批回收)
+
+
 Native 会话完成提醒的已读记录由[桌面私有 SQLite](../../apps/desktop/README.md#native-项目会话目录)保存，Store／Session／Run 与终态仅作本机呈现依据，不是业务 receipt 或执行 authority。renderer 的 `session.markRead` 仍须原主 frame／generation、准确选择与 Main 已观察终态，写入不修改 Runtime、会话消息时间、Run、审批或命令，不授予 Service 写权；原业务 Store／公开工具协议版本保持。
 
 默认 Service 的模型代理选择归 [Service owner](../../apps/service/README.md)，不下沉到 AI／Core 或客户端。新 Run 的 `snapshot.modelTransport.digest` 只绑定宿主代理环境与系统选择的摘要；恢复前变化拒绝，旧无字段记录不追补。代理传输不改变模型请求、权限、工具身份、未知结果或零重放边界，也不把模型自动代理推广到 MCP 网络准入。

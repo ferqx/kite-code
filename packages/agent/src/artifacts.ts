@@ -1,30 +1,26 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {
   type BigIntStats,
   closeSync,
   constants,
-  fchmodSync,
   fstatSync,
-  fsyncSync,
-  linkSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readSync,
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { join } from 'node:path';
 import type { ArtifactReferenceReadInput } from './artifact-port';
+import { artifactPrivateDirectory, publishPhysicalArtifact } from './artifact-publication';
 import {
   artifactChunkBytes,
-  artifactPath,
   readPublishedArtifactAsync,
   readPublishedArtifactChunksAsync,
-  verifyPublishedArtifactAsync,
 } from './artifacts-files';
 import { canonicalJson } from './json';
+import { publishModelBodyParts, streamModelBody } from './model-body/archive-storage';
+import { archivedModelBodyId } from './model-body/parts';
 import { acquireProfileAccess, assertNoSymlinkPath, type ProfileOptions } from './platform/profile';
 import {
   createWindowsArtifactTemporary,
@@ -47,6 +43,9 @@ export interface ArtifactPublishInput extends ArtifactReadInput {
 }
 export interface ArtifactStore {
   publish(input: ArtifactPublishInput & { content: Uint8Array }): Promise<ArtifactReference>;
+  publishModelBody(
+    input: ArtifactPublishInput & { content: Buffer; images: readonly string[] },
+  ): Promise<ArtifactReference>;
   publishStream(
     input: ArtifactPublishInput & {
       content: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
@@ -232,17 +231,6 @@ export function createArtifactStore(options: {
       release();
     }
   }
-  function privateDirectory(path: string): void {
-    assertNoSymlinkPath(path);
-    mkdirSync(path, { recursive: true, mode: 0o700 });
-    const stat = lstatSync(path);
-    if (
-      !stat.isDirectory() ||
-      (stat.mode & 0o077) !== 0 ||
-      (process.getuid && stat.uid !== process.getuid())
-    )
-      throw new AgentError('artifact_directory_invalid');
-  }
   function snapshot(content: Uint8Array): { chunks(): Iterable<Uint8Array>; close(): void } {
     if (process.platform === 'win32') {
       const temporary = createWindowsArtifactTemporary(access.profilePath);
@@ -277,8 +265,8 @@ export function createArtifactStore(options: {
         throw error;
       }
     }
-    privateDirectory(access.profilePath);
-    privateDirectory(join(access.profilePath, 'blobs'));
+    artifactPrivateDirectory(access.profilePath);
+    artifactPrivateDirectory(join(access.profilePath, 'blobs'));
     const path = join(access.profilePath, 'blobs', `.publish-${randomUUID()}`);
     const fd = openSync(
       path,
@@ -393,120 +381,61 @@ export function createArtifactStore(options: {
     }
     return use(accepted, async () => {
       signal?.throwIfAborted();
-      let blocks = 0,
-        deadline = performance.now() + 8;
-      const checkpoint = () => {
-        signal?.throwIfAborted();
-        if (++blocks < 64 && performance.now() < deadline) return;
-        return yieldToEventLoop().then(() => {
-          signal?.throwIfAborted();
-          blocks = 0;
-          deadline = performance.now() + 8;
-        });
-      };
       if ((await options.store.getMetadata()).storeId !== sealed.expectedStoreId)
         throw new AgentError('store_identity_mismatch');
-      if (process.platform === 'win32') {
-        const temporary = createWindowsArtifactTemporary(access.profilePath);
-        const digest = createHash('sha256');
-        let size = 0n;
-        try {
-          for await (const chunk of content) {
-            signal?.throwIfAborted();
-            if (!(chunk instanceof Uint8Array)) throw new AgentError('artifact_chunk_invalid');
-            for (let start = 0; start < chunk.byteLength; start += artifactChunkBytes) {
-              signal?.throwIfAborted();
-              const part = Uint8Array.from(chunk.subarray(start, start + artifactChunkBytes));
-              size += BigInt(part.byteLength);
-              if (size > 9223372036854775807n) throw new AgentError('artifact_size_invalid');
-              digest.update(part);
-              temporary.write(part);
-              const pause = checkpoint();
-              if (pause) await pause;
-            }
-          }
-          signal?.throwIfAborted();
-          const hash = digest.digest('hex');
-          for (const _step of temporary.publishSteps(hash, String(size))) {
-            const pause = checkpoint();
-            if (pause) await pause;
-          }
-          temporary.close();
-          signal?.throwIfAborted();
-          await verifyPublishedArtifactAsync(access.profilePath, hash, String(size), signal);
-          return await options.store.registerArtifact({ ...sealed, hash, size: String(size) });
-        } finally {
-          temporary.close();
-        }
-      }
-      privateDirectory(access.profilePath);
-      privateDirectory(join(access.profilePath, 'blobs'));
-      const temp = join(access.profilePath, 'blobs', `.publish-${randomUUID()}`);
-      const fd = openSync(
-        temp,
-        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
-        0o600,
-      );
-      const digest = createHash('sha256');
-      let size = 0n;
-      let writerClosed = false;
-      let temporaryExists = true;
-      try {
-        try {
-          for await (const chunk of content) {
-            signal?.throwIfAborted();
-            if (!(chunk instanceof Uint8Array)) throw new AgentError('artifact_chunk_invalid');
-            for (let start = 0; start < chunk.byteLength; start += artifactChunkBytes) {
-              signal?.throwIfAborted();
-              const part = Uint8Array.from(chunk.subarray(start, start + artifactChunkBytes));
-              size += BigInt(part.byteLength);
-              if (size > 9223372036854775807n) throw new AgentError('artifact_size_invalid');
-              digest.update(part);
-              let offset = 0;
-              while (offset < part.byteLength) {
-                const written = writeSync(fd, part, offset, part.byteLength - offset);
-                if (!written) throw new AgentError('artifact_write_incomplete');
-                offset += written;
-              }
-              const pause = checkpoint();
-              if (pause) await pause;
-            }
-          }
-          signal?.throwIfAborted();
-          fchmodSync(fd, 0o400);
-          fsyncSync(fd);
-        } finally {
-          closeSync(fd);
-          writerClosed = true;
-        }
-        const hash = digest.digest('hex');
-        const target = artifactPath(access.profilePath, hash);
-        privateDirectory(dirname(target));
-        try {
-          linkSync(temp, target);
-        } catch (error) {
-          if ((error as { code?: string }).code !== 'EEXIST') throw error;
-        }
-        // Removing the same-inode temporary changes ctime; finish it before verification/registration.
-        unlinkSync(temp);
-        temporaryExists = false;
-        await verifyPublishedArtifactAsync(access.profilePath, hash, String(size), signal);
-        const directory = openSync(
-          dirname(target),
-          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-        );
-        try {
-          fsyncSync(directory);
-        } finally {
-          closeSync(directory);
-        }
-        return await options.store.registerArtifact({ ...sealed, hash, size: String(size) });
-      } finally {
-        if (writerClosed && temporaryExists) unlinkSync(temp);
-      }
+      const blob = await publishPhysicalArtifact(access.profilePath, content, signal);
+      return options.store.registerArtifact({ ...sealed, ...blob });
     });
   }
+  async function* archivedBody(ref: ArtifactReference, storeId: string, signal?: AbortSignal) {
+    if (archivedModelBodyId.test(ref.id)) {
+      const parts = await options.store.getModelBodyParts({
+        expectedStoreId: storeId,
+        sessionId: ref.sessionId,
+        subjectId: ref.subjectId,
+        scope: ref.scope,
+        refId: ref.id,
+        hash: ref.hash,
+      });
+      signal?.throwIfAborted();
+      if (parts.length) {
+        yield* streamModelBody(access.profilePath, ref.hash, ref.size, parts, signal);
+        return;
+      }
+    }
+    yield* readPublishedArtifactChunksAsync(access.profilePath, ref.hash, ref.size, signal);
+  }
+  async function readBody(ref: ArtifactReference, storeId: string, signal?: AbortSignal) {
+    if (!archivedModelBodyId.test(ref.id))
+      return readPublishedArtifactAsync(access.profilePath, ref.hash, ref.size, signal);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of archivedBody(ref, storeId, signal)) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  }
   return {
+    publishModelBody(input) {
+      const { content, images, signal, ...metadata } = input;
+      if (
+        !archivedModelBodyId.test(metadata.refId) ||
+        metadata.mediaType !== 'application/json' ||
+        metadata.scope.kind !== 'session' ||
+        metadata.scope.id !== metadata.sessionId
+      )
+        return Promise.reject(new AgentError('model_body_archive_invalid'));
+      const sealed = { ...metadata, scope: { ...metadata.scope } };
+      return use(enter('publish', metadataBytes(sealed) + content.byteLength, signal), async () => {
+        if ((await options.store.getMetadata()).storeId !== sealed.expectedStoreId)
+          throw new AgentError('store_identity_mismatch');
+        const blob = await publishModelBodyParts(access.profilePath, content, images, signal);
+        try {
+          return await options.store.registerArtifact({ ...sealed, ...blob });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'SQLITE_FULL')
+            throw new AgentError('model_body_storage_full');
+          throw error;
+        }
+      });
+    },
     publish(input) {
       if (!(input.content instanceof Uint8Array))
         return Promise.reject(new AgentError('artifact_content_invalid'));
@@ -556,7 +485,7 @@ export function createArtifactStore(options: {
         const ref = await options.store.getArtifactReference(sealed);
         signal?.throwIfAborted();
         if (!ref) throw new AgentError('artifact_reference_not_found');
-        return readPublishedArtifactAsync(access.profilePath, ref.hash, ref.size, signal);
+        return readBody(ref, input.expectedStoreId, signal);
       });
     },
     async readReference(input) {
@@ -591,12 +520,7 @@ export function createArtifactStore(options: {
               canonicalJson(reference as unknown as Json)
           )
             throw new AgentError('artifact_reference_mismatch');
-          return readPublishedArtifactAsync(
-            access.profilePath,
-            original.hash,
-            original.size,
-            signal,
-          );
+          return readBody(original, expectedStoreId, signal);
         },
       );
     },
@@ -609,12 +533,7 @@ export function createArtifactStore(options: {
         const ref = await options.store.getArtifactReference(sealed);
         signal?.throwIfAborted();
         if (!ref) throw new AgentError('artifact_reference_not_found');
-        for await (const chunk of readPublishedArtifactChunksAsync(
-          access.profilePath,
-          ref.hash,
-          ref.size,
-          signal,
-        )) {
+        for await (const chunk of archivedBody(ref, input.expectedStoreId, signal)) {
           signal?.throwIfAborted();
           yield chunk;
         }

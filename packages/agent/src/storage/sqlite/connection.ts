@@ -150,7 +150,7 @@ export function openDatabase(
     if (readOnly) database.run('PRAGMA query_only=ON');
     else {
       database.run('PRAGMA synchronous=FULL');
-      initialize(database);
+      initializeStoreSchema(database);
       database.run('PRAGMA journal_mode=WAL');
       database.run('PRAGMA synchronous=FULL');
       chmodSync(access.databasePath, 0o600);
@@ -250,7 +250,7 @@ function closeReadonly(database: Database): void {
   }
 }
 
-function initialize(database: Database): void {
+export function initializeStoreSchema(database: Database): void {
   database.run('BEGIN IMMEDIATE');
   try {
     const exists = database

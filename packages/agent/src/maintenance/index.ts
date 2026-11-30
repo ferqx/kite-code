@@ -5,6 +5,7 @@ export {
   collectProfileGarbage,
   type ProfileGarbageCollection,
 } from './gc';
+export { compactProfileModelBodies, type ModelBodyCompactionInput } from './model-body-compaction';
 export { inspectProfileRestore, reconcileProfileRestore, restoreProfileBackup } from './restore';
 export {
   type BackupManifest,

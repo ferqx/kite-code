@@ -28,21 +28,7 @@ export function bodyReference(value: unknown): ModelBodyReference | null {
     throw new AgentError('model_body_invalid');
   return candidate as unknown as ModelBodyReference;
 }
-export function utf8Body(bytes: Uint8Array): string {
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    throw new AgentError('model_body_encoding_invalid');
-  }
-}
-export function jsonBody(bytes: Uint8Array): Json {
-  try {
-    return JSON.parse(utf8Body(bytes)) as Json;
-  } catch (error) {
-    if (error instanceof AgentError) throw error;
-    throw new AgentError('model_body_json_invalid');
-  }
-}
+export { jsonBody, utf8Body } from './model-body/codec';
 
 /** Validate persisted request shape without capturing sources or constructing any Provider. */
 export function persistedModelRequest(value: Json): ModelRequest {

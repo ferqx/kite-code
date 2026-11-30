@@ -22,6 +22,10 @@ export interface ArtifactContentStore {
       mediaType: string;
     },
   ): Promise<ArtifactReference>;
+  /** Internal lossless backing for private bodies with a large immutable request history. */
+  publishModelBody?(
+    input: ArtifactReadInput & { content: Buffer; mediaType: string; images: readonly string[] },
+  ): Promise<ArtifactReference>;
   publish(
     input: ArtifactReadInput & { content: Uint8Array; mediaType: string },
   ): Promise<ArtifactReference>;

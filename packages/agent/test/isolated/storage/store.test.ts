@@ -248,6 +248,7 @@ describe('real unified SQLite Store', () => {
         'interaction',
         'message',
         'message_part',
+        'model_body_part',
         'pending_input_queue_revision',
         'permission_grant',
         'permission_grant_change',

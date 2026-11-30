@@ -5,6 +5,7 @@ import {
 import { initializeDefaultSqliteEngine } from '../sqlite-engine';
 import { constants, Database } from '../storage/sqlite/driver';
 import { matchingSchema } from '../storage/sqlite/migrations';
+import { hasModelBodyParts, physicalBlobRequiredSql } from '../storage/sqlite/model-body-parts';
 import {
   closePrivate as closeSync,
   decimal,
@@ -142,11 +143,38 @@ export interface MediaRow {
   size: string;
   referenceCount: string;
 }
+const legacyMediaRows = `
+  SELECT b.hash,CAST(b.size AS TEXT) AS size,CAST(COUNT(*) AS TEXT) AS referenceCount
+  FROM blob b JOIN blob_ref r ON r.blob_hash=b.hash GROUP BY b.hash`;
+const compactMediaRows = `
+  WITH physical AS (
+    SELECT b.hash,b.size,COUNT(*) AS references_count
+    FROM blob b JOIN blob_ref r ON r.blob_hash=b.hash
+    WHERE NOT EXISTS(SELECT 1 FROM model_body_part p WHERE p.body_hash=b.hash)
+         OR ${physicalBlobRequiredSql}
+    GROUP BY b.hash
+    UNION ALL
+    SELECT part_hash,part_size,COUNT(*) FROM model_body_part GROUP BY part_hash,part_size
+  )
+  SELECT hash,CAST(MAX(size) AS TEXT) AS size,CAST(SUM(references_count) AS TEXT) AS referenceCount
+  FROM physical GROUP BY hash`;
+
 export function mediaRows(db: Database): IterableIterator<MediaRow> {
-  return db
-    .query<MediaRow, []>(
-      `SELECT b.hash,CAST(b.size AS TEXT) AS size,CAST(COUNT(*) AS TEXT) AS referenceCount
-       FROM blob b JOIN blob_ref r ON r.blob_hash=b.hash GROUP BY b.hash ORDER BY b.hash`,
-    )
-    .iterate();
+  const rows = hasModelBodyParts(db) ? compactMediaRows : legacyMediaRows;
+  return db.query<MediaRow, []>(`${rows} ORDER BY hash`).iterate();
+}
+
+export function hasBackupMedia(db: Database, hash: string): boolean {
+  if (!hasModelBodyParts(db))
+    return !!db.query('SELECT 1 FROM blob_ref WHERE blob_hash=? LIMIT 1').get(hash);
+  return !!db
+    .query(`
+    SELECT 1 FROM model_body_part WHERE part_hash=?
+    UNION ALL
+    SELECT 1 FROM blob b WHERE b.hash=?
+      AND EXISTS(SELECT 1 FROM blob_ref WHERE blob_hash=b.hash)
+      AND (NOT EXISTS(SELECT 1 FROM model_body_part p WHERE p.body_hash=b.hash)
+           OR ${physicalBlobRequiredSql}) LIMIT 1
+  `)
+    .get(hash, hash);
 }

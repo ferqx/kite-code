@@ -1,5 +1,6 @@
 import { canonicalJson } from '../json';
 import type { Database } from '../storage/sqlite/driver';
+import { hasModelBodyParts } from '../storage/sqlite/model-body-parts';
 import {
   sessionHistoryCollections,
   workspaceHistoryCollectedAt,
@@ -355,6 +356,10 @@ export function collectHistory(db: Database, plan: HistoryCollectionPlan, now: n
           workspaceId,
         ]);
       }
+      if (hasModelBodyParts(db))
+        db.run(`DELETE FROM model_body_part
+          WHERE NOT EXISTS(SELECT 1 FROM blob_ref WHERE blob_hash=body_hash)
+            AND NOT EXISTS(SELECT 1 FROM execution_output WHERE blob_hash=body_hash)`);
       // Removing notification bodies expires old replay cursors, never the retained business facts.
       db.run(
         'UPDATE storage_meta SET replay_floor=last_change_cursor,last_change_cursor=last_change_cursor+1 WHERE singleton=1',

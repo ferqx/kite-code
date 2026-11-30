@@ -30,6 +30,8 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 [明确迁移](migrations/0002-trajectory-facts.sql)为原 `change_event` 新增 nullable `trajectory_fact_json`，为 `storage_meta` 新增 `trajectory_enabled_after_cursor`。写入打开在原初始化事务内从准确 baseline 升级，并以当时的全 Store `last_change_cursor` 一次性封存边界；新库为 0，重开和追加不推进边界，旧事件不补造事实。`formatMajor`、原 `payload_json` 和 Session Log envelope 保持。
 
+
+[模型正文迁移](migrations/0003-model-body-parts.sql)在 Core 同一 major 下增加按原正文 SHA 和序号登记的物理块。原 `blob` 和 `blob_ref` 提供逻辑身份，分块只是私有存储布局。Worker 在短事务前逐段验证原始字节和实际文件身份，并在提交前复核路径与文件身份。原 schema 继续可只读打开。老正文回收使用独占 Profile 维护入口。 [维护与恢复](../maintenance/README.md#模型请求归档的分批回收)
 [连接 owner](sqlite/connection.ts)只在写入模式迁移，未知 schema/checksum 先拒绝。数据库提交后经私有 temporary、fsync 和原子 rename 发布新 Profile checksum；临时文件以可写句柄执行 fsync，兼容 Windows 的落盘要求。中断残留的旧 marker 仍由新程序核准确数据库，旧程序不能将新 schema 当旧格式读取。只读打开准确旧 baseline 不写库或 marker，也不承诺新增事实。
 
 [格式回归](../../test/isolated/storage/trajectory-schema.test.ts)在 macOS／Bun 1.4.4 验证旧库只读字节保持、超过安全整数的精确格式边界、重开不移动、迁移失败完整回滚及明确资产清单；备份／恢复及 GC 保留范围归[维护 owner](../maintenance/README.md)。

@@ -216,6 +216,8 @@ Windows x64 的开发 CLI 和安装版标准命令接入原生私有文件端口
 
 `maintenance gc --data-root <绝对根> --profile <名称> --expected-store <原Store> [--grace-period-ms <毫秒>]` 显式调用无引用附件回收；默认宽限7天，可选1–365天。它核原 Store，保所有仍被 Core 引用的历史，当前 macOS 实际 argv／busy／完整 bytes／取消证据由[GC owner](../../packages/agent/src/maintenance/README.md#显式无引用附件-gc)负责，Windows 原对象删除端口已接源码；安装前门验收只核近期／引用保留及旧 Store 拒绝，过宽限删除由独立 Windows 公共维护用例只推进维护时钟，原生两范围均待验。
 
+`maintenance compact-model-bodies` 默认估算旧请求正文的可回收字节并返回 Store ID。使用 `--apply --expected-store` 核准同一 Profile 后逐份验证、提交并释放原正文文件。实现与回归归[维修入口](../../packages/agent/src/maintenance/README.md#模型请求归档的分批回收)。
+
 backup/restore/reconcile/GC 复用 Agent 外置 profile-use exclusive OS 锁；busy 非零退出且不结束所属进程。status 只输出 journal 观察，reconcile 绑定其中准确 restoreId/digest 和 complete/rollback；普通任务入口不会自动修复未完成 journal。失败只打印有限错误码，不输出 raw stack 或配置正文。
 
 当前 JSON 明确 `coverage.profileComplete:false`：包括SQLite、被引用不可变媒体，以及分别采集的实际config.jsonc原字节和Desktop私有UI一致副本；缺文件如实记录absent，TUI未提交文本由真实 `ui/tui.json` owner 纳入采集，终端显示偏好 `ui/preferences.jsonc` 也按完整原字节采集（含损坏 JSONC，不静默修复）。原配置可能含敏感内容，0600保存，不解析vault或自动redact。恢复保留旧目录，发布备份中实际存在的config/UI，保留原草稿和创建身份；credentials/vault及未采集私有文件仍缺失，不能把该命令解释为完整W19/profile资格。底层身份、fencing、目录发布与 engine/platform 资格见 [maintenance owner](../../packages/agent/src/maintenance/README.md)。

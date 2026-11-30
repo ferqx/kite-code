@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -304,12 +304,15 @@ test('complete seventeen MiB input is verified without a body cap; cancelled rea
     const body = (execution.input as Record<string, Json>).body as unknown as ModelBodyReference;
     expect(saved.bodyHash).toBe(body.reference.hash);
     expect((execution.result as Record<string, Json>).modelInputBodyHash).toBe(saved.bodyHash);
-    const bytes = await f.artifacts.read({
+    const parts = await f.store.getModelBodyParts({
       ...f.scope,
       refId: body.reference.id,
       scope: body.reference.scope,
+      hash: body.reference.hash,
     });
-    const path = artifactPath(join(f.profile.dataRoot, f.profile.profile), body.reference.hash);
+    expect(parts.length).toBeGreaterThan(1);
+    const path = artifactPath(join(f.profile.dataRoot, f.profile.profile), parts[0]!.hash);
+    const bytes = readFileSync(path);
     chmodSync(path, 0o600);
     writeFileSync(path, Buffer.from('corrupt'));
     let corruption: unknown;

@@ -40,7 +40,14 @@ import {
   writeAll,
 } from './files';
 import { excluded, mediaLines, parseManifest, readManifest } from './manifest';
-import { capture, createMaintenanceDatabase, mediaRows, openBackupDatabase } from './sqlite';
+import { verifyModelBodyArchives } from './model-body-verification';
+import {
+  capture,
+  createMaintenanceDatabase,
+  hasBackupMedia,
+  mediaRows,
+  openBackupDatabase,
+} from './sqlite';
 import {
   type BackupManifest,
   type CreateProfileBackupInput,
@@ -191,7 +198,7 @@ function exactTree(directory: string, database: Database, manifest: BackupManife
                 if (
                   !/^[a-f0-9]{64}$/.test(file.name) ||
                   file.name.slice(0, 2) !== prefix.name ||
-                  !database.query('SELECT 1 FROM blob_ref WHERE blob_hash=? LIMIT 1').get(file.name)
+                  !hasBackupMedia(database, file.name)
                 )
                   throw new MaintenanceError('backup_unexpected_asset');
               }
@@ -280,6 +287,7 @@ async function verify(
       rows.return?.();
       lines.return(undefined);
     }
+    await verifyModelBodyArchives(database, directory, signal);
     verifyAssets(
       directory,
       manifest.assets,

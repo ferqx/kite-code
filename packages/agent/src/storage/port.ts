@@ -1089,8 +1089,12 @@ export interface Store {
       hash: string;
       size: string;
       mediaType: string;
+      parts?: readonly import('../model-body/parts').ModelBodyPart[];
     },
   ): Promise<ArtifactReference>;
+  getModelBodyParts(
+    input: Parameters<Store['getArtifactReference']>[0] & { hash: string },
+  ): Promise<import('../model-body/parts').ModelBodyPart[]>;
   registerInputFileImport(
     input: import('./input-file-imports').InputFileImportScope & {
       name: string;

@@ -69,6 +69,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
     expect(matchingSchema(db)?.migrations.map((item) => item.id)).toEqual([
       '0001-baseline',
       '0002-trajectory-facts',
+      '0003-model-body-parts',
     ]);
     expect(
       db
@@ -137,6 +138,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
     expect(sqliteStorageAssets().migrations.map((url) => url.pathname.split('/').at(-1))).toEqual([
       '0001-baseline.sql',
       '0002-trajectory-facts.sql',
+      '0003-model-body-parts.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });

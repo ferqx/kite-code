@@ -1,6 +1,14 @@
 # 显式离线备份
 
-当前 Core Store 接纳 `formatMajor=1` 下明确列出的 `0001-baseline` 及 `0001-baseline`→`0002-trajectory-facts` 的准确闭合 schema/checksum，审核回执与范围授权均使用新版合同。backup／inspect／restore 不迁移或重标数据库；未受支持的历史结构或旧 Core 备份明确拒绝，原数据保持。下文 Desktop 私有 DB、manifest 和配置资产各自的格式语法不因此升级，也不提供旧 Run 的执行兼容。
+当前 Core Store 接纳 `formatMajor=1` 下明确列出的 `0001-baseline`、`0002-trajectory-facts` 与 `0003-model-body-parts` 对应的准确闭合迁移前缀及 schema/checksum，审核回执与范围授权均使用新版合同。backup／inspect／restore 不迁移或重标数据库；未受支持的历史结构或旧 Core 备份明确拒绝，原数据保持。下文 Desktop 私有 DB、manifest 和配置资产各自的格式语法不因此升级，也不提供旧 Run 的执行兼容。
+
+## 模型请求归档的分批回收
+
+[compactProfileModelBodies](model-body-compaction.ts)在选定 Profile 的现有排他锁内，估算或转换旧的大模型请求。估算从经过校验的私有 Core/WAL 副本查询并返回观察到的 Store ID，原数据库保持不变。应用时核同一 Store ID，按批读取并校验旧正文字节，写入缺失分块，验证分块能重建原长度与 SHA，随后提交布局，再复核并释放旧文件。提交后中断留下的原文件可在下次调用时核实并回收。仍被普通附件、执行输出或其他归档物理引用的原文件保持原样。结果分别记录原正文大小、新物理块字节和成功删除的原文件字节；估算不包含文件系统分配取整及 SQLite 索引变化。
+
+[备份](backup.ts)从同次 Core 快照枚举实际媒体和归档布局引用的唯一块。检查核对物理块摘要，并逐份重建逻辑原正文。恢复复制同一组物理块并保留原引用出处；新 Store 的权限校验仍沿原规则。历史清理之后仅有存活正文的物理块受保护，失去最后引用的块沿原宽限和校验回收。[回归](../../test/isolated/maintenance/model-body-compaction.test.ts)覆盖旧文件回收、已提交清单后的接续、只读估算、原 SHA、授权拒绝、独占锁、备份、恢复与 GC。
+
+本机 macOS 的整轮只读回放覆盖 304 份私有模型归档，原正文 3.19 GiB。122 份可分块请求都重建并复核原 SHA，其余正文原样计入。按实际重复块、现有媒体文件、磁盘块取整及保守索引开销估算，新占用约 19 MiB。该估算不写入原 Profile。真实隔离 Profile 的读写、旧归档回收和原回执验证由上述回归覆盖。
 
 ## Trajectory 原事实的维护
 

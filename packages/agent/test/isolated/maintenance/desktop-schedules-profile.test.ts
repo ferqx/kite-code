@@ -181,6 +181,7 @@ console.log(JSON.stringify({tasks:data.scheduledTasks(),runs:data.scheduledTaskR
       expect(schema.migrations.map((migration) => migration.id)).toEqual([
         '0001-baseline',
         '0002-trajectory-facts',
+        '0003-model-body-parts',
       ]);
       coreChecksum = schema.checksum;
       originalAudits = sourceCore.query('SELECT * FROM recovery_audit ORDER BY run_id').all();

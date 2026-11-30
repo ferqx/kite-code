@@ -53,7 +53,7 @@ export function imageAssets(): ImageAssets {
     const root = dirname(manifest);
     if (dependencies.has(root)) return;
     dependencies.add(root);
-    const parent = pathToFileURL(manifest);
+    const parent = pathToFileURL(manifest).href;
     const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
     for (const name of Object.keys(pkg.dependencies ?? {}))
       visit(imagePackageManifest(name, parent));

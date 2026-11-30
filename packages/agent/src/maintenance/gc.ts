@@ -8,6 +8,7 @@ import {
   WindowsGcArtifactAcquireUnknownError,
 } from '../platform/windows-artifact-files';
 import type { Database } from '../storage/sqlite/driver';
+import { hasModelBodyParts } from '../storage/sqlite/model-body-parts';
 import {
   checkpoint,
   closePrivate,
@@ -87,7 +88,10 @@ function* entries(root: string): Generator<{ path: string; hash: string | null }
   }
 }
 /** Acquisition-close failures also keep the original Profile EX, before a port can return. */
-function retainGcArtifact(profilePath: string, entry: { path: string; hash: string | null }) {
+export function retainGcArtifact(
+  profilePath: string,
+  entry: { path: string; hash: string | null },
+) {
   const release = retainMaintenanceResource({ path: entry.path });
   try {
     const artifact = retainWindowsGcArtifact(profilePath, entry.hash ?? basename(entry.path));
@@ -150,7 +154,8 @@ async function collectArtifacts(
   signal?: AbortSignal,
 ) {
   const referenced = db.query(
-    'SELECT 1 FROM blob_ref WHERE blob_hash=? UNION ALL SELECT 1 FROM execution_output WHERE blob_hash=? LIMIT 1',
+    `SELECT 1 FROM blob_ref WHERE blob_hash=? UNION ALL SELECT 1 FROM execution_output WHERE blob_hash=?
+    ${hasModelBodyParts(db) ? 'UNION ALL SELECT 1 FROM model_body_part WHERE part_hash=?2' : ''} LIMIT 1`,
   );
   const root = join(profilePath, 'blobs');
   let removedBytes = 0n;

@@ -1,13 +1,11 @@
 import { lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { and, eq, sql } from 'drizzle-orm';
-import {
-  artifactPath,
-  verifyPublishedArtifact,
-  verifyPublishedArtifactSteps,
-} from '../../artifacts-files';
+import { artifactPath, verifyPublishedArtifactSteps } from '../../artifacts-files';
 import { inputImages } from '../../input-images';
 import { canonicalJson } from '../../json';
+import { readModelBodyParts } from '../../model-body/archive-files';
+import { archivedModelBodyId, assertModelBodyParts } from '../../model-body/parts';
 import { assertNoSymlinkPath } from '../../platform/profile-identity';
 import {
   webSearchBlockBytes,
@@ -19,6 +17,7 @@ import {
 import type { Store } from '../port';
 import { AgentError, type ArtifactReference, type ArtifactScope } from '../types';
 import { isHumanBoundReviewRequest } from './authorization-review';
+import { hasModelBodyParts, modelBodyParts, saveModelBodyParts } from './model-body-parts';
 import type { SqliteOperations } from './operations';
 import { drizzle } from './queries';
 import { blobReferences, blobs } from './schema';
@@ -34,13 +33,24 @@ type Verification = {
   complete: boolean;
 };
 const verifications = new WeakMap<SqliteOperations, Map<number, Verification>>();
-function artifactIdentity(profile: string, input: Register): string {
+function physicalIdentity(profile: string, input: { hash: string; size: string }): string {
   const path = artifactPath(profile, input.hash);
   assertNoSymlinkPath(path);
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile() || stat.size !== BigInt(input.size))
     throw new AgentError('artifact_content_mismatch');
   return [stat.dev, stat.ino, stat.size, stat.ctimeNs, stat.mtimeNs, stat.mode].join(':');
+}
+function artifactIdentity(profile: string, input: Register): string {
+  if (!input.parts) return physicalIdentity(profile, input);
+  const identities = new Map<string, string>();
+  for (const part of input.parts)
+    if (!identities.has(part.hash))
+      identities.set(
+        part.hash,
+        physicalIdentity(profile, { hash: part.hash, size: String(part.size) }),
+      );
+  return [...identities.values()].join('/');
 }
 /** Called only when the original request is finally ACKed, successfully or otherwise. */
 export function disposeArtifactVerification(ops: SqliteOperations, requestId: number): void {
@@ -52,10 +62,16 @@ export function disposeArtifactVerification(ops: SqliteOperations, requestId: nu
 }
 function verifyArtifact(ops: SqliteOperations, input: Register, requestId?: number): string {
   const profile = dirname(ops.db.filename);
+  const chunks = () =>
+    input.parts
+      ? readModelBodyParts(profile, input.hash, input.size, input.parts)
+      : verifyPublishedArtifactSteps(profile, input.hash, input.size);
   // Direct synchronous Operations callers retain the same complete validation.
   if (requestId === undefined) {
     const identity = artifactIdentity(profile, input);
-    verifyPublishedArtifact(profile, input.hash, input.size);
+    for (const _ of chunks()) {
+      /* Complete the physical and logical EOF proofs. */
+    }
     if (artifactIdentity(profile, input) !== identity)
       throw new AgentError('artifact_content_mismatch');
     return identity;
@@ -70,7 +86,7 @@ function verifyArtifact(ops: SqliteOperations, input: Register, requestId?: numb
     state = {
       input,
       identity: artifactIdentity(profile, input),
-      chunks: verifyPublishedArtifactSteps(profile, input.hash, input.size),
+      chunks: chunks(),
       complete: false,
     };
     pending.set(requestId, state);
@@ -317,7 +333,11 @@ export function callArtifact(
       args[0] as Parameters<Store['listWebSearchEvidenceReferences']>[0],
     );
   const input = args[0] as Register;
-  if (method === 'getArtifactReference' || method === 'getLegacyReviewArtifactReference') {
+  if (
+    method === 'getArtifactReference' ||
+    method === 'getLegacyReviewArtifactReference' ||
+    method === 'getModelBodyParts'
+  ) {
     ops.db.run('BEGIN');
     try {
       ops.identity(input.expectedStoreId);
@@ -328,7 +348,14 @@ export function callArtifact(
           ? isHumanBoundReviewRequest(ops, reference)
             ? reference
             : null
-          : reference;
+          : method === 'getModelBodyParts'
+            ? reference &&
+              archivedModelBodyId.test(reference.id) &&
+              reference.hash === input.hash &&
+              hasModelBodyParts(ops.db)
+              ? modelBodyParts(ops.db, reference.hash)
+              : []
+            : reference;
       ops.db.run('COMMIT');
       return result;
     } catch (error) {
@@ -348,6 +375,18 @@ export function callArtifact(
     [...input.mediaType].some((character) => character.charCodeAt(0) < 32)
   )
     throw new AgentError('artifact_metadata_invalid');
+  if (input.parts) {
+    if (
+      !archivedModelBodyId.test(input.refId) ||
+      input.scope.kind !== 'session' ||
+      input.scope.id !== input.sessionId ||
+      input.mediaType !== 'application/json'
+    )
+      throw new AgentError('model_body_archive_invalid');
+    assertModelBodyParts(input.parts, input.size);
+    if (input.parts.some((part) => part.hash === input.hash))
+      throw new AgentError('model_body_archive_invalid');
+  }
   const verifiedIdentity = verifyArtifact(ops, input, requestId);
   return ops.tx(() => {
     // BEGIN may itself wait for a writer. Recheck the private complete proof
@@ -367,6 +406,7 @@ export function callArtifact(
         ref.mediaType !== input.mediaType
       )
         throw new AgentError('artifact_reference_conflict');
+      if (input.parts) saveModelBodyParts(ops.db, input.hash, input.parts);
       return ref;
     }
     const blob = ops.row('SELECT * FROM blob WHERE hash=?', input.hash);
@@ -379,6 +419,7 @@ export function callArtifact(
         BigInt(input.size),
         String(Date.now()),
       );
+    if (input.parts) saveModelBodyParts(ops.db, input.hash, input.parts);
     ops.run(
       'INSERT INTO blob_ref(id,blob_hash,session_id,owner_kind,owner_id,subject_id,origin_store_id,media_type) VALUES(?,?,?,?,?,?,?,?)',
       input.refId,

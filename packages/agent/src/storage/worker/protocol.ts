@@ -183,6 +183,7 @@ export const storeMethods: readonly (keyof Store)[] = [
   'getInputFileImport',
   'releaseInputFileImport',
   'getArtifactReference',
+  'getModelBodyParts',
   'listWebSearchEvidenceReferences',
   'getLegacyReviewArtifactReference',
   'beginHostMutation',

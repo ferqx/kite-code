@@ -3660,3 +3660,76 @@ test('retired search receipts preserve raw results and identity using generic pr
     expect(projection.messages[0]?.presentation).not.toBe('exploration');
   }
 });
+
+test('archive space failure settles the original turn and keeps its saved reply in place', async () => {
+  const f = fixture();
+  const messages: Message[] = [
+    {
+      id: 'user',
+      sessionId: 's',
+      runId: 'r',
+      seq: '1',
+      role: 'user',
+      status: 'complete',
+      content: 'Continue',
+    },
+    {
+      id: 'saved',
+      sessionId: 's',
+      runId: 'r',
+      seq: '2',
+      role: 'assistant',
+      status: 'complete',
+      content: 'Saved progress',
+    },
+  ];
+  const render = (failed: boolean) => {
+    const transcript = desktopTranscript({
+      messages,
+      runs: [
+        {
+          id: 'r',
+          originStoreId: 'store',
+          originCommandId: 'work',
+          sessionId: 's',
+          status: failed ? 'failed' : 'running',
+          isActive: !failed,
+          createdAt: 1,
+          finishedAt: failed ? 2 : null,
+          reason: failed ? 'model_body_storage_full' : null,
+        },
+      ],
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+    });
+    return act(async () =>
+      f.root.render(
+        <Conversation
+          messages={transcript.messages}
+          turnActivity={transcript.turnActivity}
+          loading={false}
+          selected
+          connected
+          saveReading={() => {}}
+          traceTurns
+        />,
+      ),
+    );
+  };
+  try {
+    await render(false);
+    const user = f.host.querySelector('[data-message-id="user"]');
+    expect(user).not.toBeNull();
+    expect(f.host.textContent).toContain('Saved progress');
+    expect(f.host.textContent).not.toContain('磁盘空间不足');
+    await render(true);
+    expect(f.host.querySelector('[data-message-id="user"]')).toBe(user);
+    expect(f.host.textContent).toContain('Saved progress');
+    expect(f.host.textContent).toContain('Kite 数据磁盘空间不足');
+    expect(f.host.textContent).toContain('释放该磁盘的空间');
+    expect(f.host.textContent?.match(/Kite 数据磁盘空间不足/g)).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});

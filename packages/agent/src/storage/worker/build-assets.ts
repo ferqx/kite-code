@@ -19,7 +19,11 @@ export async function buildStorageAssets(outdir: string, desktop = false): Promi
     ...(desktop ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
   });
   if (!result.success) throw new AggregateError(result.logs, 'Storage Worker build failed.');
-  for (const name of ['0001-baseline.sql', '0002-trajectory-facts.sql'])
+  for (const name of [
+    '0001-baseline.sql',
+    '0002-trajectory-facts.sql',
+    '0003-model-body-parts.sql',
+  ])
     copyFileSync(new URL(`../migrations/${name}`, import.meta.url), join(migrations, name));
 }
 if (import.meta.main)

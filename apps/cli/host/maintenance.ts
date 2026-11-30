@@ -5,6 +5,7 @@ export const maintenanceHelp = [
   'maintenance backup --data-root <absolute> --profile <name> --destination <absolute>',
   'maintenance inspect <absolute-backup-directory>',
   'maintenance gc --data-root <absolute> --profile <name> --expected-store <observed-id> [--grace-period-ms <at-least-86400000>]',
+  'maintenance compact-model-bodies --data-root <absolute> --profile <name> [--limit <1..256>] [--apply --expected-store <observed-id>]',
   'maintenance status --data-root <absolute> --profile <name>',
   'maintenance restore <absolute-backup-directory> --data-root <absolute> --profile <name> --expected-store <observed-id> --confirm-data-loss',
   'maintenance reconcile --data-root <absolute> --profile <name> --restore-id <observed-id> --journal-digest <observed-sha256> --decision complete|rollback --confirm-data-loss',
@@ -21,6 +22,7 @@ export async function runSelectedMaintenance(input: {
   input.signal?.throwIfAborted();
   const {
     createProfileBackup,
+    compactProfileModelBodies,
     collectProfileGarbage,
     inspectProfileBackup,
     inspectProfileRestore,
@@ -103,6 +105,17 @@ export async function runSelectedMaintenance(input: {
       signal: input.signal,
     });
     emit({ status: 'collected', gc });
+    return 0;
+  }
+  if (args.action === 'compact-model-bodies') {
+    const result = await compactProfileModelBodies({
+      profile,
+      expectedStoreId: args.expectedStoreId,
+      apply: args.apply,
+      limit: args.limit,
+      signal: input.signal,
+    });
+    emit({ status: result.outcome, compaction: result });
     return 0;
   }
   if (args.action === 'status') {

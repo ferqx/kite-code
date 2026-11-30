@@ -79,3 +79,29 @@ test('offline maintenance arguments require explicit profile, selected backup, o
     command: 'maintenance',
   });
 });
+
+test('model body compaction defaults to estimation and binds an explicit application to the observed Store', () => {
+  const args = [
+    'maintenance',
+    'compact-model-bodies',
+    '--data-root',
+    '/explicit/data',
+    '--profile',
+    'selected',
+  ];
+  expect(parseCLIArguments(args)).toMatchObject({
+    action: 'compact-model-bodies',
+    apply: false,
+    limit: 64,
+  });
+  expect(
+    parseCLIArguments([...args, '--limit', '1', '--apply', '--expected-store', 'original']),
+  ).toMatchObject({
+    action: 'compact-model-bodies',
+    expectedStoreId: 'original',
+    apply: true,
+    limit: 1,
+  });
+  expect(() => parseCLIArguments([...args, '--apply'])).toThrow();
+  expect(() => parseCLIArguments([...args, '--limit', '257'])).toThrow();
+});

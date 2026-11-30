@@ -479,6 +479,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
     for (const name of [
       '0001-baseline.sql',
       '0002-trajectory-facts.sql',
+      '0003-model-body-parts.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

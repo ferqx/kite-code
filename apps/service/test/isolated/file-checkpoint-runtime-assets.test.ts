@@ -370,6 +370,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
   expect(actual.migrations.map((migration) => migration.pathname.split('/').at(-1))).toEqual([
     '0001-baseline.sql',
     '0002-trajectory-facts.sql',
+    '0003-model-body-parts.sql',
   ]);
 });
 

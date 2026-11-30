@@ -156,6 +156,7 @@ import {
   orderedImageSources,
   verifyImageSources,
 } from './model-body/image-delivery';
+import { archivedRequestImages } from './model-body/parts';
 import {
   listSelectedImageSources,
   readSelectedImageMembers,
@@ -12469,18 +12470,30 @@ export class AgentRuntime {
       scope: { kind: 'session', id: command.sessionId },
       hash,
     });
-    const reference = await this.options.artifacts.publish({
+    const publication = {
       expectedStoreId: command.originStoreId,
       sessionId: command.sessionId,
       subjectId: command.subjectId,
-      scope: { kind: 'session', id: command.sessionId },
+      scope: { kind: 'session' as const, id: command.sessionId },
       // Only the policy's human-readable request is a public attachment.
       // Model inputs, decision sources and transport state retain the private prefix.
       refId: `${purpose}-${referenceKey}`,
       mediaType: 'application/json',
       content,
       signal: scope.signal,
-    });
+    };
+    const archive = this.options.artifacts.publishModelBody;
+    const images =
+      archive && purpose === 'model-body' && content.byteLength >= 64 * 1024
+        ? archivedRequestImages(value)
+        : undefined;
+    const reference =
+      images && archive
+        ? await archive.call(this.options.artifacts, {
+            ...publication,
+            images,
+          })
+        : await this.options.artifacts.publish(publication);
     scope.signal.throwIfAborted();
     return { kind: 'model_body', version: 1, reference };
   }

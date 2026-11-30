@@ -554,7 +554,7 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
         storeId: f.storeId,
         pending: 'accepted',
         backupStore: f.storeId,
-        migrations: ['0001-baseline.sql', '0002-trajectory-facts.sql'],
+        migrations: ['0001-baseline.sql', '0002-trajectory-facts.sql', '0003-model-body-parts.sql'],
       });
     } finally {
       if (timer) clearTimeout(timer);

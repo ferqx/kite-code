@@ -16,6 +16,10 @@ Core 的 `ToolResult.modelContent` 是 `{kind:'artifact',reference,encoding:'utf
 
 大 Model 请求、决策来源与 Auto 请求使用版本 1 的中立 `ModelBodyReference`。64 KiB 是转为不可变 Artifact 的传输阈值，不是拒绝、截断或累计预算；完整 canonical JSON 保存在原 Session scope，新 ref ID 由原 Store／Session／subject／scope 和完整正文 hash 共同派生；同 scope 同字节保持幂等，不同 scope 共享 Blob 但不共用引用。私有与公开前缀保留，引用自身保存完整 hash，旧 ref 不重命名且仍按原 scope 读取。Model requestId/modelId 和实际 tools identity 留在有限持久 header。原始完整 sources/sourceIds 位于正文，header 保留必要来源 id/digest 与工具装配身份。每次实际 Provider I/O 前完整核 scope、metadata、字节大小、SHA256、严格 UTF-8、请求身份和工具身份并展开；读取取消、缺失能力、损坏或错误 scope 会阻止 Provider。成功 Model 回执另存实际 `result.modelInputBodyHash`，冷重开准确读取原 scope，不重新标 Store 或重放旧意图。
 
+完整模型请求使用[内容分块](parts.ts)作为私有物理存储。原 `model_body@1` 引用及回执继续绑定完整 canonical JSON 的长度和 SHA-256。文字采用内容确定边界分块，能逐字重编码为原 Base64 的图片直接复用原二进制 SHA；普通、内部和授权检查的完整 ModelRequest 共用写入。元数据、工具正文和人工审批正文沿各自原路径。读取先核原 Store、Session 和主体，再校验每个物理块并重建确切字节，最后复核完整请求。磁盘不足时以 `model_body_storage_full` 结束本次准备，模型适配器尚未派发。现有公有请求体格式和版本保持。
+
+[归档存储](archive-storage.ts)计算实际缺失块的写入预算并保留事务余量。分块写入沿可信媒体文件发布和完整 SHA 验证，SQLite 事务提交准确排序的分块与原引用。取消或失败发生在引用提交前时，已发布但无引用的块沿已有宽限期回收。[离线回收](../maintenance/README.md#模型请求归档的分批回收)保留已有请求的原身份和回执。
+
 Worker 的控制/正文队列仍为原有限容量，没有移除或提高额度。`storage/sqlite/model-body.ts` 在短事务里只核已登记 blob_ref/hash/size/MIME/原主体与 scope；不进行正文文件读取或 JSON 语义解析。完整验证在 Core 的 Artifact I/O 端口进行。Artifact 登记的完整字节验证在登记事务之前按原请求分片回队，正文／查询类别可在完整校验间继续，最终事务再核原 Store/scope 与 metadata；原类别FIFO、容量和close barrier保持，不能据此承诺控制请求跨过先前登记。具体完整证明与等待后文件守卫归[Artifact owner](../artifacts/README.md)。便利 JSON/字符串展开受真实内存与平台表示能力影响。
 
 Auto 由权限系统的 `authorization.check` 直接执行一次无工具 Model，共享 Model 槽，原 Session 内保存无 Run Execution，不创建 child Session、Run、carrier 或聊天消息。检查正文仍从实际原命令、根工作、目标输入/来源和同组成功 Model 的完整请求派生；`decisionContext.messages` 只保留中立语义字段。原内联或 Artifact 请求完整验证，语义投影不改写原载体、hash 或绑定证明。Core 完整展开请求，SQL 保存原 payload binding 和准确 prepared-input digest，Provider 前再次核实际输入与封存请求 hash；实际 input body hash、完成结果独立 digest、空工具和完整输出共同参与最终授权。准备失败也结算原检查，不留 planned 孤儿。policy/check request/source 变化及旧冷记录不重跑保持。

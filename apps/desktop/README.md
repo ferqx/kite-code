@@ -1391,6 +1391,7 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 原生窗口启动后由可信配套 Service 接续符合条件的原轮次，历史读取本身保持只读。已停止的旧模型尝试所留下的正文标记为「已中断的回复片段」；有已确认的未知工具效果时，中断提示说明原工具和新消息仍可发送。macOS 实窗入口在[会话异常恢复回归](test/isolated/native-session-anomalies-electron.test.ts)，运行与安全边界见 [Agent owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
+模型请求归档明确报告 `model_body_storage_full` 时，原轮次的失败区域说明 Kite 数据磁盘空间不足，并提示释放空间后核对已保存结果。该状态来自 Core 在派发模型前的归档失败。Chromium 隔离页面逐帧核对进行中、磁盘空间不足及发送后续轮次，原输入节点及位置保持，已保存正文仍可见，原轮只显示一次提示。 [会话展示回归](test/isolated/native-transcript-dom.test.tsx) · [模型归档 owner](../../packages/agent/src/model-body/README.md)
 
 可重跑的受控场景见[会话交互 E2E](test/isolated/conversation-interactions-browser.test.ts)、[工具聚合浏览器夹具](test/native-live-tool-aggregation-browser-runner.fixture.ts)。
 

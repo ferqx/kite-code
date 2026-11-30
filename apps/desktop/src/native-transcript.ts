@@ -328,6 +328,11 @@ function indexEntry<T>(groups: Map<string, T[]>, key: string, value: T) {
 /** Original Conversation presentation from exact public Run ownership and confirmed tool receipts. */
 function nativeRunFailure(reason: string | null, interrupted: boolean) {
   switch (reason) {
+    case 'model_body_storage_full':
+      return {
+        summary: 'Kite 数据磁盘空间不足',
+        text: 'Kite 数据磁盘空间不足，本轮在保存模型请求时停止。请释放该磁盘的空间，再核对已保存的工具结果并继续。',
+      };
     case 'context_source_unavailable':
       return {
         summary: '工作区上下文读取失败',

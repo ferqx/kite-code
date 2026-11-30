@@ -41,3 +41,6 @@ temporary 在 rename 前后通过原 writer HANDLE FlushFileBuffers，关闭 wri
 验证位于 [scope/发布回归](../../test/isolated/artifacts/artifacts.test.ts)、[大流式正文](../../test/isolated/artifacts/stream.test.ts)及[真实 Core Files 大正文](../../test/isolated/files/large.test.ts)。发布回归核八个活动槽、有界队列／超载、排队取消、发布进展、读写公平、关闭排空和真实双进程；大流式正文仍完整读取，不把排队预算当内容截断线。原回归另有一例只延迟真实 Worker 已提交的登记回执：公开读流取首块后让原发布完成，再完整读取 EOF，核完整正文／hash与目标 inode／ctime保持。这证明本宿主登记后的延迟清理竞争修复，不把 POSIX link→unlink 的跨进程两 syscall短可见窗口称为已消除；原完整 hash／size／mode／inode／ctime守卫不放宽。准确原红、完整回归与资格范围归[本轮进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-11native-完整历史校准与正文解析)。多主子流的实际压力证据归[Service owner](../../../../apps/service/README.md#多主子会话流与读取压力)。流式 Artifact、完整文件产物与模型实际正文输入是不同事实；[Runtime 正文交接](../model-body/README.md)用准确原 scope 验证和实际 Model 回执分别证明后者，引用自身不代替全文。
 
 恢复后的 `expectedStoreId` 只校验当前连接准入；返回引用的 `storeId` 保留真实 `blob_ref.origin_store_id`。执行 scope 另核引用出处与原 Execution/Command 一致，Session、subject、准确 scope 校验不变。旧引用不能在新 Store 重新登记或重绑定；发布、执行和 owner 资格仍要求当前 Store。实际恢复读、新 Run 展开与跨出处拒绝见[恢复正文回归](../../test/isolated/restored-media/read.test.ts)。
+
+
+私有 ModelRequest 可以采用[分块归档](../model-body/README.md)，外部引用始终核对原完整长度、SHA 和出处。普通 Artifact 的文件路径和媒体读取继续沿原物理表示。分块只沿原授权请求读取；没有独立可供客户端申请的媒体引用。备份存储实际唯一块，检查时逐份验证完整逻辑请求，GC 从保留的原请求向各块保留引用。 [离线维护](../maintenance/README.md#模型请求归档的分批回收)
