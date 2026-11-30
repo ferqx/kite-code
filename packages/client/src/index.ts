@@ -1901,6 +1901,8 @@ export class AgentClient {
   async queryOutputFiles(
     input: {
       scope: { storeId: string; sessionId: string };
+      includePathKey?: boolean;
+      includeContentHash?: boolean;
       runId?: string;
       beforeKey?: string;
       collectionBeforeKey?: string;
@@ -1914,6 +1916,13 @@ export class AgentClient {
       throw new ClientError('store_identity_mismatch');
     const query = {
       storeId: input.scope.storeId,
+      ...(input.includePathKey && this.serverInfo!.capabilities.includes('output_file_path_keys')
+        ? { includePathKey: 'true' }
+        : {}),
+      ...(input.includeContentHash &&
+      this.serverInfo!.capabilities.includes('output_file_content_hashes')
+        ? { includeContentHash: 'true' }
+        : {}),
       ...(input.runId ? { runId: input.runId } : {}),
       ...(input.beforeKey ? { beforeKey: input.beforeKey } : {}),
       ...(input.collectionBeforeKey ? { collectionBeforeKey: input.collectionBeforeKey } : {}),

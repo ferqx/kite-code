@@ -4,6 +4,7 @@ import {
   ArrowRight01Icon,
   Cancel01Icon,
   Clock01Icon,
+  FilterHorizontalIcon,
   MinusSignIcon,
   MoreHorizontalIcon,
   Search01Icon,
@@ -40,19 +41,19 @@ import {
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu';
 import { Input } from '../components/ui/input';
+import { PillSelectTrigger } from '../components/ui/pill-select-trigger';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../components/ui/resizable';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
 import { Spinner } from '../components/ui/spinner';
+import { DockSectionHeading } from '../DockSectionHeading';
 import { cn } from '../lib/utils';
+import { SessionDockTitle } from '../RightSidebar';
 import { Button } from '../ui';
+import { useDockSectionMotion } from '../useDockSectionMotion';
 import { trajectoryFactAnchor } from './fact-anchor';
-import {
-  loopModelLabel,
-  loopPartLabel,
-  loopPartSnippet,
-  loopSystemPreparations,
-} from './loop-materials';
+import { loopPartLabel, loopPartSnippet } from './loop-materials';
+import { manualApprovalStatus } from './operations';
 import { composeTrajectoryScopes, trajectoryChildScopeTarget } from './related';
 import { normalizeTrajectoryRequestTab, trajectoryRequestTargets } from './request-details';
 import { buildTrajectoryRequestMarkers } from './request-markers';
@@ -74,6 +75,13 @@ import {
   type WorkbenchSummary,
 } from './workbench';
 import { normalizeTrajectoryDetailTab, trajectoryMaterialTargets } from './workbench-details';
+
+const trajectoryReadFailures = new Map([
+  ['trajectory_connection_unavailable', '当前连接不可用。'],
+  ['trajectory_bundle_section_integrity', '轨迹文件校验失败。'],
+  ['trajectory_bundle_close_unconfirmed', '上一个轨迹文件的关闭尚未确认。'],
+]);
+
 export interface TrajectoryEvidenceView {
   eventId: string;
   evidenceId: string;
@@ -103,6 +111,7 @@ export interface TrajectoryMaterialTarget {
   reference: TrajectoryEvidenceRef;
 }
 export interface TrajectoryPanelProps {
+  closeButton?: React.ReactNode;
   state: TrajectoryViewState;
   onStateChange: (state: TrajectoryViewState) => void;
   events: readonly TrajectoryEvent[];
@@ -131,9 +140,6 @@ export interface TrajectoryPanelProps {
   onMaterialsRetry?: () => void;
   onMaterialsChange?: (targets: readonly TrajectoryMaterialTarget[]) => void;
   materials?: readonly TrajectoryEvidenceView[];
-  onLoopMaterialsChange?: (targets: readonly TrajectoryMaterialTarget[]) => void;
-  onLoopMaterialsRetry?: () => void;
-  loopMaterials?: readonly TrajectoryEvidenceView[];
   onEvidenceOpen?: (event: TrajectoryEvent, reference: TrajectoryEvidenceRef) => void;
   onEvidenceClose?: () => void;
   evidence?: TrajectoryEvidenceView | null;
@@ -180,16 +186,7 @@ function rowMetadata(row: WorkbenchRow): string {
       return `${row.operation?.type === 'child' ? '内部：' : ''}${summaryLabel(row.summary)}`;
     if (row.operation?.type === 'child' || row.kind === 'child') return '内部轨迹尚未载入';
   }
-  if (row.kind === 'message')
-    return display?.summary
-      ? step?.messageStatus === 'incomplete'
-        ? '已保存前缀'
-        : ''
-      : step?.messageStatus === 'incomplete'
-        ? '已保存前缀'
-        : step?.messageStatus === 'complete'
-          ? '已保存的消息'
-          : '完整性未记录';
+  if (row.kind === 'message') return step?.messageStatus === 'incomplete' ? '已保存部分正文' : '';
   return [
     row.operation?.reconnectCount ? `重连 ${row.operation.reconnectCount} 次` : null,
     row.operation?.type !== 'child' && display?.summary !== display?.title
@@ -199,7 +196,6 @@ function rowMetadata(row: WorkbenchRow): string {
       ? `输入准备：${display.requestContext.systemMessages} 条系统指令 · ${display.requestContext.historyMessages} 条上下文 · ${display.requestContext.tools} 个工具`
       : null,
     step?.definitionId &&
-    !row.loop &&
     !row.requestIndex &&
     row.kind !== 'model' &&
     !display?.summary &&
@@ -241,6 +237,11 @@ function statusIcon(row: WorkbenchRow) {
   if (phase === 'observed') return MinusSignIcon;
   return Clock01Icon;
 }
+function modelThoughtLabel(row: WorkbenchRow) {
+  const name = row.step?.display?.modelName;
+  return name ? `思考 · ${name}` : '思考';
+}
+
 function InitialPanel({ defaultSize, ...props }: ComponentProps<typeof ResizablePanel>) {
   const initial = useRef(defaultSize);
   return <ResizablePanel {...props} defaultSize={initial.current} />;
@@ -253,6 +254,8 @@ const typeLabels = {
   approval: '审批',
 };
 const emptyEvents: readonly TrajectoryEvent[] = [];
+const defaultTimelineHeight = 34;
+const minimumSectionHeight = 72;
 
 /** A single fixed-prefix workbench. All I/O and authorization remain owned by its host. */
 export function TrajectoryPanel(props: TrajectoryPanelProps) {
@@ -260,8 +263,11 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   const callbacks = useRef(props);
   callbacks.current = props;
   const panel = useRef<HTMLElement>(null),
+    sections = useRef<HTMLDivElement>(null),
     workspace = useRef<HTMLDivElement>(null),
-    viewport = useRef<HTMLDivElement>(null);
+    viewport = useRef<HTMLDivElement>(null),
+    processToggle = useRef<HTMLButtonElement>(null);
+  const sectionMotion = useDockSectionMotion(sections);
   const [width, setWidth] = useState(1000),
     [height, setHeight] = useState(0),
     [scrollTop, setScrollTop] = useState(state.readingAnchor.scrollTop);
@@ -273,6 +279,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   const id = useId(),
     visible = props.visible !== false,
     descriptor = state.descriptor;
+  const processCollapsed = state.processCollapsed === true;
   const events = useMemo(
     () =>
       props.events.length
@@ -466,8 +473,8 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Exact immutable source/ref identity controls a read, not derived array allocation.
   useEffect(() => {
     onMaterialsChange?.(materialTargets.current);
-    return () => onMaterialsChange?.([]);
   }, [targetKey, onMaterialsChange]);
+  useEffect(() => () => onMaterialsChange?.([]), [onMaterialsChange]);
   useEffect(() => {
     callbacks.current.onVisibilityChange?.(visible);
     if (!visible) {
@@ -499,8 +506,22 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     return () => observer.disconnect();
   }, []);
   const narrow = width < 840;
+  const timelineCollapsed = state.timelineCollapsed === true;
+  const processPaneCollapsed = processCollapsed && (narrow || !detailOpen);
+  const timelinePaneId = `${id}-trajectory-timeline`;
+  const timelineHeight = state.timelineHeight ?? defaultTimelineHeight;
   const restored = useRef<{ identity: string; viewport: HTMLDivElement } | null>(null);
   const navigationPending = useRef(false);
+  const requestedDetailFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!visible || !detailOpen || requestedDetailFocus.current !== selectedRow?.id) return;
+    const activeTab = panel.current?.querySelector<HTMLButtonElement>(
+      '.trajectory-detail [role="tab"][data-state="active"]',
+    );
+    if (!activeTab) return;
+    requestedDetailFocus.current = null;
+    activeTab.focus({ preventScroll: true });
+  });
   const presentationScope = JSON.stringify([
     descriptor?.storeId,
     descriptor?.sessionId,
@@ -528,6 +549,10 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   } | null>(null);
   useLayoutEffect(() => {
     const element = viewport.current;
+    if (processCollapsed) {
+      restored.current = null;
+      return;
+    }
     if (waiting || !element) return;
     const previous = factPresentation.current;
     const incoming =
@@ -582,7 +607,18 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   };
   const changeFilters = (patch: Partial<WorkbenchFilters>) =>
     onStateChange({ ...state, filters: { ...filters, ...patch } });
-  const choose = (nodeId: string, requestedTab?: TrajectoryDetailTab, request = false) => {
+  const choose = (
+    nodeId: string,
+    {
+      tab: requestedTab,
+      request = false,
+      revealProcess = false,
+    }: {
+      tab?: TrajectoryDetailTab;
+      request?: boolean;
+      revealProcess?: boolean;
+    } = {},
+  ) => {
     const original =
       workbench.byId.get(nodeId) ?? workbench.rows.find((item) => item.nodeId === nodeId);
     const row =
@@ -590,6 +626,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         ? (workbench.byId.get(original.presentationRepresentativeId) ?? original)
         : original;
     if (!row) return;
+    requestedDetailFocus.current = null;
     const same = selectedRow?.id === row.id && !!selectedRequest === request;
     const nextTab = requestedTab
       ? normalizeTrajectoryDetailTab(row, requestedTab)
@@ -613,6 +650,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     );
     onStateChange({
       ...state,
+      ...(revealProcess && processCollapsed ? { processCollapsed: false } : {}),
       selectedNodeId: row.id,
       selectedRequestId: request ? row.id : null,
       requestTab: request ? (same ? requestTab : 'overview') : state.requestTab,
@@ -627,7 +665,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       detailScrollTop: same ? state.detailScrollTop : 0,
     });
   };
-  const chooseRequestResult = (nodeId: string) => {
+  const chooseRequestRecord = (nodeId: string) => {
     const original = workbench.byId.get(nodeId);
     if (!original) return;
     const cutoff = state.selectedObservationId
@@ -645,6 +683,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             )
         : undefined;
     if (original.kind === 'message' && state.selectedObservationId && !messageEvent) return;
+    requestedDetailFocus.current = original.id;
     onStateChange({
       ...state,
       selectedRequestId: null,
@@ -663,13 +702,15 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   const focusRow = (nodeId: string | undefined, reveal = true) => {
     if (!nodeId) return;
     nodeId = workbench.byId.get(nodeId)?.presentationRepresentativeId ?? nodeId;
-    const hiddenOutput = workbench.byId.get(nodeId);
+    const hiddenPart = workbench.byId.get(nodeId);
     if (
-      hiddenOutput?.presentationHidden &&
-      (hiddenOutput.virtualPart?.kind === 'reply' || hiddenOutput.outputSuppressed)
+      hiddenPart?.presentationHidden &&
+      (hiddenPart.virtualPart?.kind === 'reply' ||
+        hiddenPart.virtualPart?.kind === 'system' ||
+        hiddenPart.outputSuppressed)
     ) {
       const owner = workbench.byId.get(
-        hiddenOutput.virtualPart?.ownerId ?? hiddenOutput.originalParentId ?? '',
+        hiddenPart.virtualPart?.ownerId ?? hiddenPart.originalParentId ?? '',
       );
       nodeId = owner?.presentationRepresentativeId ?? nodeId;
     }
@@ -689,13 +730,19 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         setScrollTop(top);
       }
     }
-    requestAnimationFrame(() =>
-      [...(viewport.current?.querySelectorAll<HTMLButtonElement>('.trajectory-node-select') ?? [])]
-        .find((button) => button.dataset.nodeId === nodeId)
-        ?.focus({ preventScroll: true }),
-    );
+    requestAnimationFrame(() => {
+      const list = viewport.current;
+      const button = [
+        ...(list?.querySelectorAll<HTMLButtonElement>('.trajectory-node-select') ?? []),
+      ].find((candidate) => candidate.dataset.nodeId === nodeId);
+      (button ?? list)?.focus({ preventScroll: true });
+    });
   };
   const restoreDetailFocus = () => {
+    if (callbacks.current.state.processCollapsed) {
+      processToggle.current?.focus({ preventScroll: true });
+      return;
+    }
     const requestId = callbacks.current.state.selectedRequestId;
     if (requestId) {
       const point = [
@@ -709,6 +756,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     focusRow(callbacks.current.state.selectedNodeId ?? undefined, false);
   };
   const close = () => {
+    if (processCollapsed && !narrow) sectionMotion.start();
     onStateChange({ ...state, detailOpen: false });
     // The modal owns focus until Presence and hideOthers have both retired.
     if (!narrow) requestAnimationFrame(restoreDetailFocus);
@@ -740,51 +788,11 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   if (virtual && activeIndex >= 0 && (activeIndex < start || activeIndex >= end))
     mountedIndices.push(activeIndex);
   mountedIndices.sort((left, right) => left - right);
-  const loopTargets = useMemo(() => {
-    if (!visible || waiting) return [];
-    const first = Math.max(0, Math.floor(scrollTop / 38) - 1);
-    const last = Math.min(rows.length, first + Math.ceil((height || 600) / 38) + 2);
-    const owners = new Set<string>();
-    for (const row of rows.slice(first, last)) {
-      let current: WorkbenchRow | undefined = row;
-      while (
-        current &&
-        (current.kind !== 'model' || current.category !== 'model' || current.virtualPart)
-      )
-        current = workbench.byId.get(current.virtualPart?.ownerId ?? current.parentId ?? '');
-      if (current) owners.add(current.id);
-      if (owners.size >= 4) break;
-    }
-    return [...owners].flatMap((key) => {
-      const row = workbench.byId.get(key)!;
-      if (row.collapse?.collapsed && row.step?.display?.modelName) return [];
-      return trajectoryMaterialTargets(row, 'preview').filter(
-        (target) => !row.collapse?.collapsed || target.reference.kind === 'model_input',
-      );
-    });
-  }, [rows, workbench, scrollTop, height, visible, waiting]);
-  const loopTargetKey = `${identity}:${state.cursor}:${loopTargets.map((target) => `${target.event.eventId}/${target.reference.evidenceId}/${target.reference.contentVersion}`).join('|')}`;
-  const loopTargetRef = useRef(loopTargets);
-  loopTargetRef.current = loopTargets;
-  const onLoopMaterialsChange = props.onLoopMaterialsChange;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The key contains the complete immutable scope and original refs.
-  useEffect(() => {
-    onLoopMaterialsChange?.(loopTargetRef.current);
-    return () => onLoopMaterialsChange?.([]);
-  }, [loopTargetKey, onLoopMaterialsChange]);
-  const detailMaterials = useMemo(() => {
-    const values = new Map<string, TrajectoryEvidenceView>();
-    for (const value of [...(props.loopMaterials ?? []), ...(props.materials ?? [])]) {
-      const key = `${value.eventId}/${value.evidenceId}/${value.contentVersion}`;
-      if (value.status !== 'loading' || !values.has(key)) values.set(key, value);
-    }
-    return [...values.values()];
-  }, [props.loopMaterials, props.materials]);
-  const loopMaterials = detailMaterials;
-  const preparations = useMemo(
-    () => loopSystemPreparations(workbench.rows, loopMaterials),
-    [workbench.rows, loopMaterials],
-  );
+  const detailMaterials = props.materials?.length
+    ? props.materials
+    : props.evidence
+      ? [props.evidence]
+      : [];
   const visibleParents = new Set(rows.map((row) => row.parentId));
   const expandableRows = new Set(workbench.rows.map((row) => row.parentId));
   const { runLabels, childRunKeys } = useMemo(() => {
@@ -799,14 +807,25 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
   }, [workbench]);
   const list = (
     <nav className="trajectory-tree" aria-label="轨迹日志">
-      <div className="trajectory-tree-heading">
-        <span>执行过程</span>
-        <span role="status">
-          {waiting ? '读取中' : activeFilters ? `找到 ${workbench.matchingIds.size} 项` : ''}
-        </span>
-      </div>
+      <DockSectionHeading
+        title="执行过程"
+        className="trajectory-tree-heading"
+        contentId={`${id}-trajectory-process`}
+        open={!processCollapsed}
+        onOpenChange={(open) => {
+          sectionMotion.start();
+          onStateChange({ ...state, processCollapsed: !open });
+        }}
+        count={waiting ? '读取中' : activeFilters ? `找到 ${workbench.matchingIds.size} 项` : ''}
+        announceCount
+        buttonRef={processToggle}
+      />
       <ScrollArea
+        id={`${id}-trajectory-process`}
         className="trajectory-tree-scroll"
+        hidden={processCollapsed}
+        inert={processCollapsed}
+        fade={!waiting && rows.length * 38 > height ? 'y' : false}
         nativeScrollbars
         chainScroll
         viewportRef={viewport}
@@ -814,7 +833,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           tabIndex: 0,
           'aria-label': '轨迹事件树',
           onScroll: (event) => {
-            if (!visible || waiting) return;
+            if (!visible || waiting || processCollapsed) return;
             const element = event.currentTarget;
             if (factPresentation.current) factPresentation.current.scrollTop = element.scrollTop;
             setScrollTop(element.scrollTop);
@@ -877,11 +896,11 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                       ? `查看第 ${requestMarker.requestIndex} 次模型请求`
                       : '查看模型请求';
                 const thinking = row.virtualPart?.kind === 'thinking';
-                const preparation = preparations.get(row.id);
                 const timingRow = thinking && requestOwner ? requestOwner : row;
-                const displayPhase = thinking
-                  ? requestOwner?.phase
-                  : (row.requestPhase ?? row.loopPhase ?? row.phase);
+                const manual = manualApprovalStatus(row);
+                const displayPhase =
+                  manual?.phase ??
+                  (thinking ? requestOwner?.phase : (row.requestPhase ?? row.phase));
                 const isRun = row.kind === 'run' && !row.event;
                 const badge = trajectoryTypeBadge(row);
                 const related = props.relatedTrajectories?.find(
@@ -891,11 +910,8 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                   row.virtualPart?.kind === 'thinking' && requestOwner?.operation?.reconnectCount
                     ? `重连 ${requestOwner.operation.reconnectCount} 次`
                     : null,
-                  preparation === 'unchanged'
-                    ? '提示词与工具目录未变'
-                    : row.virtualPart
-                      ? loopPartSnippet(row, loopMaterials)
-                      : rowMetadata(row),
+                  row.virtualPart ? loopPartSnippet(row) : rowMetadata(row),
+                  manual?.label,
                   row.compact && thinking ? '精简展示' : null,
                   related?.status === 'loading'
                     ? '正在读取内部轨迹…'
@@ -905,7 +921,10 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                 ]
                   .filter(Boolean)
                   .join(' · ');
-                const runKey = row.runKey ?? childRunKeys.get(row.id);
+                const prompt =
+                  actualCollapsed && row.turnPromptId
+                    ? workbench.byId.get(row.turnPromptId)?.step?.display
+                    : undefined;
                 const display = ['shell', 'child'].includes(row.operation?.type ?? '')
                   ? (row.operation?.members.find((member) => member.nodeId === row.nodeId)?.step
                       ?.display ?? row.step?.display)
@@ -915,23 +934,17 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                     ? row.label
                     : row.virtualPart
                       ? row.virtualPart.kind === 'thinking' && requestOwner
-                        ? `思考 · ${loopModelLabel(requestOwner, loopMaterials)}`
-                        : preparation === 'unchanged'
-                          ? '沿用系统准备'
-                          : preparation === 'changed'
-                            ? '系统准备已更新'
-                            : loopPartLabel(row, loopMaterials)
-                      : row.loop
-                        ? `Agent loop ${row.loop}`
-                        : row.category === 'model' && row.kind === 'model'
-                          ? `思考 · ${loopModelLabel(row, loopMaterials)}`
-                          : isRun && runKey
-                            ? (runLabels.get(runKey) ?? row.label)
-                            : row.kind === 'message' || row.operation?.type === 'child'
-                              ? (display?.summary ?? display?.title ?? row.label)
-                              : [display?.title ?? row.label, display?.modelName]
-                                  .filter(Boolean)
-                                  .join(' · ');
+                        ? modelThoughtLabel(requestOwner)
+                        : loopPartLabel(row)
+                      : row.category === 'model' && row.kind === 'model'
+                        ? modelThoughtLabel(row)
+                        : isRun
+                          ? row.label
+                          : row.kind === 'message' || row.operation?.type === 'child'
+                            ? (display?.summary ?? display?.title ?? row.label)
+                            : [display?.title ?? row.label, display?.modelName]
+                                .filter(Boolean)
+                                .join(' · ');
                 return (
                   <Fragment key={row.id}>
                     {gap > 0 && (
@@ -994,13 +1007,13 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                                 aria-pressed={selectedRequest?.id === markerOwner.id}
                                 title={[
                                   markerLabel,
-                                  loopModelLabel(markerOwner, loopMaterials),
+                                  markerOwner.step?.display?.modelName,
                                   requestMarker?.omittedBefore ? '此处的请求记录顺序不连续' : null,
                                 ]
                                   .filter(Boolean)
                                   .join(' · ')}
                                 data-request-owner={markerOwner.id}
-                                onClick={() => choose(markerOwner.id, undefined, true)}
+                                onClick={() => choose(markerOwner.id, { request: true })}
                                 onKeyDown={(event) => {
                                   if (event.key === 'Escape' && detailOpen) {
                                     event.preventDefault();
@@ -1020,7 +1033,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                             size="icon-xs"
                             variant="ghost"
                             className="trajectory-node-collapse"
-                            aria-label={`${actualCollapsed ? '展开' : '折叠'}${row.loop ? `Agent loop ${row.loop}` : node.label}`}
+                            aria-label={`${actualCollapsed ? '展开' : '折叠'}${rowLabel}`}
                             aria-expanded={!actualCollapsed}
                             tabIndex={-1}
                             onClick={() => toggle(row.id)}
@@ -1039,7 +1052,9 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                           data-node-id={row.id}
                           aria-pressed={!selectedRequest && row.id === selectedRow?.id}
                           tabIndex={focus === row.id ? 0 : -1}
-                          title={[rowLabel, metadata].filter(Boolean).join(' · ')}
+                          title={[rowLabel, prompt?.summary ?? prompt?.title, !isRun && metadata]
+                            .filter(Boolean)
+                            .join(' · ')}
                           onClick={() => choose(row.id)}
                           onFocus={() => setFocusId(row.id)}
                           onKeyDown={(event) => {
@@ -1075,8 +1090,10 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                             >
                               {rowLabel}
                             </span>
-                            {metadata && !isRun && (
-                              <span className="trajectory-row-secondary">{metadata}</span>
+                            {(isRun ? (prompt?.summary ?? prompt?.title) : metadata) && (
+                              <span className="trajectory-row-secondary">
+                                {isRun ? (prompt?.summary ?? prompt?.title) : metadata}
+                              </span>
                             )}
                           </span>
                           <span className="sr-only">#{row.firstSequence}</span>
@@ -1098,7 +1115,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                                   ? ''
                                   : row.structural
                                     ? '上下文'
-                                    : `${thinking || row.requestIndex ? '请求 ' : ''}${rowDuration(timingRow)}`}
+                                    : `${row.operation?.type === 'approval' ? '检查 ' : thinking || row.requestIndex ? '请求 ' : ''}${rowDuration(timingRow)}`}
                               </span>
                               {displayPhase &&
                                 !(
@@ -1136,7 +1153,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                             size="xs"
                             className="trajectory-input-preparation"
                             aria-label={`查看${rowLabel}的输入准备`}
-                            onClick={() => choose(row.id, 'preview')}
+                            onClick={() => choose(row.id, { tab: 'preview' })}
                           >
                             输入准备
                           </Button>
@@ -1180,7 +1197,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       runLabel={runLabels.get(selectedRequest.runKey ?? childRunKeys.get(selectedRequest.id) ?? '')}
       tab={requestTab}
       targets={targets}
-      materials={detailMaterials.length ? detailMaterials : props.evidence ? [props.evidence] : []}
+      materials={detailMaterials}
       observationId={state.selectedObservationId}
       active={visible && !waiting && detailOpen}
       scrollTop={state.detailScrollTop ?? 0}
@@ -1192,12 +1209,10 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       onObservationChange={(selectedObservationId) =>
         onStateChange({ ...state, selectedObservationId, detailScrollTop: 0 })
       }
-      onRetry={() => props.onMaterialsRetry?.()}
+      onRetry={props.onMaterialsRetry}
       onClose={close}
       rowsById={workbench.byId}
-      onResult={chooseRequestResult}
-      excluded={!workbench.matchingIds.has(selectedRequest.id)}
-      collapsed={selectedRequest.hiddenByCollapse}
+      onOpenRecord={chooseRequestRecord}
     />
   ) : selected && selectedRow ? (
     <TrajectoryDetails
@@ -1208,16 +1223,8 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       events={selectedRow.events}
       tab={tab}
       targets={targets}
-      onRetry={() => {
-        props.onMaterialsRetry?.();
-        if (selectedRow.kind === 'model' || selectedRow.virtualPart) props.onLoopMaterialsRetry?.();
-      }}
-      materials={detailMaterials.length ? detailMaterials : props.evidence ? [props.evidence] : []}
-      excluded={
-        selectedRow.category !== 'structure' &&
-        !workbench.matchingIds.has(selectedRow.virtualPart?.ownerId ?? selectedRow.id)
-      }
-      collapsed={selectedRow.hiddenByCollapse}
+      onRetry={props.onMaterialsRetry}
+      materials={detailMaterials}
       scrollTop={state.detailScrollTop ?? 0}
       onScroll={(top) => {
         if (visible && !waiting && detailOpen)
@@ -1245,44 +1252,12 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     <p role="status">所选记录不在当前来源范围中。</p>
   );
   const container = panel.current?.closest<HTMLElement>('.kite-client') ?? undefined;
-  const menu = (
-    label: string,
-    children: React.ReactNode,
-    icon: typeof Clock01Icon,
-    ariaLabel: string,
-    active = false,
-  ) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="xs"
-          className="trajectory-filter-button"
-          aria-label={ariaLabel}
-          data-active={active || undefined}
-        >
-          <HugeiconsIcon icon={icon} aria-hidden="true" />
-          <span>{label}</span>
-          <HugeiconsIcon
-            icon={ArrowDown01Icon}
-            aria-hidden="true"
-            className="trajectory-filter-chevron"
-          />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        container={container}
-        onEscapeKeyDown={(event) => event.stopPropagation()}
-      >
-        <DropdownMenuGroup>{children}</DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+  const readFailure = trajectoryReadFailures.get(props.errorCode ?? '');
   return (
     <section className="trajectory-panel" aria-label="执行轨迹" hidden={!visible} ref={panel}>
-      <header className="trajectory-toolbar">
+      <header className={cn('trajectory-toolbar', props.closeButton && 'session-dock-heading')}>
         <div className="trajectory-heading">
-          <h2>执行轨迹</h2>
+          {props.closeButton ? <SessionDockTitle kind="trajectory" /> : <h2>执行轨迹</h2>}
           <Badge>{props.offline ? '离线重放' : props.mode === 'live' ? '实时' : '历史'}</Badge>
         </div>
         <div className="trajectory-toolbar-actions">
@@ -1304,7 +1279,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label="更多轨迹操作">
+              <Button variant="ghost" size="icon-sm" aria-label="更多轨迹操作">
                 <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
@@ -1353,6 +1328,8 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
+          {props.closeButton && <span className="session-dock-action-divider" aria-hidden="true" />}
+          {props.closeButton}
         </div>
       </header>
       <section className="trajectory-filters" aria-label="轨迹筛选">
@@ -1360,10 +1337,9 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           <Button
             variant="ghost"
             size="xs"
-            className="trajectory-filter-button"
+            className="trajectory-time-toggle"
             aria-label="时长"
             aria-pressed={state.timelineMode !== 'order'}
-            data-active={state.timelineMode !== 'order' || undefined}
             title="按耗时比例绘制；关闭后按事件顺序排列"
             onClick={() =>
               onStateChange({
@@ -1375,35 +1351,59 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             <HugeiconsIcon icon={Clock01Icon} aria-hidden="true" />
             <span>时长</span>
           </Button>
-          {menu(
-            '筛选',
-            <>
-              {Object.entries(typeLabels).map(([value, label]) => (
-                <DropdownMenuCheckboxItem
-                  key={value}
-                  checked={filters.types.includes(value as WorkbenchFilters['types'][number])}
-                  onCheckedChange={(checked) =>
-                    changeFilters({
-                      types: checked
-                        ? [...filters.types, value as WorkbenchFilters['types'][number]]
-                        : filters.types.filter((type) => type !== value),
-                    })
-                  }
-                >
-                  {label}
-                </DropdownMenuCheckboxItem>
-              ))}
-              <DropdownMenuCheckboxItem
-                checked={filters.childAgents !== false}
-                onCheckedChange={(checked) => changeFilters({ childAgents: checked })}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <PillSelectTrigger
+                aria-label="筛选轨迹"
+                data-active={activeFilters || undefined}
+                leading={<HugeiconsIcon icon={FilterHorizontalIcon} aria-hidden="true" />}
               >
-                子 Agent
-              </DropdownMenuCheckboxItem>
-            </>,
-            Search01Icon,
-            '筛选轨迹',
-            activeFilters,
-          )}
+                筛选
+              </PillSelectTrigger>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              className="compact-select-menu"
+              align="start"
+              sideOffset={6}
+              collisionPadding={16}
+              container={container}
+              onEscapeKeyDown={(event) => event.stopPropagation()}
+            >
+              <DropdownMenuGroup>
+                {Object.entries(typeLabels).map(([value, label]) => (
+                  <DropdownMenuCheckboxItem
+                    key={value}
+                    checked={filters.types.includes(value as WorkbenchFilters['types'][number])}
+                    onCheckedChange={(checked) =>
+                      changeFilters({
+                        types: checked
+                          ? [...filters.types, value as WorkbenchFilters['types'][number]]
+                          : filters.types.filter((type) => type !== value),
+                      })
+                    }
+                  >
+                    {label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+                <DropdownMenuCheckboxItem
+                  checked={filters.childAgents !== false}
+                  onCheckedChange={(checked) => changeFilters({ childAgents: checked })}
+                >
+                  子 Agent
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuGroup>
+              {activeFilters && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => onStateChange({ ...state, filters: defaultWorkbenchFilters() })}
+                  >
+                    清除筛选
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </fieldset>
         <div className="trajectory-search">
           <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
@@ -1414,173 +1414,183 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             onChange={(event) => changeFilters({ metadataQuery: event.currentTarget.value })}
           />
         </div>
-        {activeFilters && (
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => onStateChange({ ...state, filters: defaultWorkbenchFilters() })}
-          >
-            清除筛选
-          </Button>
-        )}
       </section>
-      {activeFilters && (
-        <section className="trajectory-filter-summary" aria-label="当前筛选">
-          {(filters.types.length !== 5 || filters.childAgents === false) && (
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-label="移除调用类型筛选"
-              onClick={() =>
-                changeFilters({ types: defaultWorkbenchFilters().types, childAgents: true })
-              }
-            >
-              {[
-                ...filters.types.map((type) => typeLabels[type]),
-                ...(filters.childAgents !== false ? ['子 Agent'] : []),
-              ].join('、') || '未选择调用'}{' '}
-              ×
-            </Button>
-          )}
-          {filters.metadataQuery !== '' && (
-            <Button
-              size="xs"
-              variant="ghost"
-              aria-label="移除搜索筛选"
-              title={filters.metadataQuery}
-              onClick={() => changeFilters({ metadataQuery: '' })}
-            >
-              搜索：{filters.metadataQuery} ×
-            </Button>
-          )}
-          {(state.collapsedNodeIds?.length ?? 0) > 0 && (
-            <span>筛选临时展开命中路径，原折叠状态已保留。</span>
-          )}
-        </section>
-      )}
       {props.errorCode && (
         <Alert variant="destructive">
           <AlertTitle>轨迹读取未完成</AlertTitle>
-          <AlertDescription>
-            {props.errorCode}
-            {props.onRetry && (
-              <Button size="xs" variant="ghost" onClick={props.onRetry}>
-                重试读取
-              </Button>
-            )}
-          </AlertDescription>
+          {(readFailure || props.onRetry) && (
+            <AlertDescription>
+              {readFailure}
+              {props.onRetry && (
+                <Button size="xs" variant="ghost" onClick={props.onRetry}>
+                  重试读取
+                </Button>
+              )}
+            </AlertDescription>
+          )}
         </Alert>
-      )}
-      {props.integrity.identityConfidence === 'legacy_local' && (
-        <div className="trajectory-integrity" role="status">
-          <span>旧格式记录只保留有限元数据，父子关系和入出参可能缺失。</span>
-        </div>
       )}
       {showInformation && (
         <div className="trajectory-integrity">
           <span>
-            快照上界 #{descriptor?.upperCursor ?? '—'} · 当前来源位置 #{state.cursor}
+            本次范围截至 #{descriptor?.upperCursor ?? '—'} · 当前记录 #{state.cursor}
             {!props.exhausted && ' · 记录尚未读取完'}
           </span>
           {props.integrity.facts !== 'complete' && <span>事实覆盖尚未完整核实。</span>}
+          {props.integrity.identityConfidence === 'legacy_local' && (
+            <span>旧版记录可能缺少关联、参数或结果。</span>
+          )}
         </div>
       )}
-      <TrajectoryTimeline
-        workbench={workbench}
-        labelFor={(row) =>
-          row.kind === 'model' && row.category === 'approval'
-            ? row.label
-            : row.category === 'model' && row.kind === 'model'
-              ? `思考 · ${loopModelLabel(row, loopMaterials)}`
-              : (row.step?.display?.title ?? row.label)
-        }
-        mode={state.timelineMode ?? 'time'}
-        selectedId={selectedRow?.virtualPart?.ownerId ?? selectedRow?.id}
-        onModeChange={() =>
-          onStateChange({
-            ...state,
-            timelineMode: state.timelineMode === 'order' ? 'time' : 'order',
-          })
-        }
-        onChoose={(nodeId) => {
-          choose(nodeId);
-          focusRow(nodeId);
-        }}
-      />
       <div
-        className="trajectory-workspace"
-        ref={workspace}
-        data-detail-layout={narrow ? 'drawer' : 'docked'}
+        className="trajectory-sections"
+        ref={sections}
+        data-section-animating={sectionMotion.animating || undefined}
       >
-        {detailOpen && !narrow ? (
-          <ResizablePanelGroup
-            orientation="horizontal"
-            onLayoutChanged={(layout, meta) => {
-              const size = layout[`${id}-trajectory-detail`];
-              if (meta.isUserInteraction && typeof size === 'number')
-                onStateChange({ ...callbacks.current.state, detailWidth: size });
-            }}
+        <ResizablePanelGroup
+          className="trajectory-sections-layout"
+          orientation="vertical"
+          data-compact={timelineCollapsed || processPaneCollapsed || undefined}
+          data-both-collapsed={(timelineCollapsed && processPaneCollapsed) || undefined}
+          onLayoutChanged={(layout, { isUserInteraction }) => {
+            const height = layout[timelinePaneId];
+            if (isUserInteraction && typeof height === 'number')
+              onStateChange({ ...callbacks.current.state, timelineHeight: height });
+          }}
+        >
+          <InitialPanel
+            id={timelinePaneId}
+            defaultSize={`${timelineHeight}%`}
+            minSize={sectionMotion.animating ? 0 : minimumSectionHeight}
+            data-section-collapsed={timelineCollapsed || undefined}
           >
-            <InitialPanel
-              id={`${id}-trajectory-log`}
-              defaultSize={`${100 - (state.detailWidth ?? 40)}%`}
-              minSize="300px"
-            >
-              {list}
-            </InitialPanel>
-            <ResizableHandle aria-label="调整轨迹详情宽度" />
-            <InitialPanel
-              id={`${id}-trajectory-detail`}
-              defaultSize={`${state.detailWidth ?? 40}%`}
-              minSize="300px"
-            >
-              {detail}
-            </InitialPanel>
-          </ResizablePanelGroup>
-        ) : (
-          list
-        )}
-        {narrow && (
-          <Sheet
-            open={detailOpen}
-            onOpenChange={(open) => {
-              if (!open) close();
-            }}
+            <TrajectoryTimeline
+              workbench={workbench}
+              labelFor={(row) =>
+                row.kind === 'model' && row.category === 'approval'
+                  ? row.label
+                  : row.category === 'model' && row.kind === 'model'
+                    ? modelThoughtLabel(row)
+                    : (row.step?.display?.title ?? row.label)
+              }
+              mode={state.timelineMode ?? 'time'}
+              open={!timelineCollapsed}
+              selectedId={selectedRow?.virtualPart?.ownerId ?? selectedRow?.id}
+              onOpenChange={(open) => {
+                sectionMotion.start();
+                onStateChange({ ...state, timelineCollapsed: !open });
+              }}
+              onChoose={(nodeId) => {
+                if (processCollapsed) sectionMotion.start();
+                choose(nodeId, { revealProcess: true });
+                if (processCollapsed) requestAnimationFrame(() => focusRow(nodeId));
+                else focusRow(nodeId);
+              }}
+            />
+          </InitialPanel>
+          <ResizableHandle
+            aria-label="调整执行概览和执行过程的高度"
+            disabled={timelineCollapsed || processCollapsed || sectionMotion.animating}
+            disableDoubleClick
+          />
+          <InitialPanel
+            id={`${id}-trajectory-process-panel`}
+            defaultSize={`${100 - timelineHeight}%`}
+            minSize={sectionMotion.animating ? 0 : minimumSectionHeight}
+            data-section-collapsed={processPaneCollapsed || undefined}
           >
-            <SheetContent
-              portalled={false}
-              showCloseButton={false}
-              aria-describedby={undefined}
-              className="trajectory-detail-drawer"
-              onOpenAutoFocus={(event) => {
-                event.preventDefault();
-                panel.current
-                  ?.querySelector<HTMLButtonElement>(
-                    '.trajectory-detail [role="tab"][data-state="active"]',
-                  )
-                  ?.focus({ preventScroll: true });
-              }}
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                if (callbacks.current.state.detailOpen) {
-                  requestAnimationFrame(() =>
-                    panel.current
-                      ?.querySelector<HTMLButtonElement>(
-                        '.trajectory-detail [role="tab"][data-state="active"]',
-                      )
-                      ?.focus({ preventScroll: true }),
-                  );
-                } else restoreDetailFocus();
-              }}
+            <div
+              className="trajectory-workspace"
+              ref={workspace}
+              data-detail-layout={narrow ? 'drawer' : 'docked'}
             >
-              <SheetTitle className="sr-only">
-                {selectedRequest ? '模型请求详情' : '轨迹节点详情'}
-              </SheetTitle>
-              {detail}
-            </SheetContent>
-          </Sheet>
-        )}
+              {!narrow ? (
+                <ResizablePanelGroup
+                  orientation="horizontal"
+                  onLayoutChanged={(layout, meta) => {
+                    const size = layout[`${id}-trajectory-detail`];
+                    if (meta.isUserInteraction && typeof size === 'number')
+                      onStateChange({ ...callbacks.current.state, detailWidth: size });
+                  }}
+                >
+                  <InitialPanel
+                    id={`${id}-trajectory-log`}
+                    defaultSize={`${100 - (state.detailWidth ?? 40)}%`}
+                    minSize="300px"
+                  >
+                    {list}
+                  </InitialPanel>
+                  {detailOpen && (
+                    <>
+                      <ResizableHandle aria-label="调整轨迹详情宽度" />
+                      <InitialPanel
+                        id={`${id}-trajectory-detail`}
+                        defaultSize={`${state.detailWidth ?? 40}%`}
+                        minSize="300px"
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Escape' || event.defaultPrevented) return;
+                          event.preventDefault();
+                          close();
+                        }}
+                      >
+                        {detail}
+                      </InitialPanel>
+                    </>
+                  )}
+                </ResizablePanelGroup>
+              ) : (
+                list
+              )}
+            </div>
+          </InitialPanel>
+          <div
+            className="trajectory-sections-spacer"
+            data-fill={(timelineCollapsed && processPaneCollapsed) || undefined}
+            aria-hidden="true"
+          />
+        </ResizablePanelGroup>
       </div>
+      {narrow && (
+        <Sheet
+          open={visible && detailOpen}
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          <SheetContent
+            portalled={false}
+            showCloseButton={false}
+            aria-describedby={undefined}
+            className="trajectory-detail-drawer"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              panel.current
+                ?.querySelector<HTMLButtonElement>(
+                  '.trajectory-detail [role="tab"][data-state="active"]',
+                )
+                ?.focus({ preventScroll: true });
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (callbacks.current.visible === false) return;
+              if (callbacks.current.state.detailOpen) {
+                requestAnimationFrame(() =>
+                  panel.current
+                    ?.querySelector<HTMLButtonElement>(
+                      '.trajectory-detail [role="tab"][data-state="active"]',
+                    )
+                    ?.focus({ preventScroll: true }),
+                );
+              } else restoreDetailFocus();
+            }}
+          >
+            <SheetTitle className="sr-only">
+              {selectedRequest ? '模型请求详情' : '轨迹节点详情'}
+            </SheetTitle>
+            {detail}
+          </SheetContent>
+        </Sheet>
+      )}
       {showReplay && (
         <footer className="trajectory-replay-controls">
           <div className="trajectory-actions">

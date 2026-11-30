@@ -19,6 +19,7 @@ import { registerNativeIpc } from '../electron/native-ipc';
 import type { NativeRootWindow } from '../electron/native-root-window';
 import { NativeOutputPreview, registerOutputPreviewScheme } from '../electron/output-preview';
 import { type NativeReply, type NativeRequest, nativeChannel } from '../src/native-bridge';
+import { officePreviewPointerEnterMessage } from '../src/native-preview-layout-bridge';
 import { verifyOfficePreviewTheme } from './office-preview-theme.fixture';
 
 const root = resolve(process.argv[2]!);
@@ -399,6 +400,46 @@ void app
       window.showInactive();
       await attaching;
       resumedFromHidden = window.isVisible();
+      await primary.webContents.executeJavaScript(`(() => {
+        const frame = document.querySelector('iframe');
+        frame.style.marginTop = '64px';
+        window.officePointerEntries = 0;
+        window.measureOfficePointer = event => {
+          if (event.isTrusted && event.origin === 'null' && event.source === frame.contentWindow &&
+              event.data === ${JSON.stringify(officePreviewPointerEnterMessage)})
+            window.officePointerEntries++;
+        };
+        window.addEventListener('message', window.measureOfficePointer);
+      })()`);
+      const move = (x: number, y: number) =>
+        primary.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x,
+          y,
+        });
+      await move(20, 20);
+      await move(430, 280);
+      await move(440, 290);
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (await primary.webContents.executeJavaScript('window.officePointerEntries')) break;
+        await pause();
+      }
+      await contents.executeJavaScript(
+        "document.documentElement.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}))",
+      );
+      await pause();
+      assert.equal(
+        await primary.webContents.executeJavaScript(`(() => {
+          document.querySelector('iframe').style.marginTop = '';
+          window.removeEventListener('message', window.measureOfficePointer);
+          const count = window.officePointerEntries;
+          delete window.measureOfficePointer;
+          delete window.officePointerEntries;
+          return count;
+        })()`),
+        1,
+      );
+      checks.push('pointer-entry-crosses-opaque-frame-once');
       await preview.control('A', 1, { kind: 'zoom', value: 2 });
       await verifyOfficePreviewTheme(
         contents,

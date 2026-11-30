@@ -483,7 +483,6 @@ function App() {
             <NativeBrowserPane
               id="gallery-native-browser"
               visible
-              tools={null}
               onTitleChange={() => {}}
               draft="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             />

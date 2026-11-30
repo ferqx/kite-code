@@ -5,6 +5,7 @@ import {
   SessionBrowserToolbar,
 } from '@kite-ai/ui/desktop';
 import type { ReactNode } from 'react';
+import './native-browser-address-history.css';
 import type {
   NativeBrowserControlProps,
   NativeBrowserMenuRect,
@@ -20,14 +21,17 @@ function menuAnchor(element: HTMLElement): NativeBrowserMenuRect {
 export function NativeBrowserToolbar({
   data,
   dispatch,
+  newTab,
   tools,
   annotationTools,
 }: NativeBrowserToolbarProps & {
+  newTab?: boolean;
   tools?: ReactNode;
   annotationTools?: ReactNode;
 }) {
   return (
     <SessionBrowserToolbar
+      newTab={newTab}
       tools={
         <>
           {tools}
@@ -64,6 +68,7 @@ export function NativeBrowserToolbar({
       }
       address={data.address}
       addressIssue={data.addressIssue}
+      addressHistory={data.addressHistory}
       loading={data.loading}
       hasPage={data.hasPage}
       canGoBack={data.canGoBack}
@@ -71,7 +76,7 @@ export function NativeBrowserToolbar({
       canNavigate={data.canNavigate}
       onAddressChange={(value) => dispatch({ type: 'address-change', value })}
       onAddressFocus={(focused) => dispatch({ type: 'address-focus', focused })}
-      onNavigate={() => dispatch({ type: 'navigate' })}
+      onNavigate={(value) => dispatch({ type: 'navigate', value })}
       onBack={() => dispatch({ type: 'back' })}
       onForward={() => dispatch({ type: 'forward' })}
       onReload={() => dispatch({ type: 'reload' })}

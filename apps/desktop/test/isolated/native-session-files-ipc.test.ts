@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -440,6 +440,70 @@ test('built preload and Main file IPC retry failed Artifact writes and preserve 
       wire.filter((r) => r.method === 'POST' && r.commandId === intent.commandId),
     ).toHaveLength(1);
     expect(models).toBe(1);
+
+    const current = caller.state();
+    const history = await bridge.request({
+      method: 'messages',
+      generation,
+      sessionId: 's',
+      expectedStoreId: storeId,
+      readId: 'recent-upload-history',
+      limit: 50,
+    });
+    if (!history || !('messages' in history)) throw Error('fixture_history_missing');
+    const message = history.messages.find(
+      (item) => item.files?.[0]?.reference?.id === imported.reference.id,
+    );
+    expect(message).toBeDefined();
+    const request = {
+      method: 'input.file.preview' as const,
+      generation,
+      viewSelection: current.selection!.viewSelection ?? current.selection!.viewGeneration,
+      historyEpoch: current.historyEpoch ?? 0,
+      messageId: message!.id,
+      referenceId: imported.reference.id,
+    };
+    await expect(
+      bridge.request({ ...request, referenceId: 'not-in-message' }),
+    ).rejects.toMatchObject({
+      code: 'local_preview_unavailable',
+    });
+    await expect(
+      bridge.request({ ...request, historyEpoch: request.historyEpoch + 1 }),
+    ).rejects.toMatchObject({
+      code: 'native_selection_changed',
+    });
+    const accepted = await bridge.request(request);
+    expect(accepted).toMatchObject({
+      kind: 'input.file.preview',
+      storeId,
+      sessionId: 's',
+      name: '附件.txt',
+      mediaType: 'text/plain',
+    });
+    expect(await bridge.request(request)).toEqual(accepted);
+    if (!accepted || !('handleId' in accepted)) throw Error('fixture_preview_handle_missing');
+    const snapshot = caller.uploadedFilePreview(request).preview;
+    const previewPath = join(root, 'attachment-preview-source');
+    expect(await snapshot.materialize(previewPath)).toMatchObject({
+      name: '附件.txt',
+      sourceHash: imported.reference.hash,
+    });
+    expect(readFileSync(previewPath)).toEqual(copied);
+    await bridge.request({
+      method: 'localPreview.release',
+      generation,
+      handleId: accepted.handleId,
+    });
+    await expect(
+      bridge.request({
+        method: 'localPreview.check',
+        generation,
+        handleId: accepted.handleId,
+      }),
+    ).rejects.toMatchObject({ code: 'local_preview_released' });
+    snapshot.release();
+    expect(() => snapshot.check()).toThrow('local_preview_released');
   } finally {
     globalThis.fetch = realFetch;
     unregister();

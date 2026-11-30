@@ -290,10 +290,11 @@ function App() {
           </div>
         )}
         composer={{ draft, onChange: setDraft, active: false, stopping: false, disabled: false }}
-        renderBrowser={({ tools }) => <>{tools}</>}
-        fileChangesContent={
+        renderBrowser={() => null}
+        fileChangesContent={(closeButton) => (
           <NativeWorkspaceChanges
             bridge={bridge}
+            closeButton={closeButton}
             generation={1}
             selection={
               {
@@ -304,7 +305,7 @@ function App() {
               } as NativeSelection
             }
           />
-        }
+        )}
       />
     </div>
   );

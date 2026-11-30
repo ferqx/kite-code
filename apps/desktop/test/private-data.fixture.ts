@@ -6,9 +6,9 @@ import {
   parseFileRecoveryIntent,
 } from '@kite-ai/client/file-recovery-intent';
 import {
+  advanceAnswerRecord,
   assertAnswerRecords,
   type NativeAnswerRecord,
-  advanceAnswerRecord,
   validateAnswerRecord,
 } from '../electron/answer-journal';
 import { callerCanonical, validateCallerRecord } from '../electron/caller-journal';

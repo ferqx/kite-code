@@ -6,6 +6,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  DockSectionHeading,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuLabel,
@@ -31,7 +32,9 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
   ScrollArea,
+  SessionDockTitle,
   Spinner,
+  useDockSectionMotion,
 } from '@kite-ai/ui/desktop';
 import {
   type ComponentProps,
@@ -322,38 +325,15 @@ function WorkspaceNavigationSection({
   children: ReactNode;
 }) {
   const contentId = useId();
-  const countId = `${contentId}-count`;
   return (
     <section className={className} aria-label={label}>
-      <h3 className="workspace-change-section-header">
-        <Button
-          className="workspace-change-section-toggle"
-          variant="ghost"
-          aria-label={title}
-          aria-describedby={count ? countId : undefined}
-          aria-expanded={open}
-          aria-controls={contentId}
-          onClick={() => onOpenChange(!open)}
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="m9 6 6 6-6 6" />
-          </svg>
-          {title}
-          {count && (
-            <span id={countId} className="workspace-change-section-count">
-              {count}
-            </span>
-          )}
-        </Button>
-      </h3>
+      <DockSectionHeading
+        title={title}
+        open={open}
+        onOpenChange={onOpenChange}
+        contentId={contentId}
+        count={count}
+      />
       <div id={contentId} className="workspace-change-section-content" hidden={!open} inert={!open}>
         {children}
       </div>
@@ -387,11 +367,11 @@ function WorkspaceChangeBrowser({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [filesOpen, setFilesOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
-  const [navigationMotion, setNavigationMotion] = useState(0);
-  const navigationAnimating = navigationMotion !== 0;
   const [focusedId, setFocusedId] = useState<string>();
   const [stacked, setStacked] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const { animating: navigationAnimating, start: startNavigationMotion } =
+    useDockSectionMotion(bodyRef);
   const splitGroup = useRef<ResizableGroupHandle>(null);
   const savedSplitSizes = useRef({ ...DEFAULT_NAVIGATION_SIZE });
   const paneId = useId();
@@ -443,28 +423,8 @@ function WorkspaceChangeBrowser({
       ?.querySelector('[role="treeitem"][aria-selected="true"]')
       ?.scrollIntoView({ block: 'nearest' });
   }, []);
-  useLayoutEffect(() => {
-    if (!navigationMotion) return;
-    let current = true;
-    const frame = requestAnimationFrame(() => {
-      const transitions = (bodyRef.current?.getAnimations?.({ subtree: true }) ?? []).filter(
-        (animation) =>
-          'transitionProperty' in animation &&
-          (animation.transitionProperty === 'flex-grow' ||
-            animation.transitionProperty === 'flex-basis'),
-      );
-      void Promise.allSettled(transitions.map((transition) => transition.finished)).then(() => {
-        if (current) setNavigationMotion(0);
-      });
-    });
-    return () => {
-      current = false;
-      cancelAnimationFrame(frame);
-    };
-  }, [navigationMotion]);
-
   function changeNavigationSection(section: 'files' | 'history', open: boolean) {
-    setNavigationMotion((revision) => revision + 1);
+    startNavigationMotion();
     if (section === 'files') setFilesOpen(open);
     else setHistoryOpen(open);
   }
@@ -689,6 +649,7 @@ function WorkspaceChangeBrowser({
 
 type WorkspaceChangesProps = {
   bridge: NativeBridge;
+  closeButton?: ReactNode;
   generation: number;
   selection: NativeSelection;
   refreshKey?: string;
@@ -1364,6 +1325,7 @@ function WorkspaceChangesView({
   scope,
   fileSelection,
   observation: current,
+  closeButton,
 }: WorkspaceChangesProps & { scope: string; observation: WorkspaceChangeObservation }) {
   const [selectedFile, setSelectedFile] = useState(() => {
     const remembered = fileSelection?.current;
@@ -1433,22 +1395,29 @@ function WorkspaceChangesView({
   }
   return (
     <div className="workspace-changes" aria-busy={current.loading || undefined}>
-      <header className="workspace-changes-toolbar">
+      <header className={`workspace-changes-toolbar${closeButton ? ' session-dock-heading' : ''}`}>
+        {closeButton && <SessionDockTitle kind="changes" />}
         <WorkspaceComparisonMenu
           comparison={comparison}
           review={review}
           preferredBaseRef={preferredBaseRef}
           choose={chooseComparison}
         />
-        {displayPage?.repository && (
-          <WorkspaceChangeTools
-            layout={layout}
-            setLayout={setLayout}
-            entries={displayPage.entries}
-            onSelectPath={selectPath}
-            searchDisabled={!page}
-          />
-        )}
+        <div className="workspace-changes-toolbar-actions">
+          {displayPage?.repository && (
+            <WorkspaceChangeTools
+              layout={layout}
+              setLayout={setLayout}
+              entries={displayPage.entries}
+              onSelectPath={selectPath}
+              searchDisabled={!page}
+            />
+          )}
+          {displayPage?.repository && closeButton && (
+            <span className="session-dock-action-divider" aria-hidden="true" />
+          )}
+          {closeButton}
+        </div>
       </header>
       {current.loading && !observedPage && (
         <div

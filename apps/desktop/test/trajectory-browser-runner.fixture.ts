@@ -68,11 +68,7 @@ console.log(JSON.stringify({ url: server.url.href, artifact, reusedAssets: reuse
 const verification: Record<string, unknown> = {};
 async function openTrajectory(page: Page, suffix = '?workbench=1') {
   await page.goto(new URL(suffix, server.url).href);
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
-  await page
-    .getByRole('region', { name: '工具', exact: true })
-    .getByRole('button', { name: '执行轨迹', exact: true })
-    .click();
+  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
   await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
 }
 async function bounds(page: Page, label: string) {
@@ -194,7 +190,7 @@ async function verifyWorkbench(page: Page) {
   );
   assert.ok(
     initialBodyOpens.length <= 8,
-    'only four visible Agent loops may request their own public input/output',
+    'only four visible model requests may read their own public input/output',
   );
   assert.ok(
     initialBodyOpens.every((id) => id === 'structure-input' || id === 'structure-model-output'),
@@ -380,8 +376,7 @@ async function verifyWorkbench(page: Page) {
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(
     () =>
-      (document.activeElement as HTMLElement | null)?.dataset.nodeId ===
-      'execution:structure-model:part:system',
+      (document.activeElement as HTMLElement | null)?.dataset.nodeId === 'message:workbench-user',
   );
   await page.keyboard.press('ArrowDown');
   await page.waitForFunction(
@@ -450,7 +445,8 @@ async function verifyWorkbench(page: Page) {
   assert.equal(await page.getByRole('button', { name: '移除子调用筛选', exact: true }).count(), 1);
   await page.getByRole('button', { name: '移除执行轮次筛选', exact: true }).click();
   assert.equal(await page.getByRole('button', { name: '移除子调用筛选', exact: true }).count(), 1);
-  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+  await page.getByRole('button', { name: '筛选轨迹', exact: true }).click();
+  await page.getByRole('menuitem', { name: '清除筛选', exact: true }).click();
   await node('execution:workbench-compress').click();
   await detail.getByRole('tab', { name: '概述', exact: true }).click();
   await page.waitForFunction(() =>

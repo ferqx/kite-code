@@ -30,6 +30,8 @@ test('trajectory retained state is a private plain value and separates exact sou
   expect(state.detailWidth).toBe(40);
   expect(state.selectedObservationId).toBeNull();
   expect(state.timelineMode).toBe('time');
+  expect(state.timelineCollapsed).toBe(false);
+  expect(state.processCollapsed).toBe(false);
   expect(state.collapsedNodeIds).toEqual([]);
   expect(state.detailScrollTop).toBe(0);
   const key = trajectoryViewStateKey(state.descriptor!);

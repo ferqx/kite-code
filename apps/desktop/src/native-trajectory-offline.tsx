@@ -84,13 +84,6 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
     cursor: view.cursor,
     ownerKey: bundleId.current ?? 'no_bundle',
   });
-  const loopMaterialOwner = useTrajectoryMaterials({
-    source: projection ? evidenceSource : null,
-    snapshot: view.descriptor,
-    cursor: view.cursor,
-    ownerKey: `${bundleId.current ?? 'no_bundle'}:visible-agent-loops`,
-    retainCommon: true,
-  });
   const save = (value: TrajectoryViewState) => {
     state.current = value;
     if (alive.current) setView(value);
@@ -260,7 +253,6 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
         >
           选择轨迹文件
         </Button>
-        <p>仅查看所选包中的已保存记录，不连接模型或恢复执行。</p>
       </header>
       <TrajectoryPanel
         offline
@@ -272,9 +264,6 @@ export function OfflineTrajectoryViewer({ files }: { files: NativeTrajectoryFile
           save(merged);
         }}
         {...materialOwner}
-        loopMaterials={loopMaterialOwner.materials}
-        onLoopMaterialsChange={loopMaterialOwner.onMaterialsChange}
-        onLoopMaterialsRetry={loopMaterialOwner.onMaterialsRetry}
         events={[]}
         projection={projection}
         integrity={

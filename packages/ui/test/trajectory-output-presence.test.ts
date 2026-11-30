@@ -111,19 +111,10 @@ test('text, whitespace, empty-without-tools, legacy and mismatched proof never r
   ])
     expect(visibleReply(view([event]))).toBe(true);
   const w = view([model(1, {}, { hasText: true })]);
-  expect(
-    loopPartSnippet(reply(w), [
-      {
-        eventId: w.eventsById.values().next().value!.eventId,
-        evidenceId: 'output-1',
-        contentVersion: 'v1',
-        status: 'available',
-        data: { content: ' \n\t ', complete: true },
-      },
-    ]),
-  ).toBe('正文仅包含空白字符（已保存）');
+  expect(loopPartLabel(reply(w))).toBe('Agent 说明');
+  expect(loopPartSnippet(reply(w))).toBe('');
   const empty = view([model(1, {}, { toolCallCount: 0 })]);
-  expect(loopPartSnippet(reply(empty), [])).toBe('已完成，无正文');
+  expect(loopPartSnippet(reply(empty))).toBe('已完成，无正文');
 });
 
 test('active no-text prefixes stay in thought, positive prefixes remain, and old success cannot override current unknown', () => {
@@ -213,7 +204,8 @@ test('canonical tool-only and active empty assistant records are not visible rep
           workbench: w,
           mode: 'time',
           onChoose: () => {},
-          onModeChange: () => {},
+          open: true,
+          onOpenChange: () => {},
         }),
       ),
     ).not.toContain('data-trajectory-marker="message:a"');
@@ -239,7 +231,7 @@ test('older genuine or unknown attempt output retains a labeled history entry an
     const w = view([old, next]);
     expect(visibleReply(w)).toBe(true);
     expect(reply(w).outputHistory).toBe(true);
-    expect(loopPartLabel(reply(w), [])).toBe('历史输出');
+    expect(loopPartLabel(reply(w))).toBe('历史输出');
     expect(
       trajectoryMaterialTargets(reply(w), 'content', old.eventId)[0]?.reference.evidenceId,
     ).toBe('output-1');

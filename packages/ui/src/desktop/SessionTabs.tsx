@@ -5,24 +5,24 @@ import {
   BotIcon,
   Cancel01Icon,
   File01Icon,
-  FileDiffIcon,
-  Flowchart01Icon,
   Globe02Icon,
+  HistoryIcon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   RefreshIcon,
+  Search01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { ReactNode, SetStateAction } from 'react';
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
+import { RightSidebarCloseButton, SessionDockTitle } from './RightSidebar';
 import { Button } from './ui';
 
 export interface SessionBrowserPageProps {
   readonly id: string;
   readonly visible: boolean;
-  readonly tools: ReactNode;
   readonly onTitleChange: (title: string) => void;
 }
 
@@ -69,6 +69,7 @@ export type SessionFileTarget =
       readonly handleId: string;
       readonly name: string;
       readonly mediaType: string;
+      readonly uploaded?: true;
     };
 export interface SessionFilePageProps {
   readonly target: SessionFileTarget;
@@ -82,6 +83,7 @@ export interface SessionFileTabRequest {
 
 export interface SessionTrajectoryPageProps {
   readonly visible: boolean;
+  readonly closeButton: ReactNode;
 }
 
 export interface SessionTabsProps {
@@ -90,11 +92,9 @@ export interface SessionTabsProps {
   readonly present?: boolean;
   /** An open dock can be temporarily unallocated while the window resizes. */
   readonly retainSelectedFile?: boolean;
-  readonly changes: ReactNode;
   readonly renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   readonly renderChildSession?: (props: SessionChildPageProps) => ReactNode;
   readonly renderFile?: (props: SessionFilePageProps) => ReactNode;
-  readonly renderTrajectory?: (props: SessionTrajectoryPageProps) => ReactNode;
   readonly onChildSessionChange?: (target: SessionChildTarget | undefined) => void;
   readonly workspace?: {
     readonly render: (visible: boolean) => ReactNode;
@@ -112,7 +112,7 @@ type SessionTab =
     }
   | {
       readonly id: string;
-      readonly kind: 'browser' | 'changes' | 'workspace' | 'trajectory';
+      readonly kind: 'browser' | 'workspace';
       readonly title: string;
     }
   | {
@@ -125,14 +125,12 @@ type SessionTab =
     };
 type SessionTabsAction =
   | { readonly type: 'select' | 'close'; readonly id: string }
-  | { readonly type: 'add' | 'retryRestore' | 'openChanges' };
+  | { readonly type: 'add' | 'retryRestore' };
 
 const tabIcons = {
   file: File01Icon,
   browser: Globe02Icon,
-  changes: FileDiffIcon,
   child: BotIcon,
-  trajectory: Flowchart01Icon,
   workspace: Globe02Icon,
 };
 
@@ -140,9 +138,12 @@ interface SessionTabsHeaderPresentation {
   readonly data: Pick<SessionTabsModel, 'tabs' | 'active' | 'restoring' | 'restoreIssue'>;
   readonly dispatch: (action: SessionTabsAction) => void;
 }
+type SessionDockLayer = 'tabs' | 'changes' | 'trajectory';
+
 export interface SessionTabsModel {
   readonly open?: boolean;
-  readonly setOpen: (update: SetStateAction<boolean | undefined>) => void;
+  readonly dockLayers: readonly SessionDockLayer[];
+  readonly setDockLayer: (layer: SessionDockLayer, open: boolean | undefined) => void;
   readonly restoredBrowserId?: string;
   readonly revealBrowserId?: string;
   readonly restoring?: boolean;
@@ -154,8 +155,6 @@ export interface SessionTabsModel {
   readonly select: (id: string) => void;
   readonly title: (id: string, title: string) => void;
   readonly addBrowser: () => string | undefined;
-  readonly openChanges: () => void;
-  readonly openTrajectory: () => boolean;
   readonly openChild: (
     target: SessionChildTarget,
     title: string,
@@ -176,8 +175,10 @@ function newBrowserTab(): SessionTab {
 
 export interface SessionBrowserToolbarProps {
   readonly tools?: ReactNode;
+  readonly newTab?: boolean;
   readonly address: string;
   readonly addressIssue?: string;
+  readonly addressHistory?: readonly string[];
   readonly loading: boolean;
   readonly hasPage: boolean;
   readonly canGoBack: boolean;
@@ -185,7 +186,7 @@ export interface SessionBrowserToolbarProps {
   readonly canNavigate?: boolean;
   readonly onAddressChange: (value: string) => void;
   readonly onAddressFocus: (focused: boolean) => void;
-  readonly onNavigate: () => void;
+  readonly onNavigate: (value?: string) => void;
   readonly onBack: () => void;
   readonly onForward: () => void;
   readonly onReload: () => void;
@@ -199,10 +200,38 @@ export function BrowserOptionsIcon() {
 export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
   const composing = useRef(false);
   const issueId = useId();
+  const historyId = useId();
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [highlighted, setHighlighted] = useState<string>();
+  useEffect(() => {
+    if (props.canNavigate === false) {
+      setHistoryOpen(false);
+      setHighlighted(undefined);
+    }
+  }, [props.canNavigate]);
+  const hasHistory = props.addressHistory !== undefined && props.canNavigate !== false;
+  const query = historyQuery.trim().toLowerCase();
+  const matches =
+    hasHistory && props.addressHistory
+      ? props.addressHistory.filter((entry) => entry.toLowerCase().includes(query)).slice(0, 6)
+      : [];
+  const expanded = historyOpen && matches.length > 0;
+  const selected = highlighted === undefined ? -1 : matches.indexOf(highlighted);
+  const optionId = (index: number) => `${historyId}-${index}`;
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    setHighlighted(undefined);
+  };
+  const navigate = (value?: string) => {
+    closeHistory();
+    setHistoryQuery('');
+    props.onNavigate(value);
+  };
   return (
     <form
       className="native-browser-toolbar"
-      aria-label="浏览器工具栏"
+      aria-label={props.newTab ? '新标签页地址栏' : '浏览器工具栏'}
       onSubmit={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
@@ -212,45 +241,63 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
           props.canNavigate !== false &&
           event.currentTarget.ownerDocument.activeElement === address
         )
-          props.onNavigate();
+          navigate(expanded && selected >= 0 ? matches[selected] : undefined);
       }}
     >
-      <Button
-        type="button"
-        className="ghost native-browser-nav-history"
-        size="icon-sm"
-        aria-label="后退"
-        title="后退"
-        disabled={!props.canGoBack || props.canNavigate === false}
-        onClick={props.onBack}
-      >
-        <HugeiconsIcon icon={ArrowLeft01Icon} />
-      </Button>
-      <Button
-        type="button"
-        className="ghost native-browser-nav-history"
-        size="icon-sm"
-        aria-label="前进"
-        title="前进"
-        disabled={!props.canGoForward || props.canNavigate === false}
-        onClick={props.onForward}
-      >
-        <HugeiconsIcon icon={ArrowRight01Icon} />
-      </Button>
-      <Button
-        type="button"
-        className="ghost native-browser-nav-reload"
-        size="icon-sm"
-        aria-label={props.loading ? '停止加载' : '刷新网页'}
-        title={props.loading ? '停止加载' : '刷新网页'}
-        disabled={!props.hasPage || props.canNavigate === false}
-        onClick={props.onReload}
-      >
-        <HugeiconsIcon icon={props.loading ? Cancel01Icon : RefreshIcon} />
-      </Button>
+      {props.newTab ? (
+        <HugeiconsIcon
+          icon={Search01Icon}
+          className="native-browser-new-tab-search-icon"
+          aria-hidden="true"
+        />
+      ) : (
+        <>
+          <Button
+            type="button"
+            className="ghost native-browser-nav-history"
+            size="icon-sm"
+            aria-label="后退"
+            title="后退"
+            disabled={!props.canGoBack || props.canNavigate === false}
+            onClick={props.onBack}
+          >
+            <HugeiconsIcon icon={ArrowLeft01Icon} />
+          </Button>
+          <Button
+            type="button"
+            className="ghost native-browser-nav-history"
+            size="icon-sm"
+            aria-label="前进"
+            title="前进"
+            disabled={!props.canGoForward || props.canNavigate === false}
+            onClick={props.onForward}
+          >
+            <HugeiconsIcon icon={ArrowRight01Icon} />
+          </Button>
+          <Button
+            type="button"
+            className="ghost native-browser-nav-reload"
+            size="icon-sm"
+            aria-label={props.loading ? '停止加载' : '刷新网页'}
+            title={props.loading ? '停止加载' : '刷新网页'}
+            disabled={!props.hasPage || props.canNavigate === false}
+            onClick={props.onReload}
+          >
+            <HugeiconsIcon icon={props.loading ? Cancel01Icon : RefreshIcon} />
+          </Button>
+        </>
+      )}
       <input
         className="native-browser-address"
         aria-label="搜索或输入网址"
+        {...(hasHistory &&
+          ({
+            role: 'combobox',
+            'aria-autocomplete': 'list',
+            'aria-expanded': expanded,
+            'aria-controls': expanded ? historyId : undefined,
+            'aria-activedescendant': expanded && selected >= 0 ? optionId(selected) : undefined,
+          } as const))}
         aria-invalid={props.addressIssue ? true : undefined}
         aria-describedby={props.addressIssue ? issueId : undefined}
         placeholder="搜索或输入网址"
@@ -261,8 +308,11 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
         autoComplete="off"
         maxLength={2048}
         onChange={(event) => {
-          if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
-            props.onAddressChange(event.currentTarget.value);
+          if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget) return;
+          props.onAddressChange(event.currentTarget.value);
+          setHistoryQuery(event.currentTarget.value);
+          setHistoryOpen(true);
+          setHighlighted(undefined);
         }}
         onCompositionStart={() => {
           composing.current = true;
@@ -271,19 +321,72 @@ export function SessionBrowserToolbar(props: SessionBrowserToolbarProps) {
           composing.current = false;
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.nativeEvent.isComposing || composing.current))
+          if (event.nativeEvent.isComposing || composing.current) {
+            if (event.key === 'Enter') event.preventDefault();
+            if (event.key === 'Escape') event.stopPropagation();
+            return;
+          }
+          if (event.key === 'Escape' && expanded) {
             event.preventDefault();
+            event.stopPropagation();
+            closeHistory();
+          } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && matches.length) {
+            event.preventDefault();
+            setHistoryOpen(true);
+            const last = matches.length - 1;
+            const current = expanded ? selected : -1;
+            const next =
+              event.key === 'ArrowDown'
+                ? Math.min(current + 1, last)
+                : current < 0
+                  ? last
+                  : Math.max(0, current - 1);
+            setHighlighted(matches[next]);
+          } else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+            setHighlighted(undefined);
+          }
         }}
         onFocus={(event) => {
           props.onAddressFocus(true);
+          setHistoryQuery('');
+          setHistoryOpen(true);
           event.currentTarget.select();
         }}
+        onClick={() => setHistoryOpen(true)}
         onBlur={() => {
           composing.current = false;
+          closeHistory();
           props.onAddressFocus(false);
         }}
       />
-      <div className="native-browser-tools">{props.tools}</div>
+      {!props.newTab && <div className="native-browser-tools">{props.tools}</div>}
+      {expanded && (
+        <div
+          className="native-browser-address-history"
+          id={historyId}
+          role="listbox"
+          aria-label="地址和搜索历史"
+        >
+          {matches.map((entry, index) => (
+            <button
+              key={entry}
+              type="button"
+              role="option"
+              id={optionId(index)}
+              tabIndex={-1}
+              title={entry}
+              aria-selected={index === selected}
+              onPointerDown={(event) => {
+                if (event.button === 0) event.preventDefault();
+              }}
+              onClick={() => navigate(entry)}
+            >
+              <HugeiconsIcon icon={HistoryIcon} aria-hidden="true" />
+              <span>{entry}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {props.addressIssue && (
         <p id={issueId} className="native-browser-address-error" role="alert">
           {props.addressIssue}
@@ -299,6 +402,7 @@ interface TabPresentation {
   tabs: SessionTab[];
   selected: string;
   open?: boolean;
+  dockLayers: readonly SessionDockLayer[];
 }
 
 function initialTabs(scope: string | undefined, restoring = false, presentation?: TabPresentation) {
@@ -307,6 +411,7 @@ function initialTabs(scope: string | undefined, restoring = false, presentation?
     tabs: presentation?.tabs ?? ([] as SessionTab[]),
     selected: presentation?.selected ?? '',
     open: presentation?.open,
+    dockLayers: presentation?.dockLayers ?? [],
     restoring,
     restoreIssue: false,
     closeReveal: 0,
@@ -347,21 +452,27 @@ export function useSessionTabs(
   }
   const latest = useRef(current);
   latest.current = current;
-  const { tabs, selected, open } = current;
+  const { tabs, selected, open, dockLayers } = current;
   useLayoutEffect(() => {
     if (scope === undefined) return;
     const retained = presentations.current;
     retained.delete(scope);
-    if (tabs.length || open !== undefined) retained.set(scope, { tabs, selected, open });
+    if (tabs.length || open !== undefined || dockLayers.length)
+      retained.set(scope, { tabs, selected, open, dockLayers });
     if (retained.size > RETAINED_TAB_SCOPES) retained.delete(retained.keys().next().value!);
-  }, [scope, tabs, selected, open]);
-  const setOpen = useCallback(
-    (update: SetStateAction<boolean | undefined>) => {
+  }, [scope, tabs, selected, open, dockLayers]);
+  const setDockLayer = useCallback(
+    (layer: SessionDockLayer, visible: boolean | undefined) => {
       const value = latest.current;
       if (value.scope !== scope) return;
-      const open = typeof update === 'function' ? update(value.open) : update;
-      if (value.open === open) return;
-      const next = { ...value, open };
+      if (layer === 'tabs' && visible === undefined && value.open !== true) return;
+      const open = layer === 'tabs' ? visible : value.open;
+      const current = value.dockLayers;
+      if (value.open === open && (visible ? current.includes(layer) : !current.includes(layer)))
+        return;
+      const dockLayers = current.filter((item) => item !== layer);
+      if (visible) dockLayers.push(layer);
+      const next = { ...value, open, dockLayers };
       latest.current = next;
       setState(next);
     },
@@ -487,31 +598,6 @@ export function useSessionTabs(
     update((value) => ({ ...value, tabs: [...value.tabs, tab], selected: tab.id }));
     return tab.id;
   };
-  const openChanges = () => {
-    if (pending.current || latest.current.restoring || latest.current.restoreIssue) return;
-    const tabs = latest.current.tabs;
-    intent.current++;
-    const existing = tabs.find((tab) => tab.kind === 'changes');
-    if (existing) {
-      update((value) => ({ ...value, selected: existing.id }));
-      return;
-    }
-    const tab: SessionTab = { id: 'changes', kind: 'changes', title: '变更' };
-    update((value) => ({ ...value, tabs: [...value.tabs, tab], selected: tab.id }));
-  };
-  const openTrajectory = () => {
-    if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
-    const existing = latest.current.tabs.find((tab) => tab.kind === 'trajectory');
-    intent.current++;
-    update((value) => ({
-      ...value,
-      tabs: existing
-        ? value.tabs
-        : [...value.tabs, { id: 'trajectory', kind: 'trajectory', title: '执行轨迹' }],
-      selected: 'trajectory',
-    }));
-    return true;
-  };
   const openChild = (target: SessionChildTarget, title: string, childAgentIdentity?: string) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
     const tabs = latest.current.tabs;
@@ -615,7 +701,8 @@ export function useSessionTabs(
   };
   return {
     open,
-    setOpen,
+    dockLayers,
+    setDockLayer,
     restoredBrowserId: current.restoredBrowserId,
     revealBrowserId: current.revealBrowserId,
     restoring: current.restoring || browserPending || restorePending,
@@ -633,8 +720,6 @@ export function useSessionTabs(
     active,
     title,
     addBrowser,
-    openChanges,
-    openTrajectory,
     openChild,
     openWorkspace,
     openFile,
@@ -650,10 +735,10 @@ export function useSessionTabs(
 function SessionTabsHeader({
   data,
   dispatch,
+  onClose,
   visible,
-}: SessionTabsHeaderPresentation & { visible: boolean }) {
+}: SessionTabsHeaderPresentation & { visible: boolean; onClose: () => void }) {
   const activeTab = useRef<HTMLDivElement>(null);
-  const activeIndex = data.tabs.findIndex((tab) => tab.id === data.active);
   const keyboardClose = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const closed = keyboardClose.current;
@@ -669,11 +754,13 @@ function SessionTabsHeader({
   useLayoutEffect(() => {
     const tab = activeTab.current;
     const strip = tab?.parentElement;
-    if (!visible || !data.active || activeIndex < 0 || !tab || !strip) return;
+    if (!visible || !data.tabs.some(({ id }) => id === data.active) || !tab || !strip) return;
     // Opening a file can select a tab without moving keyboard focus. Reveal the
     // whole chip, including its close button, without scrolling its ancestors.
     const reveal = () => {
-      if (strip.scrollWidth <= strip.clientWidth) return;
+      const overflowing = strip.scrollWidth > strip.clientWidth;
+      strip.toggleAttribute('data-overflowing', overflowing);
+      if (!overflowing) return;
       const viewport = strip.getBoundingClientRect();
       const item = tab.getBoundingClientRect();
       if (item.left < viewport.left) strip.scrollLeft += item.left - viewport.left;
@@ -685,10 +772,11 @@ function SessionTabsHeader({
     observer.observe(strip);
     observer.observe(tab);
     return () => observer.disconnect();
-  }, [visible, data.active, activeIndex]);
+  }, [visible, data.active, data.tabs]);
   return (
-    <header className="right-sidebar-heading session-tabs-heading">
-      <TabsList aria-label="右侧栏标签页" className="session-tabs-list">
+    <header className="right-sidebar-heading session-dock-heading session-tabs-heading">
+      <SessionDockTitle kind="browser" />
+      <TabsList aria-label="浏览面板标签页" className="session-tabs-list scroll-fade-x">
         {data.tabs.map((tab) => (
           <div
             className="session-tab"
@@ -733,6 +821,8 @@ function SessionTabsHeader({
       >
         <HugeiconsIcon icon={Add01Icon} />
       </Button>
+      <span className="session-dock-action-divider" aria-hidden="true" />
+      <RightSidebarCloseButton label="关闭浏览面板" onClose={onClose} />
     </header>
   );
 }
@@ -776,28 +866,23 @@ function dispatchTabsAction(
     case 'retryRestore':
       owner.model.retryRestore?.();
       break;
-    case 'openChanges':
-      owner.model.openChanges();
-      break;
   }
 }
 
-/** Tool and child readers belong only to the active, visible tab. Browser lifetime belongs to the model. */
+/** File and child readers belong only to the active, visible tab. Browser lifetime belongs to the model. */
 export function SessionTabs({
   model,
   visible,
   present = true,
   retainSelectedFile = false,
-  changes,
   renderBrowser,
   renderChildSession,
-  renderTrajectory,
   renderFile,
   onChildSessionChange,
   workspace,
   onClose,
 }: SessionTabsProps) {
-  const { tabs, active, title, openChanges } = model;
+  const { tabs, active, title } = model;
   const selected = tabs.find((tab) => tab.id === active);
   const selectedFile = selected?.kind === 'file' ? selected : undefined;
   // Do not open a new file in the background or retain an inactive file. Keep
@@ -822,45 +907,21 @@ export function SessionTabs({
     );
     return () => childChange.current?.(undefined);
   }, [childSessionId, childExecutionId]);
-  const tools = (
-    <section className="session-browser-tools" aria-label="工具">
-      <h2>工具</h2>
-      <div className="session-browser-tool-grid">
-        <Button
-          type="button"
-          className="session-browser-tool"
-          disabled={model.restoring || model.restoreIssue}
-          onClick={openChanges}
-        >
-          <HugeiconsIcon icon={tabIcons.changes} aria-hidden="true" />
-          <span>变更</span>
-        </Button>
-        {renderTrajectory && (
-          <Button
-            type="button"
-            className="session-browser-tool"
-            disabled={model.restoring || model.restoreIssue}
-            onClick={() => model.openTrajectory()}
-            aria-label="执行轨迹"
-          >
-            <HugeiconsIcon icon={tabIcons.trajectory} aria-hidden="true" />
-            <span>执行轨迹</span>
-          </Button>
-        )}
-      </div>
-    </section>
-  );
   return (
     <aside
       className={`session-tabs${present ? ' right-sidebar' : ''}`}
       id="session-tabs"
-      aria-label="标签页"
+      aria-label="浏览面板"
       hidden={!present}
       aria-hidden={!visible}
       inert={!visible}
     >
       <Tabs className="session-tabs-root" value={active} onValueChange={model.select}>
-        <SessionTabsHeader {...localChrome} visible={present && visible} />
+        <SessionTabsHeader
+          {...localChrome}
+          visible={present && visible}
+          onClose={() => onClose()}
+        />
         <SessionTabsRestoreStatus {...localChrome} />
         {tabs.map((tab) => (
           <TabsContent className="session-tab-content" value={tab.id} key={tab.id} forceMount>
@@ -872,16 +933,6 @@ export function SessionTabs({
               <div className="session-tab-workspace">
                 {workspace?.render(visible && active === tab.id)}
               </div>
-            ) : tab.kind === 'trajectory' ? (
-              visible && active === tab.id ? (
-                <div className="session-tab-trajectory">
-                  {renderTrajectory?.({ visible: true })}
-                </div>
-              ) : null
-            ) : tab.kind === 'changes' ? (
-              visible && active === tab.id ? (
-                <div className="session-tab-changes">{changes}</div>
-              ) : null
             ) : tab.kind === 'child' ? (
               visible && active === tab.id ? (
                 <div className="session-tab-child">
@@ -896,12 +947,9 @@ export function SessionTabs({
               renderBrowser({
                 id: tab.id,
                 visible: visible && active === tab.id,
-                tools,
                 onTitleChange: (value) => title(tab.id, value),
               })
-            ) : (
-              <div className="session-browser-start">{tools}</div>
-            )}
+            ) : null}
           </TabsContent>
         ))}
       </Tabs>

@@ -7,7 +7,6 @@ import {
 } from '@kite-ai/trajectory';
 import { JSDOM } from 'jsdom';
 import { act, useCallback, useState } from 'react';
-import type { TrajectoryMaterialTarget } from '../../src/desktop/trajectory/workbench-details';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   url: 'http://localhost',
@@ -250,7 +249,6 @@ type PanelProps = Parameters<typeof TrajectoryPanel>[0];
 function harness(
   events: TrajectoryEvent[],
   cursor = events.at(-1)!.sequence,
-  withLoops = false,
   related: PanelProps['relatedTrajectories'] = [],
   mode: PanelProps['mode'] = 'history',
   options: Partial<Pick<PanelProps, 'integrity' | 'errorCode'>> = {},
@@ -268,8 +266,8 @@ function harness(
   };
   let update!: (state: ViewState) => void;
   const opened: NonNullable<PanelProps['materials']>[number][][] = [];
-  const loopOpened: TrajectoryMaterialTarget[][] = [];
   const values = new Map<string, unknown>();
+  const failedMaterials = new Set<string>();
   const relatedTargets: Parameters<NonNullable<PanelProps['onExpandedChildrenChange']>>[0][] = [];
   const captureChildren: NonNullable<PanelProps['onExpandedChildrenChange']> = (targets) => {
     relatedTargets.push(targets);
@@ -287,52 +285,35 @@ function harness(
   }) {
     const [state, setState] = useState(retained);
     const [materials, setMaterials] = useState<NonNullable<PanelProps['materials']>>([]);
-    const [loopMaterials, setLoopMaterials] = useState<NonNullable<PanelProps['loopMaterials']>>(
-      [],
-    );
-    const requestLoopMaterials = useCallback<NonNullable<PanelProps['onLoopMaterialsChange']>>(
-      (targets) => {
-        loopOpened.push([...targets]);
-        setLoopMaterials(
-          targets.map(({ event, reference }) => ({
-            eventId: event.eventId,
-            evidenceId: reference.evidenceId,
-            contentVersion: reference.contentVersion,
-            status: 'available' as const,
-            kind: reference.kind,
-            data: values.get(reference.evidenceId),
-          })),
-        );
-      },
-      [],
-    );
     const requestMaterials = useCallback<NonNullable<PanelProps['onMaterialsChange']>>(
       (targets) => {
         if (!targets.length) {
           setMaterials([]);
           return;
         }
-        const result = targets.map(({ event, reference }) => ({
-          eventId: event.eventId,
-          evidenceId: reference.evidenceId,
-          contentVersion: reference.contentVersion,
-          status: 'available' as const,
-          kind: reference.kind,
-          data: values.has(reference.evidenceId)
-            ? values.get(reference.evidenceId)
-            : {
-                content: `EXACT ${reference.contentVersion}`,
-                reasoning: `EXACT ${reference.contentVersion}`,
-              },
-          rawText: JSON.stringify(
-            values.has(reference.evidenceId)
+        const result: NonNullable<PanelProps['materials']>[number][] = targets.map(
+          ({ event, reference }) => ({
+            eventId: event.eventId,
+            evidenceId: reference.evidenceId,
+            contentVersion: reference.contentVersion,
+            status: failedMaterials.has(reference.evidenceId) ? 'unavailable' : 'available',
+            kind: reference.kind,
+            data: values.has(reference.evidenceId)
               ? values.get(reference.evidenceId)
               : {
                   content: `EXACT ${reference.contentVersion}`,
                   reasoning: `EXACT ${reference.contentVersion}`,
                 },
-          ),
-        }));
+            rawText: JSON.stringify(
+              values.has(reference.evidenceId)
+                ? values.get(reference.evidenceId)
+                : {
+                    content: `EXACT ${reference.contentVersion}`,
+                    reasoning: `EXACT ${reference.contentVersion}`,
+                  },
+            ),
+          }),
+        );
         opened.push(result);
         setMaterials(result);
       },
@@ -368,8 +349,6 @@ function harness(
           retries++;
         }}
         onMaterialsChange={requestMaterials}
-        onLoopMaterialsChange={withLoops ? requestLoopMaterials : undefined}
-        loopMaterials={withLoops ? (foreign ? [] : loopMaterials) : undefined}
         onExpandedChildrenChange={captureChildren}
         relatedTrajectories={related}
         materials={
@@ -390,8 +369,8 @@ function harness(
   }
   return {
     opened,
-    loopOpened,
     values,
+    failedMaterials,
     relatedTargets,
     retries: () => retries,
     latestReturns: () => latestReturns,
@@ -459,10 +438,91 @@ async function checkbox(label: string) {
   expect(item).toBeDefined();
   await act(() => item!.click());
 }
+async function clearFilters() {
+  await openMenu('筛选轨迹');
+  const command = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent === '清除筛选',
+  );
+  expect(command).toBeDefined();
+  await act(() => command!.click());
+}
 async function all() {
   await openMenu('更多轨迹操作');
   await checkbox('显示全部事件');
 }
+
+test('routine output collection stays out of the process and overview while failures remain visible', async () => {
+  const { events, tool } = facts();
+  const registration = 'register-outputs';
+  const collector = 'collect-outputs';
+  const failedCollector = 'failed-collector';
+  const unrelated = 'other-collector';
+  const append = (
+    executionId: string,
+    definitionId: string,
+    phase: 'planned' | 'running' | 'completed' | 'failed',
+    parentExecutionId?: string,
+  ) => {
+    const sequence = events.length + 1;
+    events.push(
+      trajectoryEventSchema.parse({
+        ...tool,
+        sequence: String(sequence),
+        eventId: `te_${sequence.toString(16).padStart(64, '0')}`,
+        origin: { storeId: 'store', cursor: String(sequence) },
+        sourceRecordRevision: String(sequence),
+        occurredAt: sequence * 1000,
+        runId: undefined,
+        runOriginStoreId: undefined,
+        executionOriginStoreId: 'store',
+        parentExecutionOriginStoreId: parentExecutionId && 'store',
+        executionId,
+        parentExecutionId,
+        kind: 'job',
+        phase,
+        recordedStatus: phase === 'completed' ? 'succeeded' : phase,
+        attributes: { definitionId, definitionVersion: '1' },
+        evidenceRefs: [],
+      }),
+    );
+    return events.at(-1)!.sequence;
+  };
+  append(unrelated, 'extension/collect', 'completed');
+  const planned = append(registration, 'builtin.files/collect-outputs', 'planned');
+  append(collector, 'builtin.files/collect', 'planned', registration);
+  const running = append(collector, 'builtin.files/collect', 'running', registration);
+  append(registration, 'builtin.files/collect-outputs', 'completed');
+  append(collector, 'builtin.files/collect', 'completed', registration);
+  append(failedCollector, 'builtin.files/collect', 'failed', registration);
+  const h = harness(events, planned);
+  const marker = (id: string) =>
+    document.querySelector(`[data-trajectory-marker="execution:${id}"]`);
+  const assertHidden = () => {
+    for (const id of [registration, collector]) {
+      absent(`execution:${id}`);
+      expect(marker(id)).toBeNull();
+    }
+  };
+  await h.render();
+  assertHidden();
+  const originalRow = node(`execution:${unrelated}`);
+  await h.setState({ ...h.state(), cursor: running });
+  assertHidden();
+  await h.setState({ ...h.state(), cursor: events.at(-1)!.sequence });
+  assertHidden();
+  expect(node(`execution:${unrelated}`)).toBe(originalRow);
+  expect(node(`execution:${failedCollector}`)).toBeDefined();
+  expect(marker(failedCollector)).not.toBeNull();
+  await select(`execution:${unrelated}`);
+  await all();
+  for (const id of [registration, collector]) expect(node(`execution:${id}`)).toBeDefined();
+  expect(detail()).not.toBeNull();
+  await all();
+  assertHidden();
+  expect(node(`execution:${unrelated}`)).toBe(originalRow);
+  expect(detail()).not.toBeNull();
+});
+
 function detail() {
   return document.querySelector<HTMLElement>('[aria-label="选中节点详情"]')!;
 }
@@ -499,7 +559,7 @@ test('old reference-backed loops expose exact system, user context, reasoning an
   for (const event of f.events)
     if (event.kind === 'model') event.attributes.definitionId = 'model-opaque-binding';
   const original = JSON.stringify(f.events);
-  const h = harness(f.events, f.events.at(-1)!.sequence, true);
+  const h = harness(f.events, f.events.at(-1)!.sequence);
   h.values.set('retry-input', {
     request: {
       modelId: 'model-opaque-binding',
@@ -550,23 +610,28 @@ test('old reference-backed loops expose exact system, user context, reasoning an
     document.querySelector<HTMLElement>(`[data-trajectory-row="execution:model:part:${part}"]`)!;
   expect(document.querySelector('[data-trajectory-row="execution:model"]')).toBeNull();
   expect(document.body.textContent).not.toContain('决策步骤');
-  expect(row('thinking').textContent).toContain('actual-provider-model');
-  expect(row('system').textContent).toContain('准确系统指令');
-  expect(row('input').textContent).toContain('用户原文');
-  expect(row('thinking').textContent).toContain('已保存思考');
-  expect(row('reply').textContent).toContain('Agent 原输出');
-  for (const part of ['system', 'input', 'thinking', 'reply']) {
+  expect(row('system').textContent).toContain('系统提示词');
+  expect(row('input').textContent).toContain('本次请求上下文');
+  expect(row('thinking').textContent).toContain('思考');
+  expect(row('reply').textContent).toContain('本次输出');
+  expect(document.body.textContent).not.toContain('已保存思考：先核对来源');
+  expect(document.body.textContent).not.toContain('actual-provider-model');
+  const table = document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!;
+  await act(() => {
+    row('system').querySelector<HTMLButtonElement>('.trajectory-node-select')!.focus();
+    table.scrollTop = 152;
+    table.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }));
+    row('thinking').querySelector<HTMLButtonElement>('.trajectory-node-select')!.focus();
+  });
+  expect(h.opened).toHaveLength(0);
+  expect(row('system').dataset.trajectoryParent).toBe('session');
+  for (const part of ['input', 'thinking', 'reply']) {
     expect(row(part).dataset.trajectoryParent).toBe('run:run');
     expect(row(part).dataset.depth).toBe(node('execution:tool').dataset.depth);
     expect(row(part).querySelector('.trajectory-node-collapse')).toBeNull();
   }
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
   expect(h.opened).toHaveLength(0);
-  expect([
-    ...new Set(
-      h.loopOpened.flatMap((targets) => targets.map((target) => target.reference.evidenceId)),
-    ),
-  ]).toEqual(['retry-input', 'retry-result']);
   for (const part of ['system', 'input', 'thinking', 'reply']) {
     await act(() => row(part).querySelector<HTMLButtonElement>('.trajectory-node-select')!.click());
     expect(h.state().selectedNodeId).toBe(`execution:model:part:${part}`);
@@ -580,23 +645,18 @@ test('old reference-backed loops expose exact system, user context, reasoning an
           ? '第二条系统指令：只核对原始证据。'
           : '第二条用户上下文：保留当前阅读位置。';
       const triggers = detail().querySelectorAll('[data-slot="accordion-trigger"]');
-      expect(triggers).toHaveLength(part === 'system' ? 1 : 2);
-      expect(triggers[0]!.getAttribute('aria-expanded')).toBe('true');
+      expect(triggers).toHaveLength(part === 'system' ? 0 : 2);
       expect(detail().textContent).not.toContain('来源 #');
       expect(detail().querySelector('.trajectory-material-source')).toBeNull();
       const reads = h.opened.length;
       if (part === 'system') {
-        expect(triggers[0]!.textContent).toBe('系统提示词');
         expect(detail().textContent).toContain('准确系统指令：保留权限检查。');
-        expect(detail().textContent).toContain(second);
-        await act(() => (triggers[0] as HTMLButtonElement).click());
-        expect(detail().textContent).not.toContain(second);
-        await act(() => (triggers[0] as HTMLButtonElement).click());
         expect(detail().textContent).toContain(second);
         expect(detail().textContent!.indexOf('准确系统指令')).toBeLessThan(
           detail().textContent!.indexOf(second),
         );
       } else {
+        expect(triggers[0]!.getAttribute('aria-expanded')).toBe('true');
         expect(triggers[1]!.getAttribute('aria-expanded')).toBe('false');
         expect(detail().textContent).not.toContain(second);
         await click('用户上下文 · 2');
@@ -730,7 +790,7 @@ test('request dots keep record rows stable and open exact current, historical an
     attributes: { definitionId: 'respond' },
     evidenceRefs: [material('dot-child-output', 'model_output')],
   });
-  const h = harness(f.events, '21', true, [
+  const h = harness(f.events, '21', [
     {
       parentNodeId: 'execution:carrier',
       projection: projectTrajectory([childRun, childInput, childOutput], {
@@ -932,7 +992,7 @@ test('request dots keep record rows stable and open exact current, historical an
   await checkbox('思考');
   expect(markers()).toHaveLength(0);
   expect(node('execution:tool')).toBeDefined();
-  await click('清除筛选');
+  await clearFilters();
   expect(markers()).toHaveLength(2);
   await act(() =>
     node('execution:carrier')
@@ -1072,7 +1132,7 @@ test('ordinary Agent phases are sibling leaves while the proven child Agent alon
   );
   const original = JSON.stringify(f.events),
     upper = f.events.at(-1)!.sequence;
-  const h = harness(f.events, upper, false, [
+  const h = harness(f.events, upper, [
     {
       parentNodeId: 'execution:carrier',
       projection: projectTrajectory(child, { atCursor: upper, completePrefix: true }),
@@ -1082,7 +1142,6 @@ test('ordinary Agent phases are sibling leaves while the proven child Agent alon
   expect(document.body.textContent).not.toContain('决策步骤');
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
   for (const id of [
-    'execution:model:part:system',
     thinkingId,
     'execution:tool',
     'interaction:approval',
@@ -1175,8 +1234,9 @@ test('retained Model folding aliases and expansion state preserve flat phases, s
   expect(document.body.textContent?.match(/找到 \d+ 项/g) ?? []).toEqual([]);
   await select(thinkingId);
   const reads = h.opened.length;
-  const parts = ['system', 'input', 'reply'].map((part) => `execution:model:part:${part}`);
+  const parts = ['input', 'reply'].map((part) => `execution:model:part:${part}`);
   const assertPhases = (visible: boolean) => {
+    expect(node('execution:model:part:system').dataset.trajectoryParent).toBe('session');
     for (const id of parts) {
       const row = document.querySelector<HTMLElement>(`[data-trajectory-row="${id}"]`);
       if (!visible) {
@@ -1350,10 +1410,11 @@ test('filters use AND, empty sets remain empty, excluded selection retains its e
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
   expect(document.querySelector(`[data-trajectory-row="${thinkingId}"]`)).toBeNull();
   expect(document.querySelector('[data-trajectory-row="execution:model"]')).toBeNull();
-  expect(detail().textContent).toContain('此记录不在当前筛选结果中');
+  expect(detail().textContent).not.toContain('此记录不在当前筛选结果中');
   expect(detail().textContent).toContain('EXACT retry-result-version');
   expect(h.opened).toHaveLength(reads);
-  await click('清除筛选');
+  expect(document.querySelector('[aria-label="当前筛选"]')).toBeNull();
+  await clearFilters();
   expect(node(thinkingId)).toBeDefined();
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
   expect(h.opened).toHaveLength(reads);
@@ -1416,7 +1477,7 @@ test('filters use AND, empty sets remain empty, excluded selection retains its e
     viewport.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }));
   });
   expect(h.state().readingAnchor.scrollTop).toBe(83);
-  await click('清除筛选');
+  await clearFilters();
   expect(viewport.scrollTop).toBe(83);
   expect(node(thinkingId)).toBeDefined();
   expect(h.state().selectedNodeId).toBe(thinkingId);
@@ -1458,7 +1519,7 @@ test('tool and child Agent menu choices are independent and preserve the selecte
   expect(h.state().filters?.childAgents).toBe(true);
   absent('execution:tool');
   expect(node('execution:carrier')).toBeDefined();
-  expect(detail().textContent).toContain('此记录不在当前筛选结果中');
+  expect(detail().textContent).not.toContain('此记录不在当前筛选结果中');
   expect(detail().textContent).toContain('EXACT tool-result-version');
   expect(h.state().selectedNodeId).toBe('execution:tool');
   expect(h.state().workbenchTab).toBe('result');
@@ -1524,18 +1585,42 @@ test('historical cursor and observation versions reject future or foreign bodies
 
 test('folding and keyboard navigation preserve selected details and restore retained list reading state', async () => {
   const f = facts(),
-    h = harness(f.events);
+    sequence = String(f.events.length + 1),
+    prompt = trajectoryEventSchema.parse({
+      ...f.run,
+      kind: 'message',
+      phase: 'completed',
+      eventId: `te_${Number(sequence).toString(16).padStart(64, '0')}`,
+      origin: { storeId: 'store', cursor: sequence },
+      sequence,
+      sourceRecordRevision: sequence,
+      attributes: {
+        messageId: 'turn-question',
+        role: 'user',
+        messageSeq: '1',
+        revision: '1',
+        status: 'complete',
+        display: { kind: 'message', title: '用户消息', summary: '这轮的问题' },
+      },
+    }),
+    h = harness([...f.events, prompt]);
   await h.render();
   await select('execution:tool');
   await tab('结果');
   const reads = h.opened.length;
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
-  await click('折叠Agent loop 1');
+  await click('折叠Turn 1');
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
   absent('execution:tool');
-  expect(detail().textContent).toContain('此记录当前被折叠');
+  absent('message:turn-question');
+  expect(node('run:run').textContent).toContain('这轮的问题');
+  expect(node('execution:model:part:system').dataset.trajectoryParent).toBe('session');
+  expect(detail().textContent).not.toContain('此记录当前被折叠');
+  expect(detail().textContent).toContain('EXACT tool-result-version');
   expect(h.opened).toHaveLength(reads);
-  await click('展开Agent loop 1');
+  await click('展开Turn 1');
+  expect(node('message:turn-question').dataset.trajectoryParent).toBe('run:run');
+  expect(node('run:run').textContent).not.toContain('这轮的问题');
   expect(node('run:run').querySelector('.trajectory-run-count')).toBeNull();
   const button =
     node('execution:tool').querySelector<HTMLButtonElement>('.trajectory-node-select')!;
@@ -1545,7 +1630,7 @@ test('folding and keyboard navigation preserve selected details and restore reta
       new dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
     );
   });
-  // Ordinary stages are leaves; Left moves directly to the containing Agent loop.
+  // Ordinary stages are leaves; Left moves directly to the containing Turn.
   await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
   expect((document.activeElement as HTMLElement).dataset.nodeId).toBe('run:run');
   const tree = document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!;
@@ -1797,7 +1882,8 @@ test('public message updates aggregate one row, retain exact revisions and do no
     ...make(24, 'in-progress', 'assistant', 'incomplete', 1, 'retry'),
     phase: 'running' as const,
   };
-  const h = harness([...f.events, user, prefix, final, next, pending]);
+  const h = harness([...f.events, user, prefix, final, next, pending], pending.sequence);
+  h.failedMaterials.add('next-1');
   h.values.set('reply-1', { role: 'assistant', status: 'incomplete', content: 'original prefix' });
   h.values.set('reply-2', {
     role: 'assistant',
@@ -1816,6 +1902,7 @@ test('public message updates aggregate one row, retain exact revisions and do no
   expect(tabLabels()).toEqual(['内容']);
   expect(h.opened).toHaveLength(1);
   expect(detail().textContent).toContain('final public reply');
+  expect(detail().textContent).not.toContain('重试读取材料');
   const messageTrigger = () => detail().querySelector('[data-slot="accordion-trigger"]')!;
   expect(detail().querySelectorAll('[data-slot="accordion-trigger"]')).toHaveLength(1);
   expect(messageTrigger().textContent).toBe('消息正文');
@@ -1856,6 +1943,14 @@ test('public message updates aggregate one row, retain exact revisions and do no
   await h.remount();
   expect(h.state().selectedObservationId).toBe(prefix.eventId);
   expect(detail().textContent).toContain('original prefix');
+  await select('message:next');
+  const unavailable = detail().querySelector('.trajectory-material-status')!;
+  const status = unavailable.querySelector('[role="status"]')!;
+  const retry = unavailable.querySelector('button')!;
+  expect(status.textContent).toBe('此材料当前不可读取。');
+  expect(retry.getAttribute('aria-describedby')).toBe(status.id);
+  await click('重试读取材料');
+  expect(h.retries()).toBe(1);
 });
 
 test('canonical message content preserves complete attachment descriptions, duplicates and zero without an empty body accordion', async () => {
@@ -2323,7 +2418,7 @@ test('automatic approval details show the check request and outcome without empt
       ],
     }),
   ];
-  const h = harness(events, '3', true);
+  const h = harness(events, '3');
   h.values.set('check-input', {
     request: {
       messages: [
@@ -2362,6 +2457,84 @@ test('automatic approval details show the check request and outcome without empt
     false,
   );
   expect(h.opened.at(-1)?.map((view) => view.evidenceId)).toEqual(['check-input', 'check-output']);
+});
+
+test('an approval flow shows the original automatic check and waiting human confirmation together', async () => {
+  const base = facts().tool;
+  const make = (sequence: number, values: Record<string, unknown>): TrajectoryEvent =>
+    trajectoryEventSchema.parse({
+      ...base,
+      eventId: `te_${sequence.toString(16).padStart(64, '0')}`,
+      sequence: String(sequence),
+      origin: { storeId: 'store', cursor: String(sequence) },
+      sourceRecordRevision: String(sequence),
+      executionOriginStoreId: 'store',
+      runOriginStoreId: 'store',
+      parentExecutionId: undefined,
+      evidenceRefs: [],
+      ...values,
+    });
+  const h = harness(
+    [
+      make(1, { executionId: 'guarded-tool' }),
+      make(2, {
+        kind: 'model',
+        executionId: 'approval-check',
+        parentExecutionId: 'guarded-tool',
+        parentExecutionOriginStoreId: 'store',
+        runId: undefined,
+        runOriginStoreId: undefined,
+        phase: 'completed',
+        recordedStatus: 'succeeded',
+        attributes: { commandId: 'check-command', display: { kind: 'model', operation: 'review' } },
+        evidenceRefs: [
+          material('flow-input', 'model_input'),
+          material('flow-result', 'model_output'),
+        ],
+      }),
+      make(3, {
+        kind: 'interaction',
+        executionId: 'guarded-tool',
+        phase: 'waiting_interaction',
+        recordedStatus: 'pending',
+        sourceEventType: 'interaction.requested',
+        attributes: {
+          interactionId: 'confirmation',
+          interactionKind: 'approval',
+          revision: '1',
+          decision: 'requested',
+        },
+        evidenceRefs: [material('flow-confirmation', 'interaction')],
+      }),
+    ],
+    '3',
+  );
+  h.values.set('flow-input', {
+    request: { messages: [{ role: 'user', content: 'Check the process.' }] },
+  });
+  h.values.set('flow-result', { content: '风险检查完成。', complete: true });
+  h.values.set('flow-confirmation', {
+    request: { title: '启动原生进程', options: [{ id: 'approve_once', label: '仅允许本次' }] },
+  });
+
+  await h.render();
+  const row = node('execution:approval-check');
+  expect(row.textContent).toContain('审批流程');
+  expect(row.textContent).toContain('待人工确认');
+  expect(document.querySelector('[data-trajectory-row="interaction:confirmation"]')).toBeNull();
+  await select('execution:approval-check');
+  await click('查看审批过程');
+  const detail = document.querySelector('[aria-label="选中节点详情"]')!;
+  expect(detail.textContent).toContain('检查请求');
+  expect(detail.textContent).toContain('检查结果');
+  expect(detail.textContent).toContain('人工确认');
+  expect(detail.textContent).toContain('风险检查完成。');
+  expect(detail.textContent).toContain('启动原生进程');
+  expect(h.opened.at(-1)?.map((view) => view.evidenceId)).toEqual([
+    'flow-input',
+    'flow-result',
+    'flow-confirmation',
+  ]);
 });
 
 test('Shell results omit empty stream groups while preserving errors, gaps and independent repeated output', async () => {
@@ -2441,7 +2614,7 @@ test('prototype presentation exposes semantic lanes, exact time geometry and lig
     },
     evidenceRefs: [],
   });
-  const h = harness([...f.events, user], undefined, false, [], 'history', {
+  const h = harness([...f.events, user], undefined, [], 'history', {
     integrity: { ...integrity, facts: 'partial' },
     errorCode: 'fixture_trajectory_read_failed',
   });
@@ -2471,7 +2644,7 @@ test('prototype presentation exposes semantic lanes, exact time geometry and lig
   expect(document.querySelector('.trajectory-timeline-explanation')).toBeNull();
   expect(document.body.textContent).not.toContain('事实覆盖尚未完整核实');
   expect(document.body.textContent).toContain('轨迹读取未完成');
-  expect(document.body.textContent).toContain('fixture_trajectory_read_failed');
+  expect(document.body.textContent).not.toContain('fixture_trajectory_read_failed');
   expect(document.querySelector<HTMLButtonElement>('[aria-label="时长"]')!.textContent).toBe(
     '时长',
   );
@@ -2484,8 +2657,100 @@ test('prototype presentation exposes semantic lanes, exact time geometry and lig
   await openMenu('更多轨迹操作');
   await checkbox('轨迹信息');
   expect(document.body.textContent).toContain('事实覆盖尚未完整核实');
-  expect(document.body.textContent).toContain('快照上界');
-  expect(document.body.textContent).toContain('fixture_trajectory_read_failed');
+  expect(document.body.textContent).toContain('本次范围截至');
+  expect(document.body.textContent).toContain('轨迹读取未完成');
+});
+
+test('the time ruler uses one origin and shares its break with both selectable intervals', async () => {
+  const base = facts().tool;
+  const event = (sequence: number, executionId: string, runId: string, occurredAt: number) =>
+    trajectoryEventSchema.parse({
+      ...base,
+      eventId: `te_${sequence.toString(16).padStart(64, '0')}`,
+      sequence: String(sequence),
+      origin: { storeId: 'store', cursor: String(sequence) },
+      runId,
+      executionId,
+      parentExecutionId: undefined,
+      occurredAt,
+      phase: sequence % 2 ? 'planned' : 'completed',
+      recordedStatus: sequence % 2 ? 'planned' : 'succeeded',
+      evidenceRefs: [],
+    });
+  const late = 109_708_352;
+  const h = harness([
+    event(1, 'early', 'first', 0),
+    event(2, 'early', 'first', 95_000),
+    event(3, 'late', 'second', late),
+    event(4, 'late', 'second', late + 5_000),
+  ]);
+  await h.render();
+  const rulers = document.querySelectorAll('.trajectory-timeline-ruler');
+  expect(rulers).toHaveLength(1);
+  const domain = rulers[0]!.closest('.trajectory-timeline-domain')!;
+  expect(domain.getAttribute('aria-label')).toContain('相对时间');
+  expect(domain.querySelector('.trajectory-timeline-domain-label')).toBeNull();
+  expect(document.querySelector('.trajectory-timeline-footnote')).toBeNull();
+  const labels = Array.from(rulers[0]!.querySelectorAll('.trajectory-timeline-tick')).map(
+    (tick) => tick.textContent,
+  );
+  expect(labels.filter((label) => label === '0 s')).toHaveLength(1);
+  expect(labels.at(-1)).toBe('30.48 hr');
+  const gap = rulers[0]!.querySelector<HTMLElement>('.trajectory-timeline-break')!;
+  const gapLine = document.querySelector<HTMLElement>('.trajectory-timeline-break-line')!;
+  expect(gap.title).toMatch(/30\s*小时.*27\s*分钟/);
+  expect(gap.getAttribute('aria-label')).toBe(gap.title);
+  expect(gapLine.style.left).toBe(gap.style.left);
+  const early = document.querySelector<HTMLElement>('[data-trajectory-marker="execution:early"]')!;
+  const recent = document.querySelector<HTMLElement>('[data-trajectory-marker="execution:late"]')!;
+  const parse = Number.parseFloat;
+  const gapWidth = parse(gap.style.maxInlineSize);
+  const gapCenter = parse(gap.style.left);
+  expect(gapWidth).toBeGreaterThan(0);
+  expect(parse(early.style.left) + parse(early.style.width)).toBeCloseTo(gapCenter - gapWidth / 2);
+  expect(parse(recent.style.left)).toBeCloseTo(gapCenter + gapWidth / 2);
+  expect(parse(early.style.width) / parse(recent.style.width)).toBeCloseTo(19);
+  await click('时长');
+  expect(document.querySelector('.trajectory-timeline-break')).toBeNull();
+  expect(document.querySelector('.trajectory-timeline-break-line')).toBeNull();
+});
+
+test('the overview and process fold independently and a timeline marker reveals the process', async () => {
+  const h = harness(facts().events);
+  const overview = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label="执行概览"]')!;
+  const process = () => document.querySelector<HTMLButtonElement>('button[aria-label="执行过程"]')!;
+  const content = (button: HTMLButtonElement) =>
+    document.getElementById(button.getAttribute('aria-controls')!)!;
+  const splitter = () => document.querySelector('[aria-label="调整执行概览和执行过程的高度"]')!;
+  await h.render();
+  expect(overview().getAttribute('aria-expanded')).toBe('true');
+  expect(process().getAttribute('aria-expanded')).toBe('true');
+  await click('执行概览');
+  expect(splitter().getAttribute('aria-disabled')).toBe('true');
+  expect(content(overview()).hidden).toBe(true);
+  expect(content(process()).hidden).toBe(false);
+  await click('执行过程');
+  expect(splitter().getAttribute('aria-disabled')).toBe('true');
+  expect(content(process()).hidden).toBe(true);
+  expect(h.opened).toHaveLength(0);
+  await h.remount();
+  expect(overview().getAttribute('aria-expanded')).toBe('false');
+  expect(process().getAttribute('aria-expanded')).toBe('false');
+
+  await click('执行概览');
+  expect(content(overview()).hidden).toBe(false);
+  expect(content(process()).hidden).toBe(true);
+  const tool = content(overview()).querySelector<HTMLButtonElement>(
+    '[data-trajectory-marker="execution:tool"]',
+  )!;
+  await act(() => tool.click());
+  expect(content(process()).hidden).toBe(false);
+  expect(h.state().selectedNodeId).toBe('execution:tool');
+  expect(h.state().detailOpen).toBe(true);
+  await click('执行过程');
+  expect(h.state().detailOpen).toBe(true);
+  expect(h.state().selectedNodeId).toBe('execution:tool');
 });
 
 function outputPresenceFacts(hasText: boolean) {
@@ -2545,7 +2810,7 @@ function outputPresenceFacts(hasText: boolean) {
 
 test('proved tool-only outputs stay hidden while thought details omit redundant navigation and preserve reading position', async () => {
   const f = outputPresenceFacts(false),
-    h = harness(f.events, f.events.at(-1)!.sequence, true);
+    h = harness(f.events, f.events.at(-1)!.sequence);
   await h.render();
   absent('execution:presence-model:part:reply');
   const ids = () =>
@@ -2595,7 +2860,7 @@ test('proved tool-only outputs stay hidden while thought details omit redundant 
 
 test('a live canonical-message handoff corrects the reading anchor by row identity, while explicit seeks keep their navigation position', async () => {
   const f = outputPresenceFacts(true),
-    h = harness(f.events, f.events.at(-1)!.sequence, true, [], 'live');
+    h = harness(f.events, f.events.at(-1)!.sequence, [], 'live');
   await h.render();
   const ids = () =>
     [...document.querySelectorAll('[data-trajectory-row]')].map(
@@ -2656,7 +2921,7 @@ test('a live canonical-message handoff corrects the reading anchor by row identi
   expect(document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!.scrollTop).toBe(42);
 });
 
-test('opening and closing docked details preserves the list reading position', async () => {
+test('opening and closing docked details preserves focus and the list reading position', async () => {
   const original = Object.getOwnPropertyDescriptor(
     dom.window.HTMLElement.prototype,
     'clientHeight',
@@ -2675,15 +2940,34 @@ test('opening and closing docked details preserves the list reading position', a
       first.scrollTop = 114;
       first.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }));
     });
-    await select('execution:tool');
+    const selected =
+      node('execution:tool').querySelector<HTMLButtonElement>('.trajectory-node-select')!;
+    await act(() => {
+      selected.focus();
+      selected.click();
+    });
     const opened = document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!;
+    expect(opened).toBe(first);
+    expect(document.activeElement).toBe(selected);
     expect(opened.scrollTop).toBe(114);
     expect(h.state().readingAnchor.scrollTop).toBe(114);
-    await click('关闭节点详情');
-    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    const close = detail().querySelector<HTMLButtonElement>('[aria-label="关闭节点详情"]')!;
+    await act(() => {
+      close.focus();
+      close.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
     const closed = document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!;
     expect(closed.scrollTop).toBe(114);
     expect(h.state().readingAnchor.scrollTop).toBe(114);
+    expect(h.state().detailOpen).toBe(false);
+    expect(document.activeElement).toBe(selected);
   } finally {
     if (original) Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', original);
     else Reflect.deleteProperty(dom.window.HTMLElement.prototype, 'clientHeight');
@@ -2692,7 +2976,7 @@ test('opening and closing docked details preserves the list reading position', a
 
 test('new records live inside the fixed toolbar and never insert flow ahead of the historical timeline or log', async () => {
   const f = facts(),
-    h = harness(f.events, f.tool.sequence, true);
+    h = harness(f.events, f.tool.sequence);
   await h.render();
   await select('execution:tool');
   await tab('结果');
@@ -2703,8 +2987,7 @@ test('new records live inside the fixed toolbar and never insert flow ahead of t
     viewport.dispatchEvent(new dom.window.Event('scroll', { bubbles: true }));
   });
   const before = structuredClone(h.state());
-  const reads = h.opened.length,
-    loopReads = h.loopOpened.length;
+  const reads = h.opened.length;
   const panel = document.querySelector('.trajectory-panel')!;
   const children = [...panel.children];
   const rowIds = [...document.querySelectorAll<HTMLElement>('[data-trajectory-row]')].map(
@@ -2723,7 +3006,6 @@ test('new records live inside the fixed toolbar and never insert flow ahead of t
     expect(h.state()).toEqual(before);
     expect(document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!.scrollTop).toBe(190);
     expect(h.opened).toHaveLength(reads);
-    expect(h.loopOpened).toHaveLength(loopReads);
     expect(h.latestReturns()).toBe(0);
     const button = panel.querySelector<HTMLButtonElement>('.trajectory-new-records');
     expect(button !== null).toBe(hint);
@@ -2740,5 +3022,4 @@ test('new records live inside the fixed toolbar and never insert flow ahead of t
   expect(h.latestReturns()).toBe(1);
   expect(h.state()).toEqual(before);
   expect(h.opened).toHaveLength(reads);
-  expect(h.loopOpened).toHaveLength(loopReads);
 });

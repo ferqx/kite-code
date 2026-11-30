@@ -24,6 +24,10 @@ export interface OutputFileSummary extends OutputFileTarget {
   mediaType: string;
   size: string;
   publishedAt: string;
+  /** Display grouping for a proven session-relative delivery path. */
+  pathKey?: string;
+  /** SHA-256 of the saved artifact, included on request. */
+  contentHash?: string;
 }
 export interface OutputFilesPage {
   scope: { storeId: string; sessionId: string };
@@ -104,6 +108,8 @@ export interface OutputScope {
   subjectId: string;
 }
 export interface OutputFilesQuery extends OutputScope {
+  includePathKey?: boolean;
+  includeContentHash?: boolean;
   runId?: string;
   beforeKey?: string;
   collectionBeforeKey?: string;

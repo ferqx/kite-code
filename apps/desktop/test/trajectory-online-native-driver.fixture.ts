@@ -230,8 +230,8 @@ try {
   await page.getByRole('textbox', { name: '轨迹位置' }).fill(originalCursor);
   await page.getByRole('button', { name: '跳转', exact: true }).click();
   await capture('05-seek-original');
-  await page.getByRole('button', { name: '新建标签页', exact: true }).click();
-  const address = page.getByRole('textbox', { name: '搜索或输入网址', exact: true });
+  await page.getByRole('button', { name: '浏览面板', exact: true }).click();
+  const address = page.getByLabel('搜索或输入网址', { exact: true });
   await address.fill(`${fixture.control}/browser-page`);
   await address.press('Enter');
   const browserDeadline = Date.now() + 15000;
@@ -305,7 +305,7 @@ try {
     join(fixture.directory, 'browser-visible.json'),
     JSON.stringify(await browserViews(), null, 2),
   );
-  await page.getByRole('tab', { name: '执行轨迹', exact: true }).click();
+  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
   await ready();
   const hiddenBrowser = (await browserViews()).find((view) => view.id === browser!.id)!;
   assert.equal(hiddenBrowser.visible, false);
@@ -345,7 +345,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   await capture('06b-evidence-in-flight');
-  await page.getByRole('button', { name: '关闭标签页：执行轨迹', exact: true }).click();
+  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
   const cancelledDeadline = Date.now() + 10000;
   while (
     !(await app.evaluate(
@@ -354,7 +354,7 @@ try {
     ))
   ) {
     if (Date.now() > cancelledDeadline)
-      throw Error('closing tab failed to abort original Main Evidence read');
+      throw Error('closing trajectory failed to abort original Main Evidence read');
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(await page.getByRole('region', { name: '轨迹证据' }).count(), 0);

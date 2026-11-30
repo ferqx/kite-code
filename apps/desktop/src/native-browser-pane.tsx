@@ -19,6 +19,7 @@ import { rememberNativeBrowserState } from './native-browser-display-state';
 import { NativeBrowserError } from './native-browser-error';
 import { useNativeBrowserPopup } from './native-browser-menu';
 import { NativeBrowserToolbar } from './native-browser-toolbar';
+import './native-browser-new-tab.css';
 import type {
   NativeBrowserToolbarAction,
   NativeBrowserToolbarPresentation,
@@ -93,8 +94,8 @@ function hasPageSurface(state: NativeBrowserState): boolean {
 export function NativeBrowserPane({
   id,
   visible,
-  tools,
   onTitleChange,
+  newTabFiles,
   controlTools,
   annotate,
   initialHint,
@@ -104,6 +105,7 @@ export function NativeBrowserPane({
   scope?: NativeBrowserRestoreScope;
   draft?: string;
   initialHint?: NativeBrowserState;
+  newTabFiles?: ReactNode;
   controlTools?: (state: NativeBrowserState) => ReactNode;
   annotate?: (
     state: NativeBrowserState,
@@ -136,6 +138,8 @@ export function NativeBrowserPane({
   const [savedState, setState] = useState(() => ({ owner, value: blank() }));
   const state = savedState.owner === owner ? savedState.value : blank();
   const [address, setAddress] = useState(state.url);
+  const [addressHistory, setAddressHistory] = useState<readonly string[]>([]);
+  const historyRead = useRef(0);
   const [addressIssue, setAddressIssue] = useState<string>();
   const addressRevision = useRef(0);
   const [issue, setIssue] = useState<string>();
@@ -221,6 +225,7 @@ export function NativeBrowserPane({
     let last = '';
     let hidden = false;
     let initialPlacement = true;
+    let dockArrangement: string | undefined;
     let pageToken = current.current.state.pageToken;
     let pendingHide: (() => void) | undefined;
     let inFlight: object | undefined;
@@ -332,7 +337,11 @@ export function NativeBrowserPane({
       const moving = node.closest(
         '[data-slot="resizable-panel-group"]:is([data-animate-width="true"], :has(> [data-separator="active"]))',
       );
-      if ((initialPlacement || moving) && host.presentBrowserLayout) {
+      const nextDockArrangement =
+        node.closest<HTMLElement>('[data-session-dock]')?.dataset.sessionDock;
+      const changedDock = nextDockArrangement !== dockArrangement;
+      dockArrangement = nextDockArrangement;
+      if ((initialPlacement || moving || changedDock) && host.presentBrowserLayout) {
         // The original page must occupy this exact viewport before the Root
         // commit paints its newly selected UI, animation or dragged boundary.
         // ResizeObserver runs before paint; waiting for asynchronous calibration
@@ -465,6 +474,17 @@ export function NativeBrowserPane({
     if (placement.current?.owner === owner) placement.current.commit(displayIntent);
   }, [owner, displayIntent]);
 
+  const refreshHistory = () => {
+    const read = ++historyRead.current;
+    void host
+      ?.browserHistory?.()
+      .then((entries) => {
+        if (mounted.current && identity.current.token === owner && historyRead.current === read)
+          setAddressHistory(entries);
+      })
+      .catch(() => {});
+  };
+
   const request = async (input: Exclude<NativeBrowserRequest, { action: 'grant' }>) => {
     if (!current.current.visible || current.current.owner !== owner) return;
     const submittedAddress = input.action === 'navigate' ? ++addressRevision.current : undefined;
@@ -478,13 +498,10 @@ export function NativeBrowserPane({
       const next = await host.browserRequest(draft ? { ...input, draft } : input);
       // State events can be newer than an IPC reply from the same document.
       if (stateSequence.current === sequence) apply(next);
-      if (
-        submittedAddress !== undefined &&
-        submittedAddress === addressRevision.current &&
-        identity.current.token === owner &&
-        mounted.current
-      )
-        setAddressIssue(undefined);
+      if (submittedAddress !== undefined && identity.current.token === owner && mounted.current) {
+        refreshHistory();
+        if (submittedAddress === addressRevision.current) setAddressIssue(undefined);
+      }
     } catch (cause) {
       if (!mounted.current || identity.current.token !== owner) return;
       if (input.action === 'navigate') {
@@ -552,6 +569,7 @@ export function NativeBrowserPane({
   const data: NativeBrowserToolbarPresentation = {
     address,
     addressIssue,
+    addressHistory: host?.browserHistory ? addressHistory : undefined,
     loading: state.loading,
     hasPage: !!state.url,
     canGoBack: state.canGoBack,
@@ -575,10 +593,17 @@ export function NativeBrowserPane({
         return;
       case 'address-focus':
         focused.current = action.focused && canNavigate;
-        if (!focused.current && !addressIssue) setAddress(state.url);
+        if (focused.current) {
+          refreshHistory();
+        } else if (!addressIssue) {
+          setAddress(state.url);
+        }
         return;
       case 'navigate':
-        if (canNavigate) void request({ action: 'navigate', id, input: address });
+        if (canNavigate) {
+          if (action.value !== undefined) setAddress(action.value);
+          void request({ action: 'navigate', id, input: action.value ?? address });
+        }
         return;
       case 'back':
         if (canNavigate && state.canGoBack) void request({ action: 'back', id });
@@ -600,10 +625,12 @@ export function NativeBrowserPane({
         }
     }
   };
+  const newTab = !external && !initialHint?.url && !error;
   return (
-    <section className="native-browser-page" aria-label="浏览器">
-      <div ref={toolbar} style={{ flexShrink: 0 }}>
+    <section className="native-browser-page" aria-label="浏览器" data-new-tab={newTab || undefined}>
+      <div className="native-browser-address-bar" ref={toolbar}>
         <NativeBrowserToolbar
+          newTab={newTab}
           data={data}
           dispatch={handleToolbarAction}
           tools={state.control?.browserId ? controlTools?.(state) : undefined}
@@ -616,6 +643,7 @@ export function NativeBrowserPane({
           }
         />
       </div>
+      {newTab && newTabFiles && <div className="native-browser-new-tab-files">{newTabFiles}</div>}
       <div className="native-browser-surface">
         {state.error === 'load_failed' && (
           <NativeBrowserError
@@ -625,13 +653,11 @@ export function NativeBrowserPane({
             onReload={() => void request({ action: 'reload', id })}
           />
         )}
-        {state.error !== 'load_failed' && (!external || state.display !== 'ready') && (
-          <section
-            className="native-browser-start"
-            aria-label={external || initialHint?.url ? '网页加载' : '浏览器起始页'}
-          >
-            {external || initialHint?.url ? (
-              error ? (
+        {state.error !== 'load_failed' &&
+          (!external || state.display !== 'ready') &&
+          (external || initialHint?.url) && (
+            <section className="native-browser-start" aria-label="网页加载">
+              {error ? (
                 <p role="alert">{error}</p>
               ) : state.display === 'stopped' ? (
                 <p role="status">已停止加载</p>
@@ -639,12 +665,9 @@ export function NativeBrowserPane({
                 <div className="native-browser-loading">
                   <Spinner aria-label="网页加载中" size={20} />
                 </div>
-              )
-            ) : (
-              tools
-            )}
-          </section>
-        )}
+              )}
+            </section>
+          )}
         {annotate && state.control?.browserId && (
           <section
             className="native-browser-annotations"

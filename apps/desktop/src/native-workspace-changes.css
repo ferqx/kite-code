@@ -1,5 +1,5 @@
-/* This view lives in SessionPage's existing resizable changes tab. */
-.kite-client .session-tab-changes:has(> .workspace-changes) {
+/* This view fills the resizable changes panel. */
+.kite-client .session-changes-content:has(> .workspace-changes) {
   padding: 0;
   overflow: hidden;
 }
@@ -34,6 +34,16 @@
 .kite-client .workspace-changes-toolbar .workspace-change-range {
   min-inline-size: 0;
   flex-shrink: 1;
+}
+.workspace-changes-toolbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.workspace-changes-toolbar-actions:empty {
+  display: none;
 }
 
 .workspace-change-comparison-menu {
@@ -132,9 +142,9 @@
 }
 
 .workspace-changes-body {
-  --workspace-change-section-height: 36px;
-  --workspace-change-title-size: 12px;
-  --workspace-change-count-size: 11px;
+  --workspace-change-section-height: var(--dock-section-height);
+  --workspace-change-title-size: var(--dock-section-title-size);
+  --workspace-change-count-size: var(--dock-section-count-size);
   flex: 1;
   min-inline-size: 0;
   min-block-size: 0;
@@ -257,47 +267,6 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-}
-
-.workspace-change-section-header {
-  flex: 0 0 var(--workspace-change-section-height);
-  margin: 0;
-}
-
-.kite-client .button.workspace-change-section-toggle {
-  --control-hover: transparent;
-  --control-pressed: transparent;
-  inline-size: 100%;
-  block-size: var(--workspace-change-section-height);
-  justify-content: flex-start;
-  gap: 6px;
-  padding-inline: 10px 12px;
-  color: var(--foreground);
-  font-size: var(--workspace-change-title-size);
-  font-weight: 600;
-}
-
-.workspace-change-section-count {
-  margin-inline-start: auto;
-  color: var(--muted-foreground);
-  font-size: var(--workspace-change-count-size);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.kite-client .button.workspace-change-section-toggle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-  box-shadow: none;
-}
-
-.workspace-change-section-toggle > svg {
-  transition: transform var(--sidebar-motion-duration) var(--sidebar-motion-easing);
-}
-
-.workspace-change-section-toggle[aria-expanded="true"] > svg {
-  transform: rotate(90deg);
 }
 
 .workspace-change-section-content {

@@ -69,6 +69,28 @@ const laterFact: TrajectoryEvent = {
     { ...fact.evidenceRefs[0]!, evidenceId: 'FUTURE_REF', contentVersion: 'FUTURE_VERSION' },
   ],
 };
+const messageOrigin = { storeId: 'original', cursor: '4' };
+const newMessage: TrajectoryEvent = {
+  ...fact,
+  eventId: `te_${createHash('sha256').update(trajectoryIdentityPayload(messageOrigin)).digest('hex')}`,
+  origin: messageOrigin,
+  sequence: '4',
+  executionId: undefined,
+  executionOriginStoreId: undefined,
+  sourceEventType: 'message.observed',
+  sourceRecordRevision: '1',
+  kind: 'message',
+  phase: 'observed',
+  recordedStatus: 'complete',
+  attributes: {
+    messageId: 'new',
+    role: 'user',
+    status: 'complete',
+    messageSeq: '4',
+    revision: '1',
+  },
+  evidenceRefs: [],
+};
 function snapshot(upperCursor = '2'): TrajectorySnapshot {
   return {
     storeId: 'store',
@@ -104,7 +126,7 @@ mock.module('../../src/trajectory-bridge', () => ({
             scannedThrough: request.upperCursor,
             exhausted: true,
             integrity,
-            events: [fact, laterFact].filter(
+            events: [fact, laterFact, newMessage].filter(
               (event) =>
                 BigInt(event.sequence) > BigInt(request.afterCursor) &&
                 BigInt(event.sequence) <= BigInt(request.upperCursor),
@@ -139,6 +161,20 @@ afterAll(() => mock.restore());
 
 async function flush() {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+}
+async function clearFilters(host: HTMLElement) {
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="筛选轨迹"]')!;
+  const document = host.ownerDocument;
+  await act(() =>
+    trigger.dispatchEvent(
+      new document.defaultView!.MouseEvent('pointerdown', { bubbles: true, button: 0 }),
+    ),
+  );
+  const command = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent === '清除筛选',
+  );
+  expect(command).toBeDefined();
+  await act(() => command!.click());
 }
 async function until(check: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -199,6 +235,7 @@ async function harness() {
   const opens: { generation: number; readId: string; release(): void }[] = [];
   let listener: ((event: NativeEvent) => void) | undefined;
   let upper = '2',
+    upcoming: TrajectoryEvent[] = [],
     holdWake = false,
     releaseWake: (() => void) | undefined;
   let generation = 1,
@@ -223,17 +260,19 @@ async function harness() {
         }
         return { kind: 'trajectory.snapshot', trajectory: result };
       }
-      if (input.method === 'trajectory.events')
+      if (input.method === 'trajectory.events') {
+        const { limit: _limit, ...scope } = input.request;
         return {
           kind: 'trajectory.page',
           trajectory: {
-            ...input.request,
+            ...scope,
             scannedThrough: input.request.upperCursor,
             exhausted: true,
             integrity,
-            events: [],
+            events: upcoming,
           },
         };
+      }
       if (input.method === 'trajectory.evidence.open') {
         const readId = `g${input.generation}-open${opens.length}`,
           bytes = Buffer.from(
@@ -294,10 +333,11 @@ async function harness() {
       throw Error('unexpected_fixture_request');
     },
   };
-  const render = async () => {
+  const render = async (visible = true) => {
     await act(async () =>
       root.render(
         <NativeTrajectory
+          visible={visible}
           bridge={bridge}
           generation={generation}
           storeId="store"
@@ -341,6 +381,12 @@ async function harness() {
         await new Promise((resolve) => setTimeout(resolve, 5));
       });
     },
+    async wake(nextUpper: string, events: TrajectoryEvent[]) {
+      upper = nextUpper;
+      upcoming = events;
+      await act(() => listener!({ kind: 'changed', generation }));
+      await flush();
+    },
     async wakeAndQuit(nextUpper: string) {
       upper = nextUpper;
       holdWake = true;
@@ -377,7 +423,7 @@ test('online fixed as-of retains filtered-out selection and original ref while g
       selectedNodeId: 'execution:model',
       descriptor: { upperCursor: '2' },
     });
-    expect(h.host.textContent).toContain('此记录不在当前筛选结果中');
+    expect(h.host.textContent).not.toContain('此记录不在当前筛选结果中');
     expect(loads).toHaveLength(1);
     expect(h.sourceReads).toEqual(['1:2']);
     const first = h.calls.find((call) => call.method === 'trajectory.evidence.open');
@@ -420,11 +466,7 @@ test('online fixed as-of retains filtered-out selection and original ref while g
     ).toBeGreaterThanOrEqual(3);
     const reads = h.sourceReads.length,
       opens = h.opens.length;
-    const clear = [...h.host.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === '清除筛选',
-    )!;
-    expect(clear).toBeDefined();
-    await act(() => clear.click());
+    await clearFilters(h.host);
     await flush();
     expect(h.state()).toMatchObject({
       cursor: '1',
@@ -433,8 +475,7 @@ test('online fixed as-of retains filtered-out selection and original ref while g
       filters: { metadataQuery: '' },
     });
     expect(h.sourceReads).toHaveLength(reads);
-    // Clearing the filter admits exactly this one visible loop, not the future checkpoint.
-    expect(h.opens).toHaveLength(opens + 1);
+    expect(h.opens).toHaveLength(opens);
     expect(
       h.calls.filter((call) => call.method === 'trajectory.evidence.open').at(-1),
     ).toMatchObject({
@@ -446,6 +487,58 @@ test('online fixed as-of retains filtered-out selection and original ref while g
           call.method === 'trajectory.evidence.open' && call.request.evidenceId === 'FUTURE_REF',
       ),
     ).toBe(false);
+  });
+});
+
+test('closing and reopening the same dock retains its verified list and releases pending detail evidence', async () => {
+  await fixture(async (h) => {
+    await h.render(false);
+    expect(h.calls).toEqual([]);
+    await h.render();
+    await until(() => h.opens.length === 1);
+    expect(h.sourceReads).toEqual(['1:2']);
+    const snapshotOpens = h.calls.filter((call) => call.method === 'trajectory.open').length;
+    await h.render(false);
+    expect(h.calls.filter((call) => call.method === 'trajectory.cancel')).toHaveLength(1);
+    await h.release(0);
+    expect(h.closes).toContainEqual({ generation: 1, readId: h.opens[0]!.readId });
+    expect(h.host.textContent).not.toContain('THOUGHT_GENERATION_1');
+    await h.render();
+    await until(() => h.opens.length === 2);
+    await h.release(1);
+    expect(h.host.textContent).toContain('THOUGHT_GENERATION_1');
+    expect(h.calls.filter((call) => call.method === 'trajectory.open')).toHaveLength(snapshotOpens);
+    expect(loads).toHaveLength(1);
+    expect(h.sourceReads).toEqual(['1:2']);
+  });
+});
+
+test('live lists only refresh for new facts in their own session', async () => {
+  await fixture(async (h) => {
+    h.cache.set(JSON.stringify(['store', 'session']), {
+      ...h.state(),
+      cursor: '2',
+      mode: 'live',
+      detailOpen: false,
+    });
+    await h.render();
+    await h.wake('3', []);
+    expect(loads).toHaveLength(1);
+    expect(h.sourceReads).toEqual(['1:2']);
+    expect(h.state().cursor).toBe('2');
+    await h.wake('4', [newMessage]);
+    await until(() => h.state().cursor === '4');
+    expect(loads).toHaveLength(2);
+    expect(h.sourceReads).toEqual(['1:2', '1:4']);
+    const pages = h.calls.flatMap((call) =>
+      call.method === 'trajectory.events'
+        ? [[call.request.afterCursor, call.request.upperCursor]]
+        : [],
+    );
+    expect(pages).toEqual([
+      ['2', '3'],
+      ['3', '4'],
+    ]);
   });
 });
 
@@ -514,9 +607,10 @@ for (const nextUpper of ['2', '5'])
       await flush();
       const probes = h.calls.filter((call) => call.method === 'trajectory.events').length;
       await h.wakeAndQuit(nextUpper);
-      expect(h.host.textContent).toContain('trajectory_connection_unavailable');
+      expect(h.host.textContent).toContain('当前连接不可用。');
       await h.releaseWake();
-      expect(h.host.textContent).toContain('trajectory_connection_unavailable');
+      expect(h.host.textContent).toContain('当前连接不可用。');
+      expect(h.host.textContent).not.toContain('trajectory_connection_unavailable');
       expect(h.calls.filter((call) => call.method === 'trajectory.events')).toHaveLength(probes);
       expect(h.state()).toMatchObject({
         cursor: '1',
@@ -531,13 +625,8 @@ test('the real online host retains request selection and four tabs, reads no bod
     await h.render();
     await until(() => h.opens.length === 1);
     await h.release(0);
-    await act(() =>
-      [...h.host.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent === '清除筛选')!
-        .click(),
-    );
-    await until(() => h.opens.length === 2);
-    await h.release(1);
+    await clearFilters(h.host);
+    expect(h.opens).toHaveLength(1);
     expect(h.host.textContent).toContain('THOUGHT_GENERATION_1');
     expect(h.host.querySelector('[aria-label="选中节点详情"]')?.textContent).not.toContain(
       'BODY_GENERATION_1',

@@ -1,14 +1,28 @@
-import { ListIcon } from '@hugeicons/core-free-icons';
+import { BrowserIcon, FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ComponentProps, CSSProperties, ReactNode, SyntheticEvent } from 'react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { PanelImperativeHandle } from 'react-resizable-panels';
 import { Composer, type ComposerProps } from './Composer';
 import type { ToolActivityState } from './Conversation';
 import { Conversation } from './Conversation';
 import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './components/ui/resizable';
+import {
+  type ResizableGroupHandle,
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from './components/ui/resizable';
 import { NativeScrollbars } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
 import { FileChanges } from './FileChanges';
@@ -22,6 +36,8 @@ import {
   RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH,
   RIGHT_SIDEBAR_MIN_WIDTH,
   RightSidebar,
+  RightSidebarCloseButton,
+  SessionDockTitle,
 } from './RightSidebar';
 import { ReadingStateCache } from './reading-state';
 import {
@@ -60,7 +76,7 @@ const SESSION_SUMMARY_WIDTH = 320;
 const CONVERSATION_INLINE_RESERVE = 80;
 const MemoizedSidebar = memo(Sidebar);
 
-function SidebarToggleIcon({ side, expanded }: { side: 'left' | 'right'; expanded: boolean }) {
+function NavigationSidebarToggleIcon({ expanded }: { expanded: boolean }) {
   return (
     <svg
       aria-hidden="true"
@@ -70,7 +86,7 @@ function SidebarToggleIcon({ side, expanded }: { side: 'left' | 'right'; expande
       strokeWidth="1.5"
       strokeLinecap="round"
     >
-      <g transform={side === 'left' ? 'translate(24 0) scale(-1 1)' : undefined}>
+      <g transform="translate(24 0) scale(-1 1)">
         {expanded ? (
           <path d="M15 3h2a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4h-2Z" fill="currentColor" stroke="none" />
         ) : (
@@ -304,7 +320,9 @@ export interface SessionPageProps {
   /** Ephemeral parent-run wait indicator supplied by a host; never a transcript message. */
 
   beforeConversation?: ReactNode;
-  environmentInformation?: ReactNode | ((openChanges?: () => void) => ReactNode);
+  environmentInformation?:
+    | ReactNode
+    | ((openChanges: (() => void) | undefined, closeButton: ReactNode) => ReactNode);
   onEnvironmentVisibilityChange?: (visible: boolean) => void;
   onWorkspaceChangesVisibilityChange?: (visible: boolean) => void;
   detailPanel?: { label: string; content: ReactNode; onClose: () => void };
@@ -327,8 +345,8 @@ export interface SessionPageProps {
   covered?: boolean;
   overlays?: ReactNode;
   fileChanges?: readonly Message[];
-  /** Host receipt reader rendered within the retained FileChanges sidebar. */
-  fileChangesContent?: ReactNode;
+  /** Host changes reader, optionally placing the close button in its own header. */
+  fileChangesContent?: ReactNode | ((closeButton: ReactNode) => ReactNode);
   renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   closeBrowser?: ((id: string) => void) | ((id: string) => Promise<void>);
   restoreBrowser?: () => Promise<SessionBrowserRestorePage | null>;
@@ -403,23 +421,57 @@ function SessionPageContent({
   const navigationWidth = useRef(savedNavigationWidth());
   const navigationPanel = useRef<PanelImperativeHandle>(null);
   const detailsPanel = useRef<PanelImperativeHandle>(null);
+  const dockGroup = useRef<ResizableGroupHandle>(null);
+  const balancedDock = useRef<string | undefined>(undefined);
   const panelGroupElement = useRef<HTMLDivElement>(null);
   const contentGroupElement = useRef<HTMLDivElement>(null);
   const navigationPanelFrame = useRef<number | undefined>(undefined);
   const detailsPanelFrame = useRef<number | undefined>(undefined);
   const [pendingTabsClose, setPendingTabsClose] = useState<{ scope?: string; id: string }>();
+  const pendingEmptyBrowser = useRef<{ scope?: string }>(undefined);
   const directDetails = useRef(false);
   const retainedRightSidebarPanel = useRef<ReactNode>(null);
   const tabsScopeKey = hasTabs ? (props.tabsScopeKey ?? props.readingKey) : undefined;
   const currentTabsScope = useRef(tabsScopeKey);
   currentTabsScope.current = tabsScopeKey;
   const detailsScope = useRef({ scope: tabsScopeKey, pending: false });
-  const { setOpen: setTabsOpen } = tabModel;
+  const { setDockLayer } = tabModel;
   const [detailsCollapsed, setDetailsCollapsed] = useState<boolean>();
   const presentedTabsKey = useRef<string | undefined>(undefined);
   const childTabOpener = useRef(tabModel.openChild);
   childTabOpener.current = tabModel.openChild;
   const tabsOpen = tabModel.open === true && hasTabs;
+  const changesAvailable = hasTabs && (fileChanges !== undefined || !!props.fileChangesContent);
+  const trajectoryAvailable = hasTabs && !!props.renderTrajectory;
+  const dockLayers = tabModel.dockLayers.filter((layer) =>
+    layer === 'tabs' ? tabsOpen : layer === 'changes' ? changesAvailable : trajectoryAvailable,
+  );
+  const activeDock = dockLayers.at(-1);
+  const tabsDocked = dockLayers.includes('tabs');
+  const changesDocked = dockLayers.includes('changes');
+  const trajectoryDocked = dockLayers.includes('trajectory');
+  const retainedTrajectoryScope = useRef<string | undefined>(undefined);
+  const retainTrajectory =
+    trajectoryAvailable && (trajectoryDocked || retainedTrajectoryScope.current === tabsScopeKey);
+  useLayoutEffect(() => {
+    if (trajectoryDocked) retainedTrajectoryScope.current = tabsScopeKey;
+    else if (!trajectoryAvailable || retainedTrajectoryScope.current !== tabsScopeKey)
+      retainedTrajectoryScope.current = undefined;
+  }, [tabsScopeKey, trajectoryAvailable, trajectoryDocked]);
+  const hasOpenTool = changesDocked || trajectoryDocked;
+  // Keep reader shells keyed in the same sibling list while hidden.
+  const dockOrder = [...dockLayers];
+  if (!tabsDocked) dockOrder.push('tabs');
+  if (retainTrajectory && !trajectoryDocked) dockOrder.push('trajectory');
+  const dockArrangement = dockLayers.join(' ');
+  const defaultDockLayout = useMemo(() => {
+    const layers = dockArrangement ? dockArrangement.split(' ') : [];
+    const size = 100 / Math.max(1, layers.length);
+    const layout = Object.fromEntries(layers.map((layer) => [`session-dock-${layer}`, size]));
+    if (!layers.includes('tabs')) layout['session-dock-tabs'] = layers.length ? 0 : 100;
+    if (retainTrajectory && !layers.includes('trajectory')) layout['session-dock-trajectory'] = 0;
+    return layout;
+  }, [dockArrangement, retainTrajectory]);
   const scheduledEditorGeneration = useRef(0);
   const detailsOpeningWidth = useRef<number | undefined>(undefined);
   const [scheduledEditor, setScheduledEditor] = useState<{
@@ -483,14 +535,16 @@ function SessionPageContent({
   const previousEnvironmentMode = useRef(environmentMode);
   const hostDetailsOpen = !!props.detailPanel;
   useLayoutEffect(() => {
-    if (hostDetailsOpen) setTabsOpen((open) => (open === true ? undefined : open));
-  }, [hostDetailsOpen, setTabsOpen]);
+    if (hostDetailsOpen) setDockLayer('tabs', undefined);
+  }, [hostDetailsOpen, setDockLayer]);
   const detailClose = useRef(props.detailPanel?.onClose);
   detailClose.current = props.detailPanel?.onClose;
   const workspaceDetails = !!props.workspaceTab || !!props.fileChangesContent;
   const rightSidebarFormOpen = !!scheduledEditor && !!props.scheduledTasks && !hostDetailsOpen;
   const [scheduledEditorOverlay, setScheduledEditorOverlay] = useState(false);
   const tabsToggle = useRef<HTMLButtonElement>(null);
+  const changesToggle = useRef<HTMLButtonElement>(null);
+  const trajectoryToggle = useRef<HTMLButtonElement>(null);
   const [dockFits, setDockFits] = useState(true);
   const dockWidth = useRef<number | undefined>(undefined);
   const initialWideDockSized = useRef(false);
@@ -512,7 +566,15 @@ function SessionPageContent({
       const fits = width >= SESSION_DOCK_MIN_WIDTH;
       if (!fits && !rightSidebarFormOpen) {
         const focused = group.ownerDocument.activeElement;
-        if (focused?.closest('#details, #details-resize')) tabsToggle.current?.focus();
+        if (focused?.closest('#details, #details-resize')) {
+          const toggle =
+            activeDock === 'changes'
+              ? changesToggle
+              : activeDock === 'trajectory'
+                ? trajectoryToggle
+                : tabsToggle;
+          toggle.current?.focus();
+        }
       }
       setDockFits(fits);
     };
@@ -521,7 +583,7 @@ function SessionPageContent({
     const observer = new ResizeObserver(measure);
     observer.observe(group);
     return () => observer.disconnect();
-  }, [rightSidebarFormOpen]);
+  }, [rightSidebarFormOpen, activeDock]);
   // The scheduled form already overlays the list in narrow windows. Ordinary
   // tabs stay selected while the dock is unavailable; never squeeze both panes.
   const canShowDetails = rightSidebarFormOpen || dockFits;
@@ -550,22 +612,19 @@ function SessionPageContent({
       : rightSidebarFormOpen
         ? '300px'
         : `${RIGHT_SIDEBAR_MIN_WIDTH}px`,
-    maxSize: !canShowDetails
-      ? '0px'
-      : workspaceDetails ||
-          tabModel.tabs.some((tab) => tab.id === tabModel.active && tab.kind === 'trajectory')
-        ? '85%'
-        : '640px',
+    maxSize: !canShowDetails ? '0px' : workspaceDetails || hasOpenTool ? '85%' : '640px',
     groupResizeBehavior:
       hasTabs || props.scheduledTasks
         ? ('preserve-pixel-size' as const)
         : ('preserve-relative-size' as const),
     collapsible: true,
   };
-  const rightSidebarOpen = canShowDetails && (hostDetailsOpen || tabsOpen || rightSidebarFormOpen);
-  const dockOpen = rightSidebarOpen && tabsOpen && !hostDetailsOpen;
-  const dockLayout = useRef({ open: dockOpen, maxSize: detailsSizing.maxSize });
-  dockLayout.current = { open: dockOpen, maxSize: detailsSizing.maxSize };
+  const rightSidebarOpen =
+    canShowDetails && (hostDetailsOpen || !!activeDock || rightSidebarFormOpen);
+  const dockOpen = rightSidebarOpen && !!activeDock && !hostDetailsOpen;
+  const wideTool = dockOpen && hasOpenTool && !tabsDocked && !props.covered && !props.loading;
+  const dockLayout = useRef({ open: dockOpen, maxSize: detailsSizing.maxSize, wideTool });
+  dockLayout.current = { open: dockOpen, maxSize: detailsSizing.maxSize, wideTool };
   const restoreDockWidth = useCallback(() => {
     const preferred = dockWidth.current;
     const { open, maxSize } = dockLayout.current;
@@ -585,17 +644,18 @@ function SessionPageContent({
   useLayoutEffect(() => {
     if (dockOpen && detailsSizing.maxSize !== '0px') restoreDockWidth();
   }, [dockOpen, detailsSizing.maxSize, restoreDockWidth]);
-  const prepareWideDock = useCallback(() => {
+  const prepareWideDock = useCallback((allowCollapsed = false) => {
     const panel = detailsPanel.current;
     if (
       dockWidth.current !== undefined ||
       initialWideDockSized.current ||
       !panel ||
-      panel.isCollapsed()
+      (!allowCollapsed && panel.isCollapsed())
     )
-      return;
+      return false;
     panel.resize('62%');
     initialWideDockSized.current = true;
+    return true;
   }, []);
   const detailsPending = !!(props.loading || props.browserPending || tabModel.restoring);
   const tabReaders = useRef({ scope: tabsScopeKey, ready: !detailsPending });
@@ -610,7 +670,8 @@ function SessionPageContent({
     !rightSidebarOpen &&
     !props.covered;
   const tabsVisible =
-    canShowDetails && (tabsOpen || closingTabsVisible) && detailsCollapsed !== true;
+    canShowDetails && (tabsDocked || closingTabsVisible) && detailsCollapsed !== true;
+  const tabsPresented = tabsVisible && !props.covered && !hostDetailsOpen;
   useLayoutEffect(() => {
     presentedTabsKey.current = tabsVisible ? tabsScopeKey : undefined;
   }, [tabsVisible, tabsScopeKey]);
@@ -652,8 +713,8 @@ function SessionPageContent({
         if (!target) return;
         const openingWidth =
           open && panel === detailsPanel ? detailsOpeningWidth.current : undefined;
-        if (open && panel === detailsPanel && openingWidth === undefined && restoreDockWidth()) {
-          return;
+        if (open && panel === detailsPanel && openingWidth === undefined) {
+          if (restoreDockWidth() || (dockLayout.current.wideTool && prepareWideDock(true))) return;
         }
         if (
           panel !== navigationPanel &&
@@ -676,7 +737,7 @@ function SessionPageContent({
       });
       frame.current = scheduled;
     },
-    [restoreDockWidth],
+    [restoreDockWidth, prepareWideDock],
   );
   const setSidebarOpen = useCallback(
     (open: boolean) => {
@@ -766,11 +827,13 @@ function SessionPageContent({
   const changeTabsOpen = useCallback(
     (open: boolean, deferLayout = true) => {
       if (currentTabsScope.current !== tabsScopeKey) return;
+      if (!open) pendingEmptyBrowser.current = undefined;
       const group = contentGroupElement.current;
       const keepPage =
         !open &&
         deferLayout &&
-        tabsOpen &&
+        tabsDocked &&
+        !hasOpenTool &&
         presentedTabsKey.current === tabsScopeKey &&
         !props.covered &&
         !hostDetailsOpen &&
@@ -784,7 +847,11 @@ function SessionPageContent({
       // The library re-registers panels when this intent changes. Keep the
       // original page until the queued layout can commit the closed width.
       setPendingTabsClose(keepPage ? { scope: tabsScopeKey, id: tabModel.active } : undefined);
-      setTabsOpen(open);
+      setDockLayer('tabs', open);
+      if (hasOpenTool && !hostDetailsOpen) {
+        if (canShowDetails && detailsPanel.current?.isCollapsed()) expandDetails();
+        return;
+      }
       if (deferLayout) {
         // Ordinary tabs retire with the intent, so reclaim their width in the same update.
         if (!open && !keepPage) detailsPanel.current?.collapse();
@@ -799,8 +866,11 @@ function SessionPageContent({
     [
       schedulePanelChange,
       tabsScopeKey,
-      setTabsOpen,
-      tabsOpen,
+      setDockLayer,
+      tabsDocked,
+      hasOpenTool,
+      canShowDetails,
+      expandDetails,
       settleDetails,
       finishTabsClose,
       props.covered,
@@ -809,6 +879,41 @@ function SessionPageContent({
       tabModel.tabs,
       tabModel.active,
     ],
+  );
+  useLayoutEffect(() => {
+    const pending = pendingEmptyBrowser.current;
+    if (!pending) return;
+    if (pending.scope !== tabsScopeKey || !tabsOpen || tabModel.tabs.length) {
+      pendingEmptyBrowser.current = undefined;
+      return;
+    }
+    if (detailsPending || props.covered || tabModel.restoreIssue) return;
+    if (tabModel.addBrowser()) pendingEmptyBrowser.current = undefined;
+  }, [
+    tabsScopeKey,
+    tabsOpen,
+    tabModel.tabs.length,
+    tabModel.addBrowser,
+    detailsPending,
+    props.covered,
+    tabModel.restoreIssue,
+  ]);
+  const openToolPanel = useCallback(
+    (tool: 'changes' | 'trajectory') => {
+      setDockLayer(tool, true);
+      detailClose.current?.();
+    },
+    [setDockLayer],
+  );
+  const closeToolPanel = useCallback(
+    (tool: 'changes' | 'trajectory') => {
+      if (dockLayers.length === 1) detailsPanel.current?.collapse();
+      setDockLayer(tool, false);
+      if (dockLayers.length > 1 && canShowDetails && detailsPanel.current?.isCollapsed())
+        expandDetails();
+      focusControlAfterCommit(tool === 'changes' ? changesToggle : trajectoryToggle);
+    },
+    [focusControlAfterCommit, dockLayers.length, setDockLayer, canShowDetails, expandDetails],
   );
   useLayoutEffect(() => {
     if (!pendingTabsClose || (closingTabsVisible && detailsCollapsed !== true)) return;
@@ -944,7 +1049,7 @@ function SessionPageContent({
     }
     detailClose.current?.();
     changeTabsOpen(true);
-    const frame = requestAnimationFrame(prepareWideDock);
+    const frame = requestAnimationFrame(() => prepareWideDock());
     return () => cancelAnimationFrame(frame);
   }, [
     workspaceRequestId,
@@ -956,79 +1061,69 @@ function SessionPageContent({
     tabModel.restoreIssue,
     prepareWideDock,
   ]);
-  const activeChanges = tabModel.tabs.some(
-    (tab) => tab.id === tabModel.active && tab.kind === 'changes',
-  );
-  const hasChangesWorkspace = !!props.fileChangesContent;
+  const toolPanelVisible =
+    hasOpenTool &&
+    canShowDetails &&
+    detailsCollapsed !== true &&
+    !props.covered &&
+    !props.loading &&
+    !hostDetailsOpen;
   const onWorkspaceChangesVisibilityChange = props.onWorkspaceChangesVisibilityChange;
-  const workspaceChangesVisible =
-    activeChanges && tabsVisible && tabReaders.current.ready && !props.covered && !hostDetailsOpen;
+  const workspaceChangesVisible = changesDocked && toolPanelVisible;
+  const trajectoryVisible = trajectoryDocked && toolPanelVisible;
+  // Keep the lone browser slot sized through close and width-based hiding.
+  const dockPaneCount = Math.max(1, dockLayers.length);
+  useLayoutEffect(() => {
+    if (!dockArrangement) {
+      balancedDock.current = undefined;
+      return;
+    }
+    if (!dockOpen || balancedDock.current === dockArrangement) return;
+    const balance = () => {
+      const group = dockGroup.current;
+      if (!group) return false;
+      const current = group.getLayout();
+      const defaults = Object.entries(defaultDockLayout);
+      if (
+        Object.keys(current).length !== defaults.length ||
+        defaults.some(([id]) => current[id] === undefined)
+      )
+        return false;
+      const applied = group.setLayout(defaultDockLayout);
+      if (defaults.some(([id, size]) => Math.abs((applied[id] ?? Infinity) - size) > 0.01))
+        return false;
+      balancedDock.current = dockArrangement;
+      return true;
+    };
+    // Registration can still reflect the previous pane constraints during this commit.
+    if (balance()) return;
+    const frame = requestAnimationFrame(balance);
+    return () => cancelAnimationFrame(frame);
+  }, [defaultDockLayout, dockArrangement, dockOpen]);
   useLayoutEffect(() => {
     onWorkspaceChangesVisibilityChange?.(workspaceChangesVisible);
     return () => onWorkspaceChangesVisibilityChange?.(false);
   }, [onWorkspaceChangesVisibilityChange, workspaceChangesVisible]);
-  useEffect(() => {
-    if (
-      !hasChangesWorkspace ||
-      !activeChanges ||
-      !tabsOpen ||
-      detailsCollapsed === true ||
-      !tabsScopeKey ||
-      props.loading ||
-      props.covered ||
-      hostDetailsOpen ||
-      tabModel.restoring ||
-      tabModel.restoreIssue ||
-      dockWidth.current !== undefined ||
-      initialWideDockSized.current
-    )
-      return;
-    const frame = requestAnimationFrame(() => {
-      if (currentTabsScope.current === tabsScopeKey) prepareWideDock();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [
-    hasChangesWorkspace,
-    activeChanges,
-    tabsOpen,
-    detailsCollapsed,
-    tabsScopeKey,
-    props.loading,
-    props.covered,
-    hostDetailsOpen,
-    tabModel.restoring,
-    tabModel.restoreIssue,
-    prepareWideDock,
-  ]);
-  const trajectoryOpener = useRef(tabModel.openTrajectory);
-  trajectoryOpener.current = tabModel.openTrajectory;
+  useLayoutEffect(() => {
+    if (!wideTool || dockWidth.current !== undefined || initialWideDockSized.current) return;
+    // Establish the default tool width when opening a dock without a browser.
+    if (!prepareWideDock()) expandDetails();
+  }, [wideTool, prepareWideDock, expandDetails]);
   const handledTrajectoryRequest = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const request = props.trajectoryTabRequest;
-    if (
-      !hasTabs ||
-      !request ||
-      !props.renderTrajectory ||
-      props.loading ||
-      tabModel.restoring ||
-      tabModel.restoreIssue
-    )
-      return;
+    if (!request || !trajectoryAvailable || props.loading || props.covered) return;
     const key = JSON.stringify([tabsScopeKey, request.requestId]);
     if (handledTrajectoryRequest.current === key) return;
     handledTrajectoryRequest.current = key;
-    if (!trajectoryOpener.current()) return;
-    detailClose.current?.();
-    changeTabsOpen(true);
+    openToolPanel('trajectory');
   }, [
     props.trajectoryTabRequest,
-    props.renderTrajectory,
+    trajectoryAvailable,
     props.loading,
-    hasTabs,
+    props.covered,
     tabsScopeKey,
-    tabModel.restoring,
-    tabModel.restoreIssue,
-    changeTabsOpen,
+    openToolPanel,
   ]);
   const fileOpener = useRef(tabModel.openFile);
   fileOpener.current = tabModel.openFile;
@@ -1233,10 +1328,15 @@ function SessionPageContent({
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
+        props.covered ||
         document.querySelector('dialog[open]') ||
         document.querySelector('[role="dialog"]')
       )
         return;
+      if (!hostDetailsOpen && (activeDock === 'changes' || activeDock === 'trajectory')) {
+        closeToolPanel(activeDock);
+        return;
+      }
       if (rightSidebarOpen || tabsOpen) {
         detailClose.current?.();
         if (tabsOpen) changeTabsOpen(false);
@@ -1249,7 +1349,17 @@ function SessionPageContent({
     };
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
-  }, [tabsOpen, rightSidebarOpen, focusControlAfterCommit, collapseDetails, changeTabsOpen]);
+  }, [
+    activeDock,
+    props.covered,
+    hostDetailsOpen,
+    closeToolPanel,
+    tabsOpen,
+    rightSidebarOpen,
+    focusControlAfterCommit,
+    collapseDetails,
+    changeTabsOpen,
+  ]);
   const handleHeaderMouseDown = (event: React.MouseEvent<HTMLElement>) => {
     if (
       event.button !== 0 ||
@@ -1274,7 +1384,7 @@ function SessionPageContent({
       disabled={props.covered}
       onClick={() => setSidebarOpen(!sidebarOpen)}
     >
-      <SidebarToggleIcon side="left" expanded={sidebarOpen} />
+      <NavigationSidebarToggleIcon expanded={sidebarOpen} />
     </Button>
   );
   const sidebarPanel = (
@@ -1320,13 +1430,19 @@ function SessionPageContent({
       </aside>
     </div>
   );
-  const closeRightSidebar = (reason?: 'last-tab') => {
+  const closeBrowserPanel = (reason?: 'last-tab') => {
+    if (!tabsOpen) return;
+    changeTabsOpen(false, reason !== 'last-tab');
+    focusControlAfterCommit(tabsToggle);
+  };
+  const closeRightSidebar = () => {
     if (props.detailPanel) {
       collapseDetails();
       props.detailPanel.onClose();
+    } else if (activeDock === 'changes' || activeDock === 'trajectory') {
+      closeToolPanel(activeDock);
     } else if (tabsOpen) {
-      changeTabsOpen(false, reason !== 'last-tab');
-      focusControlAfterCommit(tabsToggle);
+      closeBrowserPanel();
     } else if (scheduledEditor && props.scheduledTasks) {
       closeScheduledEditor(scheduledEditor.generation);
     }
@@ -1523,7 +1639,11 @@ function SessionPageContent({
       onOpenChildSession={props.onOpenChildSession}
     />
   );
-  const tabsExpanded = tabsOpen && canShowDetails && !hostDetailsOpen && !props.covered;
+  const tabsExpanded = tabsDocked && canShowDetails && !hostDetailsOpen && !props.covered;
+  const tabToolsWidthHint = dockFits ? undefined : '拉宽窗口或收起左栏以显示右侧面板';
+  const changesCloseButton = (
+    <RightSidebarCloseButton label="关闭变更" onClose={() => closeToolPanel('changes')} />
+  );
   const sessionHeader = (
     // biome-ignore lint/a11y/noStaticElementInteractions: Desktop uses the header surface for native window dragging.
     <header
@@ -1568,32 +1688,71 @@ function SessionPageContent({
           <HugeiconsIcon icon={ListIcon} />
         </Button>
       )}
+      {changesAvailable && (
+        <Button
+          ref={changesToggle}
+          type="button"
+          className="ghost session-tool-toggle"
+          size="icon-sm"
+          aria-label="变更"
+          title={tabToolsWidthHint ?? '变更'}
+          aria-expanded={workspaceChangesVisible}
+          aria-controls="session-changes-panel"
+          disabled={props.loading}
+          onClick={() => {
+            if (changesDocked && !hostDetailsOpen) closeToolPanel('changes');
+            else openToolPanel('changes');
+          }}
+        >
+          <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
+        </Button>
+      )}
+      {trajectoryAvailable && (
+        <Button
+          ref={trajectoryToggle}
+          type="button"
+          className="ghost session-tool-toggle"
+          size="icon-sm"
+          aria-label="执行轨迹"
+          title={tabToolsWidthHint ?? '执行轨迹'}
+          aria-expanded={trajectoryDocked && toolPanelVisible}
+          aria-controls="session-trajectory-panel"
+          disabled={props.loading}
+          onClick={() => {
+            if (trajectoryDocked && !hostDetailsOpen) closeToolPanel('trajectory');
+            else openToolPanel('trajectory');
+          }}
+        >
+          <HugeiconsIcon icon={Flowchart01Icon} aria-hidden="true" />
+        </Button>
+      )}
       {hasTabs && (
         <Button
           ref={tabsToggle}
-          className="ghost session-tabs-toggle"
+          className="ghost session-tool-toggle session-tabs-toggle"
           aria-expanded={tabsExpanded}
           size="icon-sm"
-          aria-label="标签页"
+          aria-label="浏览面板"
           title={
             dockFits
               ? tabsExpanded
-                ? '收起标签栏'
-                : '展开标签栏'
-              : '拉宽窗口或收起左栏以显示标签页'
+                ? '收起浏览面板'
+                : '展开浏览面板'
+              : '拉宽窗口或收起左栏以显示浏览面板'
           }
           aria-controls="session-tabs"
           onClick={() => {
-            if (tabsOpen && dockFits && !hostDetailsOpen) {
-              closeRightSidebar();
+            if (tabsExpanded) {
+              closeBrowserPanel();
               return;
             }
-            if (tabModel.tabs.length === 0) tabModel.addBrowser();
+            if (tabModel.tabs.length === 0 && !tabModel.addBrowser())
+              pendingEmptyBrowser.current = { scope: tabsScopeKey };
             props.detailPanel?.onClose();
             changeTabsOpen(true);
           }}
         >
-          <SidebarToggleIcon side="right" expanded={tabsExpanded} />
+          <HugeiconsIcon icon={BrowserIcon} aria-hidden="true" />
         </Button>
       )}
     </header>
@@ -1866,17 +2025,21 @@ function SessionPageContent({
                   </main>
                   {typeof props.environmentInformation === 'function'
                     ? props.environmentInformation(
-                        hasTabs &&
-                          canShowDetails &&
+                        changesAvailable &&
                           !props.covered &&
-                          !detailsPending &&
+                          !props.loading &&
                           props.fileChangesContent
-                          ? () => {
-                              tabModel.openChanges();
-                              detailClose.current?.();
-                              changeTabsOpen(true);
-                            }
+                          ? () => openToolPanel('changes')
                           : undefined,
+                        environmentMode === 'docked' ? (
+                          <RightSidebarCloseButton
+                            label="关闭会话摘要"
+                            onClose={() => {
+                              setEnvironmentPreference('closed');
+                              focusControlAfterCommit(environmentToggle);
+                            }}
+                          />
+                        ) : undefined,
                       )
                     : props.environmentInformation}
                 </div>
@@ -1922,44 +2085,124 @@ function SessionPageContent({
                   inert={!rightSidebarOpen && !closingTabsVisible}
                 >
                   {hasTabs && (
-                    <SessionTabs
-                      key={tabsScopeKey}
-                      model={tabModel}
-                      workspace={
-                        props.workspaceTab
-                          ? {
-                              render: props.workspaceTab.render,
-                              onClose: props.workspaceTab.onClose,
-                            }
-                          : undefined
-                      }
-                      visible={
-                        tabsVisible &&
-                        tabReaders.current.ready &&
-                        !props.covered &&
-                        !hostDetailsOpen
-                      }
-                      retainSelectedFile={
-                        tabsOpen && tabReaders.current.ready && !props.covered && !hostDetailsOpen
-                      }
-                      present={tabsVisible && !props.covered && !props.detailPanel}
-                      renderBrowser={props.renderBrowser}
-                      renderChildSession={props.renderChildSession}
-                      renderFile={props.renderFile}
-                      renderTrajectory={props.renderTrajectory}
-                      onChildSessionChange={props.onChildSessionChange}
-                      changes={
-                        props.fileChangesContent ?? (
-                          <FileChanges
-                            messages={fileChanges ?? []}
-                            openFile={props.actions.openFile}
-                          />
-                        )
-                      }
-                      onClose={closeRightSidebar}
-                    />
+                    <ResizablePanelGroup
+                      orientation="vertical"
+                      className="session-dock-panels"
+                      data-session-dock={dockArrangement}
+                      defaultLayout={defaultDockLayout}
+                      groupRef={dockGroup}
+                      hidden={hostDetailsOpen || (!dockLayers.length && !closingTabsVisible)}
+                      disabled={!dockOpen || !!props.covered || !!props.loading}
+                    >
+                      {dockOrder.map((layer, index) => {
+                        const allocated =
+                          layer === 'trajectory'
+                            ? trajectoryDocked
+                            : layer !== 'tabs' || tabsDocked || !hasOpenTool;
+                        const content =
+                          layer === 'tabs' ? (
+                            <SessionTabs
+                              key={tabsScopeKey}
+                              model={tabModel}
+                              workspace={
+                                props.workspaceTab
+                                  ? {
+                                      render: props.workspaceTab.render,
+                                      onClose: props.workspaceTab.onClose,
+                                    }
+                                  : undefined
+                              }
+                              visible={
+                                tabsVisible &&
+                                tabReaders.current.ready &&
+                                !props.covered &&
+                                !hostDetailsOpen
+                              }
+                              retainSelectedFile={
+                                tabsDocked &&
+                                tabReaders.current.ready &&
+                                !props.covered &&
+                                !hostDetailsOpen
+                              }
+                              present={tabsPresented}
+                              renderBrowser={props.renderBrowser}
+                              renderChildSession={props.renderChildSession}
+                              renderFile={props.renderFile}
+                              onChildSessionChange={props.onChildSessionChange}
+                              onClose={closeBrowserPanel}
+                            />
+                          ) : layer === 'trajectory' ? (
+                            <aside
+                              id="session-trajectory-panel"
+                              className="right-sidebar"
+                              aria-label="执行轨迹面板"
+                              hidden={!trajectoryVisible}
+                            >
+                              {props.renderTrajectory?.({
+                                visible: trajectoryVisible,
+                                closeButton: (
+                                  <RightSidebarCloseButton
+                                    label="关闭执行轨迹"
+                                    onClose={() => closeToolPanel('trajectory')}
+                                  />
+                                ),
+                              })}
+                            </aside>
+                          ) : toolPanelVisible ? (
+                            <aside
+                              id="session-changes-panel"
+                              className="right-sidebar"
+                              aria-label="变更"
+                            >
+                              {typeof props.fileChangesContent !== 'function' && (
+                                <header className="right-sidebar-heading session-dock-heading">
+                                  <SessionDockTitle kind="changes" />
+                                  {changesCloseButton}
+                                </header>
+                              )}
+                              <div className="session-changes-content">
+                                {typeof props.fileChangesContent === 'function'
+                                  ? props.fileChangesContent(changesCloseButton)
+                                  : (props.fileChangesContent ?? (
+                                      <FileChanges
+                                        messages={fileChanges ?? []}
+                                        openFile={props.actions.openFile}
+                                      />
+                                    ))}
+                              </div>
+                            </aside>
+                          ) : null;
+                        return (
+                          <Fragment key={layer}>
+                            {index > 0 && allocated && dockPaneCount > 1 && (
+                              <ResizableHandle
+                                aria-label={
+                                  layer === 'tabs'
+                                    ? '调整浏览面板高度'
+                                    : layer === 'changes'
+                                      ? '调整变更面板高度'
+                                      : '调整执行轨迹面板高度'
+                                }
+                                disableDoubleClick
+                              />
+                            )}
+                            <ResizablePanel
+                              id={`session-dock-${layer}`}
+                              defaultSize={`${defaultDockLayout[`session-dock-${layer}`]}%`}
+                              minSize={allocated ? '18%' : '0%'}
+                              maxSize={allocated ? '100%' : '0%'}
+                              disabled={!allocated}
+                              style={{ overflow: 'hidden' }}
+                            >
+                              {content}
+                            </ResizablePanel>
+                          </Fragment>
+                        );
+                      })}
+                    </ResizablePanelGroup>
                   )}
-                  {rightSidebarPanel ?? retainedRightSidebarPanel.current}
+                  {rightSidebarPanel ??
+                    (!dockOpen && !closingTabsVisible && retainedRightSidebarPanel.current)}
                 </div>
               </ResizablePanel>
             </ResizablePanelGroup>

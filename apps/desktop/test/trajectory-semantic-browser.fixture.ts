@@ -27,6 +27,12 @@ export async function verifySemanticTrajectory(input: {
   const row = (id: string) => page.locator(`[data-trajectory-row="${id}"]`);
   const select = (id: string) => row(id).locator('.trajectory-node-select');
   const detail = page.getByRole('region', { name: '选中节点详情', exact: true });
+  const requestDetail = page.getByRole('region', { name: '模型请求详情', exact: true });
+  const openRequest = (id: string) => page.locator(`[data-request-owner="${id}"]`).click();
+  const openRequestSystem = async (id: string) => {
+    await openRequest(id);
+    await requestDetail.getByRole('button', { name: '查看该次请求的系统提示词' }).click();
+  };
   const close = async () => {
     if (await detail.isVisible()) {
       assert.equal(await detail.getByRole('tab', { name: '原始内容', exact: true }).count(), 0);
@@ -140,7 +146,7 @@ export async function verifySemanticTrajectory(input: {
   }
   assert.ok(
     (await page.locator('[data-trajectory-row]').allInnerTexts()).every(
-      (text) => !text.includes('Agent loop') && !text.includes('决策步骤'),
+      (text) => !text.includes('Turn ') && !text.includes('决策步骤'),
     ),
   );
   const oldFacts = await page.evaluate(() =>
@@ -172,17 +178,18 @@ export async function verifySemanticTrajectory(input: {
   assert.equal(await row('execution:semantic-loop-one').count(), 0);
   assert.equal(await row('execution:semantic-loop-two').count(), 0);
   assert.equal(await page.locator('.trajectory-run-band').count(), 1);
-  await row('run:semantic-two-loop-run').getByText('Agent loop 1', { exact: true }).waitFor();
+  await row('run:semantic-two-loop-run').getByText('Turn 1', { exact: true }).waitFor();
   const stageIds = [
     'message:semantic-loop-user',
-    'execution:semantic-loop-one:part:system',
     'execution:semantic-loop-one:part:thinking',
     'execution:semantic-loop-read',
     'execution:semantic-loop-one:part:reply',
-    'execution:semantic-loop-two:part:system',
     'execution:semantic-loop-two:part:thinking',
     'message:semantic-loop-reply',
   ];
+  const system = row('execution:semantic-loop-one:part:system');
+  assert.equal(await system.getAttribute('data-trajectory-parent'), 'session');
+  assert.equal(await row('execution:semantic-loop-two:part:system').count(), 0);
   const phaseDepth = await row(stageIds[0]!).getAttribute('data-depth');
   for (const id of stageIds) {
     assert.equal(await row(id).getAttribute('data-trajectory-parent'), 'run:semantic-two-loop-run');
@@ -196,17 +203,10 @@ export async function verifySemanticTrajectory(input: {
   );
   assert.equal(await page.locator('[data-trajectory-row$=":part:input"]').count(), 0);
   assert.equal(await row('execution:semantic-loop-two:part:reply').count(), 0);
-  await row('execution:semantic-loop-one:part:thinking')
-    .getByText('第一轮公开思考：先读取认证配置，核对恢复是否启用。', { exact: true })
-    .waitFor();
-  await row('execution:semantic-loop-two:part:thinking')
-    .getByText('第二轮公开思考：读取结果确认恢复已启用，需要等待恢复结束再判断权限。', {
-      exact: true,
-    })
-    .waitFor();
-  await select('execution:semantic-loop-two:part:thinking').click();
-  await detail.getByRole('tab', { name: '请求信息', exact: true }).click();
-  await detail.getByText('gpt-6-luna', { exact: true }).waitFor();
+  await row('execution:semantic-loop-one:part:thinking').waitFor();
+  await row('execution:semantic-loop-two:part:thinking').waitFor();
+  await openRequest('execution:semantic-loop-two');
+  await requestDetail.getByText('gpt-6-luna', { exact: true }).waitFor();
   const savedInput = await page.evaluate(() => {
     const fixture = (
       window as unknown as {
@@ -256,7 +256,7 @@ export async function verifySemanticTrajectory(input: {
         message.toolCallId === 'semantic-loop-read-call',
     ),
   );
-  await close();
+  await requestDetail.getByRole('button', { name: '关闭请求详情' }).click();
   await select('message:semantic-loop-reply').click();
   assert.deepEqual(await detail.getByRole('tab').allTextContents(), ['内容']);
   await detail.getByRole('tab', { name: '内容', exact: true }).click();
@@ -277,8 +277,8 @@ export async function verifySemanticTrajectory(input: {
   };
   await openTrajectory(page, '?semantic=1&twoRuns=1');
   assert.equal(await page.locator('.trajectory-run-band').count(), 2);
-  await row('run:semantic-two-loop-run').getByText('Agent loop 1', { exact: true }).waitFor();
-  await row('run:semantic-followup-run').getByText('Agent loop 2', { exact: true }).waitFor();
+  await row('run:semantic-two-loop-run').getByText('Turn 1', { exact: true }).waitFor();
+  await row('run:semantic-followup-run').getByText('Turn 2', { exact: true }).waitFor();
   await row('execution:semantic-followup-model:part:thinking').waitFor();
   assert.equal(
     await row('execution:semantic-followup-model:part:thinking').getAttribute(
@@ -297,12 +297,8 @@ export async function verifySemanticTrajectory(input: {
       window as unknown as { trajectoryFixture: { holdMaterials(): void } }
     ).trajectoryFixture.holdMaterials(),
   );
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
-  await page
-    .getByRole('region', { name: '工具', exact: true })
-    .getByRole('button', { name: '执行轨迹', exact: true })
-    .click();
-  await row('execution:semantic-loop-two:part:system').waitFor();
+  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
+  await system.waitFor();
   await page.evaluate(() => document.fonts.ready);
   const contextStageGeometry = () =>
     page.locator('[data-trajectory-row]').evaluateAll((elements) =>
@@ -318,25 +314,14 @@ export async function verifySemanticTrajectory(input: {
       window as unknown as { trajectoryFixture: { releaseMaterials(): void } }
     ).trajectoryFixture.releaseMaterials(),
   );
-  await row('execution:semantic-loop-one:part:thinking')
-    .getByText('第一轮公开思考：先读取认证配置，核对恢复是否启用。', { exact: true })
-    .waitFor();
-  await row('execution:semantic-loop-two:part:thinking')
-    .getByText('第二轮公开思考：读取结果确认恢复已启用，需要等待恢复结束再判断权限。', {
-      exact: true,
-    })
-    .waitFor();
-  await page.waitForFunction(() =>
-    document
-      .querySelector('[data-trajectory-row="execution:semantic-loop-two:part:system"]')
-      ?.textContent?.includes('沿用系统准备'),
-  );
-  assert.equal(await row('execution:semantic-loop-one:part:system').count(), 1);
-  assert.equal(await row('execution:semantic-loop-two:part:system').count(), 1);
+  await row('execution:semantic-loop-one:part:thinking').waitFor();
+  await row('execution:semantic-loop-two:part:thinking').waitFor();
+  await system.getByText('系统提示词', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-trajectory-row$=":part:system"]').count(), 1);
   assert.deepEqual(
     await contextStageGeometry(),
     contextBefore,
-    'admitting equal saved preparations changes the compact label without moving or hiding stages',
+    'the static list keeps the session system stage in place',
   );
   await page.screenshot({ path: path.join(artifact, 'semantic-repeated-context.png') });
   const repeatedInputs = await page.evaluate(() => {
@@ -363,7 +348,7 @@ export async function verifySemanticTrajectory(input: {
   assert.deepEqual(systems(firstRequest!), systems(secondRequest!));
   assert.deepEqual(firstRequest!.tools, secondRequest!.tools);
   assert.notDeepEqual(firstRequest!.messages, secondRequest!.messages);
-  await select('execution:semantic-loop-two:part:system').click();
+  await openRequestSystem('execution:semantic-loop-two');
   await detail
     .getByText('准确的系统指令：第一轮准确系统请求。保持权限校验并记录验证结论。', {
       exact: true,
@@ -385,24 +370,14 @@ export async function verifySemanticTrajectory(input: {
     actualRequests: 2,
     identicalSavedSystemAndToolDefinitions: true,
     distinctConversationHistoryRetained: true,
-    repeatedSystemStageCompactedWithoutRemovingItsOriginalSnapshot: true,
+    repeatedSystemStageKeepsItsOriginalSnapshot: true,
     sourceFactsUnchanged: true,
     materialAdmissionKeepsStagePositions: true,
   };
   await openTrajectory(page, '?semantic=1&redundancy=1&changedTools=1');
-  await page.waitForFunction(() =>
-    document
-      .querySelector('[data-trajectory-row="execution:semantic-loop-two:part:system"]')
-      ?.textContent?.includes('系统准备已更新'),
-  );
-  assert.equal(
-    await row('execution:semantic-loop-two:part:system')
-      .getByText(/沿用系统准备/)
-      .count(),
-    0,
-  );
+  await system.getByText('系统提示词', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(artifact, 'semantic-updated-tools.png') });
-  await select('execution:semantic-loop-two:part:system').click();
+  await openRequestSystem('execution:semantic-loop-two');
   await detail.getByRole('tab', { name: '工具', exact: true }).click();
   await detail.locator('details.trajectory-request-tool > summary').click();
   await detail.getByLabel('原公开 JSON', { exact: true }).waitFor();
@@ -417,7 +392,7 @@ export async function verifySemanticTrajectory(input: {
   verification.semanticChangedToolContext = {
     identicalSystem: true,
     changedPublicToolSchema: true,
-    showsUpdatedPreparation: true,
+    staticPreparationLabel: true,
     exactSecondRequestSchema: true,
   };
   await openTrajectory(page, '?semantic=1&legacyLoop=1');
@@ -433,7 +408,8 @@ export async function verifySemanticTrajectory(input: {
   };
   for (const [kind, content] of Object.entries(legacyParts)) {
     const part = row(`execution:semantic-legacy-model:part:${kind}`);
-    await part.getByText(content, { exact: true }).waitFor();
+    await part.waitFor();
+    assert.equal(await part.getByText(content, { exact: true }).count(), 0);
     await part.locator('.trajectory-node-select').click();
     await detail.getByText(content, { exact: true }).waitFor();
     assert.deepEqual(
@@ -574,7 +550,6 @@ export async function verifySemanticTrajectory(input: {
   await bounds(page, 'semantic-initial');
   const topStageIds = [
     'message:semantic-user',
-    'execution:semantic-model:part:system',
     'execution:semantic-model:part:thinking',
     'execution:semantic-read',
     'execution:semantic-edit',
@@ -626,19 +601,7 @@ export async function verifySemanticTrajectory(input: {
       .filter((request) => request.method === 'trajectory.evidence.open')
       .map((request) => request.request.evidenceId),
   );
-  assert.ok(
-    initialReads.length <= 8,
-    'at most four visible loops may read their saved input and output',
-  );
-  assert.ok(
-    initialReads.every(
-      (id) =>
-        id?.startsWith('semantic-input-') ||
-        id?.startsWith('semantic-output-') ||
-        id?.startsWith('semantic-child-model-'),
-    ),
-    'opening a log may read only exact visible-loop input/output, never tool or polling bodies',
-  );
+  assert.deepEqual(initialReads, [], 'opening the list does not open evidence');
   const assertRunCountsAbsent = async () => {
     assert.equal(
       await page.locator('.trajectory-run-count').count(),
@@ -662,7 +625,8 @@ export async function verifySemanticTrajectory(input: {
     'only the active filter reports a match count, once',
   );
   await assertRunCountsAbsent();
-  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+  await page.getByRole('button', { name: '筛选轨迹', exact: true }).click();
+  await page.getByRole('menuitem', { name: '清除筛选', exact: true }).click();
   await row('execution:semantic-model:part:thinking').waitFor();
   await assertRunCountsAbsent();
 
@@ -764,10 +728,7 @@ export async function verifySemanticTrajectory(input: {
   await detail.getByText('相关读取与观察 · 5 次', { exact: true }).click();
   assert.equal(await detail.getByRole('button', { name: /^读取输出 ·/ }).count(), 3);
   assert.equal(await detail.getByRole('button', { name: /^等待结果 ·/ }).count(), 2);
-  assert.equal(
-    await detail.getByText('本次等待超时；不表示目标任务结束。', { exact: true }).count(),
-    2,
-  );
+  assert.equal(await detail.getByText('本次等待超时。', { exact: true }).count(), 2);
   await detail.getByRole('tab', { name: '参数', exact: true }).click();
   await page.waitForFunction(() =>
     document
@@ -885,13 +846,10 @@ export async function verifySemanticTrajectory(input: {
       await setFlag(label, value[index]!);
     assert.deepEqual(await flags(), value.map(String));
     await assertRunCountsAbsent();
-    assert.equal(await row('message:semantic-user').count(), 1);
+    assert.equal(await row('message:semantic-user').count(), value[0] ? 1 : 0);
     assert.equal((await page.locator('.trajectory-run-band').count()) > 0, true);
     assert.equal(await row('execution:semantic-model:part:thinking').count(), value[0] ? 1 : 0);
-    assert.equal(
-      await row('execution:semantic-model:part:system').count(),
-      value[0] && value[1] ? 1 : 0,
-    );
+    assert.equal(await row('execution:semantic-model:part:system').count(), 1);
     assert.equal(await row('execution:semantic-shell-launch').count(), value[0] ? 1 : 0);
     if (value[0] && value[2])
       await page
@@ -946,7 +904,6 @@ export async function verifySemanticTrajectory(input: {
   );
   const childIds = [
     'message:semantic-child-user',
-    'execution:semantic-child-model:part:system',
     'execution:semantic-child-model:part:thinking',
     'execution:semantic-child-read',
     'message:semantic-child-reply',
@@ -1247,8 +1204,9 @@ export async function verifySemanticTrajectory(input: {
       ?.textContent?.includes('src/auth/guard.ts'),
   );
   await row('execution:semantic-spawn').locator('.trajectory-node-collapse').click();
-  await detail.getByText('此记录当前被折叠，详情仍保留原选择。', { exact: true }).waitFor();
   assert.equal(await childTool.count(), 0);
+  assert.equal(await detail.getByText(/此记录当前被折叠/u).count(), 0);
+  await detail.getByLabel('原公开 JSON', { exact: true }).waitFor();
   await page.evaluate(() => {
     const state = window as unknown as {
       semanticChildSamples: string[];

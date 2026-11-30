@@ -89,6 +89,7 @@ async function fixture(
   initial: NativeBrowserState = loaded(),
   panels: boolean | 'windows' | 'windows-shell' = false,
   nativeFrame = false,
+  history?: readonly string[],
 ) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
@@ -215,6 +216,7 @@ async function fixture(
     for (const listener of listeners) listener(next);
   };
   const host = {
+    browserHistory: history && (async () => history),
     async browserRequest(input: NativeBrowserRequest) {
       requests.push(input);
       if (requestHook) return requestHook(input);
@@ -282,7 +284,6 @@ async function fixture(
   let props: ComponentProps<typeof NativeBrowserPane> = {
     id: state.id,
     visible: true,
-    tools: <p>Start tools</p>,
     onTitleChange() {},
     scope,
   };
@@ -393,7 +394,6 @@ async function fixture(
                 visible={active === id}
                 scope={scope}
                 initialHint={loaded(id, `${id}-document`)}
-                tools={null}
                 onTitleChange={() => {}}
               />
             ))}
@@ -466,10 +466,14 @@ test('the same Root toolbar owns empty, navigation loading, drawable content and
     canGoBack: false,
   });
   try {
-    await f.show();
+    await f.show({ newTabFiles: <section aria-label="文件">会话报告.docx</section> });
     const input = f.address(),
-      toolbar = document.querySelector('form');
-    expect(document.body.textContent).toContain('Start tools');
+      toolbar = document.querySelector('form'),
+      viewport = document.querySelector('.native-browser-viewport');
+    expect(toolbar?.closest('[data-new-tab]')).not.toBeNull();
+    expect(toolbar?.querySelector('[aria-label="后退"]')).toBeNull();
+    expect(document.querySelector('[aria-label="文件"]')?.textContent).toBe('会话报告.docx');
+    expect(document.querySelector('.native-browser-start')).toBeNull();
     expect(f.layouts).toHaveLength(0);
     await f.edit('https://example.test/first');
     await f.flush(() =>
@@ -480,6 +484,10 @@ test('the same Root toolbar owns empty, navigation loading, drawable content and
     ]);
     expect(f.address()).toBe(input);
     expect(document.querySelector('form')).toBe(toolbar);
+    expect(document.querySelector('.native-browser-viewport')).toBe(viewport);
+    expect(toolbar?.closest('[data-new-tab]')).toBeNull();
+    expect(toolbar?.querySelector('[aria-label="后退"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="文件"]')).toBeNull();
     expect(document.querySelector('[aria-label="网页加载中"]')).not.toBeNull();
     expect(f.layouts.at(-1)).toMatchObject({
       id: 'page',
@@ -505,15 +513,69 @@ test('the same Root toolbar owns empty, navigation loading, drawable content and
   }
 });
 
+test('address history filters with input focus and submits only the selected suggestion', async () => {
+  const f = await fixture(loaded(), false, false, [
+    '最近会话',
+    'https://example.test/manual',
+    '最新文档',
+  ]);
+  const list = () => document.querySelector('[role="listbox"]');
+  const key = (value: string, isComposing = false) =>
+    f.flush(() => {
+      f.address().dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', {
+          key: value,
+          isComposing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  try {
+    await f.show();
+    const address = f.address();
+    const viewport = document.querySelector('.native-browser-viewport');
+    await f.flush(() => address.focus());
+    expect(address.getAttribute('role')).toBe('combobox');
+    expect(address.getAttribute('aria-expanded')).toBe('true');
+    expect(list()?.querySelectorAll('button')).toHaveLength(3);
+    await f.edit('最近');
+    expect(list()?.textContent).toBe('最近会话');
+    await key('ArrowDown');
+    expect(document.activeElement).toBe(address);
+    const highlighted = address.getAttribute('aria-activedescendant');
+    expect(highlighted && document.getElementById(highlighted)?.textContent).toBe('最近会话');
+    await key('Enter', true);
+    expect(f.requests.filter(({ action }) => action === 'navigate')).toHaveLength(0);
+    await key('Escape');
+    expect(list()).toBeNull();
+    expect(address.value).toBe('最近');
+    await key('ArrowDown');
+    await f.flush(() =>
+      document
+        .querySelector('form')!
+        .dispatchEvent(new f.dom.window.Event('submit', { bubbles: true, cancelable: true })),
+    );
+    expect(f.requests.filter(({ action }) => action === 'navigate')).toEqual([
+      { action: 'navigate', id: 'page', input: '最近会话' },
+    ]);
+    expect(list()).toBeNull();
+    expect(f.address()).toBe(address);
+    expect(document.querySelector('.native-browser-viewport')).toBe(viewport);
+  } finally {
+    await f.close();
+  }
+});
+
 test('a managed first navigation owns the visible pane before its URL commits', async () => {
   const f = await fixture({ ...loaded(), url: '', display: undefined, canGoBack: false });
   try {
     await f.show();
     expect(f.layouts).toHaveLength(0);
-    expect(document.body.textContent).toContain('Start tools');
+    expect(document.querySelector('.native-browser-start')).toBeNull();
     await f.update({ loading: true, pageToken: 'blank-tab-loading' });
     expect(f.layouts).toHaveLength(0);
-    expect(document.body.textContent).toContain('Start tools');
+    expect(document.querySelector('.native-browser-start')).toBeNull();
 
     await f.update({
       loading: true,
@@ -532,7 +594,6 @@ test('a managed first navigation owns the visible pane before its URL commits', 
       bounds: { x: 600, width: 400 },
     });
     expect(document.querySelector('[aria-label="网页加载中"]')).not.toBeNull();
-    expect(document.body.textContent).not.toContain('Start tools');
 
     await f.show({ visible: false });
     expect(f.withdrawals.at(-1)).toMatchObject({ id: 'page', bounds: null });

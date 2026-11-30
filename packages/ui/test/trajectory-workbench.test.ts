@@ -209,6 +209,78 @@ test('duration records only same-clock observed intervals, including a finite on
   ).toBe(true);
 });
 
+test('a long gap between turns becomes a break on the same time axis', () => {
+  const late = 109_708_352;
+  const events = [
+    fact(1, { kind: 'run', runId: 'first', occurredAt: 0 }),
+    fact(2, { runId: 'first', executionId: 'first-call', occurredAt: 100 }),
+    fact(3, { runId: 'first', executionId: 'first-call', phase: 'completed', occurredAt: 95_020 }),
+    fact(4, { kind: 'run', runId: 'latest', occurredAt: late - 100 }),
+    fact(5, { runId: 'latest', executionId: 'latest-call', occurredAt: late }),
+    fact(6, {
+      runId: 'latest',
+      executionId: 'latest-call',
+      phase: 'completed',
+      occurredAt: late + 4_953,
+    }),
+  ];
+  const result = workbench(events);
+  expect(
+    result.timelineDomains.map(({ startAt, endAt, gaps, rows }) => ({
+      startAt,
+      endAt,
+      gaps,
+      ids: rows.map((row) => row.id),
+    })),
+  ).toEqual([
+    {
+      startAt: 100,
+      endAt: late + 4_953,
+      gaps: [{ startAt: 95_020, endAt: late }],
+      ids: ['execution:first-call', 'execution:latest-call'],
+    },
+  ]);
+  expect(result.byId.get('execution:latest-call')?.interval.durationMs).toBe(4_953);
+  const filtered = workbench(events, {
+    runKeys: [result.byId.get('execution:latest-call')!.runKey!],
+  });
+  expect(filtered.timelineDomains).toHaveLength(1);
+  expect(filtered.timelineDomains[0]).toMatchObject({ startAt: late, endAt: late + 4_953 });
+  expect(filtered.timelineDomains[0]?.gaps).toEqual([]);
+});
+
+test('a known run or an actual observed interval can span a long gap without splitting', () => {
+  const late = 30 * 3_600_000;
+  const bounded = [
+    fact(1, { runId: 'first', executionId: 'long-job', kind: 'job', occurredAt: 0 }),
+    fact(2, { runId: 'latest', executionId: 'latest-call', occurredAt: late }),
+    fact(3, {
+      runId: 'latest',
+      executionId: 'latest-call',
+      phase: 'completed',
+      occurredAt: late + 500,
+    }),
+    fact(4, {
+      runId: 'first',
+      executionId: 'long-job',
+      kind: 'job',
+      phase: 'completed',
+      occurredAt: late + 1000,
+    }),
+  ];
+  const crossing = workbench(bounded);
+  expect(crossing.timelineDomains).toHaveLength(1);
+  expect(crossing.timelineDomains[0]?.gaps).toEqual([]);
+  expect(crossing.timelineDomains[0]?.endAt).toBe(late + 1000);
+  expect(crossing.byId.get('execution:long-job')?.interval.durationMs).toBe(late + 1000);
+  const sameRun = workbench([
+    ...bounded.slice(0, 3).map((event) => ({ ...event, runId: 'first' })),
+  ]);
+  expect(sameRun.timelineDomains).toHaveLength(1);
+  expect(sameRun.timelineDomains[0]?.gaps).toEqual([]);
+  expect(sameRun.timelineDomains[0]?.endAt).toBe(late + 500);
+});
+
 test('four filters and metadata search are AND, multiselect is OR, and explicit empty sets never relax', () => {
   const events = [
     fact(1, { executionId: 'a', runId: 'a', occurredAt: 0 }),

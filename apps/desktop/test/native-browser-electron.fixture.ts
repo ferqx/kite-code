@@ -11,6 +11,7 @@ import {
   type WebContentsView,
   type WebFrameMain,
 } from 'electron';
+import { nativeBrowserHistory } from '../electron/browser-history';
 import { desktopContentSecurityPolicy } from '../electron/development';
 import { registerNativeExternalLinks } from '../electron/external-links';
 import { registerNativeBrowserIpc } from '../electron/native-browser';
@@ -155,7 +156,12 @@ void app.whenReady().then(async () => {
   });
   // The renderer supplies explicit Root-local draft owners. No Core selection
   // or Agent page/control authority is fabricated for this manual fixture.
-  registerNativeBrowserIpc({ ipcMain, window, rendererUrl: `${origin}/` });
+  registerNativeBrowserIpc({
+    ipcMain,
+    window,
+    rendererUrl: `${origin}/`,
+    addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
+  });
   registerNativeExternalLinks(window, `${origin}/`);
   const externalUrls: string[] = [];
   const openExternal = shell.openExternal.bind(shell);

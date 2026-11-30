@@ -942,7 +942,8 @@ export function useNativeEnvironment({
           visibleChild.executionId ?? visibleChild.facts?.item.execution.id,
         );
     },
-    card: (overview?: ReactNode) =>
+    hasCard: !!(scope || previewKey),
+    card: (overview?: ReactNode, closeButton?: ReactNode) =>
       scope || previewKey ? (
         <>
           <BackgroundExecutions
@@ -968,6 +969,7 @@ export function useNativeEnvironment({
             }
             references={references}
             overview={overview}
+            closeButton={closeButton}
             plan={plan}
             currentOnly
             stale={stale}

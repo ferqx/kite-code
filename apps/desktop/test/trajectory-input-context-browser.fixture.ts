@@ -22,11 +22,7 @@ export async function verifyTrajectoryInputContext(input: {
         window as unknown as { trajectoryFixture: { holdMaterials(): void } }
       ).trajectoryFixture.holdMaterials(),
     );
-    await page.getByRole('button', { name: '标签页', exact: true }).click();
-    await page
-      .getByRole('region', { name: '工具', exact: true })
-      .getByRole('button', { name: '执行轨迹', exact: true })
-      .click();
+    await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
     const row = page.locator(
       '[data-trajectory-row="execution:semantic-input-context-model:part:input"]',
     );

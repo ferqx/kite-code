@@ -11,6 +11,8 @@ export type {
 export { projectNativeBrowserBounds, projectNativeBrowserLayout } from './native-content-geometry';
 export const nativeBrowserChannel = 'kite:native:browser';
 export const nativeBrowserEventChannel = 'kite:native:browser-state';
+export const nativeBrowserHistoryChannel = 'kite:native:browser-history';
+export const nativeBrowserHistoryLimit = 50;
 export const nativeBrowserLayoutChannel = 'kite:native:browser-layout';
 export const nativeBrowserPresentationChannel = 'kite:native:browser-presentation';
 
@@ -183,6 +185,7 @@ export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenu
 
 export interface NativeBrowserBridge {
   browserRequest(request: NativeBrowserRequest): Promise<NativeBrowserState | null>;
+  browserHistory?(): Promise<readonly string[]>;
   /** Immediate withdrawal, before a DOM overlay paints above the page's area. */
   presentBrowserLayout?(
     request: Extract<NativeBrowserRequest, { action: 'present' }>,
@@ -234,6 +237,18 @@ export function browserAddress(input: string): string {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !url.hostname)
     throw Error('unsupported_browser_protocol');
   return url.href;
+}
+
+export function isNativeBrowserHistory(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= nativeBrowserHistoryLimit &&
+    new Set(value).size === value.length &&
+    value.every(
+      (entry) =>
+        typeof entry === 'string' && !!entry && entry === entry.trim() && entry.length <= 2048,
+    )
+  );
 }
 
 function record(value: unknown): Record<string, unknown> {

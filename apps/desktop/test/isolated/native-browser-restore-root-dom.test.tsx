@@ -231,7 +231,7 @@ test('real NativeDesktop keeps manual draft pages separate and restores the same
     expect(draft).toMatch(/^[a-f0-9]{32}$/);
     expect(draft).not.toBe('ffeeddccbbaa99887766554433221100');
     await flush(() =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="标签页"]')!.click(),
+      host.querySelector<HTMLButtonElement>('button[aria-label="浏览面板"]')!.click(),
     );
     await until(() => !!host.querySelector('.native-browser-address'));
     await flush(() => {
@@ -454,17 +454,21 @@ test('real NativeDesktop never restores A into the immediately presented B tree 
       expect(host.querySelector('.native-browser-page')).toBe(originalPage);
       expect(host.querySelector('.native-browser-viewport')).toBe(originalViewport);
     }
-    if (host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded') !== 'true')
-      await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    if (host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded') !== 'true')
+      await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     withholdSelection = true;
     await flush(() => control.refresh(true));
-    expect(host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     expect(host.querySelector('.native-browser-page')).toBe(originalPage);
     expect(tabTitle('RETAINED PAGE A')).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('[aria-label="新建标签页"]')?.disabled).toBe(true);
     withholdSelection = false;
     await flush(() => control.refresh(false));
-    expect(host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     expect(host.querySelector('.native-browser-page')).toBe(originalPage);
     expect(events.filter((value) => value.startsWith('restore:'))).toHaveLength(
       settledRestores + 1,
@@ -692,8 +696,10 @@ test('a fresh Root rebuilds the selected conversation and retained page from the
   try {
     await flush(() => root.render(<NativeDesktop />));
     await until(restored);
-    await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
-    expect(host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded')).toBe('true');
+    await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
+    expect(host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     const oldGeneration = generation;
     const before = events.length;
     await act(() => root.unmount());
@@ -702,7 +708,7 @@ test('a fresh Root rebuilds the selected conversation and retained page from the
     await flush(() => root.render(<NativeDesktop />));
     await until(restored);
     await until(
-      () => host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded') === 'true',
+      () => host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded') === 'true',
     );
     expect(generation).toBeGreaterThan(oldGeneration);
     const tail = events.slice(before);

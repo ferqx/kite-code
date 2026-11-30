@@ -224,7 +224,7 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
     await openControlMenu();
     expect(button('暂停并接管')).toBeUndefined();
     await flush(() => resolveMenu(null));
-    expect(host.querySelectorAll('[aria-label="右侧栏标签页"]')).toHaveLength(1);
+    expect(host.querySelectorAll('[aria-label="浏览面板标签页"]')).toHaveLength(1);
     expect([...host.querySelectorAll('[role="tab"]')].map((row) => row.textContent)).toContain(
       'Example page',
     );
@@ -291,7 +291,7 @@ test('Native reveals the ordinary retained page for an owned browser Job and ann
     await openControlMenu();
     await flush(() => resolveMenu(null));
     await flush(() =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="标签页"]')!.click(),
+      host.querySelector<HTMLButtonElement>('button[aria-label="浏览面板"]')!.click(),
     );
     await until(() => host.querySelector('#session-tabs')?.getAttribute('aria-hidden') === 'true');
     await flush(() => control.publish(), 380);

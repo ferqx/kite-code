@@ -8,7 +8,7 @@ import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/nat
 import { NativeFileChanges, NativeOutputFile } from '../../src/native-file-changes';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-test('retained FileChanges mounts only through the selected changes tab, reads all metadata pages and lazy saved bodies, and routes the selected editor by observation ID', async () => {
+test('retained FileChanges mounts only in the visible changes panel, reads all metadata pages and lazy saved bodies, and routes the selected editor by observation ID', async () => {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',
     pretendToBeVisual: true,
@@ -153,7 +153,7 @@ test('retained FileChanges mounts only through the selected changes tab, reads a
     });
     expect(requests).toHaveLength(0);
     await act(async () => {
-      button('标签页').click();
+      button('浏览面板').click();
     });
     expect(requests).toHaveLength(0);
     await act(async () => {
@@ -229,18 +229,20 @@ test('retained FileChanges mounts only through the selected changes tab, reads a
     await act(async () => {
       button('会话工具').click();
     });
-    expect(button('标签页').getAttribute('aria-expanded')).toBe('false');
-    expect(dom.window.document.querySelector('.session-tab-changes')).toBeNull();
+    expect(button('浏览面板').getAttribute('aria-expanded')).toBe('false');
+    expect(dom.window.document.querySelector('#session-changes-panel')).toBeNull();
     await act(async () => {
-      button('标签页').click();
+      button('浏览面板').click();
     });
-    expect(button('标签页').getAttribute('aria-expanded')).toBe('true');
+    expect(button('浏览面板').getAttribute('aria-expanded')).toBe('true');
     await act(async () => {
       dom.window.dispatchEvent(
         new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
       );
     });
-    expect(dom.window.document.querySelector('.session-tab-changes')).toBeNull();
+    expect(Boolean(dom.window.document.querySelector('#session-changes-panel'))).toBe(true);
+    await act(async () => button('变更').click());
+    expect(dom.window.document.querySelector('#session-changes-panel')).toBeNull();
     expect(requests.some((request) => request.method === 'fileChanges.close')).toBe(true);
     expect(requests.every((request) => request.method.startsWith('fileChanges.'))).toBe(true);
   } finally {

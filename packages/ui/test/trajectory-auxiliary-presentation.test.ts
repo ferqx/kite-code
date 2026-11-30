@@ -4,6 +4,7 @@ import {
   type TrajectoryEvent,
   trajectoryEventSchema,
 } from '@kite-ai/trajectory';
+import { manualApprovalStatus } from '../src/desktop/trajectory/operations';
 import {
   buildTrajectoryTree,
   filterTrajectoryTree,
@@ -298,6 +299,78 @@ test('owner-sealed review classifies a proven runless checker without a separate
   ];
   for (const events of invalid)
     expect(inspect(events).tree.byId.get('execution:check')?.approvalCheck).toBeUndefined();
+});
+
+test('a successful automatic check and its exact human confirmation share one approval flow', () => {
+  const material = (kind: 'model_input' | 'model_output' | 'interaction', evidenceId: string) => ({
+    kind,
+    evidenceId,
+    contentVersion: 'v1',
+    availability: 'available',
+    mediaType: 'application/json',
+  });
+  const target = job({ phase: 'planned', recordedStatus: 'pending' });
+  const check = fact(3, {
+    kind: 'model',
+    executionId: 'check',
+    runId: undefined,
+    runOriginStoreId: undefined,
+    parentExecutionId: 'query',
+    parentExecutionOriginStoreId: 'store',
+    attributes: { commandId: 'check-command', display: { kind: 'model', operation: 'review' } },
+    evidenceRefs: [material('model_input', 'input'), material('model_output', 'result')],
+  });
+  const human = (sequence: number, decision: 'requested' | 'accepted', interactionId = 'human') =>
+    fact(sequence, {
+      kind: 'interaction',
+      executionId: 'query',
+      phase: decision === 'requested' ? 'waiting_interaction' : 'completed',
+      recordedStatus: decision === 'requested' ? 'pending' : 'succeeded',
+      sourceEventType: `interaction.${decision}`,
+      attributes: {
+        interactionId,
+        interactionKind: 'approval',
+        revision: String(sequence),
+        decision,
+      },
+      evidenceRefs: [material('interaction', decision)],
+    });
+  const request = human(4, 'requested');
+  const acceptance = human(5, 'accepted');
+  const waiting = inspect([parent(), target, check, request]);
+  expect(manualApprovalStatus(waiting.view.byId.get('execution:check')!)).toEqual({
+    phase: 'waiting_interaction',
+    label: '待人工确认',
+  });
+  const events = [parent(), target, check, request, acceptance];
+  const { tree, view } = inspect(events);
+  const row = view.byId.get('execution:check')!;
+  expect(
+    view.visibleRows.filter((item) => item.category === 'approval').map((item) => item.id),
+  ).toEqual([row.id]);
+  expect(view.byId.get('interaction:human')).toBe(row);
+  expect(row.label).toBe('审批流程');
+  expect(row.runKey).toBe(view.byId.get('execution:query')?.runKey);
+  expect(row.operation?.members.map((member) => member.kind)).toEqual(['model', 'interaction']);
+  expect(trajectoryNodeEventIds(tree.root)).toEqual(events.map((event) => event.eventId));
+  expect(manualApprovalStatus(row)?.phase).toBe('completed');
+  expect(manualApprovalStatus(row, request.sequence)?.phase).toBe('waiting_interaction');
+  expect(manualApprovalStatus(row, check.sequence)).toBeUndefined();
+  const materials = (eventId?: string) =>
+    trajectoryMaterialTargets(row, 'preview', eventId).map((item) => item.reference.evidenceId);
+  expect(materials()).toEqual(['input', 'result', 'accepted']);
+  expect(materials(check.eventId)).toEqual(['input', 'result']);
+  expect(materials(request.eventId)).toEqual(['requested']);
+
+  const ambiguous = inspect([...events, human(6, 'requested', 'independent')]);
+  expect(ambiguous.view.visibleRows.filter((item) => item.category === 'approval')).toHaveLength(3);
+  const foreign = inspect([
+    parent(),
+    target,
+    check,
+    { ...request, executionOriginStoreId: 'other' },
+  ]);
+  expect(foreign.view.visibleRows.filter((item) => item.category === 'approval')).toHaveLength(2);
 });
 
 test('absent phase materials produce only the thought representative, preserving failed and unknown executions', () => {

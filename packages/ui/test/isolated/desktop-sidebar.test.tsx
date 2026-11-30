@@ -641,7 +641,15 @@ test('the summary uses the undivided main width to dock and respects manual togg
     }
     return originalRect.call(this);
   };
-  const card = (text: string) => <aside className="environment-information">{text}</aside>;
+  const card =
+    (text: string): SessionPageProps['environmentInformation'] =>
+    (_openChanges, closeButton) => (
+      <aside className="environment-information">
+        {text}
+        {closeButton}
+      </aside>
+    );
+  const summaryClose = () => document.querySelector('[aria-label="关闭会话摘要"]');
   const sessionView = () => document.querySelector<HTMLElement>('.session-view')!;
   const resizeView = async (nextWidth: number) => {
     width = nextWidth;
@@ -659,6 +667,7 @@ test('the summary uses the undivided main width to dock and respects manual togg
     await render({ environmentInformation: card('') });
     const panel = document.querySelector<HTMLElement>('.client-main-panel')!;
     expect(panel.dataset.environmentMode).toBe('docked');
+    expect(summaryClose()).not.toBeNull();
     expect(panel.style.getPropertyValue('--environment-width')).toBe('320px');
     expect(panel.style.getPropertyValue('--environment-overlay-block-start')).toBe('48px');
     const originalCard = document.querySelector('.environment-information');
@@ -678,6 +687,7 @@ test('the summary uses the undivided main width to dock and respects manual togg
     expect(panel.dataset.environmentMode).toBe('closed');
     await click('显示会话摘要');
     expect(panel.dataset.environmentMode).toBe('overlay');
+    expect(summaryClose()).toBeNull();
     await click('隐藏会话摘要');
     expect(panel.dataset.environmentMode).toBe('closed');
     await resizeView(1140);
@@ -700,6 +710,9 @@ test('the summary uses the undivided main width to dock and respects manual togg
     await resizeView(1140);
     await act(() => outside.click());
     expect(panel.dataset.environmentMode).toBe('docked');
+    await click('关闭会话摘要');
+    expect(panel.dataset.environmentMode).toBe('closed');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('显示会话摘要');
     outside.remove();
   } finally {
     dom.window.HTMLElement.prototype.getBoundingClientRect = originalRect;

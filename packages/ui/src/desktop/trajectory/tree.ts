@@ -153,6 +153,22 @@ function markApprovalChecks(nodes: ReadonlyMap<string, TrajectoryTreeNode>): voi
   }
 }
 
+function routineOutputCollection(step: TrajectoryStep): boolean {
+  return (
+    step.identityConfidence === 'verified_origin' &&
+    !step.runId &&
+    !step.childSessionId &&
+    !step.anomalous &&
+    step.definitionVersion === '1' &&
+    (step.definitionId === 'builtin.files/collect-outputs' ||
+      step.definitionId === 'builtin.files/collect') &&
+    (step.phase === 'completed'
+      ? step.recordedStatus === 'succeeded'
+      : ['planned', 'dispatching', 'running'].includes(step.phase) &&
+        step.recordedStatus === step.phase)
+  );
+}
+
 /** Only sealed public ownership can classify auxiliary work; names alone are not proof. */
 function auxiliaryNodes(root: TrajectoryTreeNode): Set<string> {
   const nodes = new Map<string, TrajectoryTreeNode>();
@@ -164,9 +180,13 @@ function auxiliaryNodes(root: TrajectoryTreeNode): Set<string> {
   const result = new Set<string>();
   for (const node of nodes.values()) {
     const step = node.step;
+    if (step?.kind !== 'job') continue;
+    if (routineOutputCollection(step)) {
+      result.add(node.id);
+      continue;
+    }
     const parent = verifiedParent(node, nodes);
     if (
-      step?.kind !== 'job' ||
       parent?.kind !== 'tool' ||
       step.childSessionId ||
       !step.runId ||

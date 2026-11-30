@@ -103,6 +103,14 @@ export function nativeOutputSourceKey(source: NativeOutputSource) {
   ]);
 }
 export type NativeOutputRequest =
+  | {
+      method: 'input.file.preview';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      messageId: string;
+      referenceId: string;
+    }
   | { method: 'outputs.sources'; generation: number; scope: { storeId: string; sessionId: string } }
   | ({
       method: 'localPreview.submit';
@@ -223,7 +231,7 @@ export type NativeOutputResult =
     }
   | { kind: 'localPreview.interaction'; interaction: LocalOfficePreviewInteraction }
   | {
-      kind: 'messageFile.preview';
+      kind: 'messageFile.preview' | 'input.file.preview';
       handleId: string;
       name: string;
       mediaType: string;

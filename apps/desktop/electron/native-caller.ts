@@ -84,6 +84,7 @@ import type { createSkillMarketplace } from './skill-marketplace';
 import { NativeToolMessages } from './tool-messages';
 import { invokeNativeTrace } from './trace-extensions';
 import { NativeTrajectory } from './trajectory';
+import { NativeUploadedFilePreview } from './uploaded-file-preview';
 import { NativeUserMcpSettings } from './user-mcp-settings';
 import { VisitedSiteIcons } from './visited-site-icons';
 import { NativeWebSearch } from './web-search';
@@ -2834,6 +2835,7 @@ export class NativeCaller {
         break;
       case 'fileChanges.open':
       case 'messageFile.open':
+      case 'input.file.preview':
         throw new ClientError('native_host_operation_unavailable');
       case 'background.open':
         result = await background.open(request.readId);
@@ -4386,6 +4388,79 @@ export class NativeCaller {
     if (snapshot.view.session.deletedAt !== null || snapshot.workspaceUnavailable)
       throw new ClientError('workspace_identity_unavailable');
     return { storeId, sessionId };
+  }
+  uploadedFilePreview(request: Extract<NativeRequest, { method: 'input.file.preview' }>) {
+    const scope = this.messagePreviewScope(request.generation, request);
+    const subjectId = this.client.serverInfo?.subjectId;
+    const attachment = () => {
+      const message = this.observedMessages.get(request.messageId);
+      if (
+        message?.role !== 'user' ||
+        message.status !== 'complete' ||
+        message.sessionId !== scope.sessionId
+      )
+        return undefined;
+      return [...(message.files ?? []), ...(message.images ?? [])].find(
+        (item) => item.reference?.id === request.referenceId,
+      );
+    };
+    const file = attachment();
+    const reference = file?.reference;
+    if (
+      !file ||
+      !reference ||
+      !subjectId ||
+      reference.subjectId !== subjectId ||
+      reference.storeId !== scope.storeId ||
+      reference.sessionId !== scope.sessionId ||
+      reference.scope.kind !== 'session' ||
+      reference.scope.id !== scope.sessionId ||
+      !/^(0|[1-9][0-9]*)$/.test(reference.size)
+    )
+      throw new ClientError('local_preview_unavailable');
+    if (BigInt(reference.size) > 64n * 1024n * 1024n)
+      throw new ClientError('local_preview_too_large');
+    const identity = JSON.stringify(file);
+    const check = () => {
+      const current = this.messagePreviewScope(request.generation, request);
+      if (
+        current.storeId !== scope.storeId ||
+        current.sessionId !== scope.sessionId ||
+        this.client.serverInfo?.subjectId !== subjectId ||
+        JSON.stringify(attachment()) !== identity
+      )
+        throw new ClientError('local_preview_replaced');
+    };
+    const preview = new NativeUploadedFilePreview({
+      key: JSON.stringify([
+        request.generation,
+        request.viewSelection,
+        request.historyEpoch,
+        scope,
+        request.referenceId,
+      ]),
+      name: file.name,
+      reference,
+      check,
+      verify: async (signal) => {
+        const current = await this.client.getSessionState(scope.sessionId, { signal });
+        if (
+          current.storeId !== scope.storeId ||
+          current.session.id !== scope.sessionId ||
+          current.session.deletedAt !== null
+        )
+          throw new ClientError('local_preview_replaced');
+      },
+      read: async (signal) =>
+        (
+          await this.client.readArtifact(
+            scope.sessionId,
+            { expectedStoreId: scope.storeId, refId: reference.id, scope: reference.scope },
+            { expectedReference: reference, signal },
+          )
+        ).content,
+    });
+    return { scope, preview };
   }
   checkOutputGeneration(generation: number) {
     this.assertGeneration(generation);

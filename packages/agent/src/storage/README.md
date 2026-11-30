@@ -192,6 +192,8 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 这个投影不是全部 Run/Execution 历史。旧记录仍可按准确 ID 独立读取；完整 Message 历史和输出沿各自固定上界的分页，不从当前视图数量推导 EOF。消息首屏、公共 DTO、执行/授权/恢复事务与读取预算保持各自原合同。
 
+输出列表可按请求为已核实的交付路径生成会话范围内的 `pathKey`。键由 Store、Session、产出类型和已核实的相对路径生成，跨批次可识别同一路径；预览与下载仍以准确的交付记录定位。列表也可按请求交付已保存 Artifact 引用中的内容哈希。
+
 Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report 来源链及完整 scope 核验。离线 GC 清除 Command 正文后，来源关联不可核实便省略该字段，完整 Run ledger 仍可读取，不猜测 carrier。[来源回归](../../test/isolated/storage/background-follow-up.test.ts)核初始与 follow-up 的正文清除及只读水位；[Native 实际维护链](../../../../apps/desktop/test/isolated/native-background-bundle.test.ts)核窗口、备份恢复、过宽限 GC 和清除后历史读取。
 
 [真实长会话回归](../../../../tests/isolated/unified-agent/active-view.test.ts)通过公开 Runtime/HTTP/Client 完成205轮实际模型执行，第206轮已派发时保留当前 Run、当前 Model及最早的真实 detached Job，并核便携 Desktop controller、只读游标不增长、准确取消当前 Run不停止旧 Job。它不证明跨会话后台总览、所有历史Execution分页或实际三平台窗口；准确执行结果见[当前进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-07长会话当前工作投影)。

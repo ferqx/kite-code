@@ -108,10 +108,10 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
     [
       {
         type: 'tool_call',
-        name: 'shell_execute',
+        name: 'exec_command',
         id: 'create',
         arguments: JSON.stringify({
-          command: 'await Bun.write(process.env.KITE_OUTPUT_DIR + "/报告.txt", "original report")',
+          cmd: 'await Bun.write(process.env.KITE_OUTPUT_DIR + "/报告.txt", "original report")',
         }),
       },
       { ...finish, reason: 'tool_calls' },
@@ -219,8 +219,23 @@ async function verifyOutputFiles(rejectPreparation: boolean) {
     }
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
+    expect(target.pathKey).toBeUndefined();
+    expect(target.contentHash).toBeUndefined();
+    const withPathKeys = await client.queryOutputFiles({
+      scope: { storeId, sessionId: 's' },
+      includePathKey: true,
+    });
+    const pathKey = createHash('sha256')
+      .update(JSON.stringify([storeId, 's', 'collection', '报告.txt']))
+      .digest('hex');
+    expect(withPathKeys.items).toEqual([{ ...target, pathKey }]);
     const resolved = await client.resolveOutputFile(target);
     expect(resolved.summary.name).toBe('报告.txt');
+    const withContentHashes = await client.queryOutputFiles({
+      scope: { storeId, sessionId: 's' },
+      includeContentHash: true,
+    });
+    expect(withContentHashes.items).toEqual([{ ...target, contentHash: resolved.reference.hash }]);
     const stream = await client.readOutputFileStream(target);
     const hash = createHash('sha256');
     let bytes = 0;

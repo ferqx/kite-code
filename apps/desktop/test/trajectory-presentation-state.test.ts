@@ -414,3 +414,26 @@ test('request selection rejects old cursor, filter and source readers while inde
   const foreign = { ...rendered, descriptor: { ...rendered.descriptor!, sessionId: 'foreign' } };
   expect(mergeTrajectoryPresentation(foreign, rendered, update)).toBe(foreign);
 });
+
+test('section folds merge independently and stay with their trajectory source', () => {
+  const rendered = state('23');
+  const folded = mergeTrajectoryPresentation(rendered, rendered, {
+    ...rendered,
+    timelineCollapsed: true,
+  });
+  const both = mergeTrajectoryPresentation(folded, rendered, {
+    ...rendered,
+    processCollapsed: true,
+  });
+  expect(both).toEqual({ ...rendered, timelineCollapsed: true, processCollapsed: true });
+  const newer = { ...both, cursor: '24', descriptor: { ...both.descriptor!, upperCursor: '24' } };
+  expect(mergeTrajectoryPresentation(newer, both, { ...both, processCollapsed: false })).toEqual({
+    ...newer,
+    processCollapsed: false,
+  });
+  const foreign = { ...rendered, descriptor: { ...rendered.descriptor!, sessionId: 'foreign' } };
+  expect(mergeTrajectoryPresentation(foreign, rendered, both)).toBe(foreign);
+  const resized = mergeTrajectoryPresentation(both, rendered, { ...rendered, timelineHeight: 47 });
+  expect(resized).toEqual({ ...both, timelineHeight: 47 });
+  expect(mergeTrajectoryPresentation(foreign, rendered, resized)).toBe(foreign);
+});

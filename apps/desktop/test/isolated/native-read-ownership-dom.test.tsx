@@ -936,7 +936,7 @@ test('actual Native page keeps prompt separate, saves annotation metadata, scope
     await f.render();
     await f.click('Original A');
     await f.chooseModel();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await until(() => !!f.dom.window.document.querySelector('[aria-label="指向注释"]'));
     await f.click('指向注释');
     await until(() => !!f.dom.window.document.querySelector('.agent-browser-frame img'));

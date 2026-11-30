@@ -283,7 +283,7 @@ test('tab scope reconciliation preserves the page shell without closing native b
   let unmounted = false;
   const openBrowser = () =>
     act(async () => {
-      host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click();
+      host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click();
     });
   try {
     await show('a');
@@ -298,7 +298,9 @@ test('tab scope reconciliation preserves the page shell without closing native b
       escapeKey.preventDefault();
       dom.window.dispatchEvent(escapeKey);
     });
-    expect(host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded')).toBe(
+      'true',
+    );
     const header = host.querySelector('.session-header');
     const sidebar = host.querySelector('.sidebar');
     directoryEvaluations = 0;
@@ -416,7 +418,8 @@ test('tab presentation survives fresh reading identities while actual conversati
         />,
       ),
     );
-  const expanded = () => host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded');
+  const expanded = () =>
+    host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded');
   try {
     await show('reading-a/1', 'store/a', 1, false, 1);
     expect(expanded()).toBe('true');
@@ -432,7 +435,7 @@ test('tab presentation survives fresh reading identities while actual conversati
     expect(host.querySelector('[data-browser="page-store/a"]')).toBe(page);
     expect(host.querySelector('.session-tabs')).toBe(tabs);
     expect(restored).toEqual(['store/a/1', 'store/a/2']);
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     expect(expanded()).toBe('false');
     await show('reading-a/3', 'store/a', 3, false, 1);
     expect(expanded()).toBe('false');
@@ -496,7 +499,8 @@ test('only a fresh host reveal restores the exact visible page once, without ove
         />,
       ),
     );
-  const expanded = () => host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded');
+  const expanded = () =>
+    host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded');
   try {
     await show('initial', false);
     expect(expanded()).toBe('false');
@@ -516,7 +520,7 @@ test('only a fresh host reveal restores the exact visible page once, without ove
     expect(host.querySelector('[data-browser="page-one"]')?.getAttribute('data-visible')).toBe(
       'false',
     );
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     expect(expanded()).toBe('false');
     await show('same-pending-reveal-again', true);
     expect(expanded()).toBe('false');
@@ -527,7 +531,7 @@ test('only a fresh host reveal restores the exact visible page once, without ove
     expect(detailCloses).toBe(0);
     // A later explicit reopen replaces the old user-close intent. Returning
     // from another scope must restore that latest visible original page.
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     expect(expanded()).toBe('true');
     await show('other-after-reopen', false, false, false, 'store/b');
     expect(expanded()).toBe('false');
@@ -609,12 +613,13 @@ test('scope retirement settles before a frame, cancels old panel work and preser
       frames.clear();
       for (const [, callback] of batch) callback(0);
     });
-  const expanded = () => host.querySelector('[aria-label="标签页"]')?.getAttribute('aria-expanded');
+  const expanded = () =>
+    host.querySelector('[aria-label="浏览面板"]')?.getAttribute('aria-expanded');
   const animating = () => host.querySelector('#content-layout')?.getAttribute('data-animate-width');
   try {
     await show('a');
     expect(expanded()).toBe('true');
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     // Leave while the previous owner's manual close is still queued.
     expect(frames.size).toBeGreaterThan(0);
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="收起侧栏"]')!.click());
@@ -652,7 +657,7 @@ test('scope retirement settles before a frame, cancels old panel work and preser
     expect(animating()).toBeNull();
     await show('b');
     expect(expanded()).toBe('true');
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     await flushFrame();
     expect(animating()).toBeNull();
     expect(Number(host.querySelector<HTMLElement>('#details')!.style.flexGrow)).toBe(0);
@@ -702,10 +707,9 @@ function retainedSidebarFixture(restored = true) {
   const closed: string[] = [];
   const restoreBrowser: SessionPageProps['restoreBrowser'] = async () =>
     restored ? { id: 'retained-page', title: 'Original browser', reveal: true } : null;
-  const renderBrowser: SessionPageProps['renderBrowser'] = ({ id, visible, tools }) => (
+  const renderBrowser: SessionPageProps['renderBrowser'] = ({ id, visible }) => (
     <div data-retained-page={id} data-visible={visible}>
       <input aria-label="Original field" defaultValue="Original form" />
-      {tools}
     </div>
   );
   const show = (
@@ -793,10 +797,10 @@ test('retained browser collapse hides the original page and sets the final width
     expect(width).toBeGreaterThan(0);
     expect(f.animating()).toBeNull();
 
-    await f.click('标签页');
+    await f.click('浏览面板');
     // The close intent is immediate, while its pending layout keeps the
     // original page and ancestors visible until the panel commits its closed width.
-    expect(f.host.querySelector('[aria-label="标签页"]')!.getAttribute('aria-expanded')).toBe(
+    expect(f.host.querySelector('[aria-label="浏览面板"]')!.getAttribute('aria-expanded')).toBe(
       'false',
     );
     expect({
@@ -817,7 +821,7 @@ test('retained browser collapse hides the original page and sets the final width
     }).toEqual({ visible: 'false', width: 0, animating: null });
     expect(page.closest('[hidden]')).not.toBeNull();
 
-    await f.click('标签页');
+    await f.click('浏览面板');
     expect(f.animating()).toBeNull();
     await f.frame();
     expect(f.width()).toBe(width);
@@ -844,14 +848,14 @@ for (const closing of ['pending', 'completed'] as const)
       field.value = 'User original form';
       expect(width).toBeGreaterThan(0);
       expect(f.animating()).toBeNull();
-      await f.click('标签页');
+      await f.click('浏览面板');
       const pendingFrames = f.pendingFrames();
       if (closing !== 'pending') {
         await f.frame();
         expect(f.width()).toBe(0);
         expect(f.animating()).toBeNull();
       }
-      await f.click('标签页');
+      await f.click('浏览面板');
       if (closing === 'pending') expect(f.width()).toBe(width);
       expect(f.animating()).toBeNull();
       expect(f.host.querySelector('[data-retained-page="retained-page"]')).toBe(page);
@@ -879,7 +883,7 @@ for (const replacement of ['scope', 'covered', 'details', 'child'] as const)
       await f.show();
       await f.frame();
       const page = f.host.querySelector<HTMLElement>('[data-retained-page="retained-page"]')!;
-      await f.click('标签页');
+      await f.click('浏览面板');
       expect(page.dataset.visible).toBe('true');
       const pendingFrames = f.pendingFrames();
       expect(pendingFrames.length).toBeGreaterThan(0);
@@ -905,7 +909,7 @@ for (const replacement of ['scope', 'covered', 'details', 'child'] as const)
         await f.frame();
         expect(page.dataset.visible).toBe('false');
         expect(f.width()).toBe(0);
-        expect(f.host.querySelector('[aria-label="标签页"]')!.getAttribute('aria-expanded')).toBe(
+        expect(f.host.querySelector('[aria-label="浏览面板"]')!.getAttribute('aria-expanded')).toBe(
           'false',
         );
       } else {
@@ -928,7 +932,7 @@ for (const unavailable of ['before-close', 'before-frame'] as const)
       await f.frame();
       const page = f.host.querySelector<HTMLElement>('[data-retained-page="retained-page"]')!;
       if (unavailable === 'before-close') f.layout(false);
-      await f.click('标签页');
+      await f.click('浏览面板');
       expect(page.dataset.visible).toBe(unavailable === 'before-close' ? 'false' : 'true');
       f.layout(false);
       await f.frame();
@@ -954,7 +958,7 @@ for (const target of ['missing', 'collapsed'] as const)
       await f.show();
       await f.frame();
       const page = f.host.querySelector<HTMLElement>('[data-retained-page="retained-page"]')!;
-      await f.click('标签页');
+      await f.click('浏览面板');
       expect(page.dataset.visible).toBe('true');
       const pendingFrames = f.pendingFrames();
       const details = Children.toArray(contentLayoutProps?.children).find(
@@ -995,7 +999,7 @@ test('retained browser requests, new browser and ordinary details open without a
     await f.frame();
     const original = f.host.querySelector('[data-retained-page="retained-page"]'),
       width = f.width();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     await f.show({ request: 1 });
     expect(f.animating()).toBeNull();
@@ -1003,7 +1007,7 @@ test('retained browser requests, new browser and ordinary details open without a
     expect(f.width()).toBe(width);
     expect(f.animating()).toBeNull();
     expect(f.host.querySelector('[data-retained-page="retained-page"]')).toBe(original);
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     await f.show({ child: 1 });
     expect(f.animating()).toBeNull();
@@ -1011,12 +1015,12 @@ test('retained browser requests, new browser and ordinary details open without a
     expect(f.width()).toBeGreaterThan(0);
     expect(f.animating()).toBeNull();
     expect(f.host.textContent).toContain('Child reader');
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     expect(f.animating()).toBeNull();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     expect(f.width()).toBe(0);
     expect(f.host.textContent).not.toContain('Child reader');
@@ -1034,7 +1038,7 @@ test('retained browser requests, new browser and ordinary details open without a
   try {
     await fresh.show();
     await fresh.frame();
-    await fresh.click('标签页');
+    await fresh.click('浏览面板');
     expect(fresh.animating()).toBeNull();
     await fresh.frame();
     expect(fresh.width()).toBeGreaterThan(0);
@@ -1106,7 +1110,7 @@ function collapseNotificationFixture(
           />,
         ),
       );
-      await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+      await flush(() => host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click());
     },
     setWidth(width: number) {
       groupWidth = width;
@@ -1133,7 +1137,7 @@ function collapseNotificationFixture(
       return host.querySelector<HTMLElement>('[data-collapse-browser]')!;
     },
     expanded() {
-      return host.querySelector('[aria-label="标签页"]')!.getAttribute('aria-expanded');
+      return host.querySelector('[aria-label="浏览面板"]')!.getAttribute('aria-expanded');
     },
     flush,
     async close() {
@@ -1166,7 +1170,9 @@ test('live collapsed Group notification withdraws browser presentation before a 
     await f.notify(false);
     expect(f.expanded()).toBe('false');
     expect(browser.dataset.visible).toBe('false');
-    await f.flush(() => f.host.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!.click());
+    await f.flush(() =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!.click(),
+    );
     await f.notify(false);
     expect(f.browser()).toBe(browser);
     expect(f.browser().dataset.collapseBrowser).toBe(id);

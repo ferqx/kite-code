@@ -1,4 +1,3 @@
-import { createPermissionManagement } from './permission-management';
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -20,7 +19,6 @@ import {
   type CheckpointSource,
   createFileCheckpointing,
   createFileToolBehaviors,
-  fileEditBatchTarget,
   createImageFileReads,
   createReinspectImagesTool,
   createScopedFileCheckpointing,
@@ -28,6 +26,7 @@ import {
   type EditablePlanFile,
   type FileCheckpoint,
   type FileCheckpointCaptureProof,
+  fileEditBatchTarget,
   withExternalFileReads,
   withFullAccessFiles,
   withInputFileReads,
@@ -42,6 +41,7 @@ import type {
   Json,
   MessageRecord,
 } from '@kite-ai/agent/storage';
+import { createPermissionManagement } from './permission-management';
 
 import { resolveSessionExecutionRoot } from './session-execution-root';
 

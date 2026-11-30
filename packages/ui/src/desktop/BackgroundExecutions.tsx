@@ -42,6 +42,7 @@ export interface BackgroundExecutionsProps {
   readonly stale?: boolean;
   readonly busy?: boolean;
   readonly currentOnly?: boolean;
+  readonly closeButton?: ReactNode;
   readonly overview?: ReactNode;
   readonly plan?: ReactNode;
   readonly references?: ReactNode;
@@ -62,6 +63,7 @@ export function BackgroundExecutions({
   stale,
   busy = false,
   currentOnly,
+  closeButton,
   overview,
   plan,
   references,
@@ -86,6 +88,7 @@ export function BackgroundExecutions({
         aria-label="会话摘要"
         aria-busy={busy || subagentDetails?.loading || undefined}
       >
+        {closeButton && <header className="session-panel-close-row">{closeButton}</header>}
         {overview}
         {diagnostics && stale && <p className="background-stale">上次状态 · 待核实</p>}
         <ExecutionGroup

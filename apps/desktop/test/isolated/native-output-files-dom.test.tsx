@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { OutputFilesPage } from '@kite-ai/client';
+import type { Message, OutputFilesPage } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
@@ -26,8 +26,30 @@ test('file references show only files across reads, pagination, and scope change
       configurable: true,
       value: key === 'IS_REACT_ACT_ENVIRONMENT' ? true : Reflect.get(dom.window, key),
     });
+  const intersections = new Map<Element, () => void>();
+  Object.defineProperty(dom.window, 'IntersectionObserver', {
+    value: class {
+      private target?: Element;
+      private notify: (entries: { isIntersecting: boolean }[]) => void;
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        this.notify = notify;
+      }
+      observe(target: Element) {
+        this.target = target;
+        intersections.set(target, () => this.notify([{ isIntersecting: true }]));
+      }
+      disconnect() {
+        if (this.target) intersections.delete(this.target);
+      }
+      takeRecords() {
+        return [];
+      }
+    },
+  });
   const { createRoot } = await import('react-dom/client');
-  const { useNativeOutputFiles } = await import('../../src/native-output-files');
+  const { NativeRecentFiles, nativeRecentUploads, useNativeOutputFiles } = await import(
+    '../../src/native-output-files'
+  );
   const { useNativeErrorFeedback } = await import('../../src/native-error-feedback');
   const { NativeToast } = await import('../../src/native-message');
   const root = createRoot(document.getElementById('root')!);
@@ -60,6 +82,44 @@ test('file references show only files across reads, pagination, and scope change
       },
     ],
   };
+  const uploaded = {
+    name: '上传文档.docx',
+    uri: 'file:///private/saved-artifact',
+    reference: {
+      id: 'upload-1',
+      storeId: 'store',
+      sessionId: 'session',
+      subjectId: 'subject',
+      scope: { kind: 'session' as const, id: 'session' },
+      hash: 'a'.repeat(64),
+      size: '18',
+      mediaType: 'application/octet-stream',
+    },
+  };
+  const uploads: Message[] = [
+    {
+      id: 'message-1',
+      sessionId: 'session',
+      runId: null,
+      seq: '1',
+      role: 'user',
+      content: '',
+      status: 'complete',
+      createdAt: Date.UTC(2026, 10, 12),
+      files: [uploaded, { name: '路径引用.docx', uri: 'file:///legacy' }],
+    },
+    {
+      id: 'older-message',
+      sessionId: 'session',
+      runId: null,
+      seq: '0',
+      role: 'user',
+      content: '',
+      status: 'complete',
+      createdAt: Date.UTC(2026, 10, 10),
+      files: [{ ...uploaded, reference: { ...uploaded.reference, id: 'older-upload' } }],
+    },
+  ];
   let late: ((value: NativeResult) => void) | undefined;
   let hold = false;
   let queryPage:
@@ -71,6 +131,15 @@ test('file references show only files across reads, pagination, and scope change
       calls.push(request);
       if (request.method === 'outputs.sources')
         return { kind: 'outputs.sources', scope: request.scope, sources: [] };
+      if (request.method === 'input.file.preview')
+        return {
+          kind: 'input.file.preview',
+          handleId: 'upload-preview',
+          storeId: 'store',
+          sessionId: 'session',
+          name: uploaded.name,
+          mediaType: uploaded.reference.mediaType,
+        };
       if (request.method === 'outputs.save') throw Error('output_save_failed');
       if (request.method === 'outputs.reveal') throw Error('output_reveal_failed');
       if (request.method === 'outputs.openInApp') throw Error('output_open_in_app_failed');
@@ -110,23 +179,33 @@ test('file references show only files across reads, pagination, and scope change
       storeId: 'store',
       sessionId,
       revision,
+      viewSelection: 2,
+      historyEpoch: 0,
       onError: feedback.report,
       turnLabel: () => '第 1 轮',
       async onEdit() {},
     });
-    return (
+    return output.withReferences(
       <>
         <NativeToast message={feedback.message} onDismiss={feedback.dismiss} />
         <output data-testid="opened-file">
-          {output.request && 'fileId' in output.request.target ? output.request.target.fileId : ''}
+          {output.request &&
+            ('fileId' in output.request.target
+              ? output.request.target.fileId
+              : output.request.target.handleId)}
         </output>
         {output.references}
+        <NativeRecentFiles
+          uploads={nativeRecentUploads(uploads, 'store', sessionId)}
+          order={output.recentOrder}
+          onOpenUpload={(file) => void output.openUpload(file)}
+        />
         <div data-testid="turn-outputs">
           {output.renderTurnOutputs({
             turnId: JSON.stringify(['native-run', 'store', sessionId, 'run']),
           })}
         </div>
-      </>
+      </>,
     );
   }
   try {
@@ -140,11 +219,25 @@ test('file references show only files across reads, pagination, and scope change
       await Bun.sleep(130);
     });
     const references = () => document.querySelector('[aria-label="输出"]');
+    const newTabReferences = () => document.querySelector('[aria-label="最近浏览"]');
     expect(references()?.querySelectorAll('li')).toHaveLength(7);
-    const link = references()!.querySelector<HTMLButtonElement>(
+    const newTabFiles = newTabReferences()!;
+    expect(newTabFiles.querySelector('h3')?.textContent).toBe('最近浏览');
+    expect(newTabFiles.getAttribute('data-layout')).toBe('tiles');
+    expect(newTabFiles.querySelectorAll('li')).toHaveLength(8);
+    expect(newTabFiles.querySelectorAll('button')).toHaveLength(8);
+    expect(newTabFiles.querySelector('button')?.textContent).toBe(uploaded.name);
+    expect(newTabFiles.textContent).not.toContain('路径引用');
+    expect(newTabFiles.querySelector('[aria-haspopup="menu"]')).toBeNull();
+    expect(references()?.querySelector('[aria-haspopup="menu"]')).not.toBeNull();
+    expect(calls.filter((call) => call.method === 'outputs.query' && !call.runId)).toHaveLength(1);
+    const link = newTabFiles.querySelector<HTMLButtonElement>(
       '[aria-label="打开 session-report-0.docx"]',
     )!;
-    await act(() => link.click());
+    const icon = link.querySelector('svg[data-document-icon="word"]')!;
+    expect(icon.getAttribute('aria-hidden')).toBe('true');
+    await act(() => icon.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
+    expect(newTabFiles.querySelector('button')).toBe(link);
     expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe('file-0');
     const preview = document.querySelector<HTMLButtonElement>(
       '.output-file-card [aria-label="预览 session-report-1.docx"]',
@@ -214,6 +307,22 @@ test('file references show only files across reads, pagination, and scope change
     );
     expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe('file-0');
     await act(() => document.querySelector<HTMLButtonElement>('.native-toast-close')!.click());
+    const uploadTile = newTabFiles.querySelector<HTMLButtonElement>(
+      '[aria-label="打开 上传文档.docx"]',
+    )!;
+    await act(async () => uploadTile.click());
+    expect(calls.at(-1)).toEqual({
+      method: 'input.file.preview',
+      generation: 1,
+      viewSelection: 2,
+      historyEpoch: 0,
+      messageId: 'message-1',
+      referenceId: 'upload-1',
+    });
+    expect(newTabFiles.querySelector('button')).toBe(uploadTile);
+    expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe(
+      'upload-preview',
+    );
     const settle = async () => {
       await act(async () => {
         await Bun.sleep(130);
@@ -228,6 +337,46 @@ test('file references show only files across reads, pagination, and scope change
       await settle();
     };
     const turnOutputs = () => document.querySelector('[data-testid="turn-outputs"]')!;
+    const attachmentCopy = {
+      ...file(10),
+      name: uploaded.name,
+      pathKey: 'b'.repeat(64),
+      contentHash: uploaded.reference.hash,
+    };
+    const anotherFile = {
+      ...file(11),
+      name: uploaded.name,
+      pathKey: 'c'.repeat(64),
+      contentHash: 'f'.repeat(64),
+    };
+    let ambiguousCopy = false;
+    queryPage = (request) => ({
+      ...page,
+      scope: request.scope,
+      items: [
+        attachmentCopy,
+        anotherFile,
+        ...(ambiguousCopy
+          ? [{ ...attachmentCopy, ...file(12), name: uploaded.name, pathKey: 'e'.repeat(64) }]
+          : []),
+      ],
+      collections: [],
+    });
+    await act(async () => root.render(<Harness revision={10} />));
+    await settle();
+    const uploadedName = `[title="${uploaded.name}"]`;
+    const matchedTiles = newTabReferences()!.querySelectorAll<HTMLButtonElement>(uploadedName);
+    expect(matchedTiles).toHaveLength(2);
+    expect(newTabReferences()?.querySelector('button')).toBe(matchedTiles[0]);
+    await act(() => matchedTiles[0]!.click());
+    expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe('file-10');
+    await act(() => matchedTiles[1]!.click());
+    expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe('file-11');
+    ambiguousCopy = true;
+    await act(async () => root.render(<Harness revision={11} />));
+    await settle();
+    expect(newTabReferences()?.querySelectorAll(uploadedName)).toHaveLength(4);
+    expect(newTabReferences()?.querySelectorAll(uploadedName)[0]).toBe(matchedTiles[1]);
     queryPage = () => {
       throw Error('output_query_failed');
     };
@@ -242,9 +391,13 @@ test('file references show only files across reads, pagination, and scope change
     let lateBatch = false;
     let failedContinuation = false;
     queryPage = (request) => {
-      const all = Array.from({ length: lateBatch ? 200 : 100 }, (_, i) =>
-        file((lateBatch ? 199 : 99) - i, request.scope.sessionId),
-      );
+      const all = Array.from({ length: lateBatch ? 200 : 100 }, (_, i) => {
+        const output = file((lateBatch ? 199 : 99) - i, request.scope.sessionId);
+        if (i === 0 || i === 50)
+          return { ...output, name: '同名文件.docx', pathKey: 'd'.repeat(64) };
+        if (i === 51) return { ...output, name: '同名文件.docx', pathKey: 'c'.repeat(64) };
+        return output;
+      });
       const offset = Number(request.beforeKey ?? 0);
       if (!request.runId && offset === 50 && !failedContinuation) {
         failedContinuation = true;
@@ -262,17 +415,16 @@ test('file references show only files across reads, pagination, and scope change
     await settle();
     expect(references()?.querySelectorAll('li')).toHaveLength(50);
     expect(references()?.textContent).not.toContain('加载更多');
-    const viewport = references()!.querySelector<HTMLDivElement>(
-      '[data-slot="scroll-area-viewport"]',
-    )!;
-    Object.defineProperties(viewport, {
-      clientHeight: { value: 128 },
-      scrollHeight: { get: () => references()!.querySelectorAll('li').length * 32 },
-    });
+    expect(newTabReferences()?.querySelectorAll('li')).toHaveLength(50);
+    const sameName = '[title="同名文件.docx"]';
+    const firstPath = newTabReferences()!.querySelector<HTMLButtonElement>(sameName)!;
+    expect(firstPath).toBeTruthy();
+    const intersectEnds = [references(), newTabReferences()].map((view) =>
+      intersections.get(view!.querySelector('div[aria-hidden="true"]')!),
+    );
+    expect(intersectEnds.every(Boolean)).toBe(true);
     await act(async () => {
-      viewport.scrollTop = 1472;
-      viewport.dispatchEvent(new dom.window.Event('scroll'));
-      viewport.dispatchEvent(new dom.window.Event('scroll'));
+      for (const intersect of intersectEnds) intersect!();
     });
     expect(failedContinuation).toBe(true);
     expect(references()?.querySelectorAll('li')).toHaveLength(50);
@@ -280,7 +432,11 @@ test('file references show only files across reads, pagination, and scope change
     while (references()?.querySelectorAll('li').length === 50 && Date.now() < deadline)
       await settle();
     expect(references()?.querySelectorAll('li')).toHaveLength(100);
-    expect(viewport.scrollTop).toBe(1472);
+    expect(newTabReferences()?.querySelectorAll('li')).toHaveLength(99);
+    expect(newTabReferences()?.querySelectorAll(sameName)).toHaveLength(2);
+    expect(newTabReferences()?.querySelector(sameName)).toBe(firstPath);
+    await act(() => firstPath.click());
+    expect(document.querySelector('[data-testid="opened-file"]')?.textContent).toBe('file-99');
     expect(
       calls.filter(
         (request) =>

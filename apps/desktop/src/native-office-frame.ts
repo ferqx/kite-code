@@ -1,5 +1,8 @@
 import type { NativeBridge } from './native-bridge';
-import type { OfficePreviewFrameClosed } from './native-preview-layout-bridge';
+import {
+  type OfficePreviewFrameClosed,
+  officePreviewPointerEnterMessage,
+} from './native-preview-layout-bridge';
 import { officePreviewWheelDelta, officePreviewWheelMessage } from './office-preview-zoom';
 
 /** Mounts the Main-admitted URL inside the existing React viewport. */
@@ -14,6 +17,22 @@ export function createOfficePreviewFrame(
   let element: HTMLIFrameElement | undefined;
   let stopWaiting: (() => void) | undefined;
   const document = host.ownerDocument;
+  const view = document.defaultView;
+  const onFramePointerEnter = (event: MessageEvent) => {
+    const frame = element;
+    if (
+      !frame?.isConnected ||
+      frame.inert ||
+      !event.isTrusted ||
+      event.origin !== 'null' ||
+      event.source !== frame.contentWindow ||
+      event.data !== officePreviewPointerEnterMessage
+    )
+      return;
+    // Chromium can route directly into the opaque frame without a Root pointerout.
+    // Notify the splitter's existing boundary handler, which only clears hover.
+    document.dispatchEvent(new PointerEvent('pointerout', { relatedTarget: frame }));
+  };
   const onWheel = (event: WheelEvent) => {
     const frame = element;
     if (!frame || frame.inert) return;
@@ -25,6 +44,7 @@ export function createOfficePreviewFrame(
   };
   const detach = () => {
     document.removeEventListener('wheel', onWheel, true);
+    view?.removeEventListener('message', onFramePointerEnter);
     element?.remove();
     element = undefined;
     stopWaiting?.();
@@ -79,6 +99,7 @@ export function createOfficePreviewFrame(
         frame.inert = false;
         delete frame.dataset.loading;
         document.addEventListener('wheel', onWheel, { capture: true, passive: false });
+        view?.addEventListener('message', onFramePointerEnter);
       } catch (error) {
         detach();
         void bridge

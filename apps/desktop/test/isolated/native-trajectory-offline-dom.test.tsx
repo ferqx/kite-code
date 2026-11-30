@@ -411,7 +411,8 @@ test('cold viewer trusts Main retirement on successful replacements and keeps re
     expect(calls.every((call) => ['pick', 'events', 'close'].includes(call.method))).toBe(true);
     failNextPick('trajectory_bundle_close_unconfirmed');
     await act(async () => choose.click());
-    expect(host.textContent).toContain('trajectory_bundle_close_unconfirmed');
+    expect(host.textContent).toContain('上一个轨迹文件的关闭尚未确认。');
+    expect(host.textContent).not.toContain('trajectory_bundle_close_unconfirmed');
     expect(retired).toEqual(['bundle-1', 'bundle-2']);
   }));
 
@@ -511,10 +512,11 @@ test.each([
   'trajectory_evidence_missing',
   'trajectory_evidence_unavailable',
   'trajectory_bundle_section_integrity',
-])('missing or unreadable %s materials stay separate from the offline event index while exact visible loop material is read lazily', async (evidenceCode) =>
+])('missing or unreadable %s materials stay separate from the offline event index and only detail reads them', async (evidenceCode) =>
   fixture(
     async ({ host, calls, render }) => {
       await render();
+      expect(calls.filter((call) => call.method === 'evidence.open')).toHaveLength(0);
       await chooseNode(host, 'execution:model');
       expect(
         host
@@ -533,9 +535,13 @@ test.each([
       if (evidenceCode === 'trajectory_bundle_evidence_omitted') {
         expect(host.textContent).toContain('此包未包含该材料。');
         expect(host.textContent).not.toContain('重试读取材料');
-      } else expect(host.textContent).toContain(evidenceCode);
+      } else {
+        expect(host.textContent).toContain('材料暂时无法读取。');
+        expect(host.textContent).toContain('重试读取材料');
+        expect(host.textContent).not.toContain(evidenceCode);
+      }
       expect(host.textContent).not.toContain('轨迹读取未完成');
-      expect(calls.filter((call) => call.method === 'evidence.open')).toHaveLength(2);
+      expect(calls.filter((call) => call.method === 'evidence.open')).toHaveLength(1);
       expect(calls.filter((call) => call.method === 'events')).toHaveLength(1);
       expect(host.querySelector('[aria-label="选中节点详情"]')).not.toBeNull();
     },
@@ -603,7 +609,8 @@ test('a real event read failure preserves the fixed reading position and retries
       failNextRead('trajectory_bundle_section_integrity');
       const input = await seek(host, '1');
       expect(host.textContent).toContain('轨迹读取未完成');
-      expect(host.textContent).toContain('trajectory_bundle_section_integrity');
+      expect(host.textContent).toContain('轨迹文件校验失败。');
+      expect(host.textContent).not.toContain('trajectory_bundle_section_integrity');
       expect(input.value).toBe('3');
       await act(async () =>
         [...host.querySelectorAll('button')]
@@ -664,7 +671,7 @@ test('the real offline host opens the independent request inspector and metadata
   fixture(
     async ({ host, calls, render }) => {
       await render();
-      expect(calls.filter((call) => call.method === 'evidence.open')).toHaveLength(1);
+      expect(calls.filter((call) => call.method === 'evidence.open')).toHaveLength(0);
       const marker = host.querySelector<HTMLButtonElement>('.trajectory-request-marker')!;
       expect(marker).not.toBeNull();
       await act(() => marker.click());

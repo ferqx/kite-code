@@ -978,7 +978,7 @@ for (const mode of [
         (row) => row.textContent === text || row.getAttribute('aria-label') === text,
       );
     const showTabs = () => {
-      const toggle = button('标签页')!;
+      const toggle = button('浏览面板')!;
       if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
     };
     const until = async (check: () => boolean | Promise<boolean>) => {
@@ -1009,7 +1009,7 @@ for (const mode of [
       await flush(() => root.render(<NativeDesktop />));
       await until(() => !!button('Session A'));
       await flush(() => button('Session A')!.click());
-      await until(() => !!button('标签页'));
+      await until(() => !!button('浏览面板'));
       expect(button('浏览器')).toBeUndefined();
       await flush(showTabs);
       await until(() => !!dom.window.document.querySelector('[aria-label="搜索或输入网址"]'));

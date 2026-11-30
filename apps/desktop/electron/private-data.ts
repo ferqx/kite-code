@@ -24,10 +24,10 @@ import type {
 } from '../src/native-bridge';
 import { type OutputDraftFile, readOutputDraftFiles } from '../src/output-files-bridge';
 import {
+  advanceAnswerRecord,
   assertAnswerRecords,
   type NativeAnswerData,
   type NativeAnswerRecord,
-  advanceAnswerRecord,
   validateAnswerRecord,
 } from './answer-journal';
 import { callerCanonical, callerTextDigest, validateCallerRecord } from './caller-journal';

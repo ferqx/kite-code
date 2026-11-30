@@ -16,9 +16,14 @@ export async function verifyTrajectoryDetailLayout(input: {
   const assertQuietChrome = async () => {
     assert.equal(await page.locator('.trajectory-run-count').count(), 0);
     assert.equal(await page.getByText('事实覆盖尚未完整核实。', { exact: true }).count(), 0);
-    assert.match(
-      (await page.locator('.trajectory-timeline-footnote').innerText()).trim(),
-      /^(观测时间|事件顺序)$/u,
+    assert.equal(await page.locator('.trajectory-timeline-footnote').count(), 0);
+    assert.equal(
+      await page
+        .locator(
+          '.trajectory-timeline-domain:not([data-unknown]) .trajectory-timeline-domain-label',
+        )
+        .count(),
+      0,
     );
   };
   await assertQuietChrome();
@@ -28,7 +33,8 @@ export async function verifyTrajectoryDetailLayout(input: {
     document.querySelector('.trajectory-tree-heading')?.textContent?.includes('找到'),
   );
   await assertQuietChrome();
-  await page.getByRole('button', { name: '清除筛选', exact: true }).click();
+  await page.getByRole('button', { name: '筛选轨迹', exact: true }).click();
+  await page.getByRole('menuitem', { name: '清除筛选', exact: true }).click();
   await page.locator('[data-trajectory-row="execution:semantic-model:part:thinking"]').waitFor();
   for (const name of ['轮次', '调用', '子调用']) {
     const toggle = page.getByRole('button', { name, exact: true });
@@ -162,6 +168,12 @@ export async function verifyTrajectoryDetailLayout(input: {
   await detail
     .getByText('准确的系统指令：第 4 次请求。保持权限校验并记录验证结论。', { exact: true })
     .waitFor();
+  assert.equal(
+    await detail
+      .locator('[data-detail-tab="system_prompt"] [data-slot="accordion-trigger"]')
+      .count(),
+    0,
+  );
   await capture('system-narrow');
   await detail.getByRole('tab', { name: '工具', exact: true }).click();
   const catalog = detail.getByLabel('本次请求的工具目录', { exact: true });
@@ -370,33 +382,7 @@ export async function verifyTrajectoryDetailLayout(input: {
         height: 1000,
       });
       await page.goto(new URL('?semantic=1', page.url()).href);
-      await page.evaluate(() => {
-        const facts = (
-          window as unknown as {
-            trajectoryFixture: {
-              facts: {
-                kind: string;
-                executionId?: string;
-                phase: string;
-                attributes: { usage?: Record<string, string> };
-              }[];
-            };
-          }
-        ).trajectoryFixture.facts;
-        const event = facts.find(
-          (event) =>
-            event.kind === 'model' &&
-            event.executionId === 'semantic-retry-3' &&
-            event.phase === 'completed',
-        )!;
-        // Explicit controlled original usage, never reconstructed by production or the verifier.
-        event.attributes.usage = { ...event.attributes.usage, totalTokens: '8406' };
-      });
-      await page.getByRole('button', { name: '标签页', exact: true }).click();
-      await page
-        .getByRole('region', { name: '工具', exact: true })
-        .getByRole('button', { name: '执行轨迹', exact: true })
-        .click();
+      await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
       await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
       await page.evaluate(
         () =>
@@ -446,48 +432,23 @@ export async function verifyTrajectoryDetailLayout(input: {
       });
       const geometry = await detail.evaluate((element) => {
         const viewport = element.querySelector<HTMLElement>('[aria-label="详情正文"]')!;
-        const summary = element.querySelector<HTMLElement>('.trajectory-detail-summary')!;
-        const usage = summary.querySelector<HTMLElement>('.trajectory-request-usage')!;
-        const identity = summary.querySelector<HTMLElement>('.trajectory-request-identity')!;
-        const thought = element.querySelector<HTMLElement>('.trajectory-thinking-content')!;
-        const timing = element.querySelector<HTMLElement>('.trajectory-detail-timing')!;
-        const box = (target: Element) => {
-          const rect = target.getBoundingClientRect();
-          return {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
-            bottom: rect.bottom,
-          };
-        };
-        const font = (target: Element) => {
-          const style = getComputedStyle(target);
-          return { size: parseFloat(style.fontSize), weight: style.fontWeight, color: style.color };
-        };
+        const tab = element.querySelector<HTMLElement>('[data-detail-tab="thinking"]')!;
+        const thought = tab.querySelector<HTMLElement>('[aria-label="Agent 思考"]')!;
+        const tabBox = tab.getBoundingClientRect();
+        const viewportBox = viewport.getBoundingClientRect();
+        const thoughtBox = thought.getBoundingClientRect();
+        const thoughtStyle = getComputedStyle(thought);
         return {
           theme: document.documentElement.dataset.theme,
-          detail: box(element),
-          viewport: box(viewport),
-          summary: box(summary),
-          usage: box(usage),
-          identity: box(identity),
-          thought: box(thought),
-          timing: box(timing),
-          timingValueFont: font(timing.querySelector('.trajectory-timing-line dd')!),
-          columns: getComputedStyle(usage).gridTemplateColumns.split(' ').filter(Boolean).length,
-          overflow: viewport.scrollWidth - viewport.clientWidth,
-          cells: [...usage.querySelectorAll('.trajectory-usage-item')].map((item) => ({
-            label: item.querySelector('dt')!.textContent,
-            value: item.querySelector('dd')!.textContent,
-            box: box(item),
-            labelFont: font(item.querySelector('dt')!),
-            valueFont: font(item.querySelector('dd')!),
-          })),
-          model: box(identity.querySelector('.trajectory-request-model')!),
-          state: box(identity.querySelector('.trajectory-request-state')!),
+          viewportBottom: viewportBox.bottom,
+          contentLeft: tabBox.left + parseFloat(getComputedStyle(tab).paddingLeft),
+          thoughtLeft: thoughtBox.left,
+          thoughtTop: thoughtBox.top,
           thoughtText: thought.innerText,
           thoughtHeading: thought.querySelector('h4,h5')?.textContent,
+          thoughtBackground: thoughtStyle.backgroundColor,
+          thoughtBorder: thoughtStyle.borderInlineStartWidth,
+          overflow: viewport.scrollWidth - viewport.clientWidth,
         };
       });
       verification.detailLayoutResponsiveInProgress = { colorScheme, targetWidth, geometry };
@@ -495,54 +456,14 @@ export async function verifyTrajectoryDetailLayout(input: {
         path: path.join(artifact, `detail-layout-thinking-${colorScheme}-${targetWidth}.png`),
       });
       assert.equal(geometry.theme, colorScheme);
-      assert.equal(
-        geometry.columns,
-        targetWidth < 620 ? 2 : geometry.cells.length,
-        `${colorScheme}/${targetWidth}: token usage does not form the expected columns`,
-      );
-      assert.deepEqual(
-        geometry.cells.map((cell) => cell.value),
-        ['8086', '320', '2048', '8406'],
-      );
-      for (const cell of geometry.cells)
-        assert.ok(
-          cell.valueFont.size >= cell.labelFont.size + 2,
-          `${colorScheme}/${targetWidth}: ${cell.label} has no numeric hierarchy`,
-        );
-      assert.ok(
-        Math.abs(geometry.model.y - geometry.state.y) <= 5,
-        `${colorScheme}/${targetWidth}: model and status do not share one summary line`,
-      );
-      assert.ok(
-        geometry.summary.height <= 200 && geometry.summary.height < geometry.viewport.height * 0.3,
-        `${colorScheme}/${targetWidth}: request summary consumes the reading area`,
-      );
-      assert.ok(
-        geometry.thought.y >= geometry.summary.bottom,
-        `${colorScheme}/${targetWidth}: thought content is not a separate section`,
-      );
-      assert.equal(
-        geometry.thoughtHeading,
-        '思考内容',
-        `${colorScheme}/${targetWidth}: thought section has no readable heading`,
-      );
-      assert.ok(
-        geometry.thought.y < geometry.viewport.bottom &&
-          geometry.thoughtText.includes('公开思考：'),
-        `${colorScheme}/${targetWidth}: summary pushes thought content outside the initial view`,
-      );
+      assert.equal(geometry.thoughtHeading, undefined);
+      assert.equal(geometry.thoughtBackground, 'rgba(0, 0, 0, 0)');
+      assert.equal(geometry.thoughtBorder, '0px');
+      assert.ok(Math.abs(geometry.thoughtLeft - geometry.contentLeft) <= 1);
+      assert.ok(geometry.thoughtTop < geometry.viewportBottom);
+      assert.ok(geometry.thoughtText.includes('公开思考：'));
       assert.ok(geometry.overflow <= 1, `${colorScheme}/${targetWidth}: horizontal overflow`);
-      assert.ok(
-        geometry.timing.height <= 80 &&
-          geometry.timingValueFont.size < geometry.cells[0]!.valueFont.size,
-        `${colorScheme}/${targetWidth}: timing competes with the primary metrics`,
-      );
-      for (const section of [geometry.identity, geometry.usage, geometry.thought, geometry.timing])
-        assert.ok(
-          Math.abs(section.x - geometry.summary.x) <= 1,
-          `${colorScheme}/${targetWidth}: sections do not share the same left boundary`,
-        );
-      responsive.push({ controlledFourMetricCase: true, colorScheme, targetWidth, ...geometry });
+      responsive.push({ colorScheme, targetWidth, ...geometry });
       await close();
     }
   }
@@ -572,11 +493,7 @@ export async function verifyTrajectoryDetailLayout(input: {
       return result;
     };
   });
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
-  await page
-    .getByRole('region', { name: '工具', exact: true })
-    .getByRole('button', { name: '执行轨迹', exact: true })
-    .click();
+  await page.getByRole('button', { name: '执行轨迹', exact: true }).click();
   await page.locator('.trajectory-panel [role="treegrid"]').waitFor();
   await assertQuietChrome();
   await page.getByRole('button', { name: '更多轨迹操作', exact: true }).click();
@@ -595,7 +512,7 @@ export async function verifyTrajectoryDetailLayout(input: {
   );
   await page.getByText('轨迹读取未完成', { exact: true }).waitFor();
   const readAlert = page.getByRole('alert').filter({ hasText: '轨迹读取未完成' });
-  assert.ok((await readAlert.innerText()).includes('trajectory_connection_unavailable'));
+  assert.ok((await readAlert.innerText()).includes('当前连接不可用。'));
   await page
     .locator('.trajectory-panel')
     .screenshot({ path: path.join(artifact, 'detail-layout-real-read-error.png') });

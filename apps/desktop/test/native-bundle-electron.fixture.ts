@@ -169,14 +169,8 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   await page.getByRole('combobox', { name: '默认编辑器', exact: true }).click();
   await page.getByRole('option', { name: 'TextEdit', exact: true }).click();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
-  const tabsToggle = page.getByRole('button', { name: '标签页', exact: true });
-  const wasTabsOpen = await tabsToggle.getAttribute('aria-expanded');
-  if (wasTabsOpen !== 'true') await tabsToggle.click();
-  const pane = page.getByRole('complementary', { name: '标签页', exact: true });
-  await pane.waitFor();
-  const changesTab = pane.getByRole('tab', { name: '变更', exact: true });
-  if ((await changesTab.count()) > 0) await changesTab.click();
-  else await pane.getByRole('button', { name: '变更', exact: true }).click();
+  await page.getByRole('button', { name: '变更', exact: true }).click();
+  const pane = page.getByRole('complementary', { name: '变更', exact: true });
   await pane.getByText('1 次文件操作', { exact: true }).waitFor();
   assert.equal(await pane.locator('details.file-change').count(), 1);
   await pane.locator('details.file-change > summary').click();

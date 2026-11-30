@@ -29,6 +29,7 @@ import { nativeEventChannel } from '../src/native-bridge';
 import { nativeWindowMenuActionChannel } from '../src/native-menu-bridge';
 import { isWorkspaceDisplayName, maxWorkspaceNameBytes } from '../src/native-workspace-name-policy';
 import { acquireNodeArtifactAccess } from './artifact-access';
+import { nativeBrowserHistory } from './browser-history';
 import { listenBrowserPageHost } from './browser-page-channel';
 import { NativeBrowserPageHost } from './browser-page-host';
 import {
@@ -939,6 +940,7 @@ void app
       // registration. Bind the existing Main owner rather than its future listener.
       automation: process.platform !== 'win32' ? browserPages : undefined,
       visitedSiteIcons: () => caller?.visitedSiteIcons,
+      addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
       grantScope() {
         return caller?.browserScope('presentation');
       },

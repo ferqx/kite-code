@@ -3,6 +3,7 @@ import { z } from 'zod';
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const decimal = z.string().regex(/^(0|[1-9][0-9]{0,19})$/);
 const key = z.string().min(1).max(256);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const OutputFileTargetSchema = z.strictObject({
   storeId: id,
   sessionId: id,
@@ -19,6 +20,8 @@ export const OutputFileSummarySchema = OutputFileTargetSchema.extend({
   mediaType: z.string().min(1).max(256),
   size: decimal,
   publishedAt: z.union([z.string().datetime(), z.literal('')]),
+  pathKey: hash.optional(),
+  contentHash: hash.optional(),
 });
 export const OutputFilesPageSchema = z.strictObject({
   scope: z.strictObject({ storeId: id, sessionId: id }),
@@ -43,6 +46,8 @@ export const OutputFilesPageSchema = z.strictObject({
 });
 export const OutputFilesQuerySchema = z.strictObject({
   storeId: id,
+  includePathKey: z.enum(['true', 'false']).optional(),
+  includeContentHash: z.enum(['true', 'false']).optional(),
   runId: id.optional(),
   beforeKey: key.optional(),
   collectionBeforeKey: key.optional(),

@@ -109,6 +109,7 @@ export {
   TooltipProvider,
   TooltipTrigger,
 } from './components/ui/tooltip';
+export { DockSectionHeading } from './DockSectionHeading';
 export { DesktopDiagnosticsProvider, useDesktopDiagnostics } from './diagnostics';
 export { ErrorFeedbackContext, useErrorFeedback } from './error-feedback';
 export { FileChanges, FileDiff } from './FileChanges';
@@ -144,7 +145,7 @@ export {
   rememberDesktopMarkdownParse,
 } from './markdown-parse-cache';
 export type { OutputFileSummary, OutputFilesProps } from './OutputFiles';
-export { OutputFiles, OutputReferences } from './OutputFiles';
+export { FileReferences, OutputFiles, OutputReferences } from './OutputFiles';
 export {
   PlanExecutionHistory,
   type PlanExecutionOutcome,
@@ -159,6 +160,7 @@ export {
   RightSidebar,
   type RightSidebarProps,
   type RightSidebarTab,
+  SessionDockTitle,
 } from './RightSidebar';
 export { ReadingStateCache } from './reading-state';
 export {
@@ -245,5 +247,6 @@ export type {
   WorkspaceSummary,
 } from './types';
 export { Button } from './ui';
+export { useDockSectionMotion } from './useDockSectionMotion';
 export { WebSearchSources } from './WebSearchSources';
 export * from './web-search-citations';

@@ -158,7 +158,7 @@ function App() {
           stopping: false,
           disabled: false,
         }}
-        renderBrowser={({ tools }) => <>{tools}</>}
+        renderBrowser={() => null}
       />
     </div>
   );

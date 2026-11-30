@@ -1,6 +1,6 @@
 import { ArrowRight01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ButtonGroup } from './components/ui/button-group';
 import {
   DropdownMenu,
@@ -21,6 +21,8 @@ export interface OutputFileSummary extends SessionOutputFileTarget {
   readonly mediaType: string;
   readonly size: string;
   readonly publishedAt: string;
+  readonly pathKey?: string;
+  readonly contentHash?: string;
   /** Presentation only; immutable file targets retain their original source scope. */
   readonly sourceLabel?: string;
 }
@@ -40,7 +42,7 @@ function fileIdentity(file: OutputFileSummary) {
     file.locator.kind === 'legacy-operation' ? file.locator.executionId : file.locator.key,
   ]);
 }
-function duplicateNames(items: readonly OutputFileSummary[]) {
+function duplicateNames(items: readonly { name: string }[]) {
   const counts = new Map<string, number>();
   for (const file of items) counts.set(file.name, (counts.get(file.name) ?? 0) + 1);
   return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
@@ -203,13 +205,44 @@ export function OutputFiles({ items, ...actions }: OutputFilesProps) {
   );
 }
 
-export function OutputReferences(
-  props: Pick<OutputFilesProps, 'items' | 'onOpen' | 'onReveal'> & {
-    onMore?: () => void;
-    moreDisabled?: boolean;
+type FileReferencePresentation = {
+  heading?: string;
+  layout?: 'list' | 'tiles';
+  onMore?: () => void;
+  moreDisabled?: boolean;
+};
+
+export function OutputReferences({
+  onReveal,
+  ...props
+}: Pick<OutputFilesProps, 'items' | 'onOpen' | 'onReveal'> & FileReferencePresentation) {
+  return (
+    <FileReferences
+      {...props}
+      itemKey={fileIdentity}
+      renderMenu={
+        onReveal ? (file) => <OutputFileMenu file={file} onReveal={onReveal} /> : undefined
+      }
+    />
+  );
+}
+
+export function FileReferences<
+  File extends Pick<
+    OutputFileSummary,
+    'name' | 'mediaType' | 'sourceLabel' | 'publishedAt' | 'size'
+  >,
+>(
+  props: FileReferencePresentation & {
+    items: readonly File[];
+    itemKey: (file: File) => string;
+    onOpen: (file: File) => void;
+    renderMenu?: (file: File) => ReactNode;
   },
 ) {
-  const { onMore, moreDisabled } = props;
+  const { heading = '输出', layout = 'list', onMore, moreDisabled } = props;
+  const tiles = layout === 'tiles';
+  const renderMenu = tiles ? undefined : props.renderMenu;
   const listEnd = useRef<HTMLDivElement>(null);
   const requested = useRef<typeof onMore>(undefined);
   useEffect(() => {
@@ -217,7 +250,7 @@ export function OutputReferences(
     const Observer = end?.ownerDocument.defaultView?.IntersectionObserver;
     if (!end || !Observer || !onMore || moreDisabled || requested.current === onMore) return;
 
-    // The summary clips the list end until the reader reaches it with the panel's scrollbar.
+    // The scrollable panel clips the list end until the reader reaches it.
     const observer = new Observer((entries) => {
       if (!entries.some((entry) => entry.isIntersecting) || requested.current === onMore) return;
       requested.current = onMore;
@@ -235,13 +268,14 @@ export function OutputReferences(
   return (
     <section
       className="output-references background-execution-group"
-      aria-label="输出"
+      data-layout={layout}
+      aria-label={heading}
       aria-busy={(onMore && moreDisabled) || undefined}
     >
-      <h3>输出</h3>
+      <h3>{heading}</h3>
       <ul>
         {props.items.map((file) => (
-          <li key={fileIdentity(file)}>
+          <li key={props.itemKey(file)}>
             <button
               type="button"
               className="output-reference-link"
@@ -251,14 +285,22 @@ export function OutputReferences(
             >
               <FileTypeIcon format={outputFileFormat(file.name, file.mediaType)} />
               <span className="output-reference-name">
-                <FileNameParts name={file.name} />
+                {tiles ? (
+                  <span className="output-reference-tile-title">{file.name}</span>
+                ) : (
+                  <FileNameParts name={file.name} />
+                )}
                 {file.sourceLabel && (
-                  <span className="output-reference-source">{` · ${file.sourceLabel}`}</span>
+                  <span className="output-reference-source">
+                    {tiles ? file.sourceLabel : ` · ${file.sourceLabel}`}
+                  </span>
                 )}
               </span>
-              {!props.onReveal && <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />}
+              {!tiles && !renderMenu && (
+                <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
+              )}
             </button>
-            {props.onReveal && <OutputFileMenu file={file} onReveal={props.onReveal} />}
+            {renderMenu?.(file)}
           </li>
         ))}
       </ul>

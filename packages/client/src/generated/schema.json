@@ -9272,6 +9272,14 @@
             "const": ""
           }
         ]
+      },
+      "pathKey": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "contentHash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
       }
     },
     "required": [
@@ -9409,6 +9417,14 @@
                   "const": ""
                 }
               ]
+            },
+            "pathKey": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "contentHash": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
             }
           },
           "required": [
@@ -9509,6 +9525,14 @@
       "storeId": {
         "type": "string",
         "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      },
+      "includePathKey": {
+        "type": "string",
+        "enum": ["true", "false"]
+      },
+      "includeContentHash": {
+        "type": "string",
+        "enum": ["true", "false"]
       },
       "runId": {
         "type": "string",
@@ -9736,6 +9760,14 @@
                 "const": ""
               }
             ]
+          },
+          "pathKey": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "contentHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [

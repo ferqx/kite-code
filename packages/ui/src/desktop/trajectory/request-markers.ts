@@ -67,6 +67,7 @@ export function buildTrajectoryRequestMarkers(
       anchorRows.set(row.id, row);
       continue;
     }
+    if (row.virtualPart?.kind === 'system' && row.parentId === 'session') continue;
     const owner = row.virtualPart && owners.get(row.virtualPart.ownerId);
     if (!owner) continue;
     const existing = anchorRows.get(owner.id);

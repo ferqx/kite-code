@@ -138,6 +138,7 @@ export function trajectoryMaterialTargets(
   const observation = trajectorySelectedObservation(row, selectedObservationId);
   if (!observation) return [];
   const kind = trajectoryDetailKind(row);
+  const approvalFlow = row.operation?.type === 'approval';
   const wanted = new Set<string>(
     tab === 'parameters'
       ? ['tool_input']
@@ -146,7 +147,9 @@ export function trajectoryMaterialTargets(
         : kind === 'message'
           ? ['message']
           : kind === 'model'
-            ? ['model_input', 'model_output']
+            ? approvalFlow
+              ? ['model_input', 'model_output', 'interaction']
+              : ['model_input', 'model_output']
             : kind === 'compression'
               ? ['context', 'model_output']
               : kind === 'job'
@@ -164,6 +167,7 @@ export function trajectoryMaterialTargets(
   const latest = new Map<string, TrajectoryMaterialTarget>();
   const selected = trajectorySelectedMember(row, selectedObservationId);
   let observations = [...(selected?.events ?? [])];
+  if (approvalFlow && !selectedObservationId) observations = [...row.events];
   const grouped = row.operation && ['shell', 'child'].includes(row.operation.type);
   if (grouped && !selectedObservationId) {
     const launch = launchMember(row);
@@ -200,7 +204,8 @@ export function trajectoryMaterialTargets(
     }
   observations.sort((a, b) => (parseDecimal64(a.sequence) < parseDecimal64(b.sequence) ? -1 : 1));
   const cutoff =
-    ((kind === 'compression' && row.kind === 'model') || grouped) && !selectedObservationId
+    ((kind === 'compression' && row.kind === 'model') || grouped || approvalFlow) &&
+    !selectedObservationId
       ? (observations.at(-1)?.sequence ?? observation.sequence)
       : observation.sequence;
   for (const event of observations) {

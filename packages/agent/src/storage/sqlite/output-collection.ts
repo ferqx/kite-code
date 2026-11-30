@@ -5,9 +5,11 @@ import type {
   OutputFileRecord,
   OutputFileSummary,
   OutputFilesPage,
+  OutputFilesQuery,
   OutputScope,
 } from '../../output-files';
 import { outputCollectionLimits } from '../../output-files';
+import { isSessionOutputPath } from '../../tools/session-output-path';
 import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
 import { artifactReferenceInTransaction, assertArtifactSessionScope } from './artifact-operations';
@@ -41,6 +43,48 @@ function get(db: SqliteOperations, sessionId: string, key: string) {
     sessionId,
     key,
   );
+}
+function outputPathKey(
+  db: SqliteOperations,
+  input: OutputFilesQuery,
+  output: OutputFileRecord,
+  inheritedKey?: string,
+): Pick<OutputFileSummary, 'pathKey'> {
+  if (!input.includePathKey) return {};
+  const scope = [input.expectedStoreId, input.sessionId];
+  if (output.collectionId && output.relativePath)
+    return { pathKey: hash([...scope, 'collection', output.relativePath]) };
+
+  const row = get(
+    db,
+    input.sessionId,
+    inheritedKey ?? `output-operation/${output.sourceExecutionId}`,
+  );
+  if (!row) return {};
+  const record = JSON.parse(String(row.json));
+  if (
+    record.state !== (inheritedKey ? 'inherited' : 'saved') ||
+    record.executionId !== output.sourceExecutionId ||
+    record.snapshot?.id !== output.reference.id ||
+    !isSessionOutputPath(record.path) ||
+    record.path.split('/').at(-1) !== output.name
+  )
+    return {};
+  return { pathKey: hash([...scope, 'managed-file', record.path]) };
+}
+function outputDisplayKeys(
+  db: SqliteOperations,
+  input: OutputFilesQuery,
+  output: OutputFileRecord,
+  inheritedKey?: string,
+): Pick<OutputFileSummary, 'pathKey' | 'contentHash'> {
+  const contentHash = output.reference?.hash;
+  return {
+    ...outputPathKey(db, input, output, inheritedKey),
+    ...(input.includeContentHash && contentHash && /^[a-f0-9]{64}$/.test(contentHash)
+      ? { contentHash }
+      : {}),
+  };
 }
 function readCollection(
   db: SqliteOperations,
@@ -562,6 +606,7 @@ export function outputCollectionOperation(
           mediaType: r.mediaType,
           size: r.size,
           publishedAt: r.publishedAt,
+          ...outputDisplayKeys(db, input, r),
         } satisfies OutputFileSummary;
       });
       let nextCursor = rows.length > limit ? String(rows[limit - 1]!.key) : undefined;
@@ -592,6 +637,7 @@ export function outputCollectionOperation(
             sessionId: input.sessionId,
             fileId: r.fileId,
             locator: { kind: 'legacy-operation', executionId: last },
+            ...outputDisplayKeys(db, input, r),
             ownerRunId: r.sourceRunId,
             name: r.name,
             mediaType: r.mediaType,
@@ -644,6 +690,7 @@ export function outputCollectionOperation(
             locator: inherited
               ? { kind: 'legacy-inherited', key: String(row.key) }
               : { kind: 'legacy-operation', executionId: r.sourceExecutionId },
+            ...outputDisplayKeys(db, input, r, inherited ? String(row.key) : undefined),
             ownerRunId: r.sourceRunId,
             name: r.name,
             mediaType: r.mediaType,

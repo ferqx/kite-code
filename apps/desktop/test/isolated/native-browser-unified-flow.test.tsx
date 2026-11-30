@@ -437,7 +437,6 @@ test('Native controls use Main and Service lease paths; native hit shield surviv
             scope={pageScope}
             initialHint={nativeBrowserDisplayHint(tab.id, pageScope)}
             visible
-            tools={null}
             onTitleChange={(value) => tabs.title(tab.id, value)}
             controlTools={(page) => (
               <NativeBrowserLeaseControls
@@ -834,7 +833,7 @@ test('restoration ignores old A replies after A-B-A, blocks allocation until ver
     expect(model!.restoring).toBe(false);
     await act(() => {
       model!.addBrowser();
-      model!.openChanges();
+      expect(model!.openChild({ sessionId: 'child' }, 'Child')).toBe(false);
     });
     expect(model!.tabs).toHaveLength(0);
     expect(reads).toHaveLength(3);

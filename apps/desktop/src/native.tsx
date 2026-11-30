@@ -140,7 +140,11 @@ import {
   nativeModelScope,
 } from './native-model-picker';
 import { submitOfficeRequest } from './native-office-request-submit';
-import { useNativeOutputFiles } from './native-output-files';
+import {
+  NativeRecentFiles,
+  nativeRecentUploads,
+  useNativeOutputFiles,
+} from './native-output-files';
 import { useNativePageHistory } from './native-page-history';
 import { NativePlanHistory, useNativePlanProgress } from './native-plan-progress';
 import type { NativePlanProgress } from './native-plan-progress-bridge';
@@ -2330,6 +2334,8 @@ function NativeDesktopContent({
     storeId: selection?.storeId,
     sessionId: selection?.session.id,
     revision: state?.outputFilesRevision ?? state?.historyEpoch ?? 0,
+    viewSelection: selection?.viewSelection ?? selection?.viewGeneration,
+    historyEpoch: state?.historyEpoch ?? 0,
     pendingReading,
     display: state?.outputFilesDisplay,
     available:
@@ -6758,6 +6764,15 @@ function NativeDesktopContent({
       state.historyEpoch ?? 0,
     ]);
   const toolFileReadAvailable = messageReadAvailable && !selection?.permissionUnavailable;
+  const uploadStore = toolFileReadAvailable ? selection?.storeId : undefined;
+  const uploadSession = toolFileReadAvailable ? selection?.session.id : undefined;
+  const recentUploads = useMemo(
+    () =>
+      uploadStore && uploadSession
+        ? nativeRecentUploads(displayMessages, uploadStore, uploadSession)
+        : [],
+    [displayMessages, uploadStore, uploadSession],
+  );
   const toolFileAccess = useRef<
     | {
         scope: string;
@@ -7696,6 +7711,13 @@ function NativeDesktopContent({
       renderBrowser={(props) => (
         <NativeBrowserPane
           {...props}
+          newTabFiles={
+            <NativeRecentFiles
+              uploads={recentUploads}
+              order={outputFiles.recentOrder}
+              onOpenUpload={(file) => void outputFiles.openUpload(file)}
+            />
+          }
           scope={browserRestoreScope}
           draft={browserDraft}
           initialHint={nativeBrowserDisplayHint(props.id, browserRestoreScope, browserDraft)}
@@ -7813,8 +7835,10 @@ function NativeDesktopContent({
       }
       renderTrajectory={
         !preparing && !scheduledTasksView && selection?.canReadTrajectory === true
-          ? () => (
+          ? ({ visible, closeButton }) => (
               <NativeTrajectory
+                visible={visible}
+                closeButton={closeButton}
                 bridge={bridge}
                 generation={state?.generation ?? generation.current}
                 storeId={selection.storeId}
@@ -7849,15 +7873,18 @@ function NativeDesktopContent({
         />
       )}
       fileChangesContent={
-        !preparing && !scheduledTasksView && selection ? (
-          <NativeWorkspaceChanges
-            bridge={bridge}
-            generation={state?.generation ?? generation.current}
-            selection={selection}
-            fileSelection={workspaceChangeSelection}
-            observation={workspaceChanges}
-          />
-        ) : undefined
+        !preparing && !scheduledTasksView && selection
+          ? (closeButton) => (
+              <NativeWorkspaceChanges
+                bridge={bridge}
+                closeButton={closeButton}
+                generation={state?.generation ?? generation.current}
+                selection={selection}
+                fileSelection={workspaceChangeSelection}
+                observation={workspaceChanges}
+              />
+            )
+          : undefined
       }
       fileTabRequest={outputFiles.request}
       renderFile={outputFiles.renderFile}
@@ -7881,7 +7908,7 @@ function NativeDesktopContent({
       focusMessage={planFocus && planFocus.scope === planFocusScope ? planFocus.request : undefined}
       environmentInformation={
         usageSelection || cachedComposer
-          ? (openChanges) =>
+          ? (openChanges, closeButton) =>
               environment.card(
                 <SessionSummaryOverview
                   environment={
@@ -7904,8 +7931,11 @@ function NativeDesktopContent({
                   changesError={workspaceGit?.stale}
                   onOpenChanges={cachedComposer ? undefined : openChanges}
                 />,
+                closeButton,
               )
-          : environment.card()
+          : environment.hasCard
+            ? (_openChanges, closeButton) => environment.card(undefined, closeButton)
+            : undefined
       }
       onEnvironmentVisibilityChange={planProgress.onEnvironmentVisibilityChange}
       onWorkspaceChangesVisibilityChange={setWorkspaceChangesVisible}
@@ -8772,7 +8802,7 @@ function NativeDesktopContent({
   };
   return windowFrame(
     <ErrorFeedbackContext.Provider value={showOperationMessage}>
-      {sessionPage}
+      {outputFiles.withReferences(sessionPage)}
       {settingsOpen &&
         (settingsPort ? (
           <NativeSettingsRoot

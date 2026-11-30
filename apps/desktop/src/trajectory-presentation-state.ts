@@ -55,6 +55,11 @@ export function mergeTrajectoryPresentation(
     sameReader && sameSelection && update.detailOpen !== rendered.detailOpen;
   const widthChanged = sameSource && update.detailWidth !== rendered.detailWidth;
   const timelineChanged = sameSource && update.timelineMode !== rendered.timelineMode;
+  const timelineFoldChanged =
+    sameSource && (update.timelineCollapsed ?? false) !== (rendered.timelineCollapsed ?? false);
+  const timelineHeightChanged = sameSource && update.timelineHeight !== rendered.timelineHeight;
+  const processFoldChanged =
+    sameSource && (update.processCollapsed ?? false) !== (rendered.processCollapsed ?? false);
   const expansionChanged =
     sameSource &&
     canonicalSerialize(update.expansion ?? null) !== canonicalSerialize(rendered.expansion ?? null);
@@ -109,6 +114,9 @@ export function mergeTrajectoryPresentation(
     !detailOpenChanged &&
     !widthChanged &&
     !timelineChanged &&
+    !timelineFoldChanged &&
+    !timelineHeightChanged &&
+    !processFoldChanged &&
     !expansionChanged &&
     !nodeExpansionChanged &&
     !filtersChanged &&
@@ -133,6 +141,9 @@ export function mergeTrajectoryPresentation(
     ...(detailOpenChanged ? { detailOpen: update.detailOpen } : {}),
     ...(widthChanged ? { detailWidth: update.detailWidth } : {}),
     ...(timelineChanged ? { timelineMode: update.timelineMode } : {}),
+    ...(timelineFoldChanged ? { timelineCollapsed: update.timelineCollapsed ?? false } : {}),
+    ...(timelineHeightChanged ? { timelineHeight: update.timelineHeight } : {}),
+    ...(processFoldChanged ? { processCollapsed: update.processCollapsed ?? false } : {}),
     ...(expansionChanged
       ? {
           expansion: {

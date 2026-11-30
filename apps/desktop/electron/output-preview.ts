@@ -29,6 +29,7 @@ import {
   nativePreviewPresentationChannel,
   type OfficePreviewFrameClosed,
   officePreviewFrameClosedChannel,
+  officePreviewPointerEnterMessage,
 } from '../src/native-preview-layout-bridge';
 import type {
   LocalOfficePreviewInteraction,
@@ -115,6 +116,7 @@ export class NativeOutputPreview {
     generation: number;
     target?: OutputFileTarget;
     localHandleId?: string;
+    localPdfRequests?: boolean;
     bounds: Bounds;
     nativeBounds?: Bounds;
     presentationRevision: number;
@@ -160,6 +162,7 @@ export class NativeOutputPreview {
     generation: number;
     target?: OutputFileTarget;
     localHandleId?: string;
+    localPdfRequests?: boolean;
     bounds: Bounds;
     initialControls?: OfficePreviewControl[];
     window: NativeRootWindow;
@@ -183,6 +186,7 @@ export class NativeOutputPreview {
       abort: new AbortController(),
       window: input.window,
       localHandleId: input.localHandleId,
+      localPdfRequests: input.localPdfRequests ?? !!input.localHandleId,
       pending: true,
       presentationRevision: 0,
       check: input.check,
@@ -533,6 +537,10 @@ export class NativeOutputPreview {
           }
           current();
           await world.evaluate(`(() => {
+            document.documentElement.addEventListener('pointerenter', event => {
+              if (event.isTrusted && event.pointerType !== 'touch')
+                window.parent.postMessage(${JSON.stringify(officePreviewPointerEnterMessage)}, '*');
+            });
             for (const type of ['keydown', 'pointerdown', 'pointerup', 'click', 'dblclick',
               'contextmenu', 'wheel', 'touchmove']) {
               window.addEventListener(type, event => {
@@ -1295,7 +1303,7 @@ export class NativeOutputPreview {
     }
     if (active.hostedImage !== undefined) throw Error('preview_control_invalid');
     const code = officeInteractionControlScript(command);
-    if (!active.target && !(active.pdf && active.localHandleId) && command.kind !== 'zoom')
+    if (!active.target && !(active.pdf && active.localPdfRequests) && command.kind !== 'zoom')
       throw Error('local_preview_readonly');
     if (active.pdf && !['zoom', 'request-edit'].includes(command.kind))
       throw Error('preview_control_invalid');

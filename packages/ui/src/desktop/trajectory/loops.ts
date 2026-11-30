@@ -76,7 +76,6 @@ export function trajectoryVirtualPartTargets(
 export function buildLoopPresentation(
   source: readonly WorkbenchRow[],
   parts: boolean,
-  runNumbers: ReadonlyMap<string, number>,
 ): WorkbenchRow[] {
   const rows = source.map((row) => ({ ...row })),
     children = new Map<string, WorkbenchRow[]>();
@@ -114,23 +113,6 @@ export function buildLoopPresentation(
     if (run) runOf.set(row.id, run);
     for (const child of children.get(row.id) ?? []) pending.push(child);
   }
-  const runProof = new Map<string, NonNullable<WorkbenchRow['step']>>();
-  for (const row of rows) {
-    const run = runOf.get(row.id);
-    if (run && row.step?.runId && !runProof.has(run.id)) runProof.set(run.id, row.step);
-  }
-  for (const row of rows)
-    if (row.kind === 'run' && !row.event) {
-      const proof = row.step?.runId ? row.step : runProof.get(row.id);
-      if (!proof) continue;
-      const key = JSON.stringify([
-        proof.runOriginStoreId ?? proof.originStoreId ?? null,
-        proof.sessionId,
-        proof.runId,
-      ]);
-      row.loop = runNumbers.get(key);
-      row.loopPhase = row.step?.kind === 'run' ? row.phase : undefined;
-    }
   const counters = new Map<string, number>();
   const userRuns = new Set(
     rows
@@ -144,6 +126,16 @@ export function buildLoopPresentation(
       .map((row) => row.runKey),
   );
   const order = new Map<string, { at: bigint; rank: number }>();
+  for (const row of rows) {
+    const prompt = row.turnPromptId && rowById.get(row.turnPromptId);
+    if (!prompt) continue;
+    // The prompt can be saved before Run creation or observed after it in an old trace.
+    const runStart = parseDecimal64(row.firstSequence);
+    const promptStart = parseDecimal64(prompt.firstSequence);
+    const at = runStart < promptStart ? runStart : promptStart;
+    order.set(row.id, { at, rank: -2 });
+    order.set(prompt.id, { at, rank: -1 });
+  }
   const labels = {
     system: '系统指令',
     input: '本次请求上下文',
@@ -159,8 +151,6 @@ export function buildLoopPresentation(
       counters.set(run.id, number);
       owner.requestIndex = number;
     }
-    owner.loop = undefined;
-    owner.loopPhase = undefined;
     const direct = children.get(owner.id) ?? [],
       tools = receipts.get(owner.id) ?? [];
     owner.requestPhase = requestPhase(owner, tools);
@@ -242,8 +232,6 @@ export function buildLoopPresentation(
         depth: owner.depth + 1,
         label: labels[kind],
         phase: 'observed',
-        loop: undefined,
-        loopPhase: undefined,
         requestIndex: undefined,
         requestPhase: undefined,
         interval: { basis: 'unknown', ongoing: false, unknownReason: 'not_a_call' },
@@ -290,9 +278,18 @@ export function buildLoopPresentation(
   // The source graph remains the material/causal owner. Only child-Agent boundaries
   // introduce nesting in the reading view; ordinary phases are siblings in their Run.
   const containers = new Map<string, WorkbenchRow>();
+  const childScope = new Set<string>();
   for (const row of pending) {
     const originalParent = row.parentId;
     const container = originalParent ? containers.get(originalParent) : undefined;
+    const parent = originalParent ? rowById.get(originalParent) : undefined;
+    if (
+      originalParent &&
+      (childScope.has(originalParent) ||
+        parent?.kind === 'child' ||
+        parent?.operation?.type === 'child')
+    )
+      childScope.add(row.id);
     row.originalParentId = originalParent;
     if (container) row.parentId = container.id;
     if (
@@ -309,10 +306,21 @@ export function buildLoopPresentation(
       row.presentationRepresentativeId = `${row.id}:part:thinking`;
     }
   }
+  const session = rows.find((row) => row.kind === 'session' && !row.parentId);
+  const system =
+    session &&
+    virtual.find(
+      (row) => row.virtualPart?.kind === 'system' && !childScope.has(row.virtualPart.ownerId),
+    );
   for (const row of virtual) {
     const owner = rowById.get(row.virtualPart!.ownerId)!;
     row.originalParentId = owner.id;
     row.parentId = owner.parentId;
+    if (row.virtualPart?.kind === 'system') row.presentationHidden = row !== system;
+  }
+  if (system && session) {
+    system.parentId = session.id;
+    order.set(system.id, { at: parseDecimal64(session.firstSequence), rank: -3 });
   }
   const flat = [...rows, ...virtual];
   const flatChildren = new Map<string, WorkbenchRow[]>();

@@ -41,6 +41,9 @@ export interface TrajectoryViewState {
     runId: string;
   } | null;
   timelineMode?: 'time' | 'order';
+  timelineCollapsed?: boolean;
+  timelineHeight?: number;
+  processCollapsed?: boolean;
   collapsedNodeIds?: string[];
   /** Presentation density only; every original fact and relationship remains retained. */
   expansion?: { rounds: boolean; calls: boolean; subcalls: boolean };
@@ -66,6 +69,8 @@ export function initialTrajectoryViewState(
     detailWidth: 40,
     selectedObservationId: null,
     timelineMode: 'time',
+    timelineCollapsed: false,
+    processCollapsed: false,
     collapsedNodeIds: [],
     expansion: { rounds: true, calls: true, subcalls: false },
     expandedNodeIds: [],

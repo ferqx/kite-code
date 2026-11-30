@@ -1,9 +1,4 @@
-import {
-  ArrowRight01Icon,
-  Cancel01Icon,
-  Search01Icon,
-  Wrench01Icon,
-} from '@hugeicons/core-free-icons';
+import { ArrowRight01Icon, Search01Icon, Wrench01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   parseDecimal64,
@@ -32,8 +27,10 @@ import { Spinner } from '../components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { MessageContent } from '../MessageContent';
 import { highlightMarkdownCode } from '../markdown-highlight';
+import { RightSidebarCloseButton } from '../RightSidebar';
 import { Button } from '../ui';
 import { TrajectoryExecutionTiming, TrajectoryRequestMetrics } from './DetailMetrics';
+import { manualApprovalStatus } from './operations';
 import { TrajectoryAttachments, TrajectoryMessageImages } from './TrajectoryAttachments';
 import { TrajectoryInteraction } from './TrajectoryInteraction';
 import { TrajectoryContextSelection, TrajectoryDelegation } from './TrajectoryOperationContent';
@@ -86,7 +83,7 @@ export function trajectoryTypeBadge(row: WorkbenchRow): { label: string; tone: s
         ? { label: '助手', tone: 'assistant' }
         : { label: '消息', tone: 'user' };
   if (row.kind === 'model') return { label: '决策', tone: 'model' };
-  if (row.kind === 'run' && row.loop !== undefined) return { label: 'Agent', tone: 'model' };
+  if (row.kind === 'run' && row.turnPromptId) return { label: 'Turn', tone: 'model' };
   if (row.operation?.type === 'shell') return { label: 'Shell', tone: 'tool' };
   if (row.operation?.type === 'child') return { label: '子 Agent', tone: 'tool' };
   if (row.kind === 'tool') return { label: '工具', tone: 'tool' };
@@ -273,9 +270,6 @@ function ModelRequestPreview({
     );
   return (
     <section aria-label="本次请求准备">
-      <p className="trajectory-material-notice">
-        本次准确保存的模型输入；指令、消息和工具按原请求分组。
-      </p>
       <p>请求模型：{modelName || '模型名称未记录'}</p>
       <details open>
         <summary>系统提示词与指令 · {groups.system.length} 条</summary>
@@ -343,9 +337,6 @@ function ModelOutputPreview({
               </section>
             ) : null;
           })}
-          <p className="trajectory-material-notice">
-            这里只记录模型发起的请求，执行结果见对应工具。
-          </p>
         </section>
       )}
       <section aria-label="Agent 本次输出">
@@ -484,52 +475,51 @@ function VirtualPartPreview({
   if (kind === 'system' || kind === 'input') {
     const groups = trajectoryModelRequestGroups(data);
     if (!groups) return <p role="status">已保存请求的格式无法识别，暂时无法展示此阶段内容。</p>;
-    const messages =
-      kind === 'system'
-        ? groups.system
-        : [...trajectoryRequestUserMessages(data, { event, complete })];
-    const sections = kind === 'system' ? [messages] : messages.map((message) => [message]);
+    const messageBody = (message: Record<string, unknown>) => (
+      <>
+        {typeof message.content === 'string' ? (
+          /\S/u.test(message.content) ? (
+            <MessageContent text={message.content} streaming={false} />
+          ) : kind === 'system' ? (
+            <p>此消息正文为空。</p>
+          ) : null
+        ) : (
+          <p role="status">此消息的已保存正文格式无法识别。</p>
+        )}
+        <TrajectoryMessageImages images={message.images} />
+        {kind === 'input' && Array.isArray(message.toolCalls) && message.toolCalls.length > 0 && (
+          <p>此消息包含 {message.toolCalls.length} 个已保存工具请求。</p>
+        )}
+      </>
+    );
+    if (kind === 'system')
+      return groups.system.length ? (
+        <div className="space-y-3">
+          {groups.system.map((message, index) => (
+            <div key={index}>{messageBody(message)}</div>
+          ))}
+        </div>
+      ) : (
+        <p>本次请求没有系统提示词。</p>
+      );
+    const messages = [...trajectoryRequestUserMessages(data, { event, complete })];
     return (
-      <section aria-label={kind === 'system' ? '系统提示词' : '本次请求上下文'}>
+      <section aria-label="本次请求上下文">
         {messages.length ? (
           <Accordion
             type="multiple"
             defaultValue={['message-0']}
             className="trajectory-content-accordion"
           >
-            {sections.map((section, index) => (
+            {messages.map((message, index) => (
               <AccordionItem key={index} value={`message-${index}`}>
-                <AccordionTrigger>
-                  {kind === 'system' ? '系统提示词' : `用户上下文 · ${index + 1}`}
-                </AccordionTrigger>
-                <AccordionContent>
-                  <div className="space-y-3">
-                    {section.map((message, messageIndex) => (
-                      <div key={messageIndex}>
-                        {typeof message.content === 'string' ? (
-                          /\S/u.test(message.content) ? (
-                            <MessageContent text={message.content} streaming={false} />
-                          ) : kind === 'system' ? (
-                            <p>此消息正文为空。</p>
-                          ) : null
-                        ) : (
-                          <p role="status">此消息的已保存正文格式无法识别。</p>
-                        )}
-                        <TrajectoryMessageImages images={message.images} />
-                        {kind === 'input' &&
-                          Array.isArray(message.toolCalls) &&
-                          message.toolCalls.length > 0 && (
-                            <p>此消息包含 {message.toolCalls.length} 个已保存工具请求。</p>
-                          )}
-                      </div>
-                    ))}
-                  </div>
-                </AccordionContent>
+                <AccordionTrigger>用户上下文 · {index + 1}</AccordionTrigger>
+                <AccordionContent>{messageBody(message)}</AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>
         ) : (
-          <p>{kind === 'system' ? '本次请求没有系统提示词。' : '本次请求没有用户上下文消息。'}</p>
+          <p>本次请求没有用户上下文消息。</p>
         )}
       </section>
     );
@@ -545,9 +535,7 @@ function VirtualPartPreview({
     <section aria-label={kind === 'thinking' ? 'Agent 思考' : 'Agent 本次输出'}>
       {kind === 'reply' && prefix && (
         <p className="trajectory-material-notice">
-          {generating
-            ? '正在生成 · 已保存前缀'
-            : '此版本只包含已保存前缀，不能据此判断完整输出为空。'}
+          {generating ? '正在生成，已保存部分输出。' : '已保存部分输出，完整结果未知。'}
         </p>
       )}
       {typeof text === 'string' && text ? (
@@ -612,9 +600,7 @@ function VirtualPartContent({
   return (
     <>
       {['failed', 'cancelled', 'outcome_unknown'].includes(phase ?? '') && (
-        <p role="status">
-          本次模型请求{trajectoryPhaseLabels[phase!]}；仅展示该版本实际保存的内容。
-        </p>
+        <p role="status">模型请求{trajectoryPhaseLabels[phase!]}。</p>
       )}
       {targets.length === 0 && (
         <p role="status">
@@ -622,11 +608,6 @@ function VirtualPartContent({
             ? '此范围未封存可读取的请求材料。'
             : '此范围未封存可读取的公开输出。'}
         </p>
-      )}
-      {onRetry && materials.some((material) => material.status === 'unavailable') && (
-        <Button variant="ghost" size="xs" onClick={onRetry}>
-          重试读取材料
-        </Button>
       )}
       {targets.map(({ event, reference }) => (
         <section
@@ -640,6 +621,7 @@ function VirtualPartContent({
             partKind={part.kind}
             partTab={tab}
             materialEvent={event}
+            onRetry={onRetry}
             view={materials.find(
               (material) =>
                 material.eventId === event.eventId &&
@@ -661,6 +643,7 @@ function PublicMaterial({
   materialEvent,
   approvalCheck = false,
   delegation = false,
+  onRetry,
 }: {
   view?: TrajectoryEvidenceView;
   reference: TrajectoryEvidenceRef;
@@ -670,7 +653,9 @@ function PublicMaterial({
   materialEvent?: TrajectoryEvent;
   approvalCheck?: boolean;
   delegation?: boolean;
+  onRetry?: () => void;
 }) {
+  const noticeId = useId();
   if (!view || view.status === 'loading')
     return (
       <p>
@@ -679,15 +664,22 @@ function PublicMaterial({
     );
   if (['missing', 'unavailable', 'redacted', 'empty'].includes(view.status))
     return (
-      <p role="status">
-        {view.notice ??
-          {
-            missing: '未保存此材料。',
-            unavailable: '此材料当前不可读取。',
-            redacted: '此材料已遮蔽。',
-            empty: '已保存的内容为空。',
-          }[view.status as 'missing']}
-      </p>
+      <div className="trajectory-material-status">
+        <p id={noticeId} role="status">
+          {view.notice ??
+            {
+              missing: '未保存此材料。',
+              unavailable: '此材料当前不可读取。',
+              redacted: '此材料已遮蔽。',
+              empty: '已保存的内容为空。',
+            }[view.status as 'missing']}
+        </p>
+        {view.status === 'unavailable' && reference.availability !== 'unavailable' && onRetry && (
+          <Button variant="ghost" size="xs" aria-describedby={noticeId} onClick={onRetry}>
+            重试读取材料
+          </Button>
+        )}
+      </div>
     );
   const data = record(view.data),
     content = typeof data?.content === 'string' ? data.content : view.text;
@@ -700,7 +692,7 @@ function PublicMaterial({
           {view.notice}
         </p>
       )}
-      {['partial', 'truncated'].includes(view.status) && (
+      {!view.notice && ['partial', 'truncated'].includes(view.status) && (
         <p role="status">
           {view.status === 'partial'
             ? reference.kind === 'context'
@@ -923,8 +915,6 @@ export function TrajectoryDetails({
   onTabChange,
   materials,
   targets,
-  excluded,
-  collapsed,
   scrollTop,
   onScroll,
   onClose,
@@ -944,8 +934,6 @@ export function TrajectoryDetails({
   onTabChange: (tab: TrajectoryDetailTab) => void;
   materials: readonly TrajectoryEvidenceView[];
   targets: readonly TrajectoryMaterialTarget[];
-  excluded: boolean;
-  collapsed: boolean;
   scrollTop: number;
   onScroll: (top: number) => void;
   onClose: () => void;
@@ -999,6 +987,10 @@ export function TrajectoryDetails({
   const compression = trajectoryCompressionMetadata(row, observationId, rowsById);
   const isCompression = row.category === 'compression';
   const approvalCheck = row.kind === 'model' && row.category === 'approval';
+  const manualApproval =
+    observationId && !current
+      ? undefined
+      : manualApprovalStatus(row, observationId ? current?.sequence : undefined);
   const modelOverview =
     row.kind === 'model' && !isCompression && !approvalCheck && !row.virtualPart;
   const selectedMaterials = trajectoryMaterialTargets(
@@ -1055,7 +1047,6 @@ export function TrajectoryDetails({
   const usage = current?.kind === 'model' ? current.attributes.usage : undefined;
   const messageStatus = current?.kind === 'message' ? current.attributes.status : undefined;
   const badge = trajectoryTypeBadge(row);
-  const thinkingContent = row.virtualPart?.kind === 'thinking' && tab === 'thinking';
   const observationLabels: Record<string, string> = {
     read: '读取输出',
     wait: '等待结果',
@@ -1092,11 +1083,7 @@ export function TrajectoryDetails({
   const selectedTargetStatus = eventDisplay(current)?.observedStatus;
   const operationState = observationId ? (selectedTargetStatus ?? primaryEvent?.phase) : row.phase;
   return (
-    <section
-      className="trajectory-detail"
-      aria-label="选中节点详情"
-      data-thinking-content={thinkingContent || undefined}
-    >
+    <section className="trajectory-detail" aria-label="选中节点详情">
       <header className="trajectory-detail-heading">
         <div className="trajectory-detail-context">
           <span className="trajectory-type-badge" data-tone={badge.tone}>
@@ -1107,26 +1094,8 @@ export function TrajectoryDetails({
             {current?.sequence ?? row.firstSequence}
           </span>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          onClick={onClose}
-          aria-label="关闭节点详情"
-          title="关闭节点详情"
-        >
-          <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-        </Button>
+        <RightSidebarCloseButton label="关闭节点详情" onClose={onClose} />
       </header>
-      {excluded && (
-        <p className="trajectory-material-notice" role="status">
-          此记录不在当前筛选结果中。
-        </p>
-      )}
-      {collapsed && (
-        <p className="trajectory-material-notice" role="status">
-          此记录当前被折叠，详情仍保留原选择。
-        </p>
-      )}
       <Tabs
         className="trajectory-detail-tabs"
         value={tab}
@@ -1171,18 +1140,6 @@ export function TrajectoryDetails({
                   )}
                   {observationId && !current ? (
                     <p role="status">此版本不在当前历史范围中。</p>
-                  ) : thinkingContent ? (
-                    <section className="trajectory-thinking-content" aria-label="思考内容">
-                      <h4>思考内容</h4>
-                      <VirtualPartContent
-                        row={row}
-                        targets={targets}
-                        materials={materials}
-                        onRetry={onRetry}
-                        phase={current?.phase ?? row.phase}
-                        tab={value}
-                      />
-                    </section>
                   ) : (
                     <VirtualPartContent
                       row={row}
@@ -1258,13 +1215,11 @@ export function TrajectoryDetails({
                   {operation?.type === 'model' && !approvalCheck && (
                     <section aria-label="模型请求准备">
                       <h4>输入准备</h4>
-                      {requestContext ? (
+                      {requestContext && (
                         <p>
                           系统指令 {requestContext.systemMessages} 条 · 对话与结果{' '}
                           {requestContext.historyMessages} 条 · 可用工具 {requestContext.tools} 个
                         </p>
-                      ) : (
-                        <p>此记录没有轻量输入统计；可在预览中读取当次保存的完整请求。</p>
                       )}
                       <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
                         查看系统提示词与模型输入
@@ -1272,14 +1227,22 @@ export function TrajectoryDetails({
                     </section>
                   )}
                   {approvalCheck && (
-                    <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
-                      查看检查请求与结果
-                    </Button>
+                    <>
+                      {manualApproval && (
+                        <dl className="trajectory-metadata">
+                          <dt>人工确认</dt>
+                          <dd>{manualApproval.label}</dd>
+                        </dl>
+                      )}
+                      <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
+                        {row.operation?.type === 'approval' ? '查看审批过程' : '查看检查请求与结果'}
+                      </Button>
+                    </>
                   )}
                   {modelOverview && (
                     <section aria-label="决策步骤内容">
                       <h4>过程内容</h4>
-                      {output ? (
+                      {output && (
                         <dl className="trajectory-metadata">
                           <dt>思考</dt>
                           <dd>
@@ -1302,8 +1265,6 @@ export function TrajectoryDetails({
                               : '没有保存正文'}
                           </dd>
                         </dl>
-                      ) : (
-                        <p>公开输出尚未读取；只按当次已保存材料展示。</p>
                       )}
                       <Button size="xs" variant="ghost" onClick={() => onTabChange('preview')}>
                         查看思考与本次输出
@@ -1331,13 +1292,10 @@ export function TrajectoryDetails({
                         {primaryDisplay?.cancelRequested && (
                           <>
                             <dt>停止请求</dt>
-                            <dd>已请求；以命令终态确认是否停止</dd>
+                            <dd>已请求</dd>
                           </>
                         )}
                       </dl>
-                      <p className="trajectory-material-notice">
-                        参数默认为原启动请求。读取和等待工具的成功不表示命令完成，等待超时不会停止命令。
-                      </p>
                     </section>
                   )}
                   {operation?.type === 'child' && (
@@ -1352,7 +1310,7 @@ export function TrajectoryDetails({
                               ? '未受理'
                               : launchEvent?.phase === 'failed'
                                 ? '本次委派失败'
-                                : '按原回执查看'}
+                                : '未知'}
                         </dd>
                         <dt>工作状态</dt>
                         <dd>{trajectoryPhaseLabels[operationState ?? ''] ?? '尚未核实'}</dd>
@@ -1374,9 +1332,6 @@ export function TrajectoryDetails({
                           })()}
                         </dd>
                       </dl>
-                      <p className="trajectory-material-notice">
-                        委派已受理、工作已结束与父级收到结果分别记录；预览保留原委派与结果材料。
-                      </p>
                     </section>
                   )}
                   {operation && operation.observations.length > 0 && (
@@ -1399,23 +1354,17 @@ export function TrajectoryDetails({
                                 {trajectoryPhaseLabels[last?.phase ?? observed.phase ?? ''] ??
                                   '状态未记录'}
                               </Button>
-                              {observed.step?.display?.timedOut && (
-                                <p>本次等待超时；不表示目标任务结束。</p>
-                              )}
+                              {observed.step?.display?.timedOut && <p>本次等待超时。</p>}
                             </li>
                           );
                         })}
                       </ol>
-                      <p>选择后可在参数或结果中查看该次观察的已保存内容。</p>
                     </details>
                   )}
                   {observationId && operation && (
-                    <p role="status">
-                      正在查看选定原记录。
-                      <Button size="xs" variant="ghost" onClick={() => onObservationChange?.(null)}>
-                        返回当前工作结果
-                      </Button>
-                    </p>
+                    <Button size="xs" variant="ghost" onClick={() => onObservationChange?.(null)}>
+                      返回当前工作结果
+                    </Button>
                   )}
                   {relatedRows.length > 0 && (
                     <section>
@@ -1554,11 +1503,6 @@ export function TrajectoryDetails({
                       {compression?.adopted ? '已采用的压缩摘要' : compressionStatus}
                     </p>
                   )}
-                  {onRetry && materials.some((material) => material.status === 'unavailable') && (
-                    <Button variant="ghost" size="xs" onClick={onRetry}>
-                      重试读取材料
-                    </Button>
-                  )}
                   {targets.length === 0 && (
                     <p role="status">
                       {node.step?.identityConfidence === 'legacy_local'
@@ -1603,9 +1547,11 @@ export function TrajectoryDetails({
                               ? '检查请求'
                               : approvalCheck && reference.kind === 'model_output'
                                 ? '检查结果'
-                                : isCompression && reference.kind === 'model_output'
-                                  ? '压缩摘要'
-                                  : (materialLabels[reference.kind] ?? reference.kind)}
+                                : approvalCheck && reference.kind === 'interaction'
+                                  ? '人工确认'
+                                  : isCompression && reference.kind === 'model_output'
+                                    ? '压缩摘要'
+                                    : (materialLabels[reference.kind] ?? reference.kind)}
                           </h4>
                         )}
                         <PublicMaterial
@@ -1614,6 +1560,7 @@ export function TrajectoryDetails({
                           approvalCheck={approvalCheck}
                           reference={reference}
                           materialEvent={event}
+                          onRetry={onRetry}
                           view={materials.find(
                             (material) =>
                               material.eventId === event.eventId &&

@@ -12,6 +12,7 @@ import {
   type NativeBrowserState,
   nativeBrowserChannel,
   nativeBrowserEventChannel,
+  nativeBrowserHistoryChannel,
   nativeBrowserLayoutChannel,
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
@@ -133,6 +134,10 @@ export function registerNativeBrowserIpc(options: {
     | (BrowserPageScope & { generation?: number; viewSelection?: number })
     | undefined;
   readonly visitedSiteIcons?: () => VisitedSiteIcons | undefined;
+  readonly addressHistory?: {
+    readonly read: () => readonly string[];
+    readonly remember: (input: string, url: string) => void;
+  };
   readonly grantScope?: () =>
     | (BrowserPageScope & { generation?: number; viewSelection?: number })
     | undefined;
@@ -1837,6 +1842,10 @@ export function registerNativeBrowserIpc(options: {
       });
     },
   );
+  ipcMain.handle(nativeBrowserHistoryChannel, (event) => {
+    assertNativeSender(event, disposed ? undefined : window, rendererUrl);
+    return options.addressHistory?.read() ?? [];
+  });
   ipcMain.handle(
     nativeBrowserChannel,
     (event, value): NativeBrowserReply | Promise<NativeBrowserReply> => {
@@ -1992,6 +2001,7 @@ export function registerNativeBrowserIpc(options: {
                 }
               : undefined;
           navigate(tab, url);
+          options.addressHistory?.remember(request.input, url);
         } else if (request.action === 'present') {
           admitLayout(request);
         } else if (tab) {
@@ -2155,6 +2165,7 @@ export function registerNativeBrowserIpc(options: {
     inputShield.dispose();
     paneFrame.dispose();
     ipcMain.removeHandler(nativeBrowserChannel);
+    ipcMain.removeHandler(nativeBrowserHistoryChannel);
     ipcMain.removeHandler(nativeBrowserMenuChannel);
     ipcMain.removeHandler(nativeBrowserLayoutChannel);
     ipcMain.off?.(nativeBrowserLayoutChannel, layoutCommit);

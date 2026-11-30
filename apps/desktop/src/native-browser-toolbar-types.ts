@@ -9,6 +9,7 @@ export interface NativeBrowserMenuRect {
 export interface NativeBrowserToolbarPresentation {
   readonly address: string;
   readonly addressIssue?: string;
+  readonly addressHistory?: readonly string[];
   readonly loading: boolean;
   readonly hasPage: boolean;
   readonly canGoBack: boolean;
@@ -25,7 +26,8 @@ export interface NativeBrowserToolbarPresentation {
 export type NativeBrowserToolbarAction =
   | { readonly type: 'address-change'; readonly value: string }
   | { readonly type: 'address-focus'; readonly focused: boolean }
-  | { readonly type: 'navigate' | 'back' | 'forward' | 'reload' | 'toggle-notes' }
+  | { readonly type: 'navigate'; readonly value?: string }
+  | { readonly type: 'back' | 'forward' | 'reload' | 'toggle-notes' }
   | { readonly type: 'show-options'; readonly anchor: NativeBrowserMenuRect };
 
 export interface NativeBrowserControlPresentation {

@@ -96,6 +96,7 @@ async function fixtureSource(label: string) {
     input: Parameters<TrajectoryEvidenceSource['openTrajectoryEvidence']>[0];
     signal?: AbortSignal;
     release: () => void;
+    fail: () => void;
     readId: string;
   }[] = [];
   const closed: string[] = [],
@@ -118,8 +119,14 @@ async function fixtureSource(label: string) {
         authorizationEpoch: '1',
       };
       descriptors.set(readId, descriptor);
-      return new Promise((resolve) =>
-        opens.push({ input, signal: options?.signal, readId, release: () => resolve(descriptor) }),
+      return new Promise((resolve, reject) =>
+        opens.push({
+          input,
+          signal: options?.signal,
+          readId,
+          release: () => resolve(descriptor),
+          fail: () => reject(Error('trajectory_evidence_busy')),
+        }),
       );
     },
     async readTrajectoryEvidenceChunk(input) {
@@ -144,7 +151,7 @@ async function fixtureSource(label: string) {
   return { source, opens, closed, chunks };
 }
 type Owner = ReturnType<typeof useTrajectoryMaterials>;
-function harness(retainCommon = false) {
+function harness() {
   let owner!: Owner;
   const renders: {
     source: TrajectoryEvidenceSource | null;
@@ -155,12 +162,14 @@ function harness(retainCommon = false) {
     source,
     ownerKey,
     cursor = '100',
+    relatedSnapshots,
   }: {
     source: TrajectoryEvidenceSource | null;
     ownerKey: string;
     cursor?: string;
+    relatedSnapshots?: readonly TrajectorySnapshot[];
   }) {
-    const value = useTrajectoryMaterials({ source, snapshot, cursor, ownerKey, retainCommon });
+    const value = useTrajectoryMaterials({ source, snapshot, cursor, ownerKey, relatedSnapshots });
     owner = value;
     useLayoutEffect(() => {
       renders.push({ source, ownerKey, materials: value.materials });
@@ -170,10 +179,22 @@ function harness(retainCommon = false) {
   return {
     owner: () => owner,
     renders,
-    render: async (source: TrajectoryEvidenceSource | null, ownerKey = 'owner', cursor = '100') => {
+    render: async (
+      source: TrajectoryEvidenceSource | null,
+      ownerKey = 'owner',
+      cursor = '100',
+      relatedSnapshots?: readonly TrajectorySnapshot[],
+    ) => {
       root ??= createRoot(document.body);
       await act(() =>
-        root!.render(<Harness source={source} ownerKey={ownerKey} cursor={cursor} />),
+        root!.render(
+          <Harness
+            source={source}
+            ownerKey={ownerKey}
+            cursor={cursor}
+            relatedSnapshots={relatedSnapshots}
+          />,
+        ),
       );
     },
     request: (targets: readonly TrajectoryMaterialTarget[]) =>
@@ -187,35 +208,44 @@ async function release(open: { release: () => void }) {
   });
 }
 
-test('visible loops retain only common exact materials while adding neighbors, retry and source changes revalidate', async () => {
-  const a = await fixtureSource('original loop body'),
+test('returning to a verified detail reuses it and retry only opens the failed material', async () => {
+  const a = await fixtureSource('original detail body'),
     b = await fixtureSource('replacement body'),
-    h = harness(true);
+    h = harness();
   const first = target(),
-    neighbor = target('6', 'neighbor-v1');
+    neighbor = target('6', 'neighbor-v1'),
+    failed = target('7', 'failed-v1');
   await h.render(a.source);
   await h.request([first]);
   await release(a.opens[0]!);
-  expect(h.owner().materials[0]?.text).toBe('original loop body');
+  expect(h.owner().materials[0]?.text).toBe('original detail body');
   const before = h.renders.length;
   await h.request([first, neighbor]);
   expect(a.opens).toHaveLength(2);
   expect(a.opens[1]?.input.eventId).toBe(neighbor.event.eventId);
-  expect(h.owner().materials[0]?.text).toBe('original loop body');
+  expect(h.owner().materials[0]?.text).toBe('original detail body');
   expect(
-    h.renders.slice(before).every((render) => render.materials[0]?.text === 'original loop body'),
+    h.renders.slice(before).every((render) => render.materials[0]?.text === 'original detail body'),
   ).toBe(true);
   await release(a.opens[1]!);
   await h.request([neighbor]);
   expect(a.opens).toHaveLength(2);
   expect(h.owner().materials).toHaveLength(1);
   expect(h.owner().materials[0]?.eventId).toBe(neighbor.event.eventId);
-  await act(() => h.owner().onMaterialsRetry());
+  await h.request([]);
+  expect(h.owner().materials).toEqual([]);
+  await h.request([first, failed]);
   expect(a.opens).toHaveLength(3);
-  expect(h.owner().materials[0]?.text).toBeUndefined();
-  await release(a.opens[2]!);
+  expect(a.opens[2]?.input.eventId).toBe(failed.event.eventId);
+  await act(() => a.opens[2]!.fail());
+  expect(h.owner().materials[1]?.status).toBe('unavailable');
+  await act(() => h.owner().onMaterialsRetry());
+  expect(a.opens).toHaveLength(4);
+  expect(h.owner().materials[0]?.text).toBe('original detail body');
+  expect(a.opens[3]?.input.eventId).toBe(failed.event.eventId);
+  await release(a.opens[3]!);
   await h.render(b.source);
-  expect(document.body.textContent).not.toContain('original loop body');
+  expect(document.body.textContent).not.toContain('original detail body');
   await h.request([neighbor]);
   expect(b.opens).toHaveLength(1);
   await release(b.opens[0]!);
@@ -246,9 +276,67 @@ test('a source or owner replacement synchronously hides the prior same-event/ref
   ).toEqual([]);
 });
 
-test('visible-loop reuse rejects the same ref when any original scope field changes', async () => {
+test('changing another branch retains exact details and replacing their own child grant rereads them', async () => {
+  const a = await fixtureSource('saved detail');
+  const h = harness();
+  const primary = target();
+  const child = target('6', 'child-v1');
+  child.event = { ...child.event, sessionId: 'child', runId: 'child-run' };
+  const childScope = { ...snapshot, sessionId: 'child', runId: 'child-run' };
+  const otherScope = { ...snapshot, sessionId: 'other', runId: 'other-run' };
+  const render = (scopes: TrajectorySnapshot[]) => h.render(a.source, 'owner', '100', scopes);
+
+  await render([]);
+  await h.request([primary]);
+  await release(a.opens[0]!);
+  const nextRender = h.renders.length;
+  await render([childScope]);
+  await h.request([primary]);
+  expect(a.opens).toHaveLength(1);
+  expect(
+    h.renders.slice(nextRender).every((frame) => frame.materials[0]?.text === 'saved detail'),
+  ).toBe(true);
+
+  await h.request([child]);
+  await release(a.opens[1]!);
+  await render([childScope, otherScope]);
+  expect(h.owner().materials[0]?.text).toBe('saved detail');
+  expect(a.opens).toHaveLength(2);
+
+  await render([otherScope]);
+  expect(h.owner().materials[0]?.status).toBe('unavailable');
+  await render([otherScope, { ...childScope }]);
+  expect(h.owner().materials[0]?.text).toBeUndefined();
+  expect(a.opens).toHaveLength(3);
+  await release(a.opens[2]!);
+
+  await h.request([primary]);
+  expect(h.owner().materials[0]?.text).toBe('saved detail');
+  expect(a.opens).toHaveLength(3);
+});
+
+test('prior detail results are discarded even when the document hides and returns in one render', async () => {
+  const a = await fixtureSource('old visible detail'),
+    h = harness();
+  await h.render(a.source);
+  await h.request([target()]);
+  await release(a.opens[0]!);
+  expect(h.owner().materials[0]?.text).toBe('old visible detail');
+  await act(() => {
+    for (const visibility of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: visibility });
+      document.dispatchEvent(new dom.window.Event('visibilitychange'));
+    }
+  });
+  expect(a.opens).toHaveLength(2);
+  expect(h.owner().materials[0]?.text).toBeUndefined();
+  await release(a.opens[1]!);
+  expect(h.owner().materials[0]?.text).toBe('old visible detail');
+});
+
+test('detail reuse rejects the same ref when any original scope field changes', async () => {
   const a = await fixtureSource('admitted original'),
-    h = harness(true),
+    h = harness(),
     original = target();
   await h.render(a.source);
   await h.request([original]);
@@ -333,5 +421,5 @@ test('an old version binds its original observation and missing refs never start
   await h.request([target('10', 'future')]);
   expect(a.opens).toHaveLength(1);
   expect(h.owner().materials[0]?.status).toBe('unavailable');
-  expect(h.owner().materials[0]?.notice).toContain('identity_mismatch');
+  expect(h.owner().materials[0]?.notice).toBe('材料暂时无法读取。');
 });

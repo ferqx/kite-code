@@ -60,7 +60,7 @@ try {
   );
   await page.reload();
   await page
-    .getByRole('button', { name: '标签页', exact: true })
+    .getByRole('button', { name: '浏览面板', exact: true })
     .waitFor()
     .catch(async (error) => {
       console.error(await page.content());
@@ -93,13 +93,17 @@ try {
   assert.equal(page.url(), rendererUrl);
   assert.equal(electron.windows().length, 1);
   assert.equal(await page.getByText('链接后保留的回复。', { exact: true }).count(), 1);
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
-  const rail = page.getByRole('complementary', { name: '标签页', exact: true });
+  await page.getByRole('button', { name: '浏览面板', exact: true }).click();
+  const rail = page.getByRole('complementary', { name: '浏览面板', exact: true });
   await rail.getByRole('tab').waitFor();
-  await rail.locator('.session-browser-tool:visible').waitFor();
   assert.equal(await page.getByRole('button', { name: '文件变更', exact: true }).count(), 0);
   assert.equal(await rail.getByRole('tab').count(), 1);
-  assert.equal(await rail.locator('.session-browser-tool:visible').count(), 1);
+  const tools = page.locator('.session-header');
+  const changes = tools.getByRole('button', { name: '变更', exact: true });
+  const trajectory = tools.getByRole('button', { name: '执行轨迹', exact: true });
+  await changes.waitFor();
+  await trajectory.waitFor();
+  assert.equal(await rail.getByRole('button', { name: '变更', exact: true }).count(), 0);
   // The ordinary rail opens at its 300px minimum, where history buttons are
   // intentionally hidden. After opening, widen it using its keyboard handle.
   await page.waitForFunction(
@@ -118,12 +122,27 @@ try {
     railWidth >= 380 && railWidth <= 640,
     `browser_fixture_history_rail_width:${railWidth}`,
   );
-  await rail.getByRole('button', { name: '后退', exact: true }).waitFor();
+  assert.equal(await rail.getByRole('button', { name: '后退', exact: true }).count(), 0);
   const origin = await electron.evaluate(() => globalThis.browserTabsHostFixture.origin);
-  const address = () => rail.getByRole('textbox', { name: '搜索或输入网址' });
+  const address = () => rail.getByRole('combobox', { name: '搜索或输入网址', exact: true });
+  const blankLayout = await address().evaluate((input) => {
+    const pane = input.closest('[data-new-tab]')!.getBoundingClientRect();
+    const address = input.getBoundingClientRect();
+    return {
+      offset: address.top - pane.top,
+      width: address.width,
+      paneWidth: pane.width,
+      radius: Number.parseFloat(getComputedStyle(input).borderTopLeftRadius),
+      icon: !!input.previousElementSibling?.matches('.native-browser-new-tab-search-icon'),
+    };
+  });
+  assert.ok(blankLayout.offset >= 20, 'new_tab_address_stays_in_content');
+  assert.ok(blankLayout.width >= blankLayout.paneWidth - 48, 'new_tab_address_fills_rail');
+  assert.ok(blankLayout.radius >= 24 && blankLayout.icon, 'new_tab_address_has_search_field_style');
   await address().fill(`${origin}/one`);
   await address().press('Enter');
   await rail.getByRole('tab', { name: 'Page One', exact: true }).waitFor();
+  await rail.getByRole('button', { name: '后退', exact: true }).waitFor();
   const firstTabId = await rail
     .getByRole('tab', { name: 'Page One', exact: true })
     .getAttribute('id');
@@ -164,6 +183,16 @@ try {
   assert.equal(first.url, `${origin}/one`);
   assert.equal((await inspect()).length, 1);
   assert.ok(first.bounds.width > 100 && first.bounds.height > 100);
+  await address().click();
+  const suggestions = rail.getByRole('listbox', { name: '地址和搜索历史' });
+  await suggestions.getByRole('option', { name: `${origin}/one`, exact: true }).waitFor();
+  await address().press('ArrowDown');
+  const selected = await address().getAttribute('aria-activedescendant');
+  assert.ok(selected && (await suggestions.getByRole('option').getAttribute('id')) === selected);
+  await address().press('Escape');
+  await suggestions.waitFor({ state: 'hidden' });
+  assert.equal(await rail.isVisible(), true);
+  await address().blur();
   if (process.platform === 'win32') {
     await page.locator('.native-browser-viewport[data-native-browser-frame="true"]').waitFor();
     const decorations = await electron.evaluate(() =>
@@ -171,9 +200,8 @@ try {
         .filter((view) => !('webContents' in view))
         .map((view) => ({ visible: view.getVisible(), bounds: view.getBounds() })),
     );
-    assert.equal(decorations.length, 2);
+    assert.equal(decorations.length, 1);
     assert.equal(decorations[0]!.visible, true);
-    assert.equal(decorations[1]!.visible, false);
     assert.ok(decorations[0]!.bounds.x >= first.bounds.x - 4);
     assert.ok(decorations[0]!.bounds.x < first.bounds.x);
   }
@@ -417,35 +445,167 @@ try {
     (await electron.evaluate(() => globalThis.browserTabsHostFixture.hits['/two']!)) > beforeReload,
   );
   await rail.getByRole('button', { name: '新建标签页', exact: true }).click();
-  await rail.locator('.session-browser-tool:visible').click();
-  await rail.getByRole('region', { name: '变更内容' }).waitFor();
+  await rail.getByRole('tab', { name: 'Page Two', exact: true }).click();
+  const verifySplit = async (expectedOrder: readonly string[]) => {
+    const rects = await page
+      .locator('#details .session-dock-panels .right-sidebar')
+      .evaluateAll((panels) =>
+        panels.map((panel) => {
+          const { top, bottom, left, width, height } = panel.getBoundingClientRect();
+          return { id: panel.id, top, bottom, left, width, height };
+        }),
+      );
+    assert.deepEqual(
+      rects.map((rect) => rect.id),
+      expectedOrder,
+    );
+    for (const [index, rect] of rects.entries()) {
+      assert.ok(rect.height > 0);
+      assert.equal(rect.left, rects[0]!.left);
+      assert.equal(rect.width, rects[0]!.width);
+      if (index > 0) {
+        const gap = rect.top - rects[index - 1]!.bottom;
+        assert.ok(gap >= -1 && gap <= 2, JSON.stringify(rects));
+      }
+    }
+    const viewport = await rail
+      .locator('.session-tab-content[data-state="active"] .native-browser-viewport')
+      .boundingBox();
+    assert.ok(viewport && viewport.height > 0);
+    const deadline = Date.now() + 6000;
+    let browser = (await inspect()).find((view) => view.id === first.id);
+    const matchesViewport = () =>
+      browser?.visible &&
+      Math.abs(browser.bounds.y - viewport.y) <= 2 &&
+      Math.abs(browser.bounds.height - viewport.height) <= 2;
+    while (!matchesViewport() && Date.now() < deadline) {
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+      );
+      browser = (await inspect()).find((view) => view.id === first.id);
+    }
+    assert.ok(matchesViewport(), JSON.stringify({ browser, viewport, rects }));
+    assert.equal(browser?.url, `${origin}/two`);
+    return rects;
+  };
+  const verifyEvenSplit = async (order: readonly string[]) => {
+    const panels = await verifySplit(order);
+    const heights = panels.map(({ height }) => height);
+    assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, JSON.stringify(panels));
+    return panels;
+  };
+  await verifySplit(['session-tabs']);
+  await changes.click();
+  const changesPanel = page.getByRole('region', { name: '变更内容' });
+  await changesPanel.waitFor();
+  const upperAndLower = ['session-tabs', 'session-changes-panel'];
+  const beforeResize = await verifyEvenSplit(upperAndLower);
+  const heightDivider = page.getByRole('separator', { name: '调整变更面板高度' });
+  assert.equal(await heightDivider.getAttribute('aria-orientation'), 'horizontal');
+  const dividerLine = () =>
+    heightDivider.evaluate((divider) => {
+      const line = getComputedStyle(divider, '::before');
+      return { color: line.backgroundColor, height: line.height };
+    });
+  const idleLine = await dividerLine();
+  assert.equal(idleLine.height, '2px');
+  await heightDivider.focus();
+  await page.keyboard.press('ArrowDown');
+  const afterKeyboard = await verifySplit(upperAndLower);
+  assert.ok(afterKeyboard[0]!.height > beforeResize[0]!.height);
+  assert.ok(afterKeyboard[1]!.height < beforeResize[1]!.height);
+  const line = await heightDivider.boundingBox();
+  assert.ok(line);
+  await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2);
+  assert.notEqual((await dividerLine()).color, idleLine.color);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(line.x + line.width / 2, line.y - 40, { steps: 4 });
+    const duringDrag = await verifySplit(upperAndLower);
+    assert.ok(duringDrag[0]!.height < afterKeyboard[0]!.height - 20);
+    assert.ok(duringDrag[1]!.height > afterKeyboard[1]!.height + 20);
+  } finally {
+    await page.mouse.up();
+  }
+  const afterDrag = await verifySplit(upperAndLower);
+  assert.ok(afterDrag[0]!.height < afterKeyboard[0]!.height - 20);
+  await rail.getByRole('tab', { name: '新标签页', exact: true }).click();
+  await rail.getByRole('tab', { name: 'Page Two', exact: true }).click();
+  const afterTabSwitch = await verifySplit(upperAndLower);
+  assert.deepEqual(
+    afterTabSwitch.map((panel) => panel.height),
+    afterDrag.map((panel) => panel.height),
+  );
+  await trajectory.click();
+  const trajectoryPanel = page.getByRole('region', { name: '执行轨迹', exact: true });
+  await trajectoryPanel.waitFor();
+  await verifyEvenSplit(['session-tabs', 'session-changes-panel', 'session-trajectory-panel']);
+  const headings = await page.locator('.session-dock-heading:visible').evaluateAll((headers) =>
+    headers.map((header) => {
+      const { height, right } = header.getBoundingClientRect();
+      const title = header.querySelector('h2')!;
+      const close = header.querySelector('button.right-sidebar-close')!;
+      const divider = close.previousElementSibling?.matches('.session-dock-action-divider')
+        ? close.previousElementSibling.getBoundingClientRect().height
+        : 0;
+      return {
+        label: title.textContent,
+        titleLeft: title.getBoundingClientRect().left,
+        background: getComputedStyle(header).backgroundColor,
+        height,
+        closeInset: right - close.getBoundingClientRect().right,
+        divider,
+      };
+    }),
+  );
+  assert.deepEqual(
+    headings.map(({ label }) => label),
+    ['浏览面板', '变更', '执行轨迹'],
+  );
+  assert.deepEqual(
+    headings.map(({ divider }) => divider),
+    [18, 0, 18],
+  );
+  for (const { titleLeft, background, height, closeInset } of headings) {
+    assert.ok(Math.abs(titleLeft - headings[0]!.titleLeft) < 0.1);
+    assert.equal(background, 'rgba(0, 0, 0, 0)');
+    assert.equal(height, 42);
+    assert.ok(Math.abs(closeInset - 8) < 0.1);
+  }
   assert.deepEqual(await page.evaluate(() => window.browserTabsFixture.readers()), {
     mounted: 1,
     closed: 0,
   });
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
-  await page.waitForFunction(() => window.browserTabsFixture.readers().closed === 1);
-  assert.deepEqual(await page.evaluate(() => window.browserTabsFixture.readers()), {
-    mounted: 1,
-    closed: 1,
-  });
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
-  await rail.getByRole('tab', { name: 'Page Two', exact: true }).click();
-  assert.equal((await inspect())[0]!.id, first.id);
+  await rail.getByRole('button', { name: '关闭浏览面板', exact: true }).click();
+  await rail.waitFor({ state: 'hidden' });
+  assert.equal(await changesPanel.isVisible(), true);
+  assert.equal(await trajectoryPanel.isVisible(), true);
+  await tools.getByRole('button', { name: '浏览面板', exact: true }).click();
+  await rail.getByRole('tab', { name: 'Page Two', exact: true }).waitFor();
+  await verifyEvenSplit(['session-changes-panel', 'session-trajectory-panel', 'session-tabs']);
+  await changes.click();
+  await changesPanel.waitFor({ state: 'hidden' });
+  await verifyEvenSplit(['session-trajectory-panel', 'session-tabs']);
+  await trajectoryPanel.getByRole('button', { name: '关闭执行轨迹', exact: true }).click();
+  await trajectoryPanel.waitFor({ state: 'hidden' });
+  await verifySplit(['session-tabs']);
   await page.waitForFunction(() => {
     const readers = window.browserTabsFixture.readers();
     return readers.mounted === readers.closed;
   });
   const inactiveReaders = await page.evaluate(() => window.browserTabsFixture.readers());
+  console.log(
+    'browser_vertical_dock_pass: equal defaults, retained manual heights, mouse and keyboard resize, independent close, exact page retained',
+  );
   const retainedRail = page.getByRole('complementary', {
-    name: '标签页',
+    name: '浏览面板',
     exact: true,
     includeHidden: true,
   });
   const retainedTabs = await retainedRail
     .getByRole('tab', { includeHidden: true })
     .allTextContents();
-  assert.deepEqual(retainedTabs, ['Page Two', '新标签页', '变更']);
+  assert.deepEqual(retainedTabs, ['Page Two', '新标签页']);
   for (const width of [520, 1280]) {
     await electron.evaluate(
       (_api, width) => globalThis.browserTabsHostFixture.window.setContentSize(width, 800),
@@ -474,10 +634,32 @@ try {
     }
     assert.equal(view.id, first.id);
     assert.equal(view.url, `${origin}/two`);
-    assert.equal(view.visible, width !== 520);
+    assert.equal(
+      view.visible,
+      width !== 520,
+      JSON.stringify({
+        view,
+        width,
+        dock: await page
+          .locator(
+            '#details, [data-session-dock], [id="session-dock-tabs"], .native-browser-viewport',
+          )
+          .evaluateAll((nodes) =>
+            nodes.map((node) => ({
+              id: node.id,
+              className: node.className,
+              style: node.getAttribute('style'),
+              bounds: node.getBoundingClientRect().toJSON(),
+              hidden: node.closest('[hidden]') !== null,
+            })),
+          ),
+      }),
+    );
     if (width !== 520) assert.ok(view.bounds.width > 100 && view.bounds.height > 100);
     assert.equal(
-      await page.getByRole('button', { name: '标签页', exact: true }).getAttribute('aria-expanded'),
+      await page
+        .getByRole('button', { name: '浏览面板', exact: true })
+        .getAttribute('aria-expanded'),
       String(width !== 520),
     );
     assert.deepEqual(
@@ -566,7 +748,7 @@ try {
   assert.equal(hiddenScope.exactFrame, true);
   assert.equal(hiddenScope.visible, false);
   assert.deepEqual(hiddenScope.document, beforeScope.document);
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
+  await page.getByRole('button', { name: '浏览面板', exact: true }).click();
   await rail.getByRole('tab', { name: '新标签页', exact: true }).waitFor();
   assert.equal(await rail.getByRole('tab').count(), 1);
   assert.equal((await inspect()).length, 1);
@@ -694,10 +876,25 @@ try {
   // Only the explicit tab X destroyed it. A later owner change creates no
   // replacement document and is not another destruction mechanism.
   await page.evaluate(() => window.browserTabsFixture.setScope('session-b'));
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
+  await page.waitForFunction(() => window.browserTabsFixture.draft() === 'b'.repeat(32));
+  const browserToggle = page.getByRole('button', { name: '浏览面板', exact: true });
+  if ((await browserToggle.getAttribute('aria-expanded')) !== 'true') await browserToggle.click();
   await rail.getByRole('tab', { name: '新标签页', exact: true }).waitFor();
   assert.equal(await rail.getByRole('tab').count(), 1);
   assert.equal((await inspect()).length, 0);
+  const tabStrip = rail.getByRole('tablist', { name: '浏览面板标签页', exact: true });
+  const waitForTabFade = (start: boolean, end: boolean) =>
+    page.waitForFunction(
+      ([start, end]) => {
+        const strip = document.querySelector('.session-tabs-list')!;
+        const style = getComputedStyle(strip);
+        const hasFade = (edge: string) =>
+          Number.parseFloat(style.getPropertyValue(`--scroll-fade-${edge}`)) > 0;
+        return hasFade('s') === start && hasFade('e') === end;
+      },
+      [start, end],
+    );
+  await waitForTabFade(false, false);
   for (const theme of ['dark', 'light']) {
     await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
     await page.screenshot({ path: join(directory, `sidebar-${theme}.png`) });
@@ -733,6 +930,20 @@ try {
   }
   const lastTab = rail.getByRole('tab', { name: 'Fixture Tab 10', exact: true });
   const closeLast = rail.getByRole('button', { name: '关闭标签页：Fixture Tab 10', exact: true });
+  assert.equal(await tabStrip.evaluate((strip) => getComputedStyle(strip).scrollbarWidth), 'none');
+  await waitForTabFade(true, false);
+  await tabStrip.evaluate((strip) => {
+    strip.scrollLeft = 0;
+  });
+  await waitForTabFade(false, true);
+  await tabStrip.evaluate((strip) => {
+    strip.scrollLeft = (strip.scrollWidth - strip.clientWidth) / 2;
+  });
+  await waitForTabFade(true, true);
+  await tabStrip.evaluate((strip) => {
+    strip.scrollLeft = strip.scrollWidth;
+  });
+  await waitForTabFade(true, false);
   assert.equal(
     await lastTab.evaluate((node) => {
       const tab = node.closest('.session-tab')!.getBoundingClientRect();
@@ -772,7 +983,7 @@ try {
   assert.equal(await rail.getByRole('alert').count(), 0);
   assert.deepEqual(await layout(), beforeClose);
   manyTabs.delete(`${origin}/tab-10`);
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
+  await page.getByRole('button', { name: '浏览面板', exact: true }).click();
   await rail.waitFor({ state: 'hidden' });
   await page.reload();
   await page.waitForFunction(() => !!window.browserTabsFixture);
@@ -821,6 +1032,13 @@ try {
       );
     }
   }
+  for (let index = 9; index >= 2; index--) {
+    await rail
+      .getByRole('button', { name: `关闭标签页：Fixture Tab ${index}`, exact: true })
+      .click();
+  }
+  assert.equal(await rail.getByRole('tab').count(), 1);
+  await waitForTabFade(false, false);
   console.log(`browser_electron_artifacts:${directory}`);
   console.log(
     'browser_electron_pass: external reply links, keyboard, fragments, navigation, history, readers, resize, exact owner hide/restore, form/reading retention, isolation, foreign IPC, popup, download, explicit destruction, ten real tabs, close recovery, nine-tab Root reload',

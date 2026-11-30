@@ -68,6 +68,7 @@ import type { NativeOutputPreview } from './output-preview';
 import { parseScheduledTaskSaveInput } from './scheduled-tasks';
 import { saveStartupDiagnosticReport } from './startup-report';
 import { decodeNativeTraceOperation } from './trace-extensions';
+import { NativeUploadedFilePreview } from './uploaded-file-preview';
 
 import { validateSearchOperation } from './web-search-ipc';
 
@@ -132,6 +133,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'input.images.finish': ['id'],
   'input.images.release': ['id'],
   'input.image.open': ['readId', 'messageId', 'index', 'viewSelection', 'historyEpoch'],
+  'input.file.preview': ['messageId', 'referenceId', 'viewSelection', 'historyEpoch'],
   'input.image.read': ['readId', 'offset'],
   'input.image.close': ['readId'],
   'scheduled.list': [],
@@ -753,6 +755,17 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     )
       throw Error('invalid_native_request');
   }
+  if (
+    method === 'input.file.preview' &&
+    (!Number.isSafeInteger(input.viewSelection) ||
+      Number(input.viewSelection) < 1 ||
+      !Number.isSafeInteger(input.historyEpoch) ||
+      Number(input.historyEpoch) < 0 ||
+      ![input.messageId, input.referenceId].every(
+        (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id),
+      ))
+  )
+    throw Error('invalid_native_request');
   if (method === 'scheduled.save') {
     parseScheduledTaskSaveInput(input.input);
     if (input.operation !== 'create' && input.operation !== 'update')
@@ -1891,7 +1904,15 @@ export function registerNativeIpc(options: {
   let preview: NativeOutputPreview | undefined;
   let unwatchPreviewRoot: (() => void) | undefined;
   const openingPreviews = new Map<number, PreviewOpen>();
-  const localFiles = new Map<string, LocalFilePreview>();
+  const localFiles = new Map<string, LocalFilePreview | NativeUploadedFilePreview>();
+  const registerLocalFile = (file: LocalFilePreview | NativeUploadedFilePreview) => {
+    if (localFiles.size >= 32) {
+      const oldest = localFiles.keys().next().value!;
+      localFiles.get(oldest)?.release();
+      localFiles.delete(oldest);
+    }
+    localFiles.set(file.id, file);
+  };
   const localSubmissions = new LocalPreviewSubmissions<NativeResult>();
   const releaseLocalFiles = () => {
     for (const file of localFiles.values()) file.release();
@@ -2013,6 +2034,31 @@ export function registerNativeIpc(options: {
         localFiles.get(request.handleId)?.release();
         localFiles.delete(request.handleId);
         value = null;
+      } else if (request.method === 'input.file.preview') {
+        const { scope, preview: candidate } = caller.uploadedFilePreview(request);
+        await candidate.verifyAccess();
+        assertNativeSender(event, options.window(), options.rendererUrl);
+        let existing = [...localFiles.values()].find(
+          (file) => file instanceof NativeUploadedFilePreview && file.key === candidate.key,
+        );
+        if (existing) {
+          try {
+            existing.check();
+          } catch {
+            existing.release();
+            localFiles.delete(existing.id);
+            existing = undefined;
+          }
+        }
+        const file = existing ?? candidate;
+        if (!existing) registerLocalFile(file);
+        value = {
+          kind: 'input.file.preview',
+          handleId: file.id,
+          name: file.name,
+          mediaType: file.mediaType,
+          ...scope,
+        };
       } else if (request.method === 'localPreview.open') {
         const file = localFiles.get(request.handleId);
         const window = options.window();
@@ -2022,6 +2068,7 @@ export function registerNativeIpc(options: {
           id: request.previewId,
           generation: request.generation,
           localHandleId: file.id,
+          localPdfRequests: file instanceof LocalFilePreview,
           bounds: request.bounds,
           window,
           check: () => {
@@ -2130,12 +2177,19 @@ export function registerNativeIpc(options: {
         caller.checkOutputGeneration(request.generation);
         const file = localFiles.get(request.handleId);
         if (!file || !preview) throw Error('local_preview_released');
-        await file.verifyAccess();
+        if (file instanceof NativeUploadedFilePreview) {
+          if (request.method !== 'localPreview.interaction') throw Error('local_preview_readonly');
+          file.check();
+        } else {
+          await file.verifyAccess();
+        }
         const interaction = await preview.readLocalInteraction(
           request.previewId,
           request.generation,
           request.handleId,
-          request.method === 'localPreview.interaction' && request.consumeRequest !== false,
+          file instanceof LocalFilePreview &&
+            request.method === 'localPreview.interaction' &&
+            request.consumeRequest !== false,
         );
         if (request.method === 'localPreview.interaction') {
           value = { kind: 'localPreview.interaction', interaction };
@@ -2162,6 +2216,7 @@ export function registerNativeIpc(options: {
             scope.storeId !== request.intent.expectedStoreId
           )
             throw Error('local_preview_replaced');
+          if (!(file instanceof LocalFilePreview)) throw Error('local_preview_readonly');
           const source = await file.reference(interaction.sourceHash);
           const selection = inline.context.selection;
           const frozen = JSON.stringify(inline);
@@ -2351,12 +2406,7 @@ export function registerNativeIpc(options: {
                 throw Error('local_preview_replaced');
             },
           );
-          if (localFiles.size >= 32) {
-            const oldest = localFiles.keys().next().value!;
-            localFiles.get(oldest)?.release();
-            localFiles.delete(oldest);
-          }
-          localFiles.set(file.id, file);
+          registerLocalFile(file);
           value = {
             kind: 'messageFile.preview',
             handleId: file.id,

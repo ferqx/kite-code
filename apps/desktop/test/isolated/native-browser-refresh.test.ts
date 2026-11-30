@@ -120,7 +120,6 @@ test('the installed React refresh runtime preserves the real Pane while acceptin
         createElement(first.NativeBrowserPane, {
           id: page.id,
           visible: true,
-          tools: null,
           initialHint: page,
           scope: { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 1 },
           onTitleChange() {},
@@ -250,7 +249,6 @@ for (const boundary of ['scope', 'page', 'host', 'document'] as const) {
             createElement(NativeBrowserPane, {
               id: state.id,
               visible: true,
-              tools: null,
               initialHint: state,
               scope,
               onTitleChange() {},

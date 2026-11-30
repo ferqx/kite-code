@@ -17,8 +17,8 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
     const session = (name: string) => page.getByRole('button', { name, exact: true });
     const back = page.getByRole('button', { name: '后退', exact: true });
     const draft = page.locator('.composer [role="textbox"]');
-    const tabs = page.getByRole('button', { name: '标签页', exact: true });
-    const strip = page.getByRole('tablist', { name: '右侧栏标签页' });
+    const tabs = page.getByRole('button', { name: '浏览面板', exact: true });
+    const strip = page.getByRole('tablist', { name: '浏览面板标签页' });
     const details = page.locator('#details');
     const viewport = page.locator('.conversation-viewport');
     const userMessage = viewport.getByRole('article', { name: '用户消息' });
@@ -94,7 +94,18 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
 
     await tabs.click();
     await expect(strip.getByRole('tab')).toHaveCount(1);
-    await page.getByRole('button', { name: '新建标签页', exact: true }).click();
+    const addPage = page.getByRole('button', { name: '新建标签页', exact: true });
+    const closeBrowse = page.getByRole('button', { name: '关闭浏览面板', exact: true });
+    const divider = page.locator('.session-tabs-heading .session-dock-action-divider');
+    const [addBounds, closeBounds, dividerBounds] = await Promise.all([
+      addPage.boundingBox(),
+      closeBrowse.boundingBox(),
+      divider.boundingBox(),
+    ]);
+    assert.ok(addBounds && closeBounds && dividerBounds);
+    assert.ok(addBounds.x + addBounds.width < dividerBounds.x);
+    assert.ok(dividerBounds.x + dividerBounds.width < closeBounds.x);
+    await addPage.click();
     await expect(strip.getByRole('tab')).toHaveCount(2);
     await expect(strip.getByRole('tab').nth(1)).toHaveAttribute('aria-selected', 'true');
     const tabIdentity = async () =>
@@ -167,8 +178,9 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
       JSON.stringify(returned),
     );
 
-    await tabs.click();
+    await closeBrowse.click();
     await expect(tabs).toHaveAttribute('aria-expanded', 'false');
+    await expect(tabs).toBeFocused();
     await tasks.click();
     await expect(title).toHaveText('定时任务');
     await back.click();
@@ -179,11 +191,11 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
     await expect(strip.getByRole('tab')).toHaveCount(2);
     assert.equal(await tabIdentity(), activeTab);
 
-    await page.getByRole('button', { name: '变更', exact: true }).click();
-    await expect(strip.getByRole('tab', { name: '变更', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    const changes = page.getByRole('button', { name: '变更', exact: true });
+    const changesPanel = page.getByRole('complementary', { name: '变更', exact: true });
+    await changes.click();
+    await expect(changesPanel).toBeVisible();
+    await expect(strip).toBeHidden();
     await observe();
     const handle = page.getByRole('separator', { name: '会话详情栏宽度' });
     const initialWidth = await details.evaluate((node) => node.getBoundingClientRect().width);
@@ -219,20 +231,17 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
       widthFrames.every((frame) => Math.abs(frame.detailsWidth - width) < 1),
       JSON.stringify({ width, widthFrames }),
     );
-    await expect(strip.getByRole('tab', { name: '变更', exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(changesPanel).toBeVisible();
     const dockWidth = () => details.evaluate((node) => node.getBoundingClientRect().width);
     await page.setViewportSize({ width: 900, height: 750 });
     await expect.poll(dockWidth).toBeLessThan(width - 50);
-    await expect(strip).toBeVisible();
+    await expect(changesPanel).toBeVisible();
     await page.setViewportSize({ width: 820, height: 750 });
     await expect.poll(dockWidth).toBe(0);
-    await expect(strip).toBeHidden();
+    await expect(changesPanel).toBeHidden();
     await page.setViewportSize({ width: 1200, height: 750 });
     await expect.poll(async () => Math.abs((await dockWidth()) - width)).toBeLessThan(1);
-    await expect(strip.getByRole('tab', { name: '变更', exact: true })).toBeVisible();
+    await expect(changesPanel).toBeVisible();
     await expect(draft).toHaveText('Sidebar navigation draft A');
     assert.deepEqual(errors, []);
     return {
@@ -1297,7 +1306,7 @@ async function verifyWindowsBackdropLayout(page: Page, url: string) {
     await page.setViewportSize({ width, height: 850 });
     results.push({ width, detailsOpen: false, modes: await verifyLayout(width) });
     if (width === 1280) {
-      const tabs = page.getByRole('button', { name: '标签页', exact: true });
+      const tabs = page.getByRole('button', { name: '浏览面板', exact: true });
       const tabsAppearance = () =>
         tabs.evaluate((button) => ({
           background: getComputedStyle(button).backgroundColor,
@@ -1446,7 +1455,7 @@ async function verifyLeftDividerResize(page: Page) {
 }
 
 async function verifyRightDividerFeedback(page: Page) {
-  const tabs = page.getByRole('button', { name: '标签页', exact: true });
+  const tabs = page.getByRole('button', { name: '浏览面板', exact: true });
   await tabs.click();
   await page.waitForFunction(
     () => (document.querySelector('#details')?.getBoundingClientRect().width ?? 0) >= 280,
@@ -1486,7 +1495,7 @@ async function verifyRightDividerFeedback(page: Page) {
 
   const resized = (await divider.boundingBox())!;
   assert.ok(resized.x < box.x - 30);
-  const tabsStrip = page.getByRole('tablist', { name: '右侧栏标签页' });
+  const tabsStrip = page.getByRole('tablist', { name: '浏览面板标签页' });
   await page.mouse.dblclick(resized.x + 0.5, y);
   await expect(tabsStrip).toBeVisible();
   assert.equal((await divider.boundingBox())?.x, resized.x);

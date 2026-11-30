@@ -30,6 +30,7 @@ export function observeNativeContent(
       'style',
       'class',
       'data-native-browser-layout',
+      'data-session-dock',
       'data-animate-width',
       'data-state',
       'data-separator',

@@ -2078,6 +2078,8 @@ export type OutputFileSummary = {
   mediaType: string;
   size: string;
   publishedAt: string | '';
+  pathKey?: string;
+  contentHash?: string;
 };
 export type OutputFilesPage = {
   scope: { storeId: string; sessionId: string };
@@ -2095,6 +2097,8 @@ export type OutputFilesPage = {
     mediaType: string;
     size: string;
     publishedAt: string | '';
+    pathKey?: string;
+    contentHash?: string;
   }>;
   collections: Array<{
     collectionId: string;
@@ -2111,6 +2115,8 @@ export type OutputFilesPage = {
 };
 export type OutputFilesQuery = {
   storeId: string;
+  includePathKey?: 'true' | 'false';
+  includeContentHash?: 'true' | 'false';
   runId?: string;
   beforeKey?: string;
   collectionBeforeKey?: string;
@@ -2147,6 +2153,8 @@ export type OutputFileResolution = {
     mediaType: string;
     size: string;
     publishedAt: string | '';
+    pathKey?: string;
+    contentHash?: string;
   };
   reference: {
     id: string;

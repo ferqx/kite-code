@@ -7,6 +7,7 @@ import {
 export const nativePreviewLayoutChannel = 'kite:native:preview-layout';
 export const nativePreviewPresentationChannel = 'kite:native:preview-presentation';
 export const officePreviewFrameClosedChannel = 'kite:native:office-preview-frame-closed';
+export const officePreviewPointerEnterMessage = 'kite-office-preview-pointer-enter';
 export type OfficePreviewFrameClosed = {
   previewId: string;
   generation: number;

@@ -218,7 +218,11 @@ export class NativeOutputSources {
     const scope = this.scope(generation);
     if (input.scope.storeId !== scope.storeId) throw new ClientError('output_scope_unavailable');
     await this.source(scope, input.scope.sessionId, input.runId);
-    const page = await this.client.queryOutputFiles(input);
+    const page = await this.client.queryOutputFiles({
+      ...input,
+      includePathKey: true,
+      includeContentHash: true,
+    });
     this.check(scope);
     if (
       page.scope.storeId !== input.scope.storeId ||

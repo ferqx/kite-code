@@ -146,10 +146,8 @@ function fixture(nativeChanges = true) {
               <div data-changes-revision={options.revision ?? 0}>Changes reader</div>
             ) : undefined
           }
-          renderBrowser={({ id, visible, tools }) => (
-            <section data-browser-id={id} data-visible={visible}>
-              {tools}
-            </section>
+          renderBrowser={({ id, visible }) => (
+            <section data-browser-id={id} data-visible={visible} />
           )}
           composer={{
             draft: 'Unsent original draft',
@@ -183,28 +181,11 @@ function fixture(nativeChanges = true) {
     if (!node.props.panelRef.current) throw Error('Missing actual panel handle');
     return node.props.panelRef.current;
   };
-  const changes = () =>
-    act(() => {
-      const button = host.querySelector<HTMLButtonElement>('.session-browser-tool');
-      expect(button).not.toBeNull();
-      button!.click();
-    });
-  const selectTab = (title: string) =>
-    act(() => {
-      const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-        (item) => item.title === title,
-      );
-      expect(tab).toBeDefined();
-      tab!.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      tab!.click();
-    });
   return {
     host,
     show,
     click,
     frame,
-    changes,
-    selectTab,
     groupWidth: (width: number, duringDrag = false) =>
       act(() => {
         groupWidth = width;
@@ -218,6 +199,11 @@ function fixture(nativeChanges = true) {
       }),
     width: () => Number(host.querySelector<HTMLElement>('#details')!.style.flexGrow),
     resize: (size: string) => act(() => panel().resize(size)),
+    dragClosed: () =>
+      act(() => {
+        panel().collapse();
+        contentLayout?.onLayoutChanged?.({ content: 100, details: 0 }, { isUserInteraction: true });
+      }),
     userResized: () =>
       act(() =>
         contentLayout?.onLayoutChanged?.({ content: 52, details: 48 }, { isUserInteraction: true }),
@@ -226,9 +212,7 @@ function fixture(nativeChanges = true) {
       JSON.parse(host.querySelector('#details')!.getAttribute('data-native-browser-layout')!),
     pending: () => frames.size,
     async open() {
-      await click('标签页');
-      await frame();
-      await changes();
+      await click('变更');
     },
     async close() {
       await act(() => root.unmount());
@@ -242,7 +226,7 @@ function fixture(nativeChanges = true) {
   };
 }
 
-test('first changes opening prepares 62%, permits up to 85%, and retains the conversation and user width on refresh, tab selection and reopening', async () => {
+test('first changes opening prepares 62%, permits up to 85%, and retains the conversation and user width on refresh, panel selection and reopening', async () => {
   const f = fixture();
   try {
     await f.show();
@@ -259,14 +243,14 @@ test('first changes opening prepares 62%, permits up to 85%, and retains the con
     await f.show({ revision: 1 });
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
-    await f.selectTab('新标签页');
-    await f.selectTab('变更');
+    await f.click('浏览面板');
+    await f.click('浏览面板');
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
-    await f.click('标签页');
+    await f.click('变更');
     await f.frame();
     expect(f.width()).toBe(0);
-    await f.click('标签页');
+    await f.click('变更');
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
     expect(f.host.querySelector('.conversation-viewport') === conversation).toBe(true);
@@ -285,16 +269,16 @@ for (const interruption of ['close', 'scope', 'covered', 'tab'] as const)
       await f.show();
       await f.open();
       expect(f.pending()).toBeGreaterThan(0);
-      if (interruption === 'close') await f.click('标签页');
+      if (interruption === 'close') await f.click('变更');
       else if (interruption === 'scope') await f.show({ scope: 'session-b' });
       else if (interruption === 'covered') await f.show({ covered: true });
-      else await f.selectTab('新标签页');
+      else await f.click('浏览面板');
       await f.frame();
       expect(f.width()).not.toBeCloseTo(62, 5);
       if (interruption === 'scope') await f.open();
-      else if (interruption === 'tab') await f.selectTab('变更');
+      else if (interruption === 'tab') await f.click('浏览面板');
       else if (interruption === 'covered') await f.show();
-      else await f.click('标签页');
+      else await f.click('变更');
       await f.frame();
       await f.frame();
       expect(f.width()).toBeCloseTo(62, 5);
@@ -307,18 +291,41 @@ test('browser-only details share the preview minimum and retain their own maximu
   const f = fixture(false);
   try {
     await f.show();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     expect(f.constraints()).toMatchObject({ minSize: '320px', maxSize: '640px' });
     expect(f.width()).not.toBeCloseTo(62, 5);
     await f.resize('500px');
     const width = f.width();
     await f.show({ revision: 1 });
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     expect(f.width()).toBeCloseTo(width, 5);
+  } finally {
+    await f.close();
+  }
+});
+
+test('dragging the dock closed dismisses the most recently opened pane and restores its remaining width', async () => {
+  const f = fixture();
+  try {
+    await f.show();
+    await f.click('浏览面板');
+    await f.frame();
+    await f.click('变更');
+    await f.frame();
+    await f.resize('48%');
+    await f.userResized();
+    expect([...f.host.querySelectorAll('.right-sidebar')].map((pane) => pane.id)).toEqual([
+      'session-tabs',
+      'session-changes-panel',
+    ]);
+    await f.dragClosed();
+    await f.frame();
+    expect(f.width()).toBeCloseTo(48, 5);
+    expect(f.host.querySelector('.right-sidebar')?.id).toBe('session-tabs');
   } finally {
     await f.close();
   }
@@ -336,9 +343,9 @@ test('an explicit user resize before the initial changes frame wins over automat
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
     await f.show({ revision: 1 });
-    await f.click('标签页');
+    await f.click('变更');
     await f.frame();
-    await f.click('标签页');
+    await f.click('变更');
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
   } finally {
@@ -350,9 +357,9 @@ test('a selected tab waits for enough room, survives resizing during a drag, and
   const f = fixture(false);
   try {
     await f.show();
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
-    const toggle = f.host.querySelector<HTMLButtonElement>('button[aria-label="标签页"]')!;
+    const toggle = f.host.querySelector<HTMLButtonElement>('button[aria-label="浏览面板"]')!;
     const browserId = f.host.querySelector<HTMLElement>('[data-browser-id]')!.dataset.browserId;
     const handle = f.host.querySelector<HTMLElement>('#details-resize')!;
     await act(() => handle.focus());
@@ -363,7 +370,7 @@ test('a selected tab waits for enough room, survives resizing during a drag, and
     expect(f.constraints()).toMatchObject({ minSize: '0px', maxSize: '0px' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(toggle);
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.groupWidth(680);
     await f.frame();
     await f.frame();
@@ -392,7 +399,7 @@ test('the user-selected dock width recovers through narrow and clamped window si
   try {
     await f.show();
     await f.groupWidth(1000);
-    await f.click('标签页');
+    await f.click('浏览面板');
     await f.frame();
     await f.resize('48%');
     await f.userResized();

@@ -158,7 +158,7 @@ test('the request boundary precedes visible thinking, with the first remaining p
   const withoutThinking = all.visibleRows.filter((row) => row.virtualPart?.kind !== 'thinking');
   expect(
     markerEntries(buildTrajectoryRequestMarkers(all.rows, withoutThinking)).map(([id]) => id),
-  ).toEqual(['execution:first:part:system']);
+  ).toEqual(['execution:first:part:input']);
   expect(
     buildTrajectoryRequestMarkers(all.rows, all.visibleRows).has('execution:first:part:system'),
   ).toBe(false);

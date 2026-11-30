@@ -25,6 +25,7 @@ import {
 import {
   isNativeBrowserDraft,
   isNativeBrowserDraftRestoreResult,
+  isNativeBrowserHistory,
   isNativeBrowserMenuAction,
   isNativeBrowserRestoreResult,
   isNativeBrowserState,
@@ -32,6 +33,7 @@ import {
   type NativeBrowserReply,
   nativeBrowserChannel,
   nativeBrowserEventChannel,
+  nativeBrowserHistoryChannel,
   nativeBrowserLayoutChannel,
   nativeBrowserMenuCancelChannel,
   nativeBrowserMenuChannel,
@@ -321,6 +323,11 @@ const bridge: NativeBridge &
       return reply.value;
     },
   }),
+  async browserHistory() {
+    const history: unknown = await ipcRenderer.invoke(nativeBrowserHistoryChannel);
+    if (!isNativeBrowserHistory(history)) throw Error('invalid_browser_history');
+    return history;
+  },
   async browserRequest(input) {
     const reply = (await ipcRenderer.invoke(nativeBrowserChannel, input)) as NativeBrowserReply;
     if (!reply.ok) throw Object.assign(Error(reply.code), { code: reply.code });

@@ -332,7 +332,7 @@ test('the real SessionPage keeps its right pane for popup Escape, then closes fo
     ),
   );
   await flush();
-  const toggle = () => document.querySelector<HTMLButtonElement>('[aria-label="标签页"]')!;
+  const toggle = () => document.querySelector<HTMLButtonElement>('[aria-label="浏览面板"]')!;
   expect(toggle().getAttribute('aria-expanded')).toBe('true');
   await flush(() =>
     [...document.querySelectorAll('button')]

@@ -35,6 +35,31 @@ const observer = (row: WorkbenchRow) => {
   );
 };
 
+export function manualApprovalStatus(row: WorkbenchRow, through?: string) {
+  if (row.operation?.type !== 'approval') return;
+  const events = row.operation.members.find((member) => member.kind === 'interaction')?.events;
+  const cutoff = through ? parseDecimal64(through) : undefined;
+  const observation =
+    cutoff === undefined
+      ? events?.at(-1)
+      : events?.filter((event) => parseDecimal64(event.sequence) <= cutoff).at(-1);
+  if (observation?.kind !== 'interaction') return;
+  switch (observation.attributes.decision) {
+    case 'accepted':
+      return { label: '人工确认已接纳', phase: 'completed' as const };
+    case 'answered':
+      return { label: '已收到人工答复', phase: 'observed' as const };
+    case 'rejected':
+      return { label: '人工确认被拒绝', phase: 'failed' as const };
+    case 'cancelled':
+      return { label: '人工确认已取消', phase: 'cancelled' as const };
+    default:
+      return observation.phase === 'waiting_interaction'
+        ? { label: '待人工确认', phase: 'waiting_interaction' as const }
+        : undefined;
+  }
+}
+
 /** A display-only union. Original members, event owners and material identities remain intact. */
 export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
   rows: WorkbenchRow[];
@@ -122,6 +147,61 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
     const models = group.filter((row) => row.kind === 'model');
     if (models.length && new Set(models.map((row) => find(row.id))).size === 1)
       for (const row of group) join(models[0]!, row);
+  }
+  // One approval flow can contain both a risk check and a separate human decision.
+  // Match the verified original execution, even when its Job will fold into a Shell row.
+  const approvals = new Map<string, WorkbenchRow[]>();
+  for (const row of source) {
+    if (
+      !row.parentId ||
+      row.category !== 'approval' ||
+      row.event ||
+      row.relationNotice ||
+      !verified(row) ||
+      (row.kind !== 'model' && row.step?.interactionKind !== 'approval')
+    )
+      continue;
+    const group = approvals.get(row.parentId);
+    if (group) group.push(row);
+    else approvals.set(row.parentId, [row]);
+  }
+  for (const [parentId, members] of approvals) {
+    if (members.length !== 2) continue;
+    const target = originals.get(parentId);
+    const step = target?.step;
+    const check = members.find((row) => row.kind === 'model');
+    const manual = members.find((row) => row.kind === 'interaction');
+    if (
+      !target ||
+      !verified(target) ||
+      !['tool', 'job'].includes(target.kind) ||
+      !step?.executionId ||
+      !step.executionOriginStoreId ||
+      !check?.step ||
+      !manual?.step ||
+      check.step.sessionId !== step.sessionId ||
+      check.step.parentExecutionId !== step.executionId ||
+      check.step.parentExecutionOriginStoreId !== step.executionOriginStoreId ||
+      manual.step.sessionId !== step.sessionId ||
+      manual.step.executionId !== step.executionId ||
+      manual.step.executionOriginStoreId !== step.executionOriginStoreId ||
+      manual.runKey !== target.runKey
+    )
+      continue;
+    const requested = manual.events[0];
+    if (requested?.kind !== 'interaction' || requested.attributes.decision !== 'requested')
+      continue;
+    if (
+      !check.events.some(
+        (event) =>
+          event.kind === 'model' &&
+          event.phase === 'completed' &&
+          event.recordedStatus === 'succeeded' &&
+          parseDecimal64(event.sequence) < parseDecimal64(requested.sequence),
+      )
+    )
+      continue;
+    join(check, manual);
   }
   // A Job is part of its original launch only when the sealed owner identifies the same kind.
   for (const row of source) {
@@ -215,6 +295,8 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
       (row) => row.kind === 'child' || (row.kind === 'job' && row.step?.childSessionId),
     );
     const compression = members.some((row) => row.category === 'compression');
+    const manual = members.find((row) => row.kind === 'interaction');
+    const approval = manual !== undefined && models.some((row) => row.category === 'approval');
     const starters = members.filter((row) => row.kind === 'tool' && !observer(row));
     const anchor = models[0] ?? starters[0] ?? members[0]!;
     let primary = models.at(-1) ?? members.find((row) => row.kind === 'job') ?? anchor;
@@ -225,15 +307,17 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
     }
     const operationType: WorkbenchOperation['type'] | undefined = compression
       ? 'compression'
-      : models.length
-        ? 'model'
-        : shell
-          ? 'shell'
-          : child
-            ? 'child'
-            : anchor.kind === 'tool' || anchor.kind === 'job'
-              ? 'tool'
-              : undefined;
+      : approval
+        ? 'approval'
+        : models.length
+          ? 'model'
+          : shell
+            ? 'shell'
+            : child
+              ? 'child'
+              : anchor.kind === 'tool' || anchor.kind === 'job'
+                ? 'tool'
+                : undefined;
     if (!operationType) {
       rows.push({ ...anchor });
       continue;
@@ -277,6 +361,7 @@ export function groupWorkbenchOperations(source: readonly WorkbenchRow[]): {
         : primary.interval;
     rows.push({
       ...anchor,
+      ...(approval ? { label: '审批流程', runKey: manual.runKey ?? anchor.runKey } : {}),
       step: primary.step,
       phase: primary.phase,
       interval,

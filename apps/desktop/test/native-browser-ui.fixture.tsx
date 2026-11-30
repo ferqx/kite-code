@@ -1,4 +1,9 @@
-import { MessageContent, SessionPage } from '@kite-ai/ui/desktop';
+import {
+  initialTrajectoryViewState,
+  MessageContent,
+  SessionPage,
+  TrajectoryPanel,
+} from '@kite-ai/ui/desktop';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NativeBrowserPane } from '../src/native-browser-pane';
@@ -13,6 +18,7 @@ import '@kite-ai/ui/desktop/style.css';
 
 let mountedReaders = 0;
 let closedReaders = 0;
+const noop = () => {};
 function Changes() {
   useEffect(() => {
     mountedReaders++;
@@ -91,6 +97,24 @@ function Fixture() {
       restoreBrowser={() => restoreNativeBrowserDraft(draft)}
       browserRestoreKey={draft}
       fileChangesContent={<Changes />}
+      renderTrajectory={({ closeButton }) => (
+        <TrajectoryPanel
+          closeButton={closeButton}
+          state={initialTrajectoryViewState()}
+          onStateChange={noop}
+          events={[]}
+          projection={null}
+          integrity={{ facts: 'complete', identityConfidence: 'verified_origin', reasons: [] }}
+          mode="history"
+          playing={false}
+          exhausted
+          onSeek={noop}
+          onStep={noop}
+          onPlay={noop}
+          onPause={noop}
+          onReturnToLatest={noop}
+        />
+      )}
     />
   );
 }

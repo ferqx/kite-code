@@ -59,7 +59,7 @@ function view(events: TrajectoryEvent[], atCursor = events.at(-1)!.sequence) {
   return filterTrajectoryWorkbench(index);
 }
 
-test('the exact Run is the only Agent loop; merged retries and later decisions are numbered inside it', () => {
+test('runs without a recorded user prompt still number requests and merged retries', () => {
   const events = [
     fact(1),
     fact(2, { phase: 'failed' }),
@@ -78,12 +78,10 @@ test('the exact Run is the only Agent loop; merged retries and later decisions a
   ];
   const result = view(events);
   expect(
-    result.rows
-      .filter((row) => row.loop !== undefined && !row.virtualPart)
-      .map((row) => [row.id, row.loop]),
+    result.rows.filter((row) => row.kind === 'run' && !row.event).map((row) => [row.id, row.label]),
   ).toEqual([
-    ['group:run:["store","s","run"]', 1],
-    ['group:run:["store","s","other"]', 2],
+    ['group:run:["store","s","run"]', '执行轮次 1'],
+    ['group:run:["store","s","other"]', '执行轮次 2'],
   ]);
   expect(
     result.rows
@@ -97,14 +95,14 @@ test('the exact Run is the only Agent loop; merged retries and later decisions a
   expect(
     result.rows
       .filter((row) => row.virtualPart)
-      .every((row) => row.loop === undefined && row.requestIndex === undefined),
+      .every((row) => row.turnPromptId === undefined && row.requestIndex === undefined),
   ).toBe(true);
-  expect(result.runOptions.map((option) => option.label)).toEqual(['Agent loop 1', 'Agent loop 2']);
-  expect(result.rows.find((row) => row.kind === 'run')?.loopPhase).toBeUndefined();
+  expect(result.runOptions.map((option) => option.label)).toEqual(['执行轮次 1', '执行轮次 2']);
+  expect(result.rows.find((row) => row.kind === 'run')?.phase).toBeUndefined();
   expect(result.byId.get('execution:retry')).toBe(result.byId.get('execution:model'));
 });
 
-test('Agent loop state comes only from its actual Run and numbering is independent for another Session', () => {
+test('execution group state comes from its recorded Run and numbering is scoped to a session', () => {
   const events = [
     fact(1, { kind: 'run', executionId: undefined, phase: 'running' }),
     fact(2, { phase: 'completed' }),
@@ -126,23 +124,23 @@ test('Agent loop state comes only from its actual Run and numbering is independe
   ];
   const result = view(events);
   const runs = result.rows.filter((row) => row.kind === 'run' && !row.event);
-  expect(
-    runs.map((row) => [row.step?.sessionId, row.step?.runId, row.loop, row.loopPhase]),
-  ).toEqual([
-    ['s', 'run', 1, 'running'],
-    ['child', 'child-run', 1, 'completed'],
-    ['s', 'second-run', 2, 'completed'],
+  expect(runs.map((row) => [row.step?.sessionId, row.step?.runId, row.label, row.phase])).toEqual([
+    ['s', 'run', '执行轮次 1', 'running'],
+    ['child', 'child-run', '执行轮次 1', 'completed'],
+    ['s', 'second-run', '执行轮次 2', 'completed'],
   ]);
   expect(result.runOptions.map((option) => [option.sessionId, option.runId, option.label])).toEqual(
     [
-      ['s', 'run', 'Agent loop 1'],
-      ['child', 'child-run', 'Agent loop 1'],
-      ['s', 'second-run', 'Agent loop 2'],
+      ['s', 'run', '执行轮次 1'],
+      ['child', 'child-run', '执行轮次 1'],
+      ['s', 'second-run', '执行轮次 2'],
     ],
   );
   expect(result.byId.get('execution:model')?.requestPhase).toBe('completed');
   expect(
-    result.rows.filter((row) => row.kind === 'model').every((row) => row.loop === undefined),
+    result.rows
+      .filter((row) => row.kind === 'model')
+      .every((row) => row.turnPromptId === undefined),
   ).toBe(true);
 });
 
@@ -153,16 +151,16 @@ test('a later recorded Run lifecycle uses the same first-observed ordinal as the
     fact(3, { kind: 'run', executionId: undefined, phase: 'completed' }),
   ]);
   expect(result.runOptions.map((option) => [option.runId, option.label])).toEqual([
-    ['run', 'Agent loop 1'],
-    ['other', 'Agent loop 2'],
+    ['run', '执行轮次 1'],
+    ['other', '执行轮次 2'],
   ]);
   expect(
     result.rows
       .filter((row) => row.kind === 'run' && !row.event)
-      .map((row) => [row.step?.runId, row.loop]),
+      .map((row) => [row.step?.runId, row.label]),
   ).toEqual([
-    ['other', 2],
-    ['run', 1],
+    ['other', '执行轮次 2'],
+    ['run', '执行轮次 1'],
   ]);
 });
 
@@ -197,7 +195,7 @@ test('old facts with exact model references expose request and output parts with
     parts.every(
       (row) =>
         row.nodeId === owner.nodeId &&
-        row.parentId === owner.parentId &&
+        row.parentId === (row.virtualPart?.kind === 'system' ? 'session' : owner.parentId) &&
         row.originalParentId === owner.id &&
         row.events === owner.events,
     ),
@@ -323,7 +321,61 @@ test('verified user messages and the primary model reply remain original rows ra
   ).toEqual(['system', 'thinking']);
   expect(result.byId.get('message:user')?.step?.messageId).toBe('user');
   expect(result.byId.get('message:reply')?.step?.messageId).toBe('reply');
+  expect(
+    result.visibleRows.filter((row) => row.kind !== 'session').map((row) => row.label),
+  ).toEqual(['系统指令', 'Turn 1', '用户消息', 'Agent 思考', 'Agent 回复']);
   expect(result.counts.total).toBe(3);
+});
+
+test('the next question opens a new Turn while each request keeps its own system material', () => {
+  const prompt = (sequence: number, runId: string) =>
+    fact(sequence, {
+      kind: 'message',
+      runId,
+      executionId: undefined,
+      attributes: {
+        messageId: `prompt-${sequence}`,
+        role: 'user',
+        messageSeq: String(sequence),
+        revision: '1',
+        status: 'complete',
+      },
+    });
+  const events = [
+    prompt(1, 'run'),
+    fact(2, { kind: 'run', executionId: undefined, phase: 'running' }),
+    fact(3, { evidenceRefs: [ref('model_input', 'initial-input')] }),
+    fact(4, { kind: 'run', phase: 'failed', runId: 'run', executionId: undefined }),
+    fact(5, { runId: 'background', executionId: 'background-model' }),
+    prompt(6, 'followup'),
+    fact(7, { runId: 'followup', kind: 'run', executionId: undefined, phase: 'running' }),
+    fact(8, {
+      runId: 'followup',
+      executionId: 'next',
+      evidenceRefs: [ref('model_input', 'next-input')],
+    }),
+  ];
+  const result = view(events);
+  const visible = result.visibleRows.filter((row) => row.kind !== 'session');
+  expect(visible[0]?.id).toBe('execution:model:part:system');
+  expect(visible.filter((row) => row.virtualPart?.kind === 'system')).toHaveLength(1);
+  for (const [turn, message] of [
+    ['Turn 1', 'message:prompt-1'],
+    ['Turn 2', 'message:prompt-6'],
+  ] as const) {
+    const header = visible.findIndex((row) => row.label === turn);
+    expect(visible[header + 1]?.id).toBe(message);
+    expect(visible[header + 1]?.parentId).toBe(visible[header]?.id);
+  }
+  expect(result.byId.get('run:run')?.phase).toBe('failed');
+  expect(result.byId.get('run:followup')?.phase).toBe('running');
+  const hiddenSystem = result.byId.get('execution:next:part:system')!;
+  expect(hiddenSystem.presentationHidden).toBe(true);
+  expect(
+    trajectoryMaterialTargets(hiddenSystem, 'system_prompt').map(
+      ({ reference }) => reference.evidenceId,
+    ),
+  ).toEqual(['next-input']);
 });
 
 test('decision status follows actual Tool receipts, while a returned background launch does not wait for its Job', () => {
@@ -389,9 +441,9 @@ test('compact calls retain a thought phase and actual tools; filtering does not 
   });
   expect(
     folded.visibleRows.filter((row) => row.virtualPart).map((row) => row.virtualPart!.kind),
-  ).toEqual(['thinking']);
+  ).toEqual(['system', 'thinking']);
   expect(folded.byId.get('execution:model:part:thinking')?.compact).toBe(true);
-  expect(folded.byId.get('execution:model:part:system')?.collapsedById).toBe(
+  expect(folded.byId.get('execution:model:part:input')?.collapsedById).toBe(
     'execution:model:part:thinking',
   );
   const searched = filterTrajectoryWorkbench(index, {
@@ -582,7 +634,7 @@ test('ordinary phases are flat in both parent and admitted child loops, while on
   expect(carrier.parentId).toBe(mainRun.id);
   expect(childRun.parentId).toBe(carrier.id);
   for (const row of result.visibleRows) {
-    if (row.category === 'structure') continue;
+    if (row.category === 'structure' || row.virtualPart?.kind === 'system') continue;
     expect(row.parentId).toBe(row.step?.sessionId === 'child' ? childRun.id : mainRun.id);
     expect(row.depth).toBe((row.step?.sessionId === 'child' ? childRun.depth : mainRun.depth) + 1);
   }
@@ -610,7 +662,10 @@ test('ordinary phases are flat in both parent and admitted child loops, while on
           folded.visibleRows.some(
             (row) => row.virtualPart?.kind === 'system' && row.step?.sessionId === 's',
           ),
-        ).toBe(rounds && calls);
+        ).toBe(true);
+        expect(folded.visibleRows.filter((row) => row.virtualPart?.kind === 'system')).toHaveLength(
+          1,
+        );
         expect(folded.visibleRows.some((row) => row.id === 'execution:shell')).toBe(rounds);
         expect(
           folded.visibleRows.some(
@@ -646,7 +701,9 @@ test('legacy operations without a proved Run flatten under their real Session wi
   const operations = result.visibleRows.filter((row) => row.category === 'tool');
   expect(operations).toHaveLength(24);
   expect(operations.every((row) => row.parentId === tree.root.id && row.depth === 1)).toBe(true);
-  expect(result.rows.some((row) => row.kind === 'run' || row.loop !== undefined)).toBe(false);
+  expect(result.rows.some((row) => row.kind === 'run' || row.turnPromptId !== undefined)).toBe(
+    false,
+  );
   expect(result.runOptions).toEqual([]);
   expect(result.byId.get('execution:legacy-23')?.originalParentId).toBe('execution:legacy-22');
   expect(result.byId.get('execution:legacy-23')?.operation?.members[0]?.parentId).toBe(

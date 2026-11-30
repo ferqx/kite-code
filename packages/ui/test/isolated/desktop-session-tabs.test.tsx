@@ -166,22 +166,13 @@ async function render(
         renderChildSession={(target) => <Child {...target} />}
         onChildSessionChange={(target) => childChanges.push(target)}
         fileChangesContent={<Changes />}
-        renderBrowser={({ id, visible, tools }) => (
-          <section data-browser-id={id} data-visible={visible}>
-            {tools}
-          </section>
-        )}
+        renderBrowser={({ id, visible }) => <section data-browser-id={id} data-visible={visible} />}
       />,
     ),
   );
 }
 async function click(label: string) {
   const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  expect(button).not.toBeNull();
-  await act(() => button!.click());
-}
-async function changes() {
-  const button = document.querySelector<HTMLButtonElement>('.session-browser-tool');
   expect(button).not.toBeNull();
   await act(() => button!.click());
 }
@@ -221,7 +212,6 @@ function closeFixture() {
       <SessionTabs
         model={model}
         visible
-        changes={null}
         onClose={() => {}}
         renderBrowser={({ id }) => <p data-retained-id={id}>Page {id}</p>}
       />
@@ -267,7 +257,7 @@ test('an unconfirmed last browser close restores its tab without inserting a not
     closed.push(id);
     return closed.length === 1 ? firstClose : undefined;
   });
-  await click('标签页');
+  await click('浏览面板');
   const original = browserIds()[0]!;
   const rail = document.querySelector('#session-tabs')!;
   await click('关闭标签页：新标签页');
@@ -360,7 +350,7 @@ for (const outcome of ['success', 'failure'] as const) {
     await f.mutate((model) => {
       expect(model.openChild({ sessionId: 'child' }, 'Child')).toBe(true);
       expect(model.openWorkspace('Workspace')).toBe(true);
-      model.openChanges();
+      expect(model.openChild({ sessionId: 'other-child' }, 'Other child')).toBe(true);
     });
     expect(f.model().tabs).toHaveLength(11);
     await act(async () => {
@@ -369,65 +359,88 @@ for (const outcome of ['success', 'failure'] as const) {
       await Promise.resolve();
     });
     expect(f.model().tabs).toHaveLength(outcome === 'failure' ? 12 : 11);
-    expect(f.model().active).toBe('changes');
+    expect(f.model().tabs.find((tab) => tab.id === f.model().active)?.title).toBe('Other child');
     expect(f.model().tabs.some((tab) => tab.id === original)).toBe(outcome === 'failure');
   });
 }
 
-test('tabs replace the direct file changes action; only the visible selected tool owns a reader', async () => {
+test('browser and changes share the dock and close independently', async () => {
   mounted = closed = 0;
   released.length = 0;
   await render();
-  expect([...document.querySelectorAll('button')].some((b) => b.textContent === '文件变更')).toBe(
-    false,
-  );
-  expect(mounted).toBe(0);
-  const toggle = document.querySelector<HTMLButtonElement>('button[aria-label="标签页"]')!;
-  const closedIcon = toggle.querySelector('svg')!.innerHTML;
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  await click('标签页');
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
-  expect(toggle.querySelector('svg')!.innerHTML).not.toBe(closedIcon);
-  expect(document.querySelector('#session-tabs .right-sidebar-close')).toBeNull();
-  expect(document.querySelector('#session-tabs')!.hasAttribute('hidden')).toBe(false);
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(1);
-  const customBrowser = document.querySelector('[data-browser-id]')!;
-  const customTools = customBrowser.querySelector(
-    'section.session-browser-tools[aria-label="工具"]',
-  )!;
-  expect(customTools).not.toBeNull();
-  expect(customTools.querySelector('h2')?.textContent).toBe('工具');
-  expect(customBrowser.querySelectorAll('button')).toHaveLength(1);
-  expect(customTools.querySelector('button')?.textContent).toBe('变更');
-  expect(customTools.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false);
-  expect(document.querySelector('.session-tabs-heading .session-browser-tool')).toBeNull();
-  await changes();
-  expect(mounted - closed).toBe(1);
+  const toolbar = document.querySelector('.session-header')!;
+  const button = (label: string) => toolbar.querySelector('button[aria-label="' + label + '"]')!;
+  const activeRail = () => document.querySelector('.right-sidebar')?.id;
+  expect(button('执行轨迹')).toBeNull();
+  expect(button('变更').getAttribute('aria-expanded')).toBe('false');
+  await click('浏览面板');
+  const heading = document.querySelector('#session-tabs .session-tabs-heading')!;
+  const divider = heading.querySelector('.session-dock-action-divider')!;
+  expect(divider.getAttribute('aria-hidden')).toBe('true');
+  expect(divider.previousElementSibling?.getAttribute('aria-label')).toBe('新建标签页');
+  expect(divider.nextElementSibling?.getAttribute('aria-label')).toBe('关闭浏览面板');
   await click('新建标签页');
-  expect(mounted - closed).toBe(0);
-  expect(browserIds()).toHaveLength(2);
-  await changes();
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(3);
+  const ids = browserIds();
+  expect(ids).toHaveLength(2);
+  const browser = document.querySelector('[data-browser-id][data-visible="true"]');
+  await click('变更');
+  expect(activeRail()).toBe('session-tabs');
   expect(mounted - closed).toBe(1);
-  await click('标签页');
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(toggle.querySelector('svg')!.innerHTML).toBe(closedIcon);
-  expect(document.activeElement).toBe(toggle);
-  const shell = document.querySelector<HTMLElement>('#session-tabs')!;
-  expect(shell.hidden).toBe(true);
-  expect(shell.classList.contains('right-sidebar')).toBe(false);
-  expect(shell.getAttribute('aria-hidden')).toBe('true');
-  expect(shell.hasAttribute('inert')).toBe(true);
-  expect(mounted - closed).toBe(0);
-  expect(document.querySelector('.session-tab-changes')).toBeNull();
-  expect(document.querySelectorAll('[data-browser-id][data-visible="true"]')).toHaveLength(0);
-  await click('标签页');
+  expect(button('浏览面板').getAttribute('aria-expanded')).toBe('true');
+  expect(document.querySelector('#session-tabs')!.hasAttribute('inert')).toBe(false);
+  expect(document.querySelector('[data-browser-id][data-visible="true"]')).toBe(browser);
+  await click('浏览面板');
+  expect(activeRail()).toBe('session-changes-panel');
   expect(mounted - closed).toBe(1);
-  expect(document.querySelector('button button')).toBeNull();
+  await click('浏览面板');
+  expect(activeRail()).toBe('session-changes-panel');
+  expect(document.querySelector('[data-browser-id][data-visible="true"]')).toBe(browser);
+  await click('关闭浏览面板');
+  expect(activeRail()).toBe('session-changes-panel');
+  expect(document.activeElement).toBe(button('浏览面板'));
+  await click('关闭变更');
+  expect(activeRail()).toBeUndefined();
+  expect(document.activeElement).toBe(button('变更'));
+  expect(mounted - closed).toBe(0);
+  expect(browserIds()).toEqual(ids);
   expect(released).toHaveLength(0);
 });
 
-test('default Web blank page retains its tools heading and a working changes action', async () => {
+test('opening the browser beside a tool waits for the same pending restore before creating a blank tab', async () => {
+  let finishRestore!: (value: null) => void;
+  const restore = new Promise<null>((resolve) => {
+    finishRestore = resolve;
+  });
+  root = createRoot(document.body);
+  await act(() =>
+    root!.render(
+      <SessionPage
+        workspaces={[]}
+        selected="pending-browser"
+        readingKey="pending-browser"
+        sessionLabel="Conversation"
+        messages={[]}
+        connected
+        connectionLabel=""
+        loading={false}
+        actions={{}}
+        restoreBrowser={() => restore}
+        fileChangesContent={<Changes />}
+      />,
+    ),
+  );
+  await click('变更');
+  await click('浏览面板');
+  expect(document.querySelectorAll('#session-tabs [role="tab"]')).toHaveLength(0);
+  await act(async () => finishRestore(null));
+  expect(document.querySelectorAll('#session-tabs [role="tab"]')).toHaveLength(1);
+  expect([...document.querySelectorAll('#details .right-sidebar')].map((pane) => pane.id)).toEqual([
+    'session-changes-panel',
+    'session-tabs',
+  ]);
+});
+
+test('changes opens directly without creating a browser tab', async () => {
   mounted = closed = 0;
   root = createRoot(document.body);
   await act(() =>
@@ -446,24 +459,17 @@ test('default Web blank page retains its tools heading and a working changes act
       />,
     ),
   );
-  await click('标签页');
-  const start = document.querySelector('.session-browser-start')!;
-  expect(start).not.toBeNull();
-  expect(start.querySelectorAll('h2')).toHaveLength(1);
-  expect(start.querySelector('section[aria-label="工具"] > h2')?.textContent).toBe('工具');
-  expect(start.querySelector<HTMLButtonElement>('.session-browser-tool')?.disabled).toBe(false);
-  await changes();
-  expect(document.querySelector('[role="tab"][title="变更"]')?.getAttribute('aria-selected')).toBe(
-    'true',
-  );
-  expect(document.querySelector('.session-tab-changes')?.textContent).toBe('Saved changes');
+  await click('变更');
+  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
+  expect(document.querySelector('#session-changes-panel h2')?.textContent).toBe('变更');
+  expect(document.querySelector('.session-changes-content')?.textContent).toBe('Saved changes');
   expect(mounted - closed).toBe(1);
 });
 test('responsive resize retains tabs; switching session releases readers without closing browser pages', async () => {
   mounted = closed = 0;
   released.length = 0;
   await render();
-  await click('标签页');
+  await click('浏览面板');
   await click('新建标签页');
   const ids = browserIds();
   for (const narrow of [true, false])
@@ -473,13 +479,13 @@ test('responsive resize retains tabs; switching session releases readers without
     });
   expect(browserIds()).toEqual(ids);
   expect(released).toHaveLength(0);
-  await changes();
+  await click('变更');
   expect(mounted - closed).toBe(1);
   await render('other');
   expect(released).toEqual([]);
   expect(mounted - closed).toBe(0);
   expect(browserIds()).toHaveLength(0);
-  await click('标签页');
+  await click('浏览面板');
   expect(browserIds()).toHaveLength(1);
   expect(ids).not.toContain(browserIds()[0]);
   await act(() => root!.unmount());
@@ -489,7 +495,7 @@ test('responsive resize retains tabs; switching session releases readers without
 test('closing the final browser tab collapses the sidebar and reopening leaves a usable new page', async () => {
   released.length = 0;
   await render();
-  await click('标签页');
+  await click('浏览面板');
   const first = browserIds()[0]!;
   await click('关闭标签页：新标签页');
   expect(released).toContain(first);
@@ -497,9 +503,9 @@ test('closing the final browser tab collapses the sidebar and reopening leaves a
   expect(
     document.querySelector('[aria-controls="session-tabs"]')!.getAttribute('aria-expanded'),
   ).toBe('false');
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('标签页');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('浏览面板');
   expect(document.querySelectorAll('[data-browser-id][data-visible="true"]')).toHaveLength(0);
-  await click('标签页');
+  await click('浏览面板');
   expect(document.querySelector('#session-tabs')!.getAttribute('aria-hidden')).toBe('false');
   expect(browserIds()).toHaveLength(1);
   expect(browserIds()[0]).not.toBe(first);
@@ -508,36 +514,31 @@ test('closing the final browser tab collapses the sidebar and reopening leaves a
   expect(
     document.querySelector<HTMLButtonElement>('button[aria-label="新建标签页"]')!.disabled,
   ).toBe(false);
-  await changes();
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(11);
+  await click('变更');
+  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(10);
 });
 
-test.each([
-  'changes',
-  'child',
-] as const)('closing the final %s tab collapses the sidebar and releases its reader', async (kind) => {
+test('closing the final child tab collapses the sidebar and releases its reader', async () => {
   mounted = closed = childMounted = childClosed = 0;
   childChanges.length = 0;
   await render();
-  await click('标签页');
-  if (kind === 'changes') await changes();
-  else
-    await render('s', false, false, {
-      requestId: 1,
-      sessionId: 'child',
-      executionId: 'task',
-      title: 'Child task',
-    });
+  await click('浏览面板');
+  await render('s', false, false, {
+    requestId: 1,
+    sessionId: 'child',
+    executionId: 'task',
+    title: 'Child task',
+  });
   await click('关闭标签页：新标签页');
   expect(document.querySelector('#session-tabs')!.getAttribute('aria-hidden')).toBe('false');
   expect(document.querySelectorAll('[role="tab"]')).toHaveLength(1);
   expect(mounted - closed + childMounted - childClosed).toBe(1);
-  await click(`关闭标签页：${kind === 'changes' ? '变更' : 'Child task'}`);
+  await click('关闭标签页：Child task');
   expect(document.querySelector('#session-tabs')!.getAttribute('aria-hidden')).toBe('true');
   expect(mounted - closed + childMounted - childClosed).toBe(0);
   expect(childChanges.at(-1)).toBeUndefined();
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('标签页');
-  await click('标签页');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('浏览面板');
+  await click('浏览面板');
   expect(document.querySelectorAll('[role="tab"]')).toHaveLength(1);
   expect(document.querySelector('[role="tab"]')!.textContent).toBe('新标签页');
 });
@@ -545,8 +546,8 @@ test.each([
 test('another host panel or covered page hides the tab shell without retaining its reader', async () => {
   mounted = closed = 0;
   await render();
-  await click('标签页');
-  await changes();
+  await click('浏览面板');
+  await click('变更');
   expect(mounted - closed).toBe(1);
   await render('s', true);
   const shell = document.querySelector<HTMLElement>('#session-tabs')!;
@@ -556,7 +557,7 @@ test('another host panel or covered page hides the tab shell without retaining i
   expect(document.querySelectorAll('.right-sidebar')).toHaveLength(1);
   expect(document.querySelector('.right-sidebar')!.textContent).toContain('Host details body');
   await render();
-  await click('标签页');
+  await click('浏览面板');
   await render('s', false, true);
   expect(document.querySelector<HTMLElement>('#session-tabs')!.hidden).toBe(true);
   expect(mounted - closed).toBe(0);
@@ -594,7 +595,7 @@ test('opening tabs replaces the host details panel without losing the open inten
   Object.defineProperty(group, 'offsetWidth', { configurable: true, value: 1200 });
   group.getBoundingClientRect = () => new dom.window.DOMRect(0, 0, 1200, 800);
   expect(document.querySelector('.right-sidebar')!.textContent).toContain('Host details body');
-  await click('标签页');
+  await click('浏览面板');
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 25)));
   expect(document.body.textContent).not.toContain('Host details body');
   expect(
@@ -654,9 +655,9 @@ test('child requests reuse exact carrier tabs and only the visible selected chil
   expect(childChanges.at(-1)).toBeUndefined();
   await render();
   expect(childMounted - childClosed).toBe(1);
-  await click('标签页');
+  await click('浏览面板');
   expect(childMounted - childClosed).toBe(0);
-  await click('标签页');
+  await click('浏览面板');
   expect(childMounted - childClosed).toBe(1);
   await click('关闭标签页：Updated task');
   expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
@@ -685,7 +686,7 @@ test('child navigation after closing the final tab does not create an empty brow
     expect(childMounted - childClosed).toBe(0);
   }
   expect(released).toHaveLength(0);
-  await click('标签页');
+  await click('浏览面板');
   expect(browserIds()).toHaveLength(1);
   await render('s', false, false, { ...child, requestId: 3 });
   expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
@@ -726,7 +727,7 @@ test('managed browser is one retained tab in the existing strip; switching and c
     },
   };
   await render('a', false, false, undefined, request);
-  expect(document.querySelectorAll('[aria-label="右侧栏标签页"]')).toHaveLength(1);
+  expect(document.querySelectorAll('[aria-label="浏览面板标签页"]')).toHaveLength(1);
   expect(document.querySelectorAll('[role="tab"]')).toHaveLength(1);
   const frame = document.querySelector('[data-workspace-visible]')!;
   expect(frame.closest('#session-tabs')).not.toBeNull();
@@ -737,7 +738,7 @@ test('managed browser is one retained tab in the existing strip; switching and c
   expect(workspaceUnmounts).toBe(0);
   await selectTab('Agent 浏览器');
   expect(frame.getAttribute('data-workspace-visible')).toBe('true');
-  await click('标签页');
+  await click('浏览面板');
   expect(frame.getAttribute('data-workspace-visible')).toBe('false');
   await render('a', false, false, undefined, { ...request, requestId: 2 });
   expect(document.querySelector('[data-workspace-visible]')).toBe(frame);
@@ -761,7 +762,7 @@ test('managed browser opens beyond eight tabs and an explicit request reselects 
     },
   };
   await render();
-  await click('标签页');
+  await click('浏览面板');
   for (let i = 0; i < 7; i++) await click('新建标签页');
   await render('s', false, false, undefined, request);
   expect(document.querySelectorAll('[role="tab"]')).toHaveLength(9);
@@ -779,7 +780,7 @@ test('managed browser opens beyond eight tabs and an explicit request reselects 
 
 test('same-commit workspace and child requests both retain their tabs', async () => {
   await render();
-  await click('标签页');
+  await click('浏览面板');
   for (let i = 0; i < 7; i++) await click('新建标签页');
   await render(
     's',
@@ -1077,7 +1078,7 @@ test('browser toolbar keeps navigation separate from portalled annotation forms 
 
 test('the original tab header retains document panel associations and keyboard selection', async () => {
   await render();
-  await click('标签页');
+  await click('浏览面板');
   await click('新建标签页');
   const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   expect(tabs).toHaveLength(2);
@@ -1137,7 +1138,7 @@ test('selection reveals the whole chip in an overflowing strip without stealing 
   await fixture.mutate((model) => model.addBrowser());
   await fixture.mutate((model) => model.addBrowser());
   const [first, last] = fixture.model().tabs;
-  const strip = document.querySelector<HTMLElement>('[aria-label="右侧栏标签页"]')!;
+  const strip = document.querySelector<HTMLElement>('[aria-label="浏览面板标签页"]')!;
   const chips = [...strip.querySelectorAll<HTMLElement>('.session-tab')];
   Object.defineProperties(strip, { clientWidth: { value: 160 }, scrollWidth: { value: 200 } });
   strip.getBoundingClientRect = () => new dom.window.DOMRect(20, 0, 160, 44);
@@ -1156,101 +1157,78 @@ test('selection reveals the whole chip in an overflowing strip without stealing 
   expect(document.activeElement).toBe(add);
 });
 
-test('trajectory is one ordinary bounded tab; hiding and switching release only its reader', async () => {
-  let model!: SessionTabsModel;
+test('trajectory, changes and browser stack in opening order and keep their own readers', async () => {
   let mounts = 0,
     releases = 0;
-  function TrajectoryReader() {
+  function TrajectoryReader({ visible }: { visible: boolean }) {
     useEffect(() => {
       mounts++;
       return () => {
         releases++;
       };
     }, []);
-    return <p data-trajectory-reader>Saved trajectory</p>;
+    return <p data-page-trajectory={visible ? 'visible' : 'hidden'}>Original saved trace</p>;
   }
-  function Harness({
-    scope = 'trajectory-owner',
-    visible = true,
-  }: {
-    scope?: string;
-    visible?: boolean;
-  }) {
-    model = useSessionTabs(scope);
-    return (
-      <SessionTabs
-        model={model}
-        visible={visible}
-        changes={null}
-        onClose={() => {}}
-        renderTrajectory={() => <TrajectoryReader />}
-      />
-    );
-  }
-  root = createRoot(document.body);
-  await act(() => root!.render(<Harness />));
-  await act(() => {
-    expect(model.openTrajectory()).toBe(true);
-    expect(model.openTrajectory()).toBe(true);
-  });
-  expect(model.tabs).toHaveLength(1);
-  expect(model.tabs[0]!.kind).toBe('trajectory');
-  expect(mounts).toBe(1);
-  expect(releases).toBe(0);
-  await act(() => {
-    for (let index = 0; index < 7; index++) model.addBrowser();
-  });
-  expect(model.tabs).toHaveLength(8);
-  expect(releases).toBe(1);
-  await act(() => expect(model.openTrajectory()).toBe(true));
-  expect(model.tabs).toHaveLength(8);
-  expect(mounts).toBe(2);
-  await act(() => root!.render(<Harness visible={false} />));
-  expect(releases).toBe(2);
-  await act(() => root!.render(<Harness />));
-  expect(mounts).toBe(3);
-  await act(() => model.closeTab('trajectory'));
-  await act(() => model.addBrowser());
-  expect(model.tabs).toHaveLength(8);
-  await act(() => expect(model.openTrajectory()).toBe(true));
-  expect(model.tabs).toHaveLength(9);
-  await act(() => root!.render(<Harness scope="another-session" />));
-  expect(model.tabs).toEqual([]);
-});
-
-test('SessionPage opens trajectory from the new tab tools and selects one existing reader for explicit requests', async () => {
-  const renderPage = (requestId?: number) => (
+  const renderPage = (scope = 'trajectory-session', requestId?: number) => (
     <SessionPage
       workspaces={[]}
-      selected="trajectory-session"
-      readingKey="trajectory-session"
+      selected={scope}
+      readingKey={scope}
       sessionLabel="Trajectory session"
       messages={[]}
       connected
       connectionLabel=""
       loading={false}
       actions={{}}
+      fileChangesContent={<Changes />}
       trajectoryTabRequest={requestId === undefined ? undefined : { requestId }}
-      renderTrajectory={() => <p data-page-trajectory>Original saved trace</p>}
+      renderTrajectory={({ closeButton, visible }) => (
+        <>
+          {closeButton}
+          <TrajectoryReader visible={visible} />
+        </>
+      )}
     />
   );
+  const panels = () =>
+    [...document.querySelectorAll('#details .right-sidebar:not([hidden])')].map((node) => node.id);
   root = createRoot(document.body);
   await act(() => root!.render(renderPage()));
-  expect(document.querySelector('[data-page-trajectory]')).toBeNull();
-  expect(
-    [...document.querySelectorAll('button')].some((button) => button.textContent === '执行轨迹'),
-  ).toBe(false);
-  await click('标签页');
+  expect(mounts).toBe(0);
   await click('执行轨迹');
-  expect(document.querySelector('[data-page-trajectory]')).not.toBeNull();
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
-  await act(() => root!.render(renderPage(1)));
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
-  await click('关闭标签页：执行轨迹');
-  expect(document.querySelector('[data-page-trajectory]')).toBeNull();
-  await act(() => root!.render(renderPage(2)));
-  expect(document.querySelector('[data-page-trajectory]')).not.toBeNull();
-  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(2);
+  const trajectory = document.querySelector('[data-page-trajectory]');
+  await click('变更');
+  await click('浏览面板');
+  expect(panels()).toEqual(['session-trajectory-panel', 'session-changes-panel', 'session-tabs']);
+  expect(document.querySelector('[data-page-trajectory]')).toBe(trajectory);
+  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(1);
+  await act(() => root!.render(renderPage('trajectory-session', 1)));
+  expect(mounts).toBe(1);
+  expect(releases).toBe(0);
+  expect(panels()).toEqual(['session-trajectory-panel', 'session-changes-panel', 'session-tabs']);
+  await click('关闭变更');
+  expect(panels()).toEqual(['session-trajectory-panel', 'session-tabs']);
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('变更');
+  expect(releases).toBe(0);
+  await click('变更');
+  expect(panels()).toEqual(['session-trajectory-panel', 'session-tabs', 'session-changes-panel']);
+  await click('关闭执行轨迹');
+  expect(panels()).toEqual(['session-tabs', 'session-changes-panel']);
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('执行轨迹');
+  expect(document.querySelector('[data-page-trajectory="hidden"]')).toBe(trajectory);
+  expect(releases).toBe(0);
+  await act(() => root!.render(renderPage('trajectory-session', 2)));
+  expect(panels()).toEqual(['session-tabs', 'session-changes-panel', 'session-trajectory-panel']);
+  expect(document.querySelector('[data-page-trajectory="visible"]')).toBe(trajectory);
+  await act(() => root!.render(renderPage('different-session')));
+  expect(panels()).toEqual([]);
+  expect(releases).toBe(1);
+  await act(() => root!.render(renderPage()));
+  expect(panels()).toEqual(['session-tabs', 'session-changes-panel', 'session-trajectory-panel']);
+  expect(mounts).toBe(2);
+  await act(() => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(panels()).toEqual(['session-tabs', 'session-changes-panel']);
+  expect(releases).toBe(1);
 });
 
 test('trajectory details keep as-of materials and exact replay cursor strings', async () => {
@@ -1561,7 +1539,6 @@ test('file tabs deduplicate full Store Session file identity beyond eight tabs',
       <SessionTabs
         model={model}
         visible
-        changes={null}
         onClose={() => {}}
         renderFile={({ target }) => (
           <p data-file={'fileId' in target ? target.fileId : target.handleId}>{target.sessionId}</p>
@@ -1609,7 +1586,6 @@ test('a width-hidden dock retains only its previously visible file, until retire
         visible={visible}
         present={visible}
         retainSelectedFile={retain}
-        changes={null}
         onClose={() => {}}
         renderFile={({ visible: shown }) => <input aria-label="draft" data-visible={shown} />}
       />
@@ -1670,7 +1646,6 @@ test('local read handles remain distinct from deliveries and release only on exp
       <SessionTabs
         model={model}
         visible
-        changes={null}
         onClose={() => {}}
         renderFile={({ target }) => <p>{'handleId' in target ? target.handleId : target.fileId}</p>}
       />

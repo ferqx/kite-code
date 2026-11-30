@@ -203,6 +203,9 @@ body {
     --collapsible-expand-easing: cubic-bezier(0.2, 0.7, 0.2, 1);
     --collapsible-collapse-duration: 240ms;
     --collapsible-collapse-easing: ease-in-out;
+    --dock-section-height: 36px;
+    --dock-section-title-size: 12px;
+    --dock-section-count-size: 11px;
     font-family: var(--font-ui);
     font-weight: 400;
     color-scheme: light;
@@ -404,7 +407,6 @@ body {
     content: "";
   }
   [data-slot="resizable-handle"]:not([aria-disabled="true"]):is(
-      :hover:where(:not(#details-resize)),
       :active:where(:not(#details-resize)),
       [data-separator="hover"],
       [data-separator="active"],
@@ -3969,6 +3971,9 @@ body {
 .kite-client .right-sidebar-close {
   flex: none;
 }
+.kite-client .session-panel-close-row > .right-sidebar-close {
+  margin-inline-start: auto;
+}
 .kite-client .right-sidebar-scroll {
   min-height: 0;
   flex: 1;
@@ -5751,7 +5756,7 @@ body {
 .kite-client .context-trigger:disabled:not([data-read-gated="true"]) {
   opacity: 1;
 }
-.kite-client .context-menu {
+.kite-client :is(.context-menu, .compact-select-menu) {
   font-size: var(--select-font-size);
   line-height: var(--select-line-height);
   width: max-content;
@@ -5766,21 +5771,25 @@ body {
     0 2px 8px #0000000f;
   padding: 5px;
 }
-.kite-client .context-menu-item {
+.kite-client .context-menu-item,
+.kite-client .compact-select-menu :is([role="menuitem"], [role="menuitemcheckbox"]) {
   font-size: inherit;
   line-height: inherit;
+  min-height: var(--select-min-height);
+  height: auto;
+  padding-block: var(--select-padding-block);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.kite-client .context-menu-item {
   display: flex;
   gap: 8px;
   width: 100%;
-  min-height: var(--select-min-height);
-  height: auto;
-  padding: var(--select-padding-block) var(--select-padding-inline);
+  padding-inline: var(--select-padding-inline);
   justify-content: flex-start;
   align-items: center;
   border-radius: var(--button-radius);
   text-align: left;
-  overflow-wrap: anywhere;
-  white-space: normal;
 }
 .kite-client .context-menu-item svg {
   width: var(--ui-icon-size);
@@ -5954,6 +5963,41 @@ body {
 .background-executions.environment-information:empty {
   display: none;
 }
+.kite-client .environment-information > .session-panel-close-row {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--page-background);
+}
+.kite-client
+  .environment-information
+  > .session-panel-close-row:has(+ :is(.session-summary-overview, .background-execution-group)) {
+  /* Share the first heading's row while keeping the close button available on scroll. */
+  inline-size: max-content;
+  block-size: var(--icon-button-size-sm);
+  margin-inline-start: auto;
+  margin-block-end: calc(-1 * var(--icon-button-size-sm));
+  border-radius: var(--button-radius);
+}
+.kite-client
+  .environment-information
+  > .session-panel-close-row
+  + .session-summary-overview
+  > .summary-overview-section:first-child {
+  padding-block-start: 0;
+}
+.kite-client .environment-information > .session-panel-close-row + .background-execution-group > h3,
+.kite-client
+  .environment-information
+  > .session-panel-close-row
+  + .session-summary-overview
+  > .summary-overview-section:first-child
+  > h3 {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--icon-button-size-sm);
+  padding-inline-end: calc(var(--icon-button-size-sm) + 8px);
+}
 .kite-client .client-main-panel:has(> .environment-information) {
   --environment-information-safe-area: var(--conversation-inline-padding);
   position: relative;
@@ -5988,6 +6032,8 @@ body {
     border-radius: 0;
   }
 }
+.kite-client .session-tool-toggle[aria-expanded="true"],
+.kite-client .session-tool-toggle[aria-expanded="true"]:hover:not(:disabled),
 .kite-client .environment-information-toggle[aria-expanded="true"],
 .kite-client
   .environment-information-toggle[aria-expanded="true"]:hover:is(
@@ -7126,7 +7172,26 @@ body {
   transition: none;
 }
 
-/* Browser and tool tabs share the existing rightmost panel. */
+.kite-client .session-dock-panels[hidden] {
+  display: none !important;
+}
+.kite-client .session-dock-panels .right-sidebar[hidden] {
+  display: none;
+}
+.kite-client .session-dock-panels > [data-panel] {
+  min-height: 0;
+  overflow: hidden;
+}
+.kite-client .session-dock-panels > [data-slot="resizable-handle"] {
+  --resize-handle-line-width: 2px;
+}
+@media (forced-colors: none) {
+  .kite-client .session-dock-panels > [data-slot="resizable-handle"] {
+    --resize-handle-idle-color: color-mix(in srgb, var(--foreground) 26%, var(--background));
+  }
+}
+
+/* Browser tabs occupy one dock pane. */
 .kite-client .session-tabs {
   display: flex;
   flex: 1;
@@ -7144,12 +7209,35 @@ body {
   min-height: 0;
   flex-direction: column;
 }
-.kite-client .session-tabs .session-tabs-heading {
-  min-height: var(--app-header-height, 48px);
+.kite-client .session-dock-panels .session-dock-heading {
+  box-sizing: border-box;
+  height: 42px;
+  min-height: 42px;
+  max-height: 42px;
   padding: 2px 8px;
-  gap: 4px;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  box-shadow: none;
+}
+.kite-client .session-dock-heading .session-dock-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 94px;
+  margin: 0;
+  padding: 0 6px;
+  border-inline-end: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 20px;
+  white-space: nowrap;
 }
 .kite-client .session-tabs .session-tabs-heading > [data-slot="tabs-list"] {
+  --scroll-fade-size: 12px;
   flex: 1;
   min-width: 0;
   height: auto;
@@ -7159,13 +7247,14 @@ body {
   gap: 3px;
   overflow-x: auto;
   overflow-y: hidden;
+  scroll-padding-inline: var(--scroll-fade-size);
   border-radius: 0;
   background: transparent;
-  /* Keep the full row on systems with non-overlay scrollbars; the strip still scrolls. */
   scrollbar-width: none;
 }
-.kite-client .session-tabs-heading > .session-tabs-list::-webkit-scrollbar {
-  display: none;
+.kite-client .session-tabs-heading > .session-tabs-list:not([data-overflowing]) {
+  animation: none;
+  mask-image: none;
 }
 .kite-client .session-tab {
   display: flex;
@@ -7226,6 +7315,12 @@ body {
 .kite-client .session-tabs .session-tab-add {
   flex: none;
 }
+.kite-client .session-dock-action-divider {
+  flex: none;
+  height: 18px;
+  border-inline-start: 1px solid var(--border);
+  margin-inline: 4px;
+}
 .kite-client .session-tabs-root > .session-tab-content {
   padding: 0;
   flex: 1;
@@ -7240,7 +7335,7 @@ body {
   display: flex;
   flex-direction: column;
 }
-.kite-client .session-tab-changes {
+.kite-client .session-changes-content {
   padding: 18px;
   flex: 1;
   min-height: 0;
@@ -7266,65 +7361,6 @@ body {
 .kite-client .session-tab-child :is(.conversation-viewport, .conversation-jump) {
   padding: 16px;
 }
-.kite-client .session-browser-start {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 24px 20px;
-}
-.kite-client .session-browser-tools {
-  container: session-browser-tools / inline-size;
-  width: 100%;
-  max-width: 440px;
-  margin: 16px auto 0;
-}
-.kite-client .session-browser-tools > h2 {
-  margin: 0 0 12px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.kite-client .session-browser-tool-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.kite-client .session-browser-tool-grid > :only-child {
-  grid-column: 1 / -1;
-}
-.kite-client .session-browser-tool {
-  width: 100%;
-  min-width: 0;
-  height: auto;
-  min-height: 44px;
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 6px;
-  padding: 8px 12px;
-  border: 0;
-  background: var(--control-hover);
-}
-.kite-client .session-browser-tool:hover:not(:disabled) {
-  background: var(--control-selected);
-}
-.kite-client .session-browser-tool > svg {
-  width: 16px;
-  height: 16px;
-}
-.kite-client .session-browser-tool > span {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-@container session-browser-tools (width < 212px) {
-  .kite-client .session-browser-tool > span {
-    font-size: 12px;
-  }
-}
-.kite-client .session-browser-tool:focus-visible {
-  outline: 2px solid var(--ring, var(--input));
-  outline-offset: 2px;
-}
-
 /* Child activity is a direct navigation row with the shared identity decoration. */
 .kite-client .child-agent-activity .tool-activity-summary {
   width: 100%;
@@ -7507,14 +7543,7 @@ body {
   }
 }
 
-/* Trajectory viewing shares the existing bounded SessionTabs and native scrolling. */
-.kite-client .session-tab-trajectory {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-}
-/* The workbench follows its owning right-side tab; every reader remains height bounded. */
+/* The trajectory workbench fills its panel and keeps its readers height bounded. */
 .kite-client .trajectory-panel {
   --trajectory-blue: var(--info-foreground);
   --trajectory-model: var(--important-foreground);
@@ -7522,9 +7551,6 @@ body {
   --trajectory-message: var(--info-foreground);
   --trajectory-compression: var(--identity-secondary);
   --trajectory-approval: var(--info-foreground);
-  --trajectory-top: color-mix(in srgb, var(--background) 97%, var(--foreground));
-  --trajectory-surface: color-mix(in srgb, var(--background) 96%, var(--foreground));
-  --trajectory-selected: color-mix(in srgb, var(--trajectory-blue) 17%, var(--background));
   display: flex;
   position: relative;
   isolation: isolate;
@@ -7554,7 +7580,7 @@ body {
   box-sizing: border-box;
   padding: 4px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--trajectory-top);
+  background: transparent;
 }
 .kite-client .trajectory-heading,
 .kite-client .trajectory-actions,
@@ -7608,10 +7634,9 @@ body {
   align-items: center;
   flex-wrap: wrap;
   flex: 0 0 auto;
-  gap: 5px 9px;
-  padding: 7px 10px;
+  gap: 6px 8px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--trajectory-surface);
 }
 .kite-client .trajectory-filter-controls {
   border: 0;
@@ -7619,93 +7644,37 @@ body {
   padding: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--control-gap);
   min-width: 0;
-  flex-wrap: wrap;
 }
-.kite-client .trajectory-filter-button {
-  height: 28px;
-  min-height: 28px;
-  gap: 5px;
-  padding: 4px 6px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  font-weight: 400;
-  border-radius: 5px;
+.kite-client .trajectory-time-toggle {
+  min-block-size: var(--select-min-height);
 }
-.kite-client .trajectory-filter-button > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.kite-client .trajectory-filter-button > svg {
-  width: 14px;
-  height: 14px;
-}
-.kite-client .trajectory-filter-button .trajectory-filter-chevron {
-  width: 12px;
-  height: 12px;
-}
-.kite-client .trajectory-filter-button[data-active] {
-  color: var(--trajectory-blue);
-  background: var(--trajectory-selected);
+.kite-client
+  .trajectory-filter-controls
+  :is(.trajectory-time-toggle[aria-pressed="true"], .pill-select-trigger[data-active]) {
+  background: var(--control-selected);
 }
 .kite-client .trajectory-search {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  position: relative;
   margin-inline-start: auto;
-  flex: 0 1 228px;
-  min-width: 140px;
-  height: 28px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
+  flex: 1 1 120px;
+  min-inline-size: 120px;
+  max-inline-size: 228px;
   color: var(--muted-foreground);
 }
 .kite-client .trajectory-search > svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
+  position: absolute;
+  inset-inline-start: 8px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  width: var(--ui-icon-size);
+  height: var(--ui-icon-size);
+  pointer-events: none;
 }
-.kite-client .trajectory-search input {
-  height: 20px;
-  min-height: 0;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-  font-size: 12px;
-}
-.kite-client .trajectory-search:focus-within {
-  outline: 1px solid var(--ring);
-  outline-offset: 1px;
-}
-.kite-client .trajectory-filter-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 4px;
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: 11px;
-}
-.kite-client .trajectory-filter-summary > button {
-  height: 22px;
-  max-width: 100%;
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: var(--trajectory-blue);
-  background: var(--trajectory-selected);
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.kite-client .trajectory-search > input {
+  height: var(--select-min-height);
+  padding-inline-start: 28px;
 }
 .kite-client .trajectory-integrity {
   display: flex;
@@ -7718,23 +7687,112 @@ body {
   color: var(--muted-foreground);
   font-size: 11px;
 }
-.kite-client .trajectory-timeline {
-  flex: 0 0 auto;
-  min-width: 0;
-  padding: 7px 12px 8px;
-  border-bottom: 1px solid var(--border);
-  background: var(--trajectory-surface);
+.dock-section-heading {
+  flex: 0 0 var(--dock-section-height);
+  margin: 0;
 }
-.kite-client .trajectory-timeline-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 3px;
+.kite-client .button.dock-section-toggle {
+  --control-hover: transparent;
+  --control-pressed: transparent;
+  inline-size: 100%;
+  block-size: var(--dock-section-height);
+  justify-content: flex-start;
+  gap: 6px;
+  padding-inline: 10px 12px;
+  color: var(--foreground);
+  font-size: var(--dock-section-title-size);
+  font-weight: 600;
+}
+.dock-section-count {
+  margin-inline-start: auto;
   color: var(--muted-foreground);
-  font-size: 10px;
+  font-size: var(--dock-section-count-size);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kite-client .button.dock-section-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.dock-section-toggle > svg {
+  transition: transform var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+.dock-section-toggle[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+.kite-client .trajectory-sections {
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow: auto;
+}
+.kite-client .trajectory-sections-layout {
+  min-block-size: calc(4 * var(--dock-section-height) + var(--resize-handle-width));
+}
+.kite-client .trajectory-sections-layout[data-compact] {
+  min-block-size: calc(3 * var(--dock-section-height) + var(--resize-handle-width));
+}
+.kite-client .trajectory-sections-layout[data-both-collapsed] {
+  min-block-size: calc(2 * var(--dock-section-height) + var(--resize-handle-width));
+}
+.kite-client .trajectory-sections-layout > [data-section-collapsed] {
+  flex: 0 0 var(--dock-section-height) !important;
+}
+.kite-client .trajectory-sections-layout > [data-slot="resizable-handle"][aria-disabled="true"] {
+  cursor: default;
+}
+.kite-client .trajectory-sections-spacer {
+  flex: 0 0 0;
+}
+.kite-client .trajectory-sections-spacer[data-fill] {
+  flex-grow: 100;
+}
+.kite-client
+  .trajectory-sections[data-section-animating]
+  .trajectory-sections-layout
+  > :is([data-panel], .trajectory-sections-spacer) {
+  transition:
+    flex-grow var(--sidebar-motion-duration) var(--sidebar-motion-easing),
+    flex-basis var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+.kite-client
+  .trajectory-sections[data-section-animating]
+  :is(.trajectory-timeline-content, .trajectory-tree-scroll) {
+  transition:
+    opacity var(--sidebar-motion-duration) var(--sidebar-motion-easing),
+    display var(--sidebar-motion-duration) allow-discrete;
+}
+.kite-client :is(.trajectory-timeline-content, .trajectory-tree-scroll)[hidden] {
+  opacity: 0;
+}
+@starting-style {
+  .kite-client
+    .trajectory-sections[data-section-animating]
+    :is(.trajectory-timeline-content, .trajectory-tree-scroll):not([hidden]) {
+    opacity: 0;
+  }
+}
+.kite-client .trajectory-timeline {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  min-width: 0;
+}
+.kite-client .trajectory-timeline-content {
+  flex: 1;
+  min-block-size: 0;
+  padding-block-end: 8px;
+}
+.kite-client .trajectory-timeline-content:not([hidden]) {
+  display: flex;
+  flex-direction: column;
 }
 .kite-client .trajectory-timeline-scroll {
-  max-height: 180px;
+  flex: 1;
+  min-block-size: 0;
+  padding-inline: 12px;
   overflow: auto;
 }
 .kite-client .trajectory-timeline-domain + .trajectory-timeline-domain {
@@ -7749,7 +7807,8 @@ body {
 }
 .kite-client .trajectory-timeline-ruler,
 .kite-client .trajectory-timeline-lane,
-.kite-client .trajectory-timeline-auxiliary {
+.kite-client .trajectory-timeline-auxiliary,
+.kite-client .trajectory-timeline-break-layer {
   display: grid;
   grid-template-columns: 68px minmax(0, 1fr);
   gap: 9px;
@@ -7760,20 +7819,62 @@ body {
   height: 18px;
   margin-inline: 2px;
 }
-.kite-client .trajectory-timeline-tick {
+.kite-client :is(.trajectory-timeline-tick, .trajectory-timeline-break) {
   position: absolute;
-  top: 0;
+  inset-block-start: 50%;
+  translate: -50% -50%;
+}
+.kite-client .trajectory-timeline-tick {
   color: var(--muted-foreground);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  transform: translateX(-50%);
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   white-space: nowrap;
 }
-.kite-client .trajectory-timeline-tick:first-child {
-  transform: none;
+.kite-client .trajectory-timeline-tick[data-edge="start"] {
+  translate: 0 -50%;
 }
-.kite-client .trajectory-timeline-tick:last-child {
-  transform: translateX(-100%);
+.kite-client .trajectory-timeline-tick[data-edge="end"] {
+  translate: -100% -50%;
+}
+.kite-client .trajectory-timeline-tick[data-obscured] {
+  /* Keep the label measurable and available to assistive technology. */
+  opacity: 0;
+  pointer-events: none;
+}
+.kite-client .trajectory-timeline-lanes {
+  position: relative;
+  isolation: isolate;
+}
+.kite-client .trajectory-timeline-break-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.kite-client .trajectory-timeline-break-track {
+  grid-column: 2;
+  align-self: stretch;
+  position: relative;
+  margin-inline: 2px;
+}
+.kite-client .trajectory-timeline-break-line {
+  position: absolute;
+  inset-block: 0;
+  transform: translateX(-50%);
+  border-inline-start: 1px dashed color-mix(in oklab, var(--foreground) 38%, transparent);
+}
+.kite-client .trajectory-timeline-break {
+  inline-size: 7px;
+  block-size: 13px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 16%, transparent);
+  background-color: color-mix(in oklab, var(--foreground) 5%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 3px,
+    color-mix(in oklab, var(--foreground) 24%, transparent) 0 4px
+  );
 }
 .kite-client .trajectory-timeline-lane-label {
   color: var(--muted-foreground);
@@ -7795,6 +7896,7 @@ body {
 }
 .kite-client .trajectory-time-point {
   position: absolute;
+  z-index: 2;
   display: block;
   min-width: 5px;
   height: 10px;
@@ -7840,16 +7942,6 @@ body {
   outline: 2px solid var(--trajectory-blue);
   outline-offset: 2px;
 }
-.kite-client .trajectory-timeline-footnote {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 5px;
-  color: var(--muted-foreground);
-  font-size: 11px;
-}
 .kite-client .trajectory-timeline-modes {
   display: flex;
   gap: 3px;
@@ -7875,14 +7967,10 @@ body {
   isolation: isolate;
   contain: layout paint;
   flex: 1 1 0;
+  block-size: 100%;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-}
-.kite-client .trajectory-workspace[data-detail-layout="drawer"] {
-  position: static;
-  contain: none;
-  isolation: auto;
 }
 .kite-client .trajectory-workspace > [data-slot="resizable-panel-group"] {
   min-height: 0;
@@ -7902,22 +7990,17 @@ body {
   background: var(--background);
 }
 .kite-client .trajectory-tree-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex: 0 0 auto;
-  gap: 6px;
-  min-height: 31px;
-  padding: 5px 12px;
   border-bottom: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: 10px;
 }
 .kite-client .trajectory-tree-scroll {
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+.kite-client .trajectory-tree-scroll > .scroll-fade-y {
+  --scroll-fade-size: 12px;
+  scroll-padding-block: var(--scroll-fade-size);
 }
 .kite-client .trajectory-tree-list {
   width: 100%;
@@ -7945,13 +8028,11 @@ body {
   border-radius: 0;
 }
 .kite-client .trajectory-node:hover {
-  background: var(--accent);
+  background: var(--control-hover);
 }
-.kite-client .trajectory-node-selected {
-  background: var(--trajectory-selected);
-}
+.kite-client .trajectory-node-selected,
 .kite-client .trajectory-node-selected:hover {
-  background: var(--trajectory-selected);
+  background: var(--control-selected);
 }
 .kite-client .trajectory-node-selected::before {
   content: "";
@@ -8030,7 +8111,7 @@ body {
   height: 7px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 2px var(--trajectory-surface);
+  box-shadow: 0 0 0 2px var(--background);
 }
 .kite-client .trajectory-request-marker[aria-pressed="true"],
 .kite-client .trajectory-request-marker:hover {
@@ -8038,7 +8119,7 @@ body {
   color: var(--trajectory-blue);
 }
 .kite-client .trajectory-request-marker[aria-pressed="true"] > span {
-  background: var(--trajectory-surface);
+  background: var(--background);
   box-shadow: 0 0 0 2px currentColor;
 }
 .kite-client .trajectory-request-marker:focus-visible {
@@ -8145,7 +8226,7 @@ body {
   opacity: 0.62;
 }
 .kite-client .trajectory-run-band .trajectory-node {
-  background: var(--trajectory-top);
+  background: var(--control-hover);
   color: var(--muted-foreground);
 }
 .kite-client .trajectory-run-band .trajectory-node-select,
@@ -8157,7 +8238,7 @@ body {
 }
 .kite-client .trajectory-session-row .trajectory-node {
   color: var(--muted-foreground);
-  background: var(--trajectory-top);
+  background: var(--control-hover);
 }
 .kite-client .trajectory-session-row .trajectory-node-select,
 .kite-client .trajectory-session-row .trajectory-node-label {
@@ -8203,7 +8284,7 @@ body {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  background: var(--trajectory-surface);
+  background: var(--card);
 }
 .kite-client .trajectory-detail-heading {
   display: flex;
@@ -8225,9 +8306,6 @@ body {
   color: var(--muted-foreground);
   font-size: 10px;
   overflow-wrap: anywhere;
-}
-.kite-client .trajectory-detail-heading > button {
-  color: var(--muted-foreground);
 }
 .kite-client .trajectory-detail-tabs {
   display: flex;
@@ -8381,12 +8459,12 @@ body {
 }
 .kite-client .trajectory-request-state[data-state="failed"] {
   color: var(--destructive);
-  background: color-mix(in srgb, var(--destructive) 10%, var(--trajectory-surface));
+  background: var(--error-background);
 }
 .kite-client .trajectory-request-state[data-state="running"],
 .kite-client .trajectory-request-state[data-state="dispatching"] {
   color: var(--trajectory-blue);
-  background: color-mix(in srgb, var(--trajectory-blue) 10%, var(--trajectory-surface));
+  background: var(--info-background);
 }
 .kite-client .trajectory-request-usage {
   display: grid;
@@ -8396,7 +8474,7 @@ body {
   padding: 10px 14px;
   border: 1px solid var(--border);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--background) 55%, var(--trajectory-surface));
+  background: var(--background);
 }
 .kite-client .trajectory-usage-item {
   min-width: 0;
@@ -8417,10 +8495,6 @@ body {
   font-weight: 500;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
-}
-.kite-client .trajectory-detail[data-thinking-content] .trajectory-detail-content {
-  max-inline-size: 920px;
-  padding: 8px 12px 14px;
 }
 .kite-client .trajectory-request-detail .trajectory-request-retries {
   padding: 8px 12px 0;
@@ -8459,27 +8533,6 @@ body {
   padding-inline: 12px;
   font-size: 12px;
   color: var(--muted-foreground);
-}
-.kite-client .trajectory-thinking-content {
-  min-width: 0;
-  max-inline-size: 76ch;
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--trajectory-blue) 16%, var(--border));
-  border-inline-start: 2px solid color-mix(in srgb, var(--trajectory-blue) 65%, var(--border));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--trajectory-blue) 4%, var(--trajectory-surface));
-}
-.kite-client .trajectory-detail-content .trajectory-thinking-content > h4 {
-  margin: 0 0 10px;
-  color: var(--foreground);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.kite-client .trajectory-detail-content .trajectory-thinking-content p {
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 1.85;
 }
 .kite-client .trajectory-detail-timing {
   display: flex;
@@ -8536,6 +8589,7 @@ body {
 }
 .kite-client .trajectory-thought-preview {
   min-width: 0;
+  max-inline-size: 76ch;
 }
 .kite-client .trajectory-thought-preview[data-expanded="false"] .trajectory-thought-body {
   max-height: 240px;
@@ -8623,7 +8677,14 @@ body {
 .kite-client .trajectory-detail-content > .trajectory-operation-summary:first-child {
   margin-block-start: 0;
 }
-.kite-client .trajectory-thinking-content .trajectory-material {
+.kite-client .trajectory-material-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  color: var(--muted-foreground);
+}
+.kite-client .trajectory-detail-content .trajectory-material-status > p {
   margin: 0;
 }
 .kite-client .trajectory-material-notice {
@@ -8677,11 +8738,11 @@ body {
   margin-inline-start: 8px;
   color: var(--muted-foreground);
 }
-.kite-client .trajectory-workspace > [data-slot="sheet-overlay"] {
+.kite-client .trajectory-panel > [data-slot="sheet-overlay"] {
   position: absolute;
   inset: 0;
 }
-.kite-client .trajectory-workspace > .trajectory-detail-drawer {
+.kite-client .trajectory-panel > .trajectory-detail-drawer {
   position: absolute;
   inset: 0 0 0 auto;
   width: min(100%, 640px);
@@ -8707,7 +8768,6 @@ body {
   gap: 6px;
   padding: 6px 10px;
   border-top: 1px solid var(--border);
-  background: var(--trajectory-top);
 }
 .kite-client .trajectory-position {
   min-width: 0;
@@ -8742,28 +8802,13 @@ body {
   font-size: 16px;
 }
 @container (max-width: 520px) {
-  .kite-client .trajectory-filter-controls {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    width: 100%;
-  }
-  .kite-client .trajectory-filter-button {
-    width: 100%;
-    justify-content: center;
-    padding-inline: 2px;
-    gap: 4px;
-    font-size: 11px;
-  }
-  .kite-client .trajectory-filter-chevron {
-    display: none;
-  }
   .kite-client .trajectory-search {
-    flex: 1 1 100%;
-    width: 100%;
+    max-inline-size: none;
   }
   .kite-client .trajectory-timeline-ruler,
   .kite-client .trajectory-timeline-lane,
-  .kite-client .trajectory-timeline-auxiliary {
+  .kite-client .trajectory-timeline-auxiliary,
+  .kite-client .trajectory-timeline-break-layer {
     grid-template-columns: 58px minmax(0, 1fr);
     gap: 6px;
   }
@@ -8775,7 +8820,7 @@ body {
 }
 .kite-client .trajectory-run-band .trajectory-node-selected,
 .kite-client .trajectory-session-row .trajectory-node-selected {
-  background: var(--trajectory-selected);
+  background: var(--control-selected);
 }
 
 .kite-client .trajectory-request-tools {

@@ -53,7 +53,7 @@ export interface WorkbenchRow {
   /** The unchanged original tree owner, including for an administrative observation row. */
   nodeId: string;
   parentId: string | null;
-  /** Original logical parent before the flat Agent loop presentation. */
+  /** Original logical parent before flattening the conversation timeline. */
   originalParentId?: string | null;
   /** Material owners remain addressable even when their wrapper is omitted from the log. */
   presentationHidden?: boolean;
@@ -86,8 +86,8 @@ export interface WorkbenchRow {
   operation?: WorkbenchOperation;
   collapse?: WorkbenchCollapse;
   collapsedById?: string;
-  loop?: number;
-  loopPhase?: TrajectoryTreeNode['phase'];
+  /** Original user message that opens this conversation Turn. */
+  turnPromptId?: string;
   requestIndex?: number;
   requestPhase?: TrajectoryTreeNode['phase'];
   virtualPart?: WorkbenchVirtualPart;
@@ -109,7 +109,7 @@ export type WorkbenchOperationMember = Pick<
   | 'runKey'
 >;
 export interface WorkbenchOperation {
-  type: 'model' | 'shell' | 'child' | 'compression' | 'tool';
+  type: 'model' | 'shell' | 'child' | 'compression' | 'tool' | 'approval';
   primaryNodeId: string;
   memberNodeIds: readonly string[];
   members: readonly WorkbenchOperationMember[];
@@ -159,6 +159,7 @@ export interface WorkbenchTimelineDomain {
   originStoreId: string | null;
   startAt: number | null;
   endAt: number | null;
+  gaps: readonly { startAt: number; endAt: number }[];
   rows: readonly WorkbenchRow[];
   unknown: boolean;
 }
@@ -445,8 +446,26 @@ export function buildTrajectoryWorkbenchIndex(
         sequence,
       });
   }
+  const turnPrompts = new Map<string, WorkbenchRow>();
+  for (const row of rows) {
+    const step = row.step;
+    const run = row.parentId ? byId.get(row.parentId) : undefined;
+    if (
+      row.kind !== 'message' ||
+      step?.messageRole !== 'user' ||
+      step.identityConfidence !== 'verified_origin' ||
+      step.messageStatus !== 'complete' ||
+      !row.runKey ||
+      run?.kind !== 'run' ||
+      run.runKey !== row.runKey
+    )
+      continue;
+    const first = turnPrompts.get(row.runKey);
+    if (!first || parseDecimal64(row.firstSequence) < parseDecimal64(first.firstSequence))
+      turnPrompts.set(row.runKey, row);
+  }
+  const turnOrdinals = new Map<string, number>();
   const runOrdinals = new Map<string, number>();
-  const runNumbers = new Map<string, number>();
   const runOptions = [...runNodes.values()]
     .sort((a, b) =>
       a.sequence < b.sequence
@@ -457,12 +476,18 @@ export function buildTrajectoryWorkbenchIndex(
     )
     .map(({ option }) => {
       const scope = JSON.stringify([option.originStoreId ?? null, option.sessionId]);
-      const ordinal = (runOrdinals.get(scope) ?? 0) + 1;
-      runOrdinals.set(scope, ordinal);
-      runNumbers.set(option.key, ordinal);
-      return { ...option, label: `Agent loop ${ordinal}` };
+      const prompt = turnPrompts.get(option.key);
+      const ordinals = prompt ? turnOrdinals : runOrdinals;
+      const ordinal = (ordinals.get(scope) ?? 0) + 1;
+      ordinals.set(scope, ordinal);
+      return { ...option, label: prompt ? `Turn ${ordinal}` : `执行轮次 ${ordinal}` };
     });
   const runLabels = new Map(runOptions.map((option) => [option.key, option.label]));
+  for (const row of rows) {
+    if (row.kind !== 'run' || row.event || !row.runKey) continue;
+    row.label = runLabels.get(row.runKey) ?? row.label;
+    row.turnPromptId = turnPrompts.get(row.runKey)?.id;
+  }
   const compressionGroups = new Map<string, WorkbenchRow[]>();
   for (const row of rows) {
     if (!business.has(row.id) || !row.step?.compressionId) continue;
@@ -492,7 +517,7 @@ export function buildTrajectoryWorkbenchIndex(
     return left < right ? -1 : left > right ? 1 : a.depth - b.depth || a.id.localeCompare(b.id);
   });
   const grouped = groupWorkbenchOperations(rows);
-  const presentation = buildLoopPresentation(grouped.rows, options.loopParts === true, runNumbers);
+  const presentation = buildLoopPresentation(grouped.rows, options.loopParts === true);
   const searchTextById = new Map(
     grouped.rows.map((row) => [
       row.id,
@@ -555,7 +580,33 @@ function searchableMetadata(row: WorkbenchRow, runLabels: ReadonlyMap<string, st
     .toLocaleLowerCase();
 }
 
-/** O(rows + links). The immutable full-prefix metadata and search strings are shared. */
+const timelineGapMs = 5 * 60_000;
+
+function timelineDomain(originStoreId: string, rows: WorkbenchRow[]): WorkbenchTimelineDomain {
+  const startOf = (row: WorkbenchRow) => row.interval.startAt ?? row.positionAt!;
+  const endOf = (row: WorkbenchRow) => row.interval.endAt ?? startOf(row);
+  rows.sort((left, right) => startOf(left) - startOf(right));
+  const runEnds = new Map<string, number>();
+  for (const row of rows)
+    if (row.runKey)
+      runEnds.set(row.runKey, Math.max(runEnds.get(row.runKey) ?? -Infinity, endOf(row)));
+
+  const gaps: { startAt: number; endAt: number }[] = [];
+  const startAt = startOf(rows[0]!);
+  let endAt = startAt;
+  let coveredThrough = startAt;
+  for (const row of rows) {
+    const start = startOf(row);
+    // A known run or execution that continues past the gap keeps its original scale.
+    if (start - coveredThrough >= timelineGapMs) gaps.push({ startAt: endAt, endAt: start });
+    endAt = Math.max(endAt, endOf(row));
+    const runEnd = row.runKey ? runEnds.get(row.runKey) : undefined;
+    coveredThrough = Math.max(coveredThrough, runEnd ?? endOf(row));
+  }
+  return { originStoreId, startAt, endAt, gaps, rows, unknown: false };
+}
+
+/** The immutable full-prefix metadata and search strings are shared. */
 export function filterTrajectoryWorkbench(
   index: TrajectoryWorkbenchIndex,
   filters: WorkbenchFilters = defaultWorkbenchFilters(),
@@ -680,13 +731,7 @@ export function filterTrajectoryWorkbench(
     const closed =
       !active &&
       (collapsed.has(row.id) || (level !== undefined && !enabled && !expanded.has(row.id)));
-    // A folded round retains its own prompt. Nested child prompts stay inside their parent branch.
-    const prompt =
-      row.kind === 'message' &&
-      row.step?.messageRole === 'user' &&
-      inherited === row.parentId &&
-      byId.get(inherited)?.kind === 'run';
-    row.hiddenByCollapse = inherited !== undefined && !prompt;
+    row.hiddenByCollapse = inherited !== undefined;
     if (row.hiddenByCollapse) row.collapsedById = inherited;
     if (level)
       row.collapse = {
@@ -766,6 +811,7 @@ export function filterTrajectoryWorkbench(
     if (
       row.virtualPart &&
       row.virtualPart.kind !== 'thinking' &&
+      row.virtualPart.kind !== 'system' &&
       compact &&
       !row.hiddenByCollapse
     ) {
@@ -779,12 +825,9 @@ export function filterTrajectoryWorkbench(
   const domains = new Map<string, WorkbenchRow[]>(),
     unknownRows: WorkbenchRow[] = [];
   for (const row of rows)
-    if (
-      !row.virtualPart &&
-      (row.matched || (included.has(row.id) && row.positionAt !== undefined))
-    ) {
+    if (!row.virtualPart && row.matched) {
       if (row.positionAt === undefined || !row.clockDomain) {
-        if (row.matched) unknownRows.push(row);
+        unknownRows.push(row);
       } else {
         const group = domains.get(row.clockDomain) ?? [];
         group.push(row);
@@ -792,22 +835,14 @@ export function filterTrajectoryWorkbench(
       }
     }
   const timelineDomains: WorkbenchTimelineDomain[] = [...domains].map(
-    ([originStoreId, domainRows]) => ({
-      originStoreId,
-      startAt: domainRows.reduce((minimum, row) => Math.min(minimum, row.positionAt!), Infinity),
-      endAt: domainRows.reduce(
-        (maximum, row) => Math.max(maximum, row.interval.endAt ?? row.positionAt!),
-        -Infinity,
-      ),
-      rows: domainRows,
-      unknown: false,
-    }),
+    ([originStoreId, domainRows]) => timelineDomain(originStoreId, domainRows),
   );
   if (unknownRows.length)
     timelineDomains.push({
       originStoreId: null,
       startAt: null,
       endAt: null,
+      gaps: [],
       rows: unknownRows,
       unknown: true,
     });

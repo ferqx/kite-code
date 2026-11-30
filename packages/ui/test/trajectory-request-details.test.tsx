@@ -164,7 +164,7 @@ function fixture() {
     return renderToStaticMarkup(
       createElement(TrajectoryRequestDetails, {
         row,
-        runLabel: 'Agent loop 1',
+        runLabel: 'Turn 1',
         tab,
         observationId,
         targets: trajectoryRequestTargets(row, tab, observationId),
@@ -175,13 +175,25 @@ function fixture() {
         onClose() {},
         onTabChange() {},
         onObservationChange() {},
-        onResult() {},
+        onOpenRecord() {},
+        onRetry() {},
         rowsById: workbench.byId,
       }),
     );
   }
   return { events, row, workbench, materials, render, values };
 }
+
+test('request detail retries only an actual read failure for the active tab', () => {
+  const f = fixture();
+  const response = (status: TrajectoryEvidenceView['status']) =>
+    f.materials().map((view) => (view.evidenceId === 'retry-output' ? { ...view, status } : view));
+  expect(f.render('overview', null, response('unavailable'))).toContain('重试读取材料');
+  for (const state of ['missing', 'empty', 'redacted', 'available'] as const)
+    expect(f.render('overview', null, response(state))).not.toContain('重试读取材料');
+  for (const tab of ['options', 'usage', 'timing'] as const)
+    expect(f.render(tab, null, response('unavailable'))).not.toContain('重试读取材料');
+});
 
 test('four independent request tabs admit only their own exact references and legacy names normalize safely', () => {
   const f = fixture();
@@ -347,8 +359,7 @@ test('missing reported totals are omitted and no provider latency or throughput 
   expect(html).not.toContain('合计 Token');
   expect(html).not.toContain('8406');
   const timing = f.render('timing');
-  expect(timing).toContain('已记录请求区间');
-  expect(timing).toContain('不代表模型服务生成耗时');
+  expect(timing).toContain('<dt>已记录请求区间</dt><dd>250 毫秒</dd>');
   expect(timing).not.toMatch(/TTFT|首\s*Token|吞吐|tok\/s/);
 });
 
@@ -550,7 +561,7 @@ test('tool-only or generating-empty requests do not link an empty result and his
         onClose() {},
         onTabChange() {},
         onObservationChange() {},
-        onResult() {},
+        onOpenRecord() {},
         rowsById: w.byId,
       }),
     );

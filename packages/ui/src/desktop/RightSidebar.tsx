@@ -1,4 +1,9 @@
-import { Cancel01Icon } from '@hugeicons/core-free-icons';
+import {
+  BrowserIcon,
+  Cancel01Icon,
+  FileDiffIcon,
+  Flowchart01Icon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { ScrollArea } from './components/ui/scroll-area';
@@ -7,6 +12,22 @@ import { Button } from './ui';
 
 export const RIGHT_SIDEBAR_MIN_WIDTH = 320;
 export const RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH = 420;
+
+const sessionDockTitles = {
+  changes: { icon: FileDiffIcon, label: '变更' },
+  trajectory: { icon: Flowchart01Icon, label: '执行轨迹' },
+  browser: { icon: BrowserIcon, label: '浏览面板' },
+};
+
+export function SessionDockTitle({ kind }: { kind: keyof typeof sessionDockTitles }) {
+  const { icon, label } = sessionDockTitles[kind];
+  return (
+    <h2 className="session-dock-title">
+      <HugeiconsIcon icon={icon} size={14} aria-hidden="true" />
+      {label}
+    </h2>
+  );
+}
 
 export interface RightSidebarTab {
   readonly value: string;
@@ -23,20 +44,30 @@ export interface RightSidebarProps {
   readonly onClose: () => void;
 }
 
-/** Shared rightmost page rail. Content decides whether its header is titled or tabbed. */
-export function RightSidebar({ id, label, title, tabs, children, onClose }: RightSidebarProps) {
-  const close = (
+export function RightSidebarCloseButton({
+  label = '关闭',
+  onClose,
+}: {
+  label?: string;
+  onClose: () => void;
+}) {
+  return (
     <Button
+      type="button"
       className="ghost right-sidebar-close"
       size="icon-sm"
-      aria-label="关闭"
-      title="关闭"
+      aria-label={label}
+      title={label}
       onClick={onClose}
     >
-      <HugeiconsIcon icon={Cancel01Icon} />
+      <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
     </Button>
   );
+}
 
+/** Shared rightmost page rail. Content decides whether its header is titled or tabbed. */
+export function RightSidebar({ id, label, title, tabs, children, onClose }: RightSidebarProps) {
+  const close = <RightSidebarCloseButton onClose={onClose} />;
   if (tabs?.length) {
     return (
       <aside className="right-sidebar" id={id} aria-label={label}>

@@ -1,6 +1,7 @@
-import type { OutputFilesPage, OutputFileTarget } from '@kite-ai/client';
+import type { Message, OutputFilesPage, OutputFileTarget } from '@kite-ai/client';
 import {
   ConversationTurnElementContext,
+  FileReferences,
   InitialTurnOutputPresentationContext,
   type OutputFileSummary,
   OutputFiles,
@@ -11,6 +12,7 @@ import {
   useConversationReadActive,
 } from '@kite-ai/ui/desktop';
 import {
+  type ComponentProps,
   createContext,
   type ReactNode,
   useCallback,
@@ -68,6 +70,8 @@ export function useNativeOutputFiles(input: {
   storeId?: string;
   sessionId?: string;
   revision: number;
+  viewSelection?: number;
+  historyEpoch?: number;
   pendingReading?: { storeId: string; sessionId: string };
   display?: NativeOutputDisplayState;
   available?: boolean;
@@ -275,6 +279,31 @@ export function useNativeOutputFiles(input: {
     setRequest((previous) => (previous?.scope === key ? previous : undefined));
   }, [key]);
   const sequence = useRef(0);
+  const [recentScopes, setRecentScopes] = useState(
+    () => new Map<string, ReadonlyMap<string, number>>(),
+  );
+  const remember = (id: string, order: number) => {
+    setRecentScopes((previous) => {
+      const scopes = new Map(previous);
+      const files = new Map(scopes.get(key));
+      scopes.delete(key);
+      files.delete(id);
+      files.set(id, order);
+      if (files.size > 100) files.delete(files.keys().next().value!);
+      scopes.set(key, files);
+      if (scopes.size > 8) scopes.delete(scopes.keys().next().value!);
+      return scopes;
+    });
+  };
+  const uploadView = JSON.stringify([key, input.viewSelection, input.historyEpoch]);
+  const currentUploadView = useRef(uploadView);
+  const openingUploads = useRef(new Set<string>());
+  const uploadHandles = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (currentUploadView.current === uploadView) return;
+    currentUploadView.current = uploadView;
+    uploadHandles.current.clear();
+  }, [uploadView]);
   const operationHandlers = useRef({ onEdit: input.onEdit, onError: input.onError });
   useLayoutEffect(() => {
     operationHandlers.current = { onEdit: input.onEdit, onError: input.onError };
@@ -282,10 +311,12 @@ export function useNativeOutputFiles(input: {
   const actions = {
     onOpen: (file: OutputFileSummary) => {
       if (currentKey.current !== key || !cache.valid(rootKey)) return;
+      const requestId = ++sequence.current;
+      remember(outputTargetKey(file), requestId);
       setRequest({
         scope: key,
         ownerRunId: file.ownerRunId,
-        value: { target: target(file), title: file.name, requestId: ++sequence.current },
+        value: { target: target(file), title: file.name, requestId },
       });
     },
     onOpenInApp: async (file: OutputFileSummary) => {
@@ -367,8 +398,86 @@ export function useNativeOutputFiles(input: {
   };
   return {
     turnOutputFacts,
+    recentOrder: recentScopes.get(key),
+    openUpload: async (file: NativeRecentUpload) => {
+      const { bridge, generation, viewSelection, historyEpoch } = input;
+      if (
+        !bridge ||
+        viewSelection === undefined ||
+        historyEpoch === undefined ||
+        input.available === false ||
+        currentUploadView.current !== uploadView
+      )
+        return;
+      const pending = JSON.stringify([uploadView, file.key]);
+      if (openingUploads.current.has(pending)) return;
+      openingUploads.current.add(pending);
+      const requestId = ++sequence.current;
+      try {
+        const result = await bridge.request({
+          method: 'input.file.preview',
+          generation,
+          viewSelection,
+          historyEpoch,
+          messageId: file.messageId,
+          referenceId: file.referenceId,
+        });
+        if (
+          !result ||
+          !('kind' in result) ||
+          result.kind !== 'input.file.preview' ||
+          !('handleId' in result)
+        )
+          throw Error('local_preview_unavailable');
+        if (
+          currentUploadView.current !== uploadView ||
+          sequence.current !== requestId ||
+          result.storeId !== input.storeId ||
+          result.sessionId !== input.sessionId ||
+          result.name !== file.name ||
+          result.mediaType !== file.mediaType
+        ) {
+          if (uploadHandles.current.get(file.key) !== result.handleId)
+            void bridge
+              .request({ method: 'localPreview.release', generation, handleId: result.handleId })
+              .catch(() => {});
+          return;
+        }
+        uploadHandles.current.set(file.key, result.handleId);
+        remember(file.key, requestId);
+        setRequest({
+          scope: key,
+          value: {
+            target: {
+              kind: 'local-preview',
+              uploaded: true,
+              handleId: result.handleId,
+              storeId: result.storeId,
+              sessionId: result.sessionId,
+              name: result.name,
+              mediaType: result.mediaType,
+            },
+            title: result.name,
+            requestId,
+          },
+        });
+      } catch (error) {
+        if (currentUploadView.current === uploadView && sequence.current === requestId) {
+          const tooLarge = error instanceof Error && error.message === 'local_preview_too_large';
+          operationHandlers.current.onError?.(
+            tooLarge ? '上传文件超过 64 MiB，无法预览' : '无法打开上传文件的预览，请重试',
+          );
+        }
+      } finally {
+        openingUploads.current.delete(pending);
+      }
+    },
     closeFile: (file: SessionFileTarget) => {
-      if ('handleId' in file)
+      if ('handleId' in file) {
+        if (file.uploaded) {
+          for (const [key, id] of uploadHandles.current)
+            if (id === file.handleId) uploadHandles.current.delete(key);
+        }
         void input.bridge
           ?.request({
             method: 'localPreview.release',
@@ -376,6 +485,7 @@ export function useNativeOutputFiles(input: {
             handleId: file.handleId,
           })
           .catch(() => {});
+      }
     },
     openLocal: (file: Extract<SessionFileTarget, { kind: 'local-preview' }>) => {
       if (file.storeId !== input.storeId || file.sessionId !== input.sessionId) return;
@@ -397,15 +507,17 @@ export function useNativeOutputFiles(input: {
           )))
         ? request.value
         : undefined,
-    references: (
+    references: <NativeOutputReferences />,
+    withReferences: (children: ReactNode) => (
       <OutputReferenceReaders
-        key={rootKey}
         {...input}
         {...reader}
         sources={sources}
         fileRevision={fileRevision}
         actions={actions}
-      />
+      >
+        {children}
+      </OutputReferenceReaders>
     ),
     renderTurnOutputs: ({ turnId }: { turnId: string }) => {
       const runId = nativeOutputRunId(turnId, input.storeId, input.sessionId);
@@ -487,7 +599,7 @@ export function useNativeOutputFiles(input: {
           generation={input.generation}
           target={source}
           onRequestEdit={
-            input.onRequestLocalEdit
+            input.onRequestLocalEdit && !source.uploaded
               ? (request) => input.onRequestLocalEdit!(source, request)
               : undefined
           }
@@ -651,10 +763,14 @@ function OutputFileReader(input: OutputReaderInput) {
   const [loading, setLoading] = useState(false);
   const [read, setRead] = useState<{ cursor: string }>();
   const nextCursor = page?.nextCursor;
-  const more = useCallback(() => {
-    if (page?.nextCursor) setRead({ cursor: page.nextCursor });
-  }, [page]);
   const scrollPaging = input.onState !== undefined;
+  const requestedPage = useRef<FilePage | undefined>(undefined);
+  const more = useCallback(() => {
+    if (!page?.nextCursor || pageRef.current !== page) return;
+    if (scrollPaging && requestedPage.current === page) return;
+    requestedPage.current = page;
+    setRead({ cursor: page.nextCursor });
+  }, [page, scrollPaging]);
   const [retryRevision, setRetryRevision] = useState(0);
   const readFailures = useRef(0);
   const lastRevision = useRef<string | undefined>(undefined);
@@ -877,9 +993,134 @@ function outputPageMatches(
     page.collections.every((collection) => !input.runId || collection.ownerRunId === input.runId)
   );
 }
+const OutputReferencesContext = createContext<ComponentProps<typeof OutputReferences> | undefined>(
+  undefined,
+);
+
+export function NativeOutputReferences(
+  props: Pick<ComponentProps<typeof OutputReferences>, 'heading' | 'layout'>,
+) {
+  const references = useContext(OutputReferencesContext);
+  return references ? <OutputReferences {...references} {...props} /> : null;
+}
+
+function recentContentKey(storeId: string, sessionId: string, name: string, hash?: string) {
+  return hash ? JSON.stringify([storeId, sessionId, name, hash]) : undefined;
+}
+
+export interface NativeRecentUpload {
+  key: string;
+  pathKey?: string;
+  contentKey?: string;
+  messageId: string;
+  referenceId: string;
+  name: string;
+  mediaType: string;
+  size: string;
+  publishedAt: string;
+}
+
+export function nativeRecentUploads(
+  messages: readonly Message[],
+  storeId: string,
+  sessionId: string,
+) {
+  const files = new Map<string, NativeRecentUpload>();
+  for (const message of messages) {
+    if (message.role !== 'user' || message.sessionId !== sessionId || message.status !== 'complete')
+      continue;
+    for (const file of [...(message.files ?? []), ...(message.images ?? [])]) {
+      const reference = file.reference;
+      if (
+        !reference ||
+        reference.storeId !== storeId ||
+        reference.sessionId !== sessionId ||
+        reference.scope.kind !== 'session' ||
+        reference.scope.id !== sessionId
+      )
+        continue;
+      const key = JSON.stringify(['upload', reference.id]);
+      const time = new Date(message.createdAt ?? 0);
+      const publishedAt = Number.isFinite(time.getTime()) ? time.toISOString() : '';
+      if ((files.get(key)?.publishedAt ?? '') > publishedAt) continue;
+      files.set(key, {
+        key,
+        pathKey:
+          'uri' in file && file.uri
+            ? JSON.stringify(['upload-path', file.uri, file.name])
+            : undefined,
+        contentKey: recentContentKey(storeId, sessionId, file.name, reference.hash),
+        messageId: message.id,
+        referenceId: reference.id,
+        name: file.name,
+        mediaType: reference.mediaType,
+        size: reference.size,
+        publishedAt,
+      });
+    }
+  }
+  return [...files.values()];
+}
+
+export function NativeRecentFiles({
+  uploads,
+  order,
+  onOpenUpload,
+}: {
+  uploads: readonly NativeRecentUpload[];
+  order?: ReadonlyMap<string, number>;
+  onOpenUpload: (file: NativeRecentUpload) => void;
+}) {
+  const references = useContext(OutputReferencesContext);
+  const seen = new Set<string>();
+  const outputs = (references?.items ?? []).map((output) => ({
+    ...output,
+    key: outputTargetKey(output),
+    contentKey: recentContentKey(output.storeId, output.sessionId, output.name, output.contentHash),
+    output,
+  }));
+  const items = [...outputs, ...uploads]
+    .sort((a, b) => {
+      const recent = (order?.get(b.key) ?? 0) - (order?.get(a.key) ?? 0);
+      return recent || b.publishedAt.localeCompare(a.publishedAt);
+    })
+    .filter((file) => {
+      const identity = file.pathKey ?? file.key;
+      if (seen.has(identity)) return false;
+      seen.add(identity);
+      return true;
+    });
+  // Collapse an attachment copy only when exactly one visible output matches its bytes.
+  const matchingOutputs = new Map<string, (typeof outputs)[number] | null>();
+  for (const file of items) {
+    if ('output' in file && file.contentKey)
+      matchingOutputs.set(file.contentKey, matchingOutputs.has(file.contentKey) ? null : file);
+  }
+  const tiles = new Map<string, (typeof items)[number]>();
+  for (const file of items) {
+    const representative =
+      !('output' in file) && file.contentKey
+        ? (matchingOutputs.get(file.contentKey) ?? file)
+        : file;
+    tiles.set(representative.pathKey ?? representative.key, representative);
+  }
+  return (
+    <FileReferences
+      heading="最近浏览"
+      layout="tiles"
+      items={[...tiles.values()]}
+      itemKey={(file) => file.pathKey ?? file.key}
+      onOpen={(file) => ('output' in file ? references?.onOpen(file.output) : onOpenUpload(file))}
+      onMore={references?.onMore}
+      moreDisabled={references?.moreDisabled}
+    />
+  );
+}
+
 /** Each source retains its own cursor/revision; combining references never changes ownership. */
 function OutputReferenceReaders(
   input: Omit<OutputReaderInput, 'fileRevision'> & {
+    children: ReactNode;
     sources: readonly NativeOutputSource[];
     turnLabel: (runId: string) => string;
     fileRevision: (sessionId?: string, runId?: string) => number;
@@ -896,7 +1137,10 @@ function OutputReferenceReaders(
       sourceLabel: `来自子 Agent · ${source.name} · ${input.turnLabel(source.runId)}`,
       sourceKey: nativeOutputSourceKey(source),
     })),
-  ].map((source) => ({ ...source, key: source.sourceKey ?? JSON.stringify([source.sessionId]) }));
+  ].map((source) => ({
+    ...source,
+    key: JSON.stringify([input.rootKey, source.sessionId, source.sourceKey]),
+  }));
   const unique = [...new Map(readers.map((source) => [source.key, source])).values()];
   const membership = JSON.stringify(unique.map((source) => source.key));
   useEffect(() => {
@@ -925,6 +1169,13 @@ function OutputReferenceReaders(
     ).values(),
   ];
   const next = active.find(({ state }) => state.page?.nextCursor);
+  const references = {
+    onOpen: input.actions.onOpen,
+    onReveal: input.actions.onReveal,
+    items: scopeValid && input.available !== false ? items : [],
+    onMore: scopeValid && input.available !== false ? next?.state.more : undefined,
+    moreDisabled: active.length < unique.length || active.some(({ state }) => state.loading),
+  };
   return (
     <>
       {unique.map((source) => (
@@ -938,13 +1189,9 @@ function OutputReferenceReaders(
           onState={(state) => setStates((previous) => new Map(previous).set(source.key, state))}
         />
       ))}
-      <OutputReferences
-        onOpen={input.actions.onOpen}
-        onReveal={input.actions.onReveal}
-        items={scopeValid ? items : []}
-        onMore={scopeValid && input.available !== false ? next?.state.more : undefined}
-        moreDisabled={active.length < unique.length || active.some(({ state }) => state.loading)}
-      />
+      <OutputReferencesContext.Provider value={references}>
+        {input.children}
+      </OutputReferencesContext.Provider>
     </>
   );
 }

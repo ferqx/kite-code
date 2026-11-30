@@ -1,5 +1,3 @@
-import { Cancel01Icon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { useLayoutEffect, useRef } from 'react';
 import {
   CodeBlock,
@@ -11,6 +9,7 @@ import {
 } from '../components/ui/code-block';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { RightSidebarCloseButton } from '../RightSidebar';
 import { Button } from '../ui';
 import { TrajectoryExecutionTiming, trajectoryDetailTiming } from './DetailMetrics';
 import { trajectoryOutputState } from './output-presence';
@@ -26,6 +25,7 @@ import type { TrajectoryEvidenceView } from './TrajectoryPanel';
 import type { WorkbenchRow } from './workbench';
 import {
   type TrajectoryMaterialTarget,
+  trajectoryMaterialTargets,
   trajectorySelectedMember,
   trajectorySelectedObservation,
 } from './workbench-details';
@@ -80,7 +80,7 @@ function Options({ input }: { input: RequestMaterial }) {
   return (
     <>
       {['partial', 'truncated'].includes(input.status) && (
-        <p role="status">仅展示该版本已保存的公开选项。</p>
+        <p role="status">只保存了部分请求选项。</p>
       )}
       <CodeBlock size="sm">
         <CodeBlockHeader>
@@ -161,10 +161,6 @@ function RequestTiming({
             : `${interval.durationMs < 1000 ? `${Math.round(interval.durationMs)} 毫秒` : `${Number((interval.durationMs / 1000).toFixed(2))} 秒`}${interval.ongoing ? '（尚未结束）' : ''}`}
         </dd>
       </dl>
-      <p className="trajectory-material-notice">
-        仅按该次请求的已保存记录边界计算，包含准备、调度和结果记录开销；不代表模型服务生成耗时。
-        {interval.basis === 'unknown' && '当前范围缺少可比较的完整时间边界。'}
-      </p>
     </section>
   );
 }
@@ -183,10 +179,8 @@ export function TrajectoryRequestDetails({
   onTabChange,
   onObservationChange,
   onRetry,
-  onResult,
+  onOpenRecord,
   rowsById,
-  excluded,
-  collapsed,
 }: {
   row: WorkbenchRow;
   runLabel?: string;
@@ -201,10 +195,8 @@ export function TrajectoryRequestDetails({
   onTabChange: (tab: TrajectoryRequestTab) => void;
   onObservationChange: (id: string | null) => void;
   onRetry?: () => void;
-  onResult?: (id: string) => void;
+  onOpenRecord?: (id: string) => void;
   rowsById?: ReadonlyMap<string, WorkbenchRow>;
-  excluded?: boolean;
-  collapsed?: boolean;
 }) {
   const selected = trajectorySelectedObservation(row, observationId);
   const current = selected?.kind === 'model' ? selected : undefined;
@@ -216,6 +208,11 @@ export function TrajectoryRequestDetails({
     options?.modelName ??
     (current?.kind === 'model' ? current.attributes.display?.modelName : undefined);
   const resultId = trajectoryRequestResult(row, rowsById, observationId, output);
+  const system = rowsById?.get(`${row.id}:part:system`);
+  const systemId =
+    system && trajectoryMaterialTargets(system, 'system_prompt', observationId).length
+      ? system.id
+      : undefined;
   const calls = Array.isArray(output.data?.toolCalls) ? output.data.toolCalls : undefined;
   const partialOutput =
     ['partial', 'truncated'].includes(output.status) ||
@@ -276,18 +273,8 @@ export function TrajectoryRequestDetails({
             {row.requestIndex !== undefined ? ` · 请求 ${row.requestIndex}` : ''}
           </span>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="关闭请求详情"
-          title="关闭请求详情"
-          onClick={onClose}
-        >
-          <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
-        </Button>
+        <RightSidebarCloseButton label="关闭请求详情" onClose={onClose} />
       </header>
-      {excluded && <p role="status">此请求不在当前筛选结果中；保留原选择与材料。</p>}
-      {collapsed && <p role="status">此请求当前被折叠；保留原选择与材料。</p>}
       <Tabs
         className="trajectory-detail-tabs"
         value={tab}
@@ -359,8 +346,11 @@ export function TrajectoryRequestDetails({
             </details>
           )}
           {onRetry &&
-            [input.status, output.status].some((state) =>
-              ['unavailable', 'missing'].includes(state),
+            [input, output].some(
+              ({ status, target }) =>
+                status === 'unavailable' &&
+                target &&
+                ['available', 'partial', 'truncated'].includes(target.reference.availability),
             ) && (
               <Button size="xs" variant="ghost" onClick={onRetry}>
                 重试读取材料
@@ -396,12 +386,17 @@ export function TrajectoryRequestDetails({
                         : materialState(output)}
                     </dd>
                   </dl>
-                  {onResult && resultId ? (
-                    <Button size="xs" variant="ghost" onClick={() => onResult(resultId)}>
+                  {onOpenRecord && resultId ? (
+                    <Button size="xs" variant="ghost" onClick={() => onOpenRecord(resultId)}>
                       查看该次请求结果
                     </Button>
                   ) : (
                     <p className="trajectory-material-notice">{resultNotice}</p>
+                  )}
+                  {onOpenRecord && systemId && (
+                    <Button size="xs" variant="ghost" onClick={() => onOpenRecord(systemId)}>
+                      查看该次请求的系统提示词
+                    </Button>
                   )}
                 </section>
               )}

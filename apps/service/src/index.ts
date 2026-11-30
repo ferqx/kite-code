@@ -388,7 +388,8 @@ export async function startService(options: ServiceOptions) {
   if (options.runtime?.supportsSelectedSkills) capabilities.push('run_skill_selection');
   if (options.runtime?.supportsInputImages) capabilities.push('input_images');
   if (options.runtime?.supportsInputFiles) capabilities.push('input_files');
-  if (options.runtime?.supportsArtifactStreams) capabilities.push('output_files');
+  if (options.runtime?.supportsArtifactStreams)
+    capabilities.push('output_files', 'output_file_path_keys', 'output_file_content_hashes');
   if (options.runtime?.supportsExtensionInputs) capabilities.push('run_extension_inputs');
   if (options.diagnosticSource) capabilities.push('host_status');
   if (typeof options.runtime?.readWebSearchEvidence === 'function')
@@ -1181,6 +1182,8 @@ export async function startService(options: ServiceOptions) {
             ? { collectionBeforeKey: query.data.collectionBeforeKey }
             : {}),
           ...(query.data.limit ? { limit: Number(query.data.limit) } : {}),
+          ...(query.data.includePathKey === 'true' ? { includePathKey: true } : {}),
+          ...(query.data.includeContentHash === 'true' ? { includeContentHash: true } : {}),
         }),
       ),
     );

@@ -247,7 +247,13 @@ export function NativeLocalFilePreview({
       {paged && (
         <NativeOfficeToolbar
           name={target.name}
-          source={pdf && onRequestEdit ? '本地文件，原路径引用' : '本地文件，只读预览'}
+          source={
+            target.uploaded
+              ? '上传文件，只读预览'
+              : pdf && onRequestEdit
+                ? '本地文件，原路径引用'
+                : '本地文件，只读预览'
+          }
           powerpoint={false}
           ready={status === 'ready' && !requestOpen}
           zoom={zoom}

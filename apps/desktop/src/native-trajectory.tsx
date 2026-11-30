@@ -27,6 +27,8 @@ import {
 import { readNativeTrajectoryView } from './trajectory-view';
 
 export interface NativeTrajectoryProps {
+  closeButton?: React.ReactNode;
+  visible?: boolean;
   bridge: NativeBridge;
   generation: number;
   storeId: string;
@@ -64,6 +66,8 @@ export function NativeTrajectory(props: NativeTrajectoryProps) {
   return <TrajectoryOwner key={ownerKey} {...props} />;
 }
 function TrajectoryOwner({
+  closeButton,
+  visible = true,
   bridge,
   generation,
   storeId,
@@ -84,8 +88,10 @@ function TrajectoryOwner({
     [newEvents, setNewEvents] = useState(false);
   const loaded = useRef<NativeTrajectoryLoaded | null>(null),
     controller = useRef<TrajectoryReplayController | null>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const connectionLive = useRef(true);
-  const connectionEpoch = useRef(0);
+  const wakeEpoch = useRef(0);
   const alive = useRef(true),
     epoch = useRef(0),
     viewEpoch = useRef(0);
@@ -100,6 +106,7 @@ function TrajectoryOwner({
   const removeControllerListener = useRef<(() => void) | null>(null);
   const operations = useRef({
     wake: () => {},
+    resume: () => {},
     reload: () => {},
     rebuild: (_after?: string) => {},
   });
@@ -159,7 +166,7 @@ function TrajectoryOwner({
     snapshot: view.descriptor,
     cursor: view.cursor,
     targets: childTargets,
-    enabled: !!projection && connectionLive.current,
+    enabled: visible && !!projection && connectionLive.current,
   });
   // Retain already-read metadata through disconnection; it never grants a material read.
   const relatedCache = useRef<{
@@ -200,19 +207,11 @@ function TrajectoryOwner({
     [related.scopes, childTargets, relatedKey],
   );
   const materialOwner = useTrajectoryMaterials({
-    source: projection && connectionLive.current ? evidenceSource : null,
+    source: visible && projection && connectionLive.current ? evidenceSource : null,
     snapshot: view.descriptor,
     cursor: view.cursor,
     ownerKey: JSON.stringify([generation, storeId, sessionId]),
     relatedSnapshots: related.snapshots,
-  });
-  const loopMaterialOwner = useTrajectoryMaterials({
-    source: projection && connectionLive.current ? evidenceSource : null,
-    snapshot: view.descriptor,
-    cursor: view.cursor,
-    ownerKey: JSON.stringify([generation, storeId, sessionId, 'visible-agent-loops']),
-    relatedSnapshots: related.snapshots,
-    retainCommon: true,
   });
   const save = (state: TrajectoryViewState) => {
     viewRef.current = state;
@@ -222,7 +221,7 @@ function TrajectoryOwner({
   async function rebuild(windowAfter?: string) {
     const source = loaded.current?.source,
       player = controller.current;
-    if (!source || !player) return;
+    if (!visibleRef.current || !source || !player) return;
     viewAbort.current?.abort();
     const abort = new AbortController();
     viewAbort.current = abort;
@@ -266,14 +265,19 @@ function TrajectoryOwner({
       if (current === viewEpoch.current) {
         viewReading.current = false;
         if (alive.current) setLoading(busy.current);
+        if (abort.signal.aborted && !busy.current) operations.current.resume();
+        else if (visibleRef.current && !busy.current && pendingWake.current) {
+          pendingWake.current = false;
+          operations.current.wake();
+        }
       }
     }
   }
   operations.current.rebuild = (after) => {
     void rebuild(after);
   };
-  async function load(latest: boolean) {
-    if (!connectionLive.current) return;
+  async function load(latest: boolean, opened?: TrajectorySnapshot) {
+    if (!visibleRef.current || !connectionLive.current) return;
     if (busy.current) {
       pendingWake.current = true;
       return;
@@ -289,12 +293,14 @@ function TrajectoryOwner({
     }
     controller.current?.pause();
     try {
-      const now = await openNativeTrajectorySnapshot(
-        bridge,
-        generation,
-        { storeId, sessionId },
-        abort.signal,
-      );
+      const now =
+        opened ??
+        (await openNativeTrajectorySnapshot(
+          bridge,
+          generation,
+          { storeId, sessionId },
+          abort.signal,
+        ));
       const retained = !latest ? viewRef.current.descriptor : null;
       if (retained && parseDecimal64(retained.upperCursor) > parseDecimal64(now.upperCursor))
         throw Error('history_unavailable');
@@ -306,6 +312,18 @@ function TrajectoryOwner({
           }
         : now;
       const previous = loaded.current;
+      const player = controller.current;
+      if (
+        latest &&
+        previous &&
+        player &&
+        player.state.cursor === previous.source.snapshot.upperCursor &&
+        parseDecimal64(now.upperCursor) <= parseDecimal64(hintedThrough.current)
+      ) {
+        player.setMode('live');
+        setNewEvents(false);
+        return;
+      }
       const fresh = await loadNativeTrajectory({
         bridge,
         generation,
@@ -322,18 +340,18 @@ function TrajectoryOwner({
       loaded.current = fresh;
       const mode = latest ? 'live' : (viewRef.current.mode ?? 'history');
       const cursor = latest || !retained ? snapshot.upperCursor : viewRef.current.cursor;
-      const player = new TrajectoryReplayController(
+      const nextPlayer = new TrajectoryReplayController(
         { ...fresh.source, offline: false },
         { mode, cursor },
       );
-      controller.current = player;
-      player.setVisible(document.visibilityState !== 'hidden');
+      controller.current = nextPlayer;
+      nextPlayer.setVisible(document.visibilityState !== 'hidden');
       save({
         ...viewRef.current,
         ...(latest ? { pageAfterCursor: undefined } : {}),
       });
-      removeControllerListener.current = player.subscribe((state) => {
-        if (!alive.current || controller.current !== player) return;
+      removeControllerListener.current = nextPlayer.subscribe((state) => {
+        if (!alive.current || controller.current !== nextPlayer) return;
         setPlaying(state.playing);
         if (state.cursor !== viewRef.current.cursor) {
           save({
@@ -346,7 +364,7 @@ function TrajectoryOwner({
       });
       await rebuild(latest ? undefined : viewRef.current.pageAfterCursor);
       if (previous) await previous.close();
-      if (alive.current && current === epoch.current) {
+      if (alive.current && current === epoch.current && !abort.signal.aborted) {
         setNewEvents(false);
         hintedThrough.current = snapshot.upperCursor;
       }
@@ -364,7 +382,8 @@ function TrajectoryOwner({
         sawInitial.current = true;
         pendingWake.current = true;
       }
-      if (alive.current && pendingWake.current) {
+      if (alive.current && abort.signal.aborted) operations.current.resume();
+      else if (alive.current && pendingWake.current && visibleRef.current) {
         pendingWake.current = false;
         operations.current.wake();
       }
@@ -375,7 +394,7 @@ function TrajectoryOwner({
   };
   async function wake() {
     if (!alive.current || !connectionLive.current) return;
-    if (busy.current || wakeBusy.current) {
+    if (!visibleRef.current || busy.current || wakeBusy.current) {
       pendingWake.current = true;
       return;
     }
@@ -383,12 +402,13 @@ function TrajectoryOwner({
     wakeBusy.current = true;
     const snapshot = loaded.current.source.snapshot;
     const expected = epoch.current;
-    const expectedConnection = connectionEpoch.current;
+    const expectedWake = wakeEpoch.current;
     const admitted = () =>
       alive.current &&
+      visibleRef.current &&
       connectionLive.current &&
       epoch.current === expected &&
-      connectionEpoch.current === expectedConnection;
+      wakeEpoch.current === expectedWake;
     try {
       const now = await openNativeTrajectorySnapshot(bridge, generation, { storeId, sessionId });
       if (!admitted()) return;
@@ -396,11 +416,7 @@ function TrajectoryOwner({
         setFailure('');
         return;
       }
-      if (controller.current.state.mode === 'live') {
-        await load(true);
-        return;
-      }
-      if (newEvents) return;
+      if (newEvents && controller.current.state.mode !== 'live') return;
       let after =
         parseDecimal64(hintedThrough.current) > parseDecimal64(snapshot.upperCursor)
           ? hintedThrough.current
@@ -418,7 +434,8 @@ function TrajectoryOwner({
           throw Error('trajectory_page_invalid');
         const page = verifyTrajectoryPage(value.trajectory, request);
         if (page.events.length) {
-          setNewEvents(true);
+          if (controller.current.state.mode === 'live') await load(true, now);
+          else setNewEvents(true);
           return;
         }
         after = page.scannedThrough;
@@ -430,7 +447,7 @@ function TrajectoryOwner({
       }
     } finally {
       wakeBusy.current = false;
-      if (alive.current && pendingWake.current && !busy.current) {
+      if (alive.current && visibleRef.current && pendingWake.current && !busy.current) {
         pendingWake.current = false;
         operations.current.wake();
       }
@@ -439,13 +456,30 @@ function TrajectoryOwner({
   operations.current.wake = () => {
     void wake();
   };
+  operations.current.resume = () => {
+    if (!alive.current || !visibleRef.current || !connectionLive.current || busy.current) return;
+    const player = controller.current;
+    const snapshot = loaded.current?.source.snapshot;
+    if (!snapshot || !player) {
+      void load(false);
+    } else if (
+      !projection ||
+      viewRef.current.descriptor?.upperCursor !== snapshot.upperCursor ||
+      viewRef.current.cursor !== player.state.cursor
+    ) {
+      if (!viewReading.current) void rebuild();
+    } else if (pendingWake.current) {
+      pendingWake.current = false;
+      operations.current.wake();
+    }
+  };
   // The local watcher is installed before open; the extra wake after loading closes the open/subscribe race.
   // biome-ignore lint/correctness/useExhaustiveDependencies: This keyed owner fixes bridge/source/generation for its complete lifetime.
   useEffect(() => {
     alive.current = true;
     const unwatch = bridge.watch((event) => {
       if (event.kind === 'lifecycle' && event.phase === 'quitting') {
-        connectionEpoch.current++;
+        wakeEpoch.current++;
         connectionLive.current = false;
         loaderAbort.current?.abort();
         viewAbort.current?.abort();
@@ -453,11 +487,18 @@ function TrajectoryOwner({
         setFailure('trajectory_connection_unavailable');
       } else if (event.kind === 'lifecycle') {
         connectionLive.current = true;
-        if (!loaded.current || !controller.current) void load(false);
-        else operations.current.wake();
-      } else if (event.generation === generation) operations.current.wake();
+        pendingWake.current = true;
+        operations.current.resume();
+      } else if (
+        event.generation === generation &&
+        (event.kind === 'changed' ||
+          (event.kind === 'messages.changed' &&
+            event.storeId === storeId &&
+            event.sessionId === sessionId))
+      ) {
+        operations.current.wake();
+      }
     });
-    void load(false);
     return () => {
       alive.current = false;
       epoch.current++;
@@ -476,6 +517,19 @@ function TrajectoryOwner({
     };
   }, []);
   useEffect(() => {
+    if (!visible) return;
+    operations.current.resume();
+    return () => {
+      if (!alive.current) return;
+      wakeEpoch.current++;
+      if (wakeBusy.current) pendingWake.current = true;
+      loaderAbort.current?.abort();
+      viewAbort.current?.abort();
+      controller.current?.pause();
+      void bridge.request({ method: 'trajectory.cancel', generation }).catch(() => {});
+    };
+  }, [visible, bridge, generation]);
+  useEffect(() => {
     if (!playing) return;
     const timer = setInterval(() => {
       void controller.current?.tick().catch((cause) => {
@@ -491,6 +545,8 @@ function TrajectoryOwner({
   }, []);
   return (
     <TrajectoryPanel
+      closeButton={closeButton}
+      visible={visible}
       state={view}
       onStateChange={(update) => {
         const current = viewRef.current;
@@ -511,9 +567,6 @@ function TrajectoryOwner({
         save({ ...merged, mode: controller.current?.state.mode ?? merged.mode });
       }}
       {...materialOwner}
-      loopMaterials={loopMaterialOwner.materials}
-      onLoopMaterialsChange={loopMaterialOwner.onMaterialsChange}
-      onLoopMaterialsRetry={loopMaterialOwner.onMaterialsRetry}
       relatedTrajectories={relatedDisplay}
       onExpandedChildrenChange={onExpandedChildrenChange}
       events={[]}

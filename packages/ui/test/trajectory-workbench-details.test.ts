@@ -679,8 +679,6 @@ test('approval preview retains its exact saved request and answer while legacy r
               rawText,
             },
           ],
-          excluded: false,
-          collapsed: false,
           scrollTop: 0,
           onScroll: callback,
           onClose: callback,
@@ -792,6 +790,7 @@ test('model details show the frozen provider name and public thought and reply w
     selectedRow = row,
     materialStatus: 'available' | 'missing' | 'unavailable' | 'loading' | 'empty' = 'available',
     observationId?: string,
+    inputStatus = materialStatus,
   ) =>
     new JSDOM(
       renderToStaticMarkup(
@@ -808,7 +807,7 @@ test('model details show the frozen provider name and public thought and reply w
               eventId: events[0]!.eventId,
               evidenceId: inputRef.evidenceId,
               contentVersion: inputRef.contentVersion,
-              status: materialStatus,
+              status: inputStatus,
               data: values.input,
               rawText: JSON.stringify(values.input, null, 4),
             },
@@ -827,11 +826,10 @@ test('model details show the frozen provider name and public thought and reply w
             normalizeTrajectoryDetailTab(selectedRow, tab),
             observationId,
           ),
-          excluded: false,
-          collapsed: false,
           scrollTop: 0,
           onScroll: callbacks,
           onClose: callbacks,
+          onRetry: callbacks,
           onParent: callbacks,
           relatedRows: [],
           rowsById: workbench.byId,
@@ -1001,10 +999,29 @@ test('model details show the frozen provider name and public thought and reply w
           Array.from(part.window.document.querySelectorAll('h3, h4')).filter(
             (heading) => heading.textContent === '思考内容',
           ),
-        ).toHaveLength(1);
+        ).toHaveLength(0);
       if (kind === 'thinking') {
         expect(part.window.document.body.textContent).not.toContain('查看该次公开输出');
         expect(part.window.document.querySelector('.trajectory-material-source')).toBeNull();
+        const empty = render(
+          'thinking',
+          { input, output: { ...output, reasoning: '' } },
+          partRow,
+          'available',
+          undefined,
+          'unavailable',
+        );
+        expect(empty.window.document.body.textContent).toContain('未保存可展示的思考');
+        expect(empty.window.document.body.textContent).not.toContain('重试读取材料');
+        empty.window.close();
+        const failed = render('thinking', { input, output }, partRow, 'unavailable');
+        const failedContent = failed.window.document.querySelector(
+          '[data-detail-tab="thinking"] .trajectory-material',
+        )!;
+        expect(failedContent.querySelector('[role="status"]')?.textContent).toContain('不可读取');
+        expect(failedContent.querySelector('button')?.textContent).toBe('重试读取材料');
+        expect(failedContent.textContent).not.toContain('未保存可展示的思考');
+        failed.window.close();
         const unavailable = render(
           'thinking',
           { input, output },
@@ -1018,7 +1035,11 @@ test('model details show the frozen provider name and public thought and reply w
         unavailable.window.close();
       }
       if (kind === 'system')
-        expect(part.window.document.querySelector('[aria-label="系统提示词"] h4')).toBeNull();
+        expect(
+          part.window.document.querySelector(
+            '[data-detail-tab="system_prompt"] [data-slot="accordion-trigger"]',
+          ),
+        ).toBeNull();
       if (kind === 'reply') expect(part.window.document.body.textContent).toContain('Agent 说明');
       if (kind === 'input') {
         expect(part.window.document.querySelector('[aria-label="本次请求上下文"]')).not.toBeNull();
@@ -1063,7 +1084,6 @@ test('model details show the frozen provider name and public thought and reply w
     for (const [status, expectedStatus] of [
       ['missing', '未保存此材料。'],
       ['unavailable', '此材料当前不可读取。'],
-      ['loading', '正在读取原版本材料…'],
       ['empty', '已保存的内容为空。'],
     ] as const) {
       const part = render(partTabs[0]!, { input, output }, partRow, status);
@@ -1071,6 +1091,12 @@ test('model details show the frozen provider name and public thought and reply w
       expect(part.window.document.body.textContent).not.toContain(expected);
       part.window.close();
     }
+    const loading = render(partTabs[0]!, { input, output }, partRow, 'loading');
+    expect(
+      loading.window.document.querySelector('[role="status"][aria-label="正在读取原版本材料"]'),
+    ).not.toBeNull();
+    expect(loading.window.document.body.textContent).not.toContain(expected);
+    loading.window.close();
     if (kind === 'system') {
       const tools = render('tools', { input, output }, partRow);
       expect(tools.window.document.body.textContent).toContain('public_visible_tool');
@@ -1209,8 +1235,6 @@ test('flat system and thinking stages retain all four exact retry choices and re
           onTabChange: noop,
           materials,
           targets: trajectoryMaterialTargets(row, tab, original),
-          excluded: false,
-          collapsed: false,
           scrollTop: 0,
           onScroll: noop,
           onClose: noop,
@@ -1364,8 +1388,6 @@ test('overview keeps one action and typed result while folding provenance and se
           onTabChange: noop,
           materials: [],
           targets: [],
-          excluded: false,
-          collapsed: false,
           scrollTop: 0,
           onScroll: noop,
           onClose: noop,
@@ -1407,7 +1429,7 @@ test('overview keeps one action and typed result while folding provenance and se
   expect(shellLabels.filter((label) => label === '命令状态')).toHaveLength(1);
   expect(shellBody.textContent).toContain('已取消');
   expect(shellBody.textContent).toContain('130');
-  expect(shellBody.textContent).toContain('已请求；以命令终态确认是否停止');
+  expect(shellBody.textContent).toContain('已请求');
   shellDocument.window.close();
   const childDocument = render('execution:spawn');
   const childBody = childDocument.window.document.body;
@@ -1416,6 +1438,7 @@ test('overview keeps one action and typed result while folding provenance and se
   ).not.toContain('状态');
   for (const state of ['委派受理', '已受理', '工作状态', '已完成', '结果交付', '等待交付'])
     expect(childBody.textContent).toContain(state);
+  expect(childBody.textContent).not.toContain('分别记录；预览保留');
   childDocument.window.close();
   const oldChild = render('execution:spawn', events[4]!.eventId);
   const oldWork = oldChild.window.document.querySelector('[aria-label="子 Agent 工作与返回"]')!;

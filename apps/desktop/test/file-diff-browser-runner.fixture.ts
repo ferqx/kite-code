@@ -137,6 +137,7 @@ try {
   const operation = page.locator('[data-operation-fixture]');
   const workspace = page.locator('.workspace-changes');
   const toolbar = workspace.locator('.workspace-changes-toolbar');
+  const closeChanges = workspace.getByRole('button', { name: '关闭变更', exact: true });
   const searchButton = toolbar.getByRole('button', { name: '搜索变更文件', exact: true });
   const searchField = page.getByRole('combobox', { name: '搜索文件名或路径' });
   const searchResults = page.getByRole('listbox', { name: '变更文件搜索结果' });
@@ -147,9 +148,7 @@ try {
     const alignment = await workspace.evaluate((root) => {
       const file = root.querySelector('.workspace-change-file-heading strong')!;
       const fileBar = file.closest('.workspace-change-file-bar, .file-diff-toolbar')!;
-      const filesButton = root.querySelector(
-        '.workspace-change-files .workspace-change-section-toggle',
-      )!;
+      const filesButton = root.querySelector('.workspace-change-files .dock-section-toggle')!;
       const left = fileBar.getBoundingClientRect();
       const right = filesButton.getBoundingClientRect();
       return {
@@ -170,8 +169,7 @@ try {
     page.locator('#details').evaluate((node) => node.getBoundingClientRect().width);
   const recheckOnFocus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const openChanges = async () => {
-    await page.getByRole('button', { name: '标签页', exact: true }).click();
-    await page.locator('.session-browser-tool').click();
+    await page.getByRole('button', { name: '变更', exact: true }).click();
     await pending('workspaceChanges.list');
   };
   await checkpoint('initial-lazy');
@@ -278,6 +276,12 @@ try {
 
   await openChanges();
   await release('workspaceChanges.list');
+  assert.equal(
+    await closeChanges.evaluate(
+      (button) => button.previousElementSibling?.getBoundingClientRect().height,
+    ),
+    18,
+  );
   await source.waitFor();
   assert.equal(await workspace.getByRole('button', { name: '刷新变更', exact: true }).count(), 0);
   assert.equal(await workspace.getByText('范围说明', { exact: true }).count(), 0);
@@ -540,11 +544,11 @@ try {
   assert.equal(await newFile.getAttribute('aria-selected'), 'true');
   await source.click();
   await pending('workspaceChanges.detail');
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
+  await closeChanges.click();
   await release('workspaceChanges.detail');
   await workspace.waitFor({ state: 'detached' });
   await checkpoint('close-late-response');
-  await page.getByRole('button', { name: '标签页', exact: true }).click();
+  await page.getByRole('button', { name: '变更', exact: true }).click();
   await release('workspaceChanges.list');
   await source.waitFor();
   await page.waitForFunction(
@@ -574,9 +578,9 @@ try {
   await release('workspaceChanges.list', true);
   await workspace.getByRole('alert').waitFor();
   await checkpoint('workspace-failed');
-  await page.getByRole('tab', { name: '新标签页', exact: true }).click();
+  await closeChanges.click();
   await workspace.waitFor({ state: 'detached' });
-  await page.getByRole('tab', { name: '变更', exact: true }).click();
+  await page.getByRole('button', { name: '变更', exact: true }).click();
   await release('workspaceChanges.list');
   await source.waitFor();
   if (
@@ -619,7 +623,8 @@ try {
   });
   const history = workspace.getByRole('region', { name: '提交历史', exact: true });
   const menu = workspace.getByRole('button', { name: /^变更范围：/ });
-  assert.equal(await workspace.locator('.workspace-changes-toolbar').textContent(), '未提交变更');
+  await workspace.getByRole('heading', { name: '变更', exact: true }).waitFor();
+  assert.equal(await menu.textContent(), '未提交变更');
   const arrowOffset = await menu.evaluate((button) => {
     const center = ({ top, height }: DOMRect) => top + height / 2;
     return Math.abs(
@@ -777,8 +782,8 @@ try {
   const files = workspace.getByRole('region', { name: '变更文件导航' });
   const filesToggle = files.getByRole('button', { name: '变更文件', exact: true });
   const historyToggle = history.getByRole('button', { name: '提交历史', exact: true });
-  const fileCount = filesToggle.locator('.workspace-change-section-count');
-  const commitCount = historyToggle.locator('.workspace-change-section-count');
+  const fileCount = filesToggle.locator('.dock-section-count');
+  const commitCount = historyToggle.locator('.dock-section-count');
   const fileTree = files.getByRole('tree', { name: '变更文件', exact: true });
   const commitList = history.getByRole('list');
   const waitForNavigationMotion = () =>

@@ -42,7 +42,13 @@ export function measuredLayout(
   bounds: NativeBrowserBounds,
 ): NativeLayoutMeasurement {
   try {
-    const leaf = node.closest<HTMLElement>('[data-panel]');
+    const nearest = node.closest<HTMLElement>('[data-panel]');
+    // The vertical dock already contributes its clipping to the measured viewport.
+    // The native window resize model only projects the two horizontal groups above it.
+    const dock = nearest?.parentElement?.matches('[data-session-dock]')
+      ? nearest.parentElement
+      : undefined;
+    const leaf = dock ? dock.closest<HTMLElement>('#details[data-panel]') : nearest;
     const inSessionLayout = !!node.closest('.client-panels, .client-content-panels');
     if (!leaf) return { kind: inSessionLayout ? 'unsupported' : 'standalone' };
     if (!inSessionLayout && !leaf.hasAttribute('data-native-browser-layout'))
