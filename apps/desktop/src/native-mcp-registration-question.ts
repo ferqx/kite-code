@@ -49,7 +49,7 @@ export function nativeMcpRegistrationSubject(
       !target.hostname
     )
       return;
-    return { name, url };
+    return { name, url, allowConnection: q.allowConnection === true };
   } catch {
     return;
   }
@@ -70,15 +70,21 @@ export function nativeMcpRegistrationQuestionCopy(
       title: '添加 MCP 服务',
       schema: {
         title: '添加 MCP 服务',
-        description: `${source.name} · ${source.url}\n仅添加到当前工作区，不会连接服务。`,
+        description: `${source.name} · ${source.url}\n${
+          source.allowConnection
+            ? '仅作用于当前工作区，不会立即连接或登录。'
+            : '仅添加到当前工作区，不会连接服务。'
+        }`,
         type: 'object',
         additionalProperties: false,
         required: ['decision'],
         properties: {
           decision: {
-            title: '允许添加到当前工作区？',
+            title: source.allowConnection
+              ? '添加到当前工作区并允许连接？'
+              : '允许添加到当前工作区？',
             oneOf: [
-              { const: 'approved', title: '添加' },
+              { const: 'approved', title: source.allowConnection ? '添加并允许连接' : '添加' },
               { const: 'rejected', title: '拒绝' },
               { const: 'cancel', title: '取消' },
             ],

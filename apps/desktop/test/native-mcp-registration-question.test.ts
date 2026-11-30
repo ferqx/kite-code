@@ -19,6 +19,7 @@ const question = {
   request: {
     kind: 'mcp_source_registration',
     scope: 'workspace',
+    allowConnection: true,
     name: 'fixture',
     url: 'https://example.test/mcp',
     readSetDigest: 'f'.repeat(64),
@@ -42,7 +43,7 @@ test('localizes only the exact pending registration question and keeps the URL v
       properties: {
         decision: {
           oneOf: [
-            { const: 'approved', title: '添加' },
+            { const: 'approved', title: '添加并允许连接' },
             { const: 'rejected', title: '拒绝' },
             { const: 'cancel', title: '取消' },
           ],
@@ -81,4 +82,23 @@ test('ordinary proposal permission can be answered separately from the registrat
       'store',
     ),
   ).not.toThrow();
+});
+
+test('an older save-only question never advertises or implies permission to connect', () => {
+  const req = question.request as Record<string, unknown>;
+  const { allowConnection: _, ...old } = req;
+  const view = nativeMcpRegistrationQuestionCopy(
+    { ...question, request: old as Interaction['request'] },
+    'store',
+    'session',
+  );
+  expect(view.request).toMatchObject({
+    schema: {
+      properties: {
+        decision: {
+          oneOf: [{ const: 'approved', title: '添加' }, { const: 'rejected' }, { const: 'cancel' }],
+        },
+      },
+    },
+  });
 });

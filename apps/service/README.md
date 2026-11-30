@@ -974,7 +974,7 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 Native 用户级设置使用独立 [user-mcp-management](src/user-mcp-management.ts) owner 与 `user_mcp_settings` capability。`GET/POST /v1/config/user/mcp` 读取和管理用户来源；`GET /v1/config/user/mcp/operations/:commandId` 只查原操作，`POST .../:commandId/cancel` 取消准确原操作；`GET /v1/config/user/mcp/tools` 读取当前用户连接的固定 generation 工具 metadata。闭合 schema 拒绝 Session、Workspace、范围切换及秘密。请求绑定真实 Store／认证 subject，来源固定 user，不读取项目配置、Workspace 或 trust，也不创建隐式实体。原 Session MCP Actions 与运行时项目来源保留。
 
-会话注册只接受名称与无凭据的 HTTPS 地址，核当前工作区与全局名称及工作区规范化地址是否已存在。精确用户答复绑定 Store、主体、会话、工作区、Run、Execution 和来源 read-set；漂移、取消或拒绝不发布。确认只经专用嵌套分派调用现有工作区 Add Action。子 Action 分别验证原命令输入和已准备输入摘要，并沿原 Tool/Run 核实际自动审核配置，不从父工具或确认卡借用审批；配置 CAS 仍负责发布边界。保存不连接、登录或继承来源批准。工作区的其他会话重读可见，精确删除和重新添加产生新的来源代次。[运行时测试](test/isolated/mcp-source-default-configuration.test.ts)。
+会话注册只接受名称与无凭据的 HTTPS 地址，核当前工作区与全局名称及工作区规范化地址是否已存在。精确用户答复绑定 Store、主体、会话、工作区、Run、Execution 和来源 read-set；漂移、取消或拒绝不发布。确认只经专用嵌套分派调用现有工作区 Add Action。子 Action 分别验证原命令输入和已准备输入摘要，并沿原 Tool/Run 核实际自动审核配置，不从父工具或确认卡借用审批；配置 CAS 仍负责发布边界。带有允许连接意图的一次确认只在精确新增回执落定后形成来源批准；绑定原工作区和该次新增代次，不连接、不登录、不授予工具调用权限。工作区的其他会话重读可见，精确删除和重新添加产生新的来源代次。[运行时测试](test/isolated/mcp-source-default-configuration.test.ts)。
 
 
 该 owner 管理来源增删／启停、已有引用绑定、认证状态与四项 OAuth 操作，以及设置连接／刷新／重连／断开。全局连接只允许 initialize、工具目录和必要协议控制，不执行 `tools/call`、资源读取或 Task。HTTP 复用正式网络边界，stdio 使用明确 user binding 的原 guardian；不是伪造 Session／Execution。服务结束时等待已启动操作并停止准确所属连接，停止未知保 unknown。设置页关闭仅释放 metadata reader，不停止连接或取消操作。正常有限操作直接返回结算结果，长认证按原 ID 查询与取消。

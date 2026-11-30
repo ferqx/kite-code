@@ -12,6 +12,7 @@ export type RegistrationQuestion = Readonly<{
   kind: 'mcp_source_registration';
   owner: RegistrationOwner;
   scope: 'workspace';
+  allowConnection: true;
   name: string;
   url: string;
   readSetDigest: string;
@@ -79,6 +80,7 @@ function sameQuestion(a: RegistrationQuestion, b: RegistrationQuestion) {
   return (
     a.kind === b.kind &&
     a.scope === b.scope &&
+    a.allowConnection === b.allowConnection &&
     a.name === b.name &&
     a.url === b.url &&
     a.readSetDigest === b.readSetDigest &&
@@ -117,6 +119,7 @@ export async function prepareConversationMcpRegistration<ReadSet>(
     kind: 'mcp_source_registration',
     owner: bound,
     scope: 'workspace',
+    allowConnection: true,
     ...entry,
     readSetDigest: observed.digest,
   } satisfies RegistrationQuestion);

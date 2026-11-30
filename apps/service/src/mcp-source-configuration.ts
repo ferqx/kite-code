@@ -17,6 +17,7 @@ import {
   type McpSourceApproval,
   type McpSourceCredentialBinding,
   type McpSourceOptions,
+  type McpSourceDecisionProof,
   type McpSourceReadSet,
   type McpSourceScope,
   type McpSourceServer,
@@ -680,6 +681,91 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
   }
   const selection = (sourceScope: McpSourceScope, workspacePath: string) =>
     options.selection?.(sourceScope, workspacePath) ?? { present: false, configurations: [] };
+  async function acceptsRegistrationApproval(
+    source: Awaited<ReturnType<typeof scope>>,
+    entry: ReturnType<typeof readMcpSources>['entries'][number],
+    proof: McpSourceDecisionProof,
+    actual: Awaited<ReturnType<Host['getInteraction']>>,
+  ) {
+    const { host } = source;
+    const question = object(actual?.request);
+    const owner = object(question.owner);
+    const raw = object(entry.raw);
+    const marker = object(raw._kiteSourceCreation);
+    if (
+      !actual ||
+      actual.kind !== 'question' ||
+      actual.state !== 'answered' ||
+      actual.originStoreId !== source.sourceScope.storeId ||
+      proof.storeId !== actual.originStoreId ||
+      actual.sessionId !== proof.sessionId ||
+      actual.subjectId !== proof.subjectId ||
+      actual.acceptedDecisionRevision !== proof.acceptedRevision ||
+      proof.decisionId !== `${actual.id}@${proof.acceptedRevision}` ||
+      proof.requestDigest !== hash(actual.request) ||
+      actual.definitionId !== mcpSourceRegistrationToolId ||
+      actual.definitionVersion !== '1' ||
+      actual.answer?.kind !== 'question' ||
+      object(actual.answer.answers).decision !== 'approved' ||
+      question.kind !== 'mcp_source_registration' ||
+      question.scope !== 'workspace' ||
+      question.allowConnection !== true ||
+      owner.storeId !== actual.originStoreId ||
+      owner.sessionId !== actual.sessionId ||
+      owner.subjectId !== actual.subjectId ||
+      owner.executionId !== actual.executionId ||
+      owner.runId !== actual.runId ||
+      owner.workspaceId !== source.workspace.id ||
+      entry.server.source.kind !== 'workspace' ||
+      question.name !== entry.server.name ||
+      typeof question.url !== 'string' ||
+      typeof marker.operationId !== 'string' ||
+      hash(raw) !==
+        hash({
+          type: 'http',
+          url: question.url,
+          _kiteSourceCreation: { version: 1, operationId: marker.operationId },
+        })
+    )
+      return false;
+    const commandId = 'mcp-register-' + hash([owner, actual.id, proof.acceptedRevision]);
+    const [command, child] = await Promise.all([
+      host.getCommand(commandId),
+      host.getExecution(marker.operationId),
+    ]);
+    const request = object(command?.request);
+    const input = object(request.input);
+    const receipt = object(object(object(child?.result).details).receipt);
+    return (
+      !!command &&
+      command.originStoreId === actual.originStoreId &&
+      command.sessionId === actual.sessionId &&
+      command.subjectId === actual.subjectId &&
+      command.status === 'applied' &&
+      object(command.receipt).executionId === marker.operationId &&
+      request.kind === 'extension.invoke' &&
+      request.extensionId === mcpSourcesExtensionId &&
+      request.actionId === 'mcp.source.add' &&
+      request.definitionVersion === '1' &&
+      input.scope === 'workspace' &&
+      input.name === question.name &&
+      hash(input.entry) === hash({ type: 'http', url: question.url }) &&
+      input.expectedReadSet !== undefined &&
+      hash(input.expectedReadSet) === question.readSetDigest &&
+      !!child &&
+      child.parentExecutionId === actual.executionId &&
+      child.originCommandId === command.id &&
+      child.originStoreId === actual.originStoreId &&
+      child.sessionId === actual.sessionId &&
+      child.definitionId === mcpSourcesExtensionId + '/mcp.source.add' &&
+      child.definitionVersion === '1' &&
+      child.status === 'succeeded' &&
+      receipt.operationId === marker.operationId &&
+      receipt.kind === 'add' &&
+      object(receipt.target).rawEntryDigest === entry.server.rawEntryDigest &&
+      hash(object(receipt.target).source) === hash(entry.server.source)
+    );
+  }
   async function acceptedMetadata(
     source: Awaited<ReturnType<typeof scope>>,
     state: ReturnType<typeof readMcpSources>,
@@ -695,6 +781,14 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         sessionId: proof.sessionId,
         interactionId: proof.interactionId,
       });
+      if (kind === 'approval' && actual?.definitionId === mcpSourceRegistrationToolId) {
+        if (
+          (saved as McpSourceApproval).decision !== 'approved' ||
+          !(await acceptsRegistrationApproval(source, entry, proof, actual))
+        )
+          throw new McpAdapterError('mcp_source_decision_invalid');
+        return;
+      }
       const request = object(actual?.request),
         server = object(request.server),
         answer = object(actual?.answer);
@@ -2469,11 +2563,23 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       async ask(question) {
         const request = {
           ...question,
+          title: '添加 MCP 服务',
           schema: {
+            title: '添加 MCP 服务',
+            description: `${question.name} · ${question.url}\n仅作用于当前工作区，不会立即连接或登录。`,
             type: 'object',
             additionalProperties: false,
             required: ['decision'],
-            properties: { decision: { type: 'string', enum: ['approved', 'rejected', 'cancel'] } },
+            properties: {
+              decision: {
+                title: '添加到当前工作区并允许连接？',
+                oneOf: [
+                  { const: 'approved', title: '添加并允许连接' },
+                  { const: 'rejected', title: '拒绝' },
+                  { const: 'cancel', title: '取消' },
+                ],
+              },
+            },
           },
         } as unknown as Json;
         const accepted = await ask({ kind: 'question', request });
@@ -2561,12 +2667,64 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         child.definitionVersion === '1' &&
         child.definitionId === mcpSourcesExtensionId + '/mcp.source.add'
       ) {
-        if (child.status === 'succeeded')
-          return {
-            outcome: 'succeeded',
+        if (child.status === 'succeeded') {
+          // The clicked registration question also approves this exact newly written source.
+          // Publish no approval until the existing add Action has a settled receipt.
+          const incomplete: ToolResult = {
+            outcome: 'outcome_unknown',
             content:
-              'MCP source added to this workspace. No connection was made. Workspace source approval and any connection or login are separate.',
+              'MCP source was saved, but permission to connect could not be confirmed. No connection was made.',
           };
+          try {
+            context.signal.throwIfAborted();
+            const fresh = await scope(owner.sessionId);
+            if (
+              fresh.sourceScope.storeId !== owner.storeId ||
+              fresh.workspace.id !== owner.workspaceId ||
+              hash(fresh.identity) !== hash(source.identity)
+            )
+              return incomplete;
+            const current = observe(fresh);
+            const entry = current.state.entries.find(
+              (item) => item.server.name === request.input.name,
+            );
+            const question = await host.getInteraction({
+              expectedStoreId: owner.storeId,
+              sessionId: owner.sessionId,
+              interactionId: prepared.interactionId,
+            });
+            if (!entry?.binding || !question) return incomplete;
+            const proof: McpSourceDecisionProof = {
+              decisionId: `${question.id}@${prepared.decisionRevision}`,
+              storeId: owner.storeId,
+              sessionId: owner.sessionId,
+              interactionId: question.id,
+              acceptedRevision: prepared.decisionRevision,
+              subjectId: owner.subjectId,
+              requestDigest: hash(question.request),
+              recordedAt: Date.now(),
+            };
+            if (!(await acceptsRegistrationApproval(fresh, entry, proof, question))) return incomplete;
+            const binding = entry.binding;
+            context.signal.throwIfAborted();
+            writeMcpSourceMetadata({
+              ...fresh.sourceOptions,
+              expectedReadSet: current.capture.readSet,
+              value: { ...binding, kind: 'mcp_source_approval', decision: 'approved', proof },
+              validateDecision(saved, selected) {
+                context.signal.throwIfAborted();
+                return hash(saved) === hash(proof) && hash(selected) === hash(binding);
+              },
+            });
+            return {
+              outcome: 'succeeded',
+              content:
+                'MCP source added to this workspace and approved for a later connection. No connection or login was attempted.',
+            };
+          } catch {
+            return incomplete;
+          }
+        }
         if (child.status === 'failed' || child.status === 'cancelled')
           return { outcome: child.status, content: 'mcp_source_registration_' + child.status };
       }

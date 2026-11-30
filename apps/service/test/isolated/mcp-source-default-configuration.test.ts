@@ -845,7 +845,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const) {
       await f.submit('next');
       await f.done();
       const nextTools = f.bodies.at(-1)?.tools as { function: { name: string } }[];
-      expect(nextTools.some((t) => t.function.name === 'connect_mcp_server')).toBe(false);
+      expect(nextTools.some((t) => t.function.name === 'connect_mcp_server')).toBe(true);
     } finally {
       await f.close();
     }
@@ -997,9 +997,17 @@ test('conversation MCP registration is shared within its workspace and exact rem
       _kiteSourceCreation: { operationId: string };
     };
     const same = await query('same');
-    expect(same.items).toMatchObject([{ name: 'fresh', reason: 'mcp_project_approval_pending' }]);
+    expect(same.items).toMatchObject([{ name: 'fresh', reason: null, admitted: true }]);
     expect((await query('other')).items).toEqual([]);
     const id = same.items[0]!.id;
+    const originalBytes = readFileSync(file, 'utf8');
+    const modified = JSON.parse(originalBytes);
+    modified.mcpServers.fresh.url = 'https://changed.test/mcp';
+    writeFileSync(file, JSON.stringify(modified));
+    expect((await query('same')).items).toMatchObject([
+      { name: 'fresh', reason: 'mcp_project_approval_pending', admitted: false },
+    ]);
+    writeFileSync(file, originalBytes);
     const original = await query('s');
     const preview = (
       await f.client.queryExtension('s', 'builtin.mcp.sources', 'mcp.source.entry.preview', {
@@ -1028,7 +1036,7 @@ test('conversation MCP registration is shared within its workspace and exact rem
     expect((await query('other')).items).toEqual([]);
     await confirm('register-again');
     expect((await query('same')).items).toMatchObject([
-      { name: 'fresh', reason: 'mcp_project_approval_pending' },
+      { name: 'fresh', reason: null, admitted: true },
     ]);
     const recreated = JSON.parse(readFileSync(file, 'utf8')).mcpServers.fresh as {
       _kiteSourceCreation: { operationId: string };
@@ -1038,8 +1046,8 @@ test('conversation MCP registration is shared within its workspace and exact rem
     );
     const cold = await f.queryAfterColdRestart(['s', 'same', 'other']);
     expect(cold).toMatchObject([
-      { items: [{ name: 'fresh', reason: 'mcp_project_approval_pending' }] },
-      { items: [{ name: 'fresh', reason: 'mcp_project_approval_pending' }] },
+      { items: [{ name: 'fresh', reason: null, admitted: true }] },
+      { items: [{ name: 'fresh', reason: null, admitted: true }] },
       { items: [] },
     ]);
     expect(f.rpc).toEqual([]);
