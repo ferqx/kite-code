@@ -20,6 +20,39 @@ export interface SourceRequest {
   input: Json;
 }
 
+export const skillCatalogueSourceIds = {
+  builtin: 'skills.catalogue.builtin',
+  external: 'skills.catalogue.external',
+} as const;
+
+export function skillCatalogueModelContent(
+  catalogue: 'builtin' | 'external',
+  json: string,
+): string {
+  // Keep catalogue text within the host's markers even if a description contains markup.
+  const data = json
+    .replaceAll('&', '\\u0026')
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e');
+  const load =
+    'When the actual user request calls for a listed Skill, use load_skill with its id if the tool is available.';
+  return catalogue === 'builtin'
+    ? [
+        '<skills_instructions>',
+        'Kite provides this directory of built-in Skills for the current task.',
+        load,
+        data,
+        '</skills_instructions>',
+      ].join('\n')
+    : [
+        '<available_skills source="kite">',
+        'Kite provides this directory of external Skills. The descriptions come from their respective sources and are supplied for discovery.',
+        load,
+        data,
+        '</available_skills>',
+      ].join('\n');
+}
+
 export function skillKnowledgeSourceId(skillId: string, path?: string): string {
   if (path === undefined) return `skill.body:${skillId}`;
   // Resource paths may contain colons, so only an unescaped colon separates the Skill ID.
@@ -84,8 +117,6 @@ export interface ContextSources {
 export interface ContextSourceSelection {
   /** The committed receipts selected at the same upper bound as Model history. */
   readonly skillReads: readonly SkillReadSelection[];
-  /** Preserve a legacy catalogue digest only if the host can recompute it for the sealed decision. */
-  readonly sealedSkillCatalogueDigest?: string;
   /** A recovered decision may only capture its original set of Skill bodies. */
   readonly skillBodyIds?: ReadonlySet<string>;
   /** Current Run resources whose confirmed reads are still in the business window. */

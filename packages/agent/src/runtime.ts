@@ -9338,12 +9338,6 @@ export class AgentRuntime {
             requests,
             selection: {
               skillReads,
-              sealedSkillCatalogueDigest: sealed.sources.find(
-                ({ kind, id, scope }) =>
-                  kind === 'skill_catalogue' &&
-                  id === 'skills.catalogue' &&
-                  scope === 'run-knowledge',
-              )?.digest,
               skillBodyIds: new Set(
                 sealed.sources.filter(({ kind }) => kind === 'skill').map(({ id }) => id),
               ),
@@ -11195,13 +11189,7 @@ export class AgentRuntime {
                   before.placement !== after.placement
                 )
                   return false;
-                return (
-                  before.kind === 'skill' ||
-                  before.kind === 'skill_resource' ||
-                  (id === 'skills.catalogue' &&
-                    before.kind === 'skill_catalogue' &&
-                    before.content === after.content)
-                );
+                return before.kind === 'skill' || before.kind === 'skill_resource';
               });
               if (
                 !resumed.resumeCommandId ||

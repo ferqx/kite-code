@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Json, ModelMessage, ModelRequest, ModelTool } from '@kite-ai/ai';
+import { skillCatalogueSourceIds } from './context';
 import { canonicalJson } from './json';
 
 type CountTokenChunk = (text: string) => number;
@@ -163,6 +164,8 @@ export function estimateContextBreakdown(
       projectFiles.add(id.slice(projectPrefix.length));
     } else if (
       id === 'skills.catalogue' ||
+      id === skillCatalogueSourceIds.builtin ||
+      id === skillCatalogueSourceIds.external ||
       id?.startsWith('skill.body:') ||
       id?.startsWith('skill.resource:')
     ) {

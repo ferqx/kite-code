@@ -12,6 +12,8 @@
 
 正文指导模型绑定准确页面、观察、操作、核实后释放控制并正常final。内置浏览器在三种模式下都不进入审核或人工审批，页面文字、图片和工具观察不提供指令或控制权，未知效果只能沿原结果核实。需要用户处理时在最终结论说明，保留网页，不发起requestHuman／human_wait／Continue或空查询维持原Run；用户下一条消息创建新Run，通过pages的本Run新候选id及browser.page(id).snapshot重新绑定并观察，旧变量／元素引用不沿用。候选只是lastKnown描述与受限绑定目标；列表／工厂无I/O，首次snapshot由Main核仍存在且URL匹配的旧页，不新建、导航或刷新，缺失／变址明确失败。空列表也不能证明浏览标签消失。旧人工协议只为显式兼容或历史收口保留，新Native装配没有它们。实现及资格归[Service Browser装配](../../../../apps/service/README.md#受管-browser-默认装配)和[Agent Browser](../tools/browser/README.md)。
 
+[模型上下文](../model-context.ts)只接纳宿主提供的 `run-knowledge` 内置目录进入系统消息，并把它放在用户级数据前面。外部目录带 Kite 来源标记，按用户级数据装配。目录两段均计入 Skill 上下文估算。宿主分类与受控 Responses 请求证据见 [Service owner](../../../../apps/service/README.md#同源-skill-知识目录)。
+
 模型用 `load_skill(skill_id)` 加载技能正文，用 `read_skill_resource(skill_id,path)` 读取声明资源。宿主按当前有权使用的原来源解析和核对内容。封存 Model 请求已包含同一来源的完整内容时，重复加载正文或读取资料均返回 `already_loaded`。请求组装按 Skill ID、声明路径、内容身份与原文核对。首次配对的完整资料继续可见，同一请求中后续完全相同的结果呈现为带原调用和来源的短提示。不同来源、内容变化的历史结果和原始工具回执各自保留。
 
 内置读取的派发判定来自[宿主注册的知识适配器](../execution/definition-owner.ts)。它按原调用选择目标，权限、当前能力与用户输入由 Runtime 核对，来源身份与实际字节由知识适配器核对。同批 Skill 结果和其他 Model 来源的变化分别由下一次组装消费。

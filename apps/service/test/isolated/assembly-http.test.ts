@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import type { StartCommandRequest } from '@kite-ai/client';
+import { simplePdf } from '../../../../tests/fixtures/pdf';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { launchPairedService } from '../../src/paired';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
@@ -211,12 +214,13 @@ async function until(read: () => Promise<boolean>) {
     await Bun.sleep(5);
   }
 }
-async function run(f: Awaited<ReturnType<typeof setup>>) {
+async function run(f: Awaited<ReturnType<typeof setup>>, files?: StartCommandRequest['files']) {
   await f.handle.client.startRun('session', {
     commandId: 'run',
     kind: 'run.start',
     content: 'Harmless scoped operation',
     expectedStoreId: f.storeId,
+    ...(files ? { files } : {}),
   });
 }
 async function finished(f: Awaited<ReturnType<typeof setup>>, observation?: AssemblyObservation) {
@@ -294,12 +298,12 @@ test('paired default assembly binds real files/source freshness and never dispat
 test.each([
   ['workspace text', 'data.txt', null],
   ['external text', 'data.txt', 'context_refresh_required'],
-  ['workspace PDF options', 'data.txt', 'context_refresh_required'],
+  ['PDF attachment', 'data.pdf', 'context_refresh_required'],
 ] as const)(
   'paired default %s read uses its verified route when the visible Skill directory changes',
   async (route, file, rejected) => {
-    const call = { name: 'read_file', input: { path: file } as { path: string; pages?: string } };
-    const provider = endpoint([call, undefined]);
+    const input: { path: string } = { path: file };
+    const provider = endpoint([{ name: 'read_file', input }, undefined]);
     const f = await setup(
       provider,
       ['files.read', 'skills.load'],
@@ -309,17 +313,38 @@ test.each([
     const skill = join(f.workspace, 'guide');
     const guide = (description: string) =>
       `---\nname: Guide\ndescription: ${description}\n---\nUnrelated Skill text`;
+    const marker = route === 'PDF attachment' ? 'Hello PDF' : 'EXACT FILE MARKER';
+    const attachmentId = 'route-pdf';
     try {
       mkdirSync(skill);
       writeFileSync(join(skill, 'SKILL.md'), guide('Original task reference'));
-      if (route === 'external text') call.input.path = join(f.root, file);
-      if (route === 'workspace PDF options') call.input.pages = '1';
-      writeFileSync(
-        join(route === 'external text' ? f.root : f.workspace, file),
-        'EXACT FILE MARKER',
-      );
-      await run(f);
+      if (route === 'PDF attachment') {
+        const pdf = simplePdf();
+        const attachment = await f.handle.client.uploadInputFile(
+          'session',
+          {
+            expectedStoreId: f.storeId,
+            id: attachmentId,
+            name: file,
+            mediaType: 'application/pdf',
+            size: String(pdf.byteLength),
+            hash: createHash('sha256').update(pdf).digest('hex'),
+          },
+          pdf,
+        );
+        input.path = fileURLToPath(attachment.uri);
+        await run(f, [attachment]);
+      } else {
+        const path = join(route === 'external text' ? f.root : f.workspace, file);
+        if (route === 'external text') input.path = path;
+        writeFileSync(path, marker);
+        await run(f);
+      }
       await until(async () => existsSync(join(f.profile.profilePath, 'permission-entered')));
+      if (route === 'PDF attachment') {
+        const attachment = await f.handle.client.getInputFileImport('session', attachmentId);
+        expect(attachment.state).toBe('bound');
+      }
       writeFileSync(join(skill, 'SKILL.md'), guide('New task reference'));
       writeFileSync(join(f.profile.profilePath, 'permission-release'), 'release');
       const view = await finished(f);
@@ -332,10 +357,10 @@ test.each([
           authorization: { dispatched: false },
           result: { details: { code: rejected } },
         });
-        expect(JSON.stringify(tool[0]?.result)).not.toContain('EXACT FILE MARKER');
+        expect(JSON.stringify(tool[0]?.result)).not.toContain(marker);
       } else {
         expect(tool[0]).toMatchObject({ status: 'succeeded', authorization: { dispatched: true } });
-        expect(JSON.stringify(tool[0]?.result)).toContain('EXACT FILE MARKER');
+        expect(JSON.stringify(tool[0]?.result)).toContain(marker);
       }
       expect(provider.requests).toHaveLength(2);
     } finally {

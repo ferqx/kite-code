@@ -4,6 +4,7 @@ import type { ModelMessage } from '@kite-ai/ai';
 import {
   assertContextSource,
   type ContextSource,
+  skillCatalogueSourceIds,
   skillKnowledgeSourceId,
 } from '../../../src/context';
 import {
@@ -311,6 +312,33 @@ test('normal, summary and expanded admission keep host context before the real c
   expect(refreshed[0]).toEqual(input[0]);
   expect(refreshed.slice(3)).toEqual(history);
   expect(refreshed[2]?.content).toContain('plan_requirement: approved');
+});
+
+test('only the system-role catalogue from the builtin scope precedes Skill data', () => {
+  const contract = agentContractSource('/actual-workspace');
+  const builtin: ContextSource = {
+    id: skillCatalogueSourceIds.builtin,
+    kind: 'skill_catalogue',
+    scope: 'run-knowledge',
+    role: 'system',
+    digest: 'builtin-catalogue',
+    content: '<skills_instructions>Built-in Skills</skills_instructions>',
+  };
+  const external: ContextSource = {
+    ...builtin,
+    id: skillCatalogueSourceIds.external,
+    digest: 'external-catalogue',
+    content: 'External Skills',
+  };
+  const sources = [contract, external, builtin];
+  const input = assembleModelContext(sources, history);
+  expect(input.slice(0, 3)).toEqual([
+    { role: 'system', content: contract.content, sourceIds: [contract.id] },
+    { role: 'system', content: builtin.content, sourceIds: [builtin.id] },
+    { role: 'user', content: external.content, sourceIds: [external.id] },
+  ]);
+  expect(modelHistory(sources, input)).toEqual(history);
+  expect(assembleModelContext([{ ...builtin, role: 'user' }], history)[0]?.role).toBe('user');
 });
 
 test('the system contract gives tool selection without tool-specific failure or action guidance', () => {

@@ -444,7 +444,9 @@ W09 二进制内容使用 `GET /v1/sessions/{id}/artifacts/{refId}?storeId=&scop
 
 默认全局登记 `@kite-ai/agent/files` 的 6 个 `files.*` Tool，每 Run 装配针对实际持久 Workspace root 选择这组定义，以及普通 version-1 `skills.load`/`skills.resource`。`effective.tools` 选择准确 ID；禁用项不在目录，未知 ID 拒绝新 Run，明确选择的 builtin version 必须匹配实际注册版本（`files.read@3`）。非空 Tool/Skill `options` 当前不支持，局部失败，不显示为未实际应用的 effective 设置。可信额外 Tool ID 只能经宿主 `knownToolIds` 提供，Runtime 仍核真实注册。配置不能提供 root、权限、Tool 实现或 capability grant。
 
-显式配置的 Skills 使用 `{id,path,enabled?,digest?}` 位置：相对路径限于选中 Workspace，绝对路径必须位于该 Workspace 或选中 profile 已有的 `skills` root。路径越界和重复物理位置局部不可用。用户安装目录按[同源知识目录](#同源-skill-知识目录)接入。可选 digest 固定 Skill 字节。模型看到的 `skills.catalogue` 包含技能身份、摘要与依赖。目录来源摘要使用模型可见字段与实际能力，冻结的旧目录按可核实的原摘要恢复；成功按需 Skill Tool 后全文进入 Model sources，`skills.resource` 后声明的文本资源进入来源。准确 source ID 与实际正文/资源字节 hash 绑定每次真实 Model execution。capture 刷新实际文件，不能用原 mtime/size 隐藏后续相关变更。Skill 工具描述要求先等待成功结果、读取指导，再规划依赖工具调用，不将依赖命令与该知识加载同批发送；这只是模型指导，不代替来源新鲜度检查，也不自动重放已退休调用。脚本加载只读文本，不执行脚本；缺 required capability 显示局部不可用，明确请求失败，不补造已安装能力。
+显式配置的 Skills 使用 `{id,path,enabled?,digest?}` 位置：相对路径限于选中 Workspace，绝对路径必须位于该 Workspace 或选中 profile 已有的 `skills` root。路径越界和重复物理位置局部不可用。用户安装目录按[同源知识目录](#同源-skill-知识目录)接入。可选 digest 固定 Skill 字节。
+
+模型目录的角色见[同源 Skill 知识目录](#同源-skill-知识目录)。成功读取后，`skills.load` 的正文和 `skills.resource` 对应的声明文本进入后继请求。准确 source ID 与实际正文/资源字节 hash 绑定每次真实 Model execution。capture 刷新实际文件，不能用原 mtime/size 隐藏后续相关变更。Skill 工具描述要求先等待成功结果、读取指导，再规划依赖工具调用，不将依赖命令与该知识加载同批发送；这只是模型指导，不代替来源新鲜度检查，也不自动重放已退休调用。脚本加载只读文本，不执行脚本；缺 required capability 显示局部不可用，明确请求失败，不补造已安装能力。
 
 默认 Run 的完整来源请求接入 `captureBatch`：项目来源按全部原定义/输入核实际目标，Skill catalogue及已加载正文仅在该检查点复用；下一检查点重新捕获。所选 MCP 来源继续对每个原请求执行现有 scope/read-set 核验，Workflow fork fence仍在捕获前检查。总唯一 source和冲突摘要门禁保持，不能按 Tool 名丢弃不同文件输入。[默认长任务](test/isolated/long-run-sources.test.ts)经正式 paired 装配、公开 Client和 compatible SDK 完成同 Run 的 257 次不同 Files读取，完整原指令进入 18 次实际请求，两次冷历史读取零重放；[公开长历史接续](test/isolated/long-run-resume.test.ts)另核 4096 次原效果后恢复同一 Run。两项证据不替代 installed客户端、真实 Provider或平台资格。
 
@@ -876,6 +878,10 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 2026-11-02 已完整退役执行实现和客户端入口；六工具、契约编译器、verifier／compensator 与 manual 目录不再注册。旧配置不能启用执行，旧激活请求明确拒绝。普通 Skill 知识和 Planning 的通用 extension input 保留；原记录只读不重放，旧配置仅按维护格式保留原字节。验证归[退役回归](test/isolated/tool-retirement.test.ts)。
 
 ## 同源 Skill 知识目录
+
+[Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
+
+[Windows 受控 Responses 回归](test/isolated/skill-compression-window.test.ts)沿实际 Runtime、SQLite 与 SDK 核对「你好」和 PDF 请求。内置目录编码为 `developer`，项目目录保留 `user`，描述中的标签字面文本保留在 JSON 数据内。问候回合零技能调用，PDF 回合先保存一次成功读取，再向后继模型提供一份正文。目录描述变化与未加载正文变化分别验证派发时的新鲜度。
 
 默认装配从 Runtime 取得冻结选区内的已提交读取回执。装配时再核技能真实来源、选择、绑定与声明路径，并分别取得正文和本次采用的资源。适配器读出内容到 Store 提交之间，兄弟调用仍使用原封存来源。已确认的普通原生工作区 `files.read` 使用目标自己的项目指令校验，附件、Plan、PDF、外部文件及效果工具沿完整派发合同。[同定义实际路由回归](test/isolated/assembly-http.test.ts)
 

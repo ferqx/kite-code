@@ -538,6 +538,8 @@ Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审
 
 Core 用同一选区与历史上界读取已提交 Skill 回执，核 Store、主体、Run、工具及执行根。同批内置 Skill 读取核自己的实际来源。默认 Service 的可信原生工作区普通读取核原 Model／Tool、实际路由、工作根及目标适用的项目指令。写入、受保护分支与未证实的绑定继续复核完整原决策来源。最终 Store 权限、取消与必要条件仍按原派发合同。
 
+Service 依据实际注册的知识源资格签发系统级内置 Skill 目录。项目、用户和插件目录保持用户级数据的信任边界。Agent 核目录的来源身份、范围与角色，新请求封存实际提供的目录。装配和验证归 [Service](../../apps/service/README.md#同源-skill-知识目录)。
+
 接续首先核准确原封存请求。根任务普通 Model 的可证未派发、无派生效果和同源内容变化可持久退役该尝试，原 Run 最多保存一个对应后继。退役切点已有受理引导时，同一事务应用原引导。后继完成后，工具仍沿实际成功 Model 的 Step、原调用和已封存 Skill 内容确认恢复资格。上下文超限的减量派发、摘要发布与已确认工具效果沿各自独立证明。 [恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md) · [压缩 owner](../../packages/agent/src/storage/sqlite/context/compression.README.md)
 
 活动 Run 目录的 `executionOwner: held/unheld/unknown` 仍是只读锁观察，SQL 与锁观察各有时点；GET/SSE 不写状态。Native 选中或重连、TUI 明确选中和 CLI 继续已有会话时，独立调用受 capability 控制的会话核实接口；TUI 观察流重连只读校准，不重复核实写入。Core 按原 Store、主体、root、generation 复核整组并取得准确原 OS 排他锁后，原子 fence 并保存 owner 丢失状态：活动 Run 中断，已尝试 Model 失败，Tool／Job 效果不明保 unknown，原未派发工作和未被接纳的交互结束等待。已完成结果、答案与 accepted decision 保持。私有 checkpoint 保原安全恢复边界，公开读只见结算状态；显式接续仍须完整资格核验，核实本身零派发。普通新任务和后续输入也在 Runtime 中先校验准确原请求，再自动走相同核实与历史闭合；已落定回执不触发额外生命周期写入。客户端的可恢复读取和原申请查询在后台退避重试，不在会话消息外追加异常文字或临时核对操作；失败或证据不足保留原消息及后端准入限制，未知效果不成为成功或清理证明。完整协议与维护规则归[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md#会话恢复时的状态核实)，取舍见[决定](../../.agents/notes/implemented/architecture/2026-10-22-session-state-reconciliation.md)。

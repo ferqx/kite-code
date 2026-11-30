@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { countTokens } from 'gpt-tokenizer/encoding/cl100k_base';
+import { skillCatalogueSourceIds } from '../../src/context';
 import {
   createContextObservationCounter,
   estimateContextBreakdown,
@@ -9,7 +10,16 @@ import {
 test('summary estimates preserve the local total and classify only recorded sources and tools', () => {
   const messages = [
     { role: 'system' as const, sourceIds: ['agent:contract'], content: 'System' },
-    { role: 'user' as const, sourceIds: ['skills.catalogue'], content: 'Skills' },
+    {
+      role: 'system' as const,
+      sourceIds: [skillCatalogueSourceIds.builtin],
+      content: 'Built-in skills',
+    },
+    {
+      role: 'user' as const,
+      sourceIds: [skillCatalogueSourceIds.external],
+      content: 'External skills',
+    },
     { role: 'user' as const, sourceIds: ['project:ws:docs/AGENTS.md'], content: 'Instructions' },
     { role: 'user' as const, sourceIds: ['project:ws:unrecorded'], content: 'Conversation' },
   ];
@@ -19,7 +29,7 @@ test('summary estimates preserve the local total and classify only recorded sour
     inputSchema: {},
   }));
   const request = { messages, tools };
-  const sourceIds = new Set(messages.slice(0, 3).flatMap((message) => message.sourceIds));
+  const sourceIds = new Set(messages.slice(0, -1).flatMap((message) => message.sourceIds));
   const extensions = [
     { id: 'mcp.server.lookup', definitionVersion: '1', extensionId: 'builtin.mcp.remote.server' },
     { id: 'files.read', definitionVersion: '1', extensionId: 'builtin.files' },
@@ -35,7 +45,7 @@ test('summary estimates preserve the local total and classify only recorded sour
   expect(summary.projectFileCount).toBe(1);
   expect(summary.projectFileNames).toEqual(['docs/AGENTS.md']);
   expect(summary.messages).toBe(countTokens('Conversation') + 4);
-  expect(summary.skills).toBe(countTokens('Skills') + 4);
+  expect(summary.skills).toBe(countTokens('Built-in skills') + countTokens('External skills') + 8);
   expect(summary.systemPrompt).toBe(countTokens('System') + 4);
   const uncertain = estimateContextBreakdown(
     { messages, tools: [tools[0]!] },

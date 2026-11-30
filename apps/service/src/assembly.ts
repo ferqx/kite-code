@@ -21,6 +21,8 @@ import {
   type ContextSources,
   createProjectSources,
   KnowledgeReadCleanupError,
+  skillCatalogueModelContent,
+  skillCatalogueSourceIds,
   skillKnowledgeModelContent,
   skillKnowledgeSourceId,
   type WorkingEnvironment,
@@ -333,6 +335,7 @@ export async function createWorkspaceAssembly(options: {
           ...entry,
           id: configuredId(entry) ?? entry.id,
           sourceId: entry.id,
+          builtin: skillSource.isBuiltin(entry),
         }));
     }
     async function find(id: string, entries?: Awaited<ReturnType<typeof catalogue>>) {
@@ -552,29 +555,25 @@ export async function createWorkspaceAssembly(options: {
         if (value) bodies.set(id, value);
         return value;
       };
-      const summaries = current.map(({ id, version, name, description, requiredCapabilities }) => ({
-        id,
-        version,
-        name,
-        description,
-        requiredCapabilities,
-      }));
-      if (summaries.length) {
-        const visible = summaries.map(({ version: _version, ...summary }) => summary);
-        const catalogueSource = source(
-          'skills.catalogue',
-          'skill_catalogue',
-          JSON.stringify(visible),
-        );
-        const sealedDigest = selection?.sealedSkillCatalogueDigest;
-        // Recompute the legacy identity to recover an unchanged request recorded before this split.
-        if (
-          sealedDigest !== undefined &&
-          sealedDigest !== catalogueSource.digest &&
-          sealedDigest === digest(JSON.stringify(summaries))
-        )
-          catalogueSource.digest = sealedDigest;
-        result.push(catalogueSource);
+      for (const catalogue of ['builtin', 'external'] as const) {
+        const builtin = catalogue === 'builtin';
+        const entries = current
+          .filter((entry) => entry.builtin === builtin)
+          .map(({ id, name, description, requiredCapabilities }) => ({
+            id,
+            name,
+            description,
+            requiredCapabilities,
+          }));
+        if (entries.length)
+          result.push({
+            ...source(
+              skillCatalogueSourceIds[catalogue],
+              'skill_catalogue',
+              skillCatalogueModelContent(catalogue, JSON.stringify(entries)),
+            ),
+            role: builtin ? 'system' : 'user',
+          });
       }
       const entries = new Map(current.map((entry) => [entry.id, entry]));
       const bodyIds = new Set<string>();

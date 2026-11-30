@@ -99,6 +99,10 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
         ({ kind }) => kind === 'skill' || kind === 'skill_catalogue',
       );
       expect(originalKnowledge).toHaveLength(2);
+      expect(originalKnowledge.find(({ kind }) => kind === 'skill_catalogue')).toMatchObject({
+        role: 'user',
+        content: expect.stringContaining('<available_skills source="kite">'),
+      });
       expect(originalKnowledge.find(({ kind }) => kind === 'skill')?.content).toBe(oldText);
 
       const legacy = { ...saved, path: binding.path };

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Json, ToolContext } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
-import { agentContractSource } from '@kite-ai/agent/sources';
+import { agentContractSource, skillCatalogueSourceIds } from '@kite-ai/agent/sources';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { discoverInstalledUserSkills } from '../../src/installed-user-skills';
@@ -178,8 +178,9 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
       allowedCapabilities: [],
     });
     const sources = await assembly.sources.capture(request);
-    const original = sources.find((source) => source.kind === 'skill_catalogue')!;
-    expect(JSON.parse(original.content)[0]).not.toHaveProperty('version');
+    const original = sources.find((source) => source.id === skillCatalogueSourceIds.external)!;
+    expect(original.role).toBe('user');
+    expect(JSON.parse(original.content.split('\n').at(-2)!)[0]).not.toHaveProperty('version');
     expect(JSON.stringify(sources)).toContain('Safe summary');
     expect(JSON.stringify(sources)).not.toContain('private-body-marker');
     expect(assembly.snapshotFacts.allowedCapabilities).toEqual([]);
@@ -196,13 +197,13 @@ test('per-Run host assembly discovers summaries only, binds actual versions and 
       '---\nname: Guide\ndescription: Safe summary\n---\nnew-body-marker\n',
     );
     const current = await assembly.sources.capture(request);
-    const updated = current.find((source) => source.id === 'skills.catalogue')!;
+    const updated = current.find((source) => source.id === skillCatalogueSourceIds.external)!;
     expect(updated.content).toBe(original.content);
     expect(updated.digest).toBe(original.digest);
     expect(JSON.stringify(current)).not.toContain('new-body-marker');
     writeFileSync(join(skill, 'SKILL.md'), '---\nname: Guide\ndescription: New summary\n---\n');
     const renamed = (await assembly.sources.capture(request)).find(
-      (source) => source.id === 'skills.catalogue',
+      (source) => source.id === skillCatalogueSourceIds.external,
     )!;
     expect(renamed.content).toContain('New summary');
     expect(renamed.digest).not.toBe(original.digest);
@@ -274,7 +275,11 @@ test('configuration cannot invent Tool IDs or trusted Skill roots, and disabled 
     expect(assembly.snapshotFacts.skills.map(({ id }) => id)).not.toContain('disabled');
     expect(await assembly.sources.capture(request)).toEqual([
       agentContractSource(realpathSync(f.workspace), { platform: process.platform }),
-      expect.objectContaining({ id: 'skills.catalogue', kind: 'skill_catalogue' }),
+      expect.objectContaining({
+        id: skillCatalogueSourceIds.builtin,
+        kind: 'skill_catalogue',
+        role: 'system',
+      }),
     ]);
   } finally {
     await assembly?.dispose();
@@ -319,9 +324,10 @@ test('private Skill selection resolves one canonical ID/name and narrows all cat
     expect(assembly.skillConfigurations).toEqual([{ id: 'alpha', path: 'alpha' }]);
     expect(assembly.snapshotFacts.skills.map((entry) => entry.id)).toEqual(['alpha']);
     const sources = await assembly.sources.capture(request);
-    expect(
-      JSON.parse(sources.find((entry) => entry.id === 'skills.catalogue')!.content),
-    ).toMatchObject([{ id: 'alpha', name: 'SharedName' }]);
+    const catalogue = sources.find((entry) => entry.id === skillCatalogueSourceIds.external)!;
+    expect(JSON.parse(catalogue.content.split('\n').at(-2)!)).toMatchObject([
+      { id: 'alpha', name: 'SharedName' },
+    ]);
     expect(JSON.stringify(sources)).not.toContain('beta');
     await assembly.dispose();
     assembly = await createWorkspaceAssembly({ ...options, selectedSkills: [] });

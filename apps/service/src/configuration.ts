@@ -3,6 +3,7 @@ import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import {
   type AfterTurnPolicy,
   AgentError,
@@ -1974,22 +1975,21 @@ export function createDefaultProcessConfiguration(options: {
               const sealedSkills = new Map(
                 recovery.sealedSkillSources.map((source) => [source.id, source]),
               );
-              const catalogue = sealedSkills.get('skills.catalogue');
+              const catalogues = (sources: readonly ContextSource[]) =>
+                sources.filter(({ kind }) => kind === 'skill_catalogue');
+              const sealedCatalogues = catalogues(recovery.sealedSkillSources);
               const sameCatalogue =
-                catalogue?.kind === 'skill_catalogue' &&
-                (
-                  await assembly.sources.capture({
-                    sessionId: session.id,
-                    workspaceId: workspace.id,
-                    definitionId: 'runtime.workspace_context',
-                    input: null,
-                  })
-                ).some(
-                  (current) =>
-                    current.id === catalogue.id &&
-                    current.kind === catalogue.kind &&
-                    current.scope === catalogue.scope &&
-                    current.content === catalogue.content,
+                sealedCatalogues.length > 0 &&
+                isDeepStrictEqual(
+                  catalogues(
+                    await assembly.sources.capture({
+                      sessionId: session.id,
+                      workspaceId: workspace.id,
+                      definitionId: 'runtime.workspace_context',
+                      input: null,
+                    }),
+                  ),
+                  sealedCatalogues,
                 );
               matchesSealedSkill = (id, version) => {
                 const loaded = sealedSkills.get(skillKnowledgeSourceId(id));

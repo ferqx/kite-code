@@ -3,7 +3,12 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ModelMessage } from '@kite-ai/ai';
-import { type ContextSource, skillKnowledgeModelContent, skillKnowledgeSourceId } from './context';
+import {
+  type ContextSource,
+  skillCatalogueSourceIds,
+  skillKnowledgeModelContent,
+  skillKnowledgeSourceId,
+} from './context';
 import { canonicalJson } from './json';
 import agentContractMarkdown from './prompts/agent-contract.md' with { type: 'text' };
 import childAgentMarkdown from './prompts/child-agent.md' with { type: 'text' };
@@ -166,9 +171,15 @@ function modelContextPrefix(
   resourcesInToolResults: ReadonlySet<string>,
 ): ModelMessage[] {
   const message = (source: ContextSource): ModelMessage => ({
-    role: ['skill', 'skill_resource', 'skill_catalogue'].includes(source.kind)
-      ? 'user'
-      : (source.role ?? 'system'),
+    role:
+      source.kind === 'skill_catalogue' &&
+      source.scope === 'run-knowledge' &&
+      source.id === skillCatalogueSourceIds.builtin &&
+      source.role === 'system'
+        ? 'system'
+        : ['skill', 'skill_resource', 'skill_catalogue'].includes(source.kind)
+          ? 'user'
+          : (source.role ?? 'system'),
     content:
       source.kind === 'skill' || source.kind === 'skill_resource'
         ? skillKnowledgeModelContent(source.id, source.content)
@@ -177,16 +188,27 @@ function modelContextPrefix(
   });
   const runtime = sources.filter((source) => source.placement === 'runtime');
   if (runtime.length > 1) throw new AgentError('context_runtime_source_conflict');
+  const prefix = sources
+    .filter(
+      (source) =>
+        !source.placement &&
+        (source.kind !== 'skill_resource' || !resourcesInToolResults.has(source.id)),
+    )
+    .map(message);
+  const firstUser = prefix.findIndex(({ role }) => role === 'user');
+  const catalogue = prefix.findIndex(
+    ({ role, sourceIds }) =>
+      role === 'system' && sourceIds?.[0] === skillCatalogueSourceIds.builtin,
+  );
+  // Loaded Skill bodies may sort before the catalogue. Keep the system catalogue ahead of data.
+  if (firstUser >= 0 && catalogue > firstUser) {
+    const [builtinCatalogue] = prefix.splice(catalogue, 1);
+    prefix.splice(firstUser, 0, builtinCatalogue!);
+  }
   // Project/plan data stays at its original trust level. Moving the captured
   // context ahead of history preserves the actual latest user or Tool input.
   return [
-    ...sources
-      .filter(
-        (source) =>
-          !source.placement &&
-          (source.kind !== 'skill_resource' || !resourcesInToolResults.has(source.id)),
-      )
-      .map(message),
+    ...prefix,
     ...sources.filter((source) => source.placement === 'after_history').map(message),
     ...(runtime.length
       ? [

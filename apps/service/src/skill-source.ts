@@ -71,10 +71,10 @@ export function createConfiguredSkillSource(
     options.toolIds.includes(id),
   );
   const builtins = createBuiltinSkillSources();
-  const builtinSources = new Set(builtins.map((entry) => entry.source));
   type KnowledgeSource =
     | ReturnType<typeof createSkillSource>
     | ReturnType<typeof createBuiltinSkillSources>[number]['source'];
+  const builtinSources = new Set<KnowledgeSource>(builtins.map((entry) => entry.source));
   type KnowledgeBinding = { source: KnowledgeSource; installed?: InstalledUserSkill };
   type DocumentBinding = KnowledgeBinding & { id: string };
   let sources = new Map<string, KnowledgeBinding>();
@@ -108,6 +108,10 @@ export function createConfiguredSkillSource(
     },
     configuredId(summary: SkillSummary) {
       return configuredIds.get(summary.id) ?? summary.id;
+    },
+    isBuiltin(summary: SkillSummary) {
+      const source = sources.get(summary.id)?.source;
+      return source !== undefined && builtinSources.has(source);
     },
     installedBinding(summary: SkillSummary) {
       return sources.get(summary.id)?.installed;
@@ -391,9 +395,7 @@ export function createConfiguredSkillSource(
       return admitted(async () => {
         if (installed) await installedUserSkillDocument(installed);
         return source.load(
-          builtinSources.has(
-            source as ReturnType<typeof createBuiltinSkillSources>[number]['source'],
-          )
+          builtinSources.has(source)
             ? {
                 ...input,
                 availableCapabilities: input.availableCapabilities?.filter((id) =>
@@ -421,9 +423,7 @@ export function createConfiguredSkillSource(
           await verifyInstalledUserSkillResource(installed, input.path);
         }
         return source.readResource(
-          builtinSources.has(
-            source as ReturnType<typeof createBuiltinSkillSources>[number]['source'],
-          )
+          builtinSources.has(source)
             ? {
                 ...input,
                 availableCapabilities: input.availableCapabilities?.filter((id) =>
