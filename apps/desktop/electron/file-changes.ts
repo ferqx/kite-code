@@ -19,7 +19,7 @@ import type {
   NativeFileChangeScope,
   NativeFileTargetPage,
 } from '../src/file-changes-bridge';
-import { editorFileTarget } from './editor';
+import { editorFileTarget, messageFileTarget } from './editor';
 
 type Root = { path: string; device: string; inode: string; rootUri: string; managed?: true };
 type Entry = {
@@ -617,7 +617,7 @@ export class NativeFileChanges {
       this.close(lease.readId);
     }
   }
-  /** A clicked Markdown path names a current project file; it is not a file-change receipt. */
+  /** Resolve a clicked Markdown path under the original message reading scope. */
   async openMessageFile(
     input: {
       messageId: string;
@@ -671,9 +671,15 @@ export class NativeFileChanges {
       let target: string;
       try {
         const current = statSync(root.path, { bigint: true });
-        if (String(current.dev) !== root.device || String(current.ino) !== root.inode)
+        if (
+          realpathSync.native(root.path) !== root.path ||
+          String(current.dev) !== root.device ||
+          String(current.ino) !== root.inode
+        )
           throw new ClientError('workspace_directory_unavailable');
-        target = editorFileTarget(root.path, managed ? basename(input.path) : input.path);
+        target = managed
+          ? editorFileTarget(root.path, basename(input.path))
+          : messageFileTarget(root.path, input.path);
       } catch (cause) {
         if (cause instanceof ClientError) throw cause;
         throw new ClientError('file_editor_target_unavailable');

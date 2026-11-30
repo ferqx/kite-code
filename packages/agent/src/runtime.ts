@@ -784,7 +784,7 @@ export class AgentRuntime {
     }
   >();
   private readonly wakeups = new Set<string>();
-  private readonly pendingSessions = new Set<string>();
+  private readonly pendingSessions = new Map<string, 'ordinary' | 'output-collections'>();
   private startupRecovery?: Promise<void>;
   private readonly dispatchFailures = new Map<string, { code: string; instanceId: string }>();
   private readonly ownerReleaseFailures = new Map<string, { owner: OwnerRef; error: unknown }>();
@@ -5455,6 +5455,28 @@ export class AgentRuntime {
         }
       }
     };
+    const recoverAndQueueArchives = async (target: Target) => {
+      try {
+        await recover(target);
+      } finally {
+        const { sessionId } = target;
+        // A normal input takes over this pump if it arrives during startup observation.
+        if (!this.closing && !waiting.has(sessionId) && !this.pendingSessions.has(sessionId)) {
+          const [archive] = await this.options.store.listAcceptedCommands(
+            sessionId,
+            1,
+            undefined,
+            'output-collections',
+          );
+          if (archive && !this.closing && !this.pendingSessions.has(sessionId)) {
+            this.pendingSessions.set(sessionId, 'output-collections');
+            this.schedule(sessionId);
+            this.watchControls();
+            await this.tasks.get(sessionId);
+          }
+        }
+      }
+    };
     let afterId = '';
     while (!this.closing) {
       const targets = await this.options.store.listStartupRecoveryTargets({
@@ -5464,7 +5486,7 @@ export class AgentRuntime {
         limit: 8,
       });
       if (!targets.length) break;
-      await Promise.allSettled(targets.map(recover));
+      await Promise.allSettled(targets.map(recoverAndQueueArchives));
       afterId = targets.at(-1)!.sessionId;
     }
     while (!this.closing && waiting.size) {
@@ -5473,7 +5495,7 @@ export class AgentRuntime {
       const targets = [...waiting.values()];
       waiting.clear();
       for (let offset = 0; offset < targets.length && !this.closing; offset += 8)
-        await Promise.allSettled(targets.slice(offset, offset + 8).map(recover));
+        await Promise.allSettled(targets.slice(offset, offset + 8).map(recoverAndQueueArchives));
     }
   }
   async reconcileSession(input: Parameters<Store['reconcileSession']>[0]) {
@@ -7180,7 +7202,12 @@ export class AgentRuntime {
             .digest('hex'))
     )
       throw new AgentError('command_conflict');
-    if (!existing && !this.pendingSessions.has(input.sessionId) && this.pendingSessions.size >= 256)
+    if (
+      !existing &&
+      this.pendingSessions.size >= 256 &&
+      this.pendingSessions.get(input.sessionId) !== 'ordinary' &&
+      [...this.pendingSessions.values()].filter((purpose) => purpose === 'ordinary').length >= 256
+    )
       throw new AgentError('runtime_queue_full', 'runtime_queue_full', true);
     if (input.request.kind === 'extension.invoke' && !existing)
       this.extensionHost.validateAction(input.request);
@@ -7263,7 +7290,7 @@ export class AgentRuntime {
       const liveControl = await this.dispatchLiveControl(command);
       if (liveControl) return liveControl;
       this.dispatchFailures.delete(command.sessionId);
-      this.pendingSessions.add(command.sessionId);
+      this.pendingSessions.set(command.sessionId, 'ordinary');
       this.schedule(command.sessionId);
       this.watchControls();
     }
@@ -7701,13 +7728,19 @@ export class AgentRuntime {
       const failed = reads.find((read) => read.status === 'rejected');
       if (failed?.status === 'rejected') throw failed.reason;
     });
-    for (const sessionId of this.pendingSessions) {
+    for (const [sessionId, purpose] of this.pendingSessions) {
       if (this.closing) return;
       if (this.tasks.has(sessionId) || (this.nextDispatchPoll.get(sessionId) ?? 0) > Date.now())
         continue;
       this.nextDispatchPoll.set(sessionId, Date.now() + 250);
       try {
-        const pending = await this.options.store.listAcceptedCommands(sessionId, 1);
+        const pending = await this.options.store.listAcceptedCommands(
+          sessionId,
+          1,
+          undefined,
+          purpose === 'output-collections' ? purpose : undefined,
+        );
+        if (this.pendingSessions.get(sessionId) !== purpose) continue;
         if (pending.length) this.schedule(sessionId);
         else if (!this.extensionHost.hasActiveOperations(sessionId)) {
           // A hot root operation keeps this owner. Peer-accepted commands must
@@ -7766,7 +7799,7 @@ export class AgentRuntime {
       this.extensionHost.hasUnconfirmedCleanup
     );
   }
-  private async releaseOwner(owner: OwnerRef): Promise<boolean> {
+  private async releaseOwner(owner: OwnerRef, outputCollectionsOnly?: true): Promise<boolean> {
     // A terminal ledger cannot prove that hot configuration cleanup has ended.
     // Host retains this owner until its operations and their disposers have settled.
     if (
@@ -7794,7 +7827,7 @@ export class AgentRuntime {
       return false;
     const key = this.ownerReleaseKey(owner);
     try {
-      const released = await this.options.store.releaseSessionOwner(owner);
+      const released = await this.options.store.releaseSessionOwner(owner, outputCollectionsOnly);
       if (released) this.ownerReleaseFailures.delete(key);
       return released;
     } catch (error) {
@@ -7809,28 +7842,49 @@ export class AgentRuntime {
     return JSON.stringify([owner.sessionId, owner.instanceId, owner.generation]);
   }
   private async pump(sessionId: string): Promise<void> {
+    const outputCollectionsOnly =
+      this.pendingSessions.get(sessionId) === 'output-collections' ? true : undefined;
     const session = await this.options.store.getSession(sessionId);
     if (!session) throw new AgentError('session_not_found');
-    const [ordinaryInput] =
-      sessionId === session.rootSessionId
-        ? await this.options.store.listAcceptedCommands(sessionId, 1, undefined, true)
-        : [];
+    let dispatchCommandId: string | undefined;
+    if (sessionId === session.rootSessionId) {
+      const [ordinaryInput] = outputCollectionsOnly
+        ? []
+        : await this.options.store.listAcceptedCommands(sessionId, 1, undefined, true);
+      dispatchCommandId =
+        ordinaryInput?.id ??
+        (
+          await this.options.store.listAcceptedCommands(
+            sessionId,
+            1,
+            undefined,
+            'output-collections',
+          )
+        )[0]?.id;
+      if (outputCollectionsOnly && !dispatchCommandId) return;
+    }
     const owner = await this.options.store.acquireSessionOwner(
       session.rootSessionId,
       this.instanceId,
-      ordinaryInput?.id,
+      dispatchCommandId,
     );
     if (!owner) return;
     try {
-      await this.pumpOwned(sessionId, owner);
+      await this.pumpOwned(sessionId, owner, outputCollectionsOnly);
     } finally {
       // An earlier failed release is retained for the explicit drain boundary. Do not
       // silently retry it in finally and then report the original pump as disposed.
       if (!this.ownerReleaseFailures.has(this.ownerReleaseKey(owner)))
-        await this.releaseOwner(owner).catch((error) => this.stopDispatchPolling(sessionId, error));
+        await this.releaseOwner(owner, outputCollectionsOnly).catch((error) =>
+          this.stopDispatchPolling(sessionId, error),
+        );
     }
   }
-  private async pumpOwned(sessionId: string, owner: OwnerRef): Promise<void> {
+  private async pumpOwned(
+    sessionId: string,
+    owner: OwnerRef,
+    outputCollectionsOnly?: true,
+  ): Promise<void> {
     while (!this.closing) {
       if (this.hasUnconfirmedCleanup()) throw new AgentError('shutdown_cleanup_unconfirmed');
       // Recovery query receipts never become ordinary model work, including accepted unknowns.
@@ -7839,6 +7893,7 @@ export class AgentRuntime {
           sessionId,
           32,
           sessionId === owner.sessionId ? owner : undefined,
+          outputCollectionsOnly ? 'output-collections' : undefined,
         )
       ).filter(
         (command) => command.kind !== 'job.reconcile' && !this.liveControlCommands.has(command.id),
@@ -7914,7 +7969,7 @@ export class AgentRuntime {
         }
         await this.run(command, owner);
       }
-      if (await this.releaseOwner(owner)) return;
+      if (await this.releaseOwner(owner, outputCollectionsOnly)) return;
       if (!commands.length) {
         if (this.extensionHost.hasActiveOperations(owner.sessionId)) return;
         if (
@@ -7937,7 +7992,7 @@ export class AgentRuntime {
           if (dispatch.hasPendingCommands) continue;
           // The newly accepted command may already have been precisely cancelled.
           // A different Session's accepted work keeps its own scheduling/authority.
-          await this.releaseOwner(owner);
+          await this.releaseOwner(owner, outputCollectionsOnly);
           return;
         }
         throw new AgentError('session_recovery_required');
@@ -8067,7 +8122,7 @@ export class AgentRuntime {
         }
         const runnable = await this.options.store.listAcceptedCommands(command.sessionId, 200);
         if (runnable.some((item) => item.id === command.id)) {
-          this.pendingSessions.add(command.sessionId);
+          this.pendingSessions.set(command.sessionId, 'ordinary');
           this.schedule(command.sessionId);
           return;
         }

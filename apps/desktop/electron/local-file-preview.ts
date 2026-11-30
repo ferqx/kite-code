@@ -3,6 +3,7 @@ import { type BigIntStats, constants, statSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { nativeImageDisplaySourceByteLimit } from '../src/native-image-display-bridge';
+import { imageDisplaySignature, imageDisplaySignatureBytes } from './image-display-format';
 
 const localImage = (path: string) => /\.(png|jpe?g|webp|gif)$/i.test(path);
 const sourceBudget = (path: string) =>
@@ -132,7 +133,7 @@ export class LocalFilePreview {
     this.check();
     signal?.throwIfAborted();
     let created = false;
-    let result: { size: number; sourceHash: string } | undefined;
+    let result: { size: number; sourceHash: string; mediaType: string } | undefined;
     try {
       await this.authorize(async (path) => {
         this.check();
@@ -148,12 +149,15 @@ export class LocalFilePreview {
           try {
             const hash = createHash('sha256');
             const buffer = Buffer.alloc(64 * 1024);
+            const header = localImage(path) ? Buffer.alloc(imageDisplaySignatureBytes) : undefined;
             let offset = 0;
             while (true) {
               signal?.throwIfAborted();
               this.check();
               const { bytesRead } = await source.read(buffer, 0, buffer.length, offset);
               if (!bytesRead) break;
+              if (header && offset < header.length)
+                buffer.copy(header, offset, 0, Math.min(bytesRead, header.length - offset));
               offset += bytesRead;
               if (offset > Number(stat.size)) throw Error('local_preview_changed');
               const chunk = buffer.subarray(0, bytesRead);
@@ -171,7 +175,12 @@ export class LocalFilePreview {
               identity(await source.stat({ bigint: true })) !== this.baseline
             )
               throw Error('local_preview_changed');
-            result = { size: offset, sourceHash: hash.digest('hex') };
+            const format = header && imageDisplaySignature(header.subarray(0, offset));
+            result = {
+              size: offset,
+              sourceHash: hash.digest('hex'),
+              mediaType: format ? `image/${format}` : this.mediaType,
+            };
           } finally {
             await destinationFile.close();
           }
@@ -188,7 +197,7 @@ export class LocalFilePreview {
       return {
         name: this.name,
         size: String(result.size),
-        mediaType: this.mediaType,
+        mediaType: result.mediaType,
         sourceHash: result.sourceHash,
       };
     } catch (error) {

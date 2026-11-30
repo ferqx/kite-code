@@ -124,7 +124,10 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   await copy.click();
   assert.equal(
     await app!.evaluate(({ clipboard }) => clipboard.readText()),
-    'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt)',
+    'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt) ' +
+      '[查看项目外图片](<' +
+      join(home, '下载 样本.jpg') +
+      '>)',
   );
   const writeDisclosure = page.getByRole('button', {
     name: /^(展开|收起)已编辑的文件：bundled\.txt$/,
@@ -181,13 +184,34 @@ async function readOriginalFileChanges(page: import('playwright').Page) {
   assert.equal(await page.getByRole('button', { name: '查看文件', exact: true }).count(), 1);
   await page.getByRole('button', { name: '查看缺失文件', exact: true }).click();
   const failure = page.locator('.native-toast-card').filter({
-    hasText: '无法打开文件，请确认文件仍在当前项目中。',
+    hasText: '无法打开文件，请确认文件仍存在且可读取。',
   });
   await failure.waitFor();
   assert.equal(await page.locator('.native-file-preview').count(), 0);
   await failure.getByRole('button', { name: '关闭提示', exact: true }).click();
   assert.equal(await failure.count(), 0);
   console.log('native_driver_stage: missing original message link shows scoped file error');
+  const externalLink = final.getByRole('button', { name: '查看项目外图片', exact: true });
+  const originalLink = await externalLink.elementHandle();
+  assert.ok(originalLink);
+  await externalLink.click();
+  const externalPreview = page.getByRole('region', { name: '预览 下载 样本.jpg', exact: true });
+  await externalPreview.waitFor();
+  const status = externalPreview.locator('.native-file-preview-state');
+  await externalPreview.getByLabel('文件预览加载中').waitFor({ state: 'hidden' });
+  assert.equal(await status.isVisible(), false, (await status.allTextContents()).join(' '));
+  const imageView = app!.windows().find((candidate) => candidate.url().startsWith('kite-preview:'));
+  assert.ok(imageView, 'Expected the native preview page to be open');
+  await imageView.waitForFunction(() => {
+    const image = document.querySelector<HTMLImageElement>('#image-overview');
+    return image?.complete && image.naturalWidth === 12 && image.naturalHeight === 8;
+  });
+  assert.equal(await failure.count(), 0);
+  assert.equal(await final.count(), 1);
+  assert.equal(await originalLink.evaluate((link) => link.isConnected), true);
+  await page.getByRole('button', { name: '关闭标签页：下载 样本.jpg', exact: true }).click();
+  await externalPreview.waitFor({ state: 'hidden' });
+  console.log('native_driver_stage: project-external image decoded after a missing-link error');
   assert.equal(await (await fetch(`${control}/count`)).text(), '4');
   const models = await openSettingsCategory(page, '提供商与模型');
   await models.getByRole('region', { name: '提供商与模型设置', exact: true }).waitFor();

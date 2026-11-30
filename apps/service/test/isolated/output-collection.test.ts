@@ -156,10 +156,10 @@ async function fixture(mode: PermissionMode, fault?: Fault) {
     [
       {
         type: 'tool_call',
-        name: 'shell_execute',
+        name: 'exec_command',
         id: 'produce',
         arguments: JSON.stringify({
-          command: 'await Bun.write(process.env.KITE_OUTPUT_DIR + "/report.txt", "report")',
+          cmd: 'await Bun.write(process.env.KITE_OUTPUT_DIR + "/report.txt", "report")',
         }),
       },
       { ...finish, reason: 'tool_calls' },

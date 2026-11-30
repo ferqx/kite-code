@@ -628,7 +628,7 @@ test('message file failures use the current conversation Toast and retire old fi
       },
     ]);
     await act(async () => finish.shift()!(Error('file_editor_target_unavailable')));
-    expect(toast()?.textContent).toContain('无法打开文件，请确认文件仍在当前项目中。');
+    expect(toast()?.textContent).toContain('无法打开文件，请确认文件仍存在且可读取。');
     expect(f.host.querySelector('.native-file-preview')).toBeNull();
     await act(async () =>
       toast()!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click(),

@@ -218,6 +218,8 @@ Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report �
 
 有限观察与恢复权分离、共用原阻塞条件的理由见[交接修复 Note](../../../../.agents/notes/implemented/bug-fix/2026-10-03-idle-owner-intake-keeps-original-generation.md)。
 
+原 Shell 成功归档使用同一 root owner 和物理锁。已持久的其他未知效果不会从派发队列移除有完整成功 producer 证明的宿主归档。冷开归档的命令选择与释放只对当前 root 的准确待归档工作生效，普通业务准入及原历史恢复保持原有核验。 [归档 owner](../business/output-collection.README.md)
+
 ## 未提交普通 Action 的串行边界
 
 `inspectOwnerDispatch.hasUncommittedAction`在同一原owner短事务内核准确applied `extension.invoke` Command的receipt主Execution、Store/Session/root/generation/root-work、定义和Run身份。原主Action仍planned/dispatching/running时，Runtime每次处理本Session accepted Command前停止普通派发并报告`session_recovery_required`。原Action结果不补写，后续Command保持accepted，反复同instance调度不能跨过；读取与owned关闭继续。已持久terminal outcome_unknown和合法detached connection Job不由此新增条件判断。

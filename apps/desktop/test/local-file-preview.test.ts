@@ -33,6 +33,26 @@ test('local handle reauthorizes reads, materializes only snapshot, and release r
     handle.release();
     await expect(handle.read()).rejects.toThrow('local_preview_released');
   }));
+test('local image snapshots identify the encoded format independently of the file extension', async () =>
+  fixture(async (root) => {
+    const path = join(root, '打印版.jpg');
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQYlWMwaDhCEDGMKgIAdFiLgYhdPEUAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await writeFile(path, png);
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    const snapshot = join(root, 'snapshot');
+    expect(await handle.materialize(snapshot)).toMatchObject({
+      name: '打印版.jpg',
+      mediaType: 'image/png',
+    });
+    expect(await readFile(snapshot)).toEqual(png);
+    expect(await readFile(path)).toEqual(png);
+  }));
 test('scope loss and permission revocation reject before source is delivered', async () =>
   fixture(async (_root, path) => {
     let scope = true,

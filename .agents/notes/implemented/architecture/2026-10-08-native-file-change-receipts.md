@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-2026-11-09 的[操作与工作区分离决定](2026-11-09-native-operation-and-workspace-diffs.md)部分取代本决定的右侧面板用途与共同前后缀预览算法；以下准确回执、历史来源、恢复和编辑器边界仍保持。
+2026-11-09 的[操作与工作区分离决定](2026-11-09-native-operation-and-workspace-diffs.md)部分取代本决定的右侧面板用途与共同前后缀预览算法；以下准确回执、历史来源、恢复和编辑器边界仍保持。2026-11-30 的[正文文件链接决定](2026-11-30-desktop-local-file-links.md)更新普通 Markdown 路径的项目范围，本文的工具回执决定仍适用。
 
 迁入原共同前后缀行差异与 macOS editor leaf，继续使用原 FileChanges/FileDiff、SessionPage 与 RightSidebar。Files 在最后基线核对保存真实 preimage，确认发布内容和 FD inode 后保存中立 version1 预览；Tool 版本2与原 Model content 保持，预览仅进入通用 result.details。65536 UTF-8 byte 展示预算不变成文件 IO、Model 或 Artifact 正文上限。未知发布/捕获状态不发布成功预览，旧 receipt 缺差异明确不可读。
 
@@ -18,7 +18,7 @@ Native Main 沿已读 Message 的唯一 source Execution，核原 Store/Session/
 
 两个侧栏入口切换时关闭原 host 面板，并按用途区分 RightSidebar 组件身份，避免保留旧 Tabs 选择；栏宽只跟随当前右栏总体开关，不在 host 面板关闭时误折叠接续的文件面板。Native 内容拥有 GET，关闭即卸载；旧纯展示内容的保留规则不扩大为隐藏读取。
 
-消息中的普通 Markdown 文件路径继续迁入原 MessageContent 回调，经当前已读 Message、独立 viewSelection/history epoch 和登记 Workspace 绑定，允许有限 UTF-8 路径与封闭编辑器枚举；Main 不接受 renderer 的根或应用名，复核项目内普通目标、保护目录、源 Workspace 和派发前 frame。这只命名当前文件，不形成工具成功或历史贡献证明。真实 Files read/write/edit 的消息行另沿准确原 Execution/结果资格取得观察 ID，完整历史不依赖 View 近200项；双消费者扫描同一完整原结果保持观察 ID，实际 scope/root/结果/来源变化才替换。正文 slot 只改变同一预览或已验证全文的展示，原 EOF/身份/字节/关闭门禁保持。
+消息中的普通 Markdown 文件路径继续迁入原 MessageContent 回调，经当前已读 Message、独立 viewSelection/history epoch 和登记 Workspace 绑定，允许有限 UTF-8 路径与封闭编辑器枚举；Main 不接受 renderer 的根或应用名，复核普通目标、保护目录、源 Workspace 和派发前 frame。这只命名当前文件，不形成工具成功或历史贡献证明。真实 Files read/write/edit 的消息行另沿准确原 Execution/结果资格取得观察 ID，完整历史不依赖 View 近200项；双消费者扫描同一完整原结果保持观察 ID，实际 scope/root/结果/来源变化才替换。正文 slot 只改变同一预览或已验证全文的展示，原 EOF/身份/字节/关闭门禁保持。
 
 原常规卡显示准确作用域配置默认，不复用临时会话选择或活动 Model 快照；消息切换和设置关闭只释放各自 GET。新对话准备页沿已有用户配置读取，所选主会话沿当前项目配置读取；没有增加私有存储或恢复格式。
 

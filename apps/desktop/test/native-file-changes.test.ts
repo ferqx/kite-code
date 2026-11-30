@@ -519,7 +519,7 @@ test.skipIf(process.platform !== 'darwin')(
   },
 );
 
-test('message file paths use the current registered project and original reading scope; old tool receipts remain linked after both consumers scan', async () => {
+test('message paths can open local files outside the project under the original reading scope; tool receipts retain their range', async () => {
   const f = fixture(),
     opened: string[] = [];
   const perform = async (editor: string, path: string, line?: number) => {
@@ -564,21 +564,44 @@ test('message file paths use the current registered project and original reading
     for (const invalid of [
       { ...input, messageId: 'unobserved' },
       { ...input, historyEpoch: 1 },
-      { ...input, path: '../outside' },
+      { ...input, path: '../missing.txt' },
       { ...input, path: 'protected/file' },
     ])
       await expect(f.manager.openMessageFile(invalid, perform)).rejects.toThrow();
     const outside = join(f.root, 'outside');
     mkdirSync(outside);
-    const outsideFile = join(outside, 'file.txt');
+    const outsideFile = join(outside, '精修 终稿.png');
     writeFileSync(outsideFile, 'outside');
-    const linkedPath = process.platform === 'win32' ? 'outside-link/file.txt' : 'outside-link';
+    const linkedPath = process.platform === 'win32' ? 'outside-link/精修 终稿.png' : 'outside-link';
+    for (const path of [outsideFile, '../outside/精修 终稿.png']) {
+      await f.manager.openMessageFile({ ...input, path, line: undefined }, perform);
+      expect(opened.at(-1)).toBe(`zed:${outsideFile}`);
+    }
+    await expect(
+      f.manager.openMessageFile({ ...input, path: outside }, perform),
+    ).rejects.toMatchObject({ code: 'file_editor_target_unavailable' });
+    expect(() => editorFileTarget(f.workspace, outsideFile)).toThrow();
     if (process.platform === 'win32') directoryLink(outside, join(f.workspace, 'outside-link'));
     else symlinkSync(outsideFile, join(f.workspace, 'outside-link'));
     expect(realpathSync(join(f.workspace, linkedPath))).toBe(outsideFile);
-    await expect(
-      f.manager.openMessageFile({ ...input, path: linkedPath }, perform),
-    ).rejects.toMatchObject({ code: 'file_editor_target_unavailable' });
+    await f.manager.openMessageFile({ ...input, path: linkedPath, line: undefined }, perform);
+    expect(opened.at(-1)).toBe(`zed:${outsideFile}`);
+    const protectedDir = join(f.workspace, 'protected');
+    const protectedFile = join(protectedDir, 'private.txt');
+    mkdirSync(protectedDir);
+    writeFileSync(protectedFile, 'private');
+    const protectedAlias =
+      process.platform === 'win32'
+        ? '../outside/private-link/private.txt'
+        : '../outside/private-link';
+    const alias = join(outside, 'private-link');
+    if (process.platform === 'win32') directoryLink(protectedDir, alias);
+    else symlinkSync(protectedFile, alias);
+    for (const path of [protectedFile, protectedAlias]) {
+      await expect(f.manager.openMessageFile({ ...input, path }, perform)).rejects.toMatchObject({
+        code: 'file_editor_target_unavailable',
+      });
+    }
     message.originMessage = {
       storeId: 'store',
       sessionId: 'other',
@@ -602,7 +625,7 @@ test('message file paths use the current registered project and original reading
     await expect(f.manager.openMessageFile(input, perform)).rejects.toMatchObject({
       code: 'native_selection_changed',
     });
-    expect(opened).toHaveLength(3);
+    expect(opened).toHaveLength(6);
   } finally {
     f.close();
   }

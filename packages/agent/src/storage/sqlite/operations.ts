@@ -171,14 +171,18 @@ import {
   settleMutation,
 } from './mutation-operations';
 import {
-  outputCollectionCommandEffect,
   outputCollectionOperation,
   outputCollectionWorkSequence,
   registerOutputCollectionAtTerminal,
   registerTextOutputAtTerminal,
 } from './output-collection';
 import { OutputFileIndex, outputChangeRunId } from './output-file-index';
-import { hasUnknownOwnerEffects, ordinaryOwnerInput } from './owner-dispatch';
+import {
+  hasUnknownOwnerEffects,
+  listPendingOutputCollectionCommands,
+  ordinaryOwnerInput,
+  outputCollectionCandidate,
+} from './owner-dispatch';
 import { getPendingInputQueue, mutatePendingInputQueue } from './pending-input-queue';
 import { callPermissionGrant, verifyPermissionGrantDispatch } from './permission-grants';
 import { drizzle } from './queries';
@@ -1613,8 +1617,15 @@ export class SqliteOperations {
            ), queued AS (
              SELECT DISTINCT c.session_id FROM command c WHERE c.status='accepted'
                AND c.subject_id=? AND ${ordinaryOwnerInput}
+           ), archives AS (
+             SELECT DISTINCT child.root_id AS session_id FROM command c
+             JOIN session child ON child.id=c.session_id
+             WHERE c.status='accepted' AND c.cancelled=0 AND c.cancel_requested_at IS NULL
+               AND c.origin_store_id=? AND c.subject_id=? AND child.delete_requested=0
+               AND ${outputCollectionCandidate}
            ), targets AS (
              SELECT session_id FROM recoverable UNION SELECT session_id FROM queued
+             UNION SELECT session_id FROM archives
            )
            SELECT s.id,s.owner_generation,
              (SELECT min(run_id) FROM recoverable WHERE session_id=s.id HAVING count(DISTINCT run_id)=1) AS run_id
@@ -1624,6 +1635,8 @@ export class SqliteOperations {
              AND c.subject_id=? AND c.origin_store_id=? AND ${publishedSessionCreation}
            ORDER BY s.id LIMIT ?`,
           expectedStoreId,
+          expectedStoreId,
+          subjectId,
           expectedStoreId,
           subjectId,
           afterId,
@@ -1803,10 +1816,14 @@ export class SqliteOperations {
           if (owner.sessionId !== sessionId) throw new AgentError('owner_changed');
           this.owner(owner, sessionId);
         }
-        const ordinaryOnly =
-          args[3] === true ||
-          (owner && hasUnknownOwnerEffects(this, owner.sessionId, this.metadata().storeId));
-        const pendingFilter = ordinaryOnly ? ordinaryOwnerInput : runnableCommandPredicate('c');
+        if (args[3] === 'output-collections')
+          return listPendingOutputCollectionCommands(this, sessionId, maximum).map((row) =>
+            this.command(row),
+          );
+        const restricted =
+          !!owner && hasUnknownOwnerEffects(this, owner.sessionId, this.metadata().storeId);
+        const pendingFilter =
+          args[3] === true || restricted ? ordinaryOwnerInput : runnableCommandPredicate('c');
         const accepted = this.rows(
           `SELECT c.* FROM command c WHERE c.session_id=? AND c.status='accepted'
             AND c.kind NOT IN('job.reconcile','run.resume') AND ${pendingFilter}
@@ -1814,24 +1831,15 @@ export class SqliteOperations {
           sessionId,
           maximum,
         );
-        if (owner && !ordinaryOnly && accepted.length < maximum) {
-          // Owner recovery can register child-local commands. Do not leave the
-          // root lock held forever while only the root's ordinary queue is read.
-          let after = '';
-          for (;;) {
-            const page = this.rows(
-              "SELECT c.* FROM command c JOIN session s ON s.id=c.session_id WHERE s.root_id=? AND s.id<>? AND c.id>? AND c.status='accepted' AND c.kind='extension.invoke' ORDER BY c.id LIMIT 256",
+        if (owner && args[3] !== true && accepted.length < maximum) {
+          accepted.push(
+            ...listPendingOutputCollectionCommands(
+              this,
               sessionId,
-              sessionId,
-              after,
-            );
-            for (const command of page) {
-              if (outputCollectionCommandEffect(this, command)) accepted.push(command);
-              if (accepted.length === maximum) break;
-            }
-            if (accepted.length === maximum || page.length < 256) break;
-            after = String(page.at(-1)!.id);
-          }
+              maximum - accepted.length,
+              !restricted,
+            ),
+          );
         }
         return accepted.map((row) => this.command(row));
       }

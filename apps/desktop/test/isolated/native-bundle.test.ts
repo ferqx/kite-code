@@ -41,6 +41,14 @@ test.skipIf(process.platform !== 'darwin')(
       workspace = join(home, 'workspace');
     mkdirSync(workspace);
     mkdirSync(join(workspace, 'missing-tool-target.txt'));
+    const externalImage = join(home, '下载 样本.jpg');
+    writeFileSync(
+      externalImage,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQYlWMwaDhCEDGMKgIAdFiLgYhdPEUAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    );
     let provider: ReturnType<typeof Bun.serve> | undefined,
       driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     let requests = 0;
@@ -276,7 +284,10 @@ test.skipIf(process.platform !== 'darwin')(
                       }
                     : {
                         content:
-                          'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt)',
+                          'bundled complete\n\n[查看文件](bundled.txt) [查看缺失文件](missing.txt) ' +
+                          '[查看项目外图片](<' +
+                          externalImage +
+                          '>)',
                       },
               null,
             ) +

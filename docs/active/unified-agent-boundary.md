@@ -171,6 +171,8 @@ Store 在原条数与完整 frame 字节上限内投递，容量不足时调用�
 
 正常空闲交接使用原 owner 的有限 dispatch 观察，核 Store、instance/generation、准确 Session 并与 acquire/release 共用组阻塞条件。旧空列表与释放之间新接受的本 Session 工作，没有未结算执行时沿同一 generation 继续；已取消工作有限释放后退出，其他 Session 保持原调度。真实 unknown/cold active 不借 accepted 新命令解除，观察不取得 owner 或恢复权。[Store owner](../../packages/agent/src/storage/README.md)与[确定性交接测试](../../packages/agent/test/isolated/execution/owner-handoff.test.ts)负责准确范围。
 
+Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和当前归档 attempt 进入派发。其他操作的终态未知不妨碍该文件归档，原未知事实和普通派发门禁保持。桌面冷开仅调度该范围内的待归档工作，继续核 Store、主体、物理 owner、取消及权限。 [归档 owner](../../packages/agent/src/business/output-collection.README.md)
+
 扩展业务人答与工具许可分别接纳。question/plan_review 的请求前 `informationPermission` 保持原文，答后使用当前权限和当前 controlReads 核接纳；只有当前控制 CAS 冲突有限重读同一已存答案，不重建卡、调用模型或固定等待。计划批准不选择工具模式，三模式均人答。工具 owner 另可在 planned、资源前沿原 approval once 发起单次执行确认；准确当前调用与事前封闭步骤可消费原证明，仍独立核硬条件、取消、来源、实际父链和 SQL 唯一消费。未支持的独立权限挑战直接失败，不以第二卡或 checker 等待补足。负责实现与边界见[权限](../../packages/agent/src/permissions/README.md)、[Interaction](../../packages/agent/src/storage/sqlite/interactions/README.md)及[Planning](../../packages/agent/src/business/planning/README.md)。
 
 根与 child 使用同一个 Loop 与执行器，根执行组拥有一个 OS owner/generation；child 配置只能选择固定宿主绑定及父允许的工具。每 Run 的定义与来源封存，后台 operation 保留该绑定 lease 直到真实监督终止。Skills/MCP 内容不授予权限；默认 MCP 连接须在普通持久派发之后，不能在配置解析时提前启动。
@@ -304,6 +306,8 @@ Native 的已保存 Job 读取只从当前实际 kind=job 详情进入；Main �
 公共 `getView` 的 Run/Execution 显示投影使用同 Session 最近200个身份与全部未结束／原unknown身份的并集，去重并保原顺序；不以 lifetime前200项隐藏当前工作。它仍是有限历史与当前事实的投影，不充当完整历史目录，读取不会推进业务或恢复authority。完整Message与输出继续分别分页，当前类型和执行权没有新owner。负责合同与实际长会话证据见[Store owner](../../packages/agent/src/storage/README.md#当前会话视图)。
 
 [Native Desktop](../../apps/desktop/README.md)的 Electron Main 持有预选 Profile、配套 Service、公共 Native Client 与原意图。配套 Service 使用当前 Electron 的 Node 模式，开发和制品的运行时选择沿[Desktop owner](../../apps/desktop/README.md)核对。renderer 只有封闭有限 IPC。原 window/webContents/mainFrame/actual document、generation、CSP/sandbox 与请求预算本地核实。Main 只向同一个已完成真实准入的 paired Client 交接一次初次许可；消费、detach、网络释放或关闭撤销该许可，缓存 serverInfo 不替代后续身份核验。main 的 Model input/output GET 共用最多一个当前 body lease，通过不超过 64KiB IPC chunks 传同一公共 snapshot；renderer 使用公共 Client verifier 核完整结果。视图 detach、refresh 或读取取消不提交业务 cancel，不关闭所属 Service。私有草稿与未知创建 intent 在明确选定的 profile 下保存，发布前核原 Store/CAS/路径，冷重开只查询原创建回执，不第二 POST；损坏和硬链接保留原字节并拒绝。完整目录穷尽固定 upper，超过 200 项仍核每页身份。完整历史同样固定原 Store/Session/selection 与顺序上界，累计数量和字节不构成截断门槛；单 IPC 预算不足时缩小同一 cursor 页面。切换取消所属 GET，迟到页不发布；读取失败保留已有历史并撤销写操作资格。SSE reset 先保存原 Store 全局目录基线，再重读 view/history；startAfter 只定扫描起点，onReady 确认连接，二者都不推进 ACK。模式/trust 与授权目录清除已用真实窗口键盘、丢响应原查询和实际 CAS 核对；旧入口切换、其余完整管理、安装与平台资格仍按证据判断。
+
+Native 正文里的本机文件链接由用户点击后交给 Main。Main 使用当前会话、原消息／Run 和可信 frame 准入，解析项目内外的可读普通文件，复核规范路径上的私有保护根。只读预览经过会话与文件身份绑定，代码文件使用固定编辑器入口。该能力限于桌面交互，Service 的工具授权、文件变更回执和产物记录沿原契约。 [桌面路径入口](../../apps/desktop/README.md#原消息文件路径与常规摘要)
 
 Native 本地草稿可在同一根会话的 View 刷新期间使用 Main 已确认的 Store、选择和观察代次读取或按原修订保存。观察重置、换代或换会话会撤销上一份范围。观察到当前会话删除时，正文草稿的原会话关联立即失效，迟到的 View 不恢复关联；私有原草稿保留。输出附件仍按当前 View 核业务来源。冷重开只查原输入回执，Main 已提交的精确清空凭据用于移除 Renderer 中未改动的原草稿。该读取和保存路径不授予重新发送或其他业务操作的权限。 [Native 草稿边界](../../apps/desktop/README.md#native-普通问题与页面草稿)
 

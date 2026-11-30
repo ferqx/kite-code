@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
-import { realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DesktopEditor } from '../src/file-changes-bridge';
 import type { NativeProcessOwner } from './native-processes';
 
-export function editorFileTarget(workspace: string, supplied: string): string {
+function checkFilePath(supplied: string) {
   if (
     !supplied ||
     Buffer.byteLength(supplied, 'utf8') > 8192 ||
@@ -15,6 +15,21 @@ export function editorFileTarget(workspace: string, supplied: string): string {
     })
   )
     throw new Error('文件目标无效。');
+}
+
+function regularFileTarget(path: string): string {
+  try {
+    const target = realpathSync.native(path);
+    if (statSync(target).isFile()) return target;
+  } catch {
+    throw new Error('文件不存在或已不可用。');
+  }
+  throw new Error('文件目标不是普通文件。');
+}
+
+/** Paths from tool receipts are still checked against the producing project's root. */
+export function editorFileTarget(workspace: string, supplied: string): string {
+  checkFilePath(supplied);
   let root: string;
   try {
     root = realpathSync.native(workspace);
@@ -24,22 +39,23 @@ export function editorFileTarget(workspace: string, supplied: string): string {
   if (root !== workspace) throw new Error('项目路径发生变化，请重新连接。');
   if (supplied.split(process.platform === 'win32' ? /[/\\]/ : '/').includes('..'))
     throw new Error('文件目标不能包含上级目录。');
-  const unresolved = isAbsolute(supplied) ? supplied : resolve(root, supplied);
-  let target: string;
-  try {
-    target = realpathSync.native(unresolved);
-  } catch {
-    throw new Error('文件不存在或已不可用。');
-  }
+  const target = regularFileTarget(isAbsolute(supplied) ? supplied : resolve(root, supplied));
   const fromRoot = relative(root, target);
-  let file = false;
-  try {
-    file = statSync(target).isFile();
-  } catch {
-    file = false;
-  }
-  if (!file || fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot))
+  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot))
     throw new Error('只能打开当前项目内的普通文件。');
+  return target;
+}
+
+/** A clicked Markdown link may name a local file outside the project. */
+export function messageFileTarget(workspace: string, supplied: string): string {
+  checkFilePath(supplied);
+  if (
+    process.platform === 'win32' &&
+    (/^[/\\]{2}/.test(supplied) || supplied.replace(/^[a-z]:[/\\]/i, '').includes(':'))
+  )
+    throw new Error('文件目标须为本地普通文件路径。');
+  const target = regularFileTarget(resolve(workspace, supplied));
+  accessSync(target, constants.R_OK);
   return target;
 }
 

@@ -36,6 +36,8 @@ async function fixture(
     denyCollector?: boolean;
     denyAfterAttempt?: number;
     child?: boolean;
+    unknownBrowser?: boolean;
+    leaveArchivePending?: boolean;
   },
   producer: 'bash' | 'bun' = 'bash',
 ) {
@@ -45,6 +47,7 @@ async function fixture(
   const store = await openSqliteStore(profile);
   let runtime!: AgentRuntime;
   let starts = 0;
+  let browserStarts = 0;
   const roots: string[] = [];
   const handles = new WeakMap<JobHandle, Promise<number>>();
   const job: JobDefinition = {
@@ -97,16 +100,22 @@ async function fixture(
     ...(typeof command === 'string' ? [command] : command).map((text, index) => [
       {
         type: 'tool_call' as const,
-        name: 'shell_execute',
+        name: 'exec_command',
         id: typeof command === 'string' ? 'generate' : `generate-${index}`,
-        arguments: JSON.stringify({ command: text }),
+        arguments: JSON.stringify({ cmd: text }),
       },
       { ...finish, reason: 'tool_calls' as const },
     ]),
     [{ type: 'text_delta', text: 'Done' }, finish],
   ];
+  const openBrowser: ModelEvent[] = [
+    { type: 'tool_call', name: 'fixture.browser', id: 'browser', arguments: '{}' },
+    { ...finish, reason: 'tool_calls' },
+  ];
+  if (fault?.unknownBrowser && !fault.child) responses.unshift(openBrowser);
   const model = createFixedModel([...responses, ...responses]);
   const parentModel = createFixedModel([
+    ...(fault?.unknownBrowser ? [openBrowser] : []),
     [
       { type: 'tool_call', id: 'delegate', name: 'fixture.delegate', arguments: '{}' },
       { ...finish, reason: 'tool_calls' },
@@ -138,6 +147,68 @@ async function fixture(
       },
     ],
   };
+  const browser: Extension = {
+    id: 'fixture.browser',
+    version: '1',
+    apiMajor: 1,
+    tools: [
+      {
+        id: 'fixture.browser',
+        version: '1',
+        description: 'Fixture browser with an indeterminate external effect',
+        inputSchema: { type: 'object' },
+        async execute(_input, context) {
+          const ref = await context.operations.ensure({
+            key: 'browser',
+            cancellation: 'detached',
+            request: {
+              kind: 'job',
+              definitionId: 'browser.session',
+              definitionVersion: '1',
+              input: {},
+            },
+          });
+          await context.operations.wait(ref, { signal: context.signal, timeoutMs: 5000 });
+          return { outcome: 'succeeded', content: 'Browser operation recorded' };
+        },
+      },
+    ],
+    jobs: [
+      {
+        id: 'browser.session',
+        version: '1',
+        description: 'Fixture browser operation',
+        inputSchema: { type: 'object' },
+        async start() {
+          browserStarts++;
+          return { reference: {} };
+        },
+        async *observe() {
+          yield {
+            type: 'terminal',
+            supervision: 'ended',
+            result: {
+              outcome: 'outcome_unknown',
+              content: 'Browser result could not be confirmed',
+            },
+          };
+        },
+        async cancel() {
+          return { status: 'already_finished' };
+        },
+        async dispose() {},
+      },
+    ],
+  };
+  if (fault?.leaveArchivePending) {
+    const list = store.listAcceptedCommands.bind(store);
+    store.listAcceptedCommands = async (...args) => {
+      const accepted = await list(...args);
+      if (args[2] && accepted.some((command) => command.id.startsWith('output-collect-')))
+        throw new Error('fixture_stop_before_archive_dispatch');
+      return accepted;
+    };
+  }
   const artifacts = createArtifactStore({ store, profile });
   let publications = 0;
   const collector = withOutputCollection(
@@ -210,6 +281,7 @@ async function fixture(
       createShellExtension({ job }),
       { ...collector, actions },
       ...(fault?.child ? [delegation] : []),
+      ...(fault?.unknownBrowser ? [browser] : []),
     ],
     permissions: {
       async authorize(request) {
@@ -247,6 +319,9 @@ async function fixture(
     parentModel,
     get starts() {
       return starts;
+    },
+    get browserStarts() {
+      return browserStarts;
     },
     async run(commandId = 'work') {
       const input = {
@@ -323,6 +398,152 @@ test('real Shell delivers two immutable files without another model call and cle
     await f.close();
   }
 }, 20000);
+for (const child of [false, true])
+  test(`a prior unknown browser leaves successful ${child ? 'child' : 'root'} Shell output eligible`, async () => {
+    const f = await fixture('printf finished > "$KITE_OUTPUT_DIR/report.txt"', {
+      unknownBrowser: true,
+      child,
+    });
+    try {
+      await f.run();
+      const run = (await f.runtime.waitForCommand('work', { timeoutMs: 5000 })).receipt as {
+        runId: string;
+      };
+      const browser = (await f.store.listExecutions('s')).find(
+        (e) => e.definitionId === 'browser.session',
+      )!;
+      expect(browser.status).toBe('outcome_unknown');
+      const source = child
+        ? (await f.store.listExecutions('s')).find((e) => e.childSessionId)?.childSessionId
+        : 's';
+      expect(source).toBeTruthy();
+      const scope = { ...f.base, sessionId: source! };
+      const deadline = Date.now() + 5000;
+      let page = await f.runtime.queryOutputFiles(scope);
+      while (!page.items.length && Date.now() < deadline) {
+        await Bun.sleep(10);
+        page = await f.runtime.queryOutputFiles(scope);
+      }
+      expect(page.items.map((file) => file.name)).toEqual(['report.txt']);
+      const output = await f.runtime.resolveOutputFile({ ...scope, target: page.items[0]! });
+      expect(output.sourceRunId).toBe(
+        child ? (await f.store.getView(source!)).runs[0]!.id : run.runId,
+      );
+      const read = await f.runtime.readArtifact({
+        ...scope,
+        refId: output.reference.id,
+        scope: output.reference.scope,
+      });
+      expect(Buffer.from(read.content).toString()).toBe('finished');
+      expect(await f.store.getExecution(browser.id)).toEqual(browser);
+      expect(f.starts).toBe(1);
+      expect(f.browserStarts).toBe(1);
+      expect(
+        (await f.store.listExecutions(source!)).filter(
+          (e) => e.definitionId === 'builtin.files/collect',
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  }, 20000);
+
+for (const unknownBrowser of [true, false])
+  test(`cold Desktop drains a saved archive without dispatching another accepted Action (unknown browser=${unknownBrowser})`, async () => {
+    const f = await fixture('printf durable > "$KITE_OUTPUT_DIR/report.txt"', {
+      unknownBrowser,
+      leaveArchivePending: true,
+    });
+    let cold: AgentRuntime | undefined;
+    try {
+      await f.run();
+      const receipt = (await f.runtime.waitForCommand('work', { timeoutMs: 5000 })).receipt as {
+        runId: string;
+      };
+      const browser = (await f.store.listExecutions('s')).find(
+        (e) => e.definitionId === 'browser.session',
+      );
+      expect(browser?.status).toBe(unknownBrowser ? 'outcome_unknown' : undefined);
+      const [pending] = await f.store.listAcceptedCommands(
+        's',
+        20,
+        undefined,
+        'output-collections',
+      );
+      expect(pending?.status).toBe('accepted');
+      expect((await f.page()).items).toEqual([]);
+      await f.store.acceptCommand({
+        ...f.base,
+        // Resembling a collector ID is insufficient. This is an ordinary caller Action.
+        commandId: 'output-collect-unrelated',
+        request: {
+          kind: 'extension.invoke',
+          extensionId: 'fixture',
+          actionId: 'unrelated',
+          definitionVersion: '1',
+          input: {},
+        },
+      });
+      await f.runtime.close();
+      const store = await openSqliteStore(f.profile);
+      const model = createFixedModel([]);
+      cold = createRuntime({
+        store,
+        model,
+        modelId: 'fixed',
+        artifacts: createArtifactStore({ store, profile: f.profile }),
+        extensions: [
+          withOutputCollection({ id: 'builtin.files', version: '1', apiMajor: 1 }, () => cold!),
+        ],
+        permissions: {
+          async authorize() {
+            return { allowed: true, revision: 'fixture' };
+          },
+        },
+      });
+      if (unknownBrowser) {
+        const refused = await store
+          .acquireSessionOwner('s', 'forged', 'output-collect-unrelated')
+          .then(
+            () => null,
+            (error: { code?: string }) => error.code,
+          );
+        expect(refused).toBe('recovery_required');
+      }
+      cold.startDesktopRecovery(f.base.subjectId);
+      const deadline = Date.now() + 5000;
+      const scope = { ...f.base, runId: receipt.runId };
+      let page = await cold.queryOutputFiles(scope);
+      while (page.collections[0]?.state !== 'ready' && Date.now() < deadline) {
+        await Bun.sleep(10);
+        page = await cold.queryOutputFiles(scope);
+      }
+      expect(page.items.map((file) => file.name)).toEqual(['report.txt']);
+      expect((await cold.queryOutputFiles(f.base)).items.map((file) => file.fileId)).toEqual(
+        page.items.map((file) => file.fileId),
+      );
+      const output = await cold.resolveOutputFile({ ...f.base, target: page.items[0]! });
+      const read = await cold.readArtifact({
+        ...f.base,
+        refId: output.reference.id,
+        scope: output.reference.scope,
+      });
+      expect(Buffer.from(read.content).toString()).toBe('durable');
+      if (browser) expect(await store.getExecution(browser.id)).toEqual(browser);
+      while (cold.getLifecycleState().reasons.includes('dispatch') && Date.now() < deadline)
+        await Bun.sleep(10);
+      expect(cold.getLifecycleState().reasons).not.toContain('dispatch');
+      expect((await store.getCommand('output-collect-unrelated'))?.status).toBe('accepted');
+      expect((await store.getCommand(pending!.id))?.status).toBe('applied');
+      expect(model.requests).toEqual([]);
+      expect(f.starts).toBe(1);
+      expect(f.browserStarts).toBe(Number(unknownBrowser));
+    } finally {
+      await cold?.close();
+      await f.close();
+    }
+  }, 20000);
+
 test('background pagination advances through hidden real output collectors', async () => {
   const f = await fixture(
     "await Bun.write(process.env.KITE_OUTPUT_DIR + '/report.txt', 'delivered')",

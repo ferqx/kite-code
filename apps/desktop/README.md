@@ -385,7 +385,7 @@ Desktop renderer的普通图标沿共享`--ui-icon-size:14px`，原16px的设置
 
 Office、Microsoft 365 和 PDF 的文件图标由 UI 的[文件格式映射](../../packages/ui/src/desktop/output-file-format.ts)统一选择。待发送、发送占位和历史消息共用同一文件卡。2026-11-24 在 Windows x64／Chrome 158 使用[附件浏览器夹具](test/image-previews-browser-runner.fixture.ts)的 `--office-attachments` 验证 15 种图标，覆盖 1280／390px 深浅主题下的添加、移除、投递占位、保存接管、横向浏览、切回、重开和失败。另通过正文文件引用与轮次产物浏览器回归。验证使用隔离的桌面渲染组件和受控回执。该夹具旧的 `--attachments` 图片场景缺少当前原生预览桥接，等待读取图片超时。
 
-正文可以引用 Shell 交付回执提供的本机绝对路径。共享 Markdown 识别盘符路径和以斜杠开头的本机路径，保留模型给出的标签。Windows 的准确盘符路径由 `messageFile.open` 识别，再校验原会话、工作区、实际文件与当前读取权限。链接使用实际保存位置，能在输出归档前打开。文件卡读取固定快照，提供预览和另存。普通网页与明确的绝对文件链接有下划线，历史虚拟路径保留为文字。 [交付回执](../../packages/agent/src/tools/documents/README.md#成品路径与交付) · [浏览器回归](test/markdown-content-browser-runner.fixture.ts) · [桌面入口回归](test/native-file-changes.test.ts)
+正文可以引用 Shell 交付回执提供的本机绝对路径。共享 Markdown 识别盘符路径和以斜杠开头的本机路径，保留模型给出的标签。Windows 的准确盘符路径由 `messageFile.open` 识别，再校验原会话、工作区、实际文件与当前读取权限。链接使用实际保存位置，指向项目外可读文件时也能在输出归档前打开。文件卡读取固定快照，提供预览和另存。普通网页与明确的绝对文件链接有下划线，历史虚拟路径保留为文字。 [交付回执](../../packages/agent/src/tools/documents/README.md#成品路径与交付) · [浏览器回归](test/markdown-content-browser-runner.fixture.ts) · [桌面入口回归](test/native-file-changes.test.ts)
 
 同会话收尾刷新期间，正文链接和预览复核沿用已验证的消息读取身份。预览仍绑定原选择和历史代际，按原消息和实际磁盘文件校验每次读取。连接重置、切换会话、工作区失效和实际文件变更继续使旧句柄失效。 [收尾刷新回归](test/native-caller.test.ts)
 
@@ -1132,13 +1132,15 @@ Windows 本机使用生产组件和受控读取验证：Electron 44.3.0 的短�
 
 ## 原消息文件路径与常规摘要
 
-Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，然后在原来源、工作区、普通文件和 frame 校验通过后，直接把文件作为参数交给注册的 `Code.exe`。使用 `--reuse-window` 复用最近使用的窗口，带行号时传 `--goto`。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](test/native-file-changes.test.ts)覆盖可选行号校验、编辑器参数、放行前 frame 复核和原工作区限制。[浏览器夹具](test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。编辑器参数见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_core-cli-options)。
+Markdown 文件引用复用 `messageFile.open`，可选正整数行号独立于路径传递。Windows Main 通过系统关联查找 VS Code，然后在原来源、工作区、普通文件和 frame 校验通过后，直接把文件作为参数交给注册的 `Code.exe`。使用 `--reuse-window` 复用最近使用的窗口，带行号时传 `--goto`。macOS 的 VS Code 行号定位使用固定 `vscode://file` 入口，其余编辑器继续打开文件。[文件回归](test/native-file-changes.test.ts)覆盖可选行号校验、编辑器参数、放行前 frame 复核，以及正文链接和工具回执各自的路径校验。[浏览器夹具](test/markdown-content-browser-runner.fixture.ts)覆盖流式闭合、深浅主题、窄列换行、悬停／焦点提示、激活和缓存返回。编辑器参数见 [VS Code 文档](https://code.visualstudio.com/docs/configure/command-line#_core-cli-options)。
+
+2026-11-30，macOS arm64／Electron 44.3 的[源码外候选窗口](test/isolated/native-bundle.test.ts)在首次运行和冷开后均先点击缺失文件，关闭 Toast，再点击项目外带中文及空格的图片链接。实际预览视图完成解码，文件名为 `.jpg` 的 PNG 保持原显示名称。原消息节点继续保留，关闭标签后预览退出，两次读取均未增加模型请求。路径夹具另核项目内外绝对及相对路径、符号链接、私有目录拒绝和失效会话。同一套件之后的独立启动诊断步骤等待「保存诊断」超时，整套用例未通过。
 
 Windows x64／Chrome 157 运行 `bun apps/desktop/test/markdown-content-browser-runner.fixture.ts --file-references-only`，在 390／1280px 深浅主题核对完整引用、蓝色下划线、长路径换行、正文自然左对齐、反引号闭合前后的流式展示、暂停读取、会话往返、键盘和鼠标各自触发。2026-11-13 另用 Electron 44.3.0 当前源码开发构建、独立 Profile 和真实配套 Service，在 Windows x64 已打开的 VS Code 1.146.0 窗口复验。先点 `host.ts`，核对打开的标签与完整路径。回到 Kite 点 `collaboration-observation.test.ts:94`，同一 VS Code 窗口保留两个标签，前台文件切到测试文件，编辑器显示光标在第 94 行，状态栏报告行 94、列 1。证据范围为本机开发构建和单个已有 VS Code 窗口。
 
 2026-11-16，Windows x64／Bun 1.4.4，在 `2544a74e0` 上应用本次修改，以 Chrome 157 重跑上述夹具。390／1280px 核对反引号闭合后保留完整行内路径、显式链接的悬停提示、鼠标和键盘打开、读取暂停及会话往返。夹具记录打开回调，本轮未复验外部编辑器启动。
 
-原 [MessageContent](../../packages/ui/src/desktop/MessageContent.tsx)沿 `ModelOutputMessage.renderText` 展示同一条预览或已验证全文；普通正文自动读取并沿用原来源、哈希及读取暂停门禁。HTTP(S)仍需显式打开，图片不请求，HTML、锚点和 scheme 不产生文件操作；相对路径沿原 decodeURIComponent。子详情和未知格式不提供文件回调。消息文件点击传已读 Message ID、viewSelection/history epoch、最多8192 UTF-8 bytes 的路径及封闭 editor 枚举；[Main](electron/file-changes.ts)核当前登记项目、原 Message 来源、物理根和普通目标／保护目录，派发前核当前 frame。一般 Markdown 路径表达当前项目文件，不证明文件贡献；有原 Run 时核其准确身份和出处，无 Run 的原用户消息仍沿已观察 Message、当前准入的源 View 同 Workspace 和物理目标核对。恢复后的旧出处不因 Store 不同被拒绝，也不继承另一项目的文件范围；跨项目或来源不可核对时拒绝，缺失文件沿原 AlertDialog 告知。
+原 [MessageContent](../../packages/ui/src/desktop/MessageContent.tsx)沿 `ModelOutputMessage.renderText` 展示同一条预览或已验证全文；普通正文自动读取并沿用原来源、哈希及读取暂停门禁。HTTP(S)仍需显式打开，图片不请求，HTML、锚点和 scheme 不产生文件操作；相对路径沿原 decodeURIComponent。子详情和未知格式不提供文件回调。消息文件点击传已读 Message ID、viewSelection/history epoch、最多8192 UTF-8 bytes 的路径及封闭 editor 枚举；[Main](electron/file-changes.ts)核当前登记项目、原 Message／Run 来源及物理根，派发前核当前 frame。相对路径用登记项目作解析基准，绝对路径、父目录路径和符号链接均可指向其他目录的本机普通文件。[路径校验](electron/editor.ts)核实际目标与本机读取权限，保护根只允许当前会话已准确登记的受管文件。工具回执的编辑器入口继续核实际项目范围及该次工具事实。旧恢复消息按原证据检查 Workspace，缺失文件使用现有 Toast。
 
 [元数据 reader](src/native-file-targets.ts)复用原32项扫描与所属 GET 释放，消息结果有 path 仅用于筛选请求，不授予行为；Main核准确原 Execution后只给成功的 Files read/write/edit 提供原 [ToolRow](../../packages/ui/src/desktop/ToolActivity.tsx)文件路径。完整历史不依赖 View 的近200项执行列表，未知格式／未核结果沿原正文保留。面板与工具行重复扫描同一封存结果时保持相同观察 ID，不相互撤销；历史文件元数据仍只以成功写入／编辑作为操作差异，不把读取算作变更；右侧Git列表独立读取整个仓库。失去当前scope即清元数据，刷新失败可显式重读，关正文只结束其 reader。
 
@@ -3835,7 +3837,7 @@ PDF 缩略图按钮按页栏可用宽度排版，页栏只在纵向溢出时滚�
 
 Word、Excel、PPT、PDF、图片和静态文件预览在初始 HTML 中装入共享滚动条样式。正文、缩略图栏与工作表标签使用与桌面一致的 8px 透明轨道和主题滑块，系统强制配色沿用 Chromium 原生绘制。PDF 的导航和请求控件以及 Excel 的工作表标签使用预览界面主题色。Windows 实窗以同一已打开子帧检查浅→深→浅切换，覆盖 Word 和 PPT 的正文与缩略图栏、Excel 的工作表纵向和标签横向滚动，以及放大后的 PDF 两个滚动方向和缩略图栏。原页、幻灯片和单元格配色及滚动位置通过对照。 [共享样式](electron/isolated-preview-chrome.ts) · [窗口回归](test/isolated/office-readonly-host.test.ts) · [PPT 窗口回归](test/isolated/office-preview-security.test.ts)
 
-消息中的本地文件链接沿原 message/run、工作区或受管理目录与保护根授权检查。非代码文件通过有界只读 handle 在右侧预览，不注册为输出产物，不附加另存或原文件写入权限；代码仍走原编辑器。本地 PDF 可以提交标注要求，Main 从原 handle 构造原路径及准确选区上下文，而不是伪造产物 target。handle 绑定当前会话与代际及文件身份，每次读取、PDF 分页前后重新校验授权与源文件，关闭标签或切会话释放；当前显示另有周期权限复核。原文件替换、内容变更或权限撤销时失效，不静默转读新文件。PDF 使用安全快照和现有 PNG 渲染器，不启用浏览器 PDF 插件。
+消息中的本机文件链接沿[原消息路径入口](#原消息文件路径与常规摘要)核对原会话、实际文件及保护根。非代码文件通过有界只读 handle 在右侧预览，不注册为输出产物，不附加另存或原文件写入权限；代码仍走原编辑器。本地 PDF 可以提交标注要求，Main 从原 handle 构造原路径及准确选区上下文，而不是伪造产物 target。handle 绑定当前会话与代际及文件身份，每次读取、PDF 分页前后重新校验授权与源文件，关闭标签或切会话释放；当前显示另有周期权限复核。原文件替换、内容变更或权限撤销时失效，不静默转读新文件。本机图片在写只读快照时识别实际文件头，隔离解码器仍检查完整容器。PDF 使用安全快照和现有 PNG 渲染器，不启用浏览器 PDF 插件。
 
 本地 PDF 读取授权仍由 Main 持有，只把已校验的有限快照字节交给经过连接身份核验的回环 Service（拒绝远程 endpoint 与 HTTP 重定向）。配套 Service 通过同一 Electron Node 运行其隔离 PDF Worker，按原边界读取快照与缓存。Service 不接受源路径、不登记输出或 Artifact。返回页面前再次核原句柄授权及文件身份。Word 只读导航监听渲染器分页状态与代次，不依赖编辑交互轮询后才显示缩略图。 [实际开发版本的 PDF Worker 回归](../../tests/e2e/electron-node-runtime.test.ts)
 

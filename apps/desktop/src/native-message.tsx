@@ -6,7 +6,7 @@ import './native-message.css';
 export function humanReadableOperationError(code: string | undefined, operation?: string): string {
   switch (code) {
     case 'file_editor_target_unavailable':
-      return '无法打开文件，请确认文件仍在当前项目中。';
+      return '无法打开文件，请确认文件仍存在且可读取。';
     case 'file_editor_open_failed':
       return '无法打开文件，请确认所选编辑器已安装。';
     case 'workspace_not_found':

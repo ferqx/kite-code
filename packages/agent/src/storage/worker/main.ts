@@ -6,13 +6,13 @@ import {
   disposeArtifactVerification,
 } from '../sqlite/artifact-operations';
 import { openDatabase } from '../sqlite/connection';
-import { runnableCommandPredicate } from '../sqlite/job-report-operations';
 import { SqliteOperations } from '../sqlite/operations';
 import {
   closeAbandonedOwnerTitles,
-  hasUnknownOwnerEffects,
+  hasPendingOwnerCommands,
   hasUnsettledOwnerGroup,
   ordinaryOwnerInput,
+  pendingOutputCollectionCommand,
 } from '../sqlite/owner-dispatch';
 import { readRecoveryToolHistory, readStoppedModelHistory } from '../sqlite/recovery-history';
 import { getRecoveryReceipt } from '../sqlite/recovery-operations';
@@ -185,6 +185,18 @@ function execute(request: WorkerRequest): void {
                 sessionId,
                 storeId,
               );
+        const candidate =
+          !ordinaryInput && args[2] !== undefined
+            ? operations!.row(
+                `SELECT c.* FROM command c JOIN session source ON source.id=c.session_id
+                 WHERE c.id=? AND source.root_id=? AND source.delete_requested=0
+                   AND c.origin_store_id=? AND c.kind='extension.invoke'`,
+                String(args[2]),
+                sessionId,
+                storeId,
+              )
+            : undefined;
+        const archive = candidate && pendingOutputCollectionCommand(operations!, candidate);
         // Settled public rows do not retire the private history-pairing boundary.
         // Ordinary dispatch must wait for explicit resume or proven new-work closure.
         if (
@@ -192,7 +204,12 @@ function execute(request: WorkerRequest): void {
             'SELECT root_session_id FROM session_reconciliation WHERE root_session_id=?',
             sessionId,
           ) ||
-          hasUnsettledOwnerGroup(operations!, sessionId, storeId, ordinaryInput ? 'live' : 'all')
+          hasUnsettledOwnerGroup(
+            operations!,
+            sessionId,
+            storeId,
+            ordinaryInput || archive ? 'live' : 'all',
+          )
         )
           throw new AgentError('recovery_required');
         if (BigInt(session.owner_generation!) >= 9223372036854775807n)
@@ -220,12 +237,10 @@ function execute(request: WorkerRequest): void {
           input.expectedStoreId,
           'live',
         );
-        const pendingFilter = hasUnknownOwnerEffects(operations!, root, input.expectedStoreId)
-          ? ordinaryOwnerInput
-          : runnableCommandPredicate('c');
-        const hasPendingCommands = !!operations!.row(
-          `SELECT c.id FROM command c WHERE c.session_id=? AND c.status='accepted'
-            AND c.kind NOT IN('job.reconcile','run.resume') AND ${pendingFilter} LIMIT 1`,
+        const hasPendingCommands = hasPendingOwnerCommands(
+          operations!,
+          root,
+          input.expectedStoreId,
           input.sessionId,
         );
         // A detached Job is not the ordinary Action's primary receipt Execution.
@@ -254,16 +269,14 @@ function execute(request: WorkerRequest): void {
         const owner = args[0] as OwnerRef;
         operations!.owner(owner);
         const storeId = operations!.metadata().storeId;
-        const pendingFilter = hasUnknownOwnerEffects(operations!, owner.sessionId, storeId)
-          ? ordinaryOwnerInput
-          : runnableCommandPredicate('c');
         if (
           hasUnsettledOwnerGroup(operations!, owner.sessionId, storeId, 'live') ||
-          operations!.row(
-            `SELECT c.id FROM command c WHERE c.session_id IN(SELECT id FROM session WHERE root_id=?)
-              AND c.status='accepted' AND c.kind NOT IN('job.reconcile','run.resume')
-              AND ${pendingFilter} LIMIT 1`,
+          hasPendingOwnerCommands(
+            operations!,
             owner.sessionId,
+            storeId,
+            undefined,
+            args[1] === true,
           )
         )
           return false;

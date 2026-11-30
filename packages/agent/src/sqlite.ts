@@ -746,7 +746,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
     async acquireSessionOwner(
       sessionId: string,
       instanceId: string,
-      ordinaryInputId?: string,
+      dispatchCommandId?: string,
     ): Promise<OwnerRef | null> {
       if (options.mode === 'readonly') throw new AgentError('read_only');
       const selectedSession = (await request('getSession', [sessionId])) as
@@ -772,7 +772,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
         const owner = (await request('acquireSessionOwner', [
           sessionId,
           instanceId,
-          ordinaryInputId,
+          dispatchCommandId,
         ])) as OwnerRef;
         owners.set(sessionId, { owner, lock });
         return owner;
@@ -780,7 +780,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
         return failedLocalCleanup(lock, sessionId, error);
       }
     },
-    async releaseSessionOwner(owner: OwnerRef): Promise<boolean> {
+    async releaseSessionOwner(owner: OwnerRef, outputCollectionsOnly?: true): Promise<boolean> {
       const held = owners.get(owner.sessionId);
       if (!held) return true;
       if (held.owner.generation !== owner.generation || held.owner.instanceId !== owner.instanceId)
@@ -788,7 +788,7 @@ export async function openSqliteStore(options: OpenSqliteStoreOptions): Promise<
       if (held.releasing) return held.releasing;
       const attempt = (async () => {
         if (!held.sqlReleased) {
-          const released = await request('releaseSessionOwner', [owner]);
+          const released = await request('releaseSessionOwner', [owner, outputCollectionsOnly]);
           if (!released) return false;
           // SQL release ends execution authority even if the original OS lock's
           // eventual release fails. Keep that physical capability for exact cleanup.

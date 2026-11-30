@@ -758,7 +758,7 @@ export interface Store {
     sessionId: string,
     limit?: number,
     outputCollectionOwner?: OwnerRef,
-    ordinaryOnly?: true,
+    selection?: true | 'output-collections',
   ): Promise<CommandRecord[]>;
   rejectCommand(
     input: OwnedWrite & { commandId: string; reason: string; needsReview?: boolean },
@@ -766,9 +766,9 @@ export interface Store {
   acquireSessionOwner(
     sessionId: string,
     instanceId: string,
-    ordinaryInputId?: string,
+    dispatchCommandId?: string,
   ): Promise<OwnerRef | null>;
-  releaseSessionOwner(owner: OwnerRef): Promise<boolean>;
+  releaseSessionOwner(owner: OwnerRef, outputCollectionsOnly?: true): Promise<boolean>;
   /** Original-owner idle handoff observation; never acquires/rebinds owner or authorizes recovery. */
   inspectOwnerDispatch(input: OwnedWrite & { sessionId: string }): Promise<{
     hasPendingCommands: boolean;

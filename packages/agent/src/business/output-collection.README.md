@@ -2,7 +2,7 @@
 
 `output-collection.ts` 装饰已有 `builtin.files` namespace，增加宿主短 Action 与 detached collector Job，不增加模型工具或更改现有工具版本。Runtime 只转发宿主准备 port、执行 owner 和 Artifact stream；文件 I/O 不进入 Runtime 依赖闭包。
 
-宿主收集、模型轮次与不可变快照分离的取舍见[Agent Note](../../../../.agents/notes/implemented/architecture/2026-11-11-host-output-snapshots.md)。
+宿主收集、模型轮次与不可变快照分离的取舍见[宿主交付决定](../../../../.agents/notes/implemented/architecture/2026-11-11-host-output-snapshots.md)与[未知结果下的归档决定](../../../../.agents/notes/implemented/bug-fix/2026-11-30-output-collection-with-unknown-effects.md)。
 
 ## 同任务同路径的当前产物
 
@@ -26,7 +26,7 @@ Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间
 
 取消采用准确 collection 当前 attempt 的私有 `dispatchRootWorkSeq`，初次来自原 producer 的根 work；不能拿 child 局部 command seq 与根 Stop 水位比较。`includeBackground` 按完整来源证明补收高局部序号的维护命令／Job，最终派发也核同一根水位。只有明确的 `retryOutputCollection` 在原 revision CAS 事务内为实际根 Session 分配新序号并提升该水位；自动 cold 恢复不提升，旧记录缺字段时回退原 producer。这样 Stop 阻断旧归档，而 Stop 后明确重试可只整理原 staging、不恢复业务 child、不重跑 Shell。短 Action 已知权限拒绝与 collector 拒绝均保原 Execution／result revision，补收口无普通重试；冷恢复不能把既有拒绝改写为 owner_lost 或重新开放重试。
 
-成功 producer 的 `finishExecution` 事务原子登记 pending 与确定性 `extension.invoke` command。失败或未知 producer 不交付残留文件。短 Action 只 ensure detached `builtin.files/collect`，collector 使用 runtime serial key，不声明 model/process slot、不设置 after-turn。准确来源的收集 Job 不投递业务邮箱，也不进入后台业务目录；名称相同不能取得例外。
+成功 producer 的 `finishExecution` 事务原子登记 pending 与确定性 `extension.invoke` command。同一执行组里其他已持久的未知结果可以与归档并存。实际 root owner 的读取、取得与释放都核对原命令、当前 attempt、成功 producer 和暂存登记。Desktop 冷开按原主体分页发现待归档命令，宿主只运行已核实的归档工作，后续用户输入沿原派发入口。物理锁、仍活跃的执行、待恢复的原历史、停止和权限边界继续核验。失败或未知 producer 不交付残留文件。短 Action 只 ensure detached `builtin.files/collect`，collector 使用 runtime serial key，不声明 model/process slot、不设置 after-turn。准确来源的收集 Job 不投递业务邮箱，也不进入后台业务目录；名称相同不能取得例外。
 
 默认 Service 只把宿主实际创建的 collector Job 注册到 runless 全局能力，不把它加入模型 Run 能力。每次授权通过同一只读 Store 事务核原短 Action、operation request/receipt、主体、Store/Session/rootWork、成功 producer 与 allocation，再核当前 attempt/startCommand 与请求和持久 intent 完全一致；描述 revision 绑定该证明。准确来源成立后才给 `effects: ['read','record_write']`、`safeRead: false`、`internalRecordOnly: true`：读取已绑定的自有 staging、将 payload 存为原 Store 私有 Artifact/业务记录，以及清理原自有暂存都属于内部归档。它不授权用户任意目标、普通 Files 编辑、另存或继续修改，不授予网络、进程或新的模型能力。`auto`、`accept_edits` 和 `full` 均沿既有 policy 完成归档，仍受当前 Workspace trust 和注入权限 ceiling 约束；不按名称通用豁免。
 
@@ -57,6 +57,8 @@ ready后立即清理原身份目录；可重试 I/O 失败保留7天并显示ret
 旧 allocation 不自动迁移或从当前路径补造缺失身份：只有原持久 device/inode 与完整 native 身份相同才可收集；Windows 旧窄身份不匹配时继续 `output_root_changed`，保留原失败事实与暂存保留规则。POSIX 旧身份若与 native 相同则仍可读取。此修复复用现有字段，不改变公共 LaunchIdentity、记录格式或协议版本；GC与成功清理仍只使用 producer 的原身份。
 
 ## 验证
+
+2026-11-30，macOS arm64／Bun 1.4.4，以真实 SQLite、受控浏览器结果与实际 Shell 验证。主会话和子会话在同组已有未知结果时仍交付准确快照。桌面冷开接续原已接受的归档，原未知 Execution 保持相同，Shell 与模型调用未重放，相似命令 ID 和未派发的普通 Action 均未执行。原实现的主会话与冷开用例均停在空文件列表。[归档回归](../../test/isolated/execution/output-collection.test.ts)与[默认 Service 权限用例](../../../../apps/service/test/isolated/output-collection.test.ts)共 41 项通过。同机使用 [Desktop 文件卡浏览器夹具](../../../../apps/desktop/test/native-history-presentation-browser-runner.fixture.ts) 的 `--turn-outputs` 核对亮暗主题、已完成正文先到、文件卡补到原轮、原历史文件卡和阅读位置保持。浏览器夹具使用受控读取回执。
 
 2026-11-16，macOS arm64／Bun 1.4.4，`test/isolated/execution/output-collection.test.ts` 整文件30项／328断言通过。新增持久读模型回归核首次列表读取前已存可见集合、环境 recent／turn 两种查询冷读零因果重投影、真实 same-Loop child 独立 scope、原主体与 locator 拒绝、源事实和索引原子回滚、补建中断／并发 source commit、旧新 writer 跨 Run 交错、Run 状态依赖与私有格式失效修复。真实 Bash subprocess、SQLite／Files native／Artifact 夹具保留原模型与 Shell 调用次数；不代替完整 Native UI 的开关会话、参考区稳定性验收。Agent typecheck通过。只读旧库或旧 writer 已写但未修复时仍明确退回原元数据投影，不把未完成补建声称为持久索引命中。
 

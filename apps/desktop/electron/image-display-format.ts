@@ -8,13 +8,25 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return value >>> 0;
 });
 
+export const imageDisplaySignatureBytes = 12;
+
+export function imageDisplaySignature(data: Buffer): 'png' | 'jpeg' | 'webp' | 'gif' | undefined {
+  if (data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png';
+  if (data[0] === 255 && data[1] === 216) return 'jpeg';
+  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP')
+    return 'webp';
+  if (['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6))) return 'gif';
+  return undefined;
+}
+
 /** Container validation runs in the codec process, before native pixel decoding. */
 export function imageDisplayContainer(bytes: Uint8Array): 'png' | 'jpeg' | 'webp' | 'gif' {
   if (!bytes.length) invalid();
   if (bytes.length > nativeImageDisplaySourceByteLimit)
     throw Error('native_image_display_source_too_large');
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') {
+  const format = imageDisplaySignature(data);
+  if (format === 'png') {
     let offset = 8,
       count = 0,
       pixels = false;
@@ -37,13 +49,13 @@ export function imageDisplayContainer(bytes: Uint8Array): 'png' | 'jpeg' | 'webp
     }
     return invalid();
   }
-  if (data[0] === 255 && data[1] === 216) {
+  if (format === 'jpeg') {
     // JPEG can carry padding or Motion Photo video after EOI. Native failOn:warning
     // validates complete scans/EOI; format sniffing must not require EOI at EOF.
     if (data.length < 4) invalid();
     return 'jpeg';
   }
-  if (data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') {
+  if (format === 'webp') {
     if (data.length < 20 || data.readUInt32LE(4) + 8 !== data.length) invalid();
     let offset = 12;
     while (offset + 8 <= data.length) {
@@ -54,7 +66,7 @@ export function imageDisplayContainer(bytes: Uint8Array): 'png' | 'jpeg' | 'webp
     if (offset !== data.length) invalid();
     return 'webp';
   }
-  if (['GIF87a', 'GIF89a'].includes(data.toString('ascii', 0, 6))) {
+  if (format === 'gif') {
     if (data.length < 14) invalid();
     let offset = 13 + (data[10]! & 128 ? 3 * (1 << ((data[10]! & 7) + 1)) : 0),
       frames = 0;
