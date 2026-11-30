@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -129,7 +130,13 @@ test('reviewed Linux builtin source is exact; version ranges, near hashes and ex
     }),
   ).toThrow('sqlite_release_identity_mismatch');
 });
-async function execute(entry: string, argv: string[], cwd: string, home: string) {
+async function execute(
+  entry: string,
+  argv: string[],
+  cwd: string,
+  home: string,
+  systemRoot = process.env.SystemRoot,
+) {
   const child = Bun.spawn(
     [process.execPath, join(repositoryRoot, 'scripts/release', entry), ...argv],
     {
@@ -140,7 +147,7 @@ async function execute(entry: string, argv: string[], cwd: string, home: string)
               PATH: '',
               HOME: home,
               USERPROFILE: home,
-              SystemRoot: process.env.SystemRoot,
+              SystemRoot: systemRoot,
               BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
             }
           : { PATH: '/usr/bin:/bin', HOME: home, BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0' },
@@ -165,6 +172,32 @@ async function execute(entry: string, argv: string[], cwd: string, home: string)
     }
   }
 }
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'Windows setup finds system PowerShell without an inherited SystemRoot or PATH',
+  async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-release-setup-shell-')));
+    const archive = join(root, 'zstd.tar.gz');
+    try {
+      writeFileSync(archive, '');
+      const result = await execute(
+        'unified.ts',
+        ['windows-setup', '--zstd-archive', archive, '--directory', root],
+        root,
+        root,
+        '',
+      );
+      expect(result).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: 'windows_setup_destination_exists\n',
+      });
+    } finally {
+      rmSync(archive, { force: true });
+      rmdirSync(root);
+    }
+  },
+);
+
 test('actual release argv help and rejected installation inputs leave absent assets and private profiles untouched', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-release-tools-pure-'))),
     home = join(root, 'home');

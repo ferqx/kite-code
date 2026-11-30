@@ -1,7 +1,8 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { retainWindowsCandidateFiles } from '@kite-ai/agent/artifact-access';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
+import { windowsSystemDirectory } from '../../../packages/agent/src/jobs/windows-powershell';
 import { initializeDesktopBuildEnvironment } from '../../development/windows-desktop-environment';
 import { packNativeBundle } from '../native-archive';
 
@@ -27,9 +28,10 @@ export async function buildWindowsSetup(
   const decoder = resolve(values['zstd-archive'] ?? join(cache, 'zstd-1.5.7.tar.gz'));
   if (!statSync(decoder, { throwIfNoEntry: false })?.isFile())
     throw Error('windows_setup_zstd_archive_unavailable');
-  const systemRoot = process.env.SystemRoot;
-  if (!systemRoot || !isAbsolute(systemRoot)) throw Error('windows_setup_powershell_unavailable');
-  const powerShell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const systemDirectory = windowsSystemDirectory();
+  const powerShell = join(systemDirectory, 'WindowsPowerShell/v1.0/powershell.exe');
+  if (!statSync(powerShell, { throwIfNoEntry: false })?.isFile())
+    throw Error('windows_setup_powershell_unavailable');
 
   const output = resolve(
     values.directory ??
@@ -45,9 +47,16 @@ export async function buildWindowsSetup(
     ),
   );
   const electron = values.electron ?? preparedElectron(root, inputs);
+  const systemRoot = dirname(systemDirectory);
+  const buildEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !['SYSTEMROOT', 'WINDIR'].includes(key.toUpperCase()),
+    ),
+  );
+  Object.assign(buildEnv, { SystemRoot: systemRoot, windir: systemRoot });
   const bunSource = retainWindowsCandidateFiles(dirname(bun), [basename(bun)]);
   try {
-    const env = { ...process.env };
+    const env = { ...buildEnv };
     initializeDesktopBuildEnvironment({ env });
     privateDirectory(output);
     const bundle = join(output, 'native');
@@ -76,7 +85,7 @@ export async function buildWindowsSetup(
     const installer = join(output, 'KiteDesktopSetup.exe');
     // Windows PowerShell needs its own modules even when the caller uses PowerShell 7.
     const setupEnv = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'),
+      Object.entries(buildEnv).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'),
     );
     setupEnv.PSModulePath = join(dirname(powerShell), 'Modules');
     const setup = Bun.spawn(

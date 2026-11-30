@@ -115,6 +115,8 @@ bun run release:windows-setup
 
 命令从已安装的 MSVC x64 Build Tools 准备编译环境，从 `.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz` 读取 Zstandard 源归档，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。
 
+源码构建使用 Windows PowerShell 5.1。构建入口向 Windows 查询系统目录以定位 `powershell.exe`，并为构建子进程设置实际的 `SystemRoot` 和 `windir`。运行离线安装包时，安装向导使用包内运行时。 [构建入口](../../../scripts/release/windows-setup/package.ts)
+
 Bun 和 Electron 优先使用 `.cache/desktop-win-x64-setup/inputs/` 下的私有构建输入。Bun 路径为 `bun-<当前 Bun 版本>/bin/bun.exe`，Electron 路径为 `electron-<仓库固定的 Electron 版本>/dist`。缺少对应缓存时使用当前 Bun 和项目安装的 Electron。Bun 用来执行构建及安装器准备脚本。写入安装包的运行时来自已校验的 Electron 分发。选中的输入仍须通过原制品权限和完整性校验。
 
 需要分别运行构建和安装器步骤时，使用以下命令。
