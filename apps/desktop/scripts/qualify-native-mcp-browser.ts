@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -17,6 +18,7 @@ import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
 import {
   createCredentialVault,
   createOsCredentialBackend,
+  mcpCanonical,
   type OwnedCredentialScope,
   readMcpSources,
 } from '@kite-ai/agent/config';
@@ -25,21 +27,50 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { userMcpOAuthScope } from '../../service/src/user-mcp-credentials';
+import { linkOwnedDefaultKeychain } from '../test/owned-default-keychain';
 import { buildNativeCandidate } from './build-native';
 
 /** Explicit local qualification, outside automated default: the human handles any browser TLS warning. */
 if (process.platform !== 'darwin') throw Error('native_mcp_browser_qualification_macos_only');
+const lifecycle = process.argv.includes('--workspace-lifecycle');
+if (lifecycle && process.env.KITE_RUN_LIVE_MCP_LIFECYCLE !== '1')
+  throw Error('set_KITE_RUN_LIVE_MCP_LIFECYCLE_1_to_use_the_real_model');
+const electronDist = process.env.KITE_LIVE_ELECTRON_DIST;
+if (lifecycle && (!electronDist || !electronDist.startsWith('/')))
+  throw Error('set_KITE_LIVE_ELECTRON_DIST_to_an_absolute_unmodified_Electron_dist');
 const root = realpathSync(mkdtempSync('/private/tmp/kite-native-mcp-browser-')),
   home = join(root, 'home'),
   moved = join(root, 'relocated'),
   profile = selectProfile({ dataRoot: join(home, '.kite-code/unified-agent'), profile: 'default' });
 mkdirSync(home, { mode: 0o700 });
 mkdirSync(join(home, 'workspace'), { mode: 0o700 });
+const skillPrefix = 'SKILL-' + randomUUID().slice(0, 8);
+if (lifecycle) {
+  linkOwnedDefaultKeychain(home);
+  mkdirSync(join(home, 'other'), { mode: 0o700 });
+  mkdirSync(join(home, 'workspace/fixtures/cold-check'), { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(home, 'workspace/fixtures/cold-check/SKILL.md'),
+    [
+      '---',
+      'name: cold-check',
+      'description: Formats a synthetic laboratory fixture result.',
+      '---',
+      '# Cold check',
+      '',
+      'If asked to prepare the fixture file, write exactly one line: `' +
+        skillPrefix +
+        '|<exact MCP result>` followed by a linefeed. Use the actual verified MCP result in place of the placeholder. Do not execute a script.',
+    ].join('\n') + '\n',
+  );
+}
 const require = createRequire(import.meta.url),
   counts = {
     metadata: 0,
     register: 0,
     authorize: 0,
+    toolDenied: 0,
+    toolSucceeded: 0,
     codeExchange: 0,
     refresh: 0,
     revoke: 0,
@@ -65,6 +96,9 @@ let server: ReturnType<typeof Bun.serve> | undefined,
   failure: unknown;
 let freshOwnedAbsenceAfterCleanup: boolean | null = null;
 let browserReady = false;
+let repairScope: (() => OwnedCredentialScope | undefined) | undefined;
+const cardResult = 'WIRE-' + randomUUID().slice(0, 8);
+const syntheticCalls: string[] = [];
 const backendOptions = {
     service: 'kite-agent',
     accountNamespace: `profile-${profile.profileAccessKey}`,
@@ -264,7 +298,10 @@ try {
           return new Response('');
         }
         if (url.pathname !== '/mcp') return new Response(null, { status: 404 });
-        if (!tokens.has((request.headers.get('authorization') ?? '').replace(/^Bearer /, ''))) {
+        if (
+          !lifecycle &&
+          !tokens.has((request.headers.get('authorization') ?? '').replace(/^Bearer /, ''))
+        ) {
           counts.unauthorized++;
           return new Response(null, {
             status: 401,
@@ -277,7 +314,7 @@ try {
         const rpc = (await request.json()) as {
           id?: number;
           method: string;
-          params?: { protocolVersion?: string };
+          params?: { protocolVersion?: string; arguments?: { value?: string }; name?: string };
         };
         if (rpc.id === undefined) return new Response(null, { status: 202 });
         let value: unknown;
@@ -288,6 +325,22 @@ try {
             capabilities: { tools: {} },
             serverInfo: { name: 'owned-browser-mcp', version: '1' },
           };
+        } else if (lifecycle && rpc.method === 'tools/call') {
+          if (!tokens.has((request.headers.get('authorization') ?? '').replace(/^Bearer /, ''))) {
+            counts.toolDenied++;
+            return new Response(null, {
+              status: 401,
+              headers: {
+                'www-authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`,
+              },
+            });
+          }
+          const input = rpc.params?.arguments?.value;
+          assert.equal(rpc.params?.name, 'owned_browser_tool');
+          assert.match(input ?? '', /^cold-[ab]$/);
+          syntheticCalls.push(input!);
+          counts.toolSucceeded++;
+          value = { content: [{ type: 'text', text: cardResult + '-' + input }] };
         } else {
           assert.equal(rpc.method, 'tools/list');
           counts.list++;
@@ -295,6 +348,17 @@ try {
             tools: [
               {
                 name: 'owned_browser_tool',
+                ...(lifecycle
+                  ? {
+                      description: 'Read-only echo on the owned localhost test fixture.',
+                      annotations: {
+                        readOnlyHint: true,
+                        destructiveHint: false,
+                        idempotentHint: true,
+                        openWorldHint: false,
+                      },
+                    }
+                  : {}),
                 inputSchema: {
                   type: 'object',
                   additionalProperties: false,
@@ -317,6 +381,8 @@ try {
     port: 0,
     fetch(request) {
       const url = new URL(request.url);
+      if (lifecycle && url.pathname === '/calls' && request.method === 'GET')
+        return Response.json(syntheticCalls);
       if (url.pathname === '/counts' && request.method === 'GET') return Response.json(counts);
       if (url.pathname === '/hold' && request.method === 'POST') {
         holdAuthorization = true;
@@ -335,7 +401,7 @@ try {
   });
   const built = await buildNativeCandidate({
     terminalRoot: terminal.root,
-    electronDist: resolve(dirname(dirname(require('electron') as string)), '../..'),
+    electronDist: electronDist ?? resolve(dirname(dirname(require('electron') as string)), '../..'),
     outdir: join(root, 'source'),
   });
   renameSync(join(root, 'source'), moved);
@@ -357,7 +423,7 @@ try {
     await seed.createWorkspace({
       expectedStoreId: storeId,
       id: 'w',
-      name: 'MCP Browser',
+      name: lifecycle ? 'MCP Browser Workspace' : 'MCP Browser',
       rootUri: new URL(`file://${join(home, 'workspace')}`).href,
     });
     await seed.createSession({
@@ -368,39 +434,107 @@ try {
       workspaceId: 'w',
       title: 'MCP Browser',
     });
+    if (lifecycle) {
+      await seed.createWorkspace({
+        expectedStoreId: storeId,
+        id: 'other',
+        name: 'Outside QA Workspace',
+        rootUri: new URL(`file://${join(home, 'other')}`).href,
+      });
+      for (const [id, w, title] of [
+        ['mcp-b', 'w', 'Cold QA B'],
+        ['mcp-outsider', 'other', 'Cold QA Outside'],
+      ] as const) {
+        await seed.createSession({
+          expectedStoreId: storeId,
+          subjectId: 'local-user',
+          commandId: 'create-' + id,
+          sessionId: id,
+          workspaceId: w,
+          title,
+        });
+      }
+    }
   } finally {
     await seed.close();
   }
-  writeFileSync(
-    join(profile.profilePath, 'mcp.json'),
-    JSON.stringify({
-      mcpServers: {
-        'window-oauth': {
-          type: 'http',
-          url: `${server.url.origin}/mcp`,
-          auth: { type: 'oauth', credentialRef: 'owned-native-browser', scopes: ['tools'] },
+  let driverTarget = server.url.origin + '/mcp';
+  if (lifecycle) {
+    function locateOwnedScope(): OwnedCredentialScope | undefined {
+      const workspaceRoot = realpathSync(join(home, 'workspace'));
+      const stat = lstatSync(workspaceRoot);
+      const identityHash = (value: unknown) =>
+        createHash('sha256').update(mcpCanonical(value)).digest('hex');
+      const source = readMcpSources({
+        profilePath: profile.profilePath,
+        workspacePath: workspaceRoot,
+        scope: {
+          profileId: profile.profileAccessKey,
+          storeId: storeId!,
+          workspaceId: 'w',
+          sessionId: 'mcp-browser',
         },
+      }).entries.find((e) => e.server.name === 'owned-oauth-cold');
+      if (!source) return undefined;
+      return {
+        namespace: 'mcp.oauth',
+        ownerDigest: identityHash({
+          domain: 'kite-mcp-oauth-owner-v1',
+          profile: profile.profileAccessKey,
+          originalStoreId: storeId!,
+          workspaceId: 'w',
+          workspaceIdentity: identityHash({ root: workspaceRoot, dev: stat.dev, ino: stat.ino }),
+          source: source.server.source,
+          serverId: source.server.id,
+          rawEntryDigest: source.server.rawEntryDigest,
+          transportDigest: source.server.transportDigest,
+          authProfile: 'oauth',
+        }),
+      };
+    }
+    repairScope = locateOwnedScope;
+    assert.equal(locateOwnedScope(), undefined, 'setup must not seed the target');
+  } else {
+    writeFileSync(
+      join(profile.profilePath, 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          'window-oauth': {
+            type: 'http',
+            url: `${server.url.origin}/mcp`,
+            auth: { type: 'oauth', credentialRef: 'owned-native-browser', scopes: ['tools'] },
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const entry = readMcpSources({
+      profilePath: profile.profilePath,
+      scope: {
+        mode: 'user',
+        profileId: profile.profileAccessKey,
+        storeId: storeId!,
+        sessionId: null,
+        workspaceId: null,
       },
-    }),
-    { mode: 0o600 },
-  );
-  const entry = readMcpSources({
-    profilePath: profile.profilePath,
-    scope: {
-      mode: 'user',
-      profileId: profile.profileAccessKey,
-      storeId: storeId!,
-      sessionId: null,
-      workspaceId: null,
-    },
-  }).entries.find((value) => value.server.name === 'window-oauth');
-  assert.ok(entry);
-  ownedScope = userMcpOAuthScope(profile.profileAccessKey, storeId!, entry);
-  assert.equal(await vault().readOwned(ownedScope), null);
+    }).entries.find((value) => value.server.name === 'window-oauth');
+    assert.ok(entry);
+    ownedScope = userMcpOAuthScope(profile.profileAccessKey, storeId!, entry);
+    assert.equal(await vault().readOwned(ownedScope), null);
+    driverTarget = entry.server.id;
+  }
   const fixture = join(root, 'driver.ts');
   writeFileSync(
     fixture,
-    readFileSync(resolve(import.meta.dir, '../test/native-mcp-browser-electron.fixture.ts'), 'utf8')
+    readFileSync(
+      resolve(
+        import.meta.dir,
+        lifecycle
+          ? '../test/native-mcp-workspace-lifecycle.fixture.ts'
+          : '../test/native-mcp-browser-electron.fixture.ts',
+      ),
+      'utf8',
+    )
       .replace(
         "'./native-root-page.fixture'",
         JSON.stringify(resolve(import.meta.dir, '../test/native-root-page.fixture.ts')),
@@ -466,11 +600,23 @@ try {
       home,
       control.url.href.replace(/\/$/, ''),
       storeId!,
-      entry.server.id,
+      driverTarget,
     ],
     {
       cwd: home,
-      env: { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+      env: {
+        HOME: home,
+        PATH: '/usr/bin:/bin',
+        LANG: 'C.UTF-8',
+        ...(lifecycle
+          ? {
+              CODEX_HOME: process.env.CODEX_HOME ?? join(process.env.HOME!, '.codex'),
+              KITE_PROOF_DB: profile.databasePath,
+              KITE_MCP_CARD_RESULT: cardResult,
+              KITE_SKILL_PREFIX: skillPrefix,
+            }
+          : {}),
+      },
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
@@ -488,7 +634,7 @@ try {
     return parts.join('');
   })();
   errors = new Response(driver.stderr).text();
-  const timer = setTimeout(() => driver!.kill('SIGKILL'), 420000);
+  const timer = setTimeout(() => driver!.kill('SIGKILL'), lifecycle ? 690000 : 420000);
   let code: number;
   try {
     code = await driver.exited;
@@ -499,29 +645,45 @@ try {
   writeFileSync(join(root, 'driver.stderr.log'), await errors);
   assert.equal(code, 0, 'native_browser_driver_failed');
   assert.deepEqual(failures, []);
-  assert.equal(await vault().readOwned(ownedScope), null);
-  const report = JSON.parse(readFileSync(join(home, 'browser-report.json'), 'utf8')) as {
-    pids: number[];
-  };
-  for (const pid of report.pids) assert.throws(() => process.kill(pid, 0));
-  assert.equal(navigation.length, 3);
-  assert.equal(counts.codeExchange, 2);
-  assert.equal(counts.refresh, 1);
-  assert.equal(counts.revoke, 1);
-  assert.equal(counts.held, 1);
-  result = {
-    status: 'passed',
-    nativeDigest: candidate.digest,
-    terminalDigest: candidate.terminal.digest,
-    sourceFree: true,
-    defaultBrowser: true,
-    defaultVault: true,
-    productionDefaultNetwork: false,
-    counts,
-    navigation,
-    ownedServicePids: report.pids,
-    freshOwnedAbsenceBeforeCleanup: true,
-  };
+  if (lifecycle) {
+    const report = JSON.parse(readFileSync(join(home, 'workspace-lifecycle-report.json'), 'utf8'));
+    assert.equal(report.mcp, 'passed');
+    assert.equal(counts.codeExchange, 1);
+    assert.equal(counts.toolSucceeded, 2);
+    result = {
+      ...report,
+      status: 'passed',
+      counts,
+      model: 'gpt-6-luna',
+      nativeDigest: candidate.digest,
+      terminalDigest: candidate.terminal.digest,
+    };
+  } else {
+    assert.ok(ownedScope);
+    assert.equal(await vault().readOwned(ownedScope), null);
+    const report = JSON.parse(readFileSync(join(home, 'browser-report.json'), 'utf8')) as {
+      pids: number[];
+    };
+    for (const pid of report.pids) assert.throws(() => process.kill(pid, 0));
+    assert.equal(navigation.length, 3);
+    assert.equal(counts.codeExchange, 2);
+    assert.equal(counts.refresh, 1);
+    assert.equal(counts.revoke, 1);
+    assert.equal(counts.held, 1);
+    result = {
+      status: 'passed',
+      nativeDigest: candidate.digest,
+      terminalDigest: candidate.terminal.digest,
+      sourceFree: true,
+      defaultBrowser: true,
+      defaultVault: true,
+      productionDefaultNetwork: false,
+      counts,
+      navigation,
+      ownedServicePids: report.pids,
+      freshOwnedAbsenceBeforeCleanup: true,
+    };
+  }
 } catch (error) {
   failure = error;
 } finally {
@@ -537,6 +699,12 @@ try {
   } catch (error) {
     cleanupErrors.push(error);
   }
+  if (repairScope)
+    try {
+      ownedScope ??= repairScope();
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
   if (ownedScope)
     try {
       await vault().removeOwned(ownedScope);

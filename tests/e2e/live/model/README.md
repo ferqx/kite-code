@@ -1,5 +1,19 @@
 # 真实模型 E2E 套件
 
+## 桌面工作区 MCP：注册、登录、重启后复用
+
+这是显式运行的 Mac 实窗用例，不进入默认测试或 GitHub Actions。需要可用的现有 Codex 登录、GPT-6 Luna、默认 Chromium 浏览器、安装好的项目依赖和一份未修改的对应版本 Electron 分发目录。不复制模型凭据，也不使用真实第三方 MCP 账户。启动后，按终端的说明在默认浏览器打开本次隔离测试的本机 HTTPS 页面；如系统要求，仅核对本次公布的证书指纹，不改全局信任。
+
+```bash
+KITE_RUN_LIVE_MCP_LIFECYCLE=1 KITE_LIVE_ELECTRON_DIST=/absolute/electron/dist bun run test:model:mcp-lifecycle:live
+```
+
+测试用新测试资料目录、本机 HTTPS/OAuth 服务和合成数据。A 会话验证「添加并允许连接」前不写入、确认后不触网、后续无第二张来源确认卡；第一次工具 401 后只完成一次登录，不重放原调用，新请求取得真实回显并写出字节可核的文件。完全退出并重开桌面后，B 会话在原工作区重新连接，使用同一有效登录而不二次认证，并检查第二份文件。C 会话在独立工作区看不到该服务，也没有发出 MCP 调用。退出清理本次进程及测试凭据。
+
+输出 `qualification.json` 记录候选摘要、真实调用计数和文件摘要。Skill 注册与 `@` 候选分开记录；找不到候选时标 `not_available`，用技能名继续验证 MCP，但不把它算作 `@` 通过。
+
+
+
 ## 计划业务人答与当前工具权限
 
 [业务审批入口](planning-business-approval.live.ts)通过原 Service／HTTP／SQLite、正式本机凭据绑定 和本机原生 Shell 验证新合同；固定 Provider 的同入口夹具归[整文件](planning-business-approval-fixture.test.ts)。显式真实运行必须使用现有已授权登录、`gpt-6-luna`／`medium` 和不存在的自有绝对输出路径：
