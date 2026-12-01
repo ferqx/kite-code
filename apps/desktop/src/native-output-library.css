@@ -120,8 +120,14 @@
   border-radius: 0.5rem;
 }
 
-.output-library-files li[data-current] {
+.output-library-files > li:is([data-current], :has(> .output-library-file:focus-visible)) {
   background: var(--accent);
+}
+
+@media (hover: hover) {
+  .output-library-files > li:hover {
+    background: var(--accent);
+  }
 }
 
 .output-library-files li:not([data-index="0"]) {
@@ -156,11 +162,6 @@
   font: inherit;
   text-align: start;
   cursor: pointer;
-}
-
-.output-library-file:hover,
-.output-library-file:focus-visible {
-  background: var(--accent);
 }
 
 .output-library-file:focus-visible,

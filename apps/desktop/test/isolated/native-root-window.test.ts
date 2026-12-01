@@ -68,7 +68,7 @@ class Contents extends EventEmitter {
     this.tools++;
   }
 }
-class View {
+class View extends EventEmitter {
   visible = true;
   children: View[] = [];
   bounds = { x: 0, y: 0, width: 0, height: 0 };
@@ -100,7 +100,11 @@ class ContentsView extends View {
   }
 }
 class Window extends EventEmitter {
-  contentView = new View();
+  #contentView = new View();
+  get contentView() {
+    if (this.destroyed) throw Error('Object has been destroyed');
+    return this.#contentView;
+  }
   size = [1000, 700];
   destroyed = false;
   shows = 0;
@@ -286,10 +290,19 @@ test('Root always follows the full native viewport immediately without a browser
   window.size[0] = 920;
   window.emit('resize');
   expect(root.bounds.width).toBe(920);
+  const contentView = window.contentView;
+  window.size[1] = 701;
+  contentView.emit('bounds-changed');
+  expect(root.bounds).toEqual({ x: 0, y: 0, width: 920, height: 701 });
+  const settledWrites = root.boundsWrites;
+  contentView.emit('bounds-changed');
+  expect(root.boundsWrites).toBe(settledWrites);
   window.destroy();
   const closedWrites = root.boundsWrites;
   window.size[0] = 940;
   window.emit('resize');
+  contentView.emit('bounds-changed');
+  expect(contentView.listenerCount('bounds-changed')).toBe(0);
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(root.bounds.width).toBe(920);
   expect(root.boundsWrites).toBe(closedWrites);

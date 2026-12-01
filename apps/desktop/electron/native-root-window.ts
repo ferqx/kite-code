@@ -86,9 +86,10 @@ export function createNativeRootWindow(options: BrowserWindowConstructorOptions)
     loadFile: (...args: Parameters<WebContents['loadFile']>) =>
       load(() => contents.loadFile(...args)),
   });
+  const contentView = window.contentView;
   try {
     roots.set(window, { view: root, ready: false, listeners: new Set() });
-    window.contentView.addChildView(root);
+    contentView.addChildView(root);
     root.setBackgroundColor(options.backgroundColor ?? '#ffffff');
     if (!syncRootBounds(window)) throw Error('native_root_view_unavailable');
   } catch (error) {
@@ -123,6 +124,8 @@ export function createNativeRootWindow(options: BrowserWindowConstructorOptions)
   // A hidden WebContentsView need not have a capture surface. Completing the
   // actual load admits showing Root; screenshots never gate application startup.
   window.on('resize', resize);
+  // On Windows the maximized content View can settle after the window resize event.
+  contentView.on('bounds-changed', resize);
   contents.on('unresponsive', () => {
     if (!closed) window.emit('unresponsive');
   });
@@ -170,6 +173,7 @@ export function createNativeRootWindow(options: BrowserWindowConstructorOptions)
     loadSequence++;
     roots.delete(window);
     window.off('resize', resize);
+    contentView.off('bounds-changed', resize);
     if (!contents.isDestroyed()) contents.close({ waitForBeforeUnload: false });
   });
   return window;

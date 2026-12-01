@@ -51,6 +51,14 @@ export function measuredLayout(
     const leaf = dock ? dock.closest<HTMLElement>('#details[data-panel]') : nearest;
     const inSessionLayout = !!node.closest('.client-panels, .client-content-panels');
     if (!leaf) return { kind: inSessionLayout ? 'unsupported' : 'standalone' };
+    // The narrow library overlay overlaps the list, so it has no split-panel layout to project.
+    if (
+      leaf.matches(
+        '.client-content-frame[data-library-preview="true"] > .client-content-panels > #details',
+      ) &&
+      getComputedStyle(leaf).position === 'absolute'
+    )
+      return { kind: 'standalone' };
     if (!inSessionLayout && !leaf.hasAttribute('data-native-browser-layout'))
       return { kind: 'standalone' };
     const width = window.innerWidth,

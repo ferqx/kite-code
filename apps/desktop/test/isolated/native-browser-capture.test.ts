@@ -247,7 +247,7 @@ class FakeWindow extends EventEmitter {
   visible = false;
   minimized = false;
   readonly size = [1600, 1200];
-  readonly contentView = {
+  readonly contentView = Object.assign(new EventEmitter(), {
     children: [] as FakePlainView[],
     addChildView: (view: FakePlainView, index?: number) => {
       const children = this.contentView.children,
@@ -263,7 +263,7 @@ class FakeWindow extends EventEmitter {
       if (old >= 0) children.splice(old, 1);
       if (view instanceof FakeView) windowOwners.delete(view.webContents);
     },
-  };
+  });
   isDestroyed() {
     return this.destroyed;
   }

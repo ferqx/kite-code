@@ -185,6 +185,26 @@ test('preview presentation shares clipping, synchronous motion and ordered withd
       expect(messages).toEqual(['预览绘制失败，请关闭后重新打开。']);
       failed.dispose();
     }
+
+    const frame = document.createElement('div');
+    frame.className = 'client-content-frame';
+    frame.dataset.libraryPreview = 'true';
+    frame.innerHTML = `<div class="client-content-panels" data-slot="resizable-panel-group">
+      <div id="details" data-panel style="position:absolute"></div>
+    </div>`;
+    const details = frame.querySelector<HTMLElement>('#details')!;
+    details.getBoundingClientRect = clip.getBoundingClientRect;
+    clip.append(frame);
+    details.append(node);
+    const overlay = presentNativePreview(node, bridge, 7, 'library-overlay');
+    overlay.ready();
+    expect(sync.at(-1)).toEqual({
+      generation: 7,
+      previewId: 'library-overlay',
+      presentationRevision: 1,
+      bounds: { x: left, y: 40, width: 350 - left, height: 200, radius: 0 },
+    });
+    overlay.dispose();
   } finally {
     controller.dispose();
     dom.window.close();

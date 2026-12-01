@@ -92,11 +92,17 @@ Windows 将会话标题、环境信息、标签页及原会话标题区操作合
 
 「资料空间」从左侧导航打开。[Native 列表](src/native-output-library.tsx)通过 Main 自动读完当前搜索和分类匹配的目录分页，完整结果一次发布。过滤条件变化会回到列表顶部，过期请求的结果丢弃。发布、会话重命名、删除和连接恢复事件触发刷新。[文件列表](../../packages/ui/src/desktop/OutputLibrary.tsx)使用 TanStack Virtual 挂载视口附近的文件行，并保留当前焦点或菜单所需的行。文件行左侧显示文件名和时间，右侧提供文件菜单。来源会话名可用于搜索。文件名打开资料空间的右侧详情栏，沿原根会话激活读取范围，由[共享输出预览](src/native-file-preview.tsx)读取精确 target，子 Agent 文件仍经过原来源准入。跨会话选择期间保留资料页、搜索和滚动位置，右栏的旧文件读者随选择撤销。支持的图片在进入视口时通过 [Main 缩略图读取](electron/output-library-thumbnails.ts)读取，Main 核对当前目录查询中的图片条目并复用隔离解码器生成有界显示副本。 [产品手册](../../docs/handbook/clients/desktop/README.md#资料空间) · [交付与查询回归](../service/test/isolated/output-files.test.ts)
 
+悬停、选中和文件按钮的键盘聚焦底色由列表行绘制，文件按钮和「更多」各有独立焦点提示。Windows x64／Electron 44.3.0 隔离实窗在深浅主题下核对文件区、行内间隙及「更多」之间的指针移动，行底色与尺寸保持，离行后普通行恢复默认底色。另核键盘焦点、菜单打开和 Esc 关闭。 [列表样式](src/native-output-library.css)
+
 2026-12-01 在 Windows x64／Electron 44.3.0 的普通隔离客户端打开两个会话的 53 件已登记产物。检查首批、追加末页、图片筛选、缩略图、选中来源会话和原件预览，并在完整退出重开后再次打开历史文本产物。固定模型夹具省略首次运行协议，来源会话的发送区显示既有协议提示，资料预览照常完成。浏览器夹具另核发布时资料只出现一次、长列表滚动后搜索位置稳定、过期搜索返回被忽略、读取失败可重试、断线后重新加载，以及窄窗下无横向溢出。真实查库、能力及主体隔离由[HTTP 回归](../service/test/isolated/output-files.test.ts)覆盖。
 
 资料空间右侧预览调整后，在同一 Windows 实窗数据中重新核对图片和文本跨会话切换、资料页与搜索保留、窄窗覆盖和关闭后恢复、来源会话单独跳转，以及退出重开的历史预览。[桌面回归](test/isolated/native-session-shell-dom.test.tsx)覆盖关闭后迟到的来源选择无法重新打开预览。
 
 资料空间内的来源会话激活只用于读取文件。摘要按钮与摘要区由当前页面决定，资料预览等待读取时保持选中文件的右栏。Windows 隔离实窗核对跨会话打开文本、切换图片、窄窗预览和关闭后返回。各阶段均未挂载会话摘要，回到普通会话仍可打开摘要。[桌面回归](test/isolated/native-session-shell-dom.test.tsx)核对来源切换期间的界面变动及迟到响应。
+
+Windows 最大化时，原生内容视图可能在窗口 resize 事件之后才完成尺寸更新。[Root 窗口](electron/native-root-window.ts)也随内容视图的尺寸变化同步完整视口，关闭时从原视图移除监听。资料空间窄窗覆盖层使用实际裁剪边界提交[原生预览几何](src/native-content-measurement.ts)，普通并排布局继续使用分栏投影。
+
+2026-12-01，Windows x64／Electron 44.3.0 的隔离实窗以 150% 显示缩放核对最大化、还原、窄窗打开及宽窄布局切换。原生预览绘制实际 PNG，并与资料详情的视口对齐。隐藏后重开窗口恢复当前图片，预览打开时退出应用返回 0，主进程未抛出未捕获异常。 [窗口生命周期回归](test/isolated/native-root-window.test.ts) · [预览几何回归](test/isolated/native-preview-presentation.test.ts)
 
 资料行的「更多」菜单通过 Main 发起另存和删除。另存使用系统保存对话框与既有原件流校验，可直接操作尚未打开的文件。删除使用系统确认，Service 按认证主体和精确交付记录持久化目录移除。确认后刷新列表并收起同一文件的资料预览，来源会话仍可读取原交付。 [Service owner](../service/README.md#办公文件交付与工作副本)
 
