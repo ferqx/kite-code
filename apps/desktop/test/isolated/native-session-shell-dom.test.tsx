@@ -1649,16 +1649,26 @@ test('library preview owns the right side throughout source selection and ignore
     expect(row.querySelectorAll('button')).toHaveLength(2);
     expect(row.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(1);
     async function openActions() {
-      const button = f.query<HTMLButtonElement>('.output-library-row-menu');
+      const element = () => f.query<HTMLButtonElement>('.output-library-row-menu');
+      await f.until(() => element()?.getAttribute('aria-expanded') === 'false');
       await act(async () => {
-        button.focus();
-        button.dispatchEvent(
-          new button.ownerDocument.defaultView!.KeyboardEvent('keydown', {
-            key: 'Enter',
-            bubbles: true,
-          }),
-        );
+        const window = element().ownerDocument.defaultView!;
+        await new Promise<void>((done) => {
+          window.requestAnimationFrame(() => done());
+        });
       });
+      const button = element();
+      const window = button.ownerDocument.defaultView!;
+      await act(async () => button.focus());
+      expect(button.ownerDocument.activeElement).toBe(button);
+      for (const type of ['keydown', 'keyup']) {
+        await act(async () => {
+          button.dispatchEvent(
+            new window.KeyboardEvent(type, { key: 'Enter', bubbles: true, cancelable: true }),
+          );
+        });
+      }
+      await f.until(() => button.getAttribute('aria-expanded') === 'true');
       const items = [...button.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')];
       expect(items.map((item) => item.textContent)).toEqual(['另存为', '删除']);
       return items;
