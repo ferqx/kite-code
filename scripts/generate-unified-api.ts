@@ -326,6 +326,12 @@ for (const [prefix, names, additions] of [
   registerValidators(prefix, additions);
   names.push(...additions);
 }
+registerValidators('response', ['OutputLibraryPage']);
+responseNames.push('OutputLibraryPage');
+registerValidators('request', ['OutputLibraryQuery']);
+requestNames.push('OutputLibraryQuery');
+registerValidators('response', ['OutputLibraryRemoval']);
+responseNames.push('OutputLibraryRemoval');
 // Bundle only AJV's static runtime helpers; no AJV compiler or Function/eval enters the Client.
 const validatorTemp = mkdtempSync(resolve('packages/client/.validator-build-'));
 let validatorSource: string;

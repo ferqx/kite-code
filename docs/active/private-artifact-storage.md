@@ -18,6 +18,8 @@
 
 ## 当前办公交付与编辑边界
 
+资料空间跨会话分页读取同一 Store、同一主体的已登记交付。查询在分页前核根会话的创建主体及子会话的原 carrier 关系。会话移除覆盖下级来源，单文件目录移除按当前主体及精确交付记录持久化，原件、引用和会话交付沿现有保留规则。打开、导出和再次提交沿精确 Output target 及原会话权限。Native 缩略图只从当前目录查询已接纳的图片生成，先走原产物读流并核完整字节摘要，再由隔离解码器生成有界 PNG／WebP。新目录查询、连接或目录代次变化会使旧准入失效。 [Desktop owner](../../apps/desktop/README.md#办公输出文件)
+
 Native Office预览不创建或修改本地PPT副本。旧 `desktop-private/office-editor` 保留宿主私有不可变历史的读取路径，绑定原授权 target、revision 和 SHA。Main 校验历史索引、当前指针和副本摘要后读取确切版本，预览从该份 PPTX 渲染；缺失或损坏不可用原件替代。Windows 从原 attached Profile 派生固定只读命名空间与独立使用权，核真实 ACL 和原对象 HANDLE，不提供创建目录或新版本、写锁、flush 或修权限入口。旧副本发送仍经 InputFile 稳定 import 与工作副本流程。局部请求引用原输出，Main 冻结选区与原 SHA，并核注册引用和独立提交正文后复用原 journal；不消费普通聊天草稿。独立可信 sandbox 输入 View 与不可信预览 DOM 分离，预览仅接 manifest 与固定 isolated-world 交互，两者均无 Native bridge；选区描述本身不是授权。平台证据归 [Desktop owner](../../apps/desktop/README.md#办公输出文件)。
 
 Shell 自动产物沿[输出 owner](../../packages/agent/src/business/output-collection.README.md)登记现有不可变 Artifact，文件身份独立于正文消息；绑定精确生产者与原 Run，不把交付清单注入模型上下文。Fork只继承可验证原引用，不复制执行中的收集权。用户保存先从原引用流式写临时文件，完整SHA/size核实后发布；中断、陈旧引用或校验失败不产生完成文件。

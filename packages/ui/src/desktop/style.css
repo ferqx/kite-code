@@ -2878,10 +2878,10 @@ body {
 .kite-client .scheduled-editor-footer .button {
   height: 28px;
 }
-.kite-client .client-content-frame[data-scheduled-editor="true"] {
-  container: scheduled-task-frame / inline-size;
+.kite-client .client-content-frame:is([data-scheduled-editor="true"], [data-library-preview="true"]) {
+  container: details-overlay-frame / inline-size;
 }
-@container scheduled-task-frame (max-width: 799px) {
+@container details-overlay-frame (max-width: 799px) {
   .kite-client .client-content-panels > #details {
     position: absolute;
     inset-block: 0;

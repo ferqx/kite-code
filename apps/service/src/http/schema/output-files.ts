@@ -56,10 +56,39 @@ export const OutputFilesQuerySchema = z.strictObject({
     .regex(/^(?:[1-9]|[1-4][0-9]|50)$/)
     .optional(),
 });
+const outputLibraryCursor = z.tuple([z.union([z.string().datetime(), z.literal('')]), id, key]);
+export const OutputLibraryQuerySchema = z.strictObject({
+  storeId: id,
+  search: z.string().max(200).optional(),
+  category: z
+    .enum(['all', 'documents', 'spreadsheets', 'presentations', 'images', 'other'])
+    .optional(),
+  before: z.string().max(1024).optional(),
+});
+export function parseOutputLibraryCursor(value: string) {
+  try {
+    return outputLibraryCursor.safeParse(JSON.parse(value)).data;
+  } catch {
+    return undefined;
+  }
+}
+export const OutputLibraryPageSchema = z.strictObject({
+  storeId: id,
+  items: z
+    .array(
+      OutputFileSummarySchema.extend({
+        rootSessionId: id,
+        sessionTitle: z.string(),
+      }),
+    )
+    .max(50),
+  next: outputLibraryCursor.optional(),
+});
 export const OutputFileResolveRequestSchema = z.strictObject({
   expectedStoreId: id,
   target: OutputFileTargetSchema,
 });
+export const OutputLibraryRemovalSchema = z.strictObject({ target: OutputFileTargetSchema });
 export const OutputCollectionRetryRequestSchema = z.strictObject({
   expectedStoreId: id,
   collectionId: key.regex(/^collection\/[0-9]{20}\/[A-Za-z0-9_.:-]+$/),

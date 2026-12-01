@@ -1102,6 +1102,8 @@ export class AgentRuntime {
     this.resolveInputFile = this.accountEntry(this.resolveInputFile, 'observation');
     this.getMetadata = this.accountEntry(this.getMetadata, 'observation');
     this.queryOutputFiles = this.accountEntry(this.queryOutputFiles, 'observation');
+    this.listOutputLibrary = this.accountEntry(this.listOutputLibrary, 'observation');
+    this.removeOutputLibraryFile = this.accountEntry(this.removeOutputLibraryFile, 'control');
     this.resolveOutputFile = this.accountEntry(this.resolveOutputFile, 'observation');
     this.retryOutputCollection = this.accountEntry(this.retryOutputCollection, 'admission');
     this.readWorkEligibility = this.accountEntry(this.readWorkEligibility, 'observation');
@@ -3202,6 +3204,12 @@ export class AgentRuntime {
   }
   queryOutputFiles(input: Parameters<Store['queryOutputFiles']>[0]) {
     return this.options.store.queryOutputFiles(input);
+  }
+  listOutputLibrary(input: Parameters<Store['listOutputLibrary']>[0]) {
+    return this.options.store.listOutputLibrary(input);
+  }
+  removeOutputLibraryFile(input: Parameters<Store['removeOutputLibraryFile']>[0]) {
+    return this.options.store.removeOutputLibraryFile(input);
   }
   resolveOutputFile(input: Parameters<Store['resolveOutputFile']>[0]) {
     return this.options.store.resolveOutputFile(input);

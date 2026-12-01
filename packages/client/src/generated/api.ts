@@ -2128,6 +2128,45 @@ export type OutputFilesQuery = {
   collectionBeforeKey?: string;
   limit?: string;
 };
+export type OutputLibraryPage = {
+  storeId: string;
+  items: Array<{
+    storeId: string;
+    sessionId: string;
+    fileId: string;
+    locator:
+      | { kind: 'delivery'; key: string }
+      | { kind: 'legacy-operation'; executionId: string }
+      | { kind: 'legacy-inherited'; key: string };
+    ownerRunId: string;
+    name: string;
+    mediaType: string;
+    size: string;
+    publishedAt: string | '';
+    pathKey?: string;
+    contentHash?: string;
+    rootSessionId: string;
+    sessionTitle: string;
+  }>;
+  next?: Array<unknown>;
+};
+export type OutputLibraryQuery = {
+  storeId: string;
+  search?: string;
+  category?: 'all' | 'documents' | 'spreadsheets' | 'presentations' | 'images' | 'other';
+  before?: string;
+};
+export type OutputLibraryRemoval = {
+  target: {
+    storeId: string;
+    sessionId: string;
+    fileId: string;
+    locator:
+      | { kind: 'delivery'; key: string }
+      | { kind: 'legacy-operation'; executionId: string }
+      | { kind: 'legacy-inherited'; key: string };
+  };
+};
 export type OutputFileResolveRequest = {
   expectedStoreId: string;
   target: {

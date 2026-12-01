@@ -63,9 +63,10 @@ export async function saveOutputFile(
   target: OutputFileTarget,
   destination: string,
   current: () => void,
+  signal?: AbortSignal,
 ) {
   current();
-  const { reference, content, cancel } = await client.readOutputFileStream(target);
+  const { reference, content, cancel } = await client.readOutputFileStream(target, { signal });
   const temporary = join(dirname(destination), `.kite-save-${randomUUID()}.tmp`);
   let file: FileHandle | undefined;
   let size = 0n;

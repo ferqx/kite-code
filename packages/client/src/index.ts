@@ -1472,7 +1472,6 @@ export class AgentClient {
     if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
     return page;
   }
-
   async listAllPermissionGrants(
     sessionId: string,
     input: { storeId: string },
@@ -1898,6 +1897,64 @@ export class AgentClient {
       );
     return result;
   }
+  async listOutputLibrary(
+    input: {
+      storeId: string;
+      search?: string;
+      category?: import('./generated/api').OutputLibraryQuery['category'];
+      before?: import('./generated/api').OutputLibraryPage['next'];
+    },
+    options: { signal?: AbortSignal } = {},
+  ) {
+    this.requireCapability('output_library');
+    const { storeId, search, category, before } = structuredClone(input);
+    if (storeId !== this.serverInfo!.storeId) throw new ClientError('store_identity_mismatch');
+    const query = {
+      storeId,
+      ...(search ? { search } : {}),
+      ...(category ? { category } : {}),
+      ...(before ? { before: JSON.stringify(before) } : {}),
+    };
+    validateRequest('OutputLibraryQuery', query);
+    const generation = this.connectionGeneration;
+    const page = await this.fetchJSON(
+      `/v1/output-library?${new URLSearchParams(query)}`,
+      'OutputLibraryPage',
+      options,
+    );
+    if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
+    if (page.storeId !== storeId || page.items.some((item) => item.storeId !== storeId))
+      throw new ClientError('output_file_scope_mismatch');
+    return page;
+  }
+  async removeOutputLibraryFile(
+    target: import('./generated/api').OutputFileTarget,
+    options: { signal?: AbortSignal } = {},
+  ) {
+    this.requireCapability('output_library_removal');
+    const { storeId, sessionId, fileId, locator } = target;
+    target = { storeId, sessionId, fileId, locator: structuredClone(locator) };
+    const body = { expectedStoreId: storeId, target };
+    validateRequest('OutputFileResolveRequest', body);
+    if (storeId !== this.serverInfo!.storeId) throw new ClientError('store_identity_mismatch');
+    const generation = this.connectionGeneration;
+    const result = await this.fetchJSON('/v1/output-library/remove', 'OutputLibraryRemoval', {
+      method: 'POST',
+      body,
+      signal: options.signal,
+    });
+    if (generation !== this.connectionGeneration) throw new ClientError('connection_superseded');
+    const removed = result.target;
+    if (
+      removed.storeId !== storeId ||
+      removed.sessionId !== sessionId ||
+      removed.fileId !== fileId ||
+      JSON.stringify(removed.locator) !== JSON.stringify(target.locator)
+    )
+      throw new ClientError('output_file_scope_mismatch');
+    return removed;
+  }
+
   async queryOutputFiles(
     input: {
       scope: { storeId: string; sessionId: string };

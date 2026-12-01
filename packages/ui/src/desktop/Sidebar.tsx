@@ -8,6 +8,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   Home03Icon,
+  LibraryIcon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
   PuzzleIcon,
@@ -502,6 +503,7 @@ export interface PageActions {
   workbench?: () => void;
   scheduledTasks?: () => void;
   plugins?: () => void;
+  outputLibrary?: () => void;
   settings?: () => void;
   connection?: { label: string; run: () => void };
   openFile?: (path: string) => void;
@@ -514,7 +516,13 @@ export function Sidebar({
 }: DirectoryProps & {
   actions: PageActions;
   connectionLabel: string;
-  activePage?: 'conversation' | 'newConversation' | 'workbench' | 'scheduledTasks' | 'plugins';
+  activePage?:
+    | 'conversation'
+    | 'newConversation'
+    | 'workbench'
+    | 'scheduledTasks'
+    | 'plugins'
+    | 'outputLibrary';
 }) {
   const [searchScope, setSearchScope] = useState<string>();
   const searchTrigger = useRef<HTMLButtonElement>(null);
@@ -568,7 +576,11 @@ export function Sidebar({
       {searchButton &&
         props.searchTriggerHost &&
         createPortal(searchButton, props.searchTriggerHost)}
-      {(actions.newSession || actions.workbench || actions.scheduledTasks || actions.plugins) && (
+      {(actions.newSession ||
+        actions.workbench ||
+        actions.scheduledTasks ||
+        actions.plugins ||
+        actions.outputLibrary) && (
         <SidebarNavigationList className="primary-navigation" aria-label="主要导航">
           {actions.newSession && (
             <SidebarNavigationAction
@@ -591,6 +603,16 @@ export function Sidebar({
               <HugeiconsIcon data-icon="inline-start" icon={Home03Icon} />
               <span>工作台</span>
             </SidebarNavigationButton>
+          )}
+          {actions.outputLibrary && (
+            <SidebarNavigationAction
+              className={activePage === 'outputLibrary' ? 'selected' : undefined}
+              aria-current={activePage === 'outputLibrary' ? 'page' : undefined}
+              onClick={actions.outputLibrary}
+              icon={<HugeiconsIcon data-icon="inline-start" icon={LibraryIcon} />}
+            >
+              资料空间
+            </SidebarNavigationAction>
           )}
           {actions.scheduledTasks && (
             <SidebarNavigationAction

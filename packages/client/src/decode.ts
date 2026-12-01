@@ -3,6 +3,8 @@ import { queryInput, requestValidators, responseValidators } from './generated/v
 
 export interface Responses {
   OutputFilesPage: API.OutputFilesPage;
+  OutputLibraryPage: API.OutputLibraryPage;
+  OutputLibraryRemoval: API.OutputLibraryRemoval;
   OutputFileResolution: API.OutputFileResolution;
   WorkingInputsResponse: API.WorkingInputsResponse;
   OutputPdfPage: API.OutputPdfPage;
@@ -218,6 +220,7 @@ export function validateRequest(
     | 'StartCommandRequest'
     | 'InputImageUploadRequest'
     | 'OutputFilesQuery'
+    | 'OutputLibraryQuery'
     | 'OutputFileResolveRequest'
     | 'OutputCollectionRetryRequest'
     | 'PrepareInputFromOutputRequest'

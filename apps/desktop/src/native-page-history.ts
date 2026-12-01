@@ -3,7 +3,7 @@ import { useLayoutEffect, useState } from 'react';
 type NativePageRoute =
   | { kind: 'conversation'; id: string }
   | { kind: 'new'; id: string }
-  | { kind: 'scheduled' | 'plugins'; id?: undefined };
+  | { kind: 'scheduled' | 'plugins' | 'outputLibrary'; id?: undefined };
 
 type Entry = { route: NativePageRoute; intent: number };
 type PageHistory = { storeId?: string; entries: Entry[]; index: number };
@@ -22,7 +22,7 @@ export function useNativePageHistory(
   useLayoutEffect(() => {
     if (!storeId) return;
     const route =
-      kind === 'scheduled' || kind === 'plugins'
+      kind === 'scheduled' || kind === 'plugins' || kind === 'outputLibrary'
         ? { kind }
         : id !== undefined
           ? { kind, id }

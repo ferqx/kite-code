@@ -398,6 +398,20 @@ export function useNativeOutputFiles(input: {
   };
   return {
     turnOutputFacts,
+    libraryFileTarget: (file: OutputFileSummary) => {
+      if (!readable || !cache.valid(rootKey) || file.storeId !== input.storeId)
+        return 'unavailable';
+      if (file.sessionId !== input.sessionId) {
+        if (!sourcesChecked) return 'pending';
+        if (
+          !sources.some(
+            (source) => source.sessionId === file.sessionId && source.runId === file.ownerRunId,
+          )
+        )
+          return 'unavailable';
+      }
+      return target(file);
+    },
     recentOrder: recentScopes.get(key),
     openUpload: async (file: NativeRecentUpload) => {
       const { bridge, generation, viewSelection, historyEpoch } = input;

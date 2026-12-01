@@ -17,6 +17,8 @@ import {
   ErrorFeedbackContext,
   joinPromptReferences,
   MessageContent,
+  type OutputLibraryItem,
+  outputLibraryFileKey,
   PlanExecutionProgress,
   PromptMarkdown,
   type PromptReferenceCache,
@@ -112,6 +114,7 @@ import { useNativeErrorFeedback } from './native-error-feedback';
 import { nativeExecutionObservation } from './native-execution-observation';
 import { NativeExtensions } from './native-extensions';
 import { NativeOperationDiff } from './native-file-changes';
+import { NativeFilePreviewStatus } from './native-file-preview-status';
 import { NativeFileRecoveryPanel } from './native-file-recovery';
 import { useNativeFileTargets } from './native-file-targets';
 import { confirmNativeFullPermission } from './native-full-permission-confirmation';
@@ -145,6 +148,7 @@ import {
   NativeModelSnapshots,
   type NativePreparedModels,
   nativeModelScope,
+  resolveNativeModelChoice,
 } from './native-model-picker';
 import { submitOfficeRequest } from './native-office-request-submit';
 import {
@@ -152,6 +156,7 @@ import {
   nativeRecentUploads,
   useNativeOutputFiles,
 } from './native-output-files';
+import { type LibraryView, NativeOutputLibrary } from './native-output-library';
 import { useNativePageHistory } from './native-page-history';
 import { NativePlanHistory, useNativePlanProgress } from './native-plan-progress';
 import type { NativePlanProgress } from './native-plan-progress-bridge';
@@ -449,8 +454,19 @@ function NativeDesktopContent({
   const [browserLeaseRestore, setBrowserLeaseRestore] = useState(0);
   const browserDrafts = useRef(new Map<string, string>());
   const agentBrowserPresentation = useRef(new AgentBrowserPresentation());
-  const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins'>();
+  const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins' | 'outputLibrary'>();
+  const [libraryView, setLibraryView] = useState<LibraryView>({
+    search: '',
+    category: 'all',
+  });
+  const [libraryOpen, setLibraryOpen] = useState<{
+    page: number;
+    generation: number;
+    file: OutputLibraryItem;
+    phase: 'selecting' | 'selected' | 'failed';
+  }>();
   const utilityView = !!primaryUtility;
+  const showingLibrary = primaryUtility === 'outputLibrary';
   const [preparing, setPreparingIntent] = useState(false);
   // Intent revokes actions immediately. A render frame changes ownership only
   // when the target's selection, model facts and initial draft are prepared.
@@ -1408,7 +1424,7 @@ function NativeDesktopContent({
   async function select(
     sessionId: string,
     keepCurrentDraft = true,
-    keepTaskPage = false,
+    keepPage?: 'scheduled' | 'outputLibrary',
     admitted?: NativeState,
   ) {
     if (!bridge || readLifecycle.current.quitting) return;
@@ -1433,7 +1449,7 @@ function NativeDesktopContent({
       (preparing && !firstHandoff && state?.selection?.session.id !== sessionId) ||
       (!frame.preparation && frame.pendingSessionId !== undefined) ||
       !!preview;
-    if (!keepTaskPage)
+    if (!keepPage)
       setFrame((previous) =>
         freshPresentation || (!previous.preparation && previous.pendingSessionId !== undefined)
           ? {
@@ -1449,14 +1465,14 @@ function NativeDesktopContent({
       );
     // Keep the submitted preparation visible until its own selected facts arrive.
     if (firstHandoff) firstOpenPage.current = pageIntent.current;
-    if (!keepTaskPage) {
+    if (keepPage !== 'scheduled') {
       if (!firstHandoff) setPreparing(false);
-      setPrimaryUtility(undefined);
+      if (!keepPage) setPrimaryUtility(undefined);
     }
     const nonce = ++viewIntent.current,
       current = generation.current,
       epoch = readLifecycle.current.epoch;
-    if (keepTaskPage) scheduledOpenPage.current = { page: pageIntent.current, nonce };
+    if (keepPage === 'scheduled') scheduledOpenPage.current = { page: pageIntent.current, nonce };
     selected.current = sessionId;
     history.current?.close();
     // Revoke actions now; any retained target display remains presentation only.
@@ -1478,7 +1494,7 @@ function NativeDesktopContent({
       // The existing read recovery can confirm this same activation. Keep the
       // schedule page visible while the selected conversation is being verified.
       const code = error instanceof ClientError ? error.code : (error as Error)?.message;
-      if (!keepTaskPage || code !== 'native_selection_changed') throw error;
+      if (keepPage !== 'scheduled' || code !== 'native_selection_changed') throw error;
     }
   }
   async function exitWorktree() {
@@ -1948,7 +1964,7 @@ function NativeDesktopContent({
         // A new Root/Caller generation has no usable history or model facts.
         // Rebuild readers for Main's activated selection before enabling the
         // restored conversation and its retained browser presentation.
-        await select(value.selection.session.id, false, false, value);
+        await select(value.selection.session.id, false, undefined, value);
         if (!alive || startupEpoch !== readLifecycle.current.epoch) return;
       } else {
         setPreparing(true);
@@ -2416,11 +2432,31 @@ function NativeDesktopContent({
         };
       const current = state?.generation ?? generation.current;
       const nonce = viewIntent.current;
+      const page = pageIntent.current;
       const sessionId = selection.session.id;
       writing.current = true;
       setPending(true);
       setSending(true);
       try {
+        const facts = showingLibrary
+          ? await modelSnapshots.current.prepare(
+              bridge,
+              current,
+              selection,
+              undefined,
+              String(settingsRevision),
+            )
+          : undefined;
+        const modelChoice = facts
+          ? resolveNativeModelChoice(
+              facts.error ? undefined : facts.facts,
+              selection,
+              false,
+              modelChoices.current.get(choiceKey) ?? {},
+            ).choice
+          : resolvedChoice?.identity === choiceIdentity
+            ? resolvedChoice.choice
+            : undefined;
         return await submitOfficeRequest({
           bridge,
           generation: current,
@@ -2431,10 +2467,10 @@ function NativeDesktopContent({
           isCurrent: () =>
             current === generation.current &&
             nonce === viewIntent.current &&
+            page === pageIntent.current &&
             selected.current === sessionId,
-          modelReady: nextModelReady,
-          modelChoice:
-            resolvedChoice?.identity === choiceIdentity ? resolvedChoice.choice : undefined,
+          modelReady: facts ? !!modelChoice : nextModelReady,
+          modelChoice,
         });
       } finally {
         writing.current = false;
@@ -2449,6 +2485,7 @@ function NativeDesktopContent({
       const storeId = selection.storeId;
       const current = state!.generation;
       const nonce = viewIntent.current;
+      const page = pageIntent.current;
       const id = crypto.randomUUID();
       await bridge.request({
         method: 'input.files.fromOutput',
@@ -2505,6 +2542,8 @@ function NativeDesktopContent({
           .files(key)
           .flatMap((entry) => (entry.output ? [entry.output] : [])),
       });
+      if (showingLibrary && page === pageIntent.current && nonce === viewIntent.current)
+        enterConversation(destination);
     },
   });
   const planSelection =
@@ -2701,6 +2740,21 @@ function NativeDesktopContent({
   }, [childScope, childReadAvailable, childSessionId, childExecutionId]);
   const displayMessages = useMemo(() => desktopConversationMessages(messages), [messages]);
   const readingParent = !preparing && !utilityView;
+  const libraryPreview =
+    showingLibrary && libraryOpen?.page === pageIntent.current ? libraryOpen : undefined;
+  const libraryPreviewTarget = !libraryPreview
+    ? undefined
+    : libraryPreview.generation !== generation.current ||
+        libraryPreview.file.storeId !== directory?.storeId ||
+        directory.unavailable ||
+        state?.backgroundUnavailable ||
+        libraryPreview.phase === 'failed'
+      ? 'unavailable'
+      : libraryPreview.phase === 'selecting' ||
+          state?.selection?.session.id !== libraryPreview.file.rootSessionId ||
+          state.selection.viewLoading
+        ? 'pending'
+        : outputFiles.libraryFileTarget(libraryPreview.file);
   const inputQueue = useNativeInputQueue({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -2745,10 +2799,11 @@ function NativeDesktopContent({
       return true;
     },
   });
-  parentHistoryVisible.current = readingParent;
+  const readingPreviewSource = !!libraryPreview && libraryPreviewTarget !== 'unavailable';
+  parentHistoryVisible.current = readingParent || readingPreviewSource;
   useLayoutEffect(() => {
     const reading = selectionRead.current;
-    if (!readingParent || state?.backgroundUnavailable) {
+    if ((!readingParent && !readingPreviewSource) || state?.backgroundUnavailable) {
       history.current?.close();
       return;
     }
@@ -2764,7 +2819,7 @@ function NativeDesktopContent({
     }
     if (state?.selection && selected.current === state.selection.session.id)
       history.current?.select(state.generation, state.selection, state.historyEpoch);
-  }, [readingParent, state]);
+  }, [readingParent, readingPreviewSource, state]);
   const fileTargets = useNativeFileTargets({
     bridge,
     generation: state?.generation ?? generation.current,
@@ -3674,6 +3729,66 @@ function NativeDesktopContent({
     setAgentBrowserOpen(false);
     setPrimaryUtility('plugins');
   }
+  function openOutputLibrary() {
+    if (primaryUtility === 'outputLibrary') return;
+    guardPluginNavigation(() => {
+      pageIntent.current++;
+      setToolsOpen(false);
+      setAgentBrowserOpen(false);
+      setPrimaryUtility('outputLibrary');
+    });
+  }
+  function openLibraryFile(file: OutputLibraryItem, retry = false) {
+    const alreadySelected =
+      !retry &&
+      !preparing &&
+      selected.current === file.rootSessionId &&
+      state?.selection?.session.id === file.rootSessionId &&
+      state.selection.storeId === file.storeId &&
+      !state.selection.viewLoading &&
+      !state.selection.permissionUnavailable &&
+      !selectionRead.current &&
+      libraryPreview?.phase !== 'selecting';
+    const open = {
+      page: pageIntent.current,
+      generation: generation.current,
+      file,
+      phase: alreadySelected ? ('selected' as const) : ('selecting' as const),
+    };
+    setLibraryOpen(open);
+    if (alreadySelected) return;
+    if (directory?.storeId !== file.storeId || directory.unavailable) {
+      setLibraryOpen({ ...open, phase: 'failed' });
+      return;
+    }
+    void select(file.rootSessionId, true, 'outputLibrary').then(
+      () => setLibraryOpen((value) => (value === open ? { ...open, phase: 'selected' } : value)),
+      () => setLibraryOpen((value) => (value === open ? { ...open, phase: 'failed' } : value)),
+    );
+  }
+  function closeLibraryPreview() {
+    const file = libraryPreview?.file;
+    setLibraryOpen(undefined);
+    if (!file) return;
+    const key = outputLibraryFileKey(file);
+    requestAnimationFrame(() => {
+      const library = document.querySelector('.output-library');
+      const scrollport = library?.querySelector('.output-library-scroll');
+      if (!scrollport) return;
+      const bounds = scrollport.getBoundingClientRect();
+      const visible = Array.from(
+        scrollport.querySelectorAll<HTMLButtonElement>('.output-library-file'),
+      ).filter((button) => {
+        const row = button.getBoundingClientRect();
+        return row.bottom > bounds.top && row.top < bounds.bottom;
+      });
+      const focus =
+        visible.find((button) => button.parentElement?.dataset.outputLibraryFile === key) ??
+        visible[0] ??
+        library?.querySelector<HTMLInputElement>('.output-library-search input');
+      focus?.focus({ preventScroll: true });
+    });
+  }
   function openSettings() {
     setPluginSettingsRoute(undefined);
     pluginSettingsOrigin.current = null;
@@ -3720,6 +3835,7 @@ function NativeDesktopContent({
         if (route.kind === 'conversation') enterConversation(route.id);
         else if (route.kind === 'new') beginConversation(route.id || undefined);
         else if (route.kind === 'plugins') openPlugins();
+        else if (route.kind === 'outputLibrary') openOutputLibrary();
         else showScheduledTasks();
       });
   }
@@ -7022,7 +7138,7 @@ function NativeDesktopContent({
     workspaces: loadedWorkspaces,
     onOpen: async (sessionId) => {
       try {
-        await select(sessionId, true, true);
+        await select(sessionId, true, 'scheduled');
       } catch {
         throw Error('scheduled_run_session_unavailable');
       }
@@ -8424,6 +8540,7 @@ function NativeDesktopContent({
         settings: () => openSettings(),
         scheduledTasks: openScheduledTasks,
         plugins: openPlugins,
+        outputLibrary: openOutputLibrary,
         connection: diagnostics
           ? { label: '重新读取目录', run: () => void report(readDirectory) }
           : undefined,
@@ -8454,6 +8571,36 @@ function NativeDesktopContent({
           : undefined
       }
       scheduledTasks={primaryUtility === 'scheduled' ? scheduledTaskProps : undefined}
+      outputLibraryPage={
+        primaryUtility === 'outputLibrary' ? (
+          <NativeOutputLibrary
+            key={directory?.storeId}
+            bridge={bridge}
+            storeId={directory?.storeId}
+            generation={state?.generation ?? generation.current}
+            revision={state?.outputLibraryRevision ?? 0}
+            available={
+              !!directory &&
+              !directory.unavailable &&
+              !state?.callerUnavailable &&
+              !state?.backgroundUnavailable
+            }
+            view={libraryView}
+            onView={setLibraryView}
+            activeFile={libraryPreview?.file}
+            onOpen={openLibraryFile}
+            onRemoved={(file, fileGeneration) =>
+              setLibraryOpen((value) =>
+                value?.generation === fileGeneration &&
+                outputLibraryFileKey(value.file) === outputLibraryFileKey(file)
+                  ? undefined
+                  : value,
+              )
+            }
+            onError={showOperationMessage}
+          />
+        ) : undefined
+      }
       pluginsPage={
         primaryUtility === 'plugins' ? (
           <NativePluginsPage
@@ -9214,42 +9361,64 @@ function NativeDesktopContent({
             : undefined
       }
       detailPanel={
-        diagnostics && toolsOpen
+        libraryPreview
           ? {
-              label: '会话与任务',
+              label: '资料预览',
+              title: libraryPreview.file.name,
               content: (
-                <>
-                  {renderSessionTools()}
-                  {selection && state && (
-                    <NativeExtensions
-                      key={JSON.stringify([
-                        state.generation,
-                        selection.viewSelection,
-                        state.historyEpoch,
-                        selection.storeId,
-                        selection.session.id,
-                        selection.session.contextSelectionId,
-                      ])}
-                      bridge={bridge}
-                      scope={{
-                        generation: state.generation,
-                        viewSelection: selection.viewSelection ?? selection.viewGeneration,
-                        historyEpoch: state.historyEpoch ?? 0,
-                        storeId: selection.storeId,
-                        sessionId: selection.session.id,
-                        workspaceId: selection.session.workspaceId,
-                        contextSelectionId: selection.session.contextSelectionId,
-                      }}
-                      submissions={state.callerSubmissions}
-                      canRead={selection.canReadExtensions === true}
-                      canInvoke={selection.canInvokeExtensions === true}
+                <div className="output-library-preview">
+                  {typeof libraryPreviewTarget === 'object' ? (
+                    outputFiles.renderFile({ target: libraryPreviewTarget })
+                  ) : (
+                    <NativeFilePreviewStatus
+                      state={
+                        libraryPreviewTarget === 'unavailable'
+                          ? { message: '无法读取文件信息', retry: true }
+                          : 'loading'
+                      }
+                      onRetry={() => openLibraryFile(libraryPreview.file, true)}
                     />
                   )}
-                </>
+                </div>
               ),
-              onClose: () => setToolsOpen(false),
+              onClose: closeLibraryPreview,
             }
-          : undefined
+          : diagnostics && toolsOpen
+            ? {
+                label: '会话与任务',
+                content: (
+                  <>
+                    {renderSessionTools()}
+                    {selection && state && (
+                      <NativeExtensions
+                        key={JSON.stringify([
+                          state.generation,
+                          selection.viewSelection,
+                          state.historyEpoch,
+                          selection.storeId,
+                          selection.session.id,
+                          selection.session.contextSelectionId,
+                        ])}
+                        bridge={bridge}
+                        scope={{
+                          generation: state.generation,
+                          viewSelection: selection.viewSelection ?? selection.viewGeneration,
+                          historyEpoch: state.historyEpoch ?? 0,
+                          storeId: selection.storeId,
+                          sessionId: selection.session.id,
+                          workspaceId: selection.session.workspaceId,
+                          contextSelectionId: selection.session.contextSelectionId,
+                        }}
+                        submissions={state.callerSubmissions}
+                        canRead={selection.canReadExtensions === true}
+                        canInvoke={selection.canInvokeExtensions === true}
+                      />
+                    )}
+                  </>
+                ),
+                onClose: () => setToolsOpen(false),
+              }
+            : undefined
       }
     />
   );

@@ -32,6 +32,7 @@ import {
 } from './http/schema';
 import { FileCheckpointListQuerySchema } from './http/schema/file-checkpoints';
 import { HostStatusQuerySchema, HostStatusSchema } from './http/schema/host-status';
+import { parseOutputLibraryCursor } from './http/schema/output-files';
 import { PdfSnapshotRequest } from './http/schema/pdf-snapshot';
 import { SessionLogPageSchema, SessionLogQuerySchema } from './http/schema/session-logs';
 import {
@@ -396,8 +397,14 @@ export async function startService(options: ServiceOptions) {
   if (options.runtime?.supportsSelectedSkills) capabilities.push('run_skill_selection');
   if (options.runtime?.supportsInputImages) capabilities.push('input_images');
   if (options.runtime?.supportsInputFiles) capabilities.push('input_files');
-  if (options.runtime?.supportsArtifactStreams)
+  if (options.runtime?.supportsArtifactStreams) {
     capabilities.push('output_files', 'output_file_path_keys', 'output_file_content_hashes');
+    if (typeof options.runtime.listOutputLibrary === 'function') {
+      capabilities.push('output_library');
+      if (typeof options.runtime.removeOutputLibraryFile === 'function')
+        capabilities.push('output_library_removal');
+    }
+  }
   if (options.runtime?.supportsExtensionInputs) capabilities.push('run_extension_inputs');
   if (options.diagnosticSource) capabilities.push('host_status');
   if (typeof options.runtime?.readWebSearchEvidence === 'function')
@@ -1167,6 +1174,47 @@ export async function startService(options: ServiceOptions) {
       subjectId,
     });
     return context.json(schemas.Command.parse(receipt), 202);
+  });
+  app.get('/v1/output-library', async (context) => {
+    if (!capabilities.includes('output_library'))
+      throw new HttpFailure('output_library_unavailable', 404);
+    const query = schemas.OutputLibraryQuery.safeParse(
+      Object.fromEntries(
+        Object.entries(context.req.queries()).map(([key, values]) => [
+          key,
+          values.length === 1 ? values[0] : values,
+        ]),
+      ),
+    );
+    if (!query.success) throw new HttpFailure('invalid_request', 400);
+    const { storeId, search, category, before: cursor } = query.data;
+    const before = cursor === undefined ? undefined : parseOutputLibraryCursor(cursor);
+    if (cursor !== undefined && !before) throw new HttpFailure('invalid_request', 400);
+    const page = await runtime.listOutputLibrary({
+      expectedStoreId: storeId,
+      subjectId,
+      search,
+      category,
+      before,
+    });
+    return context.json(schemas.OutputLibraryPage.parse(page));
+  });
+  app.post('/v1/output-library/remove', async (context) => {
+    if (!capabilities.includes('output_library_removal'))
+      throw new HttpFailure('output_library_unavailable', 404);
+    const { target, expectedStoreId } = await readBusinessBody(
+      context.req.raw,
+      schemas.OutputFileResolveRequest,
+      4096,
+    );
+    if (expectedStoreId !== target.storeId) throw new HttpFailure('store_identity_mismatch', 409);
+    const removed = await runtime.removeOutputLibraryFile({
+      expectedStoreId,
+      sessionId: target.sessionId,
+      subjectId,
+      target,
+    });
+    return context.json(schemas.OutputLibraryRemoval.parse({ target: removed }));
   });
   app.get('/v1/sessions/:id/output-files', async (context) => {
     const query = schemas.OutputFilesQuery.safeParse(

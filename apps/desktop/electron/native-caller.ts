@@ -91,6 +91,7 @@ import { NativeProcessOwner } from './native-processes';
 import { NativeOfficeEditor } from './office-editor';
 import { NativeOutputDisplayVersions, nativeOutputRecord } from './output-display-versions';
 import { canOpenOutputInApp, createOutputCopyPath, saveOutputFile } from './output-files';
+import { OutputLibraryThumbnails } from './output-library-thumbnails';
 import { NativeOutputSources } from './output-sources';
 import type { StoredPendingAttachment } from './pending-attachments';
 import { NativePermissionGrants } from './permission-grants';
@@ -249,6 +250,8 @@ export class NativeCaller {
   private promptReferenceRevision = 0;
   private selectedEnvironmentRevision = 0;
   private outputFilesRevision = 0;
+  private outputLibraryRevision = 0;
+  private readonly outputLibraryThumbnails = new OutputLibraryThumbnails();
   private readonly outputDisplayVersions = new NativeOutputDisplayVersions();
   private readonly observedMessages = new Map<string, Message>();
   private historyEpoch = 0;
@@ -1574,6 +1577,8 @@ export class NativeCaller {
               this.environmentRevision++;
               this.selectedEnvironmentRevision++;
               this.outputFilesRevision++;
+              this.outputLibraryRevision++;
+              this.outputLibraryThumbnails.reset();
               this.outputSources.reset();
               this.outputDisplayVersions.reset();
               this.observationUnavailable = false;
@@ -1717,6 +1722,13 @@ export class NativeCaller {
                 return;
               }
               const changedSession = change.sessionId;
+              if (
+                change.type === 'extension.record_updated' &&
+                change.objectId.startsWith('builtin.output-library/')
+              ) {
+                this.invalidateOutputLibrary();
+                return;
+              }
               // References surface through their owning message or file receipt.
               // A Job's saved output is read at its own requested high water.
               if (
@@ -1731,6 +1743,15 @@ export class NativeCaller {
                 change.type === 'session.created' ||
                 this.environment.includesSession(changedSession);
               const outputRecord = nativeOutputRecord(change);
+              if (
+                outputRecord?.kind === 'delivery' ||
+                outputRecord?.kind === 'output' ||
+                change.type === 'session.forked' ||
+                change.type === 'session.renamed' ||
+                change.type === 'session.delete_requested'
+              ) {
+                this.invalidateOutputLibrary();
+              }
               const outputOnly =
                 !!changedSession &&
                 outputRecord?.hasRecordId === true &&
@@ -2071,6 +2092,7 @@ export class NativeCaller {
       promptReferenceRevision: this.promptReferenceRevision,
       selectedEnvironmentRevision: this.selectedEnvironmentRevision,
       outputFilesRevision: this.outputFilesRevision,
+      outputLibraryRevision: this.outputLibraryRevision,
       outputFilesDisplay:
         !this.closed &&
         !this.observationUnavailable &&
@@ -2767,6 +2789,36 @@ export class NativeCaller {
         this.images.begin(request);
         result = null;
         break;
+      case 'outputs.library': {
+        const { storeId, search, category, before } = request;
+        if (this.observationUnavailable || this.client.serverInfo?.storeId !== storeId)
+          throw new ClientError('output_library_unavailable');
+        const revision = this.outputLibraryRevision;
+        const thumbnails = this.outputLibraryThumbnails.beginPage(
+          JSON.stringify([storeId, search, category]),
+          before === undefined,
+        );
+        const page = await this.client.listOutputLibrary({ storeId, search, category, before });
+        this.assertGeneration(generation);
+        if (this.observationUnavailable || this.client.serverInfo?.storeId !== page.storeId)
+          throw new ClientError('output_library_unavailable');
+        if (revision === this.outputLibraryRevision)
+          this.outputLibraryThumbnails.remember(thumbnails, page.items);
+        result = { kind: 'outputs.library', page };
+        break;
+      }
+      case 'outputs.library.thumbnail': {
+        const src = await this.outputLibraryThumbnails.read(this.client, request.target, () => {
+          this.assertGeneration(generation);
+          if (
+            this.observationUnavailable ||
+            this.client.serverInfo?.storeId !== request.target.storeId
+          )
+            throw new ClientError('output_library_unavailable');
+        });
+        result = src ? { kind: 'outputs.library.thumbnail', src } : null;
+        break;
+      }
       case 'outputs.sources':
         result = await this.outputSources.read(generation, request.scope);
         if (this.outputDisplayVersions.sources(request.scope.sessionId, result.sources))
@@ -2813,6 +2865,8 @@ export class NativeCaller {
       case 'outputs.preview.interaction':
       case 'outputs.preview.control':
       case 'outputs.save':
+      case 'outputs.library.save':
+      case 'outputs.library.remove':
       case 'outputs.reveal':
       case 'outputs.openInApp':
       case 'outputs.openWith':
@@ -5135,18 +5189,38 @@ export class NativeCaller {
     });
     return { ...resolved.summary, sourceHash: resolved.reference.hash };
   }
+  private invalidateOutputLibrary() {
+    this.outputLibraryRevision++;
+    this.outputLibraryThumbnails.reset();
+    this.changed();
+  }
+  private checkLibraryOutput(generation: number, target: OutputFileTarget) {
+    this.assertGeneration(generation);
+    if (this.observationUnavailable || this.client.serverInfo?.storeId !== target.storeId)
+      throw new ClientError('output_library_unavailable');
+  }
   async saveOutput(
-    request: { generation: number; target: OutputFileTarget },
+    request: {
+      method?: 'outputs.save' | 'outputs.library.save';
+      generation: number;
+      target: OutputFileTarget;
+    },
     pick: (name: string) => Promise<string | undefined>,
     checkSender: () => void,
     onSaved?: (path: string, current: () => void) => void | Promise<void>,
   ) {
-    const resolved = await this.admitOutputTarget(request.generation, request.target);
-    const access = this.outputTargetCheck(request.generation, request.target);
+    const { generation, target } = request;
+    const library = request.method === 'outputs.library.save';
+    const scopedFile = library ? undefined : await this.admitOutputTarget(generation, target);
+    const access = library
+      ? () => this.checkLibraryOutput(generation, target)
+      : this.outputTargetCheck(generation, target);
     const current = () => {
       access();
       checkSender();
     };
+    current();
+    const resolved = scopedFile ?? (await this.client.resolveOutputFile(target));
     current();
     const destination = await pick(resolved.summary.name);
     current();
@@ -5157,6 +5231,26 @@ export class NativeCaller {
       await onSaved(destination, current);
     }
     return { kind: 'outputs.saved' as const, cancelled: false };
+  }
+  async removeLibraryOutput(
+    { generation, target }: { generation: number; target: OutputFileTarget },
+    confirm: (name: string) => Promise<boolean>,
+    checkSender: () => void,
+  ) {
+    const current = () => {
+      this.checkLibraryOutput(generation, target);
+      checkSender();
+    };
+    current();
+    const resolved = await this.client.resolveOutputFile(target);
+    current();
+    if (!(await confirm(resolved.summary.name)))
+      return { kind: 'outputs.library.removed' as const, removed: false };
+    current();
+    await this.client.removeOutputLibraryFile(target);
+    current();
+    this.invalidateOutputLibrary();
+    return { kind: 'outputs.library.removed' as const, removed: true };
   }
   async operateOutputCopy(
     request: { generation: number; target: OutputFileTarget },
@@ -5198,6 +5292,7 @@ export class NativeCaller {
     return this.workspaceChanges.githubUrl(path);
   }
   detach() {
+    this.outputLibraryThumbnails.reset();
     if (this.selected && this.client.serverInfo?.storeId)
       this.detachedSelection = {
         storeId: this.client.serverInfo.storeId,

@@ -318,6 +318,10 @@ Cookie Browser 也提供 `listBackgroundExecutions` / `listAllBackgroundExecutio
 
 ## 精确办公文件交付
 
+`listOutputLibrary` 在对端宣布 `output_library` 时读取已授权的跨会话产物目录。接受文件名或来源标题搜索、文件类别以及上一页的 `next`。SDK 核对连接代次和 Store。目录条目同时携带根会话与精确原产物 target，前者用于导航，后者用于原件读取。 [Service owner](../../apps/service/README.md#办公文件交付与工作副本)
+
+`removeOutputLibraryFile` 要求 `output_library_removal`，使用精确交付 target 提交资料目录移除，并核对返回的 Store、连接代次和 target。相同请求可安全重试。 [Service owner](../../apps/service/README.md#办公文件交付与工作副本)
+
 `output_files` 能力提供 `queryOutputFiles/resolveOutputFile/retryOutputCollection`，目标始终携带 Store、Session、fileId 和原 locator；`queryOutputFiles` 可以在对端声明 `output_file_path_keys` 时通过 `includePathKey` 请求供列表去重的路径键。对端声明 `output_file_content_hashes` 时，可独立通过 `includeContentHash` 请求 Artifact SHA-256 以匹配同名附件。列表只读固定来源元数据，不递归扩展轨迹或猜测 latest。分页最多50项，已指定 Run 只展示原 Run 产物；Fork 下载沿验证后的原 Artifact Session。响应核当前连接代次、目标和引用大小/MIME，不改变原模型工具或协议版本。
 
 `readOutputFileStream` 使用认证 Artifact HTTP 二进制流，核全部响应头和总长；调用方必须只写临时文件、增量核完整 SHA/size 后发布，并在失败、提前退出或取消时调用 cancel。SDK 不把文件整体塞进 JSON/base64，也不将 Blob 路径交给 Renderer。`prepareInputFromOutput` 复制精确选择到新合法 input import，`prepareWorkingInputs` 在命令提交前创建独立工作副本。POST 不自动重试或更换 ID，未知结果按原身份查询与重入。实际闭环与不覆写编辑行为由[真实 HTTP 回归](../../apps/service/test/isolated/output-files.test.ts)验证。

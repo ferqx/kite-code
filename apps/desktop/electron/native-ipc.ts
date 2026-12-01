@@ -106,6 +106,10 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'outputs.retry': ['scope', 'collectionId', 'expectedRevision'],
   'outputs.sources': ['scope'],
   'outputs.query': ['scope', 'runId', 'beforeKey', 'collectionBeforeKey', 'limit'],
+  'outputs.library': ['storeId', 'search', 'category', 'before'],
+  'outputs.library.thumbnail': ['target'],
+  'outputs.library.save': ['target'],
+  'outputs.library.remove': ['target'],
   'outputs.save': ['target'],
   'outputs.reveal': ['target'],
   'outputs.openInApp': ['target'],
@@ -479,6 +483,9 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       'outputs.openInApp',
       'outputs.openWith',
       'outputs.info',
+      'outputs.library.thumbnail',
+      'outputs.library.save',
+      'outputs.library.remove',
       'outputs.pdf.page',
       'outputs.preview.open',
       'input.files.fromOutput',
@@ -554,6 +561,23 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       input.collectionId.length > 1024 ||
       typeof input.expectedRevision !== 'string' ||
       !/^(0|[1-9][0-9]*)$/.test(input.expectedRevision)
+    )
+      throw Error('invalid_native_request');
+  }
+  if (method === 'outputs.library') {
+    if (
+      typeof input.storeId !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(input.storeId) ||
+      (input.search !== undefined &&
+        (typeof input.search !== 'string' || input.search.length > 200)) ||
+      (input.category !== undefined &&
+        !['all', 'documents', 'spreadsheets', 'presentations', 'images', 'other'].some(
+          (value) => value === input.category,
+        )) ||
+      (input.before !== undefined &&
+        (!Array.isArray(input.before) ||
+          input.before.length !== 3 ||
+          !input.before.every((value) => typeof value === 'string' && value.length <= 256)))
     )
       throw Error('invalid_native_request');
   }
@@ -2434,9 +2458,28 @@ export function registerNativeIpc(options: {
               : 'default';
         await caller.operateOutputCopy(request, host, action, checkSender);
         value = null;
-      } else if (request.method === 'outputs.save') {
-        value = await caller.saveOutput(request, pickSavePath, () =>
-          assertNativeSender(event, options.window(), options.rendererUrl),
+      } else if (request.method === 'outputs.save' || request.method === 'outputs.library.save') {
+        const { method, generation, target } = request;
+        value = await caller.saveOutput({ method, generation, target }, pickSavePath, checkSender);
+      } else if (request.method === 'outputs.library.remove') {
+        value = await caller.removeLibraryOutput(
+          request,
+          async (name) => {
+            const window = options.window();
+            if (!window) throw Error('native_window_unavailable');
+            const { response } = await (await import('electron')).dialog.showMessageBox(window, {
+              type: 'warning',
+              title: '删除资料',
+              message: `从资料空间删除「${name}」？`,
+              detail: '原文件仍可在来源会话中打开。',
+              buttons: ['取消', '删除'],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            });
+            return response === 1;
+          },
+          checkSender,
         );
       } else if (
         request.method === 'settings.general.shell.read' ||

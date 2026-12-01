@@ -171,6 +171,7 @@ import {
   settleMutation,
 } from './mutation-operations';
 import {
+  listOutputLibrary,
   outputCollectionOperation,
   outputCollectionWorkSequence,
   registerOutputCollectionAtTerminal,
@@ -1435,8 +1436,11 @@ export class SqliteOperations {
       case 'getOutputCollectorAuthorization':
       case 'queryOutputFiles':
       case 'resolveOutputFile':
+      case 'removeOutputLibraryFile':
       case 'retryOutputCollection':
         return outputCollectionOperation(this, method, input);
+      case 'listOutputLibrary':
+        return listOutputLibrary(this, input as Parameters<Store['listOutputLibrary']>[0]);
       case 'getMetadata':
         return this.metadata();
       case 'getWorkspace': {

@@ -154,6 +154,7 @@ function useNavigationCallbacks(
       workbench: () => committed.current.props.actions.workbench?.(),
       scheduledTasks: () => committed.current.props.actions.scheduledTasks?.(),
       plugins: () => committed.current.props.actions.plugins?.(),
+      outputLibrary: () => committed.current.props.actions.outputLibrary?.(),
       settings: () => committed.current.props.actions.settings?.(),
       connection: () => committed.current.props.actions.connection?.run(),
       openFile: (path: string) => committed.current.props.actions.openFile?.(path),
@@ -174,6 +175,7 @@ function useNavigationCallbacks(
   const workbench = !!props.actions.workbench;
   const scheduledTasks = !!props.actions.scheduledTasks;
   const plugins = !!props.actions.plugins;
+  const outputLibrary = !!props.actions.outputLibrary;
   const settings = !!props.actions.settings;
   const openFile = !!props.actions.openFile;
   const connection = props.actions.connection?.label;
@@ -195,6 +197,7 @@ function useNavigationCallbacks(
       workbench: workbench ? callbacks.workbench : undefined,
       scheduledTasks: scheduledTasks ? callbacks.scheduledTasks : undefined,
       plugins: plugins ? callbacks.plugins : undefined,
+      outputLibrary: outputLibrary ? callbacks.outputLibrary : undefined,
       settings: settings ? callbacks.settings : undefined,
       openFile: openFile ? callbacks.openFile : undefined,
       connection:
@@ -217,6 +220,7 @@ function useNavigationCallbacks(
       workbench,
       scheduledTasks,
       plugins,
+      outputLibrary,
       settings,
       openFile,
       connection,
@@ -333,7 +337,7 @@ export interface SessionPageProps {
     | ((openChanges: (() => void) | undefined, closeButton: ReactNode) => ReactNode);
   onEnvironmentVisibilityChange?: (visible: boolean) => void;
   onWorkspaceChangesVisibilityChange?: (visible: boolean) => void;
-  detailPanel?: { label: string; content: ReactNode; onClose: () => void };
+  detailPanel?: { label: string; title?: string; content: ReactNode; onClose: () => void };
   /** A host-owned workspace tab uses the existing tab strip and bounded tab model. */
   workspaceTab?: {
     label: string;
@@ -372,6 +376,7 @@ export interface SessionPageProps {
   workbench?: boolean;
   scheduledTasks?: ScheduledTasksProps;
   pluginsPage?: ReactNode;
+  outputLibraryPage?: ReactNode;
   writeClipboardText?: (text: string) => Promise<void>;
   childSessionIdsByTaskId?: ReadonlyMap<string, string>;
   onOpenChildSession?: (childSessionId: string) => void;
@@ -383,6 +388,7 @@ export function SessionPage(props: SessionPageProps) {
     !props.workbench &&
     !props.scheduledTasks &&
     !props.pluginsPage &&
+    !props.outputLibraryPage &&
     (props.workspaceTab !== undefined ||
       props.renderBrowser !== undefined ||
       props.fileChanges !== undefined ||
@@ -413,6 +419,8 @@ function SessionPageContent({
   tabModel,
   ...props
 }: SessionPageProps & { hasTabs: boolean; tabModel: SessionTabsModel }) {
+  const standalonePage = props.outputLibraryPage ?? props.pluginsPage;
+  const conversationPage = !props.workbench && !props.scheduledTasks && !standalonePage;
   // Keep evictable history outside props captured by persistent window listeners.
   const composerInput = useRef<PromptEditorHandle>(null);
   const headerElement = useRef<HTMLElement>(null);
@@ -555,7 +563,9 @@ function SessionPageContent({
   const workspaceDetails = !!props.workspaceTab || !!props.fileChangesContent;
   const rightSidebarFormOpen =
     !!scheduledEditor && !!props.scheduledTasks && !props.pluginsPage && !hostDetailsOpen;
-  const [scheduledEditorOverlay, setScheduledEditorOverlay] = useState(false);
+  const libraryPreviewOpen = !!props.outputLibraryPage && hostDetailsOpen;
+  const canOverlayDetails = rightSidebarFormOpen || libraryPreviewOpen;
+  const [detailsOverlay, setDetailsOverlay] = useState(false);
   const tabsToggle = useRef<HTMLButtonElement>(null);
   const changesToggle = useRef<HTMLButtonElement>(null);
   const trajectoryToggle = useRef<HTMLButtonElement>(null);
@@ -568,7 +578,7 @@ function SessionPageContent({
     const measure = () => {
       const width = group.getBoundingClientRect().width;
       if (width <= 0) return; // A hidden window cannot establish its available space.
-      const editor = rightSidebarFormOpen && group.querySelector<HTMLElement>('#details');
+      const editor = canOverlayDetails && group.querySelector<HTMLElement>('#details');
       const overlay =
         !!editor &&
         group.ownerDocument.defaultView?.getComputedStyle(editor).position === 'absolute';
@@ -576,9 +586,9 @@ function SessionPageContent({
         const field = editor.querySelector<HTMLElement>('.scheduled-editor input:not(:disabled)');
         (field ?? editor.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus();
       }
-      setScheduledEditorOverlay(overlay);
+      setDetailsOverlay(overlay);
       const fits = width >= SESSION_DOCK_MIN_WIDTH;
-      if (!fits && !rightSidebarFormOpen) {
+      if (!fits && !canOverlayDetails) {
         const focused = group.ownerDocument.activeElement;
         if (focused?.closest('#details, #details-resize')) {
           const toggle =
@@ -597,10 +607,9 @@ function SessionPageContent({
     const observer = new ResizeObserver(measure);
     observer.observe(group);
     return () => observer.disconnect();
-  }, [rightSidebarFormOpen, activeDock]);
-  // The scheduled form already overlays the list in narrow windows. Ordinary
-  // tabs stay selected while the dock is unavailable; never squeeze both panes.
-  const canShowDetails = rightSidebarFormOpen || dockFits;
+  }, [canOverlayDetails, activeDock]);
+  // Standalone pages can use their detail rail as an overlay on narrow windows.
+  const canShowDetails = canOverlayDetails || dockFits;
   // Native child views use the same actual Panel constraints during window resize.
   const navigationSizing = {
     minSize: sidebarOpen ? `${NAVIGATION_MIN_WIDTH}px` : '0px',
@@ -1453,34 +1462,33 @@ function SessionPageContent({
           sessionSearch={props.covered ? undefined : props.sessionSearch}
           searchTriggerHost={props.windowNavigationHosts?.search}
           selectedWorkspace={
-            !props.workbench &&
-            !props.scheduledTasks &&
-            !props.pluginsPage &&
-            !props.sidebarSelected
+            conversationPage && !props.sidebarSelected
               ? props.workspaces.find(
                   (workspace) => workspace.id === props.newConversation?.workspace,
                 )?.id
               : undefined
           }
           selected={
-            props.workbench || props.scheduledTasks || props.pluginsPage
-              ? undefined
-              : (props.sidebarSelected ?? (props.newConversation ? undefined : props.selected))
+            conversationPage
+              ? (props.sidebarSelected ?? (props.newConversation ? undefined : props.selected))
+              : undefined
           }
           busy={props.busy}
           mutationBusy={props.mutationBusy}
           actions={navigation.actions}
           connectionLabel={props.connectionLabel}
           activePage={
-            props.pluginsPage
-              ? 'plugins'
-              : props.scheduledTasks
-                ? 'scheduledTasks'
-                : props.workbench
-                  ? 'workbench'
-                  : props.newConversation && !props.sidebarSelected
-                    ? 'newConversation'
-                    : 'conversation'
+            props.outputLibraryPage
+              ? 'outputLibrary'
+              : props.pluginsPage
+                ? 'plugins'
+                : props.scheduledTasks
+                  ? 'scheduledTasks'
+                  : props.workbench
+                    ? 'workbench'
+                    : props.newConversation && !props.sidebarSelected
+                      ? 'newConversation'
+                      : 'conversation'
           }
           onExpand={navigation.onExpand}
           defaultExpanded={props.defaultExpanded}
@@ -1510,11 +1518,22 @@ function SessionPageContent({
     <RightSidebar
       key="host-details"
       label={props.detailPanel.label}
-      tabs={[
-        { value: 'details', label: props.detailPanel.label, content: props.detailPanel.content },
-      ]}
+      title={props.detailPanel.title}
+      tabs={
+        props.detailPanel.title
+          ? undefined
+          : [
+              {
+                value: 'details',
+                label: props.detailPanel.label,
+                content: props.detailPanel.content,
+              },
+            ]
+      }
       onClose={closeRightSidebar}
-    />
+    >
+      {props.detailPanel.title ? props.detailPanel.content : undefined}
+    </RightSidebar>
   ) : scheduledEditor && props.scheduledTasks ? (
     <RightSidebar
       key="scheduled-editor"
@@ -1534,8 +1553,7 @@ function SessionPageContent({
   if (rightSidebarPanel && !props.detailPanel && !props.fileChangesContent)
     retainedRightSidebarPanel.current = rightSidebarPanel;
   else if (props.detailPanel || props.fileChangesContent) retainedRightSidebarPanel.current = null;
-  const historyVisible =
-    !props.scheduledTasks && !props.pluginsPage && !props.workbench && !props.diagnosticView;
+  const historyVisible = conversationPage && !props.diagnosticView;
   const visiblePresentationIdentity = historyVisible
     ? JSON.stringify([props.conversationCache?.scope, props.readingKey])
     : undefined;
@@ -1709,7 +1727,7 @@ function SessionPageContent({
     <header
       ref={headerInWindow ? undefined : headerElement}
       className="session-header"
-      inert={headerInWindow && rightSidebarFormOpen && scheduledEditorOverlay}
+      inert={headerInWindow && canOverlayDetails && detailsOverlay}
       onMouseDown={handleHeaderMouseDown}
     >
       <div className="session-header-heading">
@@ -1717,7 +1735,9 @@ function SessionPageContent({
           <div className="session-sidebar-toggle" data-open={!sidebarOpen ? 'true' : undefined} />
         )}
         <div className="breadcrumb">
-          {props.pluginsPage ? (
+          {props.outputLibraryPage ? (
+            <strong>资料空间</strong>
+          ) : props.pluginsPage ? (
             <strong>插件</strong>
           ) : props.scheduledTasks ? (
             <strong>定时任务</strong>
@@ -1822,9 +1842,7 @@ function SessionPageContent({
   return (
     <div
       className={`kite-client shell ${sidebarOpen ? 'sidebar-visible' : ''}`}
-      data-native-scrollbars={
-        !props.workbench && !props.scheduledTasks && !props.pluginsPage ? 'true' : undefined
-      }
+      data-native-scrollbars={conversationPage ? 'true' : undefined}
       style={
         { '--right-sidebar-form-width': `${RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH}px` } as CSSProperties
       }
@@ -1899,6 +1917,7 @@ function SessionPageContent({
           <div
             className="client-content-frame"
             data-scheduled-editor={rightSidebarFormOpen ? 'true' : undefined}
+            data-library-preview={libraryPreviewOpen ? 'true' : undefined}
           >
             <ResizablePanelGroup
               id="content-layout"
@@ -1940,7 +1959,7 @@ function SessionPageContent({
             >
               <ResizablePanel
                 id="content"
-                inert={rightSidebarFormOpen && scheduledEditorOverlay}
+                inert={canOverlayDetails && detailsOverlay}
                 {...contentSizing}
                 data-native-browser-layout={JSON.stringify(contentSizing)}
                 style={{ overflow: 'hidden' }}
@@ -1981,7 +2000,7 @@ function SessionPageContent({
                         aria-busy={presentationPending || undefined}
                       >
                         {props.beforeConversation}
-                        {props.pluginsPage ??
+                        {standalonePage ??
                           (props.scheduledTasks ? (
                             <ScheduledTasks
                               {...props.scheduledTasks}
@@ -2038,7 +2057,7 @@ function SessionPageContent({
                             </ConversationCache>
                           )}
                         </section>
-                        {!props.workbench && !props.scheduledTasks && !props.pluginsPage && (
+                        {conversationPage && (
                           <footer
                             ref={footerElement}
                             className="conversation-footer"
@@ -2147,7 +2166,7 @@ function SessionPageContent({
                 <div
                   className="collapsible-sidebar-content"
                   style={{
-                    minWidth: rightSidebarFormOpen
+                    minWidth: canOverlayDetails
                       ? 'min(300px, 100cqi)'
                       : `${RIGHT_SIDEBAR_MIN_WIDTH}px`,
                   }}

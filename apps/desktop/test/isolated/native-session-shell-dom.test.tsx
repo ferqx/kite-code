@@ -1577,3 +1577,220 @@ test('Plugins is a main view and back returns to the retained session draft with
     await f.close();
   }
 });
+
+test('library preview stays beside the catalogue and a late source selection cannot reopen a closed file', async () => {
+  const f = fixture({ active: false });
+  const file = {
+    storeId: 'store',
+    sessionId: 'b',
+    rootSessionId: 'b',
+    sessionTitle: 'Session B',
+    fileId: 'b'.repeat(64),
+    locator: { kind: 'delivery' as const, key: 'delivery/00000000000000000001/job/file' },
+    ownerRunId: 'run-b',
+    name: 'report.txt',
+    mediaType: 'text/plain',
+    size: '10',
+    publishedAt: '2026-12-01T00:00:00Z',
+  };
+  const original = f.bridge.request.bind(f.bridge);
+  const reads: NativeRequest[] = [];
+  const actions: NativeRequest[] = [];
+  let confirmRemoval = false;
+  f.bridge.request = async (request) => {
+    if (request.method === 'outputs.library')
+      return { kind: 'outputs.library', page: { storeId: 'store', items: [file] } };
+    if (request.method === 'outputs.info') {
+      reads.push(request);
+      return { kind: 'outputs.info', file };
+    }
+    if (request.method === 'outputs.library.save') {
+      actions.push(request);
+      return { kind: 'outputs.saved', cancelled: false };
+    }
+    if (request.method === 'outputs.library.remove') {
+      actions.push(request);
+      return { kind: 'outputs.library.removed', removed: confirmRemoval };
+    }
+    return original(request);
+  };
+  try {
+    await f.render();
+    await act(async () =>
+      [...f.host.querySelectorAll('button')]
+        .find((button) => button.textContent === '资料空间')!
+        .click(),
+    );
+    await f.until(() => !!f.query('.output-library-file'));
+    expect(f.query('ul[aria-label="产出文件"] > li .output-library-file')).toBe(
+      f.query('.output-library-file'),
+    );
+    expect(f.query('.output-library [aria-label="网格视图"]')).toBeNull();
+    const row = f.query('.output-library-files li');
+    expect(row.textContent).not.toContain(file.sessionTitle);
+    expect(row.querySelectorAll('button')).toHaveLength(2);
+    expect(row.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(1);
+    async function openActions() {
+      const button = f.query<HTMLButtonElement>('.output-library-row-menu');
+      await act(async () => {
+        button.focus();
+        button.dispatchEvent(
+          new button.ownerDocument.defaultView!.KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+          }),
+        );
+      });
+      const items = [...button.ownerDocument.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      expect(items.map((item) => item.textContent)).toEqual(['另存为', '删除']);
+      return items;
+    }
+    const [save] = await openActions();
+    await act(async () => save!.click());
+    const target = { storeId: 'store', sessionId: 'b', fileId: file.fileId, locator: file.locator };
+    expect(actions).toEqual([{ method: 'outputs.library.save', generation: 1, target }]);
+    expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
+    const [, cancel] = await openActions();
+    await act(async () => cancel!.click());
+    expect(f.query('.output-library-file')).not.toBeNull();
+    f.hold();
+    await act(async () => f.query<HTMLButtonElement>('.output-library-file').click());
+    await f.until(() => f.pending('selection') === 1);
+    expect(f.query('aside[aria-label="资料预览"] h2').textContent).toBe('report.txt');
+    expect(reads).toEqual([]);
+    await act(async () =>
+      f.query<HTMLButtonElement>('aside[aria-label="资料预览"] button[aria-label="关闭"]').click(),
+    );
+    await act(async () => f.resume());
+    await f.until(() => f.query('.breadcrumb strong')?.textContent === '资料空间');
+    expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
+    expect(reads).toEqual([]);
+
+    await act(async () => f.query<HTMLButtonElement>('.output-library-file').click());
+    await f.until(() => !!f.query('.native-file-preview[aria-label="预览 report.txt"]'));
+    expect(reads).toEqual([
+      {
+        method: 'outputs.info',
+        generation: 1,
+        target: { storeId: 'store', sessionId: 'b', fileId: file.fileId, locator: file.locator },
+      },
+    ]);
+    expect(f.query('.breadcrumb strong').textContent).toBe('资料空间');
+    expect(f.query('.output-library-file').getAttribute('aria-current')).toBe('true');
+    confirmRemoval = true;
+    const [, remove] = await openActions();
+    await act(async () => remove!.click());
+    await f.until(() => !f.query('.output-library-file'));
+    expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
+    expect(actions.slice(1)).toEqual([
+      { method: 'outputs.library.remove', generation: 1, target },
+      { method: 'outputs.library.remove', generation: 1, target },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('library publishes complete results and mounts only rows near the scrollport', async () => {
+  const f = fixture({ active: false });
+  const window = f.host.ownerDocument.defaultView!;
+  const height = Object.getOwnPropertyDescriptor(window.Element.prototype, 'clientHeight')!;
+  Object.defineProperty(window.Element.prototype, 'clientHeight', {
+    ...height,
+    get(this: Element) {
+      if (this.matches('.output-library-scroll')) return 315;
+      return height.get!.call(this);
+    },
+  });
+  const offset = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'offsetHeight')!;
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
+    ...offset,
+    get(this: HTMLElement) {
+      if (this.matches('.output-library-files li')) return 63;
+      return offset.get!.call(this);
+    },
+  });
+  const files = Array.from({ length: 60 }, (_, index) => ({
+    storeId: 'store',
+    sessionId: 'b',
+    rootSessionId: 'b',
+    sessionTitle: 'Session B',
+    fileId: String(index).padStart(64, '0'),
+    locator: { kind: 'delivery' as const, key: `delivery/${index}` },
+    ownerRunId: 'run-b',
+    name: `report-${index}.txt`,
+    mediaType: 'text/plain',
+    size: '10',
+    publishedAt: '2026-12-01T00:00:00Z',
+  }));
+  const cursor = ['2026-12-01T00:00:00Z', 'b', 'delivery/49'] as [string, string, string];
+  const secondPage = Promise.withResolvers<void>();
+  let secondReads = 0;
+  const original = f.bridge.request.bind(f.bridge);
+  f.bridge.request = async (request) => {
+    if (request.method !== 'outputs.library') return original(request);
+    if (request.category === 'images')
+      return { kind: 'outputs.library', page: { storeId: 'store', items: [] } };
+    if (request.before) {
+      expect(request.before).toEqual(cursor);
+      if (++secondReads === 1) {
+        await secondPage.promise;
+        throw Error('fixture_later_page_failed');
+      }
+      return { kind: 'outputs.library', page: { storeId: 'store', items: files.slice(50) } };
+    }
+    return {
+      kind: 'outputs.library',
+      page: { storeId: 'store', items: files.slice(0, 50), next: cursor },
+    };
+  };
+  const mounted = () => Array.from(f.host.querySelectorAll('.output-library-files li'));
+  const row = (position: number) => f.query(`.output-library-files [aria-posinset="${position}"]`);
+  try {
+    await f.render();
+    await act(async () =>
+      [...f.host.querySelectorAll('button')]
+        .find((button) => button.textContent === '资料空间')!
+        .click(),
+    );
+    await f.until(() => secondReads === 1);
+    expect(mounted()).toHaveLength(0);
+    expect(f.query('.output-library-results').getAttribute('aria-busy')).toBe('true');
+    await act(async () => secondPage.resolve());
+    await f.until(() => !!f.query('.output-library-notice')?.textContent?.includes('无法读取资料'));
+    expect(mounted()).toHaveLength(0);
+    await act(async () => f.query<HTMLButtonElement>('.output-library-notice button').click());
+    await f.until(() => !!row(1));
+    expect(secondReads).toBe(2);
+    expect(row(1).getAttribute('aria-setsize')).toBe('60');
+    expect(row(50)).toBeNull();
+    expect(mounted().length).toBeLessThan(24);
+    expect(f.query('.output-library').textContent).not.toContain('加载更多');
+
+    await act(async () => row(1).querySelector<HTMLButtonElement>('.output-library-file')!.focus());
+    const scroll = f.query<HTMLDivElement>('.output-library-scroll');
+    await act(async () => {
+      scroll.scrollTop = 56 * 63;
+      scroll.dispatchEvent(new window.Event('scroll'));
+    });
+    await f.until(() => !!row(60));
+    expect(row(1).contains(f.host.ownerDocument.activeElement)).toBe(true);
+    expect(row(2)).not.toBeNull();
+    expect(mounted().length).toBeLessThan(24);
+    await act(async () => f.query<HTMLInputElement>('.output-library-search input').focus());
+    expect(row(1)).toBeNull();
+    expect(row(60).textContent).toContain('report-59.txt');
+
+    await act(async () =>
+      [...f.host.querySelectorAll<HTMLButtonElement>('.output-library-filters button')]
+        .find((button) => button.textContent === '图片')!
+        .click(),
+    );
+    await f.until(() => f.query('.output-library-notice')?.textContent === '没有符合条件的资料。');
+    expect(scroll.scrollTop).toBe(0);
+    expect(mounted()).toHaveLength(0);
+  } finally {
+    secondPage.resolve();
+    await f.close();
+  }
+});

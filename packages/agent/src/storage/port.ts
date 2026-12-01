@@ -1142,6 +1142,12 @@ export interface Store {
   queryOutputFiles(
     input: import('../output-files').OutputFilesQuery,
   ): Promise<import('../output-files').OutputFilesPage>;
+  listOutputLibrary(
+    input: import('../output-files').OutputLibraryQuery,
+  ): Promise<import('../output-files').OutputLibraryPage>;
+  removeOutputLibraryFile(
+    input: Parameters<Store['resolveOutputFile']>[0],
+  ): Promise<import('../output-files').OutputFileTarget>;
   resolveOutputFile(
     input: import('../output-files').OutputScope & {
       target: import('../output-files').OutputFileTarget;

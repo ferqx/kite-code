@@ -8,6 +8,7 @@ Native 普通启动和 `desktop:dev` 隐藏“会话工具”辅助侧栏及“�
 | --- | --- | --- | --- | --- |
 | 发起或继续任务 | 输入新任务，保持原 Session | 只读 | `run/resume`；resume 是新任务 | 原 Session 输入新任务 |
 | 浏览会话与消息 | 同 Workspace 选择器与完整历史 | 目录、会话与完整正文读取 | 事件输出与显式原对象查询 | 同 Workspace 目录与历史 |
+| 跨会话查看已交付的文件与图片 | — | — | — | 资料空间列表，支持搜索、分类和原件预览 |
 | 会话管理 | `/session rename`、`delete confirm`、`fork` | 只读 | `session rename/delete/fork` 闭合 JSON | 重命名、删除、Fork 面板 |
 | 审批、问题和计划审核 | 原卡、单次决定与完整附件 | 只读 | 有条件：stdin 原答案，EOF 保留等待 | 原卡、完整附件和原意图查询 |
 | 取消与停止 | 原 work 取消与准确后台 execution 停止 | 不提供控制 | 原 Command 取消；不等于资源已停止 | 原 work/Job 取消及只读终态观察 |

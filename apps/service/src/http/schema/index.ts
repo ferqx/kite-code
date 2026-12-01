@@ -32,6 +32,9 @@ import {
   OutputFilesPageSchema,
   OutputFilesQuerySchema,
   OutputFileTargetSchema,
+  OutputLibraryPageSchema,
+  OutputLibraryQuerySchema,
+  OutputLibraryRemovalSchema,
 } from './output-files';
 import {
   AuthorizationPolicyReasonSchema,
@@ -43,9 +46,9 @@ import {
   SessionLogQuerySchema,
 } from './session-logs';
 import {
-  SkillCataloguePageSchema,
   PluginReadinessQuerySchema,
   PluginReadinessSchema,
+  SkillCataloguePageSchema,
   SkillCatalogueQuerySchema,
   UserSkillCataloguePageSchema,
   UserSkillCatalogueQuerySchema,
@@ -569,6 +572,9 @@ export const schemas = {
   OutputFileSummary: OutputFileSummarySchema,
   OutputFilesPage: OutputFilesPageSchema,
   OutputFilesQuery: OutputFilesQuerySchema,
+  OutputLibraryPage: OutputLibraryPageSchema,
+  OutputLibraryQuery: OutputLibraryQuerySchema,
+  OutputLibraryRemoval: OutputLibraryRemovalSchema,
   OutputFileResolveRequest: OutputFileResolveRequestSchema,
   OutputCollectionRetryRequest: OutputCollectionRetryRequestSchema,
   OutputFileResolution: z.strictObject({
@@ -2212,6 +2218,18 @@ export const apiRoutes = [
     path: '/v1/sessions/{id}/output-files',
     query: 'OutputFilesQuery',
     response: 'OutputFilesPage',
+  },
+  {
+    method: 'get',
+    path: '/v1/output-library',
+    query: 'OutputLibraryQuery',
+    response: 'OutputLibraryPage',
+  },
+  {
+    method: 'post',
+    path: '/v1/output-library/remove',
+    request: 'OutputFileResolveRequest',
+    response: 'OutputLibraryRemoval',
   },
   {
     method: 'post',

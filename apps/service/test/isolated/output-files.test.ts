@@ -240,6 +240,7 @@ async function verifyOutputFiles(
       expect((await client.queryOutputFiles({ scope: { storeId, sessionId: 's' } })).items).toEqual(
         [],
       );
+      expect((await client.listOutputLibrary({ storeId })).items).toEqual([]);
       return;
     }
     expect(
@@ -256,6 +257,23 @@ async function verifyOutputFiles(
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
     expect(target.mediaType).toBe(source.storedType);
+    const category = source.storedType.startsWith('image/') ? 'images' : 'documents';
+    expect(await client.listOutputLibrary({ storeId, search: 'OFFICE', category })).toEqual({
+      storeId,
+      items: [{ ...target, rootSessionId: 's', sessionTitle: 'office' }],
+    });
+    expect((await client.listOutputLibrary({ storeId, search: source.name })).items).toHaveLength(
+      1,
+    );
+    expect((await client.listOutputLibrary({ storeId, category: 'presentations' })).items).toEqual(
+      [],
+    );
+    expect(
+      await runtime.listOutputLibrary({ expectedStoreId: storeId, subjectId: 'another-owner' }),
+    ).toEqual({
+      storeId,
+      items: [],
+    });
     expect(readArtifactStream).not.toHaveBeenCalled();
     expect(target.pathKey).toBeUndefined();
     expect(target.contentHash).toBeUndefined();
@@ -358,6 +376,25 @@ async function verifyOutputFiles(
     }
     expect(denied).toMatchObject({ code: 'output_scope_denied' });
     expect(model.requests).toHaveLength(3);
+
+    const { sessionId, fileId, locator } = target;
+    const exact = { storeId, sessionId, fileId, locator };
+    await expect(
+      runtime.removeOutputLibraryFile({ ...base, subjectId: 'another-owner', target: exact }),
+    ).rejects.toMatchObject({ code: 'output_scope_denied' });
+    await expect(
+      client.removeOutputLibraryFile({ ...exact, fileId: '0'.repeat(64) }),
+    ).rejects.toMatchObject({ code: 'output_target_invalid' });
+    expect((await client.listOutputLibrary({ storeId })).items).toHaveLength(1);
+    expect(await client.removeOutputLibraryFile(exact)).toEqual(exact);
+    expect(await client.removeOutputLibraryFile(exact)).toEqual(exact);
+    expect(
+      (await client.listOutputLibrary({ storeId, search: source.name, category })).items,
+    ).toEqual([]);
+    expect((await client.queryOutputFiles({ scope: { storeId, sessionId } })).items).toEqual([
+      target,
+    ]);
+    expect(await client.resolveOutputFile(exact)).toEqual(resolved);
   } finally {
     await service.close();
     await rm(root, { recursive: true, force: true });

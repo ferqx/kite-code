@@ -248,6 +248,49 @@ export async function prepareNativeModels(
   }
 }
 
+export function resolveNativeModelChoice(
+  facts: NativeModelSettingsFacts | undefined,
+  selection: NativeSelection | undefined,
+  preparing: boolean,
+  value: NativeModelChoice,
+) {
+  const protocol = preparing ? { unavailable: false } : sessionProtocol(selection);
+  const models =
+    facts?.models.filter(
+      (model) =>
+        model.enabled &&
+        model.configured &&
+        (!protocol.protocol || modelProtocol(model) === protocol.protocol),
+    ) ?? [];
+  const recommendation = preparing ? facts?.recommendedModel : undefined;
+  const recommended = models.find((model) => model.id === recommendation?.modelId);
+  const requestedId = value.modelId ?? (preparing ? undefined : facts?.selectedModelId);
+  const selectedId = requestedId ?? recommended?.id;
+  const selected = models.find((model) => model.id === selectedId);
+  const supported = selected?.reasoningEffortChoices ?? [];
+  const previousEffort = preparing ? undefined : previousSessionEffort(selection, selected?.id);
+  const recommendedEffort =
+    preparing && value.modelId === undefined && recommended?.id === selected?.id
+      ? recommendation?.reasoningEffort
+      : undefined;
+  const requestEffort = value.reasoningEffort ?? previousEffort ?? recommendedEffort;
+  const modelEffort = selected
+    ? resolveThinkingEffort(selected.reasoningEffort, selected.reasoningEffortChoices)
+    : undefined;
+  const effort = requestEffort ?? modelEffort;
+  const allowedEffort =
+    requestEffort === undefined ||
+    requestEffort === modelEffort ||
+    supported.includes(requestEffort) ||
+    (value.reasoningEffort === undefined &&
+      (requestEffort === 'none' || requestEffort === 'minimal'));
+  const choice =
+    selected && allowedEffort && !protocol.unavailable
+      ? { modelId: selected.id, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+      : undefined;
+  return { protocol, models, requestedId, selected, supported, effort, allowedEffort, choice };
+}
+
 export function NativeModelPicker({
   bridge,
   generation,
@@ -309,7 +352,8 @@ export function NativeModelPicker({
   const sequence = useRef(0),
     readyCallback = useRef(onReady);
   readyCallback.current = onReady;
-  const protocol = preparing ? { unavailable: false } : sessionProtocol(selection);
+  const { protocol, models, requestedId, selected, supported, effort, allowedEffort, choice } =
+    resolveNativeModelChoice(facts, selection, !!preparing, value);
   const errorScope = JSON.stringify([
     generation,
     scope.storeId,
@@ -324,36 +368,7 @@ export function NativeModelPicker({
     reportError?.(message);
     reported.current.messages.add(message);
   };
-  const models =
-    facts?.models.filter(
-      (model) =>
-        model.enabled &&
-        model.configured &&
-        (!protocol.protocol || modelProtocol(model) === protocol.protocol),
-    ) ?? [];
-  const recommendation = preparing ? facts?.recommendedModel : undefined;
-  const recommended = models.find((model) => model.id === recommendation?.modelId);
-  const requestedId = value.modelId ?? (preparing ? undefined : facts?.selectedModelId);
-  const selectedId = requestedId ?? recommended?.id;
-  const selected = models.find((model) => model.id === selectedId);
-  const supported = selected?.reasoningEffortChoices ?? [];
-  const previousEffort = preparing ? undefined : previousSessionEffort(selection, selected?.id);
-  const recommendedEffort =
-    preparing && value.modelId === undefined && recommended?.id === selected?.id
-      ? recommendation?.reasoningEffort
-      : undefined;
-  const requestEffort = value.reasoningEffort ?? previousEffort ?? recommendedEffort;
-  const modelEffort = selected
-    ? resolveThinkingEffort(selected.reasoningEffort, selected.reasoningEffortChoices)
-    : undefined;
-  const effort = requestEffort ?? modelEffort;
-  const allowedEffort =
-    requestEffort === undefined ||
-    requestEffort === modelEffort ||
-    supported.includes(requestEffort) ||
-    (value.reasoningEffort === undefined &&
-      (requestEffort === 'none' || requestEffort === 'minimal'));
-  const observed = !!selected && allowedEffort && !protocol.unavailable && !error;
+  const observed = !!choice && !error;
   const ready = observed && !reading && !disabled;
   const readyId = observed ? selected?.id : undefined;
   const display = useMemo<NativeModelDisplay | undefined>(() => {

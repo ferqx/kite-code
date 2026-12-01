@@ -115,6 +115,25 @@ export interface OutputFilesQuery extends OutputScope {
   collectionBeforeKey?: string;
   limit?: number;
 }
+export type OutputLibraryCategory =
+  | 'all'
+  | 'documents'
+  | 'spreadsheets'
+  | 'presentations'
+  | 'images'
+  | 'other';
+export interface OutputLibraryQuery {
+  expectedStoreId: string;
+  subjectId: string;
+  search?: string;
+  category?: OutputLibraryCategory;
+  before?: [publishedAt: string, sessionId: string, key: string];
+}
+export interface OutputLibraryPage {
+  storeId: string;
+  items: Array<OutputFileSummary & { rootSessionId: string; sessionTitle: string }>;
+  next?: NonNullable<OutputLibraryQuery['before']>;
+}
 export const outputCollectionLimits = Object.freeze({
   files: 100,
   entries: 1000,

@@ -1,7 +1,29 @@
-import type { OutputFileSummary, OutputFilesPage, OutputFileTarget } from '@kite-ai/client';
+import type {
+  AgentClient,
+  OutputFileSummary,
+  OutputFilesPage,
+  OutputFileTarget,
+  OutputLibraryPage,
+} from '@kite-ai/client';
 import type { FilePreviewAction, FilePreviewCopyAction } from './file-preview-actions';
 import type { ImageZoomControl, ImageZoomState } from './image-zoom';
 import type { InputRequest } from './input';
+import { isNativeImageDisplayMediaType } from './native-image-display-bridge';
+
+const libraryImageTypes = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+} as const;
+export function outputLibraryImageMediaType(file: Pick<OutputFileSummary, 'name' | 'mediaType'>) {
+  if (isNativeImageDisplayMediaType(file.mediaType)) return file.mediaType;
+  const extension = file.name.toLowerCase().match(/\.([a-z]+)$/)?.[1];
+  if (extension && Object.hasOwn(libraryImageTypes, extension))
+    return libraryImageTypes[extension as keyof typeof libraryImageTypes];
+  return undefined;
+}
 
 export type NativeOutputFileVersion = { sessionId: string; runId?: string; revision: number };
 /** Live observation versions for display reuse only, never a read or operation grant. */
@@ -104,6 +126,12 @@ export function nativeOutputSourceKey(source: NativeOutputSource) {
   ]);
 }
 export type NativeOutputRequest =
+  | ({ method: 'outputs.library'; generation: number } & Parameters<
+      AgentClient['listOutputLibrary']
+    >[0])
+  | { method: 'outputs.library.thumbnail'; generation: number; target: OutputFileTarget }
+  | { method: 'outputs.library.save'; generation: number; target: OutputFileTarget }
+  | { method: 'outputs.library.remove'; generation: number; target: OutputFileTarget }
   | {
       method: 'input.file.preview';
       generation: number;
@@ -237,6 +265,9 @@ export type NativeOutputRequest =
       context?: OfficeEditContext;
     };
 export type NativeOutputResult =
+  | { kind: 'outputs.library'; page: OutputLibraryPage }
+  | { kind: 'outputs.library.thumbnail'; src: string }
+  | { kind: 'outputs.library.removed'; removed: boolean }
   | {
       kind: 'outputs.sources';
       scope: { storeId: string; sessionId: string };

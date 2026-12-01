@@ -6,6 +6,8 @@ import type {
   OutputFileSummary,
   OutputFilesPage,
   OutputFilesQuery,
+  OutputLibraryPage,
+  OutputLibraryQuery,
   OutputScope,
 } from '../../output-files';
 import { outputCollectionLimits } from '../../output-files';
@@ -19,6 +21,125 @@ import type { SqliteOperations } from './operations';
 import { outputProducerRun, readOutputFileIndex } from './output-file-index';
 
 const namespace = 'builtin.files';
+const libraryNamespace = 'builtin.output-library';
+
+/** The library reads immutable publications, including versions superseded in the per-session summary. */
+export function listOutputLibrary(
+  db: SqliteOperations,
+  input: OutputLibraryQuery,
+): OutputLibraryPage {
+  db.identity(input.expectedStoreId);
+  const search = (input.search ?? '').trim().toLowerCase();
+  const category = input.category ?? 'all';
+  const before = input.before ?? ['\uffff', '', ''];
+  const rows = db.rows(
+    `WITH RECURSIVE readable(id, root_id, workspace_id, title, depth) AS (
+      SELECT s.id,s.id,s.workspace_id,s.title,0 FROM session s
+      WHERE s.parent_id IS NULL AND s.root_id=s.id AND s.delete_requested=0 AND s.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create' AND c.subject_id=?)
+      UNION ALL
+      SELECT child.id,parent.root_id,parent.workspace_id,parent.title,parent.depth+1
+      FROM readable parent JOIN session child ON child.parent_id=parent.id
+      WHERE parent.depth<32 AND child.root_id=parent.root_id AND child.workspace_id=parent.workspace_id
+        AND child.delete_requested=0 AND child.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM command start
+          JOIN execution carrier ON carrier.child_session_id=child.id AND carrier.session_id=parent.id
+          JOIN command origin ON origin.id=carrier.origin_command_id
+          WHERE start.session_id=child.id AND start.kind='child.start' AND start.subject_id=?
+            AND carrier.root_session_id=parent.root_id AND origin.subject_id=start.subject_id
+            AND start.origin_store_id=carrier.origin_store_id AND origin.origin_store_id=carrier.origin_store_id)
+    ), candidates AS (
+      SELECT r.scope_id AS session_id,r.key,r.json,s.root_id,s.title,
+        COALESCE(json_extract(r.json,'$.publishedAt'),'') AS published_at,
+        CAST(json_extract(r.json,'$.name') AS TEXT) AS name,
+        lower(COALESCE(json_extract(r.json,'$.mediaType'),json_extract(r.json,'$.snapshot.mediaType'),'')) AS mime
+      FROM readable s JOIN extension_record r ON r.scope_id=s.id
+      WHERE r.extension_id='builtin.files' AND r.scope_kind='session' AND (
+        (r.key>='delivery/' AND r.key<'delivery0' AND r.content_type='builtin.files.delivery' AND r.fork_provenance_json IS NULL)
+        OR (r.key>='output-operation/' AND r.key<'output-operation0' AND json_extract(r.json,'$.state')='saved'
+          AND NOT EXISTS (
+            SELECT 1 FROM execution e JOIN run run ON run.id=e.run_id JOIN command c ON c.id=run.origin_command_id
+            JOIN extension_record d ON d.extension_id=r.extension_id AND d.scope_kind=r.scope_kind
+              AND d.scope_id=r.scope_id AND d.key GLOB 'delivery/' || printf('%020d', c.seq) || '/' || e.id || '/*'
+            WHERE e.id=json_extract(r.json,'$.executionId') AND e.session_id=s.id
+          ))
+        OR (r.key>='output-inherited/' AND r.key<'output-inherited0' AND r.fork_provenance_json IS NOT NULL))
+        AND NOT EXISTS (
+          SELECT 1 FROM extension_record hidden
+          WHERE hidden.extension_id=? AND hidden.scope_kind='library'
+            AND hidden.scope_id=? AND hidden.key=s.id||'/'||r.key
+        )
+    ), classified AS (
+      SELECT *, CASE
+        WHEN mime LIKE 'image/%' OR lower(name) LIKE '%.png' OR lower(name) LIKE '%.jpg' OR lower(name) LIKE '%.jpeg'
+          OR lower(name) LIKE '%.webp' OR lower(name) LIKE '%.gif' OR lower(name) LIKE '%.svg'
+          OR lower(name) LIKE '%.avif' OR lower(name) LIKE '%.bmp' OR lower(name) LIKE '%.tiff'
+          OR lower(name) LIKE '%.tif' OR lower(name) LIKE '%.heic' THEN 'images'
+        WHEN mime LIKE '%spreadsheet%' OR mime LIKE '%excel%' OR mime='text/csv'
+          OR lower(name) LIKE '%.xls' OR lower(name) LIKE '%.xls_' OR lower(name) LIKE '%.ods'
+          OR lower(name) LIKE '%.csv' OR lower(name) LIKE '%.tsv' THEN 'spreadsheets'
+        WHEN mime LIKE '%presentation%' OR mime LIKE '%powerpoint%' OR lower(name) LIKE '%.ppt'
+          OR lower(name) LIKE '%.ppt_' OR lower(name) LIKE '%.odp' THEN 'presentations'
+        WHEN mime='application/pdf' OR mime LIKE '%word%' OR mime LIKE '%opendocument.text%' OR mime LIKE 'text/%'
+          OR lower(name) LIKE '%.doc' OR lower(name) LIKE '%.doc_' OR lower(name) LIKE '%.pdf'
+          OR lower(name) LIKE '%.odt' OR lower(name) LIKE '%.rtf' THEN 'documents'
+        ELSE 'other' END AS category
+      FROM candidates WHERE (?='' OR instr(lower(name),?)>0 OR instr(lower(title),?)>0)
+    )
+    SELECT * FROM classified WHERE (?='all' OR category=?) AND (published_at,session_id,key)<(?,?,?)
+    ORDER BY published_at DESC,session_id DESC,key DESC LIMIT 51`,
+    input.subjectId,
+    input.subjectId,
+    libraryNamespace,
+    input.subjectId,
+    search,
+    search,
+    search,
+    category,
+    category,
+    ...before,
+  );
+  const items: OutputLibraryPage['items'] = [];
+  for (const row of rows.slice(0, 50)) {
+    const sessionId = String(row.session_id);
+    const key = String(row.key);
+    const scoped = { ...input, sessionId };
+    const value = JSON.parse(String(row.json));
+    const inherited = key.startsWith('output-inherited/');
+    const delivery = key.startsWith('delivery/');
+    const record: OutputFileRecord | null = delivery
+      ? value
+      : inherited
+        ? legacyInherited(db, scoped, key)
+        : legacyOutput(db, scoped, value.executionId);
+    if (!record?.sourceRunId) continue;
+    items.push({
+      storeId: input.expectedStoreId,
+      sessionId,
+      rootSessionId: String(row.root_id),
+      sessionTitle: String(row.title),
+      fileId: record.fileId,
+      locator: delivery
+        ? { kind: 'delivery', key }
+        : inherited
+          ? { kind: 'legacy-inherited', key }
+          : { kind: 'legacy-operation', executionId: record.sourceExecutionId },
+      ownerRunId: record.sourceRunId,
+      name: record.name,
+      mediaType: record.mediaType,
+      size: record.size,
+      publishedAt: record.publishedAt,
+    });
+  }
+  const last = rows.length > 50 ? rows[49] : undefined;
+  return {
+    storeId: input.expectedStoreId,
+    items,
+    ...(last
+      ? { next: [String(last.published_at), String(last.session_id), String(last.key)] }
+      : {}),
+  };
+}
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const json = (value: unknown) => canonicalJson(value as Json);
 const seq = (value: string) => {
@@ -211,6 +332,64 @@ function settleFailedOutputAction(
     save(db, collection);
   }
   return true;
+}
+
+function resolveOutputRecord(
+  db: SqliteOperations,
+  input: Parameters<Store['resolveOutputFile']>[0],
+): OutputFileRecord {
+  const t = input.target;
+  if (t.locator?.kind === 'legacy-inherited') {
+    if (t.storeId !== input.expectedStoreId || t.sessionId !== input.sessionId)
+      throw new AgentError('output_target_invalid');
+    const legacy = legacyInherited(db, input, t.locator.key);
+    if (!legacy || legacy.fileId !== t.fileId) throw new AgentError('output_target_invalid');
+    return legacy;
+  }
+  if (t.locator?.kind === 'legacy-operation') {
+    if (t.storeId !== input.expectedStoreId || t.sessionId !== input.sessionId)
+      throw new AgentError('output_target_invalid');
+    const legacy = legacyOutput(db, input, t.locator.executionId);
+    if (!legacy || legacy.fileId !== t.fileId) throw new AgentError('output_target_invalid');
+    return legacy;
+  }
+  if (
+    t.storeId !== input.expectedStoreId ||
+    t.sessionId !== input.sessionId ||
+    t.locator.kind !== 'delivery' ||
+    !/^delivery\/[0-9]{20}\/[A-Za-z0-9_.:-]+\/[a-f0-9]{64}$/.test(t.locator.key)
+  )
+    throw new AgentError('output_target_invalid');
+  const row = get(db, input.sessionId, t.locator.key);
+  if (!row) throw new AgentError('output_file_not_found');
+  const record = JSON.parse(String(row.json)) as OutputFileRecord;
+  if (record.fileId !== t.fileId) throw new AgentError('output_target_invalid');
+  if (row.fork_provenance_json) {
+    const proof = forkSourceProjection(db, {
+      ...input,
+      extensionId: namespace,
+      localKey: t.locator.key,
+    });
+    if (
+      !proof.proof.sources.some(
+        (source) =>
+          source.executionId === record.sourceExecutionId &&
+          source.artifactRefs.some((ref) => json(ref) === json(record.reference)),
+      )
+    )
+      throw new AgentError('output_reference_invalid');
+    return record;
+  }
+  const reference = artifactReferenceInTransaction(db, {
+    expectedStoreId: input.expectedStoreId,
+    sessionId: input.sessionId,
+    subjectId: input.subjectId,
+    refId: record.reference.id,
+    scope: record.reference.scope,
+  });
+  if (!reference || json(reference) !== json(record.reference))
+    throw new AgentError('output_reference_invalid');
+  return record;
 }
 
 export function outputCollectionOperation(
@@ -493,60 +672,41 @@ export function outputCollectionOperation(
         return save(db, c);
       }
     }
-    if (method === 'resolveOutputFile') {
-      const t = input.target;
-      if (t.locator?.kind === 'legacy-inherited') {
-        if (t.storeId !== input.expectedStoreId || t.sessionId !== input.sessionId)
-          throw new AgentError('output_target_invalid');
-        const legacy = legacyInherited(db, input, t.locator.key);
-        if (!legacy || legacy.fileId !== t.fileId) throw new AgentError('output_target_invalid');
-        return legacy;
-      }
-      if (t.locator?.kind === 'legacy-operation') {
-        if (t.storeId !== input.expectedStoreId || t.sessionId !== input.sessionId)
-          throw new AgentError('output_target_invalid');
-        const legacy = legacyOutput(db, input, t.locator.executionId);
-        if (!legacy || legacy.fileId !== t.fileId) throw new AgentError('output_target_invalid');
-        return legacy;
-      }
+    if (method === 'removeOutputLibraryFile') {
+      const { root } = actualRoot(db, input.sessionId);
+      scope(db, { ...input, sessionId: String(root.id) });
+      resolveOutputRecord(db, input);
+      const { locator } = input.target;
+      const recordKey =
+        locator.kind === 'legacy-operation'
+          ? `output-operation/${locator.executionId}`
+          : locator.key;
+      const key = `${input.sessionId}/${recordKey}`;
       if (
-        t.storeId !== input.expectedStoreId ||
-        t.sessionId !== input.sessionId ||
-        t.locator.kind !== 'delivery' ||
-        !/^delivery\/[0-9]{20}\/[A-Za-z0-9_.:-]+\/[a-f0-9]{64}$/.test(t.locator.key)
-      )
-        throw new AgentError('output_target_invalid');
-      const row = get(db, input.sessionId, t.locator.key);
-      if (!row) throw new AgentError('output_file_not_found');
-      const record = JSON.parse(String(row.json)) as OutputFileRecord;
-      if (record.fileId !== t.fileId) throw new AgentError('output_target_invalid');
-      if (row.fork_provenance_json) {
-        const proof = forkSourceProjection(db, {
-          ...input,
-          extensionId: namespace,
-          localKey: t.locator.key,
-        });
-        if (
-          !proof.proof.sources.some(
-            (source) =>
-              source.executionId === record.sourceExecutionId &&
-              source.artifactRefs.some((ref) => json(ref) === json(record.reference)),
-          )
+        !db.row(
+          "SELECT 1 FROM extension_record WHERE extension_id=? AND scope_kind='library' AND scope_id=? AND key=?",
+          libraryNamespace,
+          input.subjectId,
+          key,
         )
-          throw new AgentError('output_reference_invalid');
-        return record;
+      ) {
+        db.run(
+          `INSERT INTO extension_record(extension_id,scope_kind,scope_id,key,revision,content_type,content_version,origin_store_id,json)
+           VALUES(?,'library',?,?,1,'builtin.output-library.hidden',1,?,'{}')`,
+          libraryNamespace,
+          input.subjectId,
+          key,
+          input.expectedStoreId,
+        );
+        db.event(
+          input.sessionId,
+          `${libraryNamespace}/${input.target.fileId}`,
+          'extension.record_updated',
+        );
       }
-      const reference = artifactReferenceInTransaction(db, {
-        expectedStoreId: input.expectedStoreId,
-        sessionId: input.sessionId,
-        subjectId: input.subjectId,
-        refId: record.reference.id,
-        scope: record.reference.scope,
-      });
-      if (!reference || json(reference) !== json(record.reference))
-        throw new AgentError('output_reference_invalid');
-      return record;
+      return input.target;
     }
+    if (method === 'resolveOutputFile') return resolveOutputRecord(db, input);
     if (method === 'queryOutputFiles') {
       let suffix = '';
       if (input.runId) {

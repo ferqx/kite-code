@@ -147,6 +147,12 @@ export {
 export type { OutputFileSummary, OutputFilesProps } from './OutputFiles';
 export { FileReferences, OutputFiles, OutputReferences } from './OutputFiles';
 export {
+  OutputLibrary,
+  type OutputLibraryCategory,
+  type OutputLibraryItem,
+  outputLibraryFileKey,
+} from './OutputLibrary';
+export {
   PlanExecutionHistory,
   type PlanExecutionOutcome,
   PlanExecutionProgress,

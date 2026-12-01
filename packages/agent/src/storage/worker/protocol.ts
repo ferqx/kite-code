@@ -37,6 +37,8 @@ export const storeMethods: readonly (keyof Store)[] = [
   'getOutputCollection',
   'getOutputCollectorAuthorization',
   'queryOutputFiles',
+  'listOutputLibrary',
+  'removeOutputLibraryFile',
   'resolveOutputFile',
   'retryOutputCollection',
   'readFirstSessionRun',

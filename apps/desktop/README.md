@@ -90,6 +90,18 @@ Windows 将会话标题、环境信息、标签页及原会话标题区操作合
 
 ## 办公输出文件
 
+「资料空间」从左侧导航打开。[Native 列表](src/native-output-library.tsx)通过 Main 自动读完当前搜索和分类匹配的目录分页，完整结果一次发布。过滤条件变化会回到列表顶部，过期请求的结果丢弃。发布、会话重命名、删除和连接恢复事件触发刷新。[文件列表](../../packages/ui/src/desktop/OutputLibrary.tsx)使用 TanStack Virtual 挂载视口附近的文件行，并保留当前焦点或菜单所需的行。文件行左侧显示文件名和时间，右侧提供文件菜单。来源会话名可用于搜索。文件名打开资料空间的右侧详情栏，沿原根会话激活读取范围，由[共享输出预览](src/native-file-preview.tsx)读取精确 target，子 Agent 文件仍经过原来源准入。跨会话选择期间保留资料页、搜索和滚动位置，右栏的旧文件读者随选择撤销。支持的图片在进入视口时通过 [Main 缩略图读取](electron/output-library-thumbnails.ts)读取，Main 核对当前目录查询中的图片条目并复用隔离解码器生成有界显示副本。 [产品手册](../../docs/handbook/clients/desktop/README.md#资料空间) · [交付与查询回归](../service/test/isolated/output-files.test.ts)
+
+2026-12-01 在 Windows x64／Electron 44.3.0 的普通隔离客户端打开两个会话的 53 件已登记产物。检查首批、追加末页、图片筛选、缩略图、选中来源会话和原件预览，并在完整退出重开后再次打开历史文本产物。固定模型夹具省略首次运行协议，来源会话的发送区显示既有协议提示，资料预览照常完成。浏览器夹具另核发布时资料只出现一次、长列表滚动后搜索位置稳定、过期搜索返回被忽略、读取失败可重试、断线后重新加载，以及窄窗下无横向溢出。真实查库、能力及主体隔离由[HTTP 回归](../service/test/isolated/output-files.test.ts)覆盖。
+
+资料空间右侧预览调整后，在同一 Windows 实窗数据中重新核对图片和文本跨会话切换、资料页与搜索保留、窄窗覆盖和关闭后恢复、来源会话单独跳转，以及退出重开的历史预览。[桌面回归](test/isolated/native-session-shell-dom.test.tsx)覆盖关闭后迟到的来源选择无法重新打开预览。
+
+资料行的「更多」菜单通过 Main 发起另存和删除。另存使用系统保存对话框与既有原件流校验，可直接操作尚未打开的文件。删除使用系统确认，Service 按认证主体和精确交付记录持久化目录移除。确认后刷新列表并收起同一文件的资料预览，来源会话仍可读取原交付。 [Service owner](../service/README.md#办公文件交付与工作副本)
+
+2026-12-01 在 Windows x64／Electron 44.3.0 的隔离窗口核对每行的两个菜单项、键盘进入和退出、无需打开预览即可另存、取消删除时保留当前文件和预览、确认后关闭对应预览，以及重启后列表和来源会话中的结果。系统对话框由夹具提供选择，另存结果按实际写入字节核对。首次启动显示本地服务暂未就绪，重启该隔离窗口后完成验证。 [客户端回归](test/isolated/native-session-shell-dom.test.tsx) · [Service 回归](../service/test/isolated/output-files.test.ts)
+
+全量读取与虚拟行调整后，在同一 Windows／Electron 环境以四个会话的 157 件产物复测。完整结果就绪时首屏挂载 17 行，键盘跨过首屏后挂载 23 行。滚动到底可预览最后一项，关闭预览后维持阅读位置。另核对来源会话搜索、窄窗布局与文件菜单。[桌面回归](test/isolated/native-session-shell-dom.test.tsx)覆盖后续页失败时保留加载结果边界、重试后完整发布，以及滚动跨界时保留键盘焦点。
+
 历史与新交付的文件列表使用登记类型，不为显示图标读取文件正文。打开预览时，Main 从[已核验快照的内容](electron/file-preview-source.ts)选择预览，分别识别 PDF 文件头、OOXML 中央目录、图片签名和可读文本。大 Office 文件按固定缓冲读取目录，确认类型后继续由原沙箱检查完整容器与解压预算。预览返回识别出的类型，工具栏据此显示对应控件。重新打开时仍需核验当前快照，只有签名／ZIP 目录的识别结果按已核验的内容摘要和大小在有界缓存中复用。普通本地文件链接进入同一预览路径，带行号的链接沿原编辑器入口定位。 [Office 与文本实窗](test/output-preview-electron.fixture.ts) · [图片实窗](test/image-display-electron-runner.fixture.ts) · [HTTP 文件列表与 PDF](../service/test/isolated/output-files.test.ts)
 
 2026-12-01，macOS arm64／Electron 44.3.0 的隔离窗口核对无后缀 Excel、后缀错误的 Word、PPT 和 PDF，以及伪装成 PDF 的纯文本。逐份打开、检查渲染内容并关闭后切换到下一份。可读文本中的 HTML 标签按字面展示。PDF 实窗核对预览帧，真实 PDF 页图和文本解析由 [HTTP 回归](../service/test/isolated/output-files.test.ts) 验证。
