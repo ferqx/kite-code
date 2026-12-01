@@ -172,6 +172,56 @@ test('a trusted retained identity selects the original hidden page among duplica
   }
 });
 
+test('retained address inspection reads only the exact released tab before ordinary grant checks', async () => {
+  const f = fixture();
+  try {
+    const original = f.add('original', scope, 'https://example.test/signin');
+    const existingPage = retainedIdentity(f.host, 'original');
+    const currentUrl = 'https://other.example.test/private';
+    const decoy = f.add('decoy', scope, currentUrl);
+    original.url = currentUrl;
+    f.host.navigate('original');
+    const request = { op: 'retainedPageState', ...scope, ...existingPage };
+    for (const changes of [
+      { storeId: 'foreign-store' },
+      { sessionId: 'another-session' },
+      { incarnation: createBrowserGrantRequestId() },
+    ])
+      await expect(f.host.request({ ...request, ...changes })).rejects.toThrow(
+        'browser_page_existing_mismatch',
+      );
+    expect(await f.host.request(request)).toEqual({
+      ...scope,
+      ...existingPage,
+      url: currentUrl,
+      title: original.title,
+    });
+    expect(original.attached).toBe(0);
+    expect(decoy.attached).toBe(0);
+    expect(f.sent).toEqual([]);
+    const grant = await f.prepare(createBrowserGrantRequestId(), 'new-run', {
+      requireExisting: true,
+      existingPage,
+      url: currentUrl,
+    });
+    expect(grant.page.id).toBe('original');
+    await expect(f.host.request(request)).rejects.toThrow('browser_page_existing_mismatch');
+    original.url = 'https://other.example.test/moved-again';
+    f.host.navigate('original');
+    await expect(f.commitAuthorized(grant.requestId)).rejects.toThrow(
+      'browser_page_existing_mismatch',
+    );
+    original.remove();
+    f.pages.delete('original');
+    await expect(f.host.request(request)).rejects.toThrow('browser_page_existing_missing');
+    expect(decoy.attached).toBe(0);
+    expect(f.created).toEqual([]);
+    expect(f.sent).toEqual([]);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('retained identity fails before prepare after closure or same-id replacement without URL fallback', async () => {
   for (const replaced of [false, true]) {
     const f = fixture();

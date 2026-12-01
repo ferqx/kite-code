@@ -102,7 +102,13 @@ HTTP `SteerCommandRequest` 的可选 `queuedInputCommandId` 原样进入 Core �
 
 ## 受管 Browser 默认装配
 
-[Browser 装配](src/browser-configuration.ts)把固定 `agent-browser@0.39.4` 接入原 `builtin.browser` Extension。现有 macOS Native 新 Run 按实际页面宿主可用性准入结构化模型工具和内置技能。内部脚本执行器单独校验 worker 和 guardian 资产。原编排器和原子派发身份留在工具宿主，并沿准确页面授权、租约及取消路径执行。默认与内部装配边界见 [Browser owner](../../packages/agent/src/tools/browser/README.md#模型入口)。
+[Browser 装配](src/browser-configuration.ts)把固定 `agent-browser@0.39.4` 接入原 `builtin.browser` Extension。Native 新 Run 按实际页面宿主可用性准入结构化模型工具和内置技能。`browser_observe_pages` 随结构化目录准入，导航沿原页面授权，执行无需代码 worker。worker 和 guardian 资产齐备时，模型目录也提供仅用于导航和观察的 `browser_execute`。恢复旧 Run 与继承父 Run 能力时，以原封存或继承的工具目录决定是否准入新工具。原子派发身份留在工具宿主，沿准确页面授权、租约及取消路径执行。模型入口和预算见 [Browser owner](../../packages/agent/src/tools/browser/README.md#模型入口)。
+
+显式重选已知保留标签时，Service 经 [Main 私有通道](src/desktop-browser.ts)按原 Store、Session、pageId 和 incarnation 读取当前网址，再以同一身份与已核实网址进入原发放流程。原页缺失仍沿既有缺失回执处理。已派发结果未知的恢复候选沿原专用观察门禁。
+
+结构化观察批次沿同一私有通道读取已控制任务页的当前网址和导航代次。已有观察的后续导航携带该网址和代次，Main 在实际派发位置比对。变化时返回与原请求配对的未派发回执。截图失败后仍须取得准确受控页的状态，才能将该失败归因于文档变化。 [Native transport 回归](test/isolated/desktop-browser-transport.test.ts)
+
+授权期间再次跳转时，只有 Main 配对回执证明既有标签授权失败且未派发，Service 同时确认没有残留的授权预约，才允许重新读取原标签的最新地址并在地址实际改变时再试一次。原拒绝仍保留在原工具记录中。
 
 [每 Run 装配](src/configuration.ts)把统一入口依赖的原子 Tool 留在真实执行允许集及 `actualCapabilities`，经原 Operations、权限和执行记录逐 API 派发；`modelHiddenToolIds` 只收敛模型目录，不移除内部定义或授予权限。显式旧工具选择继续使用旧目录；冻结旧 Run 的配置、定义版本、宿主指纹和呈现选择在恢复时复核，默认迁移不改写旧记录。用户明确禁用统一入口的必要内部依赖时返回 `browser_dependency_disabled`，不能为凑齐能力静默解除禁用。
 

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import type { AgentRuntime } from '@kite-ai/agent';
+import { BrowserTransportError } from '@kite-ai/agent/browser';
 import type {
   ExtensionRecord,
   ExtensionRecordWrite,
@@ -13,8 +14,8 @@ const intent = { key: 'original', url: 'https://example.test/destination' };
 const releasedIdentity = { pageId: 'fixed-page', incarnation: 'fixed-incarnation' };
 function fixture(
   options: {
-    prepareDenial?: string;
-    commitFailure?: string;
+    prepareDenial?: string | BrowserTransportError;
+    commitFailure?: string | BrowserTransportError;
     armed?: boolean;
     existing?: boolean;
     choice?: string;
@@ -22,6 +23,7 @@ function fixture(
     commitAckLost?: boolean;
     inspectFails?: boolean;
     cancelFails?: boolean;
+    cancelConsumed?: boolean;
     beforeAnswer?(): void;
     afterPrepare?(): void;
     nested?: boolean;
@@ -47,6 +49,7 @@ function fixture(
         url: unknown;
         requireExisting?: unknown;
         existingPage?: unknown;
+        consumed?: boolean;
         page: { kind: string; title: string; url: string; id?: string };
       }
     | undefined;
@@ -291,7 +294,10 @@ function fixture(
     async call(input) {
       calls.push(input);
       if (input.op === 'prepareGrant') {
-        if (options.prepareDenial) throw Error(options.prepareDenial);
+        if (options.prepareDenial)
+          throw typeof options.prepareDenial === 'string'
+            ? Error(options.prepareDenial)
+            : options.prepareDenial;
         if (proposal) expect(['cancelled', 'expired']).toContain(proposal.state);
         proposal = {
           requestId: input.requestId,
@@ -316,7 +322,9 @@ function fixture(
         mutations++;
         if (options.commitFailure) {
           proposal!.state = 'expired';
-          throw Error(options.commitFailure);
+          throw typeof options.commitFailure === 'string'
+            ? Error(options.commitFailure)
+            : options.commitFailure;
         }
         proposal!.state = 'committed';
         if (options.commitAckLost) throw Error('response_lost');
@@ -325,6 +333,7 @@ function fixture(
       } else if (input.op === 'cancelGrant') {
         if (options.cancelFails) throw Error('response_lost');
         proposal!.state = 'cancelled';
+        proposal!.consumed = options.cancelConsumed ?? false;
       } else throw Error('unexpected');
       if (input.op === 'prepareGrant') options.afterPrepare?.();
       return structuredClone(proposal);
@@ -987,6 +996,31 @@ test('startup recovery requires observing the exact retained page before another
   expect(f.calls).toEqual([]);
   expect(f.records.size).toBe(0);
   expect(f.questions).toBe(0);
+});
+
+test('a retained grant can be checked again only after a paired refusal and confirmed reservation cleanup', async () => {
+  const code = 'browser_page_existing_mismatch';
+  const refusal = new BrowserTransportError(code, false);
+  const shared = {
+    existing: true,
+    existingUrl: intent.url,
+    releasedPage: () => ({ url: intent.url, identity: releasedIdentity }),
+  };
+  for (const scenario of [
+    { options: { prepareDenial: refusal }, retry: true },
+    { options: { commitFailure: refusal }, retry: true },
+    { options: { prepareDenial: code }, retry: false },
+    { options: { prepareDenial: new BrowserTransportError(code, true) }, retry: false },
+    { options: { commitFailure: refusal, cancelConsumed: true }, retry: false },
+    { options: { commitFailure: refusal, cancelFails: true }, retry: false },
+  ]) {
+    const f = fixture({ ...shared, ...scenario.options });
+    const rejected = await f.adapter.prepareOpen(f.context, intent);
+    expect(
+      (rejected?.details as { retainedPageGrantCleared?: boolean })?.retainedPageGrantCleared,
+    ).toBe(scenario.retry ? true : undefined);
+    expect(f.calls.filter(({ op }) => op === 'prepareGrant')).toHaveLength(1);
+  }
 });
 
 for (const code of [

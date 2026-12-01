@@ -73,7 +73,7 @@ async function main() {
       headers: { 'content-type': 'text/event-stream' },
     });
   };
-  const call = (index: number, code: string) =>
+  const call = (index: number, name: string, args: Record<string, string>) =>
     response(
       {
         tool_calls: [
@@ -81,7 +81,7 @@ async function main() {
             index: 0,
             id: `owned-browser-call-${index}`,
             type: 'function',
-            function: { name: 'browser_execute', arguments: JSON.stringify({ code }) },
+            function: { name, arguments: JSON.stringify(args) },
           },
         ],
       },
@@ -124,7 +124,8 @@ async function main() {
           tools: db
             .query(`
             SELECT adapter_id AS adapterId, state, completed_cursor AS completedCursor
-            FROM execution WHERE session_id = 'browser-a' AND adapter_id = 'browser.execute'
+            FROM execution WHERE session_id = 'browser-a' AND parent_execution_id IS NULL
+              AND adapter_id IN ('browser.structured.navigate', 'browser.structured.click', 'browser.execute')
             ORDER BY completed_cursor`)
             .all(),
         });
@@ -147,34 +148,32 @@ async function main() {
       const receipts = body.messages.filter((row) => row.role === 'tool');
       if (!receipts.length) {
         requests.push('initial-tool');
-        return call(
-          1,
-          `var page = await browser.open(${JSON.stringify(`${origin}/page`)});
-var state = await page.snapshot();
-console.log(state.snapshot);`,
-        );
+        return call(1, 'browser_navigate', { url: `${origin}/page` });
       }
       if (receipts.length === 1) {
-        if (!String(receipts[0]!.content).includes('Set local marker'))
-          throw Error(
-            `first_browser_tool_unconfirmed: ${String(receipts[0]!.content).slice(0, 700)}`,
-          );
+        const observed = JSON.parse(String(receipts[0]!.content)) as {
+          elements: { name: string; ref: string }[];
+        };
+        const marker = observed.elements.find((element) => element.name === 'Set local marker');
+        if (!marker) throw Error('local_marker_not_observed');
         requests.push('later-tool-gated');
         await later;
-        return call(
-          2,
-          `var observed = await page.snapshot();
-var marker = observed.elements.find(element => element.name === 'Set local marker');
-if (!marker) throw Error('local_marker_not_observed');
-await page.click(marker.ref);
+        return call(2, 'browser_click', { target: marker.ref });
+      }
+      if (receipts.length === 2) {
+        requests.push('verify-background');
+        return call(3, 'browser_execute', {
+          description: '核对后台页面',
+          code: `var active = (await browser.pages()).filter(item => !item.bindingRequired && item.url === ${JSON.stringify(`${origin}/page`)});
+if (active.length !== 1) throw Error('original_page_not_observed');
+var page = browser.page(active[0].id);
 await page.wait('Marked', 5000);
 var verified = await page.snapshot();
 if (!verified.snapshot.includes('Marked')) throw Error('local_marker_not_verified');
-console.log('MARKER_VERIFIED');
-await page.close();`,
-        );
+console.log('MARKER_VERIFIED');`,
+        });
       }
-      if (receipts.length !== 2 || !String(receipts[1]!.content).includes('MARKER_VERIFIED'))
+      if (receipts.length !== 3 || !String(receipts[2]!.content).includes('MARKER_VERIFIED'))
         throw Error(
           `later_browser_tool_unconfirmed: ${String(receipts.at(-1)?.content).slice(0, 700)}`,
         );

@@ -215,7 +215,7 @@ QueueOnly 邮件以原 `agent.message` Command 和 sender Execution scope 的完
 
 Agent Browser 沿原 Tool／browser.session Job／Query／Action 保持所属Session与未知操作合同。原生所有权按平台由Linux PID namespace或macOS独占launchd coalition提供；Native侧栏只观察最新帧，切会话不取消Job。平台、资产、预算、准确停止及本轮真实证据归[Browser owner](../../packages/agent/src/tools/browser/README.md)，不改变公开API或Tool版本，也不把手动网页标签变成Agent执行权。
 
-Native 结构化 Browser 的进程槽归实际页面 Job，模型操作沿活动 Run 保管观察与元素身份。内部脚本入口另以 `browser.code_session` Job 保管代码 worker 和它的进程槽。两者共用准确页面准入和原操作回执。
+Native 结构化 Browser 的进程槽归实际页面 Job，模型操作沿活动 Run 保管观察与元素身份。固定地址观察批次经原 Tool Host 依序派发，具备导航能力，使用原导航约束且只恢复已封存的工具目录。准确任务页的网址和导航代次用于核对快照及截图，并作为下一项导航的内部输入，由 Main 在实际派发前核对。相同租约内经配对确认未派发的页面变化可以结束批次，原子操作回执仍照常记录。任务终态沿 `browser.session` Job 释放控制。macOS Desktop 的导航和观察代码批次另以 `browser.code_session` Job 保管代码 worker 和它的进程槽。两种批次共用准确页面准入、租约和原操作回执，代码允许派发的方法由宿主校验。
 
 MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/Action，绑定准确原 connection Job/key/configDigest/generation，read/get 再核成功目录 Execution 与 descriptor digest。刷新不冷连接、不变更原 connection 记录；新 schema 在下一安全 Step 生效。runless 调用从真实 Session/Workspace 核当前 selected-server 后才委托外部权限，宽权限不能跳过来源范围。独立 `builtin.mcp.management` 的 `mcp.servers` Query 与 `mcp.server.select` Action 只管理 trusted programmatic registry 的选择；真实六字段 read-set/Workspace identity 与 HostMutation 保原未知回执。默认原始来源、项目批准与认证绑定按[来源提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)继续实施，OAuth原认证合同归[认证边界](mcp-authentication.md)，Native完整设置由[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)维护；完整浏览器/vault和平台资格仍按实际验收核对。
 
@@ -242,6 +242,8 @@ MCP 的完整 schema 编译及参数／结果校验继续由所属 Worker 负责
 受管 Agent Browser 沿 [Service 默认装配](../../apps/service/README.md#受管-browser-默认装配) → [Agent Browser Extension／Controller](../../packages/agent/src/tools/browser/README.md) → 原 `browser.session` Job 与进程监督，Native 沿既有 Extension Query／Action 和 Main 已核实 scope 观察／操作。兼容独立浏览器由原进程 owner 管理；Native 普通页候选由 Main 持有同一 WebContentsView，只有经准确许可取得的租约才能自动化。两条路径不新增模型 Loop、Core 业务表或 renderer 控制旁路。`browser.view` 只读且不启动资源；网页、renderer、工具参数不能提供 Session authority、原生路径、CDP 或登录状态文件。宿主禁用是权限硬上限，Full 模式和 JSONC 不能解除。
 
 新 Native 的结构化浏览器工具沿原 Tool／Job／Main 页面授权执行。模型只持有任务范围内的页面、当前元素或截图引用，授权仍由准确 Run、Page、代次、控制权和原结果链核验。已确认释放的页面凭原 Main 身份重新绑定；同址页互不替代。首次导航效果未知时，只有原清理与页身份均核实才可取得新只读观察。已派发效果未知与取消分别保留。正式 PNG 沿原 Artifact／modelImages 通道交付。维护细节和资格见 [Browser owner](../../packages/agent/src/tools/browser/README.md) 与 [Desktop owner](../../apps/desktop/README.md#统一浏览器入口候选2026-10-28)。
+
+对正常释放且显式选中的保留标签，Main 私有通道按准确 Store、Session、pageId、incarnation 读取当前网址与标题。此次读取无页面控制权，Service 只刷新该身份的候选描述，再以新核实的网址提交原 existing-only 准入。Main 继续在授权与取得租约时核对实际页面，随后执行新快照。授权期间再次变址时，只有配对的未派发回执和预约清理均已确认，才可按原身份重读并在确有变址时再准入一次。按网址普通打开和先前结果未知的恢复继续使用各自的原约束。
 
 Native浏览器的navigate／url／title沿原transport改由Main-owned driver处理：真实WebContents是页面状态与导航权威，Service用原nativeResult互斥／inflight／取消和闭合六字段回执核对原lease、pageId、incarnation及navigation。Main只派发一次原始Page.navigate并等本次主框架真实就绪；原观察门禁仍拒跨文档，派发前拒绝与派发后unknown分别保存。Native capture metadata也共用Main事实，回调留在可信Host。现有Rust语义读取、独立浏览器、统一Browser API、Agent Loop和审批豁免保持；没有添加新的公开工具或提升协议版本。源合同、理由与实际资格归上述Browser／Service／Desktop owner。
 
@@ -577,6 +579,8 @@ Windows右栏分隔线与拖拽中的把手由Main的普通原生View随准确Pa
 返回Root的关闭交接是短期UI事实，不是Agent授权：Main绑定原Page对象/token、Root frame/epoch、展示owner/context、几何和一次性key，关闭前废旧截图坐标、禁止输入和异步旧布局。原生Chrome保留原顶部条带；准确null意图后仅将同一View收小为覆盖nonce的保守矩形，不能安全估算则保原strip，原receipt坐标及授权不变。目标Root完整nonce帧及随后清除nonce的完整非透明帧按同一有序订阅确认后，Main才隐藏并真实销毁原页、撤下条带。UI卸载期间仅准确closing事实可将未销毁live页保于Root下并由原生盾保护；逻辑presentation/active已清，截图坐标仍失效，取消同步撤临时像素与盾，不能借此扩到跨scope保页或把visible当lease。scope/context、Root、页面或尺寸变化取消准确准备；旧key、迟到帧和重复完成不能触发关闭。未知关闭只读核当前页，不重发。该帧证据不成为模型观察，不保存或展示旧截图，也不证明系统各surface原子提交。
 
 下述已发布的受管Browser与手动WebContentsView隔离合同尚未整体替代。当前未提交分支按用户要求尝试统一页面owner，新增Main与paired Service之间的临时私有单页控制通道；公共Tool/Protocol版本和原权限判断保持；Runtime新增的受信只读work资格接缝不授予派发权，renderer不取得endpoint/target/任意JS控制。Job只拥有daemon/provider与租约，不拥有共享renderer；蓝光/光标不成为authority。该分支普通Tab/冻结备注、异步Agent请求人工及主动交接已有代码/mock；最终Native资格仍未取得，不可发布。通用可信Action定义可显式声明有限runControl，活动owner下只串行派发该类控制响应，完整鉴权与未知清理门禁保持，且禁止创建新工作/Question；普通Action队列不变。Browser请求记录和有限响应Job仍归扩展，人工明确响应才用既有result.include向准确活动原Run投递一次，不伪造输入或复活旧Run。准确源码与mock范围归[Desktop候选](../../apps/desktop/README.md#普通页面控制租约候选2026-10-27未发布)，长期理由归[proposed Note](../../.agents/notes/proposed/architecture/2026-10-27-native-page-control-lease.md)。
+
+Desktop Main 持有待选的新窗口目标和原生菜单的选择权。待选目标随准确原标签和文档代次保留，面板隐藏期间也可记录。实际执行核对当前人工控制、已呈现原标签、精确会话或本地草稿及文档代次。当前标签的显式导航使用准确待选 HTTP(S) 地址，独立子窗口由原生菜单发放一次性许可并由原网页重新发起。子窗只使用现有 Electron 浏览分区及网页权限，业务页按站点原生回调收到状态，下一轮继续按原页身份核对并读取新观察。 [Desktop owner](../../apps/desktop/README.md#网页授权子窗口)
 
 Native首次页面授权候选在原browser.open Tool内先取得既有持久Question的原接受事实，才创建browser.session；Tool执行许可与自然语言不替代页面/登录状态授权。Main短期许可固定原请求、页面与选择stamp，原Job通过真实父链消费一次，不扫描别页；提交丢ACK只查询同requestId，取消只清理原未消费许可。私有通道与扩展记录承载该接线，不增公共工具输入、版本或业务表。准确实现与替身验证边界归[Desktop候选](../../apps/desktop/README.md#普通页面控制租约候选2026-10-27未发布)，旧unknown不因本次修复改写。
 

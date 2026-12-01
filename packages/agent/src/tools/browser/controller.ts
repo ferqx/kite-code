@@ -141,6 +141,8 @@ export function createBrowserController(options: {
     binding: { browserId: string; generation: string; url: string },
   ): NativeBrowserTransport;
   sharedPage?: true;
+  /** Passive description from the trusted paired Main for an exact released page. */
+  readReleasedPage?: NonNullable<BrowserController['refreshReleasedPage']>;
   captureIntervalMs?: number;
   /** Trusted Job/Run selection, never a public Tool parameter. */
   observationMode?: (context: JobContext) => Promise<'preview' | 'on-demand'>;
@@ -1147,7 +1149,12 @@ export function createBrowserController(options: {
         }
         const native: Record<string, Json> =
           command.action === 'navigate'
-            ? { action: 'navigate', url: command.url, waitUntil: 'domcontentloaded' }
+            ? {
+                action: 'navigate',
+                url: command.url,
+                waitUntil: 'domcontentloaded',
+                ...(command.expectedPage ? { expectedPage: { ...command.expectedPage } } : {}),
+              }
             : command.action === 'snapshot'
               ? {
                   action: 'snapshot',
@@ -1300,6 +1307,21 @@ export function createBrowserController(options: {
   const controller: BrowserController = {
     job,
     prepareRun: prepareOwner,
+    async observationPage(sessionId, target, signal) {
+      const state = get(sessionId, target);
+      if (!state) throw Error('browser_page_stale');
+      await state.ready;
+      return serial(state, async () => {
+        const current = () => get(sessionId, target) === state && state.view.state === 'agent';
+        const combined = AbortSignal.any([signal, state.abort.signal]);
+        combined.throwIfAborted();
+        if (!current()) throw Error('browser_page_stale');
+        const page = await state.transport?.observationPage?.(combined);
+        combined.throwIfAborted();
+        if (!current()) throw Error('browser_page_stale');
+        return page ?? { url: state.view.url, title: state.view.title };
+      });
+    },
     async image(sessionId, target, signal) {
       const state = get(sessionId, target);
       if (!state) throw Error('browser_stale_or_foreign_target');
@@ -1338,6 +1360,32 @@ export function createBrowserController(options: {
       return undefined;
     },
     releasedPage,
+    async refreshReleasedPage(scope, identity, signal) {
+      const pages = knownReleased(scope.sessionId);
+      const prior = pages.find(
+        ({ identity: candidate }) =>
+          candidate?.pageId === identity.pageId && candidate.incarnation === identity.incarnation,
+      );
+      if (!options.readReleasedPage || !prior || pages.some((page) => page.observationRequired))
+        return null;
+      const current = await options.readReleasedPage(scope, identity, signal);
+      signal.throwIfAborted();
+      if (knownReleased(scope.sessionId) !== pages) throw Error('browser_page_stale');
+      if (!current) return null;
+      const url = canonicalUrl(current.url);
+      if (
+        !url ||
+        current.identity?.pageId !== identity.pageId ||
+        current.identity.incarnation !== identity.incarnation
+      )
+        throw Error('browser_page_existing_mismatch');
+      const updated = { ...prior, url, title: current.title };
+      releasedPages.set(
+        scope.sessionId,
+        pages.map((page) => (page === prior ? updated : page)),
+      );
+      return copyReleased(updated);
+    },
     invalidateMissingReleasedPage(sessionId, identity) {
       const pages = releasedPages.get(sessionId);
       if (!pages) return false;

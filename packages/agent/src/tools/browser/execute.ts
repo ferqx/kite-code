@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { BrowserStructuredToolId } from '../../browser-tool-identity';
+import {
+  type BrowserStructuredToolId,
+  browserObservePagesToolId,
+} from '../../browser-tool-identity';
 import { Semaphore } from '../../execution/resources';
 import type {
   ArtifactRef,
@@ -13,15 +16,21 @@ import type {
   ToolResult,
 } from '../../extensions';
 import { AgentError } from '../../storage/types';
+import { toolImageByteLimit } from '../../tool-images';
 import { BrowserExecutorFailure } from './executor-failure';
-import { createBrowserControlTool } from './page-api';
+import { browserBatchImageLimit, createBrowserControlTool, sameObservationPage } from './page-api';
 import { explainBrowserExecutionResult } from './result-explanation';
 import {
   runStructuredBrowser,
   type StructuredBrowserState,
   structuredBrowserTools,
 } from './structured';
-import type { BrowserController, BrowserSharedPageIdentity, BrowserTarget } from './types';
+import type {
+  BrowserController,
+  BrowserObservationPage,
+  BrowserSharedPageIdentity,
+  BrowserTarget,
+} from './types';
 
 export type BrowserCodeResult =
   | { value: Json; output: string; failure?: never }
@@ -77,6 +86,7 @@ type Environment = {
 // same Runtime share admission without borrowing or releasing its process permits.
 const environmentAdmissions = new WeakMap<ResourceCapacity, Semaphore>();
 const validationFailures = new WeakSet<Error>();
+const observationMethods = new Set(['pages', 'open', 'navigate', 'snapshot', 'screenshot', 'wait']);
 function invalid(code: string) {
   const error = Error(code);
   validationFailures.add(error);
@@ -121,6 +131,7 @@ function snapshotTextPrefix(value: string, maximumBytes: number) {
 export function createBrowserExecution(options: {
   controller: BrowserController;
   createExecutor(scope: string): BrowserCodeExecutor;
+  observationCodeOnly?: boolean;
 }) {
   const environments = new Map<string, Environment>();
   const batches = new Map<string, Promise<void>>();
@@ -275,8 +286,9 @@ export function createBrowserExecution(options: {
     id: 'browser.execute',
     version: '1',
     model: { name: 'browser_execute' },
-    description:
-      'Execute bounded JavaScript in an isolated persistent browser environment for this Run. Load the built-in computer-use skill first for the exact API. Top-level await and variables persist. Browser operations need no approval or reviewer; the host still enforces exact task/page ownership, current control and cancellation. A failed, cancelled or unknown call stops this batch, including calls attempted after catch. Observe before acting and verify the actual result; never replay unknown effects. No filesystem, direct network, process, shell, CDP or credentials. Screenshots return formal model images at the end of this call. For a later user message continuing a released Native page, list browser.pages(), choose the unique candidate whose canonical URL matches the intended task page, use browser.page(candidate.id), then await page.snapshot(). Never select the first or most recent candidate by position. pages() offers all known released candidates with fresh task-scoped ids and bindingRequired:true, not existing control. Listing and browser.page(id) perform no I/O. The first snapshot binds only the retained existing page through Main and obtains new refs; a missing or changed target fails without creating, refreshing or navigating a page. After a confirmed browser_page_existing_missing result, the old candidate is invalid; when the current task clearly requests a known URL without depending on old page state, make a separate browser.open(theActualUrl) call and take a new snapshot. Do not replay completed or unknown actions. Mismatch, connection loss and unconfirmed cleanup do not permit this recovery. Multiple candidates for the same canonical URL are ambiguous and refuse binding before dispatch. Before a successful snapshot no input is allowed. Ordinary browser.open for a unique released URL also uses existing-only binding. An empty pages list means no known control or retained-page metadata, not proof that a browser tab is absent. Stop/handoff invalidates this code environment without destroying the retained page.',
+    description: options.observationCodeOnly
+      ? 'Batch a known sequence of browser navigation and observations using isolated JavaScript. Use structured browser tools for input and release. Use browser.pages() and browser.page(id) for the exact current task page, or browser.open(url) to start on a known address. Take a snapshot to bind a retained page before using it. Available page methods: navigate, snapshot, screenshot and wait. Return when new evidence changes what to do next. Screenshot images arrive with the result in capture order. See computer-use for examples. A failed, cancelled or unknown operation stops later dispatches. Never replay an unknown effect.'
+      : 'Execute bounded JavaScript in an isolated persistent browser environment for this Run. Load the built-in computer-use skill first for the exact API. Top-level await and variables persist. Browser operations need no approval or reviewer; the host still enforces exact task/page ownership, current control and cancellation. A failed, cancelled or unknown call stops this batch, including calls attempted after catch. Observe before acting and verify the actual result; never replay unknown effects. No filesystem, direct network, process, shell, CDP or credentials. Screenshots return formal model images at the end of this call. For a later user message continuing a released Native page, list browser.pages(), choose the unique candidate whose canonical URL matches the intended task page, use browser.page(candidate.id), then await page.snapshot(). Never select the first or most recent candidate by position. pages() offers all known released candidates with fresh task-scoped ids and bindingRequired:true, not existing control. Listing and browser.page(id) perform no I/O. The first snapshot binds only the retained existing page through Main and obtains new refs; a missing or changed target fails without creating, refreshing or navigating a page. After a confirmed browser_page_existing_missing result, the old candidate is invalid; when the current task clearly requests a known URL without depending on old page state, make a separate browser.open(theActualUrl) call and take a new snapshot. Do not replay completed or unknown actions. Mismatch, connection loss and unconfirmed cleanup do not permit this recovery. Multiple candidates for the same canonical URL are ambiguous and refuse binding before dispatch. Before a successful snapshot no input is allowed. Ordinary browser.open for a unique released URL also uses existing-only binding. An empty pages list means no known control or retained-page metadata, not proof that a browser tab is absent. Stop/handoff invalidates this code environment without destroying the retained page.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -306,6 +318,7 @@ export function createBrowserExecution(options: {
     const previous = batches.get(key) ?? Promise.resolve();
     const task = previous.then(async (): Promise<ToolResult> => {
       context.signal.throwIfAborted();
+      const observationCode = !structured && options.observationCodeOnly;
       const code = structured ? '' : string(object(input).code, 16384);
       if (!structured && (!code.trim() || Buffer.byteLength(code) > 16384))
         return failed('browser_executor_code_limit');
@@ -515,7 +528,11 @@ export function createBrowserExecution(options: {
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
       };
-      const child = async (id: string, input: Record<string, Json>): Promise<ToolResult> => {
+      const child = async (
+        id: string,
+        input: Record<string, Json>,
+        returnFailure?: (result: ToolResult) => boolean,
+      ): Promise<ToolResult> => {
         context.signal.throwIfAborted();
         if (current.stopped || blocked) throw Error('browser_batch_stopped');
         const planned = context.operations.ensure({
@@ -524,10 +541,9 @@ export function createBrowserExecution(options: {
           request: { kind: 'tool', definitionId: id, definitionVersion: '1', input },
         });
         let original: Record<string, Json> | undefined;
-        const cancel = async () => {
-          const ref = await planned;
-          return cancelOriginal(ref, original);
-        };
+        let cancellation: Promise<boolean> | undefined;
+        const cancel = () =>
+          (cancellation ??= planned.then((ref) => cancelOriginal(ref, original)));
         current.pending.add(cancel);
         try {
           const ref = await planned;
@@ -552,6 +568,7 @@ export function createBrowserExecution(options: {
               original.executionId = execution.id;
               original.outcome = result.outcome;
               if (result.outcome !== 'succeeded') {
+                if (result.outcome === 'failed' && returnFailure?.(result)) return result;
                 blocked = result;
                 const error = Error('browser_api_stopped');
                 if (result.outcome === 'failed') knownFailures.add(error);
@@ -560,6 +577,15 @@ export function createBrowserExecution(options: {
               return result;
             } catch (error) {
               if (error instanceof AgentError && error.code === 'wait_timeout') continue;
+              if (
+                structured === browserObservePagesToolId &&
+                (context.signal.aborted || current.abort.signal.aborted) &&
+                !(await cancel().catch(() => false))
+              )
+                blocked ??= {
+                  outcome: 'outcome_unknown',
+                  content: 'browser_operation_cancel_unconfirmed',
+                };
               throw error;
             }
           }
@@ -568,13 +594,22 @@ export function createBrowserExecution(options: {
         }
       };
       const bindPage = async (pending: PendingPage, pageId: string): Promise<BoundPage> => {
-        const destination = pending.bindingUrl;
         if (
           [...current.pages.entries()].some(
             ([id, page]) => 'target' in page || (id !== pageId && page.binding !== undefined),
           )
         )
           throw invalid('browser_page_already_open');
+        const refresh = () =>
+          structured === 'browser.structured.tabs' && pending.identity
+            ? options.controller.refreshReleasedPage?.(
+                { storeId: own.originStoreId!, sessionId: context.sessionId },
+                pending.identity,
+                AbortSignal.any([context.signal, current.abort.signal]),
+              )
+            : undefined;
+        const currentAddress = await refresh();
+        const destination = currentAddress?.url ?? pending.bindingUrl;
         if (
           !pending.identity &&
           !pending.newPage &&
@@ -583,13 +618,33 @@ export function createBrowserExecution(options: {
           ).length > 1
         )
           throw invalid('browser_page_existing_ambiguous');
-        const browserId = randomUUID();
-        const opened = await child('browser.open', {
-          key: browserId,
-          url: destination,
-          ...(pending.identity ? { existingPage: { ...pending.identity } } : {}),
-          ...(pending.newPage ? { newPage: true } : {}),
-        });
+        let browserId = randomUUID();
+        const openAt = (url: string, returnClearedRetainedGrant = false) =>
+          child(
+            'browser.open',
+            {
+              key: browserId,
+              url,
+              ...(pending.identity ? { existingPage: { ...pending.identity } } : {}),
+              ...(pending.newPage ? { newPage: true } : {}),
+            },
+            returnClearedRetainedGrant
+              ? (result) =>
+                  result.content === 'browser_page_existing_mismatch' &&
+                  (result.details as { retainedPageGrantCleared?: boolean } | undefined)
+                    ?.retainedPageGrantCleared === true
+              : undefined,
+          );
+        let opened = await openAt(destination, !!currentAddress);
+        if (opened.outcome === 'failed') {
+          const redirected = await refresh();
+          if (!redirected || redirected.url === destination) {
+            blocked = opened;
+            throw Error('browser_open_stopped');
+          }
+          browserId = randomUUID();
+          opened = await openAt(redirected.url);
+        }
         const lifetime = object(object(opened.details).ref) as unknown as OperationRef;
         opening = lifetime;
         let acquired: ReturnType<BrowserController['view']>;
@@ -622,6 +677,10 @@ export function createBrowserExecution(options: {
         };
         current.pages.clear();
         current.pages.set(pageId, page);
+        if (observationCode) {
+          current.structured.active = pageId;
+          current.structured.elements.clear();
+        }
         current.unwatch.push(
           options.controller.watchControl(context.sessionId, page.target, (state) => {
             if (
@@ -646,6 +705,7 @@ export function createBrowserExecution(options: {
           // rather than reusing a rejected Promise in a later code batch.
           // Any new explicit open still follows ordinary host admission.
           if (current.pages.get(pageId) === pending) {
+            if (current.structured.active === pageId) delete current.structured.active;
             if (error instanceof Error && validationFailures.has(error)) delete pending.binding;
             else current.pages.delete(pageId);
           }
@@ -655,6 +715,8 @@ export function createBrowserExecution(options: {
       const call = async (method: string, raw: Json): Promise<Json> => {
         if (blocked || current.stopped) throw Error('browser_batch_stopped');
         try {
+          if (observationCode && !observationMethods.has(method))
+            throw invalid('browser_code_observation_only');
           let args: Record<string, Json>;
           try {
             args = method === 'pages' ? {} : object(raw);
@@ -718,15 +780,15 @@ export function createBrowserExecution(options: {
             return pages.concat(
               released.map((released, index) => {
                 const bindingUrl = canonicalUrl(released.url);
-                const candidateKey =
-                  structured && released.identity
-                    ? pageIdentityKey(released.identity)
-                    : JSON.stringify([
-                        bindingUrl,
-                        released.identity?.pageId,
-                        released.identity?.incarnation,
-                        index,
-                      ]);
+                const identity = structured || observationCode ? released.identity : undefined;
+                const candidateKey = identity
+                  ? pageIdentityKey(identity)
+                  : JSON.stringify([
+                      bindingUrl,
+                      released.identity?.pageId,
+                      released.identity?.incarnation,
+                      index,
+                    ]);
                 const existing = [...current.pages.entries()].find(
                   ([, page]) => 'bindingUrl' in page && page.candidateKey === candidateKey,
                 );
@@ -735,7 +797,7 @@ export function createBrowserExecution(options: {
                   current.pages.set(id, {
                     bindingUrl,
                     candidateKey,
-                    ...(structured && released.identity ? { identity: released.identity } : {}),
+                    ...(identity ? { identity } : {}),
                   });
                 return {
                   id,
@@ -756,16 +818,12 @@ export function createBrowserExecution(options: {
           if (method === 'open') {
             const destination = canonicalUrl(inputString(args.url, 8192));
             const newPage = structured && args.newPage === true;
-            const existing = newPage
-              ? undefined
-              : [...current.pages.entries()].find(
-                  ([, page]) => 'bindingUrl' in page && page.bindingUrl === destination,
-                );
-            const pageId = existing?.[0] ?? randomUUID();
-            const pending: PendingPage =
-              existing && 'bindingUrl' in existing[1]
-                ? existing[1]
-                : { bindingUrl: destination, ...(newPage ? { newPage: true } : {}) };
+            // A URL alone never selects one of the identities cached by pages().
+            const pageId = randomUUID();
+            const pending: PendingPage = {
+              bindingUrl: destination,
+              ...(newPage ? { newPage: true } : {}),
+            };
             current.pages.set(pageId, pending);
             await bindPending(pageId, pending);
             return pageId;
@@ -785,6 +843,23 @@ export function createBrowserExecution(options: {
             view.state !== 'agent'
           )
             throw invalid('browser_page_stale');
+          const readObservationPage = () =>
+            options.controller.observationPage?.(
+              context.sessionId,
+              page.target,
+              AbortSignal.any([context.signal, current.abort.signal]),
+            ) ?? Promise.resolve({ url: view.url, title: view.title });
+          if (structured === browserObservePagesToolId && method === 'observationPage')
+            return { ...(await readObservationPage()) };
+          if (observationCode) {
+            if (
+              current.structured.active !== pageId ||
+              method === 'snapshot' ||
+              method === 'navigate'
+            )
+              current.structured.elements.clear();
+            current.structured.active = pageId;
+          }
           if (method === 'snapshot') {
             const result = await child('browser.snapshot', { key: randomUUID(), ...page.target });
             const value = object(result.details);
@@ -847,20 +922,57 @@ export function createBrowserExecution(options: {
             return observation;
           }
           if (method === 'screenshot') {
-            if (!context.artifacts || images.length >= 4) throw invalid('browser_image_limit');
+            if (!context.artifacts || images.length >= browserBatchImageLimit)
+              throw invalid('browser_image_limit');
+            const expected =
+              structured === browserObservePagesToolId
+                ? (positional[0] as unknown as BrowserObservationPage)
+                : undefined;
+            if (expected) {
+              const before = await readObservationPage();
+              if (!sameObservationPage(expected, before)) return { changedPage: { ...before } };
+            }
             const result = await child(
               'browser.image',
               page.target as unknown as Record<string, Json>,
+              expected?.navigation !== undefined ? () => true : undefined,
             );
+            if (result.outcome === 'failed') {
+              // Native can reject the stale read before returning any image metadata.
+              // Keep the original failure unless the exact owned page proves a change.
+              const after = await readObservationPage().catch(() => undefined);
+              if (expected && after && !sameObservationPage(expected, after))
+                return { changedPage: { ...after } };
+              blocked = result;
+              throw Error('browser_api_stopped');
+            }
+            const { imageRef: basis, seq: _seq, ...metadata } = object(result.details);
+            if (expected) {
+              const after = await readObservationPage();
+              if (
+                !sameObservationPage(expected, after) ||
+                (expected.navigation !== undefined && metadata.navigation !== expected.navigation)
+              )
+                return { changedPage: { ...after } };
+            }
             const source = result.modelImages?.[0];
             if (!source) throw Error('browser_image_unavailable');
+            if (
+              images.reduce((bytes, ref) => bytes + Number(ref.size), Number(source.size)) >
+              toolImageByteLimit
+            )
+              throw invalid('browser_image_batch_bytes');
+            const content = await context.artifacts.read(source);
+            context.signal.throwIfAborted();
+            current.abort.signal.throwIfAborted();
             const artifact = await context.artifacts.publish({
               key: `browser-image-${images.length}`,
-              content: await context.artifacts.read(source),
+              content,
               mediaType: 'image/png',
             });
+            context.signal.throwIfAborted();
+            current.abort.signal.throwIfAborted();
             images.push(artifact);
-            const { imageRef: basis, seq: _seq, ...metadata } = object(result.details);
             if (typeof basis === 'string') {
               page.images ??= new Map();
               page.images.set(artifact.id, basis);
@@ -938,8 +1050,14 @@ export function createBrowserExecution(options: {
                 throw invalid('browser_api_arguments');
               parameters.value = args.value;
             }
-          } else if (method === 'navigate') parameters.url = inputString(args.url, 8192);
-          else if (method === 'scroll') {
+          } else if (method === 'navigate') {
+            parameters.url = inputString(args.url, 8192);
+            if (structured === browserObservePagesToolId) {
+              const expected = positional[1] as unknown as BrowserObservationPage | undefined;
+              if (expected?.navigation !== undefined)
+                parameters.expectedPage = { url: expected.url, navigation: expected.navigation };
+            }
+          } else if (method === 'scroll') {
             if (
               !['up', 'down', 'left', 'right'].includes(String(args.direction)) ||
               !Number.isInteger(args.amount) ||
@@ -958,8 +1076,15 @@ export function createBrowserExecution(options: {
           const result = await child(
             `browser.${method === 'requestHuman' ? 'request_human' : method === 'switchAway' ? 'close' : method}`,
             parameters,
+            parameters.expectedPage
+              ? (result) => result.content === 'browser_page_observation_changed'
+              : undefined,
           );
           page.refs.clear();
+          if (result.outcome === 'failed') {
+            const changed = await readObservationPage().catch(() => undefined);
+            return { changedPage: changed ? { ...changed } : null };
+          }
           if (method === 'switchAway') {
             current.pages.delete(pageId);
             current.releasing = false;
@@ -972,6 +1097,12 @@ export function createBrowserExecution(options: {
         }
       };
       let batchOutput: string | undefined;
+      const retainConfirmedImages = (result: ToolResult) =>
+        images.length &&
+        (structured === browserObservePagesToolId ||
+          (observationCode && result.outcome === 'failed'))
+          ? { ...result, artifactRefs: [...(result.artifactRefs ?? []), ...images] }
+          : result;
       try {
         const result = structured
           ? await runStructuredBrowser({ id: structured, input, state: current.structured, call })
@@ -999,22 +1130,25 @@ export function createBrowserExecution(options: {
         batchOutput = result.output;
         if (current.closing) await current.closing;
         if (blocked)
-          return {
+          return retainConfirmedImages({
             ...blocked,
             details: { original: blocked.details ?? null, operations, output: batchOutput },
-          };
-        if (current.stopped)
-          return {
+          });
+        if (current.stopped || (structured === browserObservePagesToolId && context.signal.aborted))
+          return retainConfirmedImages({
             outcome: context.signal.aborted ? 'cancelled' : 'failed',
             content: 'browser_execution_stopped',
-            details: { operations },
-          };
+            details: {
+              operations,
+              ...(structured === browserObservePagesToolId ? { output: batchOutput } : {}),
+            },
+          });
         if (result.failure)
-          return {
+          return retainConfirmedImages({
             outcome: 'failed',
             content: result.failure.message,
             details: { operations, output: batchOutput, failureKind: result.failure.kind },
-          };
+          });
         if (current.releasing) {
           const end = await close(current);
           if (!end.confirmed)
@@ -1047,15 +1181,15 @@ export function createBrowserExecution(options: {
             blocked = original;
         }
         if (blocked)
-          return {
+          return retainConfirmedImages({
             ...blocked,
             details: {
               original: blocked.details ?? null,
               operations,
               ...(batchOutput === undefined ? {} : { output: batchOutput }),
             },
-          };
-        return {
+          });
+        return retainConfirmedImages({
           outcome: end.confirmed
             ? context.signal.aborted
               ? 'cancelled'
@@ -1069,7 +1203,7 @@ export function createBrowserExecution(options: {
             executorStopped: end.confirmed,
             ...(batchOutput === undefined ? {} : { output: batchOutput }),
           },
-        };
+        });
       }
     });
     const tail = task.then(
@@ -1124,6 +1258,13 @@ export function createBrowserExecution(options: {
         ...(details.failureKind === 'evaluation'
           ? ['The browser code failed during evaluation.']
           : []),
+        ...(details.failureKind === 'evaluation' &&
+        details.operations.length === 0 &&
+        result.content.includes('SyntaxError')
+          ? [
+              'Use an async function for a result expression, for example await (async () => { return await browser.pages(); })(). Use a structured tool for a single action or observation.',
+            ]
+          : []),
         ...(details.failureKind === 'api' ? ['A browser API call failed.'] : []),
         'Opening acceptance alone does not confirm navigation. Earlier completed actions keep their effects. Do not replay completed or unknown actions.',
         ...(typeof details.output === 'string'
@@ -1144,9 +1285,13 @@ export function createBrowserExecution(options: {
         );
         const details = result.details as { output?: string } | undefined;
         if (result.outcome === 'succeeded' || !details?.output) return result;
+        const label =
+          id === browserObservePagesToolId
+            ? 'Recorded page observations'
+            : 'Confirmed form progress';
         return {
           ...result,
-          content: `${result.content}\nConfirmed form progress: ${details.output}`,
+          content: `${result.content}\n${label}: ${details.output}`,
         };
       }),
     ],

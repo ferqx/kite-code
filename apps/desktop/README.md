@@ -3088,7 +3088,51 @@ Main针对同选择刷新增设私有grantScope，只沿NativeCaller已保存且
 
 ## 统一浏览器入口候选2026-10-28
 
-[后台动作验收入口](test/native-browser-background-runner.fixture.ts)是 Apple Silicon 的本机可选检查：安装锁定的 Electron、准备可执行的原生浏览器依赖并完成 Agent 构建后，在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。它使用隔离 Profile、固定回环模型和实际 Electron／Service／普通 `browser.execute`，不使用用户配置或线上模型。仅在 B 已选中、A 原页已隐藏后放行第二次工具请求；在仍停留 B 时核一次实际页面效果、同一 A Run 两个成功工具回执及持久完成事件，再切回核同一页面身份和唯一回复。2026-11-21 在 `c7c9c4b2`、macOS 27.2.1／Electron 44.3.0 通过，证据为程序输出目录下的 `browser-background-evidence.json`。不代真实模型、右栏自动重展、安装制品或托管 CI 资格。
+[后台动作验收入口](test/native-browser-background-runner.fixture.ts)是 Apple Silicon 的本机可选检查。安装锁定的 Electron、准备可执行的原生浏览器依赖并完成 Agent 构建后，在仓库根运行 `NODE_ENV=production bun apps/desktop/test/native-browser-background-runner.fixture.ts`。它使用隔离 Profile、固定回环模型和实际 Electron／Service。当前入口由结构化导航取得元素，在 B 已选中且 A 原页已隐藏后放行结构化点击，再由观察代码批次核对同一原页。验收记录一次实际页面效果、有序工具回执和原 Run 终态，切回时核对同一页面身份和唯一回复。证据为程序输出目录下的 `browser-background-evidence.json`。原两个代码工具回执的版本于 2026-11-21 在 `c7c9c4b2`、macOS 27.2.1／Electron 44.3.0 通过。
+
+2026-12-01，macOS arm64 的隔离 Native 制品在 `612daee36` 加本轮实现上使用回环网页和受控模型对照。四页逐步观察收到 9 次业务模型请求，同页结构化导航、代码批次和结构化复查收到 4 次，均计入最终回复请求。第三页出现登录提示的批次交付了前两张截图，原页复查成功，第四页零导航。实窗观察到三组页面按序切换且最终回复各一次。关闭重开后历史可见，模型请求和网页访问均未增加。同次后台动作验收核 A 原页隐藏期间效果一次、三个工具回执依序成功，以及切回 A 后原页面和文档身份一致。工作流的四图顺序和代码输入拒绝由[真实隔离执行器回归](../../packages/agent/test/isolated/browser/execute.test.ts)复验。
+
+同日用真实 Codex 提供商的 `gpt-6-luna`／`medium` 在隔离 macOS Native 实窗对照九类回环任务。基线只在出站模型目录隐藏 `browser_execute`，两组使用同一构建和对应的合成页面。18 个 Run 均达成夹具验收，127 次 HTTP 模型请求均成功。开放代码批次后，模型请求由 67 次降至 60 次，模型发起的浏览器工具调用由 49 次降至 42 次。四页画布为 12→5 次请求，四页文本为 8→5 次，两例各由一个代码批次完成采集。其余七类四组持平、三组各多一次。表单组的额外请求来自一次代码求值语法错误，随后走结构化路径，站点确认只提交一次。第三页登录和标签页组继续用结构化工具，登录后未打开第四页，两个标签组均保留原未提交草稿。每种任务每组各跑一次，本批原始汇总位于 `dist/acceptance/browser-codex-luna-medium-g63hn0/report.json`。
+
+同模型与思考档补跑五类流程。历史后退及前进、正式截图后的坐标点击、滚动后读取和窗口停止任务均满足夹具断言。滚动样本的代码求值失败后以结构化按键完成。停止样本在原网页出现后由窗口发起停止，已在进行中的第三次模型请求被取消，原 Run 为 cancelled，未产生后续浏览器派发。原生 prompt 样本点击后未取得待处理对话框，也未收到输入回执。现有[对话框模型工具](../../packages/agent/src/tools/browser/structured.ts)提供列出、接受和取消，尚无 prompt 文本参数。本批原始汇总位于 `dist/acceptance/browser-codex-luna-medium-extra-iVkjS0/report.json`。
+
+同环境用三组目录和技能对照收尾与固定地址观察。原技能、只改 Job 收尾说明、收尾加 `browser_observe_pages` 各跑 9 轮，由窗口发送自然语言任务。160 次真实 Codex 请求均 HTTP 200。三组模型请求分别为 67、54、39，模型发起的浏览器工具调用分别为 47、36、21，全部任务断言分别通过 9、9、8 轮。原技能有 8 次显式释放，另外两组均为零。固定地址组两次四页截图和两次四页文本均各用一次观察工具和三次模型请求。表单三组均只提交一次，恢复页均通过原页面链接，固定地址组有一次切标签后提前结束，漏核原标签草稿。本批原始汇总位于 `dist/acceptance/browser-observe-codex-luna-s90TCr/report.json`。
+
+定向实窗复验中，结构化批次在第三页缺少预期文字时保留前两张截图，第四页零访问。从窗口停止已派发的第二页慢导航时，Run 为 cancelled，批次保留原导航的 `outcome_unknown` 和已确认的第一张图，第三、四页零访问。相同慢导航用旧的逐步入口也取得 `job_stop_unconfirmed`，本轮保留该 Native 释放不确定性。原始汇总位于 `dist/acceptance/browser-observe-codex-luna-uutd9hr_/report.json`。
+
+补充明确切标签后的核对步骤后，最终构建复跑四页截图、四页文本、双标签两轮、登录条件、单次表单提交和恢复链接，7 轮均达到任务断言。两个切标签样本均在重新选中原页后，从新观察核实未提交的 `BETA-42`，每个原页只导航一次。恢复链接样本第一次模型请求在收到 HTTP 状态前失败，后续请求完成原任务，原失败保留在汇总。原始汇总位于 `dist/acceptance/browser-observe-codex-luna-ir3d623a/report.json`。
+
+结构化观察扩大到八页，沿用四张截图上限。同环境的定向八页文本对照只调整出站目录和技能中的页数，模型给出相同的八个编号。四页目录在两次模型请求后各发出一个四页调用，八页目录先加载技能，再发出一个八页调用，计入最终回复后两边均为三次模型请求。普通措辞的八页文本样本仍分为五页和三页，两个调用均完成。混合观察在一次工具调用中交付八页文本和四张图，正文快照合计 64 KiB，PNG 合计 353,220 字节。第五页登录时，第六至八页零访问。在第二页慢导航时从窗口停止，原 Run 为 cancelled，批次保留第一张图，第三至八页零访问，页面控制仍报告 `job_stop_unconfirmed`。定向回归核对九页或五张截图在首次导航前被拒绝。首轮与最终构建的原始汇总分别位于 `dist/acceptance/browser-observe-codex-luna-z97akfd5/report.json` 和 `dist/acceptance/browser-observe-codex-luna-jl3k6ccq/report.json`。
+
+同环境跨站实测中，一个观察批次先后打开 Example Domain、IANA 和 RFC Editor 三个公开 HTTPS 来源。RFC 页的标签标题退回显示网址，该轮回复漏了正文标题。明确读取正文的复验从 IANA 和 RFC Editor 取得了两个正文标题及 RFC 2606 编号。两个独立回环来源的实窗夹具另核跨站读三页、跨站重定向到预期地址后继续、登录重定向停在登录页、从 A 读订单号后到 B 提交一次并回原 A 复查未提交草稿，四项均通过。原始汇总为 `dist/acceptance/browser-cross-site-codex-luna-02k61h8u/report.json` 和 `dist/acceptance/browser-cross-site-codex-luna-wmb4no0q/report.json`。
+
+批次派发竞态用真实 Codex `gpt-6-luna`／`medium`、macOS Native 实窗和隔离双来源站点复验。夹具在下一条导航派发前触发跨站跳转，第二、三项目标地址零访问，原标签保留登录页。另一次在第二项截图期间触发同网址重载，第二项截图未交付，第三项零访问。两轮都只调用一次批次工具，出站模型请求均携带此前确认的第一张截图。竞态触发代码只装在隔离测试制品。原始过程记录归 `dist/acceptance/browser-batch-race-100v5vyf/report.json`。
+
+登录续办复验由夹具扮演用户，在原 B 标签点击登录并进入 `/private`。第二个真实模型 Run 列出原标签后尝试重选，收到 `browser_page_existing_mismatch`。原标签仍打开，页面从 `/signin` 改为 `/private` 后，Main 的 existing-only 准入仍核对上次释放时的网址。续办未取得私有区观察或产生提交，也没有打开替代标签。登录后保持 `/signin` 的对照重新加载了同一个标签的文档，第二个 Run 成功重选，读取私有区编号、提交一次、取得回执，再返回 A 核对未提交草稿。首次填写的一次无效参数在派发前被拒绝，后续填写通过。源码门禁归 [Main 页面宿主](electron/browser-page-host.ts)。两份汇总为 `dist/acceptance/browser-cross-site-codex-luna-zgd3dt0c/report.json` 和 `dist/acceptance/browser-cross-site-codex-luna-cke0mp69/report.json`。
+
+修复后，Main 在显式重选保留标签时先按原身份确认当前网址，再沿原页面授权继续。相同环境和模型复跑网址变化及保持两组登录流程，均在第二个 Run 重新选中原 B 页读取私有区，站点各确认一次提交和回执。两组均返回原 A 页核实未提交草稿，日志显示 A 只打开一次，B 在人工登录后的加载只出现一次。定向 [Main 回归](test/isolated/native-browser-grant.test.ts)核对不同 Store、Session、页面代次、已关闭原页、同网址另页和授权期间再次导航。实际原始汇总见 `dist/acceptance/browser-cross-site-codex-luna-yg7ds2sq/report.json` 和 `dist/acceptance/browser-cross-site-codex-luna-bl_8gjjn/report.json`。
+
+连续跳转实窗复验在第二个 Run 读取 `/private` 后、准备授权前，让原 B 标签再经过 `/landing` 到达 `/final`。原授权因地址变化在派发前明确被拒，后续以相同 pageId 和 incarnation 重新确认 `/final` 后接管并取新快照。站点仅收到一次表单提交，模型读取回执后返回原 A 页确认草稿。授权回归另核对无配对证明、取消未确认及预约已消费时均无再次申请资格。原始汇总位于 `dist/acceptance/browser-cross-site-codex-luna-_tfsi6zc/report.json`。
+
+三来源 OAuth 夹具用实际浏览器重定向验证业务 B → 独立身份站 C → B 回调 → B 已登录页面。授权完成样本由夹具操作者在原标签确认，模型下一轮重选原标签取得新观察，提交一次并返回 A 核对未提交草稿。尚未授权样本在重选后仍停在 C，模型提示用户自行确认，身份站未收到授权提交，业务站未收到表单提交。两组均使用真实 Codex `gpt-6-luna`／`medium`，OAuth 状态、授权码和会话为隔离夹具数据。原始汇总位于 `dist/acceptance/browser-oauth-codex-luna-q1mnruwa/report.json`。
+
+真实 Google OAuth 入口用隔离 Profile 打开官方 Playground，以 `openid` 发起请求。实际导航到 `accounts.google.com`，页面正文显示 Google 账号登录，模型下一轮重选同一标签也取得了该页面的新快照。夹具的邮箱输入类型判定未命中，入口结论由最终域名、实际正文与独立快照核对。账号登录、同意和 Google 回调仍未执行。旧原生实现把弹窗夹具的 `window.open` 转成原标签导航，回调页缺少 `window.opener`，原业务页没有收到消息。旧证据分别归 `dist/acceptance/browser-oauth-provider-popup-c297jzj1/report.json` 和 `dist/acceptance/browser-oauth-provider-popup-sejqeyx0/report.json`。
+
+### 网页授权子窗口
+
+[Native 窗口处理器](electron/native-browser.ts)先拦截新窗口请求，保留原标签。Chromium 的普通新标签链接和无参数 `window.open` 进入同一个选择。Main 私有保留准确 HTTP(S) 目标，原生「页面选项」显示目标来源。待选请求随原标签和文档代次保留，收起面板期间仍可记录，原页导航、失败或关闭时清除。用户可以在当前标签打开该目标，也可以允许一次独立开窗后从原网页重试。该次许可核对初始目标的来源与路径，允许网站重新生成查询参数。带请求体的表单和空白窗跳转由原网页重新发起。选项仅在准确原标签已呈现、对应会话或本地草稿处于人工控制时开放。Agent 控制、交还中和人工状态沿原浏览器控制事实显示。
+
+子窗支持 HTTP(S) 或先打开 `about:blank` 再跳转，标题取主框架已提交来源。子窗沿用浏览分区，拒绝嵌套开窗，关闭、撤下或更换原文档时结束关联。开窗选择及许可属于 Desktop 页面选项，模型观察以业务网页事实为依据。
+
+真实 `BrowserWindow` 使用 Electron 的子窗创建路径保留 Chromium 原生 opener 关系，不给子窗注入 preload 或注册控制租约。授权站可以回到业务来源并以网站自身的 `postMessage` 通知原页。技能与模型工具沿原方式重选业务页读取结果。 [Main 门禁回归](test/isolated/native-browser-grant-ipc.test.ts)
+
+macOS Electron 44.3 的开发制品以真实 Codex `gpt-6-luna`／`medium` 和隔离双来源站点验证直接开窗、空白窗后跳转、拒绝未许可开窗、人工取消、重新允许和回调后关闭。取消样本保持原业务文档及等待状态，重新允许后身份站仅收到一次授权提交。两条成功路径的子窗口都保留 opener，原文档保持相同网址及 time origin，下一轮模型从原标签读到回调。Main 与浏览面板定向回归 94 项通过。原生菜单由隔离驱动选择实际菜单项，登录和授权材料为夹具数据。早期联合运行两次在 Run 刚完成时操作，菜单未授予许可，身份站零访问。复现轮捕获页面仍由 Agent 控制。最终构建观察到 Run 结束后先经历 Agent、交还中，再交给人工，空白窗样本相隔 279 毫秒。按浏览器实际交还状态继续后，两条路径在同一轮复验通过。过程记录归 `dist/acceptance/browser-oauth-provider-popup-q46Gu3qFva/report.json` 和 `dist/acceptance/browser-oauth-provider-popup-bQ5le2oyDv/report.json`。
+
+更新后的 macOS Electron 开发制品再次用真实 Codex `gpt-6-luna`／`medium` 跑完三条路径。无参数授权请求先保住原标签与表单，原生菜单选择独立窗口后完成取消、重开、授权与回调。空白窗跳转后也收到回调。普通 `target="_blank"` 链接在做选择前保住原标签与表单，选择当前标签后只访问目标一次，模型从原标签读出 `HERE-42`。站点在 Agent 控制中请求开窗时，实际工具栏提示依次跟随 Agent 控制、交还中和可选打开方式。菜单由隔离驱动操作真实原生菜单项，身份站使用夹具数据。Main 与浏览面板定向回归 97 项通过。过程记录归 `dist/acceptance/browser-popup-choice-mS5d41uMlg/report.json`。
+
+同一 Electron 制品的本地草稿页定向实窗验证了选择前表单保留且目标零访问、真实菜单提供两种方式、选择当前标签后只访问目标一次。页面捕获和菜单生命周期回归另有 141 项通过，7 项 Windows 专用在本机跳过。[手动浏览器实窗测试](test/native-browser-driver.fixture.ts)按平台核对右侧面板标题高度，macOS 为 48px，Windows 为 42px。修正旧的统一 42px 断言后，macOS 完整实窗测试通过，覆盖保留表单、阅读位置及开窗选择。Chromium 的 macOS 和 Windows 生产样式回归同时通过。
+
+审查修复后的 macOS Electron 开发制品用真实 Codex `gpt-6-luna`／`medium` 复验两条路径。一次批量观察在第二个地址跨站跳转后停止，只交付第一张截图，第三个地址零访问，模型报告了实际落地网址。面板隐藏期间发出的开窗请求在重新展开后仍可选择，选择前保持原文档和表单，选择当前标签后目标只访问一次，下一轮模型从该标签读到验收编号。测试使用隔离夹具站点。过程记录归 `dist/acceptance/browser-review-validation-0lwa3cuq/report.json`。 [手动浏览器实窗测试](test/native-browser-driver.fixture.ts) · [模型工具消息回归](test/isolated/native-tool-targets-dom.test.tsx)
 
 ### 浏览器加载失败页（2026-11-03）
 

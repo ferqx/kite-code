@@ -525,7 +525,24 @@ export function NativeBrowserPane({
     (state.display === 'failed' && state.error !== 'load_failed'
       ? '网页显示尚未确认，请刷新或重新输入地址。'
       : undefined);
-  const canNavigate = !state.control || ['human', 'armed'].includes(state.control.phase);
+  const phase = state.control?.phase ?? 'human';
+  const canNavigate = phase === 'human' || phase === 'armed';
+  const controlNotice = {
+    human: undefined,
+    armed: '网页正等待 Agent 接管。',
+    acquiring: 'Agent 正在接管网页。',
+    agent: '网页由 Agent 控制，接管后可手动操作。',
+    revoking: '正在交还网页控制，请稍候。',
+    unknown: '网页控制状态待核实，请查看浏览器控制。',
+  }[phase];
+  const pendingPopup = state.popup === 'choice' || state.popup === 'blocked';
+  const popupIssue = pendingPopup
+    ? (controlNotice ??
+      (state.popup === 'choice'
+        ? '网页请求打开新页面。请在页面选项选择打开方式。'
+        : '网页开窗已拦截。可从页面选项允许后重试。'))
+    : undefined;
+  const canAllowPopup = !!(scope || draft) && !error && phase === 'human';
   const showOptions = useNativeBrowserPopup({
     identity: JSON.stringify([
       ownerKey,
@@ -534,6 +551,7 @@ export function NativeBrowserPane({
       state.loading,
       state.canGoBack,
       state.canGoForward,
+      state.popup,
       error,
     ]),
     hostKey: 'root',
@@ -546,12 +564,23 @@ export function NativeBrowserPane({
           { action: 'back', enabled: canNavigate && state.canGoBack },
           { action: 'forward', enabled: canNavigate && state.canGoForward },
           { action: state.loading ? 'stop' : 'reload', enabled: canNavigate },
+          ...(state.popup === 'choice'
+            ? [{ action: 'openPopupHere' as const, enabled: canAllowPopup }]
+            : []),
+          ...((canAllowPopup || pendingPopup) && state.popup !== 'open' && state.popup !== 'allowed'
+            ? [{ action: 'allowPopup' as const, enabled: canAllowPopup }]
+            : []),
         ]
       : [],
     details: [
       error,
       menuIssue,
-      !canNavigate ? '页面由 Agent 控制，接管后可手动导航。' : undefined,
+      popupIssue,
+      state.popup === 'choice' && canAllowPopup
+        ? '选择独立窗口后，请重新点击网页上的链接或按钮。'
+        : undefined,
+      state.popup === 'allowed' ? '已允许打开一个窗口。请点击网页上的按钮。' : undefined,
+      !popupIssue && !canNavigate ? controlNotice : undefined,
     ].filter((value): value is string => !!value),
     onAction(action) {
       if (['back', 'forward', 'reload', 'stop'].includes(action))
@@ -576,7 +605,7 @@ export function NativeBrowserPane({
     canGoForward: state.canGoForward,
     canNavigate,
     error,
-    optionsIssue: menuIssue,
+    optionsIssue: menuIssue || popupIssue,
     notesAvailable,
     notesOpen,
     optionsAvailable: !!state.url || !!error,

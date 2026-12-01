@@ -533,6 +533,30 @@ test('legacy browser and Skill rows keep readable names without inventing a purp
   });
 });
 
+test('completed browser observation batches keep page results out of the tool disclosure', async () => {
+  await fixture(async ({ host, render, readerCalls }) => {
+    const tool = execution('browser.structured.observe_pages', '1', {
+      items: [{ url: 'https://example.test/report', observe: 'snapshot' }],
+    });
+    const { model, receipt, saved } = history(tool);
+    receipt.content = '{"items":[{"snapshot":"PRIVATE PAGE SNAPSHOT"}]}';
+    saved.result = { outcome: 'succeeded', content: receipt.content };
+    const fact = nativeToolMessageFact({
+      execution: saved,
+      message: receipt,
+      messages: [model, receipt],
+      sessionId: 'child',
+    })!;
+    const message = desktopToolMessage(fact, receipt.id, receipt.content);
+    expect(message.toolName).toBe('browser_execute');
+    await render(message, false, true);
+    expect(host.querySelector('.tool-activity-title')?.textContent).toBe('已完成浏览器操作');
+    expect(host.querySelector('button.tool-activity-summary')).toBeNull();
+    expect(host.textContent).not.toContain('PRIVATE PAGE SNAPSHOT');
+    expect(readerCalls).toEqual([]);
+  });
+});
+
 test('file target remains visible from planned to running and ModelOutput receipt in parent and child projections', async () => {
   await fixture(async ({ host, render }) => {
     const tool = execution();

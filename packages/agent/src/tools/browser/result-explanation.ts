@@ -25,8 +25,14 @@ const explanations: Readonly<Record<string, string>> = {
     'The browser API arguments are invalid. Use the declared methods and current page or element handles; do not repeat the same invalid call.',
   browser_api_unavailable:
     'The requested browser API is unavailable. Use only the declared browser and page methods.',
+  browser_code_observation_only:
+    'Browser code batches support navigation and observations. Use the structured tools for page input or releasing control. Check the completed observations before continuing.',
   browser_image_limit:
     'The browser image limit was reached or image storage is unavailable. No usable image was returned by this request.',
+  browser_observation_image_limit:
+    'This batch requested more than four screenshots. Each item set to screenshot or both counts toward the limit. The batch was rejected before navigation. Use snapshot for text-only pages or divide the work into smaller batches.',
+  browser_image_batch_bytes:
+    'The browser screenshot batch exceeded the image size budget. Use the recorded progress to decide what to observe next.',
   browser_image_stale:
     'The image reference is no longer valid for the current page observation. Obtain a fresh authorized observation before using coordinates.',
   browser_image_unavailable:
@@ -73,6 +79,8 @@ const explanations: Readonly<Record<string, string>> = {
     'The previous target page is closed or unavailable. Its old handle is invalid, so this attempt cannot continue on that page.',
   browser_page_existing_mismatch:
     'The target page address, identity or navigation state changed. The old page binding no longer matches the target.',
+  browser_page_current_address_unavailable:
+    'The browser could not verify the current address of the retained tab. No page was opened or navigated by this check.',
   browser_page_existing_ambiguous:
     'Multiple existing pages match this address. A unique intended page could not be identified, so this attempt did not bind, create or navigate a page.',
   browser_page_stale:
@@ -123,6 +131,8 @@ const explanations: Readonly<Record<string, string>> = {
     'The requested page address is not allowed for this navigation. This attempt did not send it. Use an allowed HTTP or HTTPS address within the current user task; do not replace or navigate an unrelated page.',
   browser_page_navigation_stale:
     'The original page or control binding changed before this navigation could start. No navigation was sent by this attempt. Obtain a fresh observation only if the current control state permits it; preserve earlier results and old-reference failures.',
+  browser_page_observation_changed:
+    'The original page changed before this batch navigation could start. No navigation was sent by this attempt.',
   browser_page_navigation_busy:
     'The original page still has a navigation being settled. This attempt did not send another navigation. Do not repeat the earlier action or start a replacement page; use its original result and report any unresolved state.',
   browser_page_navigation_outcome_unknown:

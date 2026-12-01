@@ -1,10 +1,17 @@
 import {
   type BrowserStructuredToolId,
+  browserObservePagesToolId,
   browserStructuredToolIds,
 } from '../../browser-tool-identity';
 import type { Json, ToolContext, ToolDefinition, ToolResult } from '../../extensions';
 import type { BrowserCodeResult } from './execute';
-import { browserPressKeyPattern } from './page-api';
+import {
+  browserBatchImageLimit,
+  browserPressKeyPattern,
+  browserUrl,
+  sameObservationPage,
+} from './page-api';
+import type { BrowserObservationPage } from './types';
 
 const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength });
 const object = (properties: Record<string, Json>, required = Object.keys(properties)) => ({
@@ -29,6 +36,28 @@ const schemas: Record<
     description:
       'Navigate the current task page or open the initial URL, then observe it. To continue on a retained tab, use browser_tabs if it is available in the current tool catalog. Otherwise report that the tab cannot be selected. Unknown effects require observing the original page before further input; do not open a replacement.',
     schema: object({ url }),
+  },
+  [browserObservePagesToolId]: {
+    description:
+      'Open and observe one to eight known URLs in order on the current task tab. Choose snapshot for text, screenshot for visible pixels, or both. At most four items can request an image (screenshot or both). Put the entire known list in one call when it fits both limits. One item can navigate and immediately capture a screenshot. Supply an expected final URL or visible text when it must be verified before continuing. Results are ordered; an unexpected page stops the batch without visiting later URLs. For a decision based on new evidence, finish the batch first. Use browser_snapshot for fresh element targets before input.',
+    schema: object({
+      items: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 8,
+        items: object(
+          {
+            url,
+            observe: { enum: ['snapshot', 'screenshot', 'both'] },
+            expect: {
+              ...object({ final_url: url, visible_text: text(1024) }, []),
+              minProperties: 1,
+            },
+          },
+          ['url', 'observe'],
+        ),
+      },
+    }),
   },
   'browser.structured.snapshot': {
     description:
@@ -123,7 +152,17 @@ export function structuredBrowserTools(
 }
 
 type Element = { ref: string; backendRef: string; role: string; name: string };
-type Snapshot = { elements: Element[]; snapshot: string; url: string };
+type Snapshot = {
+  elements: Element[];
+  snapshot: string;
+  url: string;
+  truncated?: boolean;
+};
+type PageObservation = {
+  url: string;
+  observe: 'snapshot' | 'screenshot' | 'both';
+  expect?: { final_url?: string; visible_text?: string };
+};
 type Tab = {
   id: string;
   identity?: string;
@@ -153,6 +192,8 @@ export async function runStructuredBrowser(input: {
   const { id, state, call } = input;
   const args = input.input as Record<string, Json>;
   const completed: string[] = [];
+  const observations: Json[] = [];
+  let observationIndex: number | undefined;
   const name = id.slice('browser.structured.'.length);
   const allocate = (prefix: string) => `${prefix}${state.prefix}-${++state.next}`;
   const tabs = async () => (await call('pages', {})) as unknown as Tab[];
@@ -234,6 +275,112 @@ export async function runStructuredBrowser(input: {
         else state.active = String(await call('open', { url: args.url! }));
         result = await fresh();
         break;
+      case 'observe_pages': {
+        const requested = args.items as PageObservation[];
+        if (
+          requested.filter(({ observe }) => observe !== 'snapshot').length > browserBatchImageLimit
+        )
+          throw Error('browser_observation_image_limit');
+        const items = requested.map((item) => ({
+          ...item,
+          url: browserUrl(item.url),
+          expectedUrl: item.expect?.final_url ? browserUrl(item.expect.final_url) : undefined,
+        }));
+        const observationPage = async () =>
+          (await action('observationPage')) as unknown as BrowserObservationPage;
+        let previous: BrowserObservationPage | undefined;
+        let stopped = false;
+        for (const [i, item] of items.entries()) {
+          const index = i + 1;
+          observationIndex = index;
+          if (stopped) {
+            observations.push({ index, status: 'not_run' });
+            continue;
+          }
+          if (
+            previous &&
+            previous.navigation === undefined &&
+            !sameObservationPage(previous, await observationPage())
+          ) {
+            observations.push({ index, status: 'not_run', reason: 'observation_page_changed' });
+            stopped = true;
+            continue;
+          }
+          state.elements.clear();
+          if (state.active) {
+            const navigation = (await action(
+              'navigate',
+              item.url,
+              ...(previous ? [{ ...previous }] : []),
+            )) as { changedPage?: BrowserObservationPage | null };
+            if ('changedPage' in navigation) {
+              const changed = navigation.changedPage;
+              observations.push({
+                index,
+                status: 'not_run',
+                reason: 'observation_page_changed',
+                ...(changed ? { final_url: changed.url, title: changed.title } : {}),
+              });
+              stopped = true;
+              continue;
+            }
+          } else state.active = String(await call('open', { url: item.url }));
+          const before = await observationPage();
+          const snapshot =
+            item.observe !== 'screenshot' || item.expect ? await capture() : undefined;
+          const after = snapshot ? await observationPage() : before;
+          const samePage = sameObservationPage(before, after);
+          const visibleText = item.expect?.visible_text;
+          const reason = !samePage
+            ? 'observation_page_changed'
+            : item.expectedUrl && after.url !== item.expectedUrl
+              ? 'unexpected_final_url'
+              : visibleText && !snapshot?.snapshot.includes(visibleText)
+                ? snapshot?.truncated
+                  ? 'observation_truncated'
+                  : 'expected_text_missing'
+                : undefined;
+          const observed: Record<string, Json> = {
+            index,
+            final_url: after.url,
+            title: after.title,
+          };
+          if (samePage && snapshot && (item.observe !== 'screenshot' || reason)) {
+            const text = Buffer.from(
+              snapshot.snapshot.replace(/\bref=e\d+(?=[,\]])/g, 'historical'),
+            );
+            const maxTextBytes = 8192;
+            observed.snapshot = text.subarray(0, maxTextBytes).toString();
+            if (snapshot.truncated || text.length > maxTextBytes) observed.truncated = true;
+          }
+          if (reason) {
+            observations.push({ ...observed, status: 'stopped', reason });
+            stopped = true;
+            continue;
+          }
+          if (item.observe !== 'snapshot') {
+            const image = (await action('screenshot', { ...after })) as unknown as
+              | { imageRef: string }
+              | { changedPage: BrowserObservationPage };
+            if ('changedPage' in image) {
+              observations.push({
+                index,
+                final_url: image.changedPage.url,
+                title: image.changedPage.title,
+                status: 'stopped',
+                reason: 'observation_page_changed',
+              });
+              stopped = true;
+              continue;
+            }
+            observed.image_ref = image.imageRef;
+          }
+          observations.push({ ...observed, status: 'completed' });
+          previous = after;
+        }
+        result = { status: stopped ? 'stopped' : 'completed', items: observations };
+        break;
+      }
       case 'snapshot':
         result = await fresh();
         break;
@@ -331,7 +478,18 @@ export async function runStructuredBrowser(input: {
         : 'browser_operation_failed';
     return {
       value: null,
-      output: completed.length ? JSON.stringify({ completed_fields: completed }) : '',
+      output:
+        observationIndex !== undefined
+          ? JSON.stringify({
+              items: observations,
+              interrupted_at: observationIndex,
+              not_run: (args.items as PageObservation[])
+                .map((_, i) => i + 1)
+                .slice(observationIndex),
+            })
+          : completed.length
+            ? JSON.stringify({ completed_fields: completed })
+            : '',
       failure: { kind: 'api', message },
     };
   }

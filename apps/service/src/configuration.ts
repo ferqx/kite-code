@@ -17,7 +17,7 @@ import {
   type RuntimeOptions,
 } from '@kite-ai/agent';
 import { createAskUserExtension } from '@kite-ai/agent/ask-user';
-import { browserStructuredToolIds } from '@kite-ai/agent/browser';
+import { browserObservePagesToolId, browserStructuredToolIds } from '@kite-ai/agent/browser';
 import {
   ConfigurationError,
   type CredentialBackend,
@@ -205,6 +205,7 @@ function readServiceRecoverySnapshot(snapshot: Json | undefined) {
     snapshot.defaultAutoReview,
     snapshot.defaultAutoReviewDigest,
   );
+  const capabilities = snapshot.actualCapabilities;
   return {
     snapshot,
     recovery: {
@@ -220,6 +221,24 @@ function readServiceRecoverySnapshot(snapshot: Json | undefined) {
       webSnapshot: snapshot.web ?? null,
       browserSnapshot: snapshot.browser ?? null,
       browserSnapshotPresent: Object.hasOwn(snapshot, 'browser'),
+      browserCodeVisible:
+        snapshot.modelHiddenToolIds === undefined ||
+        (Array.isArray(snapshot.modelHiddenToolIds) &&
+          !snapshot.modelHiddenToolIds.includes('browser.execute')),
+      browserObservePagesSelected:
+        !!capabilities &&
+        typeof capabilities === 'object' &&
+        !Array.isArray(capabilities) &&
+        Array.isArray(capabilities.tools) &&
+        capabilities.tools.some(
+          (tool) =>
+            tool &&
+            typeof tool === 'object' &&
+            !Array.isArray(tool) &&
+            tool.id === browserObservePagesToolId &&
+            tool.definitionVersion === '1' &&
+            tool.extensionId === 'builtin.browser',
+        ),
       shellSnapshot: snapshot.shell,
       executionRoot: snapshot.executionRoot,
       actualCapabilities: snapshot.actualCapabilities,
@@ -1422,10 +1441,13 @@ export function createDefaultProcessConfiguration(options: {
       const browserInternalTools = browser.toolIds.filter(
         (id) => id !== 'browser.execute' && !structuredBrowserTools.has(id),
       );
+      const browserCodeVisible =
+        !!options.desktopBrowser && (recovery?.browserCodeVisible ?? browser.executionAvailable);
       const modelHiddenToolIds = [
         ...new Set([
           ...(selection?.inheritedModelHiddenToolIds ?? []).filter((id) => toolIds.includes(id)),
-          ...(unifiedBrowser ? ['browser.execute', ...browserInternalTools] : []),
+          ...(unifiedBrowser && !browserCodeVisible ? ['browser.execute'] : []),
+          ...(unifiedBrowser ? browserInternalTools : []),
         ]),
       ];
       if (unifiedBrowser) {
@@ -1435,6 +1457,15 @@ export function createDefaultProcessConfiguration(options: {
           if (!toolIds.includes(id)) toolIds.push(id);
         }
         for (const id of structuredBrowserTools) {
+          if (
+            id === browserObservePagesToolId &&
+            (recovery
+              ? !recovery.browserObservePagesSelected
+              : selection?.toolIds
+                ? !selection.toolIds.includes(id)
+                : !options.desktopBrowser || !browser.structuredAvailable)
+          )
+            continue;
           if (
             !effective.tools?.some((tool) => tool.id === id && tool.enabled === false) &&
             !toolIds.includes(id)

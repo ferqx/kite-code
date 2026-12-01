@@ -1,5 +1,8 @@
+export const browserObservePagesToolId = 'browser.structured.observe_pages';
+
 export const browserStructuredToolIds = [
   'browser.structured.navigate',
+  browserObservePagesToolId,
   'browser.structured.snapshot',
   'browser.structured.click',
   'browser.structured.type',

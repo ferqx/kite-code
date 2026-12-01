@@ -44,7 +44,7 @@ export interface BrowserView {
   humanRequest?: string;
 }
 export type BrowserCommand =
-  | { action: 'navigate'; url: string }
+  | { action: 'navigate'; url: string; expectedPage?: BrowserObservationIdentity }
   | { action: 'snapshot' }
   | { action: 'click'; ref: string; seq: string }
   | { action: 'fill'; ref: string; seq: string; value: string }
@@ -53,6 +53,14 @@ export interface BrowserTarget {
   browserId: string;
   generation: string;
 }
+export interface BrowserObservationPage {
+  url: string;
+  title: string;
+  navigation?: number;
+}
+export type BrowserObservationIdentity = Required<
+  Pick<BrowserObservationPage, 'url' | 'navigation'>
+>;
 /** Paired Main provenance only. Never a model page handle or renderer input. */
 export interface BrowserSharedPageIdentity {
   readonly pageId: string;
@@ -106,6 +114,12 @@ export interface BrowserController {
   prepareRun?(sessionId: string, runId: string): Promise<void>;
   /** Confirmed released shared-page metadata only; no current existence or control proof. */
   releasedPages?(sessionId: string): readonly BrowserReleasedPage[];
+  /** For an explicit retained-tab selection, refresh only the known released identity. */
+  refreshReleasedPage?(
+    scope: { storeId: string; sessionId: string },
+    identity: BrowserSharedPageIdentity,
+    signal: AbortSignal,
+  ): Promise<BrowserReleasedPage | null>;
   /** Host-only identity of the current, exactly bound page. */
   activePageIdentity?(
     sessionId: string,
@@ -127,6 +141,12 @@ export interface BrowserController {
     signal: AbortSignal,
   ): Promise<ToolResult>;
   observe?(sessionId: string, target: BrowserTarget, signal: AbortSignal): Promise<ToolResult>;
+  /** Live page metadata for correlating observations under the same owned target. */
+  observationPage?(
+    sessionId: string,
+    target: BrowserTarget,
+    signal: AbortSignal,
+  ): Promise<BrowserObservationPage>;
   /** Host-only note capture; human mode remains unavailable to model DOM reads. */
   captureNote?(sessionId: string, target: BrowserTarget, signal: AbortSignal): Promise<ToolResult>;
   image?(

@@ -17,6 +17,19 @@ export interface DesktopBrowserEndpoint {
 }
 type Lease = { leaseId: string; pageId: string; incarnation: string; navigation: number };
 type OwnedPageState = Lease & { url: string; title: string };
+type ExpectedPage = Pick<OwnedPageState, 'url' | 'navigation'>;
+function isExpectedPage(value: unknown): value is ExpectedPage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const page = value as Record<string, unknown>;
+  return (
+    Object.keys(page).sort().join(',') === 'navigation,url' &&
+    typeof page.url === 'string' &&
+    page.url.length > 0 &&
+    page.url.length <= 8192 &&
+    Number.isSafeInteger(page.navigation) &&
+    Number(page.navigation) >= 0
+  );
+}
 const boundedIdentity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 128;
 function completeLease(value: unknown): value is Lease {
@@ -212,6 +225,41 @@ export function createDesktopBrowserClient(remote: DesktopBrowserEndpoint) {
   };
 }
 
+/** Reads only the current address of an exact, previously released tab. */
+export async function readDesktopRetainedPage(
+  call: ReturnType<typeof createDesktopBrowserClient>,
+  scope: { storeId: string; sessionId: string },
+  identity: BrowserSharedPageIdentity,
+  signal: AbortSignal,
+): Promise<BrowserReleasedPage | null> {
+  let value: unknown;
+  try {
+    value = await call({ op: 'retainedPageState', ...scope, ...identity }, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof BrowserTransportError && !error.dispatched) {
+      if (error.message === 'browser_page_existing_missing') return null;
+      if (error.message === 'browser_page_existing_mismatch') throw error;
+    }
+    throw Error('browser_page_current_address_unavailable');
+  }
+  const page = value as Record<string, unknown> | null;
+  if (
+    !page ||
+    Object.keys(page).sort().join(',') !== 'incarnation,pageId,sessionId,storeId,title,url' ||
+    page.storeId !== scope.storeId ||
+    page.sessionId !== scope.sessionId ||
+    page.pageId !== identity.pageId ||
+    page.incarnation !== identity.incarnation ||
+    typeof page.url !== 'string' ||
+    page.url.length > 8192 ||
+    typeof page.title !== 'string' ||
+    page.title.length > 128
+  )
+    throw Error('browser_page_current_address_unavailable');
+  return { url: page.url, title: page.title, identity: { ...identity } };
+}
+
 /** Trusted paired startup only. No public URL/target/JS setting and no credentials on disk. */
 export function createDesktopBrowserTransport(
   options: NativeBrowserTransportOptions,
@@ -329,7 +377,7 @@ export function createDesktopBrowserTransport(
   }
   async function readOwnedPage(
     current: Lease,
-    input: { op: 'pageState' } | { op: 'navigate'; url: string },
+    input: { op: 'pageState' } | { op: 'navigate'; url: string; expectedPage?: ExpectedPage },
     signal: AbortSignal,
   ): Promise<OwnedPageState> {
     const available = () => lease === current && !paused && !stopping && !changing && !unknown;
@@ -739,10 +787,15 @@ export function createDesktopBrowserTransport(
         }, true);
       }
       if (command.action === 'navigate') {
+        const expectedPage = command.expectedPage;
         if (
-          Object.keys(command).sort().join(',') !== 'action,url,waitUntil' ||
+          Object.keys(command).sort().join(',') !==
+            (expectedPage === undefined
+              ? 'action,url,waitUntil'
+              : 'action,expectedPage,url,waitUntil') ||
           typeof command.url !== 'string' ||
-          command.waitUntil !== 'domcontentloaded'
+          command.waitUntil !== 'domcontentloaded' ||
+          (expectedPage !== undefined && !isExpectedPage(expectedPage))
         )
           throw new BrowserTransportError('desktop_browser_navigation_arguments_invalid', false);
         const current = lease!;
@@ -751,7 +804,11 @@ export function createDesktopBrowserTransport(
         return nativeResult(async () => {
           const state = await readOwnedPage(
             current,
-            { op: 'navigate', url: command.url as string },
+            {
+              op: 'navigate',
+              url: command.url as string,
+              ...(expectedPage ? { expectedPage } : {}),
+            },
             navigationSignal,
           );
           return { success: true, data: { url: state.url, title: state.title } };
@@ -769,6 +826,13 @@ export function createDesktopBrowserTransport(
       if (command.action === 'launch' && (answer as any)?.success === true)
         await call({ op: 'confirm', leaseId: lease!.leaseId }, signal);
       return answer;
+    },
+    async observationPage(signal) {
+      await ready;
+      const current = lease;
+      if (!current) throw new BrowserTransportError('browser_control_not_owned', false);
+      const { url, title, navigation } = await readOwnedPage(current, { op: 'pageState' }, signal);
+      return { url, title, navigation };
     },
     async capture(signal) {
       signal.throwIfAborted();

@@ -36,7 +36,7 @@
 
 Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管 Job。历史短 `shell_id` 仍按保存的调用身份解释，模型回顾旧结果时沿原执行核实状态和输出。宿主从本次停止工具的身份派生取消 Command，保留受理与实际停止的区别。
 
-可信 `RunConfiguration.modelHiddenToolIds` 收窄该 Run 的模型目录。Native 公开结构化 Browser 工具，原编排器与原子依赖留在宿主；Runtime 继续冻结原定义、来源和派发权限。子任务继承与恢复使用原配置。普通工具实参不能变更此设置。
+可信 `RunConfiguration.modelHiddenToolIds` 收窄该 Run 的模型目录。Native 公开结构化 Browser 工具，macOS Desktop 执行器可用时另提供导航和观察批次。原子依赖留在宿主，Runtime 继续冻结原定义、来源和派发权限。子任务继承与恢复使用原配置。普通工具实参不能变更此设置。
 
 当前 Task 冷恢复逐字核验原 Model 的完整工具目录、能力快照、指纹和 Source，不转换升级前的旧工具声明。说明、schema 或版本变化不能凭同名工具通过恢复；原输入和已完成历史继续按保存的 descriptor 读取，不改写为当前目录。[当前版本冷恢复回归](../test/isolated/recovery/child-message-resume.test.ts)核原审批和唯一效果，以及目录与快照漂移拒绝。
 
@@ -69,7 +69,7 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 可向 `parent` 投递 |
 | `task.events/list` | `wait_agent`、`list_agents` | `wait_agent(timeout_ms?)` 观察主 Agent 邮箱，`list_agents()` 读取当前目录；按 `target` 和派发身份归属本轮结果 |
 | `planning.read/write/review/update` | `read_plan`、`write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run，不接受模型 `run_id`；模型用 `plan_ref/progress_ref/expected_plan_ref/file_base_ref`，宿主核原版本、摘要与进度CAS |
-| `browser.structured.*` | `browser_navigate`、`browser_snapshot`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_tabs` 等 | 使用当前任务的页面、元素或图片目标；准确参数和原子派发见 [Browser owner](tools/browser/README.md#模型入口) |
+| `browser.structured.*` | `browser_navigate`、`browser_observe_pages`、`browser_snapshot`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_tabs` 等 | 使用当前任务的页面、元素或图片目标；准确参数和原子派发见 [Browser owner](tools/browser/README.md#模型入口) |
 | `skills.load/resource` | `load_skill`、`read_skill_resource` | `id → skill_id`，资源读取另含 `path`。版本由宿主选定并核验。 |
 | MCP 来源／连接／刷新／搜索 | `list_mcp_sources`、`connect_mcp_server`、`refresh_mcp_catalogue`、`search_mcp_tools` | 来源目录用cursor；connect只填server_id；refresh用connection_ref；搜索只给一个准确可调用名与原schema |
 | MCP 资源／提示 | `list_mcp_resources`、`read_mcp_resource`、`list_mcp_prompts`、`get_mcp_prompt` | list用connection_ref；read/get用resource_ref/prompt_ref；arguments省略为{}且远端业务key保持 |

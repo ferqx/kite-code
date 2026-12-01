@@ -51,6 +51,9 @@ type BrowserTab = {
   documentNavigation: number;
   documentGeneration: number;
   stoppedDocument?: number;
+  pendingPopup?: { document: string; url?: string };
+  popupAllowance?: { token: string; target?: string };
+  popupWindow?: Electron.BrowserWindow;
   sourceIconVisit?: {
     origin: string;
     url: string;
@@ -115,6 +118,10 @@ function httpUrl(value: string): boolean {
     return false;
   }
 }
+function popupTarget(value: string): string {
+  const url = new URL(value);
+  return url.origin + url.pathname;
+}
 function webSocketUrl(value: string): boolean {
   try {
     const url = new URL(value);
@@ -177,9 +184,15 @@ export function registerNativeBrowserIpc(options: {
     tabs.get(tab.state.id) === tab &&
     !!tab.view.webContents &&
     !tab.view.webContents.isDestroyed();
-  const scopeCurrent = (tab: BrowserTab, scope = tab.presentationScope) => {
+  const scopeCurrent = (
+    tab: BrowserTab,
+    scope = tab.presentationScope,
+    kind: 'presentation' | 'input' = 'presentation',
+  ) => {
     if (tab.draft) return draftCurrent(tab, tab.draft.key);
-    const selected = (options.grantScope ?? options.selectedScope)?.();
+    const selected = (
+      kind === 'input' ? options.selectedScope : (options.grantScope ?? options.selectedScope)
+    )?.();
     return (
       !!scope &&
       !!selected &&
@@ -194,6 +207,36 @@ export function registerNativeBrowserIpc(options: {
   const inputBlocked = (id: string) => {
     const phase = automation?.state(id)?.phase;
     return phase !== undefined && !['human', 'armed'].includes(phase);
+  };
+  const popupContext = (tab: BrowserTab) =>
+    !disposed &&
+    tabs.get(tab.state.id) === tab &&
+    active === tab.state.id &&
+    !tab.state.error &&
+    window.isVisible() &&
+    !window.isMinimized() &&
+    scopeCurrent(tab);
+  const canAllowPopup = (tab: BrowserTab) =>
+    popupContext(tab) &&
+    scopeCurrent(tab, tab.presentationScope, 'input') &&
+    (automation?.state(tab.state.id)?.phase ?? 'human') === 'human';
+  const setPopupStatus = (tab: BrowserTab, popup: NativeBrowserState['popup']) => {
+    if (tab.state.popup !== popup) tab.state = { ...tab.state, popup };
+  };
+  const popupDocument = (tab: BrowserTab) => `${tab.generation}:${tab.documentNavigation}`;
+  const revokePopup = (tab: BrowserTab) => {
+    delete tab.popupAllowance;
+    const popup = tab.popupWindow;
+    delete tab.popupWindow;
+    setPopupStatus(
+      tab,
+      tab.pendingPopup ? (tab.pendingPopup.url ? 'choice' : 'blocked') : undefined,
+    );
+    if (popup && !popup.isDestroyed()) popup.destroy();
+  };
+  const resetPopup = (tab: BrowserTab) => {
+    delete tab.pendingPopup;
+    revokePopup(tab);
   };
   const rootView = () =>
     window.contentView.children.find(
@@ -288,9 +331,17 @@ export function registerNativeBrowserIpc(options: {
       tab.view.webContents.isDestroyed()
     )
       return;
+    const token = pageToken(tab);
+    if (tab.pendingPopup && (tab.pendingPopup.document !== popupDocument(tab) || tab.state.error))
+      resetPopup(tab);
+    else if (
+      ((tab.popupAllowance || tab.popupWindow) && !canAllowPopup(tab)) ||
+      (tab.popupAllowance && tab.popupAllowance.token !== token)
+    )
+      revokePopup(tab);
     tab.state = {
       ...tab.state,
-      pageToken: pageToken(tab),
+      pageToken: token,
       ...(tab.scope && automation?.state(tab.state.id)
         ? { control: automation.state(tab.state.id) }
         : {}),
@@ -321,6 +372,10 @@ export function registerNativeBrowserIpc(options: {
   const withdraw = (tab: BrowserTab) => {
     cancelPaint(tab);
     cancelMenu(tab.state.id);
+    if (tab.popupAllowance || tab.popupWindow) {
+      revokePopup(tab);
+      publish(tab);
+    }
     tab.sizeEpoch++;
     delete tab.presentation;
     delete tab.nativeProjection;
@@ -554,6 +609,7 @@ export function registerNativeBrowserIpc(options: {
     const contents = view.webContents;
     contents.on('did-start-navigation', (_event, url, inPlace, mainFrame) => {
       if (!mainFrame || inPlace) return;
+      resetPopup(tab);
       if (
         tab.sourceIconVisit?.document !== tab.documentGeneration + 1 ||
         tab.sourceIconVisit.url !== url
@@ -1185,10 +1241,107 @@ export function registerNativeBrowserIpc(options: {
         if (tabs.get(id) === tab) automation.fail(id);
       });
     }
-    contents.setWindowOpenHandler(({ url }) => {
-      if (httpUrl(url)) navigate(tab, url);
+    contents.setWindowOpenHandler(({ url, disposition, frameName, features, postBody }) => {
+      const blank = url === 'about:blank';
+      if ((!blank && !httpUrl(url)) || tab.popupWindow) return { action: 'deny' };
+      const token = pageToken(tab);
+      const allowance = tab.popupAllowance;
+      if (
+        allowance?.token === token &&
+        canAllowPopup(tab) &&
+        (!allowance.target || (!blank && allowance.target === popupTarget(url)))
+      ) {
+        delete tab.popupAllowance;
+        setPopupStatus(tab, 'open');
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            parent: window,
+            show: false,
+            x: undefined,
+            y: undefined,
+            width: 560,
+            height: 700,
+            frame: true,
+            fullscreenable: false,
+            title: '网页授权',
+            webPreferences: {
+              session: browsing,
+              sandbox: true,
+              contextIsolation: true,
+              nodeIntegration: false,
+              nodeIntegrationInSubFrames: false,
+              webSecurity: true,
+              webviewTag: false,
+              devTools: false,
+              disableDialogs: true,
+              disableHtmlFullscreenWindowResize: true,
+              navigateOnDragDrop: false,
+            },
+          },
+          createWindow(windowOptions) {
+            const popup = new electron.BrowserWindow(windowOptions);
+            tab.popupWindow = popup;
+            const guest = popup.webContents;
+            guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+            guest.on('will-attach-webview', (event) => event.preventDefault());
+            guest.on('will-frame-navigate', (event) => {
+              if (
+                httpUrl(event.url) ||
+                event.url === 'about:blank' ||
+                (!event.isMainFrame && /^(?:data:|blob:)/i.test(event.url))
+              )
+                return;
+              event.preventDefault();
+            });
+            guest.on('will-redirect', (event, destination) => {
+              if (!httpUrl(destination)) event.preventDefault();
+            });
+            popup.on('page-title-updated', (event) => event.preventDefault());
+            guest.on('did-navigate', (_event, destination) => {
+              // Provisional redirects can leave the previous document visible.
+              // Only a committed origin may label the visible authorization page.
+              popup.setTitle(
+                httpUrl(destination) ? `网页授权 · ${new URL(destination).origin}` : '网页授权',
+              );
+            });
+            guest.on('render-process-gone', () => popup.destroy());
+            popup.on('closed', () => {
+              if (tab.popupWindow !== popup) return;
+              delete tab.popupWindow;
+              setPopupStatus(tab, undefined);
+              publish(tab);
+            });
+            popup.show();
+            publish(tab);
+            return guest;
+          },
+        };
+      }
+      // Chromium reports plain window.open() and target=_blank links alike.
+      // Preserve the opener and offer the original HTTP GET as an explicit choice.
+      const retryOnly =
+        blank ||
+        !!postBody ||
+        disposition === 'new-window' ||
+        (frameName !== '' && !/^_(?:blank|self|parent|top|unfencedtop)$/i.test(frameName)) ||
+        /(?:^|[\s,])(?:popup|width|height)(?:[\s=,]|$)/i.test(features);
+      // A hidden tab can retain a request for its exact document, without
+      // retaining permission to open it. The menu still requires presentation.
+      if (!disposed && tabs.get(id) === tab && (tab.scope || tab.draft) && !tab.state.error) {
+        const target = retryOnly ? undefined : url;
+        const document = popupDocument(tab);
+        if (tab.pendingPopup?.document === document && tab.pendingPopup.url === target)
+          return { action: 'deny' };
+        cancelMenu(id);
+        resetPopup(tab);
+        tab.pendingPopup = { document, url: target };
+        setPopupStatus(tab, retryOnly ? 'blocked' : 'choice');
+        publish(tab);
+      }
       return { action: 'deny' };
     });
+    contents.on('destroyed', () => resetPopup(tab));
     contents.on('will-attach-webview', (event) => event.preventDefault());
     contents.on('will-frame-navigate', (event) => {
       if (
@@ -1281,6 +1434,7 @@ export function registerNativeBrowserIpc(options: {
     });
     contents.on('render-process-gone', () => {
       if (tabs.get(id) !== tab) return;
+      resetPopup(tab);
       cancelPaint(tab);
       delete tab.drawable;
       tab.view.setVisible(false);
@@ -1721,8 +1875,19 @@ export function registerNativeBrowserIpc(options: {
     async (event, value): Promise<NativeBrowserMenuAction | null> => {
       assertNativeSender(event, disposed ? undefined : window, rendererUrl);
       const request = parseNativeBrowserMenuRequest(value),
-        tab = tabs.get(request.id);
-      if (!tab) return null;
+        tab = tabs.get(request.id),
+        contents = tab?.view.webContents;
+      if (!tab || !contents || contents.isDestroyed()) return null;
+      const menuPageToken = pageToken(tab),
+        pendingPopup = tab.pendingPopup;
+      const canChoosePopup = () =>
+        canAllowPopup(tab) &&
+        !!tab.state.url &&
+        !tab.popupWindow &&
+        !tab.popupAllowance &&
+        pendingPopup === tab.pendingPopup &&
+        (!pendingPopup || pendingPopup.document === popupDocument(tab)) &&
+        menuPageToken === pageToken(tab);
       const selected = (options.grantScope ?? options.selectedScope)?.();
       const binding = JSON.stringify([
         request.draft ?? selected,
@@ -1736,7 +1901,8 @@ export function registerNativeBrowserIpc(options: {
         return (
           !disposed &&
           tabs.get(request.id) === tab &&
-          !tab.view.webContents.isDestroyed() &&
+          tab.view.webContents === contents &&
+          !contents.isDestroyed() &&
           (active === request.id || !!tab.state.error) &&
           window.isVisible() &&
           !window.isMinimized() &&
@@ -1745,7 +1911,9 @@ export function registerNativeBrowserIpc(options: {
               !request.incarnation &&
               request.navigation === undefined &&
               request.items.every((item) =>
-                ['back', 'forward', 'reload', 'stop'].includes(item.action),
+                ['back', 'forward', 'reload', 'stop', 'allowPopup', 'openPopupHere'].includes(
+                  item.action,
+                ),
               )
             : !!now &&
               !!request.scope &&
@@ -1781,6 +1949,8 @@ export function registerNativeBrowserIpc(options: {
         handoff: '暂停并接管',
         close: '停止浏览器任务',
         checkOriginal: '查询原操作',
+        allowPopup: '允许网页打开一个窗口',
+        openPopupHere: '在当前标签打开',
       };
       return new Promise((resolve) => {
         let chosen: NativeBrowserMenuAction | null = null,
@@ -1792,10 +1962,33 @@ export function registerNativeBrowserIpc(options: {
           if (menu?.id === request.requestId) {
             menu = undefined;
           }
-          resolve(!cancelled && current() ? chosen : null);
+          if (cancelled || !current()) return resolve(null);
+          if (chosen === 'allowPopup') {
+            if (canChoosePopup()) {
+              delete tab.pendingPopup;
+              tab.popupAllowance = {
+                token: menuPageToken,
+                target: pendingPopup?.url ? popupTarget(pendingPopup.url) : undefined,
+              };
+              setPopupStatus(tab, 'allowed');
+              publish(tab);
+            }
+            return resolve(null);
+          }
+          if (chosen === 'openPopupHere') {
+            if (pendingPopup?.url && canChoosePopup()) {
+              resetPopup(tab);
+              navigate(tab, pendingPopup.url);
+            }
+            return resolve(null);
+          }
+          resolve(chosen);
         };
         const template: Electron.MenuItemConstructorOptions[] = [];
-        for (const detail of request.details)
+        const details = [...request.details];
+        if (pendingPopup?.url && request.items.some((item) => item.action === 'openPopupHere'))
+          details.push(`目标来源 ${new URL(pendingPopup.url).origin}`);
+        for (const detail of details)
           for (const line of detail.split('\n')) {
             // Retain every character in readable disabled rows; ampersands are literal.
             const characters = Array.from(line);
@@ -1809,14 +2002,19 @@ export function registerNativeBrowserIpc(options: {
               });
           }
         if (template.length && request.items.length) template.push({ type: 'separator' });
-        for (const item of request.items)
+        for (const item of request.items) {
+          const enabled =
+            item.enabled &&
+            (item.action !== 'allowPopup' || canChoosePopup()) &&
+            (item.action !== 'openPopupHere' || (!!pendingPopup?.url && canChoosePopup()));
           template.push({
             label: labels[item.action],
-            enabled: item.enabled,
+            enabled,
             click: () => {
-              if (!cancelled && item.enabled && current()) chosen = item.action;
+              if (!cancelled && enabled && current()) chosen = item.action;
             },
           });
+        }
         const popup = electron.Menu.buildFromTemplate(template);
         menu = {
           id: request.requestId,

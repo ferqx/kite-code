@@ -110,7 +110,7 @@ async function scenario(kind: string) {
           call('load', 'load_skill', {
             skill_id: 'computer-use',
           }),
-          ...(kind === 'available'
+          ...(kind !== 'disabled'
             ? [
                 call('resource', 'read_skill_resource', {
                   skill_id: 'computer-use',
@@ -118,10 +118,14 @@ async function scenario(kind: string) {
                 }),
               ]
             : []),
-          call('execute', 'browser_execute', {
-            code: 'Inspect only the already selected page.',
-            description: '观察当前网页',
-          }),
+          ...(kind === 'available'
+            ? [
+                call('execute', 'browser_execute', {
+                  code: 'Inspect only the already selected page.',
+                  description: '观察当前网页',
+                }),
+              ]
+            : []),
           [finish],
         ],
   );
@@ -242,6 +246,10 @@ async function scenario(kind: string) {
         configuration: { tools: { id: string }[] };
         browser: { execution?: string };
         modelHiddenToolIds?: string[];
+        planning: {
+          binding: { tools: { definitionId: string }[] };
+          tools: { id: string }[];
+        };
         actualCapabilities: {
           tools: { id: string; definitionVersion: string }[];
           skills: { id: string }[];
@@ -251,6 +259,9 @@ async function scenario(kind: string) {
     const snapshot = manifest.snapshot;
     const names = model.requests[0]!.tools.map((tool) => tool.id);
     const browserNames = names.filter((name) => name.startsWith('browser_'));
+    const structuredNames = browser.browserStructuredToolIds
+      .filter((id) => kind !== 'disabled' || id !== browser.browserObservePagesToolId)
+      .map((id) => id.replace('browser.structured.', 'browser_'));
     if (kind === 'legacy') {
       expect(browserNames.sort()).toEqual(
         [...browser.browserToolIds].map((id) => id.replaceAll('.', '_')).sort(),
@@ -258,19 +269,24 @@ async function scenario(kind: string) {
       expect(names).not.toContain('browser_execute');
       expect(snapshot.browser.execution).toBeUndefined();
       expect(snapshot.modelHiddenToolIds ?? []).toEqual([]);
-      expect(snapshot.actualCapabilities.skills).toEqual([]);
+      expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'computer-use')).toBe(
+        false,
+      );
       // Removing the explicit legacy item leaves the old effective defaults
       // identical. Recovery must select those frozen defaults, not today's Native default.
       delete configuration.tools;
       save();
     } else {
-      expect(browserNames).toEqual(['browser_execute']);
+      expect(browserNames.sort()).toEqual(
+        [...structuredNames, ...(kind === 'available' ? ['browser_execute'] : [])].sort(),
+      );
       expect(names).toContain('load_skill');
       expect(names).toContain('read_skill_resource');
       expect(snapshot.browser.execution).toBe('isolated-browser-code-1');
       expect(snapshot.modelHiddenToolIds).toEqual(
         expect.arrayContaining([...browser.browserToolIds]),
       );
+      expect(snapshot.modelHiddenToolIds?.includes('browser.execute')).toBe(kind !== 'available');
       expect(snapshot.configuration.tools.some((tool) => tool.id === 'browser.snapshot')).toBe(
         false,
       );
@@ -285,7 +301,7 @@ async function scenario(kind: string) {
       });
       const executions = await store.listExecutions('session');
       const loaded = executions.find((execution) => execution.definitionId === 'skills.load')!;
-      if (kind === 'available') {
+      if (kind !== 'disabled') {
         expect({ status: loaded.status, result: loaded.result }).toMatchObject({
           status: 'succeeded',
         });
@@ -303,6 +319,17 @@ async function scenario(kind: string) {
             },
           ]),
         );
+      } else {
+        expect(loaded.status).toBe('failed');
+        expect(JSON.stringify(loaded.result)).toContain('skill_capability_missing');
+        expect(snapshot.actualCapabilities.skills.some(({ id }) => id === 'computer-use')).toBe(
+          false,
+        );
+      }
+      if (kind === 'available') {
+        expect(
+          model.requests[0]!.tools.find(({ id }) => id === 'browser_execute')?.description,
+        ).toContain('Use structured browser tools for input and release');
         const outer = executions.find((execution) => execution.definitionId === 'browser.execute')!;
         const inner = executions.find(
           (execution) => execution.definitionId === 'browser.snapshot',
@@ -315,32 +342,72 @@ async function scenario(kind: string) {
         });
         expect(probeDispatches).toBe(1);
       } else {
-        expect(loaded.status).toBe('failed');
-        expect(JSON.stringify(loaded.result)).toContain('skill_capability_missing');
-        expect(snapshot.actualCapabilities.skills).toEqual([]);
         expect(probeDispatches).toBe(0);
         expect(executions.some((execution) => execution.definitionId === 'browser.snapshot')).toBe(
           false,
         );
         expect(
           executions.find((execution) => execution.definitionId === 'browser.execute')?.status,
-        ).toBe('failed');
+        ).toBeUndefined();
       }
     }
     const preserved = JSON.stringify(run.configuration);
     const cursor = (await store.getMetadata()).lastChangeCursor;
-    const rebound = await host.resolveRecoveryRunConfiguration!({
+    const recoveryInput = {
       command: (await store.getCommand(run.originCommandId))!,
       run,
       session: (await store.getSession('session'))!,
       workspace: (await store.getWorkspace('workspace'))!,
       signal: AbortSignal.timeout(5000),
-    });
+    };
+    const rebound = await host.resolveRecoveryRunConfiguration!(recoveryInput);
     try {
       expect(rebound.modelHiddenToolIds ?? []).toEqual(snapshot.modelHiddenToolIds ?? []);
       expect(rebound.toolIds).toEqual(manifest.tools.map((tool) => tool.id));
     } finally {
       await rebound.dispose?.();
+    }
+    if (kind === 'available') {
+      const olderTools = manifest.tools.filter(
+        ({ id }) => id !== browser.browserObservePagesToolId,
+      );
+      const olderRun = {
+        ...run,
+        configuration: {
+          ...manifest,
+          tools: olderTools,
+          snapshot: {
+            ...snapshot,
+            planning: {
+              ...snapshot.planning,
+              binding: {
+                ...snapshot.planning.binding,
+                tools: snapshot.planning.binding.tools.filter(
+                  ({ definitionId }) => definitionId !== browser.browserObservePagesToolId,
+                ),
+              },
+              tools: snapshot.planning.tools.filter(
+                ({ id }) => id !== browser.browserObservePagesToolId,
+              ),
+            },
+            actualCapabilities: {
+              ...snapshot.actualCapabilities,
+              tools: snapshot.actualCapabilities.tools.filter(
+                ({ id }) => id !== browser.browserObservePagesToolId,
+              ),
+            },
+          },
+        },
+      };
+      const older = await host.resolveRecoveryRunConfiguration!({
+        ...recoveryInput,
+        run: olderRun,
+      });
+      try {
+        expect(older.toolIds).toEqual(olderTools.map(({ id }) => id));
+      } finally {
+        await older.dispose?.();
+      }
     }
     expect(JSON.stringify((await store.getRun(runId))!.configuration)).toBe(preserved);
     expect((await store.getMetadata()).lastChangeCursor).toBe(cursor);
@@ -357,10 +424,10 @@ async function scenario(kind: string) {
       const fresh = await store.getRun((freshCommand.receipt as { runId: string }).runId);
       expect(fresh?.status).toBe('completed');
       expect(
-        currentModel.requests[0]!.tools.filter((tool) => tool.id.startsWith('browser_')).map(
-          (tool) => tool.id,
-        ),
-      ).toEqual(['browser_execute']);
+        currentModel.requests[0]!.tools.filter((tool) => tool.id.startsWith('browser_'))
+          .map((tool) => tool.id)
+          .sort(),
+      ).toEqual([...structuredNames, 'browser_execute'].sort());
       expect(JSON.stringify((await store.getRun(runId))!.configuration)).toBe(preserved);
     }
     expect(networkRequests).toBe(0);
@@ -379,7 +446,7 @@ if (process.argv[2] === '--fixture') {
   const nativeTest = process.platform === 'darwin' ? test : test.skip;
   for (const kind of ['available', 'legacy', 'disabled', 'missing-executor'])
     nativeTest(
-      `Native configuration ${kind} keeps one accurate browser model surface and frozen recovery`,
+      `Native configuration ${kind} exposes the available browser tools and preserves frozen recovery`,
       async () => {
         const child = Bun.spawn(
           [process.execPath, fileURLToPath(import.meta.url), '--fixture', kind],

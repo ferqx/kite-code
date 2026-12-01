@@ -14,6 +14,7 @@ import type { NativeState } from '../../src/native-bridge';
 import {
   type NativeBrowserRestoreResult,
   nativeBrowserChannel,
+  nativeBrowserMenuChannel,
 } from '../../src/native-browser-bridge';
 import { FakePlainView } from '../native-plain-view.fixture';
 import { memoryPrivateData } from '../private-data.fixture';
@@ -88,7 +89,10 @@ class Contents extends EventEmitter {
       getSize: () => ({ width, height }),
     } as Electron.NativeImage);
   }
-  setWindowOpenHandler() {}
+  openWindow?: Parameters<Electron.WebContents['setWindowOpenHandler']>[0];
+  setWindowOpenHandler(handler: NonNullable<Contents['openWindow']>) {
+    this.openWindow = handler;
+  }
   executeJavaScriptInIsolatedWorld() {
     return Promise.resolve();
   }
@@ -164,15 +168,44 @@ const browsing = Object.assign(new EventEmitter(), {
   webRequest: { onBeforeRequest() {} },
 });
 let nativeWindow: { contentView: { children: View[] } } | undefined;
+let popupMenu: { template: Electron.MenuItemConstructorOptions[]; finish: () => void } | undefined;
+const popups: PopupWindow[] = [];
+class PopupWindow extends EventEmitter {
+  readonly webContents = new Contents();
+  readonly options: Electron.BrowserWindowConstructorOptions;
+  destroyed = false;
+  constructor(options: Electron.BrowserWindowConstructorOptions) {
+    super();
+    this.options = options;
+    popups.push(this);
+  }
+  static fromWebContents(contents: Contents) {
+    return nativeWindow?.contentView.children.some((view) => view.webContents === contents)
+      ? nativeWindow
+      : undefined;
+  }
+  isDestroyed() {
+    return this.destroyed;
+  }
+  destroy() {
+    this.destroyed = true;
+    this.emit('closed');
+  }
+  setTitle() {}
+  show() {}
+}
 mock.module('electron', () => ({
   View: FakePlainView,
   WebContentsView: View,
   session: { fromPartition: () => browsing },
-  BrowserWindow: {
-    fromWebContents: (contents: Contents) =>
-      nativeWindow?.contentView.children.some((view) => view.webContents === contents)
-        ? nativeWindow
-        : undefined,
+  BrowserWindow: PopupWindow,
+  Menu: {
+    buildFromTemplate: (template: Electron.MenuItemConstructorOptions[]) => ({
+      popup: ({ callback }: Electron.PopupOptions) => {
+        popupMenu = { template, finish: callback! };
+      },
+      closePopup: () => popupMenu?.finish(),
+    }),
   },
 }));
 const { registerNativeBrowserIpc } = await import('../../electron/native-browser');
@@ -1002,6 +1035,205 @@ test('Main restores more than eight live scoped tabs with the last presented sel
     f.dispose();
   }
 });
+
+test('an authorized native popup belongs to one visible human page and cannot inherit or reuse permission', async () => {
+  let selected = { storeId: 'store', sessionId: 'session', generation: 1, viewSelection: 1 };
+  const f = fixture(undefined, () => selected);
+  const event = {
+    sender: f.owner,
+    senderFrame: f.owner.mainFrame,
+  } as unknown as IpcMainInvokeEvent;
+  const invoke = (request: unknown) => f.handlers.get(nativeBrowserChannel)!(event, request);
+  const present = (revision: number) =>
+    invoke({
+      action: 'present',
+      id: 'business',
+      bounds: { x: 800, y: 80, width: 390, height: 810, radius: 0 },
+      scope: selected,
+      pageToken: readPageToken(invoke, 'business'),
+      presentationRevision: revision,
+    });
+  const selectAllow = () => {
+    const control = f.host.state('business');
+    const response = f.handlers.get(nativeBrowserMenuChannel)!(event, {
+      id: 'business',
+      scope: selected,
+      incarnation: control?.incarnation,
+      navigation: control?.navigation,
+      requestId: 'popup-menu',
+      x: 100,
+      y: 100,
+      details: [],
+      items: [{ action: 'allowPopup', enabled: true }],
+    });
+    const menu = popupMenu!;
+    const item = menu.template.find(({ label }) => label === '允许网页打开一个窗口')!;
+    if (item.enabled)
+      item.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    menu.finish();
+    return response;
+  };
+  const business = 'https://business.test/form';
+  const status = () => invoke({ action: 'state', id: 'business' });
+  try {
+    expect(invoke({ action: 'navigate', id: 'business', input: business })).toMatchObject({
+      ok: true,
+    });
+    await Promise.resolve();
+    const opener = views[0]!.webContents;
+    const open = (url = 'https://identity.test/authorize') =>
+      opener.openWindow!({
+        url,
+        disposition: 'new-window',
+        frameName: 'oauth',
+        features: 'popup',
+        referrer: { url: business, policy: 'default' },
+      });
+    expect(present(1)).toMatchObject({ ok: true });
+    expect(open()).toEqual({ action: 'deny' });
+    expect(status()).toMatchObject({ value: { popup: 'blocked', url: business } });
+    await selectAllow();
+    expect(status()).toMatchObject({ value: { popup: 'allowed' } });
+    expect(open('https://username:password@identity.test/')).toEqual({ action: 'deny' });
+    const opening = open('about:blank');
+    expect(opening.action).toBe('allow');
+    const contents = opening.createWindow!(opening.overrideBrowserWindowOptions!);
+    const popup = popups.at(-1)!;
+    expect<unknown>(contents).toBe(popup.webContents);
+    expect(popup.options.webPreferences).toMatchObject({
+      session: browsing,
+      sandbox: true,
+      nodeIntegration: false,
+    });
+    expect(popup.webContents.openWindow!({} as Electron.HandlerDetails)).toEqual({
+      action: 'deny',
+    });
+    expect(open()).toEqual({ action: 'deny' });
+    expect(opener.getURL()).toBe(business);
+    popup.destroy();
+    expect(open()).toEqual({ action: 'deny' });
+    await selectAllow();
+    selected = { ...selected, viewSelection: 2 };
+    expect(open()).toEqual({ action: 'deny' });
+    expect(present(2)).toMatchObject({ ok: true });
+    f.host.arm('business', f.scope);
+    await selectAllow();
+    expect(open()).toEqual({ action: 'deny' });
+    expect(opener.getURL()).toBe(business);
+  } finally {
+    f.dispose();
+    popupMenu = undefined;
+    popups.length = 0;
+  }
+});
+
+for (const owner of ['session', 'draft'] as const)
+  test(`a plain open on a ${owner} page preserves the form until the user chooses the exact target`, async () => {
+    const f = fixture();
+    const pageOwner = owner === 'session' ? { scope: f.scope } : { draft: 'a'.repeat(32) };
+    const draft = 'draft' in pageOwner ? pageOwner : {};
+    const event = {
+      sender: f.owner,
+      senderFrame: f.owner.mainFrame,
+    } as unknown as IpcMainInvokeEvent;
+    const invoke = (request: unknown) => f.handlers.get(nativeBrowserChannel)!(event, request);
+    const business = 'https://business.test/form';
+    const status = () => invoke({ action: 'state', id: 'business', ...draft });
+    const first = 'https://site.test/first';
+    const second = 'https://other.test/second';
+    const showMenu = () => {
+      const control = f.host.state('business');
+      const response = f.handlers.get(nativeBrowserMenuChannel)!(event, {
+        id: 'business',
+        ...pageOwner,
+        ...(control ? { incarnation: control.incarnation, navigation: control.navigation } : {}),
+        requestId: 'popup-choice',
+        x: 100,
+        y: 100,
+        details: [],
+        items: [
+          { action: 'openPopupHere', enabled: true },
+          { action: 'allowPopup', enabled: true },
+        ],
+      });
+      const menu = popupMenu!;
+      return {
+        response,
+        menu,
+        currentTab: menu.template.find(({ label }) => label === '在当前标签打开')!,
+        separateWindow: menu.template.find(({ label }) => label === '允许网页打开一个窗口')!,
+      };
+    };
+    const pick = (item: Electron.MenuItemConstructorOptions) =>
+      item.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    try {
+      expect(
+        invoke({ action: 'navigate', id: 'business', input: business, ...draft }),
+      ).toMatchObject({ ok: true });
+      await Promise.resolve();
+      const opener = views[0]!.webContents;
+      opener.formValue = 'UNSAVED-42';
+      expect(
+        invoke({
+          action: 'present',
+          id: 'business',
+          bounds: { x: 800, y: 80, width: 390, height: 810, radius: 0 },
+          ...pageOwner,
+          pageToken: readPageToken(() => status(), 'business'),
+          presentationRevision: 1,
+        }),
+      ).toMatchObject({ ok: true });
+      const open = (url: string) =>
+        opener.openWindow!({
+          url,
+          disposition: 'foreground-tab',
+          frameName: '',
+          features: '',
+          referrer: { url: business, policy: 'default' },
+        });
+      expect(open(first)).toEqual({ action: 'deny' });
+      expect(status()).toMatchObject({ value: { url: business, popup: 'choice' } });
+      expect(opener.formValue).toEqual('UNSAVED-42');
+      const stale = showMenu();
+      expect(stale.currentTab.enabled).toBe(true);
+      expect(stale.separateWindow.enabled).toBe(true);
+      expect(open(second)).toEqual({ action: 'deny' });
+      pick(stale.currentTab);
+      expect(await stale.response).toBe(null);
+      expect(opener.loads).toBe(1);
+      expect(opener.formValue).toBe('UNSAVED-42');
+      const allowed = showMenu();
+      pick(allowed.separateWindow);
+      allowed.menu.finish();
+      await allowed.response;
+      expect(open(first)).toEqual({ action: 'deny' });
+      expect(status()).toMatchObject({ value: { url: business, popup: 'choice' } });
+      const retry = showMenu();
+      pick(retry.separateWindow);
+      retry.menu.finish();
+      await retry.response;
+      const opening = open(`${first}?state=reissued`);
+      expect(opening.action).toBe('allow');
+      opening.createWindow!(opening.overrideBrowserWindowOptions!);
+      popups.at(-1)!.destroy();
+      expect(open(first)).toEqual({ action: 'deny' });
+      expect(opener.formValue).toBe('UNSAVED-42');
+      const choice = showMenu();
+      expect(choice.menu.template).toContainEqual({
+        label: '目标来源 https://site.test',
+        enabled: false,
+      });
+      pick(choice.currentTab);
+      choice.menu.finish();
+      await choice.response;
+      expect(opener.loads).toBe(2);
+      expect(opener.getURL()).toBe(first);
+    } finally {
+      f.dispose();
+      popupMenu = undefined;
+      popups.length = 0;
+    }
+  });
 
 test('a real Caller loading projection commits and restores a scoped new page through the original Native factory', async () => {
   const data = memoryPrivateData();

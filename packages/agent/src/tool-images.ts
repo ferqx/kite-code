@@ -1,6 +1,8 @@
 import type { ArtifactRef } from './extensions';
 import { AgentError } from './storage/types';
 
+export const toolImageByteLimit = 16 * 1024 * 1024;
+
 /** Closed result metadata; the store must still validate each original reference. */
 export function toolImages(
   value: unknown,
@@ -30,6 +32,6 @@ export function toolImages(
       throw new AgentError('tool_images_invalid');
     size += Number(ref.size);
   }
-  if (size > 16 * 1024 * 1024) throw new AgentError('tool_images_too_large');
+  if (size > toolImageByteLimit) throw new AgentError('tool_images_too_large');
   return value;
 }

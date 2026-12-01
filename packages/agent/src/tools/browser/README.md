@@ -4,7 +4,7 @@
 
 ## 范围与可用性
 
-- Native 新 Run 由 Service 选择结构化工具，内置 [computer-use](../../skills/builtin.ts) 指导模型使用原普通网页、核对控件并验证网站效果。浏览器按真实任务和页面权限执行，所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
+- Native 新 Run 由 Service 选择结构化工具，包含已知地址的观察批次。macOS Desktop 的隔离执行器可用时同一目录还提供观察代码批次。内置 [computer-use](../../skills/builtin.ts) 指导单步操作、批次选择和页面效果核实。所需运行资产由 [Service owner](../../../../../apps/service/README.md#受管-browser-默认装配) 装配。
 - 兼容 `browser.open` 仍创建受原 Operations 管理的 `browser.session` Job，返回受理身份而不是伪造启动完成。只接受 HTTP(S)，不接受凭据 URL、可执行路径、任意 CLI 参数、脚本、CDP 地址或登录状态路径。
 - 兼容 `browser.snapshot` 获取该 Session 已拥有浏览器的当前 generation／seq／元素引用；`browser.navigate`、`browser.click`、`browser.fill`、`browser.scroll` 操作准确目标，`browser.close` 请求关闭。统一入口在宿主内生成这些内部身份，不要求模型维护代次、seq 或幂等 key。
 - 原生适配在 Linux x64／arm64 使用 PID namespace，在 macOS x64／arm64 使用独占 launchd resource coalition。Linux 需要 bubblewrap 和原生 init，完整平台验证仍有待取得。macOS 复用固定 stdio guardian 资产，当前 Desktop 用同一 Electron 的 Node 模式监督独立 Browser。独立浏览器路径还需系统 Chrome／Chromium 和宿主预查；Native 共享页复用 Main 的 Electron 页面。Windows 仍明确 unavailable，不降级为只杀命令行或进程组。Linux 实现与 macOS 本轮实测分别取得各自范围的证据，不相互代证。
@@ -18,6 +18,7 @@
 | 操作 | 参数 |
 | --- | --- |
 | `browser_navigate` | `url` |
+| `browser_observe_pages` | `items:[{url,observe,expect?}]`，一至八项，最多四项可带截图。`observe` 选 `snapshot`、`screenshot` 或 `both`，`expect` 可指定 `final_url`、`visible_text` |
 | `browser_snapshot`、`browser_screenshot` | 无参数，观察当前准确页面 |
 | `browser_click`、`browser_type` | `target`，填写另含 `text` |
 | `browser_fill_form` | `fields:[{name,target,type,value}]`，逐项核对原元素，返回已完成项与新观察 |
@@ -25,8 +26,11 @@
 | `browser_press`、`browser_wait` | `key` 或 `text,timeout_ms?` |
 | `browser_history`、`browser_dialog` | `action`，处理对话框使用列表返回的 `target` |
 | `browser_pointer` | `action,image_ref,from,to?`，绑定本次正式截图 |
+| `browser_execute` | `code,description?`，在当前任务页批量打开、导航、等待、观察或截图 |
 
-元素引用取当前任务快照。需要刷新观察时，可用 `browser_snapshot`，也可用 `browser_tabs` 按原 `tab_id` 重选同一页面以获得新快照。批量填写按原页面和每次观察核对底层元素身份，失败返回已确认字段；尚未确认的效果先在原页观察。同地址的多个页面分别使用其实际身份。切换在已确认释放原页控制后绑定准确目标。正式截图可以与仍然有效的语义快照配合。私有控制、输入派发、未知效果和取消核原 Job 记录。
+元素引用取当前任务快照。需要刷新观察时，可用 `browser_snapshot`，也可用 `browser_tabs` 按原 `tab_id` 重选同一页面以获得新快照。批量填写按原页面和每次观察核对底层元素身份，失败返回已确认字段；尚未确认的效果先在原页观察。同地址的多个保留页面须按标签身份明确选择。仅提供网址时，即使已列出这些页面，也会在发出页面绑定请求前报告歧义。切换在已确认释放原页控制后绑定准确目标。正式截图可以与仍然有效的语义快照配合。私有控制、输入派发、未知效果和取消核原 Job 记录。
+
+`browser_observe_pages` 在首次派发前校验项数、截图份数及全部地址，依序在当前任务页导航与观察。`screenshot` 和 `both` 各占一份截图额度。每页快照文本在约 8 KiB 处截断，文字条件在有界语义快照中核对。Native 在实际发出下一项导航时核对上一项确认的网址和导航代次。条件不满足，或检测到跳转、重载时，批次停止，剩余项记为未执行。截图读取失败后，仍可在同一受控页面核实文档已变化时结束批次并把此前确认的截图交给模型。本项未经确认的截图不进入结果。无法确认文档变化时保留原失败、未知或取消状态及已确认结果。截图按顺序交付，单次工具结果的图片总上限为 16 MiB。需要页面交互时重新观察当前页面并沿原工具执行。正常任务结束由现有 `browser.session` Job 释放控制。提前交还页面或需要确认释放时，沿原 `browser_tabs` 路径处理。
 
 工具说明、内置 Skill 和结构化错误反馈按模型当前目录指导后继操作。缺少 `browser_tabs` 时，报告受影响的保留标签页选择或显式释放能力。核实未知结果仍限原页面，缺少所需观察能力时保留未知结果。
 
@@ -36,9 +40,9 @@
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。
 
-原 [browser.execute](execute.ts) 仍服务内部代码环境与冻结历史。历史请求的 code 和可选 description 继续按原记录读取。结构化 Tool 直接从 Host 调用同一原子执行路径，由活动 Run 监督观察状态，用原 `browser.session` Job 持有页面控制并占用进程槽。脚本 worker、双进程槽准入与 `browser.code_session` 仅用于内部脚本入口。原页面授权、在途取消、准确释放和未知操作回执适用于两个入口。
+原 [browser.execute](execute.ts) 复用既有脚本 worker、双进程槽准入和 `browser.code_session` Job。macOS Desktop 的代码批次在宿主按方法校验，仅允许获取页面句柄、打开、导航、等待、快照和截图。结构化 Tool 直接从 Host 调用原子执行路径。两种入口共用原 `browser.session` Job 和页面租约，代码观察或导航更新后须重新取得结构化元素引用。历史请求沿原 code 和可选 description 读取，原页面授权、在途取消、准确释放和未知操作回执适用于两个入口。
 
-已确认释放的共享页元数据按真实pageId／incarnation分别保留，每Session最多8页、最多128个Session；它不保存控制租约，不查询Main库存，不证明页面当前仍存在。新Run候选按目标规范URL选择，不能固定取列表第一项。A后打开B仍须能列出A并沿原identity重新绑定；同URL有多个已知identity时在派发前明确歧义，不以最近释放页或当前可见页替代。旧Controller单页接口保持兼容，unknown及同Run释放门禁仍由原状态负责。
+已确认释放的共享页元数据按真实pageId／incarnation分别保留，每Session最多8页、最多128个Session。列表项是已核实描述，实际存在与控制权由后继准入核对。按网址打开依目标规范URL选择，同URL有多页时报告歧义。显式用 `browser_tabs select` 绑定已知保留身份时，Main 先沿原 Store、Session、pageId、incarnation 返回当前网址和标题，宿主再用当前网址为该身份走原 existing-only 准入并读取新快照。用户在原标签登录后发生的跳转可沿此路径续办。若授权时 Main 确认原请求未派发且原预约已撤销或从未创建，宿主可按原身份重新读取实际网址。仅当地址确实改变时再准入一次。Main 在发放和接管阶段继续复核网址、身份及导航代次。已派发效果或清理未知时沿原恢复门禁。旧Controller单页接口兼容行为沿原路径执行。
 
 Main对准确existing-only准入确认`browser_page_existing_missing`，且Service已确认原未消费意图终态／取消后，Service才可经Controller私有`invalidateMissingReleasedPage`按原Session／pageId／incarnation退役该条released元数据；不触碰其它页面、旧Run释放门禁或原结果。该失败仍交回模型，不在原调用内重试创建。当前用户任务明确要求打开已知URL、且不依赖原页表单／导航状态时，模型可在后续独立`browser.open(url)`沿普通准入创建新身份，再取新snapshot。原页面真实缺失不恢复其旧状态，也不授权重复已完成或unknown操作；mismatch、连接不可用、未确认清理和原业务unknown均不触发此退役。失败的无控制候选同时从当前解释器句柄表移除，旧句柄准确stale，不能借前批已拒绝的Promise使下一批误停解释器；新明确open仍执行完整宿主准入。
 
@@ -83,6 +87,8 @@ worker用私有求值来源隔离批次：旧timer／Promise不能借后续批�
 PNG 与 JPEG 采集共用在途 capture 集合；关闭证明等待截图读取、文件关闭和删除完成，取消后不交付迟到图片，文件关闭未知继续拒绝释放资源。
 
 正式视觉观察使用 `page.screenshot()`：内部 `browser.image` 取得 PNG 并发布原 child Artifact，外层执行器读取准确来源、重新发布到自身 Execution scope，经[原 Tool 图片校验](../../tool-images.ts)返回 `artifactRefs/modelImages`。文字路径、Base64 和 UI JPEG 预览不算模型视觉输入；图像宽高、CSS viewport、导航基准及 Main 的 capture proof 单独核实，有限坐标操作只接受准确图像引用。`ModelMessage.images` 与 Responses／Chat Completions 的 wire 配对继续归[AI owner](../../../../ai/README.md#图片消息)，不新增用户 Command、批准或 Run。
+
+代码主动结束观察时，成功回执按采集顺序交付已确认截图。真正的工具失败保留原错误、子操作和已确认截图的制品引用，失败外层不生成模型图片消息。代码捕获异常后也不能继续派发。
 
 2026-10-28 macOS／Bun 的[包外制品回归](../../../../../tests/isolated/unified-agent/built-package.test.ts)实际按 manifest 构建全部入口，从源码外导入 locator 并用包内 worker／guardian 启动隔离执行器；两批顶层 await 保留 var／let／const 与页面句柄，受限宿主在一次代码调用内只收到准确的 open／snapshot／fill／snapshot／click／snapshot，第二批仍保留变量与句柄。直接读取合成外部文件被 OS 拒绝，实际 close 返回 confirmed:true；整个文件1项76条 Bun 断言通过，另有真实 Runtime 单批开页／观察／填写／验证／关闭回归核每项独立原权限与父执行来源。此证据没有客户端 Main 或外部模型，不代替修后 Native 流程。
 

@@ -29,6 +29,7 @@ import {
   createDesktopBrowserClient,
   createDesktopBrowserTransport,
   type DesktopBrowserEndpoint,
+  readDesktopRetainedPage,
 } from './desktop-browser';
 import { createDesktopBrowserAuthorization } from './desktop-browser-authorization';
 
@@ -190,11 +191,15 @@ export function createBrowserConfiguration(options: {
   if (!unavailableReason) unavailableReason = nativeBrowserUnavailableReason();
   const available = transport !== undefined && unavailableReason === undefined;
   let controller: BrowserController | undefined;
-  const authorization =
+  const desktopPageClient =
     options.desktopBrowser && options.runtime
+      ? createDesktopBrowserClient(options.desktopBrowser)
+      : undefined;
+  const authorization =
+    desktopPageClient && options.runtime
       ? createDesktopBrowserAuthorization({
           runtime: options.runtime,
-          call: createDesktopBrowserClient(options.desktopBrowser),
+          call: desktopPageClient,
           releasedPage: (sessionId, url, identity) =>
             controller?.releasedPage?.(sessionId, url, identity),
           invalidateMissingReleasedPage: (sessionId, identity) => {
@@ -226,6 +231,9 @@ export function createBrowserConfiguration(options: {
       ? options.desktopBrowser
         ? createBrowserController({
             sharedPage: true,
+            ...(desktopPageClient
+              ? { readReleasedPage: readDesktopRetainedPage.bind(undefined, desktopPageClient) }
+              : {}),
             ...(options.runtime ? { runtime: options.runtime } : {}),
             async observationMode(context) {
               return (await unifiedJob(context)) ? 'on-demand' : 'preview';
@@ -266,6 +274,7 @@ export function createBrowserConfiguration(options: {
   const executionAvailable = structuredAvailable && !!workerPath && !!guardianPath;
   const execution = createBrowserExecution({
     controller,
+    observationCodeOnly: !!options.desktopBrowser,
     createExecutor(scope) {
       let pending: ReturnType<typeof createBrowserExecutor> | undefined;
       const obtain = () => {

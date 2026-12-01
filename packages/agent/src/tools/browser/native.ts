@@ -33,6 +33,7 @@ import {
 import type {
   BrowserAnnotation,
   BrowserFrame,
+  BrowserObservationPage,
   BrowserReleasedPage,
   BrowserSharedPageIdentity,
 } from './types';
@@ -73,6 +74,7 @@ export interface NativeBrowserTransport {
   readonly completion: Promise<{ confirmed: boolean }>;
   /** Full response envelope, including success/code and confirmation-required data. */
   request(command: Record<string, Json>, signal: AbortSignal): Promise<Json>;
+  observationPage?(signal: AbortSignal): Promise<BrowserObservationPage>;
   capture(signal: AbortSignal): Promise<{
     frame: Omit<BrowserFrame, 'seq'>;
     annotations: BrowserAnnotation[];

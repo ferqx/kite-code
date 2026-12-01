@@ -63,6 +63,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'skills.resource': [['1'], '读取技能资料'],
   'browser.execute': [['1'], '浏览器操作'],
   'browser.structured.navigate': [['1'], '打开网页'],
+  'browser.structured.observe_pages': [['1'], '批量观察网页'],
   'browser.structured.snapshot': [['1'], '读取网页'],
   'browser.structured.click': [['1'], '点击网页元素'],
   'browser.structured.type': [['1'], '填写网页字段'],
@@ -88,7 +89,6 @@ const hiddenMcpTargets = new Set([
   'mcp.prompts.list',
   'mcp.prompts.get',
 ]);
-
 
 /** Names follow stable IDs; structured presentation still requires a supported version. */
 export function desktopToolPresentation(

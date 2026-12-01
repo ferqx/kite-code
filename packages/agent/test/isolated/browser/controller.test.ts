@@ -412,12 +412,13 @@ test('text markers without matching metadata never mint refs and unselected inva
   }
 });
 
-function releasedPagesFixture() {
+function releasedPagesFixture(readReleasedPage?: BrowserController['refreshReleasedPage']) {
   const documents = new Map<string, { url: string; value: string; loads: number }>();
   const queue: NativeBrowserTransport[] = [];
   const acquisitions: { url: string; identity: unknown }[] = [];
   const controller = createBrowserController({
     sharedPage: true,
+    readReleasedPage,
     observationMode: async () => 'on-demand',
     captureIntervalMs: 60000,
     createTransport(context, binding) {
@@ -529,6 +530,49 @@ test('only the exact confirmed missing released identity is forgotten before a n
     a,
     replacement,
   ]);
+});
+
+test('an explicit retained-tab selection can refresh the verified address of only its own identity', async () => {
+  const a = { pageId: 'main-a', incarnation: 'incarnation-a' };
+  const b = { pageId: 'main-b', incarnation: 'incarnation-b' };
+  const scope = { storeId: 'store', sessionId: 'session' };
+  const reads: unknown[] = [];
+  const signIn = 'https://example.test/signin';
+  const currentUrl = 'https://app.example.test/private';
+  const f = releasedPagesFixture(async (owner, identity) => {
+    reads.push({ owner, identity });
+    return { url: currentUrl, title: 'Signed in', identity };
+  });
+  const original = await f.visit(signIn, a);
+  await f.visit('https://example.test/other', b);
+  original.document.url = currentUrl;
+  original.document.value = 'SIGNED-IN-DOCUMENT';
+  const signal = new AbortController().signal;
+  expect(
+    await f.controller.refreshReleasedPage!({ ...scope, sessionId: 'foreign' }, a, signal),
+  ).toBeNull();
+  expect(
+    await f.controller.refreshReleasedPage!(scope, { ...a, incarnation: 'replacement' }, signal),
+  ).toBeNull();
+  expect(reads).toEqual([]);
+  expect(f.controller.releasedPage!(scope.sessionId, signIn)?.identity).toEqual(a);
+  expect(await f.controller.refreshReleasedPage!(scope, a, signal)).toEqual({
+    url: currentUrl,
+    title: 'Signed in',
+    identity: a,
+  });
+  expect(reads).toEqual([{ owner: scope, identity: a }]);
+  expect(f.controller.releasedPages!(scope.sessionId)).toEqual([
+    { url: currentUrl, title: 'Signed in', identity: a },
+    { url: 'https://example.test/other', title: b.pageId, identity: b },
+  ]);
+  expect(f.controller.releasedPage!(scope.sessionId, signIn)).toBeNull();
+  const resumed = await f.visit(currentUrl, a);
+  expect(resumed.document).toBe(original.document);
+  expect(resumed.document.loads).toBe(1);
+  expect(JSON.stringify(resumed.snapshot)).toContain('SIGNED-IN-DOCUMENT');
+  expect(f.acquisitions.at(-1)).toEqual({ url: currentUrl, identity: a });
+  expect(resumed.fake.requests.some((request) => request.action === 'navigate')).toBe(false);
 });
 
 test('confirmed shared pages retain A and B so a later A acquisition uses its original identity without navigation', async () => {

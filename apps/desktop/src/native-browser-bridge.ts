@@ -49,6 +49,7 @@ export interface NativeBrowserState {
   readonly loading: boolean;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
+  readonly popup?: 'blocked' | 'choice' | 'allowed' | 'open';
   readonly failure?: NativeBrowserLoadFailure;
   readonly error?:
     | 'load_failed'
@@ -112,7 +113,9 @@ export type NativeBrowserMenuAction =
   | 'stop'
   | 'handoff'
   | 'close'
-  | 'checkOriginal';
+  | 'checkOriginal'
+  | 'openPopupHere'
+  | 'allowPopup';
 export interface NativeBrowserMenuRequest {
   readonly requestId: string;
   readonly scope?: NativeBrowserRestoreScope;
@@ -131,7 +134,17 @@ export interface NativeBrowserMenuRequest {
 export function isNativeBrowserMenuAction(value: unknown): value is NativeBrowserMenuAction {
   return (
     typeof value === 'string' &&
-    ['back', 'forward', 'reload', 'stop', 'handoff', 'close', 'checkOriginal'].includes(value)
+    [
+      'back',
+      'forward',
+      'reload',
+      'stop',
+      'handoff',
+      'close',
+      'checkOriginal',
+      'openPopupHere',
+      'allowPopup',
+    ].includes(value)
   );
 }
 export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenuRequest {
@@ -164,7 +177,7 @@ export function parseNativeBrowserMenuRequest(value: unknown): NativeBrowserMenu
       (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 32768,
     ) ||
     !Array.isArray(input.items) ||
-    input.items.length > 7 ||
+    input.items.length > 8 ||
     !input.items.every(
       (item) =>
         item &&
@@ -444,11 +457,17 @@ export function isNativeBrowserState(value: unknown): value is NativeBrowserStat
         'control',
         'display',
         'pageToken',
+        'popup',
       ].includes(key),
     ) &&
     (state.failure === undefined ||
       (state.error === 'load_failed' && isNativeBrowserLoadFailure(state.failure))) &&
     (state.control === undefined || isBrowserControl(state.control)) &&
+    (state.popup === undefined ||
+      state.popup === 'blocked' ||
+      state.popup === 'choice' ||
+      state.popup === 'allowed' ||
+      state.popup === 'open') &&
     (state.pageToken === undefined ||
       (typeof state.pageToken === 'string' &&
         state.pageToken.length > 0 &&

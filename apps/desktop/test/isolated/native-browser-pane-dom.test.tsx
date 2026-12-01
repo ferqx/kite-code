@@ -976,6 +976,44 @@ test('native options leave page pixels alone; a local failure is readable and do
   }
 });
 
+test('a pending open shows actual handoff and only enables routing once the page is human controlled', async () => {
+  const control = { sessionId: scope.sessionId, incarnation: 'page', navigation: 1 };
+  const f = await fixture({
+    ...loaded(),
+    popup: 'choice',
+    control: { ...control, phase: 'revoking' },
+  });
+  const openActions = () =>
+    f.menus.at(-1)?.items.filter(({ action }) => ['openPopupHere', 'allowPopup'].includes(action));
+  const title = () =>
+    document.querySelector('[aria-label="页面状态与选项"]')?.getAttribute('title');
+  try {
+    await f.show();
+    const input = f.address(),
+      hides = f.withdrawals.length;
+    expect(title()).toBe('正在交还网页控制，请稍候。');
+    await f.click('页面状态与选项');
+    const retiringMenu = f.menus.at(-1)!;
+    expect(retiringMenu.details).toContain('正在交还网页控制，请稍候。');
+    expect(openActions()).toEqual([
+      { action: 'openPopupHere', enabled: false },
+      { action: 'allowPopup', enabled: false },
+    ]);
+    await f.update({ control: { ...control, phase: 'human' } });
+    expect(f.cancelledMenus).toContain(retiringMenu.requestId);
+    expect(title()).toBe('网页请求打开新页面。请在页面选项选择打开方式。');
+    await f.click('页面状态与选项');
+    expect(openActions()).toEqual([
+      { action: 'openPopupHere', enabled: true },
+      { action: 'allowPopup', enabled: true },
+    ]);
+    expect(f.address()).toBe(input);
+    expect(f.withdrawals).toHaveLength(hides);
+  } finally {
+    await f.close();
+  }
+});
+
 test('retired page menu actions stay quiet without being dispatched or retried', async () => {
   const f = await fixture();
   try {

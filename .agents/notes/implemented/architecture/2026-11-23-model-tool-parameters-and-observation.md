@@ -12,6 +12,8 @@ Status: implemented
 
 结构化浏览器通过同一页面 Job 取得控制与资源，只有执行脚本时才创建代码 Job 和独立进程槽。沿用同一页面状态、原回执与取消边界，避免读取页面也依赖脚本资产。协作者标识由同一目录血缘的首个锚点查询，目录摘要继续提供任务与状态。
 
+macOS Desktop 后续补充了[观察代码批次](2026-12-01-browser-observation-batches.md)，结构化工具仍承担页面输入和释放，保留本决定的逐项核对及原执行证据。
+
 当前参数和实际语义归[模型工具 owner](../../../../packages/agent/src/model-tools.README.md)，完整执行与复验归[已确认方案](../../../../docs/plans/kite-agent-real-model-test-plan.md#模型工具入口调整与复验)。
 
 ## Alternatives considered

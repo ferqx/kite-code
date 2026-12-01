@@ -44,14 +44,50 @@ mock.module('@kite-ai/agent/browser', () => ({
     };
   },
 }));
-const { createDesktopBrowserClient, createDesktopBrowserTransport } = await import(
-  '../../src/desktop-browser'
-);
+const { createDesktopBrowserClient, createDesktopBrowserTransport, readDesktopRetainedPage } =
+  await import('../../src/desktop-browser');
 const token = '00000000-0000-0000-0000-00000000000100000000-0000-0000-0000-000000000002';
 function endpoint(port: number) {
   return { endpoint: `http://127.0.0.1:${port}/kite-page`, token };
 }
 const ok = (value: unknown) => Response.json({ ok: true, value });
+
+test('retained tab metadata from Main must echo the exact requested scope and identity', async () => {
+  const scope = { storeId: 'store', sessionId: 'session' };
+  const identity = { pageId: 'original', incarnation: 'main-incarnation' };
+  const page = { ...scope, ...identity, url: 'https://example.test/private', title: 'Signed in' };
+  let reply = page;
+  const remote = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      expect(await request.json()).toEqual({ op: 'retainedPageState', ...scope, ...identity });
+      return ok(reply);
+    },
+  });
+  try {
+    const call = createDesktopBrowserClient(endpoint(remote.port!));
+    const signal = new AbortController().signal;
+    expect(await readDesktopRetainedPage(call, scope, identity, signal)).toEqual({
+      identity,
+      url: page.url,
+      title: page.title,
+    });
+    for (const change of [
+      { storeId: 'other-store' },
+      { sessionId: 'other-session' },
+      { pageId: 'same-url-decoy' },
+      { incarnation: 'replacement' },
+    ]) {
+      reply = { ...page, ...change };
+      await expect(readDesktopRetainedPage(call, scope, identity, signal)).rejects.toThrow(
+        'browser_page_current_address_unavailable',
+      );
+    }
+  } finally {
+    await remote.stop(true);
+  }
+});
 
 for (const mode of [
   'destroyed',
@@ -1657,6 +1693,11 @@ test('Native navigation and metadata use exact Main receipts without daemon help
       success: true,
       data: { title: 'Actual Main title' },
     });
+    expect(await fixture.transport.observationPage!(fixture.owner.signal)).toEqual({
+      url: 'https://owned.test/redirected',
+      title: 'Actual Main title',
+      navigation: fixture.state.navigation,
+    });
     fixture.state.title = '';
     expect(await fixture.transport.request({ action: 'url' }, fixture.owner.signal)).toEqual({
       success: true,
@@ -1673,6 +1714,9 @@ test('Native navigation and metadata use exact Main receipts without daemon help
     expect(daemonCommands).toEqual(['launch']);
     expect(await fixture.transport.close()).toEqual({ confirmed: true });
     await expect(callback(fixture.owner.signal)).rejects.toMatchObject({ dispatched: false });
+    await expect(fixture.transport.observationPage!(fixture.owner.signal)).rejects.toMatchObject({
+      dispatched: false,
+    });
   } finally {
     innerRequest = undefined;
     await fixture.cleanup();
@@ -1960,6 +2004,7 @@ test('the real Main HTTP host and Service driver retain one original page throug
     ['same-url-other-page', { url: 'https://owned.test/result', title: 'Other result' }],
   ]);
   const dispatched: string[] = [];
+  let pageChangeBeforeDispatch: 'redirect' | 'reload' | undefined;
   const add = (id: string) =>
     host.add({
       id,
@@ -1969,6 +2014,11 @@ test('the real Main HTTP host and Service driver retain one original page throug
       detach: () => true,
       async navigate(url, signal, beforeDispatch) {
         signal?.throwIfAborted();
+        if (pageChangeBeforeDispatch) {
+          if (pageChangeBeforeDispatch === 'redirect')
+            pages.get(id)!.url = 'https://identity.test/sign-in';
+          host.navigate(id);
+        }
         beforeDispatch();
         dispatched.push(id);
         pages.get(id)!.url = url;
@@ -2039,6 +2089,41 @@ test('the real Main HTTP host and Service driver retain one original page throug
       url: 'https://owned.test/result',
       title: 'Other result',
     });
+    for (const change of ['reload', 'redirect'] as const) {
+      const previous = await transport.observationPage!(owner.signal);
+      pageChangeBeforeDispatch = change;
+      await expect(
+        transport.request(
+          {
+            action: 'navigate',
+            url: 'https://owned.test/must-not-load',
+            waitUntil: 'domcontentloaded',
+            expectedPage: { url: previous.url, navigation: previous.navigation! },
+          },
+          owner.signal,
+        ),
+      ).rejects.toMatchObject({ message: 'browser_page_observation_changed', dispatched: false });
+      expect(dispatched).toEqual(['original']);
+      expect(host.state('original')?.phase).toBe('agent');
+      expect(await transport.observationPage!(owner.signal)).toMatchObject({
+        navigation: previous.navigation! + 1,
+        url: change === 'reload' ? previous.url : 'https://identity.test/sign-in',
+      });
+    }
+    pageChangeBeforeDispatch = undefined;
+    const latest = await transport.observationPage!(owner.signal);
+    await expect(
+      transport.request(
+        {
+          action: 'navigate',
+          url: 'https://owned.test/result',
+          waitUntil: 'domcontentloaded',
+          expectedPage: { url: latest.url, navigation: latest.navigation! },
+        },
+        owner.signal,
+      ),
+    ).resolves.toMatchObject({ success: true, data: { url: 'https://owned.test/result' } });
+    expect(dispatched).toEqual(['original', 'original']);
     expect(await transport.close()).toEqual({ confirmed: true });
     await transport.dispose();
     expect(transport.releasedSharedPage!()).toEqual({

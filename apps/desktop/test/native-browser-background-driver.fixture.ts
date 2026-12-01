@@ -155,18 +155,27 @@ try {
   const run = terminal.runs[0]!;
   assert.equal(run.id, baseline.runs[0]?.id);
   assert.equal(run.status, 'completed');
-  const ordered = terminal.tools.filter((tool) => tool.adapterId === 'browser.execute');
+  const ordered = terminal.tools;
+  assert.deepEqual(
+    ordered.map((tool) => tool.adapterId),
+    ['browser.structured.navigate', 'browser.structured.click', 'browser.execute'],
+  );
   assert.deepEqual(
     ordered.map((tool) => tool.state),
-    ['succeeded', 'succeeded'],
+    ['succeeded', 'succeeded', 'succeeded'],
   );
-  assert.ok(ordered[0]?.completedCursor && ordered[1]?.completedCursor);
-  assert.ok(
-    ordered[0].completedCursor < ordered[1].completedCursor &&
-      ordered[1].completedCursor < run.completedCursor!,
-    'the two original tool receipts precede the same run terminal event',
-  );
-  assert.deepEqual(terminal.requests, ['initial-tool', 'later-tool-gated', 'final']);
+  let previousCursor = 0;
+  for (const tool of ordered) {
+    assert.ok(tool.completedCursor && tool.completedCursor > previousCursor);
+    previousCursor = tool.completedCursor;
+  }
+  assert.ok(previousCursor < run.completedCursor!, 'tool receipts precede the same run terminal');
+  assert.deepEqual(terminal.requests, [
+    'initial-tool',
+    'later-tool-gated',
+    'verify-background',
+    'final',
+  ]);
   assert.equal(terminal.effects.length, 1);
   const finishedHidden = await observePage();
   assert.deepEqual(finishedHidden, {

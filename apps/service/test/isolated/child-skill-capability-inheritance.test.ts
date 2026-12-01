@@ -366,7 +366,12 @@ async function defaultScenario(selectedSkills?: string[], childBrowserAvailable 
         expect(childToolNames).not.toContain('propose_mcp_source');
         expect(childToolNames).not.toContain('register_skill');
         expect(childToolNames.filter((id) => id.startsWith('browser_')).sort()).toEqual(
-          readonly ? [] : browserModelToolIds,
+          readonly
+            ? []
+            : [
+                ...browserModelToolIds,
+                ...(parentToolNames.includes('browser_execute') ? ['browser_execute'] : []),
+              ].sort(),
         );
       }
     }

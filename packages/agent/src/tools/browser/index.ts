@@ -22,6 +22,7 @@ import {
   browserPageReference,
   readBrowserReference,
 } from './model-reference';
+import { browserUrl as url } from './page-api';
 import {
   asJson,
   type BrowserCommand,
@@ -34,7 +35,11 @@ import {
   browserViewContentType,
 } from './types';
 
-export { browserStructuredToolIds, isBrowserOrchestrator } from '../../browser-tool-identity';
+export {
+  browserObservePagesToolId,
+  browserStructuredToolIds,
+  isBrowserOrchestrator,
+} from '../../browser-tool-identity';
 export {
   agentBrowserExecutableAsset,
   agentBrowserRuntimeAssets,
@@ -134,17 +139,6 @@ const text = (input: Record<string, Json>, key: string, maximum = 128): string =
 };
 function target(input: Record<string, Json>): BrowserTarget {
   return { browserId: text(input, 'browserId'), generation: text(input, 'generation') };
-}
-function url(value: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new AgentError('browser_url_invalid');
-  }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
-    throw new AgentError('browser_url_denied');
-  return parsed.href;
 }
 function command(input: Record<string, Json>): BrowserCommand {
   const action = text(input, 'action');
@@ -387,6 +381,13 @@ export function createBrowserExtension(options: {
       name === 'snapshot' ? ['key', 'browserId'] : ['key', 'browserId', 'generation'];
     if (name === 'navigate') {
       properties.url = urlSchema;
+      properties.expectedPage = objectSchema(
+        {
+          url: { type: 'string', minLength: 1, maxLength: 8192 },
+          navigation: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        },
+        ['url', 'navigation'],
+      );
       required.push('url');
     }
     if (name === 'click' || name === 'fill') {
@@ -411,6 +412,7 @@ export function createBrowserExtension(options: {
         name: `browser_${name}`,
         snakeCase: true,
         ...(name === 'close' ? { omitParameters: ['switchPage'] } : {}),
+        ...(name === 'navigate' ? { omitParameters: ['expectedPage'] } : {}),
       },
       description:
         name === 'snapshot'
@@ -425,6 +427,15 @@ export function createBrowserExtension(options: {
               : target(value),
           key = text(value, 'key');
         const operation = name === 'close' ? null : command({ ...value, action: name });
+        if (operation?.action === 'navigate' && value.expectedPage !== undefined) {
+          const expected = record(value.expectedPage);
+          if (!Number.isSafeInteger(expected.navigation) || Number(expected.navigation) < 0)
+            throw new AgentError('invalid_browser_arguments');
+          operation.expectedPage = {
+            url: text(expected, 'url', 8192),
+            navigation: Number(expected.navigation),
+          };
+        }
         return once(context, `tool/${key}`, { action: name, input }, async () => {
           if (name === 'snapshot' && !destination.generation) {
             const until = Date.now() + 5000;

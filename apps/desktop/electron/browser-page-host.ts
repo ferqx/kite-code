@@ -796,6 +796,36 @@ export class NativeBrowserPageHost {
     if (url !== 'about:blank' && !http(url)) throw hostError('browser_page_state_invalid');
     return { url, title: detail.title };
   }
+  private retainedPageState(input: Record<string, unknown>) {
+    if (!id(input.storeId) || !id(input.sessionId) || !id(input.pageId) || !uuid(input.incarnation))
+      throw hostError('page_request_invalid');
+    const page = this.pages.get(input.pageId);
+    if (!page?.port.alive()) throw hostError('browser_page_existing_missing');
+    const { binding, phase, retained } = page.control;
+    if (
+      page.port.scope.storeId !== input.storeId ||
+      page.port.scope.sessionId !== input.sessionId ||
+      binding.storeId !== input.storeId ||
+      binding.sessionId !== input.sessionId ||
+      binding.pageId !== input.pageId ||
+      binding.incarnation !== input.incarnation ||
+      page.lease !== null ||
+      page.grantReservation ||
+      retained ||
+      (phase !== 'human' && phase !== 'armed')
+    )
+      throw hostError('browser_page_existing_mismatch');
+    const { url, title } = this.pageState(page);
+    if (!http(url)) throw hostError('browser_page_state_invalid');
+    return {
+      storeId: input.storeId,
+      sessionId: input.sessionId,
+      pageId: binding.pageId,
+      incarnation: binding.incarnation,
+      url,
+      title,
+    };
+  }
   private async pointer(
     page: Page,
     lease: BrowserControlLease,
@@ -1067,7 +1097,8 @@ export class NativeBrowserPageHost {
       acquire: ['storeId', 'sessionId', 'executionId', 'browserId', 'grantId', 'grantExecutionId'],
       cdp: ['leaseId', 'method', 'params', 'sessionId'],
       pageState: ['leaseId'],
-      navigate: ['leaseId', 'url'],
+      retainedPageState: ['storeId', 'sessionId', 'pageId', 'incarnation'],
+      navigate: ['leaseId', 'url', 'expectedPage'],
       confirm: ['leaseId'],
       revoke: ['leaseId'],
       resume: ['leaseId'],
@@ -1088,6 +1119,7 @@ export class NativeBrowserPageHost {
     if (['prepareGrant', 'inspectGrant', 'commitGrant', 'cancelGrant'].includes(input.op)) {
       return this.grantRequest(input, boundary);
     }
+    if (input.op === 'retainedPageState') return this.retainedPageState(input);
     if (input.op === 'acquire') {
       if (
         Object.keys(input).some(
@@ -1207,6 +1239,15 @@ export class NativeBrowserPageHost {
     if (input.op === 'navigate') {
       if (!http(input.url)) throw hostError('browser_page_navigation_denied');
       if (!page.port.navigate) throw hostError('browser_page_navigation_unavailable');
+      const expected = input.expectedPage === undefined ? undefined : record(input.expectedPage);
+      if (
+        expected &&
+        (Object.keys(expected).sort().join(',') !== 'navigation,url' ||
+          !Number.isSafeInteger(expected.navigation) ||
+          Number(expected.navigation) < 0 ||
+          (expected.url !== 'about:blank' && !http(expected.url)))
+      )
+        throw hostError('page_request_invalid');
       const done = page.control.dispatch(lease);
       let dispatched = false;
       const current = () =>
@@ -1216,11 +1257,17 @@ export class NativeBrowserPageHost {
         page.control.matches(lease) &&
         page.control.phase === 'agent';
       try {
-        const raw = page.port.captureMeta() as { metadata?: { captureId?: string } } | null;
-        if (raw?.metadata?.captureId) page.invalidCapture = raw.metadata.captureId;
         const result = await page.port.navigate(String(input.url), signal, () => {
           signal?.throwIfAborted();
           if (dispatched || !current()) throw hostError('browser_page_lease_stale');
+          if (
+            expected &&
+            (expected.navigation !== page.control.navigation ||
+              expected.url !== this.pageState(page).url)
+          )
+            throw hostError('browser_page_observation_changed');
+          const raw = page.port.captureMeta() as { metadata?: { captureId?: string } } | null;
+          if (raw?.metadata?.captureId) page.invalidCapture = raw.metadata.captureId;
           // This callback and the one actual Page.navigate are in the same turn.
           dispatched = true;
           boundary.kind = 'effect_unknown';

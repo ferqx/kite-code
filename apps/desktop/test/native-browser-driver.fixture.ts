@@ -615,10 +615,15 @@ try {
     headings.map(({ divider }) => divider),
     [18, 0, 18],
   );
-  for (const { titleLeft, background, height, closeInset } of headings) {
+  const expectedHeadingHeight = process.platform === 'darwin' ? 48 : 42;
+  for (const { label, titleLeft, background, height, closeInset } of headings) {
     assert.ok(Math.abs(titleLeft - headings[0]!.titleLeft) < 0.1);
     assert.equal(background, 'rgba(0, 0, 0, 0)');
-    assert.equal(height, 42);
+    assert.equal(
+      height,
+      expectedHeadingHeight,
+      `dock heading height for ${label} on ${process.platform}`,
+    );
     assert.ok(Math.abs(closeInset - 8) < 0.1);
   }
   assert.deepEqual(await page.evaluate(() => window.browserTabsFixture.readers()), {
@@ -876,7 +881,30 @@ try {
     await electron.evaluate(() => globalThis.browserTabsHostFixture.hits['/two']),
     beforeScopeHits,
   );
+  await rail.getByRole('button', { name: '关闭浏览面板', exact: true }).click();
+  await rail.waitFor({ state: 'hidden' });
+  assert.equal(
+    await electron.evaluate(async () => {
+      const view = globalThis.browserTabsHostFixture.retained!.view;
+      for (let i = 0; i < 100 && view.getVisible(); i++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      return view.getVisible();
+    }),
+    false,
+  );
   await clickGuest('#popup');
+  await tools.getByRole('button', { name: '浏览面板', exact: true }).click();
+  await page
+    .getByTitle('网页请求打开新页面。请在页面选项选择打开方式。', { exact: true })
+    .waitFor();
+  const awaitingChoice = await readRetainedDocument();
+  assert.equal(awaitingChoice.exactContents, true);
+  assert.equal(awaitingChoice.exactFrame, true);
+  assert.deepEqual(awaitingChoice.document, restoredScope.document);
+  assert.equal(
+    await electron.evaluate(() => globalThis.browserTabsHostFixture.hits['/two']),
+    beforeScopeHits,
+  );
   assert.equal(await electron.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length), 1);
   const rejected = await page.evaluate(async () => {
     try {

@@ -121,6 +121,8 @@ export function builtinCapability(
         return { effects: ['read'], safeRead: true };
       if (kind === 'tool' && ['browser.snapshot', 'browser.image'].includes(definitionId))
         return { effects: ['read'], safeRead: true };
+      if (kind === 'tool' && definitionId === 'browser.structured.observe_pages')
+        return { effects: ['process', 'network', 'unknown', 'record_write'], safeRead: false };
       if (kind === 'tool' && isBrowserOrchestrator(definitionId, definitionVersion))
         // This exact builtin only orchestrates the sandboxed interpreter. Each
         // Browser API dispatch owns its actual external effects and permission.

@@ -26,6 +26,12 @@ import { createBrowserExecutor } from '../../../src/tools/browser/executor';
 
 const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1eIAAAAASUVORK5CYII=';
+const observationPngs = [
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC',
+];
 const largeSnapshot = {
   url: `https://example.test/${'雪😀'.repeat(2500)}`,
   title: `${'\u0001'.repeat(500)}"\\😀`,
@@ -56,9 +62,17 @@ async function fixture(
     parallel?: boolean;
     failSnapshot?: boolean;
     failImage?: boolean;
+    failImageAt?: number;
+    observationChange?:
+      | 'snapshot_redirect'
+      | 'screenshot_reload'
+      | 'stale_screenshot'
+      | 'before_navigation'
+      | 'unchanged';
     processConcurrency?: number;
     occupyProcessSlot?: boolean;
     cancelDuringFill?: boolean;
+    cancelNavigationAt?: number;
     deferBrowserAuthorization?: boolean;
     waitForCompletion?: boolean;
     earlyBrowserOutcome?: 'failed' | 'outcome_unknown';
@@ -83,6 +97,7 @@ async function fixture(
     runBreaks?: number[];
     beforeFinal?: () => Promise<void>;
     timeoutCode?: string;
+    observationCodeOnly?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-browser-execute-')));
@@ -111,7 +126,9 @@ async function fixture(
   const mainIdentity = { pageId: mainPage.id, incarnation: randomUUID() };
   const retainedMainPages = [{ page: mainPage, identity: mainIdentity }];
   let initialNavigationLost = false;
+  let observationNavigation = 0;
   const nativePages: string[] = [];
+  const screenshotUrls: string[] = [];
   const executorCalls: string[] = [];
   const apiFailures: string[] = [];
   const realBoundaries: {
@@ -152,6 +169,11 @@ async function fixture(
       : {}),
     ready: options.deferReady ? navigation : Promise.resolve(),
     completion,
+    ...(options.observationChange && {
+      async observationPage() {
+        return { url: page.url, title: 'Local form', navigation: observationNavigation };
+      },
+    }),
     async request(command, signal): Promise<Json> {
       native.push(structuredClone(command));
       if (options.sharedPage) nativePages.push(page.id);
@@ -159,6 +181,31 @@ async function fixture(
         return { success: true, data: { url: page.url } };
       if (obj(command).action === 'navigate') {
         enteredNavigation();
+        if (options.observationChange === 'before_navigation' && page.url.endsWith('/one')) {
+          page.url = 'https://identity.example.test/sign-in';
+          observationNavigation++;
+          const expected = obj(obj(command).expectedPage!);
+          if (
+            expected &&
+            (expected.url !== page.url || expected.navigation !== observationNavigation)
+          )
+            throw new BrowserTransportError('browser_page_observation_changed', false);
+        }
+        if (
+          options.cancelNavigationAt !== undefined &&
+          native.filter((value) => obj(value).action === 'navigate').length ===
+            options.cancelNavigationAt
+        ) {
+          const work = await store.getCommand('work');
+          await runtime.cancelRun({
+            expectedStoreId,
+            sessionId: 'session',
+            subjectId: 'owner',
+            commandId: 'cancel-during-navigation',
+            runId: (work!.receipt as { runId: string }).runId,
+          });
+          throw new BrowserTransportError('browser_native_response_lost', true);
+        }
         if (options.deferNavigation) {
           let abort!: () => void;
           try {
@@ -180,7 +227,10 @@ async function fixture(
           page.url = 'https://example.test/redirected';
           throw new BrowserTransportError('browser_native_response_lost', true);
         }
-        if (options.sharedPage) page.url = String(obj(command).url);
+        if (options.sharedPage) {
+          page.url = String(obj(command).url);
+          observationNavigation++;
+        }
       }
       if (obj(command).action === 'fill' && options.cancelDuringFill) {
         const work = await store.getCommand('work');
@@ -216,15 +266,27 @@ async function fixture(
       if (options.sharedPage) {
         if (obj(command).action === 'fill') page.value = String(obj(command).value);
         if (obj(command).action === 'click') page.clicks++;
-        return {
+        const reply = {
           success: true,
           data: {
             url: page.url,
-            snapshot: `textbox Name ${page.value}; Clicks: ${page.clicks}`,
+            snapshot:
+              options.observationCodeOnly && page.url.endsWith('/sign-in')
+                ? 'Sign in to continue'
+                : `textbox Name ${page.value}; Clicks: ${page.clicks}`,
             title: 'Local form',
             refs: { e1: { role: 'textbox', name: 'Name' } },
           },
         };
+        if (
+          options.observationChange === 'snapshot_redirect' &&
+          obj(command).action === 'snapshot' &&
+          page.url.endsWith('/two')
+        ) {
+          page.url = 'https://identity.example.test/sign-in';
+          observationNavigation++;
+        }
+        return reply;
       }
       return { success: true, data: { snapshot: 'textbox Name', title: 'Local form' } };
     },
@@ -245,13 +307,21 @@ async function fixture(
       };
     },
     async capturePng() {
-      if (options.failImage) throw Error('desktop_browser_read_stale');
+      if (options.failImage || screenshotUrls.length + 1 === options.failImageAt)
+        throw Error('desktop_browser_read_stale');
+      screenshotUrls.push(page.url);
+      if (options.observationChange === 'stale_screenshot' && page.url.endsWith('/two')) {
+        observationNavigation++;
+        throw Error('desktop_browser_read_stale');
+      }
+      if (options.observationChange === 'screenshot_reload' && page.url.endsWith('/two'))
+        observationNavigation++;
       return {
-        data: png,
+        data: (options.observationCodeOnly && observationPngs[screenshotUrls.length - 1]) || png,
         width: 1,
         height: 1,
         viewport: { width: 640, height: 480 },
-        navigation: 1,
+        navigation: options.observationChange ? observationNavigation : 1,
       };
     },
     async close() {
@@ -324,6 +394,7 @@ async function fixture(
       : {}),
   });
   const execution = createBrowserExecution({
+    observationCodeOnly: options.observationCodeOnly,
     controller: {
       ...controller,
       ...(options.legacyReleasedPage
@@ -465,7 +536,11 @@ async function fixture(
   const extension = {
     ...browser,
     tools: [...browser.tools!, ...execution.tools].map((tool) =>
-      tool.model && tool.id.startsWith('browser.structured.') !== (options.callNames !== undefined)
+      tool.model &&
+      ((tool.id.startsWith('browser.structured.') && options.callNames === undefined) ||
+        (!tool.id.startsWith('browser.structured.') &&
+          options.callNames !== undefined &&
+          !(tool.id === 'browser.execute' && options.callNames.includes('browser_execute'))))
         ? { ...tool, model: { ...tool.model, hidden: true } }
         : tool,
     ),
@@ -693,6 +768,7 @@ async function fixture(
     authorizationMarker,
     native,
     nativePages,
+    screenshotUrls,
     mainPage,
     mainIdentity,
     retainedMainPages,
@@ -1962,6 +2038,377 @@ test('an ended nested Browser Job remains unknown while the original Tool result
 });
 
 const realTest = process.platform === 'darwin' ? test : test.skip;
+
+for (const kind of [
+  'complete',
+  'guard_stop',
+  'capture_failure',
+  'invalid_url',
+  'cancel_navigation',
+] as const) {
+  test(`structured page observation batch: ${kind}`, async () => {
+    const urls = [
+      'https://example.test/one',
+      'https://example.test/two',
+      kind === 'guard_stop' ? 'https://example.test/sign-in' : 'https://example.test/three',
+      kind === 'invalid_url'
+        ? 'https://user:password@example.test/four'
+        : 'https://example.test/four',
+    ];
+    if (kind === 'cancel_navigation') {
+      urls.push(...[5, 6, 7, 8].map((page) => `https://example.test/${page}`));
+    }
+    const f = await fixture([open], {
+      sharedPage: true,
+      observationCodeOnly: true,
+      failImageAt: kind === 'capture_failure' ? 3 : undefined,
+      observationChange: kind === 'capture_failure' ? 'unchanged' : undefined,
+      cancelNavigationAt: kind === 'cancel_navigation' ? 2 : undefined,
+      callNames: ['browser_observe_pages'],
+      callInputs: [
+        {
+          items: urls.map((url, index) => ({
+            url,
+            observe: index < 4 ? 'screenshot' : 'snapshot',
+            ...(kind === 'guard_stop' ? { expect: { visible_text: 'Name' } } : {}),
+          })),
+        },
+      ],
+    });
+    try {
+      const deadline = Date.now() + 4000;
+      while (f.runtime.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(10);
+      const rows = await f.store.listExecutions('session');
+      const batch = rows.find((row) => row.definitionId === 'browser.structured.observe_pages')!;
+      const children = rows.filter((row) => row.parentExecutionId === batch.id);
+      const result = batch.result as unknown as ToolResult;
+      const nav = f.native.filter((event) => obj(event).action === 'navigate');
+      expect(nav.map((event) => obj(event).url)).toEqual(
+        urls.slice(
+          0,
+          kind === 'complete'
+            ? 4
+            : kind === 'invalid_url'
+              ? 0
+              : kind === 'cancel_navigation'
+                ? 2
+                : 3,
+        ),
+      );
+      expect(f.executorCalls).toEqual([]);
+      expect(rows.find((row) => row.definitionId === 'browser.code_session')).toBeUndefined();
+      if (kind === 'invalid_url') {
+        expect(batch.status).toBe('failed');
+        expect(children).toEqual([]);
+        return;
+      }
+      if (kind === 'cancel_navigation') {
+        const navigation = children.find((row) => row.definitionId === 'browser.navigate')!;
+        expect((await f.store.getRun(batch.runId!))?.status).toBe('cancelled');
+        expect(navigation.status).toBe('outcome_unknown');
+        expect(batch.status).toBe('outcome_unknown');
+        expect(result.details).toMatchObject({
+          operations: expect.arrayContaining([
+            expect.objectContaining({ executionId: navigation.id, outcome: 'outcome_unknown' }),
+          ]),
+        });
+        expect(result.content).toContain('"interrupted_at":2,"not_run":[3,4,5,6,7,8]');
+        expect(result.artifactRefs).toHaveLength(1);
+        expect(result.modelImages).toBeUndefined();
+        expect(f.screenshotUrls).toEqual(urls.slice(0, 1));
+        return;
+      }
+      const expected = urls.slice(0, kind === 'complete' ? 4 : 2);
+      expect(f.screenshotUrls).toEqual(expected);
+      expect(children.filter((row) => row.definitionId === 'browser.snapshot')).toHaveLength(
+        kind === 'guard_stop' ? 3 : 0,
+      );
+      expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
+      expect(rows.find((row) => row.definitionId === 'browser.session')?.result).toMatchObject({
+        content: expect.stringContaining('stopped'),
+      });
+      if (kind === 'capture_failure') {
+        expect(batch.status).toBe('failed');
+        expect(result.content).toContain('"interrupted_at":3,"not_run":[4]');
+        expect(result.artifactRefs).toHaveLength(2);
+        expect(result.modelImages).toBeUndefined();
+      } else {
+        expect(batch.status).toBe('succeeded');
+        const value = obj(obj(result.details!).value!);
+        expect(value.status).toBe(kind === 'guard_stop' ? 'stopped' : 'completed');
+        expect((value.items as Json[]).map((item) => obj(item).status)).toEqual(
+          kind === 'guard_stop'
+            ? ['completed', 'completed', 'stopped', 'not_run']
+            : Array(4).fill('completed'),
+        );
+        expect(result.modelImages).toHaveLength(expected.length);
+        const delivered = f.model.requests[1]!.messages.find(
+          (row) => row.toolCallId === batch.callId,
+        );
+        expect(delivered?.images?.map((image) => image.data)).toEqual(
+          observationPngs.slice(0, expected.length),
+        );
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const change of [
+  'snapshot_redirect',
+  'screenshot_reload',
+  'stale_screenshot',
+  'before_navigation',
+] as const)
+  test(`structured page observation stops on ${change} and keeps only confirmed images`, async () => {
+    const urls = [
+      'https://example.test/one',
+      'https://example.test/two',
+      'https://example.test/three',
+    ] as const;
+    const f = await fixture([open], {
+      sharedPage: true,
+      observationCodeOnly: true,
+      observationChange: change,
+      callNames: ['browser_observe_pages'],
+      callInputs: [
+        { items: urls.map((url) => ({ url, observe: 'both', expect: { final_url: url } })) },
+      ],
+    });
+    try {
+      const deadline = Date.now() + 4000;
+      while (f.runtime.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(10);
+      const rows = await f.store.listExecutions('session');
+      const batch = rows.find((row) => row.definitionId === 'browser.structured.observe_pages')!;
+      const result = batch.result as unknown as ToolResult;
+      const value = obj(obj(result.details!).value!);
+      const items = value.items as Json[];
+      expect(batch.status).toBe('succeeded');
+      expect(value.status).toBe('stopped');
+      const beforeNavigation = change === 'before_navigation';
+      expect(items.map((item) => obj(item).status)).toEqual([
+        'completed',
+        beforeNavigation ? 'not_run' : 'stopped',
+        'not_run',
+      ]);
+      expect(items[1]).toEqual({
+        index: 2,
+        final_url:
+          beforeNavigation || change === 'snapshot_redirect'
+            ? 'https://identity.example.test/sign-in'
+            : urls[1],
+        title: 'Local form',
+        status: beforeNavigation ? 'not_run' : 'stopped',
+        reason: 'observation_page_changed',
+      });
+      expect(
+        f.native.filter((item) => obj(item).action === 'navigate').map((item) => obj(item).url),
+      ).toEqual(urls.slice(0, 2));
+      expect(f.screenshotUrls).toEqual(
+        urls.slice(0, beforeNavigation || change === 'snapshot_redirect' ? 1 : 2),
+      );
+      if (beforeNavigation || change === 'stale_screenshot') {
+        const refused = rows.find(
+          (row) =>
+            row.parentExecutionId === batch.id &&
+            row.definitionId === (beforeNavigation ? 'browser.navigate' : 'browser.image') &&
+            row.status === 'failed',
+        );
+        expect(refused?.result).toMatchObject({
+          content: beforeNavigation
+            ? 'browser_page_observation_changed'
+            : 'desktop_browser_read_stale',
+        });
+      }
+      expect(result.modelImages).toHaveLength(1);
+      const delivered = f.model.requests[1]!.messages.find(
+        (row) => row.toolCallId === batch.callId,
+      );
+      expect(delivered?.images?.map((image) => image.data)).toEqual(observationPngs.slice(0, 1));
+    } finally {
+      await f.close();
+    }
+  });
+
+for (const scenario of [
+  {
+    name: 'eight text pages',
+    modes: Array.from({ length: 8 }, () => 'snapshot'),
+  },
+  {
+    name: 'eight pages with four screenshots',
+    modes: ['snapshot', 'both', 'snapshot', 'screenshot', 'snapshot', 'both', 'snapshot', 'both'],
+  },
+  {
+    name: 'nine text pages',
+    modes: Array.from({ length: 9 }, () => 'snapshot'),
+    error: 'invalid_tool_arguments',
+  },
+  {
+    name: 'five mixed screenshots',
+    modes: ['snapshot', 'both', 'screenshot', 'snapshot', 'both', 'snapshot', 'both', 'screenshot'],
+    error: 'The batch was rejected before navigation',
+  },
+]) {
+  test(`structured page observation limits: ${scenario.name}`, async () => {
+    const items = scenario.modes.map((observe, index) => ({
+      url: `https://example.test/record-${index + 1}`,
+      observe,
+    }));
+    const f = await fixture([open], {
+      sharedPage: true,
+      observationCodeOnly: true,
+      callNames: ['browser_observe_pages'],
+      callInputs: [{ items }],
+    });
+    try {
+      const rows = await f.store.listExecutions('session');
+      const batch = rows.find((row) => row.definitionId === 'browser.structured.observe_pages')!;
+      const result = batch.result as unknown as ToolResult;
+      if (scenario.error) {
+        expect(batch.status).toBe('failed');
+        expect(result.content).toContain(scenario.error);
+        expect(rows.filter((row) => row.parentExecutionId === batch.id)).toEqual([]);
+        expect(rows.some((row) => row.definitionId === 'browser.session')).toBe(false);
+        expect(f.native).toEqual([]);
+        return;
+      }
+      const observation = obj(obj(result.details!).value!);
+      expect(batch.status).toBe('succeeded');
+      expect(observation.status).toBe('completed');
+      expect((observation.items as Json[]).map((value) => obj(value).final_url)).toEqual(
+        items.map(({ url }) => url),
+      );
+      const expectedImages = items.filter(({ observe }) => observe !== 'snapshot');
+      expect(f.screenshotUrls).toEqual(expectedImages.map(({ url }) => url));
+      const delivered = f.model.requests[1]!.messages.find(
+        (row) => row.toolCallId === batch.callId,
+      );
+      expect(delivered?.images?.map((image) => image.data) ?? []).toEqual(
+        observationPngs.slice(0, expectedImages.length),
+      );
+      for (const [index, entry] of (observation.items as Json[]).entries()) {
+        expect(typeof obj(entry).snapshot === 'string').toBe(
+          items[index]!.observe !== 'screenshot',
+        );
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const scenario of ['four-images', 'unexpected-page', 'forbidden-input'] as const) {
+  realTest(
+    `Native observation code batch: ${scenario}`,
+    async () => {
+      const urls = [
+        '/one',
+        '/two',
+        scenario === 'unexpected-page' ? '/sign-in' : '/three',
+        '/four',
+      ].map((path) => `https://example.test${path}`);
+      const startsStructured = scenario !== 'unexpected-page';
+      // The actual isolated executor runs this program. Only the Native page
+      // transport and model decisions are fixtures.
+      const code = `await (async () => {
+      const urls = ${JSON.stringify(urls)};
+      const page = ${
+        startsStructured
+          ? 'browser.page((await browser.pages()).find(candidate => !candidate.bindingRequired && candidate.url === "https://example.test/").id)'
+          : 'await browser.open(urls[0])'
+      };
+      const captured = [];
+      for (const [index, url] of urls.entries()) {
+        if (${startsStructured} || index) await page.navigate(url);
+        const observed = await page.snapshot();
+        if (observed.snapshot.includes("Sign in")) return { captured, stoppedAt: url };
+        if (${scenario === 'forbidden-input'} && index === 2) {
+          try { await browser.call("click", { page: page.id, args: ["e1"] }); } catch {}
+        }
+        await page.screenshot();
+        captured.push(url);
+      }
+      return { captured, stoppedAt: null };
+    })();`;
+      const callNames = startsStructured
+        ? ['browser_navigate', 'browser_execute', 'browser_snapshot']
+        : ['browser_execute', 'browser_snapshot'];
+      const f = await fixture(
+        callNames.map(() => open),
+        {
+          sharedPage: true,
+          observationCodeOnly: true,
+          callNames,
+          callInputs: startsStructured
+            ? [{ url: 'https://example.test/' }, { code }, {}]
+            : [{ code }, {}],
+          realCodes: startsStructured ? ['', code, ''] : [code, ''],
+        },
+      );
+      try {
+        const deadline = Date.now() + 8000;
+        while (f.runtime.getLifecycleState().busy && Date.now() < deadline) await Bun.sleep(10);
+        const rows = await f.store.listExecutions('session');
+        const batch = rows.find((row) => row.definitionId === 'browser.execute')!;
+        const work = await f.store.getCommand('work');
+        const run = await f.store.getRun((work!.receipt as { runId: string }).runId);
+        expect({ status: run?.status, reason: run?.reason }).toMatchObject({ status: 'completed' });
+        expect(rows.map((row) => row.definitionId)).toContain('browser.execute');
+        const result = batch.result as unknown as ToolResult;
+        const images = rows.filter(
+          (row) => row.parentExecutionId === batch.id && row.definitionId === 'browser.image',
+        );
+        const expected = scenario === 'four-images' ? urls : urls.slice(0, 2);
+        expect(f.screenshotUrls).toEqual(expected);
+        expect(images.map(({ status }) => status)).toEqual(expected.map(() => 'succeeded'));
+        expect(f.executorCalls).toEqual([code]);
+        expect(rows.filter((row) => row.definitionId === 'browser.session')).toHaveLength(1);
+        expect(f.nativePages.every((id) => id === f.mainIdentity.pageId)).toBe(true);
+        expect(f.mainPage.clicks).toBe(0);
+        expect(
+          f.native
+            .filter((operation) => obj(operation).action === 'navigate')
+            .map((operation) => obj(operation).url),
+        ).toEqual([
+          ...(startsStructured ? ['https://example.test/'] : []),
+          ...urls.slice(0, scenario === 'four-images' ? 4 : 3),
+        ]);
+        const observed = rows.find((row) => row.definitionId === 'browser.structured.snapshot')!;
+        expect(observed.status).toBe('succeeded');
+        expect(JSON.parse((observed.result as { content: string }).content).url).toBe(
+          urls[scenario === 'four-images' ? 3 : 2],
+        );
+        const delivered = f.model.requests[startsStructured ? 2 : 1]!.messages.find(
+          (message) => message.toolCallId === batch.callId,
+        )!;
+        if (scenario === 'forbidden-input') {
+          expect(batch.status).toBe('failed');
+          expect(delivered.content).toContain('Use the structured tools for page input');
+          expect(result.artifactRefs).toHaveLength(2);
+          expect(result.modelImages).toBeUndefined();
+        } else {
+          expect(batch.status).toBe('succeeded');
+          expect(obj(result.details!).value).toEqual({
+            captured: expected,
+            stoppedAt: scenario === 'unexpected-page' ? urls[2]! : null,
+          });
+          expect(result.modelImages).toHaveLength(expected.length);
+          expect(delivered.images).toEqual(
+            observationPngs
+              .slice(0, expected.length)
+              .map((data) => ({ mediaType: 'image/png', data })),
+          );
+        }
+      } finally {
+        await f.close();
+      }
+    },
+    15000,
+  );
+}
+
 const realOpen =
   'var page = await browser.open("https://example.test/"); var retained = 19; var observation = await page.snapshot(); var previousRef = observation.elements[0].ref;';
 
@@ -2986,9 +3433,13 @@ realTest(
   15000,
 );
 
-for (const method of ['snapshot', 'open'] as const)
+for (const [method, observationCodeOnly] of [
+  ['snapshot', false],
+  ['open', false],
+  ['open', true],
+] as const)
   realTest(
-    `same-URL released candidates reject ${method} before any new open dispatch`,
+    `same-URL released candidates reject ${method} before any new open dispatch (observation mode=${observationCodeOnly})`,
     async () => {
       const codes = [
         realOpen,
@@ -3002,6 +3453,7 @@ for (const method of ['snapshot', 'open'] as const)
         {
           realCodes: codes,
           sharedPage: true,
+          observationCodeOnly,
           duplicateReleasedCandidate: true,
           followupFrom: 1,
           processConcurrency: 2,

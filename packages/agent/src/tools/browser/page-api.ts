@@ -1,6 +1,6 @@
 import type { Json, ToolDefinition } from '../../extensions';
 import { AgentError } from '../../storage/types';
-import type { BrowserController, BrowserControlOperation } from './types';
+import type { BrowserController, BrowserControlOperation, BrowserObservationPage } from './types';
 
 const text = (maxLength: number) => ({ type: 'string', minLength: 1, maxLength });
 const identity = { ...text(128), pattern: '^[A-Za-z0-9_.-]+$' };
@@ -14,6 +14,23 @@ const object = (properties: Record<string, Json>, required = Object.keys(propert
 });
 export const browserPressKeyPattern =
   '^(?:(?:Control|Meta|Alt|Shift)\\+){0,3}(?:Enter|Tab|Escape|Backspace|Delete|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End|PageUp|PageDown|Space|[a-zA-Z0-9])$';
+export const browserBatchImageLimit = 4;
+
+export function sameObservationPage(before: BrowserObservationPage, after: BrowserObservationPage) {
+  return before.navigation === after.navigation && before.url === after.url;
+}
+
+export function browserUrl(value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new AgentError('browser_url_invalid');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
+    throw new AgentError('browser_url_denied');
+  return parsed.href;
+}
 
 /** Fixed agent-browser 0.39.4 actions.rs: press/key, hover/selector,
  * select/selector+values, wait/text+timeout, and back/forward/reload.

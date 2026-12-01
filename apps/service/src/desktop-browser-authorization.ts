@@ -3,6 +3,7 @@ import type { AgentRuntime } from '@kite-ai/agent';
 import {
   type BrowserOpenIntent,
   type BrowserSharedPageIdentity,
+  BrowserTransportError,
   browserExtensionId,
   browserModelIntentKey,
   isBrowserOrchestrator,
@@ -209,6 +210,17 @@ const result = (code: string, unknown = false, cause?: string): ToolResult => ({
       : code,
   details: { code, ...(cause ? { cause } : {}) },
 });
+function retainedGrantRefusal(error: Error, saved: Saved, cleared: boolean): ToolResult {
+  const refusal = result(error.message);
+  return cleared &&
+    saved.requireExisting &&
+    saved.existingPage &&
+    error instanceof BrowserTransportError &&
+    !error.dispatched &&
+    error.message === 'browser_page_existing_mismatch'
+    ? { ...refusal, details: { code: error.message, retainedPageGrantCleared: true } }
+    : refusal;
+}
 function parseProposal(value: unknown, saved: Saved): Proposal {
   if (
     !object(value) ||
@@ -1107,7 +1119,7 @@ export function createDesktopBrowserAuthorization(options: {
             await settleWork(context, saved);
             if (error.message === 'browser_page_existing_missing' && saved.existingPage)
               options.invalidateMissingReleasedPage?.(saved.sessionId, saved.existingPage);
-            return result(error.message);
+            return retainedGrantRefusal(error, saved, true);
           }
           // A lost response never creates a fresh consent intent or repeats a mutating POST.
           proposal = await inspect();
@@ -1156,8 +1168,12 @@ export function createDesktopBrowserAuthorization(options: {
       } catch (error) {
         if (error instanceof Error && commitFailures.has(error.message)) {
           const cause = error.message;
+          let cleared = false;
           try {
-            await cancel(saved.requestId);
+            const receipt = await cancel(saved.requestId);
+            cleared =
+              receipt.consumed === false &&
+              (receipt.state === 'cancelled' || receipt.state === 'expired');
           } catch {
             saved.state = 'unknown';
             saved.failure = 'browser_page_grant_cancel_unconfirmed';
@@ -1172,7 +1188,7 @@ export function createDesktopBrowserAuthorization(options: {
           await settleWork(context, saved);
           if (cause === 'browser_page_existing_missing' && saved.existingPage)
             options.invalidateMissingReleasedPage?.(saved.sessionId, saved.existingPage);
-          return result(cause);
+          return retainedGrantRefusal(error, saved, cleared);
         }
         proposal = await inspect();
       }
