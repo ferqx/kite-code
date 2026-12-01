@@ -157,7 +157,8 @@ export class NativeGitThread {
           error: error instanceof Error ? error.message : String(error),
         });
     } finally {
-      this.rootReads.delete(id);
+      // A restarted worker can reuse a request ID before this read settles.
+      if (this.rootReads.get(id) === abort) this.rootReads.delete(id);
     }
   }
 
