@@ -1190,9 +1190,7 @@ body {
   .composer button {
     --button-radius: 9999px;
   }
-  :is(.composer, .plan-review-composer):focus-within:where(
-      :root:not([data-input-modality="pointer"]) *
-    ) {
+  .plan-review-composer:focus-within:where(:root:not([data-input-modality="pointer"]) *) {
     border-color: var(--composer-focus-border-color);
     box-shadow:
       0 1px 2px var(--composer-shadow-color),
@@ -6857,6 +6855,9 @@ body {
   background: var(--background);
   font-size: 12px;
   line-height: 16px;
+}
+.kite-client .composer-attachments > .composer-attachment:focus-within {
+  box-shadow: none;
 }
 .kite-client .composer-attachment-preview {
   display: flex;

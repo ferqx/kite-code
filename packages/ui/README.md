@@ -153,6 +153,8 @@ Composer 在原停止按钮内使用 Hugeicons `StopIcon` 的实心方块，填�
 
 附件移除按钮由[共享样式](src/desktop/style.css)单独设为常显的 24px 深色圆底、白色图标、浅色描边和阴影，不依赖缩略图颜色或主题背景；悬停／按下保留实色底，键盘聚焦使用明暗双层提示，普通文件和图片共用。
 
+输入区附件列表取消 Attachment 容器的 `:focus-within` 外圈高亮。移除与图片预览按钮各自显示 `:focus-visible` 提示，可用[独立附件窗口](../../apps/desktop/test/input-attachments-browser-runner.fixture.ts)核对。
+
 用户消息由 [Conversation](src/desktop/Conversation.tsx) 分为宿主 `renderMessageAttachments` 附件插槽和 `.user-message-body` 正文气泡，时间／复制继续属于同一原消息；空正文不保留气泡。普通用户的Markdown正文由`PromptMarkdown`默认限制在约360px气泡内，短窗口按半个视口收敛；超出时在裁切上限内按文字实际排版保留完整行，气泡底部单独显示“展开”，展开后可在底部收起。只裁切展示，完整源文、全文复制、附件和发送失败／结果未知提示保留；短消息不显示折叠按钮。CSS先限制高度，再在布局阶段及内容／窗口尺寸变化时判断溢出，避免先显示全文后收起；活动页才保留观察，暂停时按钮不可用。手动选择沿同一消息节点保留，历史接管和缓存返回不重置，冷重开默认收起。键盘聚焦裁切区内的链接或代码操作时展开并定位，收起后保持按钮可见。`SessionPage` 透传附件插槽，Agent 内容和工具不消费它。[MessageAttachments](src/desktop/MessageAttachments.tsx) 使用 [shadcn AttachmentGroup](src/desktop/components/ui/attachment.tsx) 的横向滚动、吸附与边缘渐隐，按实际宽度决定附件总数和前后按钮，读取或缓存资格不由滚动控件授予。尺寸／数量变化重新测量，滚动只更新端点按钮；隐藏缓存暂停观察，恢复重新测量。导航文字不进入聊天全选。[AttachmentFileCard](src/desktop/AttachmentFileCard.tsx) 与 Native 图片共用 Attachment／Media／Title，保留当前148px卡宽、80px预览、8px间隔与消息卡片12px圆角；shadcn 源码仅调整本地导入，使用已有 Radix Slot、Button 和样式工具，不增加依赖。输入区沿原移除与选择流程。
 
 [Conversation](src/desktop/Conversation.tsx)将宿主确认的 `model_connection` 系统消息与工具放在所属 Turn 的处理过程中，共用 Trace 行组件及原折叠、阅读位置；连接等待期间由过程行表达实际重连活动。连接事实、次数及因果位置归 [Desktop owner](../../apps/desktop/README.md#普通客户端与测试诊断)，UI 不推断网络状态。[ModelConnection](src/desktop/ModelConnection.tsx)仅在宿主确认重连耗尽并提供可读原因时显示详情折叠按钮；正常重连、成功及取消保持普通过程行，详情随原阅读状态保留。供应商诊断按纯文本显示在原重连行的详情。TUI 在同一轮次呈现已耗尽重连的最后一次供应商诊断，已收到的部分回复继续可读。非重连的会话执行异常（包括启动、上下文及底层逻辑异常）由[TurnFailure](src/desktop/TurnFailure.tsx)在普通客户端统一使用公共[Alert](src/desktop/components/ui/alert.tsx)，只显示详细原因／建议，不显示可见标题；采用中性圆形信息图标、16px圆角、细边框及灰色说明，图标20px，内边距16px。无障碍名称仍保留准确异常摘要，不渲染聊天message或伪造Tool行；未知原因明确说明现有记录无法核实，技术详情继续受原构建诊断门禁控制；[诊断回归](test/desktop-diagnostics.test.tsx)核开发与生产均无折叠按钮或内部错误码。
@@ -380,7 +382,7 @@ Conversation 的 `systemKind:agent_result` 只消费宿主已确认实际触发�
 
 共享[桌面样式](src/desktop/style.css)的主体背景由 `--page-background` 跟随 `--background`：深色为炭黑 `#191919`，亮色为浅灰 `#fafafa`；输入框使用独立的 `--composer-background`，深色为 `#202020`、亮色为 `#fff`，与阅读区保留轻微明度层次；卡片和浮层继续使用 `--card` 的深色 `#242424`／亮色 `#fff`。会话标题、阅读区、设置内容与右侧详情沿同一主体变量，会话与右侧栏的标题栏共用 `--border` 绘制 1px 下边线，使用内阴影避免增加布局高度，使两侧下边线对齐；文字、交互叠层和侧栏实色回退值保持。原生透明侧栏与窗口底色由 [Desktop owner](../../apps/desktop/README.md#原主题与窗口背景联动)负责。
 
-输入框的1px描边使用 `--composer-border-color`，亮色为黑色10%、深色为白色5%；键盘焦点边色使用 `--composer-focus-border-color`，亮色为黑色14%、深色为白色12%。投影色由 `--composer-shadow-color` 管理，亮色为黑色4%、深色为黑色24%；焦点外圈由 `--composer-focus-ring-color` 管理，亮色为黑色4%、深色为白色4%。常态投影保持 `0 1px 2px`，键盘聚焦时额外绘制 `3px` 淡外圈，继续遵循原输入方式判定。
+提示词输入框聚焦前后均使用 `--composer-border-color` 绘制 1px 描边，以 `0 1px 2px` 和 `--composer-shadow-color` 绘制投影。文字光标指示编辑位置，工具栏按钮各自显示键盘焦点。方案审核卡片继续沿原输入方式判定，以 `--composer-focus-border-color` 和 `--composer-focus-ring-color` 绘制键盘焦点边框和 3px 外圈。
 
 [Sidebar](src/desktop/Sidebar.tsx) 的会话悬浮提示只显示完整名称与 `updatedAt` 的本地化时间；缺失或非法时间只保留名称。状态仍供列表标记与 `aria-description` 使用，不重复写入悬浮内容。
 
