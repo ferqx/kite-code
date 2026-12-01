@@ -507,7 +507,8 @@ function SessionPageContent({
     task?: ScheduledTaskSummary;
   }>();
   const [sessionViewElement, setSessionViewElement] = useState<HTMLDivElement | null>(null);
-  const hasSummary = !!props.environmentInformation;
+  const environmentInformation = props.outputLibraryPage ? undefined : props.environmentInformation;
+  const hasSummary = !!environmentInformation;
   const welcoming = !!(
     props.newConversation &&
     props.composer &&
@@ -1660,7 +1661,7 @@ function SessionPageContent({
     props.composer?.promptHidden ||
     (props.interaction && props.interactionHidesPrompt !== false)
   );
-  const alignSummaryToComposer = !!props.environmentInformation && hasComposer && !promptHidden;
+  const alignSummaryToComposer = hasSummary && hasComposer && !promptHidden;
   const headerSessionLabel = sessionHeaderLabel(props.sessionLabel);
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const headerInWindow = sessionHeaderHost !== undefined;
@@ -1789,7 +1790,7 @@ function SessionPageContent({
         </div>
       </div>
       {props.headerActions}
-      {props.environmentInformation && (
+      {hasSummary && (
         <Button
           ref={environmentToggle}
           className="ghost environment-information-toggle"
@@ -2145,8 +2146,8 @@ function SessionPageContent({
                       </div>
                     </div>
                   </main>
-                  {typeof props.environmentInformation === 'function'
-                    ? props.environmentInformation(
+                  {typeof environmentInformation === 'function'
+                    ? environmentInformation(
                         changesAvailable &&
                           !props.covered &&
                           !props.loading &&
@@ -2163,7 +2164,7 @@ function SessionPageContent({
                           />
                         ) : undefined,
                       )
-                    : props.environmentInformation}
+                    : environmentInformation}
                 </div>
               </ResizablePanel>
               {rightSidebarFormOpen ? (

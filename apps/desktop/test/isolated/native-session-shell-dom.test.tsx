@@ -1578,8 +1578,8 @@ test('Plugins is a main view and back returns to the retained session draft with
   }
 });
 
-test('library preview stays beside the catalogue and a late source selection cannot reopen a closed file', async () => {
-  const f = fixture({ active: false });
+test('library preview owns the right side throughout source selection and ignores a late response after closing', async () => {
+  const f = fixture({ active: false }, false, undefined, true);
   const file = {
     storeId: 'store',
     sessionId: 'b',
@@ -1597,6 +1597,19 @@ test('library preview stays beside the catalogue and a late source selection can
   const reads: NativeRequest[] = [];
   const actions: NativeRequest[] = [];
   let confirmRemoval = false;
+  const summarySelector =
+    '[aria-controls="session-environment-information"], #session-environment-information';
+  let summaryAppearances = 0;
+  const observer = new f.host.ownerDocument.defaultView!.MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        const element = node as Element;
+        if (element.matches(summarySelector) || element.querySelector(summarySelector))
+          summaryAppearances++;
+      }
+    }
+  });
   f.bridge.request = async (request) => {
     if (request.method === 'outputs.library')
       return { kind: 'outputs.library', page: { storeId: 'store', items: [file] } };
@@ -1616,12 +1629,17 @@ test('library preview stays beside the catalogue and a late source selection can
   };
   try {
     await f.render();
+    const titlebar = '.native-window-session .session-header';
+    expect(!!f.query(`${titlebar} [aria-controls="session-environment-information"]`)).toBe(true);
     await act(async () =>
       [...f.host.querySelectorAll('button')]
         .find((button) => button.textContent === '资料空间')!
         .click(),
     );
     await f.until(() => !!f.query('.output-library-file'));
+    expect(f.query(`${titlebar} .breadcrumb strong`).textContent).toBe('资料空间');
+    expect(!!f.query(summarySelector)).toBe(false);
+    observer.observe(f.host, { childList: true, subtree: true });
     expect(f.query('ul[aria-label="产出文件"] > li .output-library-file')).toBe(
       f.query('.output-library-file'),
     );
@@ -1657,6 +1675,8 @@ test('library preview stays beside the catalogue and a late source selection can
     await act(async () => f.query<HTMLButtonElement>('.output-library-file').click());
     await f.until(() => f.pending('selection') === 1);
     expect(f.query('aside[aria-label="资料预览"] h2').textContent).toBe('report.txt');
+    expect(f.query(`${titlebar} .breadcrumb strong`).textContent).toBe('资料空间');
+    expect(!!f.query(summarySelector)).toBe(false);
     expect(reads).toEqual([]);
     await act(async () =>
       f.query<HTMLButtonElement>('aside[aria-label="资料预览"] button[aria-label="关闭"]').click(),
@@ -1677,16 +1697,19 @@ test('library preview stays beside the catalogue and a late source selection can
     ]);
     expect(f.query('.breadcrumb strong').textContent).toBe('资料空间');
     expect(f.query('.output-library-file').getAttribute('aria-current')).toBe('true');
+    expect(!!f.query(summarySelector)).toBe(false);
     confirmRemoval = true;
     const [, remove] = await openActions();
     await act(async () => remove!.click());
     await f.until(() => !f.query('.output-library-file'));
     expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
+    expect(summaryAppearances).toBe(0);
     expect(actions.slice(1)).toEqual([
       { method: 'outputs.library.remove', generation: 1, target },
       { method: 'outputs.library.remove', generation: 1, target },
     ]);
   } finally {
+    observer.disconnect();
     await f.close();
   }
 });
