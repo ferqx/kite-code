@@ -660,30 +660,39 @@ for (const protocol of ['chat-completions', 'responses'] as const) {
   });
 
   test.each([
-    400, 401, 403, 404, 408, 409, 422, 429, 500, 503,
-  ])(`${protocol} only authentication and permission HTTP refusals stop reconnection: %i`, async (status) => {
+    400, 401, 402, 403, 404, 408, 409, 422, 429, 500, 503,
+  ])(`${protocol} stops reconnecting for explicit access or payment failures: %i`, async (status) => {
     let attempts = 0;
     const model = createCompatibleModelBinding({
       baseURL: 'http://127.0.0.1:1/v1',
       modelId: 'fixture',
       protocol,
+      apiKey: 'fixture-secret',
       fetch: Object.assign(
         async () => {
           attempts++;
-          return Response.json({ error: { message: 'fixture-secret' } }, { status });
+          return Response.json(
+            { error: { message: 'HTTP 402 mentioned in private fixture-secret' } },
+            { status },
+          );
         },
         { preconnect: fetch.preconnect },
       ),
     });
     const result = await collect(createSdkModelAdapter({ models: new Map([['bound', model]]) }));
     expect(attempts).toBe(1);
-    expect(ModelAttemptError.isInstance(result.error)).toBe(![401, 403].includes(status));
+    expect(ModelAttemptError.isInstance(result.error)).toBe(![401, 402, 403].includes(status));
     expect(result.events.some((event) => ['tool_call', 'finish'].includes(event.type))).toBe(false);
     expect(String(result.error)).not.toContain('fixture-secret');
     expect(JSON.stringify(result.error)).not.toContain('fixture-secret');
-    if (![401, 403, 408, 429].includes(status) && status < 500)
+    if (![401, 402, 403, 408, 429].includes(status) && status < 500)
       expect(result.error).toMatchObject({ reason: 'provider_unavailable', detail: undefined });
     if (status === 401) expect(result.error).toMatchObject({ code: 'model_authentication_failed' });
+    if (status === 402) {
+      expect(result.error).toMatchObject({ code: 'model_payment_required' });
+      expect(result.error).not.toHaveProperty('providerMessage');
+      expect((result.error as Error).cause).toBeUndefined();
+    }
     if (status === 403) expect(result.error).toMatchObject({ code: 'model_permission_denied' });
   });
 }

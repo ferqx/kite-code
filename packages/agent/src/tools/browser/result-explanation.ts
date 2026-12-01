@@ -31,6 +31,8 @@ const explanations: Readonly<Record<string, string>> = {
     'The image reference is no longer valid for the current page observation. Obtain a fresh authorized observation before using coordinates.',
   browser_image_unavailable:
     'The browser did not return a usable image. Do not infer page contents from a missing image.',
+  browser_capture_failed:
+    'The browser did not return a usable screenshot for the selected page. If the original page is still available, obtain a fresh snapshot to inspect its text and controls. Earlier actions keep their recorded outcomes.',
   browser_control_is_human:
     'The page is under user control. Automation cannot continue on its old control state.',
   browser_executor_closed:
@@ -75,6 +77,10 @@ const explanations: Readonly<Record<string, string>> = {
     'Multiple existing pages match this address. A unique intended page could not be identified, so this attempt did not bind, create or navigate a page.',
   browser_page_stale:
     'The page handle is no longer valid for this task or control generation. The page may have changed, closed or lost its control connection.',
+  browser_page_selection_required:
+    'No page is selected in the current task. Select the intended page before reading or capturing it.',
+  browser_tab_stale:
+    'That tab ID does not match the currently available tabs. Obtain the current list and select the intended tab by its current ID.',
   browser_stale_element:
     'The element reference is no longer valid for the current page observation. The page or its control generation changed; the old reference cannot be used.',
   browser_page_lease_stale:
@@ -177,6 +183,10 @@ const record = (value: Json | undefined): Record<string, Json> | undefined =>
 const known = (value: Json | undefined): string | undefined =>
   typeof value === 'string' && Object.hasOwn(explanations, value) ? value : undefined;
 const structuredExplanations: Readonly<Record<string, string>> = {
+  browser_page_selection_required:
+    'No page is selected in the current task. If browser_tabs is available, list the tabs and select the intended tab by its current tab_id before reading or capturing it. Otherwise report that the tab cannot be selected.',
+  browser_tab_stale:
+    'That tab ID does not match the currently available tabs. If browser_tabs is available, list the tabs again and select the intended tab by its current tab_id. Otherwise report that the tab cannot be verified.',
   browser_page_binding_required:
     'If browser_tabs is available, select this exact retained tab and obtain its current snapshot before sending input. Otherwise report that the tab cannot be selected.',
   browser_page_recovery_required:

@@ -16,6 +16,8 @@ Kite Code 是 provider-neutral 系统。当前默认 Service 的手动模型来�
 
 当前 SDK 适配器在 transport 边界将 namespaced Tool ID 转为符合 compatible 函数名语法的无碰撞名称，并用同一请求映射还原返回调用。Core ID、权限和持久历史不重命名，实际转换版本与严格端点证据归[AI owner](../../packages/ai/README.md)；下文旧 Model Surface 的序列化身份不因当前 SDK 编码变化而改写。
 
+提供商明确返回 HTTP 402 时，SDK 交付固定计费失败原因。业务模型直接结算原失败，自动审核只结算本次未派发调用。判定只取真实 HTTP 状态，公开反馈只含固定分类。传输暂态失败继续按原条件判断重连。[AI owner](../../packages/ai/README.md)
+
 桌面服务商预设只填充普通连接字段，不是新的 Provider family、计费凭据来源或目录准入。需要随会话发送的 OpenCode Go 标识由 [Service 的准确地址绑定](../../apps/service/README.md)派生，不接受客户端自定义请求头，不随重定向离开订阅地址。桌面套餐选择、旧 OpenCode Go 路由及发布 smoke 的资格各自核对，取舍见[预设与套餐 Note](../../.agents/notes/implemented/architecture/2026-11-13-provider-presets-and-plan-routes.md)。
 
 当前默认 Service 以同 Session 首个实际 Run 的封存模型协议约束后续根运行，Responses 与 Chat Completions 不在一个会话内互换；同协议模型、连接与下一轮 effort 仍可调整。校验在凭据／模型绑定前独立执行，Native 只过滤另一协议候选，不能以客户端缓存授权跨协议。原有界 View 保留真正最早 Run，冷重建和恢复不以最新记录或当前默认替代；无 Run 的准备拒绝不提前绑定。准确决定与测试入口见[会话协议 Note](../../.agents/notes/implemented/architecture/2026-10-24-session-model-protocol.md)。

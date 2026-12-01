@@ -1187,6 +1187,57 @@ test('five failed reconnections keep the original process row and expire its err
   }
 });
 
+test('a payment failure appears once in the original running Turn without a reconnect row', async () => {
+  const f = fixture();
+  const messages = [message('payment-input', 'user', '1', '继续原任务')];
+  const failed: NativeRunFact = { ...run(), status: 'failed', reason: 'model_payment_required' };
+  const userMessage = () => f.host.querySelector('[data-message-id="payment-input"]');
+  const notice = () => f.host.querySelectorAll('.turn-failure');
+  const draw = (fact: NativeRunFact, clientStartedAt = 1000) =>
+    f.root.render(
+      <Conversation
+        {...desktopTranscript({
+          messages,
+          runs: [fact],
+          tools: [],
+          storeId: 'store',
+          sessionId: 's',
+          clientStartedAt,
+        })}
+        selected
+        connected
+        loading={false}
+        saveReading={() => {}}
+      />,
+    );
+  try {
+    await act(async () => draw({ ...run(), status: 'running', isActive: true, finishedAt: null }));
+    const original = userMessage();
+    expect(original).not.toBeNull();
+    expect(notice()).toHaveLength(0);
+    await act(async () => draw(failed));
+    expect(userMessage()).toBe(original);
+    expect(notice()).toHaveLength(1);
+    expect(notice()[0]?.getAttribute('aria-label')).toBe('模型服务需要处理计费');
+    expect(notice()[0]?.textContent).toContain('HTTP 402');
+    expect(f.host.querySelector('.model-connection')).toBeNull();
+    expect(f.host.querySelector('.is-running')).toBeNull();
+
+    await act(async () => f.root.render(null));
+    await act(async () => draw(failed));
+    expect(notice()).toHaveLength(1);
+    expect(notice()[0]?.textContent).toContain('HTTP 402');
+    await act(async () => f.root.render(null));
+    await act(async () => draw(failed, 3001));
+    expect(userMessage()).not.toBeNull();
+    expect(notice()).toHaveLength(0);
+    expect(f.host.querySelector('.model-connection')).toBeNull();
+    expect(f.host.querySelector('.is-running')).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test('private provider diagnostics survive the lightweight session state and appear once in the original Turn', async () => {
   const { removeTemporaryDirectory, temporaryDirectory } = await import(
     '../../../../tests/fixtures/test-filesystem'

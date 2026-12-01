@@ -42,7 +42,7 @@ SDK 的 `kite.sdk.messages` 转换版本在 Chat Completions 为5、Responses �
 
 2026-10-16 在 Windows x64／Bun 1.4.2 的本次修复工作树，经用户明确授权向 DeepSeek 官方 deepseek-v4-flash 发送两次对照，均仅“你好”及原失败请求中的八个工具定义，不含原系统／项目上下文或 reasoning_effort。两份实际请求只有函数名不同：六个旧名称不合语法时返回400／invalid_request_error，转换后返回200且完整流结束；不执行工具，不改用户配置。该有限实测确认工具名缺陷和修复效果，不证明真实文件工具执行、其他模型或全部 Provider 兼容性；详细计数和证据限制见上述决定。
 
-[ModelAttemptError](src/model-attempt.ts)对模型请求及传输失败默认提供重连资格，不再依赖已知系统错误码或 SDK 的 `isRetryable` 白名单；明确 HTTP 401／403 认证或权限拒绝立即失败；真实 HTTP 413 单独成为非普通重连类型 `ModelRequestLimitError`（固定 kind/status，无原错误正文、URL、headers 或 cause），交给宿主决定有界请求重规划，不重复发送同一超限请求。不从错误文字推断 413，429、5xx 与普通断连仍走原重连合同。不从远端正文、错误文字或缺失状态猜权限拒绝。请求前的本地历史校验、取消和响应完整性校验保持各自边界。可选`detail`仍只接受固定枚举，从真实HTTP状态或有界cause链的已知系统code提取超时、拒绝连接、域名解析、传输中断、频率受限及服务不可用；新增覆盖网络断开／不可达及Bun连接别名，可信绑定的远端错误信封和明确的纯文本 HTTP 响应可以提供单行 `providerMessage`，用于原会话诊断，最长 512 个 UTF-16 单位。适配器过滤已知凭据、链接、控制字符和可识别的请求回显，仅提取可展示字段。原 HTTP 错误信封、异常对象与连接元数据留在适配器边界。重连资格与超限判断继续使用结构化信号。SDK 每次仍是零内部重试；[Agent](../agent/README.md)在真实原 Execution 已失败、关闭及来源资格保持时决定下一尝试，同串故障最多重连5次，记录新的执行与实际前驱。部分工具调用不派发，取消、未知结果及无法证明关闭的尝试不成为自动重试边界。Provider 的 `length` 原样交付 Core，由 Core 区分纯文本续接、截断工具批次和不可发布的截断摘要；AI 包不自行续轮。用户确认的默认策略与取舍见[重连决定](../../.agents/notes/implemented/bug-fix/2026-11-05-default-model-reconnection.md)。
+[ModelAttemptError](src/model-attempt.ts)对模型请求及传输失败默认提供重连资格，不再依赖已知系统错误码或 SDK 的 `isRetryable` 白名单；明确 HTTP 401／402／403 分别以认证失败、计费失败或权限拒绝立即结算；真实 HTTP 413 单独成为非普通重连类型 `ModelRequestLimitError`（固定 kind/status，无原错误正文、URL、headers 或 cause），交给宿主决定有界请求重规划，不重复发送同一超限请求。不从错误文字推断 413，429、5xx 与普通断连仍走原重连合同。不从远端正文、错误文字或缺失状态猜权限拒绝。请求前的本地历史校验、取消和响应完整性校验保持各自边界。可选`detail`仍只接受固定枚举，从真实HTTP状态或有界cause链的已知系统code提取超时、拒绝连接、域名解析、传输中断、频率受限及服务不可用；新增覆盖网络断开／不可达及Bun连接别名，可信绑定的远端错误信封和明确的纯文本 HTTP 响应可以提供单行 `providerMessage`，用于原会话诊断，最长 512 个 UTF-16 单位。适配器过滤已知凭据、链接、控制字符和可识别的请求回显，仅提取可展示字段。原 HTTP 错误信封、异常对象与连接元数据留在适配器边界。重连资格与超限判断继续使用结构化信号。SDK 每次仍是零内部重试；[Agent](../agent/README.md)在真实原 Execution 已失败、关闭及来源资格保持时决定下一尝试，同串故障最多重连5次，记录新的执行与实际前驱。部分工具调用不派发，取消、未知结果及无法证明关闭的尝试不成为自动重试边界。Provider 的 `length` 原样交付 Core，由 Core 区分纯文本续接、截断工具批次和不可发布的截断摘要；AI 包不自行续轮。用户确认的默认策略与取舍见[重连决定](../../.agents/notes/implemented/bug-fix/2026-11-05-default-model-reconnection.md)。
 
 HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供应商原生搜索且携带结构化 `context_length_exceeded` 时抛出 `ModelContextOverflowError`。已经开始输出的流继续按原失败边界结算。Core 将明确的 token 超限与普通重连分别记录，并对同一决策进行一次通过预检的缩短恢复。 [明确超限回归](../../apps/service/test/isolated/agent-context-window.test.ts)
 
@@ -55,7 +55,7 @@ HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供�
 
 `ModelAdapter.describeRequest` 是可选同步纯描述端口，只返回实际绑定的非秘密 Adapter、Provider family/model、请求 settings 和转换版本；不进行 I/O，也不引入 Agent 类型。SDK Adapter 使用冻结的实际 presets，记录单次请求的 `maxRetries:0`、`maxSteps:1` 和消息转换设置。只有 `createCompatibleModelBinding` 真实构建的模型提供已知 Provider family/model；任意外部 SDK 对象或不透明 Adapter 明确不可用，不猜对象属性或以当前配置补齐历史。不记录 endpoint、凭据、header、credentialRef 或宿主路径。[纯描述与真实 SDK 请求测试](test/request-snapshot.test.ts)用注入的本地传输核对设置一致、零描述请求和 caller 修改不影响绑定。
 
-推理强度的 `reasoningEffortLevels` 为 `low/medium/high/xhigh/max/ultar` 六档；完整 `reasoningEfforts` 另保留 none/minimal，供已有配置、历史与显式 API 请求使用。Ultar/ultar 是用户明确指定的名称和值，不自动改写为 ultra 或 max。只有本厂构建的兼容模型绑定接受这项 preset；不透明 SDK Model 在任何 I/O 前返回 `model_reasoning_effort_unsupported`。Chat Completions 通过 `providerOptions.openaiCompatible.reasoningEffort` 传为实际 `reasoning_effort`；Responses 通过 `providerOptions.openai.reasoningEffort` 与 `forceReasoning` 传为 `reasoning.effort`，纯描述和原 Execution settings 保存相同冻结值；未配置时不发送该字段。这些值表示适配器的编码范围，不是远端模型发现或支持保证，远端拒绝按实际单次请求失败处理，不切换模型、不去参数重发。普通模型请求收到 HTTP 401 或 403 时分别返回固定的认证失败或访问拒绝原因，且不复制服务端错误正文。
+推理强度的 `reasoningEffortLevels` 为 `low/medium/high/xhigh/max/ultar` 六档；完整 `reasoningEfforts` 另保留 none/minimal，供已有配置、历史与显式 API 请求使用。Ultar/ultar 是用户明确指定的名称和值，不自动改写为 ultra 或 max。只有本厂构建的兼容模型绑定接受这项 preset；不透明 SDK Model 在任何 I/O 前返回 `model_reasoning_effort_unsupported`。Chat Completions 通过 `providerOptions.openaiCompatible.reasoningEffort` 传为实际 `reasoning_effort`；Responses 通过 `providerOptions.openai.reasoningEffort` 与 `forceReasoning` 传为 `reasoning.effort`，纯描述和原 Execution settings 保存相同冻结值；未配置时不发送该字段。这些值表示适配器的编码范围，不是远端模型发现或支持保证，远端拒绝按实际单次请求失败处理，不切换模型、不去参数重发。普通模型请求收到 HTTP 401、402 或 403 时返回对应固定原因，且不复制服务端错误正文。
 
 [SDK 请求](test/sdk.test.ts)逐值核对真实本机 HTTP、绑定后 caller 改值不影响请求、未知值/不透明绑定拒绝；[配套 Service](../../apps/service/test/isolated/configuration.test.ts)核对活动旧 Run 与后续新 Run 的实际 low/high 请求和公开历史 ModelInput。2026-10-02 与 Core metadata/Native-Browser inspector 组合29项、239断言通过；不证明生产 Provider 或设置面板资格。
 
@@ -65,9 +65,9 @@ HTTP 400 或兼容供应商的流内拒绝在尚无模型输出、未使用供�
 
 ## DeepSeek Chat 工具续接
 
-官方 DeepSeek Chat 连接的 `deepseek-flash`、`deepseek-v4-flash`、`deepseek-v4-pro` 会封存已完成助手回复的非空 `reasoning_content`。下一请求带工具时，SDK 将仍在上下文中的原助手回复与原工具调用批次逐一核对，再回传完整字段。此前仅回答问题的助手消息同样适用。无工具请求省略该字段。用户选择的模型和思考参数沿用原配置。[DeepSeek 思考模式协议](https://api-docs.deepseek.com/guides/thinking_mode/#tool-calls)
+官方 DeepSeek Chat 连接的 `deepseek-flash`、`deepseek-v4-flash`、`deepseek-v4-pro` 将新收到的 `reasoning_content` 原样发到普通思考流。已完成回复的非空思考还作为明文续接数据保留。下一请求带工具时，SDK 核对上下文中的原助手回复和原工具调用批次，再回传完整字段。此前仅回答问题的助手消息同样适用。无工具请求省略该字段。[DeepSeek 思考模式协议](https://api-docs.deepseek.com/guides/thinking_mode/#tool-calls)
 
-续接限于精确官方端点、连接、密钥和模型。HKDF 派生的 AES-GCM 密钥在适配器内使用，助手执行标识、可见文本和有序工具调用参与认证。密钥轮换、账户切换、上下文改写或工具配对不完整时，仅使用普通对话历史。私有字段不进入思考显示、检查器或一般 Trace。超过 4 MiB 的私有字段使该次响应失败，不发布工具。历史中没有封存的字段不能从旧记录推算。[真实 SDK 线协议测试](test/deepseek-continuation.test.ts)和[冷启动与检查器测试](../../apps/service/test/isolated/deepseek-continuation.test.ts)使用合成传输。
+续接限于精确官方端点、连接、密钥和模型。适配器用 HKDF 派生 HMAC 密钥，核对原思考正文、助手执行、可见正文和有序工具调用。密钥轮换、账户切换、上下文改写或工具配对不完整时，仅使用普通对话历史。普通输出保存的思考可由获准的会话读取，续接凭据仍由私有通道保存。超过 4 MiB 的续接正文使该次响应失败，已收到的思考前缀沿普通失败记录保存。旧密文仅在原绑定续接时解密，旧消息不回填思考。[真实 SDK 线协议测试](test/deepseek-continuation.test.ts)和[冷启动与检查器测试](../../apps/service/test/isolated/deepseek-continuation.test.ts)使用合成传输。
 
 ## Responses 协议
 

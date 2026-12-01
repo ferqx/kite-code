@@ -107,6 +107,35 @@ for (const code of ['browser_stale_element', 'browser_page_observation_required'
     expect(result.details).toMatchObject({ code });
   });
 
+test('structured browser names the missing selection, stale tab and failed capture without inventing page outcomes', () => {
+  for (const [code, hint] of [
+    ['browser_page_selection_required', 'No page is selected'],
+    ['browser_tab_stale', 'That tab ID does not match'],
+    ['browser_capture_failed', 'did not return a usable screenshot'],
+  ] as const) {
+    const input: ToolResult = {
+      outcome: 'failed',
+      content: code,
+      details: { operations: [{ definitionId: 'browser.snapshot', outcome: 'succeeded' }] },
+    };
+    const before = structuredClone(input);
+    const result = explainBrowserExecutionResult(input, 'structured');
+    expect(result.outcome).toBe('failed');
+    expect(result.content).toContain(hint);
+    expect(result.content).toContain(
+      code === 'browser_capture_failed' ? 'fresh snapshot' : 'browser_tabs',
+    );
+    expect(result.details).toMatchObject({ ...(before.details as object), code });
+    expect(input).toEqual(before);
+    const unknown = explainBrowserExecutionResult(
+      { ...input, outcome: 'outcome_unknown' },
+      'structured',
+    );
+    expect(unknown.outcome).toBe('outcome_unknown');
+    expect(unknown.content).toContain('Do not replay');
+  }
+});
+
 test('reselecting the original tab returns new targets without navigating or switching pages', async () => {
   const state: StructuredBrowserState = {
     prefix: 'test',

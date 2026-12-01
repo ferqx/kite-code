@@ -98,7 +98,7 @@ test('invalid arguments identify public schema constraints without echoing input
     [{ expected_version: 'PRIVATE_ARGUMENT_VALUE' }, 'must be integer'],
     [
       { expected_version: 1, PRIVATE_ARGUMENT_KEY: 'PRIVATE_ARGUMENT_VALUE' },
-      'must NOT have additional properties',
+      'must NOT have additional properties. Allowed fields at this location: expected_version.',
     ],
   ] as const) {
     const call = surface.decode({

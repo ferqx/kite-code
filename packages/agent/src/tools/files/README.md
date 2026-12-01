@@ -58,6 +58,8 @@ Blob 去重不等于所有模型请求零复制：现有完整 ModelInput 封存
 
 ### 当前验证与性能
 
+Desktop 开发版的看图进程使用该 Service 构建代的固定模块解析入口，以便独立 Electron Node 进程加载 Sharp。该入口属于同一组受保护资产，工作区输入仍只提供图片字节。[Electron Node 回归](../../../../../tests/e2e/electron-node-runtime.test.ts)从开发版生成的 Service 入口执行看图并核结果中的 PNG。
+
 2026-11-04，Linux x64／Bun1.4.4，[POSIX 监督器回归](../../../test/isolated/files/image-process-posix.test.ts)在修复前分别复现无 PID 的启动失败误封后续读取、stdin 结束回调之后的未处理 EPIPE，以及大量输出越限后的 close 等待互锁；修复后5项27断言通过。覆盖独立延迟 close 后的排队／后续恢复、真实 Writable 的回调与 error 顺序、真实子进程提前退出时的16MiB输入写入、stdout／stderr 各9MiB越限及随后正常协议往返，并保留 close 证明缺失时的全局拒绝。故障注入不启动或遗留实际故障进程，协议往返使用固定 PNG，不代替 Sharp 解码。首次仅运行该监督器文件时未安装仓库依赖；后续完整验证见下一段。
 
 同日，在 `4f29be4e0fbd8baf49c7fc2b50617f2e16b4b34e` 加本次监督器修复的 Linux x64／Bun1.4.4 隔离目录中，使用 `bun install --frozen-lockfile --ignore-scripts` 安装锁定依赖，根 manifest／lock 字节未变；另以官方 Rust1.97.1 运行 `bun run build:files-native`，并由原构建器生成图片与 PDF 资产。沿[原测试运行器](../../../../../scripts/test-suite.ts)逐文件执行严格图片、POSIX监督器、源码外闭包、退出未知、Service图片和历史预算六文件，保留隔离 HOME、`--no-orphans` 与 Linux 原 `--timeout=30000`，结果18 pass／1 Windows平台skip／0 fail／194断言。外部读取、完整读取响应、原生 Files、PDF、Artifact及取消六个完整文件另33 pass／0 fail／248断言。最初裸 `bun test` 使用默认5秒时，高熵图片例超时并被测试器终止；按仓库原30秒预算重跑完整文件通过，未修改生产30秒处理预算或测试断言。首次失败日志保留，不表述为所有命令一次全绿。根及八 workspace 的 `bun run typecheck`、全仓 `bun run format:check`、边界／workspace／同源 API、测试归属、文档结构／影响和计划证据检查均通过；Biome 原有41 warnings／200 infos保留。workspace检查先因尚未构建的Web资产失败，执行原Web构建后通过，未修改检查器。这里只运行上述受影响整文件，不代表完整默认、TUI或CI作业已通过。

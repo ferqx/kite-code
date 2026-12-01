@@ -301,3 +301,63 @@ console.log(JSON.stringify({ text: text.pages[0].text, pageCount: text.totalPage
     removeTemporaryDirectory(root);
   }
 }, 50000);
+
+test('a desktop development Service generation delivers view_images output from its codec child', async () => {
+  const root = temporaryDirectory('kite-electron-images-');
+  try {
+    const executable = developmentElectronExecutable(repository);
+    const generation = await buildDevelopmentService(repository, root, executable);
+    const preload = join(root, 'services', generation.id, 'workspace-loader.js');
+    const source = join(root, 'sample.png');
+    writeFileSync(
+      source,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+        'base64',
+      ),
+    );
+    const output = await run(
+      executable,
+      [
+        '--input-type=module',
+        '--eval',
+        `
+import { readFile } from 'node:fs/promises';
+import { createViewImagesTool, imageAssets } from '@kite-ai/agent/files';
+const [path, loader] = process.argv.slice(1);
+const tool = createViewImagesTool(async (path) => ({ path, bytes: await readFile(path) }));
+let signature;
+const result = await tool.execute({ path }, {
+  signal: AbortSignal.timeout(15000),
+  artifacts: {
+    async publish({ content, mediaType, key }) {
+      signature = Buffer.from(content).subarray(0, 8).toString('hex');
+      return { id: key, scope: { kind: 'execution', id: 'images' }, mediaType, size: String(content.length) };
+    },
+  },
+});
+console.log(JSON.stringify({ ...result, signature, protectsLoader: imageAssets().dependencies.includes(loader) }));
+`,
+        source,
+        preload,
+      ],
+      {
+        HOME: root,
+        PATH: process.env.PATH ?? '',
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      },
+      preload,
+    );
+    const result = JSON.parse(output);
+    expect(result).toMatchObject({
+      outcome: 'succeeded',
+      signature: '89504e470d0a1a0a',
+      modelImages: [{ id: 'image', mediaType: 'image/png' }],
+      protectsLoader: true,
+    });
+    expect(result.modelImages).toEqual(result.artifactRefs);
+    expect(JSON.parse(result.content)).toMatchObject({ path: source, width: 1, height: 1 });
+  } finally {
+    removeTemporaryDirectory(root);
+  }
+}, 50000);

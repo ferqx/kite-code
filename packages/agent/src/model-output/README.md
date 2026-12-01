@@ -32,4 +32,4 @@ Adapter 可在成功 `finish` 携带中立 `continuation: Json`。Core 不解释
 
 网页搜索的检索来源和正文引用使用独立、带修订的执行级 Artifact，读取时重新核对原命令主体、Session 和 Execution。公开 ModelOutput 仍只返回原有回答投影，私有续轮材料继续按原链处理。每个查询块 64 KiB、整次模型或工具 Execution 1 MiB；块内 UTF-16 范围与原文指纹一起校验。[Web Search 证据](../web-search-evidence.ts) · [跨包流程与验证](../../../../docs/development/flows/web-queries.md)
 
-DeepSeek Chat 的私有续接随已成功的原 Model Execution 封存。即使请求小于 64 KiB，其含密文的历史也进入私有 model-body Artifact。派发时只向匹配原绑定且声明工具的适配器交付密文。公开模型输入、输出、会话和一般轨迹保留可见文本、工具和用量。字段核对与回传见 [AI 协议实现](../../../ai/README.md#deepseek-chat-工具续接)。
+DeepSeek Chat 新产生的思考随原 Model Execution 保存，进入普通输出的 `reasoning`。完整输出的私有续接材料包含明文思考和认证值，含这类续接材料的请求仍进入私有 model-body Artifact。派发时只向匹配原绑定且声明工具的适配器交付续接材料。授权后的公开输出可读普通思考，公开模型输入和第三方轨迹不读取私有续接材料。字段核对与回传见 [AI 协议实现](../../../ai/README.md#deepseek-chat-工具续接)。

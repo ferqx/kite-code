@@ -30,6 +30,8 @@
 
 工具说明、内置 Skill 和结构化错误反馈按模型当前目录指导后继操作。缺少 `browser_tabs` 时，报告受影响的保留标签页选择或显式释放能力。核实未知结果仍限原页面，缺少所需观察能力时保留未知结果。
 
+截图没有可用结果时，模型可在原页面仍可用的情况下用快照核对文本与控件。尚未选择页面和标签 ID 失效各有对应说明，可重新列出标签后选择身份吻合的原页。保留截图和标签原错误码及先前的操作结果。清理未确认时仍须按原操作核实。[回执测试](../../../test/isolated/browser/result-explanation.test.ts)
+
 ## 内部代码环境与历史回执
 
 失败批次保留失败前已有的受限 console output 和原子 Tool 的准确执行身份／状态，模型可以区分已完成动作、失败动作及未执行部分；后续失败不撤销前面的效果。实际 executor 抛错／关闭也通过私有有限错误 carrier 保留原输出，只接受可信 carrier，不复制任意异常 message／cause 或仿造 output。已派发 native 失败保留安全 transport cause，并继续为 `outcome_unknown`，不能据停止代码环境推定网站效果已知。评价错误仍保原 evaluation 类别及反馈，界面与协议版本不变。[执行回归](../../../test/isolated/browser/execute.test.ts)、[executor](../../../test/isolated/browser/executor.test.ts)及[controller](../../../test/isolated/browser/controller.test.ts)核失败前输出进入下一 Model、一次原派发与私有异常负例。

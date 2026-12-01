@@ -24,6 +24,12 @@ for (const entry of [
     beforeDispatch: true,
   },
   { id: 'schema', code: 'invalid_tool_arguments', hint: 'required fields', beforeDispatch: true },
+  {
+    id: 'nested-schema',
+    code: 'invalid_tool_arguments',
+    hint: '#/properties/questions/items/additionalProperties: must NOT have additional properties. Allowed fields at this location: question, options.',
+    beforeDispatch: true,
+  },
   { id: 'adapter-schema', code: 'invalid_tool_arguments', hint: 'declared parameter names' },
   {
     id: 'missing-tool',
@@ -87,7 +93,9 @@ for (const entry of [
               ? '{'
               : entry.id === 'schema'
                 ? '{"number":"wrong"}'
-                : '{"number":1}',
+                : entry.id === 'nested-schema'
+                  ? '{"number":1,"questions":[{"question":"PRIVATE_QUESTION","options":[],"recommended":true}]}'
+                  : '{"number":1}',
         },
         { ...finish, reason: 'tool_calls' },
       ],
@@ -111,7 +119,17 @@ for (const entry of [
               description: 'Owned fixture effect',
               inputSchema: {
                 type: 'object',
-                properties: { number: { type: 'number' } },
+                properties: {
+                  number: { type: 'number' },
+                  questions: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: { question: { type: 'string' }, options: { type: 'array' } },
+                      additionalProperties: false,
+                    },
+                  },
+                },
                 required: ['number'],
                 additionalProperties: false,
               },
@@ -189,6 +207,8 @@ for (const entry of [
       expect(feedback.content).not.toContain('PRIVATE_EXCEPTION_DO_NOT_PUBLISH');
       expect(feedback.content).not.toContain('PRIVATE_DETAIL_DO_NOT_PUBLISH');
       expect(feedback.content).not.toContain('PRIVATE_ADAPTER_SCHEMA_DO_NOT_PUBLISH');
+      expect(feedback.content).not.toContain('PRIVATE_QUESTION');
+      expect(feedback.content).not.toContain('recommended');
       if ('beforeDispatch' in entry) {
         expect(attempts).toBe(0);
         expect(feedback.content).toContain('not executed');

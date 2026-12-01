@@ -21,7 +21,7 @@ import {
   type OwnerRef,
 } from '../storage/types';
 import type { ToolBehaviorBinding } from '../tool-behavior';
-import { approvalModelAttempts } from './authorization-retry';
+import { approvalModelAttempts, authorizationModelFailureCode } from './authorization-retry';
 import { type AuthorizationTimingState, authorizationTimingSnapshot } from './authorization-timing';
 import type { ModelResponse } from './index';
 import { nativeSearchMessages } from './native-web-search';
@@ -323,11 +323,9 @@ export async function runInternalModelCall(options: {
       result: {
         code: timedOut
           ? 'authorization_check_timeout'
-          : error instanceof AgentError
-            ? error.code
-            : ModelAttemptError.isInstance(error)
-              ? error.message
-              : 'model_failed',
+          : ModelAttemptError.isInstance(error)
+            ? error.message
+            : authorizationModelFailureCode(error),
         incomplete: true,
         ...(reviewAttempts.length ? { reviewAttempts: structuredClone(reviewAttempts) } : {}),
         ...(timedOut && options.timing

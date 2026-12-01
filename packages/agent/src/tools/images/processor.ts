@@ -10,7 +10,7 @@ import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../../platform/process/windows-owned-child';
-import { runtimeEnvironment } from '../../platform/runtime';
+import { developmentWorkspaceLoader, runtimeEnvironment } from '../../platform/runtime';
 import { AgentError, type Json } from '../../storage/types';
 import { imageInputBytes, imageOutputBytes, imageTimeoutMs } from './format';
 
@@ -66,6 +66,7 @@ export function imageAssets(): ImageAssets {
     }
   };
   visit(imagePackageManifest('sharp', import.meta.url));
+  if (developmentWorkspaceLoader) dependencies.add(fileURLToPath(developmentWorkspaceLoader));
   return { child, checksum, dependencies: [...dependencies] };
 }
 
@@ -203,7 +204,10 @@ async function execute(
         '--smol',
         asset.child,
       ]
-    : [asset.child];
+    : [
+        ...(developmentWorkspaceLoader ? ['--import', developmentWorkspaceLoader] : []),
+        asset.child,
+      ];
   let owner: {
     stdout: AsyncIterable<Uint8Array>;
     stderr: AsyncIterable<Uint8Array>;

@@ -11,6 +11,7 @@ import {
   verifyAuthorizationBehaviorBinding,
   verifyAuthorizationCheckDispatch,
 } from './authorization-check';
+import { authorizationQuestionAnswers } from './authorization-check-user-evidence';
 import { assertCurrentChildPurpose } from './child-operations';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
 import { verifyInteractionDispatch } from './interaction-operations';
@@ -1172,6 +1173,7 @@ export function resolveAutoAuthorization(
         target.root_work_command_id!,
         input.operationKey,
       );
+      let currentAnswers: string | undefined;
       for (const row of rows) {
         const original =
           row.parent_execution_id &&
@@ -1199,6 +1201,11 @@ export function resolveAutoAuthorization(
               canonicalJson(input.checker as unknown as Json) &&
             !interveningEffect(db, original, checked.check, target)
           ) {
+            const reviewed = checked.payload.authorizationContext;
+            if (reviewed && obj(reviewed).availability === 'available') {
+              currentAnswers ??= canonicalJson(authorizationQuestionAnswers(db, target));
+              if (canonicalJson(obj(reviewed).questionAnswers ?? []) !== currentAnswers) continue;
+            }
             source = { kind: 'check', id: String(row.id), targetExecutionId: String(original.id) };
             reason = 'reused_approval';
             break;

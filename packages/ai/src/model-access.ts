@@ -1,9 +1,15 @@
 /** Explicit access rejection without provider response details. */
-export class ModelAccessError extends Error {
-  readonly code: 'model_authentication_failed' | 'model_permission_denied';
+const modelAccessFailure = {
+  401: 'model_authentication_failed',
+  402: 'model_payment_required',
+  403: 'model_permission_denied',
+} as const;
 
-  constructor(status: 401 | 403) {
-    const code = status === 401 ? 'model_authentication_failed' : 'model_permission_denied';
+export class ModelAccessError extends Error {
+  readonly code: (typeof modelAccessFailure)[keyof typeof modelAccessFailure];
+
+  constructor(status: keyof typeof modelAccessFailure) {
+    const code = modelAccessFailure[status];
     super(code);
     this.name = 'ModelAccessError';
     this.code = code;

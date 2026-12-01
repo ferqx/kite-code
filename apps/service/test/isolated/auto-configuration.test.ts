@@ -66,7 +66,14 @@ async function until<T>(read: () => Promise<T | null>) {
     await Bun.sleep(10);
   }
 }
-type CheckResponse = 'approve_once' | 'reject' | 'ask_user' | 'invalid' | 'failure' | 'length';
+type CheckResponse =
+  | 'approve_once'
+  | 'reject'
+  | 'ask_user'
+  | 'invalid'
+  | 'failure'
+  | 'length'
+  | 'payment_required';
 async function fixture(
   decision: CheckResponse = 'approve_once',
   options: {
@@ -118,6 +125,8 @@ async function fixture(
           checks.push({ route, body, payload });
           if (blockCheck) await new Promise<void>((resolve) => (releaseCheck = resolve));
           if (decision === 'failure') return new Response('fixture failure', { status: 503 });
+          if (decision === 'payment_required')
+            return new Response('private payment fixture', { status: 402 });
           content = JSON.stringify({
             decision: ['invalid', 'length'].includes(decision) ? 'approve_once' : decision,
             reason: 'exact original operation only',
@@ -719,7 +728,12 @@ test('an injected checker keeps its own adapter while ordinary model output sett
   }
 });
 
-for (const decision of ['invalid', 'failure', 'length'] as const)
+for (const [decision, failureCode] of [
+  ['invalid', 'authorization_check_output_invalid'],
+  ['failure', 'MODEL_ATTEMPT_RETRYABLE_FAILURE:provider_unavailable'],
+  ['length', 'authorization_check_output_limit'],
+  ['payment_required', 'model_payment_required'],
+] as const)
   test(`custom task-policy ${decision} is a readable technical failure returned to the next Model without a human card or effects`, async () => {
     const f = await fixture(decision);
     try {
@@ -740,6 +754,14 @@ for (const decision of ['invalid', 'failure', 'length'] as const)
       expect(content).toContain('No approval or rejection decision was made');
       expect(content).toContain('This operation was not executed');
       if (decision === 'length') expect(content).toContain('output token limit');
+      if (decision === 'payment_required') {
+        expect(content).toContain('HTTP 402');
+        expect(check.result).toMatchObject({
+          code: failureCode,
+          reviewAttempts: [expect.objectContaining({ status: 'failed', code: failureCode })],
+        });
+        expect(JSON.stringify(executions)).not.toContain('private payment fixture');
+      }
       expect(content).not.toContain('Do not bypass this refusal');
       expect(tool).toMatchObject({
         status: 'failed',
@@ -752,12 +774,7 @@ for (const decision of ['invalid', 'failure', 'length'] as const)
             authorizationCheck: {
               decision: 'unavailable',
               executionId: check.id,
-              failureCode:
-                decision === 'failure'
-                  ? 'MODEL_ATTEMPT_RETRYABLE_FAILURE:provider_unavailable'
-                  : decision === 'length'
-                    ? 'authorization_check_output_limit'
-                    : 'authorization_check_output_invalid',
+              failureCode,
             },
           },
         },

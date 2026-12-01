@@ -5,6 +5,7 @@ import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import { authorizationRecordedMutations } from './authorization-check-mutations';
 import { authorizationRecordedReads } from './authorization-check-reads';
+import { authorizationUserEvidence } from './authorization-check-user-evidence';
 import { executionAuthorizationObservation } from './authorization-review';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
@@ -384,6 +385,7 @@ export function authorizationTaskContext(
       version: snapshot?.roleVersion ?? null,
       guidance: validGuidance ? guidance!.content! : null,
     },
+    ...(complete ? authorizationUserEvidence(db, current) : {}),
     refusals,
     ...(recordedReads.length ? { recordedReads } : {}),
     effectEvidenceScope: 'same_operation_only',

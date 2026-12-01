@@ -1231,6 +1231,42 @@ test('Responses next-step retry never repeats a previously completed tool side e
   }
 }, 15_000);
 
+test('Responses HTTP 402 ends the Run after one payment failure and preserves the completed Tool', async () => {
+  const counter = { effects: 0 };
+  const provider = endpoint(
+    (body, index) => {
+      if (index === 0) return { id: 'before-payment-failure', calls: [call('first')] };
+      validateHistory(body, [{ id: 'first', output: 'effect:1' }], []);
+      return { status: 402 };
+    },
+    () => counter.effects,
+  );
+  const f = await fixture(provider.baseURL, { tools: [tool(counter)] });
+  try {
+    await start(f);
+    const view = await finished(f.client);
+    expect(provider.errors).toEqual([]);
+    expect(view.commandRun).toMatchObject({
+      status: 'failed',
+      reason: 'model_payment_required',
+      isActive: false,
+    });
+    expect(provider.records.map((record) => record.effectsAtRequest)).toEqual([0, 1]);
+    expect(counter.effects).toBe(1);
+    const tools = view.executions.filter((execution) => execution.kind === 'tool');
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({ status: 'succeeded', toolCallId: 'first' });
+    const failed = view.executions.find((e) => e.kind === 'model' && e.status === 'failed');
+    expect(failed?.modelRetry).toBeUndefined();
+    const saved = await f.store.getExecution(failed!.id);
+    expect(saved?.result).toMatchObject({ code: 'model_payment_required', incomplete: true });
+    expect(JSON.stringify(saved?.result)).not.toContain('local fixture rejection');
+  } finally {
+    await f.close();
+    provider.close();
+  }
+}, 15_000);
+
 test('Responses physical socket loss stops after five reconnections without dispatching unfinished tools', async () => {
   const counter = { effects: 0 };
   const requests: Body[] = [];

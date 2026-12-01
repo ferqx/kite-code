@@ -14,6 +14,7 @@ const [candidate, home, control, storeId] = process.argv.slice(2) as [
   string,
 ];
 const cases = ['approved', 'rejected', 'manual', 'unavailable', 'stopped'] as const;
+const clarified = 'clarified';
 const records: {
   id: string;
   executionId: string;
@@ -58,10 +59,12 @@ try {
   async function select(id: string) {
     console.log(JSON.stringify({ stage: 'select_original', id }));
     if (selectedId !== id) {
-      await page
-        .getByRole('navigation', { name: '当前项目会话', exact: true })
-        .getByRole('button', { name: `Auto ${id}`, exact: true })
-        .click();
+      const nav = page.getByRole('navigation', { name: '当前项目会话', exact: true });
+      const target = nav.getByRole('button', { name: `Auto ${id}`, exact: true });
+      const more = nav.getByRole('button', { name: '展开更多', exact: true });
+      await target.or(more).first().waitFor();
+      if (!(await target.isVisible()) && (await more.isVisible())) await more.click();
+      await target.click();
     }
     await until(
       state,
@@ -350,12 +353,98 @@ try {
       }),
     );
   }
+  await select(clarified);
+  await selectNativeFixtureModel(page, 'fixed');
+  await modeRead('auto');
+  await page
+    .getByRole('textbox', { name: '当前会话私有草稿', exact: true })
+    .fill('NATIVE AUTO CLARIFIED original task');
+  await page.getByRole('button', { name: '发送明确的新轮次', exact: true }).click();
+  const reviewHeld = async () => {
+    const response = await fetch(`${control}/held?case=${clarified}`);
+    assert.equal(response.status, 200);
+    return response.json() as Promise<{ executionId: string; runId: string } | null>;
+  };
+  const releaseReview = async () => {
+    assert.equal(
+      (await fetch(`${control}/release?case=${clarified}`, { method: 'POST' })).status,
+      200,
+    );
+  };
+  const rejected = (await until(reviewHeld, Boolean, 'review before the user answered'))!;
+  const path = join(home, 'workspace', 'auto-clarified.txt');
+  assert.equal(existsSync(path), false);
+  await releaseReview();
+  const waiting = await until(
+    state,
+    (value) =>
+      value.selection?.interactions.some(
+        (card) => card.kind === 'question' && card.state === 'pending',
+      ) === true,
+    'original clarification questionnaire visible',
+  );
+  const question = waiting.selection!.interactions.find(
+    (card) => card.kind === 'question' && card.state === 'pending',
+  )!;
+  assert.equal(question.runId, rejected.runId);
+  assert.equal(existsSync(path), false);
+  assert.equal(
+    waiting.selection!.executions.find((item) => item.id === rejected.executionId)?.status,
+    'failed',
+  );
+  await page.getByText('May I save a separate copy?', { exact: true }).waitFor();
+  const choice = page.getByRole('radio', { name: 'Save a separate copy', exact: true });
+  assert.equal(await choice.isChecked(), false);
+  await page.screenshot({ path: join(home, 'auto-clarified-question.png') });
+  await choice.click();
+  await page.getByRole('button', { name: '提交回答', exact: true }).click();
+  const approved = (await until(
+    reviewHeld,
+    (value) => value != null && value.executionId !== rejected.executionId,
+    'new review after the recorded answer',
+  ))!;
+  assert.equal(approved.runId, rejected.runId);
+  await page.getByRole('button', { name: '提交回答', exact: true }).waitFor({ state: 'hidden' });
+  const saved = await until(
+    state,
+    (value) =>
+      value.selection?.executions.some(
+        (item) => item.id === question.executionId && item.status === 'succeeded',
+      ) === true && value.selection.executions.some((item) => item.id === approved.executionId),
+    'the completed questionnaire and its subsequent review are visible',
+  );
+  assert.ok(
+    !saved.selection!.interactions.some(
+      (card) => card.id === question.id && card.state === 'pending',
+    ),
+  );
+  assert.equal(
+    saved.selection!.executions.find((item) => item.id === approved.executionId)?.authorization
+      ?.dispatched,
+    false,
+  );
+  assert.equal(existsSync(path), false);
+  await page.screenshot({ path: join(home, 'auto-clarified-checking.png') });
+  await releaseReview();
+  await page.getByText('Original clarified final', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Original clarified final', { exact: true }).count(), 1);
+  await label('自动审批未通过');
+  await label('已自动批准');
+  assert.equal(readFileSync(path, 'utf8'), 'Actual clarified effect\r\n雪🙂');
+  await page.screenshot({ path: join(home, 'auto-clarified-finished.png') });
+  const clarification = {
+    rejectedId: rejected.executionId,
+    questionId: question.executionId,
+    interactionId: question.id,
+    approvedId: approved.executionId,
+  };
+  console.log(JSON.stringify({ stage: 'clarification_answer_reviewed', ...clarification }));
   answerPosts = await app!.evaluate(
     () => (globalThis as typeof globalThis & { autoAnswerPosts: number }).autoAnswerPosts,
   );
-  assert.equal(answerPosts, 1);
+  assert.equal(answerPosts, 2);
   const beforeCold = await (await fetch(`${control}/count`)).text();
-  assert.equal(beforeCold, '14');
+  assert.equal(beforeCold, '20');
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;
@@ -380,13 +469,25 @@ try {
     );
     coldReads++;
   }
+  await select(clarified);
+  assert.equal(
+    (await state()).selection!.executions.find((item) => item.id === clarification.questionId)
+      ?.status,
+    'succeeded',
+  );
+  await label('自动审批未通过');
+  await label('已自动批准');
+  assert.equal(await page.getByText('Original clarified final', { exact: true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: '提交回答', exact: true }).count(), 0);
+  await page.screenshot({ path: join(home, 'auto-clarified-cold.png') });
+  coldReads++;
   assert.equal(await (await fetch(`${control}/count`)).text(), beforeCold);
   await app!.evaluate(({ app }) => app.quit());
   await app!.close();
   app = undefined;
   writeFileSync(
     join(home, 'auto-report.json'),
-    JSON.stringify({ records, stopCommandId, answerPosts, coldReads }),
+    JSON.stringify({ records, stopCommandId, clarification, answerPosts, coldReads }),
   );
   console.log(
     JSON.stringify({
@@ -411,7 +512,7 @@ try {
         .catch(() => {});
     }
   }
-  for (const id of cases)
+  for (const id of [...cases, clarified])
     await fetch(`${control}/release?case=${id}`, { method: 'POST' }).catch(() => {});
   throw error;
 } finally {

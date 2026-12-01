@@ -1,10 +1,20 @@
 import {
+  ModelAccessError,
   type ModelAdapter,
   ModelAttemptError,
   type ModelEvent,
   type ModelRequest,
 } from '@kite-ai/ai';
 import { AgentError, type Json } from '../storage/types';
+
+export function authorizationModelFailureCode(error: unknown): string {
+  if (
+    error instanceof AgentError ||
+    (error instanceof ModelAccessError && error.code === 'model_payment_required')
+  )
+    return error.code;
+  return 'model_failed';
+}
 
 /** Only positively identified transport failures. SDK reason alone also covers invalid protocols. */
 export function retryableReviewFailure(error: unknown): boolean {
@@ -138,9 +148,7 @@ export async function* approvalModelAttempts(options: {
         ? {
             code: ModelAttemptError.isInstance(failure)
               ? failure.reason
-              : failure instanceof AgentError
-                ? failure.code
-                : 'model_failed',
+              : authorizationModelFailureCode(failure),
             ...(ModelAttemptError.isInstance(failure) && failure.detail
               ? { detail: failure.detail }
               : {}),

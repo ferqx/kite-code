@@ -28,7 +28,7 @@
 4. `ToolCall.model` 只记录原公开名称、实际发生改名的字段路径和必要错误码；内部 `ToolCall.name/arguments` 仍保存规范形态。下一轮由 `modelToolCall`／`modelToolMessages` 重建原公开调用，不咨询今天的定义，也不为每条历史复制整份 schema。
 5. [Model metadata](model-snapshot.ts) 的 `context.toolSurface` 保存当时完整公开工具声明。内部 assembly 仍绑定原 ID/version；[Inspector 只读入口](runtime.ts) 从原请求和封存表面恢复当时模型所见，不拿当前目录补齐旧输入。完整正文、scope、EOF/hash 及原读取资格仍由 [Model body owner](model-body/README.md)核实。
 
-参数校验失败时，Core 保持 `invalid_tool_arguments` 和零派发，在原失败回执的 `details.schemaError` 保存本次选中公开 Schema 的校验位置及说明，例如缺少 `version`。仅拒绝路径复用纯 Schema 编译缓存，不给成功调用增加一次校验、I/O、模型或等待；不回显实参值、任意对象 key、私有异常或完整 Ajv params。下一模型在 Core 已证实未派发时收到该具体反馈，已派发 leaf 自报的同名详情不加入呈现。原调用和封存输入保持，诊断失败沿原通用拒绝，不代填字段、扩大可调用范围或自动重投。验证见[参数投影](../test/isolated/execution/model-tools.test.ts)、[实际失败回路](../test/isolated/execution/tool-failure-presentation.test.ts)与[缺版本计划](../test/isolated/business/planning.test.ts)。
+参数校验失败时，Core 保持 `invalid_tool_arguments` 和零派发，在原失败回执的 `details.schemaError` 保存本次选中公开 Schema 的校验位置及说明，例如缺少 `version`。若闭合对象包含额外字段，回执可从该位置的公开声明列出有限的允许字段名，帮助模型定位嵌套参数错误。仅拒绝路径复用纯 Schema 编译缓存，不给成功调用增加一次校验、I/O、模型或等待；不回显实参值、任意对象 key、私有异常或完整 Ajv params。下一模型在 Core 已证实未派发时收到该具体反馈，已派发 leaf 自报的同名详情不加入呈现。原调用和封存输入保持，诊断失败沿原通用拒绝，不代填字段、扩大可调用范围或自动重投。验证见[参数投影](../test/isolated/execution/model-tools.test.ts)、[实际失败回路](../test/isolated/execution/tool-failure-presentation.test.ts)与[缺版本计划](../test/isolated/business/planning.test.ts)。
 
 新目录不增加旧名称 alias；已保存模型调用按原 descriptor 还原名称和参数，不用今天的目录重写历史。内部操作身份、文件 `base` 和准确执行引用仍是必需合同；Shell 的新模型输入不含 key，改由原 Tool execution ID 派生，历史显式 key 和封存投影保持可解释；公开名称友好不代表执行去重、文件基线或授权可以省略。
 

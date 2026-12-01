@@ -393,9 +393,13 @@ export function ensureAuthorizationCheck(
       const savedContext = saved.authorizationContext && object(saved.authorizationContext);
       if (savedContext && current.authorizationContext) {
         const currentContext = { ...object(current.authorizationContext) };
-        // These are sealed historical observations, not live authority. A later read
-        // or prior effect settling cannot restart this target's original check.
-        for (const field of ['recordedReads', 'priorEffects']) {
+        // Keep the exact context that was available when this target's check was sealed.
+        for (const field of [
+          'recordedReads',
+          'priorEffects',
+          'priorUserInputs',
+          'questionAnswers',
+        ]) {
           if (Object.hasOwn(savedContext, field)) currentContext[field] = savedContext[field]!;
           else delete currentContext[field];
         }

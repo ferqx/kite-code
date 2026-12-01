@@ -121,7 +121,7 @@ function stored(requestId: string, events: ModelEvent[]): ModelMessage {
 }
 const results = (calls: readonly ModelToolCall[]) =>
   calls.map((c) => ({ role: 'tool' as const, toolCallId: c.id, content: `stored result ${c.id}` }));
-test('official DeepSeek Chat restores exact private reasoning only on its own assistant turns through a cold SDK', async () => {
+test('official DeepSeek Chat streams reasoning once and restores its exact plaintext on its own assistant turns', async () => {
   const warm = fixture([streamReply(firstReason, [call, secondCall], 'using tool')]);
   const first = await warm.send('exec-tool', [question]);
   const toolTurn = stored('exec-tool', first);
@@ -149,8 +149,16 @@ test('official DeepSeek Chat restores exact private reasoning only on its own as
     [first, firstReason],
     [second, nextReason],
   ] as const) {
-    expect(events.some((e) => e.type === 'reasoning_delta')).toBe(false);
-    expect(JSON.stringify(events).includes(privateValue.trim().split(' ')[0]!)).toBe(false);
+    expect(
+      events
+        .filter((e) => e.type === 'reasoning_delta')
+        .map((e) => e.text)
+        .join(''),
+    ).toBe(privateValue);
+    const continuation = events.find((e) => e.type === 'finish')?.continuation;
+    expect(continuation).toMatchObject({ reasoning: privateValue, mac: expect.any(String) });
+    expect(continuation).not.toHaveProperty('iv');
+    expect(continuation).not.toHaveProperty('sealed');
   }
   for (const body of [...warm.bodies, ...cold.bodies]) {
     expect(body).not.toHaveProperty('reasoning_effort');
@@ -163,7 +171,7 @@ test('official DeepSeek Chat restores exact private reasoning only on its own as
   }
 });
 
-test('non-tool source turns are retained privately; tools-free destinations omit reasoning and preserve the selected effort', async () => {
+test('non-tool source turns retain reasoning; tools-free destinations omit it and preserve the selected effort', async () => {
   for (const modelId of ['deepseek-flash', 'deepseek-v4-pro']) {
     const options = { modelId, baseURL: `${origin}/v1` };
     const first = fixture([streamReply(nextReason)], options, route, 'medium');
@@ -306,21 +314,21 @@ test('a look-alike endpoint, family or model does not create official DeepSeek s
   }
 });
 
-test('modified or incomplete ciphertext cannot supply assistant reasoning on the next request', async () => {
+test('modified reasoning or missing authentication cannot supply assistant history on the next request', async () => {
   const source = await captureToolTurn();
   const envelope = source.continuation;
   if (
     !envelope ||
     typeof envelope !== 'object' ||
     Array.isArray(envelope) ||
-    typeof envelope.sealed !== 'string'
+    typeof envelope.mac !== 'string'
   )
-    throw Error('expected_sealed_history');
-  const damaged = (envelope.sealed[0] === 'A' ? 'B' : 'A') + envelope.sealed.slice(1);
+    throw Error('expected_authenticated_history');
+  const damaged = (envelope.mac[0] === 'A' ? 'B' : 'A') + envelope.mac.slice(1);
   for (const continuation of [
-    { ...envelope, sealed: damaged },
-    { ...envelope, sealed: envelope.sealed.slice(0, 4) },
-    { ...envelope, iv: 'invalid' },
+    { ...envelope, reasoning: `${firstReason}changed` },
+    { ...envelope, mac: damaged },
+    { ...envelope, mac: null },
   ]) {
     const cold = fixture([streamReply()]);
     await cold.send('restored', [
@@ -333,7 +341,7 @@ test('modified or incomplete ciphertext cannot supply assistant reasoning on the
   }
 });
 
-test('oversized private material ends the one attempt without publishing a tool or partial continuation', async () => {
+test('oversized reasoning ends the one attempt without publishing a tool or partial continuation', async () => {
   for (const text of ['x'.repeat(4 * 1024 * 1024 + 1), '🦎'.repeat(1024 * 1024)]) {
     const f = fixture([streamReply(text, [call])]);
     const kinds: string[] = [];
@@ -348,9 +356,8 @@ test('oversized private material ends the one attempt without publishing a tool 
       failure = error;
     }
     expect(failure instanceof Error && failure.message === 'model_continuation_limit').toBe(true);
-    expect(kinds.some((kind) => ['tool_call', 'finish', 'reasoning_delta'].includes(kind))).toBe(
-      false,
-    );
+    expect(kinds).not.toContain('tool_call');
+    expect(kinds).not.toContain('finish');
     expect(f.bodies).toHaveLength(1);
   }
 });

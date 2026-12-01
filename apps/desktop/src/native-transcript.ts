@@ -353,6 +353,11 @@ function nativeRunFailure(reason: string | null, interrupted: boolean) {
         summary: '模型服务认证失败',
         text: '模型服务拒绝了当前连接的凭据。请检查或更新模型连接的凭据后重新发送。已保存的工具执行结果仍可核对。',
       };
+    case 'model_payment_required':
+      return {
+        summary: '模型服务需要处理计费',
+        text: '模型服务返回 HTTP 402。请检查所选模型连接的余额或计费状态，重新发送前先核对已保存的工具结果。',
+      };
     case 'model_permission_denied':
       return {
         summary: '模型服务拒绝访问',

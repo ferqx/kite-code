@@ -19,6 +19,7 @@ import { builtinCapability } from '../../../src/permissions/capabilities';
 import { createPermissionCheckContextReader } from '../../../src/permissions/check-context';
 import { createShellCommandPolicy, readOnlySearchCommand } from '../../../src/permissions/shell';
 import { openSqliteStore } from '../../../src/sqlite';
+import { createAskUserExtension } from '../../../src/tools/ask-user';
 import { ensureFixtureAuthorizationCheck } from '../../fixtures/review-behavior';
 
 const permissionSnapshot = {
@@ -1484,6 +1485,216 @@ test('later Tool calls still require their own checker after a refusal and recei
     await f.close();
   }
 });
+
+for (const firstDecision of ['reject', 'approve_once'] as const)
+  test(`a selected questionnaire reaches a fresh review after ${firstDecision}`, async () => {
+    const secondDecision = firstDecision === 'reject' ? 'approve_once' : 'reject';
+    const question = 'Can I overwrite the original, or should I save a separate copy?';
+    const chosen = { label: 'Save a copy', description: 'Keep the original untouched.' };
+    const call = (id: string, name: string, args: object): ModelEvent[] => [
+      { type: 'tool_call', id, name, arguments: JSON.stringify(args) },
+      { ...finish, reason: 'tool_calls' },
+    ];
+    const ordinary = createFixedModel([
+      [
+        { type: 'text_delta', text: 'prior assistant preview is private to the ordinary model' },
+        finish,
+      ],
+      call('first', 'fixture.effect', { target: 'copy' }),
+      ...(firstDecision === 'approve_once'
+        ? [call('before-answer', 'fixture.effect', { target: 'copy' })]
+        : []),
+      call('question', 'ask_user', {
+        questions: [
+          {
+            question,
+            multiple: true,
+            options: [
+              { label: 'Overwrite', description: 'Discard the saved original.' },
+              chosen,
+              { label: 'Stop', description: 'Leave all files alone.' },
+            ],
+          },
+          { question: 'What name should I use?' },
+        ],
+      }),
+      call('cancelled-question', 'ask_user', { questions: [{ question: 'Unanswered question?' }] }),
+      call('after-answer', 'fixture.effect', { target: 'copy' }),
+      [finish],
+      call('unrelated-next-work', 'fixture.effect', { target: 'different' }),
+      [finish],
+    ]);
+    const policy = createPermissionPolicy({
+      readPolicy: () => ({
+        mode: 'auto',
+        workspaceTrust: true,
+        revision: 'task-policy',
+        allowed: [
+          { kind: 'tool', definitionId: 'fixture.effect', definitionVersion: '1' },
+          { kind: 'tool', definitionId: 'ask_user', definitionVersion: '1' },
+        ],
+      }),
+      describeCapability: (request) => ({
+        kind: request.kind,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        revision: 'fixture',
+        hardAllowed: true,
+        effects: request.definitionId === 'ask_user' ? ['read'] : ['workspace_write'],
+        safeRead: request.definitionId === 'ask_user',
+      }),
+      readCheckContext: () => ({
+        reviewInput: 'task_authorization',
+        task: { availability: 'available' },
+        plan: null,
+        rejectionReasons: [],
+      }),
+    });
+    let effects = 0;
+    const checks: Array<Record<string, unknown>> = [];
+    const f = await fixture(
+      {
+        async *stream(input) {
+          expect(input.tools).toEqual([]);
+          expect(input.messages.find(({ role }) => role === 'system')?.content).toBe(
+            authorizationCheckInstructions,
+          );
+          checks.push(JSON.parse(input.messages.find(({ role }) => role === 'user')!.content!));
+          yield {
+            type: 'text_delta',
+            text: JSON.stringify({
+              decision: [firstDecision, secondDecision][checks.length - 1] ?? 'reject',
+              reason: 'Controlled exact operation decision.',
+            }),
+          };
+          yield finish;
+        },
+      },
+      {
+        authorize: (request) =>
+          request.kind === 'model'
+            ? Promise.resolve({ allowed: true, revision: 'trusted-model' })
+            : policy.authorize(request),
+      },
+      {
+        model: ordinary,
+        extensions: [
+          createAskUserExtension(),
+          {
+            id: 'fixture',
+            version: '1',
+            apiMajor: 1,
+            tools: [
+              {
+                id: 'fixture.effect',
+                version: '1',
+                description: 'Harmless counter simulating an effect',
+                inputSchema: { type: 'object' },
+                async execute() {
+                  effects++;
+                  return { outcome: 'succeeded', content: 'private ordinary tool result' };
+                },
+              },
+            ],
+          },
+        ],
+      },
+    );
+    const scope = { expectedStoreId: f.expectedStoreId, sessionId: 's' };
+    try {
+      await f.runtime.waitForCommand('work');
+      await f.runtime.submitCommand({
+        ...scope,
+        commandId: 'work-continue',
+        subjectId: 'owner',
+        request: { kind: 'run.start', content: 'Continue the previous task.' },
+      });
+      for (const commandId of ['answer', 'no-answer']) {
+        const pending = await eventually(async () => {
+          const page = await f.runtime.listInteractions({ ...scope, state: 'pending' });
+          return page.interactions.find((entry) => entry.kind === 'question') ?? null;
+        });
+        expect(effects).toBe(firstDecision === 'approve_once' ? 2 : 0);
+        expect(checks).toHaveLength(1);
+        await f.runtime.answerInteraction({
+          expectedStoreId: scope.expectedStoreId,
+          commandId,
+          interactionId: pending.id,
+          expectedRevision: pending.revision,
+          presentationSessionId: scope.sessionId,
+          subjectId: 'owner',
+          answer: {
+            kind: 'question',
+            answers:
+              commandId === 'answer'
+                ? {
+                    q1: { choices: ['q1-o2'], text: 'Preserve the existing file.' },
+                    q2: { text: 'Save a copy' },
+                  }
+                : null,
+          },
+        });
+      }
+      await f.runtime.waitForCommand('work-continue');
+      expect(checks).toHaveLength(2);
+      const before = checks[0]!.authorizationContext as Record<string, unknown>;
+      const after = checks[1]!.authorizationContext as Record<string, unknown>;
+      expect(before.questionAnswers).toBeUndefined();
+      expect(after.taskInputs).toMatchObject([{ commandId: 'work-continue' }]);
+      expect(after.priorUserInputs).toMatchObject([
+        {
+          commandId: 'work',
+          source: 'user',
+          content: 'perform exact harmless effect',
+          authorization: 'context_only',
+        },
+      ]);
+      expect(after.questionAnswers).toMatchObject([
+        {
+          commandId: 'answer',
+          source: 'user',
+          questionSource: 'assistant',
+          workRelation: 'current',
+          authorization: 'task_clarification',
+          questions: [
+            { question, selectedOptions: [chosen], text: 'Preserve the existing file.' },
+            { question: 'What name should I use?', text: 'Save a copy' },
+          ],
+        },
+      ]);
+      expect(JSON.stringify(checks)).not.toMatch(
+        /Discard the saved original|Unanswered question|prior assistant preview|private ordinary tool result/,
+      );
+      expect(effects).toBe(firstDecision === 'approve_once' ? 2 : 1);
+      const tools = (await f.store.listExecutions('s')).filter(
+        ({ definitionId }) => definitionId === 'fixture.effect',
+      );
+      expect(tools.find(({ callId }) => callId === 'first')?.authorization).toMatchObject({
+        dispatched: firstDecision === 'approve_once',
+        check: { decision: firstDecision },
+      });
+      expect(tools.find(({ callId }) => callId === 'after-answer')?.authorization).toMatchObject({
+        dispatched: secondDecision === 'approve_once',
+        check: { decision: secondDecision },
+      });
+      await f.runtime.submitCommand({
+        ...scope,
+        commandId: 'other-work',
+        subjectId: 'owner',
+        request: { kind: 'run.start', content: 'Inspect a different result.' },
+      });
+      await f.runtime.waitForCommand('other-work');
+      expect(checks).toHaveLength(3);
+      expect(checks[2]?.authorizationContext).toMatchObject({
+        questionAnswers: [
+          { commandId: 'answer', workRelation: 'prior', authorization: 'context_only' },
+        ],
+      });
+      expect(effects).toBe(firstDecision === 'approve_once' ? 2 : 1);
+    } finally {
+      await f.close();
+    }
+  });
 
 test('an automatic refusal settles ordered admission before an authorized read sibling proceeds', async () => {
   const ordinary = createFixedModel([

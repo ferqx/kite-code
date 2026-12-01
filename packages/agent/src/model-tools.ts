@@ -285,9 +285,30 @@ export function modelToolArgumentError(
       : definition.inputSchema;
     const validate = compileModelSchema(schema);
     if (validate(JSON.parse(modelToolCall(call).arguments))) return;
-    // Ajv's schema path and default message describe declared constraints. Do not
-    // expose instancePath, params or data: they can contain arbitrary argument keys/values.
-    return validate.errors?.map((error) => `${error.schemaPath}: ${error.message}`).join('\n');
+    // Use only the selected public schema. Instance paths and params can contain arbitrary input.
+    return validate.errors
+      ?.map(({ keyword, schemaPath, message }) => {
+        const error = `${schemaPath}: ${message}`;
+        if (keyword !== 'additionalProperties' || !schemaPath.startsWith('#/')) return error;
+        const path = schemaPath.slice(2).split('/').slice(0, -1);
+        let parent: Json | undefined = schema;
+        for (const segment of path) {
+          const key = decodeURIComponent(segment).replaceAll('~1', '/').replaceAll('~0', '~');
+          if ((!object(parent) && !Array.isArray(parent)) || !Object.hasOwn(parent, key))
+            return error;
+          parent = (parent as Record<string, Json>)[key];
+        }
+        if (!object(parent) || parent.patternProperties || !object(parent.properties)) return error;
+        const fields = Object.keys(parent.properties);
+        if (
+          !fields.length ||
+          fields.length > 12 ||
+          fields.some((field) => !/^[\w-]{1,64}$/.test(field))
+        )
+          return error;
+        return `${error}. Allowed fields at this location: ${fields.join(', ')}.`;
+      })
+      .join('\n');
   } catch {
     // A diagnostic must never replace the original refusal or make a call executable.
     return;

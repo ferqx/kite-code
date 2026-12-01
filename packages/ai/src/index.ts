@@ -32,7 +32,7 @@ export interface ModelMessage {
   readonly continuation?: Json;
 }
 
-/** Sealed, destination-bound transport data. The raw provider text never leaves the adapter. */
+/** Destination-bound adapter transport data, separate from the regular reasoning output. */
 export function sealedModelHistory(message: ModelMessage) {
   const value = message.continuation;
   return value &&
@@ -43,7 +43,7 @@ export function sealedModelHistory(message: ModelMessage) {
     : undefined;
 }
 
-/** Other adapters and tools-free model use have no use for the ciphertext. */
+/** Only the matching DeepSeek adapter uses this continuation for requests with tools. */
 export async function boundModelHistory(request: ModelRequest, model: ModelAdapter) {
   if (!request.messages.some(sealedModelHistory)) return request;
   const binding = request.tools.length

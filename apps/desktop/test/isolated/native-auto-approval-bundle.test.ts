@@ -19,12 +19,15 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { verifyNativeRuntimeBundle } from '@kite-ai/service/native-runtime-assets';
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
+import { conversationSkillToolId } from '../../../service/src/conversation-skill-registration';
+import { mcpSourceRegistrationToolId } from '../../../service/src/mcp-source-configuration';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
 import { buildNativeCandidate } from '../../scripts/build-native';
 import { NativeOwnedProcesses } from '../native-owned-processes.fixture';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 
 const cases = ['approved', 'rejected', 'manual', 'unavailable', 'stopped'] as const;
+const clarified = 'clarified';
 const originalTask = (id: string) => `NATIVE AUTO ${id.toUpperCase()} original task`;
 
 test.skipIf(process.platform !== 'darwin')(
@@ -61,6 +64,13 @@ test.skipIf(process.platform !== 'darwin')(
         availability: string;
         actor: { sessionId: string; runId: string };
         taskInputs: { content: string; source: string; sessionId: string; runId: string }[];
+        questionAnswers?: {
+          interactionId: string;
+          executionId: string;
+          source: string;
+          workRelation: string;
+          questions: { question: string; selectedOptions?: { label: string }[] }[];
+        }[];
       };
     }[] = [];
     const held = new Map<string, () => void>();
@@ -109,7 +119,7 @@ test.skipIf(process.platform !== 'darwin')(
           name: 'Auto controls',
           rootUri: pathToFileURL(workspace).href,
         });
-        for (const id of cases)
+        for (const id of [...cases, clarified])
           await seed.createSession({
             expectedStoreId: storeId,
             subjectId: 'local-user',
@@ -136,7 +146,7 @@ test.skipIf(process.platform !== 'darwin')(
             const id = url.searchParams.get('case')!;
             return Response.json(
               held.has(id)
-                ? reviews.find((review) => review.target.sessionId === id)?.target
+                ? reviews.filter((review) => review.target.sessionId === id).at(-1)?.target
                 : null,
             );
           }
@@ -168,7 +178,7 @@ test.skipIf(process.platform !== 'darwin')(
             expect(body.tools ?? []).toEqual([]);
             const original = review[0] as (typeof reviews)[number];
             const id = original.target.sessionId;
-            expect(cases.includes(id as (typeof cases)[number])).toBe(true);
+            expect([...cases, clarified]).toContain(id);
             expect(original.target.definitionId).toBe('files.write');
             expect(original.target.definitionVersion).toBe('3');
             expect(original.target.input.path).toBe(`auto-${id}.txt`);
@@ -186,6 +196,27 @@ test.skipIf(process.platform !== 'darwin')(
                 runId: original.target.runId,
               }),
             );
+            const clarificationReview =
+              id === clarified && reviews.some((review) => review.target.sessionId === clarified);
+            if (id === clarified)
+              expect(original.authorizationContext.questionAnswers ?? []).toEqual(
+                clarificationReview
+                  ? [
+                      expect.objectContaining({
+                        source: 'user',
+                        workRelation: 'current',
+                        questions: [
+                          expect.objectContaining({
+                            question: 'May I save a separate copy?',
+                            selectedOptions: [
+                              expect.objectContaining({ label: 'Save a separate copy' }),
+                            ],
+                          }),
+                        ],
+                      }),
+                    ]
+                  : [],
+              );
             reviews.push(original);
             await new Promise<void>((release) => held.set(id, release));
             delta = {
@@ -194,7 +225,7 @@ test.skipIf(process.platform !== 'darwin')(
                   ? 'invalid authorization answer'
                   : JSON.stringify({
                       decision:
-                        id === 'rejected'
+                        id === 'rejected' || (id === clarified && !clarificationReview)
                           ? 'reject'
                           : id === 'manual'
                             ? 'ask_user'
@@ -203,7 +234,7 @@ test.skipIf(process.platform !== 'darwin')(
                     }),
             };
           } else {
-            const id = cases.find((id) =>
+            const id = [...cases, clarified].find((id) =>
               body.messages.some(
                 (message) => message.role === 'user' && message.content === originalTask(id),
               ),
@@ -213,13 +244,43 @@ test.skipIf(process.platform !== 'darwin')(
               'ask_user',
               'write_file',
             ]);
-            if (!body.messages.some((message) => message.role === 'tool')) {
+            const toolResults = body.messages.filter((message) => message.role === 'tool');
+            if (id === clarified && toolResults.length === 1) {
               finish = 'tool_calls';
               delta = {
                 tool_calls: [
                   {
                     index: 0,
-                    id: `write-${id}`,
+                    id: 'clarify-write',
+                    type: 'function',
+                    function: {
+                      name: 'ask_user',
+                      arguments: JSON.stringify({
+                        questions: [
+                          {
+                            question: 'May I save a separate copy?',
+                            options: [
+                              {
+                                label: 'Save a separate copy',
+                                description: 'Preserve the existing file.',
+                              },
+                              { label: 'Overwrite the existing file', description: 'Replace it.' },
+                              { label: 'Do not write', description: 'Leave both paths alone.' },
+                            ],
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              };
+            } else if (!toolResults.length || (id === clarified && toolResults.length === 2)) {
+              finish = 'tool_calls';
+              delta = {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: `write-${id}-${toolResults.length}`,
                     type: 'function',
                     function: {
                       name: 'write_file',
@@ -251,10 +312,14 @@ test.skipIf(process.platform !== 'darwin')(
             },
           ],
           // Tool configuration merges by ID; explicitly disable the ordinary tools outside this case.
-          tools: ordinaryHostConfigurationDefaults(true, true, true, true).tools.map(({ id }) => ({
-            id,
-            enabled: id === 'ask_user' || id === 'files.write',
-          })),
+          tools: [
+            ...ordinaryHostConfigurationDefaults(true, true, true, true).tools.map(({ id }) => ({
+              id,
+              enabled: id === 'ask_user' || id === 'files.write',
+            })),
+            { id: conversationSkillToolId, enabled: false },
+            { id: mcpSourceRegistrationToolId, enabled: false },
+          ],
         }),
       );
       const fixture = join(root, 'driver.ts');
@@ -334,17 +399,33 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         clearTimeout(timer);
       }
-      expect(reviews.map((review) => review.target.sessionId)).toEqual([...cases]);
-      expect(bodies).toHaveLength(14);
+      expect(reviews.map((review) => review.target.sessionId)).toEqual([
+        ...cases,
+        clarified,
+        clarified,
+      ]);
+      expect(bodies).toHaveLength(20);
       expect(providerFailures).toEqual([]);
       const report = JSON.parse(readFileSync(join(home, 'auto-report.json'), 'utf8')) as {
         records: { id: string; executionId: string; runId: string; authorization: unknown }[];
         stopCommandId: string;
+        clarification: {
+          rejectedId: string;
+          questionId: string;
+          interactionId: string;
+          approvedId: string;
+        };
         answerPosts: number;
         coldReads: number;
       };
-      expect(report.answerPosts).toBe(1);
-      expect(report.coldReads).toBe(5);
+      expect(report.answerPosts).toBe(2);
+      expect(report.coldReads).toBe(6);
+      expect(reviews.at(-2)?.target.executionId).toBe(report.clarification.rejectedId);
+      expect(reviews.at(-1)?.target.executionId).toBe(report.clarification.approvedId);
+      expect(reviews.at(-1)?.authorizationContext.questionAnswers?.[0]).toMatchObject({
+        executionId: report.clarification.questionId,
+        interactionId: report.clarification.interactionId,
+      });
       await withStoppedNativeStore(profile, async (copy) => {
         const cold = await openSqliteStore({
           dataRoot: copy.dataRoot,
@@ -387,6 +468,30 @@ test.skipIf(process.platform !== 'darwin')(
             ).toBe(record.executionId);
           }
           expect((await cold.getCommand(report.stopCommandId))?.kind).toBe('command.cancel');
+          const rejected = await cold.getExecution(report.clarification.rejectedId);
+          const approved = await cold.getExecution(report.clarification.approvedId);
+          expect(rejected).toMatchObject({
+            status: 'failed',
+            authorization: { dispatched: false },
+          });
+          expect(approved).toMatchObject({
+            status: 'succeeded',
+            authorization: { dispatched: true },
+          });
+          expect(approved?.runId).toBe(rejected?.runId);
+          expect(
+            (await cold.listInteractions({ expectedStoreId: storeId!, sessionId: clarified }))
+              .interactions,
+          ).toContainEqual(
+            expect.objectContaining({
+              id: report.clarification.interactionId,
+              executionId: report.clarification.questionId,
+              runId: approved?.runId,
+              state: 'answered',
+              acceptedDecisionRevision: '2',
+              answer: { kind: 'question', answers: { q1: 'q1-o1' } },
+            }),
+          );
         } finally {
           await cold.close();
         }

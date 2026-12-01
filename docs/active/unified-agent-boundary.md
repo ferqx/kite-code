@@ -21,7 +21,7 @@ Web 初始 DNS 复用只在一个 Tool Execution 内将已验证候选从同源 
 
 模型绑定的连接池按实际请求延迟创建，并限定在原绑定内。普通 Run、标题 model-only 绑定和模型目录查询由各自 owner 关闭连接池。关闭封住该绑定的新请求并复用原清理结果。原 AbortSignal 继续负责活跃请求取消，连接池关闭不冒充业务取消、成功或完整进程退出。代理选择、摘要字节和恢复拒绝仍用原规则；不共享其他绑定的连接，不因连接失败改出口或重放。具体接线与真实本地网络回归归[Service owner](../../apps/service/README.md#模型连接池与原取消恢复边界)。
 
-默认SDK模型请求与传输失败由[AI边界](../../packages/ai/README.md)提供重连分类，明确HTTP401／403认证或权限拒绝除外；未知网络错误不因缺少系统code而退出重连路径。Runtime仍必须核原Model Execution失败、关闭及来源资格，并限制同串故障最多5次重连；此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
+默认 SDK 模型请求失败的重连判断复用[AI 边界](../../packages/ai/README.md)的分类。明确 HTTP 401／402／403 的认证、计费或权限拒绝直接结算。未知网络错误不因缺少系统code而退出重连路径。Runtime仍必须核原Model Execution失败、关闭及来源资格，并限制同串故障最多5次重连；此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
 
 Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史或补造Tool事实；具体原因不足时明确保留未知并给出检查建议。失败／异常中断且同Turn没有已核实最终回复时，过程默认展开且外层不设高度上限，用户阅读选择仍优先。Alert与折叠只是展示，不能覆盖原准确终态、签发重试或恢复权；执行／协议／持久格式保持，当前展示和验证归[UI owner](../../packages/ui/README.md)。
 
@@ -82,6 +82,8 @@ Runtime 按实际子会话在其模型系统输入中标明角色，按 `target:
 模型的文件、正文、计划与 MCP 参数引用只定位原回执，不携带授权。原 Tool 的 owner 从其准确 Model 已封存的 toolBindings 核验，包含后续 Step 才加入的工具；同时核原 Store／Session／Run、实际定义及结果修订。宿主直接调用沿原冻结注册核验，不按当前目录猜旧身份。公开模型 inputSchema 可收窄内部 Tool 合同，但 Core 最终仍核原输入及业务 owner；统一 Browser 的真实内部步骤继续保显式 key／代次，模型不能借内部字段绕过其公开 Schema。当前 Tool／Job、Store 与 API 版本保持，具体引用、MCP hint 和未知结果零重放合同归各 owner。
 
 工具错参的具体反馈只描述本次选中公开 Schema 的约束，不改变原拒绝与派发事实，详见[投影 owner](../../packages/agent/src/model-tools.README.md)。[Planning owner](../../packages/agent/src/business/planning/README.md)绑定本次进度 Tool 的真实 Run；[Web owner](../../packages/agent/src/tools/web-fetch/README.md)将宿主执行回执与页面数据分开，[MCP 来源 owner](../../apps/service/README.md)对模型使用准确 `server_id`。上述身份不从模型自报、显示名或外部正文推导，不授予跨 Run／子 Agent 的权限，原 Actions、reader、计划版本 CAS 与独立审批核验保持。
+
+任务授权审核只沿发起准确操作的业务 Model 已保存来源取得问卷答复及早前用户原文。问卷事实须绑定真实接纳、已完成的原工具与会话主体。早前原文只提供任务背景，已有拒绝及持久检查保留当时的输入和决定。原权限、真实人工批准和最终派发仍沿各自证明核验。[权限 owner](../../packages/agent/src/permissions/README.md)
 
 当前版本子 Agent 的同身份续作与冷恢复仍核真实 carrier、原配置、Model／工具／权限／Source，以及完整父子 Tool／Job 身份；原审批、能力快照与指纹不能因恢复而放宽。不重建升级前旧角色目录、不转换旧 Task 声明，也不通过每 Run 替换旧 factory 获得兼容执行资格。已完成历史继续按原身份只读保留，不清库、不改写；新的会话输入使用当前装配，不授予旧执行重放权限。负责实现与当前测试归[Task owner](../../packages/agent/src/extensions/task/README.md)及[Service owner](../../apps/service/README.md)。
 
@@ -538,6 +540,8 @@ Web Search 的原生搜索由现有模型请求执行，普通搜索沿 Tool 审
 默认宿主的 OpenAI/compatible 连接可显式选择 Responses；旧配置缺省仍为 Chat Completions。协议冻结在实际 Run 绑定与公开非秘密 metadata 中；定时任务继续复用同一选择和 Agent Loop，不另建模型执行器。Responses 由官方 SDK 传输，单次零内部重试、`store:false`，错误不回退其他协议。
 
 加密推理状态与 SDK assistant parts 只作为不透明 continuation，沿已有私有 ModelOutput Artifact 链保存、恢复并传回匹配的 endpoint/provider/model/账户/header/路由绑定；它不授予工具执行权限，也不作为用户可见消息或 Inspector 正文。取消、流异常、截断工具批次及未完成压缩不提交可重放状态；非空纯文本 length 仍按长任务续接保存原文本段与其私有 continuation，由下一 Model Execution 继续。技术契约与测试见 [AI owner](../../packages/ai/README.md) 和 [ModelOutput owner](../../packages/agent/src/model-output/README.md)。
+
+官方 DeepSeek Chat 新的思考正文沿普通模型输出交付。续接使用原模型绑定和认证值核对明文思考、原执行和工具调用。当前会话授权可读思考正文，私有续接数据只交付匹配绑定的适配器。[AI owner](../../packages/ai/README.md#deepseek-chat-工具续接)
 
 纯文本 length 后的可重试失败重新准备当前来源时，不得丢失原 Loop 续写指令或复用过期全量请求。临时尾项只在同原 Store/Run/工作/Command 的成功 length 输出与新历史唯一原正文核对后恢复，不增加权限。若当前已发布摘要准确覆盖原正文，则核同 selection 覆盖上界与原输出证明后退役尾项，只用新摘要，不回灌旧历史；错属或无法核对时拒绝继续。具体实现和回归归 [Agent owner](../../packages/agent/README.md)。
 

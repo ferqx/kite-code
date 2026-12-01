@@ -2,6 +2,13 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+declare const __KITE_DEVELOPMENT_WORKSPACE_LOADER__: string;
+
+export const developmentWorkspaceLoader =
+  typeof __KITE_DEVELOPMENT_WORKSPACE_LOADER__ === 'undefined'
+    ? undefined
+    : __KITE_DEVELOPMENT_WORKSPACE_LOADER__;
+
 /** Launch the original Electron binary as Node only for Kite's fixed helper programs. */
 export function runtimeEnvironment(
   executable: string,

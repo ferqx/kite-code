@@ -1,8 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker as Thread } from 'node:worker_threads';
-
-declare const __KITE_DEVELOPMENT_WORKSPACE_LOADER__: string;
+import { developmentWorkspaceLoader } from '../runtime';
 
 export class NodeWorker extends EventTarget {
   readonly #thread: Thread;
@@ -20,8 +19,7 @@ export class NodeWorker extends EventTarget {
           ? pathToFileURL(script)
           : new URL(script);
     const execArgv: string[] = [];
-    if (typeof __KITE_DEVELOPMENT_WORKSPACE_LOADER__ !== 'undefined')
-      execArgv.push('--import', __KITE_DEVELOPMENT_WORKSPACE_LOADER__);
+    if (developmentWorkspaceLoader) execArgv.push('--import', developmentWorkspaceLoader);
     if (preload) execArgv.push('--import', preload.href);
     this.#thread = new Thread(path, { execArgv });
     this.#thread.on('message', (data) => this.dispatchEvent(new MessageEvent('message', { data })));

@@ -2,7 +2,7 @@ import type { Json, ModelMessage, ModelRequest, ModelToolCall } from './index';
 
 const format = 'deepseek-chat-reasoning-v1';
 const encoder = new TextEncoder();
-// No partial provider history. This bound is checked before encoding and again after encryption.
+// Only complete, bounded provider history can be returned to a later request.
 const maxBytes = 4 * 1024 * 1024;
 const maxEncoded = 4 * Math.ceil((maxBytes + 16) / 3);
 
@@ -22,6 +22,7 @@ function anchor(
   execution: string,
   content: string,
   calls: readonly ModelToolCall[],
+  reasoning?: string,
 ) {
   // Recorded tool projections can reserialize or reorder object properties. Array order is significant.
   const projection = calls.map(({ id, name, arguments: args }) => {
@@ -40,11 +41,24 @@ function anchor(
       return [id, name, 'invalid', args];
     }
   });
-  return encoder.encode(JSON.stringify([format, route, execution, content, projection]));
+  return encoder.encode(
+    JSON.stringify([
+      format,
+      route,
+      execution,
+      content,
+      projection,
+      ...(reasoning === undefined ? [] : [reasoning]),
+    ]),
+  );
 }
 
 export class DeepSeekHistory {
-  private readonly material: Promise<{ key: CryptoKey; binding: string }>;
+  private readonly material: Promise<{
+    legacyKey: CryptoKey;
+    macKey: CryptoKey;
+    binding: string;
+  }>;
 
   constructor(endpoint: string, model: string, account: string | undefined, apiKey: string) {
     this.material = (async () => {
@@ -62,15 +76,21 @@ export class DeepSeekHistory {
             ),
           },
           seed,
-          512,
+          768,
         ),
       );
       return {
-        key: await crypto.subtle.importKey('raw', bits.subarray(0, 32), 'AES-GCM', false, [
-          'encrypt',
+        legacyKey: await crypto.subtle.importKey('raw', bits.subarray(0, 32), 'AES-GCM', false, [
           'decrypt',
         ]),
-        binding: encode64(bits.subarray(32)),
+        macKey: await crypto.subtle.importKey(
+          'raw',
+          bits.subarray(64),
+          { name: 'HMAC', hash: 'SHA-256' },
+          false,
+          ['sign', 'verify'],
+        ),
+        binding: encode64(bits.subarray(32, 64)),
       };
     })();
   }
@@ -79,34 +99,29 @@ export class DeepSeekHistory {
     return (await this.material).binding;
   }
 
-  async seal(
+  async record(
     route: string,
     execution: string,
     content: string,
     calls: readonly ModelToolCall[],
     reasoning: string,
   ): Promise<Json> {
-    const bytes = encoder.encode(JSON.stringify(reasoning));
-    if (bytes.length > maxBytes) throw new Error('model_continuation_limit');
-    const { key, binding } = await this.material;
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const sealed = await crypto.subtle.encrypt(
-      {
-        name: 'AES-GCM',
-        iv,
-        additionalData: anchor(route, execution, content, calls),
-      },
-      key,
-      bytes,
+    if (encoder.encode(JSON.stringify(reasoning)).length > maxBytes)
+      throw new Error('model_continuation_limit');
+    const { macKey, binding } = await this.material;
+    const mac = await crypto.subtle.sign(
+      'HMAC',
+      macKey,
+      anchor(route, execution, content, calls, reasoning),
     );
-    return { format, binding, route, iv: encode64(iv), sealed: encode64(new Uint8Array(sealed)) };
+    return { format, binding, route, reasoning, mac: encode64(new Uint8Array(mac)) };
   }
 
   async restore(request: ModelRequest): Promise<Map<ModelMessage, string>> {
     const result = new Map<ModelMessage, string>();
     if (!request.tools.length || !request.messages.some((m) => m.continuation !== undefined))
       return result;
-    const { key, binding } = await this.material;
+    const { legacyKey, macKey, binding } = await this.material;
     const sources = new Set<string>(),
       callIds = new Set<string>(),
       resultIds = new Set<string>();
@@ -134,10 +149,6 @@ export class DeepSeekHistory {
         value.format !== format ||
         value.binding !== binding ||
         value.route !== request.modelId ||
-        typeof value.iv !== 'string' ||
-        value.iv.length !== 16 ||
-        typeof value.sealed !== 'string' ||
-        value.sealed.length > maxEncoded ||
         msg.sourceIds?.length !== 1
       )
         continue;
@@ -160,19 +171,46 @@ export class DeepSeekHistory {
       }
       if (expected.size) continue;
       try {
+        if (Object.hasOwn(value, 'reasoning') || Object.hasOwn(value, 'mac')) {
+          const { reasoning, mac } = value;
+          if (
+            typeof reasoning === 'string' &&
+            reasoning.length > 0 &&
+            reasoning.length <= maxBytes &&
+            encoder.encode(JSON.stringify(reasoning)).length <= maxBytes &&
+            typeof mac === 'string' &&
+            mac.length === 44 &&
+            (await crypto.subtle.verify(
+              'HMAC',
+              macKey,
+              decode64(mac),
+              anchor(request.modelId, source, msg.content, calls, reasoning),
+            ))
+          )
+            result.set(msg, reasoning);
+          continue;
+        }
+        if (
+          typeof value.iv !== 'string' ||
+          value.iv.length !== 16 ||
+          typeof value.sealed !== 'string' ||
+          value.sealed.length > maxEncoded
+        )
+          continue;
+        // Previously recorded history can still be used with its original binding.
         const bytes = await crypto.subtle.decrypt(
           {
             name: 'AES-GCM',
             iv: decode64(value.iv),
             additionalData: anchor(request.modelId, source, msg.content, calls),
           },
-          key,
+          legacyKey,
           decode64(value.sealed),
         );
         const text: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
         if (typeof text === 'string' && text.length) result.set(msg, text);
       } catch {
-        // Corrupt or reattributed evidence cannot supply private wire history.
+        // Corrupt or reattributed evidence cannot supply wire history.
       }
     }
     return result;
@@ -187,10 +225,10 @@ export class DeepSeekReasoning {
     )?.choices;
     if (!Array.isArray(choices) || choices.length !== 1 || choices[0]?.index !== 0) return;
     const text = choices[0]?.delta?.reasoning_content;
-    if (typeof text === 'string' && text.length) {
-      if (this.value.length + text.length > maxBytes) throw new Error('model_continuation_limit');
-      this.value += text;
-    }
+    if (typeof text !== 'string' || !text.length) return;
+    if (this.value.length + text.length > maxBytes) throw new Error('model_continuation_limit');
+    this.value += text;
+    return text;
   }
   get text() {
     return this.value;

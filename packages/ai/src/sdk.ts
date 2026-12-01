@@ -434,7 +434,7 @@ export function createSdkModelAdapter(options: {
         throw new Error('native_web_search_unavailable');
       const search = native ? new NativeWebSearchStream() : undefined;
       const deepSeek = deepSeekBindings.get(model as object);
-      const privateOutput = deepSeek && new DeepSeekReasoning();
+      const deepSeekReasoning = deepSeek && new DeepSeekReasoning();
       let receivedOutput = false;
       let streamFailureMessage: string | undefined;
       let assistantText = '';
@@ -573,18 +573,17 @@ export function createSdkModelAdapter(options: {
                   frame?.type === 'error' ||
                   frame?.type === 'response.failed')
               ) {
-                if (
-                  !finished &&
-                  !receivedOutput &&
-                  !privateOutput?.text &&
-                  providerDeclaredContextOverflow(frame)
-                )
+                if (!finished && !receivedOutput && providerDeclaredContextOverflow(frame))
                   throw new ModelContextOverflowError();
                 streamFailureMessage =
                   providerFailureMessage(frame, diagnosticCredentials, request) ??
                   streamFailureMessage;
               }
-              privateOutput?.observe(value);
+              const reasoningDelta = deepSeekReasoning?.observe(value);
+              if (reasoningDelta !== undefined) {
+                receivedOutput = true;
+                yield { type: 'reasoning_delta', text: reasoningDelta };
+              }
               if (search)
                 for (const observation of search.read(value))
                   yield { type: 'web_search', observation };
@@ -611,12 +610,12 @@ export function createSdkModelAdapter(options: {
             case 'text-delta':
               receivedOutput = true;
               search?.text(part.text);
-              if (privateOutput) assistantText += part.text;
+              if (deepSeek) assistantText += part.text;
               yield { type: 'text_delta', text: part.text };
               break;
             case 'reasoning-delta':
               receivedOutput = true;
-              if (!privateOutput) yield { type: 'reasoning_delta', text: part.text };
+              if (!deepSeek) yield { type: 'reasoning_delta', text: part.text };
               break;
             case 'tool-input-delta':
               receivedOutput = true;
@@ -685,13 +684,13 @@ export function createSdkModelAdapter(options: {
               if (provider)
                 callIds.sort((left, right) => positions.get(left)! - positions.get(right)!);
               const calls = callIds.map((id) => completedCalls.get(id)!);
-              if (deepSeek && privateOutput?.text && !(reason === 'length' && calls.length)) {
-                continuation = await deepSeek.seal(
+              if (deepSeek && deepSeekReasoning?.text && !(reason === 'length' && calls.length)) {
+                continuation = await deepSeek.record(
                   request.modelId,
                   request.requestId,
                   assistantText,
                   calls,
-                  privateOutput.text,
+                  deepSeekReasoning.text,
                 );
               }
               for (const call of calls) yield { type: 'tool_call', ...call };
@@ -773,7 +772,7 @@ export function createSdkModelAdapter(options: {
             providerDeclaredContextOverflow(error.data)
           )
             throw new ModelContextOverflowError();
-          if (error.statusCode === 401 || error.statusCode === 403)
+          if (error.statusCode === 401 || error.statusCode === 402 || error.statusCode === 403)
             throw new ModelAccessError(error.statusCode);
           throw new ModelAttemptError(
             error.statusCode === undefined ? 'connection_failed' : 'provider_unavailable',

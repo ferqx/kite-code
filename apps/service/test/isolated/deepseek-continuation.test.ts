@@ -76,13 +76,14 @@ function reply(index: number) {
   );
 }
 
-test('DeepSeek Chat uses private reasoning across one real web_fetch and a cold SQLite turn while public observers see only visible content', async () => {
+test('DeepSeek Chat reasoning is readable in its original output and continues across a real web_fetch and cold SQLite', async () => {
   const root = temporaryDirectory('kite-deepseek-continuation-');
   const profile = { dataRoot: join(root, 'data'), profile: 'owned' };
   const requests: ChatRequest[] = [];
   const hops: WebHop[] = [];
   const fixtureKey = 'owned-fixture-key';
   const visibleDeltas: string[] = [];
+  const reasoningDeltas: string[] = [];
   const trace = new TraceConsumerStore(join(root, 'trace.db'));
   const source = 'defineTraceExtension({onEvents(){}})';
   const traceId = trace.install(
@@ -171,10 +172,11 @@ test('DeepSeek Chat uses private reasoning across one real web_fetch and a cold 
         ...model,
         async *stream(request, options) {
           for await (const event of model.stream(request, options)) {
-            if (event.type === 'text_delta' || event.type === 'reasoning_delta') {
+            if (event.type === 'text_delta') {
               expect(event.text.includes(privateToken)).toBe(false);
-              if (event.type === 'text_delta') visibleDeltas.push(event.text);
+              visibleDeltas.push(event.text);
             }
+            if (event.type === 'reasoning_delta') reasoningDeltas.push(event.text);
             yield event;
           }
         },
@@ -276,6 +278,7 @@ test('DeepSeek Chat uses private reasoning across one real web_fetch and a cold 
     expect(visibleDeltas.join('')).toBe(
       'I will read the source.The page is ready.The follow-up is complete.',
     );
+    expect(reasoningDeltas.join('')).toBe(firstReason + secondReason);
     const signal = new AbortController().signal;
     const allModels = await host.runtime.listModelInputs(scope);
     expect(allModels.items.map((item) => item.executionId).slice(0, 2)).toEqual([
@@ -305,8 +308,16 @@ test('DeepSeek Chat uses private reasoning across one real web_fetch and a cold 
       const input = await host.runtime.readModelInput({ ...scope, executionId });
       const output = await host.runtime.readModelOutput({ ...scope, executionId });
       expect((await modelInputResponse(input, signal).text()).includes(privateToken)).toBe(false);
-      expect((await modelOutputResponse(output, signal).text()).includes(privateToken)).toBe(false);
-      expect(output.output.reasoning).toBe('');
+      const expectedReason =
+        executionId === firstExecution
+          ? firstReason
+          : executionId === answerExecution
+            ? secondReason
+            : '';
+      const publicOutput = await modelOutputResponse(output, signal).text();
+      expect(publicOutput.includes(privateToken)).toBe(!!expectedReason);
+      expect(publicOutput).not.toContain(privateFormat);
+      expect(output.output.reasoning).toBe(expectedReason);
       expect(input.request.messages.some((m) => Object.hasOwn(m, 'continuation'))).toBe(false);
       if (executionId === allModels.items[2]!.executionId) {
         const prior = input.request.messages.filter((m) => m.role === 'assistant');
