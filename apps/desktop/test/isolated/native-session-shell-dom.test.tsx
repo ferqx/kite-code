@@ -908,7 +908,7 @@ test('a normally disabled empty send stays dim, and a running empty draft keeps 
   }
 });
 
-test('a known environment failure stays visible while another selection is awaiting Main', async () => {
+test('an environment failure stays in its own session while another selection is awaiting Main', async () => {
   const f = fixture(undefined, true);
   try {
     await f.render();
@@ -919,11 +919,11 @@ test('a known environment failure stays visible while another selection is await
     f.hold();
     await f.click('b');
     await f.until(() => f.pending('selection') > 0);
-    expect(f.query('.environment-information').textContent).toContain('上次状态 · 待核实');
-    expect(f.query('.environment-information').textContent).toContain('environment_unavailable');
-    expect(
-      f.host.querySelector<HTMLButtonElement>('.background-execution-stop')?.disabled ?? true,
-    ).toBe(true);
+    expect(f.query('.environment-information').textContent).not.toContain('上次状态 · 待核实');
+    expect(f.query('.environment-information').textContent).not.toContain(
+      'environment_unavailable',
+    );
+    expect(f.query('.background-execution-stop')).toBeNull();
     await f.resume();
     await f.fail(false);
     await f.ready('b');
@@ -1252,9 +1252,14 @@ test('prepared cold sessions using the same model still publish their own ready 
   }
 });
 
-test('the summary shows the selected branch before cold history and during a cached return', async () => {
+test('the summary keeps its panel and shows only the selected session during a switch', async () => {
   const f = fixture({ active: false, workspaceGit: true });
+  const panel = () => f.query('#session-environment-information');
   const branch = () => f.query('.summary-environment-rows [title^="branch-"]')?.textContent;
+  const shells = () =>
+    Array.from(panel().querySelectorAll('[data-execution-id]'), (row) =>
+      row.getAttribute('data-execution-id'),
+    );
   const showSummary = async () => {
     const button = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
     if (button) await act(async () => button.click());
@@ -1263,12 +1268,18 @@ test('the summary shows the selected branch before cold history and during a cac
     await f.render();
     await showSummary();
     expect(branch()).toBe('branch-a');
+    await f.until(() => shells().join() === 'shell-a');
+    const originalPanel = panel();
 
     f.hold();
     await f.click('b');
     await f.until(() => f.pending('selection') > 0);
+    expect(f.query('.breadcrumb strong').textContent).toBe('Session B');
+    expect(panel()).toBe(originalPanel);
+    expect(shells()).toEqual([]);
     expect(branch()).toBeUndefined();
     await act(async () => f.publish());
+    expect(shells()).toEqual([]);
     expect(branch()).toBeUndefined();
     await f.release('selection');
     await f.until(() => f.pending('models') > 0);
@@ -1280,17 +1291,21 @@ test('the summary shows the selected branch before cold history and during a cac
     await f.resume();
     await f.ready('b');
     expect(branch()).toBe('branch-b');
+    await f.until(() => shells().join() === 'shell-b');
 
     f.hold();
     await f.click('a');
     await f.until(() => f.pending('selection') > 0);
     await showSummary();
     expect(branch()).toBe('branch-a');
+    expect(shells()).toEqual(['shell-a']);
     await act(async () => f.publish());
     expect(branch()).toBe('branch-a');
+    expect(shells()).toEqual(['shell-a']);
     await f.resume();
     await f.ready('a');
     expect(branch()).toBe('branch-a');
+    expect(shells()).toEqual(['shell-a']);
   } finally {
     await f.close();
   }

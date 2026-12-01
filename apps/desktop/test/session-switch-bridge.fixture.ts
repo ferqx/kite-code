@@ -522,7 +522,12 @@ export function sessionSwitchBridge(
                 session: session(),
                 rootSession: session(),
                 run: run(),
-                execution: { ...base.execution, sessionId: selected, rootSessionId: selected },
+                execution: {
+                  ...base.execution,
+                  id: `shell-${selected}`,
+                  sessionId: selected,
+                  rootSessionId: selected,
+                },
               },
             ],
           };

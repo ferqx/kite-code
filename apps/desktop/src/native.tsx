@@ -2078,6 +2078,10 @@ function NativeDesktopContent({
     pendingSession && directory
       ? { storeId: directory.storeId, sessionId: pendingSession.id }
       : undefined;
+  const displayedSelection =
+    !preparing && !utilityView && selection?.session.id === selected.current
+      ? selection
+      : undefined;
   const pageHistory = useNativePageHistory(
     nativeWindow && startup === 'ready' ? searchStore : undefined,
     primaryUtility ?? (preparing ? 'new' : 'conversation'),
@@ -2624,7 +2628,7 @@ function NativeDesktopContent({
     [toolMessages.entries],
   );
   const environment = useNativeEnvironment({
-    shellCommands,
+    shellCommands: displayedSelection ? shellCommands : undefined,
     plan: planProgress.active && (
       <PlanExecutionProgress
         plan={planProgress.active.plan}
@@ -2637,12 +2641,12 @@ function NativeDesktopContent({
         }}
       />
     ),
-    references: outputFiles.references,
+    references: displayedSelection ? outputFiles.references : undefined,
     bridge,
     generation: state?.generation ?? generation.current,
     historyEpoch: state?.historyEpoch ?? 0,
-    selection: !frame.preparation && !utilityView ? state?.selection : undefined,
-    preview: cachedComposer,
+    selection: displayedSelection ? state?.selection : undefined,
+    preview: pendingReading ?? cachedComposer,
     revision: state?.selectedEnvironmentRevision ?? state?.environmentRevision ?? 0,
     unavailable:
       state?.environmentReadUnavailable ??
@@ -3007,14 +3011,10 @@ function NativeDesktopContent({
       sessionRecovery.current.close();
     };
   }, []);
-  const usageSelection =
-    !preparing && !utilityView && selection?.session.id === selected.current
-      ? selection
-      : undefined;
   const cacheMetrics = useNativeCacheMetrics({
     bridge,
     generation: state?.generation ?? generation.current,
-    selection: usageSelection,
+    selection: displayedSelection,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     historyComplete: historyState.phase === 'complete',
@@ -3024,7 +3024,7 @@ function NativeDesktopContent({
     bridge,
     generation: state?.generation ?? generation.current,
     // History loading also gates actions in the projected selection. Use Main's flags for read access.
-    selection: usageSelection ? state?.selection : undefined,
+    selection: displayedSelection ? state?.selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     historyComplete: historyState.phase === 'complete',
@@ -3047,9 +3047,9 @@ function NativeDesktopContent({
   const [workspaceChangesVisible, setWorkspaceChangesVisible] = useState(false);
   const summaryScope =
     cachedComposer ??
-    (usageSelection && {
-      storeId: usageSelection.storeId,
-      workspaceId: usageSelection.session.workspaceId,
+    (displayedSelection && {
+      storeId: displayedSelection.storeId,
+      workspaceId: displayedSelection.session.workspaceId,
     });
   const summaryWorkspace =
     summaryScope && directory?.storeId === summaryScope.storeId && !directory.unavailable
@@ -3061,19 +3061,19 @@ function NativeDesktopContent({
       ? cachedComposer.workspaceGit?.registeredRootUri === summaryWorkspace.rootUri
         ? cachedComposer.workspaceGit?.status
         : undefined
-      : usageSelection?.workspaceGit);
-  const retainedChangesPreview = !usageSelection && !utilityView ? cachedComposer : undefined;
+      : displayedSelection?.workspaceGit);
+  const retainedChangesPreview = !displayedSelection && !utilityView ? cachedComposer : undefined;
   const workspaceChanges = useNativeWorkspaceChangeObservation({
     bridge,
     generation: state?.generation ?? generation.current,
-    selection: usageSelection,
+    selection: displayedSelection,
     enabled: workspaceChangesVisible,
     verifiedRoot:
-      usageSelection?.workspaceGit ?? (retainedChangesPreview ? workspaceGit : undefined),
+      displayedSelection?.workspaceGit ?? (retainedChangesPreview ? workspaceGit : undefined),
     preview: retainedChangesPreview,
     refreshKey: JSON.stringify([
-      usageSelection?.workspaceGit?.executionRootUri,
-      usageSelection?.workspaceGit?.executionRootRevision,
+      displayedSelection?.workspaceGit?.executionRootUri,
+      displayedSelection?.workspaceGit?.executionRootRevision,
     ]),
   });
   const summaryChanges = workspaceChangeSummary(
@@ -8343,7 +8343,7 @@ function NativeDesktopContent({
       }}
       focusMessage={planFocus && planFocus.scope === planFocusScope ? planFocus.request : undefined}
       environmentInformation={
-        usageSelection || cachedComposer
+        displayedSelection || cachedComposer
           ? (openChanges, closeButton) =>
               environment.card(
                 <SessionSummaryOverview
