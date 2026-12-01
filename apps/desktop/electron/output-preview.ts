@@ -48,7 +48,7 @@ import type {
   OfficeRequestOutcome,
 } from '../src/output-files-bridge';
 import { officeSelectionLabel } from '../src/output-files-bridge';
-import { officePreviewSourceLimit, previewSnapshotType } from './file-preview-source';
+import { createPreviewSnapshotTypeCache, officePreviewSourceLimit } from './file-preview-source';
 import { imageDisplayDocument, imageDisplayReadingEdge } from './image-display-document';
 import { createImageDisplayRegionResource } from './image-display-region-resource';
 import { renderImageDisplay } from './image-display-service';
@@ -113,6 +113,7 @@ const officePreviews = {
 
 /** One admitted preview per Root. Resources come only from the active manifest. */
 export class NativeOutputPreview {
+  private snapshotType?: ReturnType<typeof createPreviewSnapshotTypeCache>;
   private active?: {
     id: string;
     generation: number;
@@ -214,9 +215,11 @@ export class NativeOutputPreview {
         active.sourceHash = hash.digest('hex');
       }
       current();
-      let mediaType: string | undefined = await previewSnapshotType(
+      this.snapshotType ??= createPreviewSnapshotTypeCache();
+      let mediaType: string | undefined = await this.snapshotType(
         source,
         Number(file.size),
+        active.sourceHash!,
         active.abort.signal,
       );
       current();

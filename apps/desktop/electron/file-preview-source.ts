@@ -66,3 +66,19 @@ export async function previewSnapshotType(path: string, size: number, signal: Ab
     await file.close();
   }
 }
+
+/** The caller first materializes and verifies the exact approved snapshot. Cache only its type. */
+export function createPreviewSnapshotTypeCache(inspect = previewSnapshotType) {
+  const entries = new Map<string, Awaited<ReturnType<typeof previewSnapshotType>>>();
+  return async (path: string, size: number, sourceHash: string, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const key = `${sourceHash}:${size}`;
+    const cached = entries.has(key);
+    const type = cached ? entries.get(key) : await inspect(path, size, signal);
+    signal.throwIfAborted();
+    entries.delete(key);
+    entries.set(key, type);
+    if (entries.size > 64) entries.delete(entries.keys().next().value!);
+    return type;
+  };
+}

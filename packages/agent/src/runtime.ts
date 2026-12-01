@@ -9,17 +9,7 @@ import {
   ModelRequestLimitError,
   sealedModelHistory,
 } from '@kite-ai/ai';
-import {
-  filePreviewHeaderBytes,
-  filePreviewHeaderType,
-  officeTypeFromZipDirectory,
-  previewUtf8,
-  previewZipDirectory,
-  textPreviewByteLimit,
-  textPreviewMediaType,
-  trajectoryAttributesSchemas,
-  zipPreviewMediaType,
-} from '@kite-ai/trajectory';
+import { trajectoryAttributesSchemas } from '@kite-ai/trajectory';
 import type { ArtifactContentStore, ArtifactReadInput } from './artifact-port';
 import { authorizationCheckInput, authorizationReadBodies } from './authorization-check-input';
 import {
@@ -198,7 +188,6 @@ import {
   modelMetadataJson,
 } from './model-snapshot';
 import { createModelToolSurface, modelToolMessages } from './model-tools';
-import type { OutputScope } from './output-files';
 import { approvalOptions, intersectGrantOffers, sameCapability } from './permission-grants';
 import { autoCheckOptions } from './permissions/auto-check';
 import { intersectPermissionPolicies } from './permissions/inheritance';
@@ -3211,82 +3200,11 @@ export class AgentRuntime {
       this.automaticTitleExecutions.delete(id);
     };
   }
-  async queryOutputFiles(input: Parameters<Store['queryOutputFiles']>[0], signal?: AbortSignal) {
-    signal?.throwIfAborted();
-    const page = await this.options.store.queryOutputFiles(input);
-    signal?.throwIfAborted();
-    if (!this.supportsArtifactStreams) return page;
-    const { expectedStoreId, sessionId, subjectId } = input;
-    const scope = { expectedStoreId, sessionId, subjectId };
-    const items = await Promise.all(
-      page.items.map(async (item) => {
-        const { storeId, sessionId, fileId, locator } = item;
-        try {
-          const { reference } = await this.resolveOutputFile({
-            ...scope,
-            target: { storeId, sessionId, fileId, locator },
-          });
-          const mediaType = await this.readOutputPreviewType(scope, reference, item.name, signal);
-          return mediaType ? { ...item, mediaType } : item;
-        } catch {
-          signal?.throwIfAborted();
-          // Metadata can still be listed if its original bytes are unavailable.
-          return item;
-        }
-      }),
-    );
-    return { ...page, items };
+  queryOutputFiles(input: Parameters<Store['queryOutputFiles']>[0]) {
+    return this.options.store.queryOutputFiles(input);
   }
   resolveOutputFile(input: Parameters<Store['resolveOutputFile']>[0]) {
     return this.options.store.resolveOutputFile(input);
-  }
-  private async readOutputPreviewType(
-    scope: OutputScope,
-    reference: import('./storage/types').ArtifactReference,
-    name: string,
-    signal?: AbortSignal,
-  ) {
-    const size = Number(reference.size);
-    const header = Buffer.alloc(Math.min(filePreviewHeaderBytes, size));
-    const { content } = await this.readArtifactStream({
-      expectedStoreId: scope.expectedStoreId,
-      subjectId: scope.subjectId,
-      sessionId: reference.sessionId,
-      refId: reference.id,
-      scope: reference.scope,
-      signal,
-    });
-    const chunks: Uint8Array[] = [];
-    let offset = 0;
-    let headerType: ReturnType<typeof filePreviewHeaderType>;
-    for await (const chunk of content) {
-      if (offset < header.length) {
-        header.set(chunk.subarray(0, header.length - offset), offset);
-        if (offset + chunk.length >= header.length) {
-          headerType = filePreviewHeaderType(header);
-          if (headerType && headerType !== zipPreviewMediaType) return headerType;
-          // The directory of a large ZIP is inspected in the snapshot when it is opened.
-          if (size > textPreviewByteLimit) return undefined;
-        }
-      }
-      offset += chunk.length;
-      chunks.push(chunk);
-    }
-    signal?.throwIfAborted();
-    const bytes = Buffer.concat(chunks, offset);
-    if (headerType === zipPreviewMediaType) {
-      const directory = previewZipDirectory(bytes);
-      return (
-        (directory &&
-          officeTypeFromZipDirectory(
-            bytes.subarray(directory.offset, directory.offset + directory.size),
-            directory.count,
-          )) ??
-        zipPreviewMediaType
-      );
-    }
-    const text = previewUtf8(bytes);
-    return text === undefined ? undefined : textPreviewMediaType(text, name);
   }
   async retryOutputCollection(input: Parameters<Store['retryOutputCollection']>[0]) {
     const session = await this.options.store.getSession(input.sessionId);

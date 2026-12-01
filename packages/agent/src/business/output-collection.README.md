@@ -36,7 +36,7 @@ Shell 向模型说明 `KITE_OUTPUT_DIR` 归本次 Job。跨调用复用的中间
 
 ## 存储与读取
 
-交付列表在原分页和来源校验后按精确 locator 读取归档流。PDF 和图片通过首段识别。至多 2 MiB 的文本与 ZIP 包可在列表读取时完成类型识别，较大的 ZIP 包在实际打开预览时检查目录。来源不可读或列表阶段无法识别时使用原登记类型。单文件解析继续返回原 Artifact 引用与登记类型，预览需重新核完整字节。列表识别覆盖旧归档，无需回填或写入。 [HTTP 回归](../../../../apps/service/test/isolated/output-files.test.ts)
+交付列表在原分页和来源校验后直接返回已登记元数据，不解析每一项的 locator 或打开归档正文。单文件解析和下载继续使用原准确 Artifact 引用。Desktop 实际打开预览时重新准入并校验完整字节，再由已核验快照识别类型。 [HTTP 回归](../../../../apps/service/test/isolated/output-files.test.ts)
 
 [SQLite owner](../storage/sqlite/output-collection.ts)只使用原 extension_record，按 `collection/<seq20>/<producer>` 与 `delivery/<seq20>/<producer>/<fileId>` 键范围查询。`OutputFileTarget` 持久保留 locator；resolve 为准确点查，不靠文件名、后缀扫描或内存映射授权。公开 summary 不含路径、hash或ArtifactReference，读取事务 revision 为原 lastChangeCursor。
 

@@ -47,7 +47,7 @@ Native 只读 `GET /v1/sessions/:id/execution-root` 复用同一解析器，核�
 
 ## 会话持久文件
 
-交付文件列表在现有来源准入后报告可确定的实际类型，供客户端显示。PDF 页渲染读取准确归档引用后以实际 PDF 文件头准入，再执行原解析与渲染。单文件解析和下载继续使用原归档引用。 [识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取) · [HTTP 回归](test/isolated/output-files.test.ts)
+交付文件列表在现有来源准入后只返回已登记的元数据，不读取归档正文。PDF 页渲染读取准确归档引用后以实际 PDF 文件头准入，再执行原解析与渲染。单文件解析和下载继续使用原归档引用。 [识别边界](../../packages/agent/src/business/output-collection.README.md#存储与读取) · [HTTP 回归](test/isolated/output-files.test.ts)
 
 `input_files` 能力通过现有受认证 Session 路由提供流式二进制上传、稳定导入查询与释放；参数与响应进入同源 schema／生成 SDK。上传上限 256 MiB，完整 SHA／size 核验后才返回准确原件引用，正式输入绑定仍由原 Command 事务负责。缺失能力不伪装为上传成功，旧 URI 输入继续保持原含义。
 

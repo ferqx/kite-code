@@ -5,6 +5,7 @@ import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native
 
 test.each([
   ['two.pdf', 'application/pdf'],
+  ['contract.txt', 'text/plain'],
   ['plan.docx', 'application/octet-stream'],
   ['report.xlsx', 'application/octet-stream'],
   ['brief.pptx', 'application/octet-stream'],
@@ -12,6 +13,7 @@ test.each([
   ['brief.txt', 'text/plain'],
   ['map.png', 'image/png'],
 ])('output %s keeps only its own actions during loading, failure and retry', async (name, mediaType) => {
+  const detectedPdf = name === 'contract.txt';
   const isImage = mediaType.startsWith('image/');
   const paged = /\.(pdf|docx|xlsx|pptx)$/.test(name);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
@@ -105,7 +107,7 @@ test.each([
                 }
               : name.endsWith('.pptx')
                 ? { kind: 'powerpoint', slide: 1 }
-                : name.endsWith('.pdf')
+                : name.endsWith('.pdf') || detectedPdf
                   ? { kind: 'pdf', page: 1, pageBasis: 'pdf-rendered', scope: 'page', rects: [] }
                   : {
                       kind: 'word',
@@ -214,11 +216,21 @@ test.each([
       await act(() => button('重试')!.click());
     }
     await act(async () => finishInfo!(info));
-    await act(async () => finishPreview!({ kind: 'outputs.preview', status: 'ready' }));
+    await act(async () =>
+      finishPreview!({
+        kind: 'outputs.preview',
+        status: 'ready',
+        ...(detectedPdf ? { mediaType: 'application/pdf' } : {}),
+      }),
+    );
     expect(loader()).toHaveLength(0);
     expect(opens).toBe(paged ? 3 : 2);
     expect(document.querySelector('.native-file-preview-error')).toBeNull();
-    if (paged) {
+    if (paged || detectedPdf) {
+      if (detectedPdf)
+        expect(
+          document.querySelector('.native-preview-toolbar')?.getAttribute('aria-description'),
+        ).toBe('PDF 只读预览。');
       expect(zoom().disabled).toBe(false);
       expect(button('请求修改')).toBeUndefined();
       expect(button('继续修改整个文件')).toBeUndefined();

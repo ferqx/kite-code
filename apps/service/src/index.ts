@@ -1180,22 +1180,19 @@ export async function startService(options: ServiceOptions) {
     if (!query.success) throw new HttpFailure('invalid_request', 400);
     return context.json(
       schemas.OutputFilesPage.parse(
-        await runtime.queryOutputFiles(
-          {
-            expectedStoreId: query.data.storeId,
-            sessionId: context.req.param('id'),
-            subjectId,
-            ...(query.data.runId ? { runId: query.data.runId } : {}),
-            ...(query.data.beforeKey ? { beforeKey: query.data.beforeKey } : {}),
-            ...(query.data.collectionBeforeKey
-              ? { collectionBeforeKey: query.data.collectionBeforeKey }
-              : {}),
-            ...(query.data.limit ? { limit: Number(query.data.limit) } : {}),
-            ...(query.data.includePathKey === 'true' ? { includePathKey: true } : {}),
-            ...(query.data.includeContentHash === 'true' ? { includeContentHash: true } : {}),
-          },
-          context.req.raw.signal,
-        ),
+        await runtime.queryOutputFiles({
+          expectedStoreId: query.data.storeId,
+          sessionId: context.req.param('id'),
+          subjectId,
+          ...(query.data.runId ? { runId: query.data.runId } : {}),
+          ...(query.data.beforeKey ? { beforeKey: query.data.beforeKey } : {}),
+          ...(query.data.collectionBeforeKey
+            ? { collectionBeforeKey: query.data.collectionBeforeKey }
+            : {}),
+          ...(query.data.limit ? { limit: Number(query.data.limit) } : {}),
+          ...(query.data.includePathKey === 'true' ? { includePathKey: true } : {}),
+          ...(query.data.includeContentHash === 'true' ? { includeContentHash: true } : {}),
+        }),
       ),
     );
   });
@@ -1286,15 +1283,12 @@ export async function startService(options: ServiceOptions) {
     });
     return context.json(
       schemas.OutputFilesPage.parse(
-        await runtime.queryOutputFiles(
-          {
-            expectedStoreId: input.expectedStoreId,
-            sessionId: context.req.param('id'),
-            subjectId,
-            runId: collection.source.runId,
-          },
-          context.req.raw.signal,
-        ),
+        await runtime.queryOutputFiles({
+          expectedStoreId: input.expectedStoreId,
+          sessionId: context.req.param('id'),
+          subjectId,
+          runId: collection.source.runId,
+        }),
       ),
     );
   });

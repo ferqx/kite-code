@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -40,7 +40,7 @@ test(
 );
 
 test(
-  'lists JPEG-named PNG output as PNG while retaining the original artifact reference and bytes',
+  'lists registered JPEG metadata without reading a PNG artifact and preserves its original bytes',
   () =>
     verifyOutputFiles(false, {
       name: '证件照.jpg',
@@ -49,19 +49,17 @@ test(
         'base64',
       ),
       storedType: 'image/jpeg',
-      displayType: 'image/png',
     }),
   30000,
 );
 
 test(
-  'lists and renders a PDF delivered without a PDF extension',
+  'lists registered text metadata before rendering actual PDF bytes on demand',
   () =>
     verifyOutputFiles(false, {
       name: '合同.txt',
       bytes: Buffer.from(simplePdf()),
       storedType: 'text/plain',
-      displayType: 'application/pdf',
     }),
   30000,
 );
@@ -72,7 +70,6 @@ async function verifyOutputFiles(
     name: '报告.txt',
     bytes: Buffer.from('original report'),
     storedType: 'text/plain',
-    displayType: 'text/plain',
   },
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-office-http-')));
@@ -202,6 +199,7 @@ async function verifyOutputFiles(
       requiredCapabilities: ['commands', 'output_files'],
     },
   });
+  const readArtifactStream = spyOn(runtime, 'readArtifactStream');
   try {
     await client.connect();
     const storeId = (await store.getMetadata()).storeId,
@@ -257,7 +255,8 @@ async function verifyOutputFiles(
     }
     expect(page.items).toHaveLength(1);
     const target = page.items[0]!;
-    expect(target.mediaType).toBe(source.displayType);
+    expect(target.mediaType).toBe(source.storedType);
+    expect(readArtifactStream).not.toHaveBeenCalled();
     expect(target.pathKey).toBeUndefined();
     expect(target.contentHash).toBeUndefined();
     const withPathKeys = await client.queryOutputFiles({
@@ -268,20 +267,23 @@ async function verifyOutputFiles(
       .update(JSON.stringify([storeId, 's', 'collection', source.name]))
       .digest('hex');
     expect(withPathKeys.items).toEqual([{ ...target, pathKey }]);
+    expect(readArtifactStream).not.toHaveBeenCalled();
     const resolved = await client.resolveOutputFile(target);
     expect(resolved.summary.name).toBe(source.name);
     expect(resolved.summary.mediaType).toBe(source.storedType);
     expect(resolved.reference.mediaType).toBe(source.storedType);
-    if (source.displayType === 'application/pdf') {
+    if (source.bytes.subarray(0, 5).toString() === '%PDF-') {
       const page = await client.renderOutputPdfPage(target, { page: 1 });
       expect(page).toMatchObject({ page: 1, totalPages: 1, mediaType: 'image/png' });
       expect(page.textLayer?.items.map((item) => item.text).join(' ')).toContain('Hello PDF');
     }
+    const readsBeforeList = readArtifactStream.mock.calls.length;
     const withContentHashes = await client.queryOutputFiles({
       scope: { storeId, sessionId: 's' },
       includeContentHash: true,
     });
     expect(withContentHashes.items).toEqual([{ ...target, contentHash: resolved.reference.hash }]);
+    expect(readArtifactStream).toHaveBeenCalledTimes(readsBeforeList);
     const stream = await client.readOutputFileStream(target);
     const hash = createHash('sha256');
     let bytes = 0;

@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { officePreviewMediaTypes, textPreviewMediaType } from '@kite-ai/trajectory';
 import JSZip from 'jszip';
 import { simplePdf } from '../../../../tests/fixtures/pdf';
-import { previewSnapshotType } from '../../electron/file-preview-source';
+import {
+  createPreviewSnapshotTypeCache,
+  previewSnapshotType,
+} from '../../electron/file-preview-source';
 import { markdownPreview, previewUtf8 } from '../../electron/static-file-preview';
 import { filePreviewFormat } from '../../src/file-preview-format';
 
@@ -95,6 +99,36 @@ describe('static file preview without document authority', () => {
         await zip.generateAsync({ type: 'nodebuffer' }),
         'application/zip',
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test('reuse requires the same verified hash and size, works for an unknown type, and never ignores abort', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kite-preview-type-cache-'));
+    const path = join(root, 'report.txt');
+    const signal = new AbortController().signal;
+    let reads = 0;
+    const detect = createPreviewSnapshotTypeCache((...args) => {
+      reads++;
+      return previewSnapshotType(...args);
+    });
+    try {
+      for (const [source, type, expectedReads] of [
+        ['%PDF-1.4', 'application/pdf', 1],
+        ['%PDF-1.4', 'application/pdf', 1],
+        ['plain123', undefined, 2],
+        ['plain123', undefined, 2],
+      ] as const) {
+        const bytes = Buffer.from(source);
+        expect(bytes.length).toBe(8);
+        await writeFile(path, bytes);
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        expect(await detect(path, bytes.length, hash, signal)).toBe(type);
+        expect(reads).toBe(expectedReads);
+        await expect(detect(path, bytes.length, hash, AbortSignal.abort())).rejects.toThrow();
+        expect(reads).toBe(expectedReads);
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
