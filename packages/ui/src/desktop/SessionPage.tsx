@@ -469,19 +469,22 @@ function SessionPageContent({
       retainedTrajectoryScope.current = undefined;
   }, [tabsScopeKey, trajectoryAvailable, trajectoryDocked]);
   const hasOpenTool = changesDocked || trajectoryDocked;
-  // Keep reader shells keyed in the same sibling list while hidden.
+  // Keep existing tab readers mounted while hidden. An empty browser beside an
+  // open tool joins the group on first open with its visible size constraints.
+  const retainTabsPane = !hasOpenTool || tabModel.tabs.length > 0;
   const dockOrder = [...dockLayers];
-  if (!tabsDocked) dockOrder.push('tabs');
+  if (!tabsDocked && retainTabsPane) dockOrder.push('tabs');
   if (retainTrajectory && !trajectoryDocked) dockOrder.push('trajectory');
   const dockArrangement = dockLayers.join(' ');
   const defaultDockLayout = useMemo(() => {
     const layers = dockArrangement ? dockArrangement.split(' ') : [];
     const size = 100 / Math.max(1, layers.length);
     const layout = Object.fromEntries(layers.map((layer) => [`session-dock-${layer}`, size]));
-    if (!layers.includes('tabs')) layout['session-dock-tabs'] = layers.length ? 0 : 100;
+    if (!layers.includes('tabs') && retainTabsPane)
+      layout['session-dock-tabs'] = layers.length ? 0 : 100;
     if (retainTrajectory && !layers.includes('trajectory')) layout['session-dock-trajectory'] = 0;
     return layout;
-  }, [dockArrangement, retainTrajectory]);
+  }, [dockArrangement, retainTabsPane, retainTrajectory]);
   const scheduledEditorGeneration = useRef(0);
   const detailsOpeningWidth = useRef<number | undefined>(undefined);
   const [scheduledEditor, setScheduledEditor] = useState<{

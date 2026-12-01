@@ -68,6 +68,55 @@ try {
       throw error;
     });
   const rendererUrl = page.url();
+  const changesToggle = page.getByRole('button', { name: '变更', exact: true });
+  const browseToggle = page.getByRole('button', { name: '浏览面板', exact: true });
+  const changesAside = page.locator('#session-changes-panel');
+  const browserAside = page.locator('#session-tabs');
+  await changesToggle.click();
+  await changesAside.waitFor();
+  assert.equal(await page.locator('#session-dock-tabs').count(), 0);
+  await browseToggle.click();
+  const startAddress = browserAside.getByRole('combobox', { name: '搜索或输入网址', exact: true });
+  await startAddress.waitFor();
+  const stacked = await startAddress.evaluate(async (input) => {
+    const samples = [];
+    for (let frame = 0; frame < 4; frame++) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const changes = document.getElementById('session-changes-panel')!.getBoundingClientRect();
+      const browser = document.getElementById('session-tabs')!.getBoundingClientRect();
+      const address = input.getBoundingClientRect();
+      samples.push({
+        gap: browser.top - changes.bottom,
+        heightDifference: Math.abs(browser.height - changes.height),
+        addressReceivesInput:
+          document.elementFromPoint(
+            address.left + address.width / 2,
+            address.top + address.height / 2,
+          ) === input,
+      });
+    }
+    return samples;
+  });
+  assert.ok(
+    stacked.every(
+      ({ gap, heightDifference, addressReceivesInput }) =>
+        gap >= 0 && gap <= 2 && heightDifference <= 1 && addressReceivesInput,
+    ),
+    JSON.stringify(stacked),
+  );
+  const firstEmptyTab = await browserAside.getByRole('tab').getAttribute('id');
+  await changesToggle.click();
+  await changesAside.waitFor({ state: 'hidden' });
+  assert.equal(await browserAside.getByRole('tab').getAttribute('id'), firstEmptyTab);
+  await startAddress.click();
+  assert.equal(await startAddress.evaluate((input) => input === document.activeElement), true);
+  console.log(
+    'browser_changes_first_pass: first tab and address visible across split and changes close',
+  );
+  // Reset the fixture before the existing browser-first navigation scenarios.
+  await page.reload();
+  await browseToggle.waitFor();
+
   await page.getByRole('link', { name: 'Excalidraw', exact: true }).click();
   await page.getByRole('link', { name: 'Stirling-PDF', exact: true }).focus();
   await page.keyboard.press('Enter');
