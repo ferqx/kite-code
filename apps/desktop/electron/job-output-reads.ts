@@ -47,6 +47,7 @@ export class NativeJobOutputReads {
     executionId: string;
     viewSelection: number;
     historyEpoch: number;
+    knownUpperSeq?: string;
   }): Promise<NativeJobOutputPage> {
     const scope = this.current(input.executionId, input.readId);
     if (
@@ -78,6 +79,29 @@ export class NativeJobOutputReads {
         execution.kind !== 'job'
       )
         throw new ClientError('job_output_identity_mismatch');
+      if (input.knownUpperSeq !== undefined) {
+        // An empty window still reports the current high water without returning retained rows.
+        const head = await this.client.listExecutionOutput(scope.executionId, {
+          afterSeq: '0',
+          upperSeq: '0',
+          limit: 1,
+          signal,
+        });
+        this.check(lease);
+        new ExecutionOutputPages(scope.executionId, '0').accept(head);
+        if (head.highWaterSeq === input.knownUpperSeq) {
+          return {
+            kind: 'jobOutput.page',
+            readId: lease.readId,
+            scope: lease.scope,
+            afterSeq: head.highWaterSeq,
+            nextAfterSeq: head.highWaterSeq,
+            upperSeq: head.highWaterSeq,
+            complete: true,
+            page: head,
+          };
+        }
+      }
       return await this.readPage(lease);
     } catch (error) {
       this.closeLease(lease);

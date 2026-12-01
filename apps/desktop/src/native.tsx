@@ -28,6 +28,7 @@ import {
   type SessionChildTarget,
   SessionPage,
   type SessionPageProps,
+  type SessionShellTabRequest,
   SessionSummaryOverview,
   splitPromptReferences,
   type TrajectoryViewState,
@@ -692,11 +693,14 @@ function NativeDesktopContent({
     !!state?.pendingAttachmentDrafts && !!newWorkspace,
   );
   const [messages, setMessages] = useState<Message[]>([]);
-  const childTabSequence = useRef(0);
+  const executionTabSequence = useRef(0);
   const [childTabRequest, setChildTabRequest] = useState<
     SessionChildTabRequest & { parent: string }
   >();
   const [activeChildTab, setActiveChildTab] = useState<SessionChildTarget & { parent: string }>();
+  const [shellTabRequest, setShellTabRequest] = useState<
+    SessionShellTabRequest & { parent: string }
+  >();
   const childReadings = useRef(new ReadingStateCache());
   const workspaceChangeSelection = useRef<WorkspaceChangeSelection | undefined>(undefined);
   const trajectoryReadings = useRef(new NativeDisplayCache<TrajectoryViewState>());
@@ -2709,11 +2713,19 @@ function NativeDesktopContent({
     onOpenChild: (sessionId, executionId, title, childAgentIdentity) => {
       setChildTabRequest({
         parent: childParent,
-        requestId: ++childTabSequence.current,
+        requestId: ++executionTabSequence.current,
         sessionId,
         executionId,
         title,
         childAgentIdentity,
+      });
+    },
+    onOpenShell: (executionId, title) => {
+      setShellTabRequest({
+        parent: childParent,
+        requestId: ++executionTabSequence.current,
+        executionId,
+        title,
       });
     },
   });
@@ -7612,7 +7624,7 @@ function NativeDesktopContent({
                   onOpen: () =>
                     setChildTabRequest({
                       parent: childParent,
-                      requestId: ++childTabSequence.current,
+                      requestId: ++executionTabSequence.current,
                       sessionId: activity.sessionId,
                       executionId: activity.executionId,
                       title: activity.childAgent.name,
@@ -8358,6 +8370,12 @@ function NativeDesktopContent({
       onChildSessionChange={(target) =>
         setActiveChildTab(target ? { ...target, parent: childParent } : undefined)
       }
+      shellTabRequest={
+        !preparing && !utilityView && shellTabRequest?.parent === childParent
+          ? shellTabRequest
+          : undefined
+      }
+      renderShell={!preparing && !utilityView ? environment.renderShell : undefined}
       renderTrajectory={
         retainedChangesPreview?.canReadTrajectory
           ? ({ closeButton }) => (

@@ -35,8 +35,9 @@ const artifact = mkdtempSync(path.join(cache, 'session-shell-browser-'));
 const output = path.join(artifact, 'dist');
 const sessionActionsOnly = process.argv.includes('--session-actions');
 const windowHeaderOnly = process.argv.includes('--window-header');
+const shellDetailsOnly = process.argv.includes('--shell-details');
 const pageNavigationOnly = windowHeaderOnly || process.argv.includes('--page-navigation');
-const externalValidator = sessionActionsOnly || pageNavigationOnly;
+const externalValidator = sessionActionsOnly || pageNavigationOnly || shellDetailsOnly;
 const validatorFile = path.join(directory, '../../../packages/client/src/generated/validators.js');
 await build({
   root: path.dirname(directory),
@@ -185,7 +186,231 @@ try {
     auditOnly ||
     sidebarOnly ||
     pageNavigationOnly ||
-    sessionActionsOnly;
+    sessionActionsOnly ||
+    shellDetailsOnly;
+  if (shellDetailsOnly) {
+    const page = await browser.newPage({
+      viewport: { width: 1680, height: 980 },
+      locale: 'zh-CN',
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(new URL('/?shell-details&long-history', server.url).href);
+    const detail = page.getByRole('region', { name: 'Shell 详情', exact: true });
+    const outputText = detail.locator('.native-shell-output-text');
+    const open = page.getByRole('button', { name: /^查看 Shell 详情：/ });
+    const tabs = page.getByRole('tablist', { name: '浏览面板标签页' });
+    const showSummary = page.getByRole('button', { name: '显示会话摘要' });
+    if (await showSummary.isVisible()) await showSummary.click();
+    await open.waitFor();
+    const listName = open.locator('.background-execution-name');
+    const commandA = "Write-Output '测试 a'\nWrite-Error '诊断 a'";
+    await page.waitForFunction(() => window.sessionShellFixture.pending('shell-command') === 1);
+    assert.equal(await listName.textContent(), 'Shell');
+    assert.ok(await page.getByRole('button', { name: '停止', exact: true }).isEnabled());
+    await page.evaluate(() => window.sessionShellFixture.holdShellCommand(false));
+    await open.filter({ hasText: /Write-Output '测试 a'/ }).waitFor();
+    assert.equal(await listName.textContent(), commandA);
+    assert.equal(await listName.getAttribute('title'), commandA);
+    assert.equal(
+      await page.evaluate(() =>
+        window.sessionShellFixture.requests.some(
+          (request) => request.method === 'background.output.open',
+        ),
+      ),
+      false,
+    );
+    const draft = page.locator('.composer [role="textbox"]');
+    await page.waitForFunction(() =>
+      document.querySelector('.composer [role="textbox"]')?.textContent?.includes('Draft A'),
+    );
+    const history = page.locator('.conversation-viewport');
+    await history.evaluate((element) => {
+      element.scrollTop = 96;
+    });
+    await page.evaluate(() => {
+      window.sessionShellFixture.holdShellCommand(true);
+      window.sessionShellFixture.hold();
+    });
+    await open.focus();
+    await page.keyboard.press('Enter');
+    await detail.waitFor();
+    await page.waitForFunction(() => window.sessionShellFixture.pending('shell-output') === 1);
+    assert.equal(await tabs.getByRole('tab').count(), 1);
+    assert.equal(
+      await detail.getByRole('region', { name: '已保存输出' }).getAttribute('aria-busy'),
+      'true',
+    );
+    assert.equal(await detail.getByText('暂无已保存输出。').count(), 0);
+    const commandText = detail.locator('.native-shell-command-text code');
+    assert.equal(await commandText.count(), 0);
+    const runningStatus = detail.getByText('运行中', { exact: true });
+    const loadingStatusTop = (await runningStatus.boundingBox())?.y;
+    await page.screenshot({ path: path.join(artifact, 'shell-output-loading.png') });
+    await page.evaluate(() => window.sessionShellFixture.resume());
+    await detail.getByText('Shell a 初始输出').waitFor();
+    await detail.getByText('Shell a 诊断输出').waitFor();
+    assert.equal(await commandText.count(), 0);
+    assert.equal(await page.evaluate(() => window.sessionShellFixture.pending('shell-command')), 1);
+    await page.evaluate(() => window.sessionShellFixture.holdShellCommand(false));
+    await commandText.waitFor();
+    assert.equal(await commandText.textContent(), commandA);
+    const commandDisplay = await commandText.evaluate((node) => {
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(node.parentNode!);
+      const selected = selection.toString();
+      selection.removeAllRanges();
+      return { prompt: getComputedStyle(node, '::before').content, selected };
+    });
+    assert.equal(commandDisplay.prompt, '"$ " / ""');
+    assert.equal(commandDisplay.selected, commandA);
+    assert.equal(await detail.getByRole('button').count(), 0);
+    assert.equal((await runningStatus.boundingBox())?.y, loadingStatusTop);
+    const commandStyle = await detail.locator('.native-shell-command-text').evaluate((node) => {
+      const { backgroundColor, borderBlockEndWidth, borderBlockStartWidth } =
+        getComputedStyle(node);
+      return { backgroundColor, borderBlockEndWidth, borderBlockStartWidth };
+    });
+    assert.deepEqual(commandStyle, {
+      backgroundColor: 'rgba(0, 0, 0, 0)',
+      borderBlockEndWidth: '1px',
+      borderBlockStartWidth: '0px',
+    });
+    const historyAtOpen = await history.evaluate((element) => element.scrollTop);
+    await open.click();
+    assert.equal(await tabs.getByRole('tab').count(), 1);
+    assert.equal(
+      await outputText.textContent(),
+      'Shell a 初始输出\nShell a 诊断输出\nListening on http://127.0.0.1:4173\n',
+    );
+    const outputColors = () =>
+      outputText
+        .locator('span')
+        .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).color));
+    assert.deepEqual(await outputColors(), [
+      'rgb(23, 102, 66)',
+      'rgb(255, 255, 255)',
+      'rgb(173, 44, 53)',
+      'rgb(37, 92, 158)',
+    ]);
+    await page.screenshot({ path: path.join(artifact, 'shell-output-open.png') });
+    await page.waitForFunction(() =>
+      window.sessionShellFixture.requests.some(
+        (request) => request.method === 'background.output.open' && request.knownUpperSeq === '5',
+      ),
+    );
+    await page.evaluate(() => window.sessionShellFixture.fail(true));
+    await detail.getByRole('alert').filter({ hasText: '暂时无法读取' }).waitFor();
+    assert.equal(await detail.getByText('Shell a 初始输出').count(), 1);
+    await page.evaluate(() => window.sessionShellFixture.fail(false));
+    await detail.getByRole('alert').waitFor({ state: 'hidden' });
+    await detail.getByText('Shell a 初始输出').waitFor();
+    await page.evaluate(() => window.sessionShellFixture.failShellOutput(true));
+    await detail.getByRole('alert').filter({ hasText: '输出读取失败' }).waitFor();
+    assert.equal(await detail.getByText('Shell a 初始输出').count(), 1);
+    assert.equal(await history.evaluate((element) => element.scrollTop), historyAtOpen);
+    await page.screenshot({ path: path.join(artifact, 'shell-output-error.png') });
+    await page.evaluate(() => window.sessionShellFixture.failShellOutput(false));
+    await detail.getByRole('alert').waitFor({ state: 'hidden' });
+    assert.match((await draft.textContent()) ?? '', /Draft A/);
+    assert.equal(await history.evaluate((element) => element.scrollTop), historyAtOpen);
+    await page.setViewportSize({ width: 1180, height: 740 });
+    await detail.getByText('Listening on http://127.0.0.1:4173').waitFor();
+    for (const scroller of await detail
+      .locator('.native-shell-command-text, .native-shell-output-viewport')
+      .all()) {
+      assert.equal(await scroller.evaluate((node) => node.scrollWidth <= node.clientWidth), true);
+    }
+    await page.screenshot({ path: path.join(artifact, 'shell-output-narrow.png') });
+    await detail.screenshot({ path: path.join(artifact, 'shell-detail-light.png') });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    assert.deepEqual(await outputColors(), [
+      'rgb(118, 217, 158)',
+      'rgb(0, 0, 0)',
+      'rgb(255, 123, 134)',
+      'rgb(143, 187, 255)',
+    ]);
+    await page.screenshot({ path: path.join(artifact, 'shell-output-dark.png') });
+    await page.evaluate(() => window.sessionShellFixture.expandShellOutput());
+    await detail.getByText('Shell a 追加输出 40').waitFor();
+    assert.match(
+      (await outputText.textContent()) ?? '',
+      /Output bytes unavailable: 26 \(stdout\)\.\nShell a 追加输出 1/,
+    );
+    const statusTopBeforeScroll = (await runningStatus.boundingBox())?.y;
+    const outputScroll = await detail.locator('.native-shell-output-viewport').evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      return { top: node.scrollTop, horizontalOverflow: node.scrollWidth > node.clientWidth };
+    });
+    assert.ok(outputScroll.top > 0);
+    assert.equal(outputScroll.horizontalOverflow, false);
+    assert.equal((await runningStatus.boundingBox())?.y, statusTopBeforeScroll);
+    await page.screenshot({ path: path.join(artifact, 'shell-output-long.png') });
+    await page.evaluate(() => window.sessionShellFixture.failShellOutput(true));
+    const readError = detail.getByRole('alert').filter({ hasText: '输出读取失败' });
+    await readError.waitFor();
+    assert.ok(await readError.evaluate((node) => node.getBoundingClientRect().y < innerHeight));
+    assert.equal(await detail.getByText('Shell a 追加输出 40').count(), 1);
+    await page.evaluate(() => {
+      window.sessionShellFixture.failShellOutput(false);
+      window.sessionShellFixture.completeShell();
+    });
+    await detail.getByText('已完成', { exact: true }).waitFor();
+    await detail.getByText('Shell a 结束输出').waitFor();
+    assert.equal(await detail.getByRole('alert').count(), 0);
+    assert.ok((await outputText.textContent())?.endsWith('Shell a 结束输出\n'));
+    await page.screenshot({ path: path.join(artifact, 'shell-output-completed.png') });
+    await page.setViewportSize({ width: 1680, height: 980 });
+    await page.getByRole('button', { name: 'Session B', exact: true }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('.composer [role="textbox"]')?.textContent?.includes('Draft B'),
+    );
+    assert.equal(await detail.count(), 0);
+    if (await showSummary.isVisible()) await showSummary.click();
+    await open.filter({ hasText: /Write-Output '测试 b'/ }).waitFor();
+    assert.equal(await listName.textContent(), "Write-Output '测试 b'\nWrite-Error '诊断 b'");
+    await page.evaluate(() => window.sessionShellFixture.hold());
+    await open.click();
+    await detail.waitFor();
+    await page.waitForFunction(() => window.sessionShellFixture.pending('shell-output') === 1);
+    await page.waitForFunction(() => window.sessionShellFixture.pending('shell-command') === 1);
+    await page
+      .getByRole('button', { name: "关闭标签页：Write-Output '测试 b'", exact: true })
+      .click();
+    await detail.waitFor({ state: 'hidden' });
+    const closed = await page.evaluate(() => {
+      const requests = window.sessionShellFixture.requests;
+      return [
+        ['background.output.open', 'background.output.close'],
+        ['background.shellCommand', 'background.shellCommand.close'],
+      ].every(([open, close]) => {
+        const opened = requests.filter((request) => request.method === open).at(-1);
+        return (
+          opened &&
+          'readId' in opened &&
+          requests.some(
+            (request) =>
+              request.method === close && 'readId' in request && request.readId === opened.readId,
+          )
+        );
+      });
+    });
+    assert.equal(closed, true);
+    await page.evaluate(() => window.sessionShellFixture.resume());
+    assert.equal(await detail.count(), 0);
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.sessionShellFixture.requests.filter((request) =>
+          ['background.stop', 'caller.prepare', 'caller.submit', 'submit'].includes(request.method),
+        ),
+      ),
+      [],
+    );
+    assert.deepEqual(errors, []);
+    report.cases.push({ name: 'shell-details', historyAtOpen, closed, errors });
+    await page.close();
+  }
   if (pageNavigationOnly)
     report.cases.push(
       ...(await verifyPageNavigation(browser, server.url.toString(), artifact, windowHeaderOnly)),
@@ -1091,25 +1316,27 @@ try {
     JSON.stringify({
       browser: report.browser,
       themes: 2,
-      ...(pageNavigationOnly
-        ? { pageNavigationCases: report.cases.length }
-        : sessionActionsOnly
-          ? { sessionActionCases: report.cases.length }
-          : sidebarOnly
-            ? { sidebarActionCases: report.cases.length }
-            : layoutOnly
-              ? { composerLayoutCases: report.cases.length }
-              : menuOnly
-                ? { permissionMenuCases: report.cases.length }
-                : auditOnly
-                  ? { sessionAuditCases: report.cases.length }
-                  : composerOnly
-                    ? { composerHandoffCases: report.cases.length }
-                    : modelsOnly
-                      ? { modelNavigationCases: report.cases.length }
-                      : focused
-                        ? { worktreeCases: report.cases.length }
-                        : { switches: 200, heldFrames: 192 }),
+      ...(shellDetailsOnly
+        ? { shellDetailCases: report.cases.length }
+        : pageNavigationOnly
+          ? { pageNavigationCases: report.cases.length }
+          : sessionActionsOnly
+            ? { sessionActionCases: report.cases.length }
+            : sidebarOnly
+              ? { sidebarActionCases: report.cases.length }
+              : layoutOnly
+                ? { composerLayoutCases: report.cases.length }
+                : menuOnly
+                  ? { permissionMenuCases: report.cases.length }
+                  : auditOnly
+                    ? { sessionAuditCases: report.cases.length }
+                    : composerOnly
+                      ? { composerHandoffCases: report.cases.length }
+                      : modelsOnly
+                        ? { modelNavigationCases: report.cases.length }
+                        : focused
+                          ? { worktreeCases: report.cases.length }
+                          : { switches: 200, heldFrames: 192 }),
       artifact,
     }),
   );

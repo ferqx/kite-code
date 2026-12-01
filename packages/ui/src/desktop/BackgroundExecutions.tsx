@@ -48,6 +48,10 @@ export interface BackgroundExecutionsProps {
   readonly references?: ReactNode;
   readonly stoppingExecutionId?: string;
   readonly onStop?: (execution: BackgroundExecutionSummary) => void;
+  readonly shellDetails?: {
+    readonly available: boolean;
+    readonly onOpen: (execution: BackgroundExecutionSummary) => void;
+  };
   readonly subagentDetails?: {
     readonly sessionIdsByExecutionId: ReadonlyMap<string, string>;
     readonly loading?: boolean;
@@ -69,6 +73,7 @@ export function BackgroundExecutions({
   references,
   stoppingExecutionId,
   onStop,
+  shellDetails,
   subagentDetails,
 }: BackgroundExecutionsProps) {
   const diagnostics = useDesktopDiagnostics();
@@ -96,6 +101,7 @@ export function BackgroundExecutions({
           executions={shells}
           stoppingExecutionId={stoppingExecutionId}
           onStop={onStop}
+          shellDetails={shellDetails}
           stopReadOnly={stale || busy}
           busy={busy}
         />
@@ -140,7 +146,7 @@ export function BackgroundExecutions({
             <li key={execution.executionId}>
               <span>{kindLabel(execution.kind)}</span>
               <code>{execution.executionId}</code>
-              <span>{execution.activity ?? statusLabel(execution.status)}</span>
+              <span>{execution.activity ?? backgroundExecutionStatusLabel(execution.status)}</span>
               <span>{execution.cleanupConfirmed ? '清理已确认' : '清理未确认'}</span>
               {execution.cursor !== undefined && <span>游标 {execution.cursor}</span>}
               {onStop &&
@@ -169,6 +175,7 @@ function ExecutionGroup({
   stoppingExecutionId,
   onStop,
   stopReadOnly,
+  shellDetails,
   subagentDetails,
   busy,
 }: {
@@ -177,6 +184,7 @@ function ExecutionGroup({
   readonly stoppingExecutionId?: string;
   readonly onStop?: (execution: BackgroundExecutionSummary) => void;
   readonly stopReadOnly?: boolean;
+  readonly shellDetails?: BackgroundExecutionsProps['shellDetails'];
   readonly subagentDetails?: BackgroundExecutionsProps['subagentDetails'];
   readonly busy: boolean;
 }) {
@@ -199,8 +207,13 @@ function ExecutionGroup({
             (diagnostics && execution.kind !== 'shell'
               ? execution.executionId
               : kindLabel(execution.kind));
-          const status = execution.activity ?? statusLabel(execution.status);
+          const status = execution.activity ?? backgroundExecutionStatusLabel(execution.status);
           const stopping = stoppingExecutionId === execution.executionId;
+          const open = shellDetails
+            ? () => shellDetails.onOpen(execution)
+            : childSessionId
+              ? () => subagentDetails?.onOpen(childSessionId, execution.executionId)
+              : undefined;
           const childIcon =
             execution.kind === 'subagent' ? (
               execution.childAgentIdentity ? (
@@ -246,15 +259,18 @@ function ExecutionGroup({
               key={execution.childAgentIdentity ?? execution.executionId}
               data-execution-id={execution.executionId}
             >
-              {childSessionId ? (
+              {open ? (
                 <Button
                   variant="ghost"
                   type="button"
                   className="background-execution-detail background-execution-row"
-                  title={name}
-                  aria-label={`查看子 Agent 详情：${name}`}
+                  title={childSessionId ? name : undefined}
+                  aria-label={
+                    shellDetails ? `查看 Shell 详情：${name}` : `查看子 Agent 详情：${name}`
+                  }
                   aria-description={status}
-                  onClick={() => subagentDetails?.onOpen(childSessionId, execution.executionId)}
+                  disabled={shellDetails && !shellDetails.available}
+                  onClick={open}
                 >
                   {row}
                   <HugeiconsIcon icon={ArrowRight01Icon} aria-hidden="true" />
@@ -300,7 +316,9 @@ function kindLabel(kind: BackgroundExecutionSummary['kind']): string {
   return kind === 'service' ? '后台服务' : 'Shell';
 }
 
-function statusLabel(status: BackgroundExecutionSummary['status']): string {
+export function backgroundExecutionStatusLabel(
+  status: BackgroundExecutionSummary['status'],
+): string {
   if (status === 'queued') return '排队中';
   if (status === 'starting') return '正在启动';
   if (status === 'unknown') return '结果未知';

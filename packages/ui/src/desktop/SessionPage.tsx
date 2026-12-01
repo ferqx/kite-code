@@ -54,8 +54,10 @@ import {
   type SessionChildTarget,
   type SessionFilePageProps,
   type SessionFileTabRequest,
+  type SessionShellTabRequest,
   SessionTabs,
   type SessionTabsModel,
+  type SessionTabsProps,
   type SessionTrajectoryPageProps,
   useSessionTabs,
 } from './SessionTabs';
@@ -365,6 +367,8 @@ export interface SessionPageProps {
   browserRestoreKey?: string;
   browserPending?: boolean;
   childTabRequest?: SessionChildTabRequest;
+  shellTabRequest?: SessionShellTabRequest;
+  renderShell?: SessionTabsProps['renderShell'];
   fileTabRequest?: SessionFileTabRequest;
   renderFile?: (props: SessionFilePageProps) => ReactNode;
   closeFile?: (target: SessionFilePageProps['target']) => void;
@@ -394,6 +398,7 @@ export function SessionPage(props: SessionPageProps) {
       props.fileChanges !== undefined ||
       props.fileChangesContent !== undefined ||
       props.renderChildSession !== undefined ||
+      props.renderShell !== undefined ||
       props.renderTrajectory !== undefined ||
       props.renderFile !== undefined);
   const tabModel = useSessionTabs(
@@ -458,6 +463,8 @@ function SessionPageContent({
   const presentedTabsKey = useRef<string | undefined>(undefined);
   const childTabOpener = useRef(tabModel.openChild);
   childTabOpener.current = tabModel.openChild;
+  const shellTabOpener = useRef(tabModel.openShell);
+  shellTabOpener.current = tabModel.openShell;
   const tabsOpen = tabModel.open === true && hasTabs;
   const changesAvailable = hasTabs && (fileChanges !== undefined || !!props.fileChangesContent);
   const trajectoryAvailable = hasTabs && !!props.renderTrajectory;
@@ -1241,6 +1248,32 @@ function SessionPageContent({
     changeTabsOpen(true);
   }, [
     props.childTabRequest,
+    hasTabs,
+    tabsScopeKey,
+    props.loading,
+    changeTabsOpen,
+    tabModel.restoring,
+    tabModel.restoreIssue,
+  ]);
+  const handledShellRequest = useRef(0);
+  useLayoutEffect(() => {
+    const request = props.shellTabRequest;
+    if (
+      !hasTabs ||
+      !tabsScopeKey ||
+      !request ||
+      request.requestId <= handledShellRequest.current ||
+      props.loading ||
+      tabModel.restoring ||
+      tabModel.restoreIssue
+    )
+      return;
+    handledShellRequest.current = request.requestId;
+    if (!shellTabOpener.current(request.executionId, request.title)) return;
+    detailClose.current?.();
+    changeTabsOpen(true);
+  }, [
+    props.shellTabRequest,
     hasTabs,
     tabsScopeKey,
     props.loading,
@@ -2216,6 +2249,7 @@ function SessionPageContent({
                               present={tabsPresented}
                               renderBrowser={props.renderBrowser}
                               renderChildSession={props.renderChildSession}
+                              renderShell={props.renderShell}
                               renderFile={props.renderFile}
                               onChildSessionChange={props.onChildSessionChange}
                               onClose={closeBrowserPanel}

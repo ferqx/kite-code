@@ -11,6 +11,7 @@ import {
   PencilEdit02Icon,
   RefreshIcon,
   Search01Icon,
+  TerminalIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
@@ -49,6 +50,12 @@ export interface SessionChildTabRequest extends SessionChildTarget {
 
 export interface SessionChildPageProps extends SessionChildTarget {
   readonly onTitleChange: (title: string) => void;
+}
+
+export interface SessionShellTabRequest {
+  readonly requestId: number;
+  readonly executionId: string;
+  readonly title: string;
 }
 
 export interface SessionOutputFileTarget {
@@ -94,6 +101,7 @@ export interface SessionTabsProps {
   readonly retainSelectedFile?: boolean;
   readonly renderBrowser?: (props: SessionBrowserPageProps) => ReactNode;
   readonly renderChildSession?: (props: SessionChildPageProps) => ReactNode;
+  readonly renderShell?: (executionId: string, onTitleChange: (title: string) => void) => ReactNode;
   readonly renderFile?: (props: SessionFilePageProps) => ReactNode;
   readonly onChildSessionChange?: (target: SessionChildTarget | undefined) => void;
   readonly workspace?: {
@@ -122,6 +130,12 @@ type SessionTab =
       readonly sessionId: string;
       readonly executionId?: string;
       readonly childAgentIdentity?: string;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'shell';
+      readonly title: string;
+      readonly executionId: string;
     };
 type SessionTabsAction =
   | { readonly type: 'select' | 'close'; readonly id: string }
@@ -131,6 +145,7 @@ const tabIcons = {
   file: File01Icon,
   browser: Globe02Icon,
   child: BotIcon,
+  shell: TerminalIcon,
   workspace: Globe02Icon,
 };
 
@@ -161,6 +176,7 @@ export interface SessionTabsModel {
     childAgentIdentity?: string,
   ) => boolean;
   readonly openFile: (target: SessionFileTarget, title: string) => boolean;
+  readonly openShell: (executionId: string, title: string) => boolean;
   readonly openWorkspace: (title: string) => boolean;
   readonly closeTab: (id: string, committed?: () => void) => void;
 }
@@ -640,6 +656,23 @@ export function useSessionTabs(
     }));
     return true;
   };
+  const openShell = (executionId: string, title: string) => {
+    if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
+    const id = `shell-${executionId}`;
+    const tab: SessionTab = {
+      id,
+      kind: 'shell',
+      executionId,
+      title: title.trim().slice(0, 80) || 'Shell',
+    };
+    intent.current++;
+    update((value) => ({
+      ...value,
+      tabs: value.tabs.some((entry) => entry.id === id) ? value.tabs : [...value.tabs, tab],
+      selected: id,
+    }));
+    return true;
+  };
   const openWorkspace = (title: string) => {
     if (pending.current || latest.current.restoring || latest.current.restoreIssue) return false;
     intent.current++;
@@ -723,6 +756,7 @@ export function useSessionTabs(
     openChild,
     openWorkspace,
     openFile,
+    openShell,
     closeTab,
     select: (id) => {
       if (!latest.current.tabs.some((tab) => tab.id === id)) return;
@@ -877,6 +911,7 @@ export function SessionTabs({
   retainSelectedFile = false,
   renderBrowser,
   renderChildSession,
+  renderShell,
   renderFile,
   onChildSessionChange,
   workspace,
@@ -942,6 +977,10 @@ export function SessionTabs({
                     onTitleChange: (value) => title(tab.id, value),
                   })}
                 </div>
+              ) : null
+            ) : tab.kind === 'shell' ? (
+              visible && active === tab.id ? (
+                renderShell?.(tab.executionId, (value) => title(tab.id, value))
               ) : null
             ) : renderBrowser ? (
               renderBrowser({

@@ -4,7 +4,7 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
     : undefined;
 
 export interface ShellOutputGap {
-  readonly stream: 'stdout' | 'stderr';
+  readonly stream: 'stdout' | 'stderr' | 'progress';
   readonly droppedBytes: string | null;
 }
 
@@ -15,6 +15,24 @@ export function shellOutputGapMessage(gap: ShellOutputGap): string {
     : `Output bytes unavailable: ${gap.droppedBytes} (${gap.stream}).`;
 }
 
+/** Assemble verified chunks in delivery order without applying a model preview budget. */
+export function shellOutputText(items: readonly (ShellOutputGap & { readonly content: string })[]) {
+  const sections: string[] = [];
+  const chunks: string[] = [];
+  const gaps: ShellOutputGap[] = [];
+  for (const { content, stream, droppedBytes } of items) {
+    if (content.length) chunks.push(content);
+    if (droppedBytes === '0') continue;
+    const gap = { stream, droppedBytes };
+    gaps.push(gap);
+    if (chunks.length) sections.push(chunks.join(''));
+    chunks.length = 0;
+    sections.push(shellOutputGapMessage(gap));
+  }
+  if (chunks.length) sections.push(chunks.join(''));
+  return { text: sections.join('\n'), gaps };
+}
+
 /** UTF-8 output section for Shell receipts, model feedback and historical display. */
 export function shellOutputPreview(
   details: Record<string, unknown>,
@@ -23,7 +41,7 @@ export function shellOutputPreview(
   modelTokenLimit?: number,
 ) {
   const sections: string[] = [];
-  const gaps: ShellOutputGap[] = [];
+  let gaps: ShellOutputGap[] = [];
   // Legacy results have two aggregate fields with no cross-stream order.
   for (const stream of ['stdout', 'stderr']) {
     const content = details[stream];
@@ -32,7 +50,7 @@ export function shellOutputPreview(
   if (details.output !== undefined) {
     const output = object(details.output);
     if (!Array.isArray(output?.items)) return;
-    const chunks: string[] = [];
+    const chunks: (ShellOutputGap & { readonly content: string })[] = [];
     for (const raw of output.items) {
       const item = object(raw);
       if (
@@ -42,19 +60,20 @@ export function shellOutputPreview(
         (item.stream !== 'stdout' && item.stream !== 'stderr')
       )
         return;
-      if (item.content.length) chunks.push(item.content);
-      if (
-        item.droppedBytes === null ||
-        (typeof item.droppedBytes === 'string' && /^[1-9]\d*$/.test(item.droppedBytes))
-      ) {
-        const gap: ShellOutputGap = { stream: item.stream, droppedBytes: item.droppedBytes };
-        gaps.push(gap);
-        if (chunks.length) sections.push(chunks.join(''));
-        chunks.length = 0;
-        sections.push(shellOutputGapMessage(gap));
-      }
+      const droppedBytes = item.droppedBytes;
+      chunks.push({
+        stream: item.stream,
+        content: item.content,
+        droppedBytes:
+          droppedBytes === null ||
+          (typeof droppedBytes === 'string' && /^[1-9]\d*$/.test(droppedBytes))
+            ? droppedBytes
+            : '0',
+      });
     }
-    if (chunks.length) sections.push(chunks.join(''));
+    const combined = shellOutputText(chunks);
+    if (combined.text) sections.push(combined.text);
+    gaps = combined.gaps;
   }
   const limit = Math.min(
     typeof requestedTokens === 'number' &&

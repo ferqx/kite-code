@@ -386,6 +386,8 @@ Conversation 的 `systemKind:agent_result` 只消费宿主已确认实际触发�
 
 共享[桌面样式](src/desktop/style.css)的主体背景由 `--page-background` 跟随 `--background`：深色为炭黑 `#191919`，亮色为浅灰 `#fafafa`；输入框使用独立的 `--composer-background`，深色为 `#202020`、亮色为 `#fff`，与阅读区保留轻微明度层次；卡片和浮层继续使用 `--card` 的深色 `#242424`／亮色 `#fff`。会话标题、阅读区、设置内容与右侧详情沿同一主体变量，会话与右侧栏的标题栏共用 `--border` 绘制 1px 下边线，使用内阴影避免增加布局高度，使两侧下边线对齐；文字、交互叠层和侧栏实色回退值保持。原生透明侧栏与窗口底色由 [Desktop owner](../../apps/desktop/README.md#原主题与窗口背景联动)负责。
 
+[会话摘要](src/desktop/BackgroundExecutions.tsx)在宿主提供 Shell 详情回调时将命令行显示为可键盘激活的按钮，停止仍是同行独立按钮。[浏览标签](src/desktop/SessionTabs.tsx)在会话范围内按原执行去重，仅挂载当前可见 Shell 页。Shell 预览复用共享滚动样式，命令与输出读取由桌面宿主负责。
+
 提示词输入框聚焦前后均使用 `--composer-border-color` 绘制 1px 描边，以 `0 1px 2px` 和 `--composer-shadow-color` 绘制投影。文字光标指示编辑位置，工具栏按钮各自显示键盘焦点。方案审核卡片继续沿原输入方式判定，以 `--composer-focus-border-color` 和 `--composer-focus-ring-color` 绘制键盘焦点边框和 3px 外圈。
 
 [Sidebar](src/desktop/Sidebar.tsx) 的会话悬浮提示只显示完整名称与 `updatedAt` 的本地化时间；缺失或非法时间只保留名称。状态仍供列表标记与 `aria-description` 使用，不重复写入悬浮内容。

@@ -5,6 +5,7 @@ import type {
   BackgroundExecutionItem,
   Command,
   Execution,
+  ExecutionOutputPage,
   Message,
   ModelOutputSnapshot,
 } from '@kite-ai/client';
@@ -13,8 +14,8 @@ import { NativeCallerJournal } from '../electron/caller-journal';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import { readNativeBackground, readNativeBackgroundChild } from '../src/native-background';
 import type { NativeBridge } from '../src/native-bridge';
-import { readNativeJobOutput } from '../src/native-job-output';
-import { backgroundItem } from './background-item.fixture';
+import { readNativeJobOutput, readNativeShellCommand } from '../src/native-job-output';
+import { backgroundItem, backgroundShellItem } from './background-item.fixture';
 import { memoryPrivateData } from './private-data.fixture';
 
 function fixture(items: BackgroundExecutionItem[]) {
@@ -80,7 +81,7 @@ function fixture(items: BackgroundExecutionItem[]) {
         upper = Number(options.upperSeq ?? '301'),
         end = Math.min(upper, first + options.limit);
       return {
-        highWaterSeq: options.upperSeq ? '305' : '301',
+        highWaterSeq: options.upperSeq && options.upperSeq !== '0' ? '305' : '301',
         items: Array.from({ length: end - first }, (_, i) => ({
           executionId: id,
           seq: String(first + i + 1),
@@ -125,6 +126,11 @@ function fixture(items: BackgroundExecutionItem[]) {
           return null;
         case 'background.output.open':
           return owner.outputOpen(request);
+        case 'background.shellCommand':
+          return owner.shellCommand(request);
+        case 'background.shellCommand.close':
+          owner.closeShellCommand(request.readId);
+          return null;
         case 'background.output.next':
           return owner.outputNext(request.readId);
         case 'background.output.close':
@@ -267,6 +273,97 @@ test('complete Main/renderer background directory and pinned original output sur
     f.main.release();
   }
 });
+test('environment directory and output are independent of the exact Shell command read', async () => {
+  const item = backgroundShellItem();
+  const f = fixture([item]);
+  const original = f.port.getExecution;
+  const shortCommand = `Write-Output '首行'\r\nWrite-Error '诊断'`;
+  const command = `${shortCommand}\r\nWrite-Output '${'长🙂'.repeat(60000)}'`;
+  let sourceCommand = shortCommand;
+  let sourceSession = item.session.id;
+  let sourceReads = 0;
+  let holdSource: Promise<void> | undefined;
+  f.port.getExecution = async (id, options) => {
+    if (id !== item.sourceTool!.id) return original(id, options);
+    sourceReads++;
+    await holdSource;
+    return {
+      ...item.execution,
+      id,
+      sessionId: sourceSession,
+      kind: 'tool',
+      result: null,
+      definitionId: item.sourceTool!.definitionId,
+      toolInput: { command: sourceCommand },
+    } as Execution;
+  };
+  Object.assign(f.selected, { historyEpoch: 7 });
+  try {
+    const facts = await f.environment.open('shell-dir');
+    f.environment.close('shell-dir');
+    expect(facts.entries[0]?.execution.id).toBe(item.execution.id);
+    expect(sourceReads).toBe(0);
+    const scope = {
+      generation: 1,
+      viewSelection: facts.observationId,
+      historyEpoch: 7,
+      storeId: 'store',
+      originStoreId: item.execution.originStoreId,
+      sessionId: item.session.id,
+      workspaceId: item.session.workspaceId,
+      executionId: item.execution.id,
+    };
+    expect(await readNativeShellCommand(f.bridge, scope, true)).toBe(shortCommand);
+    sourceSession = 'another-session';
+    expect(await readNativeShellCommand(f.bridge, scope)).toBeUndefined();
+    sourceSession = item.session.id;
+    sourceCommand = command;
+    const label = (await readNativeShellCommand(f.bridge, scope, true)) ?? '';
+    expect(label.length).toBeLessThanOrEqual(8192);
+    expect(label.endsWith('…')).toBe(true);
+    expect(command.startsWith(label.slice(0, -1))).toBe(true);
+    const held = Promise.withResolvers<void>();
+    holdSource = held.promise;
+    const pendingCommand = readNativeShellCommand(f.bridge, scope);
+    const read = (previous?: ExecutionOutputPage) =>
+      readNativeJobOutput({
+        bridge: f.bridge,
+        scope,
+        background: 'environment',
+        previous,
+        signal: new AbortController().signal,
+        isCurrent: () => true,
+      });
+    try {
+      const snapshot = await read();
+      expect(snapshot.items).toHaveLength(301);
+      expect(sourceReads).toBe(4);
+      const before = f.calls.length;
+      expect(await read(snapshot)).toBe(snapshot);
+      expect(f.calls.slice(before).filter((call) => call.startsWith('GET output'))).toHaveLength(1);
+      expect(sourceReads).toBe(4);
+      const getOutput = f.port.listExecutionOutput;
+      f.port.listExecutionOutput = async (executionId, options) => {
+        const page = await getOutput(executionId, {
+          ...options,
+          upperSeq: options?.upperSeq ?? '302',
+        });
+        return { ...page, highWaterSeq: '302' };
+      };
+      const updated = await read(snapshot);
+      expect(updated.highWaterSeq).toBe('302');
+      expect(updated.items).toHaveLength(302);
+      expect(sourceReads).toBe(4);
+    } finally {
+      held.resolve();
+      expect(await pendingCommand).toBe(command);
+    }
+    expect(f.calls.every((call) => call.startsWith('GET'))).toBe(true);
+  } finally {
+    f.environment.release();
+  }
+});
+
 test('fresh original identity and current lifecycle are required for stop, and only the explicit original target enters cancellation', async () => {
   const items = [backgroundItem(), backgroundItem(2)],
     f = fixture(items);

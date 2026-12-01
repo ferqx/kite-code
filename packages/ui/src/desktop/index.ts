@@ -15,6 +15,7 @@ export {
   type BackgroundExecutionSummary,
   BackgroundExecutions,
   type BackgroundExecutionsProps,
+  backgroundExecutionStatusLabel,
 } from './BackgroundExecutions';
 export { ChildAgentCreationLine } from './ChildAgentCreationLine';
 export {
@@ -197,6 +198,7 @@ export {
   type SessionChildPageProps,
   type SessionChildTabRequest,
   type SessionChildTarget,
+  type SessionShellTabRequest,
   SessionTabs,
   type SessionTabsModel,
   type SessionTrajectoryPageProps,

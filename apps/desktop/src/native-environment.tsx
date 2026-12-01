@@ -1,14 +1,23 @@
-import type { BackgroundExecutionItem } from '@kite-ai/client';
+import { type BackgroundExecutionItem, ClientError } from '@kite-ai/client';
 import { type BackgroundExecutionSummary, BackgroundExecutions } from '@kite-ai/ui/desktop';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { NativeBackgroundChild } from './background-bridge';
 import { type NativeAgentActivity, nativeAgentActivities } from './native-agent-activity';
 import { readNativeBackground, readNativeBackgroundChild } from './native-background';
 import type { NativeBridge, NativeCallerMetadata, NativeSelection } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
 import { estimateNativeSnapshotBytes } from './native-history-cache';
+import { readNativeShellCommand } from './native-job-output';
 import { NativeMarkdownOwner } from './native-markdown';
 import { NativeSessionRecovery } from './native-session-recovery';
+import { NativeShellDetail } from './native-shell-detail';
 
 type Display = {
   rows: BackgroundExecutionSummary[];
@@ -186,9 +195,10 @@ export function environmentDisplay(
     const childAgentIdentity = e.childSessionId
       ? JSON.stringify([e.originStoreId, e.childSessionId])
       : undefined;
+    const displayName = item.childSession?.title;
     const row: BackgroundExecutionSummary = {
       executionId: e.id,
-      ...(item.childSession?.title ? { displayName: item.childSession.title } : {}),
+      ...(displayName ? { displayName } : {}),
       ...(childAgentIdentity ? { childAgentIdentity } : {}),
       kind: e.childSessionId ? 'subagent' : 'shell',
       ...(item.sourceTool?.continued ? { continued: true as const } : {}),
@@ -238,6 +248,7 @@ export function useNativeEnvironment({
   references,
   shellCommands,
   onOpenChild,
+  onOpenShell,
 }: {
   bridge?: NativeBridge;
   generation: number;
@@ -256,6 +267,7 @@ export function useNativeEnvironment({
   plan?: ReactNode;
   references?: ReactNode;
   shellCommands?: ReadonlyMap<string, string>;
+  onOpenShell?: (executionId: string, title: string) => void;
   onChanged: () => Promise<void>;
   /** A tab host may route navigation before activating this hook's one visible child reader. */
   onOpenChild?: (
@@ -754,6 +766,89 @@ export function useNativeEnvironment({
       (cacheKey || previewKey ? cache.current.get(cacheKey ?? previewKey!) : undefined),
     stale = !!current?.error || (!paused && unavailable),
     busy = !stale && (paused || !current?.facts || current.busy || controlBlocked);
+  const shellReadAvailable =
+    !!bridge && !!scope && readable.current && !stale && !!(current?.facts || current?.busy);
+  const labels = useRef<{ scope: string; names: Map<string, string> } | undefined>(undefined);
+  const [, updateLabels] = useState(0);
+  const observedFacts = current?.facts;
+  const observedRows = current?.display?.rows;
+  const hasShellReceipt = useEffectEvent((executionId: string) => shellCommands?.has(executionId));
+  useEffect(() => {
+    if (!bridge || !scope || !shellReadAvailable || !observedFacts || !observedRows) return;
+    if (labels.current?.scope !== scope) labels.current = { scope, names: new Map() };
+    const { names } = labels.current;
+    const controller = new AbortController();
+    const visibleShells = observedRows
+      .filter(
+        (row) =>
+          row.kind === 'shell' &&
+          (row.status === 'running' ||
+            (row.continued && ['queued', 'starting', 'stopping'].includes(row.status))),
+      )
+      .map((row) => row.executionId);
+    const retained = new Set(visibleShells);
+    for (const executionId of names.keys())
+      if (!retained.has(executionId)) names.delete(executionId);
+    const ids = visibleShells.filter(
+      (executionId) => !names.has(executionId) && !hasShellReceipt(executionId),
+    );
+    const load = async () => {
+      for (let index = 0; index < ids.length && !controller.signal.aborted; index += 8) {
+        await Promise.all(
+          ids.slice(index, index + 8).map(async (executionId) => {
+            const command = await readNativeShellCommand(
+              bridge,
+              {
+                generation,
+                viewSelection: observedFacts.observationId,
+                executionId,
+              },
+              true,
+              controller.signal,
+            ).catch(() => undefined);
+            if (!command || controller.signal.aborted || live.current !== scope) return;
+            names.set(executionId, command);
+            updateLabels((value) => value + 1);
+          }),
+        );
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [bridge, scope, generation, shellReadAvailable, observedFacts, observedRows]);
+  const shellLabels = labels.current?.scope === scope ? labels.current?.names : undefined;
+  async function resolveShellOutput(executionId: string, signal: AbortSignal) {
+    const reading = pendingRead.current;
+    const facts =
+      reading && reading.scope === scope
+        ? await waitForNativeDirectory(reading.promise, signal)
+        : latest.current?.scope === scope
+          ? latest.current?.facts
+          : undefined;
+    signal.throwIfAborted();
+    const item = facts?.items.find((entry) => entry.execution.id === executionId);
+    if (
+      !scope ||
+      !storeId ||
+      live.current !== scope ||
+      !readable.current ||
+      !facts ||
+      !item ||
+      item.execution.childSessionId ||
+      item.execution.definitionId !== 'shell.command'
+    )
+      throw new ClientError('background_output_unavailable');
+    return {
+      generation,
+      viewSelection: facts.observationId,
+      historyEpoch,
+      storeId,
+      originStoreId: item.execution.originStoreId,
+      sessionId: item.session.id,
+      workspaceId: item.session.workspaceId,
+      executionId,
+    };
+  }
   const blocked = new Set(
     submissions
       ?.filter(
@@ -943,6 +1038,21 @@ export function useNativeEnvironment({
         );
     },
     hasCard: !!(scope || previewKey),
+    renderShell: (executionId: string, onTitleChange: (title: string) => void) => {
+      if (!bridge || !scope) return null;
+      const row = display?.rows.find((entry) => entry.executionId === executionId);
+      return (
+        <NativeShellDetail
+          key={JSON.stringify([scope, executionId])}
+          bridge={bridge}
+          available={shellReadAvailable}
+          command={shellCommands?.get(executionId)}
+          onTitleChange={onTitleChange}
+          status={!stale ? row?.status : undefined}
+          resolveScope={(signal) => resolveShellOutput(executionId, signal)}
+        />
+      );
+    },
     card: (overview?: ReactNode, closeButton?: ReactNode) =>
       scope || previewKey ? (
         <>
@@ -951,8 +1061,11 @@ export function useNativeEnvironment({
             executions={
               display?.rows.map((row) => ({
                 ...row,
-                ...(row.kind === 'shell' && shellCommands?.has(row.executionId)
-                  ? { displayName: shellCommands.get(row.executionId) }
+                ...(row.kind === 'shell'
+                  ? {
+                      displayName:
+                        shellCommands?.get(row.executionId) ?? shellLabels?.get(row.executionId),
+                    }
                   : {}),
                 ...(executionUnconfirmed &&
                 ['queued', 'starting', 'running', 'stopping'].includes(row.status)
@@ -976,6 +1089,16 @@ export function useNativeEnvironment({
             busy={busy}
             stoppingExecutionId={stopping}
             onStop={(execution) => void stop(execution)}
+            shellDetails={
+              onOpenShell && {
+                available: shellReadAvailable && !!current?.facts,
+                onOpen: (execution) =>
+                  onOpenShell(
+                    execution.executionId,
+                    execution.displayName?.split(/\r?\n/, 1)[0] || 'Shell',
+                  ),
+              }
+            }
             subagentDetails={{
               sessionIdsByExecutionId: display?.children ?? new Map(),
               loading: !display && (current?.busy ?? true),

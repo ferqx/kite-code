@@ -205,7 +205,9 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'background.next': ['readId'],
   'background.close': ['readId'],
   'background.stop': ['observationId', 'executionId', 'commandId'],
-  'background.output.open': ['observationId', 'executionId', 'readId'],
+  'background.output.open': ['observationId', 'executionId', 'readId', 'knownUpperSeq'],
+  'background.shellCommand': ['observationId', 'executionId', 'readId', 'label'],
+  'background.shellCommand.close': ['readId'],
   'background.output.next': ['readId'],
   'background.output.close': ['readId'],
   'background.child.open': ['observationId', 'executionId', 'readId', 'cursor'],
@@ -1385,6 +1387,21 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     typeof value === 'string' &&
     /^(0|[1-9][0-9]{0,18})$/.test(value) &&
     BigInt(value) <= 9223372036854775807n;
+  if (
+    (method === 'background.output.open' &&
+      input.knownUpperSeq !== undefined &&
+      (input.surface !== 'environment' || !sequence(input.knownUpperSeq))) ||
+    (method === 'background.shellCommand' &&
+      (input.surface !== 'environment' ||
+        !resourceId(input.executionId) ||
+        !resourceId(input.readId) ||
+        !Number.isSafeInteger(input.observationId) ||
+        Number(input.observationId) < 1 ||
+        (input.label !== undefined && input.label !== true))) ||
+    (method === 'background.shellCommand.close' &&
+      (input.surface !== 'environment' || !resourceId(input.readId)))
+  )
+    throw Error('invalid_native_request');
   if (
     method === 'background.child.text' &&
     (input.surface !== 'environment' || !resourceId(input.handle) || !sequence(input.offset))

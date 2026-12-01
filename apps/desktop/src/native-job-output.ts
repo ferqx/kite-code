@@ -11,10 +11,13 @@ export async function readNativeJobOutput(input: {
   scope: NativeJobOutputScope;
   signal: AbortSignal;
   isCurrent: () => boolean;
-  background?: boolean;
+  background?: boolean | 'environment';
+  previous?: ExecutionOutputPage;
 }): Promise<ExecutionOutputPage> {
   const scope = { ...input.scope },
-    readId = crypto.randomUUID();
+    readId = crypto.randomUUID(),
+    surface = input.background === 'environment' ? { surface: 'environment' as const } : {},
+    previous = input.background === 'environment' ? input.previous : undefined;
   let closed = false,
     pages: ExecutionOutputPages | undefined;
   const close = () => {
@@ -23,6 +26,7 @@ export async function readNativeJobOutput(input: {
     void input.bridge
       .request({
         method: input.background ? 'background.output.close' : 'jobOutput.close',
+        ...surface,
         generation: scope.generation,
         readId,
       })
@@ -49,16 +53,19 @@ export async function readNativeJobOutput(input: {
           pages
             ? {
                 method: input.background ? 'background.output.next' : 'jobOutput.next',
+                ...surface,
                 generation: scope.generation,
                 readId,
               }
             : input.background
               ? {
                   method: 'background.output.open',
+                  ...surface,
                   generation: scope.generation,
                   readId,
                   observationId: scope.viewSelection,
                   executionId: scope.executionId,
+                  ...(previous ? { knownUpperSeq: previous.highWaterSeq } : {}),
                 }
               : {
                   method: 'jobOutput.open',
@@ -88,6 +95,20 @@ export async function readNativeJobOutput(input: {
         )
       )
         throw new ClientError('job_output_identity_mismatch');
+      if (
+        !pages &&
+        previous &&
+        value.complete &&
+        value.afterSeq === previous.highWaterSeq &&
+        value.upperSeq === value.afterSeq &&
+        value.nextAfterSeq === value.afterSeq &&
+        value.page?.highWaterSeq === value.afterSeq &&
+        Array.isArray(value.page.items) &&
+        value.page.items.length === 0
+      ) {
+        new ExecutionOutputPages(scope.executionId, '0').accept(value.page);
+        return previous;
+      }
       pages ??= new ExecutionOutputPages(scope.executionId, value.upperSeq);
       if (value.upperSeq !== pages.upperSeq || value.afterSeq !== pages.afterSeq)
         throw new ClientError('execution_output_page_conflict');
@@ -102,4 +123,45 @@ export async function readNativeJobOutput(input: {
     input.signal.removeEventListener('abort', abort);
     close();
   }
+}
+
+export async function readNativeShellCommand(
+  bridge: NativeBridge,
+  scope: Pick<NativeJobOutputScope, 'generation' | 'viewSelection' | 'executionId'>,
+  label?: true,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const readId = crypto.randomUUID();
+  const common = { surface: 'environment' as const, generation: scope.generation, readId };
+  const abort = () => {
+    void bridge
+      .request({ method: 'background.shellCommand.close', ...common })
+      .catch(() => undefined);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  const result = await bridge
+    .request({
+      method: 'background.shellCommand',
+      ...common,
+      observationId: scope.viewSelection,
+      executionId: scope.executionId,
+      ...(label ? { label } : {}),
+    })
+    .finally(() => signal?.removeEventListener('abort', abort));
+  signal?.throwIfAborted();
+  if (
+    !result ||
+    !('kind' in result) ||
+    result.kind !== 'background.shellCommand' ||
+    !('observationId' in result) ||
+    result.observationId !== scope.viewSelection ||
+    result.executionId !== scope.executionId ||
+    (result.command !== undefined &&
+      (typeof result.command !== 'string' ||
+        !result.command.length ||
+        result.command.length > (label ? 8192 : 262144)))
+  )
+    throw new ClientError('background_identity_mismatch');
+  return result.command;
 }

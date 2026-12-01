@@ -3279,6 +3279,13 @@ export class NativeCaller {
       case 'background.output.open':
         result = await background.outputOpen(request);
         break;
+      case 'background.shellCommand':
+        result = await background.shellCommand(request);
+        break;
+      case 'background.shellCommand.close':
+        background.closeShellCommand(request.readId);
+        result = null;
+        break;
       case 'background.output.next':
         result = await background.outputNext(request.readId);
         break;

@@ -33,9 +33,11 @@ export function sessionSwitchBridge(
     holdDraft?: boolean;
     worktreeNavigation?: boolean;
     manageSessions?: boolean;
+    shellDetails?: boolean;
   } = {},
 ) {
   const base = backgroundShellItem();
+  const shellCommand = (id: string) => `Write-Output '测试 ${id}'\nWrite-Error '诊断 ${id}'`;
   const sessions = ['a', 'b'].map((id) => ({
     ...base.rootSession,
     id,
@@ -51,6 +53,7 @@ export function sessionSwitchBridge(
     refreshing = false,
     failed = false;
   let held = false;
+  let shellCommandHeld = !!options.shellDetails;
   let hasSelection = options.initialSelection !== false;
   const pending = new Map<string, (() => void)[]>();
   const listeners = new Set<(event: NativeEvent) => void>();
@@ -59,6 +62,9 @@ export function sessionSwitchBridge(
   const createdWorktrees = new Set<string>();
   const pendingInteractions = new Map<string, number>();
   let receiptFailure = false;
+  const completedShells = new Set<string>();
+  let shellOutputFailed = false;
+  let shellOutputExpanded = false;
   let navigationSource = true;
   let heldDirectory = false;
   const unavailableWorkspaces = new Set<string>();
@@ -71,7 +77,7 @@ export function sessionSwitchBridge(
     for (const listener of listeners) listener({ kind: 'changed', generation: 1 });
   };
   const wait = (phase: string, result: () => NativeResult) =>
-    !held
+    !held && !(phase === 'shell-command' && shellCommandHeld)
       ? Promise.resolve(result())
       : new Promise<NativeResult>((resolve, reject) => {
           const queue = pending.get(phase) ?? [];
@@ -527,10 +533,94 @@ export function sessionSwitchBridge(
                   id: `shell-${selected}`,
                   sessionId: selected,
                   rootSessionId: selected,
+                  status: completedShells.has(selected) ? 'succeeded' : base.execution.status,
                 },
               },
             ],
           };
+        case 'background.shellCommand': {
+          if (!options.shellDetails) return null;
+          if (
+            request.surface !== 'environment' ||
+            request.executionId !== `shell-${selected}` ||
+            request.observationId !== revision
+          )
+            throw Error('background_observation_changed');
+          const command = shellCommand(selected);
+          return wait('shell-command', () => ({
+            kind: 'background.shellCommand',
+            observationId: request.observationId,
+            executionId: request.executionId,
+            command,
+          }));
+        }
+        case 'background.output.open': {
+          if (!options.shellDetails) return null;
+          if (
+            request.surface !== 'environment' ||
+            request.executionId !== `shell-${selected}` ||
+            request.observationId !== revision
+          )
+            throw Error('background_observation_changed');
+          const id = selected;
+          const output: {
+            stream: 'stdout' | 'stderr';
+            content: string;
+            droppedBytes?: string;
+          }[] = [
+            { stream: 'stdout', content: '\u001b[3' },
+            { stream: 'stdout', content: `2mShell ${id} \u001b[0m` },
+            { stream: 'stderr', content: '\u001b[43m初始输出\u001b[49m\n' },
+            { stream: 'stderr', content: `\u001b[1;31mShell ${id} 诊断输出\u001b[0m\n` },
+            {
+              stream: 'stdout',
+              content: 'Listening on \u001b[34mhttp://127.0.0.1:4173\u001b[0m\n',
+            },
+          ];
+          if (shellOutputExpanded) {
+            output.push({ stream: 'stdout', content: '', droppedBytes: '26' });
+            for (let line = 1; line <= 40; line++)
+              output.push({
+                stream: 'stdout',
+                content: `Shell ${id} 追加输出 ${line}\n${line === 1 ? `${'UnbrokenOutput'.repeat(30)}\n` : ''}`,
+              });
+          }
+          if (completedShells.has(id))
+            output.push({ stream: 'stdout', content: `Shell ${id} 结束输出\n` });
+          const upperSeq = String(output.length);
+          const unchanged = request.knownUpperSeq === upperSeq;
+          const result = {
+            kind: 'jobOutput.page' as const,
+            readId: request.readId,
+            scope: {
+              ...scope(request),
+              viewSelection: request.observationId,
+              originStoreId: 'store',
+              executionId: request.executionId,
+            },
+            afterSeq: unchanged ? upperSeq : '0',
+            upperSeq,
+            nextAfterSeq: upperSeq,
+            complete: true,
+            page: {
+              highWaterSeq: upperSeq,
+              items: unchanged
+                ? []
+                : output.map((item, index) => ({
+                    executionId: request.executionId,
+                    seq: String(index + 1),
+                    throughSeq: String(index + 1),
+                    stream: item.stream,
+                    content: item.content,
+                    droppedBytes: item.droppedBytes ?? '0',
+                  })),
+            },
+          };
+          return wait('shell-output', () => {
+            if (shellOutputFailed) throw Error('fixture_output_failed');
+            return result;
+          });
+        }
         default:
           return null;
       }
@@ -549,8 +639,18 @@ export function sessionSwitchBridge(
     },
     resume() {
       held = false;
-      for (const queue of pending.values()) for (const resolve of queue) resolve();
-      pending.clear();
+      for (const [phase, queue] of pending) {
+        if (phase === 'shell-command' && shellCommandHeld) continue;
+        for (const resolve of queue) resolve();
+        pending.delete(phase);
+      }
+    },
+    holdShellCommand(value: boolean) {
+      shellCommandHeld = value;
+      if (!value && !held) {
+        for (const resolve of pending.get('shell-command') ?? []) resolve();
+        pending.delete('shell-command');
+      }
     },
     loseNextSessionReceipt() {
       unknownSessionMutation = true;
@@ -568,6 +668,17 @@ export function sessionSwitchBridge(
     publish() {
       revision++;
       send();
+    },
+    completeShell() {
+      completedShells.add(selected);
+      revision++;
+      send();
+    },
+    failShellOutput(value: boolean) {
+      shellOutputFailed = value;
+    },
+    expandShellOutput() {
+      shellOutputExpanded = true;
     },
     setActive(value: boolean) {
       options.active = value;

@@ -32,7 +32,17 @@ export type NativeBackgroundRequest = (
       observationId: number;
       executionId: string;
       readId: string;
+      knownUpperSeq?: string;
     }
+  | {
+      method: 'background.shellCommand';
+      generation: number;
+      observationId: number;
+      executionId: string;
+      readId: string;
+      label?: true;
+    }
+  | { method: 'background.shellCommand.close'; generation: number; readId: string }
   | {
       method: 'background.child.open';
       cursor?: { afterSeq: string; contextSelectionId: string };
@@ -159,6 +169,12 @@ export type NativeBackgroundChildChunk = {
 };
 export type NativeBackgroundResult =
   | NativeBackgroundPage
+  | {
+      kind: 'background.shellCommand';
+      observationId: number;
+      executionId: string;
+      command?: string;
+    }
   | NativeJobOutputPage
   | NativeBackgroundChildOpen
   | NativeBackgroundChildChunk;

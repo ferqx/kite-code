@@ -147,11 +147,12 @@ export class NativeBackground {
   private observed:
     | { id: number; scope: Scope; items: Map<string, BackgroundExecutionItem> }
     | undefined;
-  // Only an exact child read may reuse one prior complete directory during refresh
-  // and its renderer publication handoff. Controls require the current observation.
+  // Only exact child reads can use the prior directory for admission during refresh
+  // and renderer handoff. Controls require the current observation.
   private previousChildObservation: NativeBackground['observed'];
   private observation = 0;
   private readonly outputs = new Map<string, Detail>();
+  private readonly shellCommands = new Map<string, AbortController>();
   private readonly children = new Map<string, Detail>();
   private readonly childReceipts = new Map<string, ChildReceipt>();
   private readonly childTextReads = new Set<AbortController>();
@@ -421,7 +422,79 @@ export class NativeBackground {
       executionId: lease.item.execution.id,
     };
   }
-  async outputOpen(input: { observationId: number; executionId: string; readId: string }) {
+  private async shellOutputCommand(lease: Detail, item: BackgroundExecutionItem) {
+    const { execution, sourceTool } = item;
+    if (
+      !lease.scope.rootSessionId ||
+      execution.definitionId !== 'shell.command' ||
+      execution.definitionVersion !== '1' ||
+      !sourceTool ||
+      sourceTool.id !== execution.parentExecutionId ||
+      sourceTool.definitionVersion !== '1' ||
+      !['shell.launch', 'shell.execute'].includes(sourceTool.definitionId)
+    )
+      return;
+    const source = await this.client.getExecution(sourceTool.id, { signal: lease.abort.signal });
+    this.check(lease);
+    if (
+      source.id !== sourceTool.id ||
+      source.kind !== 'tool' ||
+      source.definitionId !== sourceTool.definitionId ||
+      source.definitionVersion !== sourceTool.definitionVersion ||
+      source.sessionId !== execution.sessionId ||
+      source.originStoreId !== execution.originStoreId ||
+      source.rootWorkCommandId !== execution.rootWorkCommandId ||
+      source.rootWorkSeq !== execution.rootWorkSeq
+    )
+      return;
+    const input = source.toolInput;
+    const command =
+      input && typeof input === 'object' && !Array.isArray(input) ? input.command : undefined;
+    return typeof command === 'string' && command.length > 0 && command.length <= 262144
+      ? command
+      : undefined;
+  }
+  async shellCommand(input: {
+    observationId: number;
+    executionId: string;
+    readId: string;
+    label?: true;
+  }) {
+    if (this.shellCommands.has(input.readId)) throw new ClientError('background_read_busy');
+    const lease = this.target(input.observationId, input.executionId);
+    if (!lease.scope.rootSessionId) throw new ClientError('background_output_unavailable');
+    this.shellCommands.set(input.readId, lease.abort);
+    const timer = setTimeout(() => lease.abort.abort(), 3200);
+    try {
+      const item = await this.fresh(lease);
+      const original = await this.shellOutputCommand(lease, item);
+      const command =
+        input.label && original && original.length > 8192
+          ? `${original.slice(0, 8191).replace(/[\uD800-\uDBFF]$/u, '')}…`
+          : original;
+      return {
+        kind: 'background.shellCommand' as const,
+        observationId: input.observationId,
+        executionId: input.executionId,
+        ...(command === undefined ? {} : { command }),
+      };
+    } finally {
+      clearTimeout(timer);
+      lease.abort.abort();
+      if (this.shellCommands.get(input.readId) === lease.abort)
+        this.shellCommands.delete(input.readId);
+    }
+  }
+  closeShellCommand(readId: string) {
+    this.shellCommands.get(readId)?.abort();
+    this.shellCommands.delete(readId);
+  }
+  async outputOpen(input: {
+    observationId: number;
+    executionId: string;
+    readId: string;
+    knownUpperSeq?: string;
+  }) {
     if (this.outputs.has(input.readId)) throw new ClientError('background_read_busy');
     const lease = this.target(input.observationId, input.executionId);
     lease.readId = input.readId;
@@ -432,7 +505,8 @@ export class NativeBackground {
         readId: lease.readId,
         executionId: input.executionId,
         viewSelection: input.observationId,
-        historyEpoch: 0,
+        historyEpoch: lease.scope.historyEpoch ?? 0,
+        knownUpperSeq: lease.scope.rootSessionId ? input.knownUpperSeq : undefined,
       });
       await this.fresh(lease);
       return result;
@@ -1165,6 +1239,7 @@ export class NativeBackground {
     this.knownSessions = undefined;
     if (this.directory) this.close(this.directory.readId);
     for (const id of this.outputs.keys()) this.outputClose(id);
+    for (const id of this.shellCommands.keys()) this.closeShellCommand(id);
     for (const id of this.children.keys()) this.childClose(id);
     for (const id of this.childFileReads.keys()) this.childFileClose(id);
     for (const id of this.childImageReads.keys()) this.childImageClose(id);

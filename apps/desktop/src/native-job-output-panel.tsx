@@ -142,51 +142,46 @@ export function NativeJobOutputPanel(
                   ? `已完整读取截至输出序号 ${facts.highWaterSeq} 的已保存内容。`
                   : '已完整读取本次固定范围的已保存内容。'}
               </p>
-              {!facts.items.length ? (
-                <p>此 Job 尚无已保存输出。</p>
-              ) : (
-                <ol aria-label="已保存输出记录">
-                  {facts.items.map((item) => {
-                    const gap =
-                      item.droppedBytes === null ||
-                      item.droppedBytes !== '0' ||
-                      item.seq !== item.throughSeq;
-                    return (
-                      <li
-                        key={`${item.stream}/${item.seq}/${item.throughSeq}`}
-                        data-stream={item.stream}
-                      >
-                        <p>
-                          {item.stream}
-                          <NativeDiagnostic>
-                            {' '}
-                            · 输出序号 {item.seq}
-                            {item.seq !== item.throughSeq ? `–${item.throughSeq}` : ''}
-                          </NativeDiagnostic>
-                        </p>
-                        {gap ? (
-                          <p>
-                            输出缺口：
-                            {item.droppedBytes === null
-                              ? '此区间丢失字节数无法确定'
-                              : `丢失 ${item.droppedBytes} 字节`}
-                            。
-                          </p>
-                        ) : (
-                          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                            {item.content}
-                          </pre>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
+              <NativeJobOutputRecords items={facts.items} />
               <p>完整范围包含服务保存的内容和已记录缺口；丢失的输出无法恢复。新输出需显式刷新。</p>
             </>
           )}
         </>
       )}
     </section>
+  );
+}
+
+function NativeJobOutputRecords({ items }: { items: ExecutionOutputPage['items'] }) {
+  if (!items.length) return <p>此 Job 尚无已保存输出。</p>;
+  return (
+    <ol aria-label="已保存输出记录">
+      {items.map((item) => {
+        const gap = item.droppedBytes !== '0' || item.seq !== item.throughSeq;
+        return (
+          <li key={`${item.stream}/${item.seq}/${item.throughSeq}`} data-stream={item.stream}>
+            <p>
+              {item.stream}
+              <NativeDiagnostic>
+                {' '}
+                · 输出序号 {item.seq}
+                {item.seq !== item.throughSeq ? `–${item.throughSeq}` : ''}
+              </NativeDiagnostic>
+            </p>
+            {gap ? (
+              <p>
+                输出缺口：
+                {item.droppedBytes === null
+                  ? '此区间丢失字节数无法确定'
+                  : `丢失 ${item.droppedBytes} 字节`}
+                。
+              </p>
+            ) : (
+              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.content}</pre>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

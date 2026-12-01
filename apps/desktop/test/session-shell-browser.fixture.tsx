@@ -63,6 +63,7 @@ export const control = sessionSwitchBridge({
         : 0,
   initialSelection: !new URL(location.href).searchParams.has('long'),
   worktreeNavigation: new URL(location.href).searchParams.has('worktree-navigation'),
+  shellDetails: new URL(location.href).searchParams.has('shell-details'),
   manageSessions: new URL(location.href).searchParams.has('manage-sessions'),
   turnNotifications:
     new URL(location.href).searchParams.has('turn-notifications') ||
