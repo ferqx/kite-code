@@ -1511,8 +1511,11 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
           ({ sessionId, query }) => sessionId === 'a' && query === '',
         ).length === 2,
     );
-    assert.equal(await options.getByText('docx', { exact: true }).count(), 1);
-    assert.equal(await options.getByText('docx updated', { exact: true }).count(), 0);
+    assert.equal(await menu.getAttribute('aria-busy'), 'true');
+    assert.equal(await options.count(), 0);
+    await input.press('Enter');
+    assert.equal(await promptText(input), '@');
+    assert.equal(await options.count(), 0);
     await page.evaluate(() => window.promptSendFixture.resolveReferenceRead());
     await options.getByText('docx updated', { exact: true }).waitFor();
     assert.equal(await options.getByText('docx', { exact: true }).count(), 0);

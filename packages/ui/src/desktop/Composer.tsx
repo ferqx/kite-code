@@ -441,6 +441,7 @@ export function Composer(props: ComposerProps) {
   const [referenceQuery, setReferenceQuery] = useState<{ scope: string; query: string }>();
   const [referenceResults, setReferenceResults] = useState<{
     request: NonNullable<typeof referenceQuery>;
+    owner: typeof referenceReadScope;
     entries: readonly PromptReference[];
   }>();
   const referenceLoader = useRef(props.promptReferences);
@@ -469,18 +470,24 @@ export function Composer(props: ComposerProps) {
     const cached = cache.get(key);
     if (cached) {
       cache.delete(key);
-      cache.set(key, cached);
-      setReferenceResults({ request: referenceQuery, entries: cached.entries });
-      if (cached.revision === referenceReadScope.revision) return;
+      if (cached.revision === referenceReadScope.revision) {
+        cache.set(key, cached);
+        setReferenceResults({
+          request: referenceQuery,
+          owner: referenceReadScope,
+          entries: cached.entries,
+        });
+        return;
+      }
     }
     let active = true;
     const publish = (entries: readonly PromptReference[]) => {
-      if (active) setReferenceResults({ request: referenceQuery, entries });
+      if (active && currentReferenceReadScope.current === referenceReadScope)
+        setReferenceResults({ request: referenceQuery, owner: referenceReadScope, entries });
     };
-    const showResult = ({ entries, cacheable }: PromptReferenceSearchResult) =>
-      publish(cacheable === false && cached ? cached.entries : entries);
+    const showResult = ({ entries }: PromptReferenceSearchResult) => publish(entries);
     const existing = referenceReadScope.pending;
-    const failure = () => publish(cached?.entries ?? []);
+    const failure = () => publish([]);
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (existing?.query === query) void existing.result.then(showResult, failure);
     else
@@ -514,7 +521,9 @@ export function Composer(props: ComposerProps) {
     };
   }, [referenceQuery, referenceReadScope]);
   const visibleReferenceEntries =
-    referenceQuery?.scope === referenceScope && referenceResults?.request === referenceQuery
+    referenceQuery?.scope === referenceScope &&
+    referenceResults?.request === referenceQuery &&
+    referenceResults?.owner === referenceReadScope
       ? referenceResults?.entries
       : undefined;
   const showPromptReferences = !!(props.promptReferences || props.showPromptReferences);
@@ -599,6 +608,8 @@ export function Composer(props: ComposerProps) {
             commit: (draft) => {
               const latest = current.current;
               if (
+                currentReferenceReadScope.current !== referenceReadScope ||
+                !latest.promptReferences ||
                 (latest.promptReferenceScope ?? latest.scopeKey ?? 'composer') !== referenceScope ||
                 latest.disabled ||
                 latest.readOnly ||

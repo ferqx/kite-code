@@ -1184,6 +1184,94 @@ test('reference selections use scoped file attachments and removable draft chips
   expect(sends).toBe(0);
 });
 
+test('prompt reference revisions retire options during refresh and never reuse a partial or failed result', async () => {
+  let draft = '';
+  let revision = 'one';
+  let sends = 0;
+  type Result = {
+    entries: { kind: 'skill'; id: string; name: string }[];
+    cacheable?: boolean;
+  };
+  const loads: { resolve(result: Result): void; reject(): void }[] = [];
+  const read = () =>
+    new Promise<Result>((resolve, reject) =>
+      loads.push({ resolve, reject: () => reject(Error('read failed')) }),
+    );
+  const view = () => (
+    <Composer
+      scopeKey="references"
+      draft={draft}
+      disabled={false}
+      active={false}
+      stopping={false}
+      promptReferenceRevision={revision}
+      promptReferences={read}
+      onChange={(next) => {
+        draft = next;
+        root!.render(view());
+      }}
+      onSend={() => sends++}
+    />
+  );
+  await render(view());
+  const editor = document.querySelector<HTMLTextAreaElement>('[role="textbox"]')!;
+  const edit = (value: string) => act(async () => setEditorText(editor, value));
+  const key = (key: string) =>
+    act(async () =>
+      editor.dispatchEvent(
+        new dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+      ),
+    );
+  const menu = () => document.querySelector('[role="listbox"]');
+  const options = () => [...document.querySelectorAll('[role="option"]')];
+  const waitRead = async (count: number) => {
+    for (let i = 0; i < 50 && loads.length < count; i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(loads).toHaveLength(count);
+  };
+  const complete = (index: number, name: string, cacheable = true) =>
+    act(async () =>
+      loads[index]!.resolve({ entries: [{ kind: 'skill', id: name, name }], cacheable }),
+    );
+
+  await edit('@');
+  await waitRead(1);
+  await complete(0, 'original');
+  expect(options()[0]?.textContent).toContain('original');
+  await key('Escape');
+  await edit('');
+  await edit('@');
+  expect(options()[0]?.textContent).toContain('original');
+  expect(loads).toHaveLength(1);
+
+  revision = 'two';
+  await render(view());
+  expect(menu()?.getAttribute('aria-busy')).toBe('true');
+  expect(options()).toHaveLength(0);
+  await key('Enter');
+  expect(draft).toBe('@');
+  expect(sends).toBe(0);
+  await waitRead(2);
+
+  revision = 'three';
+  await render(view());
+  await complete(1, 'obsolete');
+  expect(options()).toHaveLength(0);
+  await waitRead(3);
+  await complete(2, 'partial', false);
+  expect(options()).toHaveLength(1);
+  expect(options()[0]?.textContent).toContain('partial');
+  await key('Escape');
+  await edit('');
+  await edit('@');
+  expect(options()).toHaveLength(0);
+  await waitRead(4);
+  await act(async () => loads[3]!.reject());
+  expect(menu()?.getAttribute('aria-busy')).toBeNull();
+  expect(options()).toHaveLength(0);
+  expect(menu()?.textContent).toContain('暂无匹配项');
+});
+
 test('submitted user messages render reference names as labels, without internal IDs', async () => {
   const text =
     '更新文档。\n\n本条消息引用：\n- 技能 "文档编写"（skill-key）\n- 插件 "文档插件"（plugin-key）';
