@@ -18,6 +18,8 @@ Status: implemented
 
 2026-10-12 补充：Main 在开始退出及取消退出时沿原固定 channel 发闭合生命周期通知。renderer 用私有 epoch 撤销旧状态、全局目录、选择和草稿读取的展示归属，暂停自动刷新；取消后沿同一 generation 恢复读取和原草稿。正在选择时的暂空输入不覆盖原缓存。资源仍由原 Caller 和 Main 顺序收束，通知没有提前 detach／close 或新业务 authority；已提交 mutation 的未知结果不纳入只读失效。
 
+2026-12-01 补充：[桌面 Git Worker](../architecture/2026-11-09-visible-workspace-diff-refresh.md) 持有 Git 的原生进程句柄和工作区监听。编辑器 launcher 沿用 Main 所属的进程 owner。Caller 关闭同时等待 Worker 退出和 Main helper 收束，以上实际 close、首次错误与外部应用边界继续适用。
+
 ## Alternatives considered
 
 - 只在原 timeout 回调 kill 并 reject：调用终态先于实际 child／pipe 关闭，Main 无法收束；未采用。

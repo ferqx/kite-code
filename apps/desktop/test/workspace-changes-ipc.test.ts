@@ -15,6 +15,11 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     readId: 'read',
     changeId: 'change',
   } as const;
+  const lineStats = {
+    method: 'workspaceChanges.lineStats',
+    generation: 1,
+    readId: 'read',
+  } as const;
   for (const request of [
     list,
     { ...list, review: { comparison: { kind: 'worktree' }, historyLimit: 100 } },
@@ -27,6 +32,9 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     },
     { ...list, review: { comparison: { kind: 'commit', id: 'a'.repeat(40) }, historyLimit: 100 } },
     detail,
+    { ...list, knownReadId: 'verified-read' },
+    { ...detail, listReadId: 'verified-read' },
+    lineStats,
     { method: 'workspaceChanges.close', generation: 1, readId: 'read' },
   ] as const)
     expect(decodeNativeRequest(request)).toEqual(request);
@@ -35,9 +43,14 @@ test('workspace Git IPC accepts only IDs and current generation/selection, never
     { ...list, workspaceId: 'other' },
     { ...list, viewSelection: 0 },
     { ...list, readId: '../path' },
+    { ...list, knownReadId: '../path' },
+    { ...detail, listReadId: '../path' },
     { ...detail, changeId: '/tmp/file' },
     { ...detail, path: '/tmp/file' },
     { ...detail, generation: 0 },
+    { ...lineStats, readId: '../path' },
+    { ...lineStats, path: '/tmp/file' },
+    { ...lineStats, generation: 0 },
     {
       ...list,
       review: { comparison: { kind: 'branch', ref: '--output=/private' }, historyLimit: 100 },

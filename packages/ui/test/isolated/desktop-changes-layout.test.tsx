@@ -127,7 +127,15 @@ function fixture(nativeChanges = true) {
   const messages: SessionPageProps['messages'] = [
     { id: 'body', role: 'assistant', text: 'Unchanged conversation', settled: true },
   ];
-  const show = (options: { scope?: string; revision?: number; covered?: boolean } = {}) =>
+  const show = (
+    options: {
+      scope?: string;
+      revision?: number;
+      covered?: boolean;
+      pending?: boolean;
+      trajectory?: boolean;
+    } = {},
+  ) =>
     act(async () =>
       root.render(
         <SessionPage
@@ -138,7 +146,14 @@ function fixture(nativeChanges = true) {
           messages={messages}
           connected
           connectionLabel=""
-          loading={false}
+          loading={options.pending ?? false}
+          fileChangesPreview={options.pending}
+          trajectoryPreview={options.pending && options.trajectory}
+          renderTrajectory={
+            options.trajectory
+              ? ({ visible }) => <div data-trajectory-reader={visible}>Trajectory reader</div>
+              : undefined
+          }
           actions={{}}
           covered={options.covered}
           fileChangesContent={
@@ -226,7 +241,7 @@ function fixture(nativeChanges = true) {
   };
 }
 
-test('first changes opening prepares 62%, permits up to 85%, and retains the conversation and user width on refresh, panel selection and reopening', async () => {
+test('changes open at up to 960px by default and retain the manually selected width and conversation', async () => {
   const f = fixture();
   try {
     await f.show();
@@ -234,11 +249,12 @@ test('first changes opening prepares 62%, permits up to 85%, and retains the con
       composer = f.host.querySelector('textarea.prompt-editor');
     await f.open();
     await f.frame();
-    expect(f.width()).toBeCloseTo(62, 5);
+    expect(f.width()).toBeCloseTo(32, 5);
     expect(f.constraints()).toMatchObject({ minSize: '320px', maxSize: '85%' });
     await f.resize('90%');
     expect(f.width()).toBeCloseTo(85, 5);
     await f.resize('48%');
+    await f.userResized();
     expect(f.width()).toBeCloseTo(48, 5);
     await f.show({ revision: 1 });
     await f.frame();
@@ -262,8 +278,52 @@ test('first changes opening prepares 62%, permits up to 85%, and retains the con
   }
 });
 
+test('automatic changes opening uses the available width and reapplies the cap after a window resize while closed', async () => {
+  const f = fixture();
+  try {
+    await f.show();
+    await f.groupWidth(1400);
+    await f.open();
+    await f.frame();
+    expect(f.width()).toBeCloseTo(62, 5);
+    await f.click('变更');
+    await f.frame();
+    await f.groupWidth(2400);
+    await f.open();
+    await f.frame();
+    expect(f.width()).toBeCloseTo(40, 5);
+  } finally {
+    await f.close();
+  }
+});
+
+test('returning to an open changes and trajectory dock restores both previews before the readers are ready', async () => {
+  const f = fixture();
+  try {
+    await f.show({ trajectory: true });
+    await f.open();
+    await f.click('执行轨迹');
+    await f.frame();
+    await f.show({ scope: 'session-b', trajectory: true });
+    await f.frame();
+    expect(f.host.querySelector('#session-changes-panel')).toBeNull();
+    await f.show({ pending: true, trajectory: true });
+    expect(f.host.querySelector('#session-changes-panel')).not.toBeNull();
+    expect(f.host.querySelector('#session-trajectory-panel')?.hasAttribute('hidden')).toBe(false);
+    expect(
+      f.host.querySelector('[data-trajectory-reader]')?.getAttribute('data-trajectory-reader'),
+    ).toBe('false');
+    await f.show({ trajectory: true });
+    expect(
+      f.host.querySelector('[data-trajectory-reader]')?.getAttribute('data-trajectory-reader'),
+    ).toBe('true');
+  } finally {
+    await f.close();
+  }
+});
+
 for (const interruption of ['close', 'scope', 'covered', 'tab'] as const)
-  test(`pending first changes resize is cancelled on ${interruption}, with a fresh 62% opening still available`, async () => {
+  test(`pending first changes resize is cancelled on ${interruption}, with a fresh capped opening still available`, async () => {
     const f = fixture();
     try {
       await f.show();
@@ -274,14 +334,14 @@ for (const interruption of ['close', 'scope', 'covered', 'tab'] as const)
       else if (interruption === 'covered') await f.show({ covered: true });
       else await f.click('浏览面板');
       await f.frame();
-      expect(f.width()).not.toBeCloseTo(62, 5);
+      expect(f.width()).not.toBeCloseTo(32, 5);
       if (interruption === 'scope') await f.open();
       else if (interruption === 'tab') await f.click('浏览面板');
       else if (interruption === 'covered') await f.show();
       else await f.click('变更');
       await f.frame();
       await f.frame();
-      expect(f.width()).toBeCloseTo(62, 5);
+      expect(f.width()).toBeCloseTo(32, 5);
     } finally {
       await f.close();
     }
@@ -326,6 +386,23 @@ test('dragging the dock closed dismisses the most recently opened pane and resto
     await f.frame();
     expect(f.width()).toBeCloseTo(48, 5);
     expect(f.host.querySelector('.right-sidebar')?.id).toBe('session-tabs');
+  } finally {
+    await f.close();
+  }
+});
+
+test('opening changes alongside a browser caps an inherited automatic width', async () => {
+  const f = fixture();
+  try {
+    await f.show();
+    await f.click('浏览面板');
+    await f.frame();
+    // A browser workspace request can have already prepared a wide dock.
+    await f.resize('62%');
+    expect(f.width()).toBeCloseTo(62, 5);
+    await f.open();
+    await f.frame();
+    expect(f.width()).toBeCloseTo(32, 5);
   } finally {
     await f.close();
   }

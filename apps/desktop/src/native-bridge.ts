@@ -114,6 +114,7 @@ import type {
 import type {
   NativeWorkspaceChangeDetail,
   NativeWorkspaceChangeEvent,
+  NativeWorkspaceChangeLineStats,
   NativeWorkspaceChangePage,
   NativeWorkspaceChangeRequest,
 } from './workspace-changes-bridge';
@@ -1233,6 +1234,7 @@ export type NativeResult =
   | NativeContextUsagePage
   | NativeFileTargetPage
   | NativeWorkspaceChangePage
+  | NativeWorkspaceChangeLineStats
   | NativeWorkspaceChangeDetail
   | NativeFileChangePage
   | NativeFileChangeDetail

@@ -1,10 +1,11 @@
-import type { NativeWorkspaceChange } from './workspace-changes-bridge';
+import { type NativeWorkspaceChange, WORKSPACE_CHANGE_LIMIT } from './workspace-changes-bridge';
 
-export const WORKSPACE_CHANGE_LIMIT = 1_000;
-export const WORKSPACE_METADATA_BYTE_LIMIT = 512 * 1_024;
+// The bridge adds generated IDs, object fields and line counts to the bounded Git paths.
+export const WORKSPACE_METADATA_BYTE_LIMIT = 4 * 1_024 * 1_024;
 export const WORKSPACE_TREE_DEPTH_LIMIT = 24;
 export const WORKSPACE_TREE_DIRECTORY_LIMIT = 2_048;
 export const WORKSPACE_FILTER_LIMIT = 256;
+const MAX_LINE_COUNTS_BYTES = 34 + 2 * String(Number.MAX_SAFE_INTEGER).length;
 
 /** Presentation only: the bridge always receives the original opaque changeId. */
 export function workspacePathLabel(value: string, limit = 240): string {
@@ -20,7 +21,10 @@ export function workspacePathLabel(value: string, limit = 240): string {
 }
 
 /** Mirror the host budget before retaining/rendering metadata from an older bridge. */
-export function boundedWorkspaceChanges(entries: readonly NativeWorkspaceChange[]): {
+export function boundedWorkspaceChanges(
+  entries: readonly NativeWorkspaceChange[],
+  reserveLineCounts = false,
+): {
   entries: NativeWorkspaceChange[];
   truncated: boolean;
 } {
@@ -31,6 +35,9 @@ export function boundedWorkspaceChanges(entries: readonly NativeWorkspaceChange[
     if (bounded.length === WORKSPACE_CHANGE_LIMIT) break;
     // Include fixed object/flag overhead; never encode an already oversized string.
     let bytes = 64;
+    if (reserveLineCounts) bytes += MAX_LINE_COUNTS_BYTES;
+    else if (entry.lineCounts)
+      bytes += 34 + String(entry.lineCounts.added).length + String(entry.lineCounts.removed).length;
     for (const value of [
       entry.changeId,
       entry.path,
@@ -126,6 +133,7 @@ const pathOrder = new Intl.Collator(undefined, { numeric: true });
 
 export function workspaceChangeTree(entries: readonly NativeWorkspaceChange[]): {
   nodes: WorkspaceChangeTreeNode[];
+  directoryCount: number;
   simplified: boolean;
 } {
   const root: WorkspaceChangeTreeNode[] = [];
@@ -183,7 +191,7 @@ export function workspaceChangeTree(entries: readonly NativeWorkspaceChange[]): 
     for (const node of nodes) if (node.kind === 'directory') sort(node.children);
   }
   sort(root);
-  return { nodes: root, simplified };
+  return { nodes: root, directoryCount: directories.size, simplified };
 }
 
 export function visibleWorkspaceTreeRows(

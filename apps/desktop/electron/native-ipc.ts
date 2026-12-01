@@ -189,8 +189,9 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'interactionHistory.attachment.close': ['readId'],
   'fileChanges.list': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
   'fileTargets.list': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
-  'workspaceChanges.list': ['readId', 'viewSelection', 'review'],
-  'workspaceChanges.detail': ['readId', 'changeId'],
+  'workspaceChanges.list': ['readId', 'viewSelection', 'review', 'knownReadId'],
+  'workspaceChanges.lineStats': ['readId'],
+  'workspaceChanges.detail': ['readId', 'changeId', 'listReadId'],
   'workspaceChanges.close': ['readId'],
   'fileChanges.detail': ['readId', 'changeId', 'offset', 'view'],
   'fileChanges.close': ['readId'],
@@ -1198,6 +1199,13 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     (!Number.isSafeInteger(input.viewSelection) || Number(input.viewSelection) < 1)
   )
     throw Error('invalid_native_request');
+  for (const id of [
+    method === 'workspaceChanges.list' ? input.knownReadId : undefined,
+    method === 'workspaceChanges.detail' ? input.listReadId : undefined,
+  ]) {
+    if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)))
+      throw Error('invalid_native_request');
+  }
   if (method === 'workspaceChanges.list' && input.review !== undefined) {
     const review = record(input.review);
     exact(review, ['comparison', 'historyLimit']);

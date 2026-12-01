@@ -36,12 +36,14 @@ import {
   Spinner,
   useDockSectionMotion,
 } from '@kite-ai/ui/desktop';
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -50,6 +52,7 @@ import {
   useState,
 } from 'react';
 import type { NativeBridge, NativeSelection } from './native-bridge';
+import { NativeDisplayCache } from './native-display-cache';
 import {
   boundedWorkspaceChanges,
   filterWorkspaceChanges,
@@ -66,6 +69,7 @@ import {
   type NativeWorkspaceChangePage,
   type NativeWorkspaceComparison,
   type NativeWorkspaceGitStatus,
+  type NativeWorkspaceLineCounts,
   type NativeWorkspaceReview,
   type NativeWorkspaceReviewRequest,
   WORKSPACE_HISTORY_LIMIT,
@@ -75,6 +79,26 @@ import './native-workspace-changes.css';
 
 const WORKSPACE_CHANGES_NARROW_WIDTH = 620;
 const DEFAULT_NAVIGATION_SIZE = { horizontal: 29, vertical: 42 };
+const FILE_TREE_ROW_HEIGHT = 32;
+const FILE_TREE_PADDING_TOP = 3;
+const FILE_TREE_VIRTUAL_THRESHOLD = 128;
+const FILE_SEARCH_RESULT_LIMIT = 200;
+const HISTORY_ROW_HEIGHT = 48;
+type WorkspaceDetailCache = RefObject<
+  { observationId: string; body: NativeWorkspaceChangeDetail } | undefined
+>;
+const fileTrees = new WeakMap<
+  readonly NativeWorkspaceChange[],
+  ReturnType<typeof workspaceChangeTree>
+>();
+
+function cachedWorkspaceTree(entries: readonly NativeWorkspaceChange[]) {
+  const cached = fileTrees.get(entries);
+  if (cached) return cached;
+  const tree = workspaceChangeTree(entries);
+  fileTrees.set(entries, tree);
+  return tree;
+}
 
 function workspaceReadError(cause: unknown, fallback: string): string {
   const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
@@ -101,6 +125,9 @@ function WorkspaceChangeDetail({
   entry,
   layout,
   observationId,
+  observationBinding,
+  retainedReadId,
+  detailCache,
   comparison,
   refreshing,
   listFailed,
@@ -111,24 +138,46 @@ function WorkspaceChangeDetail({
   entry: NativeWorkspaceChange;
   layout: 'split' | 'unified';
   observationId: string;
+  observationBinding?: true;
+  retainedReadId?: string;
+  detailCache?: WorkspaceDetailCache;
   comparison?: NativeWorkspaceComparison;
   refreshing: boolean;
   listFailed: boolean;
   onClose: () => void;
 }) {
-  const [body, setBody] = useState<NativeWorkspaceChangeDetail>();
+  const [body, setBody] = useState<NativeWorkspaceChangeDetail | undefined>(() => {
+    const known = detailCache?.current;
+    return known?.body.changeId === entry.changeId && known.observationId === observationId
+      ? known.body
+      : undefined;
+  });
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
   useEffect(() => {
     // A replaced list lease cancels an in-flight read, but the last verified body
     // remains readable until the successor is available. It is never another path.
     if (refreshing || listFailed) return;
+    const known = detailCache?.current;
+    if (
+      detailCache &&
+      known?.body.changeId === entry.changeId &&
+      (known.observationId === observationId || known.observationId === retainedReadId)
+    ) {
+      detailCache.current = { observationId, body: known.body };
+      setBody(known.body);
+      setError('');
+      return;
+    }
     const readId = `${observationId}-${crypto.randomUUID()}`;
     let active = true;
-    setLoading(true);
-    setError('');
     void bridge
-      .request({ method: 'workspaceChanges.detail', generation, changeId: entry.changeId, readId })
+      .request({
+        method: 'workspaceChanges.detail',
+        generation,
+        changeId: entry.changeId,
+        readId,
+        ...(observationBinding && { listReadId: observationId }),
+      })
       .then((value) => {
         if (!active) return;
         if (
@@ -140,6 +189,8 @@ function WorkspaceChangeDetail({
           value.changeId !== entry.changeId
         )
           throw Error('workspace_change_identity_mismatch');
+        if (detailCache) detailCache.current = { observationId, body: value };
+        setError('');
         setBody((previous) =>
           previous?.text === value.text &&
           previous?.reason === value.reason &&
@@ -151,15 +202,22 @@ function WorkspaceChangeDetail({
       .catch((cause) => {
         if (active)
           setError(workspaceReadError(cause, '无法读取当前差异，请重新打开「变更」重试。'));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
     return () => {
       active = false;
       void bridge.request({ method: 'workspaceChanges.close', generation, readId }).catch(() => {});
     };
-  }, [bridge, generation, entry.changeId, observationId, refreshing, listFailed]);
+  }, [
+    bridge,
+    generation,
+    entry.changeId,
+    observationId,
+    observationBinding,
+    retainedReadId,
+    detailCache,
+    refreshing,
+    listFailed,
+  ]);
   const separator = entry.path.lastIndexOf('/');
   const pathHint = entry.oldPath ? `${entry.path}\n原路径 ${entry.oldPath}` : entry.path;
   const header = {
@@ -233,10 +291,7 @@ function WorkspaceChangeDetail({
           {error} 当前显示上次读取的内容。
         </p>
       )}
-      <div
-        className="workspace-change-live-body"
-        aria-busy={(!listFailed && (refreshing || loading)) || undefined}
-      >
+      <div className="workspace-change-live-body">
         {body.reason && (
           <p className="workspace-change-notice" role="status">
             {reasons[body.reason]}
@@ -307,6 +362,19 @@ function WorkspaceChangeStatusBadge({ entry }: { entry: NativeWorkspaceChange })
   );
 }
 
+function lineCountDescription({ added, removed }: NativeWorkspaceLineCounts) {
+  return `新增 ${added} 行，删除 ${removed} 行`;
+}
+
+function WorkspaceLineCounts({ counts }: { counts: NativeWorkspaceLineCounts }) {
+  return (
+    <span className="workspace-change-line-counts" aria-hidden="true">
+      <span data-delta="added">+{counts.added}</span>
+      <span data-delta="removed">−{counts.removed}</span>
+    </span>
+  );
+}
+
 function WorkspaceNavigationSection({
   className,
   title,
@@ -341,6 +409,248 @@ function WorkspaceNavigationSection({
   );
 }
 
+function WorkspaceChangeFileTree({
+  entries,
+  selectedPath,
+  onSelectPath,
+  presentation,
+}: {
+  entries: readonly NativeWorkspaceChange[];
+  selectedPath?: string;
+  onSelectPath: (path: string) => void;
+  presentation?: WorkspaceChangePresentation;
+}) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
+    () => presentation?.collapsed ?? new Set(),
+  );
+  const [focusedId, setFocusedId] = useState<string>();
+  const treeRef = useRef<HTMLDivElement>(null);
+  const requestedFocus = useRef<string | undefined>(undefined);
+  const tree = useMemo(() => cachedWorkspaceTree(entries), [entries]);
+  const rows = useMemo(() => visibleWorkspaceTreeRows(tree.nodes, collapsed), [tree, collapsed]);
+  const indexes = useMemo(() => new Map(rows.map(({ node }, index) => [node.id, index])), [rows]);
+  const activeIndex =
+    indexes.get(focusedId ?? '') ?? indexes.get(`file:${selectedPath ?? ''}`) ?? 0;
+  const virtual = entries.length + tree.directoryCount >= FILE_TREE_VIRTUAL_THRESHOLD;
+  const getItemKey = useCallback((index: number) => rows[index]?.node.id ?? index, [rows]);
+  const virtualizer = useVirtualizer({
+    enabled: virtual,
+    count: rows.length,
+    getScrollElement: () => treeRef.current,
+    getItemKey,
+    estimateSize: () => FILE_TREE_ROW_HEIGHT,
+    initialOffset: presentation?.scrollTop,
+    paddingStart: FILE_TREE_PADDING_TOP,
+    paddingEnd: 9,
+    overscan: 8,
+    rangeExtractor(range) {
+      const mounted = new Set(defaultRangeExtractor(range));
+      mounted.add(activeIndex);
+      // Keep the real parent groups of visible and focused rows in the accessibility tree.
+      for (const index of mounted) {
+        const parent = rows[index]?.node.parentId;
+        const parentIndex = parent === undefined ? undefined : indexes.get(parent);
+        if (parentIndex !== undefined) mounted.add(parentIndex);
+      }
+      return [...mounted].sort((left, right) => left - right);
+    },
+  });
+  const virtualItems = virtualizer.getVirtualItems();
+  const rowsByParent = new Map<
+    string | undefined,
+    (WorkspaceChangeTreeRow & { start?: number })[]
+  >();
+  const mounted = virtual
+    ? virtualItems.map(({ index, start }) => ({ ...rows[index]!, start }))
+    : rows;
+  for (const row of mounted) {
+    const parent = row.node.parentId;
+    const siblings = rowsByParent.get(parent);
+    if (siblings) siblings.push(row);
+    else rowsByParent.set(parent, [row]);
+  }
+
+  const rowElement = useCallback((id: string) => {
+    return Array.from(
+      treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [],
+    ).find((element) => element.dataset.treeId === id);
+  }, []);
+
+  const previousRows = useRef(rows);
+  useLayoutEffect(() => {
+    const previous = previousRows.current;
+    previousRows.current = rows;
+    if (!virtual || previous === rows || !treeRef.current) return;
+    const offset = treeRef.current.scrollTop - FILE_TREE_PADDING_TOP;
+    if (offset <= 0) return;
+    const previousIndex = Math.floor(offset / FILE_TREE_ROW_HEIGHT);
+    const id = previous[previousIndex]?.node.id;
+    const currentIndex = id === undefined ? undefined : indexes.get(id);
+    if (currentIndex !== undefined && currentIndex !== previousIndex) {
+      virtualizer.scrollToOffset(
+        offset + FILE_TREE_PADDING_TOP + (currentIndex - previousIndex) * FILE_TREE_ROW_HEIGHT,
+      );
+    }
+  }, [indexes, rows, virtual, virtualizer]);
+
+  const previousSelection = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (previousSelection.current === selectedPath) return;
+    previousSelection.current = selectedPath;
+    if (selectedPath === undefined) return;
+    const id = `file:${selectedPath}`;
+    const index = indexes.get(id);
+    if (index === undefined) return;
+    if (virtual) virtualizer.scrollToIndex(index, { align: 'auto' });
+    else rowElement(id)?.scrollIntoView({ block: 'nearest' });
+  }, [indexes, rowElement, selectedPath, virtual, virtualizer]);
+  useLayoutEffect(() => {
+    if (presentation?.scrollTop !== undefined && treeRef.current)
+      treeRef.current.scrollTop = presentation.scrollTop;
+  }, [presentation]);
+  useLayoutEffect(() => {
+    if (presentation) presentation.collapsed = collapsed;
+  }, [collapsed, presentation]);
+
+  useLayoutEffect(() => {
+    const id = requestedFocus.current;
+    if (id === undefined) return;
+    const element = rowElement(id);
+    if (!element) return;
+    requestedFocus.current = undefined;
+    element.focus({ preventScroll: true });
+  });
+
+  function focusRow(index: number) {
+    const bounded = Math.max(0, Math.min(index, rows.length - 1));
+    const id = rows[bounded]?.node.id;
+    if (id === undefined) return;
+    const element = rowElement(id);
+    if (virtual) virtualizer.scrollToIndex(bounded, { align: 'auto' });
+    if (element) {
+      element.focus({ preventScroll: true });
+      if (!virtual) element.scrollIntoView({ block: 'nearest' });
+    } else {
+      requestedFocus.current = id;
+      setFocusedId(id);
+    }
+  }
+
+  function setDirectoryOpen(id: string, open: boolean) {
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (open) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setFocusedId(id);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const node = rows[activeIndex]?.node;
+    if (!node) return;
+    if (event.key === 'ArrowDown') focusRow(activeIndex + 1);
+    else if (event.key === 'ArrowUp') focusRow(activeIndex - 1);
+    else if (event.key === 'Home') focusRow(0);
+    else if (event.key === 'End') focusRow(rows.length - 1);
+    else if (event.key === 'ArrowRight') {
+      if (node.kind !== 'directory') return;
+      if (collapsed.has(node.id)) setDirectoryOpen(node.id, true);
+      else focusRow(activeIndex + 1);
+    } else if (event.key === 'ArrowLeft') {
+      const parent = node.parentId === undefined ? undefined : indexes.get(node.parentId);
+      if (node.kind === 'directory' && !collapsed.has(node.id)) setDirectoryOpen(node.id, false);
+      else if (parent !== undefined) focusRow(parent);
+    } else return;
+    event.preventDefault();
+  }
+
+  function renderTreeRows(parentId?: string): ReactNode {
+    return rowsByParent.get(parentId)?.map(({ node, level, position, size, start }) => {
+      const rowProps = {
+        className: 'workspace-change-tree-row',
+        label: node.label,
+        'data-tree-id': node.id,
+        'data-virtual-row': virtual || undefined,
+        style: {
+          '--tree-level': Math.min(level - 1, 6),
+          ...(start !== undefined && { top: start, height: FILE_TREE_ROW_HEIGHT }),
+        } as CSSProperties,
+        'aria-level': level,
+        'aria-posinset': position,
+        'aria-setsize': size,
+        tabIndex: node.id === rows[activeIndex]?.node.id ? 0 : -1,
+        title: node.title,
+        onFocus: () => setFocusedId(node.id),
+      };
+      if (node.kind === 'directory') {
+        return (
+          <FileTreeFolder
+            key={node.id}
+            {...rowProps}
+            path={node.title}
+            aria-label={node.title}
+            open={!collapsed.has(node.id)}
+            onOpenChange={(open) => setDirectoryOpen(node.id, open)}
+          >
+            {renderTreeRows(node.id)}
+          </FileTreeFolder>
+        );
+      }
+      const { entry } = node;
+      return (
+        <FileTreeFile
+          key={node.id}
+          {...rowProps}
+          path={entry.path}
+          data-change-id={workspacePathLabel(entry.changeId, 1_024)}
+          aria-selected={selectedPath === entry.path}
+          aria-label={`${node.title}，${workspaceChangeStatus(entry)}`}
+          aria-description={entry.lineCounts && lineCountDescription(entry.lineCounts)}
+          onClick={() => onSelectPath(entry.path)}
+        >
+          <span className="workspace-change-tree-meta">
+            {entry.lineCounts && <WorkspaceLineCounts counts={entry.lineCounts} />}
+            <WorkspaceChangeStatusBadge entry={entry} />
+          </span>
+        </FileTreeFile>
+      );
+    });
+  }
+
+  return (
+    <>
+      <FileTree
+        className="workspace-change-tree scroll-fade-y"
+        aria-label="变更文件"
+        data-virtual={virtual || undefined}
+        ref={treeRef}
+        onScroll={(event) => {
+          if (presentation) presentation.scrollTop = event.currentTarget.scrollTop;
+        }}
+        onKeyDown={handleKeyDown}
+      >
+        {virtual ? (
+          <div
+            role="none"
+            className="workspace-change-tree-virtual-rows"
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {renderTreeRows()}
+          </div>
+        ) : (
+          renderTreeRows()
+        )}
+      </FileTree>
+      {tree.simplified && (
+        <p className="workspace-change-tree-notice" role="status">
+          部分目录已简化为相对路径，所有已加载文件仍可筛选和查看。
+        </p>
+      )}
+    </>
+  );
+}
+
 function WorkspaceChangeBrowser({
   bridge,
   generation,
@@ -352,6 +662,8 @@ function WorkspaceChangeBrowser({
   listFailed,
   waitingForComparison,
   history,
+  presentation,
+  detailCache,
 }: {
   bridge: NativeBridge;
   generation: number;
@@ -363,11 +675,11 @@ function WorkspaceChangeBrowser({
   listFailed: boolean;
   waitingForComparison: boolean;
   history?: Omit<ComponentProps<typeof WorkspaceCommitHistory>, 'open' | 'onOpenChange'>;
+  presentation?: WorkspaceChangePresentation;
+  detailCache?: WorkspaceDetailCache;
 }) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const [filesOpen, setFilesOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
-  const [focusedId, setFocusedId] = useState<string>();
   const [stacked, setStacked] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const { animating: navigationAnimating, start: startNavigationMotion } =
@@ -381,21 +693,7 @@ function WorkspaceChangeBrowser({
   const navigationClosed = !filesOpen && (!history || !historyOpen);
   const compactNavigation = stacked && navigationClosed;
   const constrainNavigation = !navigationClosed && !navigationAnimating;
-  const treeRef = useRef<HTMLDivElement>(null);
-  const { entries, truncated } = page;
-  const tree = useMemo(() => workspaceChangeTree(entries), [entries]);
-  const rows = useMemo(() => visibleWorkspaceTreeRows(tree.nodes, collapsed), [tree, collapsed]);
-  const rowsByParent = useMemo(() => {
-    const groups = new Map<string | undefined, WorkspaceChangeTreeRow[]>();
-    for (const row of rows) {
-      const parent = row.node.parentId;
-      const group = groups.get(parent);
-      if (group) group.push(row);
-      else groups.set(parent, [row]);
-    }
-    return groups;
-  }, [rows]);
-  const activeFocus = rows.some(({ node }) => node.id === focusedId) ? focusedId : rows[0]?.node.id;
+  const { entries, totalCount, truncated } = page;
   const selected = entries.find((entry) => entry.path === selectedPath);
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -418,95 +716,10 @@ function WorkspaceChangeBrowser({
       [navigationPaneId]: navigationSize,
     });
   }, [diffPaneId, navigationPaneId, orientation]);
-  useLayoutEffect(() => {
-    treeRef.current
-      ?.querySelector('[role="treeitem"][aria-selected="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
-  }, []);
   function changeNavigationSection(section: 'files' | 'history', open: boolean) {
     startNavigationMotion();
     if (section === 'files') setFilesOpen(open);
     else setHistoryOpen(open);
-  }
-  function focusRow(index: number) {
-    const row = rows[Math.max(0, Math.min(index, rows.length - 1))];
-    if (!row) return;
-    const target = Array.from(
-      treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [],
-    ).find((item) => item.dataset.treeId === row.node.id);
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'nearest' });
-  }
-  function setDirectoryOpen(id: string, open: boolean) {
-    setCollapsed((previous) => {
-      const next = new Set(previous);
-      if (open) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-    setFocusedId(id);
-  }
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const index = rows.findIndex(({ node }) => node.id === activeFocus);
-    const node = rows[index]?.node;
-    if (!node) return;
-    if (event.key === 'ArrowDown') focusRow(index + 1);
-    else if (event.key === 'ArrowUp') focusRow(index - 1);
-    else if (event.key === 'Home') focusRow(0);
-    else if (event.key === 'End') focusRow(rows.length - 1);
-    else if (event.key === 'ArrowRight') {
-      if (node.kind !== 'directory') return;
-      if (collapsed.has(node.id)) setDirectoryOpen(node.id, true);
-      else focusRow(index + 1);
-    } else if (event.key === 'ArrowLeft') {
-      if (node.kind === 'directory' && !collapsed.has(node.id)) setDirectoryOpen(node.id, false);
-      else if (node.parentId) focusRow(rows.findIndex((row) => row.node.id === node.parentId));
-    } else return;
-    event.preventDefault();
-  }
-  function renderTreeRows(parentId?: string): ReactNode {
-    return rowsByParent.get(parentId)?.map(({ node, level, position, size }) => {
-      const rowProps = {
-        className: 'workspace-change-tree-row',
-        label: node.label,
-        'data-tree-id': node.id,
-        style: { '--tree-level': Math.min(level - 1, 6) } as CSSProperties,
-        'aria-level': level,
-        'aria-posinset': position,
-        'aria-setsize': size,
-        tabIndex: node.id === activeFocus ? 0 : -1,
-        title: node.title,
-        onFocus: () => setFocusedId(node.id),
-      };
-      if (node.kind === 'directory')
-        return (
-          <FileTreeFolder
-            key={node.id}
-            {...rowProps}
-            path={node.title}
-            aria-label={node.title}
-            open={!collapsed.has(node.id)}
-            onOpenChange={(open) => setDirectoryOpen(node.id, open)}
-          >
-            {renderTreeRows(node.id)}
-          </FileTreeFolder>
-        );
-      const { entry } = node;
-      const status = workspaceChangeStatus(entry);
-      return (
-        <FileTreeFile
-          key={node.id}
-          {...rowProps}
-          path={entry.path}
-          data-change-id={workspacePathLabel(entry.changeId, 1_024)}
-          aria-selected={selected?.changeId === entry.changeId}
-          aria-label={`${node.title}，${status}`}
-          onClick={() => onSelectPath(entry.path)}
-        >
-          <WorkspaceChangeStatusBadge entry={entry} />
-        </FileTreeFile>
-      );
-    });
   }
   return (
     <div
@@ -537,6 +750,9 @@ function WorkspaceChangeBrowser({
                   entry={selected}
                   layout={layout}
                   observationId={page.readId}
+                  observationBinding={page.observationBinding}
+                  retainedReadId={page.reusedReadId ?? page.retainedReadId}
+                  detailCache={detailCache}
                   comparison={page.review?.comparison}
                   refreshing={refreshing}
                   listFailed={listFailed}
@@ -587,26 +803,21 @@ function WorkspaceChangeBrowser({
                   title="变更文件"
                   label="变更文件导航"
                   count={
-                    !waitingForComparison && !(listFailed && !entries.length)
-                      ? `${entries.length}${truncated ? '+' : ''} 个文件`
+                    totalCount !== undefined &&
+                    !waitingForComparison &&
+                    !(listFailed && !entries.length)
+                      ? `${totalCount} 个文件`
                       : undefined
                   }
                   open={filesOpen}
                   onOpenChange={(open) => changeNavigationSection('files', open)}
                 >
-                  <FileTree
-                    className="workspace-change-tree scroll-fade-y"
-                    aria-label="变更文件"
-                    ref={treeRef}
-                    onKeyDown={handleKeyDown}
-                  >
-                    {renderTreeRows()}
-                  </FileTree>
-                  {tree.simplified && (
-                    <p className="workspace-change-tree-notice" role="status">
-                      部分目录已简化为相对路径，所有已加载文件仍可筛选和查看。
-                    </p>
-                  )}
+                  <WorkspaceChangeFileTree
+                    entries={entries}
+                    selectedPath={selectedPath}
+                    onSelectPath={onSelectPath}
+                    presentation={presentation}
+                  />
                   {truncated && (
                     <p className="workspace-change-tree-notice" role="status">
                       仓库变更列表已截断；请在本地 Git 工具中查看全部文件。
@@ -692,6 +903,29 @@ export function NativeWorkspaceChanges(props: WorkspaceChangesProps) {
   );
 }
 
+export function NativeWorkspaceChangesPreview({
+  bridge,
+  generation,
+  observation,
+  closeButton,
+}: {
+  bridge: NativeBridge;
+  generation: number;
+  observation: WorkspaceChangeObservation;
+  closeButton?: ReactNode;
+}) {
+  return (
+    <WorkspaceChangesView
+      bridge={bridge}
+      generation={generation}
+      scope={observation.scope ?? ''}
+      observation={observation}
+      preview
+      closeButton={closeButton}
+    />
+  );
+}
+
 function ObservedWorkspaceChanges(props: WorkspaceChangesProps & { scope: string }) {
   const observation = useNativeWorkspaceChangeObservation(props);
   return <WorkspaceChangesView {...props} observation={observation} />;
@@ -709,6 +943,21 @@ type WorkspaceChangeObservation = {
   requestedComparison?: NativeWorkspaceComparison;
   chooseComparison?: (comparison: NativeWorkspaceComparison) => void;
   loadOlder?: () => void;
+  presentation?: WorkspaceChangePresentation;
+  detailCache?: WorkspaceDetailCache;
+};
+
+type WorkspaceChangePresentation = {
+  selectedPath?: string;
+  layout?: 'split' | 'unified';
+  collapsed?: ReadonlySet<string>;
+  scrollTop?: number;
+};
+
+type CachedWorkspaceChange = {
+  page: NativeWorkspaceChangePage;
+  review: NativeWorkspaceReviewRequest;
+  presentation: WorkspaceChangePresentation;
 };
 
 const defaultReview: NativeWorkspaceReviewRequest = {
@@ -730,21 +979,55 @@ export function useNativeWorkspaceChangeObservation({
   refreshKey = '',
   enabled = true,
   verifiedRoot,
+  preview,
 }: Pick<WorkspaceChangesProps, 'bridge' | 'generation' | 'refreshKey'> & {
   selection?: NativeSelection;
   enabled?: boolean;
   verifiedRoot?: Pick<NativeWorkspaceGitStatus, 'executionRootUri' | 'executionRootRevision'>;
+  preview?: { storeId: string; workspaceId: string; sessionId: string };
 }) {
   const viewSelection = selection?.viewSelection ?? selection?.viewGeneration;
   const storeId = selection?.storeId;
   const sessionId = selection?.session.id;
   const workspaceId = selection?.session.workspaceId;
   const scope = selection && workspaceChangesScope(generation, selection);
+  const cacheKey = selection
+    ? JSON.stringify([generation, storeId, workspaceId, sessionId])
+    : preview &&
+      JSON.stringify([generation, preview.storeId, preview.workspaceId, preview.sessionId]);
+  const cacheOwner = useRef<{
+    bridge: NativeBridge;
+    cache: NativeDisplayCache<CachedWorkspaceChange>;
+  }>(undefined);
+  if (cacheOwner.current?.bridge !== bridge)
+    cacheOwner.current = { bridge, cache: new NativeDisplayCache() };
+  const { cache } = cacheOwner.current;
+  const detailCache = useRef<WorkspaceDetailCache['current']>(undefined);
+  const cached = cacheKey === undefined ? undefined : cache.get(cacheKey);
+  const verifiedCache =
+    cached &&
+    verifiedRoot?.executionRootRevision !== undefined &&
+    cached.page.executionRootUri === verifiedRoot.executionRootUri &&
+    cached.page.executionRootRevision === verifiedRoot.executionRootRevision
+      ? cached
+      : undefined;
+  const displayScope =
+    scope ??
+    (verifiedCache &&
+      JSON.stringify([
+        generation,
+        verifiedCache.page.scope.viewSelection,
+        preview?.storeId,
+        preview?.sessionId,
+        preview?.workspaceId,
+      ]));
   const [reviewSelection, setReviewSelection] = useState<
     NativeWorkspaceReviewRequest & { scope?: string }
   >();
   const review =
-    reviewSelection?.scope === scope && reviewSelection ? reviewSelection : defaultReview;
+    reviewSelection?.scope === scope && reviewSelection
+      ? reviewSelection
+      : (verifiedCache?.review ?? defaultReview);
   const { comparison, historyLimit } = review;
   const reviewActions = {
     requestedComparison: comparison,
@@ -764,7 +1047,7 @@ export function useNativeWorkspaceChangeObservation({
   });
   const refreshRequest = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (!scope || viewSelection === undefined) {
+    if (!scope || cacheKey === undefined || viewSelection === undefined) {
       setState({ bridge, loading: false });
       return;
     }
@@ -785,6 +1068,24 @@ export function useNativeWorkspaceChangeObservation({
     let lastReadDuration = 0;
     let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const save = (page: NativeWorkspaceChangePage) => {
+      if (!page.repository || page.review?.error || !page.executionRootRevision) {
+        cache.delete(cacheKey);
+        return;
+      }
+      const previous = cache.get(cacheKey);
+      cache.set(cacheKey, {
+        page,
+        review: { comparison, historyLimit },
+        presentation:
+          previous &&
+          previous.page.repositoryIdentity === page.repositoryIdentity &&
+          previous.page.executionRootUri === page.executionRootUri &&
+          previous.page.executionRootRevision === page.executionRootRevision
+            ? previous.presentation
+            : {},
+      });
+    };
     const close = () => {
       if (readId)
         void bridge
@@ -832,14 +1133,15 @@ export function useNativeWorkspaceChangeObservation({
         bridge,
         scope,
         loading: true,
-        error: undefined,
       }));
       try {
+        const knownPage = cache.get(cacheKey)?.page;
         const value = await bridge.request({
           method: 'workspaceChanges.list',
           generation,
           viewSelection,
           readId: ownReadId,
+          ...(knownPage?.observationBinding && { knownReadId: knownPage.readId }),
           review: { comparison, historyLimit },
         });
         if (!active || ownEpoch !== epoch) return;
@@ -859,23 +1161,91 @@ export function useNativeWorkspaceChangeObservation({
         )
           throw Error('workspace_change_identity_mismatch');
         failures = 0;
-        const bounded = boundedWorkspaceChanges(value.entries);
-        setState((previous) => ({
+        // Deferred numbers must fit without reducing the file count already on screen.
+        if (value.reusedReadId && knownPage?.readId !== value.reusedReadId)
+          throw Error('workspace_change_identity_mismatch');
+        const bounded =
+          value.reusedReadId && knownPage
+            ? { entries: knownPage.entries, truncated: false }
+            : boundedWorkspaceChanges(value.entries, value.lineStatsPending);
+        const page = {
+          ...value,
+          totalCount: value.totalCount ?? (value.truncated ? undefined : bounded.entries.length),
+          entries: bounded.entries,
+          truncated: value.truncated || bounded.truncated,
+        };
+        const cachedPage = cache.get(cacheKey)?.page;
+        if (!page.lineStatsPending) save(page);
+        const publish = (
+          previous: WorkspaceChangeObservation,
+          next: NativeWorkspaceChangePage,
+        ) => ({
           ...previous,
           bridge,
           scope,
-          page: {
-            ...value,
-            entries: bounded.entries,
-            truncated: value.truncated || bounded.truncated,
-          },
+          page: next,
           loading: false,
           retained: undefined,
-        }));
+          error: undefined,
+          errorComparison: undefined,
+        });
+        setState((previous) => {
+          const current = previous.bridge === bridge && previous.scope === scope;
+          const last = (current ? previous.page : undefined) ?? cachedPage;
+          if (
+            page.lineStatsPending &&
+            last?.repository &&
+            !last.lineStatsPending &&
+            (last.lineTotals || last.entries.some((entry) => entry.lineCounts)) &&
+            !last.review?.error &&
+            last.repositoryIdentity === page.repositoryIdentity &&
+            last.executionRootUri === page.executionRootUri &&
+            last.executionRootRevision === page.executionRootRevision &&
+            comparisonKey(last.review?.comparison) === comparisonKey(page.review?.comparison)
+          ) {
+            // Keep the previous counts and list together until their replacements are ready.
+            return current && previous.page === last
+              ? previous
+              : { ...previous, bridge, scope, page: last, loading: true, retained: true };
+          }
+          return publish(previous, page);
+        });
+        if (value.lineStatsPending) {
+          const stats = await bridge
+            .request({ method: 'workspaceChanges.lineStats', generation, readId: ownReadId })
+            .catch(() => undefined);
+          if (!active || ownEpoch !== epoch) return;
+          const verified =
+            stats &&
+            'kind' in stats &&
+            stats.kind === 'workspaceChanges.lineStats' &&
+            'readId' in stats &&
+            stats.readId === ownReadId
+              ? stats
+              : undefined;
+          const complete = {
+            ...page,
+            lineStatsPending: undefined,
+            lineTotals: verified?.lineTotals,
+            entries: verified
+              ? page.entries.map((entry) => {
+                  const counts = verified.lineCounts[entry.changeId];
+                  return counts ? { ...entry, lineCounts: counts } : entry;
+                })
+              : page.entries,
+          };
+          if (verified && (verified.lineTotals || !cache.get(cacheKey)?.page.lineTotals))
+            save(complete);
+          setState((previous) => publish(previous, complete));
+        }
       } catch (cause) {
         if (active && ownEpoch === epoch) {
           const code = (cause as { code?: string })?.code ?? (cause as Error)?.message;
-          if (!/unsupported|protected|identity_mismatch/.test(code ?? '') && ++failures <= 3) {
+          if (
+            code !== 'invalid_native_request' &&
+            !/unsupported|protected|identity_mismatch/.test(code ?? '') &&
+            ++failures <= 3
+          ) {
             queued = true;
             nextDelay = failures * 3_000;
           }
@@ -895,7 +1265,9 @@ export function useNativeWorkspaceChangeObservation({
         }
       }
     };
-    const focus = () => schedule(0);
+    const focus = () => {
+      if (!pending) schedule(0);
+    };
     const visibility = () => {
       if (document.visibilityState === 'hidden') {
         clearTimeout(timer);
@@ -923,6 +1295,7 @@ export function useNativeWorkspaceChangeObservation({
         ++epoch;
         pending = false;
         close();
+        cache.delete(cacheKey);
         setState({ bridge, scope, loading: true, resetId: event.readId });
         schedule(0);
         return;
@@ -954,6 +1327,8 @@ export function useNativeWorkspaceChangeObservation({
     scope,
     comparison,
     historyLimit,
+    cache,
+    cacheKey,
   ]);
   const previousRefreshKey = useRef(refreshKey);
   useEffect(() => {
@@ -961,16 +1336,28 @@ export function useNativeWorkspaceChangeObservation({
     previousRefreshKey.current = refreshKey;
     refreshRequest.current?.();
   }, [refreshKey]);
-  if (state.bridge !== bridge || state.scope !== scope)
-    return { bridge, scope, loading: !!scope, ...reviewActions };
+  if (state.bridge !== bridge || state.scope !== scope || (!state.page && !state.resetId))
+    return {
+      ...(state.bridge === bridge && state.scope === scope
+        ? state
+        : { bridge, scope, loading: !!scope }),
+      scope: displayScope,
+      loading: preview && !selection ? true : state.scope === scope ? state.loading : !!scope,
+      page: verifiedCache?.page,
+      retained: verifiedCache ? (true as const) : undefined,
+      presentation: verifiedCache?.presentation,
+      detailCache,
+      ...reviewActions,
+    };
   if (
-    state.retained &&
-    (!verifiedRoot?.executionRootRevision ||
-      state.page?.executionRootUri !== verifiedRoot.executionRootUri ||
-      state.page?.executionRootRevision !== verifiedRoot.executionRootRevision)
+    (state.retained && verifiedRoot?.executionRootRevision === undefined) ||
+    (verifiedRoot?.executionRootRevision !== undefined &&
+      state.page?.executionRootRevision !== undefined &&
+      (state.page.executionRootUri !== verifiedRoot.executionRootUri ||
+        state.page.executionRootRevision !== verifiedRoot.executionRootRevision))
   )
     return { ...state, page: undefined, ...reviewActions };
-  return { ...state, ...reviewActions };
+  return { ...state, presentation: verifiedCache?.presentation, detailCache, ...reviewActions };
 }
 
 const reviewErrors: Record<NonNullable<NativeWorkspaceReview['error']>, string> = {
@@ -979,6 +1366,52 @@ const reviewErrors: Record<NonNullable<NativeWorkspaceReview['error']>, string> 
   commit_unavailable: '当前历史中已找不到该提交，请重新选择。',
   comparison_unavailable: '无法读取这个比较范围的差异，请改选范围或重新打开「变更」。',
 };
+
+function workspaceComparisonResult(current: WorkspaceChangeObservation) {
+  const comparison = current.requestedComparison ?? defaultReview.comparison;
+  const review = current.page?.review;
+  const comparisonCurrent = comparisonKey(review?.comparison) === comparisonKey(comparison);
+  const page = comparisonCurrent ? current.page : undefined;
+  const requestError =
+    current.errorComparison === comparisonKey(comparison) ? current.error : undefined;
+  const message = requestError ?? (page?.review?.error && reviewErrors[page.review.error]);
+  return { comparison, review, comparisonCurrent, page, requestError, message };
+}
+
+/** Present the totals for the same accepted comparison as the file list. */
+export function workspaceChangeSummary(
+  current: WorkspaceChangeObservation,
+  workspaceGit: NativeWorkspaceGitStatus | undefined,
+  visible: boolean,
+) {
+  const { comparison, page, message } = workspaceComparisonResult(current);
+  if (comparison.kind === 'worktree' && (!visible || (!current.page && !message))) {
+    const changes = workspaceGit && {
+      ...workspaceGit,
+      count: workspaceGit.totalCount ?? (workspaceGit.truncated ? undefined : workspaceGit.count),
+    };
+    return { changes, changesError: workspaceGit?.stale };
+  }
+  if (page?.repository === false) return {};
+  if (page?.repository && (!message || page.entries.length > 0)) {
+    return {
+      changes: {
+        repository: true,
+        count: page.totalCount,
+        truncated: page.truncated,
+        lineTotals: page.lineTotals,
+      },
+    };
+  }
+  if (current.page?.repository || workspaceGit?.repository) {
+    return {
+      changes: { repository: true, truncated: false },
+      changesPending: visible && !message,
+      changesError: !visible || !!message,
+    };
+  }
+  return {};
+}
 
 function comparisonLabel(comparison: NativeWorkspaceComparison, baseName?: string) {
   if (comparison.kind === 'branch') return `全部变更 · ${baseName}`;
@@ -1102,6 +1535,64 @@ function WorkspaceCommitHistory({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const scroll = useRef<HTMLElement>(null);
+  const tail = useRef<HTMLDivElement>(null);
+  const requested = useRef<number | undefined>(undefined);
+  const [focused, setFocused] = useState<number>();
+  const virtual = review.commits.length > 16;
+  const getItemKey = useCallback((index: number) => review.commits[index]!.id, [review.commits]);
+  const list = useVirtualizer({
+    enabled: virtual && open,
+    count: review.commits.length,
+    getScrollElement: () => scroll.current,
+    getItemKey,
+    estimateSize: () => HISTORY_ROW_HEIGHT,
+    overscan: 4,
+    rangeExtractor(range) {
+      const indexes = defaultRangeExtractor(range);
+      if (focused !== undefined && focused < review.commits.length && !indexes.includes(focused))
+        indexes.push(focused);
+      return indexes.sort((a, b) => a - b);
+    },
+  });
+  const loadNearEnd = useCallback(() => {
+    const element = scroll.current;
+    const count = review.commits.length;
+    if (
+      !open ||
+      pending ||
+      !review.historyHasMore ||
+      !loadOlder ||
+      requested.current === count ||
+      !element ||
+      element.scrollTop <= 0 ||
+      element.scrollHeight - element.clientHeight - element.scrollTop > HISTORY_ROW_HEIGHT * 2
+    )
+      return;
+    requested.current = count;
+    loadOlder();
+  }, [loadOlder, open, pending, review.commits.length, review.historyHasMore]);
+  useEffect(() => {
+    if (
+      !open ||
+      pending ||
+      !review.historyHasMore ||
+      !tail.current ||
+      typeof IntersectionObserver === 'undefined'
+    )
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(({ isIntersecting }) => isIntersecting)) loadNearEnd();
+      },
+      { root: scroll.current, rootMargin: `0px 0px ${HISTORY_ROW_HEIGHT * 2}px 0px` },
+    );
+    observer.observe(tail.current);
+    return () => observer.disconnect();
+  }, [loadNearEnd, open, pending, review.historyHasMore]);
+  const rows = virtual
+    ? list.getVirtualItems().map(({ index, start }) => ({ index, start }))
+    : review.commits.map((_, index) => ({ index, start: undefined }));
   return (
     <WorkspaceNavigationSection
       className="workspace-change-history"
@@ -1110,19 +1601,50 @@ function WorkspaceCommitHistory({
       open={open}
       onOpenChange={onOpenChange}
     >
-      <div className="workspace-change-history-scroll scroll-fade-y">
+      <section
+        className="workspace-change-history-scroll scroll-fade-y"
+        ref={scroll}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          if (
+            !pending &&
+            element.scrollHeight - element.clientHeight - element.scrollTop > HISTORY_ROW_HEIGHT * 2
+          )
+            requested.current = undefined;
+          loadNearEnd();
+        }}
+        aria-label="滚动提交历史"
+        aria-busy={(pending && requested.current === review.commits.length) || undefined}
+      >
         {!review.commits.length && <p className="workspace-change-no-match">当前分支没有提交。</p>}
-        <ul>
-          {review.commits.map(({ id, subject, author, timestamp }) => {
+        <ul style={virtual ? { height: list.getTotalSize(), position: 'relative' } : undefined}>
+          {rows.map(({ index, start }) => {
+            const { id, subject, author, timestamp } = review.commits[index]!;
             const shortId = id.slice(0, 8);
             return (
-              <li key={id}>
+              <li
+                key={id}
+                aria-posinset={index + 1}
+                aria-setsize={review.commits.length}
+                style={
+                  start === undefined
+                    ? undefined
+                    : {
+                        position: 'absolute',
+                        insetInline: 0,
+                        top: start,
+                        height: HISTORY_ROW_HEIGHT,
+                      }
+                }
+              >
                 <button
                   type="button"
                   className="workspace-change-commit"
                   aria-pressed={comparison.kind === 'commit' && comparison.id === id}
                   aria-label={`${subject || '无提交说明'}，提交 ${shortId}`}
                   title={`${subject}\n${id}`}
+                  onFocus={() => setFocused(index)}
+                  onBlur={() => setFocused(undefined)}
                   onClick={() => choose({ kind: 'commit', id })}
                 >
                   <span className="workspace-change-commit-subject">{subject || '无提交说明'}</span>
@@ -1138,21 +1660,11 @@ function WorkspaceCommitHistory({
             );
           })}
         </ul>
-        {review.historyHasMore && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="workspace-change-history-more"
-            disabled={pending}
-            onClick={loadOlder}
-          >
-            显示更早提交
-          </Button>
-        )}
+        {review.historyHasMore && <div ref={tail} aria-hidden="true" />}
         {review.historyTruncated && (
           <p className="workspace-change-tree-notice">提交历史已达到读取上限。</p>
         )}
-      </div>
+      </section>
     </WorkspaceNavigationSection>
   );
 }
@@ -1183,7 +1695,7 @@ function WorkspaceChangePicker({
         </CommandInput>
       </div>
       <CommandList className="workspace-change-search-results" label="变更文件搜索结果">
-        {results.map((entry) => {
+        {results.slice(0, FILE_SEARCH_RESULT_LIMIT).map((entry) => {
           const slash = entry.path.lastIndexOf('/');
           const name = workspacePathLabel(entry.path.slice(slash + 1));
           const directory = slash < 0 ? '' : workspacePathLabel(entry.path.slice(0, slash));
@@ -1208,6 +1720,11 @@ function WorkspaceChangePicker({
           );
         })}
       </CommandList>
+      {results.length > FILE_SEARCH_RESULT_LIMIT && (
+        <p className="workspace-change-no-match">
+          显示前 {FILE_SEARCH_RESULT_LIMIT} 项。继续输入以缩小范围。
+        </p>
+      )}
       {!results.length && (
         <p className="workspace-change-no-match" role="status">
           {query.trim() ? '没有匹配的变更文件' : '当前范围没有变更文件'}
@@ -1326,12 +1843,26 @@ function WorkspaceChangesView({
   fileSelection,
   observation: current,
   closeButton,
-}: WorkspaceChangesProps & { scope: string; observation: WorkspaceChangeObservation }) {
+  preview,
+}: Omit<WorkspaceChangesProps, 'selection'> & {
+  scope: string;
+  observation: WorkspaceChangeObservation;
+  preview?: boolean;
+}) {
+  const { comparison, review, comparisonCurrent, page, requestError, message } =
+    workspaceComparisonResult(current);
+  const presentation = page ? current.presentation : undefined;
   const [selectedFile, setSelectedFile] = useState(() => {
+    if (presentation?.selectedPath && page?.repositoryIdentity)
+      return {
+        scope,
+        repositoryIdentity: page.repositoryIdentity,
+        path: presentation.selectedPath,
+      };
     const remembered = fileSelection?.current;
     return remembered?.repositoryIdentity && remembered.scope === scope ? remembered : undefined;
   });
-  const [layout, setLayout] = useState<'split' | 'unified'>('split');
+  const [layout, setLayout] = useState<'split' | 'unified'>(() => presentation?.layout ?? 'split');
   const [preferredBaseRef, setPreferredBaseRef] = useState<string>();
   const selectFirst = useRef(false);
   const previousReset = useRef(current.resetId);
@@ -1341,24 +1872,12 @@ function WorkspaceChangesView({
     setSelectedFile(undefined);
     setPreferredBaseRef(undefined);
   }, [current.resetId]);
-  const comparison = current.requestedComparison ?? defaultReview.comparison;
   const observedPage = current.page;
-  const review = observedPage?.review;
-  const comparisonCurrent = comparisonKey(review?.comparison) === comparisonKey(comparison);
-  const page = comparisonCurrent ? observedPage : undefined;
   const displayPage = useMemo(() => {
     if (!observedPage) return undefined;
-    const bounded = boundedWorkspaceChanges(page?.entries ?? []);
-    return {
-      ...observedPage,
-      entries: bounded.entries,
-      truncated: !!page?.truncated || bounded.truncated,
-    };
+    return page ?? { ...observedPage, entries: [], totalCount: undefined, truncated: false };
   }, [observedPage, page]);
-  const requestError =
-    current.errorComparison === comparisonKey(comparison) ? current.error : undefined;
   const waitingForComparison = !comparisonCurrent && !requestError;
-  const message = requestError ?? (page?.review?.error && reviewErrors[page.review.error]);
   function chooseComparison(target: NativeWorkspaceComparison) {
     if (comparisonKey(target) === comparisonKey(comparison)) return;
     if (target.kind === 'branch') setPreferredBaseRef(target.ref);
@@ -1388,13 +1907,22 @@ function WorkspaceChangesView({
   useLayoutEffect(() => {
     if (fileSelection) fileSelection.current = selectedFile;
   }, [fileSelection, selectedFile]);
+  useLayoutEffect(() => {
+    if (!presentation) return;
+    presentation.selectedPath = selectedFile?.path;
+    presentation.layout = layout;
+  }, [layout, presentation, selectedFile]);
   function selectPath(path: string | undefined) {
     setSelectedFile(
       path && page ? { scope, repositoryIdentity: page.repositoryIdentity, path } : undefined,
     );
   }
   return (
-    <div className="workspace-changes" aria-busy={current.loading || undefined}>
+    <div
+      className="workspace-changes"
+      aria-busy={(current.loading && !page && !message) || undefined}
+      inert={preview || undefined}
+    >
       <header className={`workspace-changes-toolbar${closeButton ? ' session-dock-heading' : ''}`}>
         {closeButton && <SessionDockTitle kind="changes" />}
         <WorkspaceComparisonMenu
@@ -1419,7 +1947,7 @@ function WorkspaceChangesView({
           {closeButton}
         </div>
       </header>
-      {current.loading && !observedPage && (
+      {current.loading && !observedPage && !message && (
         <div
           className="workspace-change-empty"
           role="status"
@@ -1442,6 +1970,7 @@ function WorkspaceChangesView({
       )}
       {displayPage?.repository && (
         <WorkspaceChangeBrowser
+          key={displayPage.repositoryIdentity ?? scope}
           bridge={bridge}
           generation={generation}
           page={displayPage}
@@ -1452,9 +1981,11 @@ function WorkspaceChangesView({
           }
           onSelectPath={selectPath}
           layout={layout}
-          refreshing={current.loading || !comparisonCurrent}
+          refreshing={current.loading || !!current.retained || !comparisonCurrent}
           listFailed={!!message}
           waitingForComparison={waitingForComparison}
+          presentation={presentation}
+          detailCache={current.detailCache}
           history={
             review && {
               review,

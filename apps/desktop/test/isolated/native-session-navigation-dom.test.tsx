@@ -783,8 +783,10 @@ test('reopening the summary uses the initialized project Git status without open
       repository: true,
       branch: 'main',
       executionRootUri: 'file:///workspace',
-      count: 65,
-      truncated: false,
+      count: 1000,
+      totalCount: 6274,
+      truncated: true,
+      lineTotals: { added: 722, removed: 101 },
     });
     await f.render();
     await f.click('Original');
@@ -792,12 +794,16 @@ test('reopening the summary uses the initialized project Git status without open
     const row = () => f.host.querySelector<HTMLButtonElement>('button.summary-change-row');
     const summaryMode = () =>
       f.host.querySelector<HTMLElement>('.client-main-panel')?.dataset.environmentMode;
-    expect(row()?.textContent).toBe('65 个变更文件');
+    const counts = () =>
+      [...(row()?.querySelectorAll('[data-delta]') ?? [])].map((node) => node.textContent);
+    expect(row()?.textContent).toContain('6274 个变更文件');
+    expect(counts()).toEqual(['+722', '−101']);
     await f.click('隐藏会话摘要');
     expect(summaryMode()).toBe('closed');
     await f.click('显示会话摘要');
     expect(summaryMode()).not.toBe('closed');
-    expect(row()?.textContent).toBe('65 个变更文件');
+    expect(row()?.textContent).toContain('6274 个变更文件');
+    expect(counts()).toEqual(['+722', '−101']);
     expect(f.requests.some((request) => request.method === 'workspaceChanges.list')).toBe(false);
     expect(f.host.textContent).toContain('Parent transcript');
   } finally {

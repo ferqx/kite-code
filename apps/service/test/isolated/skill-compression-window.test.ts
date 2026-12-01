@@ -63,6 +63,147 @@ async function skillFixture() {
 
 const permissions = { authorize: async () => ({ allowed: true, revision: 'owned' }) };
 
+test('context breakdown follows saved Skill bodies and resources through loading, reuse and cold reads', async () => {
+  const fixture = await skillFixture();
+  const { profile, scope, skill, store } = fixture;
+  const body = 'Guide instructions. '.repeat(80);
+  const resource = 'Resource reference. '.repeat(120);
+  writeFileSync(
+    join(skill, 'SKILL.md'),
+    `---\nname: Guide\ndescription: A guide\n---\n${body}\n[Note](note.txt)\n`,
+  );
+  writeFileSync(join(skill, 'note.txt'), resource);
+  const stages = Array.from({ length: 4 }, () => ({
+    entered: Promise.withResolvers<ModelRequest>(),
+    resume: Promise.withResolvers<void>(),
+  }));
+  const load = { name: 'load_skill', arguments: '{"skill_id":"guide"}' };
+  const read = {
+    name: 'read_skill_resource',
+    arguments: '{"skill_id":"guide","path":"note.txt"}',
+  };
+  const batches = [
+    [{ id: 'load', ...load }],
+    [{ id: 'read', ...read }],
+    [
+      { id: 'repeat-load', ...load },
+      { id: 'repeat-read', ...read },
+      { id: 'missing', ...read, arguments: '{"skill_id":"guide","path":"missing.txt"}' },
+    ],
+    [],
+  ];
+  let calls = 0;
+  const model: ModelAdapter = {
+    async *stream(request) {
+      const step = calls++;
+      stages[step]!.entered.resolve(request);
+      await stages[step]!.resume.promise;
+      for (const call of batches[step]!) yield { type: 'tool_call', ...call };
+      if (!batches[step]!.length) yield { type: 'text_delta', text: 'Done.' };
+      yield {
+        type: 'finish',
+        reason: batches[step]!.length ? 'tool_calls' : 'stop',
+        usage: { inputTokens: null, outputTokens: 1 },
+      };
+    },
+  };
+  const artifacts = createArtifactStore({ profile, store });
+  const runtime = createRuntime({
+    store,
+    artifacts,
+    permissions,
+    resolveRunConfiguration: async () => ({
+      ...(await fixture.createAssembly()),
+      model,
+      modelId: 'fixture',
+      snapshot: { fixture: 'skill-breakdown' },
+    }),
+  });
+  const count = (messages: ModelRequest['messages']) =>
+    estimateModelContext({ messages, tools: [] }).estimate.totalInputTokens;
+  const query = (executionId: string) => ({ ...scope, executionId, includeBreakdown: true });
+  const catalogue = ({ sourceIds }: ModelRequest['messages'][number]) =>
+    sourceIds?.[0]?.startsWith('skills.catalogue.');
+  const knowledge = (message: ModelRequest['messages'][number]) =>
+    catalogue(message) ||
+    message.sourceIds?.[0]?.startsWith('skill.body:') ||
+    message.toolCallId === 'read';
+  let run: ReturnType<typeof fixture.start> | undefined;
+  try {
+    run = fixture.start(runtime, 'Read the guide and its note.');
+    const first = await stages[0]!.entered.promise;
+    const catalogueTokens = count(first.messages.filter(catalogue));
+    stages[0]!.resume.resolve();
+
+    const second = await stages[1]!.entered.promise;
+    const rawBody = (await store.listMessages(scope.sessionId)).find(
+      ({ toolCallId }) => toolCallId === 'load',
+    )!;
+    expect(rawBody.content).toContain(body.trim());
+    const loaded = await runtime.readContextEstimate(query(first.requestId));
+    expect(loaded.breakdown?.skills).toBe(
+      catalogueTokens + count([{ role: 'tool', content: rawBody.content, toolCallId: 'load' }]),
+    );
+    stages[1]!.resume.resolve();
+
+    const third = await stages[2]!.entered.promise;
+    const expected = count(third.messages.filter(knowledge));
+    expect(third.messages.find(({ toolCallId }) => toolCallId === 'read')?.content).toBe(resource);
+    expect(expected).toBeGreaterThan(loaded.breakdown!.skills);
+    expect((await runtime.readContextEstimate(query(second.requestId))).breakdown?.skills).toBe(
+      expected,
+    );
+    stages[2]!.resume.resolve();
+
+    const fourth = await stages[3]!.entered.promise;
+    const tools = new Map(
+      (await store.listExecutions(scope.sessionId)).map((execution) => [
+        execution.callId,
+        execution,
+      ]),
+    );
+    for (const id of ['repeat-load', 'repeat-read'])
+      expect(tools.get(id)).toMatchObject({ result: { details: { alreadyLoaded: true } } });
+    expect(tools.get('missing')).toMatchObject({
+      status: 'failed',
+      result: { details: { code: 'skill_resource_not_declared' } },
+    });
+    expect((await runtime.readContextEstimate(query(third.requestId))).breakdown?.skills).toBe(
+      expected,
+    );
+    stages[3]!.resume.resolve();
+    await run;
+    const estimate = await runtime.readContextEstimate(query(fourth.requestId));
+    expect(estimate.breakdown?.skills).toBe(expected);
+    expect(estimate.totalInputTokens).toBe(
+      (await runtime.readContextEstimate({ ...scope, executionId: fourth.requestId }))
+        .totalInputTokens,
+    );
+    await runtime.close();
+    await store.close();
+
+    const reopened = await openSqliteStore(profile);
+    const cold = createRuntime({
+      store: reopened,
+      artifacts: createArtifactStore({ profile, store: reopened }),
+      permissions,
+    });
+    try {
+      expect(await cold.readContextEstimate(query(fourth.requestId))).toEqual(estimate);
+      expect(calls).toBe(4);
+    } finally {
+      await cold.close();
+      await reopened.close();
+    }
+  } finally {
+    for (const stage of stages) stage.resume.resolve();
+    await run?.catch(() => {});
+    await runtime.close();
+    await store.close();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 for (const edit of ['unread body', 'description'] as const) {
   test(`a sealed Model decision tracks the visible Skill directory when changing ${edit}`, async () => {
     const fixture = await skillFixture();

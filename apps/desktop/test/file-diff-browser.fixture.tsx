@@ -1,17 +1,28 @@
 // Isolated synthetic bridge only; never imported by ordinary Native entrypoints.
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BackgroundExecutions } from '../../../packages/ui/src/desktop/BackgroundExecutions';
 import { SessionPage } from '../../../packages/ui/src/desktop/SessionPage';
+import { SessionSummaryOverview } from '../../../packages/ui/src/desktop/SessionSummaryOverview';
 import { ToolActivity } from '../../../packages/ui/src/desktop/ToolActivity';
 import type { NativeFileChangeDetail } from '../src/file-changes-bridge';
 import type { NativeBridge, NativeResult, NativeSelection } from '../src/native-bridge';
 import { NativeDisplayCache } from '../src/native-display-cache';
 import { NativeOperationDiff, NativeOutputFile } from '../src/native-file-changes';
-import { NativeWorkspaceChanges } from '../src/native-workspace-changes';
+import {
+  NativeWorkspaceChanges,
+  NativeWorkspaceChangesPreview,
+  useNativeWorkspaceChangeObservation,
+  workspaceChangeSummary,
+} from '../src/native-workspace-changes';
 import '../src/native-tailwind.css';
 import '@kite-ai/ui/desktop/style.css';
 
 const events: string[] = [];
+let largeStatsRevision = 0;
+const sessionIds = new Map<number, string>();
+const switchTarget = 'switch-target';
+const targetTotals = { added: 9, removed: 2 };
 const pending: { method: string; release: (fail?: boolean) => void }[] = [];
 const patch = [
   'Line diff (bounded alignment; unchanged gaps omitted)',
@@ -49,6 +60,12 @@ const commitHistory = [
     author: 'Kite Fixture',
     timestamp: 1795785600000,
   },
+  ...Array.from({ length: 98 }, (_, index) => ({
+    id: (index + 100).toString(16).padStart(40, '0'),
+    subject: `Earlier change ${index + 1}`,
+    author: 'Kite Fixture',
+    timestamp: 1795785599000 - index * 1000,
+  })),
   {
     id: '3'.repeat(40),
     subject: 'Initial commit',
@@ -63,6 +80,7 @@ const bridge: NativeBridge = {
     if (
       request.method === 'fileChanges.detail' ||
       request.method === 'workspaceChanges.list' ||
+      request.method === 'workspaceChanges.lineStats' ||
       request.method === 'workspaceChanges.detail'
     ) {
       await new Promise<void>((resolve, reject) =>
@@ -92,8 +110,36 @@ const bridge: NativeBridge = {
                 : workspacePatch,
           truncated: false,
         };
+      if (request.method === 'workspaceChanges.lineStats') {
+        const revision = largeStatsRevision++;
+        return {
+          kind: 'workspaceChanges.lineStats',
+          readId: request.readId,
+          lineCounts: {
+            [`branch-${request.readId}`]: { added: 42, removed: 13 },
+            [`large-6272-${request.readId}`]: { added: 100 + revision, removed: 20 },
+          },
+          lineTotals: { added: 1234567 + revision, removed: 98765 },
+        };
+      }
       const comparison = request.review?.comparison ?? { kind: 'worktree' };
       const moreHistory = (request.review?.historyLimit ?? 100) > 100;
+      const largeComparison =
+        comparison.kind === 'branch' && comparison.ref === 'refs/remotes/origin/feature-39';
+      const sessionId = sessionIds.get(request.viewSelection) ?? `s${request.viewSelection}`;
+      const target = sessionId === switchTarget;
+      const targetEntries = target
+        ? [
+            {
+              changeId: `git-target-${request.readId}`,
+              path: 'target-only.txt',
+              indexStatus: 'M',
+              worktreeStatus: 'M',
+              untracked: false,
+              lineCounts: targetTotals,
+            },
+          ]
+        : undefined;
       return {
         kind: 'workspaceChanges.page',
         readId: request.readId,
@@ -101,11 +147,24 @@ const bridge: NativeBridge = {
           generation: 1,
           viewSelection: request.viewSelection,
           storeId: 'store',
-          sessionId: `s${request.viewSelection}`,
+          sessionId,
           workspaceId: 'workspace',
         },
         repository: true,
+        repositoryIdentity: target ? 'target-repository' : 'repository',
+        executionRootUri: target ? 'file:///target-repo' : 'file:///repo',
+        executionRootRevision: `root-${sessionId}`,
         truncated: false,
+        ...(largeComparison && { totalCount: 6274, lineStatsPending: true }),
+        lineTotals: largeComparison
+          ? undefined
+          : comparison.kind === 'worktree'
+            ? target
+              ? targetTotals
+              : { added: 1836349, removed: 433759 }
+            : comparison.kind === 'branch'
+              ? { added: 42, removed: 13 }
+              : { added: 1, removed: 1 },
         review: {
           comparison,
           branches: [
@@ -115,7 +174,7 @@ const bridge: NativeBridge = {
               name: `origin/feature-${index + 1}`,
             })),
           ],
-          commits: moreHistory ? commitHistory : commitHistory.slice(0, 2),
+          commits: moreHistory ? commitHistory : commitHistory.slice(0, 100),
           historyHasMore: !moreHistory,
           historyTruncated: false,
           branchesTruncated: false,
@@ -130,15 +189,31 @@ const bridge: NativeBridge = {
                   worktreeStatus: ' ',
                   untracked: false,
                   comparisonStatus: 'M',
+                  lineCounts: largeComparison
+                    ? undefined
+                    : comparison.kind === 'branch'
+                      ? { added: 42, removed: 13 }
+                      : { added: 1, removed: 1 },
                 },
+                ...(largeComparison
+                  ? Array.from({ length: 6273 }, (_, index) => ({
+                      changeId: `large-${index}-${request.readId}`,
+                      path: `large/file-${index}.txt`,
+                      indexStatus: ' ',
+                      worktreeStatus: ' ',
+                      untracked: false,
+                      comparisonStatus: 'M',
+                    }))
+                  : []),
               ]
-            : [
+            : (targetEntries ?? [
                 {
                   changeId: `git-${request.viewSelection}-${request.readId}`,
                   path: 'src/example.ts',
                   indexStatus: 'M',
                   worktreeStatus: 'M',
                   untracked: false,
+                  lineCounts: { added: 1836348, removed: 433759 },
                 },
                 {
                   changeId: `new-${request.viewSelection}-${request.readId}`,
@@ -146,6 +221,7 @@ const bridge: NativeBridge = {
                   indexStatus: '?',
                   worktreeStatus: '?',
                   untracked: true,
+                  lineCounts: { added: 1, removed: 0 },
                 },
                 ...[
                   'src/components/WorkspaceFileList.tsx',
@@ -175,7 +251,7 @@ const bridge: NativeBridge = {
                   worktreeStatus: index === 6 ? 'D' : 'M',
                   untracked: false,
                 })),
-              ],
+              ]),
       };
     }
     return null;
@@ -196,9 +272,37 @@ function App() {
   const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
   const copied = useRef('');
   const [expanded, setExpanded] = useState(false),
-    [selection, setSelection] = useState(1),
+    [selected, setSelected] = useState({ view: 1, sessionId: 's1' }),
     [operationRevision, setOperationRevision] = useState(0),
+    [withSummary, setWithSummary] = useState(false),
+    [changesVisible, setChangesVisible] = useState(false),
+    [switching, setSwitching] = useState(false),
     [draft, setDraft] = useState('Unsent original draft');
+  const { view: selection, sessionId } = selected;
+  sessionIds.set(selection, sessionId);
+  const target = sessionId === switchTarget;
+  const nativeSelection = {
+    viewSelection: selection,
+    viewGeneration: selection,
+    storeId: 'store',
+    session: { id: sessionId, workspaceId: 'workspace' },
+  } as NativeSelection;
+  const workspaceGit = {
+    executionRootUri: target ? 'file:///target-repo' : 'file:///repo',
+    executionRootRevision: `root-${sessionId}`,
+    repository: true,
+    count: target ? 1 : 77,
+    truncated: false,
+    lineTotals: target ? targetTotals : { added: 1836349, removed: 433759 },
+  };
+  const observation = useNativeWorkspaceChangeObservation({
+    bridge,
+    generation: 1,
+    selection: switching ? undefined : nativeSelection,
+    preview: switching ? { storeId: 'store', workspaceId: 'workspace', sessionId } : undefined,
+    enabled: withSummary && changesVisible && !switching,
+    verifiedRoot: workspaceGit,
+  });
   Object.assign(window, {
     fileDiffFixture: {
       release(method: string, fail = false) {
@@ -206,13 +310,16 @@ function App() {
         if (index < 0) throw Error(`No pending ${method}`);
         pending.splice(index, 1)[0]!.release(fail);
       },
-      switchSession() {
-        setSelection((v) => v + 1);
+      switchSession(nextSession?: string, hold = false) {
+        setSelected(({ view }) => ({ view: view + 1, sessionId: nextSession ?? `s${view + 1}` }));
         setExpanded(false);
+        setSwitching(hold);
       },
+      finishSwitch: () => setSwitching(false),
       nextOperation() {
         setOperationRevision((value) => value + 1);
       },
+      enableSummary: () => setWithSummary(true),
       copiedText: () => copied.current,
       snapshot() {
         return {
@@ -224,13 +331,18 @@ function App() {
     },
   });
   return (
-    <div className="kite-client dark" data-theme="dark" style={{ height: '100vh' }}>
+    <div
+      className="kite-client dark"
+      data-theme="dark"
+      data-fixture-session={sessionId}
+      style={{ height: '100vh' }}
+    >
       <SessionPage
         workspaces={[]}
         readingKey={`fixture-${selection}`}
-        tabsScopeKey={`fixture-${selection}`}
+        tabsScopeKey={`fixture-${sessionId}`}
         sessionLabel="Native file diff · isolated components"
-        loading={false}
+        loading={switching}
         connected
         connectionLabel=""
         actions={{}}
@@ -291,21 +403,44 @@ function App() {
         )}
         composer={{ draft, onChange: setDraft, active: false, stopping: false, disabled: false }}
         renderBrowser={() => null}
-        fileChangesContent={(closeButton) => (
-          <NativeWorkspaceChanges
-            bridge={bridge}
-            closeButton={closeButton}
-            generation={1}
-            selection={
-              {
-                viewSelection: selection,
-                viewGeneration: selection,
-                storeId: 'store',
-                session: { id: `s${selection}`, workspaceId: 'workspace' },
-              } as NativeSelection
-            }
-          />
-        )}
+        environmentInformation={
+          withSummary
+            ? (openChanges, closeButton) => (
+                <BackgroundExecutions
+                  id="session-environment-information"
+                  currentOnly
+                  executions={[]}
+                  closeButton={closeButton}
+                  overview={
+                    <SessionSummaryOverview
+                      {...workspaceChangeSummary(observation, workspaceGit, changesVisible)}
+                      onOpenChanges={openChanges}
+                    />
+                  }
+                />
+              )
+            : undefined
+        }
+        onWorkspaceChangesVisibilityChange={setChangesVisible}
+        fileChangesPreview={switching}
+        fileChangesContent={(closeButton) =>
+          switching ? (
+            <NativeWorkspaceChangesPreview
+              bridge={bridge}
+              generation={1}
+              observation={observation}
+              closeButton={closeButton}
+            />
+          ) : (
+            <NativeWorkspaceChanges
+              bridge={bridge}
+              closeButton={closeButton}
+              generation={1}
+              selection={nativeSelection}
+              observation={withSummary ? observation : undefined}
+            />
+          )
+        }
       />
     </div>
   );
@@ -314,8 +449,10 @@ declare global {
   interface Window {
     fileDiffFixture: {
       release(method: string, fail?: boolean): void;
-      switchSession(): void;
+      switchSession(sessionId?: string, hold?: boolean): void;
+      finishSwitch(): void;
       nextOperation(): void;
+      enableSummary(): void;
       copiedText(): string;
       snapshot(): { events: string[]; pending: string[]; selection: number };
     };

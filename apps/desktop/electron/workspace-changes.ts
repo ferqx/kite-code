@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, watch } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Workspace } from '@kite-ai/client';
@@ -9,11 +9,14 @@ import {
   type NativeWorkspaceChange,
   type NativeWorkspaceChangeDetail,
   type NativeWorkspaceChangeEvent,
+  type NativeWorkspaceChangeLineStats,
   type NativeWorkspaceChangePage,
   type NativeWorkspaceChangeScope,
   type NativeWorkspaceGitStatus,
+  type NativeWorkspaceLineCounts,
   type NativeWorkspaceReview,
   type NativeWorkspaceReviewRequest,
+  WORKSPACE_CHANGE_LIMIT,
   WORKSPACE_HISTORY_LIMIT,
 } from '../src/workspace-changes-bridge';
 import { NativeProcessOwner } from './native-processes';
@@ -22,6 +25,13 @@ import { canonicalProtectedPath } from './protected-path';
 const STATUS_BYTES = 512 * 1024;
 const FILE_BYTES = 1024 * 1024;
 const PATCH_BYTES = 64 * 1024;
+const WINDOWS_DIFF_PATH_BUDGET = 28_000;
+const POSIX_DIFF_PATH_BUDGET = 128 * 1024;
+const LINE_STAT_PREFLIGHT_BATCH = 128;
+const LINE_STAT_GIT_BATCH_SIZE = 512;
+const LINE_STAT_GIT_CONCURRENCY = Math.min(6, Math.max(1, availableParallelism() - 1));
+const DEFER_LINE_STATS_AT = 100;
+const PROJECT_WATCH_HANDOFF_MS = 2500;
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const inside = (root: string, path: string) => {
   const part = relative(root, path);
@@ -29,7 +39,195 @@ const inside = (root: string, path: string) => {
 };
 const validChangePath = (root: string, path: string) =>
   path && !isAbsolute(path) && inside(root, join(root, path)) && !path.split('/').includes('.git');
+
+async function workspaceDirectoryMatches(parent: string): Promise<boolean | undefined> {
+  try {
+    return (await realpath(parent)) === parent;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return undefined;
+  }
+}
+
+async function workspaceFile(
+  root: string,
+  path: string,
+  directoryChecks?: Map<string, Promise<boolean | undefined>>,
+) {
+  const target = join(root, path);
+  for (let parent = dirname(target); inside(root, parent); parent = dirname(parent)) {
+    let checked = directoryChecks?.get(parent);
+    if (!checked) {
+      checked = workspaceDirectoryMatches(parent);
+      directoryChecks?.set(parent, checked);
+    }
+    const matches = await checked;
+    if (matches === undefined) directoryChecks?.delete(parent);
+    else if (!matches) return { kind: 'unsupported' } as const;
+    if (parent === root) break;
+  }
+  try {
+    const stat = await lstat(target);
+    return stat.isFile()
+      ? ({ kind: 'file', size: stat.size } as const)
+      : ({ kind: 'unsupported' } as const);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return { kind: 'missing' } as const;
+  }
+}
+
+function parseLineStats(text: string, rowsByPath: ReadonlyMap<string, string>) {
+  const fields = text.split('\0');
+  if (fields.pop() !== '') return;
+  const counts = new Map<string, NativeWorkspaceLineCounts & { binary?: true }>();
+  for (const path of new Set(rowsByPath.values())) counts.set(path, { added: 0, removed: 0 });
+  const ambiguous = new Set<string>();
+  let added = 0;
+  let removed = 0;
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index]!;
+    const header = /^(\d+|-)\t(\d+|-)\t/.exec(field);
+    if (!header) return;
+    const path = field.slice(header[0].length);
+    const oldPath = path || fields[++index];
+    const newPath = path || fields[++index];
+    const oldRow = oldPath && rowsByPath.get(oldPath);
+    const newRow = newPath && rowsByPath.get(newPath);
+    if (!oldRow || !newRow) return;
+    if (oldRow !== newRow) {
+      ambiguous.add(oldRow);
+      ambiguous.add(newRow);
+    }
+    const oldCounts = counts.get(oldRow)!;
+    const newCounts = counts.get(newRow)!;
+    if (header[1] === '-' && header[2] === '-') {
+      oldCounts.binary = true;
+      newCounts.binary = true;
+      continue;
+    }
+    const insertions = Number(header[1]);
+    const deletions = Number(header[2]);
+    added += insertions;
+    removed += deletions;
+    if (!Number.isSafeInteger(added) || !Number.isSafeInteger(removed)) return;
+    oldCounts.removed += deletions;
+    newCounts.added += insertions;
+  }
+  return { counts, ambiguous };
+}
+
+async function collectLineStats(
+  entries: readonly NativeWorkspaceChange[],
+  read: (
+    options: string[],
+    paths: string[],
+  ) => Promise<{
+    code: number | null;
+    truncated: boolean;
+    text: string;
+  }>,
+) {
+  const collect = async (group: readonly NativeWorkspaceChange[]) => {
+    const rowsByPath = new Map(group.map(({ path }) => [path, path]));
+    for (const { path, oldPath } of group) {
+      if (oldPath && !rowsByPath.has(oldPath)) rowsByPath.set(oldPath, path);
+    }
+    if (!rowsByPath.size) return parseLineStats('', rowsByPath);
+    const diff = await read(
+      [
+        '--numstat',
+        '-z',
+        ...(group.some(({ oldPath }) => oldPath) ? ['--find-renames', '-l1000'] : ['--no-renames']),
+      ],
+      [...rowsByPath.keys()],
+    );
+    return diff.code === 0 && !diff.truncated ? parseLineStats(diff.text, rowsByPath) : undefined;
+  };
+  const collectVerified = async (batch: readonly NativeWorkspaceChange[]) => {
+    const result = await collect(batch);
+    if (!result) return;
+    if (!result.ambiguous.size) return result.counts;
+    // Git can pair two identical sources differently in status and numstat. Read those
+    // rows again with each reported rename isolated from the other candidates.
+    const affected = batch.filter(({ path }) => result.ambiguous.has(path));
+    const groups = [
+      affected.filter(({ oldPath }) => !oldPath),
+      ...affected.filter(({ oldPath }) => oldPath).map((entry) => [entry]),
+    ];
+    for (const group of groups) {
+      const verified = await collect(group);
+      for (const { path } of group) {
+        const counts = verified?.counts.get(path);
+        if (counts && !verified?.ambiguous.has(path)) result.counts.set(path, counts);
+        else result.counts.delete(path);
+      }
+    }
+    return result.counts;
+  };
+  const windows = process.platform === 'win32';
+  const pathBudget = windows ? WINDOWS_DIFF_PATH_BUDGET : POSIX_DIFF_PATH_BUDGET;
+  // Windows limits the quoted command line, while POSIX counts argument bytes.
+  const pathUnits = (path: string) =>
+    windows ? path.length + 3 + (path.match(/[\\"]/g)?.length ?? 0) : Buffer.byteLength(path) + 1;
+  const entryUnits = ({ path, oldPath }: NativeWorkspaceChange) =>
+    pathUnits(path) + (oldPath ? pathUnits(oldPath) : 0);
+  const fits = (batch: readonly NativeWorkspaceChange[]) =>
+    batch.reduce((total, entry) => total + entryUnits(entry), 0) <= pathBudget;
+  if (entries.length <= LINE_STAT_GIT_BATCH_SIZE && fits(entries)) return collectVerified(entries);
+
+  // Split independent paths only. Keep interacting paths together for rename detection.
+  const oldPaths = new Set(entries.flatMap(({ oldPath }) => (oldPath ? [oldPath] : [])));
+  const batches: NativeWorkspaceChange[][] = [];
+  const renames: NativeWorkspaceChange[] = [];
+  let batch: NativeWorkspaceChange[] = [];
+  let units = 0;
+  for (const entry of entries) {
+    if (entry.oldPath || oldPaths.has(entry.path)) {
+      renames.push(entry);
+      continue;
+    }
+    const size = entryUnits(entry);
+    if (size > pathBudget) continue;
+    if (batch.length === LINE_STAT_GIT_BATCH_SIZE || units + size > pathBudget) {
+      batches.push(batch);
+      batch = [];
+      units = 0;
+    }
+    batch.push(entry);
+    units += size;
+  }
+  if (batch.length) batches.push(batch);
+  if (renames.length && (!windows || fits(renames))) batches.push(renames);
+  const counts = new Map<string, NativeWorkspaceLineCounts & { binary?: true }>();
+  let nextBatch = 0;
+  let stopped = false;
+  const readBatches = async () => {
+    try {
+      while (!stopped && nextBatch < batches.length) {
+        const result = await collectVerified(batches[nextBatch++]!);
+        for (const [path, lines] of result ?? []) counts.set(path, lines);
+      }
+    } catch (error) {
+      stopped = true;
+      throw error;
+    }
+  };
+  // Refill available slots immediately, and wait for active reads before releasing the snapshot.
+  const readers = Math.min(LINE_STAT_GIT_CONCURRENCY, batches.length);
+  const results = await Promise.allSettled(Array.from({ length: readers }, readBatches));
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
+  return counts;
+}
+
 type GitSnapshot = { path: string; objects: string; active: number; retired: boolean };
+type FileLineCounts = NativeWorkspaceLineCounts & { binary?: true };
+type LineStatistics = {
+  raw: Map<string, FileLineCounts>;
+  lineCounts: Map<string, NativeWorkspaceLineCounts>;
+  lineTotals?: NativeWorkspaceLineCounts;
+};
+type ProjectCoverage = { revision: number; reliable: boolean };
 function retireSnapshot(snapshot: GitSnapshot) {
   snapshot.retired = true;
   if (snapshot.active === 0)
@@ -43,17 +241,28 @@ type RepositoryRead = {
   abort: AbortController;
   root?: string;
   index?: string;
+  privateObjects?: true;
   head?: string;
   rootUri?: string;
   rootRevision?: string;
   identity?: string;
   entries: Map<string, NativeWorkspaceChange>;
+  comparison?: { base: string; commit?: string } | { base?: string; commit: string };
 };
 type Lease = RepositoryRead & {
   scope: NativeWorkspaceChangeScope;
   project?: ProjectGit;
   projectStatusReady?: boolean;
-  comparison?: { base: string; commit?: string } | { base?: string; commit: string };
+  requestedReview?: NativeWorkspaceReviewRequest;
+  coverage?: ProjectCoverage;
+  revision?: number;
+  publishedPage?: NativeWorkspaceChangePage;
+  reusedFileIds?: boolean;
+  deferredLineStats?: {
+    view: RepositoryStatus;
+    publishWorkspace: boolean;
+    result?: Promise<NativeWorkspaceChangeLineStats>;
+  };
 };
 type ProjectGit = {
   workspaceId: string;
@@ -61,11 +270,20 @@ type ProjectGit = {
   branchReady: ReturnType<typeof Promise.withResolvers<void>>;
   status?: NativeWorkspaceGitStatus;
   read?: RepositoryRead;
+  readingLineStats?: boolean;
   watchedPaths?: [root: string, gitDir: string, common: string];
   filesRevision?: number;
   lastRead?: number;
   completedAt?: number;
   refreshDeferred?: boolean;
+  coverage?: ProjectCoverage;
+};
+type CachedReview = {
+  lease: Lease;
+  page: NativeWorkspaceChangePage;
+  entries: readonly NativeWorkspaceChange[];
+  stats: LineStatistics;
+  changed: Set<string> | undefined;
 };
 type OverviewSelection = {
   scope: NativeWorkspaceChangeScope;
@@ -77,8 +295,8 @@ type OverviewSelection = {
 };
 type RepositoryStatus = Pick<
   NativeWorkspaceChangePage,
-  'repository' | 'repositoryIdentity' | 'branch' | 'detached' | 'entries' | 'truncated'
->;
+  'repository' | 'repositoryIdentity' | 'branch' | 'detached' | 'entries'
+> & { metadataTruncated: boolean };
 type RepositoryBranch = Pick<RepositoryStatus, 'branch' | 'detached'>;
 
 type WatchOptions = {
@@ -106,6 +324,7 @@ type ExecutionRootReader = (
 /** Read-only, main-owned repository observations. No renderer supplied paths. */
 export class NativeWorkspaceChanges {
   private lease?: { readId: string; value: Lease };
+  private cachedReview?: CachedReview;
   private readonly projects = new Map<string, ProjectGit>();
   private readonly projectQueue = new Set<ProjectGit>();
   private readingProject?: ProjectGit;
@@ -114,6 +333,7 @@ export class NativeWorkspaceChanges {
   private activeProject?: ProjectGit;
   private stopProjectWatch?: () => void;
   private projectRefresh?: ReturnType<typeof setTimeout>;
+  private projectWatchHandoff?: ReturnType<typeof setTimeout>;
   private observedExecutionRoot?: {
     scope: NativeWorkspaceChangeScope;
     rootUri: string;
@@ -122,7 +342,7 @@ export class NativeWorkspaceChanges {
   private readonly protectedRoots: string[];
   private readonly details = new Map<string, Lease>();
   private readonly current: () => NativeWorkspaceChangeScope | undefined;
-  private readonly workspace: (id: string) => Workspace | undefined;
+  private readonly workspace: (id: string) => Pick<Workspace, 'rootUri'> | undefined;
   private readonly processes: NativeProcessOwner;
   private readonly changed?: (event: NativeWorkspaceChangeEvent) => void;
   private readonly watchOptions: WatchOptions;
@@ -130,7 +350,7 @@ export class NativeWorkspaceChanges {
   private readonly overviewChanged?: () => void;
   constructor(
     current: () => NativeWorkspaceChangeScope | undefined,
-    workspace: (id: string) => Workspace | undefined,
+    workspace: (id: string) => Pick<Workspace, 'rootUri'> | undefined,
     protectedRoots: readonly string[],
     processes = new NativeProcessOwner(),
     changed?: (event: NativeWorkspaceChangeEvent) => void,
@@ -253,17 +473,35 @@ export class NativeWorkspaceChanges {
         }
         selection.project = project;
         selection.rootRevision = revision;
+        clearTimeout(this.projectWatchHandoff);
+        this.projectWatchHandoff = undefined;
         if (this.activeProject !== project) {
           this.stopWatchingProject();
           this.activeProject = project;
           this.watchProject(project);
           const warming = this.readingProject;
-          if (!project.status && warming && warming !== project && warming.read) {
+          if (
+            !project.status &&
+            warming?.read &&
+            warming !== project &&
+            !warming.read.abort.signal.aborted
+          ) {
             if (this.projects.get(warming.workspaceId) === warming) this.projectQueue.add(warming);
             warming.read.abort.abort();
           }
-          if (!project.read && (!project.completedAt || Date.now() - project.completedAt >= 1000))
+          if (
+            (!project.read || project.read.abort.signal.aborted) &&
+            (project.refreshDeferred ||
+              !project.completedAt ||
+              Date.now() - project.completedAt >= 1000 ||
+              (project.status?.repository && !project.status.lineTotals))
+          )
             this.queueProjectRead(project);
+        } else if (
+          project.refreshDeferred &&
+          (!project.read || project.read.abort.signal.aborted)
+        ) {
+          this.queueProjectRead(project);
         }
         if (project.status) this.overviewChanged?.();
       },
@@ -285,11 +523,15 @@ export class NativeWorkspaceChanges {
     this.stopWatchingProject();
   }
   private stopWatchingProject() {
+    if (this.cachedReview?.lease.project === this.activeProject) this.dropCachedReview();
+    if (this.activeProject) this.activeProject.coverage = undefined;
     this.activeProject = undefined;
     this.stopProjectWatch?.();
     this.stopProjectWatch = undefined;
     clearTimeout(this.projectRefresh);
     this.projectRefresh = undefined;
+    clearTimeout(this.projectWatchHandoff);
+    this.projectWatchHandoff = undefined;
   }
   private discardProject(project: ProjectGit) {
     if (this.activeProject === project) this.stopWatchingProject();
@@ -300,20 +542,43 @@ export class NativeWorkspaceChanges {
   private watchProject(project: ProjectGit) {
     if (this.activeProject !== project || !project.watchedPaths || this.stopProjectWatch) return;
     const observation: RepositoryRead = { abort: new AbortController(), entries: new Map() };
-    this.observe(observation, ...project.watchedPaths, (filesChanged) => {
-      if (filesChanged) {
-        project.filesRevision = (project.filesRevision ?? 0) + 1;
-        this.overviewChanged?.();
-      }
-      this.projectRefresh ??= setTimeout(
-        () => {
-          this.projectRefresh = undefined;
-          this.queueProjectRead(project);
-        },
-        Math.max(0, (project.lastRead ?? 0) + 1000 - Date.now()),
-      );
-      this.projectRefresh.unref?.();
-    });
+    const coverage: ProjectCoverage = { revision: 0, reliable: true };
+    project.coverage = coverage;
+    this.observe(
+      observation,
+      ...project.watchedPaths,
+      (filesChanged) => {
+        if (filesChanged) {
+          project.filesRevision = (project.filesRevision ?? 0) + 1;
+          if (this.overviewSelection?.project === project) this.overviewChanged?.();
+        }
+        if (this.projectWatchHandoff !== undefined) {
+          project.refreshDeferred = true;
+          return;
+        }
+        this.projectRefresh ??= setTimeout(
+          () => {
+            this.projectRefresh = undefined;
+            this.queueProjectRead(project);
+          },
+          Math.max(0, (project.lastRead ?? 0) + 1000 - Date.now()),
+        );
+        this.projectRefresh.unref?.();
+      },
+      (path, unreliable) => {
+        coverage.revision++;
+        if (unreliable) coverage.reliable = false;
+        const cached = this.cachedReview;
+        if (cached?.lease.coverage !== coverage || !cached.changed) return;
+        if (
+          !path ||
+          cached.changed.size >= WORKSPACE_CHANGE_LIMIT ||
+          /(?:^|\/)(?:\.git|\.gitattributes|\.gitignore|\.gitmodules)(?:\/|$)/.test(path)
+        ) {
+          cached.changed = undefined;
+        } else cached.changed.add(path);
+      },
+    );
     this.stopProjectWatch = observation.stopWatching;
     observation.observationReady?.();
   }
@@ -322,6 +587,7 @@ export class NativeWorkspaceChanges {
       project.refreshDeferred = true;
       return;
     }
+    project.refreshDeferred = false;
     this.projectQueue.add(project);
     if (!this.readingProject) void this.readProjects();
   }
@@ -354,14 +620,20 @@ export class NativeWorkspaceChanges {
       return;
     this.publishProjectStatus(project, { repository: true, ...branch, truncated: false });
   }
-  private publishProjectList(project: ProjectGit, status: RepositoryStatus) {
+  private publishProjectList(
+    project: ProjectGit,
+    status: RepositoryStatus,
+    lineTotals?: NativeWorkspaceLineCounts,
+  ) {
     project.completedAt = Date.now();
     this.publishProjectStatus(project, {
       repository: status.repository,
       branch: status.branch,
       detached: status.detached,
-      count: status.entries.length,
-      truncated: status.truncated,
+      count: Math.min(status.entries.length, WORKSPACE_CHANGE_LIMIT),
+      totalCount: status.metadataTruncated ? undefined : status.entries.length,
+      truncated: status.metadataTruncated || status.entries.length > WORKSPACE_CHANGE_LIMIT,
+      ...(lineTotals && { lineTotals }),
     });
   }
   private async readProjects() {
@@ -387,8 +659,27 @@ export class NativeWorkspaceChanges {
             },
             (branch) => this.publishProjectBranch(project, branch),
           );
+          if (this.projectWatchHandoff !== undefined && this.activeProject === project) {
+            project.refreshDeferred = true;
+            continue;
+          }
+          project.readingLineStats =
+            this.activeProject === project && status.repository && !status.metadataTruncated;
+          const cached = this.cachedReview;
+          const retained =
+            cached &&
+            cached.lease.project === project &&
+            cached.lease.coverage === project.coverage &&
+            project.coverage?.reliable &&
+            (!cached.lease.requestedReview ||
+              cached.lease.requestedReview.comparison.kind === 'worktree')
+              ? this.retainLineCounts(read, status.entries, cached)
+              : undefined;
+          const stats = project.readingLineStats
+            ? await this.readLineStats(read, status.entries, retained)
+            : undefined;
           this.check(read);
-          this.publishProjectList(project, status);
+          this.publishProjectList(project, status, stats?.lineTotals);
         } catch {
           if (!read.abort.signal.aborted) {
             if (project.status?.count !== undefined)
@@ -398,6 +689,7 @@ export class NativeWorkspaceChanges {
         } finally {
           if (read.snapshot) retireSnapshot(read.snapshot);
           project.read = undefined;
+          project.readingLineStats = false;
         }
       }
     } finally {
@@ -414,6 +706,38 @@ export class NativeWorkspaceChanges {
     this.details.clear();
     if (resumeProject) this.resumeProjectRead(lease);
   }
+  releaseSelection(keepProjectWatch = false) {
+    const project = this.activeProject;
+    const lease = this.lease?.value;
+    if (
+      project &&
+      (project.readingLineStats ||
+        (lease?.project === project &&
+          (lease.projectStatusReady === false || !project.status?.lineTotals)))
+    ) {
+      project.refreshDeferred = true;
+      if (project.readingLineStats) project.read?.abort.abort();
+    }
+    this.release(false);
+    if (!keepProjectWatch || !project || !this.stopProjectWatch) {
+      this.resetOverviewSelection();
+      return;
+    }
+    // Keep listening for changes while the next selection verifies its directory.
+    this.overviewSelection?.abort.abort();
+    this.overviewSelection = undefined;
+    if (this.projectRefresh !== undefined) {
+      clearTimeout(this.projectRefresh);
+      this.projectRefresh = undefined;
+      project.refreshDeferred = true;
+    }
+    clearTimeout(this.projectWatchHandoff);
+    this.projectWatchHandoff = setTimeout(
+      () => this.stopWatchingProject(),
+      PROJECT_WATCH_HANDOFF_MS,
+    );
+    this.projectWatchHandoff.unref?.();
+  }
   private resumeProjectRead(lease?: Lease) {
     const project = lease?.project;
     if (
@@ -425,10 +749,9 @@ export class NativeWorkspaceChanges {
   }
   /** A durable session root change retires bytes and IDs from the preceding root. */
   invalidateExecutionRoot() {
-    this.resetOverviewSelection();
     const previous = this.lease;
     if (previous) this.observedExecutionRoot = undefined;
-    this.release();
+    this.releaseSelection();
     if (previous)
       this.changed?.({
         kind: 'workspaceChanges.changed',
@@ -452,6 +775,7 @@ export class NativeWorkspaceChanges {
     gitDir: string,
     common: string,
     invalidated: (filesChanged: boolean) => void,
+    onDirty?: (path?: string, unreliable?: boolean) => void,
   ) {
     const watchers: ReturnType<typeof watch>[] = [];
     let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -497,6 +821,7 @@ export class NativeWorkspaceChanges {
     };
     const degraded = () => {
       if (stopped || fallback) return;
+      onDirty?.(undefined, true);
       fallback = setInterval(invalidate, this.watchOptions.fallbackMs ?? 10000);
       fallback.unref?.();
     };
@@ -511,6 +836,8 @@ export class NativeWorkspaceChanges {
             if (worktree && name?.startsWith('.git/')) return;
             if (!worktree && name && /^(objects|logs)(\/|$)/.test(name)) return;
             if (worktree) filesChanged = true;
+            // Metadata and incomplete notifications can affect the whole comparison.
+            onDirty?.(worktree ? name : undefined);
             invalidate();
           },
         );
@@ -539,6 +866,93 @@ export class NativeWorkspaceChanges {
   private check(read: RepositoryRead) {
     if (read.abort.signal.aborted) throw Error('workspace_changes_stale');
     read.checkScope?.();
+  }
+  private dropCachedReview() {
+    const snapshot = this.cachedReview?.lease.snapshot;
+    this.cachedReview = undefined;
+    if (!snapshot) return;
+    snapshot.active--;
+    if (snapshot.retired) retireSnapshot(snapshot);
+  }
+  private comparableCache(lease: Lease) {
+    const cached = this.cachedReview;
+    if (
+      !cached?.changed ||
+      !lease.coverage?.reliable ||
+      cached.lease.coverage !== lease.coverage ||
+      !sameChangeScope(cached.lease.scope, lease.scope) ||
+      cached.lease.rootUri !== lease.rootUri ||
+      cached.lease.rootRevision !== lease.rootRevision ||
+      JSON.stringify(cached.lease.requestedReview?.comparison) !==
+        JSON.stringify(lease.requestedReview?.comparison)
+    )
+      return;
+    return cached;
+  }
+  private retainLineCounts(
+    lease: RepositoryRead,
+    entries: readonly NativeWorkspaceChange[],
+    cached?: CachedReview,
+  ) {
+    if (
+      !cached?.changed ||
+      cached.lease.identity !== lease.identity ||
+      cached.lease.head !== lease.head ||
+      JSON.stringify(cached.lease.comparison) !== JSON.stringify(lease.comparison)
+    )
+      return;
+    const touched = cached.changed;
+    const renameSources = new Set(entries.flatMap(({ oldPath }) => (oldPath ? [oldPath] : [])));
+    const oldEntries = new Map(cached.entries.map((entry) => [entry.path, entry]));
+    const retained = new Map<string, FileLineCounts>();
+    const affected = (path: string) => {
+      // An event can identify either the file or an ancestor directory.
+      let parent = path;
+      for (;;) {
+        if (touched.has(parent)) return true;
+        const slash = parent.lastIndexOf('/');
+        if (slash === -1) return false;
+        parent = parent.slice(0, slash);
+      }
+    };
+    for (const entry of entries) {
+      const old = oldEntries.get(entry.path);
+      const counts = cached.stats.raw.get(entry.path);
+      if (
+        !old ||
+        !counts ||
+        old.oldPath !== entry.oldPath ||
+        old.indexStatus !== entry.indexStatus ||
+        old.worktreeStatus !== entry.worktreeStatus ||
+        old.untracked !== entry.untracked ||
+        old.comparisonStatus !== entry.comparisonStatus ||
+        affected(entry.path) ||
+        (touched.size > 0 && (entry.oldPath || renameSources.has(entry.path)))
+      )
+        continue;
+      retained.set(entry.path, counts);
+    }
+    return retained;
+  }
+  private rememberReview(
+    lease: Lease,
+    page: NativeWorkspaceChangePage,
+    view: RepositoryStatus,
+    stats?: LineStatistics,
+  ) {
+    if (
+      !lease.snapshot ||
+      !lease.coverage?.reliable ||
+      lease.coverage !== lease.project?.coverage ||
+      lease.coverage.revision !== lease.revision ||
+      view.metadataTruncated ||
+      page.review?.error ||
+      !stats?.lineTotals
+    )
+      return;
+    lease.snapshot.active++;
+    this.dropCachedReview();
+    this.cachedReview = { lease, page, entries: view.entries, stats, changed: new Set() };
   }
   private checkSessionScope(lease: Lease) {
     const now = this.current();
@@ -613,7 +1027,9 @@ export class NativeWorkspaceChanges {
                 GIT_COMMON_DIR: snapshot.path,
                 GIT_WORK_TREE: cwd,
                 GIT_INDEX_FILE: lease.index ?? join(snapshot.path, 'index'),
-                GIT_OBJECT_DIRECTORY: snapshot.objects,
+                GIT_OBJECT_DIRECTORY: lease.privateObjects
+                  ? join(snapshot.path, 'objects')
+                  : snapshot.objects,
               }
             : {}),
         },
@@ -730,20 +1146,16 @@ export class NativeWorkspaceChanges {
     if (result.code !== 0) throw Error('workspace_changes_metadata_unavailable');
   }
   private async checkAttributes(lease: RepositoryRead, root: string) {
-    const info = await this.git(
-      lease,
-      root,
-      ['rev-parse', '--path-format=absolute', '--git-path', 'info/attributes'],
-      4096,
-      true,
-    );
-    const configured = await this.git(
-      lease,
-      root,
-      ['config', '--path', '--get', 'core.attributesfile'],
-      4096,
-      true,
-    );
+    const [info, configured] = await Promise.all([
+      this.git(
+        lease,
+        root,
+        ['rev-parse', '--path-format=absolute', '--git-path', 'info/attributes'],
+        4096,
+        true,
+      ),
+      this.git(lease, root, ['config', '--path', '--get', 'core.attributesfile'], 4096, true),
+    ]);
     if (
       info.code !== 0 ||
       info.truncated ||
@@ -805,9 +1217,6 @@ export class NativeWorkspaceChanges {
         throw Error('workspace_changes_metadata_unavailable');
       return value.text.replace(/\r?\n$/, '');
     };
-    const systemLfs = await this.checkFilters(lease, root);
-    await this.checkAttributes(lease, root);
-    let scalarConfig = '';
     const scalarKeys: Record<string, readonly string[]> = {
       filemode: ['true', 'false'],
       ignorecase: ['true', 'false'],
@@ -815,29 +1224,41 @@ export class NativeWorkspaceChanges {
       autocrlf: ['true', 'false', 'input'],
       eol: ['lf', 'crlf', 'native'],
     };
-    for (const [key, allowed] of Object.entries(scalarKeys)) {
-      const value = await this.git(lease, root, ['config', '--get', `core.${key}`], 128, true);
-      if (value.code === 1) continue;
-      const scalar = value.text.trim().toLowerCase();
-      if (value.code !== 0 || value.truncated || !allowed.includes(scalar))
-        throw Error('workspace_changes_config_unsupported');
-      scalarConfig += `${key} = ${scalar}\n`;
-    }
-    const format = await discover(['--show-object-format']);
+    const [systemLfs, , scalars, format, shared, infoExclude, excludes, index, objects] =
+      await Promise.all([
+        this.checkFilters(lease, root),
+        this.checkAttributes(lease, root),
+        Promise.all(
+          Object.entries(scalarKeys).map(async ([key, allowed]) => {
+            const value = await this.git(
+              lease,
+              root,
+              ['config', '--get', `core.${key}`],
+              128,
+              true,
+            );
+            if (value.code === 1) return '';
+            const scalar = value.text.trim().toLowerCase();
+            if (value.code !== 0 || value.truncated || !allowed.includes(scalar))
+              throw Error('workspace_changes_config_unsupported');
+            return `${key} = ${scalar}\n`;
+          }),
+        ),
+        discover(['--show-object-format']),
+        discover(['--shared-index-path']),
+        discover(['--path-format=absolute', '--git-path', 'info/exclude']).then((path) =>
+          this.readExclude(path),
+        ),
+        this.git(lease, root, ['config', '--path', '--get', 'core.excludesfile'], 4096, true),
+        discover(['--path-format=absolute', '--git-path', 'index']),
+        discover(['--path-format=absolute', '--git-path', 'objects']).then((path) =>
+          realpath(path),
+        ),
+      ]);
+    const scalarConfig = scalars.join('');
     if (!['sha1', 'sha256'].includes(format))
       throw Error('workspace_changes_unsupported_repository');
-    const shared = await discover(['--shared-index-path']);
     if (shared) throw Error('workspace_changes_split_index_unsupported');
-    const infoExclude = await this.readExclude(
-      await discover(['--path-format=absolute', '--git-path', 'info/exclude']),
-    );
-    const excludes = await this.git(
-      lease,
-      root,
-      ['config', '--path', '--get', 'core.excludesfile'],
-      4096,
-      true,
-    );
     if (![0, 1].includes(excludes.code ?? -1) || excludes.truncated)
       throw Error('workspace_changes_excludes_unsupported');
     const globalExcludePath =
@@ -850,10 +1271,6 @@ export class NativeWorkspaceChanges {
             'ignore',
           );
     const globalExclude = await this.readExclude(globalExcludePath);
-    const index = await discover(['--path-format=absolute', '--git-path', 'index']);
-    const objects = await realpath(
-      await discover(['--path-format=absolute', '--git-path', 'objects']),
-    );
     if (this.protectedRoots.some((p) => inside(p, objects) || inside(p, index)))
       throw Error('workspace_changes_protected_root');
     let indexBytes: Buffer | undefined;
@@ -912,12 +1329,16 @@ export class NativeWorkspaceChanges {
       if (snapshot.retired) retireSnapshot(snapshot);
     }
   }
-  async list(input: {
-    generation: number;
-    viewSelection: number;
-    readId: string;
-    review?: NativeWorkspaceReviewRequest;
-  }): Promise<NativeWorkspaceChangePage> {
+  async list(
+    input: {
+      generation: number;
+      viewSelection: number;
+      readId: string;
+      knownReadId?: string;
+      review?: NativeWorkspaceReviewRequest;
+    },
+    deferLargeStats = false,
+  ): Promise<NativeWorkspaceChangePage> {
     const scope = this.current();
     if (
       !scope ||
@@ -937,6 +1358,7 @@ export class NativeWorkspaceChanges {
       },
       abort: new AbortController(),
       entries: new Map(),
+      requestedReview: input.review,
     };
     lease.checkScope = () => this.checkSessionScope(lease);
     this.lease = { readId: input.readId, value: lease };
@@ -948,7 +1370,7 @@ export class NativeWorkspaceChanges {
         : workspace;
       this.check(lease);
       lease.rootUri = selected.rootUri;
-      if ('revision' in selected) {
+      if ('revision' in selected && typeof selected.revision === 'string') {
         lease.rootRevision = selected.revision;
         const previous = this.observedExecutionRoot;
         if (
@@ -967,6 +1389,69 @@ export class NativeWorkspaceChanges {
         this.projectQueue.delete(project);
         project.read?.abort.abort();
       }
+      lease.coverage = project?.coverage;
+      lease.revision = lease.coverage?.revision;
+      const cached = this.comparableCache(lease);
+      const appendHistory =
+        cached?.page.review?.historyHasMore &&
+        !!input.review &&
+        input.review.historyLimit > (cached.lease.requestedReview?.historyLimit ?? 0);
+      if (
+        cached?.changed?.size === 0 &&
+        cached.lease.snapshot &&
+        cached.lease.root &&
+        (appendHistory || cached.lease.requestedReview?.historyLimit === input.review?.historyLimit)
+      ) {
+        const root = cached.lease.root;
+        const stat = await lstat(root, { bigint: true });
+        if (
+          `${stat.dev}:${stat.ino}` === cached.lease.identity &&
+          (await realpath(root)) === root &&
+          lease.coverage?.reliable &&
+          lease.coverage.revision === lease.revision
+        ) {
+          this.check(lease);
+          Object.assign(lease, {
+            root,
+            snapshot: cached.lease.snapshot,
+            identity: cached.lease.identity,
+            head: cached.lease.head,
+            comparison: cached.lease.comparison,
+            projectStatusReady: true,
+          });
+          lease.snapshot!.retired = false;
+          const previousId = cached.page.readId;
+          const reuseIds = input.knownReadId === previousId;
+          const entries = reuseIds
+            ? cached.page.entries
+            : cached.page.entries.map((entry) => ({ ...entry, changeId: randomUUID() }));
+          lease.reusedFileIds = reuseIds;
+          for (const entry of entries) lease.entries.set(entry.changeId, entry);
+          if (project?.watchedPaths) this.watchList(lease, input.readId, ...project.watchedPaths);
+          this.rememberExecutionRoot(lease);
+          let review = cached.page.review;
+          if (appendHistory && review && input.review) {
+            const older = await this.readCommitHistory(
+              lease,
+              input.review.historyLimit,
+              review.commits.length,
+            );
+            review = { ...review, ...older, commits: [...review.commits, ...older.commits] };
+          }
+          this.check(lease);
+          lease.observationReady?.();
+          const page = {
+            ...cached.page,
+            review,
+            entries,
+            readId: input.readId,
+            scope: lease.scope,
+          };
+          cached.page = page;
+          cached.lease = lease;
+          return reuseIds ? { ...page, entries: [], reusedReadId: previousId } : page;
+        }
+      }
       const status = await this.readRepository(
         lease,
         selected.rootUri,
@@ -975,45 +1460,169 @@ export class NativeWorkspaceChanges {
             project.watchedPaths = [root, gitDir, common];
             this.watchProject(project);
           }
-          if (this.changed)
-            this.observe(lease, root, gitDir, common, () =>
-              this.changed?.({
-                kind: 'workspaceChanges.changed',
-                generation: scope.generation,
-                readId: input.readId,
-                scope: lease.scope,
-              }),
-            );
+          if (lease.coverage !== project?.coverage) {
+            lease.coverage = project?.coverage;
+            lease.revision = lease.coverage?.revision;
+          }
+          this.watchList(lease, input.readId, root, gitDir, common);
         },
         project && ((branch) => this.publishProjectBranch(project, branch)),
       );
+      const compareWorkspace = !input.review || input.review.comparison.kind === 'worktree';
+      const publishWorkspace = compareWorkspace || !deferLargeStats || !status.repository;
+      const workspaceStatsPending =
+        deferLargeStats && compareWorkspace && status.entries.length >= DEFER_LINE_STATS_AT;
+      const workspaceStats =
+        !workspaceStatsPending &&
+        status.repository &&
+        (compareWorkspace || (publishWorkspace && project && !status.metadataTruncated))
+          ? await this.readLineStats(
+              lease,
+              status.entries,
+              this.retainLineCounts(lease, status.entries, this.comparableCache(lease)),
+            )
+          : undefined;
       await this.checkExecutionRoot(lease);
       this.rememberExecutionRoot(lease);
-      if (project) {
-        lease.projectStatusReady = true;
-        this.publishProjectList(project, status);
+      if (project && publishWorkspace) {
+        lease.projectStatusReady = !workspaceStatsPending;
+        if (!workspaceStatsPending || !project.status?.lineTotals) {
+          this.publishProjectList(
+            project,
+            status,
+            status.metadataTruncated ? undefined : workspaceStats?.lineTotals,
+          );
+        }
       }
       const comparison =
         input.review && status.repository
           ? await this.readReview(lease, status, input.review)
           : undefined;
+      const view = { ...status, ...comparison };
+      const { metadataTruncated, entries: allEntries, ...page } = view;
+      const previous = this.comparableCache(lease);
+      const retained = this.retainLineCounts(lease, allEntries, previous);
+      const priorIds =
+        previous && input.knownReadId === previous.page.readId && retained?.size
+          ? new Map(previous.page.entries.map(({ path, changeId }) => [path, changeId]))
+          : undefined;
+      const entries = allEntries.slice(0, WORKSPACE_CHANGE_LIMIT).map((entry) => {
+        const changeId = retained?.has(entry.path) ? priorIds?.get(entry.path) : undefined;
+        return changeId ? { ...entry, changeId } : entry;
+      });
+      lease.reusedFileIds = !!priorIds;
+      for (const entry of entries) lease.entries.set(entry.changeId, entry);
+      const lineStatsPending =
+        deferLargeStats &&
+        view.repository &&
+        !view.review?.error &&
+        view.entries.length >= DEFER_LINE_STATS_AT;
+      if (lineStatsPending) lease.deferredLineStats = { view, publishWorkspace: compareWorkspace };
+      const stats = compareWorkspace
+        ? workspaceStats
+        : view.repository && !view.review?.error && !lineStatsPending
+          ? await this.readLineStats(lease, view.entries, retained)
+          : undefined;
       if (comparison) await this.checkExecutionRoot(lease);
       lease.observationReady?.();
-      return {
-        ...status,
-        ...comparison,
+      const published: NativeWorkspaceChangePage = {
+        ...page,
+        ...(!metadataTruncated && !page.review?.error && { totalCount: allEntries.length }),
+        truncated: metadataTruncated || entries.length < allEntries.length,
+        entries: stats
+          ? entries.map((entry) => {
+              const lineCounts = stats.lineCounts.get(entry.path);
+              return lineCounts ? { ...entry, lineCounts } : entry;
+            })
+          : entries,
+        ...(stats?.lineTotals && !metadataTruncated && { lineTotals: stats.lineTotals }),
+        ...(lineStatsPending && { lineStatsPending: true }),
+        ...(priorIds && previous && { retainedReadId: previous.page.readId }),
         kind: 'workspaceChanges.page',
+        observationBinding: true,
         readId: input.readId,
         scope: lease.scope,
         executionRootUri: selected.rootUri,
         executionRootRevision: lease.rootRevision,
       };
+      lease.publishedPage = published;
+      if (!lineStatsPending) this.rememberReview(lease, published, view, stats);
+      return published;
     } catch (error) {
       if (this.lease?.value === lease) this.release();
       throw error;
     } finally {
       if (previousLease?.project !== lease.project) this.resumeProjectRead(previousLease);
     }
+  }
+
+  private watchList(lease: Lease, readId: string, root: string, gitDir: string, common: string) {
+    if (!this.changed) return;
+    this.observe(lease, root, gitDir, common, () =>
+      this.changed?.({
+        kind: 'workspaceChanges.changed',
+        generation: lease.scope.generation,
+        readId,
+        scope: lease.scope,
+      }),
+    );
+  }
+
+  lineStats(readId: string): Promise<NativeWorkspaceChangeLineStats> {
+    const observation = this.lease;
+    const lease = observation?.value;
+    const pending = lease?.deferredLineStats;
+    if (!lease || observation.readId !== readId || !pending) throw Error('workspace_changes_stale');
+    this.check(lease);
+    pending.result ??= this.readDeferredLineStats(lease, readId, pending);
+    return pending.result;
+  }
+
+  private async readDeferredLineStats(
+    lease: Lease,
+    readId: string,
+    { view, publishWorkspace }: NonNullable<Lease['deferredLineStats']>,
+  ): Promise<NativeWorkspaceChangeLineStats> {
+    await this.checkExecutionRoot(lease);
+    const stats = await this.readLineStats(
+      lease,
+      view.entries,
+      this.retainLineCounts(lease, view.entries, this.comparableCache(lease)),
+    );
+    await this.checkExecutionRoot(lease);
+    const lineTotals = view.metadataTruncated ? undefined : stats?.lineTotals;
+    if (lease.publishedPage && stats) {
+      const page = lease.publishedPage;
+      this.rememberReview(
+        lease,
+        {
+          ...page,
+          lineStatsPending: undefined,
+          lineTotals,
+          entries: page.entries.map((entry) => {
+            const lineCounts = stats.lineCounts.get(entry.path);
+            return lineCounts ? { ...entry, lineCounts } : entry;
+          }),
+        },
+        view,
+        stats,
+      );
+    }
+    if (publishWorkspace && lease.project) {
+      lease.projectStatusReady = true;
+      this.publishProjectList(lease.project, view, lineTotals);
+    }
+    return {
+      kind: 'workspaceChanges.lineStats',
+      readId,
+      lineTotals,
+      lineCounts: Object.fromEntries(
+        [...lease.entries.values()].flatMap(({ changeId, path }) => {
+          const counts = stats?.lineCounts.get(path);
+          return counts ? [[changeId, counts]] : [];
+        }),
+      ),
+    };
   }
   private async readRepository(
     lease: RepositoryRead,
@@ -1037,7 +1646,7 @@ export class NativeWorkspaceChanges {
       }
       if (dirname(dir) === dir) break;
     }
-    const page: RepositoryStatus = { repository: false, entries: [], truncated: false };
+    const page: RepositoryStatus = { repository: false, entries: [], metadataTruncated: false };
     this.check(lease);
     if (!marker) return page;
     // Refuse broad roots containing private data, even when a selected project is a subdirectory.
@@ -1106,7 +1715,8 @@ export class NativeWorkspaceChanges {
     if (status.code !== 0 && !status.truncated) throw Error('workspace_changes_unavailable');
     const records = status.text.split('\0');
     records.pop();
-    for (let i = 0; i < records.length && page.entries.length < 1000; i++) {
+    const stagedRemovals = new Map<string, NativeWorkspaceChange>();
+    for (let i = 0; i < records.length; i++) {
       const record = records[i]!;
       if (record.length < 4 || record[2] !== ' ') throw Error('workspace_changes_invalid_status');
       const entry: NativeWorkspaceChange = {
@@ -1119,7 +1729,7 @@ export class NativeWorkspaceChanges {
       if (/[RC]/.test(record.slice(0, 2))) {
         entry.oldPath = records[++i];
         if (!entry.oldPath) {
-          page.truncated = true;
+          page.metadataTruncated = true;
           break;
         }
       }
@@ -1129,36 +1739,89 @@ export class NativeWorkspaceChanges {
         )
       )
         throw Error('workspace_changes_invalid_path');
-      const removed = entry.untracked
-        ? page.entries.find(
-            (previous) => previous.path === entry.path && previous.indexStatus === 'D',
-          )
-        : undefined;
+      const removed = entry.untracked ? stagedRemovals.get(entry.path) : undefined;
       if (removed) {
         removed.untracked = true;
         removed.worktreeStatus = '?';
         continue;
       }
-      lease.entries.set(entry.changeId, entry);
+      if (entry.indexStatus === 'D') stagedRemovals.set(entry.path, entry);
       page.entries.push(entry);
     }
-    if (await this.checkFilters(lease, root)) await this.checkSystemLfs(lease, root);
-    await this.checkAttributes(lease, root);
+    await Promise.all([
+      this.checkFilters(lease, root).then((systemLfs) =>
+        systemLfs ? this.checkSystemLfs(lease, root) : undefined,
+      ),
+      this.checkAttributes(lease, root),
+    ]);
     page.repository = true;
     page.repositoryIdentity = createHash('sha256')
       .update(JSON.stringify([lease.rootUri, lease.rootRevision, root, lease.identity]))
       .digest('hex');
-    page.truncated ||= status.truncated || records.length > 1000;
+    page.metadataTruncated ||= status.truncated;
     return page;
+  }
+
+  private async readCommitHistory(lease: RepositoryRead, historyLimit: number, skip = 0) {
+    const remaining = historyLimit - skip;
+    const log = lease.head
+      ? await this.git(
+          lease,
+          lease.root!,
+          [
+            'log',
+            '--no-decorate',
+            '--no-notes',
+            '--no-show-signature',
+            '--no-color',
+            '--encoding=UTF-8',
+            `--max-count=${remaining + 1}`,
+            `--skip=${skip}`,
+            '-z',
+            '--format=%H%x00%ct%x00%an%x00%s',
+            lease.head,
+            '--',
+          ],
+          STATUS_BYTES,
+          true,
+        )
+      : undefined;
+    if (log && log.code !== 0 && !log.truncated)
+      throw Error('workspace_changes_history_unavailable');
+    const records = log ? log.text.split('\0') : [];
+    records.pop();
+    const commits: NativeWorkspaceReview['commits'] = [];
+    for (let i = 0; i + 3 < records.length && commits.length < remaining; i += 4) {
+      const [id, seconds, author, subject] = records.slice(i, i + 4) as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      const timestamp = Number(seconds) * 1000;
+      if (!objectId.test(id) || !Number.isSafeInteger(timestamp) || Math.abs(timestamp) > 8.64e15)
+        throw Error('workspace_changes_history_unavailable');
+      commits.push({ id, author: author.slice(0, 240), subject: subject.slice(0, 512), timestamp });
+    }
+    const hasMore = records.length > remaining * 4;
+    return {
+      commits,
+      historyHasMore: hasMore && !log?.truncated && historyLimit < WORKSPACE_HISTORY_LIMIT,
+      historyTruncated:
+        !!log && (log.truncated || (hasMore && historyLimit >= WORKSPACE_HISTORY_LIMIT)),
+    };
   }
 
   private async readReview(
     lease: Lease,
     workspace: RepositoryStatus,
     { comparison, historyLimit }: NativeWorkspaceReviewRequest,
-  ): Promise<Pick<NativeWorkspaceChangePage, 'review' | 'entries' | 'truncated'>> {
+  ): Promise<
+    Pick<NativeWorkspaceChangePage, 'review'> &
+      Pick<RepositoryStatus, 'entries' | 'metadataTruncated'>
+  > {
     const root = lease.root!;
-    const [refs, log] = await Promise.all([
+    const [refs, history] = await Promise.all([
       this.git(
         lease,
         root,
@@ -1171,30 +1834,9 @@ export class NativeWorkspaceChanges {
         STATUS_BYTES,
         true,
       ),
-      lease.head
-        ? this.git(
-            lease,
-            root,
-            [
-              'log',
-              '--no-decorate',
-              '--no-notes',
-              '--no-show-signature',
-              '--no-color',
-              '--encoding=UTF-8',
-              `--max-count=${historyLimit + 1}`,
-              '-z',
-              '--format=%H%x00%ct%x00%an%x00%s',
-              lease.head,
-              '--',
-            ],
-            STATUS_BYTES,
-            true,
-          )
-        : undefined,
+      this.readCommitHistory(lease, historyLimit),
     ]);
-    if ((refs.code !== 0 && !refs.truncated) || (log && log.code !== 0 && !log.truncated))
-      throw Error('workspace_changes_history_unavailable');
+    if (refs.code !== 0 && !refs.truncated) throw Error('workspace_changes_history_unavailable');
     const refsByName = new Map<string, string>();
     let branchesTruncated = refs.truncated;
     const refLines = refs.text.split('\n');
@@ -1209,42 +1851,22 @@ export class NativeWorkspaceChanges {
         refsByName.set(ref, id);
       }
     }
-    const records = log ? log.text.split('\0') : [];
-    records.pop();
-    const commits: NativeWorkspaceReview['commits'] = [];
-    for (let i = 0; i + 3 < records.length && commits.length < historyLimit; i += 4) {
-      const [id, seconds, author, subject] = records.slice(i, i + 4) as [
-        string,
-        string,
-        string,
-        string,
-      ];
-      const timestamp = Number(seconds) * 1000;
-      if (!objectId.test(id) || !Number.isSafeInteger(timestamp) || Math.abs(timestamp) > 8.64e15)
-        throw Error('workspace_changes_history_unavailable');
-      commits.push({ id, author: author.slice(0, 240), subject: subject.slice(0, 512), timestamp });
-    }
-    const hasMore = records.length > historyLimit * 4;
     const review: NativeWorkspaceReview = {
       comparison,
       branches: [...refsByName.keys()].map((ref) => ({
         ref,
         name: ref.replace(/^refs\/(heads|remotes)\//, ''),
       })),
-      commits,
-      historyHasMore: hasMore && !log?.truncated && historyLimit < WORKSPACE_HISTORY_LIMIT,
-      historyTruncated:
-        !!log && (log.truncated || (hasMore && historyLimit >= WORKSPACE_HISTORY_LIMIT)),
+      ...history,
       branchesTruncated,
     };
     const failure = (error: NonNullable<NativeWorkspaceReview['error']>) => ({
       review: { ...review, error },
       entries: [],
-      truncated: false,
+      metadataTruncated: false,
     });
     if (comparison.kind === 'worktree')
-      return { review, entries: workspace.entries, truncated: workspace.truncated };
-    lease.entries.clear();
+      return { review, entries: workspace.entries, metadataTruncated: workspace.metadataTruncated };
     if (comparison.kind === 'branch') {
       const target = refsByName.get(comparison.ref);
       if (!target) return failure('branch_unavailable');
@@ -1255,7 +1877,8 @@ export class NativeWorkspaceChanges {
         return failure('comparison_unavailable');
       lease.comparison = { base: base.text.trim() };
     } else {
-      if (!commits.some(({ id }) => id === comparison.id)) return failure('commit_unavailable');
+      if (!review.commits.some(({ id }) => id === comparison.id))
+        return failure('commit_unavailable');
       const parents = await this.git(
         lease,
         root,
@@ -1283,16 +1906,14 @@ export class NativeWorkspaceChanges {
       workspace.entries.filter((entry) => entry.untracked).map((entry) => [entry.path, entry]),
     );
     const entries: NativeWorkspaceChange[] = [];
-    let truncated = diff.truncated || (comparison.kind === 'branch' && workspace.truncated);
+    const metadataTruncated =
+      diff.truncated || (comparison.kind === 'branch' && workspace.metadataTruncated);
     for (let i = 0; i < fields.length; ) {
       const status = fields[i++] ?? '';
       const renamed = /^[RC]/.test(status);
       const oldPath = renamed ? fields[i++] : undefined;
       const path = fields[i++];
-      if (entries.length >= 1000 || (!path && diff.truncated)) {
-        truncated = true;
-        break;
-      }
+      if (!path && diff.truncated) break;
       if (
         !/^[ACDMRTUXB]\d*$/.test(status) ||
         !path ||
@@ -1314,19 +1935,154 @@ export class NativeWorkspaceChanges {
     }
     if (comparison.kind === 'branch') {
       for (const entry of untracked.values()) {
-        if (entries.length >= 1000) {
-          truncated = true;
-          break;
-        }
         // The merge base may predate a staged deletion. In that case the current file is an addition.
         entries.push({ ...entry, indexStatus: '?', comparisonStatus: 'A' });
       }
     }
-    for (const entry of entries) lease.entries.set(entry.changeId, entry);
-    return { review, entries, truncated };
+    return { review, entries, metadataTruncated };
   }
 
-  private reviewDiff(lease: Lease, options: string[], paths: string[] = [], limit = STATUS_BYTES) {
+  private async readLineStats(
+    lease: RepositoryRead,
+    entries: readonly NativeWorkspaceChange[],
+    retained?: Map<string, FileLineCounts>,
+  ): Promise<LineStatistics | undefined> {
+    const { root, snapshot } = lease;
+    if (!root || !snapshot) return;
+    const temporaryFiles: string[] = [];
+    snapshot.active++;
+    try {
+      let measured = retained ? entries.filter(({ path }) => !retained.has(path)) : entries;
+      if (!lease.comparison?.commit) {
+        const verified: NativeWorkspaceChange[] = [];
+        // Reuse canonical parent checks only within this scan. Every file is still lstat'd.
+        const directoryChecks = new Map<string, Promise<boolean | undefined>>();
+        for (let index = 0; index < measured.length; index += LINE_STAT_PREFLIGHT_BATCH) {
+          this.check(lease);
+          const batch = measured.slice(index, index + LINE_STAT_PREFLIGHT_BATCH);
+          const files = await Promise.all(
+            batch.map(async (entry) => {
+              if (/U|^AA$|^DD$/.test(entry.indexStatus + entry.worktreeStatus)) return;
+              const file = await workspaceFile(root, entry.path, directoryChecks);
+              if (file.kind === 'unsupported' || (entry.untracked && file.kind === 'missing'))
+                return;
+              if (
+                entry.oldPath &&
+                (await workspaceFile(root, entry.oldPath, directoryChecks)).kind === 'unsupported'
+              )
+                return;
+              return entry;
+            }),
+          );
+          for (const file of files) if (file) verified.push(file);
+        }
+        measured = verified;
+      }
+      const summarize = (stats: Awaited<ReturnType<typeof collectLineStats>>) => {
+        if (!stats) return;
+        const raw = retained ? new Map([...retained, ...stats]) : stats;
+        const lineCounts = new Map<string, NativeWorkspaceLineCounts>();
+        let added = 0;
+        let removed = 0;
+        for (const [path, counts] of raw) {
+          added += counts.added;
+          removed += counts.removed;
+          if (!counts.binary)
+            lineCounts.set(path, { added: counts.added, removed: counts.removed });
+        }
+        return {
+          raw,
+          lineCounts,
+          lineTotals:
+            raw.size === entries.length &&
+            Number.isSafeInteger(added) &&
+            Number.isSafeInteger(removed)
+              ? { added, removed }
+              : undefined,
+        };
+      };
+      if (!measured.length) return summarize(new Map());
+      if (lease.comparison?.commit) {
+        return summarize(
+          await collectLineStats(measured, (options, paths) =>
+            this.reviewDiff(lease, options, paths),
+          ),
+        );
+      }
+      const untracked = measured.filter(({ untracked }) => untracked).map(({ path }) => path);
+      const observation: RepositoryRead = { ...lease };
+      if (untracked.length) {
+        // Mark new paths in a disposable index so Git compares their actual content along
+        // with tracked changes. Route any object writes to the private directory as well.
+        if (/[\r\n]/.test(snapshot.objects)) return;
+        await mkdir(join(snapshot.path, 'objects', 'info'), { recursive: true });
+        await writeFile(
+          join(snapshot.path, 'objects', 'info', 'alternates'),
+          `${snapshot.objects}\n`,
+        );
+        observation.privateObjects = true;
+        const statsId = randomUUID();
+        observation.index = join(snapshot.path, `line-stats-index-${statsId}`);
+        temporaryFiles.push(observation.index);
+        try {
+          await copyFile(join(snapshot.path, 'index'), observation.index);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+        const pathspec = join(snapshot.path, `line-stats-paths-${statsId}`);
+        temporaryFiles.push(pathspec);
+        await writeFile(pathspec, `${untracked.join('\0')}\0`);
+        const marked = await this.git(observation, root, [
+          'add',
+          '--intent-to-add',
+          `--pathspec-from-file=${pathspec}`,
+          '--pathspec-file-nul',
+        ]);
+        if (marked.code !== 0 || marked.truncated) return;
+      }
+      let base = lease.comparison?.base ?? lease.head;
+      if (!base) {
+        const empty = await this.git(
+          observation,
+          root,
+          ['hash-object', '-t', 'tree', '--stdin'],
+          128,
+        );
+        if (empty.code !== 0 || empty.truncated || !objectId.test(empty.text.trim())) return;
+        base = empty.text.trim();
+      }
+      const baseline = base;
+      return summarize(
+        await collectLineStats(measured, (options, paths) =>
+          this.git(observation, root, [
+            'diff',
+            '--no-ext-diff',
+            '--no-textconv',
+            '--no-color',
+            '--ignore-submodules=all',
+            ...options,
+            baseline,
+            '--',
+            ...paths,
+          ]),
+        ),
+      );
+    } catch {
+      this.check(lease);
+      return undefined;
+    } finally {
+      await Promise.all(temporaryFiles.map((path) => rm(path, { force: true }).catch(() => {})));
+      snapshot.active--;
+      if (snapshot.retired) retireSnapshot(snapshot);
+    }
+  }
+
+  private reviewDiff(
+    lease: RepositoryRead,
+    options: string[],
+    paths: string[] = [],
+    limit = STATUS_BYTES,
+  ) {
     const { base, commit } = lease.comparison!;
     return this.git(
       lease,
@@ -1346,8 +2102,18 @@ export class NativeWorkspaceChanges {
       limit,
     );
   }
-  async detail(readId: string, changeId: string): Promise<NativeWorkspaceChangeDetail> {
-    const source = this.lease?.value;
+  async detail(
+    readId: string,
+    changeId: string,
+    observationId?: string,
+  ): Promise<NativeWorkspaceChangeDetail> {
+    const observation = this.lease;
+    if (
+      (observationId !== undefined || observation?.value.reusedFileIds) &&
+      observation?.readId !== observationId
+    )
+      throw Error('workspace_changes_stale');
+    const source = observation?.value;
     if (!source?.entries.has(changeId)) throw Error('workspace_changes_stale');
     this.check(source);
     // The panel displays one file at a time; switching aborts the former read, not the list.
@@ -1446,23 +2212,10 @@ export class NativeWorkspaceChanges {
     // Check both rename paths and every existing parent before Git reads worktree content.
     const paths = entry.oldPath ? [entry.path, entry.oldPath] : [entry.path];
     for (const name of paths) {
-      const target = join(lease.root, name);
-      for (let parent = dirname(target); inside(lease.root, parent); parent = dirname(parent)) {
-        try {
-          if ((await realpath(parent)) !== parent) return omit('unsupported');
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        }
-        if (parent === lease.root) break;
-      }
-      try {
-        const stat = await lstat(target);
-        if (!stat.isFile()) return omit('unsupported');
-        if (stat.size > FILE_BYTES) return omit('too_large');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        if (name === entry.path) exists = false;
-      }
+      const file = await workspaceFile(lease.root, name);
+      if (file.kind === 'unsupported') return omit('unsupported');
+      if (file.kind === 'file' && file.size > FILE_BYTES) return omit('too_large');
+      if (file.kind === 'missing' && name === entry.path) exists = false;
       if (baseline) {
         const size = await this.git(
           lease,

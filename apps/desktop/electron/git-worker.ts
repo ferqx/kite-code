@@ -1,0 +1,116 @@
+import { parentPort, workerData } from 'node:worker_threads';
+import type { NativeWorkspaceChangeScope } from '../src/workspace-changes-bridge';
+import { githubFileUrl, queryBranch, switchBranch } from './git';
+import type {
+  ExecutionRoot,
+  GitWorkerInput,
+  GitWorkerOutput,
+  GitWorkspace,
+} from './git-thread-protocol';
+import { NativeProcessOwner } from './native-processes';
+import { NativeWorkspaceChanges } from './workspace-changes';
+
+const port = parentPort;
+if (!port) throw Error('native_git_worker_requires_parent');
+const send = (message: GitWorkerOutput) => port.postMessage(message);
+const processes = new NativeProcessOwner();
+let scope: NativeWorkspaceChangeScope | undefined;
+let workspaces = new Map<string, GitWorkspace>();
+let nextRootId = 0;
+let stopping = false;
+const rootReads = new Map<number, ReturnType<typeof Promise.withResolvers<ExecutionRoot>>>();
+const publishOverview = () =>
+  send({ kind: 'overview', scope, overview: changes.selectedOverview() });
+const changes = new NativeWorkspaceChanges(
+  () => scope,
+  (id) => workspaces.get(id),
+  workerData.protectedRoots,
+  processes,
+  (event) => send({ kind: 'event', event }),
+  {},
+  async (scope, signal) => {
+    signal.throwIfAborted();
+    const id = ++nextRootId;
+    const result = Promise.withResolvers<ExecutionRoot>();
+    rootReads.set(id, result);
+    const cancel = () => {
+      send({ kind: 'cancelExecutionRoot', id });
+      result.reject(Error('workspace_changes_stale'));
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    send({ kind: 'executionRoot', id, scope });
+    try {
+      return await result.promise;
+    } finally {
+      rootReads.delete(id);
+      signal.removeEventListener('abort', cancel);
+    }
+  },
+  publishOverview,
+);
+
+async function run({ command, scope: current }: Extract<GitWorkerInput, { kind: 'command' }>) {
+  if (stopping) throw Error('native_git_worker_closed');
+  scope = current;
+  switch (command.method) {
+    case 'projects':
+      workspaces = new Map(command.workspaces.map((workspace) => [workspace.id, workspace]));
+      changes.initializeProjects(command.warm ? command.workspaces : []);
+      return;
+    case 'selection.release':
+      changes.releaseSelection(command.keepWatch);
+      return;
+    case 'selection.invalidate':
+      changes.invalidateExecutionRoot();
+      publishOverview();
+      return;
+    case 'selection.prepare':
+      await changes.prepareSelectedBranch();
+      publishOverview();
+      return;
+    case 'selection.observe':
+      publishOverview();
+      return;
+    case 'workspaceChanges.list':
+      return changes.list(command, true);
+    case 'workspaceChanges.detail':
+      return changes.detail(command.readId, command.changeId, command.listReadId);
+    case 'workspaceChanges.lineStats':
+      return changes.lineStats(command.readId);
+    case 'workspaceChanges.close':
+      changes.close(command.readId);
+      return;
+    case 'branch.query':
+      return queryBranch(command.path, processes);
+    case 'branch.switch':
+      return switchBranch(command.path, command.target, command.expected, processes);
+    case 'github.url':
+      return githubFileUrl(command.path, processes);
+    case 'shutdown':
+      stopping = true;
+      changes.releaseSelection();
+      changes.releaseProjects();
+      await processes.close();
+      return;
+  }
+}
+
+port.on('message', (message: GitWorkerInput) => {
+  if (message.kind === 'executionRoot') {
+    const pending = rootReads.get(message.id);
+    if (message.root) pending?.resolve(message.root);
+    else pending?.reject(Error(message.error ?? 'workspace_changes_unavailable'));
+    return;
+  }
+  const { id } = message;
+  void run(message).then(
+    (result) => {
+      if (id !== undefined) send({ kind: 'result', id, result });
+      if (message.command.method === 'shutdown') port.close();
+    },
+    (error: unknown) => {
+      if (id !== undefined)
+        send({ kind: 'result', id, error: error instanceof Error ? error.message : String(error) });
+    },
+  );
+});

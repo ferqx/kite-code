@@ -68,6 +68,8 @@ const SESSION_HEADER_LABEL_LIMIT = 10;
 export const NAVIGATION_MIN_WIDTH = 200;
 const NAVIGATION_MAX_WIDTH = 420;
 const SESSION_CONTENT_MIN_WIDTH = 360;
+const WIDE_DOCK_DEFAULT_FRACTION = 0.62;
+const CHANGES_DOCK_DEFAULT_MAX_WIDTH = 960;
 // The content Group's right resize handle has zero layout width (its seam is painted).
 const SESSION_DOCK_MIN_WIDTH = SESSION_CONTENT_MIN_WIDTH + RIGHT_SIDEBAR_MIN_WIDTH;
 const NAVIGATION_WIDTH_STORAGE_KEY = 'kite.client.navigationWidth';
@@ -278,6 +280,8 @@ export interface SessionPageProps {
   readingKey: string;
   /** Stable conversation identity for tab display; fresh reads keep their own readingKey. */
   tabsScopeKey?: string;
+  fileChangesPreview?: boolean;
+  trajectoryPreview?: boolean;
   /** Optional bounded retention; hosts still own fresh read and operation admission. */
   conversationCache?: ConversationCacheScope;
   messages: readonly Message[];
@@ -629,9 +633,17 @@ function SessionPageContent({
   const rightSidebarOpen =
     canShowDetails && (hostDetailsOpen || !!activeDock || rightSidebarFormOpen);
   const dockOpen = rightSidebarOpen && !!activeDock && !hostDetailsOpen;
-  const wideTool = dockOpen && hasOpenTool && !tabsDocked && !props.covered && !props.loading;
-  const dockLayout = useRef({ open: dockOpen, maxSize: detailsSizing.maxSize, wideTool });
-  dockLayout.current = { open: dockOpen, maxSize: detailsSizing.maxSize, wideTool };
+  const toolDockVisible =
+    dockOpen && hasOpenTool && !props.covered && (!props.loading || props.fileChangesPreview);
+  const wideTool = toolDockVisible && !tabsDocked;
+  const activeChanges = toolDockVisible && activeDock === 'changes';
+  const dockLayout = useRef({
+    open: dockOpen,
+    maxSize: detailsSizing.maxSize,
+    wideTool,
+    activeChanges,
+  });
+  dockLayout.current = { open: dockOpen, maxSize: detailsSizing.maxSize, wideTool, activeChanges };
   const restoreDockWidth = useCallback(() => {
     const preferred = dockWidth.current;
     const { open, maxSize } = dockLayout.current;
@@ -653,14 +665,27 @@ function SessionPageContent({
   }, [dockOpen, detailsSizing.maxSize, restoreDockWidth]);
   const prepareWideDock = useCallback((allowCollapsed = false) => {
     const panel = detailsPanel.current;
-    if (
-      dockWidth.current !== undefined ||
-      initialWideDockSized.current ||
-      !panel ||
-      (!allowCollapsed && panel.isCollapsed())
-    )
+    if (dockWidth.current !== undefined || !panel || (!allowCollapsed && panel.isCollapsed()))
       return false;
-    panel.resize('62%');
+    const { activeChanges, wideTool } = dockLayout.current;
+    if (activeChanges) {
+      const available = contentGroupElement.current?.getBoundingClientRect().width ?? 0;
+      if (available < SESSION_DOCK_MIN_WIDTH) return false;
+      const current = (panel.getSize().asPercentage * available) / 100;
+      // When the browser is already open, keep its allocation if it fits.
+      const preferred =
+        wideTool || current === 0 ? available * WIDE_DOCK_DEFAULT_FRACTION : current;
+      const width = Math.min(
+        preferred,
+        CHANGES_DOCK_DEFAULT_MAX_WIDTH,
+        available - SESSION_CONTENT_MIN_WIDTH,
+      );
+      if (Math.abs(current - width) > 0.5) panel.resize(`${width}px`);
+      if (wideTool) initialWideDockSized.current = true;
+      return true;
+    }
+    if (initialWideDockSized.current) return false;
+    panel.resize(`${WIDE_DOCK_DEFAULT_FRACTION * 100}%`);
     initialWideDockSized.current = true;
     return true;
   }, []);
@@ -721,7 +746,8 @@ function SessionPageContent({
         const openingWidth =
           open && panel === detailsPanel ? detailsOpeningWidth.current : undefined;
         if (open && panel === detailsPanel && openingWidth === undefined) {
-          if (restoreDockWidth() || (dockLayout.current.wideTool && prepareWideDock(true))) return;
+          const { wideTool, activeChanges } = dockLayout.current;
+          if (restoreDockWidth() || ((wideTool || activeChanges) && prepareWideDock(true))) return;
         }
         if (
           panel !== navigationPanel &&
@@ -826,10 +852,11 @@ function SessionPageContent({
       detailsPanelFrame.current = undefined;
       directDetails.current = true;
       if (open) {
-        if (!restoreDockWidth()) detailsPanel.current?.expand();
+        if (!restoreDockWidth() && !(dockLayout.current.activeChanges && prepareWideDock(true)))
+          detailsPanel.current?.expand();
       } else detailsPanel.current?.collapse();
     },
-    [restoreDockWidth],
+    [restoreDockWidth, prepareWideDock],
   );
   const changeTabsOpen = useCallback(
     (open: boolean, deferLayout = true) => {
@@ -1077,7 +1104,21 @@ function SessionPageContent({
     !hostDetailsOpen;
   const onWorkspaceChangesVisibilityChange = props.onWorkspaceChangesVisibilityChange;
   const workspaceChangesVisible = changesDocked && toolPanelVisible;
+  const showChangesPreview =
+    props.fileChangesPreview &&
+    changesDocked &&
+    canShowDetails &&
+    detailsCollapsed !== true &&
+    !props.covered &&
+    !hostDetailsOpen;
   const trajectoryVisible = trajectoryDocked && toolPanelVisible;
+  const showTrajectoryPreview =
+    props.trajectoryPreview &&
+    trajectoryDocked &&
+    canShowDetails &&
+    detailsCollapsed !== true &&
+    !props.covered &&
+    !hostDetailsOpen;
   // Keep the lone browser slot sized through close and width-based hiding.
   const dockPaneCount = Math.max(1, dockLayers.length);
   useLayoutEffect(() => {
@@ -1112,10 +1153,13 @@ function SessionPageContent({
     return () => onWorkspaceChangesVisibilityChange?.(false);
   }, [onWorkspaceChangesVisibilityChange, workspaceChangesVisible]);
   useLayoutEffect(() => {
-    if (!wideTool || dockWidth.current !== undefined || initialWideDockSized.current) return;
-    // Establish the default tool width when opening a dock without a browser.
+    if (
+      dockWidth.current !== undefined ||
+      (!activeChanges && (!wideTool || initialWideDockSized.current))
+    )
+      return;
     if (!prepareWideDock()) expandDetails();
-  }, [wideTool, prepareWideDock, expandDetails]);
+  }, [wideTool, activeChanges, prepareWideDock, expandDetails]);
   const handledTrajectoryRequest = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const request = props.trajectoryTabRequest;
@@ -2159,7 +2203,8 @@ function SessionPageContent({
                               id="session-trajectory-panel"
                               className="right-sidebar"
                               aria-label="执行轨迹面板"
-                              hidden={!trajectoryVisible}
+                              hidden={!trajectoryVisible && !showTrajectoryPreview}
+                              inert={props.trajectoryPreview || undefined}
                             >
                               {props.renderTrajectory?.({
                                 visible: trajectoryVisible,
@@ -2171,7 +2216,7 @@ function SessionPageContent({
                                 ),
                               })}
                             </aside>
-                          ) : toolPanelVisible ? (
+                          ) : toolPanelVisible || showChangesPreview ? (
                             <aside
                               id="session-changes-panel"
                               className="right-sidebar"

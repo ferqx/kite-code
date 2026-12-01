@@ -34,6 +34,11 @@ export interface NativeTrajectoryProps {
   storeId: string;
   sessionId: string;
   selection?: number;
+  preview?: boolean;
+  projectionCache?: {
+    get(key: string): TrajectoryProjection | undefined;
+    set(key: string, projection: TrajectoryProjection): void;
+  };
   stateCache: {
     get(key: string): TrajectoryViewState | undefined;
     set(key: string, state: TrajectoryViewState): void;
@@ -62,6 +67,7 @@ export function NativeTrajectory(props: NativeTrajectoryProps) {
     props.storeId,
     props.sessionId,
     props.selection ?? null,
+    !!props.preview,
   ]);
   return <TrajectoryOwner key={ownerKey} {...props} />;
 }
@@ -73,15 +79,20 @@ function TrajectoryOwner({
   storeId,
   sessionId,
   stateCache,
+  projectionCache,
+  preview = false,
 }: NativeTrajectoryProps) {
   const cacheKey = JSON.stringify([storeId, sessionId]);
+  const projectionKey = JSON.stringify([generation, storeId, sessionId]);
   const [view, setView] = useState<TrajectoryViewState>(() =>
     structuredClone(
       stateCache.get(cacheKey) ?? { ...initialTrajectoryViewState(), mode: 'history' },
     ),
   );
   const viewRef = useRef(view);
-  const [projection, setProjection] = useState<TrajectoryProjection | null>(null);
+  const [projection, setProjection] = useState<TrajectoryProjection | null>(
+    () => projectionCache?.get(projectionKey) ?? null,
+  );
   const [loading, setLoading] = useState(true),
     [failure, setFailure] = useState('');
   const [playing, setPlaying] = useState(false),
@@ -166,7 +177,7 @@ function TrajectoryOwner({
     snapshot: view.descriptor,
     cursor: view.cursor,
     targets: childTargets,
-    enabled: visible && !!projection && connectionLive.current,
+    enabled: visible && !!projection && !!loaded.current && connectionLive.current,
   });
   // Retain already-read metadata through disconnection; it never grants a material read.
   const relatedCache = useRef<{
@@ -207,7 +218,8 @@ function TrajectoryOwner({
     [related.scopes, childTargets, relatedKey],
   );
   const materialOwner = useTrajectoryMaterials({
-    source: visible && projection && connectionLive.current ? evidenceSource : null,
+    source:
+      visible && projection && loaded.current && connectionLive.current ? evidenceSource : null,
     snapshot: view.descriptor,
     cursor: view.cursor,
     ownerKey: JSON.stringify([generation, storeId, sessionId]),
@@ -242,6 +254,7 @@ function TrajectoryOwner({
       );
       if (!alive.current || current !== viewEpoch.current || abort.signal.aborted) return;
       setProjection(result.projection);
+      projectionCache?.set(projectionKey, result.projection);
       const latest = viewRef.current;
       save({
         ...latest,
@@ -476,6 +489,7 @@ function TrajectoryOwner({
   // The local watcher is installed before open; the extra wake after loading closes the open/subscribe race.
   // biome-ignore lint/correctness/useExhaustiveDependencies: This keyed owner fixes bridge/source/generation for its complete lifetime.
   useEffect(() => {
+    if (preview) return;
     alive.current = true;
     const unwatch = bridge.watch((event) => {
       if (event.kind === 'lifecycle' && event.phase === 'quitting') {
@@ -546,9 +560,10 @@ function TrajectoryOwner({
   return (
     <TrajectoryPanel
       closeButton={closeButton}
-      visible={visible}
+      visible={visible || preview}
       state={view}
       onStateChange={(update) => {
+        if (preview) return;
         const current = viewRef.current;
         const merged = mergeTrajectoryPresentation(current, view, update);
         if (merged === current) return;

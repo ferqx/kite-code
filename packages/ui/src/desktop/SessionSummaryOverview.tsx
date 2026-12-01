@@ -14,8 +14,6 @@ const tokenGroups = [
   ['systemPrompt', '系统提示词'],
   ['skills', '技能'],
   ['messages', '会话消息'],
-  ['projectFiles', '项目指令文件'],
-  ['other', '其他上下文'],
 ] as const;
 
 function ContextItems({
@@ -59,19 +57,27 @@ export function SessionSummaryOverview({
   contextPending,
   changes,
   changesError,
+  changesPending,
   onOpenChanges,
 }: {
   environment?: { location?: string; project?: string; path?: string; branch?: string };
   context?: ContextUsage;
   contextPending?: boolean;
-  changes?: { repository: boolean; count?: number; truncated: boolean };
+  changes?: {
+    repository: boolean;
+    count?: number;
+    truncated: boolean;
+    lineTotals?: { added: number; removed: number };
+  };
   changesError?: boolean;
+  changesPending?: boolean;
   onOpenChanges?: () => void;
 }) {
   const ChangeRow = onOpenChanges ? 'button' : 'div';
   const usage = describeContextUsage(context);
   const { capacity, meterValue } = usage;
   const breakdown = context?.breakdown;
+  const lineTotals = changes?.count !== 0 && !changesError ? changes?.lineTotals : undefined;
   return (
     <div className="session-summary-overview">
       {environment && (
@@ -131,7 +137,11 @@ export function SessionSummaryOverview({
         </div>
         <dl className="summary-context-tokens">
           {tokenGroups.map(([key, label]) => {
-            const tokens = breakdown?.[key];
+            const tokens =
+              breakdown &&
+              (key === 'systemPrompt'
+                ? breakdown.systemPrompt + breakdown.projectFiles
+                : breakdown[key]);
             const percentage =
               tokens === undefined || capacity === undefined
                 ? undefined
@@ -158,25 +168,41 @@ export function SessionSummaryOverview({
           })}
         </dl>
       </section>
-      {changes?.repository && changes.count !== undefined && (
-        <section className="summary-overview-section">
-          <h3>变更</h3>
-          <ChangeRow
-            className="summary-change-row"
-            type={onOpenChanges ? 'button' : undefined}
-            onClick={onOpenChanges}
-          >
-            <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
-            <span className={changes.count ? undefined : 'summary-secondary'}>
-              {changesError
-                ? '变更待核实'
-                : changes.count > 0
-                  ? `${changes.count}${changes.truncated ? '+' : ''} 个变更文件`
-                  : '暂无变更'}
-            </span>
-          </ChangeRow>
-        </section>
-      )}
+      {changes?.repository &&
+        (changes.count !== undefined || changes.truncated || changesPending || changesError) && (
+          <section className="summary-overview-section" aria-busy={changesPending || undefined}>
+            <h3>变更</h3>
+            <ChangeRow
+              className="summary-change-row"
+              type={onOpenChanges ? 'button' : undefined}
+              onClick={onOpenChanges}
+            >
+              <HugeiconsIcon icon={FileDiffIcon} aria-hidden="true" />
+              <span className={changes.count ? undefined : 'summary-secondary'}>
+                {changesError
+                  ? '变更待核实'
+                  : changes.count === undefined
+                    ? '— 个变更文件'
+                    : changes.count > 0
+                      ? `${changes.count} 个变更文件`
+                      : '暂无变更'}
+              </span>
+              {lineTotals && (
+                <span className="summary-change-line-counts">
+                  <span className="sr-only">
+                    新增 {lineTotals.added} 行，删除 {lineTotals.removed} 行
+                  </span>
+                  <span aria-hidden="true" data-delta="added">
+                    +{lineTotals.added}
+                  </span>
+                  <span aria-hidden="true" data-delta="removed">
+                    −{lineTotals.removed}
+                  </span>
+                </span>
+              )}
+            </ChangeRow>
+          </section>
+        )}
     </div>
   );
 }

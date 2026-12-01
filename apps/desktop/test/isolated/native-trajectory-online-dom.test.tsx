@@ -2,6 +2,7 @@ import { afterAll, expect, mock, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   type TrajectoryEvent,
+  type TrajectoryProjection,
   type TrajectorySnapshot,
   trajectoryIdentityPayload,
 } from '@kite-ai/trajectory';
@@ -230,6 +231,7 @@ async function harness() {
   const cache = new Map<string, TrajectoryViewState>([
     [JSON.stringify(['store', 'session']), structuredClone(state) as TrajectoryViewState],
   ]);
+  const projections = new Map<string, TrajectoryProjection>();
   const calls: NativeRequest[] = [],
     closes: { generation: number; readId: string }[] = [];
   const opens: { generation: number; readId: string; release(): void }[] = [];
@@ -333,17 +335,19 @@ async function harness() {
       throw Error('unexpected_fixture_request');
     },
   };
-  const render = async (visible = true) => {
+  const render = async (visible = true, preview = false) => {
     await act(async () =>
       root.render(
         <NativeTrajectory
           visible={visible}
+          preview={preview}
           bridge={bridge}
           generation={generation}
           storeId="store"
           sessionId="session"
           selection={selection}
           stateCache={cache}
+          projectionCache={projections}
         />,
       ),
     );
@@ -355,6 +359,7 @@ async function harness() {
     opens,
     closes,
     cache,
+    projections,
     render,
     sourceReads,
     state: () => cache.get(JSON.stringify(['store', 'session']))!,
@@ -489,6 +494,20 @@ test('online fixed as-of retains filtered-out selection and original ref while g
           call.method === 'trajectory.evidence.open' && call.request.evidenceId === 'FUTURE_REF',
       ),
     ).toBe(false);
+  });
+});
+
+test('returning to a session can present its cached trajectory before enabling online reads', async () => {
+  await fixture(async (h) => {
+    await h.render();
+    await until(() => h.projections.size === 1);
+    await h.unmount();
+    const calls = h.calls.length;
+    await h.render(false, true);
+    expect(h.host.querySelector('.trajectory-panel')?.hasAttribute('hidden')).toBe(false);
+    expect(h.calls).toHaveLength(calls);
+    await h.unmount();
+    expect(h.calls).toHaveLength(calls);
   });
 });
 

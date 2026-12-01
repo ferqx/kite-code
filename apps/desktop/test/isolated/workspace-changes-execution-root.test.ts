@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
-import { execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import type { watch } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,14 +9,20 @@ import { pathToFileURL } from 'node:url';
 import type { Workspace } from '@kite-ai/client';
 import { NativeProcessOwner } from '../../electron/native-processes';
 import { NativeWorkspaceChanges } from '../../electron/workspace-changes';
-import type { NativeWorkspaceChangeEvent } from '../../src/workspace-changes-bridge';
+import type {
+  NativeWorkspaceChangeEvent,
+  NativeWorkspaceReviewRequest,
+} from '../../src/workspace-changes-bridge';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture() {
+async function fixture(
+  onGit?: (cwd: string, args: readonly string[], child: ChildProcess) => void,
+  watchOptions: ConstructorParameters<typeof NativeWorkspaceChanges>[5] = {},
+) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-current-root-')));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   const source = join(root, 'source'),
@@ -43,7 +51,9 @@ async function fixture() {
   let hasSelection = true;
   const processes = new NativeProcessOwner((command, args, options) => {
     if (args.includes('--porcelain=v1')) statusReads++;
-    return spawn(command, [...args], options);
+    const child = spawn(command, [...args], options);
+    onGit?.(String(options.cwd), args, child);
+    return child;
   });
   cleanup.push(() => processes.close());
   const events: NativeWorkspaceChangeEvent[] = [];
@@ -53,7 +63,7 @@ async function fixture() {
     [],
     processes,
     (event) => events.push(event),
-    {},
+    watchOptions,
     async (requested, signal) => {
       expect(requested).toMatchObject(scope);
       return read(signal);
@@ -69,12 +79,14 @@ async function fixture() {
     scope,
     source,
     target,
+    head: () => git('rev-parse', 'HEAD').toString().trim(),
     current: () => selected,
     statusReads: () => statusReads,
     showSelection(value: boolean) {
       hasSelection = value;
     },
-    list: (readId = 'list') => owner.list({ generation: 1, viewSelection: 1, readId }),
+    list: (readId = 'list', review?: NativeWorkspaceReviewRequest) =>
+      owner.list({ generation: 1, viewSelection: 1, readId, review }),
     select(path: string, revision: string, notify = true) {
       selected = { rootUri: pathToFileURL(path).href, revision };
       if (notify) owner.invalidateExecutionRoot();
@@ -91,6 +103,138 @@ async function until(check: () => boolean) {
   expect(check()).toBe(true);
 }
 
+test('an unchanged reopen reuses the page and one changed file is the only line-count input', async () => {
+  const listeners = new Map<string, Set<(event: string, name: string) => void>>();
+  const fakeWatch = ((
+    path: string,
+    _options: unknown,
+    listen: (event: string, name: string) => void,
+  ) => {
+    const active = listeners.get(path) ?? new Set<typeof listen>();
+    active.add(listen);
+    listeners.set(path, active);
+    return Object.assign(new EventEmitter(), { close: () => active.delete(listen) });
+  }) as unknown as typeof watch;
+  const commands: string[][] = [];
+  const f = await fixture((_cwd, args) => commands.push([...args]), {
+    watch: fakeWatch,
+    recursive: true,
+    debounceMs: 30000,
+    maxWaitMs: 30000,
+  });
+  await writeFile(join(f.source, 'untouched.txt'), 'kept\n');
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri: pathToFileURL(f.source).href }]);
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 2);
+  const first = await f.list('first');
+  expect(first.lineTotals).toEqual({ added: 2, removed: 1 });
+  f.owner.close('first');
+  const before = commands.length;
+  const reopened = await f.owner.list({
+    generation: 1,
+    viewSelection: 1,
+    readId: 'reopened',
+    knownReadId: 'first',
+  });
+  expect(reopened).toMatchObject({
+    observationBinding: true,
+    reusedReadId: 'first',
+    entries: [],
+    lineTotals: { added: 2, removed: 1 },
+  });
+  expect(commands).toHaveLength(before);
+  await expect(f.owner.detail('late', first.entries[0]!.changeId, 'first')).rejects.toThrow(
+    'stale',
+  );
+  await expect(f.owner.detail('missing-origin', first.entries[0]!.changeId)).rejects.toThrow(
+    'stale',
+  );
+  f.owner.close('reopened');
+
+  await writeFile(join(f.source, 'same.txt'), 'one\ntwo\nthree\n');
+  for (const listen of listeners.get(f.source) ?? []) listen('change', 'same.txt');
+  const changed = await f.list('changed');
+  expect(changed.lineTotals).toEqual({ added: 4, removed: 1 });
+  expect(changed.entries.find(({ path }) => path === 'untouched.txt')?.lineCounts).toEqual({
+    added: 1,
+    removed: 0,
+  });
+  expect(
+    commands
+      .slice(before)
+      .filter((args) => args.includes('--numstat'))
+      .map((args) => args.slice(args.indexOf('--') + 1)),
+  ).toEqual([['same.txt']]);
+}, 45_000);
+
+test('switching between sessions in the same watched directory reuses its verified summary', async () => {
+  let gitStarts = 0;
+  const f = await fixture(() => gitStarts++);
+  const rootUri = pathToFileURL(f.source).href;
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri }]);
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 1);
+  await new Promise((resolve) => setTimeout(resolve, 1050));
+  const before = gitStarts;
+
+  f.owner.releaseSelection(true);
+  f.scope.sessionId = 'other-session';
+  f.scope.viewSelection++;
+  await f.owner.prepareSelectedBranch();
+  expect(f.owner.selectedOverview()).toMatchObject({
+    executionRootUri: rootUri,
+    lineTotals: { added: 1, removed: 1 },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(gitStarts).toBe(before);
+}, 45_000);
+
+test('switching sessions aborts old Git totals and rechecks only the verified target directory', async () => {
+  const started = Promise.withResolvers<string>();
+  const killed: string[] = [];
+  const readsDuringSwitch: string[] = [];
+  let switching = false;
+  const f = await fixture((cwd, args, child) => {
+    if (switching) readsDuringSwitch.push(cwd);
+    if (!args.includes('--numstat')) return;
+    const kill = child.kill.bind(child);
+    child.kill = (signal) => {
+      killed.push(cwd);
+      return kill(signal);
+    };
+    started.resolve(cwd);
+  });
+  await writeFile(join(f.target, 'same.txt'), 'target one\ntarget two\ntarget three\n');
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri: pathToFileURL(f.source).href }]);
+  await f.owner.prepareSelectedBranch();
+  expect(await started.promise).toBe(f.source);
+
+  switching = true;
+  f.owner.releaseSelection();
+  f.scope.sessionId = 'target-session';
+  f.scope.viewSelection++;
+  f.select(f.target, '1', false);
+  expect(f.owner.selectedOverview()).toBeUndefined();
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 3);
+  expect(killed).toEqual([f.source]);
+  expect(new Set(readsDuringSwitch)).toEqual(new Set([f.target]));
+  expect(f.owner.selectedOverview()).toMatchObject({
+    executionRootUri: pathToFileURL(f.target).href,
+    executionRootRevision: '1',
+    lineTotals: { added: 3, removed: 1 },
+  });
+
+  switching = false;
+  f.owner.releaseSelection();
+  f.scope.sessionId = 'session';
+  f.scope.viewSelection++;
+  f.select(f.source, '0', false);
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 1);
+  expect(f.owner.selectedOverview()).toMatchObject({
+    executionRootUri: pathToFileURL(f.source).href,
+    executionRootRevision: '0',
+    lineTotals: { added: 1, removed: 1 },
+  });
+}, 45_000);
+
 test('project initialization reads Git before a session exists and shares status across sessions', async () => {
   const f = await fixture();
   const rootUri = pathToFileURL(f.source).href;
@@ -101,7 +245,11 @@ test('project initialization reads Git before a session exists and shares status
 
   f.showSelection(true);
   await until(() => f.owner.selectedOverview()?.count === 1);
-  expect(f.owner.selectedOverview()).toMatchObject({ repository: true, executionRootUri: rootUri });
+  expect(f.owner.selectedOverview()).toMatchObject({
+    repository: true,
+    executionRootUri: rootUri,
+    lineTotals: { added: 1, removed: 1 },
+  });
   f.scope.sessionId = 'another-session';
   f.scope.viewSelection++;
   await until(() => f.owner.selectedOverview()?.count === 1);
@@ -109,17 +257,40 @@ test('project initialization reads Git before a session exists and shares status
 
   await writeFile(join(f.source, 'second-source.txt'), 'source\n');
   await until(() => f.owner.selectedOverview()?.count === 2);
-  await writeFile(join(f.target, 'only-in-linked.txt'), 'linked\n');
+  expect(f.owner.selectedOverview()?.lineTotals).toEqual({ added: 2, removed: 1 });
+  await writeFile(join(f.target, 'only-in-linked.txt'), 'linked\nsecond linked line\n');
   f.select(f.target, '1');
   expect(f.owner.selectedOverview()).toBeUndefined();
   await until(() => {
     const status = f.owner.selectedOverview();
     return status?.executionRootUri === pathToFileURL(f.target).href && status.count === 2;
   });
-  expect(f.owner.selectedOverview()).toMatchObject({ repository: true, count: 2, detached: true });
+  expect(f.owner.selectedOverview()).toMatchObject({
+    repository: true,
+    count: 2,
+    detached: true,
+    lineTotals: { added: 3, removed: 1 },
+  });
   expect(f.statusReads()).toBeGreaterThanOrEqual(3);
   f.owner.releaseProjects();
   expect(f.owner.selectedOverview()).toBeUndefined();
+}, 30000);
+
+test('a deferred worktree refresh preserves the last verified project totals', async () => {
+  const f = await fixture();
+  await Promise.all(
+    Array.from({ length: 100 }, (_, index) => writeFile(join(f.source, `new-${index}`), 'new\n')),
+  );
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri: f.current().rootUri }]);
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 101);
+  await writeFile(join(f.source, 'same.txt'), 'edited\nsecond line\n');
+
+  const page = await f.owner.list({ generation: 1, viewSelection: 1, readId: 'deferred' }, true);
+  expect(page.lineStatsPending).toBe(true);
+  expect(f.owner.selectedOverview()?.lineTotals).toEqual({ added: 101, removed: 1 });
+  const stats = await f.owner.lineStats(page.readId);
+  expect(stats.lineTotals).toEqual({ added: 102, removed: 1 });
+  expect(f.owner.selectedOverview()?.lineTotals).toEqual(stats.lineTotals);
 }, 30000);
 
 test('Git branch publishes before status and a visible list supplies the project count', async () => {
@@ -138,8 +309,21 @@ test('Git branch publishes before status and a visible list supplies the project
   await until(() => f.events.some((event) => event.readId === 'visible' && !event.reset));
   const refreshed = await f.list('visible-refresh');
   expect(refreshed.entries).toHaveLength(2);
-  expect(f.owner.selectedOverview()).toMatchObject({ count: 2, executionRootRevision: '0' });
+  expect(f.owner.selectedOverview()).toMatchObject({
+    count: 2,
+    executionRootRevision: '0',
+    lineTotals: { added: 2, removed: 1 },
+  });
   expect(f.statusReads()).toBe(reads + 1);
+  const commit = await f.list('visible-commit', {
+    comparison: { kind: 'commit', id: f.head() },
+    historyLimit: 100,
+  });
+  expect(commit.lineTotals).toEqual({ added: 1, removed: 0 });
+  expect(f.owner.selectedOverview()).toMatchObject({
+    count: 2,
+    lineTotals: { added: 2, removed: 1 },
+  });
 }, 30000);
 
 test('session use and exit read the selected worktree while workspace membership stays fixed', async () => {

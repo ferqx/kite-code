@@ -154,6 +154,7 @@ async function buildNativeApp(
   const runtimeAssets = assets.kind === 'candidate' ? { kind: assets.kind } : assets;
   for (const entry of [
     'main',
+    'git-worker',
     'preload',
     'global-dialog-preload',
     'image-gallery-preload',

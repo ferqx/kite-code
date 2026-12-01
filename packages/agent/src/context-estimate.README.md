@@ -18,13 +18,19 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 轨迹中的压缩对比另由可信算法在原冻结输入／真实摘要验证时提供并在发布事务封存，详见[压缩 owner](storage/sqlite/context/compression.README.md)。`triggerBasis:'reported_baseline'` 是原基线与新增估算之和；`accounting.basis:'local-context-estimate-v1'` 的前后值使用相同本地算法，after 包括替换后完整固定来源／工具／保留输入及摘要。它们均不与压缩 Model 的 usage 混用，也不调用当前 `readContextEstimate` 回补历史缺值。
 
-公开查询为 `GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...`，主体来自宿主，闭合 query 不接受文件路径或回调。响应保留原请求、模型、selection、upper 和 cursor，分别提供测量／新增／总预测及累计覆盖情况。可选 `includeBreakdown=true` 对同一重建请求按封存工具来源、来源标识和消息角色计算本地分项。该分项与 Provider 报告基线独立，包含 MCP 工具、系统工具、系统提示词、技能、项目指令文件、会话消息和其他来源。只返回数值及有界的已记录名称，不返回来源正文，不重建当前配置。Client 核目标与计数关系；错误或不同 scope 不发布结果。UI 动态预测随观察更新，不同模型的下一次选择不能继承原比例。没有新增 SQL migration，也未替换原实际输入 API。
+公开查询为 `GET /v1/sessions/{id}/context/estimate?storeId=...&executionId=...`，主体来自宿主，闭合 query 不接受文件路径或回调。响应保留原请求、模型、selection、upper 和 cursor，分别提供测量／新增／总预测及累计覆盖情况。可选 `includeBreakdown=true` 对同一重建请求按封存工具来源、来源标识和消息角色计算本地分项。该分项与 Provider 报告基线独立，包含 MCP 工具、系统工具、系统提示词、技能、项目指令文件和会话消息。原 `other` 字段保留用于 API 兼容，新估算返回 `0`。只返回数值及有界的已记录名称，不返回来源正文，不重建当前配置。Client 核目标与计数关系；错误或不同 scope 不发布结果。UI 动态预测随观察更新，不同模型的下一次选择不能继承原比例。没有新增 SQL migration，也未替换原实际输入 API。
+
+技能分项计入封存来源中的目录、正文和参考资料，以及选定历史中实际携带技能正文或参考资料的工具结果。`readContextEstimate` 复用历史重建时读取的执行记录，核对原 `builtin.skills` 绑定、成功派发、消息关联和正文一致性。结果保存后即可归类，正文移入封存来源后按实际呈现位置计入。重复读取回执、正文移入来源后的简短通知和失败结果仍按会话消息计入。该归类共用同一份重建请求与 token 计数，总量仍沿原预测口径。
+
+工具声明以原封存注册的扩展归属分类。未重命名的历史请求按定义 ID 和版本核实。完整的公开声明按封存顺序对应。公开声明省略隐藏定义时，只有相同封存版本的候选都属于 MCP 才计入 MCP 工具。其余声明计入系统工具。MCP 展开项使用封存请求中的可调用名称。捕获来源中的计划、运行状态等材料计入系统提示词，项目指令和技能保留各自的来源归类。API 分项合计等于同一请求的本地文本估算，包含消息与声明的固定开销。桌面将项目指令与系统提示词的估算合并展示，顶部占用仍可采用已报告输入基线。图片内容没有通用视觉 token 估值。
 
 ## 验证
 
 [通用工具结果冷读](../test/isolated/context/result-presentation-estimate.test.ts)覆盖任意Run／step工具无注册器冷读、当前格式器变化不重解释原正文、原结果正文／终态／来源冲突拒绝，以及metadata字段不变和冷读前后计数相等；[子Loop](../../../apps/service/test/isolated/child-configuration.test.ts)核每步使用子会话实际工具与预算，完成后只读估算不增加Provider调用。
 
 [纯投影与累计反例](../test/context/context-projection.test.ts)核插入、来源／历史／工具／模型失效、零、缺失和溢出；[真实 Core、SQLite、HTTP 与冷只读](../../../apps/service/test/isolated/context-token-estimate.test.ts)核实测改变压缩决策、零防止旧全量估算误触发、未知模型、缺失统计、三种数值及 205 次真实本地模型调用超过有限 View 后的完整累计。付费 Provider 与其他平台资格不由这些夹具推导。
+
+[技能统计回归](../../../apps/service/test/isolated/skill-compression-window.test.ts)逐步核对读取保存、正文转入来源、参考资料保留在工具结果、重复和失败读取，以及关闭后使用原数据重算。[桌面摘要交接回归](../../../apps/desktop/test/isolated/native-context-usage-dom.test.tsx)核对等待、迟到和恢复期间同一「技能」行的数值更新。
 
 ### 受管图片窗口的只读边界
 

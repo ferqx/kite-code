@@ -194,14 +194,17 @@ test('a new session fills the existing summary rows after its first saved reply'
     );
   const summary = () => f.host.querySelector('.session-summary-overview')!;
   const messageCount = () => summary().querySelector('[data-kind="messages"] > dd');
+  const promptCount = () => summary().querySelector('[data-kind="systemPrompt"] > dd');
   try {
     await render([], false);
     const total = summary().querySelector('.summary-context-total');
     const track = summary().querySelector('.summary-context-meter');
     const breakdown = summary().querySelector('.summary-context-tokens');
     const initialCount = messageCount();
-    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(7);
+    const initialPrompt = promptCount();
+    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(5);
     expect(initialCount?.textContent).toBe('—');
+    expect(initialPrompt?.textContent).toBe('—');
     expect(track?.querySelector('meter')).toBeNull();
 
     await render([{ ...first, status: 'incomplete', content: 'first fragment' }], true);
@@ -224,13 +227,13 @@ test('a new session fills the existing summary rows after its first saved reply'
             systemTools: 40,
             systemPrompt: 53,
             skills: 0,
-            messages: 215,
+            messages: 211,
             projectFiles: 20,
-            other: 0,
+            other: 4,
             mcpToolCount: 1,
             mcpToolNames: ['lookup'],
-            projectFileCount: 0,
-            projectFileNames: [],
+            projectFileCount: 1,
+            projectFileNames: ['AGENTS.md'],
           },
         },
       }),
@@ -238,9 +241,15 @@ test('a new session fills the existing summary rows after its first saved reply'
     expect(summary().querySelector('.summary-context-total')).toBe(total);
     expect(summary().querySelector('.summary-context-meter')).toBe(track);
     expect(summary().querySelector('.summary-context-tokens')).toBe(breakdown);
-    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(7);
+    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(5);
+    expect(breakdown?.querySelector('[data-kind="projectFiles"]')).toBeNull();
+    expect(breakdown?.querySelector('[data-kind="other"]')).toBeNull();
+    expect(breakdown?.textContent).not.toContain('项目指令文件');
+    expect(breakdown?.textContent).not.toContain('其他上下文');
+    expect(promptCount()).toBe(initialPrompt);
+    expect(initialPrompt?.textContent).toBe('73');
     expect(messageCount()).toBe(initialCount);
-    expect(initialCount?.textContent).toBe('215');
+    expect(initialCount?.textContent).toBe('211');
     expect(track?.querySelector('meter')?.getAttribute('value')).toBe('340');
     expect(breakdown?.querySelector('[data-kind="mcpTools"] summary')?.textContent).toContain(
       'MCP 工具',
@@ -499,7 +508,13 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
   const reads: Request[] = [];
   const closed: string[] = [];
   const inflight = new Map<string, (result: NativeContextUsagePage) => void>();
-  const estimate = (request: Request, count = 340, window = 500): NativeContextUsagePage => {
+  const estimate = (
+    request: Request,
+    count = 340,
+    window = 500,
+    skills = 40,
+    projectFiles = 12,
+  ): NativeContextUsagePage => {
     const reading = page(request, 's', count, window);
     return {
       ...reading,
@@ -509,14 +524,14 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
           mcpTools: 10,
           systemTools: 10,
           systemPrompt: 10,
-          skills: 0,
+          skills,
           messages: count,
-          projectFiles: 0,
+          projectFiles,
           other: 0,
           mcpToolCount: 1,
           mcpToolNames: ['example-tool'],
-          projectFileCount: 0,
-          projectFileNames: [],
+          projectFileCount: 1,
+          projectFileNames: ['AGENTS.md'],
         },
       },
     };
@@ -557,20 +572,26 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
         />,
       ),
     );
-  const complete = (request: Request, count: number, window = 500) =>
-    act(async () => inflight.get(request.readId)!(estimate(request, count, window)));
+  const complete = (request: Request, count: number, window = 500, skills = 200) =>
+    act(async () => inflight.get(request.readId)!(estimate(request, count, window, skills, 29)));
   try {
     await render([first]);
     const ring = f.host.querySelector('.composer-context-usage')!;
     const meter = () => f.host.querySelector('.session-summary-overview meter');
     const breakdown = () => f.host.querySelector('.summary-context-tokens');
+    const skillTokens = () => breakdown()?.querySelector('[data-kind="skills"] dd');
+    const promptTokens = () => breakdown()?.querySelector('[data-kind="systemPrompt"] dd');
     const disclosure = () => f.host.querySelector<HTMLDetailsElement>('.summary-context-items');
     const initialMeter = meter();
     const initialBreakdown = breakdown();
+    const initialSkillTokens = skillTokens();
+    const initialPromptTokens = promptTokens();
     const initialDisclosure = disclosure()!;
     await act(async () => initialDisclosure.querySelector('summary')!.click());
     expect(initialDisclosure.open).toBe(true);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(initialSkillTokens?.textContent).toBe('40');
+    expect(initialPromptTokens?.textContent).toBe('22');
     await render([first, tool(2)]);
     const originalRead = reads[1]!;
     const refreshing = { ...selected(), permissionUnavailable: true, viewLoading: true };
@@ -585,15 +606,19 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     expect(meter()).toBe(initialMeter);
     expect(meter()?.getAttribute('value')).toBe('340');
     expect(breakdown()).toBe(initialBreakdown);
+    expect(skillTokens()?.textContent).toBe('40');
+    expect(promptTokens()?.textContent).toBe('22');
     expect(disclosure()).toBe(initialDisclosure);
     expect(initialDisclosure.open).toBe(true);
     expect(ring.getAttribute('aria-description')).toContain('缓存命中率 99%');
     expect(ring.getAttribute('tabindex')).toBe('0');
 
-    await complete(originalRead, 1, 10);
+    await complete(originalRead, 10, 10, 1);
     expect(reads).toHaveLength(2);
     expect(closed).toEqual([]);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(skillTokens()?.textContent).toBe('40');
+    expect(promptTokens()?.textContent).toBe('22');
     await render([first, next, tool(8)]);
     expect(reads).toHaveLength(3);
     expect(reads[2]?.messageIds).toEqual([next.id]);
@@ -603,6 +628,10 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     expect(meter()).toBe(initialMeter);
     expect(meter()?.getAttribute('value')).toBe('420');
     expect(breakdown()).toBe(initialBreakdown);
+    expect(skillTokens()).toBe(initialSkillTokens);
+    expect(skillTokens()?.textContent).toBe('200');
+    expect(promptTokens()).toBe(initialPromptTokens);
+    expect(promptTokens()?.textContent).toBe('39');
     expect(disclosure()).toBe(initialDisclosure);
     expect(initialDisclosure.open).toBe(true);
 
@@ -616,6 +645,7 @@ test('same-scope context refresh keeps the visible estimate and disclosure while
     await render([first, next, tool(9)]);
     await complete(reads[4]!, 420);
     expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
+    expect(skillTokens()?.textContent).toBe('200');
     await render([first, next, tool(9)], selected(), 1);
     expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
   } finally {

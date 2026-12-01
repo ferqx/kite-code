@@ -136,15 +136,9 @@ export function estimateContextBreakdown(
   workspaceId: string,
   publicToolOrder = false,
   countChunk?: CountTokenChunk,
+  skillResultIds?: ReadonlySet<string>,
 ) {
-  type Group =
-    | 'mcpTools'
-    | 'systemTools'
-    | 'systemPrompt'
-    | 'skills'
-    | 'messages'
-    | 'projectFiles'
-    | 'other';
+  type Group = 'mcpTools' | 'systemTools' | 'systemPrompt' | 'skills' | 'messages' | 'projectFiles';
   const groups: Record<Group, { messages: ModelMessage[]; tools: ModelTool[] }> = {
     mcpTools: { messages: [], tools: [] },
     systemTools: { messages: [], tools: [] },
@@ -152,7 +146,6 @@ export function estimateContextBreakdown(
     skills: { messages: [], tools: [] },
     messages: { messages: [], tools: [] },
     projectFiles: { messages: [], tools: [] },
-    other: { messages: [], tools: [] },
   };
   const projectPrefix = `project:${workspaceId}:`;
   const projectFiles = new Set<string>();
@@ -167,43 +160,49 @@ export function estimateContextBreakdown(
       id === skillCatalogueSourceIds.builtin ||
       id === skillCatalogueSourceIds.external ||
       id?.startsWith('skill.body:') ||
-      id?.startsWith('skill.resource:')
+      id?.startsWith('skill.resource:') ||
+      (message.role === 'tool' && ids.length === 1 && skillResultIds?.has(ids[0]!))
     ) {
       groups.skills.messages.push(message);
-    } else if (message.role === 'system') {
+    } else if (
+      message.role === 'system' ||
+      (ids.length > 0 && ids.every((source) => sourceIds.has(source)))
+    ) {
       groups.systemPrompt.messages.push(message);
-    } else if (ids.length > 0 && ids.every((source) => sourceIds.has(source))) {
-      groups.other.messages.push(message);
     } else {
       groups.messages.messages.push(message);
     }
   }
-  const remotePrefix = 'builtin.mcp.remote.';
+  const toolGroup = (binding: { extensionId: string }) =>
+    binding.extensionId.startsWith('builtin.mcp.remote.') ? 'mcpTools' : 'systemTools';
   const bindingById = new Map(toolBindings.map((binding) => [binding.id, binding]));
-  // The public projection preserves order but may omit hidden definitions. Pair
-  // aliases by position only when every sealed definition was presented.
+  // The public projection preserves order and versions, including when it renames
+  // or hides a tool. With omissions, only a version exclusive to MCP proves MCP ownership.
   const sameOrder =
     publicToolOrder &&
     request.tools.length === toolBindings.length &&
     request.tools.every(
       (tool, index) => tool.definitionVersion === toolBindings[index]?.definitionVersion,
     );
-  const onlySystemTools =
-    toolBindings.length > 0 &&
-    toolBindings.every((binding) => !binding.extensionId.startsWith(remotePrefix));
+  const groupByVersion = new Map<string, 'mcpTools' | 'systemTools'>();
+  if (publicToolOrder && !sameOrder) {
+    for (const binding of toolBindings) {
+      const group = toolGroup(binding);
+      if (group === 'systemTools' || !groupByVersion.has(binding.definitionVersion))
+        groupByVersion.set(binding.definitionVersion, group);
+    }
+  }
   const mcpToolNames: string[] = [];
   for (const [index, tool] of request.tools.entries()) {
-    const bound = sameOrder ? toolBindings[index] : bindingById.get(tool.id);
-    const binding = bound?.definitionVersion === tool.definitionVersion ? bound : undefined;
-    if (binding?.extensionId.startsWith(remotePrefix)) {
-      const server = binding.extensionId.slice(remotePrefix.length);
-      const namePrefix = `mcp.${server}.`;
-      groups.mcpTools.tools.push(tool);
-      if (binding.id.startsWith(namePrefix) && binding.id.length > namePrefix.length)
-        mcpToolNames.push(binding.id.slice(namePrefix.length));
-    } else {
-      groups[binding || onlySystemTools ? 'systemTools' : 'other'].tools.push(tool);
-    }
+    const binding = sameOrder ? toolBindings[index] : bindingById.get(tool.id);
+    const group =
+      publicToolOrder && !sameOrder
+        ? (groupByVersion.get(tool.definitionVersion) ?? 'systemTools')
+        : binding?.definitionVersion === tool.definitionVersion
+          ? toolGroup(binding)
+          : 'systemTools';
+    groups[group].tools.push(tool);
+    if (group === 'mcpTools') mcpToolNames.push(tool.id);
   }
   const count = (group: keyof typeof groups) =>
     estimateModelContext(groups[group], undefined, undefined, countChunk).estimate.totalInputTokens;
@@ -214,7 +213,7 @@ export function estimateContextBreakdown(
     skills: count('skills'),
     messages: count('messages'),
     projectFiles: count('projectFiles'),
-    other: count('other'),
+    other: 0, // Retained for clients that read the original breakdown shape.
     mcpToolCount: groups.mcpTools.tools.length,
     mcpToolNames: mcpToolNames.slice(0, 100),
     projectFileCount: projectFiles.size,

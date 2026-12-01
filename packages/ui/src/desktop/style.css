@@ -5975,7 +5975,6 @@ body {
   --summary-prompt-color: #3ca69e;
   --summary-skills-color: #c1963c;
   --summary-messages-color: #ce6596;
-  --summary-project-color: #63aa70;
 
   .summary-overview-section {
     padding-block: 12px;
@@ -6114,9 +6113,6 @@ body {
   .summary-context-tokens [data-kind="messages"] {
     --summary-group-color: var(--summary-messages-color);
   }
-  .summary-context-tokens [data-kind="projectFiles"] {
-    --summary-group-color: var(--summary-project-color);
-  }
   .summary-detail-overflow {
     margin: 3px 0 5px;
     color: var(--muted-foreground);
@@ -6137,6 +6133,20 @@ body {
   }
   .summary-change-row {
     min-height: 28px;
+  }
+  .summary-change-line-counts {
+    display: inline-flex;
+    flex: none;
+    gap: 0.5em;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .summary-change-line-counts > [data-delta="added"] {
+    color: var(--diff-added-foreground);
+  }
+  .summary-change-line-counts > [data-delta="removed"] {
+    color: var(--diff-removed-foreground);
   }
   button.summary-change-row {
     --change-row-inset: var(--environment-row-padding, 4px);

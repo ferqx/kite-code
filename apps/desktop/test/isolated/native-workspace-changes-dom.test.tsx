@@ -17,6 +17,7 @@ import {
 import type {
   NativeWorkspaceChange,
   NativeWorkspaceChangeDetail,
+  NativeWorkspaceChangePage,
 } from '../../src/workspace-changes-bridge';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
@@ -40,6 +41,18 @@ async function fixture(
   });
   Object.assign(dom.window.HTMLElement.prototype, { attachEvent() {}, detachEvent() {} });
   const restore = prepareDesktopDom(dom);
+  Object.defineProperties(dom.window.HTMLDivElement.prototype, {
+    clientHeight: {
+      get() {
+        return this.matches('.workspace-change-tree') ? 640 : 0;
+      },
+    },
+    clientWidth: {
+      get() {
+        return this.matches('.workspace-change-tree') ? 320 : 0;
+      },
+    },
+  });
   const previous = {
     window: globalThis.window,
     document: globalThis.document,
@@ -64,11 +77,13 @@ async function fixture(
     viewSelection: 1,
     repositoryIdentity: 'repository-a',
     rootRevision: '0',
+    legacyHost: false,
     listMode: 'normal' as 'normal' | 'held' | 'failure' | 'nonrepo' | 'mismatch' | 'filters',
     detailMode: 'normal' as 'normal' | 'held' | 'failure' | 'mismatch',
     detailReason: undefined as NativeWorkspaceChangeDetail['reason'],
     detailEmpty: false,
     truncated: false,
+    lineTotals: undefined as NativeWorkspaceChangePage['lineTotals'],
     detailTruncated: false,
     refreshKey: '',
     detailVersion: '',
@@ -84,11 +99,13 @@ async function fixture(
     async request(input) {
       requests.push(input);
       if (input.method === 'workspaceChanges.list') {
+        if (state.legacyHost && input.knownReadId) throw Error('invalid_native_request');
         if (state.listMode === 'failure') throw Error('git_read_failed');
         if (state.listMode === 'filters') throw Error('workspace_changes_filters_unsupported');
         const result: NativeResult = {
           kind: 'workspaceChanges.page',
           readId: input.readId,
+          ...(!state.legacyHost && { observationBinding: true }),
           scope: {
             generation: 1,
             viewSelection: input.viewSelection,
@@ -101,6 +118,7 @@ async function fixture(
           executionRootUri: 'file:///repo',
           executionRootRevision: state.rootRevision,
           truncated: state.truncated,
+          lineTotals: state.lineTotals,
           entries: state.listMode === 'nonrepo' ? [] : state.entries,
         };
         if (state.listMode === 'held')
@@ -108,6 +126,7 @@ async function fixture(
         return result;
       }
       if (input.method === 'workspaceChanges.detail') {
+        if (state.legacyHost && input.listReadId) throw Error('invalid_native_request');
         if (state.detailMode === 'failure') throw Error('git_read_failed');
         const result: NativeResult = {
           kind: 'workspaceChanges.detail',
@@ -324,26 +343,83 @@ test('the changes tab releases its scoped list while the project count remains v
 });
 
 test('reopening shows the last tree during verification only for the same execution root revision', async () => {
-  const f = await fixture([change(0)], true);
+  const f = await fixture([{ ...change(0), lineCounts: { added: 3, removed: 11 } }], true);
+  const totals = () => f.host.querySelector('.workspace-change-line-totals');
+  const fileRow = (index: number) => f.host.querySelector(`[data-change-id="change-${index}"]`);
   try {
+    f.state.lineTotals = { added: 1836349, removed: 433759 };
     await f.render();
+    expect(totals()).toBeNull();
+    expect(fileRow(0)?.querySelector('.workspace-change-line-counts')?.textContent).toBe('+3−11');
+    expect(fileRow(0)?.getAttribute('aria-description')).toBe('新增 3 行，删除 11 行');
     await f.render(false);
     f.state.listMode = 'held';
-    f.state.entries = [change(1)];
+    f.state.entries = [{ ...change(1), lineCounts: { added: 18, removed: 0 } }];
+    f.state.lineTotals = { added: 18, removed: 0 };
     await f.render();
     expect(f.host.querySelector('[data-change-id="change-0"]') !== null).toBe(true);
+    expect(fileRow(0)?.textContent).toContain('+3−11');
     await f.select(0);
     expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(0);
     await act(async () => f.heldLists.shift()!());
     expect(f.host.querySelector('[data-change-id="change-1"]') !== null).toBe(true);
+    expect(fileRow(1)?.textContent).toContain('+18−0');
 
     await f.render(false);
     f.state.rootRevision = '1';
     f.state.entries = [change(2)];
+    f.state.lineTotals = { added: 0, removed: 17 };
     await f.render();
     expect(f.host.querySelector('[data-change-id="change-1"]') !== null).toBe(false);
+    expect(totals()).toBeNull();
+    expect(
+      f.host.querySelector('.workspace-change-tree-meta .workspace-change-line-counts'),
+    ).toBeNull();
     await act(async () => f.heldLists.shift()!());
     expect(f.host.querySelector('[data-change-id="change-2"]') !== null).toBe(true);
+    expect(totals()).toBeNull();
+    expect(fileRow(2)?.querySelector('.workspace-change-line-counts')).toBeNull();
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('returning to a session presents the cached tree and waits for fresh file read IDs', async () => {
+  const f = await fixture([change(0)], true);
+  try {
+    await f.render();
+    await f.select(0);
+    await f.clickButton('单栏');
+    await f.render(false);
+
+    f.state.sessionId = 'two';
+    f.state.viewSelection = 2;
+    f.state.entries = [change(1)];
+    await f.render();
+    expect(f.host.querySelector('[data-change-id="change-0"]')).toBeNull();
+    expect(f.host.querySelector('[data-change-id="change-1"]')).not.toBeNull();
+    await f.render(false);
+
+    f.state.sessionId = 'one';
+    f.state.viewSelection = 3;
+    f.state.entries = [change(90, 'src/0.txt')];
+    f.state.listMode = 'held';
+    const lists = requestCount(f.requests, 'workspaceChanges.list');
+    const details = requestCount(f.requests, 'workspaceChanges.detail');
+    await f.render(false);
+    expect(requestCount(f.requests, 'workspaceChanges.list')).toBe(lists);
+    await f.render();
+    expect(f.host.querySelector('[data-change-id="change-0"]')?.getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(f.host.querySelector('button[aria-label="单栏"]')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(details);
+    await act(async () => f.heldLists.shift()!());
+    await f.settle();
+    expect(f.host.textContent).toContain('current-change-90');
+    expect(requestCount(f.requests, 'workspaceChanges.detail')).toBe(details + 1);
   } finally {
     await f.cleanup();
   }
@@ -633,10 +709,14 @@ test('failed, unsupported, truncated, binary and empty reads keep their true sta
     f.state.listMode = 'normal';
     f.state.entries = [];
     f.state.truncated = true;
+    f.state.lineTotals = { added: 10, removed: 20 };
     await f.focusWindow();
     expect(f.host.textContent).toContain('仓库变更列表已截断');
+    expect(f.host.querySelector('.workspace-change-files .dock-section-count')).toBeNull();
     expect(f.host.textContent).not.toContain('本次读取未发现');
+    expect(f.host.querySelector('.workspace-change-line-totals')).toBeNull();
     f.state.truncated = false;
+    f.state.lineTotals = { added: 0, removed: 0 };
     await f.focusWindow();
     expect(f.host.textContent).toContain('本次读取未发现');
   } finally {
@@ -682,9 +762,10 @@ test('huge metadata and long/deep paths keep a bounded tree and original detail 
   ]);
   try {
     await f.render();
-    expect(f.host.querySelectorAll('[data-change-id]')).toHaveLength(1_000);
-    expect(f.host.textContent).toContain('1000+ 个文件');
-    expect(f.host.textContent).toContain('仓库变更列表已截断');
+    expect(f.host.querySelector('[role="tree"]')?.getAttribute('data-virtual')).toBe('true');
+    expect(f.host.querySelectorAll('[data-change-id]').length).toBeLessThan(50);
+    expect(f.host.textContent).toContain('1005 个文件');
+    expect(f.host.textContent).not.toContain('仓库变更列表已截断');
     expect(f.host.querySelectorAll('[role="treeitem"][aria-level="26"]')).toHaveLength(0);
     const row = f.host.querySelector<HTMLElement>('[data-change-id="change-0"]')!;
     expect(row.title.length).toBeLessThanOrEqual(1_024);
@@ -703,8 +784,7 @@ test('huge metadata and long/deep paths keep a bounded tree and original detail 
       changeId: 'change-0',
     });
     await f.filter('files/1003.ts');
-    expect(f.results()).toHaveLength(0);
-    expect(f.host.textContent).toContain('没有匹配的变更文件');
+    expect(f.results().map((item) => item.title)).toEqual(['files/1003.ts']);
     await f.filter('files/998.ts');
     expect(f.results().map((item) => item.title)).toEqual(['files/998.ts']);
   } finally {
@@ -1018,6 +1098,54 @@ test('transient automatic refresh failure retains last result and retries withou
     expect(f.host.textContent).not.toContain('尚未确认最新内容');
     expect(f.host.querySelector('.file-diff')).toBe(reader);
     expect(requestCount(f.requests, 'workspaceChanges.list')).toBe(3);
+  } finally {
+    await f.cleanup();
+  }
+}, 15_000);
+
+test('cached session restores once when a hot-updated renderer uses an older Main', async () => {
+  const f = await fixture([change(0)], true);
+  try {
+    f.state.legacyHost = true;
+    await f.render();
+    await f.select(0);
+    expect(f.host.textContent).toContain('current-change-0');
+
+    f.state.viewSelection++;
+    f.state.sessionId = 'two';
+    f.state.entries = [change(1)];
+    await f.render();
+    expect(f.host.querySelector('[data-change-id="change-1"]')).not.toBeNull();
+
+    f.state.viewSelection++;
+    f.state.sessionId = 'one';
+    f.state.entries = [change(0)];
+    f.state.listMode = 'held';
+    await f.render();
+    const tree = f.host.querySelector('[role="tree"]');
+    expect(tree?.querySelector('[data-change-id="change-0"]')).not.toBeNull();
+    expect(tree?.querySelector('[data-change-id="change-1"]')).toBeNull();
+    expect(f.host.querySelector('.workspace-changes [aria-busy="true"]')).toBeNull();
+    expect(f.host.querySelector('.workspace-changes[aria-busy="true"]')).toBeNull();
+    expect(f.host.querySelector('[role="alert"]')).toBeNull();
+    const lists = f.requests.filter((request) => request.method === 'workspaceChanges.list');
+    expect(lists.map(({ viewSelection, knownReadId }) => [viewSelection, knownReadId])).toEqual([
+      [1, undefined],
+      [2, undefined],
+      [3, undefined],
+    ]);
+    f.state.listMode = 'normal';
+    await act(async () => f.heldLists.shift()!());
+    await f.settle(3_200);
+    expect(f.host.querySelector('[role="tree"]')).toBe(tree);
+    expect(f.host.querySelector('[role="alert"]')).toBeNull();
+    expect(requestCount(f.requests, 'workspaceChanges.list')).toBe(3);
+    expect(f.host.textContent).toContain('current-change-0');
+    expect(
+      f.requests
+        .filter((request) => request.method === 'workspaceChanges.detail')
+        .map(({ listReadId }) => listReadId),
+    ).toEqual([undefined, undefined]);
   } finally {
     await f.cleanup();
   }

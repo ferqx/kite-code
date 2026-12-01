@@ -74,7 +74,7 @@ import { NativeExtensions } from './extensions';
 import { NativeFileChanges } from './file-changes';
 import { openPreviewFile, type PreviewFileHost } from './file-preview-actions';
 import { NativeFileRecovery } from './file-recovery';
-import { githubFileUrl } from './git';
+import { NativeGitThread } from './git-thread';
 import { NativeInputFiles } from './input-files';
 import { NativeInputImageReads } from './input-image-reads';
 import { NativeInputImages } from './input-images';
@@ -112,7 +112,6 @@ import {
 import { NativeUserMcpSettings } from './user-mcp-settings';
 import { VisitedSiteIcons } from './visited-site-icons';
 import { NativeWebSearch } from './web-search';
-import { NativeWorkspaceChanges } from './workspace-changes';
 import { NativeWorkspaceRemovalPort } from './workspace-removal';
 
 type PreviewRequestInputs = { image?: Buffer; upload?: UploadedPreviewRequestSource };
@@ -240,7 +239,7 @@ export class NativeCaller {
   };
   private readonly extensions: NativeExtensions;
   private readonly jobOutput: NativeJobOutputReads;
-  private readonly workspaceChanges: NativeWorkspaceChanges;
+  private readonly workspaceChanges: NativeGitThread;
   private readonly fileChanges: NativeFileChanges;
   private readonly toolMessages: NativeToolMessages;
   private readonly interactionHistory: NativeInteractionHistoryReads;
@@ -317,6 +316,7 @@ export class NativeCaller {
     workspaceNamePreferences?: ReturnType<typeof nativeDisplayPreferences<string>>,
     agentPlugins?: NativeAgentPluginPorts,
     clientStartedAt?: number,
+    gitWorkerPath?: string,
   ) {
     this.clientStartedAt = clientStartedAt;
     this.workspaceNamePreferences = workspaceNamePreferences;
@@ -514,7 +514,11 @@ export class NativeCaller {
       () => this.hasActiveWork(),
       () => this.changed(),
       protectedRoots,
-      this.processes,
+      {
+        queryBranch: (path) => this.workspaceChanges.queryBranch(path),
+        switchBranch: (path, branch, expected) =>
+          this.workspaceChanges.switchBranch(path, branch, expected),
+      },
       (sessionId, ids) =>
         this.images.publish(this.client, this.client.serverInfo!.storeId!, sessionId, ids),
       (sessionId, ids) =>
@@ -637,29 +641,31 @@ export class NativeCaller {
         releaseFirst: (commandId) => this.requireCaller().releaseFirst(commandId),
       },
     );
-    this.workspaceChanges = new NativeWorkspaceChanges(
-      () => (this.controller.snapshot?.workspaceUnavailable ? undefined : messageScope()),
-      (id) => {
+    this.workspaceChanges = new NativeGitThread(
+      () => {
+        const scope = messageScope();
         const observed = this.workspaceObservation;
-        return !this.observationUnavailable &&
+        return scope &&
+          !this.controller.snapshot?.workspaceUnavailable &&
+          !this.observationUnavailable &&
           observed?.generation === this.generation &&
-          observed.storeId === this.client.serverInfo?.storeId
-          ? observed.workspaces.find((workspace) => workspace.id === id)
+          observed.storeId === this.client.serverInfo?.storeId &&
+          observed.workspaces.some(({ id }) => id === scope.workspaceId)
+          ? scope
           : undefined;
       },
       protectedRoots,
-      this.processes,
-      (event) => {
-        if (!this.closed) this.emit(event);
-      },
-      {},
       (scope, signal) =>
         client.getSessionExecutionRoot(scope.sessionId, {
           storeId: scope.storeId,
           workspaceId: scope.workspaceId,
           signal,
         }),
+      (event) => {
+        if (!this.closed) this.emit(event);
+      },
       () => this.changed(),
+      gitWorkerPath,
     );
     this.fileChanges = new NativeFileChanges(
       client,
@@ -1029,7 +1035,7 @@ export class NativeCaller {
       return this.lastView.snapshot;
     return undefined;
   }
-  private releaseReads(includeGlobalSettings = true) {
+  private releaseReads(includeGlobalSettings = true, switchingSession = false) {
     this.selectionActivation = undefined;
     this.inputQueue.release();
     this.environment.release();
@@ -1051,7 +1057,7 @@ export class NativeCaller {
     this.extensions.release();
     this.jobOutput.release();
     this.fileChanges.release();
-    this.workspaceChanges.release();
+    this.workspaceChanges.releaseSelection(switchingSession);
     this.toolMessages.release();
     this.imageReads.release();
     this.interactionHistory.release();
@@ -1207,10 +1213,8 @@ export class NativeCaller {
       }
       this.directoryUnavailable = false;
       this.workspaceObservation = { generation, storeId, workspaces };
-      if (this.localFileReferences) {
-        this.workspaceChanges.initializeProjects(workspaces);
-        this.workspaceChanges.selectedOverview();
-      }
+      this.workspaceChanges.initializeProjects(workspaces, this.localFileReferences);
+      if (this.localFileReferences) this.workspaceChanges.selectedOverview();
       return this.directory;
     })().catch((error) => {
       if (generation === this.generation && epoch === this.directoryEpoch)
@@ -1498,7 +1502,7 @@ export class NativeCaller {
       this.extensions.release();
       this.jobOutput.release();
       this.fileChanges.release();
-      this.workspaceChanges.release();
+      this.workspaceChanges.releaseSelection();
       this.toolMessages.release();
       this.interactionHistory.release();
       this.attachmentReads.release();
@@ -1646,7 +1650,7 @@ export class NativeCaller {
                   this.scheduleSelectionRefresh(signal.signal);
               }
             },
-            onChange: (change) => {
+            onChange: async (change) => {
               if (
                 change.type === 'session.created' &&
                 change.sessionId &&
@@ -1741,7 +1745,7 @@ export class NativeCaller {
                 change.sessionId === this.selected &&
                 change.type === 'session.execution_root.changed'
               ) {
-                this.workspaceChanges.invalidateExecutionRoot();
+                await this.workspaceChanges.invalidateExecutionRoot().catch(() => {});
                 if (this.localFileReferences) this.changed();
               }
               const outputDisplayChanged = this.outputDisplayVersions.changed(change, outputRecord);
@@ -2593,6 +2597,7 @@ export class NativeCaller {
         'jobOutput.next',
         'jobOutput.close',
         'workspaceChanges.list',
+        'workspaceChanges.lineStats',
         'workspaceChanges.detail',
         'workspaceChanges.close',
         'fileChanges.list',
@@ -3161,11 +3166,19 @@ export class NativeCaller {
       case 'workspaceChanges.list':
         result = await this.workspaceChanges.list(request);
         break;
+      case 'workspaceChanges.lineStats':
+        result = await this.workspaceChanges.lineStats(generation, request.readId);
+        break;
       case 'workspaceChanges.detail':
-        result = await this.workspaceChanges.detail(request.readId, request.changeId);
+        result = await this.workspaceChanges.detail(
+          generation,
+          request.readId,
+          request.changeId,
+          request.listReadId,
+        );
         break;
       case 'workspaceChanges.close':
-        this.workspaceChanges.close(request.readId);
+        this.workspaceChanges.closeRead(generation, request.readId);
         result = null;
         break;
       case 'fileChanges.list':
@@ -3763,7 +3776,7 @@ export class NativeCaller {
           result = this.state();
           break;
         }
-        this.releaseReads(false);
+        this.releaseReads(false, true);
         this.lastView = undefined;
         this.contextWorkspace = undefined;
         this.selection++;
@@ -5182,7 +5195,7 @@ export class NativeCaller {
     return openPreviewFile(action, path, host, this.processes, check);
   }
   githubPreviewUrl(path: string) {
-    return githubFileUrl(path, this.processes);
+    return this.workspaceChanges.githubUrl(path);
   }
   detach() {
     if (this.selected && this.client.serverInfo?.storeId)
@@ -5222,7 +5235,8 @@ export class NativeCaller {
     const skillMutation = this.skillMutation;
     skillMutation?.abort.abort();
     this.detach();
-    const stopped = this.processes.close();
+    const stopped = Promise.all([this.processes.close(), this.workspaceChanges.close()]);
+    void stopped.catch(() => {});
     try {
       await this.images.close();
       await this.inputFiles.close();

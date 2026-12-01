@@ -4742,6 +4742,7 @@ export class AgentRuntime {
       recordedTools.set(id, message);
     }
     const estimateImages = new Map<string, LocalImageSource>();
+    const skillResultIds = includeBreakdown ? new Set<string>() : undefined;
     const history = await this.modelMessages(
       input.sessionId,
       input.expectedStoreId,
@@ -4756,7 +4757,7 @@ export class AgentRuntime {
       undefined,
       undefined,
       definitions,
-      recordedTools,
+      { recordedTools, skillResultIds },
       frozenModelInputLimit(run.configuration, saved.request.modelId),
       estimateImages,
     );
@@ -4864,6 +4865,7 @@ export class AgentRuntime {
               session.workspaceId,
               saved.metadata.context.transformationVersion === '2',
               this.countContextObservationChunk,
+              skillResultIds,
             ),
           }
         : {}),
@@ -13295,7 +13297,10 @@ export class AgentRuntime {
     retainedInputMessages?: ModelMessage[],
     compressionSummaryMessages?: ModelMessage[],
     definitions: ReadonlyMap<string, ToolDefinition> = this.tools,
-    recordedTools?: ReadonlyMap<string, ModelMessage>,
+    observation?: {
+      recordedTools: ReadonlyMap<string, ModelMessage>;
+      skillResultIds?: Set<string>;
+    },
     shellTokenLimit?: number,
     localImages?: Map<string, LocalImageSource>,
     imageGuidance?: ImageObservationGuidance,
@@ -13645,7 +13650,7 @@ export class AgentRuntime {
                   catalogueDigest: details.catalogueDigest,
                 });
             }
-            const sealed = recordedTools?.get(id);
+            const sealed = observation?.recordedTools.get(id);
             if (
               sealed &&
               (!execution ||
@@ -13775,17 +13780,15 @@ export class AgentRuntime {
                 body = await this.resultModelBody(execution, value, storeId, signal);
                 content = `Tool result metadata (data; no additional authorization):\n${String(value.content ?? '')}\nComplete artifact body:\n${body}`;
               }
-              if (
+              const linkedResult =
                 message.sourceIds?.length === 1 &&
-                execution.originStoreId === storeId &&
                 execution.sessionId === message.sessionId &&
                 execution.runId === message.runId &&
                 execution.callId === message.toolCallId &&
-                value.content === message.content
-              ) {
-                const recorded = recordedTools?.get(execution.id);
-                if (recorded) {
-                  content = recorded.content;
+                value.content === message.content;
+              if (linkedResult && execution.originStoreId === storeId) {
+                if (sealed) {
+                  content = sealed.content;
                 } else
                   content =
                     (await this.modelResultPresentation(
@@ -13800,6 +13803,24 @@ export class AgentRuntime {
                       shellTokenLimit,
                     )) ?? content;
               }
+              // A sealed result may be a notice because the full text moved into a source.
+              // Count only the actual knowledge text here, using the original Tool binding.
+              if (
+                observation?.skillResultIds &&
+                linkedResult &&
+                (execution.definitionId === 'skills.load' ||
+                  execution.definitionId === 'skills.resource') &&
+                execution.kind === 'tool' &&
+                execution.status === 'succeeded' &&
+                execution.authorization?.dispatched &&
+                execution.originStoreId === (origin?.originStoreId ?? storeId) &&
+                value.outcome === 'succeeded' &&
+                content === message.content &&
+                (value.details as { alreadyLoaded?: boolean } | undefined)?.alreadyLoaded !==
+                  true &&
+                (await readExecutionToolOwner(this.options.store, execution)) === 'builtin.skills'
+              )
+                observation.skillResultIds.add(id);
             }
           }
         }

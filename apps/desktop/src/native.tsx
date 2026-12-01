@@ -1,4 +1,5 @@
 import { ClientError, type Interaction, type Message } from '@kite-ai/client';
+import type { TrajectoryProjection } from '@kite-ai/trajectory';
 import {
   InteractionCard,
   isMcpSourceReview,
@@ -202,8 +203,10 @@ import {
 import { NativeWindowFrame } from './native-window-frame';
 import {
   NativeWorkspaceChanges,
+  NativeWorkspaceChangesPreview,
   useNativeWorkspaceChangeObservation,
   type WorkspaceChangeSelection,
+  workspaceChangeSummary,
 } from './native-workspace-changes';
 import { NativeWorkspaceNameDialog } from './native-workspace-name';
 import {
@@ -329,6 +332,7 @@ type CachedComposer = NativeModelDisplay & {
   queueItems?: NonNullable<NonNullable<SessionPageProps['composer']>['queue']>['items'];
   cacheMetrics?: NonNullable<SessionPageProps['composer']>['cacheMetrics'];
   contextUsage?: NonNullable<SessionPageProps['composer']>['contextUsage'];
+  canReadTrajectory?: boolean;
   workspaceGit?: {
     registeredRootUri: string;
     status: NativeWorkspaceGitStatus;
@@ -680,6 +684,7 @@ function NativeDesktopContent({
   const childReadings = useRef(new ReadingStateCache());
   const workspaceChangeSelection = useRef<WorkspaceChangeSelection | undefined>(undefined);
   const trajectoryReadings = useRef(new NativeDisplayCache<TrajectoryViewState>());
+  const trajectoryProjections = useRef(new NativeDisplayCache<TrajectoryProjection>());
   useEffect(() => {
     if (globalThis.indexedDB) void cleanupNativeTrajectoryCaches().catch(() => {});
   }, []);
@@ -3050,14 +3055,6 @@ function NativeDesktopContent({
     summaryScope && directory?.storeId === summaryScope.storeId && !directory.unavailable
       ? directory.workspaces.find(({ id }) => id === summaryScope.workspaceId)
       : undefined;
-  const workspaceChanges = useNativeWorkspaceChangeObservation({
-    bridge,
-    generation: state?.generation ?? generation.current,
-    selection: usageSelection,
-    enabled: workspaceChangesVisible,
-    verifiedRoot: usageSelection?.workspaceGit,
-    refreshKey: `${state?.historyEpoch ?? 0}:${messages.at(-1)?.id ?? ''}:${messages.at(-1)?.status ?? ''}`,
-  });
   const workspaceGit =
     summaryWorkspace &&
     (cachedComposer
@@ -3065,6 +3062,25 @@ function NativeDesktopContent({
         ? cachedComposer.workspaceGit?.status
         : undefined
       : usageSelection?.workspaceGit);
+  const retainedChangesPreview = !usageSelection && !utilityView ? cachedComposer : undefined;
+  const workspaceChanges = useNativeWorkspaceChangeObservation({
+    bridge,
+    generation: state?.generation ?? generation.current,
+    selection: usageSelection,
+    enabled: workspaceChangesVisible,
+    verifiedRoot:
+      usageSelection?.workspaceGit ?? (retainedChangesPreview ? workspaceGit : undefined),
+    preview: retainedChangesPreview,
+    refreshKey: JSON.stringify([
+      usageSelection?.workspaceGit?.executionRootUri,
+      usageSelection?.workspaceGit?.executionRootRevision,
+    ]),
+  });
+  const summaryChanges = workspaceChangeSummary(
+    workspaceChanges,
+    workspaceGit,
+    workspaceChangesVisible,
+  );
   // File targets gate reads only. Run/Tool facts also determine the first history layout.
   const historyMetadataLoading = runMessages.loading || toolMessages.loading || fileTargets.loading;
   const conversationDomScope = JSON.stringify([
@@ -5277,6 +5293,7 @@ function NativeDesktopContent({
       queueItems: inputQueue.queue?.items,
       cacheMetrics: cacheMetrics.metrics,
       contextUsage: contextUsage.metrics,
+      canReadTrajectory: selection.canReadTrajectory,
       workspaceGit:
         summaryWorkspace && workspaceGit
           ? {
@@ -7876,14 +7893,16 @@ function NativeDesktopContent({
               ])
       }
       tabsScopeKey={
-        firstVisible && !firstSaved
-          ? JSON.stringify([
-              firstSubmission.creation.expectedStoreId,
-              firstSubmission.creation.sessionId,
-            ])
-          : preparing
-            ? JSON.stringify([directory?.storeId, 'new-conversation'])
-            : JSON.stringify([directory?.storeId, selected.current])
+        retainedChangesPreview
+          ? JSON.stringify([retainedChangesPreview.storeId, retainedChangesPreview.sessionId])
+          : firstVisible && !firstSaved
+            ? JSON.stringify([
+                firstSubmission.creation.expectedStoreId,
+                firstSubmission.creation.sessionId,
+              ])
+            : preparing
+              ? JSON.stringify([directory?.storeId, 'new-conversation'])
+              : JSON.stringify([directory?.storeId, selected.current])
       }
       conversationCache={{
         interactive: !!selection && selected.current === selection.session.id,
@@ -8224,21 +8243,37 @@ function NativeDesktopContent({
         setActiveChildTab(target ? { ...target, parent: childParent } : undefined)
       }
       renderTrajectory={
-        !preparing && !utilityView && selection?.canReadTrajectory === true
-          ? ({ visible, closeButton }) => (
+        retainedChangesPreview?.canReadTrajectory
+          ? ({ closeButton }) => (
               <NativeTrajectory
-                visible={visible}
+                preview
+                visible={false}
                 closeButton={closeButton}
                 bridge={bridge}
                 generation={state?.generation ?? generation.current}
-                storeId={selection.storeId}
-                sessionId={selection.session.id}
-                selection={selection.viewSelection}
+                storeId={retainedChangesPreview.storeId}
+                sessionId={retainedChangesPreview.sessionId}
                 stateCache={trajectoryReadings.current}
+                projectionCache={trajectoryProjections.current}
               />
             )
-          : undefined
+          : !preparing && !utilityView && selection?.canReadTrajectory === true
+            ? ({ visible, closeButton }) => (
+                <NativeTrajectory
+                  visible={visible}
+                  closeButton={closeButton}
+                  bridge={bridge}
+                  generation={state?.generation ?? generation.current}
+                  storeId={selection.storeId}
+                  sessionId={selection.session.id}
+                  selection={selection.viewSelection}
+                  stateCache={trajectoryReadings.current}
+                  projectionCache={trajectoryProjections.current}
+                />
+              )
+            : undefined
       }
+      trajectoryPreview={!!retainedChangesPreview?.canReadTrajectory}
       renderChildSession={({ sessionId, executionId, onTitleChange }) => (
         <NativeChildDetail
           bridge={bridge}
@@ -8264,19 +8299,29 @@ function NativeDesktopContent({
         />
       )}
       fileChangesContent={
-        !preparing && !utilityView && selection
+        retainedChangesPreview
           ? (closeButton) => (
-              <NativeWorkspaceChanges
+              <NativeWorkspaceChangesPreview
                 bridge={bridge}
-                closeButton={closeButton}
                 generation={state?.generation ?? generation.current}
-                selection={selection}
-                fileSelection={workspaceChangeSelection}
                 observation={workspaceChanges}
+                closeButton={closeButton}
               />
             )
-          : undefined
+          : !preparing && !utilityView && selection
+            ? (closeButton) => (
+                <NativeWorkspaceChanges
+                  bridge={bridge}
+                  closeButton={closeButton}
+                  generation={state?.generation ?? generation.current}
+                  selection={selection}
+                  fileSelection={workspaceChangeSelection}
+                  observation={workspaceChanges}
+                />
+              )
+            : undefined
       }
+      fileChangesPreview={!!retainedChangesPreview}
       fileTabRequest={outputFiles.request}
       renderFile={outputFiles.renderFile}
       closeFile={outputFiles.closeFile}
@@ -8318,8 +8363,7 @@ function NativeDesktopContent({
                   }
                   context={displayedContextUsage}
                   contextPending={contextUsageLoading}
-                  changes={workspaceGit}
-                  changesError={workspaceGit?.stale}
+                  {...summaryChanges}
                   onOpenChanges={cachedComposer ? undefined : openChanges}
                 />,
                 closeButton,

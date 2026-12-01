@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type AgentClient, ClientError, type Workspace } from '@kite-ai/client';
@@ -14,8 +14,7 @@ import type {
 } from '../src/native-bridge';
 import { promptTextForSend } from '../src/prompt-text';
 import { callerDigest, type NativeCallerJournal, nativeDraftProof } from './caller-journal';
-import { queryBranch, switchBranch } from './git';
-import type { NativeProcessOwner } from './native-processes';
+import type { NativeGitThread } from './git-thread';
 import type { PrivateData } from './private-data';
 import { canonicalProtectedPath } from './protected-path';
 
@@ -56,7 +55,7 @@ export class NativeConversation {
   private readonly hasActiveWork: () => Promise<boolean>;
   private readonly notify: () => void;
   private readonly protectedRoots: readonly string[];
-  private readonly processes: NativeProcessOwner;
+  private readonly git: Pick<NativeGitThread, 'queryBranch' | 'switchBranch'>;
   private readonly publishImages: (
     sessionId: string,
     ids: readonly string[],
@@ -77,7 +76,7 @@ export class NativeConversation {
     hasActiveWork: () => Promise<boolean>,
     notify: () => void,
     protectedRoots: readonly string[],
-    processes: NativeProcessOwner,
+    git: Pick<NativeGitThread, 'queryBranch' | 'switchBranch'>,
     publishImages?: (
       sessionId: string,
       ids: readonly string[],
@@ -99,7 +98,7 @@ export class NativeConversation {
         if (ids.length) throw new ClientError('native_image_unavailable');
         return [];
       });
-    this.processes = processes;
+    this.git = git;
     this.client = client;
     this.current = current;
     this.workspace = workspace;
@@ -129,14 +128,14 @@ export class NativeConversation {
     if (this.closed || !now || now.generation !== scope.generation || now.storeId !== scope.storeId)
       throw new ClientError('native_generation_changed');
   }
-  private path(workspaceId: string) {
+  private async path(workspaceId: string) {
     const workspace = this.workspace(workspaceId);
     if (!workspace) throw new ClientError('workspace_observation_unavailable');
     try {
       const uri = new URL(workspace.rootUri);
       if (uri.protocol !== 'file:' || (uri.hostname && uri.hostname !== 'localhost')) throw Error();
       const path = fileURLToPath(uri);
-      if (realpathSync.native(path) !== path || !statSync(path).isDirectory()) throw Error();
+      if ((await realpath(path)) !== path || !(await stat(path)).isDirectory()) throw Error();
       return path;
     } catch {
       throw new ClientError('workspace_directory_unavailable');
@@ -154,9 +153,10 @@ export class NativeConversation {
   private async readBranch(workspaceId: string): Promise<NativeBranchFacts> {
     const scope = this.current();
     if (this.closed || !scope) throw new ClientError('native_generation_changed');
-    const path = this.path(workspaceId);
+    const path = await this.path(workspaceId);
+    this.check(scope);
     // Git is optional. A failed probe must not prevent an ordinary directory conversation.
-    const branch = await queryBranch(path, this.processes).catch(() => undefined);
+    const branch = await this.git.queryBranch(path).catch(() => undefined);
     this.check(scope);
     return {
       kind: 'conversation.branch',
@@ -269,7 +269,8 @@ export class NativeConversation {
     const request = entry.request;
     let preparedCommand: string | undefined;
     try {
-      const path = this.path(request.creation.workspaceId);
+      const path = await this.path(request.creation.workspaceId);
+      this.check(scope);
       const attachmentData = this.data().attachments;
       if (request.attachmentRevision !== undefined && !attachmentData)
         throw new ClientError('attachment_storage_unavailable');
@@ -321,7 +322,7 @@ export class NativeConversation {
         return structuredClone(entry.result);
       }
       if (!savedCreation && request.targetBranch) {
-        const branch = await queryBranch(path, this.processes);
+        const branch = await this.git.queryBranch(path);
         this.check(scope);
         if (!branch.repository) throw new ClientError('git_branch_unavailable');
         if (branch.current !== request.targetBranch) {
@@ -337,7 +338,7 @@ export class NativeConversation {
             throw new ClientError('git_branch_unavailable');
           if (await this.hasActiveWork()) throw new ClientError('git_active_work');
           this.check(scope);
-          await switchBranch(path, request.targetBranch, branch, this.processes);
+          await this.git.switchBranch(path, request.targetBranch, branch);
           this.check(scope);
         }
       }

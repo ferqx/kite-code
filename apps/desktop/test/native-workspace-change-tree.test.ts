@@ -3,7 +3,6 @@ import {
   boundedWorkspaceChanges,
   filterWorkspaceChanges,
   visibleWorkspaceTreeRows,
-  WORKSPACE_CHANGE_LIMIT,
   WORKSPACE_METADATA_BYTE_LIMIT,
   WORKSPACE_TREE_DEPTH_LIMIT,
   WORKSPACE_TREE_DIRECTORY_LIMIT,
@@ -11,7 +10,10 @@ import {
   workspaceChangeTree,
   workspacePathLabel,
 } from '../src/native-workspace-change-tree';
-import type { NativeWorkspaceChange } from '../src/workspace-changes-bridge';
+import {
+  type NativeWorkspaceChange,
+  WORKSPACE_CHANGE_LIMIT,
+} from '../src/workspace-changes-bridge';
 
 function change(path: string, index = 0): NativeWorkspaceChange {
   return {
@@ -64,12 +66,28 @@ test('legacy metadata is bounded by item count and UTF-8 byte budget before reta
   const tooLong = boundedWorkspaceChanges([change('x'.repeat(WORKSPACE_METADATA_BYTE_LIMIT + 1))]);
   expect(tooLong.entries).toHaveLength(0);
   expect(tooLong.truncated).toBe(true);
+  const path = '😀'.repeat(Math.floor(WORKSPACE_METADATA_BYTE_LIMIT / 13));
   const unicode = boundedWorkspaceChanges(
-    Array.from({ length: 5 }, (_, index) => change(`${'😀'.repeat(40_000)}-${index}`, index)),
+    Array.from({ length: 5 }, (_, index) => change(`${path}-${index}`, index)),
   );
   expect(unicode.entries).toHaveLength(3);
   expect(unicode.truncated).toBe(true);
   expect(boundedWorkspaceChanges([change('short.ts')]).truncated).toBe(false);
+});
+
+test('reserving bytes for deferred line counts keeps the accepted file set stable', () => {
+  const entries = Array.from({ length: 2 }, (_, index) =>
+    change(`${'x'.repeat(WORKSPACE_METADATA_BYTE_LIMIT / 2 - 112)}-${index}`, index),
+  );
+  expect(boundedWorkspaceChanges(entries).entries).toHaveLength(2);
+  const accepted = boundedWorkspaceChanges(entries, true);
+  expect(accepted.entries).toHaveLength(1);
+  expect(accepted.truncated).toBe(true);
+  const enriched = accepted.entries.map((entry) => ({
+    ...entry,
+    lineCounts: { added: Number.MAX_SAFE_INTEGER, removed: Number.MAX_SAFE_INTEGER },
+  }));
+  expect(boundedWorkspaceChanges(enriched).entries).toEqual(enriched);
 });
 
 test('filtering matches original and renamed paths without changing their identities', () => {

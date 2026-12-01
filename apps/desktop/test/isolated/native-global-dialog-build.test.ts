@@ -42,6 +42,7 @@ test('native builds retain fixed renderer entries while development uses only Vi
       await buildNativeDesktop(assets, output, { development });
       for (const file of [
         'main.cjs',
+        'git-worker.cjs',
         'preload.cjs',
         'global-dialog-preload.cjs',
         'image-gallery-preload.cjs',

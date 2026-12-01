@@ -21,6 +21,7 @@ afterEach(async () => {
 async function setup(
   repository = true,
   watchOptions?: ConstructorParameters<typeof NativeWorkspaceChanges>[5],
+  processes = new NativeProcessOwner(),
 ) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-workspace-changes-')));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
@@ -38,7 +39,6 @@ async function setup(
     sessionId: 'session',
     workspaceId: 'workspace',
   };
-  const processes = new NativeProcessOwner();
   cleanup.push(() => processes.close());
   const events: NativeWorkspaceChangeEvent[] = [];
   const owner = new NativeWorkspaceChanges(
@@ -92,6 +92,7 @@ test('review compares the selected branch from its common base and pins each his
   await writeFile(join(f.root, 'scratch.txt'), 'untracked\n');
 
   const working = await f.review({ kind: 'worktree' });
+  expect(working.lineTotals).toEqual({ added: 2, removed: 1 });
   expect(working.review?.branches.map(({ ref }) => ref)).toEqual([
     'refs/heads/feature',
     'refs/heads/main',
@@ -102,9 +103,14 @@ test('review compares the selected branch from its common base and pins each his
     [root, 'Root commit'],
   ]);
   const branch = await f.review({ kind: 'branch', ref: 'refs/remotes/origin/main' });
+  expect(branch.lineTotals).toEqual({ added: 2, removed: 1 });
   expect(branch.entries.map(({ path, comparisonStatus }) => [path, comparisonStatus])).toEqual([
     ['shared.txt', 'M'],
     ['scratch.txt', 'A'],
+  ]);
+  expect(branch.entries.map(({ lineCounts }) => lineCounts)).toEqual([
+    { added: 1, removed: 1 },
+    { added: 1, removed: 0 },
   ]);
   const branchDiff = await f.owner.detail('branch-detail', branch.entries[0]!.changeId);
   expect(branchDiff.text).toContain('-common base');
@@ -114,7 +120,9 @@ test('review compares the selected branch from its common base and pins each his
   );
 
   const committed = await f.review({ kind: 'commit', id: feature });
+  expect(committed.lineTotals).toEqual({ added: 1, removed: 1 });
   expect(committed.entries.map(({ path }) => path)).toEqual(['shared.txt']);
+  expect(committed.entries[0]?.lineCounts).toEqual({ added: 1, removed: 1 });
   const commitDiff = await f.owner.detail('commit-detail', committed.entries[0]!.changeId);
   expect(commitDiff.text).toContain('-common base');
   expect(commitDiff.text).toContain('+feature commit');
@@ -122,6 +130,7 @@ test('review compares the selected branch from its common base and pins each his
   await expect(f.owner.detail('old-branch', branch.entries[0]!.changeId)).rejects.toThrow('stale');
 
   const first = await f.review({ kind: 'commit', id: root });
+  expect(first.lineTotals).toEqual({ added: 1, removed: 0 });
   expect(first.entries[0]?.comparisonStatus).toBe('A');
   expect((await f.owner.detail('root-detail', first.entries[0]!.changeId)).text).toContain(
     '+common base',
@@ -129,9 +138,83 @@ test('review compares the selected branch from its common base and pins each his
   const missingBranch = await f.review({ kind: 'branch', ref: 'refs/heads/missing' });
   expect(missingBranch.review?.error).toBe('branch_unavailable');
   expect(missingBranch.entries).toEqual([]);
+  expect(missingBranch.lineTotals).toBeUndefined();
   expect((await f.review({ kind: 'commit', id: 'f'.repeat(40) })).review?.error).toBe(
     'commit_unavailable',
   );
+}, 45_000);
+
+test('large comparisons return the file list before exact line stats and cancel with the lease', async () => {
+  const statsStarted = Promise.withResolvers<void>();
+  const statsClosed: Promise<void>[] = [];
+  let observeCancellation = false;
+  const processes = new NativeProcessOwner((command, args, options) => {
+    const child = spawn(command, [...args], options);
+    if (observeCancellation && args.includes('--numstat')) {
+      statsClosed.push(new Promise<void>((resolve) => child.once('close', () => resolve())));
+      statsStarted.resolve();
+    }
+    return child;
+  });
+  const f = await setup(true, undefined, processes);
+  f.git('symbolic-ref', 'HEAD', 'refs/heads/main');
+  await writeFile(join(f.root, 'deleted.txt'), 'old line\nanother old line\n');
+  const original = 'first\nsecond\nthird\nfourth\nfifth\nsixth\n';
+  await writeFile(join(f.root, 'rename-before.txt'), original);
+  f.git('add', '.');
+  f.git('commit', '-m', 'Base');
+  f.git('checkout', '-b', 'feature');
+  const paths = Array.from(
+    { length: 1_002 },
+    (_, index) => `${index}-${'long name '.repeat(14)}.txt`,
+  );
+  await Promise.all(
+    paths.map((path) => writeFile(join(f.root, path), 'first line\nsecond line\n')),
+  );
+  await unlink(join(f.root, 'deleted.txt'));
+  await unlink(join(f.root, 'rename-before.txt'));
+  await writeFile(join(f.root, 'rename-after.txt'), original.replace('sixth', 'changed'));
+  f.git('add', '.');
+  f.git('commit', '-m', 'Add many paths');
+  await writeFile(join(f.root, 'untracked.txt'), 'one\ntwo\nthree\n');
+
+  const input = {
+    generation: 1,
+    viewSelection: 1,
+    readId: 'large',
+    review: {
+      comparison: { kind: 'branch', ref: 'refs/heads/main' } as const,
+      historyLimit: 100,
+    },
+  };
+  const page = await f.owner.list(input, true);
+  expect(page.entries).toHaveLength(paths.length + 3);
+  expect(page.totalCount).toBe(paths.length + 3);
+  expect(page.truncated).toBe(false);
+  expect(page.lineStatsPending).toBe(true);
+  expect(page.lineTotals).toBeUndefined();
+  expect(page.entries.every(({ lineCounts }) => lineCounts === undefined)).toBe(true);
+
+  const pending = f.owner.lineStats(page.readId);
+  expect(f.owner.lineStats(page.readId)).toBe(pending);
+  const stats = await pending;
+  expect(stats.lineTotals).toEqual({ added: paths.length * 2 + 4, removed: 3 });
+  expect(Object.keys(stats.lineCounts)).toHaveLength(page.entries.length);
+  expect(stats.lineCounts[page.entries[0]!.changeId]).toEqual({ added: 2, removed: 0 });
+  const renamed = page.entries.find(({ oldPath }) => oldPath === 'rename-before.txt');
+  expect(renamed?.path).toBe('rename-after.txt');
+  expect(stats.lineCounts[renamed!.changeId]).toEqual({ added: 1, removed: 1 });
+
+  const successor = await f.owner.list({ ...input, readId: 'successor' }, true);
+  expect(() => f.owner.lineStats(page.readId)).toThrow('stale');
+  observeCancellation = true;
+  const cancelled = f.owner.lineStats(successor.readId);
+  await statsStarted.promise;
+  const batchesAtClose = statsClosed.length;
+  f.owner.close(successor.readId);
+  await expect(cancelled).rejects.toThrow('stale');
+  await Promise.all(statsClosed);
+  expect(statsClosed).toHaveLength(batchesAtClose);
 }, 45_000);
 
 test('review compares merge commits with their first parent', async () => {
@@ -170,11 +253,17 @@ test('HEAD to final workspace includes staged, unstaged, untracked, deletion and
   f.git('add', 'renamed', 'new-name');
   const oddName = process.platform === 'win32' ? 'odd # 文件.txt' : 'odd\nname\t.txt';
   await writeFile(join(f.root, oddName), 'untracked\n');
+  const staged = f.git('diff', '--cached', '--raw');
+  const originalObjects = f.git('count-objects');
   const page = await f.list();
+  expect(page.lineTotals).toEqual({ added: 2, removed: 2 });
+  expect(f.git('diff', '--cached', '--raw')).toBe(staged);
+  expect(f.git('count-objects')).toBe(originalObjects);
   expect(page.repository).toBe(true);
   expect(page.branch).toBe(f.git('symbolic-ref', '--short', 'HEAD').trim());
   expect(page.truncated).toBe(false);
   const mixed = page.entries.find((e) => e.path === 'mixed')!;
+  expect(mixed.lineCounts).toEqual({ added: 1, removed: 1 });
   expect(mixed.indexStatus).toBe('M');
   expect(mixed.worktreeStatus).toBe('M');
   const patch = await f.owner.detail('read', mixed.changeId);
@@ -182,15 +271,22 @@ test('HEAD to final workspace includes staged, unstaged, untracked, deletion and
   expect(patch.text).toContain('+final');
   expect(patch.text).not.toContain('+staged');
   const cancelled = page.entries.find((e) => e.path === 'cancelled')!;
+  expect(cancelled.lineCounts).toEqual({ added: 0, removed: 0 });
   expect((await f.owner.detail('read', cancelled.changeId)).text).toBe('');
   expect(
     (await f.owner.detail('read', page.entries.find((e) => e.path === 'deleted')!.changeId)).text,
   ).toContain('-original');
   const renamed = page.entries.find((e) => e.path === 'new-name')!;
   expect(renamed.oldPath).toBe('renamed');
+  expect(renamed.lineCounts).toEqual({ added: 0, removed: 0 });
+  expect(page.entries.find((e) => e.path === 'deleted')?.lineCounts).toEqual({
+    added: 0,
+    removed: 1,
+  });
   expect((await f.owner.detail('read', renamed.changeId)).text).toContain('+original');
   const odd = page.entries.find((e) => e.untracked)!;
   expect(odd.path).toBe(oddName);
+  expect(odd.lineCounts).toEqual({ added: 1, removed: 0 });
   expect((await f.owner.detail('read', odd.changeId)).text).toContain('+untracked');
 });
 test('bounded content, binary and linked parents are explicit; closed and changed selection reject', async () => {
@@ -201,8 +297,14 @@ test('bounded content, binary and linked parents are explicit; closed and change
   const moved = join(f.root, 'moved');
   await mkdir(parent);
   await writeFile(join(parent, 'file'), 'before parent moved');
+  f.git('add', '--', 'parent/file');
   if (process.platform !== 'win32') await symlink(join(f.root, 'binary'), join(f.root, 'link'));
   const page = await f.list();
+  expect(page.entries.find(({ path }) => path === 'large')?.lineCounts).toEqual({
+    added: 1,
+    removed: 0,
+  });
+  expect(page.entries.find(({ path }) => path === 'binary')?.lineCounts).toBeUndefined();
   await rename(parent, moved);
   await symlink(moved, parent, process.platform === 'win32' ? 'junction' : 'dir');
   cleanup.push(() => unlink(parent));
@@ -215,6 +317,11 @@ test('bounded content, binary and linked parents are explicit; closed and change
     expect(
       (await f.owner.detail('read', page.entries.find((e) => e.path === path)!.changeId)).reason,
     ).toBe(reason);
+  const refreshed = await f.list();
+  const displaced = refreshed.entries.find(({ path }) => path === 'parent/file');
+  expect(displaced).toBeDefined();
+  expect(displaced?.lineCounts).toBeUndefined();
+  expect(refreshed.lineTotals).toBeUndefined();
   f.changeSelection();
   await expect(f.owner.detail('read', page.entries[0]!.changeId)).rejects.toThrow(
     'workspace_changes_stale',
@@ -226,8 +333,27 @@ test('unborn repository shows additions', async () => {
   const f = await setup();
   await writeFile(join(f.root, 'new'), 'hello\n');
   f.git('add', '.');
+  await writeFile(join(f.root, 'new'), 'hello\nworking copy\n');
+  await writeFile(join(f.root, 'untracked'), 'without a final newline');
+  await writeFile(join(f.root, 'binary'), Buffer.from([0, 1]));
   const page = await f.list();
+  expect(page.lineTotals).toEqual({ added: 3, removed: 0 });
   expect((await f.owner.detail('read', page.entries[0]!.changeId)).text).toContain('+hello');
+});
+
+test('line totals remain exact for changes beyond the file preview limit', async () => {
+  const f = await setup();
+  const path = join(f.root, 'large.txt');
+  await writeFile(path, 'a\n'.repeat(433759));
+  f.git('add', 'large.txt');
+  f.git('commit', '-m', 'Large original');
+  await writeFile(path, 'b\n'.repeat(1836349));
+  const page = await f.list();
+  expect(page.lineTotals).toEqual({ added: 1836349, removed: 433759 });
+  expect(page.entries[0]?.lineCounts).toEqual(page.lineTotals!);
+  expect(await f.owner.detail('large', page.entries[0]!.changeId)).toMatchObject({
+    reason: 'too_large',
+  });
 });
 test('subdirectory selection covers repository; broad protected root rejected', async () => {
   const f = await setup();
@@ -260,14 +386,16 @@ test('refresh revokes old IDs and explicit close cancels pending metadata', asyn
   await expect(pending).rejects.toThrow('workspace_changes_stale');
 });
 
-test('bounded metadata and preview report omissions rather than a clean repository', async () => {
+test('file lists include more than a thousand paths while a large diff preview stays bounded', async () => {
   const f = await setup();
   await Promise.all(
     Array.from({ length: 1002 }, (_, i) => writeFile(join(f.root, `file-${i}`), 'x')),
   );
   const page = await f.list();
-  expect(page.entries.length).toBe(1000);
-  expect(page.truncated).toBe(true);
+  expect(page.entries.length).toBe(1002);
+  expect(page.totalCount).toBe(1002);
+  expect(page.truncated).toBe(false);
+  expect(page.lineTotals).toEqual({ added: 1002, removed: 0 });
   await writeFile(join(f.root, 'file-0'), 'line\n'.repeat(20000));
   const detail = await f.owner.detail(
     'read',
@@ -781,10 +909,12 @@ test('index removal plus untracked same path is one HEAD-to-current entry', asyn
   f.git('rm', '--cached', 'file');
   let page = await f.list();
   expect(page.entries).toHaveLength(1);
+  expect(page.lineTotals).toEqual({ added: 0, removed: 0 });
   expect(page.entries[0]).toMatchObject({ path: 'file', indexStatus: 'D', untracked: true });
   expect((await f.owner.detail('same', page.entries[0]!.changeId)).text).toBe('');
   await writeFile(join(f.root, 'file'), 'current\n');
   page = await f.list();
+  expect(page.lineTotals).toEqual({ added: 1, removed: 1 });
   const detail = await f.owner.detail('changed', page.entries[0]!.changeId);
   expect(detail.text).toContain('-original');
   expect(detail.text).toContain('+current');

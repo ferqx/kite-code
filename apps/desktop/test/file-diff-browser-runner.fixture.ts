@@ -136,6 +136,7 @@ try {
   };
   const operation = page.locator('[data-operation-fixture]');
   const workspace = page.locator('.workspace-changes');
+  const lineTotals = workspace.locator('.workspace-change-line-totals');
   const toolbar = workspace.locator('.workspace-changes-toolbar');
   const closeChanges = workspace.getByRole('button', { name: '关闭变更', exact: true });
   const searchButton = toolbar.getByRole('button', { name: '搜索变更文件', exact: true });
@@ -274,6 +275,31 @@ try {
   await operation.locator('.tool-diff-toggle').click();
   await operation.locator('.file-diff').waitFor({ state: 'detached' });
 
+  await page.setViewportSize({ width: 2560, height: 950 });
+  for (const stage of ['changes-wide-window-open', 'changes-wide-window-reopen']) {
+    const frames = await page
+      .getByRole('button', { name: '变更', exact: true })
+      .evaluate(async (button) => {
+        const details = document.getElementById('details')!;
+        const widths = [details.getBoundingClientRect().width];
+        (button as HTMLButtonElement).click();
+        for (let frame = 0; frame < 10; frame++) {
+          await new Promise(requestAnimationFrame);
+          widths.push(details.getBoundingClientRect().width);
+        }
+        return widths;
+      });
+    assert.ok(frames[0]! < 1 && frames.every((width) => width <= 961), JSON.stringify(frames));
+    assert.ok(Math.abs(frames.at(-1)! - 960) < 1, JSON.stringify(frames));
+    await release('workspaceChanges.list');
+    await source.waitFor();
+    const layout = await checkpoint(stage);
+    assert.ok(Math.abs(layout.detailsWidth! - 960) < 1);
+    await closeChanges.click();
+    await workspace.waitFor({ state: 'hidden' });
+  }
+  await page.setViewportSize({ width: 1600, height: 950 });
+
   await openChanges();
   await release('workspaceChanges.list');
   assert.equal(
@@ -283,11 +309,25 @@ try {
     18,
   );
   await source.waitFor();
+  assert.equal(await lineTotals.count(), 0);
+  const rowCounts = source.locator('.workspace-change-line-counts');
+  assert.deepEqual(await rowCounts.locator('[data-delta]').allTextContents(), [
+    '+1836348',
+    '−433759',
+  ]);
+  assert.equal(await source.getAttribute('aria-description'), '新增 1836348 行，删除 433759 行');
+  assert.ok(
+    await source.evaluate((row) => {
+      const label = row.querySelector('[data-slot="file-tree-name"]')!.getBoundingClientRect();
+      const counts = row.querySelector('.workspace-change-line-counts')!.getBoundingClientRect();
+      return counts.left >= label.right && counts.right < row.getBoundingClientRect().right;
+    }),
+  );
   assert.equal(await workspace.getByRole('button', { name: '刷新变更', exact: true }).count(), 0);
   assert.equal(await workspace.getByText('范围说明', { exact: true }).count(), 0);
   assert.equal(await workspace.getByText(/不代表 Agent 的贡献/).count(), 0);
-  const firstOpen = await checkpoint('changes-first-open');
-  assert.ok(Math.abs(firstOpen.detailsWidth! / firstOpen.contentWidth! - 0.62) < 0.02);
+  const standardOpen = await checkpoint('changes-standard-window-open');
+  assert.ok(Math.abs(standardOpen.detailsWidth! / standardOpen.contentWidth! - 0.62) < 0.02);
   assert.equal(await detail.locator('.file-diff').count(), 0);
   const folder = workspace.getByRole('treeitem', { name: 'src/', exact: true });
   const tree = workspace.getByRole('tree');
@@ -495,7 +535,7 @@ try {
   await page.mouse.up();
   await page.waitForTimeout(250);
   const resized = await width();
-  assert.ok(Math.abs(resized - firstOpen.detailsWidth!) > 80);
+  assert.ok(Math.abs(resized - standardOpen.detailsWidth!) > 80);
   await recheckOnFocus();
   await release('workspaceChanges.list');
   await release('workspaceChanges.detail');
@@ -707,9 +747,11 @@ try {
   await allChangesOption.press('Enter');
   await detail.getByRole('status', { name: '正在读取比较结果' }).waitFor();
   assert.equal(await detail.locator('.file-diff').count(), 0);
+  assert.equal(await lineTotals.count(), 0);
   await release('workspaceChanges.list');
   await release('workspaceChanges.detail');
   await detail.getByText('BRANCH COMPARISON', { exact: true }).waitFor();
+  assert.equal(await rowCounts.textContent(), '+42−13');
   assert.deepEqual(await detail.locator('.file-diff-sides span').allTextContents(), [
     '修改前 · 共同基点',
     '修改后 · 当前工作区',
@@ -752,9 +794,11 @@ try {
   await pending('workspaceChanges.list', 2);
   await release('workspaceChanges.list');
   assert.equal(await detail.locator('.file-diff').count(), 0);
+  assert.equal(await lineTotals.count(), 0);
   await release('workspaceChanges.list');
   await release('workspaceChanges.detail');
   await detail.getByText('SELECTED COMMIT', { exact: true }).waitFor();
+  assert.equal(await rowCounts.textContent(), '+1−1');
   assert.deepEqual(await detail.locator('.file-diff-sides span').allTextContents(), [
     '修改前 · 提交前',
     '修改后 · 所选提交',
@@ -766,10 +810,21 @@ try {
       .getAttribute('aria-pressed'),
     'true',
   );
-  await history.getByRole('button', { name: '显示更早提交' }).click();
+  const historyScroll = history.locator('.workspace-change-history-scroll');
+  assert.equal(await history.getByRole('button', { name: '显示更早提交' }).count(), 0);
+  assert.ok((await history.getByRole('listitem').count()) < 30);
+  await historyScroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
   await release('workspaceChanges.list');
+  await historyScroll.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
   await history.getByRole('button', { name: /^Initial commit，提交/ }).waitFor();
   await release('workspaceChanges.detail');
+  await historyScroll.evaluate((element) => {
+    element.scrollTop = 0;
+  });
   await checkpoint('commit-review');
 
   await menu.click();
@@ -972,6 +1027,7 @@ try {
   await waitForNavigationMotion();
   assert.equal(await filesToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(await fileTree.isVisible(), false);
+  assert.equal(await lineTotals.isVisible(), false);
   assert.equal(await navigatorSplit.getAttribute('aria-disabled'), 'true');
   assert.ok((await size(history, 'height')) > narrowHistoryHeight);
   await historyToggle.press('Space');
@@ -1001,6 +1057,10 @@ try {
   await waitForNavigationMotion();
   assert.equal(await filesToggle.getAttribute('aria-expanded'), 'true');
   assert.equal(await fileTree.isVisible(), true);
+  assert.deepEqual(await rowCounts.locator('[data-delta]').allTextContents(), [
+    '+1836348',
+    '−433759',
+  ]);
   await historyToggle.press('Enter');
   await waitForNavigationMotion();
   assert.equal(await historyToggle.getAttribute('aria-expanded'), 'true');
@@ -1046,9 +1106,350 @@ try {
   await waitForNavigationMotion();
   assert.equal(await commitList.isVisible(), true);
   assert.equal(await page.locator('textarea.prompt-editor').inputValue(), 'Unsent original draft');
+  await page.setViewportSize({ width: 2700, height: 950 });
+  await page.evaluate(() => window.fileDiffFixture.enableSummary());
+  await release('workspaceChanges.list');
+  await page.getByRole('button', { name: '关闭会话摘要', exact: true }).waitFor();
+  const changeRow = page.locator('button.summary-change-row');
+  const summaryTotals = changeRow.locator('.summary-change-line-counts');
+  await summaryTotals.waitFor();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), [
+    '+1836349',
+    '−433759',
+  ]);
+  assert.equal(await changeRow.getByText('77 个变更文件', { exact: true }).isVisible(), true);
+  assert.equal(await workspace.isVisible(), true);
+  assert.equal(await lineTotals.count(), 0);
+  const summaryBounds = await page.locator('.environment-information').boundingBox();
+  const changesBounds = await workspace.boundingBox();
+  assert.ok(
+    summaryBounds && changesBounds && summaryBounds.x + summaryBounds.width <= changesBounds.x + 1,
+  );
+  await checkpoint('summary-with-worktree-line-totals');
+
+  await menu.click();
+  await allChangesOption.click();
+  await pending('workspaceChanges.list');
+  await changeRow.getByText('— 个变更文件', { exact: true }).waitFor();
+  assert.equal(await summaryTotals.count(), 0);
+  assert.equal(await changeRow.locator('..').getAttribute('aria-busy'), 'true');
+  await checkpoint('summary-awaiting-new-comparison');
+  await release('workspaceChanges.list');
+  await changeRow.getByText('1 个变更文件', { exact: true }).waitFor();
+  assert.equal(await fileCount.textContent(), '1 个文件');
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), ['+42', '−13']);
+  await release('workspaceChanges.detail');
+  await detail.getByText('BRANCH COMPARISON', { exact: true }).waitFor();
+  await checkpoint('summary-matches-branch');
+
+  await history.getByRole('button', { name: /^Refine workspace review，提交/ }).click();
+  await release('workspaceChanges.list');
+  await summaryTotals.getByText('+1', { exact: true }).waitFor();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), ['+1', '−1']);
+  await release('workspaceChanges.detail');
+  await detail.getByText('SELECTED COMMIT', { exact: true }).waitFor();
+  await closeChanges.click();
+  await workspace.waitFor({ state: 'hidden' });
+  assert.equal(await changeRow.getByText('1 个变更文件', { exact: true }).isVisible(), true);
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), ['+1', '−1']);
+  await checkpoint('summary-retains-commit-after-close');
+
+  await changeRow.click();
+  await pending('workspaceChanges.list');
+  await menu.getByText('提交 11111111', { exact: true }).waitFor();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), ['+1', '−1']);
+  await release('workspaceChanges.list');
+  await release('workspaceChanges.detail');
+  await detail.getByText('SELECTED COMMIT', { exact: true }).waitFor();
+  await menu.click();
+  await compareBaseOption.press('ArrowRight');
+  await page.getByRole('menuitemradio', { name: 'origin/feature-39', exact: true }).click();
+  await release('workspaceChanges.list');
+  await pending('workspaceChanges.lineStats');
+  await changeRow.getByText('6274 个变更文件', { exact: true }).waitFor();
+  assert.equal(await fileCount.textContent(), '6274 个文件');
+  assert.equal(await summaryTotals.count(), 0);
+  assert.equal(await rowCounts.count(), 0);
+  await release('workspaceChanges.detail');
+  await detail.getByText('BRANCH COMPARISON', { exact: true }).waitFor();
+  await checkpoint('summary-file-count-before-line-counts');
+  await release('workspaceChanges.lineStats');
+  await rowCounts.waitFor();
+  assert.equal(await rowCounts.textContent(), '+42−13');
+  await summaryTotals.waitFor();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), [
+    '+1234567',
+    '−98765',
+  ]);
+  assert.equal(await fileCount.textContent(), '6274 个文件');
+  assert.equal(await tree.getAttribute('data-virtual'), 'true');
+  const mountedFileCount = () => tree.locator('[data-change-id]').count();
+  const expectTreeFocus = (id: string) =>
+    page.waitForFunction(
+      (target) => document.activeElement?.getAttribute('data-tree-id') === target,
+      id,
+    );
+  assert.ok((await mountedFileCount()) < 80);
+  await source.focus();
+  await page.keyboard.press('Home');
+  await expectTreeFocus('directory:large/');
+  const largeFolder = tree.getByRole('treeitem', { name: 'large/', exact: true });
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await largeFolder.getAttribute('aria-expanded'), 'false');
+  assert.equal(await tree.getByRole('treeitem', { name: /^large\/file-0\.txt，/ }).count(), 0);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expectTreeFocus('file:large/file-0.txt');
+  const firstLarge = tree.getByRole('treeitem', { name: /^large\/file-0\.txt，/ });
+  assert.equal(await firstLarge.getAttribute('aria-setsize'), '6273');
+  assert.equal(await firstLarge.getAttribute('aria-posinset'), '1');
+  assert.equal(await firstLarge.getAttribute('aria-level'), '2');
+  assert.equal(
+    await firstLarge.evaluate((item) => item.parentElement?.getAttribute('role')),
+    'group',
+  );
+  await tree.hover();
+  await page.mouse.wheel(0, 100_000);
+  await tree
+    .getByRole('treeitem', { name: /^large\/file-31\d{2}\.txt，/ })
+    .first()
+    .waitFor();
+  await expectTreeFocus('file:large/file-0.txt');
+  assert.ok((await mountedFileCount()) < 80);
+  assert.equal(await tree.locator('[role="treeitem"][tabindex="0"]').count(), 1);
+  assert.equal(await detail.getByText('BRANCH COMPARISON', { exact: true }).isVisible(), true);
+  await checkpoint('virtual-file-tree-middle');
+  await page.keyboard.press('End');
+  await expectTreeFocus('file:src/example.ts');
+  assert.ok(await tree.evaluate((element) => element.scrollTop > 150_000));
+  await page.keyboard.press('Home');
+  await expectTreeFocus('directory:large/');
+  assert.ok(await tree.evaluate((element) => element.scrollTop < 10));
+  await searchButton.click();
+  await searchField.fill('file-6272.txt');
+  await searchOptions.getByText('file-6272.txt', { exact: true }).click();
+  await release('workspaceChanges.detail');
+  await detail
+    .locator('.workspace-change-file-heading')
+    .getByText('file-6272.txt', { exact: true })
+    .waitFor();
+  const tail = tree.getByRole('treeitem', { name: /^large\/file-6272\.txt，/ });
+  await tail.waitFor();
+  assert.equal(await tail.getAttribute('aria-selected'), 'true');
+  assert.ok((await mountedFileCount()) < 80);
+  await checkpoint('virtual-file-tree-tail-selection');
+
+  const tailCounts = tail.locator('.workspace-change-line-counts');
+  const readEvents = () =>
+    page.evaluate(
+      () =>
+        window.fileDiffFixture
+          .snapshot()
+          .events.filter((event) => event === 'workspaceChanges.list').length,
+    );
+  const reads = await readEvents();
+  await changeRow.evaluate((row) => {
+    const frames: string[] = [];
+    const sample = () => {
+      frames.push(
+        [...row.querySelectorAll('[data-delta]')].map((node) => node.textContent).join(''),
+      );
+      row.setAttribute('data-fixture-count-frames', JSON.stringify(frames));
+    };
+    new MutationObserver(sample).observe(row, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    sample();
+  });
+  await recheckOnFocus();
+  await release('workspaceChanges.list');
+  await pending('workspaceChanges.lineStats');
+  await recheckOnFocus();
+  await recheckOnFocus();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), [
+    '+1234567',
+    '−98765',
+  ]);
+  assert.equal(await tailCounts.textContent(), '+100−20');
+  assert.equal(await fileCount.textContent(), '6274 个文件');
+  assert.equal(await tail.getAttribute('aria-selected'), 'true');
+  assert.equal(await fileHeading.getByText('file-6272.txt', { exact: true }).isVisible(), true);
+  await checkpoint('same-comparison-refresh-retains-verified-counts');
+  await release('workspaceChanges.lineStats');
+  await summaryTotals.getByText('+1234568', { exact: true }).waitFor();
+  assert.equal(await tailCounts.textContent(), '+101−20');
+  await release('workspaceChanges.detail');
+  await detail.locator('.file-diff').waitFor();
+  await checkpoint('same-comparison-refresh-replaces-counts');
+  const frames = JSON.parse((await changeRow.getAttribute('data-fixture-count-frames')) ?? '[]');
+  assert.deepEqual([...new Set(frames)], ['+1234567−98765', '+1234568−98765']);
+  assert.equal(await readEvents(), reads + 1);
+
+  await closeChanges.click();
+  await workspace.waitFor({ state: 'hidden' });
+  await changeRow.getByText('6274 个变更文件', { exact: true }).waitFor();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), [
+    '+1234568',
+    '−98765',
+  ]);
+  await changeRow.click();
+  await release('workspaceChanges.list');
+  await pending('workspaceChanges.lineStats');
+  await summaryTotals.getByText('+1234568', { exact: true }).waitFor();
+  await checkpoint('reopening-retains-verified-counts');
+  await closeChanges.click();
+  await workspace.waitFor({ state: 'hidden' });
+  await release('workspaceChanges.lineStats');
+  await summaryTotals.getByText('+1234568', { exact: true }).waitFor();
+  await checkpoint('summary-retains-full-totals-after-close');
+
+  const client = page.locator('[data-fixture-session]');
+  const originalSession = await client.getAttribute('data-fixture-session');
+  assert.ok(originalSession);
+  await changeRow.click();
+  await release('workspaceChanges.list');
+  await pending('workspaceChanges.lineStats');
+  await summaryTotals.getByText('+1234568', { exact: true }).waitFor();
+  const sourceTreeOffset = await tree.evaluate((element) => element.scrollTop);
+  assert.ok(sourceTreeOffset > 0);
+  await checkpoint('session-switch-source-stats-pending');
+
+  await client.evaluate((element) => {
+    const frames: string[] = [];
+    const sample = () => {
+      if (element.getAttribute('data-fixture-session') !== 'switch-target') return;
+      const totals = element.querySelectorAll('.summary-change-row [data-delta]');
+      frames.push([...totals].map((node) => node.textContent).join(''));
+      element.setAttribute('data-fixture-switch-counts', JSON.stringify(frames));
+    };
+    new MutationObserver(sample).observe(element, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-fixture-session'],
+    });
+  });
+  const priorCloses = await page.evaluate(
+    () =>
+      window.fileDiffFixture.snapshot().events.filter((event) => event === 'workspaceChanges.close')
+        .length,
+  );
+  await page.evaluate(() => window.fileDiffFixture.switchSession('switch-target'));
+  await workspace.waitFor({ state: 'hidden' });
+  await changeRow.getByText('1 个变更文件', { exact: true }).waitFor();
+  await summaryTotals.getByText('+9', { exact: true }).waitFor();
+  await page.waitForFunction(
+    (before) =>
+      window.fileDiffFixture.snapshot().events.filter((event) => event === 'workspaceChanges.close')
+        .length > before,
+    priorCloses,
+  );
+  await changeRow.click();
+  await pending('workspaceChanges.list');
+  await release('workspaceChanges.lineStats');
+  assert.equal(await tree.getByRole('treeitem').count(), 0);
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), ['+9', '−2']);
+  await checkpoint('session-switch-discards-old-line-stats');
+
+  await release('workspaceChanges.list');
+  await tree.getByRole('treeitem', { name: /^target-only\.txt，/ }).waitFor();
+  assert.deepEqual(await summaryTotals.locator('[data-delta]').allTextContents(), ['+9', '−2']);
+  const switchFrames: string[] = JSON.parse(
+    (await client.getAttribute('data-fixture-switch-counts')) ?? '[]',
+  );
+  assert.deepEqual([...new Set(switchFrames)], ['+9−2']);
+  await checkpoint('session-switch-target-verified');
+
+  const readsBeforeReturn = await readEvents();
+  await client.evaluate((element, session) => {
+    const samples = new Set<string>();
+    const sample = () => {
+      if (element.getAttribute('data-fixture-session') !== session) return;
+      const pane = element.querySelector('.workspace-changes');
+      if (!pane) return;
+      const state = {
+        tree: !!pane.querySelector('[role="tree"]'),
+        busy: pane.matches('[aria-busy="true"]') || !!pane.querySelector('[aria-busy="true"]'),
+        alert: !!pane.querySelector('[role="alert"]'),
+        totals: [...element.querySelectorAll('.summary-change-row [data-delta]')].map(
+          (node) => node.textContent,
+        ),
+      };
+      samples.add(JSON.stringify(state));
+      element.setAttribute('data-fixture-return-states', JSON.stringify([...samples]));
+    };
+    new MutationObserver(sample).observe(element, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-fixture-session', 'aria-busy'],
+    });
+  }, originalSession);
+  await page.evaluate(
+    (session) => window.fileDiffFixture.switchSession(session, true),
+    originalSession,
+  );
+  await workspace.waitFor({ state: 'visible' });
+  const previewSummary = page.locator('.summary-change-row');
+  const previewTotals = previewSummary.locator('.summary-change-line-counts');
+  await previewSummary.getByText('6274 个变更文件', { exact: true }).waitFor();
+  await previewTotals.getByText('+1234568', { exact: true }).waitFor();
+  assert.equal(await readEvents(), readsBeforeReturn);
+  await workspace
+    .locator('.workspace-change-range')
+    .getByText('全部变更 · origin/feature-39', { exact: true })
+    .waitFor();
+  assert.equal(
+    await workspace.locator('.workspace-change-files .dock-section-count').textContent(),
+    '6274 个文件',
+  );
+  assert.deepEqual(await previewTotals.locator('[data-delta]').allTextContents(), [
+    '+1234568',
+    '−98765',
+  ]);
+  const previewTree = workspace.locator('.workspace-change-tree');
+  assert.equal(
+    await previewTree
+      .locator('[data-tree-id="file:large/file-6272.txt"]')
+      .getAttribute('aria-selected'),
+    'true',
+  );
+  assert.ok((await previewTree.locator('[data-change-id]').count()) < 80);
+  assert.ok(
+    Math.abs((await previewTree.evaluate((element) => element.scrollTop)) - sourceTreeOffset) < 32,
+  );
+  await checkpoint('session-switch-original-cache-visible');
+  await page.evaluate(() => window.fileDiffFixture.finishSwitch());
+  await release('workspaceChanges.list');
+  await pending('workspaceChanges.lineStats');
+  assert.equal(await tail.getAttribute('aria-selected'), 'true');
+  assert.equal(await summaryTotals.getByText('+1234568', { exact: true }).isVisible(), true);
+  await release('workspaceChanges.lineStats');
+  await pending('workspaceChanges.detail');
+  await release('workspaceChanges.detail');
+  await detail.locator('.file-diff').waitFor();
+  await fileHeading.getByText('file-6272.txt', { exact: true }).waitFor();
+  await checkpoint('session-switch-original-rechecked');
+  const returnStates = JSON.parse(
+    (await client.getAttribute('data-fixture-return-states')) ?? '[]',
+  ).map((sample: string) => JSON.parse(sample));
+  const recheckedTotals = await summaryTotals.locator('[data-delta]').allTextContents();
+  assert.notDeepEqual(recheckedTotals, ['+1234568', '−98765']);
+  assert.deepEqual(returnStates, [
+    { tree: true, busy: false, alert: false, totals: ['+1234568', '−98765'] },
+    { tree: true, busy: false, alert: false, totals: recheckedTotals },
+  ]);
   writeFileSync(
     join(artifact, 'report.json'),
-    JSON.stringify({ browser: browser.version(), passed: true, stages, motion, errors }, null, 2),
+    JSON.stringify(
+      { browser: browser.version(), passed: true, stages, motion, returnStates, errors },
+      null,
+      2,
+    ),
   );
 } finally {
   await browser.close();
