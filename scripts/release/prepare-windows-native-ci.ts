@@ -106,6 +106,19 @@ function file(path: string): string {
   return canonical;
 }
 
+/** Check the selected SDK's fixed x64 compile/link inputs, not another SDK on PATH. */
+export function verifyWindowsNativeSdk(
+  sdk: string,
+  version: string,
+  requireFile: (path: string) => unknown = file,
+): void {
+  // The CNG header is shared; the user-mode x64 import library stays under um.
+  for (const header of ['ucrt/stdio.h', 'shared/sdkddkver.h', 'um/windows.h', 'shared/bcrypt.h'])
+    requireFile(win32.join(sdk, 'Include', version, header));
+  for (const library of ['um/x64/advapi32.lib', 'um/x64/bcrypt.lib', 'ucrt/x64/ucrt.lib'])
+    requireFile(win32.join(sdk, 'Lib', version, library));
+}
+
 /** Hosted-CI setup only. No downloads, PATH compiler discovery or installed Main behavior. */
 export function prepareWindowsNativeCI(): void {
   if (process.platform !== 'win32' || process.arch !== 'x64')
@@ -154,10 +167,7 @@ export function prepareWindowsNativeCI(): void {
     win32.isAbsolute(win32.relative(installation, toolset))
   )
     throw Error('windows_native_ci_toolset_invalid');
-  for (const header of ['ucrt/stdio.h', 'shared/sdkddkver.h', 'um/windows.h', 'um/bcrypt.h'])
-    file(win32.join(sdk, 'Include', sdkVersion, header));
-  for (const library of ['um/x64/advapi32.lib', 'um/x64/bcrypt.lib', 'ucrt/x64/ucrt.lib'])
-    file(win32.join(sdk, 'Lib', sdkVersion, library));
+  verifyWindowsNativeSdk(sdk, sdkVersion);
   const output = [
     ...windowsBuildEnvironmentKeys.map((key) => `${key}=${prepared[key]}`),
     `KITE_WINDOWS_MSVC=${compiler}`,
