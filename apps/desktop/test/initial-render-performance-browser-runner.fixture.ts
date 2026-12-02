@@ -586,17 +586,24 @@ try {
         ];
       };
       const colors: number[][] = [];
+      const palette = await page.evaluate(() => window.initialRenderFixture.calibrate());
       for (let stage = 0; stage < 4; stage++) {
-        await page.evaluate((value) => window.initialRenderFixture.calibrate(value), stage);
-        await frames(page, 2);
-        // Screenshots and compositor frames can have different color profiles on macOS.
-        const frame = new Promise<Buffer>((resolve, reject) => {
+        // The first compositor frame can still belong to the preceding stage.
+        // Sample the new color only after the compositor observes the transition.
+        const frame = new Promise<number[]>((resolve, reject) => {
           const timeout = setTimeout(() => reject(Error('compositor calibration deadline')), 5000);
-          cdp.once('Page.screencastFrame', (event) => {
-            clearTimeout(timeout);
+          const sample = async (event: { sessionId: number; data: string }) => {
             void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId });
-            resolve(Buffer.from(event.data, 'base64'));
-          });
+            const actual = await pixel(Buffer.from(event.data, 'base64'));
+            if (
+              !palette[stage]!.every((value, channel) => Math.abs(value - actual[channel]!) <= 45)
+            )
+              return;
+            cdp.off('Page.screencastFrame', sample);
+            clearTimeout(timeout);
+            resolve(actual);
+          };
+          cdp.on('Page.screencastFrame', sample);
         });
         await cdp.send('Page.startScreencast', {
           format: 'png',
@@ -604,7 +611,8 @@ try {
           maxWidth: 1440,
           maxHeight: 800,
         });
-        colors.push(await pixel(await frame));
+        await page.evaluate((value) => window.initialRenderFixture.calibrate(value), stage);
+        colors.push(await frame);
         await cdp.send('Page.stopScreencast');
       }
       await page.evaluate(() => window.initialRenderFixture.calibrate());

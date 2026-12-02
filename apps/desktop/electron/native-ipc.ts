@@ -353,6 +353,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
     'upperSeq',
     'limit',
     'changes',
+    'resume',
     'previews',
   ],
   'messages.close': ['readId'],
@@ -1510,8 +1511,18 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (method === 'messages' || method === 'modelInputs.list' || method === 'grants.read') {
     if (method === 'messages' && input.previews !== undefined && input.previews !== true)
       throw Error('invalid_native_request');
-    if (method === 'messages' && input.changes !== undefined) {
-      const changes = input.changes as Record<string, unknown>;
+    if (
+      method === 'messages' &&
+      input.resume !== undefined &&
+      (input.changes !== undefined ||
+        input.afterSeq !== '0' ||
+        !input.expectedStoreId ||
+        !input.upperSeq ||
+        !input.readId)
+    )
+      throw Error('invalid_native_request');
+    if (method === 'messages' && (input.changes !== undefined || input.resume !== undefined)) {
+      const changes = (input.changes ?? input.resume) as Record<string, unknown>;
       if (
         !changes ||
         typeof changes !== 'object' ||

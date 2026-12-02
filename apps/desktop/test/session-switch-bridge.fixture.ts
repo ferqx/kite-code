@@ -669,6 +669,19 @@ export function sessionSwitchBridge(
       revision++;
       send();
     },
+    publishMessages(sessionId: string, cursor: string, historyEpoch: number) {
+      if (sessionId !== selected || !hasSelection || selecting || withdrawn || failed) return;
+      for (const listener of listeners)
+        listener({
+          kind: 'messages.changed',
+          generation: 1,
+          storeId: 'store',
+          sessionId,
+          viewSelection: view,
+          historyEpoch,
+          cursor,
+        });
+    },
     completeShell() {
       completedShells.add(selected);
       revision++;

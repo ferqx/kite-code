@@ -31,6 +31,10 @@ function sameHistoryScope(left: BrowserView, right: BrowserView) {
   return (
     left.storeId === right.storeId &&
     left.session.id === right.session.id &&
+    left.session.workspaceId === right.session.workspaceId &&
+    left.session.parentSessionId === right.session.parentSessionId &&
+    left.session.rootSessionId === right.session.rootSessionId &&
+    left.session.deletedAt === right.session.deletedAt &&
     left.session.contextSelectionId === right.session.contextSelectionId &&
     left.session.controlRevision === right.session.controlRevision
   );
@@ -173,12 +177,17 @@ export class WebController {
   private selected: string | undefined;
   private visible: boolean;
   private disposed = false;
+  private phase?: WebUpdate['phase'];
   private current: WebSnapshot | undefined;
   // Only verified History/View data. No Model body reader or observer survives a switch.
   private readonly retained = new Map<string, WebSnapshot>();
   private activity: { sessionId: string; generation: number; active: boolean } | undefined;
   private pending:
-    | { controller: AbortController; promise: Promise<WebSnapshot | undefined> }
+    | {
+        controller: AbortController;
+        promise: Promise<WebSnapshot | undefined>;
+        copy?: Promise<WebSnapshot | undefined>;
+      }
     | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -193,7 +202,10 @@ export class WebController {
   get snapshot(): WebSnapshot | undefined {
     return this.current ? structuredClone(this.current) : undefined;
   }
-  async selectSession(sessionId: string): Promise<WebSnapshot | undefined> {
+  async selectSession(
+    sessionId: string,
+    options?: { returnSnapshot?: boolean },
+  ): Promise<WebSnapshot | undefined> {
     if (this.disposed) throw new ClientError('controller_disposed');
     const previous = this.current;
     if (
@@ -215,7 +227,7 @@ export class WebController {
     this.current = undefined;
     this.activity = undefined;
     this.publish('loading');
-    return this.refresh();
+    return this.refresh(options);
   }
   clearSelection(): void {
     if (this.disposed) return;
@@ -227,29 +239,33 @@ export class WebController {
     this.retained.clear();
     this.activity = undefined;
   }
-  refresh(): Promise<WebSnapshot | undefined> {
+  refresh(options?: { returnSnapshot?: boolean }): Promise<WebSnapshot | undefined> {
     if (this.disposed) return Promise.reject(new ClientError('controller_disposed'));
     if (!this.selected) return Promise.resolve(undefined);
-    if (this.pending) return this.pending.promise;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
-    const sessionId = this.selected,
-      generation = this.generation;
-    const controller = new AbortController();
-    const promise = this.read(sessionId, generation, controller.signal).finally(() => {
-      if (this.pending?.controller === controller) {
-        this.pending = undefined;
-        this.schedule();
-      }
-    });
-    this.pending = { controller, promise };
-    return promise;
+    if (!this.pending) {
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = undefined;
+      const controller = new AbortController();
+      const promise = this.read(this.selected, this.generation, controller.signal).finally(() => {
+        if (this.pending?.controller === controller) {
+          this.pending = undefined;
+          this.schedule();
+        }
+      });
+      this.pending = { controller, promise };
+    }
+    if (options?.returnSnapshot === false) return this.pending.promise.then(() => undefined);
+    this.pending.copy ??= this.pending.promise.then(
+      (snapshot) => snapshot && structuredClone(snapshot),
+    );
+    return this.pending.copy;
   }
   private async read(
     sessionId: string,
     generation: number,
     signal: AbortSignal,
   ): Promise<WebSnapshot | undefined> {
+    const opening = !this.current;
     try {
       const client = this.options.admittedClient;
       const view = await client.getView(sessionId, { signal });
@@ -264,12 +280,29 @@ export class WebController {
       let latest = view;
       let messages: readonly Message[] | undefined;
       const saved = this.current ?? this.retained.get(sessionId);
-      if (
-        saved &&
-        sameHistoryScope(saved.view, view) &&
-        client.serverInfo?.capabilities?.includes('message_changes') &&
-        !baselineCostsLess(saved, view)
+      const capabilities = client.serverInfo?.capabilities;
+      const sameScope = saved && sameHistoryScope(saved.view, view);
+      const canUseChanges =
+        capabilities?.includes('history') && capabilities.includes('message_changes');
+      if (saved && !sameScope) {
+        this.retained.delete(sessionId);
+        if (this.current) {
+          this.current = undefined;
+          this.publish('loading');
+        }
+      } else if (
+        sameScope &&
+        !this.current &&
+        view.session.deletedAt === null &&
+        canUseChanges &&
+        BigInt(saved.view.snapshotCursor) <= BigInt(view.snapshotCursor) &&
+        BigInt(saved.view.session.nextSeq) <= BigInt(view.session.nextSeq)
       ) {
+        this.current = { ...saved, generation };
+        // Old messages can be read after fresh scope admission while history catches up.
+        if (saved.view.snapshotCursor !== view.snapshotCursor) this.publish('loading');
+      }
+      if (saved && sameScope && canUseChanges && !baselineCostsLess(saved, view)) {
         try {
           messages = await coverChanges(client, saved.messages, saved.view, view, signal);
         } catch (error) {
@@ -290,11 +323,20 @@ export class WebController {
         signal.aborted
       )
         return undefined;
+      // The cursor also advances for changes in other sessions. Keep the new cursor
+      // for the next delta without presenting the same conversation again.
+      const unchanged =
+        saved &&
+        this.current === saved &&
+        this.phase === 'ready' &&
+        messages === saved.messages &&
+        JSON.stringify({ ...saved.view, snapshotCursor: latest.snapshotCursor }) ===
+          JSON.stringify(latest);
       this.current = { sessionId, generation, view: latest, messages };
       this.retained.delete(sessionId);
       this.failures = 0;
-      this.publish('ready');
-      return this.snapshot;
+      if (!unchanged) this.publish('ready');
+      return this.current;
     } catch (error) {
       if (
         this.disposed ||
@@ -304,6 +346,26 @@ export class WebController {
       )
         return undefined;
       this.failures++;
+      if (error instanceof ClientError) {
+        if (/(?:identity_mismatch|store_changed|connection_not_admitted)$/.test(error.code)) {
+          // The already-open document remains inert behind its identity error. A new
+          // selection must never reveal previously retained rows on failed admission.
+          if (opening) this.current = undefined;
+          this.retained.clear();
+        } else if (
+          error.status === 401 ||
+          ['capability_unavailable', 'browser_session_closed'].includes(error.code)
+        ) {
+          this.current = undefined;
+          this.retained.clear();
+        } else if (
+          [403, 404, 410].includes(error.status ?? 0) ||
+          error.code === 'history_snapshot_changed'
+        ) {
+          this.current = undefined;
+          this.retained.delete(sessionId);
+        }
+      }
       this.publish(
         this.current ? 'stale' : 'error',
         error instanceof ClientError ? error.code : 'browser_read_unavailable',
@@ -313,6 +375,7 @@ export class WebController {
   }
   private publish(phase: WebUpdate['phase'], error?: string) {
     if (!this.selected || this.disposed) return;
+    this.phase = phase;
     this.options.onUpdate({
       sessionId: this.selected,
       generation: this.generation,
@@ -334,7 +397,7 @@ export class WebController {
       return;
     this.timer = setTimeout(
       () => {
-        void this.refresh().catch(() => {});
+        void this.refresh({ returnSnapshot: false }).catch(() => {});
       },
       this.failures
         ? Math.min(30000, this.interval * 2 ** Math.min(this.failures - 1, 4))
@@ -348,7 +411,7 @@ export class WebController {
       this.stopRead();
       return;
     }
-    void this.refresh().catch(() => {});
+    void this.refresh({ returnSnapshot: false }).catch(() => {});
   }
   private stopRead(): void {
     if (this.timer) clearTimeout(this.timer);

@@ -83,6 +83,7 @@ import { NativeInteractionHistoryReads } from './interaction-history-reads';
 import { NativeJobOutputReads } from './job-output-reads';
 import { NativeMcpSettings } from './mcp-settings';
 import { verifyNativeMcpSourceAnswer } from './mcp-source-answer';
+import { type HistoryBaselineRead, NativeMessageHistoryResume } from './message-history-resume';
 import { NativeModelOutputReads } from './model-output-reads';
 import type { nativeDisplayPreferences } from './model-preference';
 import { type NativeAgentPluginPorts, NativeAgentPlugins } from './native-agent-plugins';
@@ -253,7 +254,8 @@ export class NativeCaller {
   private outputLibraryRevision = 0;
   private readonly outputLibraryThumbnails = new OutputLibraryThumbnails();
   private readonly outputDisplayVersions = new NativeOutputDisplayVersions();
-  private readonly observedMessages = new Map<string, Message>();
+  private observedMessages = new Map<string, Message>();
+  private readonly historyResume = new NativeMessageHistoryResume();
   private historyEpoch = 0;
   private historyHead?: {
     sessionId: string;
@@ -271,6 +273,7 @@ export class NativeCaller {
         upperSeq: string;
         abort: AbortController;
         effectiveLimit?: number;
+        baseline?: HistoryBaselineRead;
       }
     | undefined;
   private inputDirectory: { readId: string; abort: AbortController } | undefined;
@@ -1076,7 +1079,9 @@ export class NativeCaller {
     this.recovery.release();
     this.fileRecovery.release();
     this.sessions.release();
+    if (switchingSession) this.historyResume.hold(this.observedMessages);
     this.observedMessages.clear();
+    if (!switchingSession) this.historyResume.clear();
   }
   private invalidateDirectory(clear = false) {
     this.workspaceChanges.releaseProjects();
@@ -1496,6 +1501,7 @@ export class NativeCaller {
       this.controller.resetObservation();
       this.permissionUnavailable = true;
       this.historyEpoch++;
+      this.historyResume.clear();
       this.executionObservation = undefined;
       this.executionTarget = undefined;
       this.admissionRevision++;
@@ -1566,6 +1572,7 @@ export class NativeCaller {
               if (readySeen) {
                 this.controller.resetObservation();
                 this.historyEpoch++;
+                this.historyResume.clear();
                 this.executionObservation = undefined;
                 this.executionTarget = undefined;
                 this.admissionView = undefined;
@@ -4131,6 +4138,89 @@ export class NativeCaller {
           };
         }
         const reading = this.messageRead!;
+        const previews = request.changes
+          ? this.client.serverInfo?.capabilities.includes('session_state') === true
+          : !!request.previews;
+        const historyKey = JSON.stringify([
+          this.generation,
+          snapshot.view.storeId,
+          snapshot.view.session.workspaceId,
+          request.sessionId,
+          historyEpoch,
+          previews,
+        ]);
+        const baselineEligible =
+          !request.changes &&
+          this.client.serverInfo?.capabilities.includes('message_changes') &&
+          upperSeq === snapshot.view.session.nextSeq &&
+          !this.permissionUnavailable &&
+          !this.observationUnavailable &&
+          snapshot === this.controller.snapshot &&
+          snapshot.view.session.deletedAt == null;
+        if (
+          baselineEligible &&
+          request.resume &&
+          request.afterSeq === '0' &&
+          request.resume.upperCursor === snapshot.view.snapshotCursor
+        ) {
+          this.historyResume.hold(this.observedMessages);
+          const restored = await this.historyResume
+            .read(
+              this.client,
+              historyKey,
+              request.sessionId,
+              snapshot.view.storeId,
+              upperSeq,
+              request.resume,
+              !!request.previews,
+              reading.abort.signal,
+            )
+            .catch((error) => {
+              if (['cursor_expired', 'response_too_large'].includes((error as ClientError).code))
+                return;
+              throw error;
+            });
+          reading.abort.signal.throwIfAborted();
+          if (
+            this.messageRead !== reading ||
+            selection !== this.selection ||
+            historyEpoch !== this.historyEpoch ||
+            this.selected !== request.sessionId
+          )
+            throw new ClientError('native_selection_changed');
+          if (
+            restored &&
+            snapshot === this.controller.snapshot &&
+            !this.permissionUnavailable &&
+            !this.observationUnavailable &&
+            Buffer.byteLength(JSON.stringify(restored.page)) <= 4 * 1048576 - 256
+          ) {
+            this.observedMessages = restored.rows;
+            this.historyResume.complete(
+              historyKey,
+              request.resume.upperCursor,
+              upperSeq,
+              restored.advanced ? [...restored.rows.values()] : undefined,
+            );
+            result = restored.page;
+            break;
+          }
+        }
+        if (baselineEligible && (request.afterSeq ?? '0') === '0')
+          reading.baseline = {
+            key: historyKey,
+            cursor: snapshot.view.snapshotCursor,
+            upperSeq,
+            afterSeq: '0',
+            rows: [],
+            bytes: 0,
+          };
+        else if (
+          !baselineEligible ||
+          reading.baseline?.key !== historyKey ||
+          reading.baseline.afterSeq !== request.afterSeq
+        )
+          reading.baseline = undefined;
         let limit = Math.min(request.limit ?? 100, reading.effectiveLimit ?? Infinity);
         for (;;) {
           let messages: Message[];
@@ -4171,6 +4261,7 @@ export class NativeCaller {
               request.sessionId === this.selected
             ) {
               this.historyEpoch++;
+              this.historyResume.clear();
               this.historyHead = undefined;
               this.permissionUnavailable = true;
               if (this.observer) this.scheduleSelectionRefresh(this.observer.signal);
@@ -4216,9 +4307,20 @@ export class NativeCaller {
           }
           if (changesPage) reading.upperSeq = changesPage.highWaterSeq;
           reading.effectiveLimit = Math.min(reading.effectiveLimit ?? Infinity, limit);
-          for (const message of messages)
-            this.observedMessages.set(message.id, structuredClone(message));
+          this.historyResume.advance(historyKey, changesPage, request.afterSeq);
+          const observed = messages.map((message) => structuredClone(message));
+          for (const message of observed) this.observedMessages.set(message.id, message);
           for (const id of changesPage?.removedIds ?? []) this.observedMessages.delete(id);
+          if (reading.baseline) {
+            if (!this.historyResume.append(reading.baseline, observed))
+              reading.baseline = undefined;
+            else if (page.nextAfterSeq === null) {
+              const { key, cursor, upperSeq, rows } = reading.baseline;
+              this.historyResume.complete(key, cursor, upperSeq, rows);
+              this.observedMessages = new Map(reading.baseline.rows.map((row) => [row.id, row]));
+              reading.baseline = undefined;
+            } else reading.baseline.afterSeq = page.nextAfterSeq;
+          }
           result = page;
           break;
         }

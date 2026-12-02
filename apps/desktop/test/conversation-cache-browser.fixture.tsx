@@ -26,6 +26,42 @@ const encoded = btoa(String.fromCharCode(...bytes));
 const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
   .map((value) => value.toString(16).padStart(2, '0'))
   .join('');
+// Standalone Chrome has no Electron preload. Decode the fixture's single PNG
+// for the display port; the thumbnail and its object URL still belong to Native.
+window.kiteNativeImageDisplay ??= {
+  async render(request) {
+    if (
+      request.region ||
+      request.mediaType !== 'image/png' ||
+      request.bytes.length !== bytes.length ||
+      !request.bytes.every((byte, index) => byte === bytes[index])
+    )
+      return { ok: false, code: 'native_image_display_invalid' };
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(request.bytes)]));
+    try {
+      const { width, height } = bitmap;
+      const canvas = new OffscreenCanvas(width, height);
+      canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+      const result = await canvas.convertToBlob({ type: 'image/png' });
+      return {
+        ok: true,
+        value: {
+          bytes: new Uint8Array(await result.arrayBuffer()),
+          mimeType: 'image/png',
+          width,
+          height,
+          sourceWidth: width,
+          sourceHeight: height,
+          animated: false,
+          frame: 'static',
+        },
+      };
+    } finally {
+      bitmap.close();
+    }
+  },
+  cancel() {},
+};
 const reference = {
   id: 'picture',
   storeId: 'store',

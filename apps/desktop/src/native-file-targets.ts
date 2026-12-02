@@ -1,5 +1,5 @@
 import type { Message } from '@kite-ai/client';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { nativeReadDeadline } from './native-read-deadline';
@@ -83,6 +83,9 @@ export function useNativeFileTargets({
     loading: boolean;
     error?: string;
   }>({ scope, bridge, reads: [], loading: true });
+  const releaseEmpty = useEffectEvent(() => {
+    if (state.reads.length || state.error) setState({ scope, bridge, reads: [], loading: false });
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: A retry restarts only unresolved receipts in the current scope.
   useEffect(() => {
     if (cache.current.scope !== scope || cache.current.bridge !== bridge)
@@ -95,8 +98,17 @@ export function useNativeFileTargets({
       readId: string | undefined;
     const publish = (loading: boolean, error?: string) =>
       setState({ scope, bridge, reads: [...current.read.values()], loading, error });
-    if (!bridge || !storeId || !sessionId || !workspaceId || viewSelection === undefined) {
-      publish(false);
+    if (
+      !bridge ||
+      !storeId ||
+      !sessionId ||
+      !workspaceId ||
+      viewSelection === undefined ||
+      !candidates.length
+    ) {
+      // An empty owner is already observable during render. Release any previous
+      // response without publishing a loading / complete pair for an empty read.
+      releaseEmpty();
       return;
     }
     if (suspended) return;
@@ -218,8 +230,15 @@ export function useNativeFileTargets({
   return {
     entries: verified.entries,
     displayEntries,
-    loading: !sameScope || state.loading,
-    error: sameScope ? state.error : undefined,
+    loading:
+      !!candidates.length &&
+      !!bridge &&
+      !!storeId &&
+      !!sessionId &&
+      !!workspaceId &&
+      viewSelection !== undefined &&
+      (!sameScope || state.loading),
+    error: candidates.length && sameScope ? state.error : undefined,
     retry: () => setRevision((value) => value + 1),
   };
 }

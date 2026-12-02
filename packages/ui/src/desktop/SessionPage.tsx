@@ -1,7 +1,8 @@
 import { BrowserIcon, FileDiffIcon, Flowchart01Icon, ListIcon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import type { ComponentProps, CSSProperties, ReactNode, SyntheticEvent } from 'react';
+import type { ComponentProps, CSSProperties, ReactElement, ReactNode, SyntheticEvent } from 'react';
 import {
+  cloneElement,
   Fragment,
   memo,
   useCallback,
@@ -16,7 +17,11 @@ import type { PanelImperativeHandle } from 'react-resizable-panels';
 import { Composer, type ComposerProps } from './Composer';
 import type { ToolActivityState } from './Conversation';
 import { Conversation } from './Conversation';
-import { ConversationCache, type ConversationCacheScope } from './ConversationCache';
+import {
+  ConversationCache,
+  type ConversationCacheAdmission,
+  type ConversationCacheScope,
+} from './ConversationCache';
 import {
   type ResizableGroupHandle,
   ResizableHandle,
@@ -79,6 +84,12 @@ const SESSION_SUMMARY_WIDTH = 320;
 // Leave the conversation column's usual horizontal padding and scrollbar room.
 const CONVERSATION_INLINE_RESERVE = 80;
 const MemoizedSidebar = memo(Sidebar);
+
+function resumeConversation(content: ReactElement, resumeVersion: number) {
+  return cloneElement(content as ReactElement<ComponentProps<typeof Conversation>>, {
+    resumeVersion,
+  });
+}
 
 function NavigationSidebarToggleIcon({ expanded }: { expanded: boolean }) {
   return (
@@ -297,6 +308,7 @@ export interface SessionPageProps {
   renderTurnOutputs?: React.ComponentProps<typeof Conversation>['renderTurnOutputs'];
   renderTurnDetails?: React.ComponentProps<typeof Conversation>['renderTurnDetails'];
   historyEntryFacts?: React.ComponentProps<typeof Conversation>['historyEntryFacts'];
+  plainHistoryFacts?: React.ComponentProps<typeof Conversation>['plainHistoryFacts'];
   focusMessage?: React.ComponentProps<typeof Conversation>['focusMessage'];
   renderMessageAttachments?: (message: Message) => ReactNode;
   renderToolActivity?: (messages: readonly Message[], state: ToolActivityState) => ReactNode;
@@ -1599,21 +1611,33 @@ function SessionPageContent({
   const presentationIdentity = props.synchronizePresentation
     ? visiblePresentationIdentity
     : undefined;
-  const [presentation, setPresentation] = useState({
-    identity: presentationIdentity,
-    ready: !props.synchronizePresentation || welcoming,
-    holdExpired: false,
-  });
-  if (presentation.identity !== presentationIdentity)
-    setPresentation({
+  const cacheAdmission = useRef<ConversationCacheAdmission | undefined>(undefined);
+  // Bind the first-frame decision to this activation, including an A -> B -> A
+  // round trip. Starting a new activation does not need a second page render.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Admission and bypass are sampled only when the visible presentation changes.
+  const activation = useMemo(
+    () => ({
       identity: presentationIdentity,
       // The first input was already visible before saved history enabled the gate.
       ready:
         !props.synchronizePresentation ||
         welcoming ||
-        bypassedPresentation.current === presentationIdentity,
+        (!!props.retainedPresentation &&
+          !!props.conversationCache &&
+          cacheAdmission.current?.(props.readingKey, props.conversationCache) === true) ||
+        (presentationIdentity !== undefined &&
+          bypassedPresentation.current === presentationIdentity),
       holdExpired: false,
-    });
+    }),
+    [presentationIdentity],
+  );
+  const [recorded, setPresentation] = useState<{
+    activation: typeof activation;
+    ready: boolean;
+    holdExpired: boolean;
+  }>();
+  const presentation = recorded?.activation === activation ? recorded : activation;
+  const presentationGuard = useRef({ activation, admitted: false, ready: false });
   const canPresent = !props.loading && !props.initialPresentationPending;
   const presentationHold =
     presentationIdentity &&
@@ -1626,30 +1650,35 @@ function SessionPageContent({
   useEffect(() => {
     if (!presentationHold) return;
     const timer = setTimeout(() => {
+      if (presentationGuard.current.activation !== activation || presentationGuard.current.ready)
+        return;
       setPresentation((previous) =>
-        previous.identity === presentationIdentity && !previous.ready
-          ? { ...previous, holdExpired: true }
-          : previous,
+        previous?.activation === activation && previous.ready
+          ? previous
+          : { activation, ready: false, holdExpired: true },
       );
     }, presentationHold);
     return () => clearTimeout(timer);
-  }, [presentationHold, presentationIdentity]);
-  const presentationGuard = useRef({ identity: presentationIdentity, ready: false });
+  }, [presentationHold, activation]);
   presentationGuard.current = {
-    identity: presentationIdentity,
-    ready: !!props.retainedPresentation || (canPresent && !presentationHold),
+    activation,
+    ready: presentation.ready,
+    admitted: !!props.retainedPresentation || (canPresent && !presentationHold),
   };
   const finishPresentation = useCallback((identity: string | undefined) => {
-    if (presentationGuard.current.identity !== identity || !presentationGuard.current.ready) return;
+    const guard = presentationGuard.current;
+    if (guard.activation.identity !== identity || !guard.admitted || guard.ready) return;
     setPresentation((previous) =>
-      previous.identity === identity && !previous.ready ? { ...previous, ready: true } : previous,
+      previous?.activation === guard.activation && previous.ready
+        ? previous
+        : { activation: guard.activation, ready: true, holdExpired: false },
     );
   }, []);
   const presentationPending = !!(
     props.synchronizePresentation &&
     historyVisible &&
     !welcoming &&
-    (presentation.identity !== presentationIdentity || !presentation.ready)
+    !presentation.ready
   );
   // Descendant transitions can keep inherited visibility painted after hiding.
   // Composite the whole prepared subtree away without changing its measured layout.
@@ -1666,7 +1695,9 @@ function SessionPageContent({
   const sessionHeaderHost = props.windowNavigationHosts?.sessionHeader;
   const headerInWindow = sessionHeaderHost !== undefined;
   const headerOverlay = historyVisible && !welcoming && !props.beforeConversation;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Scope and composer mounting change geometry before message layout effects resume.
+  // The same mounted header/footer keep their measurements across a session switch.
+  // ResizeObserver also covers a new title wrapping or a changed composer height before paint.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Composer mounting changes geometry before message layout effects resume.
   const prepareConversationLayout = useCallback(() => {
     const panel = mainPanelElement.current;
     if (!panel) return;
@@ -1686,7 +1717,7 @@ function SessionPageContent({
     } else {
       panel.style.removeProperty('--conversation-composer-top-inset');
     }
-  }, [historyVisible, props.readingKey, hasComposer, headerInWindow, alignSummaryToComposer]);
+  }, [historyVisible, hasComposer, headerInWindow, alignSummaryToComposer]);
   useLayoutEffect(() => {
     const header = headerElement.current;
     const footer = historyVisible ? footerElement.current : null;
@@ -1709,6 +1740,7 @@ function SessionPageContent({
       renderTurnOutputs={props.renderTurnOutputs}
       renderTurnDetails={props.renderTurnDetails}
       historyEntryFacts={props.historyEntryFacts}
+      plainHistoryFacts={props.plainHistoryFacts}
       focusMessage={props.focusMessage}
       renderMessageAttachments={props.renderMessageAttachments}
       renderToolActivity={props.renderToolActivity}
@@ -2082,6 +2114,8 @@ function SessionPageContent({
                             ))}
                           {keepAlive && (
                             <ConversationCache
+                              resumeContent={resumeConversation}
+                              admission={cacheAdmission}
                               identity={props.readingKey}
                               loading={props.loading}
                               visible={historyVisible && !welcoming}

@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { ErrorFeedbackContext, MessageCopyButton, useErrorFeedback } from '@kite-ai/ui/desktop';
+import {
+  CommittedErrorFeedback,
+  ErrorFeedbackContext,
+  MessageCopyButton,
+  useErrorFeedback,
+} from '@kite-ai/ui/desktop';
 import { JSDOM } from 'jsdom';
 import { act, type ReactNode, Suspense, startTransition, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -79,7 +84,7 @@ async function fixture() {
       feedback = current;
     });
     return (
-      <ErrorFeedbackContext.Provider value={current.report}>
+      <CommittedErrorFeedback report={current.report}>
         <Consumer />
         {props.child}
         <NativeToast
@@ -95,7 +100,7 @@ async function fixture() {
             queries.push(notice);
           }}
         />
-      </ErrorFeedbackContext.Provider>
+      </CommittedErrorFeedback>
     );
   }
   const render = async (update: Partial<typeof props> = {}) => {
@@ -169,7 +174,9 @@ test('a suspended uncommitted scope cannot retarget or retire the committed repo
   let ready = false;
   let select!: (scope: string) => void;
   const reports = new Map<string, ReturnType<typeof useNativeErrorFeedback>['report']>();
+  const inherited = new Map<string, ReturnType<typeof useErrorFeedback>>();
   function Gate({ scope }: { scope: string }) {
+    inherited.set(scope, useErrorFeedback());
     if (scope === 'B' && !ready) throw gate.promise;
     return null;
   }
@@ -177,10 +184,10 @@ test('a suspended uncommitted scope cannot retarget or retire the committed repo
     const feedback = useNativeErrorFeedback(scope);
     reports.set(scope, feedback.report);
     return (
-      <>
+      <CommittedErrorFeedback report={feedback.report}>
         <NativeToast message={feedback.message} onDismiss={feedback.dismiss} />
         <Gate scope={scope} />
-      </>
+      </CommittedErrorFeedback>
     );
   }
   function Scenario() {
@@ -197,8 +204,10 @@ test('a suspended uncommitted scope cannot retarget or retire the committed repo
   try {
     await f.renderContent(<Scenario />);
     const reportA = reports.get('A')!;
+    expect(inherited.get('A')).toBe(reportA);
     await act(async () => reportA('A failed'));
     await act(async () => startTransition(() => select('B')));
+    expect(inherited.get('B')).toBe(reportA);
     expect(f.host.textContent).not.toContain('waiting');
     expect(f.toast()?.textContent).toContain('A failed');
     await act(async () => reports.get('B')!('uncommitted B failed'));
@@ -212,8 +221,55 @@ test('a suspended uncommitted scope cannot retarget or retire the committed repo
     expect(f.toast()).toBeNull();
     await act(async () => reportA('retired A failed'));
     expect(f.toast()).toBeNull();
-    await act(async () => reports.get('B')!('committed B failed'));
+    expect(inherited.get('B')).toBe(reports.get('B'));
+    await act(async () => inherited.get('B')!('committed B failed'));
     expect(f.toast()?.textContent).toContain('committed B failed');
+  } finally {
+    await f.close();
+  }
+});
+
+test('local providers and explicit error callbacks keep precedence without subscribing to a window scope change', async () => {
+  const f = await fixture();
+  const delivered: string[] = [];
+  const local = (message: string) => delivered.push(`local:${message}`);
+  const explicit = (message: string) => delivered.push(`explicit:${message}`);
+  const commits: string[] = [];
+  function ScopedButton({
+    label,
+    onError,
+  }: {
+    label: string;
+    onError?: (message: string) => void;
+  }) {
+    const report = useErrorFeedback(onError);
+    useLayoutEffect(() => {
+      commits.push(label);
+    });
+    return (
+      <button type="button" onClick={() => report?.(label)}>
+        {label}
+      </button>
+    );
+  }
+  try {
+    await f.render({
+      child: (
+        <ErrorFeedbackContext value={local}>
+          <ScopedButton label="settings error" />
+          <ScopedButton label="explicit error" onError={explicit} />
+        </ErrorFeedbackContext>
+      ),
+    });
+    expect(commits).toEqual(['settings error', 'explicit error']);
+    await f.render({ scope: 'conversation/B' });
+    expect(commits).toEqual(['settings error', 'explicit error']);
+    await act(async () => {
+      f.button('settings error').click();
+      f.button('explicit error').click();
+    });
+    expect(delivered).toEqual(['local:settings error', 'explicit:explicit error']);
+    expect(f.toast()).toBeNull();
   } finally {
     await f.close();
   }

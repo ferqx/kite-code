@@ -3074,8 +3074,8 @@ export class SqliteOperations {
                 id,session_id,origin_command_id,origin_store_id,root_work_command_id,root_work_seq,
                 context_selection_id,status,is_active,cancel_requested,started_at,deadline_at,finished_at,reason,
                 CASE WHEN rowid IN (
-                  SELECT min(anchor.rowid) FROM run anchor WHERE anchor.session_id=run.session_id
-                  UNION SELECT max(anchor.rowid) FROM run anchor WHERE anchor.session_id=run.session_id
+                  SELECT min(rowid) FROM run WHERE session_id=?
+                  UNION SELECT max(rowid) FROM run WHERE session_id=?
                 ) THEN config_json END AS model_config
               `
                   : '*'
@@ -3088,6 +3088,7 @@ export class SqliteOperations {
                   SELECT rowid FROM run WHERE session_id=? ORDER BY rowid DESC LIMIT 200
                 )
               ) ORDER BY rowid`,
+              ...(lightweight ? [id, id] : []),
               id,
               id,
               id,
@@ -3138,10 +3139,14 @@ export class SqliteOperations {
             messages: lightweight
               ? this.rows(
                   `SELECT m.id,m.session_id,m.run_id,m.seq,m.role,m.status,
-                      json_extract(m.source_json,'$.sourceIds[0]') AS execution_id
-                    FROM message m JOIN execution e ON e.id=json_extract(m.source_json,'$.sourceIds[0]')
-                    WHERE m.session_id=? AND m.role='assistant' AND e.kind='model'
-                      AND json_extract(e.decision_source_json,'$.compressionId') IS NOT NULL
+                      e.id AS execution_id
+                    FROM execution e CROSS JOIN message m
+                    WHERE e.session_id=? AND e.kind='model'
+                      AND CASE WHEN json_valid(e.decision_source_json)
+                        THEN json_extract(e.decision_source_json,'$.compressionId') END IS NOT NULL
+                      AND m.session_id=e.session_id AND m.role='assistant'
+                      AND CAST(CASE WHEN json_valid(m.source_json)
+                        THEN json_extract(m.source_json,'$.sourceIds[0]') END AS TEXT)=e.id
                     ORDER BY m.seq DESC LIMIT 32`,
                   id,
                 )

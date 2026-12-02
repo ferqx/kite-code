@@ -132,6 +132,7 @@ export class NativeOutputPreview {
     pdfPageCount?: number;
     loadPdfPage?: (page: number) => Promise<Buffer>;
     pdfLayers?: Map<number, PdfTextLayer>;
+    pdfLayerRead?: Promise<number>;
     check?: () => void;
     officeKind?: OfficePreviewKind;
     abort: AbortController;
@@ -1053,6 +1054,27 @@ export class NativeOutputPreview {
       throw Error('local_preview_selection_unavailable');
     return clipped;
   }
+  private async installCurrentPdfLayer(active: NonNullable<NativeOutputPreview['active']>) {
+    const state = await this.runPreview<{ page: number; installed: boolean } | undefined>(
+      active,
+      'globalThis.kitePdfPreview?.layerState()',
+    );
+    if (
+      !state ||
+      !Number.isSafeInteger(state.page) ||
+      state.page < 1 ||
+      state.page > (active.pdfPageCount ?? 500) ||
+      typeof state.installed !== 'boolean'
+    )
+      throw Error('preview_selection_replaced');
+    const layer = !state.installed && active.pdfLayers?.get(state.page);
+    if (layer)
+      await this.runPreview(
+        active,
+        `globalThis.kitePdfPreview?.setLayer(${state.page},${JSON.stringify(layer)})`,
+      );
+    return state.page;
+  }
   private async readInteractionState(id: string, generation: number, consumeRequest = true) {
     const active = this.active;
     if (
@@ -1065,16 +1087,10 @@ export class NativeOutputPreview {
       throw Error('preview_replaced');
     let pdfPage: number | undefined;
     if (active.pdf) {
-      const page = await this.runPreview<number>(active, 'globalThis.kitePdfPreview?.page()');
-      if (!Number.isSafeInteger(page) || page < 1 || page > (active.pdfPageCount ?? 500))
-        throw Error('preview_selection_replaced');
-      pdfPage = page;
-      const layer = active.pdfLayers?.get(page);
-      if (layer)
-        await this.runPreview(
-          active,
-          `globalThis.kitePdfPreview?.setLayer(${JSON.stringify(page)},${JSON.stringify(layer)})`,
-        );
+      active.pdfLayerRead ??= this.installCurrentPdfLayer(active).finally(() => {
+        active.pdfLayerRead = undefined;
+      });
+      pdfPage = await active.pdfLayerRead;
     }
     const evidence = await this.runPreview(
       active,

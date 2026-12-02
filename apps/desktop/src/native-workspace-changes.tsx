@@ -45,6 +45,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -1046,17 +1047,19 @@ export function useNativeWorkspaceChangeObservation({
     loading: !!scope,
   });
   const refreshRequest = useRef<(() => void) | undefined>(undefined);
+  const pauseObservation = useEffectEvent((nextScope?: string) => {
+    if (!state.page && !state.error && !state.resetId) return;
+    if (nextScope && state.bridge === bridge && state.scope === nextScope && state.page)
+      setState({ ...state, retained: true, loading: true, error: undefined });
+    else setState({ bridge, scope: nextScope, loading: !!nextScope });
+  });
   useEffect(() => {
     if (!scope || cacheKey === undefined || viewSelection === undefined) {
-      setState({ bridge, loading: false });
+      pauseObservation();
       return;
     }
     if (!enabled) {
-      setState((previous) =>
-        previous.bridge === bridge && previous.scope === scope && previous.page
-          ? { ...previous, retained: true, loading: true, error: undefined }
-          : { bridge, scope, loading: true },
-      );
+      pauseObservation(scope);
       return;
     }
     let active = true;

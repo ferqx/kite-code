@@ -192,6 +192,8 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 轻量会话状态在同一只读事务读取会话、执行观察水位和有界元数据。查询普通执行时省略结果正文，首尾 Run 只投影会话模型选择需要的事实。历史位置索引按原序号分组，索引读取不取消息正文，现有完整 View 仍独立提供。
 
+[会话状态索引](migrations/0004-session-state-indexes.sql)按会话读取首尾 Run 和最近执行。压缩卡片从准确的模型执行反查助手消息，再核实原始压缩记录。迁移保持 Core major 1；可写打开负责建索引，既有 schema 仍能只读打开和离线备份。索引迁移仅将本 Store、原 schema cookie 仍有效的恢复证明带到新 cookie；原本过期的证明继续过期。[迁移回归](../../test/isolated/storage/trajectory-schema.test.ts)
+
 累计实际用量不通过有限 `getView` 求和。`getSessionTokenUsage` 只读准确当前 Store／Session 原 Model 终态的 usage 叶子，每个原 Execution 计一次，包含已经收到统计的失败、取消与摘要；继承和其他会话的消费不纳入。未知字段由统计覆盖数表达，不补零或混入本地估算。聚合与完整 205 次调用的验证见[上下文统计 owner](../context-estimate.README.md)。
 
 `getView` 在同一短只读事务读取原 Session、Store、通知水位与显示投影。Run 选取该 Session 最近200个分配身份，加全部 `is_active=1`；Execution 选取最近200个身份，加全部 `planned/dispatching/running/outcome_unknown` 原事实。两组身份分别去重后按原 rowid 顺序返回，历史数量不能隐藏当前 Run、较早的运行中 Job 或未知结果。未知结果即使另有核实证明，也不在此查询中改写原状态；显示不授予恢复或取消权限。

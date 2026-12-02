@@ -119,6 +119,10 @@ export function useNativeRuns({
     [executionRuns, selection?.runs, storeId, sessionId],
   );
   const [retryRevision, setRetryRevision] = useState(0);
+  const observed = useMemo(
+    () => new Map((JSON.parse(view) as NativeRunFact[]).map((run) => [run.id, run])),
+    [view],
+  );
   const cache = useRef({
     scope,
     presentationIdentity,
@@ -157,8 +161,7 @@ export function useNativeRuns({
       !available
     )
       return;
-    const current = cache.current,
-      observed = new Map((JSON.parse(view) as NativeRunFact[]).map((run) => [run.id, run]));
+    const current = cache.current;
     // A verified View supersedes this scope's older metadata even after leaving its bounded page.
     for (const [id, run] of observed) current.read.set(id, { run, revision: observationRevision });
     const publish = (error?: string) =>
@@ -178,12 +181,23 @@ export function useNativeRuns({
           if (run && !run.isActive && ['completed', 'failed', 'cancelled'].includes(run.status))
             terminal.set(id, run);
         }
+        const terminalRuns = [...terminal.values()];
+        const runs = [...current.read.values()].flatMap((entry) => (entry.run ? [entry.run] : []));
+        if (
+          previous.scope === scope &&
+          previous.presentationIdentity === presentationIdentity &&
+          previous.bridge === bridge &&
+          previous.error === error &&
+          sameRows(previous.runs, runs) &&
+          sameRows(previous.terminal, terminalRuns)
+        )
+          return previous;
         return {
           scope,
           presentationIdentity,
           bridge,
-          terminal: [...terminal.values()],
-          runs: [...current.read.values()].flatMap((entry) => (entry.run ? [entry.run] : [])),
+          terminal: terminalRuns,
+          runs,
           error,
         };
       });
@@ -260,7 +274,7 @@ export function useNativeRuns({
     presentationIdentity,
     available,
     ids,
-    view,
+    observed,
     observationRevision,
     retryRevision,
   ]);
@@ -278,9 +292,9 @@ export function useNativeRuns({
     )
       for (const run of state.runs) values.set(run.id, run);
     // The newer verified View wins over an older metadata response, including explicit recovery.
-    for (const run of JSON.parse(view) as NativeRunFact[]) values.set(run.id, run);
+    for (const run of observed.values()) values.set(run.id, run);
     return [...values.values()];
-  }, [state, scope, presentationIdentity, bridge, representatives, view]);
+  }, [state, scope, presentationIdentity, bridge, representatives, observed]);
   const error =
     state.scope === scope &&
     state.presentationIdentity === presentationIdentity &&
@@ -1086,6 +1100,46 @@ function onlyReplyTextChanged(before: Message, after: Message) {
     JSON.stringify(oldFields) === JSON.stringify(newFields) &&
     JSON.stringify(oldBodyFields) === JSON.stringify(newBodyFields)
   );
+}
+
+/** A change to any saved prose row or its source retires the grouped render proof. */
+export class NativePlainHistory {
+  private rows?: readonly Message[];
+  private prefix?: object;
+
+  read(rows: readonly Message[]) {
+    if (this.rows === rows) return this.prefix;
+    const prior = this.rows;
+    this.rows = rows;
+    const tailIndex = rows.length - 1;
+    if (
+      this.prefix &&
+      prior?.length === rows.length &&
+      rows.every(
+        (row, index) =>
+          row === prior[index] || (index === tailIndex && onlyReplyTextChanged(prior[index]!, row)),
+      )
+    )
+      return this.prefix;
+    const eligible = rows.every(
+      (row, index) =>
+        (row.role === 'user' || row.role === 'assistant') &&
+        !row.originMessage &&
+        !row.agentMessage &&
+        !row.agentResult &&
+        !row.compression &&
+        !row.contentFormat &&
+        !row.toolCalls?.length &&
+        !row.inputKind &&
+        (!row.outputBody ||
+          (!row.outputBody.toolCallCount &&
+            row.outputBody.reasoningBytes === '0' &&
+            (row.outputBody.complete || (index === tailIndex && row.status === 'incomplete')))) &&
+        (row.status === 'complete' || (index === tailIndex && row.status === 'incomplete')),
+    );
+    this.prefix = eligible ? {} : undefined;
+    return this.prefix;
+  }
 }
 
 /** Reuse the same verified projection while a visible incomplete reply's text changes. */

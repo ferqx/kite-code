@@ -13,8 +13,8 @@ import {
   questionDraftKey,
 } from '@kite-ai/ui';
 import {
+  CommittedErrorFeedback,
   Button as DesktopButton,
-  ErrorFeedbackContext,
   joinPromptReferences,
   MessageContent,
   type OutputLibraryItem,
@@ -81,6 +81,7 @@ import type {
   NativeDirectory,
   NativeDraft,
   NativeGrantFacts,
+  NativeHistoryChange,
   NativeRequest,
   NativeResult,
   NativeSessionSubmission,
@@ -193,6 +194,7 @@ import {
 import { type NativeToolRenderer, renderNativeToolGroup } from './native-tool-renderer';
 import { NativeTrajectory } from './native-trajectory';
 import {
+  NativePlainHistory,
   NativeTranscriptProjection,
   nativePendingInputMessage,
   nativeReplyKey,
@@ -253,6 +255,8 @@ function savedNativeInput(
         )))
   );
 }
+
+const emptyHistory: Message[] = [];
 
 /** The renderer owns only public presentation; all I/O is the named preload bridge. */
 export function nativeRootInteractionBlocksComposer(selection: NativeState['selection']): boolean {
@@ -479,7 +483,21 @@ function NativeDesktopContent({
     pendingSessionId?: string;
     preview?: CachedComposer;
   }>({ draft: '', preparation: false });
-  const { state, draft, models: preparedModels } = frame;
+  const { state, models: preparedModels } = frame;
+  const editorDraft = useRef<{ scope: string; content: string } | undefined>(undefined);
+  const editorListeners = useRef(new Set<() => void>());
+  const subscribeEditor = useCallback((listener: () => void) => {
+    editorListeners.current.add(listener);
+    return () => {
+      editorListeners.current.delete(listener);
+    };
+  }, []);
+  const draftScope =
+    state?.selection && imageScope(state.selection.storeId, state.selection.session.id);
+  const draft =
+    editorDraft.current && editorDraft.current.scope === draftScope
+      ? editorDraft.current.content
+      : frame.draft;
   const approvalPresentation = useNativeApprovalPresentation(state);
   function setPreparing(value: boolean) {
     setPreparingIntent(value);
@@ -492,9 +510,21 @@ function NativeDesktopContent({
       }));
   }
   const setDraft = useCallback((value: string | ((previous: string) => string)) => {
+    const edited = editorDraft.current;
+    editorDraft.current = undefined;
     setFrame((previous) => ({
       ...previous,
-      draft: typeof value === 'function' ? value(previous.draft) : value,
+      draft:
+        typeof value === 'function'
+          ? value(
+              edited &&
+                previous.state?.selection &&
+                edited.scope ===
+                  imageScope(previous.state.selection.storeId, previous.state.selection.session.id)
+                ? edited.content
+                : previous.draft,
+            )
+          : value,
     }));
   }, []);
   function setPreparedModels(models: NativePreparedModels | undefined) {
@@ -640,6 +670,7 @@ function NativeDesktopContent({
         workspaceId: string;
         revision: number;
         signature?: string;
+        savedContent?: string;
         consumedCommand?: string;
         restoredPlain?: { snapshot: { content: string }; reading: boolean };
         uncertain?: boolean;
@@ -653,14 +684,21 @@ function NativeDesktopContent({
     { key: string; owner: { id: string; revision: number; signature?: string } } | undefined
   >(undefined);
   const noteSaveQueue = useRef(Promise.resolve());
-  const [noteSaveError, setNoteSaveErrorState] = useState({
+  const latestNoteSaveError = useRef({
     key: '',
     message: '',
   });
+  const [noteSaveError, setNoteSaveErrorState] = useState(latestNoteSaveError.current);
   const setNoteSaveError = useCallback((message: string, key = draftOwner.current ?? '') => {
-    setNoteSaveErrorState((previous) =>
-      message || previous.key === key ? { key, message } : previous,
-    );
+    const previous = latestNoteSaveError.current;
+    if (
+      (!message && (!previous.message || previous.key !== key)) ||
+      (previous.key === key && previous.message === message)
+    )
+      return;
+    const next = { key, message };
+    latestNoteSaveError.current = next;
+    setNoteSaveErrorState(next);
   }, []);
   const noteStateOwner = useRef({ generation: state?.generation, storeId: directory?.storeId });
   const nextNoteOwner = { generation: state?.generation, storeId: directory?.storeId };
@@ -692,12 +730,17 @@ function NativeDesktopContent({
     newImageScope,
     !!state?.pendingAttachmentDrafts && !!newWorkspace,
   );
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [publishedMessages, setMessages] = useState<Message[]>([]);
+  // The retained target owns its DOM during handoff. With no selected reader,
+  // deriving tools, costs and transcript rows from the departing session is wasted work.
+  const messages =
+    frame.pendingSessionId && frame.preview && !state?.selection ? emptyHistory : publishedMessages;
   const executionTabSequence = useRef(0);
   const [childTabRequest, setChildTabRequest] = useState<
     SessionChildTabRequest & { parent: string }
   >();
   const [activeChildTab, setActiveChildTab] = useState<SessionChildTarget & { parent: string }>();
+  const requestedChildTab = useRef(activeChildTab);
   const [shellTabRequest, setShellTabRequest] = useState<
     SessionShellTabRequest & { parent: string }
   >();
@@ -1052,6 +1095,7 @@ function NativeDesktopContent({
   const acceptRemovedSelection = useRef(finishRemovedSelection);
   acceptRemovedSelection.current = finishRemovedSelection;
   const parentHistoryVisible = useRef(true);
+  const coveredHistoryNotice = useRef<NativeHistoryChange | undefined>(undefined);
   type StateReadIntent = { current: number; nonce: number; epoch: number };
   type QueuedStateRead = {
     intent: StateReadIntent;
@@ -1069,6 +1113,7 @@ function NativeDesktopContent({
   const [verifiedReplyRevision, renderVerifiedReply] = useState(0);
   const transcriptDisplay = useRef(new NativeTranscriptDisplay());
   const transcriptProjection = useRef(new NativeTranscriptProjection());
+  const plainHistory = useRef(new NativePlainHistory());
   const interactionDrafts = useRef(
     new Map<
       string,
@@ -1208,6 +1253,7 @@ function NativeDesktopContent({
           ) ?? false,
         );
       const selecting = !!selectionRead.current;
+      if (preparedView) editorDraft.current = undefined;
       setFrame((previousFrame) => {
         const previous = previousFrame.state;
         // Main notifications cannot publish a pending navigation's business
@@ -1478,6 +1524,7 @@ function NativeDesktopContent({
       epoch = readLifecycle.current.epoch;
     if (keepPage === 'scheduled') scheduledOpenPage.current = { page: pageIntent.current, nonce };
     selected.current = sessionId;
+    coveredHistoryNotice.current = undefined;
     history.current?.close();
     // Revoke actions now; any retained target display remains presentation only.
     setHistoryState((previous) => ({
@@ -1783,10 +1830,12 @@ function NativeDesktopContent({
                 annotationImageOffset: saved.annotationImageOffset ?? 0,
               });
             }
+          noteDraftStates.current.delete(key);
           noteDraftStates.current.set(key, {
             id: saved.id,
             workspaceId: saved.workspaceId,
             revision: saved.revision,
+            savedContent: saved.content,
             signature,
             restoredPlain,
             managed:
@@ -1797,6 +1846,7 @@ function NativeDesktopContent({
           });
           draftRevision.current = saved.revision;
           for (const caller of noteReceipts.current) reconcileRestoredPlainDraft(caller);
+          trimSavedDrafts(key);
         }
       }
       if (isCurrentRead(current, epoch, nonce)) {
@@ -1934,6 +1984,20 @@ function NativeDesktopContent({
         if (event.kind === 'messages.changed') {
           if (parentHistoryVisible.current && selected.current === event.sessionId)
             history.current?.advance(event);
+          else if (selected.current === event.sessionId) {
+            const previous = coveredHistoryNotice.current;
+            if (
+              !previous ||
+              previous.generation !== event.generation ||
+              previous.storeId !== event.storeId ||
+              event.viewSelection > previous.viewSelection ||
+              (event.viewSelection === previous.viewSelection &&
+                (event.historyEpoch > previous.historyEpoch ||
+                  (event.historyEpoch === previous.historyEpoch &&
+                    BigInt(event.cursor) > BigInt(previous.cursor))))
+            )
+              coveredHistoryNotice.current = event;
+          }
           return;
         }
         const nonce = viewIntent.current,
@@ -2658,6 +2722,7 @@ function NativeDesktopContent({
   };
   const toolMessages = useNativeToolMessages({
     bridge,
+    suspended: settingsOpen,
     generation: state?.generation ?? generation.current,
     selection: !preparing && !utilityView ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
@@ -2670,7 +2735,17 @@ function NativeDesktopContent({
     () => nativeBackgroundShellCommands(toolMessages.entries),
     [toolMessages.entries],
   );
+  const [environmentVisible, setEnvironmentVisible] = useState(false);
+  const onPlanVisibility = planProgress.onEnvironmentVisibilityChange;
+  const onEnvironmentVisibilityChange = useCallback(
+    (visible: boolean) => {
+      setEnvironmentVisible(visible);
+      onPlanVisibility(visible);
+    },
+    [onPlanVisibility],
+  );
   const environment = useNativeEnvironment({
+    summaryVisible: environmentVisible && !settingsOpen,
     shellCommands: displayedSelection ? shellCommands : undefined,
     plan: planProgress.active && (
       <PlanExecutionProgress
@@ -2698,7 +2773,7 @@ function NativeDesktopContent({
         state?.selection?.permissionUnavailable ||
         state?.backgroundUnavailable
       ),
-    paused: selectionHandoff,
+    paused: selectionHandoff || settingsOpen,
     executionUnconfirmed,
     controlUnavailable: !!(
       executionUnconfirmed ||
@@ -2812,10 +2887,11 @@ function NativeDesktopContent({
     },
   });
   const readingPreviewSource = !!libraryPreview && libraryPreviewTarget !== 'unavailable';
-  parentHistoryVisible.current = readingParent || readingPreviewSource;
+  const observeParentHistory = !settingsOpen && (readingParent || readingPreviewSource);
+  parentHistoryVisible.current = observeParentHistory;
   useLayoutEffect(() => {
     const reading = selectionRead.current;
-    if ((!readingParent && !readingPreviewSource) || state?.backgroundUnavailable) {
+    if (!observeParentHistory || state?.backgroundUnavailable) {
       history.current?.close();
       return;
     }
@@ -2829,11 +2905,24 @@ function NativeDesktopContent({
         history.current?.close();
       return;
     }
-    if (state?.selection && selected.current === state.selection.session.id)
+    if (state?.selection && selected.current === state.selection.session.id) {
+      const notice = coveredHistoryNotice.current;
+      coveredHistoryNotice.current = undefined;
+      if (
+        notice &&
+        notice.generation === state.generation &&
+        notice.storeId === state.selection.storeId &&
+        notice.sessionId === selected.current &&
+        notice.historyEpoch === (state.historyEpoch ?? 0) &&
+        notice.viewSelection === (state.selection.viewSelection ?? state.selection.viewGeneration)
+      )
+        history.current?.advance(notice);
       history.current?.select(state.generation, state.selection, state.historyEpoch);
-  }, [readingParent, readingPreviewSource, state]);
+    }
+  }, [observeParentHistory, state]);
   const fileTargets = useNativeFileTargets({
     bridge,
+    suspended: settingsOpen,
     generation: state?.generation ?? generation.current,
     selection: !preparing && !utilityView ? selection : undefined,
     historyEpoch: state?.historyEpoch ?? 0,
@@ -3080,6 +3169,7 @@ function NativeDesktopContent({
   }, []);
   const cacheMetrics = useNativeCacheMetrics({
     bridge,
+    suspended: settingsOpen,
     generation: state?.generation ?? generation.current,
     selection: displayedSelection,
     historyEpoch: state?.historyEpoch ?? 0,
@@ -3095,7 +3185,7 @@ function NativeDesktopContent({
     historyEpoch: state?.historyEpoch ?? 0,
     messages,
     historyComplete: historyState.phase === 'complete',
-    suspended: !!state?.callerUnavailable || !!state?.backgroundUnavailable,
+    suspended: settingsOpen || !!state?.callerUnavailable || !!state?.backgroundUnavailable,
     modelRevision: settingsRevision,
     modelId:
       modelChoices.current.get(choiceKey)?.modelId ??
@@ -3134,7 +3224,7 @@ function NativeDesktopContent({
     bridge,
     generation: state?.generation ?? generation.current,
     selection: displayedSelection,
-    enabled: workspaceChangesVisible,
+    enabled: workspaceChangesVisible && !settingsOpen,
     verifiedRoot:
       displayedSelection?.workspaceGit ?? (retainedChangesPreview ? workspaceGit : undefined),
     preview: retainedChangesPreview,
@@ -3325,6 +3415,38 @@ function NativeDesktopContent({
       generation: state.generation,
       commandId,
     });
+  }
+  function trimSavedDrafts(target: string) {
+    const pinned = new Set([target, newTextScope, draftOwner.current]);
+    for (const rows of [submittedDrafts.current, clearedInputDrafts.current])
+      for (const row of rows.values()) pinned.add(imageScope(row.storeId, row.sessionId));
+    const first = firstRef.current?.creation;
+    if (first) pinned.add(imageScope(first.expectedStoreId, first.sessionId));
+    let count = 0,
+      bytes = 0;
+    for (const [key, owner] of [...noteDraftStates.current].reverse()) {
+      const draft = draftCache.current.get(key);
+      if (
+        pinned.has(key) ||
+        dirtyDrafts.current.has(key) ||
+        owner.uncertain ||
+        owner.consumedCommand ||
+        owner.restoredPlain?.reading ||
+        draftFeedback.failures.has(key) ||
+        owner.savedContent === undefined ||
+        (draft && draft.content !== owner.savedContent)
+      )
+        continue;
+      const cost = 2 * (key.length + owner.savedContent.length + (owner.signature?.length ?? 0));
+      if (count < 8 && bytes + cost <= 4 * 1024 * 1024) {
+        count++;
+        bytes += cost;
+      } else {
+        draftCache.current.delete(key);
+        noteDraftStates.current.delete(key);
+        composerSnapshots.current.delete(key);
+      }
+    }
   }
   function rememberDraft() {
     if (state?.selection && selected.current === state.selection.session.id) {
@@ -3579,9 +3701,22 @@ function NativeDesktopContent({
     const key = imageScope(selection.storeId, selection.session.id);
     if (draftOwner.current !== key) return;
     // Publish edits synchronously so late saved reads cannot replace them.
+    const previous = draftCache.current.get(key)?.content ?? draft;
     draftCache.current.set(key, { content });
     dirtyDrafts.current.add(key);
-    setDraft(content);
+    // The editor consumes plain text directly. Changes to host-owned reference admission or
+    // the worktree action still publish a new session frame immediately.
+    if (
+      JSON.stringify(draftReferenceKeys(previous)) !==
+        JSON.stringify(draftReferenceKeys(content)) ||
+      isNativeWorktreeExitCommand(previous) !== isNativeWorktreeExitCommand(content)
+    ) {
+      setDraft(content);
+      return;
+    }
+    editorDraft.current = { scope: key, content };
+    for (const listener of editorListeners.current) listener();
+    scheduleNoteSave();
   }
   function changeNewDraft(content: string) {
     if (
@@ -4632,6 +4767,7 @@ function NativeDesktopContent({
       saved.consumedCommand = undefined;
       saved.revision = result.revision;
       saved.managed = true;
+      saved.savedContent = result.content;
       saved.signature = serialized;
       if (ownsSnapshot() && snapshot?.content === document.content) dirtyDrafts.current.delete(key);
       if (generation.current === currentGeneration && selected.current === sessionId)
@@ -4700,11 +4836,16 @@ function NativeDesktopContent({
           .flatMap((file) => (file.output ? [file.output] : [])),
       ])
     : '';
+  const noteSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scheduleNoteSave = useCallback(() => {
+    clearTimeout(noteSaveTimer.current);
+    noteSaveTimer.current = setTimeout(() => void persistNoteDraft.current().catch(() => {}), 500);
+  }, []);
   useEffect(() => {
     if (!noteSaveSignal) return;
-    const timer = setTimeout(() => void persistNoteDraft.current().catch(() => {}), 500);
-    return () => clearTimeout(timer);
-  }, [noteSaveSignal]);
+    scheduleNoteSave();
+    return () => clearTimeout(noteSaveTimer.current);
+  }, [noteSaveSignal, scheduleNoteSave]);
   const persistPreparationDraft = useRef<(notify?: boolean) => Promise<void>>(() =>
     Promise.resolve(),
   );
@@ -7708,24 +7849,46 @@ function NativeDesktopContent({
   };
   const toolFactsById = new Map(toolMessages.entries.map((fact) => [fact.messageId, fact]));
   const liveToolsById = new Map(liveTools.map((tool) => [tool.message.id, tool.execution]));
+  const sharedHistoryFacts = [
+    bridge,
+    replyDisplayScope,
+    imageDrafts.previews,
+    state?.historyEpoch,
+    selection?.viewSelection ?? selection?.viewGeneration,
+    selection?.session.workspaceId,
+    selection?.permissionUnavailable,
+    selection?.canReadModelOutput,
+    selection?.canReadWebSearchEvidence,
+    messageReadAvailable,
+    historyState.phase === 'unavailable',
+    preparing,
+    reasoningAccessEpoch,
+    messageFileRootUri,
+    editor,
+  ];
+  const plainPrefix = plainHistory.current.read(displayMessages);
+  const plainHistoryFacts =
+    plainPrefix &&
+    !planHistoryRuns.size &&
+    outputFiles.plainTurnFacts &&
+    !messageModels.some(
+      (row) =>
+        row.role === 'tool' ||
+        row.role === 'thinking' ||
+        row.role === 'subagent' ||
+        row.reasoningSource ||
+        row.delivery ||
+        row.hasAttachments ||
+        (row.role === 'system' &&
+          row.systemKind !== 'turn_timing' &&
+          row.systemKind !== 'turn_terminal'),
+    )
+      ? [...sharedHistoryFacts, plainPrefix, ...outputFiles.plainTurnFacts]
+      : undefined;
   const historyEntryFacts: NonNullable<SessionPageProps['historyEntryFacts']> = (rows, turnId) => {
     const planRun = turnId && planHistoryRuns.get(turnId);
     return [
-      bridge,
-      replyDisplayScope,
-      imageDrafts.previews,
-      state?.historyEpoch,
-      selection?.viewSelection ?? selection?.viewGeneration,
-      selection?.session.workspaceId,
-      selection?.permissionUnavailable,
-      selection?.canReadModelOutput,
-      selection?.canReadWebSearchEvidence,
-      messageReadAvailable,
-      historyState.phase === 'unavailable',
-      preparing,
-      reasoningAccessEpoch,
-      messageFileRootUri,
-      editor,
+      ...sharedHistoryFacts,
       ...rows.flatMap((row) => {
         const original = messagesById.get(row.reasoningSource ?? row.id);
         const facts: unknown[] = [original];
@@ -8037,6 +8200,7 @@ function NativeDesktopContent({
         scope: JSON.stringify([conversationDomScope, reasoningAccessEpoch]),
         revision: JSON.stringify([state?.historyEpoch ?? 0, domMembership.current.revision]),
         readActive:
+          !settingsOpen &&
           !!selection &&
           selected.current === selection.session.id &&
           !selection.viewLoading &&
@@ -8085,6 +8249,7 @@ function NativeDesktopContent({
       renderMessageAttachments={renderNativeAttachments}
       renderToolActivity={renderNativeTools}
       historyEntryFacts={historyEntryFacts}
+      plainHistoryFacts={plainHistoryFacts}
       traceTurns
       pendingTraceToolTurns={pendingTraceToolTurns}
       renderReasoning={(model, open) => {
@@ -8367,9 +8532,20 @@ function NativeDesktopContent({
           ? childTabRequest
           : undefined
       }
-      onChildSessionChange={(target) =>
-        setActiveChildTab(target ? { ...target, parent: childParent } : undefined)
-      }
+      onChildSessionChange={(target) => {
+        const previous = requestedChildTab.current;
+        if (!target && !previous) return;
+        if (
+          target &&
+          previous?.parent === childParent &&
+          previous.sessionId === target.sessionId &&
+          previous.executionId === target.executionId
+        )
+          return;
+        const next = target ? { ...target, parent: childParent } : undefined;
+        requestedChildTab.current = next;
+        setActiveChildTab(next);
+      }}
       shellTabRequest={
         !preparing && !utilityView && shellTabRequest?.parent === childParent
           ? shellTabRequest
@@ -8394,7 +8570,7 @@ function NativeDesktopContent({
           : !preparing && !utilityView && selection?.canReadTrajectory === true
             ? ({ visible, closeButton }) => (
                 <NativeTrajectory
-                  visible={visible}
+                  visible={visible && !settingsOpen}
                   closeButton={closeButton}
                   bridge={bridge}
                   generation={state?.generation ?? generation.current}
@@ -8420,6 +8596,7 @@ function NativeDesktopContent({
           executionId={executionId}
           executionUnconfirmed={executionUnconfirmed}
           readActive={
+            !settingsOpen &&
             childReadAvailable &&
             !!selection &&
             selected.current === selection.session.id &&
@@ -8506,7 +8683,7 @@ function NativeDesktopContent({
             ? (_openChanges, closeButton) => environment.card(undefined, closeButton)
             : undefined
       }
-      onEnvironmentVisibilityChange={planProgress.onEnvironmentVisibilityChange}
+      onEnvironmentVisibilityChange={onEnvironmentVisibilityChange}
       onWorkspaceChangesVisibilityChange={setWorkspaceChangesVisible}
       connected={generation.current > 0}
       connectionLabel={
@@ -8978,6 +9155,16 @@ function NativeDesktopContent({
               }
             : canCompose && selection && state
               ? {
+                  draftSource: {
+                    subscribe: subscribeEditor,
+                    read: () => {
+                      const scope = imageScope(selection.storeId, selection.session.id);
+                      return visibleComposerDraft(
+                        scope,
+                        editorDraft.current?.scope === scope ? editorDraft.current.content : draft,
+                      );
+                    },
+                  },
                   draft: visibleComposerDraft(
                     imageScope(selection.storeId, selection.session.id),
                     draft,
@@ -9288,7 +9475,10 @@ function NativeDesktopContent({
                                 generation: original.generation,
                                 sessionId: original.sessionId,
                                 revision,
-                                content: draft,
+                                content:
+                                  draftCache.current.get(
+                                    imageScope(selection.storeId, selection.session.id),
+                                  )?.content ?? draft,
                                 ...(browserNotes.get(
                                   imageScope(selection.storeId, selection.session.id),
                                 ).length ||
@@ -9467,7 +9657,7 @@ function NativeDesktopContent({
     onSaved: () => setSettingsRevision((value) => value + 1),
   };
   return windowFrame(
-    <ErrorFeedbackContext.Provider value={showOperationMessage}>
+    <CommittedErrorFeedback report={showOperationMessage}>
       {outputFiles.withReferences(sessionPage)}
       {settingsOpen &&
         (settingsPort ? (
@@ -9536,6 +9726,6 @@ function NativeDesktopContent({
           onSubmit={(title) => void submitDirectorySession(title)}
         />
       )}
-    </ErrorFeedbackContext.Provider>,
+    </CommittedErrorFeedback>,
   );
 }

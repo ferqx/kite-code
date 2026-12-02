@@ -1,8 +1,69 @@
 import { expect, test } from 'bun:test';
-import type { Message } from '@kite-ai/client';
+import type { AgentClient, Message } from '@kite-ai/client';
+import { NativeMessageHistoryResume } from '../electron/message-history-resume';
 import { estimateNativeSnapshotBytes, NativeHistoryCache } from '../src/native-history-cache';
 
 const messages = (content = 'cached') => [{ id: 'm', content }] as Message[];
+
+test('Main only resumes from complete observed rows and reconciles removals before restoring read access', async () => {
+  const cache = new NativeMessageHistoryResume();
+  const kept = { id: 'same', seq: '1' } as Message;
+  const before = { id: 'changed', seq: '2', content: 'before' } as Message;
+  const after = { ...before, content: 'after' };
+  const removed = { id: 'gone', seq: '3' } as Message;
+  let partial = false;
+  const cursors: string[] = [];
+  const client: Pick<AgentClient, 'listMessageChanges'> = {
+    listMessageChanges: async (
+      _session: string,
+      options: { afterCursor: string; upperCursor: string },
+    ) => {
+      cursors.push(options.afterCursor);
+      return {
+        ...options,
+        storeId: 'store',
+        sessionId: _session,
+        highWaterSeq: '3',
+        nextCursor: options.upperCursor,
+        nextAfterSeq: partial ? '2' : null,
+        messages: [after],
+        removedIds: [removed.id],
+      };
+    },
+  };
+  const read = (key: string, cursor: string, upper: string) =>
+    cache.read(
+      client,
+      key,
+      'a',
+      'store',
+      '3',
+      { afterCursor: cursor, upperCursor: upper },
+      true,
+      new AbortController().signal,
+    );
+  cache.complete('original', '10', '3', [kept, before, removed]);
+  expect(await read('other', '10', '11')).toBeUndefined();
+  expect(await read('original', '9', '10')).toBeUndefined();
+  const resumed = await read('original', '10', '11');
+  expect([...resumed!.rows.keys()]).toEqual(['same', 'changed']);
+  expect(resumed!.rows.get('same')).toBe(kept);
+  expect(resumed!.rows.get('changed')).toEqual(after);
+  expect(resumed!.rows.get('changed')).not.toBe(resumed!.page.messages[0]);
+  expect(cursors).toEqual(['10']);
+  partial = true;
+  expect(await read('original', '10', '12')).toBeUndefined();
+  cache.advance(
+    'original',
+    { afterCursor: '10', nextCursor: '12', highWaterSeq: '3', nextAfterSeq: '2' },
+    '0',
+  );
+  cache.hold(resumed!.rows);
+  expect(await read('original', '12', '12')).toBeUndefined();
+  expect(cursors.at(-1)).toBe('10');
+  cache.clear();
+  expect(await read('original', '10', '10')).toBeUndefined();
+});
 
 test('inactive Native histories transfer ownership, including loaded empty snapshots', () => {
   const cache = new NativeHistoryCache();

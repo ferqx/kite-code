@@ -211,6 +211,8 @@ import {
   type ChildConfiguration,
   type ChildRunActivation,
   type CommandRecord,
+  type DesktopShellBackend,
+  type DesktopShellSelection,
   type ExecutionRecord,
   type Json,
   type JsonSchema,
@@ -268,6 +270,23 @@ export class ConfigurationPreparationCleanupError extends AgentError {
 }
 
 export type { ModelInputPage } from './storage/types';
+
+type SessionShell = DesktopShellBackend | (() => Promise<DesktopShellBackend>);
+
+async function writeWithSessionShell<T>(
+  shell: SessionShell | undefined,
+  write: (selection?: DesktopShellSelection) => Promise<T>,
+): Promise<T> {
+  if (typeof shell !== 'function') return write(shell);
+  try {
+    return await write('use-preference');
+  } catch (error) {
+    // Only the rolled-back, undispatched automatic binding requests discovery.
+    if (!(error instanceof AgentError) || error.code !== 'desktop_shell_selection_required')
+      throw error;
+  }
+  return write(await shell());
+}
 export interface ModelInputSnapshot extends Omit<ModelInputIdentity, 'modelId'> {
   storeId: string;
   bodyHash: string;
@@ -5012,7 +5031,7 @@ export class AgentRuntime {
   getMessageOrigin(input: Parameters<Store['getMessageOrigin']>[0]) {
     return this.options.store.getMessageOrigin(input);
   }
-  async forkSession(input: PublicForkInput, desktopShell?: Parameters<Store['forkSession']>[1]) {
+  async forkSession(input: PublicForkInput, desktopShell?: SessionShell) {
     if (
       Object.keys(input).some(
         (key) =>
@@ -5030,15 +5049,17 @@ export class AgentRuntime {
     )
       throw new AgentError('invalid_fork');
     if (await this.options.store.getCommand(input.commandId))
-      return this.options.store.forkSession(input, desktopShell);
+      return writeWithSessionShell(desktopShell, (shell) =>
+        this.options.store.forkSession(input, shell),
+      );
     const namespacePlan = await prepareNamespaceFork(this.options.store, this.extensions, input, {
       readModelInput: (scope) => this.readModelInput(scope),
       readModelOutput: (scope) => this.readModelOutput(scope),
       readArtifact: (scope) => this.readArtifact(scope),
     });
-    return this.options.store.forkSession(
-      { ...input, ...(namespacePlan ? { namespacePlan } : {}) },
-      desktopShell,
+    const prepared = { ...input, ...(namespacePlan ? { namespacePlan } : {}) };
+    return writeWithSessionShell(desktopShell, (shell) =>
+      this.options.store.forkSession(prepared, shell),
     );
   }
   async includeResult(input: Parameters<Store['includeResult']>[0]) {
@@ -5069,11 +5090,10 @@ export class AgentRuntime {
   listWorkspaces(options?: Parameters<Store['listWorkspaces']>[0]) {
     return this.options.store.listWorkspaces(options);
   }
-  createSession(
-    input: Parameters<Store['createSession']>[0],
-    desktopShell?: Parameters<Store['createSession']>[1],
-  ) {
-    return this.options.store.createSession(input, desktopShell);
+  createSession(input: Parameters<Store['createSession']>[0], desktopShell?: SessionShell) {
+    return writeWithSessionShell(desktopShell, (shell) =>
+      this.options.store.createSession(input, shell),
+    );
   }
   listBackgroundExecutions(input: Parameters<Store['listBackgroundExecutions']>[0]) {
     return this.options.store.listBackgroundExecutions(input);

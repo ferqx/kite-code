@@ -41,6 +41,7 @@ async function fixture() {
   let generation = 1;
   let revision = 0;
   let paused = false;
+  let summaryVisible = true;
   let unavailable = false;
   let nextRead: 'ready' | 'hold' | 'error' = 'ready';
   let empty = false;
@@ -81,6 +82,13 @@ async function fixture() {
         return await new Promise<NativeResult>((resolve) => {
           children.push({ resolve });
         });
+      if (request.method === 'background.shellCommand')
+        return {
+          kind: 'background.shellCommand',
+          executionId: request.executionId,
+          observationId: request.observationId,
+          command: 'fixture command',
+        };
       if (request.method === 'background.stop')
         return { id: request.commandId, status: 'accepted' } as NativeResult;
       return null;
@@ -103,6 +111,7 @@ async function fixture() {
       selection,
       revision,
       paused,
+      summaryVisible,
       unavailable,
       onChanged,
     });
@@ -136,6 +145,7 @@ async function fixture() {
     async render(
       update: {
         paused?: boolean;
+        summaryVisible?: boolean;
         unavailable?: boolean;
         revision?: number;
         view?: number;
@@ -146,6 +156,7 @@ async function fixture() {
       } = {},
     ) {
       if (update.paused !== undefined) paused = update.paused;
+      if (update.summaryVisible !== undefined) summaryVisible = update.summaryVisible;
       if (update.unavailable !== undefined) unavailable = update.unavailable;
       if (update.revision !== undefined) revision = update.revision;
       if (update.generation !== undefined) generation = update.generation;
@@ -173,6 +184,27 @@ async function fixture() {
 const stops = (host: HTMLElement) => [
   ...host.querySelectorAll<HTMLButtonElement>('.background-execution-stop'),
 ];
+
+test('the hidden summary defers shell labels while the execution directory stays observable', async () => {
+  const f = await fixture();
+  const labels = () => f.requests.filter((request) => request.method === 'background.shellCommand');
+  try {
+    await f.render({ summaryVisible: false });
+    await f.render({ revision: 1 });
+    expect(
+      f.requests.filter((request) => request.method === 'background.open').length,
+    ).toBeGreaterThan(0);
+    expect(labels()).toHaveLength(0);
+    await f.render({ summaryVisible: true });
+    expect(labels()).toHaveLength(1);
+    expect(f.host.textContent).toContain('fixture command');
+    await f.render({ summaryVisible: false, revision: 2 });
+    await f.render({ summaryVisible: true });
+    expect(labels()).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
 
 test('a cold environment distinguishes loading and failed reads from a confirmed empty directory', async () => {
   const f = await fixture();

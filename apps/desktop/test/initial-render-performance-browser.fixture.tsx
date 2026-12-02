@@ -507,6 +507,37 @@ const colors = [
   [30, 70, 220],
   [20, 170, 40],
 ] as const;
+function visibleTailText(tail: HTMLElement, text: string, viewport: HTMLElement) {
+  if (
+    !tail.checkVisibility({
+      checkOpacity: true,
+      checkVisibilityCSS: true,
+      contentVisibilityAuto: true,
+    })
+  )
+    return false;
+  const walker = document.createTreeWalker(tail, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const start = node.textContent?.indexOf(text) ?? -1;
+    if (start < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + text.length);
+    const bounds = viewport.getBoundingClientRect();
+    return [...range.getClientRects()].some((rect) => {
+      const x = (rect.left + rect.right) / 2,
+        y = (rect.top + rect.bottom) / 2;
+      return (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        y >= bounds.top &&
+        y < bounds.bottom &&
+        tail.contains(document.elementFromPoint(x, y))
+      );
+    });
+  }
+  return false;
+}
 const marker = document.createElement('div');
 Object.assign(marker.style, {
   position: 'fixed',
@@ -656,11 +687,13 @@ const sample = (frameTick = false) => {
       id === 'large' ? `END-large-${committedTailId.slice('m-large-'.length)}` : 'END-small-0',
     )
   ) {
-    const bounds = viewport.getBoundingClientRect();
-    const tailBounds = (
-      tail.querySelector('.typeset-chat')?.lastElementChild ?? tail
-    ).getBoundingClientRect();
-    if (tailBounds.bottom > bounds.top && tailBounds.top < bounds.bottom) {
+    if (
+      visibleTailText(
+        tail,
+        id === 'large' ? `END-large-${committedTailId.slice('m-large-'.length)}` : 'END-small-0',
+        viewport,
+      )
+    ) {
       if (id === 'small') stage = 3;
       else {
         stage = 1;
@@ -899,6 +932,7 @@ const api = {
   calibrate(value?: number) {
     calibration = value;
     sample();
+    return colors;
   },
   begin() {
     enabled = true;

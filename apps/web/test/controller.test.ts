@@ -70,7 +70,7 @@ function port(
   const client = {
     serverInfo: {
       storeId: 'original',
-      capabilities: options.listMessageChanges ? ['message_changes'] : [],
+      capabilities: options.listMessageChanges ? ['history', 'message_changes'] : ['history'],
     },
     listMessageChanges: options.listMessageChanges,
     getView: async (id: string, input: { signal?: AbortSignal } = {}) => {
@@ -343,6 +343,90 @@ test('returning only reuses a bounded history under the same fresh selection and
     await controller.selectSession('f');
     expect(reads.at(-1)).toBe('f');
   } finally {
+    controller.disposeObserver();
+  }
+});
+
+test('warm history waits for current access, is readable during catch-up, and retires a refused scope', async () => {
+  let cursor = 1,
+    revision = '1',
+    refuse = false,
+    checks = 0;
+  let viewGate: ReturnType<typeof gate> | undefined;
+  let changeGate: ReturnType<typeof gate> | undefined;
+  const p = port({
+    async getView(id) {
+      await viewGate?.wait;
+      if (refuse) throw new ClientError('browser_scope_denied', 'denied', 403);
+      const target = view(id);
+      target.session.controlRevision = revision;
+      return { ...target, snapshotCursor: String(cursor) };
+    },
+    async listMessages(id) {
+      return [{ ...message(1, id), content: revision }];
+    },
+    async listMessageChanges(id, input) {
+      checks++;
+      await changeGate?.wait;
+      return {
+        storeId: 'original',
+        sessionId: id,
+        afterCursor: input.afterCursor,
+        upperCursor: input.upperCursor,
+        nextCursor: input.upperCursor,
+        highWaterSeq: '1',
+        nextAfterSeq: null,
+        messages: [],
+        removedIds: [],
+      };
+    },
+  });
+  const updates: WebUpdate[] = [];
+  const controller = new WebController({
+    admittedClient: p.client,
+    onUpdate: (u) => updates.push(u),
+  });
+  try {
+    await controller.selectSession('a');
+    await controller.selectSession('b');
+    cursor++;
+    viewGate = gate();
+    changeGate = gate();
+    const returning = controller.selectSession('a');
+    expect(updates.at(-1)?.snapshot).toBeUndefined();
+    viewGate.release();
+    await until(() => checks === 1);
+    expect(updates.at(-1)).toMatchObject({
+      sessionId: 'a',
+      phase: 'loading',
+      snapshot: { messages: [{ sessionId: 'a', content: '1' }] },
+    });
+    changeGate.release();
+    await returning;
+    const ready = updates.length;
+    cursor++;
+    await controller.refresh({ returnSnapshot: false });
+    await controller.refresh({ returnSnapshot: false });
+    expect(checks).toBe(2);
+    expect(updates).toHaveLength(ready);
+    expect(controller.snapshot?.view.snapshotCursor).toBe(String(cursor));
+    await controller.selectSession('b');
+    revision = '2';
+    const before = updates.length;
+    await controller.selectSession('a');
+    expect(
+      updates
+        .slice(before)
+        .flatMap((u) => u.snapshot?.messages ?? [])
+        .map((m) => m.content),
+    ).toEqual(['2']);
+    refuse = true;
+    await expect(controller.refresh()).rejects.toThrow('denied');
+    expect(updates.at(-1)?.snapshot).toBeUndefined();
+    expect(controller.snapshot).toBeUndefined();
+  } finally {
+    viewGate?.release();
+    changeGate?.release();
     controller.disposeObserver();
   }
 });

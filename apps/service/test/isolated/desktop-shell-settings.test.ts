@@ -45,7 +45,11 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         },
       },
     };
-    const settings = createDesktopShellEnvironments(async () => shell).settings(store);
+    const discoveries: string[] = [];
+    const settings = createDesktopShellEnvironments(async (backend) => {
+      discoveries.push(backend);
+      return shell;
+    }).settings(store);
     const runtime = createRuntime({
       store,
       permissions: {
@@ -90,7 +94,7 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         },
       });
     };
-    return { client, service, store, storeId, request };
+    return { client, service, store, storeId, request, discoveries };
   };
   const creation = (storeId: string, sessionId: string) => ({
     expectedStoreId: storeId,
@@ -101,7 +105,7 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
   });
 
   try {
-    const { client, service, store, storeId, request } = await open(true, '7.6.9');
+    const { client, service, store, storeId, request, discoveries } = await open(true, '7.6.9');
     try {
       await client.connect();
       await store.createWorkspace({
@@ -111,6 +115,9 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         rootUri: pathToFileURL(workspace).href,
       });
       const original = await client.createSession(creation(storeId, 'before'));
+      expect(discoveries).toEqual(['git-bash']);
+      expect((await client.createSession(creation(storeId, 'before'))).id).toBe(original.id);
+      expect(discoveries).toEqual(['git-bash']);
       expect(await store.readSessionDesktopShell(original.id)).toBe('git-bash');
       expect((await (await request()).json()).preference).toBe('git-bash');
       const badOrigin = await request({ headers: { origin: service.bootstrap.endpoint } });
@@ -126,6 +133,7 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
       });
       expect(changed.status).toBe(200);
       expect((await changed.json()).preference).toBe('powershell');
+      const beforeExplicit = discoveries.length;
       const newer = await client.createSession(creation(storeId, 'after'));
       expect(await store.readSessionDesktopShell(newer.id)).toBe('powershell');
       expect((await client.createSession(creation(storeId, 'before'))).id).toBe(original.id);
@@ -139,6 +147,7 @@ test('desktop Shell preference binds new roots atomically and survives cold reop
         title: 'fork after save',
       });
       expect(await store.readSessionDesktopShell(fork.session.id)).toBe('powershell');
+      expect(discoveries).toHaveLength(beforeExplicit);
       const selected = await request({
         method: 'PUT',
         body: JSON.stringify({ expectedStoreId: storeId, preference: 'powershell-7' }),

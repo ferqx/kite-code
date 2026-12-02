@@ -841,14 +841,13 @@ body {
   .conversation-entry {
     min-width: 0;
   }
-  .reading-column[data-large-history] > .conversation-entry {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto 160px;
+  .reading-column[data-measure-rows] > .conversation-entry {
+    contain: layout style;
     overflow: clip;
     overflow-clip-margin: var(--conversation-clip-margin);
   }
-  .reading-column[data-large-history] > .conversation-entry[data-entry-kind="user"] {
-    contain-intrinsic-block-size: auto 64px;
+  .reading-column[data-measure-rows] > .conversation-entry[style*="contain-intrinsic-block-size"] {
+    content-visibility: auto;
   }
   .conversation-message-navigation {
     --navigation-top: 12px;
@@ -2878,7 +2877,8 @@ body {
 .kite-client .scheduled-editor-footer .button {
   height: 28px;
 }
-.kite-client .client-content-frame:is([data-scheduled-editor="true"], [data-library-preview="true"]) {
+.kite-client
+  .client-content-frame:is([data-scheduled-editor="true"], [data-library-preview="true"]) {
   container: details-overlay-frame / inline-size;
 }
 @container details-overlay-frame (max-width: 799px) {
@@ -7056,6 +7056,15 @@ body {
 .kite-client .conversation-cache-container,
 .kite-client .conversation-cache-entry {
   display: contents;
+}
+
+/* Retained pages fill an explicitly sized pane. Reconnecting one need only
+   lay out and paint its own viewport, including the restored scroll position. */
+.conversation-cache-entry .conversation {
+  contain: strict;
+}
+.conversation-cache-entry .conversation-viewport {
+  will-change: scroll-position;
 }
 
 /* Cached nodes resolve their first connected style without replaying hover transitions. */

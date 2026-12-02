@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { AttachmentCard } from './AttachmentFileCard';
 import {
@@ -205,6 +206,8 @@ export interface ComposerProps {
   readOnly?: boolean;
   readGate?: { send?: boolean; cancel?: boolean; permission?: boolean };
   draft: string;
+  /** Optional scoped host subscription for ordinary keystrokes in the active editor. */
+  draftSource?: { subscribe: (listener: () => void) => () => void; read: () => string };
   onChange: (value: string) => void;
   onSend?: () => void;
   onCancel?: () => void;
@@ -274,7 +277,15 @@ function samePermissionContext(original: ComposerProps, latest: ComposerProps) {
 function currentFullPermission(original: ComposerProps, latest: ComposerProps) {
   return canConfirmFull(latest) && samePermissionContext(original, latest);
 }
-export function Composer(props: ComposerProps) {
+const subscribeStaticDraft = () => () => {};
+export function Composer(incoming: ComposerProps) {
+  const source = incoming.draftSource;
+  const draft = useSyncExternalStore(
+    source?.subscribe ?? subscribeStaticDraft,
+    source?.read ?? (() => incoming.draft),
+    () => incoming.draft,
+  );
+  const props = draft === incoming.draft ? incoming : { ...incoming, draft };
   const onError = useErrorFeedback(props.onError);
   const errorCallback = useRef(onError);
   errorCallback.current = onError;

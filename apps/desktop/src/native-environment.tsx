@@ -242,6 +242,7 @@ export function useNativeEnvironment({
   controlUnavailable = false,
   executionUnconfirmed = false,
   paused = false,
+  summaryVisible = true,
   submissions,
   onChanged,
   plan,
@@ -263,6 +264,7 @@ export function useNativeEnvironment({
   executionUnconfirmed?: boolean;
   /** A known selection handoff pauses IO while retaining the displayed card. */
   paused?: boolean;
+  summaryVisible?: boolean;
   submissions?: readonly NativeCallerMetadata[];
   plan?: ReactNode;
   references?: ReactNode;
@@ -366,13 +368,16 @@ export function useNativeEnvironment({
   }, [generation, historyEpoch, bridge]);
 
   // A navigation scope change releases only its view readers and local notices.
+  const clearDepartedState = useEffectEvent(() => {
+    if (child) setChild(undefined);
+    if (stopNotice) setStopNotice('');
+    if (stopping) setStopping(undefined);
+  });
   useEffect(() => {
     childNavigation.current = undefined;
     childRead.current?.abort();
     childJob.current = undefined;
-    setChild(undefined);
-    setStopNotice('');
-    setStopping(undefined);
+    clearDepartedState();
     return () => {
       childRead.current?.abort();
       const stopping = stopBusy.current;
@@ -736,15 +741,16 @@ export function useNativeEnvironment({
     if (unavailable || paused) {
       childRead.current?.abort();
       childJob.current = undefined;
-      setChild((previous) =>
-        previous && previous.scope === scope
-          ? {
-              ...previous,
-              loading: paused && !previous.error,
-              error: paused ? previous.error : 'environment_unavailable',
-            }
-          : previous,
-      );
+      if (child && child.scope === scope)
+        setChild((previous) =>
+          previous && previous.scope === scope
+            ? {
+                ...previous,
+                loading: paused && !previous.error,
+                error: paused ? previous.error : 'environment_unavailable',
+              }
+            : previous,
+        );
       return;
     }
     if (!view?.facts || view.busy) return;
@@ -774,7 +780,15 @@ export function useNativeEnvironment({
   const observedRows = current?.display?.rows;
   const hasShellReceipt = useEffectEvent((executionId: string) => shellCommands?.has(executionId));
   useEffect(() => {
-    if (!bridge || !scope || !shellReadAvailable || !observedFacts || !observedRows) return;
+    if (
+      !summaryVisible ||
+      !bridge ||
+      !scope ||
+      !shellReadAvailable ||
+      !observedFacts ||
+      !observedRows
+    )
+      return;
     if (labels.current?.scope !== scope) labels.current = { scope, names: new Map() };
     const { names } = labels.current;
     const controller = new AbortController();
@@ -815,7 +829,7 @@ export function useNativeEnvironment({
     };
     void load();
     return () => controller.abort();
-  }, [bridge, scope, generation, shellReadAvailable, observedFacts, observedRows]);
+  }, [bridge, scope, generation, shellReadAvailable, observedFacts, observedRows, summaryVisible]);
   const shellLabels = labels.current?.scope === scope ? labels.current?.names : undefined;
   async function resolveShellOutput(executionId: string, signal: AbortSignal) {
     const reading = pendingRead.current;

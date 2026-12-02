@@ -51,6 +51,10 @@ export function createDesktopShellEnvironments(
     }
     return result;
   }
+  async function automaticBackend(): Promise<DesktopShellBackend> {
+    if (await get('git-bash')) return 'git-bash';
+    return (await get('powershell')) ? 'powershell' : 'unavailable';
+  }
   async function availability() {
     const results = await Promise.allSettled([get('git-bash'), get('powershell')]);
     for (const result of results) if (result.status === 'rejected') throw result.reason;
@@ -72,10 +76,7 @@ export function createDesktopShellEnvironments(
   return {
     async forSession(store: Store, rootSessionId: string) {
       const backend = await store.readSessionDesktopShell(rootSessionId);
-      if (backend === null) {
-        const available = await availability();
-        return available.gitBash ?? available.powerShell;
-      }
+      if (backend === null) return (await get('git-bash')) ?? get('powershell');
       if (backend === 'unavailable') return undefined;
       if (backend === 'powershell-7') return get('powershell');
       return get(backend);
@@ -103,9 +104,7 @@ export function createDesktopShellEnvironments(
         };
       }
       return {
-        async selection() {
-          return (await availability()).automatic ?? 'unavailable';
-        },
+        selection: automaticBackend,
         async read(storeId) {
           // Finish loading the choices before reading the persisted preference.
           const choices = await availability();

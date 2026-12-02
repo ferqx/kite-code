@@ -99,10 +99,11 @@ export function useNativePlanProgress({
     };
   }, [scope, read, runId, revision, waitingForReview, historyEpoch]);
   useEffect(() => {
-    setLive((previous) =>
-      previous && (previous.scope !== scope || waitingForReview) ? undefined : previous,
-    );
-  }, [scope, waitingForReview]);
+    if (live && (live.scope !== scope || waitingForReview))
+      setLive((previous) =>
+        previous && (previous.scope !== scope || waitingForReview) ? undefined : previous,
+      );
+  }, [scope, waitingForReview, live]);
   const settle = useCallback(
     (owner: string, plans: readonly NativePlanProgress[], outcome: Outcome) => {
       setLive((previous) => {

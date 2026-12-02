@@ -112,7 +112,7 @@ export {
 } from './components/ui/tooltip';
 export { DockSectionHeading } from './DockSectionHeading';
 export { DesktopDiagnosticsProvider, useDesktopDiagnostics } from './diagnostics';
-export { ErrorFeedbackContext, useErrorFeedback } from './error-feedback';
+export { CommittedErrorFeedback, ErrorFeedbackContext, useErrorFeedback } from './error-feedback';
 export { FileChanges, FileDiff } from './FileChanges';
 export {
   ApplicationConfirmationDialog,

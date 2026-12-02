@@ -90,6 +90,14 @@ type RetainedEntry = {
 function sameEntryFacts(before: readonly unknown[], after: readonly unknown[]) {
   return before.length === after.length && before.every((fact, i) => Object.is(fact, after[i]));
 }
+function savedMessageSignature(cache: WeakMap<Message, string>, row: Message) {
+  let signature = cache.get(row);
+  if (signature === undefined) {
+    signature = JSON.stringify(row);
+    cache.set(row, signature);
+  }
+  return signature;
+}
 
 /** Only confirmed guidance shares its original Turn's process, including local sending. */
 function processTurnId(message: Message): string | undefined {
@@ -671,6 +679,7 @@ export function Conversation({
   selected,
   connected,
   initialReading,
+  resumeVersion,
   saveReading,
   openFile,
   writeClipboardText,
@@ -688,6 +697,7 @@ export function Conversation({
   pendingTraceToolTurns,
   renderReasoning,
   historyEntryFacts,
+  plainHistoryFacts,
 }: {
   messages: readonly Message[];
   loading: boolean;
@@ -703,6 +713,7 @@ export function Conversation({
   selected: boolean;
   connected: boolean;
   initialReading?: ReadingState;
+  resumeVersion?: number;
   saveReading: (state: ReadingState) => void;
   openFile?: (path: string) => void;
   writeClipboardText?: (text: string) => Promise<void>;
@@ -739,6 +750,8 @@ export function Conversation({
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
   /** Exact host facts read by a saved entry's renderers, including read authority and output revisions. */
   historyEntryFacts?: (messages: readonly Message[], turnId?: string) => readonly unknown[];
+  /** Whole-history host facts for ordinary saved prose, including original rows and output readers. */
+  plainHistoryFacts?: readonly unknown[];
 }) {
   const traceContentId = useId();
   const [latestReply] = useState(latestReplyStore);
@@ -746,6 +759,9 @@ export function Conversation({
   // Keep the first large tree interruptible by a later navigation. Once shown,
   // history and streaming changes always reconcile against the current reading.
   const largeHistory = incomingMessages.length > 100;
+  // Medium transcripts already have enough offscreen rows to make reattaching
+  // the original DOM expensive. They can still present their first tree immediately.
+  const measureOffscreenRows = incomingMessages.length >= 32;
   const largeTreeReady = useDeferredValue(
     largeHistory && !initialPresentationPending && !historyLoading,
     false,
@@ -761,11 +777,50 @@ export function Conversation({
   const messages = preparing ? [] : incomingMessages;
   const loading = historyLoading || preparing;
   const turnActivity = preparing ? undefined : incomingTurnActivity;
-  const readingActivity = useConversationActivity();
+  const activity = useConversationActivity();
+  const readingResume = resumeVersion ?? activity.resume;
+  // The retained DOM still carries the measured row heights. Reconnect the
+  // per-row observers once its current reader is admitted to receive changes.
+  const observeRowSizes = measureOffscreenRows && (readingResume === 0 || activity.readActive);
   const diagnostics = useDesktopDiagnostics();
-  const previousResume = useRef(readingActivity.resume);
+  const previousResume = useRef(readingResume);
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Loading can replace the column even when message count stays above the threshold.
+  useLayoutEffect(() => {
+    const column = content.current;
+    if (!observeRowSizes || !column || typeof ResizeObserver === 'undefined') return;
+    const RowElement = column.ownerDocument.defaultView!.Element;
+    // A guessed height above a manual reader can move their scroll position by
+    // several screens. Skip offscreen layout only after its actual height is known.
+    const measure = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const row = entry.target as HTMLElement;
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        if (!height) continue;
+        const value = `auto ${height}px`;
+        if (row.style.containIntrinsicBlockSize !== value)
+          row.style.containIntrinsicBlockSize = value;
+      }
+    });
+    const observe = (node: Node) => {
+      if (node instanceof RowElement && node.classList.contains('conversation-entry'))
+        measure.observe(node);
+    };
+    for (const node of column.children) observe(node);
+    const changes = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes)
+          if (node instanceof RowElement) measure.unobserve(node);
+        for (const node of record.addedNodes) observe(node);
+      }
+    });
+    changes.observe(column, { childList: true });
+    return () => {
+      changes.disconnect();
+      measure.disconnect();
+    };
+  }, [observeRowSizes, loading]);
   const reading = useRef<ReadingState>(initialReading ?? { top: 0, follow: true, expanded: {} });
   // A manual disclosure may grow later when its body reader finishes.
   const traceDisclosure = useRef(false);
@@ -809,8 +864,11 @@ export function Conversation({
   const committedTraceProcesses = useRef<ReadonlyMap<string, boolean>>(new Map());
   const committedEntries = useRef<ReadonlyMap<string, RetainedEntry>>(new Map());
   const messageSignatures = useRef(new WeakMap<Message, string>());
-  if (previousResume.current !== readingActivity.resume) {
-    previousResume.current = readingActivity.resume;
+  const committedPlainHistory = useRef<
+    { facts: readonly unknown[]; messages: readonly Message[] } | undefined
+  >(undefined);
+  if (previousResume.current !== readingResume) {
+    previousResume.current = readingResume;
     traceDisclosure.current = false;
     restore.current = true;
     for (const [id, open] of Object.entries(expanded)) if (open) restoredExpanded.current.add(id);
@@ -931,17 +989,29 @@ export function Conversation({
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
   }, [loading, writeScroll, preserveReadingAnchor, syncMessageNavigation]);
-  // Restore identity/window handoffs synchronously. Ordinary content geometry is
-  // followed by ResizeObserver before paint, after layout has already completed.
-  // Reading scrollHeight on every metadata commit would force that layout early.
+  const activeTurnId = turnActivity?.turnId;
+  const streamingTail = useMemo(() => {
+    if (!activeTurnId) return undefined;
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const row = messages[index]!;
+      if (row.turnId === activeTurnId && row.role === 'assistant' && !row.settled && row.text)
+        return row;
+    }
+    return undefined;
+  }, [activeTurnId, messages]);
+  const followedText = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const element = viewport.current;
+    const appendedText = !!streamingTail && streamingTail.text !== followedText.current;
+    followedText.current = streamingTail?.text;
     if (!element || loading) {
       restore.current = true;
       return;
     }
     if (reading.current.follow) {
-      if (restore.current || typeof ResizeObserver === 'undefined')
+      // A streamed paragraph can commit between the last observer delivery and paint.
+      // Settle the new tail in this commit while a manual reader retains its own anchor.
+      if (restore.current || appendedText || typeof ResizeObserver === 'undefined')
         writeScroll(element, element.scrollHeight);
     } else if (
       preserveReadingAnchor &&
@@ -1917,14 +1987,8 @@ export function Conversation({
         if (row.role === 'subagent')
           for (const tool of childTools.get(row.id.slice(9)) ?? []) keys.add(tool.id);
       }
-      const messageSignature = (row: Message) => {
-        let signature = messageSignatures.current.get(row);
-        if (signature === undefined) {
-          signature = JSON.stringify(row);
-          messageSignatures.current.set(row, signature);
-        }
-        return signature;
-      };
+      const messageSignature = (row: Message) =>
+        savedMessageSignature(messageSignatures.current, row);
       const hostFacts = historyEntryFacts(rows, turnId);
       const childRows = [...rows, ...related].filter((row) => row.role === 'subagent');
       return [
@@ -1994,69 +2058,139 @@ export function Conversation({
     () => latestReply.set(projection.latestReplyId),
     [latestReply, projection.latestReplyId],
   );
-  const { entryContent, openTurns, traceProcesses, markers, retainedEntries } = useMemo(() => {
-    const openTurns: string[] = [];
-    const traceProcesses = new Map<string, boolean>();
-    const markers: ConversationMessageMarker[] = [];
-    const retainedEntries = new Map<string, RetainedEntry>();
-    const appendReading = (turns: string[], processes: Map<string, boolean>) => {
-      openTurns.push(...turns);
-      for (const [id, open] of processes) traceProcesses.set(id, open);
-    };
-    const entryContent = projection.entries.map((entry) => {
-      const message = entry.groups[0]?.[0];
-      const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
-      if (isMarker)
-        markers.push({
-          key: entry.key,
-          preview:
-            message.text.slice(0, 80).replace(/\s+/g, ' ').trim() ||
-            (message.hasAttachments ? '附件' : ''),
-        });
-      const facts = projection.entryFacts(entry);
-      const before = committedEntries.current.get(entry.key);
-      let body: ReactNode;
-      if (facts && before && sameEntryFacts(before.facts, facts)) {
-        retainedEntries.set(entry.key, before);
-        appendReading(before.openTurns, before.traceProcesses);
-        body = before.content;
-      } else if (facts) {
-        const turns: string[] = [];
-        const processes = new Map<string, boolean>();
-        body = projection.renderEntry(entry, turns, processes);
-        retainedEntries.set(entry.key, {
-          facts,
-          content: body,
-          openTurns: turns,
-          traceProcesses: processes,
-        });
-        appendReading(turns, processes);
-      } else {
-        body = projection.renderEntry(entry, openTurns, traceProcesses);
-      }
-      if (!preserveReadingAnchor && !isMarker) return body;
-      const Entry = entry.turnId ? ConversationTurnEntry : 'div';
-      return (
-        <Entry
-          key={entry.key}
-          className="conversation-entry"
-          data-conversation-entry-key={preserveReadingAnchor ? entry.key : undefined}
-          data-entry-kind={
-            preserveReadingAnchor ? (entry.turnId ? 'turn' : (message?.role ?? 'other')) : undefined
+  const { entryContent, openTurns, traceProcesses, markers, retainedEntries, plainHistory } =
+    useMemo(() => {
+      const openTurns: string[] = [];
+      const traceProcesses = new Map<string, boolean>();
+      const markers: ConversationMessageMarker[] = [];
+      const retainedEntries = new Map<string, RetainedEntry>();
+      const plainHistory =
+        plainHistoryFacts && traceTurns && !loading && !pendingTraceToolTurns?.size
+          ? {
+              facts: [
+                ...plainHistoryFacts,
+                diagnostics,
+                openFile,
+                writeClipboardText,
+                onOpenChildSession,
+                expanded,
+                restoredMarkerSignature,
+                activeTurnId,
+              ],
+              messages,
+            }
+          : undefined;
+      const prior = committedPlainHistory.current;
+      // An unchanged immutable prefix can reuse its committed elements and disclosure state
+      // together. Check the cheap identities once, before deriving per-turn host facts.
+      const reusePlain = !!(
+        plainHistory &&
+        prior &&
+        sameEntryFacts(prior.facts, plainHistory.facts) &&
+        prior.messages.length === messages.length &&
+        messages.every((row, index) => {
+          const old = prior.messages[index]!;
+          if (row === old) return true;
+          if (
+            row.role === 'assistant' &&
+            row.turnId === activeTurnId &&
+            row.id === old.id &&
+            old.role === row.role &&
+            old.text &&
+            row.text &&
+            !old.settled &&
+            !row.settled
+          ) {
+            const { text: _before, ...before } = old;
+            const { text: _after, ...after } = row;
+            return JSON.stringify(before) === JSON.stringify(after);
           }
-          data-conversation-message-marker={isMarker ? entry.key : undefined}
-        >
-          {body}
-        </Entry>
+          return (
+            savedMessageSignature(messageSignatures.current, old) ===
+            savedMessageSignature(messageSignatures.current, row)
+          );
+        })
       );
-    });
-    return { entryContent, openTurns, traceProcesses, markers, retainedEntries };
-  }, [projection, preserveReadingAnchor, messageNavigation, loading]);
+      const appendReading = (turns: string[], processes: Map<string, boolean>) => {
+        openTurns.push(...turns);
+        for (const [id, open] of processes) traceProcesses.set(id, open);
+      };
+      const entryContent = projection.entries.map((entry) => {
+        const message = entry.groups[0]?.[0];
+        const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
+        if (isMarker)
+          markers.push({
+            key: entry.key,
+            preview:
+              message.text.slice(0, 80).replace(/\s+/g, ' ').trim() ||
+              (message.hasAttachments ? '附件' : ''),
+          });
+        const before = committedEntries.current.get(entry.key);
+        const plain = reusePlain && before && (!activeTurnId || entry.turnId !== activeTurnId);
+        const facts = plain ? before.facts : projection.entryFacts(entry);
+        let body: ReactNode;
+        if (plain || (facts && before && sameEntryFacts(before.facts, facts))) {
+          retainedEntries.set(entry.key, before);
+          appendReading(before.openTurns, before.traceProcesses);
+          body = before.content;
+        } else if (facts) {
+          const turns: string[] = [];
+          const processes = new Map<string, boolean>();
+          body = projection.renderEntry(entry, turns, processes);
+          retainedEntries.set(entry.key, {
+            facts,
+            content: body,
+            openTurns: turns,
+            traceProcesses: processes,
+          });
+          appendReading(turns, processes);
+        } else {
+          body = projection.renderEntry(entry, openTurns, traceProcesses);
+        }
+        if (!preserveReadingAnchor && !isMarker) return body;
+        const Entry = entry.turnId ? ConversationTurnEntry : 'div';
+        return (
+          <Entry
+            key={entry.key}
+            className="conversation-entry"
+            data-conversation-entry-key={preserveReadingAnchor ? entry.key : undefined}
+            data-entry-kind={
+              preserveReadingAnchor
+                ? entry.turnId
+                  ? 'turn'
+                  : (message?.role ?? 'other')
+                : undefined
+            }
+            data-conversation-message-marker={isMarker ? entry.key : undefined}
+          >
+            {body}
+          </Entry>
+        );
+      });
+      return { entryContent, openTurns, traceProcesses, markers, retainedEntries, plainHistory };
+    }, [
+      projection,
+      preserveReadingAnchor,
+      messageNavigation,
+      loading,
+      plainHistoryFacts,
+      messages,
+      traceTurns,
+      pendingTraceToolTurns,
+      diagnostics,
+      openFile,
+      writeClipboardText,
+      onOpenChildSession,
+      expanded,
+      restoredMarkerSignature,
+      activeTurnId,
+    ]);
   useLayoutEffect(() => {
     committedOpenTurns.current = openTurns;
     committedTraceProcesses.current = traceProcesses;
     committedEntries.current = retainedEntries;
-  }, [openTurns, traceProcesses, retainedEntries]);
+    committedPlainHistory.current = plainHistory;
+  }, [openTurns, traceProcesses, retainedEntries, plainHistory]);
   const markerKeys = JSON.stringify(markers.map((marker) => marker.key));
   // Refresh the targets when the mounted input identities change or the cached DOM reconnects.
   useLayoutEffect(() => {
@@ -2203,7 +2337,7 @@ export function Conversation({
             <div
               ref={content}
               className="reading-column"
-              data-large-history={largeHistory || undefined}
+              data-measure-rows={measureOffscreenRows || undefined}
             >
               {!loading &&
                 (empty && !entryContent.length && emptyState !== null ? (

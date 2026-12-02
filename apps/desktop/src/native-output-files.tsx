@@ -276,8 +276,9 @@ export function useNativeOutputFiles(input: {
     sourcesKey,
   ]);
   useEffect(() => {
-    setRequest((previous) => (previous?.scope === key ? previous : undefined));
-  }, [key]);
+    if (request && request.scope !== key)
+      setRequest((previous) => (previous?.scope === key ? previous : undefined));
+  }, [key, request]);
   const sequence = useRef(0);
   const [recentScopes, setRecentScopes] = useState(
     () => new Map<string, ReadonlyMap<string, number>>(),
@@ -398,6 +399,17 @@ export function useNativeOutputFiles(input: {
   };
   return {
     turnOutputFacts,
+    // Without related child sources, all ordinary turns share these output invalidations.
+    plainTurnFacts: sources.length
+      ? undefined
+      : [
+          cache,
+          rootKey,
+          readable,
+          sourcesChecked,
+          displayRoot?.filesRevision ?? input.revision,
+          JSON.stringify(displayRoot?.files),
+        ],
     libraryFileTarget: (file: OutputFileSummary) => {
       if (!readable || !cache.valid(rootKey) || file.storeId !== input.storeId)
         return 'unavailable';
@@ -1152,7 +1164,16 @@ function OutputReferenceReaders(
   const scopeValid = input.cache.valid(input.rootKey);
   const [states, setStates] = useState(new Map<string, OutputReadState>());
   const readers = [
-    { sessionId: input.sessionId, runId: undefined, sourceLabel: undefined, sourceKey: undefined },
+    ...(input.sessionId
+      ? [
+          {
+            sessionId: input.sessionId,
+            runId: undefined,
+            sourceLabel: undefined,
+            sourceKey: undefined,
+          },
+        ]
+      : []),
     ...input.sources.map((source) => ({
       sessionId: source.sessionId,
       runId: source.runId,
@@ -1211,7 +1232,9 @@ function OutputReferenceReaders(
           onState={(state) => setStates((previous) => new Map(previous).set(source.key, state))}
         />
       ))}
-      <OutputReferencesContext.Provider value={references}>
+      <OutputReferencesContext.Provider
+        value={references.items.length || references.onMore ? references : undefined}
+      >
         {input.children}
       </OutputReferencesContext.Provider>
     </>

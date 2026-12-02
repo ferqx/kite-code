@@ -7,6 +7,7 @@ import { NativeDesktop } from '../src/native';
 import type {
   NativeBridge,
   NativeDirectory,
+  NativeDraft,
   NativeEvent,
   NativeRequest,
   NativeResult,
@@ -34,6 +35,19 @@ const sessions = Array.from({ length: 100 }, (_, index) => ({
 }));
 const directory: NativeDirectory = { storeId: 'store', sessions, workspaces };
 const histories = new Map<string, Message[]>();
+const updatedDrafts = new Map<string, NativeDraft>();
+function readDraft(sessionId: string): NativeDraft {
+  return (
+    updatedDrafts.get(sessionId) ?? {
+      id: sessionId,
+      storeId: 'store',
+      workspaceId: sessions.find((session) => session.id === sessionId)!.workspaceId,
+      rootSessionId: sessionId,
+      revision: 1,
+      content: `Draft ${sessionId}`,
+    }
+  );
+}
 const runLists = new Map<string, Run[]>();
 for (const session of sessions) {
   const runs: Run[] = [];
@@ -194,14 +208,22 @@ const bridge: NativeBridge = {
         return result;
       }
       case 'draft.read':
-        return {
-          id: request.sessionId,
-          storeId: 'store',
-          workspaceId: sessions.find((session) => session.id === request.sessionId)!.workspaceId,
-          rootSessionId: request.sessionId,
-          revision: 1,
-          content: `Draft ${request.sessionId}`,
+        return readDraft(request.sessionId);
+      case 'draft.write': {
+        const before = readDraft(request.sessionId);
+        if (request.sessionId !== selected) throw Error('native_selection_changed');
+        if (request.revision !== before.revision) throw Error('draft_revision_conflict');
+        const saved = {
+          ...before,
+          content: request.content,
+          revision: before.revision + 1,
+          outputFiles: request.outputFiles,
+          browserAnnotations: request.browserAnnotations,
+          annotationImageOffset: request.annotationImageOffset,
         };
+        updatedDrafts.set(request.sessionId, saved);
+        return saved;
+      }
       case 'messages':
         return {
           messages: histories.get(request.sessionId)!,
@@ -494,6 +516,11 @@ const control = {
   holdNextSelection() {
     holdNext = true;
   },
+  persistDraft(id: string, content: string) {
+    const before = readDraft(id);
+    updatedDrafts.set(id, { ...before, content, revision: before.revision + 1 });
+  },
+  readDraft,
   pending: (id: string) => held.has(id),
   release(id: string) {
     const resolve = held.get(id);

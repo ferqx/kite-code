@@ -21,7 +21,8 @@ export const ConversationActivityContext = createContext<ConversationActivity>({
 });
 
 export const useConversationActivity = () => useContext(ConversationActivityContext);
-export const useConversationReadActive = () => useConversationActivity().readActive;
+export const useConversationReadActive = () => useContext(ConversationActivityContext).readActive;
 
 /** Resources belong to the bounded cache entry, rather than its paused effects. */
-export const useConversationResourceRetention = () => useConversationActivity().retention;
+export const useConversationResourceRetention = () =>
+  useContext(ConversationActivityContext).retention;

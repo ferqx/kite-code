@@ -1,9 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import {
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
+import { defaultWindowsPathSecurity } from '../../../src/platform/windows-path-security';
 import { openSqliteStore, preflightSqliteStore, sqliteStorageAssets } from '../../../src/sqlite';
 import { matchingSchema, supportedSchemas } from '../../../src/storage/sqlite/migrations';
 
@@ -11,9 +15,14 @@ function legacyFixture(cursor = '9007199254740993') {
   const directory = temporaryDirectory('kite-trajectory-migration-');
   const profile = { dataRoot: directory, profile: 'legacy' };
   const path = join(directory, 'legacy');
-  mkdirSync(path, { mode: 0o700 });
+  privateDirectory(path);
+  const writePrivate = (name: string, text: string) => {
+    const security = defaultWindowsPathSecurity();
+    if (security) security.writePrivateFile(name, Buffer.from(text));
+    else writeFileSync(name, text, { mode: 0o600 });
+  };
   const databasePath = join(path, 'core.db');
-  writeFileSync(databasePath, '', { mode: 0o600 });
+  writePrivate(databasePath, '');
   const db = new Database(databasePath);
   const baseline = readFileSync(
     new URL('../../../src/storage/migrations/0001-baseline.sql', import.meta.url),
@@ -31,12 +40,9 @@ function legacyFixture(cursor = '9007199254740993') {
     ['original', 'workspace.created', '  {"original":true}  '],
   );
   db.close(true);
-  writeFileSync(
+  writePrivate(
     join(path, 'profile.json'),
     JSON.stringify({ formatMajor: 1, schemaChecksum: checksum }),
-    {
-      mode: 0o600,
-    },
   );
   return {
     profile,
@@ -70,6 +76,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0001-baseline',
       '0002-trajectory-facts',
       '0003-model-body-parts',
+      '0004-session-state-indexes',
     ]);
     expect(
       db
@@ -139,8 +146,47 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0001-baseline.sql',
       '0002-trajectory-facts.sql',
       '0003-model-body-parts.sql',
+      '0004-session-state-indexes.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('session-state indexes carry forward only the previous valid recovery cookie', () => {
+  const db = new Database(':memory:');
+  try {
+    const migrations = supportedSchemas().at(-1)!.migrations;
+    const indexMigration = migrations.findIndex((item) => item.id === '0004-session-state-indexes');
+    for (const migration of migrations.slice(0, indexMigration)) db.exec(migration.sql);
+    db.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'original',1)");
+    const cookie = () =>
+      db.query<{ schema_version: number }, []>('PRAGMA schema_version').get()!.schema_version;
+    const before = cookie();
+    db.run('UPDATE recovery_audit_writer SET writing=1 WHERE singleton=1');
+    db.run("INSERT INTO recovery_audit VALUES('valid',1,'original',?,7)", [before]);
+    db.run("INSERT INTO recovery_audit VALUES('stale',1,'original',?,8)", [before - 1]);
+    db.run('UPDATE recovery_audit_writer SET writing=0 WHERE singleton=1');
+    db.exec(migrations[indexMigration]!.sql);
+    expect(cookie()).toBeGreaterThan(before);
+    expect(db.query('SELECT * FROM recovery_audit ORDER BY run_id').all()).toEqual([
+      {
+        run_id: 'stale',
+        version: 1,
+        store_id: 'original',
+        schema_cookie: before - 1,
+        covered_seq: 8,
+      },
+      {
+        run_id: 'valid',
+        version: 1,
+        store_id: 'original',
+        schema_cookie: cookie(),
+        covered_seq: 7,
+      },
+    ]);
+    expect(db.query('SELECT writing FROM recovery_audit_writer').get()).toEqual({ writing: 0 });
+  } finally {
+    db.close(true);
   }
 });

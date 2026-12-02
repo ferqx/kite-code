@@ -6,6 +6,9 @@ test('PDF navigation is isolated read-only chrome, lazy and counter-scaled', () 
   const dom = new JSDOM(pdfPreviewHtml(3), { runScripts: 'outside-only' }),
     w = dom.window;
   w.eval(pdfPreviewInstallScript());
+  expect(w.eval('kitePdfPreview.layerState()')).toEqual({ page: 1, installed: false });
+  w.eval('kitePdfPreview.setLayer(1, {status:"empty", width:1, height:1, items:[]})');
+  expect(w.eval('kitePdfPreview.layerState()')).toEqual({ page: 1, installed: true });
   const rail = w.document.querySelector('nav')!,
     img = w.document.querySelector('main img') as HTMLImageElement,
     loader = w.document.querySelector('.pdf-preview-loading')!;
@@ -18,6 +21,8 @@ test('PDF navigation is isolated read-only chrome, lazy and counter-scaled', () 
   img.dispatchEvent(new w.Event('load'));
   expect(loader.hasAttribute('hidden')).toBe(true);
   (rail.querySelectorAll('button')[2] as HTMLButtonElement).click();
+  w.eval('kitePdfPreview.setLayer(1, {status:"empty", width:1, height:1, items:[]})');
+  expect(w.eval('kitePdfPreview.layerState()')).toEqual({ page: 3, installed: false });
   expect(img.getAttribute('src')).toBe('page-3.png');
   expect(img.style.visibility).toBe('hidden');
   expect(loader.hasAttribute('hidden')).toBe(false);

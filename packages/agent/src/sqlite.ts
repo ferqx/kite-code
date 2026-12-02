@@ -96,6 +96,7 @@ export function sqliteStorageAssets() {
       new URL('./storage/migrations/0001-baseline.sql', import.meta.url),
       new URL('./storage/migrations/0002-trajectory-facts.sql', import.meta.url),
       new URL('./storage/migrations/0003-model-body-parts.sql', import.meta.url),
+      new URL('./storage/migrations/0004-session-state-indexes.sql', import.meta.url),
     ]),
     preload: observer.preload,
     observerModules: observer.modules,

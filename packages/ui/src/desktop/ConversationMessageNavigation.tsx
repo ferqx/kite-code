@@ -70,16 +70,21 @@ export const ConversationMessageNavigation = memo(function ConversationMessageNa
     if (!list || markerCount === 0) return;
     const reveal = () => {
       const marker = list.children[activeIndex];
-      const visibleMarker = list.querySelector(':focus-visible') ?? marker;
+      const focus = list.ownerDocument.activeElement;
+      const visibleMarker =
+        focus?.parentElement === list && focus.matches(':focus-visible') ? focus : marker;
       if (visibleMarker instanceof HTMLElement && list.clientHeight > 0)
         revealMarker(list, visibleMarker);
     };
-    let previousHeight = list.clientHeight;
-    reveal();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (list.clientHeight === previousHeight) return;
-      previousHeight = list.clientHeight;
+    if (typeof ResizeObserver === 'undefined') {
+      reveal();
+      return;
+    }
+    let previousHeight: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry?.contentRect.height;
+      if (height === previousHeight) return;
+      previousHeight = height;
       reveal();
     });
     observer.observe(list);

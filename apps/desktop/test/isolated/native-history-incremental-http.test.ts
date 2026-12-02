@@ -35,13 +35,17 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
   const store = await openSqliteStore(profile);
   const storeId = (await store.getMetadata()).storeId;
   const artifacts = createArtifactStore({ profile, store });
-  const second = barrier(),
+  const away = barrier(),
+    second = barrier(),
     finish = barrier();
   let modelCalls = 0;
   const model: ModelAdapter = {
     async *stream(_request, { signal }) {
       modelCalls++;
       yield { type: 'text_delta', text: 'first saved chunk' };
+      await away.waiting;
+      signal.throwIfAborted();
+      yield { type: 'text_delta', text: ' while away' };
       await second.waiting;
       await Bun.sleep(100);
       signal.throwIfAborted();
@@ -145,6 +149,13 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
       workspaceId: 'w',
       title: 'stream',
     });
+    await client.createSession({
+      expectedStoreId: storeId,
+      commandId: 'create-other',
+      sessionId: 'other',
+      workspaceId: 'w',
+      title: 'other',
+    });
     await open(client);
     await client.startRun('s', {
       kind: 'run.start',
@@ -175,6 +186,37 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     expect(requests.slice(passiveStart).map(({ path }) => path)).toEqual([]);
     expect(reader!.state.messages.find((message) => message.id === original.id)).toBe(original);
     expect(caller!.state().selection?.viewLoading).not.toBe(true);
+    const switchTo = async (sessionId: string) => {
+      reader!.preview(sessionId);
+      const view = await caller!.invoke({ method: 'select', generation: 1, sessionId });
+      if (!view || !('selection' in view) || !view.selection) throw Error('Expected selection');
+      reader!.select(view.generation, view.selection, view.historyEpoch);
+      await until(() => reader!.state.phase === 'complete');
+    };
+    const input = reader!.state.messages.find((message) => message.role === 'user');
+    expect(input).toBeDefined();
+    await switchTo('other');
+    away.release();
+    await until(async () =>
+      (await store.listMessages('s')).some((message) => message.content.endsWith('while away')),
+    );
+    expect(reader!.state.messages).toHaveLength(0);
+    const returningAt = requests.length;
+    await switchTo('s');
+    expect(
+      requests.slice(returningAt).filter((request) => request.path === '/v1/sessions/s/messages'),
+    ).toHaveLength(0);
+    expect(
+      requests
+        .slice(returningAt)
+        .some((request) => request.path === '/v1/sessions/s/message-changes'),
+    ).toBe(true);
+    expect(reader!.state.messages.find((message) => message.role === 'user')).toBe(input);
+    expect(
+      reader!.state.messages
+        .filter((message) => message.id === original.id)
+        .map((message) => [message.seq, message.content]),
+    ).toEqual([[original.seq, 'first saved chunk while away']]);
     const epoch = caller!.state().historyEpoch!;
     const fullReads = requests.filter((request) => request.path.endsWith('/messages')).length;
     const streamsBeforeLoss = requests.filter((request) => request.path === '/v1/events').length;
@@ -251,7 +293,7 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
     await open(await connect());
     expect(reader!.state.messages.filter((message) => message.id === original.id)).toHaveLength(1);
     expect(reader!.state.messages.find((message) => message.id === original.id)?.content).toBe(
-      'first saved chunk then second saved chunk',
+      'first saved chunk while away then second saved chunk',
     );
     finish.release();
     await until(() =>
@@ -269,6 +311,7 @@ test('real Desktop Main/SDK/Service stream applies same-seq changes, recovers a 
       requests.filter((request) => request.method === 'POST' && request.path.endsWith('/commands')),
     ).toHaveLength(1);
   } finally {
+    away.release();
     second.release();
     finish.release();
     reader?.dispose();

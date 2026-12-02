@@ -11,6 +11,7 @@ import {
   desktopShellSettingsPath,
   desktopShellSettingsSchema,
 } from './desktop-shell';
+import { createEventWatermark } from './event-watermark';
 import { listenFetch } from './fetch-listener';
 import { type HostStatusSource, unavailableHostStatus } from './host-status';
 import {
@@ -271,19 +272,6 @@ async function readBody<T>(
   return parsed.data;
 }
 
-function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, milliseconds);
-    signal.addEventListener('abort', finish, { once: true });
-  });
-}
-
 function isTrajectoryRead(method: string, path: string): boolean {
   return (
     method === 'POST' &&
@@ -297,6 +285,7 @@ export async function startService(options: ServiceOptions) {
   const runtime = options.runtime as AgentRuntime;
   const token = options.token ?? `${crypto.randomUUID()}${crypto.randomUUID()}`;
   const subjectId = options.subjectId ?? 'local-user';
+  const selectDesktopShell = options.desktopShell?.selection.bind(options.desktopShell);
   const sessionLogs = options.sessionLogs;
   const trajectory = options.trajectory;
   let traceClose: Promise<void> | undefined;
@@ -329,6 +318,10 @@ export async function startService(options: ServiceOptions) {
     return input;
   };
   const subscribers = new Set<AbortController>();
+  const eventWatermark = createEventWatermark(
+    () => runtime.getMetadata(),
+    () => lifecycle.state().busy,
+  );
   const streaming = new Set<Promise<void>>();
   const artifactCleanupErrors = new Set<unknown>();
   const capabilities = (
@@ -518,20 +511,21 @@ export async function startService(options: ServiceOptions) {
     const independent = ['/health/live', '/v1/lifecycle', '/v1/lifecycle/shutdown'].includes(
       context.req.path,
     );
+    const mutation =
+      context.req.method !== 'GET' && !isTrajectoryRead(context.req.method, context.req.path);
     const finish = independent
       ? () => {}
       : (() => {
           try {
-            return lifecycle.enter(
-              context.req.method !== 'GET' &&
-                !isTrajectoryRead(context.req.method, context.req.path),
-            );
+            return lifecycle.enter(mutation);
           } catch {
             throw new HttpFailure('service_draining', 503);
           }
         })();
     try {
+      if (mutation) eventWatermark.wake();
       await next();
+      if (mutation && context.res.ok) eventWatermark.wake();
     } finally {
       finish();
     }
@@ -2307,10 +2301,7 @@ export async function startService(options: ServiceOptions) {
     );
     return context.json(
       schemas.Session.parse(
-        await runtime.createSession(
-          { ...request, subjectId },
-          await options.desktopShell?.selection(),
-        ),
+        await runtime.createSession({ ...request, subjectId }, selectDesktopShell),
       ),
       201,
     );
@@ -2604,7 +2595,7 @@ export async function startService(options: ServiceOptions) {
       ForkSessionResponseSchema.parse(
         await runtime.forkSession(
           { ...request, sourceSessionId: context.req.param('id'), subjectId },
-          await options.desktopShell?.selection(),
+          selectDesktopShell,
         ),
       ),
     );
@@ -2974,6 +2965,7 @@ export async function startService(options: ServiceOptions) {
     subscribers.add(abort);
     const onDisconnect = () => abort.abort();
     context.req.raw.signal.addEventListener('abort', onDisconnect, { once: true });
+    if (context.req.raw.signal.aborted) abort.abort();
     const budget = options.sseMaxBufferedBytes ?? 256 * 1024;
     const stream = new ReadableStream<Uint8Array>(
       {
@@ -3037,7 +3029,12 @@ export async function startService(options: ServiceOptions) {
                       break;
                     scanCursor = page.metadata.lastChangeCursor;
                   }
-                  await delay(25, abort.signal);
+                  const head = await eventWatermark.next(abort.signal);
+                  if (!head) break;
+                  if (head.storeId !== storeId || head.lastChangeCursor === scanCursor) {
+                    page = { metadata: head, events: [] };
+                    continue;
+                  }
                 }
                 if (!abort.signal.aborted)
                   page = await runtime.getChanges({ after: scanCursor, limit: 100, ...scope });

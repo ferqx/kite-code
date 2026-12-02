@@ -61,6 +61,8 @@ export interface WorkspaceRemoval {
 }
 /** powershell-7 remains readable for historical host records; new bindings use powershell. */
 export type DesktopShellBackend = 'git-bash' | 'powershell' | 'powershell-7' | 'unavailable';
+/** Bind the current explicit preference, or request fresh automatic discovery before committing. */
+export type DesktopShellSelection = DesktopShellBackend | 'use-preference';
 /** auto is the legacy/default discovery sentinel, not a separate settings choice. */
 export type DesktopShellPreference = 'auto' | Exclude<DesktopShellBackend, 'unavailable'>;
 

@@ -45,6 +45,10 @@ export class NativeHistory {
   private messages: Message[] = [];
   private positions = new Map<string, number>();
   private readonly inlineReasoningVersions = new WeakMap<Message, string>();
+  private readonly checkpoints = new WeakMap<
+    Message[],
+    { scope: HistoryScope; cursor: string; upperSeq: string }
+  >();
   private cached = new NativeHistoryCache();
   private disposed = false;
   state: HistoryState = { messages: [], phase: 'loading', baselineReady: false };
@@ -55,6 +59,13 @@ export class NativeHistory {
     this.changed = changed;
   }
   private publish(phase: HistoryState['phase'], highWaterSeq?: string, error?: string) {
+    if (phase === 'complete' && this.baselineReady && this.scope && this.cursor && highWaterSeq)
+      this.checkpoints.set(this.messages, {
+        scope: this.scope,
+        cursor: this.cursor,
+        upperSeq: highWaterSeq,
+      });
+    else if (phase === 'unavailable') this.checkpoints.delete(this.messages);
     this.state = {
       messages: this.messages,
       phase,
@@ -245,6 +256,19 @@ export class NativeHistory {
         await this.readChanges(scope, run, target as { upperSeq: string; cursor: string });
         return;
       }
+      const saved = this.checkpoints.get(this.messages);
+      const resume =
+        saved &&
+        saved.scope.generation === scope.generation &&
+        saved.scope.storeId === scope.storeId &&
+        saved.scope.sessionId === scope.sessionId &&
+        saved.scope.epoch === scope.epoch &&
+        saved.scope.previews === scope.previews &&
+        target.baselineCursor &&
+        BigInt(saved.cursor) <= BigInt(target.baselineCursor) &&
+        BigInt(saved.upperSeq) <= BigInt(upperSeq)
+          ? { afterCursor: saved.cursor, upperCursor: target.baselineCursor }
+          : undefined;
       for (;;) {
         const page = await nativeReadDeadline(
           this.bridge.request({
@@ -256,6 +280,7 @@ export class NativeHistory {
             afterSeq,
             upperSeq,
             limit: 200,
+            ...(afterSeq === '0' && resume ? { resume } : {}),
             ...(scope.previews ? { previews: true } : {}),
           }),
         );
@@ -277,6 +302,27 @@ export class NativeHistory {
             throw Error('history_page_sequence_mismatch');
           pageIds.add(message.id);
           last = sequence;
+        }
+        if (page.changes) {
+          const delta = page.changes;
+          const removed = new Set(delta.removedIds);
+          if (
+            !resume ||
+            afterSeq !== '0' ||
+            page.nextAfterSeq !== null ||
+            delta.afterCursor !== resume.afterCursor ||
+            delta.upperCursor !== resume.upperCursor ||
+            delta.nextCursor !== resume.upperCursor ||
+            removed.size !== delta.removedIds.length ||
+            delta.removedIds.some((id) => pageIds.has(id))
+          )
+            throw Error('history_page_identity_mismatch');
+          this.applyChanges(page.messages, removed, delta.nextCursor);
+          this.baselineReady = true;
+          this.cursor = delta.nextCursor;
+          if (target.cursor !== this.cursor) this.wanted ??= target;
+          this.publish(this.wanted ? 'loading' : 'complete', upperSeq);
+          return;
         }
         if (
           page.nextAfterSeq !== null &&

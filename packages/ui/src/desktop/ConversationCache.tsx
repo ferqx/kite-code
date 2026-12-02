@@ -1,6 +1,8 @@
 import {
   Activity,
+  memo,
   type ReactElement,
+  type RefObject,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -28,6 +30,8 @@ export interface ConversationCacheScope {
   /** Current local folding may remain available while host reads recalibrate. */
   interactive?: boolean;
 }
+export type ConversationCacheAdmission = (key: string, scope: ConversationCacheScope) => boolean;
+type ResumeContent = (content: ReactElement, resume: number) => ReactElement;
 
 const MAX_INACTIVE = 8;
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -37,6 +41,7 @@ type Entry = {
   container: HTMLDivElement;
   resources: Set<RetainedConversationResource>;
   content?: ReactElement;
+  onChanged?: () => void;
   used: number;
   cost: ConversationCacheCost;
 };
@@ -54,7 +59,8 @@ function createEntryChanged(
 ) {
   // Long-lived child callbacks must not retain a previous render's entire Map
   // through a shared lexical context after another entry has been retired.
-  return () => retire(key, entry);
+  if (!entry.onChanged) entry.onChanged = () => retire(key, entry);
+  return entry.onChanged;
 }
 
 function admittedCost(entry: Entry) {
@@ -97,13 +103,14 @@ function CacheHost({
   return <div className="conversation-cache-host" ref={host} />;
 }
 
-function CacheEntry({
+const CacheEntry = memo(function CacheEntry({
   active,
   readActive,
   interactive,
   resources,
   cost,
   onChanged,
+  resumeContent,
   children,
 }: {
   active: boolean;
@@ -112,6 +119,7 @@ function CacheEntry({
   resources: Set<RetainedConversationResource>;
   cost: ConversationCacheCost;
   onChanged: () => void;
+  resumeContent?: ResumeContent;
   children?: ReactElement;
 }) {
   const [activation, setActivation] = useState({ active, resume: 0 });
@@ -159,9 +167,16 @@ function CacheEntry({
   const retention = useMemo(() => ({ retain, isPaused: () => !activeState.current }), [retain]);
   const permitted = active && interactive;
   const readsPermitted = active && readActive;
+  // The transcript handles its own scroll and disclosure restoration. Hosts
+  // with arbitrary descendants can still observe resume through the Context.
+  const contextualResume = resumeContent ? 0 : activation.resume;
   const activity = useMemo(
-    () => ({ readActive: readsPermitted, resume: activation.resume, retention }),
-    [readsPermitted, activation.resume, retention],
+    () => ({ readActive: readsPermitted, resume: contextualResume, retention }),
+    [readsPermitted, contextualResume, retention],
+  );
+  const content = useMemo(
+    () => (children && resumeContent ? resumeContent(children, activation.resume) : children),
+    [children, resumeContent, activation.resume],
   );
   return (
     <fieldset
@@ -196,12 +211,12 @@ function CacheEntry({
         }
       }}
     >
-      <ConversationActivityContext value={activity}>
-        <Activity mode={active ? 'visible' : 'hidden'}>{children}</Activity>
-      </ConversationActivityContext>
+      <Activity mode={active ? 'visible' : 'hidden'}>
+        <ConversationActivityContext value={activity}>{content}</ConversationActivityContext>
+      </Activity>
     </fieldset>
   );
-}
+});
 
 /** Keep the same portal container and React tree; inactive containers stay detached. */
 export function ConversationCache({
@@ -209,12 +224,16 @@ export function ConversationCache({
   loading,
   visible,
   cache,
+  admission,
+  resumeContent,
   children,
 }: {
   identity: string;
   loading: boolean;
   visible: boolean;
   cache: ConversationCacheScope;
+  admission?: RefObject<ConversationCacheAdmission | undefined>;
+  resumeContent?: ResumeContent;
   children: ReactElement;
 }) {
   const [state, setState] = useState(() => ({
@@ -247,6 +266,17 @@ export function ConversationCache({
       });
   }
   const active = visible ? state.entries.get(identity) : undefined;
+  useLayoutEffect(() => {
+    if (!admission) return;
+    admission.current = (key, next) => {
+      if (next.scope !== state.scope || next.revision !== state.revision) return false;
+      const entry = state.entries.get(key);
+      return !!(entry?.content && entry !== activeEntry.current && admittedCost(entry));
+    };
+    return () => {
+      admission.current = undefined;
+    };
+  }, [admission, state]);
   const retireChanged = useCallback((key: string, entry: Entry) => {
     if (activeEntry.current === entry) return;
     setState((previous) => {
@@ -317,11 +347,12 @@ export function ConversationCache({
         createPortal(
           <CacheEntry
             active={entry === active}
+            resumeContent={resumeContent}
             resources={entry.resources}
             cost={entry.cost}
             onChanged={createEntryChanged(retireChanged, key, entry)}
-            readActive={cache.readActive}
-            interactive={!loading && (cache.interactive ?? cache.readActive)}
+            readActive={entry === active && cache.readActive}
+            interactive={entry === active && !loading && (cache.interactive ?? cache.readActive)}
           >
             {entry === active && !loading
               ? children

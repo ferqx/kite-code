@@ -261,7 +261,8 @@ export function WebPage({
           '',
           sessionId ? `/sessions/${encodeURIComponent(sessionId)}` : '/',
         );
-      if (sessionId) void controller.selectSession(sessionId).catch(() => {});
+      if (sessionId)
+        void controller.selectSession(sessionId, { returnSnapshot: false }).catch(() => {});
       else {
         controller.clearSelection();
         setUpdate(undefined);
@@ -301,11 +302,13 @@ export function WebPage({
     } else if (wasPaused.current) {
       refreshDirectory();
       controller.setVisible(browser.document.visibilityState !== 'hidden');
-      if (browser.document.visibilityState !== 'hidden') void controller.refresh().catch(() => {});
+      if (browser.document.visibilityState !== 'hidden')
+        void controller.refresh({ returnSnapshot: false }).catch(() => {});
     }
     wasPaused.current = suspended;
   }, [suspended, browser, controller, refreshDirectory, abortDirectory, saveReading]);
   const snapshot = update?.snapshot;
+  const verifyingHistory = update?.phase === 'loading';
   const outputIdentity = JSON.stringify([
     snapshot?.view.storeId,
     update?.sessionId,
@@ -640,12 +643,16 @@ export function WebPage({
                 <button type="button" onClick={() => void copyConversation()}>
                   Copy conversation
                 </button>
-                <button type="button" onClick={() => void controller.refresh().catch(() => {})}>
+                <button
+                  type="button"
+                  aria-busy={verifyingHistory}
+                  onClick={() => void controller.refresh({ returnSnapshot: false }).catch(() => {})}
+                >
                   Refresh history
                 </button>
               </div>
               {copyStatus && <p role="status">{copyStatus}</p>}
-              {update.phase === 'loading' && <p role="status">Loading history</p>}
+              {verifyingHistory && !snapshot && <p role="status">Loading history</p>}
               {connectionError && (
                 <p role="status">
                   Cannot reach the local Kite service.
@@ -679,7 +686,7 @@ export function WebPage({
                     client={client}
                     view={snapshot.view}
                     window={browser}
-                    suspended={suspended || !pageVisible}
+                    suspended={suspended || verifyingHistory || !pageVisible}
                     stale={update.phase !== 'ready'}
                     onOpen={(sessionId) => {
                       choose(sessionId);
@@ -692,7 +699,7 @@ export function WebPage({
                     sessionId={snapshot.sessionId}
                     storeId={snapshot.view.storeId}
                     window={browser}
-                    suspended={suspended}
+                    suspended={suspended || verifyingHistory}
                     initialExecutionId={
                       logModel?.storeId === snapshot.view.storeId &&
                       logModel.sessionId === snapshot.sessionId
@@ -711,7 +718,7 @@ export function WebPage({
                       revision: snapshot.view.session.controlRevision,
                     }}
                     window={browser}
-                    suspended={suspended}
+                    suspended={suspended || verifyingHistory}
                   />
                   <RuntimeLogs
                     key={`${snapshot.view.storeId}:${snapshot.sessionId}`}
@@ -719,7 +726,7 @@ export function WebPage({
                     sessionId={snapshot.sessionId}
                     storeId={snapshot.view.storeId}
                     window={browser}
-                    suspended={suspended}
+                    suspended={suspended || verifyingHistory}
                     onModel={(executionId) =>
                       setLogModel((prior) => ({
                         sessionId: snapshot.sessionId,
@@ -733,7 +740,7 @@ export function WebPage({
                     key={`${snapshot.view.storeId}:${snapshot.sessionId}:${snapshot.view.session.contextSelectionId}`}
                     client={client}
                     view={snapshot.view}
-                    suspended={suspended}
+                    suspended={suspended || verifyingHistory}
                     window={browser}
                   />
                   {!atLatest && (
@@ -751,6 +758,7 @@ export function WebPage({
                   )}
                   <section
                     aria-label="History"
+                    aria-busy={verifyingHistory}
                     className="history"
                     ref={viewport}
                     onScroll={() => {

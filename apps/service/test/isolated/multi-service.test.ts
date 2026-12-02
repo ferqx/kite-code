@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, mock, spyOn, test } from 'bun:test';
 import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { defineExtension } from '@kite-ai/agent/extensions';
 import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
 import { createFixedModel, type ModelAdapter, type ModelEvent } from '@kite-ai/ai';
 import { startService } from '../../src';
+import { createEventWatermark } from '../../src/event-watermark';
 
 async function assertBusinessInput(
   runtime: ReturnType<typeof createRuntime>,
@@ -233,6 +234,99 @@ async function ready(reader: ReadableStreamDefaultReader<Uint8Array>) {
     clearTimeout(timer);
   }
 }
+
+test('a local write wakes every backed-off stream on the next timer turn', async () => {
+  jest.useFakeTimers();
+  const controller = new AbortController();
+  let cursor = '1';
+  const read = mock(async () => ({
+    storeId: 'store',
+    formatMajor: 1,
+    replayFloor: '0',
+    lastChangeCursor: cursor,
+    engine: { version: 'fixture', sourceId: 'fixture' },
+  }));
+  const watermark = createEventWatermark(read, () => false);
+  try {
+    for (const interval of [25, 25, 50, 100, 200]) {
+      const head = watermark.next(controller.signal);
+      jest.advanceTimersByTime(interval);
+      expect((await head)?.lastChangeCursor).toBe('1');
+    }
+    const pending = [watermark.next(controller.signal), watermark.next(controller.signal)];
+    jest.advanceTimersByTime(100);
+    expect(read).toHaveBeenCalledTimes(5);
+    cursor = '2';
+    watermark.wake();
+    watermark.wake();
+    jest.advanceTimersByTime(1);
+    expect((await Promise.all(pending)).map((head) => head?.lastChangeCursor)).toEqual(['2', '2']);
+    expect(read).toHaveBeenCalledTimes(6);
+  } finally {
+    controller.abort();
+    jest.useRealTimers();
+  }
+});
+
+test('idle streams share a watermark and resume scoped replay after a peer writes', async () => {
+  const data = await pair();
+  const pages = spyOn(data.runtimeB, 'getChanges');
+  const watermarks = spyOn(data.runtimeB, 'getMetadata');
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+  try {
+    const head = (await data.storeB.getMetadata()).lastChangeCursor;
+    for (const scope of ['', '&sessionId=other', '', '&sessionId=other']) {
+      const response = await data.request(
+        data.serviceB,
+        `/v1/events?storeId=${data.metadata.storeId}&after=${head}${scope}`,
+        { signal: AbortSignal.timeout(5000) },
+      );
+      const reader = response.body!.getReader();
+      readers.push(reader);
+      await ready(reader);
+    }
+    await Bun.sleep(750);
+    expect(pages).toHaveBeenCalledTimes(4);
+    expect(watermarks.mock.calls.length).toBeGreaterThan(0);
+    expect(watermarks.mock.calls.length).toBeLessThan(20);
+    await data.storeA.createSession({
+      expectedStoreId: data.metadata.storeId,
+      subjectId: 'owner',
+      commandId: 'create-peer',
+      sessionId: 'peer',
+      workspaceId: 'workspace',
+      title: 'Peer',
+    });
+    const latest = (await data.storeA.getMetadata()).lastChangeCursor;
+    for (const [index, reader] of readers.entries()) {
+      const next = new TextDecoder().decode((await reader.read()).value);
+      expect(next).toContain(index % 2 ? 'event: checkpoint' : 'event: change');
+      expect(next).toContain(`id: ${latest}\n`);
+      if (index) await reader.cancel();
+    }
+    await Bun.sleep(750);
+    const local = data.post(data.serviceB, '/v1/sessions/session/commands', {
+      expectedStoreId: data.metadata.storeId,
+      commandId: 'local-work',
+      kind: 'run.start',
+      content: 'local',
+    });
+    const firstChange = new TextDecoder().decode((await readers[0]!.read()).value);
+    expect(firstChange).toContain('event: change');
+    expect(firstChange).toContain('local-work');
+    expect((await local).status).toBe(202);
+    await readers[0]!.cancel();
+    await Bun.sleep(300);
+    const settled = watermarks.mock.calls.length;
+    await Bun.sleep(300);
+    expect(watermarks.mock.calls.length).toBe(settled);
+  } finally {
+    await Promise.allSettled(readers.map((reader) => reader.cancel()));
+    pages.mockRestore();
+    watermarks.mockRestore();
+    await data.close();
+  }
+});
 
 test('two real Services retain the waiting owner and consume another host accepted command exactly once', async () => {
   // The independent B intent may retire A's undispatched Tools. Hold A's next

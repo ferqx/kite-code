@@ -300,6 +300,7 @@ function installPdf(railInstaller: typeof installPageRail) {
   });
   const controller = {
     page: () => page,
+    layerState: () => ({ page, installed: layer !== undefined }),
     zoomScale: () =>
       ready && !request ? Number.parseFloat(image.style.width) / image.naturalWidth : undefined,
     setLayer(n: number, value: PdfTextLayer) {

@@ -3106,6 +3106,26 @@ test('main IPC denies foreign/subframe senders and closed or oversized requests 
   expect(() =>
     decodeNativeRequest({ method: 'messages', generation: 1, sessionId: 's', limit: 201 }),
   ).toThrow('invalid_native_request');
+  const resume = {
+    method: 'messages',
+    generation: 1,
+    sessionId: 's',
+    expectedStoreId: 'store',
+    afterSeq: '0',
+    upperSeq: '100',
+    readId: 'read',
+    resume: { afterCursor: '10', upperCursor: '11' },
+  } satisfies NativeRequest;
+  expect(decodeNativeRequest(resume)).toEqual(resume);
+  for (const change of [
+    { afterSeq: '1' },
+    { readId: undefined },
+    { expectedStoreId: undefined },
+    { upperSeq: undefined },
+    { changes: resume.resume },
+    { resume: { ...resume.resume, afterCursor: '12' } },
+  ])
+    expect(() => decodeNativeRequest({ ...resume, ...change })).toThrow('invalid_native_request');
   expect(() =>
     decodeNativeRequest({
       method: 'submit',

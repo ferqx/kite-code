@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-Native首次打开、重开、暂停恢复、观察epoch变化及变更凭据失效时保持原完整基线读取和EOF替换。同View.snapshotCursor作为基线持久游标，SSE仅提供可领先View的目标游标；正文事件直接唤醒增量读取，跳过View刷新及其100ms合并等待。新增可选message_changes只读协议复用change_event，不新增业务数据表或第二个消息owner。
+Native 首次打开、冷重开、观察 epoch 变化及变更凭据失效时仍执行完整基线读取和 EOF 替换。2026-12-01 起，窗口内切回会话或从设置返回时，可在 Main 与 Renderer 都有完整基线且观察 epoch 连续时恢复：Main 用新 View 核实目标游标，并以自己已读的消息身份与持久变更重建当前读集。由此可以复用未变正文，同时防止仅凭 Renderer 传入的消息 ID 获得原件读取权限。缓存有条数和字节上限，缺少依据或追赶成本超过分页预算时退回完整读取。同View.snapshotCursor作为基线持久游标，SSE仅提供可领先View的目标游标；正文事件直接唤醒增量读取，跳过View刷新及其100ms合并等待。新增可选message_changes只读协议复用change_event，不新增业务数据表或第二个消息owner。
 
 每批最多200个全局事件，正文事件按消息ID定位；其他元数据事件保守重投影展示依赖候选，包含原用户消息、解释/压缩消息和result_ref。首个候选页取得位置上界，后页固定；全部候选页完成后Native原子合并upsert/removedIds并推进变更游标，空批也前进。未变化对象保原引用；增量失败不提交半批，实际失败撤销准入。历史回收和过期刷新View/epoch后重新建立完整基线。所有消息仍由原Runtime/Service公开投影，SSE目标和读取缓存不变成ACK或执行权限。Desktop 对正文事件使用准确选择范围的专用通知，同序号内容替换沿已有消息位置索引接管。普通流式正文只替换已匹配的未完成回复行，其他位置、元数据及读资格变化仍执行原投影。
 

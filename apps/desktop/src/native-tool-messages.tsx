@@ -243,36 +243,81 @@ function withoutToolInput(fact: NativeToolMessageFact): NativeToolMessageFact {
       : {}),
   };
 }
+type ToolCall = NonNullable<Message['toolCalls']>[number];
+type CallSource = { candidate: Message; calls: ToolCall[]; seq: bigint };
+type ModelSources = {
+  ordered: { message: Message; seq: bigint }[];
+  byCall: Map<string, CallSource[]>;
+};
+
+function modelSourceScope(message: Message) {
+  const origin = message.originMessage ?? message;
+  return JSON.stringify([
+    message.sessionId,
+    message.originMessage?.storeId,
+    origin.sessionId,
+    origin.runId,
+  ]);
+}
+
+/** Index the selected history once. A receipt may only inspect earlier Models from its exact origin. */
+function indexModelSources(messages: readonly Message[]) {
+  const scopes = new Map<string, ModelSources>();
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const key = modelSourceScope(message);
+    let scope = scopes.get(key);
+    if (!scope) {
+      scope = { ordered: [], byCall: new Map() };
+      scopes.set(key, scope);
+    }
+    const seq = BigInt(message.seq);
+    scope.ordered.push({ message, seq });
+    for (const call of message.toolCalls ?? []) {
+      let matches = scope.byCall.get(call.id);
+      if (!matches) {
+        matches = [];
+        scope.byCall.set(call.id, matches);
+      }
+      const last = matches.at(-1);
+      if (last?.candidate === message) last.calls.push(call);
+      else matches.push({ candidate: message, calls: [call], seq });
+    }
+  }
+  for (const scope of scopes.values())
+    scope.ordered.sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0));
+  return scopes;
+}
+
+function previousModel(ordered: ModelSources['ordered'] | undefined, seq: bigint) {
+  if (!ordered) return;
+  let low = 0,
+    high = ordered.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (ordered[middle]!.seq < seq) low = middle + 1;
+    else high = middle;
+  }
+  return ordered[low - 1]?.message;
+}
+
 function shellCallCompatible(
   message: Message,
-  messages: readonly Message[],
+  matches: readonly CallSource[],
   fact: NativeToolMessageFact,
 ) {
   if (!fact.inputSource || fact.inputSource.toolCallId !== message.toolCallId) return false;
-  const origin = message.originMessage ?? message;
-  const matches = messages.flatMap((candidate) => {
-    const source = candidate.originMessage ?? candidate;
-    return candidate.role === 'assistant' &&
-      candidate.sessionId === message.sessionId &&
-      candidate.originMessage?.storeId === message.originMessage?.storeId &&
-      source.sessionId === origin.sessionId &&
-      source.runId === origin.runId &&
-      BigInt(candidate.seq) < BigInt(message.seq)
-      ? (candidate.toolCalls ?? [])
-          .filter((call) => call.id === message.toolCallId)
-          .map((call) => ({ candidate, call }))
-      : [];
-  });
   if (!matches.length) return true;
   if (
     matches.length !== 1 ||
+    matches[0]!.calls.length !== 1 ||
     matches[0]!.candidate.status !== 'complete' ||
     matches[0]!.candidate.contentFormat === 'unsupported' ||
-    matches[0]!.call.name !== fact.definitionId
+    matches[0]!.calls[0]!.name !== fact.definitionId
   )
     return false;
   try {
-    const args = JSON.parse(matches[0]!.call.arguments);
+    const args = JSON.parse(matches[0]!.calls[0]!.arguments);
     return ['execute', 'launch'].includes(fact.shellInput?.operation ?? '')
       ? fact.shellInput?.command !== undefined &&
           args.command === fact.shellInput.command &&
@@ -289,33 +334,21 @@ function shellCallCompatible(
 }
 
 /** Track only the Model facts Main needs to resolve this original call, never growing prose. */
-function toolInputRevision(message: Message, messages: readonly Message[]) {
+function toolInputRevision(
+  message: Message,
+  matches: readonly CallSource[],
+  latest: Message | undefined,
+) {
   if (!message.toolCallId) return { call: undefined, omission: undefined };
-  const source = message.originMessage ?? message;
-  const candidates = messages.filter((candidate) => {
-    const origin = candidate.originMessage ?? candidate;
-    return (
-      candidate.role === 'assistant' &&
-      candidate.sessionId === message.sessionId &&
-      candidate.originMessage?.storeId === message.originMessage?.storeId &&
-      origin.sessionId === source.sessionId &&
-      origin.runId === source.runId &&
-      BigInt(candidate.seq) < BigInt(message.seq)
-    );
-  });
-  const latest = candidates.reduce<Message | undefined>(
-    (previous, candidate) =>
-      !previous || BigInt(candidate.seq) > BigInt(previous.seq) ? candidate : previous,
-    undefined,
-  );
   return {
     call: JSON.stringify(
-      candidates.flatMap((candidate) => {
-        const calls = candidate.toolCalls?.filter((call) => call.id === message.toolCallId);
-        return calls?.length
-          ? [[candidate.id, candidate.seq, candidate.status, candidate.contentFormat, calls]]
-          : [];
-      }),
+      matches.map(({ candidate, calls }) => [
+        candidate.id,
+        candidate.seq,
+        candidate.status,
+        candidate.contentFormat,
+        calls,
+      ]),
     ),
     omission: JSON.stringify(
       latest && [
@@ -845,9 +878,16 @@ export class NativeToolPresentation {
       this.nextStart = 0;
       for (const order of this.started.values()) this.nextStart = Math.max(this.nextStart, order);
     }
-    const completeIds = new Set(
-      completeNativeToolMessages(messages, facts).map((message) => message.id),
-    );
+    const factsByMessage = new Map<string, NativeToolMessageFact[]>();
+    const complete = new Map<string, NativeToolMessageFact>();
+    const pendingExecutions = new Set<string>();
+    for (const fact of facts) {
+      const group = factsByMessage.get(fact.messageId);
+      if (group) group.push(fact);
+      else factsByMessage.set(fact.messageId, [fact]);
+      if (fact.inputPending) pendingExecutions.add(fact.executionId);
+      else if (!complete.has(fact.messageId)) complete.set(fact.messageId, fact);
+    }
     const liveById = new Map(live.map((entry) => [entry.message.id, entry]));
     for (const { message, execution } of live) {
       if (execution.status !== 'running' || execution.authorization?.dispatched === false) continue;
@@ -862,12 +902,12 @@ export class NativeToolPresentation {
       if (!this.order.has(key)) this.order.set(key, this.nextOrder++);
       const entry = liveById.get(message.id);
       const ready = entry
-        ? nativeLiveToolPresentationReady(entry, facts)
-        : completeIds.has(message.id);
+        ? nativeLiveToolPresentationReady(entry, factsByMessage.get(message.id) ?? [])
+        : complete.has(message.id);
       if (ready) {
         this.complete.set(key, {
           message,
-          fact: facts.find((fact) => fact.messageId === message.id && !fact.inputPending),
+          fact: complete.get(message.id),
         });
         const started = this.started.get(key);
         return [started === undefined ? message : { ...message, toolStartOrder: started }];
@@ -883,11 +923,9 @@ export class NativeToolPresentation {
         // Keep the previously verified row mounted until the complete receipt takes over.
         return [{ ...prior, executionUnconfirmed: true, toolStopping: false }];
       }
-      const pending = facts.some(
-        (fact) =>
-          fact.inputPending &&
-          (fact.messageId === message.id || fact.executionId === entry?.execution.id),
-      );
+      const pending =
+        factsByMessage.get(message.id)?.some((fact) => fact.inputPending) ||
+        (entry && pendingExecutions.has(entry.execution.id));
       if (pending) {
         this.complete.delete(key);
         return [];
@@ -1261,27 +1299,42 @@ export function useNativeToolMessages({
     entries: NativeToolMessageFact[];
     error?: string;
   }>({ scope, entries: [] });
+  const hasReceipts = eligible.length > 0;
+  const modelSources = useMemo(
+    () => (hasReceipts ? indexModelSources(messages) : undefined),
+    [hasReceipts, messages],
+  );
+  const liveByCall = useMemo(() => {
+    const index = new Map<string, NativeToolMessageFact>();
+    for (const fact of liveInputs) {
+      const key = JSON.stringify([fact.executionId, fact.inputSource?.toolCallId]);
+      if (fact.shellInput?.command !== undefined && !index.has(key)) index.set(key, fact);
+    }
+    return index;
+  }, [liveInputs]);
   const revisions = new Map(
     eligible.map((message) => {
       const previous =
         cache.current.scope === scope ? cache.current.read.get(message.id) : undefined;
-      const live = liveInputs.find(
-        (entry) =>
-          entry.executionId === message.sourceIds?.[0] &&
-          entry.inputSource?.toolCallId === message.toolCallId &&
-          entry.shellInput?.command !== undefined,
-      );
+      const live = liveByCall.size
+        ? liveByCall.get(JSON.stringify([message.sourceIds?.[0], message.toolCallId]))
+        : undefined;
       const fact = previous?.fact;
       const proof = fact?.inputSource
         ? fact.shellInput?.command !== undefined
           ? fact
           : (live ?? fact)
         : undefined;
+      const source = message.toolCallId ? modelSources?.get(modelSourceScope(message)) : undefined;
+      const seq = BigInt(message.seq);
+      const matches = (source?.byCall.get(message.toolCallId ?? '') ?? []).filter(
+        (item) => item.seq < seq,
+      );
       return [
         message.id,
-        proof && previous && shellCallCompatible(message, messages, proof)
+        proof && previous && shellCallCompatible(message, matches, proof)
           ? { call: previous.callRevision, omission: previous.inputRevision }
-          : toolInputRevision(message, messages),
+          : toolInputRevision(message, matches, previousModel(source?.ordered, seq)),
       ] as const;
     }),
   );
@@ -1358,6 +1411,12 @@ export function useNativeToolMessages({
       unavailable
     )
       return;
+    if (!eligible.length && !current.read.size) {
+      setState((previous) =>
+        previous.entries.length || previous.error ? { scope, entries: [] } : previous,
+      );
+      return;
+    }
     const shellJobRevision = (message: Message, fact: NativeToolMessageFact | undefined) => {
       if (
         message.originMessage ||

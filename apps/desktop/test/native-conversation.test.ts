@@ -17,7 +17,11 @@ import { callerTextDigest, NativeCallerJournal } from '../electron/caller-journa
 import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import type { NativeConversationResult, NativeDraft, NativeRequest } from '../src/native-bridge';
-import { desktopTranscript, NativeTranscriptProjection } from '../src/native-transcript';
+import {
+  desktopTranscript,
+  NativePlainHistory,
+  NativeTranscriptProjection,
+} from '../src/native-transcript';
 import { memoryPrivateData } from './private-data.fixture';
 import { getSelectionPermissions } from './selection-permissions.fixture';
 
@@ -104,11 +108,17 @@ test('Native reuses historical transcript rows only for text changes to the same
   };
   const start = project([history, reply]);
   const appended = { ...reply, content: 'stream continues' };
+  const prose = new NativePlainHistory();
+  const prefix = prose.read([history, reply]);
+  expect(prefix).toBeDefined();
+  expect(prose.read([history, appended])).toBe(prefix);
   const live = project([history, appended]);
   expect(live.messages[0]).toBe(start.messages[0]);
   expect(live.messages[1]).not.toBe(start.messages[1]);
   expect(live.messages[1]?.text).toBe(appended.content);
   const revised = { ...history, content: 'Restored input' };
+  expect(prose.read([revised, appended])).not.toBe(prefix);
+  expect(prose.read([revised, { ...appended, role: 'tool' }])).toBeUndefined();
   const corrected = project([revised, appended]);
   expect(corrected.messages[0]).not.toBe(live.messages[0]);
   const switched = project([revised, appended], 'reconnected');

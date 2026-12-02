@@ -20,7 +20,12 @@ export function supportedSchemas(
   const result: SchemaVersion[] = [];
   const migrations: SchemaVersion['migrations'] = [];
   try {
-    for (const id of ['0001-baseline', '0002-trajectory-facts', '0003-model-body-parts']) {
+    for (const id of [
+      '0001-baseline',
+      '0002-trajectory-facts',
+      '0003-model-body-parts',
+      '0004-session-state-indexes',
+    ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');
       db.exec(sql);

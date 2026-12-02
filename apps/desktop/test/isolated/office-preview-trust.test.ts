@@ -793,8 +793,8 @@ test('PDF source text and current page are revalidated before opening request in
     text = 'Hello';
   const h = harness({
     evidence: async (code) =>
-      code?.includes('.page()')
-        ? page
+      code?.includes('.layerState()')
+        ? { page, installed: false }
         : code?.includes('.setLayer(')
           ? undefined
           : { selection: { ...selected, text } },
@@ -813,6 +813,44 @@ test('PDF source text and current page are revalidated before opening request in
     'preview_selection_replaced',
   );
   expect(h.requests).toHaveLength(0);
+});
+
+test('PDF readers share the pending layer and recheck the installed page after navigation or failure', async () => {
+  let installed = false;
+  let page = 1;
+  let fail = true;
+  const transfers: number[] = [];
+  const h = harness({
+    evidence: async (code) => {
+      if (code?.includes('.layerState()')) return { page, installed };
+      if (code?.includes('.setLayer(')) {
+        transfers.push(page);
+        if (fail) throw Error('transfer_interrupted');
+        installed = true;
+      }
+      return { selection: null };
+    },
+  });
+  const read = () => h.preview.readInteraction('A', 1, false);
+  Object.assign(h.preview.active!, {
+    pdf: true,
+    officeKind: 'pdf',
+    pdfLayers: new Map([
+      [1, { items: [] }],
+      [2, { items: [] }],
+    ]),
+  });
+  await expect(read()).rejects.toThrow('transfer_interrupted');
+  fail = false;
+  await Promise.all([read(), read(), read()]);
+  await read();
+  expect(transfers).toEqual([1, 1]);
+  for (page of [2, 1]) {
+    installed = false;
+    await Promise.all([read(), read()]);
+    await read();
+  }
+  expect(transfers).toEqual([1, 1, 2, 1]);
 });
 test('PDF selection rejects arbitrary identity, coordinates, excess rectangles and unknown fields', () => {
   const page: import('../../src/output-files-bridge').PdfSelection = {

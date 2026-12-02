@@ -5,11 +5,16 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { CONVERSATION_CACHE_ENTRY_NODES } from '../../../packages/ui/src/desktop/conversation-cache-cost';
 import type {} from './render-performance-browser.fixture';
+import { bodyOnlyHistory, settingsHistory } from './session-navigation-browser-cases.fixture';
 
 type Frame = {
   time: number;
   blank: boolean;
+  title: string;
+  firstMessage?: string;
+  loadingGate: boolean;
   top: number;
   height: number;
   bottom: number;
@@ -74,8 +79,20 @@ const server = Bun.serve({
   },
 });
 const browser = await chromium.launch({ headless: true, chromiumSandbox: true, channel: 'chrome' });
-const report = { browser: browser.version(), cases: [] as unknown[] };
+const report = {
+  browser: browser.version(),
+  cases: [] as unknown[],
+  settingsHistory: undefined as Awaited<ReturnType<typeof settingsHistory>> | undefined,
+  bodyOnlyHistory: undefined as Awaited<ReturnType<typeof bodyOnlyHistory>> | undefined,
+};
 try {
+  const settingsPage = await browser.newPage({
+    viewport: { width: 1440, height: 1000 },
+    locale: 'zh-CN',
+  });
+  report.settingsHistory = await settingsHistory(settingsPage, String(server.url));
+  report.bodyOnlyHistory = await bodyOnlyHistory(settingsPage, String(server.url));
+  await settingsPage.close();
   for (const variant of [
     { count: 10, theme: 'light', width: 1440, reducedMotion: 'no-preference' },
     { count: 60, theme: 'light', width: 1440, reducedMotion: 'no-preference' },
@@ -124,9 +141,18 @@ try {
         if (data.observing) {
           const viewport = document.querySelector<HTMLDivElement>('.conversation-viewport');
           const messages = viewport?.querySelectorAll<HTMLElement>('.message');
+          const pending = document.querySelector('[data-presentation-pending]');
+          const loader = pending?.querySelector<HTMLElement>(':scope > .conversation-loading');
           data.frames.push({
             time: performance.now() - data.start,
             blank: !messages?.length,
+            title: document.querySelector('.breadcrumb strong')?.textContent ?? '',
+            firstMessage: messages?.[0]?.dataset.messageId,
+            loadingGate: !!(
+              loader?.checkVisibility() &&
+              pending?.querySelector('.history-panel[inert]') &&
+              pending.querySelector('footer[inert]')
+            ),
             top: viewport?.scrollTop ?? 0,
             height: viewport?.scrollHeight ?? 0,
             viewportHeight: viewport?.clientHeight ?? 0,
@@ -266,6 +292,12 @@ try {
       window.renderPerformanceFixture.release('selection');
     });
     await page.waitForTimeout(120);
+    // Element count is already a strict lower bound on the budget's all-node cost.
+    const exceedsDomBudget = initial.nodes > CONVERSATION_CACHE_ENTRY_NODES;
+    if (exceedsDomBudget) {
+      await page.evaluate(() => window.renderPerformanceFixture.resume());
+      await ready('a', tail);
+    }
     const cachedPending = await finish();
     await page.evaluate(() => window.renderPerformanceFixture.resume());
     await ready('a', tail);
@@ -411,10 +443,35 @@ try {
       continuous.frames.every((frame) => frame.top === manualTop && !frame.blank),
       'continuous streams moved manual reading',
     );
-    assert.ok(
-      cachedPending.frames.every((frame) => !frame.blank),
-      'session handoff blanked the transcript',
-    );
+    if (exceedsDomBudget) {
+      assert.equal(retained, false, 'over-budget DOM must be retired');
+      const firstTarget = cachedPending.frames.findIndex((frame) => frame.title === 'Session A');
+      assert.ok(firstTarget >= 0, 'evicted return must select the actual target');
+      const frames = cachedPending.frames.slice(firstTarget);
+      const ready = frames.findIndex(
+        (frame) => !frame.loadingGate && frame.firstMessage === 'u-a-0',
+      );
+      assert.ok(ready > 0, 'evicted return must pass through unified loading and rebuild');
+      assert.ok(
+        frames.every(
+          (frame) =>
+            frame.title === 'Session A' && (!frame.firstMessage || frame.firstMessage === 'u-a-0'),
+        ),
+      );
+      assert.ok(
+        frames.slice(0, ready).every((frame) => frame.loadingGate),
+        'inert footer and history must share the visible loader',
+      );
+      assert.ok(
+        frames.slice(ready).every((frame) => !frame.loadingGate && frame.firstMessage === 'u-a-0'),
+        'rebuilt target must take over once',
+      );
+    } else {
+      assert.ok(
+        cachedPending.frames.every((frame) => !frame.blank),
+        'session handoff blanked the transcript',
+      );
+    }
     if (count < 180) assert.ok(retained, 'a budget-sized conversation lost its cached DOM');
     // Performance samples keep their original mounted window. Read the complete
     // history afterward through the existing UI instead of requiring it all at once.

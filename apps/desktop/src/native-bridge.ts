@@ -1116,6 +1116,8 @@ export type NativeRequest =
       upperSeq?: string;
       limit?: number;
       previews?: true;
+      /** First page may reconcile a cached reading against the newly admitted View. */
+      resume?: { afterCursor: string; upperCursor: string };
       changes?: { afterCursor: string; upperCursor: string };
     }
   | { method: 'messages.close'; generation: number; readId: string }

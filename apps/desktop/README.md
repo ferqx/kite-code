@@ -1512,6 +1512,14 @@ Native 的侧栏打开入口对当前父会话及同一在途选择去重，重�
 
 ### 小会话缓存与原有渲染回归
 
+离开会话时，窗口为最近访问且已确认落盘的草稿保留最多 8 个非当前条目、估算 4 MiB 文本及签名。清理同时移除本机文本副本及其保存状态，下次进入从原私有草稿读取。当前草稿、未保存编辑、保存失败及仍待回执消歧的版本继续由原会话持有。
+
+Windows 的[导航与草稿回归](test/session-navigation-browser-cases.fixture.ts)在设置覆盖期间逐次送入 5 个 `messages.changed` 通知，后台正文读取为零。关闭后补齐变更，原节点按原顺序显示全部 120 条消息，手动滚动位置与锚点保持。连续访问 25 个会话后，强制回收时可达的阅读区和已保存草稿各有 9 个。重开已淘汰会话会重新读取私有草稿和历史，并显示期间已写入的新版本。
+
+同一 Chrome 生产构建在 180 轮历史中接收 32 个纯正文分片，每片只读取末条消息，全量状态读取为零。在第 2 至 22 片之间逐字键入 22 个字符，每次输入和最终草稿均完整。32 片顺序正确，逐帧采样的手动滚动位置和锚点偏移保持。两次运行分别录到 4 个和 6 个超过 50 ms 的主线程任务，最长分别为 63 和 56 ms。频繁全量状态通知另由原[持续流式压力场景](test/render-performance-browser-runner.fixture.ts)覆盖。
+
+本轮 Windows x64 生产构建在 1440×800 窗口内各测 100 次缓存切换，从可信点击计至合成器截图首次显示完整目标会话。Chrome 158、DPR 1 的 P50／P95 为 23.03／29.18 ms。Electron 44.3、DPR 1.5 的 P50／P95 为 24.10／37.91 ms，超过原有的 32 ms 门槛。两组均恢复原 DOM、草稿和阅读位置。Electron 的 100 次首帧前均未记录到 50 ms 以上主线程任务。该数据覆盖已缓存的小会话，超预算历史重新打开时会经历完整加载。[热切换夹具](test/session-cache-performance-browser-runner.fixture.ts)
+
 首轮初始构建改动后，按下述原夹具四组各100次普通热切换复测，沿原精确P95≤32ms门槛：Chrome production21.703857ms、dev30.509033ms；Electron production17.772705ms、dev31.846924ms。全部仍保原DOM、阅读位置与操作门禁断言。dev最初两次在warm admission因Vite启动优化触发第二次初始导航被拒，两次采样均未产生有效用例，不计为时延样本；相同源码和旧runner的后续有效运行通过，未改runner或放宽门槛。本机原始证据已缺失。
 
 当前缓存复用官方Activity与原portal，非当前页面上限8项；私有CacheHost作为portal前置的React sibling，在后代layout之前接入原容器，去掉attached状态驱动的第二次可见恢复。共享预算、后台分片成本和未知条目退出策略归[UI owner](../../packages/ui/README.md#原桌面展示层)。[NativeDirectoryProjection](src/native-presentation.ts)属于单个窗口，只保当前目录索引；新目录单次分组并复用未变会话／空间对象，同一目录的选择刷新只核旧、新会话摘要，Store变化清空旧映射。Sidebar按空间／标题／会话行memo并仅在该组sessions改变时排序，选中切换仅更新旧、新两行；[SessionPage](../../packages/ui/src/desktop/SessionPage.tsx)的稳定事件代理读取最新已提交回调，操作存在性变化仍立即更新入口，避免以忽略回调的memo隐藏授权撤销。[目录回归](test/native-directory.test.tsx)与[导航回归](../../packages/ui/test/isolated/desktop-sidebar.test.tsx)分别核投影身份／实际状态变化和回调更新／撤销。普通跨根会话导航先建立展示hold与撤销旧操作资格，再通过[绘制机会](src/native-presentation-frame.ts)的RAF后下一task启动Main选择；同会话刷新、首条投递接管和child不延后。随后仍核原nonce／generation／epoch，隐藏窗口跳过等待，帧暂停由100ms deadline收束；这是一帧调度机会，不作为已绘制证明。[时序回归](test/native-presentation-frame.test.ts)以可控队列核RAF本身不释放、post-frame task释放及deadline清理。
@@ -2599,11 +2607,13 @@ Native 的 [消息投影](src/native-presentation.ts)将准确 `firstOutput: rea
 
 此前闪动修复的局部证据：2026-10-19 Windows x64／Bun 1.4.3，基于 `f734245a` 加当前工作区快照及本轮改动，相关七个完整文件46项／1438断言与 UI／Desktop typecheck 通过；新增两处 Native 断言在修复前失败。Chrome 155 隔离页面沿真实 SessionPage 和 Native CSS，在亮暗主题中各采样恢复后12帧，手动阅读位置230px及展开内容高度保持，轮次与工具恢复动画均为none，默认展开活动轮次同样保持；后续手动轮次／嵌套工具仍使用原展开动画，页面错误为0。未运行完整 Electron 安装版、多平台或全量默认测试。
 
-原生历史由 [NativeHistory](src/native-history.ts)在首次选择、重开、暂停恢复、观察epoch变化或变更游标失效时分页建立完整基线，固定原 Store、Session、选择代次与highWaterSeq；EOF精确替换阅读快照，包含移除记录。校准期间保留已发布正文，不把进行中的前缀提前缓存；完整扫描失败仅合入合法前缀并撤销操作资格。完整会话时间线与当前Model context分开，rewind不隐藏原消息，活动历史不设累计条数或字节截断。
+原生历史由 [NativeHistory](src/native-history.ts)在首次选择、冷重开、观察 epoch 变化或变更游标失效时分页建立完整基线。读取固定 Store、Session、选择代次与 highWaterSeq，EOF 精确替换阅读快照，包含移除记录。校准期间保留已发布正文，完整扫描失败仅合入合法前缀并撤销操作资格。完整会话时间线与当前 Model context 分开，rewind 不隐藏原消息，活动历史不设累计条数或字节截断。
+
+同一窗口切回会话或关闭设置时，Renderer 可以用已发布的完整快照申请接续。只有 [Main](electron/message-history-resume.ts) 持有相同 generation、Store、工作区、Session、epoch 和正文格式的完整读数，且已核实新选择和新 View 游标，才从持久变更恢复。Main 同步重建原消息读取所需的身份，Renderer 按 ID 合入更新和移除，保留未变对象。Main 最多保留 12 项、估算合计 16 MiB、单项 4 MiB，增量请求和响应都有预算。任一方缺少完整依据、变更过密或超预算时回到原分页读取。设置覆盖期间只保留新正文通知的目标游标，返回后追至最新覆盖范围。任务执行、回执和权限核实继续由原 owner 负责。[真实 HTTP 回归](test/isolated/native-history-incremental-http.test.ts)
 
 Service声明`message_changes`时，同一连续scope随后调用[Client](../../packages/client/README.md#消息历史增量)读取持久变更。`historyCursor`只来自同View的`snapshotCursor`；正文SSE只提供可能领先View的`historyTargetCursor`唤醒，不能作为基线或ACK。增量首页面从Store取得序号上界，后页固定该上界；同一`seq`的正文追加、旧输入替换标记、压缩和子结果等依赖投影均按原消息ID合并。每个最多200事件的批次完成全部候选页面后才原子发布及推进变更游标，失败不提交半批；未变化对象保原引用，普通增量不进入history loading，也不增加发送前全量重读。缺少能力的旧Service沿完整扫描兼容路径。Main保留每页预算、准入和late隔离，纯正文事件不再触发View GET；Run、执行与权限元数据继续独立刷新，外来名称及历史回收事件可唤起关联正文。实际失败撤销准入；replay失效则刷新View和epoch，重新完整校准。取舍见[持久历史游标](../../.agents/notes/implemented/architecture/2026-10-24-native-history-change-cursor.md)。
 
-[inactive cache](src/native-history-cache.ts)仅保存非当前数据，最多12项、64MiB保守载荷估算、单项16MiB；命中通过 take 转交活动视图，离开时重新入队，空历史可缓存，超预算历史仍可完整阅读但离开后不保留。generation 改变清空旧正文与缓存；history epoch 改变仍清非当前缓存，同一 generation／Store／Session 已发布的活动正文保留为只读阅读，刚由 preview 取出的旧非当前快照不能跨 epoch 冒充活动正文。新 scope 仍从零完整校准，只有新 EOF 才恢复完整读取资格；取舍归[历史 reset 阅读决定](../../.agents/notes/implemented/bug-fix/2026-10-16-native-history-reset-reading.md)。确认空间移除时淘汰所属 Store 的缓存与活动正文，卸载清全部引用。`close()`只取消读取并撤销该次校准标记，随后同一阅读选择可完整恢复校准。固定水位相同不代表正文未变：有连续变更游标时读取增量，缺少能力或基线失效时仍完整校准；缓存和消息序号都不授予写入资格。[缓存回归](test/native-history-cache.test.ts)核100会话轮转与字节预算，[历史回归](test/native-history.test.ts)核暂停恢复、EOF替换、失败前缀与迟到隔离；[主子导航 DOM](test/isolated/native-session-navigation-dom.test.tsx)核活动子页、父读取暂停、草稿和监听释放。
+[inactive cache](src/native-history-cache.ts)仅保存非当前数据，最多12项、64MiB保守载荷估算、单项16MiB；命中通过 take 转交活动视图，离开时重新入队，空历史可缓存，超预算历史仍可完整阅读但离开后不保留。generation 改变清空旧正文与缓存；history epoch 改变仍清非当前缓存，同一 generation／Store／Session 已发布的活动正文保留为只读阅读，刚由 preview 取出的旧非当前快照不能跨 epoch 冒充活动正文。跨 epoch 的 scope 从零完整校准，只有新 EOF 才恢复完整读取资格；取舍归[历史 reset 阅读决定](../../.agents/notes/implemented/bug-fix/2026-10-16-native-history-reset-reading.md)。确认空间移除时淘汰所属 Store 的缓存与活动正文，卸载清全部引用。`close()`只取消读取并撤销该次校准标记，随后同一阅读选择可完整恢复校准。固定水位相同不代表正文未变：有连续变更游标时读取增量，缺少能力或基线失效时仍完整校准；缓存和消息序号都不授予写入资格。[缓存回归](test/native-history-cache.test.ts)核100会话轮转与字节预算，[历史回归](test/native-history.test.ts)核暂停恢复、EOF替换、失败前缀与迟到隔离；[主子导航 DOM](test/isolated/native-session-navigation-dom.test.tsx)核活动子页、父读取暂停、草稿和监听释放。
 
 [Main](electron/native-caller.ts) 每页仍执行 4MiB IPC 预算及公开回应校验，过大时只在原游标和高水位缩小 GET 页；已通过校验的页大小仅在同一 generation／selection／Session／Store／highWater／readId 内单调保留，后页仍重新读取和校验全部正文。范围变化、取消、关闭或新读取重置该限制；单项目无法传输时明确未完成。切换只关闭自己的读取，迟到旧页不能进入新会话，也不取消业务执行。取舍与既有观察刷新共同归[完整正文刷新决定](../../.agents/notes/implemented/bug-fix/2026-10-08-native-observation-output-refresh.md)。
 
@@ -3964,6 +3974,8 @@ PDF 请求输入打开时保留原页和归一化选区坐标。窗口尺寸改�
 Excel 的选区按钮优先放在选区右侧或下方，靠近窗口边缘时也可以放在上方或左侧。选区已确认后，如果公式栏出现使表格变矮，表格只补偿选区被遮去的高度；滚出视口的旧选区不会因窗口变化被重新定位。Windows Electron 隔离窗口在 320 px 预览栏滚到右下角，用实际指针选中 H48，再点击「请求修改」打开对应输入。按 Esc 关闭后选区和按钮均可继续使用。 [Excel 预览](electron/xlsx-preview.tsx) · [窗口回归](test/isolated/office-readonly-host.test.ts)
 
 ### PDF 标注候选
+
+同一受信 PDF frame 的当前页文字层只安装一次。后续观察只读取页码和安装状态，翻页、替换 frame 或重新打开时按该页重新安装，选区仍按原文件与页码核实。[PDF 预览回归](test/pdf-preview.test.ts)
 
 现有 Office／PDF 选区上下文仍随完整用户正文显示，尚无可信的独立展示元数据；不能靠文本模式猜测并隐藏，简洁展示需另行设计。
 

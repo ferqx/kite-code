@@ -26,13 +26,17 @@ const versions = new Map([
   ['b', 1],
 ]);
 const baselines = new Map(versions);
+// Model the two fixture sessions' complete one-page Main reads. A missing
+// checkpoint, multi-page baseline or changed epoch takes the normal full path.
+const completedBaselines = new Map<string, number>();
 const updates: { cursor: number; sessionId: string; id: string }[] = [];
 const reads: { kind: string; sessionId: string; count: number; cursor?: string }[] = [];
-function updated(id: string) {
+function updated(id: string, bodyOnly = false) {
   const cursor = versions.get(id)! + 1;
   versions.set(id, cursor);
   updates.push({ cursor, sessionId: id, id: histories.get(id)!.at(-1)!.id });
-  control.publish();
+  if (bodyOnly) control.publishMessages(id, String(cursor), historyEpoch);
+  else control.publish();
 }
 for (const id of ['a', 'b']) {
   const messages: Message[] = [];
@@ -139,14 +143,25 @@ const bridge: NativeBridge = {
         })),
       };
     if (request.method === 'messages') {
-      const changedIds = request.changes
+      const baseline = completedBaselines.get(request.sessionId);
+      const resume =
+        baseline !== undefined &&
+        request.afterSeq === '0' &&
+        request.expectedStoreId === 'store' &&
+        request.resume &&
+        baseline <= Number(request.resume.afterCursor) &&
+        String(baselines.get(request.sessionId)) === request.resume.upperCursor
+          ? request.resume
+          : undefined;
+      const changes = request.changes ?? resume;
+      const changedIds = changes
         ? new Set(
             updates
               .filter(
                 (update) =>
                   update.sessionId === request.sessionId &&
-                  BigInt(update.cursor) > BigInt(request.changes!.afterCursor) &&
-                  BigInt(update.cursor) <= BigInt(request.changes!.upperCursor),
+                  BigInt(update.cursor) > BigInt(resume ? baseline! : changes.afterCursor) &&
+                  BigInt(update.cursor) <= BigInt(changes.upperCursor),
               )
               .map((update) => update.id),
           )
@@ -160,21 +175,28 @@ const bridge: NativeBridge = {
             (!changedIds || changedIds.has(message.id)),
         );
       const messages = remaining.slice(0, request.limit);
+      if (
+        (resume || !changes) &&
+        request.readId &&
+        request.afterSeq === '0' &&
+        messages.length === remaining.length
+      )
+        completedBaselines.set(request.sessionId, baselines.get(request.sessionId)!);
       reads.push({
-        kind: request.changes ? 'incremental' : 'full',
+        kind: resume ? 'resume' : changes ? 'incremental' : 'full',
         sessionId: request.sessionId,
         count: messages.length,
-        cursor: request.changes?.afterCursor,
+        cursor: changes?.afterCursor,
       });
       return structuredClone({
         messages,
         highWaterSeq: request.upperSeq ?? String(count * 2 + 1),
         nextAfterSeq: remaining.length > messages.length ? messages.at(-1)!.seq : null,
-        ...(request.changes
+        ...(changes
           ? {
               changes: {
-                ...request.changes,
-                nextCursor: request.changes.upperCursor,
+                ...changes,
+                nextCursor: changes.upperCursor,
                 removedIds: [],
               },
             }
@@ -334,8 +356,10 @@ const api = {
     renderAutomatic();
   },
   reads: () => structuredClone(reads),
+  stateReads: () => control.requests.filter((request) => request.method === 'state').length,
   reconnect() {
     historyEpoch++;
+    completedBaselines.clear();
     for (const [id, version] of versions) baselines.set(id, version);
     metadataRevision++;
     control.publish();
@@ -351,14 +375,14 @@ const api = {
     };
     updated(id);
   },
-  stream(id = 'a') {
+  stream(id = 'a', bodyOnly = false) {
     const messages = histories.get(id)!;
     chunk++;
     messages[messages.length - 1] = {
       ...messages.at(-1)!,
       content: `${messages.at(-1)!.content}\n\n新增流式片段 ${chunk}。TAIL-${id.toUpperCase()}-${chunk}`,
     };
-    updated(id);
+    updated(id, bodyOnly);
     return `TAIL-${id.toUpperCase()}-${chunk}`;
   },
   hold: control.hold,

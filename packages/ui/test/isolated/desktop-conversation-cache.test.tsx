@@ -1,14 +1,24 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
-import { act, Profiler, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  act,
+  cloneElement,
+  Profiler,
+  type ReactElement,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  useConversationActivity,
   useConversationReadActive,
   useConversationResourceRetention,
 } from '../../src/conversation-activity';
 import { ConversationCache } from '../../src/desktop/ConversationCache';
 
-async function fixture() {
+async function fixture(resumeAtRoot = false) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
   const original = keys.map(
@@ -59,12 +69,22 @@ async function fixture() {
   const layouts: { id: string; connected: boolean; top?: number }[] = [];
   const visibleCommits: { id: string; connected: boolean }[] = [];
   const commits: string[] = [];
+  const permissions: {
+    id: string;
+    phase: string;
+    readable: boolean;
+    contextualResume: number;
+    rootResume?: number;
+  }[] = [];
+  const resumeProbe = (content: ReactElement, version: number) =>
+    cloneElement(content as ReactElement<{ rootResume?: number }>, { rootResume: version });
   function Probe({
     id,
     text,
     nodes = 0,
     mediaBytes = 0,
     withViewport = false,
+    rootResume,
     repeatMediaRegistration = false,
   }: {
     id: string;
@@ -72,9 +92,11 @@ async function fixture() {
     nodes?: number;
     mediaBytes?: number;
     withViewport?: boolean;
+    rootResume?: number;
     repeatMediaRegistration?: boolean;
   }) {
     const readable = useConversationReadActive();
+    const contextualResume = useConversationActivity().resume;
     const retention = useConversationResourceRetention();
     useEffect(() => {
       if (!mediaBytes || !retention) return;
@@ -97,6 +119,12 @@ async function fixture() {
     useLayoutEffect(() => {
       visibleCommits.push({ id, connected: element.current!.isConnected });
     });
+    useLayoutEffect(() => {
+      permissions.push({ id, phase: 'layout', readable, contextualResume, rootResume });
+    }, [id, readable, contextualResume, rootResume]);
+    useEffect(() => {
+      permissions.push({ id, phase: 'passive', readable, contextualResume, rootResume });
+    }, [id, readable, contextualResume, rootResume]);
     useLayoutEffect(() => {
       const view = viewport.current;
       if (view) view.scrollTop = reading.current;
@@ -157,6 +185,7 @@ async function fixture() {
     host,
     effects,
     reads,
+    permissions,
     calls,
     released,
     layouts,
@@ -195,6 +224,7 @@ async function fixture() {
           >
             <ConversationCache
               identity={id}
+              resumeContent={resumeAtRoot ? resumeProbe : undefined}
               loading={options.loading ?? false}
               visible={options.visible ?? true}
               cache={{
@@ -231,6 +261,48 @@ async function fixture() {
     },
   };
 }
+
+test('display restoration is visible to its owner while the retained tree stays unauthorized until readmission', async () => {
+  for (const resumeAtRoot of [false, true]) {
+    const f = await fixture(resumeAtRoot);
+    try {
+      const a = await f.render('a');
+      await f.render('b');
+      f.permissions.length = 0;
+      expect(await f.render('a', { loading: true, readable: false })).toBe(a);
+      expect(f.permissions).toEqual(
+        ['layout', 'passive'].map((phase) => ({
+          id: 'a',
+          phase,
+          readable: false,
+          contextualResume: resumeAtRoot ? 0 : 1,
+          rootResume: resumeAtRoot ? 1 : undefined,
+        })),
+      );
+      await act(async () => a.querySelector('button')!.click());
+      expect(f.calls).toEqual([]);
+      expect([...f.reads]).toEqual([]);
+      f.permissions.length = 0;
+      expect(await f.render('a')).toBe(a);
+      expect(f.permissions.map(({ phase, readable }) => [phase, readable])).toEqual([
+        ['layout', true],
+        ['passive', true],
+      ]);
+      expect([...f.reads]).toEqual(['a']);
+      f.permissions.length = 0;
+      expect(await f.render('a', { readable: false })).toBe(a);
+      expect(f.permissions.map(({ phase, readable }) => [phase, readable])).toEqual([
+        ['layout', false],
+        ['passive', false],
+      ]);
+      expect([...f.reads]).toEqual([]);
+      await act(async () => a.querySelector('button')!.click());
+      expect(f.calls).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  }
+});
 
 test('KeepAlive restores the same DOM, component state and table position while hidden effects stop and cached preview rejects operations', async () => {
   const f = await fixture();

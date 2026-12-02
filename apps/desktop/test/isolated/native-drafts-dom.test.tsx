@@ -248,7 +248,12 @@ test('actual React DOM keeps the new selected view when an original creation rec
     expect(dom.window.document.querySelector('#native-session-tools')).not.toBeNull();
     expect(dom.window.document.querySelector('[aria-label="会话消息"]')).toBe(conversation);
     await act(async () =>
-      (dom.window.document.querySelector('.right-sidebar-close') as HTMLButtonElement).click(),
+      (
+        dom.window.document
+          .querySelector('#native-session-tools')!
+          .closest('aside')!
+          .querySelector('.right-sidebar-close') as HTMLButtonElement
+      ).click(),
     );
     expect(dom.window.document.querySelector('#native-session-tools')).toBeNull();
     expect(dom.window.document.querySelector('[aria-label="会话消息"]')).toBe(conversation);

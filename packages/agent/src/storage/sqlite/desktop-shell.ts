@@ -1,4 +1,4 @@
-import { AgentError, type DesktopShellBackend, type DesktopShellPreference } from '../types';
+import { AgentError, type DesktopShellPreference, type DesktopShellSelection } from '../types';
 import type { SqliteOperations } from './operations';
 
 // Private host records are outside the session extension and Fork namespaces.
@@ -52,11 +52,12 @@ export function bindDesktopShell(
   db: SqliteOperations,
   storeId: string,
   rootSessionId: string,
-  selection: DesktopShellBackend | undefined,
+  selection: DesktopShellSelection | undefined,
 ) {
   if (selection === undefined) return;
   const preference = readDesktopShellPreference(db, storeId);
   const selected = preference === 'auto' ? selection : preference;
+  if (selected === 'use-preference') throw new AgentError('desktop_shell_selection_required');
   const value = selected === 'powershell-7' ? 'powershell' : selected;
   if (!isBackend(value) && value !== 'unavailable')
     throw new AgentError('desktop_shell_state_invalid');

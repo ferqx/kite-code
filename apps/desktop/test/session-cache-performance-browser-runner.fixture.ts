@@ -9,6 +9,7 @@ import { _electron, chromium, type ElectronApplication, type Page } from 'playwr
 import ts from 'typescript';
 import { build, createServer, type ViteDevServer } from 'vite';
 import type {} from './session-cache-performance-browser.fixture';
+import { savedDraftLifetime } from './session-navigation-browser-cases.fixture';
 
 const mode = process.argv.includes('--dev') ? 'development' : 'production';
 const electronMode = process.argv.includes('--electron');
@@ -94,7 +95,7 @@ const componentProfilers = {
     ))
       source = source.slice(0, edit.position) + edit.text + source.slice(edit.position);
     if (id.endsWith('/apps/desktop/src/native.tsx')) {
-      const point = '  return windowFrame(\n    <FixtureProfiler id="SessionPage"';
+      const point = '  const sessionPage = (';
       assert.ok(source.includes(point));
       source = source.replace(
         point,
@@ -197,7 +198,7 @@ if (mode === 'development') {
     root: path.dirname(directory),
     configFile: false,
     envFile: false,
-    plugins: [componentProfilers, budgetReadiness, react(), tailwindcss()],
+    plugins: [stateUpdateTrace, componentProfilers, budgetReadiness, react(), tailwindcss()],
     base: './',
     logLevel: 'error',
     define,
@@ -675,6 +676,19 @@ try {
   const parked = parkedBaseline.scrollTop;
   const source = heldIndex;
   const privateDraft = `Private draft s-${source} 雪🙂`;
+  const draftFeedback = await page.evaluateHandle(() => {
+    const messages = new Set<string>();
+    const observer = new MutationObserver(() => {
+      const toast = document.querySelector('.native-toast-card')?.textContent;
+      if (toast) messages.add(toast);
+    });
+    observer.observe(document.getElementById('root')!, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return { messages, observer };
+  });
   await page.locator('[role="textbox"][aria-label="当前会话私有草稿"]').fill(privateDraft);
   const other = source === 0 ? 1 : 0;
   await measure(other);
@@ -762,7 +776,22 @@ try {
     .locator('[role="textbox"][aria-label="当前会话私有草稿"]')
     .textContent();
   assert.equal(restoredDraft, privateDraft);
+  const persisted = await page.evaluate(
+    (id) => window.sessionCachePerformanceFixture.readDraft(id),
+    `s-${source}`,
+  );
+  assert.equal(persisted.content, privateDraft);
+  assert.equal(persisted.revision, 2);
+  const errorsDuringEdit = await draftFeedback.evaluate(({ messages, observer }) => {
+    observer.disconnect();
+    return [...messages];
+  });
+  await draftFeedback.dispose();
+  assert.deepEqual(errorsDuringEdit, []);
   report.boundaries.restoredDraft = restoredDraft;
+  report.boundaries.selections = await page.evaluate(
+    () => window.sessionCachePerformanceFixture.selections,
+  );
 
   await cdp.send('Page.stopScreencast');
   await decoding;
@@ -870,6 +899,14 @@ try {
   };
   report.summary = summary;
   report.boundaries.summary = summary;
+  if (mode === 'production' && browser && !profileMode) {
+    const draftPage = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+      locale: 'zh-CN',
+    });
+    report.boundaries.savedDraftLifetime = await savedDraftLifetime(draftPage, url);
+    await draftPage.close();
+  }
   await Bun.write(
     path.join(artifact, 'report.json'),
     JSON.stringify({ ...report, summary }, null, 2),

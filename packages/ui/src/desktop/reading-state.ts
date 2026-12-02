@@ -44,6 +44,7 @@ export function pruneReadingState(
   messages: readonly Message[],
   activeTurnId?: string,
 ): ReadingState {
+  if (!Object.keys(state.expanded).length) return state;
   const valid = new Set<string>();
   const addTurn = (id: string) => {
     valid.add(`turn:${id}:complete`);

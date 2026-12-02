@@ -12,11 +12,12 @@ export function useNativeErrorFeedback(scope: string) {
   }>();
   useLayoutEffect(() => {
     current.current = owner;
-    setOccurrence((previous) => (previous?.owner === owner ? previous : undefined));
+    if (occurrence && occurrence.owner !== owner)
+      setOccurrence((previous) => (previous?.owner === owner ? previous : undefined));
     return () => {
       if (current.current === owner) current.current = undefined;
     };
-  }, [owner]);
+  }, [owner, occurrence]);
   const report = useCallback(
     (text?: string) => {
       if (current.current !== owner) return;

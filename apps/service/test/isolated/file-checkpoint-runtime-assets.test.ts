@@ -371,6 +371,7 @@ test('pure default Files metadata does not resolve Runtime or filesystem assets 
     '0001-baseline.sql',
     '0002-trajectory-facts.sql',
     '0003-model-body-parts.sql',
+    '0004-session-state-indexes.sql',
   ]);
 });
 
