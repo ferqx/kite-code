@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -8,6 +9,7 @@ import {
   checkUnifiedFormalConsumers,
   UNIFIED_WORKSPACES,
 } from '../../../scripts/check-unified-workspaces';
+import { verifyBetaMedia } from '../../../scripts/ci/verify-beta-media';
 
 const roots: string[] = [];
 function put(root: string, path: string, value: unknown) {
@@ -1308,4 +1310,45 @@ test('fault and bounded soak keep independent exits and mandatory evidence', () 
     expect(upload?.if).toBe('always()');
     expect(upload?.with?.['if-no-files-found']).toBe('error');
   }
+});
+
+test('desktop Beta media verification requires the exact named, unchanged installer', async () => {
+  const root = fixture();
+  const name = 'KiteDesktopSetup.exe';
+  const path = join(root, name);
+  const contents = 'fixed desktop media fixture';
+  const sha = createHash('sha256').update(contents).digest('hex');
+  put(root, name, contents);
+  await expect(verifyBetaMedia(path)).rejects.toThrow();
+  put(root, name + '.sha256', sha + '  KiteDesktop-arm64.dmg\n');
+  await expect(verifyBetaMedia(path)).rejects.toThrow('exact media');
+  put(root, name + '.sha256', sha.toUpperCase() + '  ' + name + '\n');
+  expect(await verifyBetaMedia(path)).toBe(sha);
+  put(root, name, contents + '!');
+  await expect(verifyBetaMedia(path)).rejects.toThrow('checksum mismatch');
+});
+
+test('desktop Beta loop and media run independently on Windows and macOS', () => {
+  const source = readFileSync(
+    resolve(import.meta.dir, '../../../.github/workflows/desktop-beta-ci.yml'),
+    'utf8',
+  );
+  const workflow = parse(source);
+  expect(workflow.permissions).toEqual({ contents: 'read' });
+  expect(workflow.jobs['agent-loop'].strategy.matrix.os).toEqual(['windows-2025', 'macos-15']);
+  expect(
+    workflow.jobs.package.strategy.matrix.include.map((entry: { os: string }) => entry.os),
+  ).toEqual(['windows-2025', 'macos-15']);
+  expect(workflow.jobs['agent-loop'].needs).toBeUndefined();
+  expect(workflow.jobs.package.needs).toBeUndefined();
+  const commands = workflow.jobs.package.steps
+    .map((step: { run?: string }) => step.run ?? '')
+    .join('\n');
+  expect(commands).not.toMatch(/release:(?:install|rollback|uninstall)|\.qualification\.ts/);
+  expect(commands).toContain('--clean-source true');
+  const names = workflow.jobs.package.steps.map((step: { name?: string }) => step.name ?? '');
+  expect(names.indexOf('Verify final media SHA-256')).toBeGreaterThan(-1);
+  expect(names.indexOf('Upload verified unsigned media')).toBeGreaterThan(
+    names.indexOf('Verify final media SHA-256'),
+  );
 });

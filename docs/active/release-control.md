@@ -88,6 +88,12 @@ release candidate 在 macOS 与 Linux 运行原[完整 installed Terminal 测试
 
 release candidate 在 Terminal 和完整 Native 均完成 build／verify／smoke 后，于三平台执行完整的 [Terminal](../../tests/isolated/unified-agent/terminal-install.test.ts)与 [Native](../../tests/isolated/unified-agent/native-install.test.ts) 安装准入测试。用例核对旧 Bun 候选拒绝及 active 不变，原 Electron Node 制品的真实安装、升级、回退、关闭与保数据卸载继续由各平台完整消费者验证。固定 Bun 前驱调用已退出当前发布和默认测试。CI 守卫核对准入步骤完整命令与顺序，拒绝条件跳过、过滤或忽略失败。
 
+### 桌面 Beta CI 与实机发行验收
+
+[Desktop Beta CI](../../.github/workflows/desktop-beta-ci.yml)在指向 `el-refactor` 的 PR 及手动运行时检查 Windows x64 与 macOS arm64。固定提供商的 Agent Loop／Service 恢复回归和 unsigned Setup.exe／DMG 走独立 Job。出包 Job 在上传前验证来源提交、Native 清单和最终安装介质 SHA-256，macOS 另外执行不挂载的映像校验。日志与已通过验证的制品分开上传。
+
+Beta CI 不启动安装向导、不安装客户端，也不调用真实模型。Windows Server Runner 的结果不代替 Win10 22H2 实机验收。首次启动、更新、回退、卸载、签名与公证仍归正式发行验收；这一流程不替代或放宽下文的发行门禁。
+
 ## Win/Linux 后续 Actions 接线
 
 下表记录当前已接的完整消费者及其验收范围。按用户2026-10-13最新安排，Win/Linux 本阶段只验收 Actions 配置完整并注明未实测，无需本轮实际运行；不以原系统结果作为当前实施收尾前置。本轮不触发 Actions，也不将接线标为平台通过。正式安装／版本／维护链消费同一 release job 的准确 Terminal／Native 候选，MCP 使用独立 stdio job，避免前一安装步骤失败使该独立能力根本未执行。两者均绑定原 PR head repository／SHA、完整历史和关闭持久凭据。
