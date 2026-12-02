@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { acquireGithubPlugin, acquireGithubSkillDirectory } from '../../src/agent-plugin-github';
+import { acquireGithubSkillDirectory } from '../../src/agent-plugin-github';
 
 const revision = 'a'.repeat(40);
 const api = 'https://api.github.com/repos/kite-test/fixtures';
@@ -192,21 +192,6 @@ test.each([
     acquireGithubSkillDirectory('kite-test/fixtures', revision, path, f),
   ).rejects.toThrow();
   expect(f.calls).toEqual([]);
-});
-
-test('old plugin marketplace still attempts its bounded whole-repo archive', async () => {
-  const seen: string[] = [];
-  await expect(
-    acquireGithubPlugin('kite-test/fixtures', revision, {
-      fetch: async (url) => {
-        seen.push(url);
-        return new Response('placeholder', {
-          headers: { 'content-length': String(20 * 1024 * 1024) },
-        });
-      },
-    }),
-  ).rejects.toThrow('plugin_github_download_limit');
-  expect(seen).toEqual(['https://codeload.github.com/kite-test/fixtures/tar.gz/' + revision]);
 });
 
 test('public GitHub limits leave the registration retryable, with no retries or blob requests', async () => {

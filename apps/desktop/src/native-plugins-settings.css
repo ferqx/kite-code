@@ -84,15 +84,9 @@
   font-size: 0.85rem;
 }
 
-.plugin-settings-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.plugin-settings-actions {
-  justify-content: flex-end;
-  flex-wrap: wrap;
+.plugin-settings-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .plugin-settings-facts {
@@ -135,15 +129,46 @@
   margin: 0;
 }
 
+.plugin-settings-mcp-controls code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 .plugin-settings-mcp-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
 
-.plugin-settings-import-footer .plugin-settings-install-scope {
+.plugin-settings-operation-feedback {
+  display: grid;
+  flex-basis: 100%;
+  min-width: 0;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.plugin-settings-operation-feedback > p {
+  margin: 0;
+}
+
+.kite-client
+  .desktop-settings
+  .catalogue-settings
+  .plugin-settings-operation-feedback
+  > .provider-notice {
+  margin: 0;
+}
+
+.plugin-settings-operation-scope {
+  min-width: 0;
   margin-block: 0;
   margin-inline-end: auto;
+}
+
+.plugin-settings-operation[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .plugin-market-picks {

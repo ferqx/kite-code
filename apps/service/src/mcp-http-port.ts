@@ -10,6 +10,7 @@ import {
   McpCredentialError,
   type McpCredentialIdentity,
   type McpCredentialRef,
+  McpCredentialUnavailableBeforeRequest,
   type McpHostTransportBinding,
   type McpHostTransportPort,
   McpHttpAuthRejection,
@@ -677,6 +678,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           return send();
         }
         if (requestCredential && server.credential) {
+          let requestStarted = false;
           try {
             assertFresh?.(binding, { signal: requestSignal });
             return await server.credential.broker.withHeaders(
@@ -691,11 +693,14 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 if (closed || requestSignal.aborted)
                   throw new McpHttpPortError('mcp_http_request_aborted');
                 headers.set('authorization', material.authorization);
+                requestStarted = true;
                 return send();
               },
             );
           } catch {
             if (authorizationFailure) throw new McpAdapterError(authorizationFailure);
+            if (!requestStarted && !requestSignal.aborted)
+              throw new McpCredentialUnavailableBeforeRequest();
             throw new McpHttpPortError('mcp_http_credential_unavailable');
           }
         }

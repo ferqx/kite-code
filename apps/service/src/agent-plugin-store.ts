@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
+  fchmodSync,
+  fstatSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -15,20 +17,33 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import type { ManagedPluginMcpSource } from '@kite-ai/agent/config';
+import {
+  type ManagedPluginMcpApprovalProof,
+  managedPluginMcpServerId,
+} from '@kite-ai/agent/mcp-entry';
+import { type AgentPluginFiles, digestPluginFile, visitFileRange } from './agent-plugin-files';
 import { assertAgentPluginFilePath } from './agent-plugin-github';
-import { type AgentPluginPackage, inspectAgentPluginPackage } from './agent-plugin-package';
+import {
+  type AgentPluginMcp,
+  type AgentPluginPackage,
+  inspectAgentPluginMcp,
+  inspectAgentPluginPackage,
+} from './agent-plugin-package';
+import { pluginStdioEntry, withinPluginDirectory } from './agent-plugin-stdio';
 import {
   type InstalledUserSkill,
   parsePluginSkillSnapshotPath,
   pluginSkillSnapshotPath,
   type SealedPluginSkill,
 } from './installed-user-skills';
+import type { McpEnvironmentReader } from './mcp-launch-configuration';
 
 type PackageBytes = {
   source: string;
   revision: string;
   ref?: string | null;
-  files: ReadonlyMap<string, Uint8Array>;
+  files: AgentPluginFiles;
 };
 export type AgentPluginInstallation = AgentPluginPackage & {
   id: string;
@@ -41,6 +56,7 @@ type RecordEntry = Omit<AgentPluginInstallation, 'enabled'> & {
   format?: 1;
   packageFormat?: 'agent-plugins@1';
   content: string;
+  repositoryDirectory?: string;
   skillDigests: Record<string, string>;
   activation?: string;
   activations?: Record<string, string>;
@@ -71,11 +87,14 @@ const workspacePattern = /^[a-z\d][a-z\d._:-]{0,199}$/i;
 const projectionLimit = 512 * 1024;
 const projectionBytes = (entry: RecordEntry) => Buffer.byteLength(JSON.stringify(project(entry)));
 const activationPattern = /^[a-f0-9-]{36}$/;
+const repositoryMetadata = '.kite-plugin';
+const privateDirectory = '.kite-plugin-state';
 const fail = (code: string): never => {
   throw Error(code);
 };
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const idFor = (source: string) => `plugin-${sha256(source.toLowerCase())}`;
+const repoName = (source: string) => source.slice(source.indexOf('/') + 1);
 export const managedPluginSkillId = (pluginId: string, name: string) =>
   `plugin-skill-${sha256(JSON.stringify([pluginId, name]))}`;
 
@@ -147,6 +166,54 @@ function storeJSON(file: string, data: object) {
     if (lstatSync(temporary, { throwIfNoEntry: false })) unlinkSync(temporary);
   }
 }
+
+function verifiedFile<T>(path: string, read: (fd: number, size: number) => T): T {
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.nlink !== 1 || relative(path, realpathSync.native(path)))
+    fail('plugin_mcp_snapshot_unavailable');
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const actual = fstatSync(fd);
+    if (
+      !actual.isFile() ||
+      actual.nlink !== 1 ||
+      actual.dev !== stat.dev ||
+      actual.ino !== stat.ino ||
+      actual.size !== stat.size
+    )
+      fail('plugin_mcp_snapshot_unavailable');
+    const result = read(fd, stat.size);
+    const after = fstatSync(fd);
+    if (after.size !== stat.size || after.nlink !== 1) fail('plugin_mcp_snapshot_unavailable');
+    return result;
+  } finally {
+    closeSync(fd);
+  }
+}
+function verifiedBytes(path: string, maximum?: number) {
+  return verifiedFile(path, (fd, size) => {
+    if (maximum !== undefined && size > maximum) fail('plugin_mcp_snapshot_unavailable');
+    const buffer = Buffer.allocUnsafe(size);
+    let offset = 0;
+    visitFileRange(fd, 0, size, (chunk) => {
+      buffer.set(chunk, offset);
+      offset += chunk.length;
+    });
+    return buffer;
+  });
+}
+function verifiedDigest(path: string, onMatch?: (fd: number) => void, expected?: string) {
+  return verifiedFile(path, (fd, size) => {
+    const digest = createHash('sha256');
+    visitFileRange(fd, 0, size, (chunk) => digest.update(chunk));
+    const value = digest.digest('hex');
+    if (value === expected) onMatch?.(fd);
+    return value;
+  });
+}
 function validRecord(value: unknown, id: string): value is RecordEntry {
   if (!value || typeof value !== 'object') return false;
   const v = value as RecordEntry;
@@ -157,6 +224,11 @@ function validRecord(value: unknown, id: string): value is RecordEntry {
     typeof v.source === 'string' &&
     repositoryPattern.test(v.source) &&
     idFor(v.source) === id &&
+    (v.repositoryDirectory === undefined ||
+      (typeof v.repositoryDirectory === 'string' &&
+        /^[a-z\d_.-]{1,100}$/i.test(v.repositoryDirectory) &&
+        v.repositoryDirectory.toLowerCase() === repoName(v.source).toLowerCase() &&
+        !['.', '..', privateDirectory].includes(v.repositoryDirectory.toLowerCase()))) &&
     typeof v.revision === 'string' &&
     revisionPattern.test(v.revision) &&
     (v.ref == null || (typeof v.ref === 'string' && v.ref.length > 0 && v.ref.length <= 256)) &&
@@ -231,19 +303,37 @@ function project(entry: RecordEntry): AgentPluginInstallation {
 }
 
 /** Main is the writer; Service consumes records, never derives paths from user configuration. */
-export function createAgentPluginStore(profilePath: string) {
+export function createAgentPluginStore(profilePath: string, environment?: McpEnvironmentReader) {
   const root = join(profilePath, 'agent-plugins');
+  const privateRoot = () => directory(join(directory(root), privateDirectory));
   const marketPath = (id: string) => {
     if (!idPattern.test(id)) fail('plugin_id_invalid');
     return join(root, id);
   };
   const currentPath = (id: string) => join(marketPath(id), 'current.json');
   const versionsPath = (id: string) => join(marketPath(id), 'versions');
-  const pathFor = (entry: Pick<RecordEntry, 'id' | 'revision' | 'content'>) =>
-    join(versionsPath(entry.id), `${entry.revision}-${entry.content}`);
+  const statePath = (id: string) => {
+    if (!idPattern.test(id)) fail('plugin_id_invalid');
+    return join(root, privateDirectory, id);
+  };
+  const dataPath = (id: string) => {
+    const legacy = join(marketPath(id), 'data');
+    if (checkDirectory(marketPath(id)) && checkDirectory(legacy)) return legacy;
+    return join(statePath(id), 'data');
+  };
+  const pathFor = (
+    entry: Pick<RecordEntry, 'id' | 'revision' | 'content' | 'repositoryDirectory'>,
+  ) =>
+    entry.repositoryDirectory
+      ? join(root, entry.repositoryDirectory)
+      : join(versionsPath(entry.id), `${entry.revision}-${entry.content}`);
   const provenancePath = (
-    entry: Pick<RecordEntry, 'id' | 'source' | 'ref' | 'revision' | 'content'>,
+    entry: Pick<
+      RecordEntry,
+      'id' | 'source' | 'ref' | 'revision' | 'content' | 'repositoryDirectory'
+    >,
   ) => {
+    if (entry.repositoryDirectory) return join(pathFor(entry), repositoryMetadata, 'files.json');
     const key = sha256(
       JSON.stringify([
         entry.source,
@@ -258,7 +348,7 @@ export function createAgentPluginStore(profilePath: string) {
   const hasSnapshot = (entry: RecordEntry) => {
     const snapshot = pathFor(entry);
     const directories = [
-      versionsPath(entry.id),
+      ...(entry.repositoryDirectory ? [] : [versionsPath(entry.id)]),
       snapshot,
       ...(entry.skills.length
         ? [
@@ -277,17 +367,110 @@ export function createAgentPluginStore(profilePath: string) {
       return !!stat?.isFile() && stat.nlink === 1;
     });
   };
+  function provenanceFiles(entry: RecordEntry) {
+    const path = provenancePath(entry);
+    if (!checkDirectory(dirname(path))) fail('plugin_mcp_snapshot_unavailable');
+    const fact = JSON.parse(
+      verifiedBytes(path).toString('utf8'),
+    ) as Partial<SnapshotProvenance> | null;
+    if (
+      fact?.format !== 1 ||
+      (fact.packageFormat !== undefined && fact.packageFormat !== packageFormat) ||
+      fact.source !== entry.source ||
+      fact.revision !== entry.revision ||
+      fact.ref !== entry.ref ||
+      fact.content !== entry.content ||
+      !Array.isArray(fact.files) ||
+      sha256(JSON.stringify(fact.files)) !== entry.content
+    )
+      return fail('plugin_mcp_snapshot_unavailable');
+    return new Map(fact.files);
+  }
+  function installedStdio(entry: RecordEntry): AgentPluginMcp[] {
+    if (!entry.mcp.some(({ transport }) => transport === 'stdio')) return [];
+    try {
+      const files = provenanceFiles(entry);
+      const bytes = verifiedBytes(join(pathFor(entry), 'mcp.json'), 256 * 1024);
+      if (sha256(bytes) !== files.get('mcp.json')) fail('plugin_mcp_snapshot_unavailable');
+      const mcp = inspectAgentPluginMcp(new Map([['mcp.json', bytes]]));
+      return mcp.filter(
+        ({ stdio, name }) =>
+          stdio && entry.mcp.some((part) => part.transport === 'stdio' && part.name === name),
+      );
+    } catch {
+      return [];
+    }
+  }
+  function installed(entry: RecordEntry): AgentPluginInstallation {
+    const current = project(entry);
+    const stdio = new Map(installedStdio(entry).map((part) => [part.name, part]));
+    return {
+      ...current,
+      mcp: current.mcp.map(({ stdio: _unverified, ...part }) => stdio.get(part.name) ?? part),
+      diagnostics: current.diagnostics.filter(
+        ({ code, component }) =>
+          code !== 'plugin_mcp_transport_unsupported' || !component || !stdio.has(component),
+      ),
+    };
+  }
+  const sourceRevision = (entry: RecordEntry, workspaceId: string) =>
+    `${entry.revision}:${entry.content}:${activationFor(entry, workspaceId)}`;
+
+  function verifySnapshotForLaunch(entry: RecordEntry, command: string) {
+    const snapshot = pathFor(entry);
+    const files = provenanceFiles(entry);
+    const directories = new Map<string, Set<string>>([['', new Set()]]);
+    for (const [path, digest] of files) {
+      const parts = safePath(path);
+      for (let index = 0; index < parts.length; index++) {
+        const parent = parts.slice(0, index).join('/');
+        let children = directories.get(parent);
+        if (!children) {
+          children = new Set();
+          directories.set(parent, children);
+        }
+        children.add(parts[index]!);
+      }
+      const file = join(snapshot, ...parts);
+      if (!checkDirectory(dirname(file))) fail('plugin_mcp_snapshot_unavailable');
+      if (verifiedDigest(file) !== digest) fail('plugin_mcp_snapshot_unavailable');
+    }
+    for (const [path, children] of directories) {
+      const folder = join(snapshot, path);
+      if (!checkDirectory(folder)) fail('plugin_mcp_snapshot_unavailable');
+      const actual = readdirSync(folder).filter(
+        (name) => path || !entry.repositoryDirectory || name !== repositoryMetadata,
+      );
+      if (actual.length !== children.size || actual.some((name) => !children.has(name)))
+        fail('plugin_mcp_snapshot_unavailable');
+    }
+    // Archive files are written non-executable. Only the explicitly approved bundled launcher receives execute permission.
+    if (process.platform !== 'win32' && command.startsWith('./')) {
+      const path = withinPluginDirectory(snapshot, command);
+      const digest = files.get(relative(snapshot, path).split(sep).join('/'));
+      const actual = verifiedDigest(
+        path,
+        (fd) => {
+          if ((fstatSync(fd).mode & 0o100) === 0) fchmodSync(fd, 0o700);
+        },
+        digest,
+      );
+      if (!digest || actual !== digest) fail('plugin_mcp_snapshot_unavailable');
+    }
+  }
   const writeRoot = () => {
     if (!checkDirectory(profilePath)) fail('plugin_store_unavailable');
     directory(root);
   };
-  const read = (id: string): CurrentRecord => {
-    const file = currentPath(id);
+  function readCurrent(folder: string, id?: string): CurrentRecord {
     try {
-      for (const path of [root, marketPath(id)]) {
+      const packageFolder = join(root, folder);
+      const location = id ? packageFolder : join(packageFolder, repositoryMetadata);
+      for (const path of [root, packageFolder, location]) {
         if (!lstatSync(path, { throwIfNoEntry: false })) return { kind: 'absent' };
         if (!checkDirectory(path)) return { kind: 'damaged' };
       }
+      const file = join(location, 'current.json');
       const stat = lstatSync(file, { throwIfNoEntry: false });
       if (!stat) return { kind: 'absent' };
       if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 131072)
@@ -301,12 +484,39 @@ export function createAgentPluginStore(profilePath: string) {
         )
           return { kind: 'unsupported' };
       }
-      if (!validRecord(value, id) || !hasSnapshot(value)) return { kind: 'damaged' };
+      const recordId = id ?? (value as Partial<RecordEntry> | null)?.id;
+      if (
+        typeof recordId !== 'string' ||
+        !idPattern.test(recordId) ||
+        !validRecord(value, recordId) ||
+        value.repositoryDirectory !== (id ? undefined : folder) ||
+        (!id && repositoryClaim(folder) !== `${value.id}:${value.revision}:${value.content}`) ||
+        !hasSnapshot(value)
+      )
+        return { kind: 'damaged' };
       return { kind: 'ready', entry: value };
     } catch {
       return { kind: 'damaged' };
     }
-  };
+  }
+  function repositoryClaim(folder: string) {
+    const packageFolder = join(root, folder);
+    const metadata = join(packageFolder, repositoryMetadata);
+    if (![root, packageFolder, metadata].every(checkDirectory)) return;
+    try {
+      return verifiedBytes(join(metadata, 'owner'), 192).toString('utf8');
+    } catch {
+      return undefined;
+    }
+  }
+  function read(id: string): CurrentRecord {
+    if (!idPattern.test(id)) return fail('plugin_id_invalid');
+    if (checkDirectory(root)) {
+      const folder = readdirSync(root).find((name) => repositoryClaim(name)?.startsWith(`${id}:`));
+      if (folder) return readCurrent(folder);
+    }
+    return readCurrent(id, id);
+  }
   const readWritable = (id: string) => {
     const record = read(id);
     switch (record.kind) {
@@ -320,6 +530,17 @@ export function createAgentPluginStore(profilePath: string) {
         return fail('plugin_store_current_damaged');
     }
   };
+  function sourceRegistration(source: string): CurrentRecord {
+    const id = idFor(source);
+    const record = read(id);
+    if (record.kind !== 'absent' || !checkDirectory(root)) return record;
+    const name = readdirSync(root).find(
+      (value) => value.toLowerCase() === repoName(source).toLowerCase(),
+    );
+    if (!name) return record;
+    const repository = readCurrent(name);
+    return repository.kind === 'ready' ? record : repository;
+  }
   function records(writing = false): RecordEntry[] {
     let names: string[];
     try {
@@ -332,36 +553,112 @@ export function createAgentPluginStore(profilePath: string) {
       if (writing) fail('plugin_store_unavailable');
       return [];
     }
-    return names
-      .filter((name) => idPattern.test(name))
-      .sort()
-      .flatMap((id) => {
-        const record = read(id);
-        return record.kind === 'ready' ? [record.entry] : [];
-      });
+    const entries = new Map<string, RecordEntry>();
+    for (const name of names.sort()) {
+      if (name === privateDirectory) continue;
+      const current = readCurrent(name);
+      if (current.kind === 'ready') entries.set(current.entry.id, current.entry);
+      else if (idPattern.test(name) && !entries.has(name)) {
+        const legacy = readCurrent(name, name);
+        if (legacy.kind === 'ready') entries.set(name, legacy.entry);
+      }
+    }
+    return [...entries.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
+  function park(target: string, id: string) {
+    if (!checkDirectory(target)) fail('plugin_store_current_damaged');
+    const parked = join(privateRoot(), `retired-${id}-${randomUUID()}`);
+    try {
+      renameSync(target, parked);
+    } catch (error) {
+      if (
+        ['EACCES', 'EPERM', 'EBUSY', 'ENOTEMPTY'].includes(
+          (error as NodeJS.ErrnoException).code ?? '',
+        )
+      )
+        fail('plugin_files_in_use');
+      throw error;
+    }
+    return parked;
+  }
+
+  function parkedFolders(id: string) {
+    if (!idPattern.test(id)) fail('plugin_id_invalid');
+    const location = join(root, privateDirectory);
+    if (!checkDirectory(root) || !checkDirectory(location)) return [];
+    const prefix = `retired-${id}-`;
+    return readdirSync(location)
+      .filter(
+        (name) => name.startsWith(prefix) && activationPattern.test(name.slice(prefix.length)),
+      )
+      .map((name) => join(location, name));
+  }
+
+  function legacyFolders(id: string) {
+    if (!checkDirectory(marketPath(id))) return [];
+    return [versionsPath(id), join(marketPath(id), 'provenance')].filter((path) =>
+      lstatSync(path, { throwIfNoEntry: false }),
+    );
+  }
+
+  function removeFiles(id: string, additional: readonly string[] = []) {
+    let clean = true;
+    for (const path of additional) {
+      try {
+        park(path, id);
+      } catch {
+        clean = false;
+      }
+    }
+    for (const path of parkedFolders(id)) {
+      try {
+        if (!checkDirectory(path)) fail('plugin_store_unavailable');
+        rmSync(path, { recursive: true, maxRetries: 2, retryDelay: 100 });
+      } catch {
+        clean = false;
+      }
+    }
+    return clean;
+  }
+
   function publish(
     input: PackageBytes,
     workspaceId?: string,
     update?: { id: string; revision: string },
+    progress?: (completed: number, total: number) => void,
   ) {
     assertWorkspace(workspaceId);
     if (!repositoryPattern.test(input.source) || !revisionPattern.test(input.revision))
       fail('plugin_source_invalid');
     const id = idFor(input.source);
-    const previous = readWritable(id);
-    if (input.files.size > 4096) fail('plugin_store_limit');
-    let total = 0;
-    for (const bytes of input.files.values()) {
-      total += bytes.length;
-      if (bytes.length > 16 * 1024 * 1024 || total > 64 * 1024 * 1024) fail('plugin_store_limit');
-    }
+    const registration = sourceRegistration(input.source);
+    if (registration.kind === 'damaged') fail('plugin_store_current_damaged');
+    if (registration.kind === 'unsupported') fail('plugin_store_current_unsupported');
+    const previous = registration.kind === 'ready' ? registration.entry : undefined;
+    const folder = previous?.repositoryDirectory ?? repoName(input.source);
+    safePath(folder);
+    if (folder.toLowerCase() === privateDirectory) fail('plugin_repository_conflict');
+    if (
+      update &&
+      (!previous ||
+        id !== update.id ||
+        previous.revision !== update.revision ||
+        previous.ref !== input.ref)
+    )
+      fail('plugin_update_changed');
+    if (previous && !update && previous.revision !== input.revision)
+      fail('plugin_update_requires_confirmation');
+
     const inspected = inspectAgentPluginPackage(input.files);
     writeRoot();
-    const prepared = [...input.files].sort(([a], [b]) => (a < b ? -1 : a === b ? 0 : 1));
+    const target = join(root, folder);
+    const occupied = readdirSync(root).some((name) => name.toLowerCase() === folder.toLowerCase());
+    if (occupied && !previous?.repositoryDirectory) fail('plugin_repository_conflict');
+    const prepared = [...input.files.keys()].sort();
     const folded = new Map<string, string>();
-    for (const [path] of prepared) {
+    for (const path of prepared) {
       const parts = safePath(path);
+      if (parts[0]!.toLowerCase() === repositoryMetadata) fail('plugin_package_path_invalid');
       for (let i = 1; i <= parts.length; i++) {
         const prefix = parts.slice(0, i).join('/');
         const key = prefix.toLowerCase().normalize('NFC');
@@ -369,125 +666,104 @@ export function createAgentPluginStore(profilePath: string) {
         folded.set(key, prefix);
       }
     }
-    // The commit is displayed and the content digest binds the exact staged bytes.
-    const fileDigests: SnapshotProvenance['files'] = prepared.map(([path, bytes]) => [
-      path,
-      sha256(bytes),
-    ]);
-    const content = sha256(JSON.stringify(fileDigests));
-    if (update) {
-      if (
-        !previous ||
-        id !== update.id ||
-        previous.revision !== update.revision ||
-        previous.ref !== input.ref
-      )
-        fail('plugin_update_changed');
-    }
     if (previous?.revision === input.revision) {
-      if (previous.content !== content) fail('plugin_inspection_changed');
-      // Duplicate installation does not rotate the existing installation identity.
-      return project(previous);
+      const files = prepared.map((path) => [path, digestPluginFile(input.files, path)]);
+      if (previous.content !== sha256(JSON.stringify(files))) fail('plugin_inspection_changed');
+      return installed(previous);
     }
-    if (previous && !update) fail('plugin_update_requires_confirmation');
     const existing = records(true);
     if (!previous && existing.length >= 96) fail('plugin_store_limit');
-    const entry: RecordEntry = {
-      ...inspected,
-      format: 1,
-      packageFormat,
-      id,
-      source: input.source,
-      revision: input.revision,
-      ...(input.ref !== undefined ? { ref: input.ref } : {}),
-      content,
-      skillDigests: Object.fromEntries(
-        inspected.skills.map((skill) => [skill.name, sha256(input.files.get(skill.path)!)]),
-      ),
-      // Update or reinstall never carries an older installation's MCP grant.
-      activation: randomUUID(),
-    };
-    if (
-      Buffer.byteLength(JSON.stringify(entry)) > 131072 ||
-      existing.reduce(
-        (sum, other) => sum + (other.id === id ? 0 : projectionBytes(other)),
-        projectionBytes(entry),
-      ) > projectionLimit
-    )
-      fail('plugin_store_limit');
-    const market = directory(marketPath(id));
-    const parent = directory(versionsPath(id));
-    const target = pathFor(entry);
-    const stage = directory(join(parent, `.stage-${randomUUID()}`));
+    removeFiles(id, previous ? [] : legacyFolders(id));
+    const stage = directory(join(privateRoot(), `.install-${randomUUID()}`));
+    const files: SnapshotProvenance['files'] = [];
+    let lastReport = 0;
     try {
-      for (const [path, bytes] of prepared) {
+      progress?.(0, prepared.length);
+      for (const path of prepared) {
         const parts = safePath(path);
         let base = stage;
         for (const part of parts.slice(0, -1)) base = directory(join(base, part));
-        put(join(base, parts.at(-1)!), bytes);
-      }
-      // A still-referenced snapshot is not replaced. Validate the exact cached
-      // bytes before reuse and never resolve a ref after confirmation.
-      if (lstatSync(target, { throwIfNoEntry: false })) {
-        if (!checkDirectory(target)) fail('plugin_store_unavailable');
-        for (const [path, bytes] of prepared) {
-          const parts = safePath(path);
-          let base = target;
-          for (const part of parts.slice(0, -1)) {
-            base = join(base, part);
-            if (!checkDirectory(base)) fail('plugin_store_unavailable');
-          }
-          const file = join(base, parts.at(-1)!);
-          const stat = lstatSync(file);
-          if (
-            !stat.isFile() ||
-            stat.nlink !== 1 ||
-            stat.size !== bytes.length ||
-            sha256(readFileSync(file)) !== sha256(bytes)
-          )
-            fail('plugin_store_unavailable');
+        const fd = openSync(join(base, parts.at(-1)!), 'wx', 0o600);
+        try {
+          files.push([path, digestPluginFile(input.files, path, fd)]);
+          fsyncSync(fd);
+        } finally {
+          closeSync(fd);
         }
-      } else {
-        fsyncDirectory(stage);
-        renameSync(stage, target);
-        fsyncDirectory(parent);
+        const now = Date.now();
+        if (now - lastReport >= 200 || files.length === prepared.length) {
+          progress?.(files.length, prepared.length);
+          lastReport = now;
+        }
       }
-      const sourceFact: SnapshotProvenance = {
+      const content = sha256(JSON.stringify(files));
+      const digests = new Map(files);
+      const entry: RecordEntry = {
+        ...inspected,
+        mcp: inspected.mcp.map(({ stdio: _configuration, ...part }) => part),
+        format: 1,
+        packageFormat,
+        id,
+        source: input.source,
+        revision: input.revision,
+        ...(input.ref !== undefined ? { ref: input.ref } : {}),
+        repositoryDirectory: folder,
+        content,
+        skillDigests: Object.fromEntries(
+          inspected.skills.map((skill) => [skill.name, digests.get(skill.path)!]),
+        ),
+        activation: randomUUID(),
+      };
+      if (
+        Buffer.byteLength(JSON.stringify(entry)) > 131072 ||
+        existing.reduce(
+          (sum, other) => sum + (other.id === id ? 0 : projectionBytes(other)),
+          projectionBytes(entry),
+        ) > projectionLimit
+      )
+        fail('plugin_store_limit');
+
+      const metadata = directory(join(stage, repositoryMetadata));
+      const provenance: SnapshotProvenance = {
         format: 1,
         packageFormat,
         source: input.source,
         ...(input.ref !== undefined ? { ref: input.ref } : {}),
         revision: input.revision,
         content,
-        files: fileDigests,
+        files,
       };
-      // Keep provenance outside the package tree: no archive entry can replace it.
-      // Distinct explicit selectors for identical bytes can coexist after reinstall.
-      const sourcePath = provenancePath(entry);
-      directory(join(market, 'provenance'));
-      const existingFact = lstatSync(sourcePath, { throwIfNoEntry: false });
-      if (!existingFact) storeJSON(sourcePath, sourceFact);
-      else {
-        const expected = JSON.stringify(sourceFact);
-        const { packageFormat: _format, ...legacyFact } = sourceFact;
-        const legacy = JSON.stringify(legacyFact);
-        if (
-          !existingFact.isFile() ||
-          existingFact.nlink !== 1 ||
-          (existingFact.size !== Buffer.byteLength(expected) &&
-            existingFact.size !== Buffer.byteLength(legacy))
-        )
-          fail('plugin_store_unavailable');
-        const actual = readFileSync(sourcePath, 'utf8');
-        if (actual !== expected && actual !== legacy) fail('plugin_store_unavailable');
+      storeJSON(join(metadata, 'files.json'), provenance);
+      storeJSON(join(metadata, 'current.json'), entry);
+      put(join(metadata, 'owner'), `${entry.id}:${entry.revision}:${entry.content}`);
+      fsyncDirectory(metadata);
+      fsyncDirectory(stage);
+      const parked = previous?.repositoryDirectory ? park(target, id) : undefined;
+      try {
+        renameSync(stage, target);
+      } catch (error) {
+        if (parked) renameSync(parked, target);
+        throw error;
       }
-      storeJSON(currentPath(id), entry);
+      fsyncDirectory(root);
+      if (previous && !previous.repositoryDirectory) {
+        // The new directory and its record are already committed together.
+        // If withdrawing the legacy record fails, prefer the new record on reads.
+        try {
+          unlinkSync(currentPath(id));
+          fsyncDirectory(marketPath(id));
+        } catch {
+          // Legacy originals remain readable until their user explicitly removes this plugin.
+        }
+      }
+      if (parked) removeFiles(id);
+      return installed(entry);
     } finally {
-      if (lstatSync(stage, { throwIfNoEntry: false })) rmSync(stage, { recursive: true });
+      if (checkDirectory(stage)) rmSync(stage, { recursive: true });
     }
-    return project(entry);
   }
-  const checksPath = (pluginId: string) => join(marketPath(pluginId), 'connection-checks');
+
+  const checksPath = (pluginId: string) => join(statePath(pluginId), 'connection-checks');
   const checkPath = (pluginId: string, slot: string) => {
     if (!digestPattern.test(slot)) fail('plugin_connection_check_invalid');
     return join(checksPath(pluginId), `${slot}.json`);
@@ -499,9 +775,22 @@ export function createAgentPluginStore(profilePath: string) {
       binding: string,
     ): PluginConnectionCheck | undefined {
       try {
-        if (![root, marketPath(pluginId), checksPath(pluginId)].every(checkDirectory)) return;
-        const path = checkPath(pluginId, slot);
-        const stat = lstatSync(path, { throwIfNoEntry: false });
+        let path = checkPath(pluginId, slot);
+        const ancestors = [
+          root,
+          join(root, privateDirectory),
+          statePath(pluginId),
+          checksPath(pluginId),
+        ];
+        let stat = ancestors.every(checkDirectory)
+          ? lstatSync(path, { throwIfNoEntry: false })
+          : undefined;
+        // A legacy connection observation is still scoped to its original installation binding.
+        const legacy = join(marketPath(pluginId), 'connection-checks');
+        if (!stat && [root, marketPath(pluginId), legacy].every(checkDirectory)) {
+          path = join(legacy, `${slot}.json`);
+          stat = lstatSync(path, { throwIfNoEntry: false });
+        }
         if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 256) return;
         const entry = JSON.parse(readFileSync(path, 'utf8'));
         if (entry?.binding !== binding) return;
@@ -524,25 +813,68 @@ export function createAgentPluginStore(profilePath: string) {
     ) {
       if (read(pluginId).kind !== 'ready' || !digestPattern.test(binding)) return;
       const file = checkPath(pluginId, slot);
+      privateRoot();
+      directory(statePath(pluginId));
       directory(checksPath(pluginId));
       storeJSON(file, { binding, status });
     },
     list(workspaceId?: string) {
       assertWorkspace(workspaceId);
-      return records().map((entry) => project(entry));
+      return records().map(installed);
     },
-    install(input: PackageBytes, workspaceId?: string) {
-      return publish(input, workspaceId);
+    registration(source: string, workspaceId?: string) {
+      assertWorkspace(workspaceId);
+      if (!repositoryPattern.test(source)) fail('plugin_source_invalid');
+      const record = sourceRegistration(source);
+      return record.kind === 'ready'
+        ? { state: 'installed' as const, plugin: installed(record.entry) }
+        : { state: record.kind };
     },
-    update(input: PackageBytes, pluginId: string, previousRevision: string, workspaceId?: string) {
-      return publish(input, workspaceId, { id: pluginId, revision: previousRevision });
+    install(
+      input: PackageBytes,
+      workspaceId?: string,
+      progress?: (completed: number, total: number) => void,
+    ) {
+      return publish(input, workspaceId, undefined, progress);
+    },
+    update(
+      input: PackageBytes,
+      pluginId: string,
+      previousRevision: string,
+      workspaceId?: string,
+      progress?: (completed: number, total: number) => void,
+    ) {
+      return publish(input, workspaceId, { id: pluginId, revision: previousRevision }, progress);
     },
     remove(pluginId: string) {
-      if (!readWritable(pluginId)) fail('plugin_not_installed');
-      unlinkSync(currentPath(pluginId));
-      fsyncDirectory(marketPath(pluginId));
-      // Do not delete a snapshot a live Run can still be reading. It is not a
-      // registration after removing the record and cannot be found by a new Run.
+      const entry = readWritable(pluginId);
+      if (!entry) {
+        const legacy = legacyFolders(pluginId);
+        if (!legacy.length && !parkedFolders(pluginId).length) fail('plugin_not_installed');
+        if (!removeFiles(pluginId, legacy)) fail('plugin_removed_files_pending');
+        return;
+      }
+      if (
+        entry.repositoryDirectory &&
+        checkDirectory(marketPath(pluginId)) &&
+        lstatSync(currentPath(pluginId), { throwIfNoEntry: false })
+      ) {
+        // An interrupted legacy update must not make the old registration reappear.
+        unlinkSync(currentPath(pluginId));
+        fsyncDirectory(marketPath(pluginId));
+      }
+      const target = entry.repositoryDirectory ? pathFor(entry) : versionsPath(pluginId);
+      const parked = park(target, pluginId);
+      if (!entry.repositoryDirectory) {
+        try {
+          unlinkSync(currentPath(pluginId));
+        } catch (error) {
+          renameSync(parked, target);
+          throw error;
+        }
+      }
+      fsyncDirectory(dirname(target));
+      if (!removeFiles(pluginId, legacyFolders(pluginId))) fail('plugin_removed_files_pending');
     },
     skills(workspaceId: string): InstalledUserSkill[] {
       assertWorkspace(workspaceId);
@@ -565,7 +897,7 @@ export function createAgentPluginStore(profilePath: string) {
         }),
       );
     },
-    /** Only original persisted Runtime selections may use records no longer enabled. */
+    /** Resolve exact original bytes from the current repository or a legacy snapshot. */
     recoverSkills(sealed: readonly SealedPluginSkill[]): InstalledUserSkill[] {
       const unavailable = (): never => {
         throw new PluginSkillSnapshotUnavailable();
@@ -590,8 +922,15 @@ export function createAgentPluginStore(profilePath: string) {
           managedPluginSkillId(plugin, name) !== record.id
         )
           unavailable();
-        const install = join(versionsPath(plugin!), object!);
-        const skillRoot = join(install, 'skills');
+        const current = portable ? read(plugin!) : undefined;
+        const install =
+          current?.kind === 'ready' &&
+          current.entry.repositoryDirectory &&
+          object === `${current.entry.revision}-${current.entry.content}`
+            ? pathFor(current.entry)
+            : undefined;
+        const pack = install ?? join(versionsPath(plugin!), object!);
+        const skillRoot = join(pack, 'skills');
         const path = join(skillRoot, name!);
         try {
           const document = join(path, 'SKILL.md');
@@ -600,9 +939,9 @@ export function createAgentPluginStore(profilePath: string) {
           if (
             (!portable && relative(record.path, path) !== '') ||
             !checkDirectory(root) ||
-            !checkDirectory(marketPath(plugin!)) ||
-            !checkDirectory(versionsPath(plugin!)) ||
-            !checkDirectory(install) ||
+            (!install &&
+              (!checkDirectory(marketPath(plugin!)) || !checkDirectory(versionsPath(plugin!)))) ||
+            !checkDirectory(pack) ||
             !checkDirectory(skillRoot) ||
             !checkDirectory(path)
           )
@@ -627,22 +966,55 @@ export function createAgentPluginStore(profilePath: string) {
         };
       });
     },
-    mcpSources(workspaceId: string) {
+    prepareStdio(workspaceId: string, binding: ManagedPluginMcpApprovalProof, serverId: string) {
       assertWorkspace(workspaceId);
-      return records().flatMap((entry) =>
-        entry.mcp.flatMap((mcp) =>
-          mcp.transport === 'streamable-http' && mcp.endpoint
-            ? [
-                {
-                  pluginId: entry.id,
-                  revision: `${entry.revision}:${entry.content}:${activationFor(entry, workspaceId)}`,
-                  name: mcp.name,
-                  url: mcp.endpoint,
-                },
-              ]
-            : [],
-        ),
+      const record = read(binding.pluginId);
+      if (record.kind !== 'ready' || sourceRevision(record.entry, workspaceId) !== binding.revision)
+        return fail('plugin_mcp_source_unavailable');
+      const entry = record.entry;
+      const component = installedStdio(entry).find(
+        ({ name }) => managedPluginMcpServerId(entry.id, name) === serverId,
       );
+      if (!component?.stdio) return fail('plugin_mcp_source_unavailable');
+      const root = pathFor(entry);
+      const data = dataPath(entry.id);
+      const transport = pluginStdioEntry(component.stdio, root, data, environment);
+      verifySnapshotForLaunch(entry, component.stdio.command);
+      if (dirname(data) === statePath(entry.id)) {
+        privateRoot();
+        directory(statePath(entry.id));
+      }
+      directory(data);
+      if (!transport.cwd || !checkDirectory(transport.cwd)) fail('plugin_mcp_path_invalid');
+    },
+    mcpSources(workspaceId: string): ManagedPluginMcpSource[] {
+      assertWorkspace(workspaceId);
+      return records().flatMap((entry) => {
+        const identity = { pluginId: entry.id, revision: sourceRevision(entry, workspaceId) };
+        return installed(entry).mcp.flatMap<ManagedPluginMcpSource>((mcp) => {
+          const source = { ...identity, name: mcp.name };
+          if (mcp.transport === 'streamable-http' && mcp.endpoint)
+            return [{ ...source, url: mcp.endpoint }];
+          if (mcp.transport === 'stdio' && mcp.stdio) {
+            try {
+              return [
+                {
+                  ...source,
+                  stdio: pluginStdioEntry(
+                    mcp.stdio,
+                    pathFor(entry),
+                    dataPath(entry.id),
+                    environment,
+                  ),
+                },
+              ];
+            } catch {
+              // A missing launcher only disables this component, not the rest of the package.
+            }
+          }
+          return [];
+        });
+      });
     },
   };
 }

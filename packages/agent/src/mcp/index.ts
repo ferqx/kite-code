@@ -101,6 +101,12 @@ export class McpHttpAuthRejection extends McpAdapterError {
     this.rejection = Object.freeze({ ...rejection });
   }
 }
+/** Host evidence that this credential failure occurred before the HTTP request was sent. */
+export class McpCredentialUnavailableBeforeRequest extends McpAdapterError {
+  constructor() {
+    super('mcp_http_credential_unavailable');
+  }
+}
 function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
@@ -842,6 +848,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             getToolsMetadata: () => metadata,
             async execute(options: { signal: AbortSignal }): Promise<ToolResult> {
               let attempted = false;
+              let receivedPage = false;
               try {
                 const tools = await catalogue(async (cursor) => {
                   const page = await request(() => {
@@ -853,6 +860,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                       { timeout, signal: options.signal },
                     );
                   });
+                  receivedPage = true;
                   return { values: page.tools, nextCursor: page.nextCursor };
                 });
                 fresh(options.signal);
@@ -900,19 +908,22 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 return refreshed();
               } catch (error) {
                 if (isWorkerCleanupFailure(error)) throw error;
+                const unconfirmed =
+                  attempted &&
+                  (receivedPage || !(error instanceof McpCredentialUnavailableBeforeRequest));
                 return {
-                  outcome: attempted
+                  outcome: unconfirmed
                     ? 'outcome_unknown'
                     : options.signal.aborted
                       ? 'cancelled'
                       : 'failed',
-                  content: attempted
+                  content: unconfirmed
                     ? mcpUnconfirmedContent('mcp_refresh_unconfirmed')
                     : error instanceof McpAdapterError
                       ? error.code
                       : 'mcp_connection_unavailable',
                   details: {
-                    ...(attempted ? { code: 'mcp_refresh_unconfirmed' } : {}),
+                    ...(unconfirmed ? { code: 'mcp_refresh_unconfirmed' } : {}),
                     adapterAttempted: attempted,
                     remoteStopConfirmed: false,
                   },

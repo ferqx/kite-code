@@ -216,6 +216,9 @@ export interface McpSourceConfigurationOptions {
   programmaticServerIds?: readonly string[];
   /** Only enabled exact installed package entries for this real Workspace. */
   pluginMcpSources?: (workspaceId: string) => readonly ManagedPluginMcpSource[];
+  preparePluginStdio?: ReturnType<
+    typeof import('./agent-plugin-store').createAgentPluginStore
+  >['prepareStdio'];
   pluginConnectionChecks?: Pick<
     ReturnType<typeof import('./agent-plugin-store').createAgentPluginStore>,
     'readConnectionCheck' | 'recordConnectionCheck'
@@ -2074,7 +2077,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
           {
             id: input.serverId,
             configuration: { ...transport, args: [...transport.args], env: { ...transport.env } },
-            ...(entry.server.source.kind === 'user'
+            ...(entry.server.source.kind === 'user' || entry.managedPlugin
               ? { environment: mcpStdioEnvironment(entry.transport!, options.environment) }
               : {}),
           },
@@ -2226,6 +2229,26 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       captureDigest,
       snapshotDigest,
       transportPort: port,
+      ...(transport.type === 'stdio' && entry.managedPlugin
+        ? {
+            async prepareOpening(
+              ...[binding, context]: Parameters<McpLifecycleTransportPort['open']>
+            ) {
+              await admit(binding, context);
+              try {
+                if (!options.preparePluginStdio) throw Error('plugin_mcp_source_unavailable');
+                options.preparePluginStdio(
+                  source.workspace.id,
+                  entry.managedPlugin!,
+                  input.serverId,
+                );
+              } catch {
+                throw new McpAdapterError('plugin_mcp_stdio_preparation_failed');
+              }
+              fresh({ signal: context.signal });
+            },
+          }
+        : {}),
       ...(observeOpening ? { observeOpening } : {}),
       assertFresh: fresh,
       ...(!replacement &&

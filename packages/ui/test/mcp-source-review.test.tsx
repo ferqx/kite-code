@@ -292,6 +292,11 @@ test('managed source decisions wait for exact proof and keep concise localized c
     await act(async () => allowed.click());
     expect(answers).toEqual([{ kind: 'question', answers: { decision: 'approved' } }]);
 
+    const local = { ...q, server: { ...(q.server as object), transport: 'stdio' } };
+    await render({ ...managed, id: 'local-question', request: local } as Interaction);
+    await waitFor(() => allowButton()?.disabled === false);
+    expect(host.textContent).toContain('启动此插件声明的本地进程');
+
     for (const changed of [
       { ...q, managedPlugin: { pluginId, revision, extra: true } },
       { ...q, managedPlugin: undefined },

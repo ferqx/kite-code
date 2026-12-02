@@ -219,7 +219,7 @@ Agent Browser 沿原 Tool／browser.session Job／Query／Action 保持所属Ses
 
 Native 结构化 Browser 的进程槽归实际页面 Job，模型操作沿活动 Run 保管观察与元素身份。固定地址观察批次经原 Tool Host 依序派发，具备导航能力，使用原导航约束且只恢复已封存的工具目录。准确任务页的网址和导航代次用于核对快照及截图，并作为下一项导航的内部输入，由 Main 在实际派发前核对。相同租约内经配对确认未派发的页面变化可以结束批次，原子操作回执仍照常记录。任务终态沿 `browser.session` Job 释放控制。macOS Desktop 的导航和观察代码批次另以 `browser.code_session` Job 保管代码 worker 和它的进程槽。两种批次共用准确页面准入、租约和原操作回执，代码允许派发的方法由宿主校验。
 
-MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/Action，绑定准确原 connection Job/key/configDigest/generation，read/get 再核成功目录 Execution 与 descriptor digest。刷新不冷连接、不变更原 connection 记录；新 schema 在下一安全 Step 生效。runless 调用从真实 Session/Workspace 核当前 selected-server 后才委托外部权限，宽权限不能跳过来源范围。独立 `builtin.mcp.management` 的 `mcp.servers` Query 与 `mcp.server.select` Action 只管理 trusted programmatic registry 的选择；真实六字段 read-set/Workspace identity 与 HostMutation 保原未知回执。默认原始来源、项目批准与认证绑定按[来源提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)继续实施，OAuth原认证合同归[认证边界](mcp-authentication.md)，Native完整设置由[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)维护；完整浏览器/vault和平台资格仍按实际验收核对。
+MCP 的 resources/prompts、live-only `mcp.catalogue.refresh` 均是普通 Tool/Action，绑定准确原 connection Job/key/configDigest/generation，read/get 再核成功目录 Execution 与 descriptor digest。刷新不冷连接、不变更原 connection 记录；新 schema 在下一安全 Step 生效。HTTP 凭据在首个目录请求发送前被拒绝时，可按传输提供的未发送证明结算为明确失败。已经派发的请求和独立 Tool 调用仍遵循原有结果边界。runless 调用从真实 Session/Workspace 核当前 selected-server 后才委托外部权限，宽权限不能跳过来源范围。独立 `builtin.mcp.management` 的 `mcp.servers` Query 与 `mcp.server.select` Action 只管理 trusted programmatic registry 的选择；真实六字段 read-set/Workspace identity 与 HostMutation 保原未知回执。默认原始来源、项目批准与认证绑定按[来源提案](../../.agents/notes/proposed/architecture/2026-10-03-scoped-default-mcp-sources.md)继续实施，OAuth原认证合同归[认证边界](mcp-authentication.md)，Native完整设置由[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)维护；完整浏览器/vault和平台资格仍按实际验收核对。
 
 公开 HTTP DTO 的来源为[Service schema](../../apps/service/src/http/schema/index.ts)，生成到 Client 目录与 OpenAPI；领域/SQL记录通过明确投影连接，不能直接成为 renderer 契约。 桌面「最近浏览」可从输出列表显式请求已核实路径的分组键和原 Artifact SHA-256；预览仍沿原 Store、Session 和准确交付记录定位。正式客户端切换完成前，HTTP/Client 的交付只覆盖证据记录的切片。新的连接必须核对启动前选择的目标与必需接口，Store 写身份仍在各自事务内核对。
 
@@ -602,3 +602,13 @@ Native首次页面授权候选在原browser.open Tool内先取得既有持久Que
 ## Agent Plugins 的来源边界
 
 插件导入是桌面 Host 配置动作，不是 Kernel、Model Tool 或新的执行通道。Agent Plugins 1.0 是当前的导入约定，受管本地记录独立版本化；后续包格式需要自己的验证入口，不改变现有授权边界。原 Run 的新封存引用绑定受管市场的确切内容与技能相对位置，搬迁原包不产生新的执行或授权。只有通过本地 1.0 规则核实且已正式安装的快照能参与当前工作的 Skill 选择；来源不会通过插件目录即获得工作区、文件、Shell、网络或凭据权限。插件 MCP 只能沿原准确工作区来源、连接与 Tool 审批处理，当前工作区停用或卸载会阻止原绑定进入新的连接和工具派发。显式版本更新保留工作区启用状态，但不继承原版本的 MCP 来源授权，也不触发连接或登录。用户独立配置、原回执的历史读操作与包状态隔离。实现与验证范围见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
+
+本机 Git 不可用或拉取失败时，桌面宿主可使用 GitHub 归档取得仓库内容。指定提交在两条路径中均须核对，取得文件后仍执行同一包校验和发布流程。
+
+包内 STDIO 使用既有本地 MCP 生命周期。导入和来源确认只保存配置与决定，已准入的连接 Job 复核安装快照后才交给 guardian。启动时提供原包根及独立的数据目录，继续沿准确工作区来源和独立工具权限处理派发。
+
+桌面内置插件的登记意图只携带预设 ID。Main 选择随包清单中的固定公开仓库与提交，在用户 Profile 的临时目录使用受限 Git 进程拉取。Git 缺失时通过匿名下载获取仓库归档。两条路径都只产生待验证文件，复用同一安装记录和发布顺序。已注册版本的授权继续由来源决定和连接 Job 管理。发现页的主动安装使用固定目录配置，独立 MCP 复用 Profile 配置和连接操作，插件远程 MCP 只在原会话中处理已准入来源。登录使用原认证端口。
+
+注册进度是原桌面操作的展示事实，按代次、Store、工作区和操作 ID 投影。已安装结果来自原仓库当前记录。核对操作只读，回执缺失或记录无法读取时不能作为再次写入的依据。
+
+桌面 Main 核对插件操作的选择范围，插件 Worker 读取归档、发布同名仓库目录或清理已移除的文件。发出写入后，Main 在关闭时等待原操作结算。卸载允许与会话执行并行，新查找按当前注册生效，执行中的原绑定仍走原权限和结果核验。文件占用时根据当前注册是否撤下反馈删除结果。历史封存技能只能读取仍存在的准确版本。[存储与恢复](../../apps/service/README.md#市场本地目录)

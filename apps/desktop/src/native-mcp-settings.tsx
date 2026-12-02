@@ -11,7 +11,12 @@ import type {
 } from './mcp-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
-import { emptyMcpDraft, mcpDraftEntry, NativeMcpAddFields } from './native-mcp-add-form';
+import {
+  emptyMcpDraft,
+  type McpAddDraft,
+  mcpDraftEntry,
+  NativeMcpAddFields,
+} from './native-mcp-add-form';
 import { McpSourceMenu, McpToolCatalogue } from './native-mcp-components';
 import {
   mcpSettingsError as errorMessage,
@@ -31,6 +36,15 @@ import { NativeSettingsListRow } from './native-settings-list-row';
 import type { NativeInstalledPlugin } from './plugin-bridge';
 
 type Source = UserMcpSettingsView['sources'][number];
+type AddDefaults = {
+  readonly preset?: NativeMcpMarketPreset;
+  readonly featureId?: NativeMcpMarketId;
+};
+
+function initialMcpDraft({ preset }: AddDefaults): McpAddDraft {
+  return { ...emptyMcpDraft(), ...preset };
+}
+
 const pending = (value: NativeUserMcpSubmission) =>
   ['submitting', 'pending', 'outcome_unknown'].includes(value.phase);
 const errorCode = (error: unknown) =>
@@ -113,11 +127,7 @@ export function NativeMcpSettings({
   editorControl?: RefObject<NativeSettingsEditorControl | null>;
   onRequestEditorClose?: () => void;
   embedded?: boolean;
-  addFrom?: {
-    readonly trigger: HTMLElement;
-    readonly preset?: NativeMcpMarketPreset;
-    readonly featureId?: NativeMcpMarketId;
-  };
+  addFrom?: AddDefaults & { readonly trigger: HTMLElement };
   initialSourceId?: string;
   catalogueHidden?: boolean;
   grouped?: boolean;
@@ -140,12 +150,7 @@ export function NativeMcpSettings({
     [busy, setBusy] = useState(false);
   const [observationValid, setObservationValid] = useState(false);
   const [panel, setPanel] = useState<
-    | {
-        kind: 'add';
-        preset?: NativeMcpMarketPreset;
-        featureId?: NativeMcpMarketId;
-        registered?: true;
-      }
+    | (AddDefaults & { kind: 'add'; registered?: true })
     | { kind: 'source'; id: string }
     | { kind: 'market'; pluginId: string; name: string }
   >();
@@ -154,8 +159,7 @@ export function NativeMcpSettings({
   const featuredId = panel?.kind === 'add' ? panel.featureId : undefined;
   const featuredRegistered = panel?.kind === 'add' && panel.registered === true;
   const featuredPick = nativeMcpMarketPicks.find((pick) => pick.id === featuredId);
-  const trialPrompt =
-    featuredPick && 'trialPrompt' in featuredPick ? featuredPick.trialPrompt : undefined;
+  const trialPrompt = featuredPick?.trialPrompt;
   const trialSource =
     observationValid &&
     facts?.sources.some(
@@ -340,10 +344,19 @@ export function NativeMcpSettings({
   }
   function hasUnsavedChanges() {
     if (panel?.kind === 'add') {
-      const base = { ...emptyMcpDraft(), ...panel.preset };
-      return Object.entries(draft).some(([key, value]) =>
-        Array.isArray(value) ? value.length > 0 : value !== base[key as keyof typeof base],
-      );
+      const base = initialMcpDraft(panel);
+      return (Object.keys(draft) as (keyof McpAddDraft)[]).some((key) => {
+        const value = draft[key];
+        const original = base[key];
+        if (typeof value === 'string' || typeof original === 'string') return value !== original;
+        return (
+          value.length !== original.length ||
+          value.some(
+            (row, index) =>
+              row.key !== original[index]?.key || row.value !== original[index]?.value,
+          )
+        );
+      });
     }
     return panel?.kind === 'source' && editingExpiry && expiry !== '';
   }
@@ -388,7 +401,7 @@ export function NativeMcpSettings({
     setExpiry('');
     setPanel(next);
     if (next.kind === 'add') {
-      setDraft({ ...emptyMcpDraft(), ...next.preset });
+      setDraft(initialMcpDraft(next));
     }
   }
   const consumedSource = useRef<string | undefined>(undefined);
@@ -415,21 +428,19 @@ export function NativeMcpSettings({
   }, [initialSourceId, observationValid, panelHost, reading]);
   const observedAddFrom = useRef<typeof addFrom>(undefined);
   const presentEmbeddedAdd = useEffectEvent((request: NonNullable<typeof addFrom>) => {
-    const { preset } = request;
+    const { featureId, preset } = request;
     const existing =
-      preset &&
-      observationValid &&
-      facts?.sources.filter(
-        (row) => row.configured && row.transport === 'http' && row.address === preset.url,
-      );
+      preset && observationValid
+        ? facts?.sources.filter(
+            (row) => row.configured && row.transport === 'http' && row.address === preset.url,
+          )
+        : undefined;
     if (existing && existing.length > 1) {
       feedback.report('market-source-ambiguous', '此 MCP 有多条配置，请从列表选择。');
       return;
     }
     openPanel(
-      existing && existing[0]
-        ? { kind: 'source', id: existing[0].id }
-        : { kind: 'add', preset, featureId: request.featureId },
+      existing?.[0] ? { kind: 'source', id: existing[0].id } : { kind: 'add', preset, featureId },
       request.trigger,
     );
   });
@@ -657,6 +668,17 @@ export function NativeMcpSettings({
         setBusy(false);
       }
     }
+  }
+  function editDraft(next: McpAddDraft) {
+    const nextAddress = next.transport === 'http' ? next.url : next.command;
+    if (
+      (fieldError === 'name' && draft.name !== next.name) ||
+      (fieldError === 'address' && (transport !== next.transport || address !== nextAddress))
+    ) {
+      setFieldError(undefined);
+      setError('');
+    }
+    setDraft(next);
   }
   function addSource() {
     if (featuredId && origin.current) {
@@ -1056,7 +1078,7 @@ export function NativeMcpSettings({
                       ) : (
                         <NativeMcpAddFields
                           draft={draft}
-                          onChange={setDraft}
+                          onChange={editDraft}
                           disabled={busy || pendingOperation}
                           nameField={nameField}
                           addressField={addressField}

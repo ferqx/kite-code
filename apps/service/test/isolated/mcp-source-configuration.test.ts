@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -129,10 +129,10 @@ async function fixture(
   dns = false,
   stdio = false,
   safePolicy = false,
-  managedPlugin = false,
+  managedPlugin: boolean | 'stdio' = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-scoped-mcp-source-')));
-  const stdioAssets = stdio ? prepareStdio(root) : undefined;
+  const stdioAssets = stdio || managedPlugin === 'stdio' ? prepareStdio(root) : undefined;
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
@@ -160,7 +160,7 @@ async function fixture(
     },
   });
   const credential = await vault.put(validBearer);
-  const pluginTls = managedPlugin ? managedPluginCertificate(root) : undefined;
+  const pluginTls = managedPlugin === true ? managedPluginCertificate(root) : undefined;
   const network = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -214,7 +214,63 @@ async function fixture(
     },
   });
   const pluginEndpoint = `https://owned.fixture.invalid:${network.port}/mcp`;
-  const ledger = join(root, 'stdio-wire.jsonl');
+  const packagedStdio =
+    managedPlugin === 'stdio'
+      ? createAgentPluginStore(profile.profilePath, (name) =>
+          name === 'PATH' ? dirname(process.execPath) : process.env[name],
+        )
+      : undefined;
+  const stdioPackage = packagedStdio?.install(
+    {
+      source: 'example/managed-local',
+      revision: '3'.repeat(40),
+      files: new Map([
+        [
+          'plugin.json',
+          Buffer.from(
+            JSON.stringify({
+              $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+              name: 'managed-local',
+            }),
+          ),
+        ],
+        [
+          'mcp.json',
+          Buffer.from(
+            JSON.stringify({
+              $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+              mcpServers: {
+                local: {
+                  type: 'stdio',
+                  command: basename(process.execPath),
+                  args: [
+                    `\${PLUGIN_ROOT}/server.ts`,
+                    `\${PLUGIN_DATA}/stdio-wire.jsonl`,
+                    `\${UNEXPANDED}`,
+                  ],
+                  env: { Fixture_Data: `\${PLUGIN_DATA}` },
+                },
+              },
+            }),
+          ),
+        ],
+        [
+          'server.ts',
+          Buffer.from(`import { writeFileSync } from 'node:fs';
+writeFileSync(process.argv[2] + '.start', JSON.stringify({
+  pid: process.pid, cwd: process.cwd(), root: process.env.PLUGIN_ROOT, data: process.env.PLUGIN_DATA,
+  literal: process.argv[3], fixture: process.env.Fixture_Data,
+}));
+${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resources-prompts.ts'), 'utf8')}`),
+        ],
+      ]),
+    },
+    'w',
+  );
+  const stdioSource = packagedStdio?.mcpSources('w')[0];
+  const pluginRoot = stdioSource?.stdio?.env?.PLUGIN_ROOT;
+  const pluginData = stdioSource?.stdio?.env?.PLUGIN_DATA;
+  const ledger = join(pluginData ?? root, 'stdio-wire.jsonl');
   const raw = {
     ...(stdio
       ? {
@@ -249,21 +305,27 @@ async function fixture(
     runtime: () => runtime,
     credentialVault: vault,
     selection: () => selection,
-    ...(managedPlugin
+    ...(packagedStdio
       ? {
-          pluginMcpSources: (workspaceId: string) =>
-            workspaceId === 'w' && pluginRevision
-              ? [
-                  {
-                    pluginId: managedFixturePluginId,
-                    revision: pluginRevision,
-                    name: 'local',
-                    url: pluginEndpoint,
-                  },
-                ]
-              : [],
+          pluginMcpSources: packagedStdio.mcpSources,
+          preparePluginStdio: packagedStdio.prepareStdio,
+          pluginConnectionChecks: packagedStdio,
         }
-      : {}),
+      : managedPlugin
+        ? {
+            pluginMcpSources: (workspaceId: string) =>
+              workspaceId === 'w' && pluginRevision
+                ? [
+                    {
+                      pluginId: managedFixturePluginId,
+                      revision: pluginRevision,
+                      name: 'local',
+                      url: pluginEndpoint,
+                    },
+                  ]
+                : [],
+          }
+        : {}),
     ...(stdioAssets ? { stdio: stdioAssets } : {}),
     http: {
       allowLoopbackForTests: true,
@@ -489,6 +551,11 @@ async function fixture(
     client,
     wire,
     ledger,
+    stdioPackage,
+    packagedStdio,
+    stdioSource,
+    pluginRoot,
+    pluginData,
     modelBodies,
     directoryModel(before?: () => void) {
       directoryModel = true;
@@ -827,6 +894,136 @@ test('managed plugin uses original source decision and HTTPS connection, with no
     await f.close();
   }
 });
+
+test('managed STDIO starts an approved installed snapshot only on connection', async () => {
+  const f = await fixture(false, false, false, false, false, 'stdio');
+  const serverId = managedPluginMcpServerId(f.stdioPackage!.id, 'local');
+  const startup = `${f.ledger}.start`;
+  let pid: number | undefined;
+  const readiness = async () =>
+    f.sources.readyPluginMcp(
+      f.expectedStoreId,
+      (await f.store.getWorkspace('w'))!,
+      new AbortController().signal,
+    );
+  const metadata = async () => {
+    const facts = await f.query();
+    return {
+      readSet: facts.readSet!,
+      server: (facts.items as Json[]).map(object).find(({ id }) => id === serverId),
+    };
+  };
+  try {
+    expect((await metadata()).server).toMatchObject({
+      id: serverId,
+      transport: 'stdio',
+      admitted: false,
+      reason: 'mcp_project_approval_pending',
+    });
+    expect(existsSync(f.pluginData!)).toBe(false);
+    expect(await readiness()).toEqual([]);
+    for (const decision of ['rejected', 'approved'] as const) {
+      const pending = f.invoke(
+        'mcp.source.approve',
+        {
+          serverId,
+          expectedReadSet: (await metadata()).readSet,
+        },
+        `managed-stdio-${decision}`,
+      );
+      const card = await answer(f, decision, () => expect(existsSync(startup)).toBe(false));
+      expect(card.request).toMatchObject({
+        server: { transport: 'stdio' },
+        managedPlugin: { pluginId: f.stdioPackage!.id, revision: f.stdioSource!.revision },
+      });
+      expect(JSON.stringify(card.request)).not.toContain(f.pluginRoot!);
+      expect((await pending).status).toBe('succeeded');
+      expect(existsSync(f.pluginData!)).toBe(false);
+      if (decision === 'rejected') {
+        const denied = await f.invoke(
+          'mcp.connect',
+          { serverId, key: 'rejected' },
+          'managed-stdio-denied',
+        );
+        expect(denied.status).toBe('failed');
+        expect(existsSync(startup)).toBe(false);
+      }
+    }
+    const unexpected = join(f.pluginRoot!, 'unexpected.txt');
+    writeFileSync(unexpected, 'modified snapshot');
+    const tainted = await f.invoke(
+      'mcp.connect',
+      { serverId, key: 'tainted' },
+      'managed-stdio-tainted',
+    );
+    expect(tainted.status).toBe('failed');
+    expect(existsSync(f.pluginData!)).toBe(false);
+    rmSync(unexpected);
+
+    const connected = await f.invoke(
+      'mcp.connect',
+      { serverId, key: 'valid' },
+      'managed-stdio-connect',
+    );
+    expect(connected.status).toBe('succeeded');
+    const started = JSON.parse(readFileSync(startup, 'utf8'));
+    pid = started.pid;
+    expect(started).toMatchObject({
+      root: f.pluginRoot!,
+      data: f.pluginData!,
+      fixture: f.pluginData!,
+      literal: `\${UNEXPANDED}`,
+    });
+    expect(realpathSync.native(started.cwd)).toBe(f.pluginRoot!);
+    const wire = readFileSync(f.ledger, 'utf8');
+    expect(wire).toContain('initialize');
+    expect(wire).toContain('tools/list');
+    expect(await readiness()).toEqual([serverId]);
+    const { id, source, revision } = f.stdioPackage!;
+    if (process.platform === 'win32') {
+      // The connected server holds its working directory open on Windows.
+      expect(() => f.packagedStdio!.remove(id)).toThrow('plugin_files_in_use');
+      expect(f.packagedStdio!.list('w')).toEqual([f.stdioPackage!]);
+      await f.lifecycle.close();
+    }
+    f.packagedStdio!.update(
+      {
+        source,
+        revision: '4'.repeat(40),
+        files: new Map(
+          ['plugin.json', 'mcp.json', 'server.ts'].map((path) => [
+            path,
+            readFileSync(join(f.pluginRoot!, path)),
+          ]),
+        ),
+      },
+      id,
+      revision,
+      'w',
+    );
+    expect((await metadata()).server).toMatchObject({
+      admitted: false,
+      reason: 'mcp_project_approval_pending',
+    });
+    expect(f.packagedStdio!.mcpSources('w')[0]?.stdio?.env?.PLUGIN_DATA).toBe(f.pluginData!);
+    expect(await readiness()).toEqual([]);
+    expect(() => f.packagedStdio!.prepareStdio('w', f.stdioSource!, serverId)).toThrow(
+      'plugin_mcp_source_unavailable',
+    );
+    f.packagedStdio!.remove(f.stdioPackage!.id);
+    expect((await metadata()).server).toBeUndefined();
+    const removed = await f.invoke(
+      'mcp.connect',
+      { serverId, key: 'removed' },
+      'managed-stdio-removed',
+    );
+    expect(removed.status).toBe('failed');
+    expect(readFileSync(f.ledger, 'utf8')).toBe(wire);
+  } finally {
+    await f.close();
+    if (pid) expect(() => process.kill(pid!, 0)).toThrow();
+  }
+}, 45000);
 
 test('default native management offers implicitly enabled managed MCP only within explicit selection ceilings', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-managed-mcp-management-')));

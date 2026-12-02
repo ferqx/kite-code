@@ -48,11 +48,21 @@ export type NativePluginMcpResult =
       loginAllowed: boolean;
       credentialPresent: boolean;
       reason?: string;
+      /** Bounded display of a package-declared executable and arguments; no environment or resolved paths. */
+      launch?: string;
       submissions: readonly NativePluginMcpSubmission[];
     }
   | { kind: 'settings.plugins.mcp.submission'; submission: NativePluginMcpSubmission };
 
 type Scope = { generation: number; expectedStoreId: string; workspaceId?: string };
+export type PluginProgress =
+  | { phase: 'fetch' | 'verify' | 'confirm' }
+  | { phase: 'register'; completed?: number; total?: number };
+export type NativePluginProgress = Scope & {
+  kind: 'settings.plugins.progress';
+  progressId: string;
+  progress: PluginProgress;
+};
 type McpScope = Scope & {
   workspaceId: string;
   sessionId: string;
@@ -74,15 +84,35 @@ export type NativePluginRequest =
   | (Scope &
       (
         | { method: 'settings.plugins.list' | 'settings.plugins.close' }
-        | { method: 'settings.plugins.inspect'; repository: string; ref?: string }
-        | { method: 'settings.plugins.install' | 'settings.plugins.update'; inspectionId: string }
-        | { method: 'settings.plugins.checkUpdate' | 'settings.plugins.remove'; pluginId: string }
+        | {
+            method: 'settings.plugins.inspect';
+            repository: string;
+            ref?: string;
+            progressId?: string;
+          }
+        | { method: 'settings.plugins.registration'; repository: string }
+        | { method: 'settings.plugins.installPreset'; presetId: string; progressId?: string }
+        | {
+            method: 'settings.plugins.install' | 'settings.plugins.update';
+            inspectionId: string;
+            progressId?: string;
+          }
+        | {
+            method: 'settings.plugins.checkUpdate' | 'settings.plugins.remove';
+            pluginId: string;
+            progressId?: string;
+          }
         | { method: 'settings.plugins.skill.register' }
       ));
 
 export type NativePluginResult =
   | { kind: 'settings.plugins.list'; plugins: readonly NativeInstalledPlugin[] }
   | { kind: 'settings.plugins.inspection'; inspection: NativePluginInspection }
+  | {
+      kind: 'settings.plugins.registration';
+      state: 'absent' | 'pending' | 'damaged' | 'unsupported';
+    }
+  | { kind: 'settings.plugins.registration'; state: 'installed'; plugin: NativeInstalledPlugin }
   | { kind: 'settings.plugins.skill.registered'; name?: string }
   | NativePluginMcpResult;
 
@@ -93,10 +123,12 @@ export const nativePluginFields = {
   'settings.plugins.mcp.lookup': [...mcpFields, 'commandId'],
   'settings.plugins.list': ['expectedStoreId', 'workspaceId'],
   'settings.plugins.close': ['expectedStoreId', 'workspaceId'],
-  'settings.plugins.inspect': ['expectedStoreId', 'workspaceId', 'repository', 'ref'],
-  'settings.plugins.install': ['expectedStoreId', 'workspaceId', 'inspectionId'],
-  'settings.plugins.update': ['expectedStoreId', 'workspaceId', 'inspectionId'],
-  'settings.plugins.checkUpdate': ['expectedStoreId', 'workspaceId', 'pluginId'],
+  'settings.plugins.inspect': ['expectedStoreId', 'workspaceId', 'repository', 'ref', 'progressId'],
+  'settings.plugins.registration': ['expectedStoreId', 'workspaceId', 'repository'],
+  'settings.plugins.install': ['expectedStoreId', 'workspaceId', 'inspectionId', 'progressId'],
+  'settings.plugins.installPreset': ['expectedStoreId', 'workspaceId', 'presetId', 'progressId'],
+  'settings.plugins.update': ['expectedStoreId', 'workspaceId', 'inspectionId', 'progressId'],
+  'settings.plugins.checkUpdate': ['expectedStoreId', 'workspaceId', 'pluginId', 'progressId'],
   'settings.plugins.remove': ['expectedStoreId', 'workspaceId', 'pluginId'],
   'settings.plugins.skill.register': ['expectedStoreId', 'workspaceId'],
 } as const satisfies Record<NativePluginRequest['method'], readonly string[]>;
@@ -127,6 +159,7 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
     !Number.isSafeInteger(v.generation) ||
     Number(v.generation) < 1 ||
     !id(v.expectedStoreId) ||
+    (v.progressId !== undefined && !id(v.progressId)) ||
     (v.workspaceId !== undefined && !id(v.workspaceId))
   )
     return false;
@@ -146,6 +179,13 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
       return id(v.commandId);
     case 'settings.plugins.inspect':
       return text(v.repository, 512) && (v.ref === undefined || text(v.ref, 256));
+    case 'settings.plugins.registration':
+      return (
+        typeof v.repository === 'string' &&
+        /^[A-Za-z\d][A-Za-z\d-]{0,38}\/[A-Za-z\d_.-]{1,100}$/u.test(v.repository)
+      );
+    case 'settings.plugins.installPreset':
+      return id(v.presetId);
     case 'settings.plugins.install':
     case 'settings.plugins.update':
       return id(v.inspectionId);
@@ -155,4 +195,43 @@ export function isNativePluginRequest(value: unknown): value is NativePluginRequ
     default:
       return true;
   }
+}
+
+export function decodePluginProgress(value: object): NativePluginProgress | undefined {
+  const event = value as Partial<NativePluginProgress>;
+  if (
+    event.kind !== 'settings.plugins.progress' ||
+    !id(event.progressId) ||
+    !id(event.expectedStoreId) ||
+    !Number.isSafeInteger(event.generation) ||
+    event.generation! < 1 ||
+    (event.workspaceId !== undefined && !id(event.workspaceId))
+  )
+    return;
+  const progress = event.progress;
+  if (!progress || typeof progress !== 'object') return;
+  const scope = {
+    kind: event.kind,
+    progressId: event.progressId,
+    expectedStoreId: event.expectedStoreId,
+    generation: event.generation!,
+    ...(event.workspaceId !== undefined ? { workspaceId: event.workspaceId } : {}),
+  };
+  if (progress.phase === 'fetch' || progress.phase === 'verify')
+    return { ...scope, progress: { phase: progress.phase } };
+  if (progress.phase !== 'register') return;
+  const { completed, total } = progress;
+  if (completed === undefined && total === undefined)
+    return { ...scope, progress: { phase: 'register' } };
+  if (
+    typeof completed !== 'number' ||
+    typeof total !== 'number' ||
+    !Number.isSafeInteger(completed) ||
+    !Number.isSafeInteger(total) ||
+    completed < 0 ||
+    total < 1 ||
+    completed > total
+  )
+    return;
+  return { ...scope, progress: { phase: 'register', completed, total } };
 }

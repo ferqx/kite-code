@@ -3353,9 +3353,11 @@ export class NativeCaller {
         if (request.method === 'settings.plugins.mcp.submit') this.invalidatePromptReferences();
         return result;
       case 'settings.plugins.list':
+      case 'settings.plugins.registration':
       case 'settings.plugins.close':
       case 'settings.plugins.inspect':
       case 'settings.plugins.install':
+      case 'settings.plugins.installPreset':
       case 'settings.plugins.checkUpdate':
       case 'settings.plugins.update':
       case 'settings.plugins.remove':
@@ -3366,9 +3368,25 @@ export class NativeCaller {
           this.mcp.release();
           return null;
         }
-        result = await this.agentPlugins.invoke(request);
+        result = await this.agentPlugins.invoke(
+          request,
+          'progressId' in request && request.progressId
+            ? (progress) => {
+                if (!this.closed)
+                  this.emit({
+                    kind: 'settings.plugins.progress',
+                    generation: request.generation,
+                    expectedStoreId: request.expectedStoreId,
+                    workspaceId: request.workspaceId,
+                    progressId: request.progressId!,
+                    progress,
+                  });
+              }
+            : undefined,
+        );
         if (
           request.method === 'settings.plugins.install' ||
+          request.method === 'settings.plugins.installPreset' ||
           request.method === 'settings.plugins.update' ||
           request.method === 'settings.plugins.remove' ||
           request.method === 'settings.plugins.skill.register'
@@ -5439,7 +5457,11 @@ export class NativeCaller {
     const skillMutation = this.skillMutation;
     skillMutation?.abort.abort();
     this.detach();
-    const stopped = Promise.all([this.processes.close(), this.workspaceChanges.close()]);
+    const stopped = Promise.all([
+      this.processes.close(),
+      this.workspaceChanges.close(),
+      this.agentPlugins?.close(),
+    ]);
     void stopped.catch(() => {});
     try {
       await this.images.close();

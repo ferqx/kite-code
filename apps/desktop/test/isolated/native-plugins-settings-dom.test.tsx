@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act, useState } from 'react';
-import type { NativeUserMcpFacts } from '../../src/mcp-bridge';
+import type { NativeUserMcpFacts, NativeUserMcpOperation } from '../../src/mcp-bridge';
 import type {
+  NativeEvent,
   NativeRequest,
   NativeResult,
   NativeSettingsRequestPort,
@@ -56,11 +57,13 @@ async function settingsFixture(
     input(): HTMLInputElement;
     type(value: string): Promise<void>;
     doc: Document;
+    emit(event: NativeEvent): Promise<void>;
   }) => Promise<void>,
   middleware?: (input: NativeRequest) => Promise<NativeResult | undefined>,
   seed: NativeInstalledPlugin[] = [],
   inline = false,
   onTryExample?: (text: string) => void,
+  observeProgress = false,
 ) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
   const restoreDom = prepareDesktopDom(dom);
@@ -84,7 +87,16 @@ async function settingsFixture(
   const send: NativeRequest[] = [];
   let installed = seed;
   let closes = 0;
+  const watchers = new Set<(event: NativeEvent) => void>();
   const bridge: NativeSettingsRequestPort = {
+    ...(observeProgress
+      ? {
+          watch(listener: (event: NativeEvent) => void) {
+            watchers.add(listener);
+            return () => watchers.delete(listener);
+          },
+        }
+      : {}),
     async request(input) {
       send.push(input);
       if (middleware) {
@@ -201,6 +213,10 @@ async function settingsFixture(
       input,
       type,
       doc,
+      emit: (event) =>
+        act(async () => {
+          for (const listener of watchers) listener(event);
+        }),
       closes: () => closes,
       render: (workspaceId, pluginMcpSessionId, language) =>
         act(async () => {
@@ -334,7 +350,7 @@ test('Plugins settings inspects before installation and manages only the selecte
     expect(send.at(-1)).toMatchObject({ method: 'settings.plugins.remove', pluginId: 'package' });
     expect(editor.childElementCount).toBe(0);
     expect(doc.querySelector('[aria-label="插件市场列表"]')).toBeNull();
-    expect(button('添加 Context7')).toBeDefined();
+    expect(doc.querySelector('.plugin-market-picks')).toBeNull();
     await press(button('MCP'));
     expect(mcp()).toBeUndefined();
     await press(button('技能'));
@@ -358,7 +374,7 @@ test('a retired workspace never presents or installs its delayed GitHub inspecti
       await menu('从 GitHub 添加插件');
       await type(repo);
       await press(button('检查仓库'));
-      expect(button('检查中…').disabled).toBe(true);
+      expect(button('检查仓库').getAttribute('aria-disabled')).toBe('true');
       await render('workspace-b');
       await act(async () => {
         delayed.resolve({ kind: 'settings.plugins.inspection', inspection });
@@ -597,8 +613,75 @@ test('managed MCP asks only the exact observed source and returns to native conv
     [remotePlugin],
   ));
 
+test('managed STDIO presents its launcher and waits for an explicit connection after source approval', () => {
+  const launch = '["npx","--prefix","${PLUGIN_DATA}","fixture"]';
+  const connect = Promise.withResolvers<NativeResult>();
+  const local = {
+    ...remotePlugin,
+    mcp: [{ ...remotePlugin.mcp[0]!, transport: 'stdio' as const }],
+  };
+  let approved = false;
+  return settingsFixture(
+    async ({ render, send, button, doc, closes }) => {
+      await render('workspace-a');
+      await press(button('插件'));
+      await press(button('管理 Docs（来自 modern-web-guidance）'));
+      expect(doc.body.textContent).toContain('打开一条会话后，即可连接本地 STDIO 服务。');
+      await render('workspace-a', 'pending-approval');
+      expect(doc.querySelector('.plugin-settings-mcp-controls code')?.textContent).toBe(launch);
+      expect(button('连接 MCP')).toBeUndefined();
+      expect(button('登录')).toBeUndefined();
+      await press(button('确认来源'));
+      expect(closes()).toBe(1);
+      expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(1);
+      approved = true;
+      await render('workspace-a', 'after-approval');
+      const target = button('连接 MCP');
+      target.focus();
+      await press(target);
+      expect(target.disabled).toBe(true);
+      expect(doc.querySelector('.plugin-settings-mcp-controls')?.getAttribute('aria-busy')).toBe(
+        'true',
+      );
+      expect(doc.body.textContent).not.toContain('此会话的连接请求已完成。');
+      await act(async () =>
+        connect.resolve({
+          kind: 'settings.plugins.mcp.submission',
+          submission: { commandId: 'connect-command', phase: 'completed', operation: 'connect' },
+        }),
+      );
+      expect(doc.querySelector('.plugin-settings-mcp-controls')?.getAttribute('aria-busy')).toBe(
+        'false',
+      );
+      expect(doc.body.textContent).toContain('此会话的连接请求已完成。');
+      expect(button('连接 MCP')).toBe(target);
+      expect(send.filter(({ method }) => method === 'settings.plugins.mcp.submit')).toHaveLength(2);
+    },
+    async (input) => {
+      if (input.method === 'settings.plugins.mcp.read')
+        return {
+          ...mcpFacts,
+          launch,
+          admitted: approved,
+          canConnect: approved,
+          reason: approved ? undefined : mcpFacts.reason,
+        };
+      if (input.method === 'settings.plugins.mcp.submit')
+        return input.operation === 'connect'
+          ? connect.promise
+          : {
+              kind: 'settings.plugins.mcp.submission',
+              submission: { commandId: 'approve-command', phase: 'pending', operation: 'approve' },
+            };
+      return undefined;
+    },
+    [local],
+  );
+});
+
 test('managed MCP rejects a mismatched source and stale Session; only queries the original recovery command', async () => {
   const retired = Promise.withResolvers<NativeResult>();
+  let loginSubmitted = false;
   await settingsFixture(
     async ({ render, send, button, doc }) => {
       await render('workspace-a', 'session-a');
@@ -620,7 +703,9 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
       await render('workspace-a', 'session-b');
       expect(button('确认来源')).toBeUndefined();
       await press(button('登录 MCP'));
-      expect(send.at(-1)).toMatchObject({
+      expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBeFalse();
+      await press(button('在浏览器中登录'));
+      expect(send.find(({ method }) => method === 'settings.plugins.mcp.submit')).toMatchObject({
         method: 'settings.plugins.mcp.submit',
         sessionId: 'session-b',
         pluginId: 'package',
@@ -628,6 +713,10 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
         operation: 'login',
         observationId: 4,
       });
+      expect(doc.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+        '暂时无法确认',
+      );
+      await press(button('稍后登录'));
       expect(button('登录 MCP')).toBeUndefined();
       await press(button('核对原操作'));
       expect(
@@ -660,13 +749,18 @@ test('managed MCP rejects a mismatched source and stale Session; only queries th
           canConnect: true,
           loginAllowed: true,
           reason: undefined,
+          submissions: loginSubmitted
+            ? [{ commandId: 'login-command', phase: 'outcome_unknown', operation: 'login' }]
+            : [],
         };
       }
-      if (input.method === 'settings.plugins.mcp.submit')
+      if (input.method === 'settings.plugins.mcp.submit') {
+        loginSubmitted = true;
         return {
           kind: 'settings.plugins.mcp.submission',
           submission: { commandId: 'login-command', phase: 'outcome_unknown', operation: 'login' },
         };
+      }
       if (input.method === 'settings.plugins.mcp.lookup')
         return {
           kind: 'settings.plugins.mcp.submission',
@@ -844,6 +938,10 @@ test('market checks explicitly, previews without writing, and publishes only on 
       await press(button('插件'));
       await act(async () => button('插件市场').click());
       await act(async () => button(`查看插件市场 ${plugin.manifest.name}`).click());
+      const footer = doc.querySelector('.settings-editor-panel .right-sidebar-editor-footer')!;
+      const checkUpdate = button('检查更新');
+      checkUpdate.focus();
+      expect(footer.contains(checkUpdate)).toBe(true);
       expect(send.some((request) => request.method === 'settings.plugins.checkUpdate')).toBe(false);
       await act(async () => button('检查更新').click());
       expect(doc.querySelector('[role="status"]')?.textContent).toBe('已是当前来源的最新版本。');
@@ -854,6 +952,9 @@ test('market checks explicitly, previews without writing, and publishes only on 
         `${inspection.revision.slice(0, 8)} → ${next.revision.slice(0, 8)}`,
       );
       expect(doc.querySelector('.plugin-settings-facts details[open]')).not.toBeNull();
+      expect(doc.querySelector('.plugin-preview-summary')).toBeNull();
+      expect(button('确认更新', footer)).toBe(checkUpdate);
+      expect(doc.activeElement).toBe(checkUpdate);
       expect(send.filter((request) => request.method === 'settings.plugins.update')).toBeEmpty();
       await act(async () => button('取消').click());
       expect(button('确认更新')).toBeUndefined();
@@ -881,6 +982,44 @@ test('market checks explicitly, previews without writing, and publishes only on 
   );
 });
 
+test('a pending market update keeps the preview and offers only recovery in the footer', async () => {
+  const next = { ...plugin, revision: 'b'.repeat(40) };
+  let complete = false;
+  await settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render('workspace');
+      await press(button('插件'));
+      await press(button('插件市场'));
+      await press(button(`查看插件市场 ${plugin.manifest.name}`));
+      const footer = doc.querySelector('.settings-editor-panel .right-sidebar-editor-footer')!;
+      await press(button('检查更新', footer));
+      await press(button('确认更新', footer));
+      expect(footer.querySelector('[role="alert"]')?.textContent).toContain('原注册仍在进行');
+      expect(doc.querySelector('.plugin-settings-form')?.textContent).toContain('发现更新');
+      expect(footer.querySelectorAll('button')).toHaveLength(1);
+      complete = true;
+      await press(button('核对注册结果', footer));
+      expect(send.filter(({ method }) => method === 'settings.plugins.update')).toHaveLength(1);
+      expect(footer.querySelector('[role="status"]')?.textContent).toBe('市场已更新。');
+      expect(button('检查更新', footer)).toBeDefined();
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.checkUpdate')
+        return {
+          kind: 'settings.plugins.inspection',
+          inspection: { ...inspection, revision: next.revision },
+        };
+      if (request.method === 'settings.plugins.update') throw Error('fixture_lost_ack');
+      if (request.method === 'settings.plugins.registration')
+        return complete
+          ? { kind: 'settings.plugins.registration', state: 'installed', plugin: next }
+          : { kind: 'settings.plugins.registration', state: 'pending' };
+      return undefined;
+    },
+    [{ ...plugin, ref: null }],
+  );
+});
+
 test('an installed market exposes its exact GitHub repository in its detail only', async () => {
   await settingsFixture(
     async ({ render, button, doc }) => {
@@ -895,9 +1034,13 @@ test('an installed market exposes its exact GitHub repository in its detail only
       expect(link.target).toBe('_blank');
       expect(link.rel).toBe('noopener noreferrer');
       expect(doc.querySelectorAll('a.plugin-settings-repository')).toHaveLength(1);
+      const body = doc.querySelector('.settings-editor-panel .right-sidebar-editor-body')!;
+      expect(body.contains(link)).toBe(true);
+      expect(body.querySelector('.plugin-settings-description')?.textContent).toBe('插件简介');
+      expect(body.querySelector('details[open]')).toBeNull();
     },
     undefined,
-    [{ ...plugin, source: repo }],
+    [{ ...plugin, source: repo, manifest: { ...plugin.manifest, description: '插件简介' } }],
   );
 });
 
@@ -923,195 +1066,13 @@ test.each([
     },
   ));
 
-test('featured MCP is available without a catalogue download and uses the scoped add editor', () => {
-  const sources: NativeUserMcpFacts['sources'] = [];
-  return settingsFixture(
-    async ({ render, send, button, doc }) => {
-      await render('workspace-a');
-      await press(button('插件'));
-      await press(button('插件市场'));
-      expect(button('添加 Microsoft Learn')).toBeDefined();
-      await press(button('添加 Context7'));
-      const editor = doc.querySelector('.settings-editor-panel')!;
-      expect(editor.querySelector('h2')?.textContent).toBe('新增 MCP');
-      const [name, address] = editor.querySelectorAll<HTMLInputElement>('form input');
-      expect(name?.value).toBe('Context7');
-      expect(address?.value).toBe('https://mcp.context7.com/mcp');
-      expect(doc.activeElement).toBe(name ?? null);
-      expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
-
-      await press(button('取消', editor));
-      expect(editor.querySelector('h2')).toBeNull();
-      expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
-      await press(button('插件市场'));
-      await press(button('添加 Context7'));
-      await press(button('添加', editor));
-
-      const submissions = () => send.filter(({ method }) => method === 'settings.userMcp.submit');
-      expect(submissions()).toEqual([
-        {
-          method: 'settings.userMcp.submit',
-          generation: 1,
-          observationId: 1,
-          operation: {
-            kind: 'add',
-            name: 'Context7',
-            entry: { type: 'http', url: 'https://mcp.context7.com/mcp' },
-          },
-        },
-      ]);
-      expect(editor.querySelector('h2')).toBeNull();
-      expect(button('管理 Context7')).toBeDefined();
-      await press(button('插件市场'));
-      await press(button('添加 Context7'));
-      expect(editor.querySelector('h2')?.textContent).toBe('Context7');
-      expect(submissions()).toHaveLength(1);
-    },
-    async (request) => {
-      if (request.method === 'settings.userMcp.read')
-        return {
-          kind: 'settings.userMcp',
-          storeId: 'store',
-          observationId: 1,
-          canWrite: true,
-          errors: [],
-          sources: [...sources],
-        };
-      if (request.method === 'settings.userMcp.submit' && request.operation.kind === 'add') {
-        sources.push({
-          id: `mcp-${'f'.repeat(64)}`,
-          name: request.operation.name,
-          transport: 'http',
-          address: 'https://mcp.context7.com/mcp',
-          enabled: true,
-          configured: true,
-          diagnostics: [],
-          authentication: { policy: 'auto', status: 'unknown', loginAllowed: false },
-          connection: { state: 'disconnected', generation: null, toolCount: null },
-        });
-        return {
-          kind: 'settings.userMcp.submission',
-          commandId: 'market-add',
-          storeId: 'store',
-          operation: request.operation,
-          phase: 'completed',
-          association: 'current',
-        };
-      }
-      return undefined;
-    },
-  );
-});
-
-function marketSource(id: string, address: string): NativeUserMcpFacts['sources'][number] {
-  return {
-    id,
-    address,
-    name: 'Same name',
-    transport: 'http',
-    enabled: true,
-    configured: true,
-    diagnostics: [],
-    authentication: { policy: 'auto', status: 'unknown', loginAllowed: false },
-    connection: { state: 'disconnected', generation: null, toolCount: null },
-  };
-}
-
-const learnAddress = 'https://learn.microsoft.com/api/mcp';
-const storefrontMcpFacts = (sources: NativeUserMcpFacts['sources']): NativeUserMcpFacts => ({
-  kind: 'settings.userMcp',
-  storeId: 'store',
-  observationId: 7,
-  canWrite: true,
-  errors: [],
-  sources,
-});
-
-test('storefront offers preset detail and opens the existing prefilled MCP editor without writing', () =>
+test('storefront management opens the installed settings without presenting an add form', () =>
   settingsFixture(
-    async ({ render, send, button, doc }) => {
+    async ({ render, button, doc, send }) => {
       await render('workspace-a');
-      expect(button('已添加')).toBeUndefined();
-      expect(send.some(({ method }) => method === 'settings.plugins.list')).toBe(false);
-      const entry = button('查看 Microsoft Learn 详情');
-      const row = entry.closest('li')!;
-      expect([...row.querySelectorAll('button')]).toEqual([entry]);
-      expect(entry.textContent).toContain('Microsoft Learn');
-      await press(entry);
-      const dialog = doc.querySelector('.kite-storefront-dialog')!;
-      expect(dialog.querySelector('h2')?.textContent).toBe('Microsoft Learn');
-      expect(dialog.textContent).not.toContain('可以这样问');
-      expect(dialog.querySelector('.kite-storefront-source')).not.toBeNull();
-      await press(button('添加 MCP', dialog));
-      expect(doc.querySelector('.kite-storefront-dialog')).toBeNull();
-      const panel = doc.querySelector('.settings-editor-panel')!;
-      expect(panel.querySelector('h2')?.textContent).toBe('插件详情');
-      expect(panel.textContent).toContain(learnAddress);
-      expect(button('添加到 Kite', panel)).toBeDefined();
-      expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
-    },
-    async (request) =>
-      request.method === 'settings.userMcp.read' ? storefrontMcpFacts([]) : undefined,
-    [],
-    true,
-  ));
-
-test.each([
-  false,
-  true,
-])('storefront manage resolves observed identity after delayed settings read (removed=%s)', (removed) => {
-  const target = marketSource('mcp-' + 'f'.repeat(64), learnAddress);
-  const other = marketSource('mcp-' + 'b'.repeat(64), 'https://example.com/mcp');
-  const delayed = Promise.withResolvers<NativeResult>();
-  let reads = 0;
-  return settingsFixture(
-    async ({ render, send, button, doc }) => {
-      await render('workspace-a');
-      const search = doc.querySelector<HTMLInputElement>('input[aria-label="搜索插件"]')!;
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
-          search,
-          'Microsoft',
-        );
-        search.dispatchEvent(new window.Event('input', { bubbles: true }));
-      });
-      await press(button('查看 Microsoft Learn 详情'));
-      await press(button('管理', doc.querySelector('.kite-storefront-dialog')!));
-      const panel = doc.querySelector('.settings-editor-panel')!;
-      expect(panel.querySelector('h2')).toBeNull();
-      await act(async () =>
-        delayed.resolve(storefrontMcpFacts(removed ? [other] : [other, target])),
-      );
-      if (removed) expect(panel.querySelector('h2')).toBeNull();
-      else {
-        expect(panel.querySelector('h2')?.textContent).toBe('Same name');
-        expect(panel.textContent).toContain(learnAddress);
-        expect(panel.textContent).not.toContain(other.address);
-      }
-      expect(search.isConnected).toBeTrue();
-      expect(search.value).toBe('Microsoft');
-      expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBe(false);
-    },
-    async (request) =>
-      request.method === 'settings.userMcp.read'
-        ? ++reads === 1
-          ? storefrontMcpFacts([target, other])
-          : delayed.promise
-        : undefined,
-    [],
-    true,
-  );
-});
-
-test('storefront 添加插件 opens the existing GitHub editor without inspection or writes', () =>
-  settingsFixture(
-    async ({ render, button, doc, type, send }) => {
-      await render('workspace-a');
-      await press(button('添加插件'));
-      const panel = doc.querySelector('.settings-editor-panel')!;
-      expect(panel.querySelector('h2')?.textContent).toBe('从 GitHub 添加插件');
-      await type('GoogleChrome/modern-web-guidance');
-      expect(panel.querySelector<HTMLInputElement>('input')?.value).toBe(repo);
+      await press(button('管理插件'));
+      expect(button('关闭设置')).toBeDefined();
+      expect(doc.querySelector('.settings-editor-panel form') === null).toBeTrue();
       expect(
         send.some(
           ({ method }) =>
@@ -1125,34 +1086,31 @@ test('storefront 添加插件 opens the existing GitHub editor without inspectio
   ));
 
 test('storefront never offers bundled abilities in featured, category or search', async () => {
-  const { curatedPluginEntries, selectPluginEntries } = await import(
-    '../../src/native-plugin-storefront'
-  );
+  const { selectPluginEntries } = await import('../../src/native-plugin-storefront');
   const builtin = {
     id: 'builtin:document',
-    name: '演示文稿',
+    name: '内置文档预览能力',
     description: '制作办公文件。',
     kind: 'skill',
     work: 'content',
     builtin: true,
     featured: true,
   } as const;
-  const items = [...curatedPluginEntries, builtin];
-  expect(curatedPluginEntries.some((entry) => entry.builtin)).toBeFalse();
+  const items = [builtin];
   expect(
     selectPluginEntries(items, 'all', undefined, '').some((entry) => entry.id === builtin.id),
   ).toBeFalse();
   expect(selectPluginEntries(items, 'skill', 'content', '')).toEqual([]);
-  expect(selectPluginEntries(items, 'all', undefined, '演示文稿')).toEqual([]);
-  expect(selectPluginEntries(items, 'mcp', 'development', 'Microsoft')).toHaveLength(1);
+  expect(selectPluginEntries(items, 'all', undefined, '内置文档预览能力')).toEqual([]);
   return settingsFixture(
     async ({ render, button, doc }) => {
       await render('workspace-a');
       const storefront = doc.querySelector('.kite-plugin-storefront')!;
-      expect(storefront.textContent).not.toContain('演示文稿');
+      expect(storefront.textContent).not.toContain('内置文档预览能力');
       await press(button('技能', storefront));
-      expect(storefront.textContent).not.toContain('演示文稿');
-      expect(storefront.querySelectorAll('.kite-storefront-row').length).toBeGreaterThan(0);
+      expect(storefront.textContent).not.toContain('内置文档预览能力');
+      expect(storefront.textContent).toContain('Word 文档编辑与修订');
+      expect(button('查看 Chrome DevTools MCP 详情', storefront)).toBeUndefined();
     },
     undefined,
     [],
@@ -1160,113 +1118,707 @@ test('storefront never offers bundled abilities in featured, category or search'
   );
 });
 
-test('storefront home shows featured entries once but keeps them in categories and search', () =>
+test('storefront keeps source-only plugin package details alongside GitHub recommendations', () =>
+  settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      expect(storefront.querySelector('[aria-label="精选"]')).toBeNull();
+      expect(button('查看 DeepWiki 详情')).toBeUndefined();
+      expect(button('查看 Astro Docs 详情')).toBeUndefined();
+      expect(button('查看 JSON Canvas 详情')).toBeUndefined();
+      await press(button('研究：更多', storefront));
+      await press(button('查看 Web Search 详情', storefront));
+      const dialog = doc.querySelector('.kite-storefront-dialog')!;
+      expect(dialog.querySelector('h2')?.textContent).toBe('Web Search');
+      expect(
+        dialog
+          .querySelector('.kite-storefront-detail-header [data-kind]')
+          ?.getAttribute('data-kind'),
+      ).toBe('plugin');
+      expect(dialog.querySelector('.kite-storefront-detail-body dt')?.textContent).toBe('来源');
+      expect(dialog.querySelector('a')?.href).toStartWith('https://');
+      expect(button('添加 MCP', dialog)).toBeUndefined();
+      await press(button('关闭详情', dialog));
+      await press(button('发现插件', storefront));
+      expect(button('研究：更多', storefront)).toBeDefined();
+      expect(send.some(({ method }) => method === 'settings.userMcp.submit')).toBeFalse();
+    },
+    undefined,
+    [],
+    true,
+  ));
+
+test('storefront uses the shared category shelves for presets and keeps source references under All', () =>
   settingsFixture(
     async ({ render, button, doc }) => {
       await render('workspace-a');
       const storefront = doc.querySelector('.kite-plugin-storefront')!;
-      const microsoft = () =>
-        storefront.querySelectorAll('[aria-label="查看 Microsoft Learn 详情"]');
-      expect(storefront.querySelector('[aria-label="精选"]')?.textContent).toContain(
-        'Microsoft Learn',
-      );
-      expect(microsoft()).toHaveLength(1);
-      await press(button('开发与调试：更多', storefront));
-      expect(microsoft()).toHaveLength(1);
+      const filters = storefront.querySelector('fieldset[aria-label="插件类型"]')!;
+      expect([...filters.querySelectorAll('button')].map((filter) => filter.textContent)).toEqual([
+        '全部',
+        'MCP',
+        '技能',
+        '插件',
+      ]);
+      await press(button('插件', filters));
+      expect(storefront.querySelectorAll('fieldset')).toHaveLength(1);
+      expect(
+        [...storefront.querySelectorAll('.kite-storefront-shelf h2')].map(
+          (heading) => heading.textContent,
+        ),
+      ).toEqual(['开发', '创意', '研究']);
+      const development = storefront.querySelector('section[aria-label="开发"]')!;
+      const research = storefront.querySelector('section[aria-label="研究"]')!;
+      expect(development.querySelectorAll('li')).toHaveLength(4);
+      expect(research.querySelectorAll('li')).toHaveLength(1);
+      expect(button('安装 Chrome DevTools MCP', development)).toBeDefined();
+      expect(button('安装 World Monitor', research)).toBeDefined();
+      expect(button('开发：更多', development)).toBeUndefined();
+      expect(button('研究：更多', research)).toBeUndefined();
+      await press(button('MCP', filters));
+      const mcpDevelopment = storefront.querySelector('section[aria-label="开发"]')!;
+      expect(mcpDevelopment.querySelectorAll('li')).toHaveLength(4);
+      expect(button('查看 GitHub MCP 详情', mcpDevelopment)).toBeUndefined();
+      await press(button('开发：更多', mcpDevelopment));
+      expect(storefront.querySelector('h1')?.textContent).toBe('开发');
+      expect(storefront.querySelectorAll('.kite-storefront-rows')).toHaveLength(1);
+      expect(button('查看 GitHub MCP 详情', storefront)).toBeDefined();
       await press(button('发现插件', storefront));
+      await press(button('全部', storefront));
       const search = storefront.querySelector<HTMLInputElement>('input[type="search"]')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
           search,
-          'Microsoft Learn',
+          'Web Search',
         );
         search.dispatchEvent(new window.Event('input', { bubbles: true }));
       });
-      expect(microsoft()).toHaveLength(1);
-      expect(storefront.querySelector('[aria-label="精选"]')).toBeNull();
+      expect(button('查看 Web Search 详情')).toBeDefined();
+      await press(button('MCP', storefront));
+      expect(button('查看 Web Search 详情')).toBeUndefined();
+      expect(storefront.textContent).toContain('没有匹配的插件');
+      await press(button('全部', storefront));
+      expect(search.value).toBe('Web Search');
+      expect(button('查看 Web Search 详情')).toBeDefined();
     },
     undefined,
     [],
     true,
   ));
 
-test('storefront descriptions follow the app language without adding a local control', () =>
-  settingsFixture(
-    async ({ render, button, doc }) => {
+test('preset progress rejects a stale event and recovers a lost result before allowing retry', () => {
+  const first = Promise.withResolvers<NativeResult>();
+  let writeCount = 0;
+  let observed: 'pending' | 'absent' | 'installed' = 'pending';
+  const chrome = {
+    ...plugin,
+    source: 'ChromeDevTools/chrome-devtools-mcp',
+    manifest: { name: 'chrome-devtools-mcp' },
+  };
+  return settingsFixture(
+    async ({ render, button, doc, emit, send }) => {
       await render('workspace-a');
-      const chrome = button('查看 Chrome DevTools 详情');
-      expect(chrome?.textContent).toContain('检查和调试 Chrome 页面');
-      await press(chrome);
-      const dialog = doc.querySelector('.kite-storefront-dialog')!;
-      expect(dialog.textContent).toContain('查看控制台、网络请求和性能记录');
-      expect(button('EN', dialog)).toBeUndefined();
-      expect(button('中文', dialog)).toBeUndefined();
-      await render('workspace-a', undefined, 'en');
-      expect(dialog.querySelector('p')?.lang).toBe('en');
-      expect(dialog.textContent).toContain('Use console logs, network requests');
-      expect(dialog.textContent).toContain('需按来源说明在本机配置。');
-      expect(dialog.querySelector('a')?.href).toContain('github.com/ChromeDevTools');
-      await press(button('关闭详情', dialog));
-      expect(button('查看 Chrome DevTools 详情')?.textContent).toContain(
-        'Inspect and debug Chrome',
-      );
-      expect(doc.querySelector('[aria-label="简介语言"]')).toBeNull();
-    },
-    undefined,
-    [],
-    true,
-  ));
-
-test('skill descriptions share the language choice but keep the original install handoff', () =>
-  settingsFixture(
-    async ({ render, button, doc, send }) => {
-      await render('workspace-a');
-      await press(button('技能'));
-      const search = doc.querySelector<HTMLInputElement>('input[aria-label="搜索插件"]')!;
+      await press(button('插件', doc.querySelector('.kite-plugin-storefront')!));
+      await press(button('安装 Chrome DevTools MCP'));
+      expect(button('安装 Chrome DevTools MCP').getAttribute('aria-busy')).toBe('true');
+      expect(doc.querySelector('.kite-storefront-detail')).toBeNull();
+      await press(button('查看 Chrome DevTools MCP 详情'));
+      expect(button('安装插件').getAttribute('aria-disabled')).toBe('true');
+      expect(button('安装插件').getAttribute('aria-busy')).toBe('true');
+      expect(doc.querySelector('progress')?.getAttribute('aria-label')).toBe('正在获取插件文件');
+      expect(doc.querySelector('.kite-storefront-detail-footer progress')).toBeDefined();
+      const request = send.find(({ method }) => method === 'settings.plugins.installPreset');
+      if (request?.method !== 'settings.plugins.installPreset') throw Error('missing_install');
+      const event = {
+        kind: 'settings.plugins.progress',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: 'workspace-a',
+        progressId: request.progressId!,
+        progress: { phase: 'verify' },
+      } as const;
+      await emit({ ...event, progressId: 'retired' });
+      expect(doc.querySelector('progress')?.getAttribute('aria-label')).toBe('正在获取插件文件');
+      await emit(event);
+      expect(doc.querySelector('progress')?.getAttribute('aria-label')).toBe('正在核对插件清单');
+      await emit({ ...event, progress: { phase: 'register', completed: 3, total: 5 } });
+      expect(doc.querySelector('progress')?.value).toBe(3);
+      expect(doc.querySelector('progress')?.max).toBe(5);
+      await act(async () => first.reject(Error('reply_lost')));
+      expect(doc.querySelector('progress')).toBeNull();
+      expect(doc.querySelector('[role="alert"]')?.textContent).toContain('原注册仍在进行');
+      expect(button('重试安装')).toBeUndefined();
+      await press(button('关闭详情'));
+      await press(button('安装 Agent Skills'));
+      expect(button('重试安装 Agent Skills')).toBeDefined();
+      const presetEntry = button('查看 Chrome DevTools MCP 详情');
+      await press(presetEntry);
+      expect(button('核对注册结果')).toBeDefined();
+      observed = 'absent';
+      await press(button('核对注册结果'));
+      expect(writeCount).toBe(1);
+      expect(doc.querySelector('[role="alert"]')?.textContent).toContain('未找到注册记录');
+      await press(button('重试安装'));
+      expect(writeCount).toBe(2);
+      expect(button('查看插件')).toBeDefined();
+      expect(doc.body.textContent).toContain('插件已注册');
+      await emit({ ...event, progress: { phase: 'register', completed: 5, total: 5 } });
+      expect(doc.querySelector('progress')).toBeNull();
+      await press(button('关闭详情'));
+      const installedEntry = button('查看 chrome-devtools-mcp 详情');
+      const development = doc.querySelector('.kite-storefront-shelf[aria-label="开发"]')!;
+      expect(installedEntry).toBe(presetEntry);
+      expect(development.contains(installedEntry)).toBe(true);
+      expect(button('安装 Chrome DevTools MCP')).toBeUndefined();
+      expect(button('chrome-devtools-mcp 更多操作', development)).toBeDefined();
+      const search = doc.querySelector<HTMLInputElement>(
+        '.kite-plugin-storefront input[type="search"]',
+      )!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
           search,
-          'Internal Comms',
+          'Chrome DevTools MCP',
         );
         search.dispatchEvent(new window.Event('input', { bubbles: true }));
       });
-      const entry = button('查看 Internal Comms 详情');
-      expect(entry.textContent).toContain('起草团队内部沟通稿');
+      expect(button('查看 chrome-devtools-mcp 详情')).toBeDefined();
+    },
+    async (input) => {
+      if (input.method === 'settings.plugins.installPreset') {
+        if (input.presetId === 'addyosmani-agent-skills') throw Error('other_registration_failed');
+        if (++writeCount === 1) return first.promise;
+        observed = 'installed';
+        throw Error('second_reply_lost');
+      }
+      if (input.method === 'settings.plugins.registration')
+        return input.repository === 'addyosmani/agent-skills'
+          ? { kind: 'settings.plugins.registration', state: 'absent' }
+          : observed === 'installed'
+            ? { kind: 'settings.plugins.registration', state: 'installed', plugin: chrome }
+            : { kind: 'settings.plugins.registration', state: observed };
+      return undefined;
+    },
+    [],
+    true,
+    undefined,
+    true,
+  );
+});
+
+test('a preset installs without a form and only prompts for an admitted remote MCP', () => {
+  let authorized = false;
+  const world: NativeInstalledPlugin = {
+    ...plugin,
+    source: 'koala73/worldmonitor',
+    manifest: { name: 'World Monitor' },
+    mcp: [
+      { name: 'Unapproved', serverId: 'other', available: true, transport: 'streamable-http' },
+      {
+        name: 'World Monitor Data',
+        serverId: managedServer,
+        available: true,
+        transport: 'streamable-http',
+      },
+    ],
+  };
+  return settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render('workspace-a', 'session-a');
+      await press(button('插件', doc.querySelector('.kite-plugin-storefront')!));
+      await press(button('安装 World Monitor'));
+      expect(doc.querySelector('.kite-storefront-detail') === null).toBeTrue();
+      expect(doc.querySelector('[role="dialog"] h2')?.textContent).toBe('登录 World Monitor Data');
+      expect(doc.querySelector('[role="dialog"] input, [role="dialog"] form') === null).toBeTrue();
+      expect(send.some(({ method }) => method === 'settings.plugins.mcp.submit')).toBeFalse();
+      await press(button('在浏览器中登录'));
+      expect(
+        send.flatMap((input) =>
+          input.method === 'settings.plugins.mcp.submit' ? [[input.serverId, input.operation]] : [],
+        ),
+      ).toEqual([
+        [managedServer, 'login'],
+        [managedServer, 'connect'],
+      ]);
+      expect(doc.querySelector('[role="dialog"]') === null).toBeTrue();
+      expect(button('World Monitor 更多操作')).toBeDefined();
+    },
+    async (input) => {
+      if (input.method === 'settings.plugins.installPreset')
+        return { kind: 'settings.plugins.list', plugins: [world] };
+      if (input.method === 'settings.plugins.mcp.read')
+        return {
+          ...mcpFacts,
+          serverId: input.serverId,
+          admitted: input.serverId === managedServer,
+          canConnect: input.serverId === managedServer,
+          loginAllowed: input.serverId === managedServer,
+          credentialPresent: authorized,
+          submissions: [],
+        };
+      if (input.method === 'settings.plugins.mcp.submit') {
+        if (input.operation === 'login') authorized = true;
+        return {
+          kind: 'settings.plugins.mcp.submission',
+          submission: {
+            commandId: input.operation,
+            operation: input.operation,
+            phase: 'completed',
+          },
+        };
+      }
+      return undefined;
+    },
+    [],
+    true,
+  );
+});
+
+test('custom registration preserves the checked version until the original result can be read', () => {
+  let available = false;
+  return settingsFixture(
+    async ({ render, button, doc, menu, type, send }) => {
+      await render('workspace-a');
+      await press(button('插件'));
+      await menu('从 GitHub 添加插件');
+      await type(repo);
+      const editor = doc.querySelector('.settings-editor-panel')!;
+      await press(button('检查仓库', editor));
+      await press(button('添加插件', editor));
+      expect(button('核对注册结果', editor)).toBeDefined();
+      expect(button('添加插件', editor)).toBeUndefined();
+      expect(send.find(({ method }) => method === 'settings.plugins.registration')).toMatchObject({
+        repository: repo,
+      });
+      available = true;
+      await press(button('核对注册结果', editor));
+      expect(button('核对注册结果')).toBeUndefined();
+      expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
+    },
+    async (input) => {
+      if (input.method === 'settings.plugins.install') throw Error('fixture_lost_ack');
+      if (input.method === 'settings.plugins.registration')
+        return available
+          ? { kind: 'settings.plugins.registration', state: 'installed', plugin }
+          : { kind: 'settings.plugins.registration', state: 'pending' };
+      return undefined;
+    },
+  );
+});
+
+test('storefront shows registered plugins after settings closes and opens their MCP and skill details', () =>
+  settingsFixture(
+    async ({ render, button, doc, type, menu, send }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      const registeredTab = () => button('插件', storefront);
+      const tab = registeredTab();
+      expect(tab).toBeDefined();
+      expect(send).toContainEqual({
+        method: 'settings.plugins.list',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: 'workspace-a',
+      });
+      await press(button('管理插件', storefront));
+      await menu('从 GitHub 添加插件');
+      const editor = doc.querySelector('.settings-editor-panel')!;
+      await type(repo);
+      await press(button('检查仓库', editor));
+      expect(button('查看 modern-web-guidance 详情', storefront)).toBeUndefined();
+      await press(button('添加插件', editor));
+      await press(button('关闭设置'));
+      expect(registeredTab()).toBe(tab);
+      await press(tab);
+      expect(tab.getAttribute('aria-pressed')).toBe('true');
+      expect(button('查看 Web Search 详情', storefront)).toBeUndefined();
+      const creative = storefront.querySelector('section[aria-label="创意"]')!;
+      const development = storefront.querySelector('section[aria-label="开发"]')!;
+      expect(button('查看 modern-web-guidance 详情', creative)).toBeUndefined();
+      const entry = button('查看 modern-web-guidance 详情', development);
       await press(entry);
       const dialog = doc.querySelector('.kite-storefront-dialog')!;
-      expect(dialog.textContent).toContain('参考示例起草项目更新');
-      expect(dialog.querySelector('a')?.href).toContain('anthropics/skills');
-      expect(button('EN', dialog)).toBeUndefined();
-      await render('workspace-a', undefined, 'en');
-      expect(dialog.querySelector('p')?.lang).toBe('en');
-      expect(dialog.textContent).toContain('Use examples to draft project updates');
-      await press(button('添加技能', dialog));
-      const panel = doc.querySelector('.settings-editor-panel')!;
-      expect(panel.textContent).toContain('anthropics/skills');
-      expect(send.some(({ method }) => method === 'settings.skills.install')).toBe(false);
+      expect(dialog.querySelector('h2')?.textContent).toBe('modern-web-guidance');
+      expect(
+        dialog.querySelector('.kite-storefront-detail-body section[aria-label="MCP"]'),
+      ).not.toBeNull();
+      expect(dialog.querySelector('a')?.href).toBe(inspection.source);
+      expect(dialog.querySelector('section[aria-label="MCP"]')?.textContent).toContain(
+        'fixtureSTDIO · 此连接方式暂不支持',
+      );
+      expect(dialog.querySelector('section[aria-label="技能"]')?.textContent).toContain(
+        'chrome-extensionsExtensions',
+      );
+      await press(button('关闭详情', dialog));
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(doc.activeElement).toBe(entry);
+      expect(storefront.querySelector('h1')?.textContent).toBe('发现插件');
+      expect(tab.getAttribute('aria-pressed')).toBe('true');
+      expect(send.some(({ method }) => method.startsWith('settings.plugins.mcp.'))).toBe(false);
     },
-    async (request) => {
-      if (request.method !== 'settings.skills.open') return;
-      return {
-        kind: 'settings.skills.page',
-        readId: request.readId,
-        scope: { generation: request.generation, storeId: 'store' },
-        page: {
-          version: 1,
-          storeId: 'store',
-          scope: 'user',
-          revision: 'b'.repeat(64),
-          availability: 'available',
-          reason: null,
-          entries: [],
-          nextAfterId: null,
-          complete: true,
+    undefined,
+    [],
+    true,
+  ));
+
+test('storefront drops registered detail and ignores a retired catalogue response', async () => {
+  const pending = Promise.withResolvers<NativeResult>();
+  const miscellaneous = {
+    ...plugin,
+    source: 'example/miscellaneous',
+    pluginId: 'uncategorized',
+    manifest: { name: 'Miscellaneous' },
+    skills: [],
+    mcp: [],
+  };
+  await settingsFixture(
+    async ({ render, button, doc }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      await press(button('插件', storefront));
+      const other = storefront.querySelector('section[aria-label="其他"]')!;
+      expect(button('查看 Miscellaneous 详情', other)).toBeDefined();
+      await press(button('查看 modern-web-guidance 详情', storefront));
+      expect(doc.querySelector('.kite-storefront-dialog')?.textContent).toContain('STDIO');
+      await render('workspace-b');
+      expect(doc.querySelector('.kite-storefront-dialog')).toBeNull();
+      expect(button('插件', storefront).getAttribute('aria-pressed')).toBe('true');
+      expect(button('安装 Modern Web Guidance', storefront)).toBeUndefined();
+      await render('workspace-c');
+      await act(async () =>
+        pending.resolve({ kind: 'settings.plugins.list', plugins: [remotePlugin] }),
+      );
+      expect(button('插件', storefront).getAttribute('aria-pressed')).toBe('true');
+      expect(button('查看 modern-web-guidance 详情', storefront)).toBeUndefined();
+      expect(storefront.querySelector('section[aria-label="其他"]')).toBeNull();
+      expect(button('安装 Modern Web Guidance', storefront)).toBeDefined();
+      await press(button('全部', storefront));
+      expect(button('查看 Chrome DevTools MCP 详情', storefront)).toBeDefined();
+    },
+    async (input) => {
+      if (input.method !== 'settings.plugins.list') return undefined;
+      if (input.workspaceId === 'workspace-a')
+        return { kind: 'settings.plugins.list', plugins: [plugin, miscellaneous] };
+      if (input.workspaceId === 'workspace-b') return pending.promise;
+      return { kind: 'settings.plugins.list', plugins: [] };
+    },
+    [],
+    true,
+  );
+});
+
+test('storefront uses the same icon type for all entries of each kind', () =>
+  settingsFixture(
+    async ({ render, button, doc }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      const icon = (name: string) =>
+        button(`查看 ${name} 详情`, storefront).querySelector('.kite-storefront-icon')!;
+      const expectType = (name: string, kind: string) => {
+        const item = icon(name);
+        expect(item.hasAttribute('data-brand')).toBeFalse();
+        expect(item.getAttribute('data-kind')).toBe(kind);
+        expect(item.getAttribute('aria-hidden')).toBe('true');
+        return item;
+      };
+      expect(expectType('Context7 版本化 API 文档', 'mcp').childElementCount).toBe(0);
+      expect(expectType('Chrome DevTools MCP', 'mcp').childElementCount).toBe(0);
+      expect(expectType('Word 文档编辑与修订', 'skill').childElementCount).toBe(0);
+      await press(button('开发：更多', storefront));
+      expectType('Playwright MCP', 'mcp');
+      expectType('GitHub MCP', 'mcp');
+      await press(button('发现插件', storefront));
+      await press(button('创意：更多', storefront));
+      expectType('Penpot 图层与组件编辑', 'mcp');
+      expectType('Remotion Render', 'skill');
+      await press(button('发现插件', storefront));
+      await press(button('研究：更多', storefront));
+      expect(expectType('Web Search', 'plugin').querySelector('svg')).not.toBeNull();
+    },
+    undefined,
+    [],
+    true,
+  ));
+
+test('storefront adds a remote MCP, prompts only after the server requires login, and reconnects', () => {
+  let source: NativeUserMcpFacts['sources'][number] | undefined;
+  return settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      expect(storefront.querySelectorAll('.kite-storefront-shelf')).toHaveLength(9);
+      expect(storefront.querySelector('.kite-storefront-entry data')).toBeNull();
+      await press(button('法律：更多', storefront));
+      expect(storefront.querySelector('nav')).toBeNull();
+      expect(storefront.querySelectorAll('.kite-storefront-rows')).toHaveLength(1);
+      expect(button('查看 美国民事案件要件与证据对照 详情', storefront)).toBeDefined();
+      const entry = button('查看 欧盟 AI Act 系统分类 详情', storefront);
+      expect(entry.querySelector('data')).toBeNull();
+      await press(entry);
+      const dialog = doc.querySelector('.kite-storefront-dialog')!;
+      expect(dialog.querySelector('a')?.href).toEndWith('/eu-ai-act-specialist/SKILL.md');
+      expect(dialog.querySelector('data')).toBeNull();
+      expect(
+        dialog.querySelector('.kite-storefront-detail-header [data-kind="skill"]'),
+      ).not.toBeNull();
+      expect(dialog.querySelector('.kite-storefront-detail-metadata')?.textContent).toContain(
+        '欧盟',
+      );
+      await press(button('关闭详情', dialog));
+      expect(button('查看 欧盟 AI Act 系统分类 详情', storefront)).toBeDefined();
+      await press(button('发现插件', storefront));
+      await press(button('开发：更多', storefront));
+      await press(button('查看 GitHub MCP 详情', storefront));
+      const mcp = doc.querySelector('.kite-storefront-dialog')!;
+      expect(mcp.querySelector('.kite-storefront-detail-header [data-kind="mcp"]')).not.toBeNull();
+      expect(button('查看 Dify 应用工作流调用 详情', storefront)).toBeUndefined();
+      expect(button('安装 GitHub MCP', storefront)).toBeDefined();
+      await press(button('添加 MCP', mcp));
+      expect(send.find(({ method }) => method === 'settings.userMcp.submit')).toMatchObject({
+        operation: {
+          kind: 'add',
+          entry: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' },
         },
+      });
+      expect(doc.querySelector('input[aria-label="URL or command"]')).toBeNull();
+      const operations = () =>
+        send.flatMap((input) =>
+          input.method === 'settings.userMcp.submit' ? [input.operation.kind] : [],
+        );
+      expect(operations()).toEqual(['add', 'connect']);
+      expect(button('在浏览器中登录')).toBeDefined();
+      await press(button('稍后登录'));
+      expect(button('在浏览器中登录')).toBeUndefined();
+      await press(button('登录 MCP', mcp));
+      expect(operations()).toEqual(['add', 'connect']);
+      await press(button('在浏览器中登录'));
+      expect(operations()).toEqual(['add', 'connect', 'login', 'connect']);
+      expect(button('在浏览器中登录')).toBeUndefined();
+      expect(button('登录 MCP', mcp)).toBeUndefined();
+      expect(button('GitHub MCP 更多操作', storefront)).toBeDefined();
+    },
+    async (input) => {
+      if (input.method === 'settings.userMcp.read')
+        return {
+          kind: 'settings.userMcp',
+          observationId: 1,
+          storeId: 'store',
+          canWrite: true,
+          errors: [],
+          sources: source ? [source] : [],
+        };
+      if (input.method !== 'settings.userMcp.submit') return undefined;
+      const operation = input.operation;
+      let error: string | undefined;
+      if (operation.kind === 'add' && operation.entry.type === 'http')
+        source = {
+          id: 'github-source',
+          name: operation.name,
+          transport: 'http',
+          address: operation.entry.url,
+          enabled: true,
+          configured: true,
+          diagnostics: [],
+          authentication: { policy: 'auto', status: 'missing', loginAllowed: false },
+          connection: { state: 'disconnected', generation: null, toolCount: null },
+        };
+      if (source && operation.kind === 'connect') {
+        if (source.authentication.status === 'present')
+          source = { ...source, connection: { state: 'ready', generation: 1, toolCount: 3 } };
+        else {
+          error = 'mcp_oauth_login_required';
+          source = { ...source, authentication: { ...source.authentication, loginAllowed: true } };
+        }
+      }
+      if (source && operation.kind === 'login')
+        source = { ...source, authentication: { ...source.authentication, status: 'present' } };
+      return {
+        kind: 'settings.userMcp.submission',
+        storeId: 'store',
+        commandId: 'new-source',
+        operation,
+        phase: error ? 'failed' : 'completed',
+        association: 'current',
+        error,
       };
     },
     [],
     true,
-  ));
+  );
+});
+
+test('catalogue MCP adds complete local settings directly and allows retry after a missing runtime', () => {
+  const sources: NativeUserMcpFacts['sources'][number][] = [];
+  let fail = true;
+  return settingsFixture(
+    async ({ render, doc, send, button }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      await press(button('MCP', storefront));
+      await press(button('安装 Chrome DevTools MCP', storefront));
+      expect(doc.querySelector('[role="dialog"]')).toBeNull();
+      expect(doc.querySelector('[role="alert"]')?.textContent).toContain('找不到启动命令');
+      fail = false;
+      await press(button('查看 Chrome DevTools MCP 详情', storefront));
+      await press(button('添加 MCP', doc.querySelector('.kite-storefront-detail')!));
+      const write: NativeUserMcpOperation = {
+        kind: 'add',
+        name: 'chrome-devtools-mcp',
+        entry: { type: 'stdio', command: 'npx', args: ['-y', 'chrome-devtools-mcp@latest'] },
+      };
+      expect(
+        send.flatMap((input) =>
+          input.method === 'settings.userMcp.submit' ? [input.operation] : [],
+        ),
+      ).toEqual([write, write, { kind: 'connect', serverId: 'chrome-source' }]);
+      expect(doc.querySelector('.settings-editor-panel')).toBeNull();
+      expect(button('Chrome DevTools MCP 更多操作', storefront)).toBeDefined();
+      expect(button('添加 MCP')).toBeUndefined();
+    },
+    async (input) => {
+      if (input.method === 'settings.userMcp.read')
+        return {
+          kind: 'settings.userMcp',
+          observationId: 1,
+          storeId: 'store',
+          canWrite: true,
+          errors: [],
+          sources,
+        };
+      if (input.method === 'settings.userMcp.submit') {
+        if (!fail && input.operation.kind === 'add')
+          sources.push({
+            id: 'chrome-source',
+            name: input.operation.name,
+            transport: 'stdio',
+            address: 'C:/Program Files/nodejs/node.exe',
+            enabled: true,
+            configured: true,
+            diagnostics: [],
+            authentication: { policy: 'none', status: 'none', loginAllowed: false },
+            connection: { state: 'disconnected', generation: null, toolCount: null },
+          });
+        if (input.operation.kind === 'connect' && sources[0])
+          sources[0] = {
+            ...sources[0],
+            connection: { state: 'ready', generation: 1, toolCount: 3 },
+          };
+        return {
+          kind: 'settings.userMcp.submission',
+          storeId: 'store',
+          commandId: 'new-mcp',
+          operation: input.operation,
+          phase: fail ? 'failed' : 'completed',
+          association: 'current',
+          error: fail ? 'mcp_command_not_found' : undefined,
+        };
+      }
+      return undefined;
+    },
+    [],
+    true,
+  );
+});
+
+test('an installed skill replaces the plus with trial and confirmed deletion in the same list', () => {
+  const name = 'Baoyu 信息图';
+  const id = 'user-skill.baoyu-infographic';
+  const version = 'b'.repeat(64);
+  let installed = false;
+  const trials: string[] = [];
+  return settingsFixture(
+    async ({ render, doc, send, button }) => {
+      await render('workspace-a');
+      const storefront = doc.querySelector('.kite-plugin-storefront')!;
+      await press(button('技能', storefront));
+      await press(button('创意：更多', storefront));
+      const plus = () => button(`安装 ${name}`, storefront);
+      const trigger = () => button(`${name} 更多操作`, storefront);
+      const menu = async (label: string) => {
+        await act(async () => {
+          trigger().focus();
+          trigger().dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+          );
+        });
+        const item = [...doc.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (element) => element.textContent === label,
+        );
+        expect(item).toBeDefined();
+        await act(async () => item!.click());
+      };
+      expect(trigger()).toBeUndefined();
+      await press(plus());
+      expect(send.find(({ method }) => method === 'settings.skills.install')).toMatchObject({
+        selection: { source: 'JimLiu/baoyu-skills', skillId: 'baoyu-infographic' },
+      });
+      expect(plus()).toBeUndefined();
+      await menu('立即试用');
+      expect(trials).toHaveLength(1);
+      expect(trials[0]).toContain(name);
+      await menu('删除');
+      expect(send.some(({ method }) => method === 'settings.skills.uninstall')).toBe(false);
+      await press(button('删除', doc.querySelector('[role="dialog"]')!));
+      expect(send.find(({ method }) => method === 'settings.skills.uninstall')).toMatchObject({
+        selection: { skillId: id, skillVersion: version },
+      });
+      expect(plus()).toBeDefined();
+      expect(trigger()).toBeUndefined();
+    },
+    async (input) => {
+      if (input.method === 'settings.skills.open')
+        return {
+          kind: 'settings.skills.page',
+          readId: input.readId,
+          scope: { generation: input.generation, storeId: 'store' },
+          page: {
+            version: 1,
+            scope: 'user',
+            storeId: 'store',
+            revision: version,
+            availability: 'available',
+            reason: null,
+            nextAfterId: null,
+            complete: true,
+            entries: installed
+              ? [
+                  {
+                    id,
+                    name,
+                    version,
+                    description: '信息图',
+                    source: { scope: 'user', origin: '.kite-code' },
+                    enabled: true,
+                    state: 'available',
+                    reason: null,
+                    requiredCapabilities: [],
+                    missingCapabilities: [],
+                  },
+                ]
+              : [],
+          },
+        };
+      if (input.method === 'settings.skills.install') {
+        installed = true;
+        return {
+          kind: 'settings.skills.install',
+          result: { status: 'installed', name: input.selection.skillId },
+        };
+      }
+      if (input.method === 'settings.skills.uninstall') {
+        installed = false;
+        return {
+          kind: 'settings.skills.uninstall',
+          result: { status: 'uninstalled', skillId: input.selection.skillId },
+        };
+      }
+      return undefined;
+    },
+    [],
+    true,
+    (trial) => trials.push(trial),
+  );
+});
 
 test('workspace MCP is separate from the global list, scoped to a current session and clear on switch', async () => {
   return settingsFixture(

@@ -23,6 +23,8 @@ function Settings({
     () => ({
       request: (request: import('./native-bridge').NativeRequest) =>
         port.request(instanceId, request),
+      watch: (listener: (event: import('./native-bridge').NativeEvent) => void) =>
+        port.watchPluginProgress(listener),
     }),
     [port, instanceId],
   );

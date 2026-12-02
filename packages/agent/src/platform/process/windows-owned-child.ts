@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { dlopen, ptr as nativePtr, ptr, toArrayBuffer } from '../native-ffi';
 
@@ -85,6 +86,7 @@ function native() {
       args: ['ptr', 'ptr', 'ptr', 'ptr', 'bool', 'u32', 'ptr', 'ptr', 'ptr', 'ptr'],
       returns: 'bool',
     },
+    GetShortPathNameW: { args: ['ptr', 'ptr', 'u32'], returns: 'u32' },
     InitializeProcThreadAttributeList: { args: ['ptr', 'u32', 'u32', 'ptr'], returns: 'bool' },
     UpdateProcThreadAttribute: {
       args: ['ptr', 'u32', 'u64', 'ptr', 'u64', 'ptr', 'ptr'],
@@ -840,7 +842,32 @@ export function startWindowsOwnedChild(input: {
     startup.writeBigUInt64LE(BigInt(ptr(attribute)), 104);
     const executable = wide(input.executable),
       cwd = wide(input.cwd);
-    owner.memory.push(attribute, inherited, startup, info, command, environment, executable, cwd);
+    let processDirectory = cwd;
+    // The Win32 working-directory parameter has a shorter limit than the filesystem.
+    if (input.cwd.length >= 260) {
+      const short = Buffer.alloc(260 * 2);
+      const length = api.GetShortPathNameW(ptr(cwd), ptr(short), 260);
+      if (
+        !length ||
+        length >= 260 ||
+        win32.relative(
+          realpathSync.native(input.cwd),
+          realpathSync.native(short.toString('utf16le', 0, length * 2)),
+        ) !== ''
+      )
+        throw failure('working_directory_unavailable');
+      processDirectory = short;
+    }
+    owner.memory.push(
+      attribute,
+      inherited,
+      startup,
+      info,
+      command,
+      environment,
+      executable,
+      processDirectory,
+    );
     check(
       'create',
       api.CreateProcessW(
@@ -851,7 +878,7 @@ export function startWindowsOwnedChild(input: {
         true,
         CREATE_NO_WINDOW | 0x80404,
         ptr(environment),
-        ptr(cwd),
+        ptr(processDirectory),
         ptr(startup),
         ptr(info),
       ),

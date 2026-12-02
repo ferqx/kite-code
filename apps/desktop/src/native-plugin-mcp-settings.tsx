@@ -2,6 +2,8 @@ import { Button } from '@kite-ai/ui/desktop';
 import { useEffect, useRef, useState } from 'react';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { mcpSettingsError } from './native-mcp-feedback';
+import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
+import { mcpLoginRequired, pluginMcpLoginPrompts, waitForMcp } from './native-storefront-mcp';
 import type {
   NativeInstalledPlugin,
   NativePluginMcpResult,
@@ -37,10 +39,16 @@ export function NativePluginMcpSettings({
   if (!active?.serverId) return null;
   if (!plugin.enabled) return null;
   if (!session)
-    return <p className="plugin-settings-detail-note">打开一条会话后，即可连接外部服务。</p>;
+    return (
+      <p className="plugin-settings-detail-note">
+        {active.transport === 'stdio'
+          ? '打开一条会话后，即可连接本地 STDIO 服务。'
+          : '打开一条会话后，即可连接外部服务。'}
+      </p>
+    );
   return (
     <section className="plugin-settings-mcp" aria-label="配置插件 MCP">
-      {!serverId && <h3>{available.length === 1 ? active.name : '外部服务'}</h3>}
+      {!serverId && <h3>{available.length === 1 ? active.name : 'MCP 服务'}</h3>}
       {available.length > 1 && (
         <fieldset aria-label="选择 MCP 服务" className="plugin-settings-filters">
           {available.map((item) => (
@@ -72,6 +80,7 @@ export function NativePluginMcpSettings({
         workspaceId={session.workspaceId}
         sessionId={session.sessionId}
         pluginId={plugin.pluginId}
+        plugin={plugin}
         serverId={active.serverId}
         onReturnToSession={onReturnToSession}
       />
@@ -98,11 +107,13 @@ function SourceControls({
   workspaceId,
   sessionId,
   pluginId,
+  plugin,
   serverId,
   onReturnToSession,
 }: PluginSession & {
   bridge: NativeSettingsRequestPort;
   pluginId: string;
+  plugin: NativeInstalledPlugin;
   serverId: string;
   onReturnToSession(): void;
 }) {
@@ -112,6 +123,7 @@ function SourceControls({
   const [busy, setBusy] = useState<Operation | 'lookup'>();
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [loginPrompt, setLoginPrompt] = useState<McpLoginPrompt>();
   const active = useRef(false);
   const inFlight = useRef(false);
   const newestReturn = useRef(onReturnToSession);
@@ -181,7 +193,7 @@ function SourceControls({
   const canLogin =
     facts?.admitted === true && !notSelected && facts.loginAllowed && !facts.credentialPresent;
 
-  async function attempt(action: Operation | 'lookup') {
+  async function attempt(action: Operation | 'lookup', origin?: HTMLElement) {
     if (inFlight.current || !facts || reading) return;
     if (action === 'lookup') {
       if (!receipt || !unresolved(receipt)) return;
@@ -193,6 +205,22 @@ function SourceControls({
     )
       return;
     const scope = { generation, expectedStoreId, workspaceId, sessionId, pluginId, serverId };
+    const promptForLogin = async (reauthenticate = false) => {
+      if (!origin) return;
+      const [prompt] = await pluginMcpLoginPrompts(
+        bridge,
+        scope,
+        { ...plugin, mcp: plugin.mcp.filter((item) => item.serverId === serverId) },
+        origin,
+        () => active.current,
+        { probe: false, reauthenticate },
+      );
+      if (active.current && prompt) setLoginPrompt(prompt);
+      if (active.current && !prompt && action === 'login') {
+        setError('暂时无法确认此 MCP 的登录状态，请刷新后重试。');
+        setRefresh((value) => value + 1);
+      }
+    };
     const request =
       action === 'lookup' && receipt
         ? { method: 'settings.plugins.mcp.lookup' as const, ...scope, commandId: receipt.commandId }
@@ -210,6 +238,10 @@ function SourceControls({
     setError('');
     if (action !== 'lookup') setRecent(undefined);
     try {
+      if (action === 'login') {
+        await promptForLogin();
+        return;
+      }
       const result = await bridge.request(request);
       if (!active.current) return;
       if (
@@ -223,7 +255,34 @@ function SourceControls({
           : result.submission.operation !== action)
       )
         throw Error('plugin_mcp_scope_changed');
-      const returned = result.submission;
+      let returned = result.submission;
+      if (action === 'connect') {
+        const settled = await waitForMcp(
+          returned,
+          async (commandId) => {
+            const reply = await bridge.request({
+              method: 'settings.plugins.mcp.lookup',
+              ...scope,
+              commandId,
+            });
+            if (
+              !reply ||
+              !('kind' in reply) ||
+              reply.kind !== 'settings.plugins.mcp.submission' ||
+              !('submission' in reply) ||
+              reply.submission.commandId !== commandId ||
+              reply.submission.operation !== 'connect'
+            )
+              throw Error('plugin_mcp_scope_changed');
+            return reply.submission;
+          },
+          () => active.current,
+        );
+        if (!settled) return;
+        returned = settled;
+        if (returned.phase === 'failed' && mcpLoginRequired(returned.error))
+          await promptForLogin(returned.error === 'mcp_oauth_reauth_required');
+      }
       setRecent(returned);
       if (!unresolved(returned)) {
         setRefresh((value) => value + 1);
@@ -250,19 +309,29 @@ function SourceControls({
       variant="outline"
       size="sm"
       disabled={!writable}
-      onClick={() => void attempt(operation)}
+      onClick={(event) => void attempt(operation, event.currentTarget)}
     >
       {busy === operation ? '提交中…' : actionLabels[operation]}
     </Button>
   );
   return (
     <div className="plugin-settings-mcp-controls" aria-busy={reading || !!busy}>
+      {loginPrompt && (
+        <NativeMcpLoginDialog
+          prompt={loginPrompt}
+          onClose={() => {
+            setLoginPrompt(undefined);
+            setRecent(undefined);
+            setRefresh((value) => value + 1);
+          }}
+        />
+      )}
       {error && (
         <p className="provider-notice" role="alert">
           {error}
         </p>
       )}
-      {!facts && !reading && (
+      {(!facts || facts.reason === 'plugin_mcp_stdio_unavailable') && !reading && !pending && (
         <Button
           type="button"
           size="sm"
@@ -277,8 +346,15 @@ function SourceControls({
       )}
       {facts && !pending && (
         <>
+          {facts.launch && (
+            <p>
+              启动命令与参数 <code>{facts.launch}</code>
+            </p>
+          )}
           {canApprove ? (
             <p>请在当前会话确认服务来源。</p>
+          ) : facts.reason === 'plugin_mcp_stdio_unavailable' ? (
+            <p>无法使用此插件的本地启动配置。请检查启动命令或所需运行时，再刷新状态。</p>
           ) : notSelected ? (
             <p>当前配置未选择此服务。</p>
           ) : !facts.admitted || (!canConnect && !canLogin) ? (

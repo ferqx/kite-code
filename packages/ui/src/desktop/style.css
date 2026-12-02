@@ -119,6 +119,7 @@ body {
   --success: #276749;
   --info-foreground: #244f8a;
   --prompt-skill-foreground: #654498;
+  --prompt-skill-background: color-mix(in srgb, var(--prompt-skill-foreground) 13%, var(--card));
   --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #765299;
@@ -2363,6 +2364,7 @@ body {
   --success: #89c797;
   --info-foreground: #6599e3;
   --prompt-skill-foreground: #c0a7f1;
+  --prompt-skill-background: color-mix(in srgb, var(--prompt-skill-foreground) 13%, var(--card));
   --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #bda4d8;
@@ -9866,7 +9868,7 @@ body {
 }
 .kite-client .prompt-inline-capability[data-prompt-mention="skill"] {
   --prompt-mention-foreground: var(--prompt-skill-foreground);
-  --prompt-mention-background: color-mix(in srgb, var(--prompt-skill-foreground) 13%, var(--card));
+  --prompt-mention-background: var(--prompt-skill-background);
 }
 @media (forced-colors: active) {
   .kite-client .prompt-editor-shell .prompt-editor-ink {

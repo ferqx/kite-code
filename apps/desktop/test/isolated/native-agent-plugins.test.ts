@@ -11,9 +11,90 @@ import {
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import { createSkillMarketplace } from '../../electron/skill-marketplace';
 import type { NativeMcpFacts, NativeMcpSubmission } from '../../src/mcp-bridge';
+import { agentPluginPresets } from '../../src/native-agent-plugin-presets';
 import { isNativeSettingsReply, isNativeSettingsRequest } from '../../src/native-settings-bridge';
 
 const identity = { generation: 1, expectedStoreId: 'store', workspaceId: 'workspace' };
+
+test('one click installs the exact built-in version and retires staged bytes on every outcome', async () => {
+  const preset = agentPluginPresets[0]!;
+  const description = {
+    manifest: { name: 'owned' },
+    mcp: [],
+    diagnostics: [],
+    skills: [{ name: 'skill', description: 'Owned', path: 'skills/skill/SKILL.md' }],
+  };
+  let current = true;
+  let revision = 'a'.repeat(40);
+  let acquired = 0;
+  let disposed = 0;
+  let included = false;
+  const owner = new NativeAgentPlugins(
+    {
+      async acquire(repo, ref) {
+        acquired++;
+        expect([repo, ref]).toEqual([preset.repository, preset.revision]);
+        return {
+          source: preset.repository,
+          revision,
+          files: new Map(),
+          dispose: () => {
+            disposed++;
+            if (disposed === 3) throw Object.assign(Error('checkout busy'), { code: 'EPERM' });
+          },
+        };
+      },
+      inspect: () => description,
+      store: {
+        list: () =>
+          included
+            ? [
+                {
+                  ...description,
+                  id: 'owned-id',
+                  source: preset.repository,
+                  revision,
+                  enabled: true,
+                },
+              ]
+            : [],
+        install: (source, workspaceId) => {
+          expect([source.revision, workspaceId]).toEqual([preset.revision, 'workspace']);
+          included = true;
+        },
+        remove: () => {},
+      },
+    },
+    () =>
+      current
+        ? { generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 1 }
+        : undefined,
+  );
+  const request = {
+    ...identity,
+    method: 'settings.plugins.installPreset',
+    presetId: preset.id,
+  } as const;
+  expect(decodeNativeRequest(request)).toEqual(request);
+  expect(() => decodeNativeRequest({ ...request, revision })).toThrow();
+  await expect(owner.invoke({ ...request, presetId: 'unknown' })).rejects.toThrow(
+    'plugin_preset_unavailable',
+  );
+  expect(acquired).toBe(0);
+  await expect(owner.invoke(request)).rejects.toThrow('plugin_inspection_changed');
+  expect(disposed).toBe(1);
+  revision = preset.revision;
+  const pending = owner.invoke(request);
+  current = false;
+  await expect(pending).rejects.toThrow('plugin_workspace_scope_changed');
+  expect(disposed).toBe(2);
+  expect(included).toBe(false);
+  current = true;
+  const installed = await owner.invoke(request);
+  expect(installed).toMatchObject({ kind: 'settings.plugins.list', plugins: [{ revision }] });
+  expect(await owner.invoke(request)).toEqual(installed);
+  expect([acquired, disposed]).toEqual([3, 3]);
+});
 
 test('validated settings requests carry intent but never package bytes or MCP configuration', () => {
   const inspect = {
@@ -29,6 +110,63 @@ test('validated settings requests carry intent but never package bytes or MCP co
   expect(() =>
     decodeNativeRequest({ ...identity, method: 'settings.plugins.enabled', pluginId: 'id' }),
   ).toThrow('invalid_native_request');
+});
+
+test('closing waits for an already dispatched installation and its cleanup', async () => {
+  const { id: presetId, repository, revision } = agentPluginPresets[0]!;
+  const writing = Promise.withResolvers<void>();
+  const publish = Promise.withResolvers<void>();
+  const disposal = Promise.withResolvers<void>();
+  const description = {
+    manifest: { name: 'fixture' },
+    skills: [{ name: 'skill', description: 'Owned', path: 'skills/skill/SKILL.md' }],
+    mcp: [],
+    diagnostics: [],
+  };
+  let installed = false;
+  const owner = new NativeAgentPlugins(
+    {
+      async acquire() {
+        return { source: repository, revision, files: new Map(), dispose: () => disposal.promise };
+      },
+      inspect: () => description,
+      store: {
+        list: () =>
+          installed
+            ? [{ ...description, id: 'id', source: repository, revision, enabled: true }]
+            : [],
+        async install() {
+          writing.resolve();
+          await publish.promise;
+          installed = true;
+        },
+        remove: () => {
+          throw Error('removal raced with publication');
+        },
+      },
+    },
+    () => ({ generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 1 }),
+  );
+  const install = { ...identity, method: 'settings.plugins.installPreset', presetId } as const;
+  const pending = owner.invoke(install);
+  await writing.promise;
+  await expect(owner.invoke(install)).rejects.toThrow('plugin_install_pending');
+  await expect(
+    owner.invoke({ ...identity, method: 'settings.plugins.remove', pluginId: 'id' }),
+  ).rejects.toThrow('plugin_install_pending');
+  expect(
+    await owner.invoke({ ...identity, method: 'settings.plugins.registration', repository }),
+  ).toMatchObject({ state: 'pending' });
+  let closed = false;
+  const close = owner.close().then(() => {
+    closed = true;
+  });
+  publish.resolve();
+  expect(await pending).toMatchObject({ plugins: [{ revision }] });
+  expect(closed).toBe(false);
+  disposal.resolve();
+  await close;
+  expect(closed).toBe(true);
 });
 
 test('Main installs the inspected revision once and does not reveal the endpoint path or re-fetch it', async () => {
@@ -153,7 +291,7 @@ test('local registration uses the existing managed user Skill directory without 
   }
 });
 
-test('plugin MCP exposes only the selected enabled source and exact original settings operation', async () => {
+test.each([false, true])('managed MCP scopes source and operation (STDIO: %p)', async (local) => {
   const packageId = 'plugin-id';
   const sourceId = managedPluginMcpServerId(packageId, 'remote');
   const request = { ...identity, sessionId: 'session', pluginId: packageId, serverId: sourceId };
@@ -208,7 +346,7 @@ test('plugin MCP exposes only the selected enabled source and exact original set
             source: { kind: 'workspace' as const, pathDigest: 'a', rootIdentity: 'b' },
             rawEntryDigest: 'c',
             transportDigest: 'd',
-            transport: 'http' as const,
+            transport: local ? ('stdio' as const) : ('http' as const),
             enabled: true,
             admitted: false,
             reason: 'mcp_project_approval_pending',
@@ -254,11 +392,17 @@ test('plugin MCP exposes only the selected enabled source and exact original set
             diagnostics: [],
             skills: [],
             mcp: [
-              {
-                name: 'remote',
-                transport: 'streamable-http',
-                endpoint: 'https://example.test/mcp',
-              },
+              local
+                ? {
+                    name: 'remote',
+                    transport: 'stdio',
+                    stdio: { command: 'npx', args: ['fixture'] },
+                  }
+                : {
+                    name: 'remote',
+                    transport: 'streamable-http',
+                    endpoint: 'https://example.test/mcp',
+                  },
             ],
           },
         ],
@@ -286,6 +430,7 @@ test('plugin MCP exposes only the selected enabled source and exact original set
   expect(data.admitted).toBe(false);
   expect(data.canConnect).toBe(false);
   expect(data.reason).toBe('mcp_project_approval_pending');
+  expect(data.launch).toBe(local ? '["npx","fixture"]' : undefined);
   expect(data.submissions).toEqual([]);
   expect(isNativeSettingsReply({ ok: true, value: data })).toBe(true);
   const submit = {
@@ -615,12 +760,9 @@ test('real local store loss does not produce a market row, remote request, or re
       }),
     );
     const files = new Map([['plugin.json', manifest]]);
-    const first = store.install(
-      { source: 'first/market', revision: 'a'.repeat(40), files },
-      'workspace',
-    );
+    store.install({ source: 'first/market', revision: 'a'.repeat(40), files }, 'workspace');
     const other = store.install(
-      { source: 'second/market', revision: 'a'.repeat(40), files },
+      { source: 'second/other-market', revision: 'a'.repeat(40), files },
       'workspace',
     );
     const owner = new NativeAgentPlugins(
@@ -636,9 +778,9 @@ test('real local store loss does not produce a market row, remote request, or re
       () => ({ generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 3 }),
     );
     const root = join(profile, 'agent-plugins');
-    const current = join(root, first.id, 'current.json');
+    const current = join(root, 'market', '.kite-plugin', 'current.json');
     const original = await readFile(current, 'utf8');
-    await rm(join(root, first.id, 'versions'), { recursive: true });
+    await rm(join(root, 'market', 'plugin.json'));
     expect(await owner.invoke({ ...identity, method: 'settings.plugins.list' })).toMatchObject({
       kind: 'settings.plugins.list',
       plugins: [{ pluginId: other.id, enabled: true }],

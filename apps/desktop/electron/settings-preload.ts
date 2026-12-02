@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { nativeEventChannel } from '../src/native-bridge';
 import {
   isNativeSettingsIntent,
   isNativeSettingsReply,
@@ -10,6 +11,7 @@ import {
   nativeSettingsOverlayRequestChannel,
   nativeSettingsStateChannel,
 } from '../src/native-settings-bridge';
+import { decodePluginProgress } from '../src/plugin-bridge';
 
 const bridge: NativeSettingsOverlayBridge = {
   watch(listener) {
@@ -18,6 +20,14 @@ const bridge: NativeSettingsOverlayBridge = {
     };
     ipcRenderer.on(nativeSettingsStateChannel, receive);
     return () => ipcRenderer.off(nativeSettingsStateChannel, receive);
+  },
+  watchPluginProgress(listener) {
+    const receive = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const progress = value && typeof value === 'object' ? decodePluginProgress(value) : undefined;
+      if (progress) listener(progress);
+    };
+    ipcRenderer.on(nativeEventChannel, receive);
+    return () => ipcRenderer.off(nativeEventChannel, receive);
   },
   ready() {
     ipcRenderer.send(nativeSettingsOverlayEventChannel, 'ready');

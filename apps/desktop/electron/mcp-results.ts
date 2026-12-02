@@ -368,6 +368,14 @@ export async function lookupNativeMcpResult(
           fact.created === null)
       )
         fail();
+      // Only project exact authentication reasons from the verified original terminal receipt.
+      const authenticationFailure =
+        fact.phase === 'failed' &&
+        e.status === 'failed' &&
+        (result.content === 'mcp_oauth_login_required' ||
+          result.content === 'mcp_oauth_reauth_required')
+          ? result.content
+          : undefined;
       return {
         ...withExecution,
         phase:
@@ -377,6 +385,7 @@ export async function lookupNativeMcpResult(
               ? 'failed'
               : 'outcome_unknown',
         fact,
+        ...(authenticationFailure ? { error: authenticationFailure } : {}),
         summary:
           fact.phase === 'ready' ? `原连接已就绪；当前${fact.live ? '在线' : '离线'}` : undefined,
       };

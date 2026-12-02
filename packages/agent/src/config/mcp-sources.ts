@@ -71,10 +71,10 @@ export interface McpUserSourceScope {
   workspaceId: null;
 }
 /** Host-selected installed package components; never populated from Session or client input. */
-export interface ManagedPluginMcpSource extends ManagedPluginMcpApprovalProof {
-  name: string;
-  url: string;
-}
+export type ManagedPluginMcpSource = ManagedPluginMcpApprovalProof & { name: string } & (
+    | { url: string; stdio?: never }
+    | { stdio: Extract<McpSourceEntry, { type: 'stdio' }>; url?: never }
+  );
 
 export interface McpSourceOptions {
   /** Trusted host roots, not client supplied paths. No home discovery. */
@@ -683,7 +683,7 @@ function normalize(raw: Json, variables: Readonly<Record<string, string>>) {
   return transport;
 }
 
-/** Only the finite normalized Fetch transport subset supported by the existing owner. */
+/** Validate host-projected declarations without changing legacy HTTP source identities. */
 function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
   let selected: readonly ManagedPluginMcpSource[];
   try {
@@ -700,35 +700,42 @@ function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
       !item ||
       !isManagedPluginMcpApprovalProof({ pluginId: item.pluginId, revision: item.revision }) ||
       typeof item.name !== 'string' ||
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.name) ||
-      typeof item.url !== 'string' ||
-      item.url.length > 2048 ||
-      item.url.includes('${')
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(item.name)
     )
       continue;
-    let url: URL;
+    const identity = { pluginId: item.pluginId, revision: item.revision, name: item.name };
+    let source: ManagedPluginMcpSource;
     try {
-      url = new URL(item.url);
+      if (item.stdio) {
+        if (
+          item.stdio.type !== 'stdio' ||
+          !item.stdio.cwd ||
+          item.stdio.envPassthrough !== undefined
+        )
+          continue;
+        validateMcpSourceEntry(item.stdio, { literalStdio: true, sourceDocument: true });
+        source = { ...identity, stdio: structuredClone(item.stdio) };
+      } else {
+        if (typeof item.url !== 'string' || item.url.length > 2048 || item.url.includes('${'))
+          continue;
+        const url = new URL(item.url);
+        if (
+          url.protocol !== 'https:' ||
+          !url.hostname ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash
+        )
+          continue;
+        source = { ...identity, url: url.href };
+      }
     } catch {
       continue;
     }
-    if (
-      url.protocol !== 'https:' ||
-      !url.hostname ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      continue;
     const id = managedPluginMcpServerId(item.pluginId, item.name);
     if (candidates.has(id)) duplicates.add(id);
-    candidates.set(id, {
-      pluginId: item.pluginId,
-      revision: item.revision,
-      name: item.name,
-      url: url.href,
-    });
+    candidates.set(id, source);
   }
   return [...candidates]
     .filter(([id]) => !duplicates.has(id))
@@ -866,8 +873,7 @@ export function readMcpSources(options: McpSourceOptions) {
     declarations.push({
       id: managedPluginMcpServerId(plugin.pluginId, plugin.name),
       name: plugin.name,
-      // A plugin file cannot supply auth, headers, env or runtime selection.
-      raw: { type: 'http', url: plugin.url },
+      raw: plugin.stdio ?? { type: 'http', url: plugin.url },
       source: {
         // Use the existing Workspace decision and credential scope without
         // masquerading as the canonical Workspace configuration file.
@@ -898,7 +904,15 @@ export function readMcpSources(options: McpSourceOptions) {
     try {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) fail('mcp_server_invalid');
       if (source.kind !== 'user' && userOnlyFields(raw)) fail('mcp_user_configuration_required');
-      transport = normalize(raw, variables);
+      // The host already expanded only the two portable plugin placeholders.
+      transport = plugin?.stdio
+        ? {
+            ...plugin.stdio,
+            args: plugin.stdio.args ?? [],
+            env: plugin.stdio.env ?? {},
+            auth: { type: 'none' },
+          }
+        : normalize(raw, variables);
       server.transport = transport.type as 'http' | 'stdio';
       server.transportDigest = hash({ version: 1, transport });
       exactBinding = {

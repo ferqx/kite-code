@@ -7,11 +7,6 @@ import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { selectProfile } from '@kite-ai/agent/profile';
 import {
-  acquireGithubPlugin,
-  createAgentPluginStore,
-  inspectAgentPluginPackage,
-} from '@kite-ai/service/agent-plugins';
-import {
   formatServiceStartupReport,
   launchPairedService,
   PairedServiceError,
@@ -64,6 +59,7 @@ import {
   registerNativeThemeIpc,
   registerNativeWindowIpc,
 } from './native-ipc';
+import { createNativePluginWork } from './native-plugin-work';
 import { createNativePreviewMenuHost } from './native-preview-menu-host';
 import {
   createNativeRootWindow,
@@ -396,6 +392,7 @@ async function openCaller(): Promise<NativeCaller> {
       paired.client,
       (event) => {
         if (window && !window.isDestroyed()) window.webContents.send(nativeEventChannel, event);
+        if (event.kind === 'settings.plugins.progress') settingsOwner?.pluginProgress(event);
       },
       privateData,
       [
@@ -423,14 +420,12 @@ async function openCaller(): Promise<NativeCaller> {
         'workspace_name',
       ),
       {
-        store: createAgentPluginStore(profile.profilePath),
-        acquire: (repository, ref, signal) =>
-          acquireGithubPlugin(repository, ref, {
-            signal,
-            fetch: (url, init) =>
-              session.fromPartition('agent-plugins', { cache: false }).fetch(url, init),
-          }),
-        inspect: (packed) => inspectAgentPluginPackage(packed.files),
+        ...createNativePluginWork({
+          profilePath: profile.profilePath,
+          workerPath: join(app.getAppPath(), 'agent-plugin-worker.cjs'),
+          fetch: (url, init) =>
+            session.fromPartition('agent-plugins', { cache: false }).fetch(url, init),
+        }),
         async registerSkill(check, signal) {
           const owner = window;
           if (!owner || owner.isDestroyed() || quitting || switchingService)

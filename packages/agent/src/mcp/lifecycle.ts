@@ -201,6 +201,8 @@ export interface McpScopedSourceResolution {
   /** Same selected snapshot identity only; never a bootstrap permit. */
   snapshotDigest?: string;
   transportPort: McpLifecycleTransportPort;
+  /** Local preparation by the admitted Job. This must not open a transport or start a process. */
+  prepareOpening?(...args: Parameters<McpLifecycleTransportPort['open']>): Promise<void>;
   /** Local presentation evidence only. Never participates in connection admission. */
   observeOpening?(): (result: 'ready' | 'failed' | 'cancelled') => void;
   /** Synchronous original-source check at the final local wire boundary. */
@@ -735,6 +737,13 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       admission.ticket.newEntry = entry;
       live.set(scopeId, entry);
       let observeOpening: ((result: 'ready' | 'failed' | 'cancelled') => void) | undefined;
+      const beginOpening = () => {
+        try {
+          observeOpening = source?.observeOpening?.();
+        } catch {
+          /* Optional presentation only. */
+        }
+      };
       const publishOpening = (result: 'ready' | 'failed' | 'cancelled') => {
         try {
           observeOpening?.(result);
@@ -746,6 +755,20 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       try {
         context.signal.throwIfAborted();
         source?.assertFresh({ signal: context.signal });
+        const binding = Object.freeze({
+          serverId: server.id,
+          scopeId,
+          sessionId: context.sessionId,
+          executionId: context.executionId,
+          configDigest: server.configDigest,
+          originalStoreId: value.originStoreId,
+          configuration: structuredClone(server.transport),
+        });
+        if (source?.prepareOpening) {
+          beginOpening();
+          await source.prepareOpening(binding, { signal: context.signal });
+          context.signal.throwIfAborted();
+        }
         entry.adapter = createMcpAdapter({
           id: server.id,
           transport: server.transport,
@@ -797,23 +820,8 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
             if (admission.ticket.newEntry !== entry)
               throw new McpAdapterError('mcp_holder_changed');
             openingAttempted = true;
-            try {
-              observeOpening = source?.observeOpening?.();
-            } catch {
-              /* Optional presentation only. */
-            }
-            entry.transport = await jobPort.open(
-              Object.freeze({
-                serverId: server.id,
-                scopeId,
-                sessionId: context.sessionId,
-                executionId: context.executionId,
-                configDigest: server.configDigest,
-                originalStoreId: value.originStoreId,
-                configuration: structuredClone(server.transport),
-              }),
-              { signal: context.signal },
-            );
+            if (!source?.prepareOpening) beginOpening();
+            entry.transport = await jobPort.open(binding, { signal: context.signal });
             void entry.transport.stopped.then(
               (value) => end(entry, value.supervision),
               () => end(entry, 'unknown'),

@@ -155,6 +155,7 @@ async function buildNativeApp(
   for (const entry of [
     'main',
     'git-worker',
+    'agent-plugin-worker',
     'preload',
     'global-dialog-preload',
     'image-gallery-preload',

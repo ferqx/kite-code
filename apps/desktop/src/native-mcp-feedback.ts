@@ -42,6 +42,7 @@ const messages: Record<string, string> = {
   mcp_intent_consumed: '该操作已经提交，请核对原操作结果。',
   mcp_server_disabled: '此服务已停用，请先启用服务再连接。',
   mcp_stdio_asset_unavailable: '当前环境无法启动本地 MCP 服务，请检查应用安装是否完整。',
+  plugin_mcp_stdio_preparation_failed: '无法准备插件的启动文件或数据目录，请检查插件安装后重试。',
   mcp_connection_exists: '旧连接尚未释放，请重新连接或清理旧连接。',
   mcp_connection_stop_unknown: '尚未确认旧连接已停止，请先核对原操作结果。',
   mcp_http_not_found: '找不到 MCP 接口（HTTP 404），请核对服务地址和路径。',

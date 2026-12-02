@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as yieldToHost } from 'node:timers/promises';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { ClientError } from '@kite-ai/client';
+import type { AgentPluginFiles } from '@kite-ai/service/agent-plugins';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
+import { agentPluginPreset } from '../src/native-agent-plugin-presets';
 import type {
   NativePluginDetails,
   NativePluginMcpOperation,
@@ -10,6 +13,7 @@ import type {
   NativePluginMcpSubmission,
   NativePluginRequest,
   NativePluginResult,
+  PluginProgress,
 } from '../src/plugin-bridge';
 import type { NativeMcpSettings } from './mcp-settings';
 
@@ -18,30 +22,43 @@ type PackageView = Omit<NativePluginDetails, 'mcp'> & {
     name: string;
     transport: NativePluginDetails['mcp'][number]['transport'];
     endpoint?: string;
+    stdio?: { command: string; args: readonly string[] };
   }[];
 };
-type Package = {
+export type NativeAgentPluginPackage = {
   source: string;
   revision: string;
   ref?: string | null;
-  files: ReadonlyMap<string, Uint8Array>;
+  files?: AgentPluginFiles;
+  dispose?(): void | Promise<void>;
 };
+type Package = NativeAgentPluginPackage;
 type UpdateTarget = { pluginId: string; revision: string };
+type StoredPlugin = PackageView & { id: string; enabled: boolean; ref?: string | null };
+type Registration =
+  | { state: 'installed'; plugin: StoredPlugin }
+  | { state: 'absent' | 'damaged' | 'unsupported' };
+type ReportFiles = (completed: number, total: number) => void;
+function registrationError(error: unknown): never {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code === 'ENOSPC' || code === 'EDQUOT') throw new ClientError('plugin_disk_full');
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')
+    throw new ClientError('plugin_store_write_denied');
+  throw error;
+}
 export type NativeAgentPluginPorts = {
   acquire(repository: string, ref: string | undefined, signal: AbortSignal): Promise<Package>;
   inspect(packed: Package): Omit<PackageView, 'source' | 'revision'>;
   store: {
-    list(workspaceId?: string): readonly (PackageView & {
-      id: string;
-      enabled: boolean;
-      ref?: string | null;
-    })[];
-    install(packed: Package, workspaceId?: string): unknown;
+    list(workspaceId?: string): readonly StoredPlugin[];
+    registration?(source: string, workspaceId?: string): Registration;
+    install(packed: Package, workspaceId?: string, progress?: ReportFiles): unknown;
     update?(
       packed: Package,
       pluginId: string,
       priorRevision: string,
       workspaceId?: string,
+      progress?: ReportFiles,
     ): unknown;
     remove(pluginId: string): unknown;
   };
@@ -66,6 +83,17 @@ type Inspection = {
 const freshForMilliseconds = 5 * 60_000;
 const mcpRecoveryLimit = 8;
 const unresolvedMcp = new Set(['submitting', 'pending', 'outcome_unknown']);
+async function discard(packed: Package | undefined) {
+  try {
+    await packed?.dispose?.();
+  } catch {
+    /* A retired temporary archive cannot authorize installation. */
+  }
+}
+const availableMcp = (component: PackageView['mcp'][number]) =>
+  component.transport === 'stdio'
+    ? !!component.stdio
+    : component.transport === 'streamable-http' && !!component.endpoint;
 
 function equal(left: Scope, right: Scope) {
   return (
@@ -93,19 +121,16 @@ function display(view: PackageView, pluginId?: string): NativePluginDetails {
       path,
       description: description.slice(0, 512),
     })),
-    mcp: view.mcp.map(({ name, transport, endpoint }) => {
-      const available = transport === 'streamable-http' && endpoint !== undefined;
+    mcp: view.mcp.map((component) => {
+      const { name, transport, endpoint } = component;
+      const available = availableMcp(component);
       return {
         name,
         transport,
         available,
         // Query, fragment and path values are never forwarded to renderer state.
-        ...(available
-          ? {
-              endpoint: new URL(endpoint).origin,
-              ...(pluginId ? { serverId: managedPluginMcpServerId(pluginId, name) } : {}),
-            }
-          : {}),
+        ...(available && endpoint ? { endpoint: new URL(endpoint).origin } : {}),
+        ...(available && pluginId ? { serverId: managedPluginMcpServerId(pluginId, name) } : {}),
       };
     }),
     diagnostics: view.diagnostics.map(({ code, component }) => ({ code, component })),
@@ -151,7 +176,10 @@ export class NativeAgentPlugins {
   private inspection?: Inspection;
   private expiryTimer?: ReturnType<typeof setTimeout>;
   private pending?: AbortController;
+  private registrationSource?: string;
   private skillPending?: AbortController;
+  private readonly operations = new Set<Promise<NativePluginResult | null>>();
+  private readonly retirements = new Set<Promise<void>>();
   private mcpRead = 0;
   private observedMcp?: {
     scope: Scope;
@@ -169,10 +197,23 @@ export class NativeAgentPlugins {
     this.current = current;
   }
 
-  private retireInspection() {
+  private takeInspection() {
+    const prior = this.inspection;
     this.inspection = undefined;
     clearTimeout(this.expiryTimer);
     this.expiryTimer = undefined;
+    return prior;
+  }
+
+  private retireInspection() {
+    this.discard(this.takeInspection()?.packed);
+  }
+
+  private discard(packed?: Package) {
+    if (!packed) return;
+    const pending = discard(packed);
+    this.retirements.add(pending);
+    void pending.then(() => this.retirements.delete(pending));
   }
 
   release() {
@@ -182,6 +223,12 @@ export class NativeAgentPlugins {
     this.skillPending?.abort();
     this.mcpRead++;
     this.observedMcp = undefined;
+  }
+
+  async close() {
+    this.release();
+    await Promise.allSettled(this.operations);
+    await Promise.allSettled(this.retirements);
   }
 
   async invokeMcp(
@@ -209,13 +256,12 @@ export class NativeAgentPlugins {
         .find((candidate) => candidate.id === request.pluginId && candidate.enabled);
       const component = plugin?.mcp.find(
         (part) =>
-          part.transport === 'streamable-http' &&
-          part.endpoint &&
-          managedPluginMcpServerId(plugin.id, part.name) === request.serverId,
+          availableMcp(part) && managedPluginMcpServerId(plugin.id, part.name) === request.serverId,
       );
       if (!plugin || !component || (boundRevision && boundRevision !== plugin.revision))
         throw new ClientError('plugin_mcp_source_unavailable');
       boundRevision = plugin.revision;
+      return component;
     };
     check();
     if (request.method === 'settings.plugins.mcp.submit') {
@@ -264,9 +310,7 @@ export class NativeAgentPlugins {
         .list(request.workspaceId)
         .flatMap((plugin) =>
           plugin.mcp.flatMap((part) =>
-            part.transport === 'streamable-http' && part.endpoint
-              ? [managedPluginMcpServerId(plugin.id, part.name)]
-              : [],
+            availableMcp(part) ? [managedPluginMcpServerId(plugin.id, part.name)] : [],
           ),
         ),
     );
@@ -309,16 +353,25 @@ export class NativeAgentPlugins {
       source = page.sources.find((entry) => entry.id === request.serverId);
       after = page.nextAfterId;
     }
-    if (source?.source.kind !== 'workspace' || source.transport !== 'http')
+    const component = check();
+    const local = component.transport === 'stdio';
+    if (
+      (!source && !local) ||
+      (source &&
+        (source.source.kind !== 'workspace' || source.transport !== (local ? 'stdio' : 'http')))
+    )
       throw new ClientError('plugin_mcp_source_unavailable');
-    const auth = source.admitted
-      ? await mcp.auth(observedId, request.serverId).catch(() => undefined)
-      : undefined;
+    const auth =
+      source?.admitted && source.transport === 'http'
+        ? await mcp.auth(observedId, request.serverId).catch(() => undefined)
+        : undefined;
     check();
     if (reading !== this.mcpRead) throw new ClientError('plugin_mcp_observation_changed');
     const server = facts.servers.find((candidate) => candidate.id === request.serverId);
-    const reason = source.reason ?? server?.reason ?? undefined;
-    const canConnect = facts.canWrite && !!server?.admitted && server.available;
+    const reason = source
+      ? (source.reason ?? server?.reason ?? undefined)
+      : 'plugin_mcp_stdio_unavailable';
+    const canConnect = !!source && facts.canWrite && !!server?.admitted && server.available;
     const loginAllowed = facts.canWrite && auth?.status.loginAllowed === true;
     const allow = new Set<NativePluginMcpOperation>();
     if (
@@ -339,12 +392,20 @@ export class NativeAgentPlugins {
       kind: 'settings.plugins.mcp',
       serverId: request.serverId,
       observationId: observedId,
-      admitted: source.admitted,
+      admitted: source?.admitted === true,
       canWrite: facts.canWrite,
       canConnect,
       loginAllowed,
       credentialPresent: auth?.status.credentialPresent === true,
       reason,
+      ...(component.stdio
+        ? {
+            launch: JSON.stringify([component.stdio.command, ...component.stdio.args]).slice(
+              0,
+              512,
+            ),
+          }
+        : {}),
       submissions: mcp.submissions
         .flatMap((row) => {
           const value = submission(row, request);
@@ -354,7 +415,30 @@ export class NativeAgentPlugins {
     };
   }
 
-  async invoke(request: NativePluginRequest): Promise<NativePluginResult | null> {
+  invoke(
+    request: NativePluginRequest,
+    observe?: (value: PluginProgress) => void,
+  ): Promise<NativePluginResult | null> {
+    const operation = this.run(request, observe);
+    if (
+      request.method === 'settings.plugins.inspect' ||
+      request.method === 'settings.plugins.checkUpdate' ||
+      request.method === 'settings.plugins.installPreset' ||
+      request.method === 'settings.plugins.install' ||
+      request.method === 'settings.plugins.update' ||
+      request.method === 'settings.plugins.remove'
+    ) {
+      this.operations.add(operation);
+      const finish = () => this.operations.delete(operation);
+      void operation.then(finish, finish);
+    }
+    return operation;
+  }
+
+  private async run(
+    request: NativePluginRequest,
+    observe?: (value: PluginProgress) => void,
+  ): Promise<NativePluginResult | null> {
     const scope = this.current(request.workspaceId);
     if (!scope || scope.generation !== request.generation)
       throw new ClientError('native_generation_changed');
@@ -369,6 +453,33 @@ export class NativeAgentPlugins {
       const latest = this.current(request.workspaceId);
       if (!latest || !equal(scope, latest)) throw new ClientError('plugin_workspace_scope_changed');
     };
+    const report = (progress: PluginProgress) => {
+      try {
+        observe?.(progress);
+      } catch {
+        /* Progress is presentation only. */
+      }
+    };
+    const reportFiles: ReportFiles | undefined = observe
+      ? (completed, total) => report({ phase: 'register', completed, total })
+      : undefined;
+    const registration = (source: string): Registration => {
+      if (this.ports.store.registration)
+        return this.ports.store.registration(source, scope.workspaceId);
+      const plugin = this.ports.store
+        .list(scope.workspaceId)
+        .find((item) => item.source.toLowerCase() === source.toLowerCase());
+      return plugin ? { state: 'installed', plugin } : { state: 'absent' };
+    };
+    if (request.method === 'settings.plugins.registration') {
+      const kind = 'settings.plugins.registration' as const;
+      if (this.registrationSource === request.repository.toLowerCase())
+        return { kind, state: 'pending' };
+      const fact = registration(request.repository);
+      if (fact.state === 'installed')
+        return { kind, state: 'installed', plugin: this.displayInstalled(fact.plugin) };
+      return { kind, state: fact.state };
+    }
     if (request.method === 'settings.plugins.skill.register') {
       if (!this.ports.registerSkill) throw new ClientError('native_host_operation_unavailable');
       if (this.skillPending) throw new ClientError('custom_skill_registration_busy');
@@ -385,10 +496,64 @@ export class NativeAgentPlugins {
         this.skillPending = undefined;
       }
     }
+    if (request.method === 'settings.plugins.installPreset') {
+      const preset = agentPluginPreset(request.presetId);
+      if (!preset) throw new ClientError('plugin_preset_unavailable');
+      const existing = () => {
+        const fact = registration(preset.repository);
+        if (fact.state === 'damaged' || fact.state === 'unsupported')
+          throw new ClientError(`plugin_store_current_${fact.state}`);
+        return fact.state === 'installed';
+      };
+      if (!existing()) {
+        if (this.pending || this.registrationSource)
+          throw new ClientError('plugin_install_pending');
+        const abort = new AbortController();
+        this.pending = abort;
+        this.registrationSource = preset.repository.toLowerCase();
+        let packed: Package | undefined;
+        try {
+          report({ phase: 'fetch' });
+          packed = await this.ports.acquire(preset.repository, preset.revision, abort.signal);
+          current();
+          abort.signal.throwIfAborted();
+          if (
+            packed.source.toLowerCase() !== preset.repository.toLowerCase() ||
+            packed.revision !== preset.revision
+          )
+            throw new ClientError('plugin_inspection_changed');
+          if (!existing()) {
+            report({ phase: 'verify' });
+            if (observe) await yieldToHost();
+            current();
+            abort.signal.throwIfAborted();
+            const checked = this.ports.inspect(packed);
+            if (!checked.skills.length && !checked.mcp.some(availableMcp))
+              throw new ClientError('plugin_preset_unavailable');
+            report({ phase: 'register' });
+            if (observe) await yieldToHost();
+            current();
+            abort.signal.throwIfAborted();
+            await this.ports.store.install(
+              { ...packed, ref: null },
+              scope.workspaceId,
+              reportFiles,
+            );
+          }
+        } catch (error) {
+          registrationError(error);
+        } finally {
+          this.discard(packed);
+          if (this.pending === abort) this.pending = undefined;
+          this.registrationSource = undefined;
+        }
+      }
+    }
     if (
       request.method === 'settings.plugins.inspect' ||
       request.method === 'settings.plugins.checkUpdate'
     ) {
+      if (this.registrationSource) throw new ClientError('plugin_install_pending');
       const installed =
         request.method === 'settings.plugins.checkUpdate'
           ? this.ports.store.list(scope.workspaceId).find(({ id }) => id === request.pluginId)
@@ -407,9 +572,11 @@ export class NativeAgentPlugins {
       this.retireInspection();
       const abort = new AbortController();
       this.pending = abort;
+      let packed: Package | undefined;
       try {
+        report({ phase: 'fetch' });
         const acquired = await this.ports.acquire(repository, ref, abort.signal);
-        const packed = { ...acquired, ref: selectedRef };
+        packed = { ...acquired, ref: selectedRef };
         current();
         if (this.pending !== abort || abort.signal.aborted)
           throw new ClientError('plugin_inspection_superseded');
@@ -420,6 +587,7 @@ export class NativeAgentPlugins {
               ?.revision !== installed.revision)
         )
           throw new ClientError('plugin_update_changed');
+        report({ phase: 'verify' });
         const checked = this.ports.inspect(packed);
         const id = randomUUID();
         const projection = display({
@@ -446,6 +614,7 @@ export class NativeAgentPlugins {
         if (abort.signal.aborted) throw new ClientError('plugin_inspection_superseded');
         throw error;
       } finally {
+        if (this.inspection?.packed !== packed) this.discard(packed);
         if (this.pending === abort) this.pending = undefined;
       }
     }
@@ -453,6 +622,7 @@ export class NativeAgentPlugins {
       request.method === 'settings.plugins.install' ||
       request.method === 'settings.plugins.update'
     ) {
+      if (this.registrationSource) throw new ClientError('plugin_install_pending');
       const selected = this.inspection;
       if (
         !selected ||
@@ -463,33 +633,61 @@ export class NativeAgentPlugins {
         selected.expiry < Date.now()
       )
         throw new ClientError('plugin_inspection_expired');
-      this.retireInspection();
-      if (selected.update) {
-        if (!this.ports.store.update) throw new ClientError('native_host_operation_unavailable');
-        this.ports.store.update(
-          selected.packed,
-          selected.update.pluginId,
-          selected.update.revision,
-          scope.workspaceId,
-        );
-        this.mcpRead++;
-        this.observedMcp = undefined;
-      } else {
-        this.ports.store.install(selected.packed, scope.workspaceId);
+      this.takeInspection();
+      this.registrationSource = selected.packed.source.toLowerCase();
+      try {
+        report({ phase: 'register' });
+        if (observe) await yieldToHost();
+        current();
+        if (selected.update) {
+          if (!this.ports.store.update) throw new ClientError('native_host_operation_unavailable');
+          await this.ports.store.update(
+            selected.packed,
+            selected.update.pluginId,
+            selected.update.revision,
+            scope.workspaceId,
+            reportFiles,
+          );
+          this.mcpRead++;
+          this.observedMcp = undefined;
+        } else {
+          await this.ports.store.install(selected.packed, scope.workspaceId, reportFiles);
+        }
+      } catch (error) {
+        registrationError(error);
+      } finally {
+        this.discard(selected.packed);
+        this.registrationSource = undefined;
       }
     } else if (request.method === 'settings.plugins.remove') {
+      if (this.registrationSource) throw new ClientError('plugin_install_pending');
       this.pending?.abort();
       this.retireInspection();
-      this.ports.store.remove(request.pluginId);
+      this.registrationSource =
+        this.ports.store
+          .list(scope.workspaceId)
+          .find(({ id }) => id === request.pluginId)
+          ?.source.toLowerCase() ?? request.pluginId;
+      try {
+        await this.ports.store.remove(request.pluginId);
+      } finally {
+        this.registrationSource = undefined;
+      }
     }
     return {
       kind: 'settings.plugins.list',
-      plugins: this.ports.store.list(scope.workspaceId).map((value) => ({
-        pluginId: value.id,
-        enabled: value.enabled,
-        ...(value.ref !== undefined ? { ref: value.ref } : {}),
-        ...display(value, value.id),
-      })),
+      plugins: this.ports.store
+        .list(scope.workspaceId)
+        .map((value) => this.displayInstalled(value)),
+    };
+  }
+
+  private displayInstalled(value: StoredPlugin) {
+    return {
+      pluginId: value.id,
+      enabled: value.enabled,
+      ...(value.ref !== undefined ? { ref: value.ref } : {}),
+      ...display(value, value.id),
     };
   }
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContentsView } from 'electron';
-import type { NativeReply } from '../src/native-bridge';
+import { type NativeReply, nativeEventChannel } from '../src/native-bridge';
 import { isNativeMarketRepositoryUrl } from '../src/native-market-repository-url';
 import {
   isNativeSettingsIntent,
@@ -21,6 +21,7 @@ import {
   nativeSettingsReplyChannel,
   nativeSettingsStateChannel,
 } from '../src/native-settings-bridge';
+import type { NativePluginProgress } from '../src/plugin-bridge';
 import { createNativeModalSurface } from './native-modal-surface';
 import type { NativeRootWindow } from './native-root-window';
 
@@ -45,6 +46,7 @@ export function createNativeSettingsHost(options: {
   let disposed = false;
   let closing = false;
   const pending = new Map<string, (result: NativeReply) => void>();
+  const progressIds = new Map<string, string>();
   const send = () => {
     if (surface.isReady()) surface.send(nativeSettingsStateChannel, state);
   };
@@ -58,6 +60,7 @@ export function createNativeSettingsHost(options: {
     closing = false;
     for (const settle of pending.values()) settle(unavailable);
     pending.clear();
+    progressIds.clear();
     surface.setActive(false);
     send();
     action({ instanceId, type });
@@ -122,6 +125,7 @@ export function createNativeSettingsHost(options: {
     const settle = pending.get(requestId);
     if (!settle) return;
     pending.delete(requestId);
+    progressIds.delete(requestId);
     settle(
       isNativeSettingsReply(value) ? value : { ok: false, code: 'invalid_native_settings_reply' },
     );
@@ -182,10 +186,13 @@ export function createNativeSettingsHost(options: {
     const requestId = randomUUID();
     return new Promise((resolve) => {
       pending.set(requestId, resolve);
+      if ('progressId' in request && typeof request.progressId === 'string')
+        progressIds.set(requestId, request.progressId);
       try {
         action({ instanceId: state!.instanceId, type: 'request', requestId, request });
       } catch {
         pending.delete(requestId);
+        progressIds.delete(requestId);
         resolve(unavailable);
       }
     });
@@ -212,6 +219,19 @@ export function createNativeSettingsHost(options: {
     active: () => !!state,
     dispose,
     dismiss: () => finish(),
+    pluginProgress(event: NativePluginProgress) {
+      if (
+        !state ||
+        closing ||
+        !surface.isReady() ||
+        event.generation !== state.generation ||
+        event.expectedStoreId !== state.storeId ||
+        event.workspaceId !== state.workspaceId ||
+        ![...progressIds.values()].includes(event.progressId)
+      )
+        return;
+      surface.send(nativeEventChannel, event);
+    },
     syncTheme() {
       if (!state) return;
       state = { ...state, theme: options.theme() };

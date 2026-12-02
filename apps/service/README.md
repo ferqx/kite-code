@@ -987,7 +987,7 @@ Native `file_recovery` 仅在实际唯一 `builtin.files` 登记 `files.checkpoi
 
 用户设置的 Add 支持闭合结构化声明：STDIO 的 `command`、`args`、`env`、`envPassthrough`、`cwd`；HTTP 的 `url`、`bearerTokenEnv`、`headers`、`headersFromEnv`。Main、Service 和 SQL HostMutation 复核同一[非秘密声明语法](../../packages/agent/src/config/mcp-entry.ts)，请求和冷回执保原字段与摘要，不增加公开协议／工具版本。普通 Session Source Add 工具的既有 basic 输入保持。实际发布仍经完整 Source CAS、准确 creation marker 与原 HostMutation 回执。
 
-[启动配置](src/mcp-launch-configuration.ts)仅在保存时将明确命令名解析为宿主 PATH 中的准确程序，忽略当前目录和相对 PATH 项，并展开 `~/` 工作目录；不执行命令或安装依赖。Windows `npx`／`npm` 的已知安装布局转换为准确 Node `.exe` 与 CLI 脚本 argv，任意批处理包装器继续拒绝；底层 port 仍只接收绝对程序和独立 argv。设置中的 STDIO 初始化期限为60秒，HTTP保持10秒；原取消和已停止／未知资源语义不变，SDK request timeout 映射为有限连接超时提示。
+[启动配置](src/mcp-launch-configuration.ts)仅在保存时将明确命令名解析为宿主 PATH 中的准确程序，忽略当前目录和相对 PATH 项，并展开 `~/` 工作目录；不执行命令或安装依赖。Windows `npx`／`npm` 的已知安装布局转换为准确 Node `.exe` 与 CLI 脚本 argv，任意批处理包装器继续拒绝；底层 port 仍只接收绝对程序和独立 argv。设置中的 STDIO 初始化期限为60秒，HTTP保持10秒；原取消和已停止／未知资源语义不变，SDK request timeout 映射为有限连接超时提示。 插件目录经同一个启动配置解析器进入 Electron Main。运行时校验直接引用 MCP 声明模块，[Node 打包回归](../desktop/test/isolated/native-mcp-input-node.test.ts)核对插件目录能从独立 CJS 制品启动。
 
 环境引用只对用户来源开放；项目条目不能借普通来源批准读取宿主环境。读取列表不读取这些变量或 Vault；HTTP 的 `environment` 策略只说明引用已配置，不冒充已登录，也不自动获得 OAuth 资格。原连接经过准确准入及 freshness 检查后，私有 port 才按所列名称读取：STDIO 除显式变量外只加入固定平台运行所需 PATH、HOME／USERPROFILE、临时目录与 Windows 系统目录变量；HTTP 只解析明确 Bearer／标头名称，协议保留标头与重复键拒绝。敏感 literal 键、proxy／loader/runtime 注入名仍拒绝，环境读取到的值不进入配置、SQL、journal、registry或普通结果。变量缺失保持零对应 RPC，可在修正后显式重试；授权撤销与 OS 环境管理不混用。
 
@@ -1018,7 +1018,7 @@ HTTP／stdio 的公开 Session 与 user 工厂在运行时固定 owner 分支，
 
 原意图和最终结果使用现有 HostMutation 的闭合 `mcpSettings` marker；固定 command ID、Store、subject、read-set 和操作摘要。首次保存前验证非秘密请求，旧 ID 不获得重放权。没有活 owner 的 pending 只读投影为 outcome_unknown，GET 不写文件、访问 Vault、连接远端或补做效果。用户级凭据绑定与 OAuth owned scope 由准确 Profile／Store／user source／server／transport／auth 域派生；后续真实 Workspace 中匹配的用户来源可复用，项目批准、旧 Workspace 身份和工具权限不被扩大。详细身份及历史边界归[认证合同](../../docs/active/mcp-authentication.md)。[真实 HTTP](test/isolated/user-settings-global.test.ts)核空 Store 读写、项目同名隔离和零隐式 Session；具体资源、认证与取消测试归 [manager 测试](test/isolated/user-mcp-management.test.ts)。
 
-[Source factory](src/mcp-source-configuration.ts)沿默认一个CredentialVault/Broker的owned scope，身份绑定Profile、原Store、Workspace physical identity、Source、Server、raw/transport digest和auth profile。显式oauth可申请Login，省略auth的auto只在当前进程该域观察真实401后可Login；none/manual不升级。401 metadata URL/scopes只供私有协议，目录不公开。
+[Source factory](src/mcp-source-configuration.ts)沿默认一个CredentialVault/Broker的owned scope，身份绑定Profile、原Store、Workspace physical identity、Source、Server、raw/transport digest和auth profile。显式oauth可申请Login，省略auth的auto只在当前进程该域观察真实401后可Login；none/manual不升级。401 metadata URL/scopes只供私有协议，目录不公开。HTTP 传输能确认凭据检查在首个目录请求发送前失败时，将未发送证据交给目录刷新。已派发或缺少证明的操作仍按原回执结算。
 
 [Session](src/mcp-oauth-session.ts)用低层SDK完成Login-only DCR、state/PKCE、精确127.0.0.1 callback及tokens保存；[network](src/mcp-oauth-network.ts)核HTTPS/DNS全候选、实际pinning/TLS及无redirect/proxy。SDK不能吞掉真实fetch异常后继续fallback，HTTP协议fallback仍沿SDK语义。显式OS [browser helper](src/mcp-oauth-browser.ts)使用固定argv与有限退出监督；callback失效即时结算，有限回复完成后关闭listener，finally等待原helper/network/listener结算。 HTTPS URL 为 IP literal 时不发送 IP-valued SNI，证书仍按原 URL 的主机校验；域名继续发送原 SNI。可信 host 的 `trustedTestCertificate` 仅在显式 `allowLoopbackForTests` 下接纳受限单张 X509 PEM，不关闭证书或 hostname 验证，不从来源/环境读取，也不修改系统证书库。[实际 TLS 测试](test/isolated/mcp-oauth-network.test.ts)分别核缺省不信任、错误域名和缺 IP SAN 的拒绝，以及准确 IP SAN 的实际 OAuth/MCP 通信与停止。
 
@@ -1259,28 +1259,30 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 ## Agent Plugins 受管来源
 
-[插件包解析](src/agent-plugin-package.ts)只接受 Agent Plugins 1.0 的目录结构，按规范保留未知字段的隔离提示，对无效可选组件不发布能力。[GitHub 导入](src/agent-plugin-github.ts)只获取公开仓库的准确 commit 和有界归档，不创建 Git 工作树或执行包内代码。[安装记录](src/agent-plugin-store.ts)先发布已验证的版本目录，再发布小型记录；记录外的文件不构成安装。显式更新要求原仓库与引用、原安装版本和经过确认的新版数据，原子发布新记录；重建受管安装代次，旧来源授权不会沿用。卸载只将注册从后续运行撤下，既有快照不随当前操作删除。
+[插件包解析](src/agent-plugin-package.ts)只接受 Agent Plugins 1.0 的目录结构，按规范保留未知字段的隔离提示，对无效可选组件不发布能力。[GitHub 导入](src/agent-plugin-github.ts)在用户 Profile 下以 `git clone --no-checkout` 浅克隆公开仓库。宿主以独立环境运行 Git，禁用凭据、钩子和子模块，核对所选提交后才生成该提交的文件清单。Git 缺失或拉取失败时尝试匿名下载同一版本的 GitHub 归档，在同一 Profile 下流式解包并核对提交。拉取进程退出后异步清理暂存目录，以处理 Windows 上 Git 写出的只读对象。两条路径按区间读取与散列磁盘归档，安装按块写入普通文件，包体和资产不设固定字节或文件总数上限。清单与宿主记录仍遵循原有格式和展示边界。[安装记录](src/agent-plugin-store.ts)与完整仓库目录一同发布。显式更新核对原仓库、版本引用和新旧提交，发布后重新生成安装代次。卸载撤下当前注册并删除仓库文件。
 
 Agent Plugins 1.0 是 Kite 当前的兼容包格式，目的是让公开的个人插件能直接进入生态，不是 Kite 的持久化格式。入站包先由对应解析器验证，再映射成 Kite 的受管技能与 MCP 来源；包声明不能直接更改宿主权限。将来接入 Kite 自有包格式时，另行定义和验证其包格式，不重新解释已保存的原始包，也不通过放宽 1.0 解析器实现兼容。本次不定义或开放自有包格式。
 
 ### 市场本地目录
 
-目录属于 Kite 当前 Profile，不跟随工作区移动。组成部分职责分离：
+注册写入与恢复使用规范的 `组织/仓库` 身份。存储按处理的文件数报告进度。只读核对区分已安装、缺失、损坏和不支持的记录，损坏记录拒绝覆盖。
 
 ```text
 <profile>/agent-plugins/
-  <market-id>/                                  # 每个 GitHub 仓库独立
-    current.json                                # 当前安装版本、原版本选择、全局安装代次
-    versions/<commit>-<content-digest>/          # 每个目录都是独立的 Agent Plugins 包根
-      plugin.json
-      mcp.json                                  # 可选，保持原位置
-      skills/<name>/SKILL.md                     # 可选，保持原相对路径及资源
-    provenance/<fact-digest>.json               # 格式版本、仓库、原版本选择、提交和文件校验清单
+  <repo>/
+    plugin.json
+    mcp.json
+    skills/<name>/SKILL.md
+    .kite-plugin/{current.json,files.json,owner}
+  .kite-plugin-state/<market-id>/{data,connection-checks}
 ```
 
-仓库使用规范的 `组织/仓库` 保存，不把界面链接当数据主键；市场 ID 是由仓库标识派生的稳定 ID，版本引用和解析后的提交分别记录。新写入的安装记录和来源事实分开记录 Kite 磁盘格式版本（`format`）和导入包格式（`packageFormat`）。已存在但损坏或不支持的当前记录不视作未安装：写操作拒绝覆盖，其他市场仍可读取。快照保存包内通过检验的普通文件，不重新序列化清单，也不解引用归档中的链接。版本事实保存在包之外，避免与仓库文件名冲突。先保存完整快照和来源事实，最后原子替换当前记录。只有有效的 `current.json` 决定该市场当前可用内容；旧目录或未完成的暂存数据不构成安装。更新和移除不覆盖历史快照或来源事实。需要清理历史时另行验证会话引用，不把 Kite 管理的登录凭据、连接回执和人工授权写进市场目录。
+通过验证的普通仓库文件保留原相对位置。保留目录 `.kite-plugin` 内的记录保存原版本引用、准确提交、安装代次与文件摘要。暂存内容核验完成后才发布到仓库名目录。目录匹配忽略大小写，冲突拒绝覆盖。原按市场 ID 保存的安装仍支持读取，包括准确的连接检查和数据目录。旧版更新后发布到仓库名目录。用户数据、凭据及工具回执不随仓库文件删除。
 
+卸载先移走包目录再清理文件，允许会话仍在运行时发起。Windows 文件占用可能导致目录无法移走，此时保留当前注册。目录已经移走但文件仍被占用时，存储报告待清理结果；删除重试或匹配仓库的重装可以再次清理。更新移走已替换的版本，旧版会话只能读取仍存在且匹配身份的技能文件。
 
 市场安装数据以本地文件为唯一来源，不通过数据库索引或还原安装记录。后台枚举忽略缺失或无法识别的记录、版本和必要文件，不保留不可用管理项。用户显式发起写操作时仍不能覆盖现存但无法核验的数据。可选资源在读取时按原知识边界处理，不为发现市场预读全部资源。 市场 Skill 文件消失时，冻结的版本标识仅用于核对原 Run 配置，不重新生成安装记录。运行中的上下文和原 Run 恢复均跳过缺失的受管知识，保留其他能力，不加载另一版本。已经绑定的 MCP 执行、凭据和冷恢复仍遵循原权限与结果核验，不因目录消失推定旧操作完成或未执行。
 
-Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-source.ts)，原 Run 封存版本化的市场 ID、提交、内容摘要和技能相对路径，以稳定的知识 ID 和正文摘要定位同一快照，不保存 Profile 的绝对路径。已有的绝对路径引用仍只在核验原目录的同一 Profile 内读取，不回退到其他版本；搬迁等价 Profile 需同时保留对应不可变包。未发布原型的拆分市场目录不做迁移，通用离线备份不因此扩大到市场文件。插件昵称不覆盖已有自定义 Skill ID。远程 MCP 条目是只读受管来源；使用原来源审批、连接和工具派发链。来源确认携带受管包身份和启用代次，持久决定的验证同时核对原问题和当前准确来源。市场默认全局启用；已批准的旧安装工作区可继续用原绑定，新工作区不会沿用其他工作区的决定。管理端只在隐式 MCP 选择时发现已准入的市场来源，不覆盖显式选择。安装代次纳入来源身份，卸载重装或更新均不能让新的调用继承旧批准。同工作区 MCP 来源集合变化遵循原完整 read-set，在线连接可能需要按原流程重连，独立配置和已保存决定不改写。[设置操作](../../docs/handbook/clients/desktop/README.md#插件) · [受管安装和工作区回归](test/isolated/agent-plugin-store.test.ts)
+Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-source.ts)，原 Run 封存版本化的市场 ID、提交、内容摘要和技能相对路径，以稳定的知识 ID 和正文摘要定位仍在磁盘上的同一版本。已有的绝对路径引用仍只在核验原目录的同一 Profile 内读取。恢复时缺少准确版本的技能会被跳过。未发布原型的拆分市场目录不做迁移，通用离线备份不因此扩大到市场文件。插件昵称不覆盖已有自定义 Skill ID。Streamable HTTP 和 STDIO 均沿用受管 MCP 的来源审批、连接和工具派发链。来源确认携带受管包身份和启用代次，持久决定的验证同时核对原问题和当前准确来源。市场默认全局启用；已批准的旧安装工作区可继续用原绑定，新工作区不会沿用其他工作区的决定。管理端只在隐式 MCP 选择时发现已准入的市场来源，不覆盖显式选择。安装代次纳入来源身份，卸载重装或更新均不能让新的调用继承旧批准。同工作区 MCP 来源集合变化遵循原完整 read-set，在线连接可能需要按原流程重连，独立配置和已保存决定不改写。[设置操作](../../docs/handbook/clients/desktop/README.md#插件) · [受管安装和工作区回归](test/isolated/agent-plugin-store.test.ts)
+
+受管 STDIO 从已经安装的原始 `mcp.json` 和来源摘要恢复声明，已有安装可直接使用。将参数、环境变量值及工作目录中的 `PLUGIN_ROOT` 和 `PLUGIN_DATA` 占位符展开一次，默认工作目录为原包根。包内相对命令和配置的工作目录分别核对其所属目录；外部可执行命令从宿主可信 PATH 解析。连接 Job 在启动端口前复核当前安装代次、包内文件和工作目录，首次创建市场数据目录。验证失败结算为连接失败，进程尚未启动。实际启动和退出由原 STDIO guardian 管理，仅传递受限的系统环境和通过校验的包声明环境。Windows 长工作目录依赖同目录的可用系统短路径。包更新保留数据目录，更新后的新连接使用新快照和新来源确认。[STDIO 解析](src/agent-plugin-stdio.ts) · [连接 Job 回归](test/isolated/mcp-source-configuration.test.ts)

@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { JsonObject } from '@kite-ai/agent/config';
-import { type McpSourceEntry, validateMcpSourceEntry } from '@kite-ai/agent/config';
+import { type McpSourceEntry, validateMcpSourceEntry } from '@kite-ai/agent/mcp-entry';
 
 export type McpEnvironmentReader = (name: string) => string | undefined;
 export const readMcpHostEnvironment: McpEnvironmentReader = (name) => {

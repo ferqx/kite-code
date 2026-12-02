@@ -43,6 +43,7 @@ test('native builds retain fixed renderer entries while development uses only Vi
       for (const file of [
         'main.cjs',
         'git-worker.cjs',
+        'agent-plugin-worker.cjs',
         'preload.cjs',
         'global-dialog-preload.cjs',
         'image-gallery-preload.cjs',

@@ -5,6 +5,7 @@ import { addNativeWindowView } from '../../electron/native-overlay-layer';
 import type { NativeRootWindow } from '../../electron/native-root-window';
 import { createNativeSettingsHost } from '../../electron/native-settings-host';
 import type { NativeUserMcpSubmission } from '../../src/mcp-bridge';
+import { nativeEventChannel } from '../../src/native-bridge';
 import {
   isNativeSettingsReply,
   isNativeSettingsRequest,
@@ -191,6 +192,42 @@ function fixture() {
   };
 }
 
+test('settings forwards progress only for its matching outstanding request', async () => {
+  const f = fixture();
+  try {
+    f.open();
+    f.ready();
+    const input = {
+      method: 'settings.plugins.inspect',
+      generation: 12,
+      expectedStoreId: 'store',
+      repository: 'owner/repo',
+      progressId: 'progress',
+    };
+    const event = {
+      kind: 'settings.plugins.progress',
+      generation: 12,
+      expectedStoreId: 'store',
+      progressId: 'progress',
+      progress: { phase: 'fetch' },
+    } as const;
+    f.host.pluginProgress(event);
+    expect(f.layer.webContents.sent(nativeEventChannel)).toEqual([]);
+    const pending = f.request(input);
+    const request = f.actions().at(-1) as { requestId: string };
+    f.host.pluginProgress({ ...event, workspaceId: 'another' });
+    f.host.pluginProgress({ ...event, progressId: 'another' });
+    f.host.pluginProgress(event);
+    expect(f.layer.webContents.sent(nativeEventChannel)).toEqual([event]);
+    f.reply(request, { ok: true, value: null });
+    expect(await pending).toEqual({ ok: true, value: null });
+    f.host.pluginProgress(event);
+    expect(f.layer.webContents.sent(nativeEventChannel)).toEqual([event]);
+  } finally {
+    f.host.dispose();
+  }
+});
+
 test('settings reserve full-window native hit testing without moving browser documents or Office, and survive temporary window loss', () => {
   const f = fixture();
   try {
@@ -280,6 +317,43 @@ test('only the admitted exact frame and instance relay allowlisted settings call
   } finally {
     f.host.dispose();
   }
+});
+
+test('settings routes admit storefront management in the original scope without a catalogue editor', () => {
+  const pluginRoute = {
+    generation: state.generation,
+    storeId: state.storeId,
+    workspaceId: 'workspace',
+    target: { kind: 'mcp-list' },
+  } as const;
+  const input = { ...state, workspaceId: 'workspace', pluginRoute };
+  expect(isNativeSettingsState(input)).toBeTrue();
+  expect(projectNativeSettingsState(input).pluginRoute).toEqual(pluginRoute);
+  expect(isNativeSettingsState({ ...input, workspaceId: 'other' })).toBeFalse();
+  expect(
+    isNativeSettingsState({
+      ...input,
+      pluginRoute: { ...pluginRoute, target: { kind: 'catalog', id: 'github:mcp:penpot' } },
+    }),
+  ).toBeFalse();
+  expect(
+    isNativeSettingsState({
+      ...input,
+      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, id: 'github:mcp:dify' } },
+    }),
+  ).toBeFalse();
+  expect(
+    isNativeSettingsState({
+      ...input,
+      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, id: 'github:mcp:crawl4ai' } },
+    }),
+  ).toBeFalse();
+  expect(
+    isNativeSettingsState({
+      ...input,
+      pluginRoute: { ...pluginRoute, target: { ...pluginRoute.target, command: 'arbitrary' } },
+    }),
+  ).toBeFalse();
 });
 
 test('settings projection drops other stores, raw MCP add secrets and arbitrary application state', () => {

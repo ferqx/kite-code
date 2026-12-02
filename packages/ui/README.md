@@ -263,6 +263,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 ## Markdown 提示词编辑
 
+输入框的 `@` 引用与桌面发现页共用[蓝色和紫色的主题色变量](src/desktop/style.css)。蓝色用于一般引用和 MCP 图标，紫色用于技能引用和技能图标。
+
 用户确认提示词输入不再渲染Markdown。[PromptEditor](src/desktop/PromptEditor.tsx)使用原生多行`Textarea`编辑原始字符串，不解析、序列化或预览Markdown；已移除Milkdown、Lexical和专用编辑依赖。用户消息和Agent回复复用[MessageContent](src/desktop/MessageContent.tsx)，[PromptMarkdown](src/desktop/PromptMarkdown.tsx)仅增加用户正文高度与展开控件，内部复用同一renderer，沿同一GFM／CJK／公式及扩展语义显示表格、提示块、脚注、代码和图表。HTML不执行，Markdown图片不发起资源读取，附件仍走Composer原流程。当前取舍见[纯文本输入决定](../../.agents/notes/implemented/bug-fix/2026-11-07-plain-prompt-markdown-messages.md)。
 
 `Conversation`的普通用户正文默认使用`PromptMarkdown`；消息分组、独立entry和分段key沿宿主提供的`presentationKey`保持，物理消息ID仍用于读取、复制和动作核验。发送消息不降低整条透明度，代码复制入口不因资格变化增减尺寸。[输入回归](test/isolated/prompt-editor.test.tsx)核原生文本、完整源文、同步变更、父级回传、scope与读取门禁及附件；实际键盘、中文IME、原生撤销、发送与冷重开证据归[Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。输入只显示Markdown源文，用户与Agent消息采用相同的只读解析和排版。

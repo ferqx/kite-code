@@ -11,6 +11,7 @@ export function NativeFeaturedMcp({
   disabled: boolean;
 }) {
   const label = useId();
+  if (!nativeMcpMarketPicks.length) return null;
   return (
     <section className="plugin-market-picks" aria-labelledby={label}>
       <h3 id={label}>精选 MCP</h3>
@@ -39,7 +40,7 @@ export function NativeFeaturedMcp({
 }
 
 export function NativePluginArtwork({ id }: { id: NativeMcpMarketId }) {
-  const docs = id === 'Microsoft-Learn';
+  const docs = nativeMcpMarketPicks.find((pick) => pick.id === id)?.work === 'research';
   return (
     <div className={`kite-plugin-art ${docs ? 'is-docs' : 'is-code'}`} aria-hidden="true">
       <svg viewBox="0 0 420 144" fill="none" focusable="false" aria-hidden="true">
@@ -87,6 +88,7 @@ export function NativePluginCards({
   selected?: NativeMcpMarketId;
   installed: ReadonlySet<NativeMcpMarketId>;
 }) {
+  if (!nativeMcpMarketPicks.length) return null;
   return (
     <section className="kite-plugin-discovery" aria-label="开发者精选">
       <h3>开发者精选</h3>

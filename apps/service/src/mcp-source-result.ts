@@ -334,7 +334,7 @@ export function createMcpSourceResultQuery(options: {
             managedPluginMcpSourcePathDigest(managed.pluginId, managed.revision) ||
           typeof server.name !== 'string' ||
           server.id !== managedPluginMcpServerId(managed.pluginId, server.name) ||
-          server.transport !== 'http')
+          (server.transport !== 'http' && server.transport !== 'stdio'))
       )
         return display();
       if (

@@ -759,6 +759,10 @@ test('add reuses the right sidebar, validates fields and directly submits the ex
     expect(panel.textContent).toContain('不含登录信息或查询参数');
     expect(calls.some((c) => c.method === 'settings.userMcp.submit')).toBe(false);
     await act(async () => type(panel, 'URL or command', 'https://example.com/new'));
+    expect(panel.querySelector('[aria-label="URL or command"]')?.getAttribute('aria-invalid')).toBe(
+      'false',
+    );
+    expect(panel.textContent).not.toContain('不含登录信息或查询参数');
     await act(async () => button(panel, '添加').click());
     expect(calls.find((c) => c.method === 'settings.userMcp.submit')).toEqual({
       method: 'settings.userMcp.submit',
@@ -805,7 +809,7 @@ test('an accepted asynchronous add freezes its draft and closes only after the o
     expect(panel.textContent).not.toContain('正在处理');
     expect(panel.querySelector('[aria-label="MCP 操作结果"]')).toBeNull();
     expect(panel.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.disabled).toBe(true);
-    expect(button(panel, '添加').disabled).toBe(true);
+    expect(button(panel, '正在添加…').disabled).toBe(true);
     expect(button(panel, '取消添加')).not.toBeUndefined();
     await act(async () => Bun.sleep(800));
     expect(panel.textContent).toBe('');

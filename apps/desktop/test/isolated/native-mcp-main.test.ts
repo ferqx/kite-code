@@ -41,6 +41,14 @@ async function fixture(withPlugin = false) {
       const rpc = (await request.json()) as { method: string; id?: number; params?: unknown };
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push(rpc.method);
+      const url = new URL(request.url);
+      if (url.pathname === '/oauth-mcp')
+        return new Response(null, {
+          status: 401,
+          headers: {
+            'www-authenticate': `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource"`,
+          },
+        });
       const result =
         rpc.method === 'initialize'
           ? {
@@ -393,6 +401,34 @@ async function operate(
   const submission = await f.manager.submit(facts.observationId, operation);
   return settle(f, submission, decision);
 }
+
+test('Native Main preserves an original HTTP connection authentication failure for the login prompt', async () => {
+  const f = await fixture();
+  try {
+    const added = await operate(f, {
+      kind: 'add',
+      scope: 'user',
+      name: 'browser-login',
+      entry: { type: 'http', url: new URL('/oauth-mcp', f.remote.url).href },
+    });
+    expect(added.phase).toBe('completed');
+    const source = (await f.manager.read()).sources.find(({ name }) => name === 'browser-login')!;
+    expect(
+      (await operate(f, { kind: 'select', serverId: source.id, scope: 'user', enabled: true }))
+        .phase,
+    ).toBe('completed');
+    const connected = await operate(f, { kind: 'connect', serverId: source.id });
+    expect(connected).toMatchObject({
+      phase: 'failed',
+      error: 'mcp_oauth_login_required',
+      fact: { phase: 'failed' },
+    });
+    expect((await f.manager.lookup(connected.commandId)).error).toBe('mcp_oauth_login_required');
+    expect(f.wire).toEqual(['initialize']);
+  } finally {
+    await f.close();
+  }
+}, 30000);
 
 test('Native Main actual HTTP preserves source/selection/binding results, independent connections, immutable descriptors and cold GET-only originals', async () => {
   const f = await fixture();

@@ -166,7 +166,7 @@ Agent manifest 的资产构建脚本[build-assets.ts](build-assets.ts)生成 `di
 
 用户自定义声明的命名环境传递由 Service 的私人 `environment {names,resolve}` 端口在原连接准入之后装配，await 后重核取消与 freshness；仅允许列出的名字，拒绝额外键、覆盖 literal env、NUL、预算超限及 proxy／loader/runtime 注入。原配置摘要绑定声明，环境实际值只写入所属 guardian 的私有启动帧，不进持久绑定或证据。项目来源不能使用该环境权限，用户级最小系统变量和明确引用范围归[Service owner](../../../../apps/service/README.md#自定义-mcp-表单与启动配置)。没有回退到直接无监督 spawn。
 
-[Windows guardian](windows-stdio-guardian.ts)使用内部[原生 owned-child](../platform/process/windows-owned-child.ts)：无名非继承 Job／KILL_ON_JOB_CLOSE，suspended CreateProcessW 与准确三 stdio HANDLE_LIST，Assign 原 process HANDLE 后才 Resume。该 leaf 不依赖旧 runtime-host／Rust runner，不接受 caller SID／ACL／HANDLE，不提供 Shell sandbox。只覆盖原 Job 成员，外部系统 broker 代启动的工作和远端 Tool 效果另保未知边界。
+[Windows guardian](windows-stdio-guardian.ts)使用内部[原生 owned-child](../platform/process/windows-owned-child.ts)：无名非继承 Job／KILL_ON_JOB_CLOSE，suspended CreateProcessW 与准确三 stdio HANDLE_LIST，Assign 原 process HANDLE 后才 Resume。超出 CreateProcessW 工作目录长度的路径使用系统提供的短路径，并在启动前核对两者指向同一目录。该 leaf 不依赖旧 runtime-host／Rust runner，不接受 caller SID／ACL／HANDLE，不提供 Shell sandbox。只覆盖原 Job 成员，外部系统 broker 代启动的工作和远端 Tool 效果另保未知边界。
 
 配置仍由原 Source／SQL connection Job／bootstrap 私有事实选定，准入和 freshness 在 await 后及每次 wire 前复核。Windows 要求绝对 `.exe`、完整 argv／cwd 与明确 env；`.cmd`／`.bat` 返回 `mcp_stdio_executable_unsupported`，不发现 COMSPEC／PATH。Node／Bun executable 加脚本 argv 保原声明。guardian 与业务分别只继承所需管道，秘密和 env 不进 argv／证据。stdin 是私有 first-instance named pipe 的有限 overlapped write；cancel 后保原 buffer／event 到真实 completion，stdout／stderr 在停止后继续完整排空 EOF。
 
@@ -251,6 +251,8 @@ Tool 通过原范围 `operations.ensure` 创建 detached Job，只返回原 Oper
 [Service MCP configuration](../../../../apps/service/src/mcp-configuration.ts)同时登记 captured Task Job 与远端 Tool 的 kind-specific metadata：同实际版本、`effects:['unknown']`、`safeRead:false`，不从 annotations 自授权。`select.listCapabilities()` 仅返回当前选择的实际 bootstrap/connection 与缓存动态定义；顶层 `listCapabilities()` 仅返回实际静态注册，二者均不连接或更新目录。额外 Task Job input 的 server/configDigest 必须匹配当前 Run 的固定选择；未知或旧版本 remote 定义局部拒绝。新 Run 的选择变化不重写已经派发 Task 的原关联。这些纯列表供默认权限 owner 构造实际 allowed 集合，Model 授权不代替 Tool/Job 授权。新增默认测试 4 pass / 34 assertions；与原默认 MCP、权限和共享凭据装配组合为 14 pass / 164 assertions。
 
 ## 普通 Server 选择与 live 工具目录刷新
+
+首次目录请求交给 HTTP 传输后，若凭据检查在发送前拒绝且传输提供明确证明，刷新以凭据不可用收尾。已经开始网络请求、已有目录分页或缺少未发送证明时，仍保留未确认结果。关闭原连接后可用当前凭据新建连接。工具调用的结算规则独立于目录刷新。
 
 Service 的显式 host 工厂 [createMcpManagement](../../../../apps/service/src/mcp-management.ts) 返回普通 Extension `builtin.mcp.management`、可信 capability 描述及 allowed 表项目。`runtime: () => runtime` 在实际 Action/Query 时晚绑定，factory 不读取 Store、配置、凭据或连接。宿主提供准确原 Store/Session/canonical Workspace 范围的同步 registry supplier，有限 registry 只含稳定 ID、config digest、transport kind、source kind/ID/revision 和独立 `admitted` 事实；外部宽权限不能代替 source 准入。此目录不接受或注册用户 URL/command/env/auth，不实现 OAuth，也不替代正式客户端管理面。
 

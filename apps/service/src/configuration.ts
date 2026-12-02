@@ -765,6 +765,7 @@ export function createDefaultProcessConfiguration(options: {
     },
     credentialVault: vault,
     pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
+    preparePluginStdio: plugins.prepareStdio,
     pluginConnectionChecks: plugins,
     ...(sourceOptions?.variables ? { variables: sourceOptions.variables.bind(sourceOptions) } : {}),
     ...(sourceOptions?.http ? { http: sourceOptions.http } : {}),

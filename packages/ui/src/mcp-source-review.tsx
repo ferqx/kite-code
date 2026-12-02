@@ -72,6 +72,7 @@ type ManagedProof = {
   name: string;
   id: string;
   pathDigest: string;
+  local: boolean;
 };
 type ReviewFacts = { decisions: readonly string[]; managed?: ManagedProof };
 
@@ -154,8 +155,7 @@ function sourceReviewFacts(interaction: Interaction): ReviewFacts | undefined {
       sourceIdentity?.kind !== 'workspace' ||
       configuredIdentity?.kind !== 'workspace' ||
       sourceIdentity.rootIdentity !== configuredIdentity.rootIdentity ||
-      typeof sourceIdentity.pathDigest !== 'string' ||
-      server.transport !== 'http'
+      typeof sourceIdentity.pathDigest !== 'string'
     )
       return;
     managed = {
@@ -164,6 +164,7 @@ function sourceReviewFacts(interaction: Interaction): ReviewFacts | undefined {
       name: server.name,
       id: server.id,
       pathDigest: sourceIdentity.pathDigest,
+      local: server.transport === 'stdio',
     };
   } else if (
     !['kind', 'pathDigest', 'rootIdentity'].every(
@@ -271,7 +272,11 @@ export function McpSourceReview({
       {managed ? (
         <>
           <p>允许 MCP「{managed.name}」作为此工作区的来源？</p>
-          <p>允许来源不会连接服务，也不会授权调用工具。</p>
+          <p>
+            {managed.local
+              ? '选择连接后，Kite 会以当前系统用户的权限启动此插件声明的本地进程。工具调用仍需独立审批。'
+              : '允许来源不会连接服务，也不会授权调用工具。'}
+          </p>
         </>
       ) : (
         <>

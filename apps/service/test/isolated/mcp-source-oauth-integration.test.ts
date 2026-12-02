@@ -298,7 +298,7 @@ async function fixture(
         http: { allowLoopbackForTests: true },
         oauth: {
           network: { allowLoopbackForTests: true },
-          callbackTimeoutMs: 2000,
+          callbackTimeoutMs: process.platform === 'win32' ? 8000 : 2000,
           now: () => Date.now() + clockOffset,
           async openBrowser(url, signal, observe) {
             browser++;
@@ -312,7 +312,7 @@ async function fixture(
                     `const url=new URL(process.argv[1]);url.protocol='http:';
 const response=await fetch(url,{redirect:'manual'});if(response.status!==302)process.exit(2);
 const callback=new URL(response.headers.get('location'));
-if(process.argv[2]==='hold')await new Promise(()=>{});
+if(process.argv[2]==='hold')await Bun.sleep(30000);
 const result=await fetch(callback);if(result.status!==200)process.exit(3);`,
                     argv.at(-1)!,
                     holdBrowser ? 'hold' : 'complete',
@@ -881,7 +881,7 @@ test('ordinary Auth Ask is independent; explicit execution.cancel closes only ow
       expectedRevision: card.revision,
       answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
     });
-    await until(async () => (f.counts().browser === 1 ? true : null));
+    await until(async () => (f.remote.counts().authorize === 1 ? true : null));
     const command = await host.runtime.getCommand('cancel-login'),
       executionId = object(command?.receipt).executionId;
     expect(typeof executionId).toBe('string');
@@ -908,7 +908,8 @@ test('ordinary Auth Ask is independent; explicit execution.cancel closes only ow
       launcher as unknown as Json,
     );
     expect(f.remote.counts().token).toBe(0);
-    expect(f.counts().vault.write).toBeGreaterThan(0);
+    expect(f.remote.counts().register).toBe(1);
+    expect(f.counts().vault.write).toBe(0);
     expect(f.remote.counts().tool).toBe(0);
   } finally {
     await f.close();
@@ -948,7 +949,7 @@ test('lost owned read does not restart authorization; clear and reLogin do not g
   const f = await fixture();
   try {
     const host = await f.launch();
-    await host.auth('login');
+    expect((await host.auth('login')).execution.status).toBe('succeeded');
     const connection = await host.connect('original-holder');
     expect(connection.fact.phase).toBe('ready');
     const before = f.counts();
@@ -961,7 +962,7 @@ test('lost owned read does not restart authorization; clear and reLogin do not g
     const cleared = await host.auth('clear', 'clear');
     expect(cleared.execution.status).toBe('succeeded');
     expect((await host.history('clear')).authStatus).toBe('revoked');
-    await host.auth('relogin');
+    expect((await host.auth('relogin')).execution.status).toBe('succeeded');
     const counts = f.counts();
     const old = object(
       (
@@ -1005,7 +1006,8 @@ test('lost owned read does not restart authorization; clear and reLogin do not g
         counters: f.remote.counts(),
       }),
     );
-    expect(stale.execution.status).toBe('outcome_unknown');
+    expect(stale.execution.status).toBe('failed');
+    expect(object(stale.execution.result).content).toBe('mcp_http_credential_unavailable');
     const afterOldUse = f.counts();
     expect(afterOldUse.remote).toEqual(counts.remote);
     expect(afterOldUse.browser).toBe(counts.browser);

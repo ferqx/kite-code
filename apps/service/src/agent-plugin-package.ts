@@ -1,5 +1,12 @@
 import { validateHeaderName, validateHeaderValue } from 'node:http';
+import {
+  mcpEnvironmentName,
+  mcpReservedEnvironment,
+  mcpSecretName,
+} from '@kite-ai/agent/mcp-entry';
 import { parseDocument } from 'yaml';
+import { type AgentPluginFiles, readPluginMetadata } from './agent-plugin-files';
+import { documentBytes } from './skill-snapshot-limits';
 
 const manifestSchema = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json';
 const mcpSchema = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json';
@@ -10,11 +17,17 @@ const bidiOrControl = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
 
 type JsonObject = Record<string, unknown>;
 export type AgentPluginDiagnostic = { code: string; component?: string };
+export type AgentPluginStdio = {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  cwd?: string;
+};
 export type AgentPluginMcp = {
   name: string;
   transport: 'streamable-http' | 'stdio' | 'sse';
-  /** Absent when Kite recognizes but cannot run this portable configuration. */
   endpoint?: string;
+  stdio?: AgentPluginStdio;
 };
 export interface AgentPluginPackage {
   manifest: { name: string; version?: string; description?: string; author?: { name?: string } };
@@ -39,14 +52,12 @@ const json = (bytes: Uint8Array): unknown => {
 const display = (value: string, max: number) =>
   value.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ').slice(0, max);
 
-function manifestFrom(
-  files: ReadonlyMap<string, Uint8Array>,
-  diagnostics: AgentPluginDiagnostic[],
-) {
-  const bytes = files.get('plugin.json');
-  if (!bytes) throw Error('plugin_manifest_missing');
+function manifestFrom(files: AgentPluginFiles, diagnostics: AgentPluginDiagnostic[]) {
+  if (!files.has('plugin.json')) throw Error('plugin_manifest_missing');
   let value: unknown;
   try {
+    const bytes = readPluginMetadata(files, 'plugin.json', maximumConfigBytes);
+    if (!bytes) throw Error('plugin_configuration_limit');
     value = json(bytes);
   } catch {
     throw Error('plugin_manifest_invalid');
@@ -133,21 +144,18 @@ export function portableSkillDescription(name: string, bytes: Uint8Array) {
   return portableSkillMetadata(bytes, name).description;
 }
 
-function inspectSkills(
-  files: ReadonlyMap<string, Uint8Array>,
-  diagnostics: AgentPluginDiagnostic[],
-) {
+function inspectSkills(files: AgentPluginFiles, diagnostics: AgentPluginDiagnostic[]) {
   const skills: Array<{ name: string; description: string; path: string }> = [];
   if (files.has('skills')) {
     diagnostics.push({ code: 'plugin_skills_invalid' });
     return skills;
   }
-  let count = 0;
-  for (const [path, bytes] of files) {
+  for (const path of files.keys()) {
     const name = /^skills\/([^/]+)\/SKILL\.md$/u.exec(path)?.[1];
     if (!name) continue;
-    if (++count > maximumComponents) throw Error('plugin_component_limit');
     try {
+      const bytes = readPluginMetadata(files, path, documentBytes);
+      if (!bytes) throw Error('plugin_skill_invalid');
       skills.push({ name, description: portableSkillDescription(name, bytes), path });
     } catch {
       diagnostics.push({ code: 'plugin_skill_invalid', component: display(name, 128) });
@@ -200,23 +208,46 @@ function inspectServer(
       throw Error('invalid_mcp_entry');
     const type = value.type;
     if (type === 'stdio') {
+      const args = value.args === undefined ? [] : value.args;
+      const env = value.env === undefined ? {} : value.env;
       if (
         !hasOnly(value, ['type', 'command', 'args', 'cwd', 'env']) ||
         typeof value.command !== 'string' ||
         !value.command ||
-        (!value.command.startsWith('./') && /[/\\\s]/u.test(value.command)) ||
-        value.command.includes('\0') ||
-        (Object.hasOwn(value, 'args') && !strings(value.args)) ||
-        (Object.hasOwn(value, 'env') &&
-          (!stringMap(value.env) ||
-            Object.keys(value.env).some((key) => /^(PLUGIN_ROOT|PLUGIN_DATA)$/iu.test(key)))) ||
+        value.command.length > 4096 ||
+        /[\\\p{Cc}]/u.test(value.command) ||
+        (!value.command.startsWith('./') && /[/\s]/u.test(value.command)) ||
+        !strings(args) ||
+        args.length > 128 ||
+        args.some((arg) => arg.length > 8192 || /\p{Cc}/u.test(arg)) ||
+        !stringMap(env) ||
+        Object.keys(env).length > 120 ||
+        Object.entries(env).some(
+          ([key, text]) =>
+            !mcpEnvironmentName.test(key) ||
+            /^(?:PLUGIN_ROOT|PLUGIN_DATA|__proto__|constructor|prototype)$/iu.test(key) ||
+            mcpReservedEnvironment.test(key) ||
+            mcpSecretName.test(key) ||
+            text.length > 8192 ||
+            /\p{Cc}/u.test(text),
+        ) ||
         (Object.hasOwn(value, 'cwd') &&
           (typeof value.cwd !== 'string' ||
+            value.cwd.length > 4096 ||
+            /[\\\p{Cc}]/u.test(value.cwd) ||
             !/^(?:\.\/|\$\{PLUGIN_(?:ROOT|DATA)\}(?:\/|$))/u.test(value.cwd)))
       )
         throw Error('invalid_mcp_entry');
-      diagnostics.push({ code: 'plugin_mcp_transport_unsupported', component });
-      return { name, transport: type };
+      return {
+        name,
+        transport: type,
+        stdio: {
+          command: value.command,
+          args,
+          env,
+          ...(typeof value.cwd === 'string' ? { cwd: value.cwd } : {}),
+        },
+      };
     }
     if (type !== 'streamable-http' && type !== 'sse') throw Error('invalid_mcp_entry');
     const { url, hasHeaders } = checkHttpConfig(value);
@@ -235,15 +266,19 @@ function inspectServer(
   }
 }
 
-function inspectMcp(files: ReadonlyMap<string, Uint8Array>, diagnostics: AgentPluginDiagnostic[]) {
-  const bytes = files.get('mcp.json');
-  if (!bytes) {
+export function inspectAgentPluginMcp(
+  files: AgentPluginFiles,
+  diagnostics: AgentPluginDiagnostic[] = [],
+) {
+  if (!files.has('mcp.json')) {
     if ([...files.keys()].some((name) => name.startsWith('mcp.json/')))
       diagnostics.push({ code: 'plugin_mcp_configuration_invalid' });
     return [];
   }
   let value: unknown;
   try {
+    const bytes = readPluginMetadata(files, 'mcp.json', maximumConfigBytes);
+    if (!bytes) throw Error('plugin_mcp_configuration_limit');
     value = json(bytes);
   } catch {
     value = undefined;
@@ -265,13 +300,11 @@ function inspectMcp(files: ReadonlyMap<string, Uint8Array>, diagnostics: AgentPl
   return entries.flatMap(([name, config]) => inspectServer(config, name, diagnostics) ?? []);
 }
 
-/** Offline, read-only inspection of a bounded inventory of regular package files. */
-export function inspectAgentPluginPackage(
-  files: ReadonlyMap<string, Uint8Array>,
-): AgentPluginPackage {
+/** Offline inspection reads only the metadata of regular package files. */
+export function inspectAgentPluginPackage(files: AgentPluginFiles): AgentPluginPackage {
   const diagnostics: AgentPluginDiagnostic[] = [];
   const manifest = manifestFrom(files, diagnostics);
   const skills = inspectSkills(files, diagnostics);
-  const mcp = inspectMcp(files, diagnostics);
+  const mcp = inspectAgentPluginMcp(files, diagnostics);
   return { manifest, skills, mcp, diagnostics };
 }

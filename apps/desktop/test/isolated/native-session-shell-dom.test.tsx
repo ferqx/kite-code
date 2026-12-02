@@ -1548,16 +1548,18 @@ test('Plugins is a main view and back returns to the retained session draft with
     await act(async () => button('插件').click());
     expect(button('插件').getAttribute('aria-current')).toBe('page');
     expect(f.query('.breadcrumb strong').textContent).toBe('插件');
-    expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Context7');
-    expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Microsoft Learn');
+    expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Chrome DevTools MCP');
+    expect(f.query('.kite-plugin-storefront [aria-label="精选"]')).toBeNull();
     expect(f.query('.conversation-footer')).toBeNull();
     expect(f.query('.native-settings-floating')).toBeNull();
+    expect(f.requests.slice(before).map(({ method }) => method)).toContain('settings.plugins.list');
     expect(
       f.requests
         .slice(before)
         .some(
           ({ method }) =>
-            method === 'settings.userMcp.submit' || method.startsWith('settings.plugins.'),
+            method === 'settings.userMcp.submit' ||
+            (method.startsWith('settings.plugins.') && method !== 'settings.plugins.list'),
         ),
     ).toBe(false);
 

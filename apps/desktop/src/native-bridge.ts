@@ -90,7 +90,12 @@ import type {
   NativeOutputResult,
   OutputDraftFile,
 } from './output-files-bridge';
-import type { NativePluginRequest, NativePluginResult } from './plugin-bridge';
+import {
+  decodePluginProgress,
+  type NativePluginProgress,
+  type NativePluginRequest,
+  type NativePluginResult,
+} from './plugin-bridge';
 import type {
   NativeDraftReferencesRequest,
   NativeDraftReferencesResult,
@@ -625,12 +630,15 @@ export type NativeHistoryChange = {
 
 export type NativeEvent =
   | NativeWorkspaceChangeEvent
+  | NativePluginProgress
   | NativeHistoryChange
   | { readonly generation: number; readonly kind: 'changed' }
   | { readonly kind: 'lifecycle'; readonly phase: 'quitting' | 'active' };
 
 export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  if ('kind' in value && value.kind === 'settings.plugins.progress')
+    return decodePluginProgress(value);
   if ('kind' in value && value.kind === 'messages.changed') {
     const event = value as Partial<NativeHistoryChange>;
     if (
@@ -1328,7 +1336,8 @@ export interface NativeBridge {
   watch(listener: (event: NativeEvent) => void): () => void;
 }
 /** The settings presentation does not need the full native application bridge. */
-export type NativeSettingsRequestPort = Pick<NativeBridge, 'request'>;
+export type NativeSettingsRequestPort = Pick<NativeBridge, 'request'> &
+  Partial<Pick<NativeBridge, 'watch'>>;
 export type NativeSettingsEditorControl = {
   close: () => void;
   hasUnsavedChanges?: () => boolean;

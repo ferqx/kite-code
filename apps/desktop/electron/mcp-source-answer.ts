@@ -143,7 +143,6 @@ export function verifyNativeMcpSourceAnswer(
       originalWorkspace.kind !== 'workspace' ||
       !hash(source.rootIdentity) ||
       source.rootIdentity !== originalWorkspace.rootIdentity ||
-      server.transport !== 'http' ||
       typeof server.name !== 'string' ||
       server.id !== managedPluginMcpServerId(marker.pluginId, server.name) ||
       source.pathDigest !== managedPluginMcpSourcePathDigest(marker.pluginId, marker.revision)

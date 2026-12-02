@@ -1,11 +1,52 @@
 import githubSnapshot from './marketplace/github-curated.json';
-import { type ClineCatalogEntry, clineCatalogEntries } from './native-cline-catalog';
+import {
+  clineCatalogEntries,
+  type MarketCatalogEntry,
+  type MarketCatalogLegal,
+  type MarketCatalogStars,
+  pluginWorkGroups,
+} from './native-cline-catalog';
 import { isSkillMarketplaceSelection } from './skill-marketplace-contract';
 
 type Fields = Record<string, unknown>;
 const object = (value: unknown): value is Fields =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const workGroups = ['research', 'development', 'content', 'data', 'design', 'collaboration'];
+const workGroups = new Set<string>(pluginWorkGroups.map(([id]) => id));
+
+function textList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string' && !!item.trim());
+}
+
+function legalMetadata(value: unknown): MarketCatalogLegal | undefined {
+  if (
+    !object(value) ||
+    (value.section !== '案件' && value.section !== '领域' && value.section !== '通用') ||
+    typeof value.topic !== 'string' ||
+    !value.topic.trim() ||
+    !textList(value.tags) ||
+    !textList(value.jurisdictions) ||
+    !value.jurisdictions.length ||
+    !textList(value.uses) ||
+    !value.uses.length
+  )
+    return undefined;
+  const { section, topic, tags, jurisdictions, uses } = value;
+  return { section, topic, tags, jurisdictions, uses };
+}
+
+function repositoryStars(count: unknown, scope: unknown): MarketCatalogStars | undefined {
+  if (
+    typeof count !== 'number' ||
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    (scope !== '来源仓库' &&
+      scope !== '项目仓库' &&
+      scope !== '技能发布仓库' &&
+      scope !== '技能合集仓库')
+  )
+    return undefined;
+  return { count, scope };
+}
 
 function remoteEndpoint(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -30,16 +71,12 @@ function remoteEndpoint(value: unknown): string | undefined {
 
 export function buildNativeMarketCatalog(
   snapshot: unknown,
-  base: readonly ClineCatalogEntry[],
-): ClineCatalogEntry[] {
+  plugins: readonly MarketCatalogEntry[],
+): MarketCatalogEntry[] {
   if (!object(snapshot) || snapshot.version !== 1 || !Array.isArray(snapshot.entries)) {
-    return [...base];
+    return [...plugins];
   }
-  const byId = new Map(base.map((entry) => [entry.id, entry]));
-  const picked = new Map<string, ClineCatalogEntry>();
-  const skillIds = new Set(
-    base.flatMap((entry) => (entry.kind === 'skill' ? [entry.id.split(':').at(-1)] : [])),
-  );
+  const picked = new Map<string, MarketCatalogEntry>();
   for (const row of snapshot.entries) {
     if (
       !object(row) ||
@@ -48,15 +85,12 @@ export function buildNativeMarketCatalog(
       !/^[a-z0-9][a-z0-9-]{0,62}$/.test(row.slug) ||
       typeof row.repository !== 'string' ||
       !isSkillMarketplaceSelection({ source: row.repository, skillId: 'example' }) ||
-      typeof row.repositoryStars !== 'number' ||
-      !Number.isSafeInteger(row.repositoryStars) ||
-      row.repositoryStars < 1 ||
       typeof row.name !== 'string' ||
       !row.name.trim() ||
       typeof row.description !== 'string' ||
       !row.description.trim() ||
       typeof row.work !== 'string' ||
-      !workGroups.includes(row.work) ||
+      !workGroups.has(row.work) ||
       typeof row.author !== 'string' ||
       !row.author.trim() ||
       typeof row.sourcePath !== 'string' ||
@@ -64,36 +98,44 @@ export function buildNativeMarketCatalog(
       row.sourcePath.split('/').some((part) => part === '..' || part === '.')
     )
       continue;
-    const existing = typeof row.catalogId === 'string' ? byId.get(row.catalogId) : undefined;
-    if (row.catalogId !== undefined && (!existing || existing.kind !== row.kind)) continue;
-    if (!existing && row.kind === 'skill' && skillIds.has(row.slug)) continue;
-    const id = existing?.id ?? `github:${row.kind}:${row.slug}`;
+    const id = `github:${row.kind}:${row.slug}`;
     if (picked.has(id)) continue;
-    const selection = { source: row.repository, skillId: row.slug };
+    const selection = { source: row.repository, skillId: row.skillId ?? row.slug };
     const url = remoteEndpoint(row.endpoint);
-    const action: ClineCatalogEntry['action'] =
+    const fragment =
+      typeof row.sourceFragment === 'string' &&
+      /^#[A-Za-z0-9.%_~-]{1,384}$/.test(row.sourceFragment)
+        ? row.sourceFragment
+        : '';
+    const stars = repositoryStars(row.repositoryStars, row.starScope);
+    const legal = row.work === 'law' ? legalMetadata(row.legal) : undefined;
+    if (row.work === 'law' && !legal) continue;
+    const action: MarketCatalogEntry['action'] =
       row.kind === 'mcp' && url
         ? { kind: 'http', name: row.slug, url }
         : row.kind === 'skill' && row.install === 'skill' && isSkillMarketplaceSelection(selection)
           ? { kind: 'skill', selection }
           : undefined;
-    if (row.kind === 'skill') skillIds.add(row.slug);
     picked.set(id, {
       id,
       kind: row.kind,
-      work: row.work as ClineCatalogEntry['work'],
-      name: existing?.name ?? row.name,
-      description: existing?.description ?? row.description,
+      work: row.work as MarketCatalogEntry['work'],
+      name: row.name,
+      description: row.description,
       source: {
         name: row.author,
-        url: `https://github.com/${row.repository}${row.sourcePath === '/' ? '' : row.sourcePath}`,
+        url: `https://github.com/${row.repository}${row.sourcePath === '/' ? '' : row.sourcePath}${fragment}`,
       },
-      featured: existing?.featured ?? false,
-      action: action ?? existing?.action,
-      setupNote: typeof row.setupNote === 'string' ? row.setupNote : existing?.setupNote,
+      action,
+      setupNote: typeof row.setupNote === 'string' ? row.setupNote : undefined,
+      ...(stars && { stars }),
+      ...(legal && { legal }),
     });
   }
-  return [...picked.values(), ...base.filter((entry) => !picked.has(entry.id))];
+  const recommendations = [...picked.values()].sort(
+    (left, right) => (right.stars?.count ?? 0) - (left.stars?.count ?? 0),
+  );
+  return [...recommendations, ...plugins];
 }
 
 export const nativeMarketCatalog = buildNativeMarketCatalog(githubSnapshot, clineCatalogEntries);

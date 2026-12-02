@@ -10,9 +10,9 @@ import type {
   NativeThemePreference,
 } from './native-bridge';
 
-import { nativeMarketCatalogEntry } from './native-market-catalog';
+import { nativeMcpMarketPreset } from './native-mcp-market-picks';
 import type { PluginStoreDestination } from './native-plugin-storefront';
-import { isNativePluginRequest } from './plugin-bridge';
+import { isNativePluginRequest, type NativePluginProgress } from './plugin-bridge';
 
 export const nativeSettingsPresentChannel = 'kite:native:settings-present';
 export const nativeSettingsCloseChannel = 'kite:native:settings-close';
@@ -70,6 +70,7 @@ export interface NativeSettingsBridge {
 }
 export interface NativeSettingsOverlayBridge {
   watch(listener: (state: NativeSettingsState | null) => void): () => void;
+  watchPluginProgress(listener: (event: NativePluginProgress) => void): () => void;
   ready(): void;
   request(instanceId: string, request: NativeRequest): Promise<NativeResult>;
   action(instanceId: string, intent: NativeSettingsIntent): void;
@@ -110,9 +111,11 @@ const methodNames = [
   'settings.plugins.mcp.submit',
   'settings.plugins.mcp.lookup',
   'settings.plugins.list',
+  'settings.plugins.registration',
   'settings.plugins.close',
   'settings.plugins.inspect',
   'settings.plugins.install',
+  'settings.plugins.installPreset',
   'settings.plugins.checkUpdate',
   'settings.plugins.update',
   'settings.plugins.remove',
@@ -153,6 +156,7 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.userMcp.tools',
   'settings.workspaceMcp.directory',
   'settings.plugins.list',
+  'settings.plugins.registration',
   'settings.plugins.inspection',
   'settings.plugins.mcp',
   'settings.plugins.mcp.submission',
@@ -309,17 +313,8 @@ function pluginRoute(
     case 'register':
     case 'mcp-list':
       return keys(target, ['kind']);
-    case 'catalog':
-      return (
-        keys(target, ['kind', 'id']) &&
-        text(target.id) &&
-        !!nativeMarketCatalogEntry(target.id)?.action
-      );
     case 'preset':
-      return (
-        keys(target, ['kind', 'id']) &&
-        (target.id === 'Context7' || target.id === 'Microsoft-Learn')
-      );
+      return keys(target, ['kind', 'id']) && text(target.id) && !!nativeMcpMarketPreset(target.id);
     case 'mcp':
       return keys(target, ['kind', 'id']) && text(target.id) && target.id.length <= 1024;
     default:

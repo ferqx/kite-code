@@ -63,11 +63,11 @@ export const mcpSecretName = /secret|token|api.?key|password|credential|authoriz
 export const mcpReservedHeader =
   /^(?:host|content-length|content-type|accept|connection|transfer-encoding|proxy-.*|mcp-.*)$/i;
 export const mcpHeaderName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
-const text = (value: unknown, max = 8192) =>
+const text = (value: unknown, max = 8192, literal = false) =>
   typeof value === 'string' &&
   value.length <= max &&
   !Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) &&
-  !value.includes('${');
+  (literal || !value.includes('${'));
 function fail(code = 'mcp_source_mutation_invalid'): never {
   throw new ConfigurationError(code);
 }
@@ -75,7 +75,7 @@ function fail(code = 'mcp_source_mutation_invalid'): never {
 /** Finite, nonsecret declaration. Environment references contain names, never host values. */
 export function validateMcpSourceEntry(
   value: unknown,
-  options: { allowLaunchNames?: boolean; sourceDocument?: boolean } = {},
+  options: { allowLaunchNames?: boolean; sourceDocument?: boolean; literalStdio?: boolean } = {},
 ): asserts value is McpSourceEntry {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail();
   const entry = value as Record<string, unknown>;
@@ -103,7 +103,7 @@ export function validateMcpSourceEntry(
   if (entry.type === 'stdio') {
     const folded = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
     if (
-      !text(entry.command, options.sourceDocument ? 8192 : 4096) ||
+      !text(entry.command, options.sourceDocument ? 8192 : 4096, options.literalStdio) ||
       !entry.command ||
       (!isAbsolute(entry.command as string) &&
         !(options.allowLaunchNames && /^[A-Za-z0-9._-]+$/.test(entry.command as string)))
@@ -111,7 +111,7 @@ export function validateMcpSourceEntry(
       fail('mcp_absolute_command_required');
     if (
       entry.cwd !== undefined &&
-      (!text(entry.cwd, options.sourceDocument ? 8192 : 4096) ||
+      (!text(entry.cwd, options.sourceDocument ? 8192 : 4096, options.literalStdio) ||
         (!isAbsolute(entry.cwd as string) &&
           !(options.allowLaunchNames && /^~(?:[\\/]|$)/.test(entry.cwd as string))))
     )
@@ -120,7 +120,7 @@ export function validateMcpSourceEntry(
       entry.args !== undefined &&
       (!Array.isArray(entry.args) ||
         entry.args.length > 128 ||
-        entry.args.some((arg) => !text(arg)))
+        entry.args.some((arg) => !text(arg, 8192, options.literalStdio)))
     )
       fail('mcp_arguments_invalid');
     map(
@@ -129,7 +129,7 @@ export function validateMcpSourceEntry(
         mcpEnvironmentName.test(key) &&
         !mcpReservedEnvironment.test(key) &&
         !mcpSecretName.test(key) &&
-        text(value),
+        text(value, 8192, options.literalStdio),
       128,
     );
     if (

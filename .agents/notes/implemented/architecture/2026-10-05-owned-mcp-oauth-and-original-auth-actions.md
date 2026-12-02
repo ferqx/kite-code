@@ -41,6 +41,8 @@ Remove 先在原 owned 域预检 availability 和实际 presence，声明发布�
 
 ## Consequences
 
+清除凭据后，旧连接的首个目录请求若在 HTTP 发送前被凭据层拒绝，使用传输证明将该次刷新结算为失败，原连接仍须明确停止。真正已派发或无法证明未发送的请求继续保留未知，避免用刷新结算影响已派发工具的恢复规则。
+
 OAuth 增加原生材料、受控协议网络和短期 listener/helper 的生命周期成本。多介质效果不可原子，取消和清理故障可能长期保原 unknown；历史 GET 没有重新执行或修补权。私人 Source read-set 和 owned 域较严格，手工编辑、恢复换 Store 或同路径换根都可能要求新的批准/认证，不自动迁移旧材料。
 
 [Session](../../../../apps/service/test/isolated/mcp-oauth-session.test.ts)、[Auth Actions](../../../../apps/service/test/isolated/mcp-oauth-actions.test.ts)、[HTTP ownership](../../../../apps/service/test/isolated/mcp-http-oauth-ownership.test.ts)、[默认 Source 集成](../../../../apps/service/test/isolated/mcp-source-oauth-integration.test.ts)、[实际生命周期](../../../../packages/agent/test/isolated/mcp/lifecycle.test.ts)与 [Auth Ink](../../../../packages/ui/test/tui/mcp-auth.test.tsx)负责有限断言。真实 AS/MCP loopback、SQLite、临时 backend、回复丢失和 owned 屏障的精确输入、红绿与正常排空见[进度](../../../../docs/plans/unified-agent-refactor-v1-progress.md)。实际 macOS synthetic native owned CRUD 只证明该命名空间的 write/read/remove/fresh absence；真实外部 AS、系统浏览器、OAuth PTY、Windows/Linux owned Vault 和持续 Soak 尚未取得资格。
