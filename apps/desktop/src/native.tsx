@@ -9353,6 +9353,7 @@ function NativeDesktopContent({
                       <NativeModelPicker
                         snapshots={modelSnapshots.current}
                         prepared={preparedModels}
+                        onError={showOperationMessage}
                         bridge={bridge}
                         generation={state.generation}
                         selection={selection}
