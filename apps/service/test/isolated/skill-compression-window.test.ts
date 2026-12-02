@@ -449,6 +449,7 @@ test('the published minimum compression window keeps optional covered Skill reso
   const business: ModelRequest[] = [];
   let summaries = 0;
   let afterTokens = 0;
+  let withOptionalResourceTokens = 0;
   const compressor = createSummaryCompressor({
     automatic: { contextWindowTokens: 7624, maxOutputTokens: 600 },
     shouldCompress: async (input) =>
@@ -485,7 +486,8 @@ test('the published minimum compression window keeps optional covered Skill reso
       const inputTokens = estimateModelContext(request).estimate.totalInputTokens;
       if (summarizing) {
         summaries++;
-        yield { type: 'text_delta', text: `Original notes settled.${' summary'.repeat(160)}` };
+        // Leave room for the required context framing, but not the optional resource.
+        yield { type: 'text_delta', text: `Original notes settled.${' summary'.repeat(80)}` };
       } else {
         business.push(request);
         if (business.length === 1)
@@ -527,12 +529,17 @@ test('the published minimum compression window keeps optional covered Skill reso
             expect(
               input.replacementMessages?.some(({ content }) => content.includes(resource)),
             ).toBe(false);
-            afterTokens = estimateModelContext({
+            const replacement: Pick<ModelRequest, 'messages' | 'tools'> = {
               messages: [
                 ...input.replacementMessages!,
                 { role: 'user', content: input.renderedSummary ?? input.summary },
               ],
               tools: input.tools ?? [],
+            };
+            afterTokens = estimateModelContext(replacement).estimate.totalInputTokens;
+            withOptionalResourceTokens = estimateModelContext({
+              ...replacement,
+              messages: [...replacement.messages, { role: 'tool', content: resource }],
             }).estimate.totalInputTokens;
             return compressor.validateSummary!(input);
           },
@@ -559,6 +566,9 @@ test('the published minimum compression window keeps optional covered Skill reso
       ).toBe(true);
       expect(afterTokens).toBeGreaterThan(0);
       expect(afterTokens).toBeLessThanOrEqual(compressor.windowBudget!.usableInputTokens!);
+      expect(withOptionalResourceTokens).toBeGreaterThan(
+        compressor.windowBudget!.usableInputTokens!,
+      );
     } finally {
       await runtime.close();
       await store.close();

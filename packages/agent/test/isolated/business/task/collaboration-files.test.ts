@@ -52,13 +52,12 @@ for (const scenario of ['unselected-content', 'same-content-new-inode'] as const
     const files = createWorkspaceFiles({ root: directory }),
       store = await openSqliteStore(profile),
       expectedStoreId = (await store.getMetadata()).storeId;
-    writeFileSync(join(directory, 'shared'), 'A=0\nB=0\n');
-    const initialStat = statSync(join(directory, 'shared'));
+    writeFileSync(join(directory, 'shared.txt'), 'A=0\nB=0\n');
+    const initialStat = statSync(join(directory, 'shared.txt'));
     const bothRead = gate(),
       aWrote = gate();
     let readCount = 0;
     const stages = new Map<string, number>();
-    const baselines = new Map<string, string>();
     let parentCalls = 0;
     const child: ModelAdapter = {
       async *stream(request) {
@@ -77,17 +76,15 @@ for (const scenario of ['unselected-content', 'same-content-new-inode'] as const
           body = { error: last!.content };
         }
         let events: ModelEvent[];
-        if (stage === 0)
-          events = call('read_file', { path: 'shared', start_line: 1, max_lines: 1 });
+        if (stage === 0) events = call('read_file', { path: 'shared.txt', offset: 1, limit: 1 });
         else if (stage === 1) {
-          baselines.set(actor, body.baseRef ?? body.base_ref);
+          expect(body.baseRef).toMatch(/^file\./);
           expect(body.content).toBe('A=0\n');
           if (++readCount === 2) bothRead.release();
           await bothRead.promise;
           if (actor === 'B') await aWrote.promise;
           events = call('write_file', {
-            path: 'shared',
-            base_ref: body.baseRef ?? body.base_ref,
+            path: 'shared.txt',
             content:
               actor === 'A'
                 ? scenario === 'unselected-content'
@@ -96,26 +93,33 @@ for (const scenario of ['unselected-content', 'same-content-new-inode'] as const
                 : 'MUST_NOT_OVERWRITE',
           });
         } else if (actor === 'A') {
-          expect(body.baseRef ?? body.base_ref).toBeDefined();
-          utimesSync(join(directory, 'shared'), initialStat.atime, initialStat.mtime);
-          expect(statSync(join(directory, 'shared')).mtime.getTime()).toBe(
+          expect(body).toMatchObject({
+            path: 'shared.txt',
+            summary: expect.stringContaining('Wrote'),
+          });
+          utimesSync(join(directory, 'shared.txt'), initialStat.atime, initialStat.mtime);
+          expect(statSync(join(directory, 'shared.txt')).mtime.getTime()).toBe(
             initialStat.mtime.getTime(),
           );
           aWrote.release();
           events = [{ type: 'text_delta', text: 'Editor A publication succeeded.' }, finish];
         } else if (stage === 2) {
           expect(last!.content).toContain('baseline');
-          events = call('read_file', { path: 'shared' });
+          events = call('read_file', { path: 'shared.txt' });
         } else if (stage === 3) {
-          expect(String(statSync(join(directory, 'shared')).ino)).not.toBe(String(initialStat.ino));
+          expect(String(statSync(join(directory, 'shared.txt')).ino)).not.toBe(
+            String(initialStat.ino),
+          );
           if (scenario === 'unselected-content') expect(body.content).toContain('B=1');
           events = call('write_file', {
-            path: 'shared',
-            base_ref: body.baseRef ?? body.base_ref,
+            path: 'shared.txt',
             content: scenario === 'unselected-content' ? 'A=1\nB=1\n' : 'A=1\nB=0\n',
           });
         } else {
-          expect(body.baseRef ?? body.base_ref).toBeDefined();
+          expect(body).toMatchObject({
+            path: 'shared.txt',
+            summary: expect.stringContaining('Wrote'),
+          });
           events = [
             {
               type: 'text_delta',
@@ -143,13 +147,13 @@ for (const scenario of ['unselected-content', 'same-content-new-inode'] as const
             type: 'tool_call',
             id: 'A',
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: 'Editor A' }),
+            arguments: JSON.stringify({ task_name: 'editor-a', message: 'Editor A' }),
           };
           yield {
             type: 'tool_call',
             id: 'B',
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: 'Editor B' }),
+            arguments: JSON.stringify({ task_name: 'editor-b', message: 'Editor B' }),
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
@@ -229,14 +233,14 @@ for (const scenario of ['unselected-content', 'same-content-new-inode'] as const
         ),
       ).toHaveLength(2);
       expect(executions.some((execution) => execution.status === 'outcome_unknown')).toBe(false);
-      expect(readFileSync(join(directory, 'shared'), 'utf8')).toBe(
+      expect(readFileSync(join(directory, 'shared.txt'), 'utf8')).toBe(
         scenario === 'unselected-content' ? 'A=1\nB=1\n' : 'A=1\nB=0\n',
       );
       const count = parentCalls;
-      const stats = statSync(join(directory, 'shared'));
+      const stats = statSync(join(directory, 'shared.txt'));
       await runtime.submitCommand({ ...identity, commandId: 'work', request });
       expect(parentCalls).toBe(count);
-      expect(statSync(join(directory, 'shared')).ino).toBe(stats.ino);
+      expect(statSync(join(directory, 'shared.txt')).ino).toBe(stats.ino);
     } finally {
       bothRead.release();
       aWrote.release();
@@ -255,12 +259,11 @@ for (const unknown of [false, true])
     const files = createWorkspaceFiles({ root: directory });
     const store = await openSqliteStore(profile),
       expectedStoreId = (await store.getMetadata()).storeId;
-    writeFileSync(join(directory, 'X'), 'X=old');
-    writeFileSync(join(directory, 'Y'), 'Y=old');
+    writeFileSync(join(directory, 'X.txt'), 'X=old');
+    writeFileSync(join(directory, 'Y.txt'), 'Y=old');
     let afterPublications = 0,
       childCalls = 0,
       parentCalls = 0;
-    const bases = new Map<string, string>();
     const tools = createFileTools(files, {
       capture: {
         async before(input) {
@@ -268,7 +271,7 @@ for (const unknown of [false, true])
         },
         async after(token) {
           afterPublications++;
-          if (unknown && token === 'Y')
+          if (unknown && token === 'Y.txt')
             throw Error('isolated confirmation failure after actual Y publication');
         },
         async failed() {},
@@ -295,13 +298,13 @@ for (const unknown of [false, true])
             type: 'tool_call',
             id: 'read-X',
             name: 'read_file',
-            arguments: JSON.stringify({ path: 'X' }),
+            arguments: JSON.stringify({ path: 'X.txt' }),
           };
           yield {
             type: 'tool_call',
             id: 'read-Y',
             name: 'read_file',
-            arguments: JSON.stringify({ path: 'Y' }),
+            arguments: JSON.stringify({ path: 'Y.txt' }),
           };
           yield { ...finish, reason: 'tool_calls' };
           return;
@@ -310,20 +313,21 @@ for (const unknown of [false, true])
           for (const message of messages) {
             const read = presentedFileRead(message.content);
             expect(read).toBeDefined();
-            if (read!.path === 'X' || read!.path === 'Y') bases.set(read!.path, read!.baseRef);
+            expect(read!.baseRef).toMatch(/^file\./);
           }
+          expect(
+            messages.map((message) => presentedFileRead(message.content)?.path).sort(),
+          ).toEqual(['X.txt', 'Y.txt']);
           events = call('write_file', {
-            path: 'X',
-            base_ref: bases.get('X'),
+            path: 'X.txt',
             content: 'X=committed',
           });
         } else if (stage === 2) {
-          expect(body.baseRef ?? body.base_ref).toBeDefined();
-          expect(readFileSync(join(directory, 'X'), 'utf8')).toBe('X=committed');
-          if (!unknown) writeFileSync(join(directory, 'Y'), 'Y=external-direct-write');
+          expect(body).toMatchObject({ path: 'X.txt', summary: expect.stringContaining('Wrote') });
+          expect(readFileSync(join(directory, 'X.txt'), 'utf8')).toBe('X=committed');
+          if (!unknown) writeFileSync(join(directory, 'Y.txt'), 'Y=external-direct-write');
           events = call('write_file', {
-            path: 'Y',
-            base_ref: bases.get('Y'),
+            path: 'Y.txt',
             content: 'Y=published',
           });
         } else {
@@ -343,7 +347,8 @@ for (const unknown of [false, true])
       async *stream() {
         if (parentCalls++ === 0)
           for (const event of call('spawn_agent', {
-            prompt: 'Modify X then Y and report each exact outcome separately.',
+            task_name: 'editor-xy',
+            message: 'Modify X then Y and report each exact outcome separately.',
           }))
             yield event;
         else {
@@ -414,14 +419,14 @@ for (const unknown of [false, true])
         outcome: unknown ? 'outcome_unknown' : 'failed',
         details: { code: unknown ? 'file_publish_outcome_unknown' : 'file_baseline_conflict' },
       });
-      expect(readFileSync(join(directory, 'X'), 'utf8')).toBe('X=committed');
-      expect(readFileSync(join(directory, 'Y'), 'utf8')).toBe(
+      expect(readFileSync(join(directory, 'X.txt'), 'utf8')).toBe('X=committed');
+      expect(readFileSync(join(directory, 'Y.txt'), 'utf8')).toBe(
         unknown ? 'Y=published' : 'Y=external-direct-write',
       );
       expect(afterPublications).toBe(unknown ? 2 : 1);
       const calls = childCalls;
       await runtime.submitCommand({ ...identity, commandId: 'work', request });
-      const verified = await files.read('Y');
+      const verified = await files.read('Y.txt');
       expect(verified.content).toBe(unknown ? 'Y=published' : 'Y=external-direct-write');
       expect(afterPublications).toBe(unknown ? 2 : 1);
       expect(childCalls).toBe(calls);

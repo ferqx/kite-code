@@ -6,12 +6,14 @@ export function presentedFileRead(content: string) {
       lines[0] ?? '',
     );
   const reference = lines[1]?.startsWith('evidence_ref=') ? 1 : 0;
+  let contentHeader = 2 + reference;
+  if (/^execution_id: "e\.[uhs][A-Za-z0-9_-]+"$/.test(lines[contentHeader] ?? '')) contentHeader++;
   const size = /^Content \((\d+) UTF-8 bytes; starts on next line\):$/.exec(
-    lines[2 + reference] ?? '',
+    lines[contentHeader] ?? '',
   );
   if (!header || !size || !lines[1 + reference]?.startsWith('base_ref=')) return;
   try {
-    const text = lines.slice(3 + reference).join('\n');
+    const text = lines.slice(contentHeader + 1).join('\n');
     if (Buffer.byteLength(text) !== Number(size[1])) return;
     return {
       path: JSON.parse(header[1]!) as string,

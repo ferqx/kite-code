@@ -92,7 +92,7 @@ test('actual packaged default SDK three scopes seal durable raw digests, indepen
         round = key.includes('SECOND') ? 'second' : 'first';
       let call: { name: string; input: unknown } | null = null;
       if (step === 0)
-        call = { name: 'read_file', input: { path: `${session}/original.txt`, max_lines: 10000 } };
+        call = { name: 'read_file', input: { path: `${session}/original.txt`, limit: 10000 } };
       if (step === 1) {
         const read = presentedFileRead(
           body.messages.filter((m) => m.role === 'tool').at(-1)!.content,
@@ -102,7 +102,6 @@ test('actual packaged default SDK three scopes seal durable raw digests, indepen
           name: 'write_file',
           input: {
             path: `${session}/original.txt`,
-            base_ref: read!.baseRef,
             content: `${session} ${round} modified\r\n`,
           },
         };

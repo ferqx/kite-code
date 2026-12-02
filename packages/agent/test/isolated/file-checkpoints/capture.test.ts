@@ -57,11 +57,11 @@ async function fixture(
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const original = Buffer.from(`\uFEFF${'完整预像\r\n'.repeat(40000)}`);
-  writeFileSync(join(workspace, 'original'), original);
+  writeFileSync(join(workspace, 'original.txt'), original);
   const alternate = join(root, 'alternate');
   mkdirSync(alternate);
   const alternateOriginal = Buffer.from('alternate preimage\r\n');
-  writeFileSync(join(alternate, 'original'), alternateOriginal);
+  writeFileSync(join(alternate, 'original.txt'), alternateOriginal);
   let selectedRoot = workspace,
     rootEpoch = '0';
   const capturedRoots = new Map<
@@ -200,11 +200,22 @@ async function fixture(
   const model: ModelAdapter = {
     async *stream(request) {
       calls++;
-      if (stage === 5) {
+      const checkMissing = generation > 1;
+      if (stage === (checkMissing ? 6 : 5)) {
         yield finish;
         return;
       }
       const turn = stage++;
+      if (checkMissing && turn === 4) {
+        yield {
+          type: 'tool_call',
+          id: 'read-removed',
+          name: 'read_file',
+          arguments: JSON.stringify({ path: 'created-next.txt' }),
+        };
+        yield { ...finish, reason: 'tool_calls' };
+        return;
+      }
       if (mode === 'root-switch' && (turn === 2 || turn === 4)) {
         selectedRoot = turn === 2 ? alternate : workspace;
         rootEpoch = turn === 2 ? '1' : '2';
@@ -215,13 +226,16 @@ async function fixture(
           type: 'tool_call',
           id: `read-${turn}`,
           name: 'read_file',
-          arguments: JSON.stringify({ path: 'original' }),
+          arguments: JSON.stringify({ path: 'original.txt' }),
         };
         yield { ...finish, reason: 'tool_calls' };
         return;
       }
       const step = turn === 1 ? 0 : turn === 3 ? 1 : 2;
       const feedback = request.messages.filter((message) => message.role === 'tool').at(-1);
+      if (step !== 2) expect(presentedFileRead(feedback!.content)?.path).toBe('original.txt');
+      if (checkMissing && step === 2)
+        expect(feedback?.content).toBe('File does not exist: "created-next.txt".');
       const input =
         step === 2
           ? {
@@ -229,13 +243,12 @@ async function fixture(
                 mode === 'nested-create'
                   ? 'examples/nested/created'
                   : generation
-                    ? 'created-next'
+                    ? 'created-next.txt'
                     : 'created',
               content: 'created\r\n',
             }
           : {
-              path: 'original',
-              base_ref: presentedFileRead(feedback!.content)!.baseRef,
+              path: 'original.txt',
               content: step === 0 ? 'middle\r\n' : generation ? 'next-last\r\n' : 'last\r\n',
             };
       yield {
@@ -286,9 +299,12 @@ async function fixture(
             ...tool,
             async execute(input, context) {
               const reader = context.getExecution;
-              let reads = 0;
               context.getExecution = async (id) => {
-                if (id === context.executionId && ++reads === 3)
+                // The failure must follow publication, not a particular count of proof reads.
+                if (
+                  id === context.executionId &&
+                  readFileSync(join(workspace, 'original.txt'), 'utf8') === 'middle\r\n'
+                )
                   throw new Error('actual after publication proof read fails');
                 return reader(id);
               };
@@ -590,7 +606,7 @@ test('new captures require a trusted matching execution root before any file or 
     const f = await fixture(mode);
     try {
       await f.run();
-      expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+      expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
       expect(existsSync(join(f.workspace, 'created'))).toBe(false);
       expect((await f.checkpoint.listPoints(f.read)).items).toEqual([]);
     } finally {
@@ -631,8 +647,8 @@ test('one Run and trigger retain distinct root epochs, reject cross-root restore
     await invokeRestore(f, other.id, 'cross-root', 'cross-root-intent');
     await f.runtime.waitForCommand('cross-root');
     expect(await f.checkpoint.readRestoreIntent(f.read, other.id, 'cross-root-intent')).toBeNull();
-    expect(readFileSync(join(f.alternate, 'original'), 'utf8')).toBe('last\r\n');
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('middle\r\n');
+    expect(readFileSync(join(f.alternate, 'original.txt'), 'utf8')).toBe('last\r\n');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('middle\r\n');
     expect(
       (await f.checkpoint.preview(f.read, first.id)).files.map((file) => file.status).sort(),
     ).toEqual(['remove', 'restore']);
@@ -641,9 +657,9 @@ test('one Run and trigger retain distinct root epochs, reject cross-root restore
     expect(
       (await f.checkpoint.readRestoreIntent(f.read, first.id, 'restore-source-intent'))!.value,
     ).toMatchObject({ phase: 'restored' });
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
-    expect(readFileSync(join(f.alternate, 'original'), 'utf8')).toBe('last\r\n');
+    expect(readFileSync(join(f.alternate, 'original.txt'), 'utf8')).toBe('last\r\n');
     // The source-root restore journal must not contaminate the alternate-root baseline.
     f.setRoot(f.alternate, '3');
     expect((await alternate.preview(f.read, other.id)).files.map((file) => file.status)).toEqual([
@@ -654,8 +670,8 @@ test('one Run and trigger retain distinct root epochs, reject cross-root restore
     expect(
       (await alternate.readRestoreIntent(f.read, other.id, 'restore-alternate-intent'))!.value,
     ).toMatchObject({ phase: 'restored' });
-    expect(readFileSync(join(f.alternate, 'original'))).toEqual(f.alternateOriginal);
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.alternate, 'original.txt'))).toEqual(f.alternateOriginal);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(
       await f.store.listExtensionRecords({
         sessionId: 's',
@@ -681,7 +697,7 @@ test('saved version 2 file sources remain readable and recoverable with the expa
     expect((await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real'))!.value).toMatchObject(
       { phase: 'restored' },
     );
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
   } finally {
     await f.close();
@@ -716,7 +732,7 @@ test('nested create receipts retain recoverable file preimages and restore leave
     expect(restored!.value).toMatchObject({ phase: 'restored' });
     expect(existsSync(join(f.workspace, created.path))).toBe(false);
     expect(existsSync(join(f.workspace, 'examples/nested'))).toBe(true);
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
   } finally {
     await f.close();
   }
@@ -750,7 +766,7 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
     ).toHaveLength(0);
     const point = await f.checkpoint.readPoint(f.read, id);
     expect(point.files).toHaveLength(2);
-    const original = point.files.find((file) => file.path === 'original')!,
+    const original = point.files.find((file) => file.path === 'original.txt')!,
       created = point.files.find((file) => file.path === 'created')!;
     expect(original.first!.baseline!.hash).toBe(bytesDigest(f.original));
     expect(original.first!.artifact!.scope).toEqual({
@@ -772,11 +788,11 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
     const preview = await f.checkpoint.preview(f.read, id);
     expect(preview.files.map((file) => [file.path, file.status])).toEqual([
       ['created', 'remove'],
-      ['original', 'restore'],
+      ['original.txt', 'restore'],
     ]);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     expect(f.calls).toBe(modelCalls);
-    const textChange = preview.files.find((file) => file.path === 'original')!.textChange!;
+    const textChange = preview.files.find((file) => file.path === 'original.txt')!.textChange!;
     expect(textChange.addedLines).toBe(40000);
     expect(textChange.removedLines).toBe(1);
     expect(textChange.truncated).toBe(true);
@@ -820,7 +836,7 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
             return rows.map((row) => {
               if (
                 row.contentType !== 'builtin.files.checkpoint.file' ||
-                (row.value as { path?: string }).path !== 'original'
+                (row.value as { path?: string }).path !== 'original.txt'
               )
                 return row;
               const altered = structuredClone(row);
@@ -852,10 +868,11 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
         expect(rejected).toBe(true);
       } else
         expect(
-          (await f.checkpoint.preview(changed, id)).files.find((file) => file.path === 'original')!
-            .status,
+          (await f.checkpoint.preview(changed, id)).files.find(
+            (file) => file.path === 'original.txt',
+          )!.status,
         ).toBe('unavailable');
-      expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('last\r\n');
+      expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('last\r\n');
       expect(f.calls).toBe(modelCalls);
     }
     let changedHead = false;
@@ -897,9 +914,9 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
       denied = true;
     }
     expect(denied).toBe(true);
-    writeFileSync(join(f.workspace, 'original'), 'external');
+    writeFileSync(join(f.workspace, 'original.txt'), 'external');
     expect(
-      (await f.checkpoint.preview(f.read, id)).files.find((file) => file.path === 'original')!
+      (await f.checkpoint.preview(f.read, id)).files.find((file) => file.path === 'original.txt')!
         .status,
     ).toBe('conflict');
     await f.runtime.submitCommand({
@@ -943,7 +960,7 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
       },
     });
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(after);
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('external');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('external');
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
     expect(f.calls).toBe(modelCalls);
     const ref = original.first!.artifact!;
@@ -956,7 +973,7 @@ test('actual Files Tool receipts seal first full preimage and last postimage; re
     });
     rmSync(artifactPath(join(f.profile.dataRoot, f.profile.profile), reference!.hash));
     expect(
-      (await f.checkpoint.preview(f.read, id)).files.find((file) => file.path === 'original')!
+      (await f.checkpoint.preview(f.read, id)).files.find((file) => file.path === 'original.txt')!
         .status,
     ).toBe('unavailable');
     rmSync(join(f.workspace, 'created'));
@@ -1019,7 +1036,7 @@ test('recovery boundary maps the selected current Messages while retaining origi
       boundary: { messageId: second.boundary.messageId, seq: second.boundary.messageSeq },
       trigger: { messageId: second.boundary.triggerMessageId, seq: second.boundary.triggerSeq },
     });
-    writeFileSync(join(f.workspace, 'original'), 'external conflict');
+    writeFileSync(join(f.workspace, 'original.txt'), 'external conflict');
     expect(
       (await f.checkpoint.preview(f.read, second.id)).files.some(
         (file) => file.status === 'conflict',
@@ -1064,7 +1081,7 @@ test('recovery boundary maps the selected current Messages while retaining origi
     }
     expect(rejected).toMatchObject({ code: 'checkpoint_branch_not_selected' });
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(finalCursor);
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('external conflict');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('external conflict');
     expect(f.calls).toBe(calls);
     expect(
       (await f.store.listExecutions('s')).filter((execution) => execution.kind === 'job'),
@@ -1078,7 +1095,7 @@ test('missing trusted boundary produces zero Files effect and no invented checkp
   const f = await fixture('no-boundary');
   try {
     await f.run();
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
     expect(await f.read.records.list({ contentType: 'builtin.files.checkpoint' })).toHaveLength(0);
     expect(
@@ -1095,7 +1112,7 @@ test('actual publication followed by capture failure remains unknown with inelig
   const f = await fixture('after-fail');
   try {
     await f.run();
-    expect(bytesDigest(readFileSync(join(f.workspace, 'original')))).toBe(
+    expect(bytesDigest(readFileSync(join(f.workspace, 'original.txt')))).toBe(
       bytesDigest(Buffer.from('middle\r\n')),
     );
     const executions = await f.store.listExecutions('s');
@@ -1118,7 +1135,7 @@ test('actual competing namespace revision after publication rejects CAS and pres
   const f = await fixture('after-cas');
   try {
     await f.run();
-    expect(bytesDigest(readFileSync(join(f.workspace, 'original')))).toBe(
+    expect(bytesDigest(readFileSync(join(f.workspace, 'original.txt')))).toBe(
       bytesDigest(Buffer.from('middle\r\n')),
     );
     const tool = (await f.store.listExecutions('s')).find(
@@ -1153,7 +1170,9 @@ test('cancel during actual immutable preimage publication leaves original file a
     });
     f.releaseCapture();
     await work;
-    expect(bytesDigest(readFileSync(join(f.workspace, 'original')))).toBe(bytesDigest(f.original));
+    expect(bytesDigest(readFileSync(join(f.workspace, 'original.txt')))).toBe(
+      bytesDigest(f.original),
+    );
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
     const records = await f.read.records.list({ contentType: 'builtin.files.checkpoint.file' });
     expect(records).toHaveLength(0);
@@ -1244,8 +1263,8 @@ test('actual code-only restore independently asks, aggregates selected later Run
     const preview = await f.checkpoint.preview(f.read, id);
     expect(preview.files.map((file) => [file.path, file.status])).toEqual([
       ['created', 'remove'],
-      ['created-next', 'remove'],
-      ['original', 'restore'],
+      ['created-next.txt', 'remove'],
+      ['original.txt', 'restore'],
     ]);
     const calls = f.calls;
     const selection = (await f.store.getSession('s'))!.contextSelectionId;
@@ -1263,7 +1282,7 @@ test('actual code-only restore independently asks, aggregates selected later Run
     };
     await invokeRestore(f, id);
     const ask = await restoreApproval(f);
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('next-last\r\n');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('next-last\r\n');
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
     expect(f.calls).toBe(calls);
     await approveRestore(f, ask);
@@ -1295,17 +1314,17 @@ test('actual code-only restore independently asks, aggregates selected later Run
     expect(journal!.contentVersion).toBe(2);
     const confirmed = journal!
       .value as unknown as import('../../../src/files').FileCheckpointRestoreJournal;
-    const restoredFile = confirmed.files.find((file) => file.path === 'original')!;
-    const actualRestored = await f.checkpoint.files.readBytes('original', {
+    const restoredFile = confirmed.files.find((file) => file.path === 'original.txt')!;
+    const actualRestored = await f.checkpoint.files.readBytes('original.txt', {
       maxBytes: 2 * 1024 * 1024,
     });
     expect(restoredFile.confirmedPost).toEqual({ baseline: actualRestored.baseline });
     expect(restoredFile.confirmedPost!.baseline!.inode).not.toBe(restoredFile.expected!.inode);
     expect(restoredFile.confirmedPost!.baseline!.hash).toBe(restoredFile.original!.hash);
     expect(restoredFile.confirmedPost!.baseline!.size).toBe(f.original.byteLength);
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
-    expect(existsSync(join(f.workspace, 'created-next'))).toBe(false);
+    expect(existsSync(join(f.workspace, 'created-next.txt'))).toBe(false);
     expect((await f.store.getSession('s'))!.contextSelectionId).toBe(selection);
     expect([physicalRestore, physicalRemove]).toEqual([1, 2]);
     expect(f.calls).toBe(calls);
@@ -1338,7 +1357,7 @@ test('actual code-only restore independently asks, aggregates selected later Run
       },
     });
     try {
-      const before = readFileSync(join(f.workspace, 'original'));
+      const before = readFileSync(join(f.workspace, 'original.txt'));
       await runtime.submitCommand({
         expectedStoreId: f.storeId,
         commandId: 'cold-replay',
@@ -1353,7 +1372,7 @@ test('actual code-only restore independently asks, aggregates selected later Run
         },
       });
       await runtime.waitForCommand('cold-replay');
-      expect(readFileSync(join(f.workspace, 'original'))).toEqual(before);
+      expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(before);
       expect(
         (await cold.getExtensionRecord({
           sessionId: 's',
@@ -1407,20 +1426,22 @@ test('confirmed later restore and a new Run retain full earlier preimages and us
     const laterJournal = laterRecord!
       .value as unknown as import('../../../src/files').FileCheckpointRestoreJournal;
     expect(laterJournal.phase).toBe('restored');
-    const lateFile = laterJournal.files.find((file) => file.path === 'original')!;
-    const afterLate = await f.checkpoint.files.readBytes('original', { maxBytes: 2 * 1024 * 1024 });
+    const lateFile = laterJournal.files.find((file) => file.path === 'original.txt')!;
+    const afterLate = await f.checkpoint.files.readBytes('original.txt', {
+      maxBytes: 2 * 1024 * 1024,
+    });
     expect(lateFile.confirmedPost).toEqual({ baseline: afterLate.baseline });
     expect(afterLate.baseline.inode).not.toBe(lateFile.expected!.inode);
     expect(Buffer.from(afterLate.bytes).equals(Buffer.from('last\r\n'))).toBe(true);
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
-    expect(existsSync(join(f.workspace, 'created-next'))).toBe(false);
+    expect(existsSync(join(f.workspace, 'created-next.txt'))).toBe(false);
     const earlyPreview = await f.checkpoint.preview(f.read, early);
     expect(earlyPreview.files.map((file) => [file.path, file.status])).toEqual([
       ['created', 'remove'],
-      ['created-next', 'unchanged'],
-      ['original', 'restore'],
+      ['created-next.txt', 'unchanged'],
+      ['original.txt', 'restore'],
     ]);
-    expect(earlyPreview.files.find((file) => file.path === 'original')!.expected).toEqual(
+    expect(earlyPreview.files.find((file) => file.path === 'original.txt')!.expected).toEqual(
       afterLate.baseline,
     );
     await invokeRestore(f, early, 'restore-earlier', 'restore-earlier-id');
@@ -1435,23 +1456,23 @@ test('confirmed later restore and a new Run retain full earlier preimages and us
     const earlyJournal = earlyRecord!
       .value as unknown as import('../../../src/files').FileCheckpointRestoreJournal;
     expect(earlyJournal.phase).toBe('restored');
-    const afterEarly = await f.checkpoint.files.readBytes('original', {
+    const afterEarly = await f.checkpoint.files.readBytes('original.txt', {
       maxBytes: 2 * 1024 * 1024,
     });
     expect(Buffer.from(afterEarly.bytes).equals(f.original)).toBe(true);
     expect(afterEarly.baseline.inode).not.toBe(afterLate.baseline.inode);
-    expect(earlyJournal.files.find((file) => file.path === 'original')!.confirmedPost).toEqual({
+    expect(earlyJournal.files.find((file) => file.path === 'original.txt')!.confirmedPost).toEqual({
       baseline: afterEarly.baseline,
     });
     expect(f.calls).toBe(modelCalls);
     expect((await f.store.getSession('s'))!.contextSelectionId).toBe(selection);
     await f.runAgain('work-after-confirmed-restores');
-    expect(f.calls).toBe(modelCalls + 6);
+    expect(f.calls).toBe(modelCalls + 7);
     const subsequent = await f.checkpoint.preview(f.read, early);
     expect(subsequent.files.map((file) => [file.path, file.status])).toEqual([
       ['created', 'unchanged'],
-      ['created-next', 'remove'],
-      ['original', 'restore'],
+      ['created-next.txt', 'remove'],
+      ['original.txt', 'restore'],
     ]);
     await invokeRestore(f, early, 'restore-after-next-run', 'restore-after-next-run-id');
     const nextAsk = await restoreApproval(f);
@@ -1461,9 +1482,9 @@ test('confirmed later restore and a new Run retain full earlier preimages and us
     expect(
       (await f.checkpoint.readRestoreIntent(f.read, early, 'restore-after-next-run-id'))!.value,
     ).toMatchObject({ phase: 'restored' });
-    expect(readFileSync(join(f.workspace, 'original')).equals(f.original)).toBe(true);
-    expect(existsSync(join(f.workspace, 'created-next'))).toBe(false);
-    expect(f.calls).toBe(modelCalls + 6);
+    expect(readFileSync(join(f.workspace, 'original.txt')).equals(f.original)).toBe(true);
+    expect(existsSync(join(f.workspace, 'created-next.txt'))).toBe(false);
+    expect(f.calls).toBe(modelCalls + 7);
   } finally {
     await f.close();
   }
@@ -1474,7 +1495,9 @@ test('known failed carrier and an empty effect ledger retain zero-effect evidenc
   try {
     await f.run();
     const pointId = await earliestPoint(f);
-    const before = await f.checkpoint.files.readBytes('original', { maxBytes: 2 * 1024 * 1024 });
+    const before = await f.checkpoint.files.readBytes('original.txt', {
+      maxBytes: 2 * 1024 * 1024,
+    });
     const createdBefore = await f.checkpoint.files.readBytes('created', {
       maxBytes: 2 * 1024 * 1024,
     });
@@ -1500,7 +1523,7 @@ test('known failed carrier and an empty effect ledger retain zero-effect evidenc
       phase: 'failed',
       files: [
         { path: 'created', state: 'failed', confirmedPost: null },
-        { path: 'original', state: 'not_started', confirmedPost: null },
+        { path: 'original.txt', state: 'not_started', confirmedPost: null },
       ],
     });
     const carrier = (await f.store.listExecutions('s')).find(
@@ -1512,7 +1535,7 @@ test('known failed carrier and an empty effect ledger retain zero-effect evidenc
       await f.read.records.list({ contentType: 'builtin.files.checkpoint.restore-effect' }),
     ).toHaveLength(0);
     expect(
-      (await f.checkpoint.files.readBytes('original', { maxBytes: 2 * 1024 * 1024 })).baseline,
+      (await f.checkpoint.files.readBytes('original.txt', { maxBytes: 2 * 1024 * 1024 })).baseline,
     ).toEqual(before.baseline);
     expect(
       (await f.checkpoint.files.readBytes('created', { maxBytes: 2 * 1024 * 1024 })).baseline,
@@ -1560,7 +1583,7 @@ test('known failed carrier and an empty effect ledger retain zero-effect evidenc
     expect(
       (await f.checkpoint.readRestoreIntent(f.read, pointId, 'restore-after-no-effect-id'))!.value,
     ).toMatchObject({ phase: 'restored' });
-    expect(readFileSync(join(f.workspace, 'original')).equals(f.original)).toBe(true);
+    expect(readFileSync(join(f.workspace, 'original.txt')).equals(f.original)).toBe(true);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
     expect([physicalRestores, physicalRemoves]).toEqual([1, 1]);
     expect(f.calls).toBe(modelCalls);
@@ -1574,7 +1597,9 @@ test('a committed pending effect ledger never becomes a zero-effect proof or per
   try {
     await f.run();
     const pointId = await earliestPoint(f);
-    const before = await f.checkpoint.files.readBytes('original', { maxBytes: 2 * 1024 * 1024 });
+    const before = await f.checkpoint.files.readBytes('original.txt', {
+      maxBytes: 2 * 1024 * 1024,
+    });
     const createdBefore = await f.checkpoint.files.readBytes('created', {
       maxBytes: 2 * 1024 * 1024,
     });
@@ -1628,7 +1653,7 @@ test('a committed pending effect ledger never becomes a zero-effect proof or per
     await invokeRestore(f, pointId);
     expect((await f.store.getMetadata()).lastChangeCursor).toBe(cursor);
     expect(
-      (await f.checkpoint.files.readBytes('original', { maxBytes: 2 * 1024 * 1024 })).baseline,
+      (await f.checkpoint.files.readBytes('original.txt', { maxBytes: 2 * 1024 * 1024 })).baseline,
     ).toEqual(before.baseline);
     expect(
       (await f.checkpoint.files.readBytes('created', { maxBytes: 2 * 1024 * 1024 })).baseline,
@@ -1660,13 +1685,13 @@ test('post-publication invalid byte confirmation cannot seal a usable restore ba
       (value) => value.originCommandId === 'restore',
     );
     expect(execution!.status).toBe('outcome_unknown');
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     const journal = await f.checkpoint.readRestoreIntent(f.read, pointId, 'restore-real');
     expect(journal!.contentVersion).toBe(2);
     expect(journal!.value).toMatchObject({ phase: 'outcome_unknown' });
     const state = journal!
       .value as unknown as import('../../../src/files').FileCheckpointRestoreJournal;
-    expect(state.files.find((value) => value.path === 'original')).toMatchObject({
+    expect(state.files.find((value) => value.path === 'original.txt')).toMatchObject({
       state: 'outcome_unknown',
       confirmedPost: null,
       error: 'checkpoint_restore_confirmation_invalid',
@@ -1713,7 +1738,7 @@ test('original selected branch membership and actual last image conflict reject 
     await invokeRestore(f, id);
     await f.runtime.waitForCommand('restore');
     expect(await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real')).toBeNull();
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('last\r\n');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('last\r\n');
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
     expect(f.calls).toBe(calls);
   } finally {
@@ -1724,11 +1749,11 @@ test('original selected branch membership and actual last image conflict reject 
     await changed.run();
     const id = await earliestPoint(changed);
     const calls = changed.calls;
-    writeFileSync(join(changed.workspace, 'original'), 'external');
+    writeFileSync(join(changed.workspace, 'original.txt'), 'external');
     await invokeRestore(changed, id);
     await changed.runtime.waitForCommand('restore');
     expect(await changed.checkpoint.readRestoreIntent(changed.read, id, 'restore-real')).toBeNull();
-    expect(readFileSync(join(changed.workspace, 'original'), 'utf8')).toBe('external');
+    expect(readFileSync(join(changed.workspace, 'original.txt'), 'utf8')).toBe('external');
     expect(existsSync(join(changed.workspace, 'created'))).toBe(true);
     expect(changed.calls).toBe(calls);
   } finally {
@@ -1764,7 +1789,7 @@ test('actual namespace final read-set drift after Ask prevents every restoration
     await approveRestore(f, ask);
     await f.runtime.waitForCommand('restore');
     expect(await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real')).toBeNull();
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('last\r\n');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('last\r\n');
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
     expect(f.calls).toBe(calls);
     expect(
@@ -1796,7 +1821,7 @@ test('publication followed by actual restore journal CAS failure remains unknown
       phase: 'restoring',
       files: [{ state: 'removed' }, { state: 'pending' }],
     });
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
     const safety = await f.store.readExecutionGroupSafety({
       expectedStoreId: f.storeId,
@@ -1841,7 +1866,7 @@ test('publication followed by actual restore journal CAS failure remains unknown
         journal!.value,
       );
       expect((await cold.getMetadata()).lastChangeCursor).toBe(cursor);
-      expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+      expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     } finally {
       await cold.close();
     }
@@ -1858,7 +1883,7 @@ test('missing immutable preimage and actual Model proof drift reject the Action 
       const id = await earliestPoint(f);
       const calls = f.calls;
       const point = await f.checkpoint.readPoint(f.read, id);
-      const original = point.files.find((file) => file.path === 'original')!;
+      const original = point.files.find((file) => file.path === 'original.txt')!;
       if (fault === 'media') {
         const ref = await f.store.getArtifactReference({
           expectedStoreId: f.storeId,
@@ -1877,7 +1902,7 @@ test('missing immutable preimage and actual Model proof drift reject the Action 
               '0'.repeat(64),
               'builtin.files',
               's',
-              `checkpoint/${id}/file/${bytesDigest(Buffer.from('original'))}`,
+              `checkpoint/${id}/file/${bytesDigest(Buffer.from('original.txt'))}`,
             ],
           );
         } finally {
@@ -1887,7 +1912,7 @@ test('missing immutable preimage and actual Model proof drift reject the Action 
       await invokeRestore(f, id);
       await f.runtime.waitForCommand('restore');
       expect(await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real')).toBeNull();
-      expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('last\r\n');
+      expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('last\r\n');
       expect(existsSync(join(f.workspace, 'created'))).toBe(true);
       expect(f.calls).toBe(calls);
       expect(
@@ -1948,7 +1973,7 @@ test('actual selected-context change between approved final capture and SQL disp
     await f.runtime.waitForCommand('restore');
     expect(selected).toBe(true);
     expect(await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real')).toBeNull();
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('last\r\n');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('last\r\n');
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
     expect(f.calls).toBe(calls);
     const actual = (await f.store.listExecutions('s')).find(
@@ -1997,7 +2022,7 @@ test('accepted independent work at final SQL cannot be excluded by the restoring
     await f.runtime.waitForCommand('independent');
     expect(accepted).toBe(true);
     expect(await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real')).toBeNull();
-    expect(readFileSync(join(f.workspace, 'original'), 'utf8')).toBe('last\r\n');
+    expect(readFileSync(join(f.workspace, 'original.txt'), 'utf8')).toBe('last\r\n');
     expect(existsSync(join(f.workspace, 'created'))).toBe(true);
     expect(f.calls).toBe(calls);
     expect(
@@ -2059,7 +2084,7 @@ test('pure scoped registration shares original descriptors and lazily owns/close
     expect(f.resolved).toBe(f.closed);
     await approveRestore(f, ask);
     await f.runtime.waitForCommand('restore');
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
     expect(f.resolved).toBe(f.closed);
     expect(f.resolved).toBeGreaterThanOrEqual(6);
@@ -2096,7 +2121,7 @@ test('scoped close failure after full restoration preserves actual unknown even 
     const original = (await f.store.listExecutions('s')).find(
       (execution) => execution.originCommandId === 'restore',
     )!;
-    expect(readFileSync(join(f.workspace, 'original'))).toEqual(f.original);
+    expect(readFileSync(join(f.workspace, 'original.txt'))).toEqual(f.original);
     expect(existsSync(join(f.workspace, 'created'))).toBe(false);
     expect(original.status).toBe('outcome_unknown');
     const journal = await f.checkpoint.readRestoreIntent(f.read, id, 'restore-real');

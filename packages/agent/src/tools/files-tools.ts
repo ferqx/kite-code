@@ -114,9 +114,23 @@ async function implicitFileBaseline(path: string, context: ActionContext, files:
       )
     )
       continue;
-    const result = execution.result as { content?: string } | null;
+    const result = execution.result as ToolResult | null;
     let candidate: Record<string, Json>;
     try {
+      // A newer, exact missing-file observation supersedes an older positive baseline.
+      // This selects the create precondition, which still requires the target to be absent.
+      if (execution.definitionId === 'files.read' && result?.details) {
+        const details = result.details;
+        if (
+          typeof details === 'object' &&
+          !Array.isArray(details) &&
+          details.exists === false &&
+          typeof details.path === 'string' &&
+          files.relativePath(details.path) === path &&
+          formatFileReadResult({ result }) === result.content
+        )
+          return null;
+      }
       candidate = object(JSON.parse(result?.content ?? 'null'));
       if (typeof candidate.path !== 'string' || files.relativePath(candidate.path) !== path)
         continue;

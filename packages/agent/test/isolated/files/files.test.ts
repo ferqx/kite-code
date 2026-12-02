@@ -174,6 +174,54 @@ test('the exact Files adapter binds the sealed batch to its owned baseline and o
   expect(writes).toEqual(['before', 'first\r\nsecond\r\n']);
   expect(readFileSync(join(root, 'code.ts'), 'utf8')).toBe('first\r\nsecond\r\n');
 });
+test('a fresh missing read resets the earlier baseline without overwriting a concurrent recreation', async () => {
+  const { root, files } = fixture();
+  const path = 'restored.txt';
+  const { baseline } = await files.write({ path, content: 'earlier', base: null });
+  unlinkSync(join(root, path));
+  const tools = createFileTools(files, { snapshot: false });
+  const read = tools.find(({ id }) => id === 'files.read')!;
+  const write = tools.find(({ id }) => id === 'files.write')!;
+  const context = {
+    signal: new AbortController().signal,
+    executionId: 'recreate',
+    dispatchAuthorization: { allowed: true, revision: 'trusted-test' },
+  } as unknown as ToolContext;
+  const absence = await read.execute({ path }, context);
+  expect(absence.details).toEqual({ path, exists: false });
+  const decision = {
+    ...context,
+    readDecisionToolResults: async () => [
+      {
+        execution: {
+          status: 'succeeded',
+          definitionId: 'files.read',
+          definitionVersion: '5',
+          result: absence,
+        },
+      },
+      {
+        execution: {
+          status: 'succeeded',
+          definitionId: 'files.read',
+          definitionVersion: '5',
+          result: { content: JSON.stringify({ path, baseline }) },
+        },
+      },
+    ],
+  } as unknown as ToolContext;
+
+  await files.write({ path, content: 'concurrent', base: null });
+  expect(await write.execute({ path, content: 'new' }, decision)).toMatchObject({
+    outcome: 'failed',
+    details: { code: 'file_baseline_conflict' },
+  });
+  expect(readFileSync(join(root, path), 'utf8')).toBe('concurrent');
+  unlinkSync(join(root, path));
+  expect((await write.execute({ path, content: 'new' }, decision)).outcome).toBe('succeeded');
+  expect(readFileSync(join(root, path), 'utf8')).toBe('new');
+});
+
 test('same-line batch edits have individual counts but the file total only counts that line once', async () => {
   const { files } = fixture();
   const { baseline } = await files.write({
