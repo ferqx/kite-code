@@ -31,18 +31,36 @@ fn main() {
     };
     let export = rva(dword(&bytes, optional + 112));
     let names = rva(dword(&bytes, export + 32));
-    let mut definition = String::from("LIBRARY ktipc\nEXPORTS\nRtlAddAccessAllowedAce\n");
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    // MSVC rustc already supplies its own /DEF for the compatibility shim.
+    // A COFF response file adds forwards without replacing that definition.
+    let mut definition = if msvc {
+        String::new()
+    } else {
+        String::from("LIBRARY ktipc\nEXPORTS\nRtlAddAccessAllowedAce\n")
+    };
     for index in 0..dword(&bytes, export + 24) {
         let start = rva(dword(&bytes, names + index * 4));
         let end = start + bytes[start..].iter().position(|b| *b == 0).unwrap();
         let name = std::str::from_utf8(&bytes[start..end]).unwrap();
         assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
         if name != "RtlAddAccessAllowedAce" {
+            if msvc {
+                definition.push_str("/EXPORT:");
+            }
             definition.push_str(&format!("{name}=ntdll.{name}\n"));
         }
     }
-    let destination = PathBuf::from(env::var("OUT_DIR").unwrap()).join("forward.def");
+    let destination = PathBuf::from(env::var("OUT_DIR").unwrap()).join(if msvc {
+        "forward.rsp"
+    } else {
+        "forward.def"
+    });
     fs::write(&destination, definition).unwrap();
-    println!("cargo:rustc-cdylib-link-arg={}", destination.display());
+    if msvc {
+        println!("cargo:rustc-cdylib-link-arg=@{}", destination.display());
+    } else {
+        println!("cargo:rustc-cdylib-link-arg={}", destination.display());
+    }
     println!("cargo:rerun-if-changed=build.rs");
 }

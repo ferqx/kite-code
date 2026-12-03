@@ -12,6 +12,7 @@ import type { Json } from '../../../src/storage/types';
 for (const mode of [
   'cancelled',
   'unknown',
+  'unknown_runtime',
   'unknown_missing_model',
   'completion_decision',
 ] as const)
@@ -155,7 +156,7 @@ for (const mode of [
           (await store.listMessages('s')).filter((message) => message.role === 'tool'),
         ).toHaveLength(0);
         db.run("UPDATE execution SET result_revision=0 WHERE id='original-tool'");
-      } else expect(observations).toEqual([]);
+      } else if (mode !== 'unknown_runtime') expect(observations).toEqual([]);
       const before = (await store.getMetadata()).lastChangeCursor;
       db.exec(
         "CREATE TRIGGER fail_history_recovery BEFORE INSERT ON change_event WHEN NEW.type='session.recovered' BEGIN SELECT RAISE(ABORT,'history rollback'); END",
@@ -175,7 +176,34 @@ for (const mode of [
         (await store.listMessages('s')).filter((message) => message.role === 'tool'),
       ).toHaveLength(0);
       db.exec('DROP TRIGGER fail_history_recovery');
-      const report = await store.recoverSession(recovery);
+      const report = await (async () => {
+        if (mode !== 'unknown_runtime') return store.recoverSession(recovery);
+        let unexpectedEffects = 0;
+        const runtime = createRuntime({
+          store,
+          model: {
+            stream() {
+              unexpectedEffects++;
+              throw Error('explicit interrupt must not replay Model');
+            },
+          },
+          permissions: {
+            async authorize() {
+              unexpectedEffects++;
+              throw Error('explicit interrupt must not replay Tool');
+            },
+          },
+        });
+        try {
+          const result = await runtime.recoverSession(recovery);
+          expect(await runtime.recoverSession(recovery)).toEqual(result);
+          expect(unexpectedEffects).toBe(0);
+          return result;
+        } finally {
+          await runtime.close();
+          store = await openSqliteStore({ dataRoot, profile: 'owned' });
+        }
+      })();
       expect(report.unknownExecutionIds).toEqual(
         mode.startsWith('unknown') ? ['original-tool'] : [],
       );
@@ -206,7 +234,11 @@ for (const mode of [
       expect(await store.recoverSession(recovery)).toEqual(report);
       expect((await store.getMetadata()).lastChangeCursor).toBe(committed);
       expect(await store.listMessages('s')).toEqual(messages);
-      if (mode.startsWith('unknown')) {
+      // The Runtime case ends at the explicit interrupt (fresh-input reentry is covered separately).
+      if (mode === 'unknown_runtime') {
+        expect((await store.getExecution('original-tool'))?.status).toBe('outcome_unknown');
+        expect(await store.getCommand('interrupt')).toMatchObject({ status: 'applied' });
+      } else if (mode.startsWith('unknown')) {
         let blocked: unknown;
         try {
           await store.acquireSessionOwner('s', 'next');
@@ -215,19 +247,17 @@ for (const mode of [
         }
         expect((blocked as { code?: string }).code).toBe('recovery_required');
         expect((await store.getExecution('original-tool'))?.status).toBe('outcome_unknown');
-        let modelCalls = 0,
-          permissionCalls = 0;
+        let modelCalls = 0;
         const runtime = createRuntime({
           store,
           model: {
-            stream() {
+            async *stream() {
               modelCalls++;
-              throw Error('unknown must not reach Provider');
+              yield { type: 'text_delta', text: 'New explicit input completed' };
             },
           },
           permissions: {
             async authorize() {
-              permissionCalls++;
               return { allowed: true, revision: '1' };
             },
           },
@@ -240,21 +270,14 @@ for (const mode of [
             subjectId: 'owner',
             request: { kind: 'run.start', content: 'New explicit input cannot replay unknown' },
           });
-          let error: unknown;
-          try {
-            await runtime.waitForCommand('next', { timeoutMs: 1000 });
-          } catch (caught) {
-            error = caught;
-          }
-          expect((error as { code?: string }).code).toBe('recovery_required');
-          expect(modelCalls).toBe(0);
-          expect(permissionCalls).toBe(0);
-          expect((await store.getCommand('next'))?.status).toBe('accepted');
-          expect(
-            (await store.listExecutions('s')).filter(
-              (execution) => execution.originCommandId === 'next',
-            ),
-          ).toEqual([]);
+          await runtime.waitForCommand('next', { timeoutMs: 1000 });
+          expect(modelCalls).toBe(1);
+          expect((await store.getCommand('next'))?.status).toBe('applied');
+          const next = (await store.listExecutions('s')).filter(
+            (execution) => execution.originCommandId === 'next',
+          );
+          expect(next.map(({ kind }) => kind)).toEqual(['model']);
+          expect(next[0]?.runId).not.toBe(run.id);
           expect((await store.getExecution('original-tool'))?.status).toBe('outcome_unknown');
         } finally {
           await runtime.close();

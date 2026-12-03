@@ -1042,49 +1042,59 @@ test('owner-loss settles original unanswered presentation but retains accepted d
   }
 });
 
-test('new ordinary work refuses true unknown before accepting its command or calling a Model', async () => {
-  const f = await fixture('tool');
-  let calls = 0;
-  const runtime = createRuntime({
-    store: f.store,
-    modelId: 'new',
-    permissions: {
-      async authorize() {
-        return { allowed: true, revision: 'test' };
+for (const preaccepted of [false, true]) {
+  test(`ordinary work (preaccepted=${preaccepted}) runs once without replaying a reconciled unknown Tool`, async () => {
+    const f = await fixture('tool');
+    let calls = 0;
+    const runtime = createRuntime({
+      store: f.store,
+      modelId: 'new',
+      permissions: {
+        async authorize() {
+          return { allowed: true, revision: 'test' };
+        },
       },
-    },
-    model: {
-      async *stream() {
-        calls++;
-        yield { type: 'text_delta', text: 'new' };
-        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+      model: {
+        async *stream() {
+          calls++;
+          yield { type: 'text_delta', text: 'new' };
+          yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+        },
       },
-    },
-  });
-  try {
-    f.db.run("UPDATE execution SET state='outcome_unknown' WHERE id='tool'");
-    await f.store.reconcileSession({ ...f.input, commandId: 'reconcile' });
-    const before = await f.store.getView('s');
-    const checkpoint = f.db.query('SELECT * FROM session_reconciliation').get();
-    await denied(
-      runtime.submitCommand({
+    });
+    try {
+      const input = {
         expectedStoreId: f.input.expectedStoreId,
         sessionId: 's',
         subjectId: 'owner',
         commandId: 'new',
-        request: { kind: 'run.start', content: 'New independent task' },
-      }),
-      'session_recovery_required',
-    );
-    expect(await f.store.getCommand('new')).toBeNull();
-    expect(await f.store.getView('s')).toEqual(before);
-    expect(f.db.query('SELECT * FROM session_reconciliation').get()).toEqual(checkpoint);
-    expect(calls).toBe(0);
-  } finally {
-    await runtime.close();
-    await f.close();
-  }
-});
+        request: { kind: 'run.start' as const, content: 'New independent task' },
+      };
+      if (preaccepted) await f.store.acceptCommand(input);
+      f.db.run("UPDATE execution SET state='outcome_unknown' WHERE id='tool'");
+      await f.store.reconcileSession({ ...f.input, commandId: 'reconcile' });
+      const original = await f.store.getExecution('tool');
+      expect(original?.status).toBe('outcome_unknown');
+
+      await runtime.submitCommand(input);
+      await runtime.waitForCommand(input.commandId, { timeoutMs: 1000 });
+      const settled = await f.store.getCommand(input.commandId);
+      if (!settled) throw Error('missing_new_command_receipt');
+      expect(settled.status).toBe('applied');
+      expect(await runtime.submitCommand(input)).toEqual(settled);
+      expect(calls).toBe(1);
+      expect(await f.store.getExecution('tool')).toEqual(original);
+      const added = (await f.store.listExecutions('s')).filter(
+        (execution) => execution.originCommandId === input.commandId,
+      );
+      expect(added.map(({ kind }) => kind)).toEqual(['model']);
+      expect(added[0]?.runId).not.toBe(f.run.id);
+    } finally {
+      await runtime.close();
+      await f.close();
+    }
+  });
+}
 
 for (const action of ['resume', 'abandon', 'new_task'] as const)
   test(`title-only renames preserve v1 reconciliation evidence for ${action}`, async () => {
@@ -1233,46 +1243,6 @@ test('ordinary owner acquisition cannot bypass a reconciled history boundary', a
     expect((await f.store.getCommand('queued'))!.status).toBe('accepted');
     expect(f.db.query('SELECT count(*) AS n FROM session_reconciliation').get()).toEqual({ n: 1 });
   } finally {
-    await f.close();
-  }
-});
-
-test('retrying preaccepted work cannot retire a reconciled unknown outcome', async () => {
-  const f = await fixture('tool');
-  let calls = 0;
-  const runtime = createRuntime({
-    store: f.store,
-    modelId: 'new',
-    permissions: {
-      async authorize() {
-        return { allowed: true, revision: 'test' };
-      },
-    },
-    model: {
-      async *stream() {
-        calls++;
-        yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
-      },
-    },
-  });
-  try {
-    const input = {
-      expectedStoreId: f.input.expectedStoreId,
-      sessionId: 's',
-      subjectId: 'owner',
-      commandId: 'queued',
-      request: { kind: 'run.start' as const, content: 'New independent task' },
-    };
-    await f.store.acceptCommand(input);
-    f.db.run("UPDATE execution SET state='outcome_unknown' WHERE id='tool'");
-    await f.store.reconcileSession({ ...f.input, commandId: 'reconcile' });
-    const before = await f.store.getView('s');
-    await denied(runtime.submitCommand(input), 'session_recovery_required');
-    expect(await f.store.getView('s')).toEqual(before);
-    expect((await f.store.getCommand('queued'))!.status).toBe('accepted');
-    expect(calls).toBe(0);
-  } finally {
-    await runtime.close();
     await f.close();
   }
 });

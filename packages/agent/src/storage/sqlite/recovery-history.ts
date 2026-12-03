@@ -177,6 +177,14 @@ export function partitionRecoveryHistory(
   return { histories, stoppedBatches };
 }
 
+/** Shared candidate set for the original explicit interrupt observation and transaction. */
+export function activeRecoveryExecutions(db: SqliteOperations, rootSessionId: string) {
+  return db.rows(
+    "SELECT * FROM execution WHERE root_session_id=? AND state IN ('planned','dispatching','running') ORDER BY id LIMIT 4097",
+    rootSessionId,
+  );
+}
+
 export function readReconciledInputHistory(
   db: SqliteOperations,
   input: { sessionId: string; expectedStoreId: string },
@@ -224,7 +232,14 @@ export function readRecoveryToolHistory(
       throw new AgentError('permission_denied');
     if (String(root.owner_generation) !== input.expectedOwnerGeneration)
       throw new AgentError('owner_changed');
-    const result = withReconciledFrontier(db, input, () => readReconciledInputHistory(db, input));
+    const result = withReconciledFrontier(db, input, () => {
+      if (input.reconciledOnly) return readReconciledInputHistory(db, input);
+      // Explicit interruption retains uncertain attempted effects without inventing
+      // their result messages. Only fresh input after reconciliation pairs them.
+      const executions = activeRecoveryExecutions(db, input.sessionId);
+      if (executions.length > 4096) throw new AgentError('recovery_too_large');
+      return partitionRecoveryHistory(db, input.sessionId, executions);
+    });
     db.db.run('COMMIT');
     return result.histories;
   } catch (error) {

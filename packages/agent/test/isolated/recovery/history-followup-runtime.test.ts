@@ -396,8 +396,11 @@ for (const mode of [
         );
       }
       const histories = await store.readRecoveryToolHistory(input);
-      expect(histories).toHaveLength(1);
-      expect(histories[0]!.modelOutput !== null).toBe(mode.endsWith('sealed'));
+      // Explicit interruption observes only Tool results it can safely write.
+      // The attempted case pairs the unknown result only for the new input.
+      expect(histories).toHaveLength(attempted ? 0 : 1);
+      if (!attempted) expect(histories[0]!.modelOutput !== null).toBe(mode.endsWith('sealed'));
+      const originalRunId = (await store.getExecution(ready.executionId))!.runId!;
       let reconciliations = 0;
       const observedStore = new Proxy(store, {
         get(target, key) {
@@ -426,7 +429,7 @@ for (const mode of [
           ? {
               kind: 'input.follow_up' as const,
               content: 'New task: New explicit input',
-              afterRunId: histories[0]!.runId,
+              afterRunId: originalRunId,
               contextSelectionId: (await store.getSession('s'))!.contextSelectionId,
             }
           : { kind: 'run.start' as const, content: 'New task: New explicit input' };
@@ -464,7 +467,7 @@ for (const mode of [
           expect(await store.getCommand('next')).toBeNull();
         }
         if (mode.startsWith('direct_auto_steer')) {
-          const originalRun = histories[0]!.runId;
+          const originalRun = originalRunId;
           const stopped = await runtime
             .submitCommand({
               expectedStoreId: ready.expectedStoreId,
@@ -526,7 +529,7 @@ for (const mode of [
           .verifyRunResume({
             ...input,
             commandId: 'too-late',
-            runId: histories[0]!.runId,
+            runId: originalRunId,
             expectedOwnerGeneration: (await store.getSession('s'))!.ownerGeneration,
           })
           .catch((error) => error);

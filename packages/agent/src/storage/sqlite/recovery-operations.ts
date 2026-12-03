@@ -5,7 +5,11 @@ import { AgentError, type Json, type RecoveryReport } from '../types';
 import { recordStoppedTools } from './cancel-operations';
 import { uncertainFileEditBatches } from './file-edit-batch-recovery';
 import type { SqliteOperations } from './operations';
-import { partitionRecoveryHistory, validateStoppedModelProofs } from './recovery-history';
+import {
+  activeRecoveryExecutions,
+  partitionRecoveryHistory,
+  validateStoppedModelProofs,
+} from './recovery-history';
 import { withReconciledFrontier } from './session-reconciliation';
 
 type Input = Parameters<Store['recoverSession']>[0];
@@ -69,10 +73,7 @@ export function recoverSession(db: SqliteOperations, input: Input): RecoveryRepo
     if (input.decision !== 'interrupt') throw new AgentError('invalid_recovery_decision');
     if (BigInt(session.owner_generation!) >= 9223372036854775807n)
       throw new AgentError('sequence_exhausted');
-    const executions = db.rows(
-      "SELECT * FROM execution WHERE root_session_id=? AND state IN ('planned','dispatching','running') ORDER BY id LIMIT 4097",
-      input.sessionId,
-    );
+    const executions = activeRecoveryExecutions(db, input.sessionId);
     const runs = db.rows(
       'SELECT id,session_id FROM run WHERE session_id IN(SELECT id FROM session WHERE root_id=?) AND is_active=1 ORDER BY id LIMIT 4097',
       input.sessionId,
