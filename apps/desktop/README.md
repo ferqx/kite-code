@@ -1916,6 +1916,8 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 ## Native 当前会话环境信息与子详情
 
+摘要的目录行在当前本机会话核实后提供「在文件管理器中打开」，行尾以常显图标提示整行可点击。[Native IPC](electron/native-ipc.ts) 接收当前会话选择代次及可用的执行根修订。Main 从本机项目登记或当前已核实的执行工作树解析路径，核对目录和选择后，通过 Electron 的 `shell.openPath` 交给系统文件管理器。切换会话期间保留的摘要只提供目录文字。打开失败使用原操作 Toast。[主进程回归](test/native-caller.test.ts)覆盖目录绑定、修订过期和路径被替换。[界面回归](test/isolated/native-session-shell-dom.test.tsx)覆盖同一会话刷新、切换及失败后重试。macOS Electron 44.3.0 的隔离窗口中，核对键盘焦点、目录缺失时的提示与草稿保留、重试和切换后的鼠标操作，两次有效操作均由系统接收了显示的目录。
+
 [NativeDesktop](src/native.tsx) 按页面当前选择提供摘要数据。等待 Main 核实目标时，摘要面板沿用目标会话的只读展示范围，可复用该会话在同一连接和历史代次下已核实的后台列表。Shell 停止和子 Agent 详情读取仍等待当前选择的资格。[会话切换回归](test/isolated/native-session-shell-dom.test.tsx)分别挂起选择、模型和历史读取，核对面板保留、后台列表归属及读取失败的提示范围。
 
 Windows Chrome 158 使用[历史浏览器夹具](test/native-history-presentation-browser.fixture.tsx)的渲染器和隔离 bridge 逐帧观察首次切换与缓存返回。1680px 停靠模式的 289 帧保留原 320px 面板，1000px 浮层模式的 79 帧覆盖等待期间重新打开摘要。两个过程中可见的后台列表均属于标题所示会话。停靠模式下返回已读会话恢复原草稿和滚动位置。

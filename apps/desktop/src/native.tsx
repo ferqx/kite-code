@@ -3220,6 +3220,35 @@ function NativeDesktopContent({
         ? cachedComposer.workspaceGit?.status
         : undefined
       : displayedSelection?.workspaceGit);
+  const summaryDirectoryPath = summaryWorkspacePath(
+    workspaceGit?.executionRootUri ?? summaryWorkspace?.rootUri,
+  );
+  const summaryView = displayedSelection?.viewSelection;
+  const openSummaryFolder =
+    bridge &&
+    state?.localFileReferences &&
+    !state.backgroundUnavailable &&
+    !state.callerUnavailable &&
+    summaryDirectoryPath &&
+    !cachedComposer &&
+    displayedSelection &&
+    displayedSelection.session.deletedAt === null &&
+    (!displayedSelection.permissionUnavailable || displayedSelection.viewLoading) &&
+    !displayedSelection.workspaceUnavailable &&
+    summaryView !== undefined
+      ? () =>
+          void report(
+            () =>
+              bridge.request({
+                method: 'workspace.openFolder',
+                generation: state.generation,
+                viewSelection: summaryView,
+                executionRootRevision: workspaceGit?.executionRootRevision,
+              }),
+            true,
+            '打开文件夹',
+          )
+      : undefined;
   const retainedChangesPreview = !displayedSelection && !utilityView ? cachedComposer : undefined;
   const workspaceChanges = useNativeWorkspaceChangeObservation({
     bridge,
@@ -8664,15 +8693,14 @@ function NativeDesktopContent({
                       ? {
                           location: state?.localFileReferences ? '本机' : undefined,
                           project: summaryWorkspace.name,
-                          path: summaryWorkspacePath(
-                            workspaceGit?.executionRootUri ?? summaryWorkspace.rootUri,
-                          ),
+                          path: summaryDirectoryPath,
                           branch:
                             workspaceGit?.branch ??
                             (workspaceGit?.detached ? '分离 HEAD' : undefined),
                         }
                       : undefined
                   }
+                  onOpenFolder={openSummaryFolder}
                   context={displayedContextUsage}
                   contextPending={contextUsageLoading}
                   {...summaryChanges}

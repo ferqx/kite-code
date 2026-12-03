@@ -29,6 +29,9 @@ export function sessionSwitchBridge(
     cacheMetrics?: boolean;
     contextUsage?: boolean;
     workspaceGit?: boolean;
+    openFolder?: (
+      request: Extract<NativeRequest, { method: 'workspace.openFolder' }>,
+    ) => Promise<void>;
     initialSelection?: boolean;
     holdDraft?: boolean;
     worktreeNavigation?: boolean;
@@ -166,6 +169,7 @@ export function sessionSwitchBridge(
     generation: 1,
     historyEpoch: 0,
     environmentRevision: revision,
+    localFileReferences: !!options.openFolder,
     environmentReadUnavailable: selecting || failed || withdrawn,
     backgroundUnavailable: withdrawn || undefined,
     creationSubmissions: [],
@@ -320,6 +324,10 @@ export function sessionSwitchBridge(
         case 'attach':
         case 'state':
           return state();
+        case 'workspace.openFolder':
+          if (!options.openFolder) throw Error('workspace_folder_unavailable');
+          await options.openFolder(request);
+          return null;
         case 'directory': {
           const result = directory();
           if (heldDirectory) {

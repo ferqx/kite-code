@@ -1,3 +1,4 @@
+import { lstat, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import {
   type CallerCommandRequest,
@@ -341,6 +342,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   detach: [],
   'workspace.pick': [],
   'workspace.remove': ['workspaceId'],
+  'workspace.openFolder': ['viewSelection', 'executionRootRevision'],
   'workspace.rename': ['expectedStoreId', 'workspaceId', 'name'],
   'workspace.removal.lookup': ['commandId'],
   select: ['sessionId', 'activationId'],
@@ -1222,8 +1224,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (method === 'draft.write' && typeof input.content !== 'string')
     throw Error('invalid_native_request');
   if (
-    method === 'workspaceChanges.list' &&
+    (method === 'workspaceChanges.list' || method === 'workspace.openFolder') &&
     (!Number.isSafeInteger(input.viewSelection) || Number(input.viewSelection) < 1)
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'workspace.openFolder' &&
+    input.executionRootRevision !== undefined &&
+    !resourceId(input.executionRootRevision)
   )
     throw Error('invalid_native_request');
   for (const id of [
@@ -2523,6 +2531,24 @@ export function registerNativeIpc(options: {
         if (!options.pickWorkspace) throw Error('native_host_operation_unavailable');
         const picked = await options.pickWorkspace(request.generation, caller);
         value = picked ? { kind: 'workspace.picked', workspaceId: picked.workspaceId } : null;
+      } else if (request.method === 'workspace.openFolder') {
+        const host = options.previewFiles;
+        if (!host) throw Error('native_host_operation_unavailable');
+        const path = caller.workspaceFolderPath(request);
+        const [folder, physicalPath] = await Promise.all([lstat(path), realpath(path)]).catch(
+          () => {
+            throw Error('workspace_folder_unavailable');
+          },
+        );
+        checkSender();
+        if (
+          !folder.isDirectory() ||
+          physicalPath !== path ||
+          caller.workspaceFolderPath(request) !== path
+        )
+          throw Error('workspace_folder_unavailable');
+        if (await host.openPath(path)) throw Error('workspace_folder_open_failed');
+        value = null;
       } else if (request.method === 'workspace.remove') {
         if (!options.confirmWorkspaceRemoval) throw Error('native_host_operation_unavailable');
         value = await caller.removeWorkspace(

@@ -1,5 +1,6 @@
 import {
   ComputerIcon,
+  ExternalLinkIcon,
   FileDiffIcon,
   Folder01Icon,
   GitBranchIcon,
@@ -50,9 +51,10 @@ function ContextItems({
   );
 }
 
-/** Read-only session facts supplied by the same authorized readers as the composer and Git tab. */
+/** Session facts supplied by the same authorized readers as the composer and Git tab. */
 export function SessionSummaryOverview({
   environment,
+  onOpenFolder,
   context,
   contextPending,
   changes,
@@ -61,6 +63,7 @@ export function SessionSummaryOverview({
   onOpenChanges,
 }: {
   environment?: { location?: string; project?: string; path?: string; branch?: string };
+  onOpenFolder?: () => void;
   context?: ContextUsage;
   contextPending?: boolean;
   changes?: {
@@ -78,6 +81,17 @@ export function SessionSummaryOverview({
   const { capacity, meterValue } = usage;
   const breakdown = context?.breakdown;
   const lineTotals = changes?.count !== 0 && !changesError ? changes?.lineTotals : undefined;
+  const projectLabel = environment?.project && (
+    <span
+      className="summary-folder-label"
+      title={
+        environment.path ? `${environment.project} · ${environment.path}` : environment.project
+      }
+    >
+      {environment.project}
+      {environment.path && <span className="summary-secondary"> · {environment.path}</span>}
+    </span>
+  );
   return (
     <div className="session-summary-overview">
       {environment && (
@@ -92,19 +106,23 @@ export function SessionSummaryOverview({
             )}
             {environment.project && (
               <li>
-                <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
-                <span
-                  title={
-                    environment.path
-                      ? `${environment.project} · ${environment.path}`
-                      : environment.project
-                  }
-                >
-                  {environment.project}
-                  {environment.path && (
-                    <span className="summary-secondary"> · {environment.path}</span>
-                  )}
-                </span>
+                {onOpenFolder ? (
+                  <button
+                    type="button"
+                    className="summary-folder-row"
+                    aria-label={`${environment.project}，在文件管理器中打开`}
+                    onClick={onOpenFolder}
+                  >
+                    <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
+                    {projectLabel}
+                    <HugeiconsIcon icon={ExternalLinkIcon} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <>
+                    <HugeiconsIcon icon={Folder01Icon} aria-hidden="true" />
+                    {projectLabel}
+                  </>
+                )}
               </li>
             )}
             {environment.branch && (

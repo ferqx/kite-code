@@ -1088,6 +1088,12 @@ export type NativeRequest =
     }
   | { method: 'workspace.remove'; generation: number; workspaceId: string }
   | {
+      method: 'workspace.openFolder';
+      generation: number;
+      viewSelection: number;
+      executionRootRevision?: string;
+    }
+  | {
       method: 'workspace.rename';
       generation: number;
       expectedStoreId: string;

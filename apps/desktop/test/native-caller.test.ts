@@ -6202,6 +6202,113 @@ test('the initial selected state carries the verified branch from a cold project
   }
 });
 
+test('the summary opens the bound local folder and refuses stale or replaced targets', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-summary-folder-')));
+  const project = join(root, '项目 #1');
+  const worktree = join(root, 'work tree %2');
+  await mkdir(project);
+  await mkdir(worktree);
+  const port = client();
+  Object.assign(port, {
+    async listAllWorkspaces() {
+      return [{ id: 'w', rootUri: pathToFileURL(project).href }];
+    },
+    async getSessionExecutionRoot(sessionId: string) {
+      return {
+        storeId: 'store',
+        sessionId,
+        workspaceId: 'w',
+        rootUri: pathToFileURL(worktree).href,
+        revision: 'worktree-revision',
+      };
+    },
+  });
+  const caller = new NativeCaller(
+    port,
+    () => {},
+    undefined,
+    [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+  );
+  const auth = authority();
+  const opened: string[] = [];
+  let openError = '';
+  const handlers = new Map<string, (event: IpcMainInvokeEvent, input: unknown) => unknown>();
+  const stop = registerNativeIpc({
+    ipcMain: {
+      handle: (channel: string, handler: (event: IpcMainInvokeEvent, input: unknown) => unknown) =>
+        handlers.set(channel, handler),
+      removeHandler: (channel: string) => handlers.delete(channel),
+    } as unknown as IpcMain,
+    window: () => auth.window,
+    rendererUrl: auth.frame.url,
+    caller: async () => caller,
+    previewFiles: {
+      downloadsDirectory: () => root,
+      showItemInFolder: () => {
+        throw Error('unexpected_reveal');
+      },
+      openExternal: async () => {
+        throw Error('unexpected_open_external');
+      },
+      vscodeExecutable: async () => {
+        throw Error('unexpected_application_lookup');
+      },
+      async openPath(path) {
+        opened.push(path);
+        return openError;
+      },
+    },
+  });
+  try {
+    const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+    const selected = (await caller.invoke({
+      method: 'select',
+      generation,
+      sessionId: 's',
+    })) as NativeState;
+    const request = {
+      method: 'workspace.openFolder',
+      generation,
+      viewSelection: selected.selection!.viewSelection!,
+    };
+    const send = (value: unknown) => handlers.get(nativeChannel)!(auth.event, value);
+    const linked = { ...request, executionRootRevision: 'worktree-revision' };
+    expect(selected.selection?.workspaceGit?.executionRootUri).toBe(pathToFileURL(worktree).href);
+    expect(await send(request)).toEqual({ ok: true, value: null });
+    expect(await send(linked)).toEqual({ ok: true, value: null });
+    expect(await send({ ...request, path: root })).toEqual({
+      ok: false,
+      code: 'invalid_native_request',
+    });
+    expect(await send({ ...linked, executionRootRevision: 'old-root' })).toEqual({
+      ok: false,
+      code: 'workspace_folder_unavailable',
+    });
+    expect(await send({ ...request, viewSelection: request.viewSelection + 1 })).toEqual({
+      ok: false,
+      code: 'workspace_folder_unavailable',
+    });
+    expect(opened).toEqual([project, worktree]);
+    openError = 'system refused the launch';
+    expect(await send(linked)).toEqual({ ok: false, code: 'workspace_folder_open_failed' });
+    await rmdir(worktree);
+    expect(await send(linked)).toEqual({ ok: false, code: 'workspace_folder_unavailable' });
+    await writeFile(worktree, 'directory replaced by a file');
+    expect(await send(linked)).toEqual({ ok: false, code: 'workspace_folder_unavailable' });
+    expect(opened).toEqual([project, worktree, worktree]);
+  } finally {
+    stop();
+    await caller.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 for (const kind of ['image', 'file'] as const)
   test(`a fresh ${kind} preparation failure returns a definite unsent receipt without creating a caller or Run`, async () => {
     const port = client(),

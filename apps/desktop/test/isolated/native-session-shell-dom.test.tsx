@@ -1253,8 +1253,19 @@ test('prepared cold sessions using the same model still publish their own ready 
 });
 
 test('the summary keeps its panel and shows only the selected session during a switch', async () => {
-  const f = fixture({ active: false, workspaceGit: true });
+  const opened: NativeRequest[] = [];
+  let failOpen = true;
+  const f = fixture({
+    active: false,
+    workspaceGit: true,
+    async openFolder(request) {
+      if (failOpen) throw Error('workspace_folder_open_failed');
+      opened.push(request);
+    },
+  });
   const panel = () => f.query('#session-environment-information');
+  const folder = () => f.query<HTMLButtonElement>('.summary-folder-row');
+  const toast = () => f.host.ownerDocument.querySelector('.native-toast');
   const branch = () => f.query('.summary-environment-rows [title^="branch-"]')?.textContent;
   const shells = () =>
     Array.from(panel().querySelectorAll('[data-execution-id]'), (row) =>
@@ -1268,8 +1279,31 @@ test('the summary keeps its panel and shows only the selected session during a s
     await f.render();
     await showSummary();
     expect(branch()).toBe('branch-a');
+    expect(folder().textContent).toContain('/checkout-a');
+    expect(
+      folder().querySelector('.summary-folder-label + svg[aria-hidden="true"]'),
+    ).not.toBeNull();
+    await act(async () => folder().click());
+    expect(toast()?.textContent).toContain('系统未能打开文件夹，请重试');
+    failOpen = false;
+    await act(async () => folder().click());
+    expect(toast()).toBeNull();
+    expect(opened).toEqual([
+      {
+        method: 'workspace.openFolder',
+        generation: 1,
+        viewSelection: 1,
+        executionRootRevision: 'a',
+      },
+    ]);
     await f.until(() => shells().join() === 'shell-a');
     const originalPanel = panel();
+    const originalFolder = folder();
+    await f.refresh(true);
+    await f.until(() => f.query('.composer').getAttribute('data-session-loading') === 'true');
+    expect(folder()).toBe(originalFolder);
+    await f.refresh(false);
+    await f.ready('a');
 
     f.hold();
     await f.click('b');
@@ -1278,6 +1312,7 @@ test('the summary keeps its panel and shows only the selected session during a s
     expect(panel()).toBe(originalPanel);
     expect(shells()).toEqual([]);
     expect(branch()).toBeUndefined();
+    expect(folder()).toBeNull();
     await act(async () => f.publish());
     expect(shells()).toEqual([]);
     expect(branch()).toBeUndefined();
@@ -1291,6 +1326,12 @@ test('the summary keeps its panel and shows only the selected session during a s
     await f.resume();
     await f.ready('b');
     expect(branch()).toBe('branch-b');
+    expect(folder().textContent).toContain('/checkout-b');
+    await act(async () => folder().click());
+    expect(opened.at(-1)).toMatchObject({
+      method: 'workspace.openFolder',
+      executionRootRevision: 'b',
+    });
     await f.until(() => shells().join() === 'shell-b');
 
     f.hold();
@@ -1298,6 +1339,7 @@ test('the summary keeps its panel and shows only the selected session during a s
     await f.until(() => f.pending('selection') > 0);
     await showSummary();
     expect(branch()).toBe('branch-a');
+    expect(folder()).toBeNull();
     expect(shells()).toEqual(['shell-a']);
     await act(async () => f.publish());
     expect(branch()).toBe('branch-a');
@@ -1305,6 +1347,7 @@ test('the summary keeps its panel and shows only the selected session during a s
     await f.resume();
     await f.ready('a');
     expect(branch()).toBe('branch-a');
+    expect(folder().textContent).toContain('/checkout-a');
     expect(shells()).toEqual(['shell-a']);
   } finally {
     await f.close();

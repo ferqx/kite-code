@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import type { OutputFileTarget } from '@kite-ai/client';
 import {
   type AgentClient,
@@ -948,6 +949,38 @@ export class NativeCaller {
   assertGeneration(generation: number) {
     if (this.closed || generation !== this.generation)
       throw new ClientError('native_generation_changed');
+  }
+  workspaceFolderPath(request: Extract<NativeRequest, { method: 'workspace.openFolder' }>): string {
+    this.assertGeneration(request.generation);
+    const snapshot = this.messageReadSnapshot();
+    const observed = this.workspaceObservation;
+    if (
+      !this.localFileReferences ||
+      request.viewSelection !== this.selection ||
+      this.permissionUnavailable ||
+      !snapshot ||
+      snapshot.view.session.deletedAt !== null ||
+      snapshot.workspaceUnavailable ||
+      this.directoryUnavailable ||
+      observed?.generation !== request.generation ||
+      observed.storeId !== snapshot.view.storeId ||
+      observed.storeId !== this.client.serverInfo?.storeId
+    )
+      throw new ClientError('workspace_folder_unavailable');
+    const workspace = observed.workspaces.find(
+      ({ id }) => id === snapshot.view.session.workspaceId,
+    );
+    const status = this.workspaceChanges.selectedOverview();
+    if (
+      !workspace ||
+      (request.executionRootRevision !== undefined &&
+        request.executionRootRevision !== status?.executionRootRevision)
+    )
+      throw new ClientError('workspace_folder_unavailable');
+    const uri =
+      request.executionRootRevision === undefined ? workspace.rootUri : status?.executionRootUri;
+    if (!uri?.startsWith('file:')) throw new ClientError('workspace_folder_unavailable');
+    return fileURLToPath(uri);
   }
   private selectScope(sessionId: string) {
     const snapshot = this.controller.snapshot;
@@ -3793,6 +3826,7 @@ export class NativeCaller {
         break;
       case 'workspace.remove':
       case 'workspace.pick':
+      case 'workspace.openFolder':
         throw new ClientError('native_host_operation_required');
       case 'detach':
         this.detach();
