@@ -43,6 +43,30 @@ Verify additionally accepts --source-commit <40-hex-commit> and --clean-source t
 Checksums establish integrity, not publisher authenticity. Installation preserves profile data.
 `;
 
+type NativeBuildStage = 'desktop-runtime' | 'native-candidate';
+
+/** Fixed CI diagnostics only. Release front doors retain their machine-readable error code. */
+export function windowsNativeBuildDiagnostic(stage: NativeBuildStage, error: unknown): string {
+  const code = releaseErrorCode(error);
+  const message = error instanceof Error ? error.message : '';
+  let reason = 'unclassified';
+  if (code === 'artifact_scope_denied') reason = 'artifact_scope_denied';
+  else if (code === 'windows_path_security_denied') reason = 'windows_path_security_denied';
+  else if (code === 'terminal_build_close_unconfirmed') reason = 'subprocess_close_unconfirmed';
+  else if (/^terminal_build_failed:(?:\.\/)?src\/jobs\/build-assets\.ts:/u.test(message)) {
+    if (/rust-lld: error: [^\r\n]{0,1024}forward\.def: unknown file type/u.test(message))
+      reason = 'windows_msys_forward_definition_linker';
+    else if (message.includes('windows_shell_runner_build_failed'))
+      reason = 'windows_shell_runner_build_failed';
+    else reason = 'windows_jobs_assets_build_failed';
+  } else if (message.startsWith('terminal_build_failed:')) reason = 'runtime_subprocess_failed';
+  else if (error && typeof error === 'object' && 'code' in error) {
+    if (error.code === 'ENOENT') reason = 'filesystem_entry_missing';
+    else if (error.code === 'EACCES' || error.code === 'EPERM') reason = 'filesystem_access_denied';
+  }
+  return `Windows native build: stage=${stage} reason=${reason}\n`;
+}
+
 export async function createNativeBuildScratch(parent: string): Promise<string> {
   const prefix = join(parent, '.kite-desktop-runtime-');
   if (process.platform !== 'win32') return mkdtempSync(prefix);
@@ -130,7 +154,7 @@ export async function runNativeRelease(
       mkdirSync(outputParent, { recursive: true });
       const parent = realpathSync.native(outputParent);
       const work = await createNativeBuildScratch(parent);
-      let stage = 'desktop-runtime';
+      let stage: NativeBuildStage = 'desktop-runtime';
       try {
         const terminal = await buildTerminalBundle({
           destination: join(work, 'runtime'),
@@ -144,13 +168,8 @@ export async function runNativeRelease(
         stage = 'native-candidate';
         return await build(terminal.root);
       } catch (error) {
-        if (
-          windows &&
-          process.env.GITHUB_ACTIONS === 'true' &&
-          releaseErrorCode(error) === 'artifact_scope_denied'
-        ) {
-          process.stderr.write(`Windows artifact scope denied during ${stage}\n`);
-        }
+        if (windows && process.env.GITHUB_ACTIONS === 'true')
+          process.stderr.write(windowsNativeBuildDiagnostic(stage, error));
         throw error;
       } finally {
         rmSync(work, { recursive: true, force: true });

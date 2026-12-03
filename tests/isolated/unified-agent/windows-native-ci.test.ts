@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test';
 import { readdirSync, rmdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { retainWindowsArtifactScope } from '../../../packages/agent/src/platform/windows-artifact-scope';
 import { defaultWindowsPathSecurity } from '../../../packages/agent/src/platform/windows-path-security';
 import { prepareBetaWindowsElectron } from '../../../scripts/ci/prepare-beta-windows';
-import { createNativeBuildScratch } from '../../../scripts/release/native';
+import {
+  createNativeBuildScratch,
+  windowsNativeBuildDiagnostic,
+} from '../../../scripts/release/native';
 import {
   decodeWindowsToolOutput,
   parseWindowsBuildEnvironment,
@@ -14,6 +17,7 @@ import {
   windowsBuildEnvironmentCommand,
 } from '../../../scripts/release/prepare-windows-native-ci';
 
+import { releaseErrorCode } from '../../../scripts/release/release-arguments';
 import { temporaryDirectory } from '../../fixtures/test-filesystem';
 
 test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
@@ -69,6 +73,81 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
       rmdirSync(root);
     }
   },
+);
+
+test('Windows native CI reports fixed stage and reason without leaking child stderr or changing codes', () => {
+  const error = Error(
+    [
+      'terminal_build_failed:src/jobs/build-assets.ts:private stderr',
+      'rust-lld: error: C:\\runner\\private\\forward.def: unknown file type',
+      'Authorization: hidden',
+    ].join('\n'),
+  );
+  expect(releaseErrorCode(error)).toBe('release_failed');
+  expect(windowsNativeBuildDiagnostic('desktop-runtime', error)).toBe(
+    'Windows native build: stage=desktop-runtime reason=windows_msys_forward_definition_linker\n',
+  );
+  expect(
+    windowsNativeBuildDiagnostic(
+      'desktop-runtime',
+      Error('terminal_build_failed:src/jobs/build-assets.ts:secret'),
+    ),
+  ).toBe('Windows native build: stage=desktop-runtime reason=windows_jobs_assets_build_failed\n');
+  const scope = Error('artifact_scope_denied');
+  expect(releaseErrorCode(scope)).toBe('artifact_scope_denied');
+  expect(windowsNativeBuildDiagnostic('native-candidate', scope)).toBe(
+    'Windows native build: stage=native-candidate reason=artifact_scope_denied\n',
+  );
+  expect(windowsNativeBuildDiagnostic('native-candidate', Error('unrecognized secret'))).toBe(
+    'Windows native build: stage=native-candidate reason=unclassified\n',
+  );
+});
+
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'failed Windows native child keeps its primary release code beside a sanitized CI diagnostic',
+  async () => {
+    const parent = temporaryDirectory('kite-native-ci-frontdoor-');
+    try {
+      const repository = resolve(import.meta.dir, '../../..');
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          'run',
+          join(repository, 'scripts/release/unified.ts'),
+          'build',
+          '--product',
+          'native',
+          '--directory',
+          join(parent, 'native'),
+          '--desktop-only',
+          'true',
+          '--electron',
+          join(parent, 'private-missing-input'),
+        ],
+        {
+          cwd: repository,
+          env: { ...process.env, GITHUB_ACTIONS: 'true' },
+          stdin: 'ignore',
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      );
+      const [exit, out, error] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(exit).toBe(1);
+      expect(out).toBe('');
+      expect(error).toBe(
+        'Windows native build: stage=desktop-runtime reason=filesystem_entry_missing\nrelease_failed\n',
+      );
+      expect(readdirSync(parent)).toEqual([]);
+    } finally {
+      rmdirSync(parent);
+    }
+  },
+  15_000,
 );
 
 const environment = {

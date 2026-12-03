@@ -20,13 +20,20 @@ if (targetDirFlag !== -1) {
   targetArgs.push('--target-dir', isAbsolute(targetDir) ? targetDir : resolve(targetDir));
 }
 
+const target = Bun.spawnSync(['rustc', '--print', 'cfg'], { cwd: projectRoot });
+const targetEnv = target.stdout.toString().match(/^target_env="(gnu|msvc)"\r?$/m)?.[1];
+if (target.exitCode !== 0 || !targetEnv) {
+  console.error('windows_runner_linker_environment_unsupported');
+  process.exit(1);
+}
+
 const rustFlags = [
   `--remap-path-prefix=${cargoHome}=C:\\kite-cargo`,
   `--remap-path-prefix=${projectRoot}=C:\\kite-source`,
   '-C',
   'linker=rust-lld',
   '-C',
-  'link-arg=--no-insert-timestamp',
+  targetEnv === 'msvc' ? 'link-arg=/timestamp:0' : 'link-arg=--no-insert-timestamp',
 ];
 for (const manifest of [
   'native/windows-sandbox-runner/Cargo.toml',

@@ -25,15 +25,45 @@ export class StoreOpenError extends Error {
     this.code = code;
   }
 }
-function validateFiles(access: ProfileAccess): void {
+type StoreFilePhase = 'open-before' | 'open-after' | 'preflight';
+type StoreFileRole = 'profile' | 'core' | 'wal' | 'shm' | 'format-marker' | 'rollback-journal';
+
+/** Keep the original denial and reason; add only checked-in labels, never filesystem paths. */
+function checkWindowsStoragePath(
+  phase: StoreFilePhase | 'prepare' | 'publish',
+  role: StoreFileRole | 'format-staging',
+  check: () => void,
+): void {
+  try {
+    check();
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'windows_path_security_denied') throw error;
+    const location = Error(`sqlite-storage:${phase}:${role}`);
+    const reason = error.cause instanceof Error ? error.cause.message : undefined;
+    throw Error(error.message, {
+      cause:
+        reason && /^windows_[a-z][a-z0-9_]{0,95}$/.test(reason)
+          ? Error(reason, { cause: location })
+          : location,
+    });
+  }
+}
+function validateFiles(access: ProfileAccess, phase: StoreFilePhase): void {
   // The caller already holds shared profile use before any data-unit inspection.
   assertNoSymlinkPath(access.profilePath);
-  for (const suffix of ['', '-wal', '-shm']) {
-    assertNoSymlinkPath(access.databasePath + suffix);
-    if (existsSync(access.databasePath + suffix)) privateRegular(access.databasePath + suffix);
+  for (const [suffix, role] of [
+    ['', 'core'],
+    ['-wal', 'wal'],
+    ['-shm', 'shm'],
+  ] as const) {
+    const path = access.databasePath + suffix;
+    assertNoSymlinkPath(path);
+    if (existsSync(path)) checkWindowsStoragePath(phase, role, () => privateRegular(path));
   }
   if (existsSync(access.profilePath)) {
-    defaultWindowsPathSecurity()?.verifyDirectory(access.profilePath);
+    checkWindowsStoragePath(phase, 'profile', () =>
+      defaultWindowsPathSecurity()?.verifyDirectory(access.profilePath),
+    );
     const stat = lstatSync(access.profilePath);
     if (
       !stat.isDirectory() ||
@@ -46,11 +76,11 @@ function validateFiles(access: ProfileAccess): void {
 /** Reject an unsupported profile before SQLite can create WAL sidecars.
  * The schema fingerprint also distinguishes prior unpublished schemas with major 1.
  * This is only an early refusal; the database's own major/schema are still checked. */
-function validateProfileFormat(access: ProfileAccess, baseline?: URL): void {
+function validateProfileFormat(access: ProfileAccess, phase: StoreFilePhase, baseline?: URL): void {
   const path = join(access.profilePath, 'profile.json');
   assertNoSymlinkPath(path);
   if (!existsSync(path)) return;
-  privateRegular(path);
+  checkWindowsStoragePath(phase, 'format-marker', () => privateRegular(path));
   if (lstatSync(path).size > 1024)
     throw new StoreOpenError('store_incompatible', 'Unsupported profile format.');
   // Read failures describe access/assets, not the profile's format. Keep them
@@ -123,17 +153,19 @@ export function openDatabase(
   engine?: SqliteEngineSelection | null,
 ): Database {
   if (engine === undefined) initializeDefaultSqliteEngine();
-  validateFiles(access);
-  validateProfileFormat(access);
+  validateFiles(access, 'open-before');
+  validateProfileFormat(access, 'open-before');
   if (readOnly && !existsSync(access.databasePath))
     throw new StoreOpenError('store_not_found', 'Profile has no Store.');
   if (existsSync(access.databasePath)) preflight(access.databasePath);
   if (!readOnly) {
-    privateDirectory(access.profilePath);
+    checkWindowsStoragePath('prepare', 'profile', () => privateDirectory(access.profilePath));
     if (!existsSync(access.databasePath)) {
       try {
         if (process.platform === 'win32')
-          defaultWindowsPathSecurity()!.createFile(access.databasePath);
+          checkWindowsStoragePath('prepare', 'core', () =>
+            defaultWindowsPathSecurity()!.createFile(access.databasePath),
+          );
         else writeFileSync(access.databasePath, '', { flag: 'wx', mode: 0o600 });
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
@@ -157,11 +189,14 @@ export function openDatabase(
       database.run('PRAGMA journal_mode=WAL');
       database.run('PRAGMA synchronous=FULL');
       chmodSync(access.databasePath, 0o600);
-      publishProfileFormat(access.profilePath);
+      checkWindowsStoragePath('publish', 'format-staging', () =>
+        publishProfileFormat(access.profilePath),
+      );
     }
-    validateFiles(access);
-    if (existsSync(join(access.profilePath, 'profile.json')))
-      privateRegular(join(access.profilePath, 'profile.json'));
+    validateFiles(access, 'open-after');
+    const marker = join(access.profilePath, 'profile.json');
+    if (existsSync(marker))
+      checkWindowsStoragePath('open-after', 'format-marker', () => privateRegular(marker));
     return database;
   } catch (error) {
     database.close(true);
@@ -187,12 +222,12 @@ export type StorePreflight =
 
 export function preflightDatabase(access: ProfileAccess, baseline: URL): StorePreflight {
   initializeDefaultSqliteEngine();
-  validateFiles(access);
-  validateProfileFormat(access, baseline);
+  validateFiles(access, 'preflight');
+  validateProfileFormat(access, 'preflight', baseline);
   const journal = `${access.databasePath}-journal`;
   assertNoSymlinkPath(journal);
   if (existsSync(journal)) {
-    privateRegular(journal);
+    checkWindowsStoragePath('preflight', 'rollback-journal', () => privateRegular(journal));
     throw new StoreOpenError('store_journal_present', 'Store rollback journal requires recovery.');
   }
   if (!existsSync(access.databasePath)) return { status: 'absent' };
@@ -203,7 +238,7 @@ function preflight(
   path: string,
   baseline = new URL('../migrations/0001-baseline.sql', import.meta.url),
 ): StorePreflight {
-  privateRegular(path);
+  checkWindowsStoragePath('preflight', 'core', () => privateRegular(path));
   const database = new Database(
     path,
     constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW,

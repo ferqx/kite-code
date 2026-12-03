@@ -32,7 +32,7 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 
 [模型正文迁移](migrations/0003-model-body-parts.sql)在 Core 同一 major 下增加按原正文 SHA 和序号登记的物理块。原 `blob` 和 `blob_ref` 提供逻辑身份，分块只是私有存储布局。Worker 在短事务前逐段验证原始字节和实际文件身份，并在提交前复核路径与文件身份。原 schema 继续可只读打开。老正文回收使用独占 Profile 维护入口。 [维护与恢复](../maintenance/README.md#模型请求归档的分批回收)
-[连接 owner](sqlite/connection.ts)只在写入模式迁移，未知 schema/checksum 先拒绝。数据库提交后经私有 temporary、fsync 和原子 rename 发布新 Profile checksum；Windows 临时文件从创建起即使用当前用户所有的原生私有记录，显式同步后经私有路径校验原子发布，不接管其他所有者的文件；其他平台仍以可写句柄 fsync。中断残留的旧 marker 仍由新程序核准确数据库，旧程序不能将新 schema 当旧格式读取。只读打开准确旧 baseline 不写库或 marker，也不承诺新增事实。
+[连接 owner](sqlite/connection.ts)只在写入模式迁移，未知 schema/checksum 先拒绝。数据库提交后经私有 temporary、fsync 和原子 rename 发布新 Profile checksum；Windows 临时文件从创建起即使用当前用户所有的原生私有记录，显式同步后经私有路径校验原子发布，不接管其他所有者的文件；其他平台仍以可写句柄 fsync。Windows 打开或预检时的私有路径拒绝保留原错误原因，并附固定的阶段和文件角色，不附绝对路径或文件内容。中断残留的旧 marker 仍由新程序核准确数据库，旧程序不能将新 schema 当旧格式读取。只读打开准确旧 baseline 不写库或 marker，也不承诺新增事实。
 
 [格式回归](../../test/isolated/storage/trajectory-schema.test.ts)在 macOS／Bun 1.4.4 验证旧库只读字节保持、超过安全整数的精确格式边界、重开不移动、迁移失败完整回滚及明确资产清单；备份／恢复及 GC 保留范围归[维护 owner](../maintenance/README.md)。
 

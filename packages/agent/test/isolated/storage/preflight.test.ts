@@ -79,6 +79,47 @@ test('a fresh Store publishes a private format marker, keeps no staging files an
   }
 });
 
+test.skipIf(process.platform !== 'win32')(
+  'Windows cold open reports the rejected SQLite role without publishing the absolute path',
+  async () => {
+    const value = await current();
+    const security = defaultWindowsPathSecurity()!;
+    for (const [suffix, role] of [
+      ['-wal', 'wal'],
+      ['-shm', 'shm'],
+    ] as const) {
+      const sidecar = value.databasePath + suffix;
+      security.writePrivateFile(sidecar, Buffer.from(suffix));
+      fixturePermissions(sidecar, 0o644);
+      try {
+        const outcome = await openSqliteStore({ ...value.options, mode: 'readonly' }).then(
+          async (store) => {
+            await store.close();
+            return [];
+          },
+          (error: unknown) => {
+            const messages: string[] = [];
+            for (let depth = 0; depth < 4 && error instanceof Error; depth++) {
+              messages.push(error.message);
+              error = error.cause;
+            }
+            return messages;
+          },
+        );
+        expect(outcome).toEqual([
+          'windows_path_security_denied',
+          'windows_acl_entry_count',
+          `sqlite-storage:open-before:${role}`,
+        ]);
+        expect(readFileSync(sidecar, 'utf8')).toBe(suffix);
+      } finally {
+        rmSync(sidecar);
+      }
+    }
+    expect((await preflightSqliteStore(value.options)).status).toBe('compatible');
+  },
+);
+
 test('absent and empty are explicit and never initialize profile or Core', async () => {
   const value = fixture();
   expect(await preflightSqliteStore(value.options)).toEqual({ status: 'absent' });
