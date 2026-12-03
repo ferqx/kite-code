@@ -9,6 +9,7 @@ import {
   checkUnifiedFormalConsumers,
   UNIFIED_WORKSPACES,
 } from '../../../scripts/check-unified-workspaces';
+import { verifyBetaElectron } from '../../../scripts/ci/verify-beta-electron';
 import { verifyBetaMedia } from '../../../scripts/ci/verify-beta-media';
 
 const roots: string[] = [];
@@ -1351,4 +1352,51 @@ test('desktop Beta loop and media run independently on Windows and macOS', () =>
   expect(names.indexOf('Upload verified unsigned media')).toBeGreaterThan(
     names.indexOf('Verify final media SHA-256'),
   );
+});
+
+test('desktop Beta packaging verifies the frozen Electron distribution before either platform builds', () => {
+  const workflows = resolve(import.meta.dir, '../../../.github/workflows');
+  const required = parse(readFileSync(join(workflows, 'required.yml'), 'utf8'));
+  const beta = parse(readFileSync(join(workflows, 'desktop-beta-ci.yml'), 'utf8'));
+  const install = 'node apps/desktop/node_modules/electron/install.js';
+  const verify = 'bun run scripts/ci/verify-beta-electron.ts';
+  const steps: { run?: string; if?: string }[] = beta.jobs.package.steps;
+  const commands = steps.map((step) => step.run ?? '');
+  const at = commands.indexOf(install);
+  expect(JSON.stringify(required.jobs)).toContain(install);
+  expect(at).toBeGreaterThan(0);
+  expect(commands[at - 1]).toBe('bun install --frozen-lockfile');
+  expect(commands[at + 1]).toBe(verify);
+  expect(steps[at]!.if).toBe("runner.os == 'macOS'");
+  expect(steps[at + 1]!.if).toBe("runner.os == 'macOS'");
+  const windowsPrep = commands.indexOf('bun run scripts/ci/prepare-beta-windows.ts');
+  const windowsBuild = commands.findIndex((run) => run.startsWith('bun run release:windows-setup'));
+  const macBuild = commands.findIndex((run) => run.startsWith('bun run release:build'));
+  expect(windowsPrep).toBeGreaterThan(at - 1);
+  expect(steps[windowsPrep]!.if).toBe("runner.os == 'Windows'");
+  expect(windowsBuild).toBeGreaterThan(windowsPrep);
+  expect(commands[windowsBuild]).toContain('--electron ".cache/kite-ci-input/electron/dist"');
+  expect(macBuild).toBeGreaterThan(at + 1);
+});
+
+test('desktop Beta Electron check rejects missing and mismatched assets without executing them', () => {
+  const root = fixture();
+  const pkg = 'apps/desktop/node_modules/electron';
+  const expected = '1.2.3';
+  put(root, 'apps/desktop/package.json', { devDependencies: { electron: expected } });
+  put(root, pkg + '/package.json', { name: 'electron', version: '1.2.0' });
+  expect(() => verifyBetaElectron(root, 'darwin')).toThrow('package version mismatch');
+  put(root, pkg + '/package.json', { name: 'electron', version: expected });
+  expect(() => verifyBetaElectron(root, 'darwin')).toThrow('distribution version:');
+  put(root, pkg + '/dist/version', '1.2.1');
+  expect(() => verifyBetaElectron(root, 'win32')).toThrow('distribution version mismatch');
+  put(root, pkg + '/dist/version', expected);
+  for (const [platform, exe] of [
+    ['darwin', 'Electron.app/Contents/MacOS/Electron'],
+    ['win32', 'electron.exe'],
+  ] as const) {
+    expect(() => verifyBetaElectron(root, platform)).toThrow('executable:');
+    put(root, pkg + '/dist/' + exe, 'fixture bytes');
+    expect(verifyBetaElectron(root, platform)).toBe(expected);
+  }
 });

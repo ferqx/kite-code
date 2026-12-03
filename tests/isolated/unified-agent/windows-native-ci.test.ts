@@ -1,4 +1,11 @@
 import { expect, test } from 'bun:test';
+import { readdirSync, rmdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { retainWindowsArtifactScope } from '../../../packages/agent/src/platform/windows-artifact-scope';
+import { defaultWindowsPathSecurity } from '../../../packages/agent/src/platform/windows-path-security';
+import { prepareBetaWindowsElectron } from '../../../scripts/ci/prepare-beta-windows';
+import { createNativeBuildScratch } from '../../../scripts/release/native';
 import {
   decodeWindowsToolOutput,
   parseWindowsBuildEnvironment,
@@ -6,6 +13,63 @@ import {
   verifyWindowsNativeSdk,
   windowsBuildEnvironmentCommand,
 } from '../../../scripts/release/prepare-windows-native-ci';
+
+import { temporaryDirectory } from '../../fixtures/test-filesystem';
+
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'native desktop scratch is private from creation and accepted by the production artifact scope',
+  async () => {
+    const parent = temporaryDirectory('kite-native-build-parent-');
+    try {
+      const work = await createNativeBuildScratch(parent);
+      try {
+        expect(dirname(work)).toBe(parent);
+        const security = defaultWindowsPathSecurity()!;
+        security.verifyDirectory(work);
+        // Ordinary private-directory creation is idempotent; build scratch must never be adopted.
+        expect(() => security.createDirectory(work, 'exclusive')).toThrow(
+          'windows_path_security_denied',
+        );
+        security.createDirectory(work);
+        const scope = retainWindowsArtifactScope(work);
+        try {
+          scope.verify();
+        } finally {
+          scope.release();
+        }
+      } finally {
+        rmdirSync(work);
+      }
+    } finally {
+      rmdirSync(parent);
+    }
+  },
+);
+
+test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
+  'Windows Setup obtains the locked official Electron ZIP and rejects altered bytes before staging',
+  async () => {
+    const root = temporaryDirectory('kite-beta-electron-checksum-');
+    try {
+      const repository = resolve(import.meta.dir, '../../..');
+      const workspace = resolve(repository, 'apps/desktop/package.json');
+      const { devDependencies } = createRequire(workspace)(workspace);
+      let requested = '';
+      await expect(
+        prepareBetaWindowsElectron(repository, root, async (url) => {
+          requested = url;
+          return Uint8Array.of(80, 75, 3, 4);
+        }),
+      ).rejects.toThrow('Windows Electron checksum mismatch');
+      expect(requested).toBe(
+        `https://github.com/electron/electron/releases/download/v${devDependencies.electron}/electron-v${devDependencies.electron}-win32-x64.zip`,
+      );
+      expect(readdirSync(root)).toEqual([]);
+    } finally {
+      rmdirSync(root);
+    }
+  },
+);
 
 const environment = {
   PATH: 'C:\\Windows\\System32;C:\\Program Files\\Microsoft Visual Studio\\2022\\Enterprise\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64',

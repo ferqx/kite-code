@@ -46,7 +46,7 @@ export interface NativeWindowsPathSecurity extends WindowsPathSecurity {
   ): void;
   copyPrivateArtifactFiles(sourceRoot: string, targetRoot: string, files: readonly string[]): void;
   copyPrivateFile(source: string, target: string): void;
-  createDirectory(path: string): void;
+  createDirectory(path: string, mode?: 'exclusive'): void;
   createFile(path: string): void;
   verifyPath(path: string): void;
   verifyHandle(handle: bigint | number, path: string, directory: boolean): void;
@@ -954,7 +954,7 @@ function createNativeWindowsPathSecurity(): Implementation {
         closeHeld(held);
       }
     },
-    createDirectory(path) {
+    createDirectory(path, mode) {
       const sd = descriptor(true),
         sa = new Uint8Array(24);
       const view = new DataView(sa.buffer);
@@ -963,7 +963,7 @@ function createNativeWindowsPathSecurity(): Implementation {
       try {
         if (!kernel.symbols.CreateDirectoryW(ptr(wide(windowsLocalFilePath(path))), ptr(sa))) {
           const code = kernel.symbols.GetLastError();
-          if (code !== 183) failIO('create_directory', code);
+          if (code !== 183 || mode === 'exclusive') failIO('create_directory', code);
         }
       } finally {
         kernel.symbols.LocalFree(sd);

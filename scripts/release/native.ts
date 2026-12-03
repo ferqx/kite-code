@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import type { MacosTerminalSigning } from './macos-dmg/terminal-signing';
@@ -40,6 +42,18 @@ Archive compression: .tar.zst for Zstandard or .tar.gz for gzip.
 Verify additionally accepts --source-commit <40-hex-commit> and --clean-source true.
 Checksums establish integrity, not publisher authenticity. Installation preserves profile data.
 `;
+
+export async function createNativeBuildScratch(parent: string): Promise<string> {
+  const prefix = join(parent, '.kite-desktop-runtime-');
+  if (process.platform !== 'win32') return mkdtempSync(prefix);
+  const { defaultWindowsPathSecurity } = await import(
+    '../../packages/agent/src/platform/windows-path-security'
+  );
+  const work = prefix + randomUUID();
+  // Windows mkdtemp inherits the process default owner. Create as TokenUser from the start.
+  defaultWindowsPathSecurity()!.createDirectory(work, 'exclusive');
+  return work;
+}
 
 export async function runNativeRelease(
   argv: readonly string[],
@@ -110,12 +124,13 @@ export async function runNativeRelease(
         if (!selected.manifest.electronRuntime) throw Error('native_terminal_runtime_unsupported');
         return build(selected.root);
       }
-      const { mkdirSync, mkdtempSync, realpathSync, rmSync } = await import('node:fs');
+      const { mkdirSync, realpathSync, rmSync } = await import('node:fs');
       const { buildTerminalBundle } = await import('./terminal-bundle');
       const outputParent = dirname(directory);
       mkdirSync(outputParent, { recursive: true });
       const parent = realpathSync.native(outputParent);
-      const work = mkdtempSync(join(parent, '.kite-desktop-runtime-'));
+      const work = await createNativeBuildScratch(parent);
+      let stage = 'desktop-runtime';
       try {
         const terminal = await buildTerminalBundle({
           destination: join(work, 'runtime'),
@@ -126,7 +141,17 @@ export async function runNativeRelease(
             ? { macosSigning: buildOptions.macosTerminalSigning }
             : {}),
         });
+        stage = 'native-candidate';
         return await build(terminal.root);
+      } catch (error) {
+        if (
+          windows &&
+          process.env.GITHUB_ACTIONS === 'true' &&
+          releaseErrorCode(error) === 'artifact_scope_denied'
+        ) {
+          process.stderr.write(`Windows artifact scope denied during ${stage}\n`);
+        }
+        throw error;
       } finally {
         rmSync(work, { recursive: true, force: true });
       }

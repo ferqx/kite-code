@@ -7,6 +7,7 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -61,6 +62,22 @@ async function rejected(options: Parameters<typeof preflightSqliteStore>[0], cod
   const access = acquireProfileAccess(options, 'exclusive');
   access.lock.release();
 }
+
+test('a fresh Store publishes a private format marker, keeps no staging files and reopens readonly', async () => {
+  const value = await current();
+  const manifest = join(value.profilePath, 'profile.json');
+  expectPrivateMode(manifest, 0o600);
+  const first = readFileSync(manifest, 'utf8');
+  expect(JSON.parse(first)).toMatchObject({ formatMajor: 1, schemaChecksum: expect.any(String) });
+  expect(readdirSync(value.profilePath).filter((name) => name.startsWith('.profile-'))).toEqual([]);
+  const reader = await openSqliteStore({ ...value.options, mode: 'readonly' });
+  try {
+    expect((await reader.getMetadata()).storeId).toBe(value.storeId);
+    expect(readFileSync(manifest, 'utf8')).toBe(first);
+  } finally {
+    await reader.close();
+  }
+});
 
 test('absent and empty are explicit and never initialize profile or Core', async () => {
   const value = fixture();

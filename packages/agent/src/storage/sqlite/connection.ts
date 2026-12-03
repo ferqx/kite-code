@@ -84,17 +84,22 @@ function publishProfileFormat(profilePath: string): void {
     if (JSON.parse(readFileSync(path, 'utf8')).schemaChecksum === checksum) return;
   }
   const temporary = join(profilePath, `.profile-${randomUUID()}.tmp`);
+  const bytes = JSON.stringify({ formatMajor: FORMAT_MAJOR, schemaChecksum: checksum });
+  const windows = defaultWindowsPathSecurity();
+  if (windows) {
+    // The token's default owner is not necessarily its user SID. Publish only the
+    // private record created by this writer; never repair a pre-existing foreign file.
+    const record = windows.writePrivateRecordFile(temporary, Buffer.from(bytes));
+    try {
+      windows.syncPrivateFile(temporary);
+      windows.movePrivateEntry(temporary, path, true);
+    } finally {
+      if (existsSync(temporary)) record.remove();
+    }
+    return;
+  }
   try {
-    writeFileSync(
-      temporary,
-      JSON.stringify({ formatMajor: FORMAT_MAJOR, schemaChecksum: checksum }),
-      {
-        flag: 'wx',
-        mode: 0o600,
-      },
-    );
-    defaultWindowsPathSecurity()?.secureFile(temporary);
-    // Windows flushes the newly written marker through a writable handle.
+    writeFileSync(temporary, bytes, { flag: 'wx', mode: 0o600 });
     const file = openSync(temporary, 'r+');
     try {
       fsyncSync(file);
@@ -102,13 +107,11 @@ function publishProfileFormat(profilePath: string): void {
       closeSync(file);
     }
     renameSync(temporary, path);
-    if (process.platform !== 'win32') {
-      const directory = openSync(profilePath, 'r');
-      try {
-        fsyncSync(directory);
-      } finally {
-        closeSync(directory);
-      }
+    const directory = openSync(profilePath, 'r');
+    try {
+      fsyncSync(directory);
+    } finally {
+      closeSync(directory);
     }
   } finally {
     if (existsSync(temporary)) unlinkSync(temporary);

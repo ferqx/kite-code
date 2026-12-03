@@ -88,8 +88,18 @@ jobs:
       - if: runner.os == 'Windows'
         run: bun run scripts/release/prepare-windows-native-ci.ts
       - run: bun install --frozen-lockfile
+      # The frozen npm package supplies the checksum-verified downloader, not the native runtime.
+      - name: Install locked desktop Electron distribution
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-electron-install.log "{0}"
+        run: node apps/desktop/node_modules/electron/install.js
+      - name: Verify desktop Electron packaging input
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-electron-verify.log "{0}"
+        run: bun run scripts/ci/verify-beta-electron.ts
       - name: Prepare Windows Setup build inputs
         if: runner.os == 'Windows'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-windows-inputs.log "{0}"
         run: bun run scripts/ci/prepare-beta-windows.ts
       - name: Build unsigned Windows Setup
         if: runner.os == 'Windows'
@@ -97,6 +107,7 @@ jobs:
         run: >-
           bun run release:windows-setup --directory dist/beta-media
           --bun ".cache/kite-ci-input/bin/bun.exe"
+          --electron ".cache/kite-ci-input/electron/dist"
           --zstd-archive .cache/kite-ci-input/zstd-1.5.7.tar.gz
       - name: Build desktop-only macOS Native candidate
         if: runner.os == 'macOS'

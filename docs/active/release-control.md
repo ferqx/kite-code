@@ -90,7 +90,7 @@ release candidate 在 Terminal 和完整 Native 均完成 build／verify／smoke
 
 ### 桌面 Beta CI 与实机发行验收
 
-[Desktop Beta CI](../../.github/workflows/desktop-beta-ci.yml)在指向 `el-refactor` 的 PR 及手动运行时检查 Windows x64 与 macOS arm64。固定提供商的 Agent Loop／Service 恢复回归和 unsigned Setup.exe／DMG 走独立 Job。出包 Job 在上传前验证来源提交、Native 清单和最终安装介质 SHA-256，macOS 另外执行不挂载的映像校验。日志与已通过验证的制品分开上传。
+[Desktop Beta CI](../../.github/workflows/desktop-beta-ci.yml)在指向 `el-refactor` 的 PR 及手动运行时检查 Windows x64 与 macOS arm64。固定提供商的 Agent Loop／Service 恢复回归和 unsigned Setup.exe／DMG 走独立 Job。出包 Job 先下载锁定版本的 Electron 发行文件：macOS 核对安装后的版本及可执行文件，Windows 核对发行归档哈希后写入独立原生私有构建目录，不改依赖目录的权限。随后构建，上传前验证来源提交、Native 清单和最终安装介质 SHA-256，macOS 另外执行不挂载的映像校验。日志与已通过验证的制品分开上传。
 
 Beta CI 不启动安装向导、不安装客户端，也不调用真实模型。Windows Server Runner 的结果不代替 Win10 22H2 实机验收。首次启动、更新、回退、卸载、签名与公证仍归正式发行验收；这一流程不替代或放宽下文的发行门禁。
 

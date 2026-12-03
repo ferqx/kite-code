@@ -8,7 +8,11 @@ import { createConfigurationSnapshot, type JsonObject } from '@kite-ai/agent/con
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
-import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  createPrivateFixtureFile,
+  privateDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
 import { hasCompressionArchiveTools } from '../../src/session-compression-model';
@@ -106,7 +110,8 @@ async function fixture(existingRoot?: string, hostModelId?: string, imageTools =
       baseURL: model.baseURL.replace(/http:\/\/127\.0\.0\.1:\d+/, url),
     }));
   }
-  writeFileSync(file, JSON.stringify(config));
+  if (existingRoot) writeFileSync(file, JSON.stringify(config));
+  else createPrivateFixtureFile(file, JSON.stringify(config));
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
   let credentialReads = 0;
