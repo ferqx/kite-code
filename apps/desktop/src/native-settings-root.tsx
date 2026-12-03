@@ -3,7 +3,9 @@ import type { DesktopEditor } from './file-changes-bridge';
 import type { NativeBridge, NativeRequest, NativeResult } from './native-bridge';
 import {
   isNativeSettingsRequest,
+  matchesNativeSettingsPluginSession,
   type NativeSettingsBridge,
+  type NativeSettingsPluginSession,
   type NativeSettingsState,
 } from './native-settings-bridge';
 import type { ThemePreference } from './native-theme';
@@ -49,6 +51,8 @@ export function NativeSettingsRoot({
   bridge,
   state: props,
   onClose,
+  onReturnToSession,
+  onBrowsePlugins,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -58,6 +62,8 @@ export function NativeSettingsRoot({
   bridge: NativeBridge;
   state: Omit<NativeSettingsState, 'instanceId'>;
   onClose(): void;
+  onReturnToSession(scope: NativeSettingsPluginSession): void;
+  onBrowsePlugins(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
@@ -66,12 +72,31 @@ export function NativeSettingsRoot({
   const [instanceId] = useState(() => crypto.randomUUID());
   const opening = useRef(true);
   const lastPresentation = useRef<string | undefined>(undefined);
-  const live = useRef({ props, onClose, onEditorChange, onThemeChange, onSaved, onUnavailable });
+  const live = useRef({
+    props,
+    onClose,
+    onReturnToSession,
+    onBrowsePlugins,
+    onEditorChange,
+    onThemeChange,
+    onSaved,
+    onUnavailable,
+  });
   useLayoutEffect(() => {
-    live.current = { props, onClose, onEditorChange, onThemeChange, onSaved, onUnavailable };
+    live.current = {
+      props,
+      onClose,
+      onReturnToSession,
+      onBrowsePlugins,
+      onEditorChange,
+      onThemeChange,
+      onSaved,
+      onUnavailable,
+    };
   });
   useLayoutEffect(() => {
     let active = true;
+    let navigation: 'browse-plugins' | 'return-to-plugin-session' | undefined;
     const reads = new Map<string, Release>();
     const settingsReaders = new Map<string, NativeRequest>();
     const originalFocus =
@@ -95,14 +120,6 @@ export function NativeSettingsRoot({
         }
         if ('expectedStoreId' in request && request.expectedStoreId !== current.props.storeId) {
           port.reply(instanceId, action.requestId, { ok: false, code: 'store_identity_mismatch' });
-          return;
-        }
-        if (
-          request.method === 'settings.workspaceMcp.read' &&
-          (request.sessionId !== current.props.workspaceMcpScope?.sessionId ||
-            request.workspaceId !== current.props.workspaceMcpScope?.workspaceId)
-        ) {
-          port.reply(instanceId, action.requestId, { ok: false, code: 'mcp_scope_unavailable' });
           return;
         }
         if (
@@ -190,6 +207,16 @@ export function NativeSettingsRoot({
             port.reply(instanceId, action.requestId, { ok: false, code });
           }
         })();
+      } else if (action.type === 'browse-plugins') {
+        if (!navigation) {
+          navigation = action.type;
+          current.onBrowsePlugins();
+        }
+      } else if (action.type === 'return-to-plugin-session') {
+        if (!navigation && matchesNativeSettingsPluginSession(action.scope, current.props)) {
+          navigation = action.type;
+          current.onReturnToSession(action.scope);
+        }
       } else if (action.type === 'saved') current.onSaved();
       else if (action.type === 'editor') current.onEditorChange(action.editor);
       else if (action.type === 'theme') current.onThemeChange(action.theme);
@@ -206,10 +233,11 @@ export function NativeSettingsRoot({
       lastPresentation.current = undefined;
       for (const request of settingsReaders.values()) release(request);
       for (const request of reads.values()) release(request);
-      requestAnimationFrame(() => {
-        if (originalFocus?.isConnected && !originalFocus.closest('[inert]'))
-          originalFocus.focus({ preventScroll: true });
-      });
+      if (navigation !== 'browse-plugins')
+        requestAnimationFrame(() => {
+          if (originalFocus?.isConnected && !originalFocus.closest('[inert]'))
+            originalFocus.focus({ preventScroll: true });
+        });
     };
   }, [port, bridge, instanceId]);
   useLayoutEffect(() => {

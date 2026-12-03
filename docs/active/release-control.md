@@ -20,6 +20,8 @@
 
 安装、CLI 登记、发布冒烟和回退只接收 Electron Node 候选。旧 Bun 清单保留供离线核验和受管卸载。切换边界调整前，macOS 本机已验证同 schema 的 Bun 与 Electron Node 安装切换和冷回退。固定 Bun 前驱资格用例在 `bun.lock` 校验处中止，这一历史失败在迁移前提交 `882feda01` 也可复现。 [当前准入决定](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-release-boundary.md)
 
+Marketplace Registry 的 Node、npm 和 uv 由现有 inner 制品清单保护。npm 闭包使用普通文件归档，候选继续沿原清单格式与安装器的目录约束。Service 只有在准确连接已获批准后才在 Profile 准备并校验 npm 闭包。Windows 本机核对了受管资产、便携准备和真实工具调用，完整签名候选和旧版在位升级仍须经相应消费入口验证。[Native 发行 owner](../../apps/desktop/docs/native-release.md)
+
 Required quality 与运行时／正式资格 workflow 当前均固定 Bun1.4.4，由[CI 基线守卫](../../tests/integration/scripts/ci-bun-baseline.test.ts)核对。聚合类型检查仍覆盖原根与八 workspace，`check:runtime-packages` 一次完成清单／正式消费／默认及额外入口边界检查；pre-commit 与 pre-release architecture 同样去除重复扫描。独立边界命令及原拒绝条件保留，CI 负例逐项确认输入确实变异后再核拒绝。本机 Windows1.4.3→1.4.4定向对照及既有失败归[测试体系](../../tests/README.md#运行时升级与模型连接池)；版本 pin 和源码回归不授予 hosted、三平台、installed 或发布资格，候选仍须实际核对所选 Electron Node、SQLite sourceId 和完整 inventory。
 
 quality 安装禁用 lifecycle scripts，并显式构建 Web 以准备公开资产导出；不运行 Files Rust 构建或全 workspace build，原全部质量检查及顺序保持在该准备之后。只缓存按平台、Bun和完整依赖输入隔离的下载目录，hit不跳过安装或门禁，不复用 workspace／原生构建产物。运行时／发布作业仍用原安装方式，Files 的固定编译、ABI／来源／binary hash 与许可证要求保持。冷安装步骤与守卫单次缓存边界归[本地开发](../development/local-development.md)，实际冷安装和负例证据归[测试体系](../../tests/README.md#质量作业冷安装与边界缓存)。

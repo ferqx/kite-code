@@ -2,15 +2,11 @@
 
 Kite 按发布者原始材料核对推荐。GitHub 快照记录条目用途、来源链接、接入条件、核对日期及仓库 Stars 的计数范围。技能合集中的每项都有独立的原始 `SKILL.md`，法律条目同时记录案件或领域、法域及用途。仓库 Stars 用于推荐的内部排序。发现页的目录和筛选无须网络。
 
-当前随包收录 92 项 GitHub 推荐，包含 33 个 MCP 和 59 项技能，来源仓库核对时均超过 5,000 Stars。发现页展示可自动添加的 18 个 MCP，包含 8 个官方 Streamable HTTP 固定地址、1 个本机固定地址和 9 个已知 STDIO 启动配置。需要从自己的应用或实例获取专用 MCP 地址的服务通过自定义 MCP 添加。50 项技能已核对 Skills.sh 下载中的 `SKILL.md` 与 GitHub 原文件，可直接安装。浏览目录不下载、不安装，也不连接外部服务。
+当前随包收录 89 项 GitHub 推荐，包含 33 个 MCP 和 56 项技能，来源仓库核对时均超过 5,000 Stars。发现页展示可自动添加的 18 个 MCP，包含 8 个官方 Streamable HTTP 固定地址、1 个本机固定地址和 9 个已知 STDIO 启动配置。需要从自己的应用或实例获取专用 MCP 地址的服务通过自定义 MCP 添加。47 项技能已核对 Skills.sh 下载中的 `SKILL.md` 与 GitHub 原文件，可直接安装。浏览目录不下载、不安装，也不连接外部服务。
 
 固定地址包括 Firecrawl 的无密钥服务和 Activepieces、Baserow、NocoDB 的云端项目入口。点击添加后，Kite 尝试初始化，发现认证要求时提示登录。Penpot 使用本机默认地址，需要本机服务已启动。Crawl4AI 的 SSE 和 WebSocket 入口、Excalidraw 的 MCP Apps 编辑保留在原始快照备查。 [Firecrawl](https://github.com/firecrawl/firecrawl-mcp-server#hosted-mcp-keyless-free-tier) · [Activepieces](https://www.activepieces.com/docs/mcp/overview) · [Baserow](https://baserow.io/docs/testing/mcp-test-plan#1-connect-an-mcp-client) · [NocoDB](https://nocodb.com/docs/mcp) · [Penpot](https://help.penpot.app/mcp/#connect-your-mcp-client) · [Crawl4AI](https://docs.crawl4ai.com/core/self-hosting/#connecting-via-mcp) · [Excalidraw](https://github.com/excalidraw/excalidraw-mcp#install)
 
 [GitHub 精选](github-curated.json)由[目录解析器](../native-market-catalog.ts)投影到发现页。发现页的安装和删除复用原 MCP 配置、技能和插件注册入口。MCP 连接沿原审批流程。推荐更新独立于已配置的 MCP 和已安装的技能。[目录测试](../../test/native-market-catalog.test.ts) · [设置 DOM 回归](../../test/isolated/native-plugins-settings-dom.test.tsx)。
-
-## Agent Plugins 内置条目
-
-[内置清单](../native-agent-plugin-presets.ts)保存公开仓库、复核提交和用途。添加条目时核对仓库根目录的 Agent Plugins 1.0 清单、Kite 可加载的组件以及本机和服务依赖。点击安装后按固定提交拉取，已安装的条目在原设置中管理。目录浏览使用随包数据。
 
 ## 推荐图标
 

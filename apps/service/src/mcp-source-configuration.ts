@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentError, type AgentRuntime } from '@kite-ai/agent';
 import {
   ConfigurationError,
+  type createCredentialVault,
   deriveMcpSourceReadSet,
   type ManagedPluginMcpSource,
   type McpSourceApproval,
@@ -26,6 +27,7 @@ import {
   type NamedConfiguration,
   type OwnedCredentialScope,
   readMcpSources,
+  registryApplicationStageVariable,
   writeMcpSourceMetadata,
 } from '@kite-ai/agent/config';
 import type {
@@ -51,6 +53,7 @@ import {
   type McpStdioPortOptions,
   type McpTransportConfiguration,
   mcpSourceConnectionJobId,
+  registryLocalStartupFailure,
 } from '@kite-ai/agent/mcp';
 import { createMcpSourceCapabilityDescription } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
@@ -85,6 +88,22 @@ import {
 } from './mcp-oauth-session';
 import { createMcpSourceEntryMutations } from './mcp-source-entry-mutations';
 import { createMcpSourceResultQuery } from './mcp-source-result';
+import {
+  createRegistryMcpCredentials,
+  type RegistryMcpCredentialLookup,
+  type RegistryMcpCredentialPort,
+} from './registry-mcp-credentials';
+import {
+  createRegistryPackageConfiguration,
+  type RegistryPackageConfigurationPort,
+  type RegistryPackageConfigurationTarget,
+} from './registry-mcp-package-config';
+import {
+  createRegistryPackageEnvironment,
+  type RegistryEnvironmentHead,
+  type RegistryEnvironmentTarget,
+} from './registry-package-environment';
+import type { RegistryPythonPort, RegistryRuntime } from './registry-python-runtime';
 import { acquireUserMcpOAuth, userMcpOAuthScope } from './user-mcp-credentials';
 
 export const mcpSourcesExtensionId = 'builtin.mcp.sources';
@@ -208,7 +227,9 @@ export interface McpSourceConfigurationOptions {
   observerSubjectId?: string;
   profile: ProfileSelection;
   runtime: () => Host;
-  credentialVault: { resolve(ref: string): Promise<string> } & Partial<McpOAuthVault>;
+  credentialVault: { resolve(ref: string): Promise<string> } & Partial<
+    McpOAuthVault & Pick<ReturnType<typeof createCredentialVault>, 'withOwnedValue' | 'removeOwned'>
+  >;
   variables?: () => Readonly<Record<string, string>>;
   environment?: McpEnvironmentReader;
   /** Current general JSONC overlay; absent defaults to enabled raw source set, empty selects none. */
@@ -216,9 +237,42 @@ export interface McpSourceConfigurationOptions {
   programmaticServerIds?: readonly string[];
   /** Only enabled exact installed package entries for this real Workspace. */
   pluginMcpSources?: (workspaceId: string) => readonly ManagedPluginMcpSource[];
+  registryPluginCredential?: RegistryMcpCredentialLookup;
+  registryPackageConfiguration?: (
+    workspaceId: string,
+    pluginId: string,
+    serverId: string,
+  ) => RegistryPackageConfigurationTarget | undefined;
+  writeRegistryPackageConfiguration?: (
+    workspaceId: string,
+    pluginId: string,
+    serverId: string,
+    expectedSourceRevision: string,
+    values: Readonly<Record<string, string>>,
+  ) => RegistryPackageConfigurationTarget;
+  publishRegistryPackageEnvironment?: (
+    workspaceId: string,
+    pluginId: string,
+    serverId: string,
+    revision: string,
+    head: RegistryEnvironmentHead,
+  ) => RegistryPackageConfigurationTarget;
+  registryPackageEnvironment?: (
+    workspaceId: string,
+    pluginId: string,
+    serverId: string,
+    revision: string,
+  ) => RegistryEnvironmentTarget | undefined;
+  registryRuntime?: RegistryRuntime;
+  registryPluginPythonRevision?: ReturnType<
+    typeof import('./agent-plugin-store').createAgentPluginStore
+  >['registryPythonRevision'];
   preparePluginStdio?: ReturnType<
     typeof import('./agent-plugin-store').createAgentPluginStore
   >['prepareStdio'];
+  isRegistryStdioSource?: ReturnType<
+    typeof import('./agent-plugin-store').createAgentPluginStore
+  >['isRegistryStdioSource'];
   pluginConnectionChecks?: Pick<
     ReturnType<typeof import('./agent-plugin-store').createAgentPluginStore>,
     'readConnectionCheck' | 'recordConnectionCheck'
@@ -506,7 +560,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       };
       if (programmatic.has(server.id))
         server = { ...server, admitted: false, reason: 'mcp_registration_conflict' };
-      else if (server.transport === 'stdio' && !options.stdio)
+      else if (transport?.type === 'stdio' && !options.stdio)
         server = { ...server, admitted: false, reason: 'mcp_stdio_asset_unavailable' };
       return server;
     });
@@ -521,11 +575,192 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     return { state, capture };
   }
   type SourceEntry = ReturnType<typeof readMcpSources>['entries'][number];
-  function connectionCheck(source: ReturnType<typeof workspaceScope>, entry: SourceEntry) {
+  const registryCredentials = createRegistryMcpCredentials(
+    profile.profileAccessKey,
+    options.credentialVault,
+  );
+  function registryCredential(source: ReturnType<typeof workspaceScope>, entry: SourceEntry) {
+    if (!entry.registryCredentialHeader) return;
+    const plugin = entry.managedPlugin;
+    const target =
+      plugin &&
+      options.registryPluginCredential?.(
+        source.workspace.id,
+        plugin.pluginId,
+        entry.server.id,
+        plugin.revision,
+      );
+    if (
+      !plugin ||
+      !target ||
+      target.revision !== plugin.revision ||
+      entry.transport?.type !== 'http' ||
+      target.endpoint !== entry.transport.url ||
+      mcpCanonical(target.header) !== mcpCanonical(entry.registryCredentialHeader)
+    )
+      throw new McpAdapterError('mcp_registry_credential_scope_changed');
+    return {
+      target,
+      identity: {
+        storeId: source.sourceScope.storeId,
+        pluginId: plugin.pluginId,
+        serverId: entry.server.id,
+      },
+    };
+  }
+  const manageRegistryMcpCredential: RegistryMcpCredentialPort = async (input, signal) => {
+    const source = await scope(input.sessionId);
+    if (source.sourceScope.storeId !== input.expectedStoreId)
+      throw new AgentError('store_identity_mismatch');
+    if (source.workspace.id !== input.workspaceId)
+      throw new AgentError('mcp_registry_credential_scope_changed');
+    const selected = () => {
+      const latest = workspaceScope(
+        source.host,
+        source.workspace,
+        input.expectedStoreId,
+        input.sessionId,
+      );
+      if (latest.identity !== source.identity)
+        throw new AgentError('mcp_registry_credential_scope_changed');
+      const entry = observe(latest).state.entries.find(
+        ({ server, managedPlugin }) =>
+          server.id === input.serverId && managedPlugin?.pluginId === input.pluginId,
+      );
+      const credential = entry && registryCredential(latest, entry);
+      if (!credential) throw new AgentError('mcp_registry_credential_scope_changed');
+      return credential.target;
+    };
+    const target = selected();
+    return registryCredentials.manage(input, target, {
+      workspaceIdentity: source.identity,
+      signal,
+      async confirmSession() {
+        const latest = await scope(input.sessionId);
+        if (
+          latest.sourceScope.storeId !== input.expectedStoreId ||
+          latest.workspace.id !== input.workspaceId ||
+          latest.identity !== source.identity
+        )
+          throw new AgentError('mcp_registry_credential_scope_changed');
+      },
+      assertCurrent() {
+        if (mcpCanonical(selected()) !== mcpCanonical(target))
+          throw new AgentError('mcp_registry_credential_scope_changed');
+      },
+    });
+  };
+  const packageConfiguration = createRegistryPackageConfiguration();
+  const registryEnvironment = createRegistryPackageEnvironment(
+    profile.profileAccessKey,
+    options.credentialVault,
+  );
+  const manageRegistryPackageConfiguration: RegistryPackageConfigurationPort = async (
+    input,
+    signal,
+  ) => {
+    const lookup = options.registryPackageConfiguration;
+    const write = options.writeRegistryPackageConfiguration;
+    if (!lookup || !write) throw new AgentError('mcp_registry_package_config_unavailable');
+    const source = await scope(input.sessionId);
+    if (source.sourceScope.storeId !== input.expectedStoreId)
+      throw new AgentError('store_identity_mismatch');
+    const key = [input.workspaceId, input.pluginId, input.serverId] as const;
+    const confirmWorkspace = (latest: ReturnType<typeof workspaceScope>) => {
+      signal.throwIfAborted();
+      if (
+        latest.sourceScope.storeId !== input.expectedStoreId ||
+        latest.workspace.id !== input.workspaceId ||
+        latest.identity !== source.identity
+      )
+        throw new AgentError('mcp_registry_package_config_scope_changed');
+    };
+    const assertWorkspace = () =>
+      confirmWorkspace(
+        workspaceScope(source.host, source.workspace, input.expectedStoreId, input.sessionId),
+      );
+    assertWorkspace();
+    return packageConfiguration.manage(input, {
+      workspaceIdentity: source.identity,
+      read() {
+        assertWorkspace();
+        const target = lookup(...key);
+        if (!target) throw new AgentError('mcp_registry_package_config_scope_changed');
+        return target;
+      },
+      write(expectedSourceRevision, values) {
+        assertWorkspace();
+        return write(...key, expectedSourceRevision, values);
+      },
+      async writeEnvironment(target, values, assertCurrent) {
+        const publish = options.publishRegistryPackageEnvironment;
+        const environment = target.environment;
+        if (!publish || !environment)
+          throw new AgentError('mcp_registry_package_config_unavailable');
+        const owner = {
+          storeId: input.expectedStoreId,
+          pluginId: input.pluginId,
+          serverId: input.serverId,
+          instance: environment.instance,
+          content: environment.content,
+        };
+        return registryEnvironment.write(
+          owner,
+          environment,
+          values,
+          async () => {
+            confirmWorkspace(await scope(input.sessionId));
+            assertCurrent();
+          },
+          (head) => publish(...key, target.revision, head),
+        );
+      },
+      async confirmSession() {
+        confirmWorkspace(await scope(input.sessionId));
+      },
+      signal,
+    });
+  };
+  const manageRegistryPython: RegistryPythonPort = async (input, signal) => {
+    if (!options.registryRuntime || !options.registryPluginPythonRevision)
+      throw new AgentError('mcp_registry_python_unavailable');
+    const source = await scope(input.sessionId);
+    if (source.sourceScope.storeId !== input.expectedStoreId)
+      throw new AgentError('store_identity_mismatch');
+    if (source.workspace.id !== input.workspaceId)
+      throw new AgentError('mcp_registry_python_scope_changed');
+    const currentRevision = () =>
+      options.registryPluginPythonRevision!(input.workspaceId, input.pluginId, input.serverId);
+    const pluginRevision = currentRevision();
+    if (!pluginRevision) throw new AgentError('mcp_registry_python_scope_changed');
+    const { expectedStoreId, workspaceId, sessionId, pluginId, serverId } = input;
+    return options.registryRuntime.manage(
+      input,
+      { expectedStoreId, workspaceId, sessionId, pluginId, serverId, pluginRevision },
+      signal,
+      async () => {
+        const latest = await scope(sessionId);
+        if (
+          latest.sourceScope.storeId !== expectedStoreId ||
+          latest.workspace.id !== workspaceId ||
+          latest.identity !== source.identity ||
+          currentRevision() !== pluginRevision
+        )
+          throw new AgentError('mcp_registry_python_scope_changed');
+      },
+    );
+  };
+  function connectionCheck(
+    source: ReturnType<typeof workspaceScope>,
+    entry: SourceEntry,
+    registryMaterialRevision?: string,
+  ) {
     if (!entry.managedPlugin || !entry.binding || !options.pluginConnectionChecks) return;
     const { pluginId } = entry.managedPlugin;
     const slot = hash([source.workspace.id, entry.server.id]);
-    const binding = hash(entry.binding);
+    const binding = hash(
+      registryMaterialRevision ? [entry.binding, registryMaterialRevision] : entry.binding,
+    );
     const checks = options.pluginConnectionChecks;
     return {
       slot,
@@ -887,11 +1122,10 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         throw new McpAdapterError('mcp_source_decision_invalid');
     };
     if (entry.server.source.kind === 'workspace') {
-      const saved = object(state.approvals.value?.records)[
-        hash(entry.binding)
-      ] as unknown as McpSourceApproval;
-      if (!saved) throw new McpAdapterError('mcp_source_decision_invalid');
-      await verify(saved, 'approval');
+      const approvals = object(state.approvals.value?.records);
+      const saved = approvals[hash(entry.binding)] as unknown as McpSourceApproval | undefined;
+      if (saved) await verify(saved, 'approval');
+      else if (!entry.managedPlugin) throw new McpAdapterError('mcp_source_decision_invalid');
     }
     if (entry.credentialBinding) await verify(entry.credentialBinding, 'credential');
     if (entry.userCredentialBinding) {
@@ -1005,9 +1239,13 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
             : typeof binding.serverId === 'string'
               ? binding.serverId
               : null;
-        if (!id || !available.has(id)) return null;
+        const configured = id && available.get(id);
+        if (!id || !configured) return null;
         const server = chosen.get(id);
-        if (!server) return 'mcp_server_not_selected';
+        if (!server)
+          return configured.reason === 'mcp_registry_package_config_required'
+            ? configured.reason
+            : 'mcp_server_not_selected';
         const supplied = raw.configDigest ?? binding.configDigest;
         if (
           supplied !== undefined &&
@@ -1787,9 +2025,28 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       : await original(source, own);
     const expected = state.snapshot;
     if (replacement) await verifyReplacementParent(source, own, input, replacement);
+    else if (
+      !expected.selection.serverIds.includes(input.serverId) &&
+      state.capture.servers.some(
+        (server) =>
+          server.id === input.serverId && server.reason === 'mcp_registry_package_config_required',
+      )
+    )
+      throw new McpAdapterError('mcp_registry_package_config_required');
 
+    let pinnedRegistry: Awaited<ReturnType<typeof registryCredentials.pin>> | undefined;
+    let pinnedEnvironment: (() => void) | undefined;
+    const assertCredentialFresh = () => {
+      pinnedRegistry?.assertStoredCurrent();
+      try {
+        pinnedEnvironment?.();
+      } catch {
+        throw new McpAdapterError('mcp_registry_package_config_changed');
+      }
+    };
     const fresh = ({ signal }: { signal: AbortSignal }) => {
       assertSnapshot(source, expected, input.serverId, signal, state.derivations ?? []);
+      assertCredentialFresh();
     };
     const now = assertSnapshot(source, expected, input.serverId, signal, state.derivations ?? []);
     const entry = now.state.entries.find((entry) => entry.server.id === input.serverId)!;
@@ -1868,6 +2125,7 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       );
       fresh({ signal });
     };
+    const registry = registryCredential(source, entry);
     const check = connectionCheck(source, entry);
     let authenticated = false;
     let authorizationRevision = 0;
@@ -1881,7 +2139,10 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
           if (openingChecks.get(check.slot) !== token) return;
           openingChecks.delete(check.slot);
           if (result === 'cancelled') return;
-          check.record(
+          const actualCheck = pinnedRegistry
+            ? connectionCheck(source, entry, pinnedRegistry.revision)
+            : check;
+          actualCheck?.record(
             result === 'ready' ? (authenticated ? 'authenticated' : 'public') : 'blocked',
           );
         };
@@ -1917,7 +2178,22 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
           {
             id: input.serverId,
             url: transport.url,
-            ...mcpHttpHeaders(entry.transport!, options.environment),
+            ...(registry
+              ? {
+                  registryCredential: {
+                    header: registry.target.header,
+                    async withHeaders(consume) {
+                      if (!pinnedRegistry)
+                        throw new McpAdapterError('mcp_registry_credential_required');
+                      return pinnedRegistry.use(consume);
+                    },
+                    onUnauthorized() {
+                      if (pinnedRegistry)
+                        connectionCheck(source, entry, pinnedRegistry.revision)?.record('blocked');
+                    },
+                  },
+                }
+              : mcpHttpHeaders(entry.transport!, options.environment)),
             ...(savedBinding
               ? {
                   credential: {
@@ -2070,28 +2346,121 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     } else {
       if (!options.stdio) throw new McpAdapterError('mcp_stdio_asset_unavailable');
       assertLinuxAssets();
-      port = createMcpStdioTransportPort({
-        ...options.stdio,
-        controlBase: options.stdio.controlBase ?? profile.coordinationPath,
-        servers: [
-          {
-            id: input.serverId,
-            configuration: { ...transport, args: [...transport.args], env: { ...transport.env } },
-            ...(entry.server.source.kind === 'user' || entry.managedPlugin
-              ? { environment: mcpStdioEnvironment(entry.transport!, options.environment) }
-              : {}),
+      const stdioEnvironment = mcpStdioEnvironment(entry.transport!, options.environment);
+      const managed = entry.managedPlugin;
+      const application =
+        managed &&
+        options.registryPackageEnvironment?.(
+          source.workspace.id,
+          managed.pluginId,
+          input.serverId,
+          managed.revision,
+        );
+      const appOwner = application &&
+        managed && {
+          storeId: source.sourceScope.storeId,
+          pluginId: managed.pluginId,
+          serverId: input.serverId,
+          instance: application.instance,
+          content: application.content,
+        };
+      const stdio = options.stdio;
+      const wireName = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
+      const makePort = (ownStage?: () => string) =>
+        createMcpStdioTransportPort({
+          ...stdio,
+          controlBase: stdio.controlBase ?? profile.coordinationPath,
+          servers: [
+            {
+              id: input.serverId,
+              configuration: { ...transport, args: [...transport.args], env: { ...transport.env } },
+              ...(entry.server.source.kind === 'user' || entry.managedPlugin
+                ? {
+                    environment:
+                      application && appOwner && ownStage
+                        ? {
+                            names: [
+                              ...stdioEnvironment.names,
+                              ...application.fields.map(({ name }) => wireName(name)),
+                              registryApplicationStageVariable,
+                            ],
+                            async resolve(_binding, context) {
+                              const base = stdioEnvironment.resolve();
+                              return registryEnvironment.read(
+                                appOwner,
+                                application,
+                                (values, verify) => {
+                                  fresh({ signal: context.signal });
+                                  verify();
+                                  pinnedEnvironment = verify;
+                                  return {
+                                    ...base,
+                                    ...Object.fromEntries(
+                                      Object.entries(values).map(([name, value]) => [
+                                        wireName(name),
+                                        value,
+                                      ]),
+                                    ),
+                                    [registryApplicationStageVariable]: ownStage(),
+                                  };
+                                },
+                              );
+                            },
+                          }
+                        : stdioEnvironment,
+                  }
+                : {}),
+            },
+          ],
+          allowedEnvNames: Object.keys(transport.env),
+          async admit(binding, options) {
+            await admit(binding, options);
+            assertLinuxAssets();
           },
-        ],
-        allowedEnvNames: Object.keys(transport.env),
-        async admit(binding, options) {
-          await admit(binding, options);
-          assertLinuxAssets();
-        },
-        assertFresh: (_binding, { signal }) => {
-          fresh({ signal });
-          assertLinuxAssets();
-        },
-      });
+          assertFresh: (_binding, { signal }) => {
+            fresh({ signal });
+            assertLinuxAssets();
+          },
+        });
+      if (application) {
+        const registryRuntime = options.registryRuntime;
+        if (!registryRuntime || !appOwner) throw new McpAdapterError('mcp_stdio_asset_unavailable');
+        port = {
+          async open(binding, context) {
+            let stage: ReturnType<RegistryRuntime['ownApplicationStage']> | undefined;
+            const owned = await makePort(() => {
+              stage = registryRuntime.ownApplicationStage();
+              return stage.name;
+            }).open(binding, context);
+            return {
+              ...owned,
+              readStartupFailure() {
+                const evidence = owned.readProcessEvidence?.();
+                if (!evidence) return;
+                let exit: number | null | undefined;
+                if (evidence.coverage === 'windows-job-members') exit = evidence.server?.exitCode;
+                else if (evidence.coverage === 'mcp-owned-pid-namespace')
+                  exit = evidence.process.namespace?.root?.waitReceipt?.code;
+                else exit = evidence.server?.exit?.code;
+                const failure = Object.values(registryLocalStartupFailure).find(
+                  (candidate) => candidate.exit === exit,
+                );
+                return failure ? new McpAdapterError(failure.code) : undefined;
+              },
+              stopped: owned.stopped.then((proof) => {
+                if (proof.supervision === 'ended') {
+                  try {
+                    stage?.reclaim();
+                  } catch {
+                    // Filesystem cleanup can fail independently of the exact process stop proof.
+                  }
+                }
+                return proof;
+              }),
+            };
+          },
+        };
+      } else port = makePort();
     }
     if (replacement) {
       fresh({ signal });
@@ -2113,6 +2482,15 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     }
     return Object.freeze({
       label: entry.server.name,
+      ...(entry.managedPlugin
+        ? {
+            managedPublicationSource: Object.freeze({
+              pluginId: entry.managedPlugin.pluginId,
+              workspaceId: source.workspace.id,
+              revision: entry.managedPlugin.revision,
+            }),
+          }
+        : {}),
       async loginAfterToolFailure(
         toolContext: import('@kite-ai/agent/extensions').ToolContext,
       ): Promise<Json> {
@@ -2229,26 +2607,58 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       captureDigest,
       snapshotDigest,
       transportPort: port,
-      ...(transport.type === 'stdio' && entry.managedPlugin
+      ...(transport.type === 'stdio' &&
+      entry.managedPlugin &&
+      options.isRegistryStdioSource?.(source.workspace.id, entry.managedPlugin, input.serverId)
+        ? { startupTimeoutMs: 60_000 }
+        : {}),
+      ...(registry
         ? {
+            assertCredentialFresh,
             async prepareOpening(
               ...[binding, context]: Parameters<McpLifecycleTransportPort['open']>
             ) {
               await admit(binding, context);
-              try {
-                if (!options.preparePluginStdio) throw Error('plugin_mcp_source_unavailable');
-                options.preparePluginStdio(
-                  source.workspace.id,
-                  entry.managedPlugin!,
-                  input.serverId,
-                );
-              } catch {
-                throw new McpAdapterError('plugin_mcp_stdio_preparation_failed');
-              }
-              fresh({ signal: context.signal });
+              pinnedRegistry = await registryCredentials.pin(
+                registry.identity,
+                registry.target,
+                () => {
+                  fresh({ signal: context.signal });
+                  const current = registryCredential(source, entry);
+                  if (!current || mcpCanonical(current.target) !== mcpCanonical(registry.target))
+                    throw new McpAdapterError('mcp_registry_credential_scope_changed');
+                },
+              );
+              authenticated = true;
             },
           }
-        : {}),
+        : transport.type === 'stdio' && entry.managedPlugin
+          ? {
+              async prepareOpening(
+                ...[binding, context]: Parameters<McpLifecycleTransportPort['open']>
+              ) {
+                await admit(binding, context);
+                try {
+                  if (!options.preparePluginStdio) throw Error('plugin_mcp_source_unavailable');
+                  await options.preparePluginStdio(
+                    source.workspace.id,
+                    entry.managedPlugin!,
+                    input.serverId,
+                    context.signal,
+                  );
+                } catch (error) {
+                  context.signal.throwIfAborted();
+                  if (
+                    error instanceof Error &&
+                    error.message === 'mcp_registry_python_verification_failed'
+                  )
+                    throw new McpAdapterError('mcp_registry_python_verification_failed');
+                  throw new McpAdapterError('plugin_mcp_stdio_preparation_failed');
+                }
+                fresh({ signal: context.signal });
+              },
+            }
+          : {}),
       ...(observeOpening ? { observeOpening } : {}),
       assertFresh: fresh,
       ...(!replacement &&
@@ -2388,6 +2798,12 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
         return failure('operation_unverifiable');
       const observed = observe(source),
         entry = observed.state.entries.find((entry) => entry.server.id === request.serverId);
+      if (
+        kind === 'approval' &&
+        entry?.server.reason === 'mcp_registry_package_config_required' &&
+        mcpCanonical(observed.capture.readSet) === mcpCanonical(request.expectedReadSet)
+      )
+        return failure('mcp_registry_package_config_required');
       if (
         !entry?.binding ||
         !entry.transport ||
@@ -3215,6 +3631,9 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
     select,
     unboundSelection,
     describe,
+    manageRegistryMcpCredential,
+    manageRegistryPackageConfiguration,
+    manageRegistryPython,
     /** Local workspace projection; no Jobs, transport calls, journal writes or browser login. */
     async readyPluginMcp(storeId: string, workspace: WorkspaceRecord, signal: AbortSignal) {
       const source = workspaceScope(runtime(), workspace, storeId, 'plugin-readiness');
@@ -3222,20 +3641,26 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       const selected = new Set(
         select(capture, selection(source.sourceScope, source.root)).snapshot.selection.serverIds,
       );
-      const ready: string[] = [];
+      const ready: { id: string; assertCurrent?: () => void }[] = [];
       for (const entry of state.entries) {
         signal.throwIfAborted();
         if (!entry.managedPlugin || !selected.has(entry.server.id)) continue;
-        const check = connectionCheck(source, entry);
-        const observed = check?.read();
-        if (!observed || observed === 'blocked') continue;
         try {
+          const registry = registryCredential(source, entry);
+          const credential =
+            registry &&
+            (await registryCredentials.readRevision(registry.identity, registry.target));
+          if (registry && !credential) continue;
+          const check = connectionCheck(source, entry, credential?.revision);
+          const observed = check?.read();
+          if (!observed || observed === 'blocked') continue;
           await acceptedMetadata(source, state, entry);
-          if (observed === 'authenticated') {
+          if (observed === 'authenticated' && !registry) {
             if (!(await oauthTarget(source, entry, capture.readSet).credentialUsable(signal)))
               continue;
           }
-          if (check?.read() === observed) ready.push(entry.server.id);
+          if (check?.read() === observed)
+            ready.push({ id: entry.server.id, assertCurrent: credential?.assertStoredCurrent });
         } catch {
           // One stale/unavailable source never blocks other candidates.
         }
@@ -3248,7 +3673,14 @@ export function createMcpSourceConfiguration(options: McpSourceConfigurationOpti
       const enabled = select(current, selection(latest.sourceScope, latest.root)).snapshot.selection
         .serverIds;
       if (mcpCanonical(current.readSet) !== mcpCanonical(capture.readSet)) return [];
-      return ready.filter((id) => enabled.includes(id));
+      return ready.flatMap(({ id, assertCurrent }) => {
+        try {
+          assertCurrent?.();
+          return enabled.includes(id) ? [id] : [];
+        } catch {
+          return [];
+        }
+      });
     },
     registry(sourceScope: {
       storeId: string;

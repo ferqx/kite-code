@@ -37,6 +37,73 @@ const state = {
   appearance: 'system',
   theme: 'light',
 } as const satisfies NativeSettingsState;
+
+test('the settings overlay admits only scoped plugin state and rollback requests', () => {
+  const scope = {
+    generation: 12,
+    expectedStoreId: 'store',
+    workspaceId: 'workspace',
+    pluginId: 'plugin',
+  };
+  const toggle = { ...scope, method: 'settings.plugins.setEnabled', enabled: false };
+  const rollback = { ...scope, method: 'settings.plugins.rollback', revision: 'a'.repeat(40) };
+  expect(isNativeSettingsRequest(toggle)).toBe(true);
+  expect(isNativeSettingsRequest(rollback)).toBe(true);
+  expect(isNativeSettingsRequest({ ...toggle, enabled: 'false' })).toBe(false);
+  expect(isNativeSettingsRequest({ ...rollback, revision: 'main' })).toBe(false);
+  expect(isNativeSettingsRequest({ ...rollback, path: 'plugins/docs' })).toBe(false);
+  expect(
+    isNativeSettingsRequest({
+      method: 'settings.plugins.marketplace.list',
+      generation: 12,
+      expectedStoreId: 'store',
+    }),
+  ).toBe(false);
+});
+
+test('Python preparation accepts only a scoped confirmation or cancellation and verified display facts', () => {
+  const prepare = {
+    method: 'settings.plugins.mcp.python',
+    generation: 12,
+    expectedStoreId: 'store',
+    workspaceId: 'workspace',
+    sessionId: 'session',
+    pluginId: 'plugin',
+    serverId: 'registry-server',
+    observationId: 140,
+    operation: 'prepare',
+  };
+  expect(isNativeSettingsRequest(prepare)).toBe(true);
+  expect(isNativeSettingsRequest({ ...prepare, attemptId: 'attempt' })).toBe(false);
+  expect(isNativeSettingsRequest({ ...prepare, origin: 'https://example.com' })).toBe(false);
+  expect(isNativeSettingsRequest({ ...prepare, observationId: 0 })).toBe(false);
+  expect(isNativeSettingsRequest({ ...prepare, operation: 'cancel' })).toBe(false);
+  expect(isNativeSettingsRequest({ ...prepare, operation: 'cancel', attemptId: 'attempt' })).toBe(
+    true,
+  );
+  const release = { version: '3.14.7', origin: 'https://www.python.org', sha256: 'a'.repeat(64) };
+  const python = { status: 'preparing', attemptId: 'attempt', release };
+  const result = (facts: unknown) => ({
+    ok: true,
+    value: { kind: 'settings.plugins.mcp.python', serverId: 'registry-server', python: facts },
+  });
+  expect(isNativeSettingsReply(result(python))).toBe(true);
+  expect(isNativeSettingsReply(result({ ...python, attemptId: undefined }))).toBe(false);
+  expect(
+    isNativeSettingsReply(result({ ...python, release: { ...release, path: 'unexpected' } })),
+  ).toBe(false);
+  expect(
+    isNativeSettingsReply(
+      result({ ...python, release: { ...release, origin: 'https://user@example.com' } }),
+    ),
+  ).toBe(false);
+  expect(
+    isNativeSettingsReply(
+      result({ status: 'unavailable', error: 'mcp_registry_python_unavailable' }),
+    ),
+  ).toBe(true);
+});
+
 class Contents extends EventEmitter {
   readonly mainFrame: { url: string };
   readonly messages: { channel: string; value: unknown }[] = [];
@@ -268,6 +335,63 @@ test('settings reserve full-window native hit testing without moving browser doc
     expect(f.root.webContents.sent(nativeSettingsActiveChannel)).toEqual([true, false]);
     f.open(state, false);
     expect(f.host.active()).toBeFalse();
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test('the settings host returns only to the exact current plugin session', () => {
+  const f = fixture();
+  const scope = {
+    generation: 12,
+    expectedStoreId: 'store',
+    workspaceId: 'w',
+    sessionId: 'session',
+  };
+  const intent = { type: 'return-to-plugin-session', scope };
+  try {
+    f.open({ ...state, workspaceId: 'w', pluginMcpSessionId: 'session' });
+    f.ready();
+    f.intent({ ...intent, scope: { ...scope, generation: 11 } });
+    f.intent({ ...intent, scope: { ...scope, expectedStoreId: 'old' } });
+    f.intent({ ...intent, scope: { ...scope, workspaceId: 'other' } });
+    f.intent({ ...intent, scope: { ...scope, sessionId: 'other' } });
+    expect(f.actions()).toEqual([]);
+    f.intent(intent);
+    expect(f.actions()).toEqual([{ ...intent, instanceId: 'first' }]);
+    f.open(
+      {
+        ...state,
+        workspaceId: 'w',
+        selection: { ...state.selection, session: { id: 'second' } },
+        pluginMcpSessionId: 'second',
+        webSearchSessionId: 'second',
+      },
+      false,
+    );
+    f.intent(intent);
+    expect(f.actions()).toHaveLength(1);
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test('browsing the plugin catalogue releases the settings surface before navigating', () => {
+  const f = fixture();
+  try {
+    f.open();
+    f.ready();
+    f.intent({ type: 'browse-plugins' });
+    expect(f.host.active()).toBe(false);
+    expect(f.layer.visible).toBe(false);
+    const action = { instanceId: 'first', type: 'browse-plugins' };
+    expect(f.root.webContents.messages.slice(-2)).toEqual([
+      { channel: nativeSettingsActiveChannel, value: false },
+      { channel: nativeSettingsActionChannel, value: action },
+    ]);
+    f.close();
+    f.intent({ type: 'browse-plugins' });
+    expect(f.actions()).toEqual([action]);
   } finally {
     f.host.dispose();
   }

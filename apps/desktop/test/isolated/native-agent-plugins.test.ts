@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { createAgentPluginStore } from '@kite-ai/service/agent-plugins';
 import {
@@ -9,91 +10,392 @@ import {
   NativeAgentPlugins,
 } from '../../electron/native-agent-plugins';
 import { decodeNativeRequest } from '../../electron/native-ipc';
+import { createNativeMarketplace } from '../../electron/native-marketplace';
 import { createSkillMarketplace } from '../../electron/skill-marketplace';
 import type { NativeMcpFacts, NativeMcpSubmission } from '../../src/mcp-bridge';
-import { agentPluginPresets } from '../../src/native-agent-plugin-presets';
 import { isNativeSettingsReply, isNativeSettingsRequest } from '../../src/native-settings-bridge';
 
 const identity = { generation: 1, expectedStoreId: 'store', workspaceId: 'workspace' };
 
-test('one click installs the exact built-in version and retires staged bytes on every outcome', async () => {
-  const preset = agentPluginPresets[0]!;
-  const description = {
-    manifest: { name: 'owned' },
-    mcp: [],
-    diagnostics: [],
-    skills: [{ name: 'skill', description: 'Owned', path: 'skills/skill/SKILL.md' }],
-  };
-  let current = true;
-  let revision = 'a'.repeat(40);
-  let acquired = 0;
-  let disposed = 0;
-  let included = false;
+test('a Marketplace Registry option only installs from its exact confirmed preview and survives source deletion', async () => {
+  const profilePath = await realpath(await mkdtemp(join(tmpdir(), 'kite-native-marketplace-')));
+  const name = 'io.github.example/fixture';
+  const registry = 'https://registry.example.com';
+  const requests: string[] = [];
+  let activeInService = false;
+  let servicePublications = 0;
+  let desktopActivityReads = 0;
+  let selection = 1;
+  let retireSelectionDuringStage = false;
+  const ports = createNativeMarketplace({
+    profilePath,
+    workerPath: fileURLToPath(new URL('../../electron/agent-plugin-worker.ts', import.meta.url)),
+    async publishMarketplace(publication) {
+      servicePublications++;
+      if (activeInService && publication.kind !== 'disable' && publication.kind !== 'component')
+        throw Error('plugin_update_active_work');
+      const store = createAgentPluginStore(profilePath);
+      if (
+        publication.kind === 'remove' ||
+        publication.kind === 'disable' ||
+        publication.kind === 'component'
+      )
+        store.prepareMarketplaceWithdrawal(publication)();
+      else store.prepareMarketplacePublication(publication)();
+    },
+    async fetch(url) {
+      requests.push(url);
+      const target = new URL(url);
+      expect(target.origin).toBe(registry);
+      const server = {
+        name,
+        version: target.pathname.endsWith('/latest') ? '2.0.0' : '1.0.0',
+        remotes: [{ type: 'streamable-http', url: 'https://mcp.example.com/service' }],
+      };
+      return Response.json(
+        target.pathname === '/v0.1/servers' ? { servers: [{ server }] } : { server },
+      );
+    },
+  });
   const owner = new NativeAgentPlugins(
     {
-      async acquire(repo, ref) {
-        acquired++;
-        expect([repo, ref]).toEqual([preset.repository, preset.revision]);
-        return {
-          source: preset.repository,
-          revision,
-          files: new Map(),
-          dispose: () => {
-            disposed++;
-            if (disposed === 3) throw Object.assign(Error('checkout busy'), { code: 'EPERM' });
-          },
-        };
-      },
-      inspect: () => description,
+      ...ports,
       store: {
-        list: () =>
-          included
-            ? [
-                {
-                  ...description,
-                  id: 'owned-id',
-                  source: preset.repository,
-                  revision,
-                  enabled: true,
-                },
-              ]
-            : [],
-        install: (source, workspaceId) => {
-          expect([source.revision, workspaceId]).toEqual([preset.revision, 'workspace']);
-          included = true;
+        ...ports.store,
+        update(packed, id, revision, workspaceId, reportFiles, beforeCommit) {
+          return ports.store.update!(packed, id, revision, workspaceId, reportFiles, async () => {
+            if (retireSelectionDuringStage) selection++;
+            await beforeCommit?.();
+          });
         },
-        remove: () => {},
       },
     },
-    () =>
-      current
-        ? { generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 1 }
-        : undefined,
+    () => ({ generation: 1, storeId: 'store', workspaceId: 'workspace', selection }),
+    async () => {
+      desktopActivityReads++;
+      return true;
+    },
   );
-  const request = {
-    ...identity,
-    method: 'settings.plugins.installPreset',
-    presetId: preset.id,
-  } as const;
-  expect(decodeNativeRequest(request)).toEqual(request);
-  expect(() => decodeNativeRequest({ ...request, revision })).toThrow();
-  await expect(owner.invoke({ ...request, presetId: 'unknown' })).rejects.toThrow(
-    'plugin_preset_unavailable',
-  );
-  expect(acquired).toBe(0);
-  await expect(owner.invoke(request)).rejects.toThrow('plugin_inspection_changed');
-  expect(disposed).toBe(1);
-  revision = preset.revision;
-  const pending = owner.invoke(request);
-  current = false;
-  await expect(pending).rejects.toThrow('plugin_workspace_scope_changed');
-  expect(disposed).toBe(2);
-  expect(included).toBe(false);
-  current = true;
-  const installed = await owner.invoke(request);
-  expect(installed).toMatchObject({ kind: 'settings.plugins.list', plugins: [{ revision }] });
-  expect(await owner.invoke(request)).toEqual(installed);
-  expect([acquired, disposed]).toEqual([3, 3]);
+  try {
+    const result = await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.marketplace.add',
+      repository: registry,
+      registry: true,
+    });
+    if (result?.kind !== 'settings.plugins.marketplace') throw Error('missing source');
+    const entry = result.entries.find((row) => row.name === 'fixture')!;
+    expect(requests).toHaveLength(1);
+    const store = createAgentPluginStore(profilePath);
+    expect(store.list()).toEqual([]);
+    const inspect = {
+      ...identity,
+      method: 'settings.plugins.marketplace.inspect',
+      entryId: entry.id,
+    } as const;
+    expect(() => decodeNativeRequest({ ...inspect, command: 'unapproved' })).toThrow();
+    const preview = await owner.invoke(inspect);
+    if (preview?.kind !== 'settings.plugins.inspection') throw Error('missing options');
+    const submit = { ...identity, method: 'settings.plugins.install' } as const;
+    await expect(
+      owner.invoke({ ...submit, inspectionId: preview.inspection.inspectionId }),
+    ).rejects.toThrow('plugin_inspection_expired');
+    const select = { ...inspect, optionId: preview.inspection.marketplaceOptions![0]!.id };
+    const initial = await owner.invoke(select);
+    if (initial?.kind !== 'settings.plugins.inspection') throw Error('missing preview');
+    selection++;
+    await expect(
+      owner.invoke({ ...submit, inspectionId: initial.inspection.inspectionId }),
+    ).rejects.toThrow('plugin_inspection_expired');
+    const selected = await owner.invoke(select);
+    if (selected?.kind !== 'settings.plugins.inspection') throw Error('missing selected preview');
+    const published = await owner.invoke({
+      ...submit,
+      inspectionId: selected.inspection.inspectionId,
+    });
+    if (published?.kind !== 'settings.plugins.list') throw Error('missing publication');
+    const plugin = published.plugins[0]!;
+    expect(plugin).toMatchObject({
+      marketplaceEntryId: entry.id,
+      revision: selected.inspection.revision,
+      enabled: true,
+    });
+    expect(plugin.mcp[0]?.endpoint).toBe('https://mcp.example.com');
+    const update = await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.checkUpdate',
+      pluginId: plugin.pluginId,
+    });
+    if (update?.kind !== 'settings.plugins.inspection') throw Error('missing update preview');
+    expect(update.inspection.manifest.version).toBe('2.0.0');
+    activeInService = true;
+    await expect(
+      owner.invoke({
+        ...identity,
+        method: 'settings.plugins.update',
+        inspectionId: update.inspection.inspectionId,
+      }),
+    ).rejects.toThrow('plugin_update_active_work');
+    expect(store.list()[0]?.revision).toBe(plugin.revision);
+    expect(servicePublications).toBe(1);
+    expect(desktopActivityReads).toBe(0);
+    activeInService = false;
+    const staleUpdate = await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.checkUpdate',
+      pluginId: plugin.pluginId,
+    });
+    if (staleUpdate?.kind !== 'settings.plugins.inspection') throw Error('missing update preview');
+    retireSelectionDuringStage = true;
+    await expect(
+      owner.invoke({
+        ...identity,
+        method: 'settings.plugins.update',
+        inspectionId: staleUpdate.inspection.inspectionId,
+      }),
+    ).rejects.toThrow('plugin_workspace_scope_changed');
+    expect(store.list()[0]?.revision).toBe(plugin.revision);
+    expect(servicePublications).toBe(1);
+    retireSelectionDuringStage = false;
+    const allowedUpdate = await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.checkUpdate',
+      pluginId: plugin.pluginId,
+    });
+    if (allowedUpdate?.kind !== 'settings.plugins.inspection')
+      throw Error('missing update preview');
+    const updated = await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.update',
+      inspectionId: allowedUpdate.inspection.inspectionId,
+    });
+    if (updated?.kind !== 'settings.plugins.list') throw Error('missing updated plugin');
+    expect(updated.plugins[0]?.rollbackAvailable).toBe(true);
+    expect(servicePublications).toBe(2);
+    expect(desktopActivityReads).toBe(0);
+    await owner.invoke({
+      ...identity,
+      method: 'settings.plugins.marketplace.remove',
+      sourceId: entry.sourceId,
+    });
+    expect(store.list()).toHaveLength(1);
+    const rollback = {
+      ...identity,
+      method: 'settings.plugins.rollback',
+      pluginId: plugin.pluginId,
+      revision: updated.plugins[0]!.revision,
+      targetRevision: plugin.revision,
+    } as const;
+    await expect(owner.invoke({ ...rollback, targetRevision: undefined })).rejects.toThrow(
+      'plugin_update_changed',
+    );
+    await expect(owner.invoke({ ...rollback, targetRevision: 'c'.repeat(40) })).rejects.toThrow(
+      'plugin_update_changed',
+    );
+    expect(servicePublications).toBe(2);
+    activeInService = true;
+    await expect(owner.invoke(rollback)).rejects.toThrow('plugin_update_active_work');
+    expect(store.list()[0]?.revision).toBe(updated.plugins[0]?.revision);
+    expect(servicePublications).toBe(3);
+    activeInService = false;
+    const restored = await owner.invoke(rollback);
+    if (restored?.kind !== 'settings.plugins.list') throw Error('missing restored plugin');
+    expect(restored.plugins[0]?.revision).toBe(plugin.revision);
+    expect(servicePublications).toBe(4);
+    expect(desktopActivityReads).toBe(0);
+    const disable = {
+      ...identity,
+      method: 'settings.plugins.setEnabled',
+      pluginId: plugin.pluginId,
+      enabled: false,
+    } as const;
+    const remove = {
+      ...identity,
+      method: 'settings.plugins.remove',
+      pluginId: plugin.pluginId,
+      keepData: false,
+    } as const;
+    activeInService = true;
+    await owner.invoke(disable);
+    await expect(owner.invoke(remove)).rejects.toThrow('plugin_update_active_work');
+    expect(store.list()[0]?.enabled).toBe(false);
+    expect(store.mcpSources('workspace')).toEqual([]);
+    const callsAfterDisable = servicePublications;
+    await owner.invoke(disable);
+    expect(servicePublications).toBe(callsAfterDisable);
+    activeInService = false;
+    const pluginState = join(profilePath, 'agent-plugins', '.kite-plugin-state', plugin.pluginId);
+    await mkdir(pluginState, { recursive: true });
+    await writeFile(join(pluginState, 'data'), 'blocked cleanup fixture');
+    await owner.invoke(remove).then(
+      () => {
+        throw Error('expected the removal worker to report incomplete cleanup');
+      },
+      (error: Error) => {
+        expect(error.message).toBe('plugin_removed_data_pending');
+        expect('code' in error).toBe(false);
+      },
+    );
+    expect(store.list()).toEqual([]);
+    expect(servicePublications).toBe(callsAfterDisable + 1);
+    expect(await readFile(join(pluginState, 'data'), 'utf8')).toBe('blocked cleanup fixture');
+  } finally {
+    await owner.close();
+    await rm(profilePath, { recursive: true, force: true });
+  }
+});
+
+for (const kind of ['streamable-http', 'npm', 'pypi'] as const) {
+  test(`Registry ${kind} updates retain the exact installed distribution target`, async () => {
+    const profilePath = await realpath(await mkdtemp(join(tmpdir(), 'kite-native-marketplace-')));
+    const name = 'io.github.example/fixed-target';
+    const original =
+      kind === 'streamable-http'
+        ? 'https://mcp.example.com/first-service'
+        : kind === 'npm'
+          ? '@fixture/first-service'
+          : 'first-service';
+    const different = original.replace('first-service', 'second-service');
+    const distribution = (target: string, variant: '1.0.0' | '2.0.0' | '2.0.1') =>
+      kind === 'streamable-http'
+        ? {
+            type: kind,
+            url: target,
+            ...(variant === '2.0.1'
+              ? { headers: [{ name: 'x-api-key', isRequired: true, isSecret: true }] }
+              : {}),
+          }
+        : {
+            identifier: target,
+            version: variant,
+            registryType: kind,
+            transport: { type: 'stdio' },
+          };
+    const alternative = distribution(different, '2.0.0');
+    const matching = distribution(original, '2.0.0');
+    let latest = [alternative];
+    const store = createAgentPluginStore(profilePath);
+    let publications = 0;
+    const ports = createNativeMarketplace({
+      profilePath,
+      workerPath: fileURLToPath(new URL('../../electron/agent-plugin-worker.ts', import.meta.url)),
+      async publishMarketplace(publication) {
+        if (publication.kind !== 'update') throw Error('unexpected publication');
+        publications++;
+        store.prepareMarketplacePublication(publication)();
+      },
+      async fetch(url) {
+        const target = new URL(url);
+        expect(target.origin).toBe('https://registry.example.com');
+        const update = target.pathname.endsWith('/latest');
+        const choices = update ? latest : [distribution(original, '1.0.0')];
+        const server = {
+          name,
+          version: update ? '2.0.0' : '1.0.0',
+          [kind === 'streamable-http' ? 'remotes' : 'packages']: choices,
+        };
+        return Response.json(
+          target.pathname === '/v0.1/servers' ? { servers: [{ server }] } : { server },
+        );
+      },
+    });
+    const owner = new NativeAgentPlugins(ports, () => ({
+      generation: 1,
+      storeId: 'store',
+      workspaceId: 'workspace',
+      selection: 1,
+    }));
+    try {
+      const market = await owner.invoke({
+        ...identity,
+        method: 'settings.plugins.marketplace.add',
+        repository: 'https://registry.example.com',
+        registry: true,
+      });
+      if (market?.kind !== 'settings.plugins.marketplace') throw Error('missing source');
+      const entryId = market.entries.find((entry) => entry.name === 'fixed-target')!.id;
+      const inspect = {
+        ...identity,
+        method: 'settings.plugins.marketplace.inspect',
+        entryId,
+      } as const;
+      const preview = await owner.invoke(inspect);
+      if (preview?.kind !== 'settings.plugins.inspection') throw Error('missing preview');
+      const selected = await owner.invoke({
+        ...inspect,
+        optionId: preview.inspection.marketplaceOptions![0]!.id,
+      });
+      if (selected?.kind !== 'settings.plugins.inspection') throw Error('missing selection');
+      const initial = await owner.invoke({
+        ...identity,
+        method: 'settings.plugins.install',
+        inspectionId: selected.inspection.inspectionId,
+      });
+      if (initial?.kind !== 'settings.plugins.list') throw Error('missing installation');
+      const plugin = initial.plugins[0]!;
+      const check = {
+        ...identity,
+        method: 'settings.plugins.checkUpdate',
+        pluginId: plugin.pluginId,
+      } as const;
+
+      const missing = await owner.invoke(check).then(
+        () => undefined,
+        (error: Error) => error.message,
+      );
+      expect(missing).toBe('marketplace_option_unavailable');
+      latest = [matching, distribution(original, '2.0.1')];
+      const ambiguous = await owner.invoke(check).then(
+        () => undefined,
+        (error: Error) => error.message,
+      );
+      expect(ambiguous).toBe('marketplace_option_unavailable');
+      expect(store.list()[0]?.revision).toBe(plugin.revision);
+      expect(publications).toBe(0);
+
+      latest = [alternative, matching];
+      const update = await owner.invoke(check);
+      if (update?.kind !== 'settings.plugins.inspection') throw Error('missing update preview');
+      expect(update.inspection.manifest.version).toBe('2.0.0');
+      expect(update.inspection.marketplaceOptionId).toBe(
+        update.inspection.marketplaceOptions![1]!.id,
+      );
+      expect(JSON.stringify(update)).not.toContain(original);
+      expect(JSON.stringify(update)).not.toContain(different);
+      expect(store.list()[0]?.revision).toBe(plugin.revision);
+      const result = await owner.invoke({
+        ...identity,
+        method: 'settings.plugins.update',
+        inspectionId: update.inspection.inspectionId,
+      });
+      if (result?.kind !== 'settings.plugins.list') throw Error('missing publication');
+      expect(result.plugins[0]).toMatchObject({
+        pluginId: plugin.pluginId,
+        revision: update.inspection.revision,
+        rollbackRevision: plugin.revision,
+      });
+      const installedTarget = store.list()[0]!.mcp[0]!;
+      if (kind === 'streamable-http') expect(installedTarget.endpoint).toBe(original);
+      else
+        expect(installedTarget.stdio?.args).toContain(
+          kind === 'npm' ? `${original}@2.0.0` : `${original}==2.0.0`,
+        );
+      expect(publications).toBe(1);
+    } finally {
+      await owner.close();
+      await rm(profilePath, { recursive: true, force: true });
+    }
+  });
+}
+
+test('the removed preset install command is rejected', () => {
+  expect(() =>
+    decodeNativeRequest({
+      ...identity,
+      method: 'settings.plugins.installPreset',
+      presetId: 'removed',
+    }),
+  ).toThrow();
 });
 
 test('validated settings requests carry intent but never package bytes or MCP configuration', () => {
@@ -112,8 +414,40 @@ test('validated settings requests carry intent but never package bytes or MCP co
   ).toThrow('invalid_native_request');
 });
 
+test('the private package config bridge carries only scoped argument edits and exact readbacks', () => {
+  const edit = {
+    ...identity,
+    sessionId: 'session',
+    pluginId: 'local-plugin',
+    serverId: 'local-server',
+    method: 'settings.plugins.mcp.packageConfiguration',
+    observationId: 1,
+    operation: 'save',
+    values: { 'argument-0': 'compact' },
+  } as const;
+  expect(isNativeSettingsRequest(edit)).toBe(true);
+  expect(decodeNativeRequest(edit)).toEqual(edit);
+  expect(isNativeSettingsRequest({ ...edit, operation: 'clear' })).toBe(false);
+  expect(isNativeSettingsRequest({ ...edit, values: { executable: 'unexpected' } })).toBe(false);
+  expect(isNativeSettingsRequest({ ...edit, values: { 'argument-0': 'x'.repeat(2049) } })).toBe(
+    false,
+  );
+  const reply = { ok: true, value: { kind: edit.method, configured: true } };
+  expect(isNativeSettingsReply(reply)).toBe(true);
+  expect(isNativeSettingsReply({ ok: true, value: { ...reply.value, values: edit.values } })).toBe(
+    false,
+  );
+  expect(
+    isNativeSettingsReply({
+      ok: true,
+      value: { kind: 'settings.plugins.mcp.credential', credentialPresent: true },
+    }),
+  ).toBe(true);
+});
+
 test('closing waits for an already dispatched installation and its cleanup', async () => {
-  const { id: presetId, repository, revision } = agentPluginPresets[0]!;
+  const repository = 'example/package';
+  const revision = 'a'.repeat(40);
   const writing = Promise.withResolvers<void>();
   const publish = Promise.withResolvers<void>();
   const disposal = Promise.withResolvers<void>();
@@ -147,7 +481,17 @@ test('closing waits for an already dispatched installation and its cleanup', asy
     },
     () => ({ generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 1 }),
   );
-  const install = { ...identity, method: 'settings.plugins.installPreset', presetId } as const;
+  const preview = await owner.invoke({
+    ...identity,
+    method: 'settings.plugins.inspect',
+    repository,
+  });
+  if (preview?.kind !== 'settings.plugins.inspection') throw Error('missing preview');
+  const install = {
+    ...identity,
+    method: 'settings.plugins.install',
+    inspectionId: preview.inspection.inspectionId,
+  } as const;
   const pending = owner.invoke(install);
   await writing.promise;
   await expect(owner.invoke(install)).rejects.toThrow('plugin_install_pending');
@@ -630,7 +974,36 @@ test('Main checks the recorded ref and only updates the originally inspected mar
   const oldRevision = 'a'.repeat(40);
   const nextRevision = 'b'.repeat(40);
   const files = new Map([['plugin.json', new Uint8Array([1])]]);
-  const description = { manifest: { name: 'market' }, skills: [], mcp: [], diagnostics: [] };
+  const switched = {
+    name: 'switching-service',
+    transport: 'streamable-http',
+    endpoint: 'https://mcp.example.com/switching',
+  } as const;
+  const moved = {
+    name: 'moving-service',
+    transport: 'streamable-http',
+    endpoint: 'https://mcp.example.com/previous-entrypoint',
+  } as const;
+  const unchanged = { ...switched, name: 'same-service' };
+  const description = {
+    manifest: { name: 'market' },
+    skills: [],
+    diagnostics: [],
+    mcp: [
+      unchanged,
+      {
+        name: switched.name,
+        transport: 'stdio' as const,
+        stdio: { command: 'node', args: ['private-launcher.js'] },
+      },
+      {
+        ...moved,
+        endpoint: 'https://mcp.example.com/new-entrypoint',
+        registryCredential: 'api-key' as const,
+      },
+      { ...switched, name: 'added-service' },
+    ],
+  };
   const installed = {
     id: 'market-a',
     source: 'owner/market',
@@ -638,9 +1011,11 @@ test('Main checks the recorded ref and only updates the originally inspected mar
     ref: 'release/next',
     enabled: true,
     ...description,
+    mcp: [unchanged, switched, moved, { ...switched, name: 'removed-service' }],
   };
   const requests: unknown[] = [];
   const changes: unknown[] = [];
+  let desktopActive = true;
   const owner = new NativeAgentPlugins(
     {
       async acquire(repository, ref) {
@@ -653,7 +1028,8 @@ test('Main checks the recorded ref and only updates the originally inspected mar
         install: () => {
           throw Error('not an install');
         },
-        update(input, pluginId, previousRevision, workspaceId) {
+        async update(input, pluginId, previousRevision, workspaceId, _reportFiles, beforeCommit) {
+          await beforeCommit?.();
           changes.push([pluginId, previousRevision, workspaceId, input.ref]);
           expect(input.files).toBe(files);
           installed.revision = input.revision;
@@ -662,26 +1038,60 @@ test('Main checks the recorded ref and only updates the originally inspected mar
       },
     },
     () => ({ generation: 1, storeId: 'store', workspaceId: 'workspace', selection: 3 }),
+    async () => desktopActive,
   );
-  const checked = await owner.invoke({
+  const check = {
     ...identity,
     method: 'settings.plugins.checkUpdate',
     pluginId: 'market-a',
-  });
+  } as const;
+  const checked = await owner.invoke(check);
   if (checked?.kind !== 'settings.plugins.inspection') throw Error('expected_inspection');
   expect(requests).toEqual([['owner/market', 'release/next']]);
+  expect(checked.inspection.mcpChanges).toEqual([
+    { name: switched.name, before: 'streamable-http', after: 'stdio' },
+    {
+      name: moved.name,
+      before: 'streamable-http',
+      after: 'streamable-http',
+      credentialRequirementChanged: true,
+    },
+    { name: 'added-service', before: undefined, after: 'streamable-http' },
+    { name: 'removed-service', before: 'streamable-http' },
+  ]);
+  const preview = JSON.stringify(checked.inspection);
+  expect(preview).not.toContain('new-entrypoint');
+  expect(preview).not.toContain('previous-entrypoint');
+  expect(preview).not.toContain('private-launcher.js');
   expect(changes).toBeEmpty();
   expect(installed.revision).toBe(oldRevision);
   const confirm = { ...identity, inspectionId: checked.inspection.inspectionId };
   await expect(owner.invoke({ ...confirm, method: 'settings.plugins.install' })).rejects.toThrow(
     'plugin_inspection_expired',
   );
-  expect(await owner.invoke({ ...confirm, method: 'settings.plugins.update' })).toMatchObject({
+  await expect(owner.invoke({ ...confirm, method: 'settings.plugins.update' })).rejects.toThrow(
+    'plugin_update_active_work',
+  );
+  expect(installed.revision).toBe(oldRevision);
+  expect(changes).toBeEmpty();
+  desktopActive = false;
+  const next = await owner.invoke(check);
+  if (next?.kind !== 'settings.plugins.inspection') throw Error('expected_inspection');
+  expect(
+    await owner.invoke({
+      ...confirm,
+      method: 'settings.plugins.update',
+      inspectionId: next.inspection.inspectionId,
+    }),
+  ).toMatchObject({
     kind: 'settings.plugins.list',
     plugins: [{ pluginId: 'market-a', revision: nextRevision, enabled: true }],
   });
   expect(changes).toEqual([['market-a', oldRevision, 'workspace', 'release/next']]);
-  expect(requests).toHaveLength(1);
+  expect(requests).toEqual([
+    ['owner/market', 'release/next'],
+    ['owner/market', 'release/next'],
+  ]);
   await expect(owner.invoke({ ...confirm, method: 'settings.plugins.update' })).rejects.toThrow(
     'plugin_inspection_expired',
   );

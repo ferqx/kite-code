@@ -1,22 +1,19 @@
 import type { UserSkillCataloguePage } from '@kite-ai/client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   NativeUserMcpFacts,
   NativeUserMcpOperation,
   NativeUserMcpSubmission,
 } from './mcp-bridge';
-import { agentPluginPreset, agentPluginPresets } from './native-agent-plugin-presets';
 import type { NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketCatalog } from './native-market-catalog';
 import { mcpCatalogueSetup } from './native-mcp-catalogue-setup';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
+import { useMarketCatalogue } from './native-plugin-catalogue';
 import {
-  checkPluginRegistration,
-  pluginError,
-  type RegistrationOutcome,
-  useMarketCatalogue,
-  usePluginProgress,
-} from './native-plugin-catalogue';
+  type NativeMarketplaceBrowseState,
+  NativePluginMarketplace,
+} from './native-plugin-marketplace';
 import {
   type DescriptionLanguage,
   NativePluginStorefront,
@@ -30,10 +27,8 @@ import {
   matchingMcp,
   mcpLoginRequired,
   mcpOperationFailure,
-  pluginMcpLoginPrompts,
   waitForMcp,
 } from './native-storefront-mcp';
-import type { NativeInstalledPlugin } from './plugin-bridge';
 import {
   installedSkillIdPrefix,
   isSkillMarketplaceUninstallSelection,
@@ -53,6 +48,8 @@ export function NativePluginsPage({
   onOpenSettings,
   onTryExample,
   language,
+  marketplaceBrowse,
+  focusSearchOnBrowse,
 }: {
   bridge: NativeSettingsRequestPort;
   state: PluginPageState;
@@ -60,16 +57,29 @@ export function NativePluginsPage({
   onOpenSettings(destination: PluginStoreDestination, origin: HTMLElement): void;
   onTryExample?(text: string): void;
   language?: DescriptionLanguage;
+  marketplaceBrowse?: RefObject<NativeMarketplaceBrowseState | undefined>;
+  focusSearchOnBrowse?: RefObject<boolean>;
 }) {
   const { generation, storeId, workspaceId, pluginMcpSessionId } = state;
-  const registered = useMarketCatalogue(bridge, generation, storeId, workspaceId, settingsOpen);
-  const installation = usePluginProgress(bridge, generation, storeId, workspaceId);
+  const [legacyMarketplace, setLegacyMarketplace] = useState(false);
+  const registered = useMarketCatalogue(
+    bridge,
+    generation,
+    storeId,
+    workspaceId,
+    settingsOpen || legacyMarketplace,
+  );
+  const localMarketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
+  const noMarketplace = useCallback(() => setLegacyMarketplace(true), []);
   const [facts, setFacts] = useState<NativeUserMcpFacts>();
   const [skills, setSkills] = useState<UserSkillCataloguePage>();
   const [login, setLogin] = useState<{ scope: string; prompts: McpLoginPrompt[] }>();
   const skillsRead = useRef<AbortController>(undefined);
   const identity = useRef(registered.identity);
   identity.current = registered.identity;
+  const profileIdentity = JSON.stringify([generation, storeId]);
+  const activeProfile = useRef(profileIdentity);
+  activeProfile.current = profileIdentity;
   const loginScope = JSON.stringify([registered.identity, pluginMcpSessionId, settingsOpen]);
   const activeScope = useRef(loginScope);
   const mounted = useRef(false);
@@ -82,9 +92,8 @@ export function NativePluginsPage({
   }, []);
   const readMcp = useCallback(
     async (publish = true) => {
-      const original = identity.current;
       const result = await bridge.request({ method: 'settings.userMcp.read', generation });
-      if (identity.current !== original) return;
+      if (!mounted.current || activeProfile.current !== profileIdentity) return;
       const observed =
         result &&
         'kind' in result &&
@@ -97,10 +106,10 @@ export function NativePluginsPage({
       if (publish) setFacts(observed);
       return observed;
     },
-    [bridge, generation, storeId],
+    [bridge, generation, profileIdentity, storeId],
   );
   useEffect(() => {
-    if (!storeId || settingsOpen) return;
+    if (!storeId || settingsOpen || !legacyMarketplace) return;
     let live = true;
     void readMcp().catch(() => {
       if (live) setFacts(undefined);
@@ -108,25 +117,25 @@ export function NativePluginsPage({
     return () => {
       live = false;
     };
-  }, [readMcp, settingsOpen, storeId]);
+  }, [legacyMarketplace, readMcp, settingsOpen, storeId]);
   const refreshSkills = useCallback(async () => {
     if (!storeId) return;
     const scope = { generation, storeId };
-    const original = identity.current;
     skillsRead.current?.abort();
     const request = new AbortController();
     skillsRead.current = request;
     const { signal } = request;
-    const isCurrent = () => !signal.aborted && original === identity.current;
+    const isCurrent = () =>
+      !signal.aborted && mounted.current && activeProfile.current === profileIdentity;
     try {
       const page = await readNativeSkillCatalogue({ bridge, scope, signal, isCurrent });
       if (isCurrent()) setSkills(page);
     } catch {
       if (isCurrent()) setSkills(undefined);
     }
-  }, [bridge, generation, storeId]);
+  }, [bridge, generation, profileIdentity, storeId]);
   useEffect(() => {
-    if (!storeId || settingsOpen) return;
+    if (!storeId || settingsOpen || !legacyMarketplace) return;
     void refreshSkills();
     const unwatch = watchNativeSkillMutations(bridge, { generation, storeId }, () => {
       void refreshSkills();
@@ -135,7 +144,7 @@ export function NativePluginsPage({
       skillsRead.current?.abort();
       unwatch();
     };
-  }, [bridge, generation, refreshSkills, settingsOpen, storeId]);
+  }, [bridge, generation, legacyMarketplace, refreshSkills, settingsOpen, storeId]);
   const isCurrent = () => mounted.current && activeScope.current === loginScope;
   function enqueueLogin(prompts: McpLoginPrompt[]) {
     if (!prompts.length || !isCurrent()) return;
@@ -337,167 +346,88 @@ export function NativePluginsPage({
       notifyNativeSkillMutation(bridge, { generation, storeId });
     }
   }
-  const entries = [
-    ...agentPluginPresets.map(
-      (preset): StorefrontEntry => ({
-        id: `agent-plugin:${preset.id}`,
-        kind: 'plugin',
-        work: preset.category,
-        name: preset.name,
-        description: preset.description,
-        source: { name: preset.repository, url: `https://github.com/${preset.repository}` },
-        setupNote: preset.setup,
-        agentPluginPreset: preset.id,
-      }),
-    ),
-    ...nativeMarketCatalog.flatMap((entry): StorefrontEntry[] => {
-      const action = entry.action;
-      if (entry.kind === 'mcp') {
-        const add = mcpCatalogueSetup(entry);
-        if (!add) return [];
-        const [source, ambiguous] = matchingMcp(facts, add);
-        const resume =
-          source?.transport === 'http' && source.enabled && source.connection.state !== 'ready';
-        return [
-          {
-            ...entry,
-            remove:
-              source && !ambiguous && facts?.canWrite ? () => removeMcp(source.id) : undefined,
-            install:
-              !ambiguous && facts?.canWrite && (!source || resume)
-                ? (origin) => setUpMcp(add, entry.name, origin)
-                : undefined,
-            sourceId: ambiguous ? undefined : source?.id,
-            installLabel: resume
-              ? source.authentication.loginAllowed && source.authentication.status !== 'present'
-                ? '登录 MCP'
-                : '连接 MCP'
-              : undefined,
-          },
-        ];
-      }
-      if (entry.kind === 'plugin') return [entry];
-      if (action?.kind !== 'skill') return [];
-      if (skills?.availability !== 'available') return [entry];
-      const installed = skills.entries.find(
-        ({ id }) => id === installedSkillIdPrefix + action.selection.skillId,
-      );
-      const selection = { skillId: installed?.id, skillVersion: installed?.version };
+  const entries = nativeMarketCatalog.flatMap((entry): StorefrontEntry[] => {
+    const action = entry.action;
+    if (entry.kind === 'mcp') {
+      const add = mcpCatalogueSetup(entry);
+      if (!add) return [];
+      const [source, ambiguous] = matchingMcp(facts, add);
+      const resume =
+        source?.transport === 'http' && source.enabled && source.connection.state !== 'ready';
       return [
         {
           ...entry,
-          remove:
-            installed?.source?.scope === 'user' &&
-            installed.source.origin === '.kite-code' &&
-            isSkillMarketplaceUninstallSelection(selection)
-              ? () => changeSkill({ kind: 'uninstall', selection })
+          remove: source && !ambiguous && facts?.canWrite ? () => removeMcp(source.id) : undefined,
+          install:
+            !ambiguous && facts?.canWrite && (!source || resume)
+              ? (origin) => setUpMcp(add, entry.name, origin)
               : undefined,
-          install: !installed
-            ? () => changeSkill({ kind: 'install', selection: action.selection })
+          sourceId: ambiguous ? undefined : source?.id,
+          installLabel: resume
+            ? source.authentication.loginAllowed && source.authentication.status !== 'present'
+              ? '登录 MCP'
+              : '连接 MCP'
             : undefined,
         },
       ];
-    }),
-  ];
-  const installPreset = async (
-    presetId: string,
-    checkOnly: boolean,
-  ): Promise<RegistrationOutcome> => {
-    const preset = agentPluginPreset(presetId);
-    if (!storeId || !preset) return { state: 'failed', message: '暂时无法安装此插件。' };
-    const scope = { generation, expectedStoreId: storeId, workspaceId };
-    const confirm = async (error?: unknown) => {
-      const result = await checkPluginRegistration(bridge, scope, preset.repository, { error });
-      if (result.state === 'installed') registered.include(result.plugin);
-      return result;
-    };
-    if (checkOnly) return confirm();
-    const progressId = installation.start({ phase: 'fetch' });
-    try {
-      const result = await bridge.request({
-        method: 'settings.plugins.installPreset',
-        ...scope,
-        presetId,
-        progressId,
-      });
-      if (
-        !result ||
-        !('kind' in result) ||
-        result.kind !== 'settings.plugins.list' ||
-        !('plugins' in result)
-      )
-        throw Error('plugin_install_result_unavailable');
-      const plugin = result.plugins.find(
-        ({ source }) => source.toLowerCase() === preset.repository.toLowerCase(),
-      );
-      if (!plugin) throw Error('plugin_install_result_unavailable');
-      registered.replace(result.plugins);
-      return { state: 'installed', plugin };
-    } catch (error) {
-      installation.checking(progressId);
-      return await confirm(error);
-    } finally {
-      installation.finish(progressId);
     }
-  };
-  async function checkPluginLogin(
-    plugin: NativeInstalledPlugin,
-    origin: HTMLElement,
-    onConnectionFailure: (message: string) => void,
-  ) {
-    if (!storeId || !workspaceId || !pluginMcpSessionId || !isCurrent()) return;
-    const prompts = await pluginMcpLoginPrompts(
-      bridge,
-      { generation, expectedStoreId: storeId, workspaceId, sessionId: pluginMcpSessionId },
-      plugin,
-      origin,
-      isCurrent,
-      { onConnectionFailure },
+    if (entry.kind === 'plugin') return [entry];
+    if (action?.kind !== 'skill') return [];
+    if (skills?.availability !== 'available') return [entry];
+    const installed = skills.entries.find(
+      ({ id }) => id === installedSkillIdPrefix + action.selection.skillId,
     );
-    enqueueLogin(prompts);
-  }
-  async function removePlugin(plugin: NativeInstalledPlugin) {
-    if (!storeId) throw Error('暂时无法读取当前插件配置。');
-    try {
-      const result = await bridge.request({
-        method: 'settings.plugins.remove',
-        generation,
-        expectedStoreId: storeId,
-        workspaceId,
-        pluginId: plugin.pluginId,
-      });
-      if (
-        !result ||
-        !('kind' in result) ||
-        result.kind !== 'settings.plugins.list' ||
-        !('plugins' in result) ||
-        result.plugins.some(({ pluginId }) => pluginId === plugin.pluginId)
-      )
-        throw Error('plugin_remove_result_unavailable');
-      registered.replace(result.plugins);
-    } catch (error) {
-      registered.refresh();
-      throw Error(pluginError(error, 'remove'));
-    }
-  }
+    const selection = { skillId: installed?.id, skillVersion: installed?.version };
+    return [
+      {
+        ...entry,
+        remove:
+          installed?.source?.scope === 'user' &&
+          installed.source.origin === '.kite-code' &&
+          isSkillMarketplaceUninstallSelection(selection)
+            ? () => changeSkill({ kind: 'uninstall', selection })
+            : undefined,
+        install: !installed
+          ? () => changeSkill({ kind: 'install', selection: action.selection })
+          : undefined,
+      },
+    ];
+  });
   const prompt = login?.scope === loginScope ? login.prompts[0] : undefined;
+  const storefrontProps = {
+    descriptionLanguage: language,
+    available: !!storeId,
+    onOpenSettings,
+    onTryExample,
+  };
   return (
     <>
-      <NativePluginStorefront
-        entries={entries}
-        registeredPlugins={registered.plugins}
-        registeredError={registered.error}
-        onRetryRegistered={registered.refresh}
-        onInstallPreset={installPreset}
-        onCheckPluginLogin={checkPluginLogin}
-        onRemoveRegistered={removePlugin}
-        installationProgress={installation.progress}
-        catalogueScope={registered.identity}
-        descriptionLanguage={language}
-        available={!!storeId}
-        onOpenSettings={onOpenSettings}
-        onTryExample={onTryExample}
-      />
+      {!storeId || legacyMarketplace ? (
+        <NativePluginStorefront
+          entries={entries}
+          paused={settingsOpen}
+          focusSearchOnBrowse={focusSearchOnBrowse}
+          {...storefrontProps}
+        />
+      ) : (
+        <NativePluginMarketplace
+          key={JSON.stringify([generation, storeId])}
+          bridge={bridge}
+          generation={generation}
+          storeId={storeId}
+          workspaceId={workspaceId}
+          scopeIdentity={registered.identity}
+          paused={settingsOpen}
+          installed={registered.plugins}
+          installedError={registered.error}
+          onRetryInstalled={registered.refresh}
+          onInstalled={registered.include}
+          onOpenSettings={onOpenSettings}
+          browse={marketplaceBrowse ?? localMarketplaceBrowse}
+          focusSearchOnBrowse={focusSearchOnBrowse}
+          onUnavailable={noMarketplace}
+        />
+      )}
       {prompt && (
         <NativeMcpLoginDialog
           key={prompt.id}

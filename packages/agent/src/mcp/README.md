@@ -22,6 +22,10 @@ connect 只接受 `server_id`，宿主稳定意图绑定原连接。后续模型
 
 Worker 是纯 schema 缓存，不持有 Model/process 资源许可。一秒空闲后释放原 Worker；后续新请求可重新核原资产并编译同一 catalogue，不能借编译缓存绕过原连接、generation 或宿主准入。source 和 built 入口均只选择构建后的 `mcp/schema-worker.js` 与 SHA-256 文件，无 TS 运行 fallback；[资产选择器](schema-validation.ts) 导出 worker/checksum 及 owned preload/modules 供宿主保护和制品 inventory。运行期间无效 schema 或缺失／不匹配资产失败关闭，不能回退到 Service 同步校验。
 
+同一目录可包含 Draft 7 与显式声明的 JSON Schema 2020-12。Worker 按每份 schema 的 `$schema` 选择内置 Ajv 实例，省略声明时沿用原 Draft 7。未知方言和编译失败继续拒绝发布目录。Windows 受管 Memory 2.2.2 的 9 个工具输入和输出使用显式 2020-12，实际通过 Worker 编译和目录读回。见[混合方言回归](../../test/isolated/mcp/schema-worker.test.ts)和[市场连接证据](../../../../apps/service/README.md#agent-plugins-受管来源)。
+
+UnifiedExecution 在规划工具调用和提出审批前，通过已注册的准确 Tool 对象使用原目录 Worker 校验参数。实际派发仍在 adapter 内复核原目录与调用参数。外部 schema 的方言和对象归属始终随目录保留。受控回归用 Draft 2020-12 的 `dependentRequired` 约束证明无效输入没有工具审批或网络请求。Windows 实包 Memory 2.2.2 的 `read_graph` 在明确批准前零调用，批准后一次并读回结果。[执行回归](../../test/isolated/mcp/lifecycle.test.ts) · [真实包证据](../../../../apps/service/README.md#agent-plugins-受管来源)
+
 工具执行不重试，不替调用者重新绑定远端连接。取消只让本地请求停止等待；MCP cancellation notification、断连、HTTP 失败和超时都不是远端已停止的证据，可能已派发的无确认结果返回 `outcome_unknown` 与 `remoteStopConfirmed:false`。有效 MCP `isError` 作为远端失败事实保存。输出 schema 由原快照验证；异常输出也不冒充已知零效果。普通宿主权限、输入验证与持久派发仍属于 UnifiedExecution，外部描述不扩权。
 
 同步调用与远端 Task 的 `content` 和存在的 `structuredContent` 一并交给模型，避免结构化错误仅留在 details 或空 text 被误读为空结果。远端 failed／cancelled 的 `statusMessage` 归属明确地保留为远端数据，终态不证明此前作用已回滚；unknown 说明可能已发送、仍运行或已有作用，不得重投。工具搜索遇来源失效或匹配 descriptor 超过原预算时保留可用匹配并返回 `complete:false`，明确不完整而非“无匹配”，不扩大预算或暴露省略的 schema。[失败回归](../../test/isolated/mcp/failure-feedback.test.ts)用真实 SDK 内存 RPC／Runtime／SQLite 核下一 Model 的完整结构化原因及原身份。普通 detached Task 终态在 idle 保 pending、不主动开 Model；下一活动检查点或普通 Run 由原 result Source 送达，测试核 idle 零请求、原 Job 一次及完整原因消费。
@@ -30,7 +34,17 @@ Worker 是纯 schema 缓存，不持有 Model/process 资源许可。一秒空�
 
 [连接生命周期](lifecycle.ts)的 `readyTimeoutMs` 从普通权限获准、原 Job 发布 Entry 后开始，覆盖 transport open 与目录发现，不把人工审批等待误当服务启动失败。原 Job 终态观察沿有界 `operations.wait` 继续等待，拒绝与取消及时结算；父连接取消、宿主关闭或实际启动超时只取消原 operation，取消受理仍不等于停止证明。未确认的 opening 保留 quarantine，迟到 handle 必须收束而不能发布 ready。detached 连接的未打开证明要求 `runId:null`，并继续核原 Store、Session、parent、root work、definition 与完整输入摘要；没有 Entry/port 才能生成 unopened handle，错身份或真实打开后无法证明停止仍保 unknown。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts)在真实 Runtime/SQLite 与本地协议夹具验证延迟批准、拒绝、取消后迟到批准、启动超时迟到 handle、准确 detached 来源与篡改反例，不代替真实模型或 Native stdio 验收。
 
+已核实的受管 Registry npm／PyPI 来源可在可信解析中获得 60 秒启动时限，供获准的连接等待依赖、完成 SDK 初始化和读取目录使用。guardian 准入、启动确认和后续 RPC 各自使用原有限时限。启动时限只在原 Job 进入打开阶段后生效，取消仍收束同一个 operation。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts)覆盖超过普通时限的初始化、批准前零连接，以及后续 Tool 超时保持未知结果。
+
+可信 HTTP port 可在创建传输之前证明 DNS 解析失败或候选地址被拒绝。Core 只在 scoped HTTP `open` 的私有调用边界接受这两类证明，沿原未打开连接的持久终态提供明确失败。普通错误、已取消解析、未确认打开以及迟到句柄仍按各自生命周期处理。[Service 回归](../../../../apps/service/test/isolated/mcp-source-configuration.test.ts)
+
 连接 Job 不占 Shell 的短任务 process slot，避免默认四条空闲长连接耗尽普通执行许可。连接自身的 key、scope、权限、原 Job 监督和真实 stop 证明保持独立；移除共享槽位声明不授予 wire 权限，也不把未知停止当成释放。[资源组合回归](../../test/isolated/resources/serial.test.ts)使用实际 MCP/Shell factory 和资源管理器验证长连接持有期间 Shell 与另一连接可继续申请，而普通 Shell 的并发上限与等待取消仍生效。
+
+Marketplace 切换时，[连接生命周期](lifecycle.ts)可为可信配对宿主同步保留准确的旧连接。它只接受该插件在当前 Store 和工作区内已经就绪、原来源版本匹配、当前没有网络请求且没有其他切换或停止在途的连接。保留使同一连接范围暂停发起新请求或建立连接。发布明确失败时可撤销保留，原连接继续使用。发布成功后，原生命周期在事务外停止准确的旧传输，最多等待两秒取得原清理通知，再读回持久的停止证明。未知停止和缺少证明继续保留原范围；用户显式建立连接时会复核原停止，随后沿当前来源的审批流程。真实 Core 回归覆盖错误版本、另一会话连接仍可用、在途请求、原停止记录延迟与未知停止。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts) · [Store 发布门禁](../storage/README.md#marketplace-发布与任务接纳)
+
+Marketplace 移除先保留目标空闲连接。目标连接在更新注册前按原持久证明停止，随后 Service 再核任务与当前安装。其他服务器的本进程空闲连接可提供各自准确的原 Job 证明。
+
+停用插件或包内单个 MCP 时，按原 Store、安装代次和服务器身份隔离目标连接，包括正在处理请求或正在打开的连接。开关发布后，尚未打开的原接纳失效，已打开的目标由原生命周期停止并核实原 Job 的持久结果。关闭未确认时保留该连接范围的隔离。远端请求和会话按实际结果各自结算。[生命周期回归](../../test/isolated/mcp/lifecycle.test.ts) · [Service 装配](../../../../apps/service/README.md#agent-plugins-受管来源)
 
 已确认ended的连接仅在Core dispose成功、且transition不再引用原holder时回收Entry；精确ticket释放同时断开holder/newEntry回链，并只在live仍指向该原对象时删除。旧dispose不能删除新连接，unknown、未确认停止和publication quarantine仍保原owner/proof。512只约束同时保留的实际热资源，不成为已关闭历史连接总数门槛。[完整生命周期回归](../../test/isolated/mcp/completed-lifetimes.test.ts)分别通过514次真实本机connect/stop和514次reconnect，并核原冷历史proof可读且零新RPC；没有据此取得数周soak或其他平台资格。
 
@@ -165,6 +179,8 @@ Agent manifest 的资产构建脚本[build-assets.ts](build-assets.ts)生成 `di
 ## Windows stdio 所属 Job
 
 用户自定义声明的命名环境传递由 Service 的私人 `environment {names,resolve}` 端口在原连接准入之后装配，await 后重核取消与 freshness；仅允许列出的名字，拒绝额外键、覆盖 literal env、NUL、预算超限及 proxy／loader/runtime 注入。原配置摘要绑定声明，环境实际值只写入所属 guardian 的私有启动帧，不进持久绑定或证据。项目来源不能使用该环境权限，用户级最小系统变量和明确引用范围归[Service owner](../../../../apps/service/README.md#自定义-mcp-表单与启动配置)。没有回退到直接无监督 spawn。
+
+受管 Registry 的必填应用环境使用同一可信晚绑定端口。当前制品内的[固定启动器](registry-local-launcher.ts)只读已声明的值，使用明确且独立的环境安装依赖，在核对固定包入口后将该组值交给最终应用。安装器和应用进程均属于同一个现有 guardian，Service 使用原停止证明回收该连接的安装目录。[Service 负责文档](../../../../apps/service/README.md#agent-plugins-受管来源)
 
 [Windows guardian](windows-stdio-guardian.ts)使用内部[原生 owned-child](../platform/process/windows-owned-child.ts)：无名非继承 Job／KILL_ON_JOB_CLOSE，suspended CreateProcessW 与准确三 stdio HANDLE_LIST，Assign 原 process HANDLE 后才 Resume。超出 CreateProcessW 工作目录长度的路径使用系统提供的短路径，并在启动前核对两者指向同一目录。该 leaf 不依赖旧 runtime-host／Rust runner，不接受 caller SID／ACL／HANDLE，不提供 Shell sandbox。只覆盖原 Job 成员，外部系统 broker 代启动的工作和远端 Tool 效果另保未知边界。
 

@@ -14,7 +14,17 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
-import { type AgentPluginFiles, diskPluginFiles, visitFileRange } from './agent-plugin-files';
+import {
+  marketplaceGitProxyEnv,
+  marketplaceGitRef,
+  normalizeMarketplaceRepository,
+} from './agent-marketplace-git';
+import {
+  type AgentPluginFiles,
+  assertAgentPluginFilePath,
+  diskPluginFiles,
+  visitFileRange,
+} from './agent-plugin-files';
 import {
   documentBytes,
   registerSkillSnapshotPath,
@@ -23,6 +33,8 @@ import {
   skillDepthLimit,
   snapshotBytes as skillSnapshotLimit,
 } from './skill-snapshot-limits';
+
+export { assertAgentPluginFilePath } from './agent-plugin-files';
 
 const metadataLimit = 1024 * 1024;
 const maximumSkillTreeEntries = 4096;
@@ -45,27 +57,6 @@ export type GithubAgentPlugin = GithubPackage<AgentPluginFiles> & { dispose(): P
 
 function archiveInvalid(): never {
   throw Error('plugin_archive_invalid');
-}
-
-/** Files accepted into a package must be unambiguous on macOS and Windows. */
-export function assertAgentPluginFilePath(path: string): void {
-  const parts = path.split('/');
-  if (
-    Buffer.byteLength(path) > 1024 ||
-    parts.length > 24 ||
-    parts.some(
-      (part) =>
-        !part ||
-        part === '.' ||
-        part === '..' ||
-        Buffer.byteLength(part) > 240 ||
-        /[\\\p{Cc}<>:"|?*]/u.test(part) ||
-        /[ .]$/u.test(part) ||
-        /^\.git$/iu.test(part) ||
-        /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu.test(part),
-    )
-  )
-    archiveInvalid();
 }
 
 function parseGithubSource(input: string) {
@@ -160,13 +151,13 @@ function paxFields(body: Uint8Array) {
   return fields;
 }
 
-/** Parse Git archive's ustar and PAX records without extracting links or special entries. */
-function githubFiles(
+/** Parse ustar and PAX records without extracting links or special entries. */
+function archiveFiles(
   fd: number,
-  expectedRevision: string,
-  repositoryName: string,
+  expected: { revision: string; repositoryName: string } | { pinnedPython: true },
   signal: AbortSignal,
 ) {
+  const python = 'pinnedPython' in expected;
   const length = fstatSync(fd).size;
   const files = new Map<string, { offset: number; length: number }>();
   const header = Buffer.alloc(512);
@@ -181,7 +172,8 @@ function githubFiles(
     string,
     { name: string; kind: 'file' | 'dir' | 'ignored'; explicit: boolean }
   >();
-  let root: string | undefined;
+  let root: string | undefined = python ? 'python' : undefined;
+  let pythonRootSeen = false;
   let filePax: Map<string, string> | undefined;
   let revision: string | undefined;
   const add = (name: string, kind: 'file' | 'dir' | 'ignored', explicit: boolean) => {
@@ -198,7 +190,7 @@ function githubFiles(
     signal.throwIfAborted();
     read(offset, header);
     if (header.every((byte) => byte === 0)) {
-      if (filePax || !root || !revision || length - offset < 1024) archiveInvalid();
+      if (filePax || !root || (!python && !revision) || length - offset < 1024) archiveInvalid();
       visitFileRange(fd, offset + 512, length - offset - 512, (chunk) => {
         if (chunk.some(Boolean)) archiveInvalid();
       });
@@ -227,11 +219,12 @@ function githubFiles(
         // recognize any global path/size overrides for these source archives.
         const comment = metadata.get('comment');
         if (
+          python ||
           revision ||
           metadata.size !== 1 ||
           !comment ||
           !shaPattern.test(comment) ||
-          (expectedRevision !== 'HEAD' && comment !== expectedRevision)
+          (expected.revision !== 'HEAD' && comment !== expected.revision)
         )
           archiveInvalid();
         revision = comment;
@@ -256,12 +249,18 @@ function githubFiles(
     const name = type === 53 && archived.endsWith('/') ? archived.slice(0, -1) : archived;
     assertAgentPluginFilePath(name);
     const parts = name.split('/');
+    if (python && name === root && type === 53 && !pythonRootSeen && paths.size === 0) {
+      pythonRootSeen = true;
+      continue;
+    }
     if (!root) {
       if (
+        python ||
         !revision ||
         type !== 53 ||
         parts.length !== 1 ||
-        name.toLowerCase() !== `${repositoryName.toLowerCase()}-${expectedRevision.toLowerCase()}`
+        name.toLowerCase() !==
+          `${expected.repositoryName.toLowerCase()}-${expected.revision.toLowerCase()}`
       )
         archiveInvalid();
       root = name;
@@ -291,8 +290,19 @@ export function readGitPluginArchive(
 ) {
   const fd = openSync(archive, 'r');
   try {
-    const parsed = githubFiles(fd, revision, repositoryName, signal);
+    const parsed = archiveFiles(fd, { revision, repositoryName }, signal);
+    if (!parsed.revision) return archiveInvalid();
     return { revision: parsed.revision, files: diskPluginFiles(archive, parsed.files) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Used only after the exact bundled Python archive digest is verified. */
+export function readPinnedPythonArchive(archive: string, signal: AbortSignal) {
+  const fd = openSync(archive, 'r');
+  try {
+    return diskPluginFiles(archive, archiveFiles(fd, { pinnedPython: true }, signal).files);
   } finally {
     closeSync(fd);
   }
@@ -322,20 +332,23 @@ type PluginAcquisition = {
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
 };
 
-type StagedGithubPlugin = {
+type StagedGitPlugin = {
   source: string;
   revision: string;
   archive: string;
+  archiveRoot: string;
   dispose(): Promise<void>;
 };
 
 /** Clone the exact Git commit without checkout filters or submodules. */
-async function stageGithubClone(
-  repository: string,
+async function stageGitClone(
+  source: string,
+  url: string,
+  archiveRoot: string,
   ref: string | undefined,
   options: PluginAcquisition,
-): Promise<StagedGithubPlugin> {
-  const source = parseGithubSource(repository);
+  proxyEnv?: ReturnType<typeof marketplaceGitProxyEnv>,
+): Promise<StagedGitPlugin> {
   const refValue = ref?.trim();
   if (refValue) checkRef(refValue);
   const { signal } = options;
@@ -368,6 +381,7 @@ async function stageGithubClone(
           maxBuffer: 64 * 1024,
           windowsHide: true,
           env: {
+            ...proxyEnv,
             PATH: process.env.PATH ?? '/usr/bin:/bin',
             SystemRoot: process.env.SystemRoot,
             TEMP: process.env.TEMP,
@@ -408,7 +422,6 @@ async function stageGithubClone(
       Number(version?.[1]) > 2 || (Number(version?.[1]) === 2 && Number(version?.[2]) >= 49);
     const pinned = refValue && inputShaPattern.test(refValue) ? refValue.toLowerCase() : undefined;
     const exactRef = pinned ?? (refValue?.startsWith('refs/') ? refValue : undefined);
-    const url = `https://github.com/${source}.git`;
     await git([
       'clone',
       '--quiet',
@@ -430,19 +443,18 @@ async function stageGithubClone(
       revision = await resolveCommit('FETCH_HEAD');
     }
     if (!shaPattern.test(revision) || (pinned && pinned !== revision)) archiveInvalid();
-    const repositoryName = source.slice(source.indexOf('/') + 1);
     await git([
       '-C',
       checkout,
       'archive',
       '--format=tar',
-      `--prefix=${repositoryName}-${revision}/`,
+      `--prefix=${archiveRoot}-${revision}/`,
       `--output=${archive}`,
       revision,
     ]);
     // The Windows checkout can still have locked pack files after Git exits.
     // Retire it with the staging directory after the caller consumes the archive.
-    return { source, revision, archive, dispose };
+    return { source, revision, archive, archiveRoot, dispose };
   } catch (error) {
     try {
       await dispose();
@@ -453,11 +465,28 @@ async function stageGithubClone(
   }
 }
 
+function stageGithubClone(
+  repository: string,
+  ref: string | undefined,
+  options: PluginAcquisition,
+  proxyEnv?: ReturnType<typeof marketplaceGitProxyEnv>,
+) {
+  const source = parseGithubSource(repository);
+  return stageGitClone(
+    source,
+    `https://github.com/${source}.git`,
+    source.slice(source.indexOf('/') + 1),
+    ref,
+    options,
+    proxyEnv,
+  );
+}
+
 export async function stageGithubPlugin(
   repository: string,
   ref: string | undefined,
   options: PluginAcquisition,
-): Promise<StagedGithubPlugin> {
+): Promise<StagedGitPlugin> {
   try {
     return await stageGithubClone(repository, ref, options);
   } catch (error) {
@@ -509,7 +538,13 @@ export async function stageGithubPlugin(
       if ((error as NodeJS.ErrnoException).code === 'ENOSPC') throw Error('plugin_disk_full');
       throw Error('plugin_archive_invalid');
     }
-    return { source, revision, archive, dispose };
+    return {
+      source,
+      revision,
+      archive,
+      archiveRoot: source.slice(source.indexOf('/') + 1),
+      dispose,
+    };
   } catch (error) {
     // A cleanup failure must not replace the download or validation error.
     await dispose().catch(() => {});
@@ -517,15 +552,34 @@ export async function stageGithubPlugin(
   }
 }
 
+/** Stage a catalogue distribution at the same pinned identity used by its index adapter. */
+export async function stageMarketplaceGitPlugin(
+  repository: string,
+  ref: string | undefined,
+  options: PluginAcquisition,
+): Promise<StagedGitPlugin> {
+  const source = normalizeMarketplaceRepository(repository);
+  const revision = ref === undefined ? undefined : marketplaceGitRef(ref);
+  const proxyEnv = marketplaceGitProxyEnv();
+  if (new URL(source).hostname === 'github.com') {
+    // An archive fallback can use a different network route from the configured Git proxy.
+    const stage = proxyEnv.https_proxy
+      ? await stageGithubClone(source, revision, options, proxyEnv)
+      : await stageGithubPlugin(source, revision, options);
+    return { ...stage, source };
+  }
+  return stageGitClone(source, source, 'marketplace', revision, options, proxyEnv);
+}
+
 async function openStagedPlugin(
-  stage: StagedGithubPlugin,
+  stage: StagedGitPlugin,
   signal: AbortSignal,
 ): Promise<GithubAgentPlugin> {
-  const { source, revision, archive, dispose } = stage;
+  const { source, revision, archive, archiveRoot, dispose } = stage;
   try {
     return {
       source,
-      ...readGitPluginArchive(archive, revision, source.slice(source.indexOf('/') + 1), signal),
+      ...readGitPluginArchive(archive, revision, archiveRoot, signal),
       dispose,
     };
   } catch (error) {

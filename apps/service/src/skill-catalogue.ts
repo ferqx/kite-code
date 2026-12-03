@@ -7,6 +7,7 @@ import {
   ConfigurationPreparationCleanupError,
 } from '@kite-ai/agent';
 import {
+  type ConfigurationEdit,
   type JsonObject,
   readConfigurationFile,
   resolveConfiguration,
@@ -23,10 +24,11 @@ import {
   type UserSkillCatalogueQuerySchema,
   type UserSkillDocumentQuerySchema,
   UserSkillDocumentSchema,
+  type UserSkillEnablement,
 } from './http/schema/skill-catalogue';
 import { discoverInstalledUserSkills, type InstalledUserSkill } from './installed-user-skills';
 import type { PermissionManagementPort } from './permission-management';
-import { createConfiguredSkillSource } from './skill-source';
+import { createConfiguredSkillSource, disabledUserSkillIds } from './skill-source';
 import { type UserConfiguration, withoutProjectModels } from './user-configuration';
 
 type Query = z.infer<typeof SkillCatalogueQuerySchema>;
@@ -52,6 +54,9 @@ export interface SkillCatalogueSource {
   /** Global knowledge metadata from trusted user locations, independent of a Workspace or Session. */
   listUser?(context: UserSkillCatalogueContext): Promise<UserSkillCataloguePage>;
   readUserDocument?(context: UserSkillDocumentContext): Promise<UserSkillDocument>;
+  setUserEnabled?(
+    context: Omit<UserSkillEnablement, 'expectedStoreId'> & UserSkillCatalogueContext,
+  ): Promise<void>;
   /** Trusted host lifecycle; omitted by metadata-only sources without owned resources. */
   dispose?(): Promise<void>;
 }
@@ -107,19 +112,18 @@ function paginate<Entry extends SkillCataloguePage['entries'][number]>(
     throw new AgentError('invalid_skill_catalogue_query');
   const pending = entries.filter((entry) => !context.afterId || entry.id > context.afterId);
   const maximum = context.byteLimit ?? 131072;
+  // Count the continuation envelope once, including the empty cursor's quotes.
+  let usedBytes = Buffer.byteLength(JSON.stringify({ ...page, nextAfterId: '', complete: false }));
   for (const entry of pending) {
     if (page.entries.length >= (context.limit ?? Number.MAX_SAFE_INTEGER)) break;
-    const candidate = {
-      ...page,
-      entries: [...page.entries, entry],
-      nextAfterId: entry.id,
-      complete: false,
-    };
-    if (Buffer.byteLength(JSON.stringify(candidate)) > maximum) {
+    const entryBytes = Buffer.byteLength(JSON.stringify(entry)) + (page.entries.length ? 1 : 0);
+    const cursorBytes = Buffer.byteLength(JSON.stringify(entry.id)) - 2;
+    if (usedBytes + entryBytes + cursorBytes > maximum) {
       if (!page.entries.length) throw new AgentError('skill_catalogue_page_too_small');
       break;
     }
     page.entries.push(entry);
+    usedBytes += entryBytes;
   }
   if (page.entries.length < pending.length) {
     page.nextAfterId = page.entries.at(-1)!.id;
@@ -173,10 +177,13 @@ export function createDefaultSkillCatalogueSource(options: {
       return unavailableSkillCatalogue(context, 'workspace_configuration_unavailable');
     }
     let effective: ReturnType<typeof resolveConfiguration>;
+    let disabledSkills: ReadonlySet<string>;
     try {
+      const user = options.userConfiguration.read().value;
+      disabledSkills = disabledUserSkillIds(user);
       effective = resolveConfiguration({
         defaults: options.defaults ?? defaultConfiguration,
-        user: options.userConfiguration.read().value,
+        user,
         workspace: withoutProjectModels(
           readConfigurationFile({ path: join(root, 'kite-agent.jsonc') }).value,
         ),
@@ -192,6 +199,7 @@ export function createDefaultSkillCatalogueSource(options: {
       workspaceRoot: root,
       profile,
       skills: effective.skills,
+      disabledSkills,
       installedUserSkills: [
         ...(await discoverInstalledUserSkills(userRoot)),
         ...(options.managedPluginSkills?.(context.workspaceId) ?? []),
@@ -245,10 +253,14 @@ export function createDefaultSkillCatalogueSource(options: {
     if ((await context.runtime.getMetadata()).storeId !== context.storeId)
       throw new AgentError('store_identity_mismatch');
     let effective: ReturnType<typeof resolveConfiguration>;
+    let user: ReturnType<UserConfiguration['read']>;
+    let disabledSkills: ReadonlySet<string>;
     try {
+      user = options.userConfiguration.read();
+      disabledSkills = disabledUserSkillIds(user.value);
       effective = resolveConfiguration({
         defaults: options.defaults ?? defaultConfiguration,
-        user: options.userConfiguration.read().value,
+        user: user.value,
         explicit: explicit(),
       });
     } catch {
@@ -261,6 +273,7 @@ export function createDefaultSkillCatalogueSource(options: {
       userRoot,
       profile,
       skills: effective.skills,
+      disabledSkills,
       installedUserSkills: await discoverInstalledUserSkills(userRoot),
       toolIds,
       allowedCapabilities,
@@ -306,7 +319,7 @@ export function createDefaultSkillCatalogueSource(options: {
       nextAfterId: null,
       complete: true,
     };
-    return { page, source, entries };
+    return { page, source, entries, user, disabledSkills };
   };
   const listUser = async (context: UserSkillCatalogueContext): Promise<UserSkillCataloguePage> => {
     const { page, entries } = await userCatalogue(context);
@@ -330,6 +343,49 @@ export function createDefaultSkillCatalogueSource(options: {
       skillVersion: document.version,
       revision: page.revision,
       body: document.body,
+    });
+  };
+  const setUserEnabled: NonNullable<SkillCatalogueSource['setUserEnabled']> = async (context) => {
+    const { page, entries, user, disabledSkills } = await userCatalogue(context);
+    if (!user || !entries || !disabledSkills || page.revision !== context.revision)
+      throw new AgentError('skill_catalogue_changed');
+    const skill = entries.find(({ id }) => id === context.skillId);
+    if (!skill) throw new AgentError('skill_unavailable');
+    if (skill.enabled === context.enabled) return;
+    const disabled = new Set(disabledSkills);
+    const edits: ConfigurationEdit[] = [];
+    if (context.enabled) {
+      disabled.delete(skill.id);
+      const rawSkills = user.value.skills;
+      if (Array.isArray(rawSkills)) {
+        const index = rawSkills.findIndex(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            !Array.isArray(item) &&
+            item.id === skill.id &&
+            item.enabled === false,
+        );
+        if (index !== -1)
+          edits.push({ kind: 'set', path: ['skills', index, 'enabled'], value: true });
+      }
+    } else disabled.add(skill.id);
+    edits.push({ kind: 'set', path: ['disabledSkillIds'], value: [...disabled] });
+    options.userConfiguration.update({
+      ifMatch: user.etag,
+      operations: edits,
+      validateCandidate(candidate) {
+        const resolved = resolveConfiguration({
+          defaults: options.defaults ?? defaultConfiguration,
+          user: candidate,
+          explicit: explicit(),
+        });
+        if (
+          context.enabled &&
+          resolved.skills?.some(({ id, enabled }) => id === skill.id && enabled === false)
+        )
+          throw new AgentError('skill_enablement_overridden');
+      },
     });
   };
   function admit<T>(operation: () => Promise<T>) {
@@ -356,6 +412,9 @@ export function createDefaultSkillCatalogueSource(options: {
     },
     readUserDocument(context: UserSkillDocumentContext) {
       return admit(() => readUserDocument(context));
+    },
+    setUserEnabled(context: Parameters<NonNullable<SkillCatalogueSource['setUserEnabled']>>[0]) {
+      return admit(() => setUserEnabled(context));
     },
     dispose() {
       if (disposal) return disposal;

@@ -14,6 +14,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { JobDefinition, Json, ToolContext, ToolDefinition, ToolResult } from '../extensions';
 import { isWorkerCleanupFailure } from '../platform/process/owned-worker';
+import { bindToolInputValidator } from '../tool-behavior';
 import { McpAdapterError } from './errors';
 import { mcpToolResultContent, mcpUnconfirmedContent } from './result-feedback';
 import { createMcpSchemaValidation } from './schema-validation';
@@ -61,6 +62,8 @@ export interface McpAdapterOptions {
   assertToolResultFresh?: () => void;
   /** Optional trusted transport mechanism; lifecycle invokes this only from its dispatched Job.start. */
   createTransport?: () => Promise<Transport>;
+  /** Trusted STDIO initialization budget. Later RPCs keep their regular timeout. */
+  initializeTimeoutMs?: number;
   limits?: {
     maxFrameBytes?: number;
     maxItems?: number;
@@ -69,7 +72,7 @@ export interface McpAdapterOptions {
     timeoutMs?: number;
   };
 }
-export { McpAdapterError } from './errors';
+export { McpAdapterError, McpHttpPreWireError, registryLocalStartupFailure } from './errors';
 export {
   isUserMcpTransportBinding,
   type McpHostTransportBinding,
@@ -131,16 +134,19 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   const pages = options.limits?.maxPages ?? 32;
   const concurrency = options.limits?.maxInFlight ?? 16;
   const timeout = options.limits?.timeoutMs ?? 10000;
+  const initializeTimeout = options.initializeTimeoutMs ?? timeout;
   if (
     !/^[A-Za-z0-9_-]{1,128}$/.test(serverId) ||
-    [maximum, items, pages, concurrency, timeout].some(
+    [maximum, items, pages, concurrency, timeout, initializeTimeout].some(
       (value) => !Number.isSafeInteger(value) || value < 1,
     ) ||
     maximum > 64 * 1024 * 1024 ||
     items > 16384 ||
     pages > 256 ||
     concurrency > 128 ||
-    timeout > 60000
+    timeout > 60000 ||
+    initializeTimeout > 60000 ||
+    (options.initializeTimeoutMs !== undefined && configuration.type !== 'stdio')
   )
     throw new McpAdapterError('invalid_mcp_configuration');
   if (configuration.type === 'stdio') {
@@ -339,7 +345,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   reconnectionDelayGrowFactor: 1,
                 },
               });
-        await client.connect(transport, { timeout });
+        await client.connect(transport, { timeout: initializeTimeout });
         if (closed || !leases.size || generation !== ticket)
           throw new McpAdapterError('mcp_scope_released');
         return client;
@@ -357,6 +363,9 @@ export function createMcpAdapter(options: McpAdapterOptions) {
             'mcp_oauth_scope_changed',
             'mcp_credential_store_locked',
             'mcp_credential_store_unavailable',
+            'mcp_registry_credential_rejected',
+            'mcp_http_dns_unavailable',
+            'mcp_http_destination_denied',
             'mcp_oauth_publication_unknown',
             'mcp_oauth_cleanup_unknown',
           ].includes(error.code)
@@ -404,6 +413,17 @@ export function createMcpAdapter(options: McpAdapterOptions) {
   return {
     invalidateCatalogue,
     getToolsMetadata,
+    isReadyIdle() {
+      return (
+        !closed &&
+        !dead &&
+        inflight === 0 &&
+        leases.size === 1 &&
+        !!current &&
+        cache?.client === current &&
+        cache.connectionGeneration === generation
+      );
+    },
     getCatalogue() {
       return freeze({
         serverId,
@@ -471,6 +491,36 @@ export function createMcpAdapter(options: McpAdapterOptions) {
               throw new McpAdapterError('mcp_task_unsupported');
             const validation = schemas(captured);
             const version = definitionVersion(captured, descriptor);
+            const validateArguments = async (input: Json, signal: AbortSignal) =>
+              input !== null &&
+              typeof input === 'object' &&
+              !Array.isArray(input) &&
+              (await validation.validate('input', schemaIndex, input, signal));
+            const validateBeforePlanning = async (input: Json, signal: AbortSignal) => {
+              const assertCurrent = () => {
+                signal.throwIfAborted();
+                check();
+                if (
+                  cache !== captured ||
+                  dead ||
+                  current !== captured.client ||
+                  generation !== captured.connectionGeneration
+                )
+                  throw new McpAdapterError('mcp_catalogue_stale');
+              };
+              try {
+                assertCurrent();
+                bounded(input);
+                const valid = await validateArguments(input, signal);
+                assertCurrent();
+                return valid ? 'valid' : 'invalid';
+              } catch (error) {
+                if (signal.aborted || isWorkerCleanupFailure(error)) throw error;
+                return error instanceof McpAdapterError && error.code === 'mcp_payload_limit'
+                  ? 'invalid'
+                  : 'unavailable';
+              }
+            };
             if (descriptor.execution?.taskSupport === 'required' && options.tasks) {
               const capabilities = captured.client.getServerCapabilities();
               if (!capabilities?.tasks?.requests?.tools?.call)
@@ -499,12 +549,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 request,
                 validateInput: async (input, signal) => {
                   bounded(input);
-                  return (
-                    input !== null &&
-                    typeof input === 'object' &&
-                    !Array.isArray(input) &&
-                    (await validation.validate('input', schemaIndex, input, signal))
-                  );
+                  return validateArguments(input, signal);
                 },
                 validateOutput: async (input, signal) =>
                   !descriptor.outputSchema ||
@@ -550,7 +595,10 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 },
               });
               jobs.push(task.job);
-              return freeze({ ...task.tool, model: { name: modelToolName(descriptor.name) } });
+              return bindToolInputValidator(
+                freeze({ ...task.tool, model: { name: modelToolName(descriptor.name) } }),
+                validateBeforePlanning,
+              );
             }
             const definition: ToolDefinition = {
               model: { name: modelToolName(descriptor.name) },
@@ -588,17 +636,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                   };
                 }
                 try {
-                  if (
-                    argumentsSnapshot === null ||
-                    typeof argumentsSnapshot !== 'object' ||
-                    Array.isArray(argumentsSnapshot) ||
-                    !(await validation.validate(
-                      'input',
-                      schemaIndex,
-                      argumentsSnapshot,
-                      context.signal,
-                    ))
-                  )
+                  if (!(await validateArguments(argumentsSnapshot, context.signal)))
                     return { outcome: 'failed', content: 'mcp_arguments_invalid' };
                 } catch (error) {
                   if (isWorkerCleanupFailure(error)) throw error;
@@ -723,7 +761,7 @@ export function createMcpAdapter(options: McpAdapterOptions) {
                 }
               },
             };
-            return freeze(definition);
+            return bindToolInputValidator(freeze(definition), validateBeforePlanning);
           }),
         );
         return Object.freeze({ tools, jobs: Object.freeze(jobs) });
@@ -1159,6 +1197,9 @@ export {
   createMcpLifecycle,
   type McpLifecycleOptions,
   type McpLifecycleTransportPort,
+  type McpManagedPublicationSource,
+  type McpPublicationCarrier,
+  type McpPublicationReservation,
   type McpScopedSourcePort,
   type McpScopedSourceResolution,
   mcpLifecycleExtensionId,
@@ -1185,6 +1226,7 @@ export {
   createUserMcpStdioTransportPort,
   McpStdioPortError,
   type McpStdioPortOptions,
+  mcpRegistryLocalLauncherAsset,
   mcpStdioGuardianAsset,
   mcpStdioLinuxAssets,
 } from './stdio-port';

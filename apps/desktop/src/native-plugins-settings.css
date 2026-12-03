@@ -18,6 +18,51 @@
   font-weight: 600;
 }
 
+.plugin-settings-actions,
+.plugin-settings-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-settings-toolbar {
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 2px 22px;
+}
+
+.plugin-settings-search {
+  position: relative;
+  flex: 0 1 16rem;
+  min-inline-size: min(100%, 12rem);
+}
+
+.plugin-settings-search > svg {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+
+.kite-client .desktop-settings .plugin-settings-installed .settings-list-row-trigger {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding-block: 12px;
+}
+
+.plugin-settings-installed .kite-plugin-identity {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: var(--button-radius);
+  font-size: 0.86rem;
+}
+
+.plugin-settings-installed .settings-list-row-status {
+  color: var(--muted-foreground);
+}
+
 .plugin-settings-empty,
 .plugin-settings-detail-note {
   color: var(--muted-foreground);
@@ -164,6 +209,37 @@
   min-width: 0;
   margin-block: 0;
   margin-inline-end: auto;
+}
+
+.plugin-settings-remove-scope {
+  flex-basis: 100%;
+  line-height: 1.45;
+}
+
+.kite-client .right-sidebar-editor-footer .plugin-settings-retain-data {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0;
+  margin-inline-end: auto;
+  font-size: 0.85rem;
+}
+
+.plugin-settings-retain-data:has(input:enabled) {
+  cursor: pointer;
+}
+
+.plugin-settings-retain-data input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.plugin-settings-retain-data input:focus-visible {
+  outline: 2px solid var(--ring, var(--input));
+  outline-offset: 3px;
 }
 
 .plugin-settings-operation[aria-disabled="true"] {
@@ -520,4 +596,76 @@
 }
 .kite-plugin-page-panel :is(.right-sidebar-editor-body, .right-sidebar-editor-footer) {
   padding-inline: 1.25rem;
+}
+
+.kite-client .desktop-settings .plugin-settings-search > input {
+  inline-size: 100%;
+  padding-inline-start: 32px;
+}
+
+.mcp-settings-embedded .provider-instance-list + .plugin-settings-managed-mcp {
+  margin-block-start: 24px;
+}
+
+.kite-client .desktop-settings .mcp-settings-embedded .provider-directory-heading {
+  display: flex;
+  align-items: center;
+  min-block-size: 32px;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--ui-text-size);
+}
+
+.kite-client .desktop-settings .mcp-settings-embedded .provider-directory-heading h3 {
+  margin: 0;
+  color: var(--foreground);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.kite-client .desktop-settings .mcp-settings-embedded .settings-list-row-trigger {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 4px;
+}
+
+.mcp-settings-embedded .settings-list-row-status {
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+
+.mcp-settings-service-icon {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: var(--button-radius);
+  background: var(--control-hover);
+  color: var(--muted-foreground);
+}
+
+.mcp-settings-service-icon svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.mcp-settings-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  text-align: center;
+}
+
+.mcp-settings-empty p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+
+.mcp-settings-embedded .provider-instance-list .settings-catalogue-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

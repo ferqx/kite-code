@@ -67,6 +67,7 @@ import {
 import { assertCLIRegistrationRuntime, lockTerminalSelection } from './cli-registration';
 import { buildDesktopRuntime, buildDesktopWorkspace, desktopModuleMap } from './desktop-runtime';
 import { type MacosTerminalSigning, signMacosTerminalCode } from './macos-dmg/terminal-signing';
+import { installRegistryRuntimeAssets, registryRuntimeCache } from './registry-runtime';
 import { buildTerminalSqliteEngine } from './sqlite-engine';
 import { copyTerminalDependencies, terminalBundledNotices } from './terminal-dependencies';
 import { rejectBundleOutput } from './terminal-paths';
@@ -831,6 +832,11 @@ const {version,sourceId}=initializeDefaultSqliteEngine();process.stdout.write(JS
     }
     if (existsSync(join(repository, 'LICENSE')))
       copyFileSync(join(repository, 'LICENSE'), join(root, 'LICENSE'));
+    await installRegistryRuntimeAssets({
+      root,
+      cache: registryRuntimeCache(repository),
+      ...(input.macosSigning ? { sign: (path) => input.macosSigning!.sign(path, 'code') } : {}),
+    });
     const source = {
       commit: await run('git', ['rev-parse', 'HEAD'], repository),
       dirty: !!(await run('git', ['status', '--porcelain'], repository)),

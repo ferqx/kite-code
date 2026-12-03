@@ -14,6 +14,10 @@ Native Main 拥有真实 Store/subject/Session/Workspace identity、观察 read-
 
 自DB7起的独立 mcp_intents 保存完整非秘密 request、两种 canonical SHA、准确原 scope/subject 和状态；首次 POST 前 FULL 落库，本次热提交权不序列化。冷行只能显式查原 IDs，foreign Store 在 HTTP 前拒绝。reconnect 保存上一 carrier 的准确 request，不递归嵌套历史。manifest15 专属 DB7，Agent 使用独立 codec；含raw配置的v16及后续DB／资产版本由[维护owner](../../../../packages/agent/src/maintenance/README.md)按真实资产选择，旧 manifest/DB 白名单不扩大，坏字节与未知记录不清理。
 
+启动时只加载索引。用户明确发起新的受管 MCP 操作时，原 Store 与主体下标记为结算的冷记录可供只读核对，包括此前会话的记录。磁盘相位只用于挑出可核对的记录，放行需原命令、执行和结果证明，避免已完结的连接长期阻塞别的会话。真正待决、错身份及查询未知保留原门禁。新操作继续核对当前权限及快照。[Desktop owner](../../../../apps/desktop/README.md#native-插件设置)
+
+Native 的保留视图供继续阅读。会话或权限同步时，上一份投影上的来源确认卡保持原位，只有当前观察能授权答复。按钮在这段时间停用，点击时再次核对原观察周期和选中的会话。已确认的原答复继续由不可变回执持有，后续刷新失败时同一张卡仍保持禁用。[Desktop owner](../../../../apps/desktop/README.md#native-插件设置)
+
 Select、Refresh 与手工绑定按各自原 C/E/Interaction/HostMutation 的闭合证明显示结果；其他操作沿现行正式历史 Query。绑定只管理已有 opaque Ref 的批准/撤销，不把秘密引入普通问卷。不可变工具 descriptor 由 Main 使用公共 Client 验全文 hash/EOF 后分块传递，renderer 不获得任意 Artifact authority。 Main两槽容量在异步读取前预留，关闭/替换撤销准确reader；原确认终态单调，晚到pending/unknown只保本次查询失败，不写坏原终态。Source声明发表与凭据cleanup分别证明，cleanup未知不能把整体标成可清除的成功。
 
 可信本机资格网络在构建前选固定ProcessHost，并将loopback与受限公开X509证书纳入制品摘要；没有环境/来源配置或post-build改字节的授权入口，默认browser/backend/permissions保持。IP HTTPS不发送IP-valued SNI，仍核原URL证书；浏览器生成的证书提示由用户操作，准备页与原120秒Login期限分开。
@@ -35,6 +39,8 @@ Select、Refresh 与手工绑定按各自原 C/E/Interaction/HostMutation 的闭
 ## Consequences
 
 Main固定请求与多类原证明增加有界状态和严格校验成本；未知结果可能长期阻止同scope新写，不能以当前目录或清空资产恢复热权。设置关闭和scope变化必须丢弃迟到读取，不能影响原业务。新的非参与式独立审查已核当前需求／源码／原证据，并发现普通失败建立与失败replacement消费者遗漏；修复以共享closed停止解码和原冻结摘要保持known failed与unknown区分，没有删除原观察或放宽停止证明。本机HTTPS／TLS拒绝、普通OS引用清理、实际Chrome/defaultVault四Auth、准确取消与重启恢复均已有原入口证据。CUA仍未暴露Chrome控制，真实导航由默认opener发起并由原wire验证；浏览器安全提示仍交用户。完整平台、RSS／全Runtime观测、持续Soak、§35与最终退役不由本片单独证明。
+
+来源确认卡打开期间正常退出时，原 Job 可以已经派发而未发生来源发布。只看 Job 的 `cancelled` 无法确认没有副作用。原结果读取同时绑定原终态回执、关闭原因、持久作用域、同一尝试的原 Question 和实际缺失的 HostMutation。未答且已取消的原卡能够解除重开的核对锁。若原卡有答复或任何证明缺失，继续沿原有答复验证和未知结果边界。见 [Service owner](../../../../apps/service/README.md#项目来源决定的有限历史事实)。
 
 
 ## Current evidence

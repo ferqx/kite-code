@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ConfigurationError } from './types';
 export interface OwnedCredentialScope {
-  readonly namespace: 'mcp.oauth' | 'trace.http' | 'web.search';
+  readonly namespace: 'mcp.oauth' | 'mcp.registry' | 'trace.http' | 'web.search';
   readonly ownerDigest: string;
 }
 export type OwnedCredentialStatus = 'available' | 'locked' | 'unavailable';
@@ -24,7 +24,7 @@ function ownedKey(scope: OwnedCredentialScope): string {
     Object.keys(scope).length !== 2 ||
     !Object.hasOwn(scope, 'namespace') ||
     !Object.hasOwn(scope, 'ownerDigest') ||
-    !['mcp.oauth', 'trace.http', 'web.search'].includes(scope.namespace) ||
+    !['mcp.oauth', 'mcp.registry', 'trace.http', 'web.search'].includes(scope.namespace) ||
     typeof scope.ownerDigest !== 'string' ||
     !/^[a-f0-9]{64}$/.test(scope.ownerDigest)
   )
@@ -102,21 +102,30 @@ export function createCredentialVault(options: { backend?: CredentialBackend } =
     });
     return pending;
   };
+  async function withOwnedValue<T>(
+    scope: OwnedCredentialScope,
+    use: (value: string | null, assertCurrent: () => void) => T,
+  ): Promise<T> {
+    const key = ownedKey(scope),
+      observed = epoch(key);
+    const assertCurrent = () => checkEpoch(key, observed);
+    await writes.get(key);
+    assertCurrent();
+    if (removedOwned.has(key)) return use(null, assertCurrent);
+    let value: string | null;
+    try {
+      value = await backend().resolve(key);
+    } catch {
+      throw new ConfigurationError('credential_unavailable');
+    }
+    assertCurrent();
+    // Use the scoped material in the same turn as the final epoch check.
+    return use(value === null ? null : ownedValue(value), assertCurrent);
+  }
   return {
-    async readOwned(scope: OwnedCredentialScope): Promise<string | null> {
-      const key = ownedKey(scope),
-        observed = epoch(key);
-      await writes.get(key);
-      checkEpoch(key, observed);
-      if (removedOwned.has(key)) return null;
-      let value: string | null;
-      try {
-        value = await backend().resolve(key);
-      } catch {
-        throw new ConfigurationError('credential_unavailable');
-      }
-      checkEpoch(key, observed);
-      return value === null ? null : ownedValue(value);
+    withOwnedValue,
+    readOwned(scope: OwnedCredentialScope): Promise<string | null> {
+      return withOwnedValue(scope, (value) => value);
     },
     async writeOwned(scope: OwnedCredentialScope, value: string): Promise<void> {
       const key = ownedKey(scope),

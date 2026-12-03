@@ -10,20 +10,15 @@ import {
   DropdownMenuTrigger,
   Spinner,
 } from '@kite-ai/ui/desktop';
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import rawMcpDescriptions from './marketplace/mcp-descriptions.json';
 import rawSkillDescriptions from './marketplace/skill-descriptions.json';
 import {
   type MarketCatalogEntry,
   type MarketCatalogLegal,
-  pluginWorkGroups,
+  pluginWorkGroupsWithOther as storefrontWorkGroups,
 } from './native-cline-catalog';
-import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import type { NativeMcpMarketId } from './native-mcp-market-picks';
-import type { RegistrationOutcome } from './native-plugin-catalogue';
-import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
-import { registeredPluginWork } from './native-registered-plugin-work';
-import type { NativeInstalledPlugin, PluginProgress } from './plugin-bridge';
 import './native-plugin-storefront.css';
 
 const iconPaths = {
@@ -36,7 +31,7 @@ const iconPaths = {
   X: 'm6 6 12 12M18 6 6 18',
 } as const;
 
-function StoreIcon({ name, size }: { name: keyof typeof iconPaths; size: number }) {
+export function StoreIcon({ name, size }: { name: keyof typeof iconPaths; size: number }) {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -57,16 +52,11 @@ function StoreIcon({ name, size }: { name: keyof typeof iconPaths; size: number 
 type Work = MarketCatalogEntry['work'] | 'other';
 type Kind = 'mcp' | 'skill' | 'plugin';
 type Filter = 'all' | Kind;
-type DetailSelection = { kind: 'catalog' | 'registered'; id: string };
 const storefrontFilters: readonly [Filter, string][] = [
   ['all', '全部'],
   ['mcp', 'MCP'],
   ['skill', '技能'],
   ['plugin', '插件'],
-];
-const storefrontWorkGroups: readonly (readonly [Work, string])[] = [
-  ...pluginWorkGroups,
-  ['other', '其他'],
 ];
 export type StorefrontEntry = {
   id: string;
@@ -77,7 +67,6 @@ export type StorefrontEntry = {
   example?: string;
   source?: { name: string; url: string };
   sourceId?: string;
-  agentPluginPreset?: string;
   setupNote?: string;
   install?: (origin: HTMLElement) => Promise<void>;
   installLabel?: string;
@@ -86,7 +75,6 @@ export type StorefrontEntry = {
   builtin?: boolean;
   featured?: boolean;
 };
-type CatalogueEntry = StorefrontEntry & { registration?: NativeInstalledPlugin };
 export type DescriptionLanguage = 'zh' | 'en';
 type CatalogCopy = { source: string } & Record<
   DescriptionLanguage,
@@ -123,10 +111,12 @@ export type PluginStoreDestination =
   | { kind: 'register' }
   | { kind: 'preset'; id: NativeMcpMarketId }
   | { kind: 'mcp'; id: string }
+  | { kind: 'skill'; id: string }
+  | { kind: 'plugin'; id: string }
   | { kind: 'mcp-list' };
 
 export function selectPluginEntries(
-  entries: readonly CatalogueEntry[],
+  entries: readonly StorefrontEntry[],
   type: Filter,
   work: Work | undefined,
   query: string,
@@ -144,47 +134,13 @@ export function selectPluginEntries(
           getCatalogDescription(entry)?.zh.short,
           getCatalogDescription(entry)?.en.short,
           entry.source?.name,
-          entry.registration?.manifest.name,
-          entry.registration?.manifest.description,
-          entry.registration?.manifest.author?.name,
-          entry.registration?.source,
           ...legalFields.flatMap(([field]) => legalValues(entry.legal, field)),
           storefrontWorkGroups.find(([id]) => id === entry.work)?.[1],
         ].some((value) => value?.toLowerCase().includes(search))),
   );
 }
 
-function pluginCatalogueEntries(
-  entries: readonly StorefrontEntry[],
-  installed: readonly NativeInstalledPlugin[] = [],
-): CatalogueEntry[] {
-  const presets = entries.filter((entry) => entry.agentPluginPreset);
-  const byId = new Map<string, CatalogueEntry>(presets.map((entry) => [entry.id, entry]));
-  for (const plugin of installed) {
-    const repository = nativeMarketRepositoryUrl(plugin.source);
-    const preset =
-      repository &&
-      presets.find((entry) => entry.source?.url.toLowerCase() === repository.toLowerCase());
-    if (preset) {
-      byId.set(preset.id, { ...preset, registration: plugin });
-    } else {
-      const id = `registered:${plugin.pluginId}`;
-      byId.set(id, {
-        id,
-        kind: 'plugin',
-        work: registeredPluginWork(plugin) ?? 'other',
-        name: plugin.manifest.name,
-        description:
-          plugin.manifest.description ||
-          (repository?.slice('https://github.com/'.length) ?? plugin.source),
-        registration: plugin,
-      });
-    }
-  }
-  return [...byId.values()];
-}
-
-function StorefrontIcon({ kind }: { kind: Kind }) {
+export function StorefrontIcon({ kind }: { kind: Kind }) {
   return (
     <span className="kite-storefront-icon" data-kind={kind} aria-hidden="true">
       {kind === 'plugin' && <StoreIcon name="BookOpen" size={17} />}
@@ -283,92 +239,24 @@ function StorefrontRow({
   );
 }
 
-const transportLabel = {
-  'streamable-http': 'Streamable HTTP',
-  stdio: 'STDIO',
-  sse: 'SSE',
-} as const;
-
-function RegisteredPluginContents({ plugin }: { plugin: NativeInstalledPlugin }) {
-  return (
-    <>
-      {plugin.mcp.length > 0 && (
-        <section className="kite-storefront-components" aria-label="MCP">
-          <h3>MCP</h3>
-          <ul>
-            {plugin.mcp.map(({ name, transport, endpoint, available }) => (
-              <li key={name}>
-                <StorefrontIcon kind="mcp" />
-                <div>
-                  <strong>{name}</strong>
-                  <p className="kite-storefront-metadata">
-                    {transportLabel[transport]}
-                    {endpoint && ` · ${endpoint}`}
-                    {!available && ' · 此连接方式暂不支持'}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {plugin.skills.length > 0 && (
-        <section className="kite-storefront-components" aria-label="技能">
-          <h3>技能</h3>
-          <ul>
-            {plugin.skills.map(({ name, path, description }) => (
-              <li key={path}>
-                <StorefrontIcon kind="skill" />
-                <div>
-                  <strong>{name}</strong>
-                  {description && <p className="kite-storefront-metadata">{description}</p>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {plugin.mcp.length === 0 && plugin.skills.length === 0 && (
-        <p className="kite-storefront-metadata">此插件没有可查看的 MCP 或技能。</p>
-      )}
-    </>
-  );
-}
-
 export function NativePluginStorefront({
   entries,
-  registeredPlugins,
-  registeredError,
-  onRetryRegistered,
-  onInstallPreset,
-  onCheckPluginLogin,
-  onRemoveRegistered,
-  installationProgress,
-  catalogueScope,
   onOpenSettings,
   onTryExample,
   available,
   onDetailChange,
   descriptionLanguage = 'zh',
+  paused,
+  focusSearchOnBrowse,
 }: {
   entries: readonly StorefrontEntry[];
-  registeredPlugins?: readonly NativeInstalledPlugin[];
-  registeredError?: string;
-  onRetryRegistered?(): void;
-  onInstallPreset?(presetId: string, checkOnly: boolean): Promise<RegistrationOutcome>;
-  onCheckPluginLogin?(
-    plugin: NativeInstalledPlugin,
-    origin: HTMLElement,
-    onConnectionFailure: (message: string) => void,
-  ): Promise<void>;
-  onRemoveRegistered?(plugin: NativeInstalledPlugin): Promise<void>;
-  installationProgress?: PluginProgress;
-  catalogueScope?: string;
   onOpenSettings(destination: PluginStoreDestination, origin: HTMLElement): void;
   onTryExample?(text: string): void;
   available: boolean;
   onDetailChange?(open: boolean): void;
   descriptionLanguage?: DescriptionLanguage;
+  paused: boolean;
+  focusSearchOnBrowse?: RefObject<boolean>;
 }) {
   const [type, setType] = useState<Filter>('all');
   const [query, setQuery] = useState('');
@@ -384,37 +272,11 @@ export function NativePluginStorefront({
     remove: () => Promise<void>;
     trigger: HTMLElement | null;
   }>();
-  const [selection, setSelection] = useState<DetailSelection>();
-  const [installation, setInstallation] = useState<{
-    id: string;
-    scope?: string;
-    checkOnly: boolean;
-  }>();
-  const pendingInstall = useRef<typeof installation>(undefined);
-  const [installOutcomes, setInstallOutcomes] = useState<{
-    scope?: string;
-    results: Record<string, RegistrationOutcome>;
-  }>();
-  const detail =
-    selection?.kind === 'catalog'
-      ? entries.find((entry) => !entry.builtin && entry.id === selection.id)
-      : undefined;
-  const registeredDetail =
-    selection?.kind === 'registered'
-      ? registeredPlugins?.find((entry) => entry.pluginId === selection.id)
-      : undefined;
+  const [selection, setSelection] = useState<string>();
+  const detail = entries.find((entry) => !entry.builtin && entry.id === selection);
   const detailCopy = detail ? getCatalogDescription(detail) : undefined;
-  const detailDescription =
-    registeredDetail?.manifest.description ||
-    detailCopy?.[descriptionLanguage].detail ||
-    detail?.description;
-  const repository = registeredDetail && nativeMarketRepositoryUrl(registeredDetail.source);
-  const detailSource = registeredDetail
-    ? {
-        name: repository?.slice('https://github.com/'.length) ?? registeredDetail.source,
-        url: repository,
-      }
-    : detail?.source;
+  const detailDescription = detailCopy?.[descriptionLanguage].detail || detail?.description;
+  const detailSource = detail?.source;
   const origin = useRef<HTMLElement>(null);
   const originRow = useRef<HTMLElement>(null);
   const closeDetail = useRef<HTMLButtonElement>(null);
@@ -422,19 +284,13 @@ export function NativePluginStorefront({
   const categoryButtons = useRef<Partial<Record<Work, HTMLButtonElement | null>>>({});
   const scrollViewport = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (paused || !focusSearchOnBrowse?.current || !search.current) return;
+    focusSearchOnBrowse.current = false;
+    search.current.focus({ preventScroll: true });
+  }, [focusSearchOnBrowse, paused]);
   const headingId = useId();
-  const packages = pluginCatalogueEntries(entries, registeredPlugins);
-  const catalogEntries =
-    type === 'plugin' ? packages : entries.filter((entry) => !entry.agentPluginPreset);
-  const visible = selectPluginEntries(catalogEntries, type, work, work ? localQuery : query);
-  const installedDetail = detail?.agentPluginPreset
-    ? packages.find((entry) => entry.id === detail.id)?.registration
-    : undefined;
-  const currentInstall = installation?.scope === catalogueScope ? installation : undefined;
-  const outcomes = installOutcomes?.scope === catalogueScope ? installOutcomes?.results : undefined;
-  const detailPreset = detail?.agentPluginPreset;
-  const detailInstall = detailPreset === currentInstall?.id ? currentInstall : undefined;
-  const detailOutcome = detailPreset ? outcomes?.[detailPreset] : undefined;
+  const visible = selectPluginEntries(entries, type, work, work ? localQuery : query);
   const featured = visible.filter((entry) => entry.featured).slice(0, 6);
   const featuredIds = new Set(featured.map((entry) => entry.id));
   const label = storefrontWorkGroups.find(([id]) => id === work)?.[1];
@@ -455,13 +311,13 @@ export function NativePluginStorefront({
     });
   }, []);
   useLayoutEffect(() => {
-    if (selection?.kind === 'registered' && !registeredDetail) {
+    if (selection && !detail) {
       setSelection(undefined);
       onDetailChange?.(false);
       restoreDetailFocus();
     }
-  }, [onDetailChange, registeredDetail, restoreDetailFocus, selection]);
-  function show(selected: DetailSelection, trigger: HTMLElement) {
+  }, [detail, onDetailChange, restoreDetailFocus, selection]);
+  function show(selected: string, trigger: HTMLElement) {
     origin.current = trigger;
     originRow.current = trigger.closest('.kite-storefront-row');
     setSelection(selected);
@@ -494,55 +350,13 @@ export function NativePluginStorefront({
   function trial(name: string, example?: string) {
     onTryExample?.(example ?? `请用 ${name} 给我演示一个适合它的任务。`);
   }
-  async function installPreset(id: string, checkOnly: boolean, trigger: HTMLElement) {
-    if (
-      !onInstallPreset ||
-      (pendingInstall.current && pendingInstall.current.scope === catalogueScope)
-    )
-      return;
-    const row = trigger.closest('.kite-storefront-row');
-    const returnTarget = row?.querySelector<HTMLElement>('.kite-storefront-entry') ?? trigger;
-    const operation = { id, scope: catalogueScope, checkOnly };
-    pendingInstall.current = operation;
-    setInstallation(operation);
-    let result: RegistrationOutcome;
-    try {
-      result = await onInstallPreset(id, checkOnly);
-    } catch {
-      result = { state: 'unknown', message: '暂时无法确认注册结果，请核对原操作。' };
-    }
-    if (pendingInstall.current !== operation) return;
-    pendingInstall.current = undefined;
-    setInstallOutcomes((prior) => ({
-      scope: catalogueScope,
-      results: { ...(prior?.scope === catalogueScope ? prior?.results : undefined), [id]: result },
-    }));
-    setInstallation(undefined);
-    if (result.state === 'installed') {
-      requestAnimationFrame(() => {
-        if (!trigger.isConnected && document.activeElement === document.body)
-          row?.querySelector<HTMLElement>('.kite-storefront-entry')?.focus({ preventScroll: true });
-      });
-      if (!checkOnly)
-        void onCheckPluginLogin?.(result.plugin, returnTarget, (message) =>
-          setRowError({ id: `agent-plugin:${id}`, message }),
-        );
-    }
-  }
-  function rows(items: readonly CatalogueEntry[]) {
+  function rows(items: readonly StorefrontEntry[]) {
     return (
       <ul className="kite-storefront-rows">
         {items.map((item) => {
           const copy = getCatalogDescription(item);
-          const installed = item.registration;
-          const name = installed?.manifest.name ?? item.name;
-          const summary =
-            installed?.manifest.description ||
-            (copy?.[descriptionLanguage].short ?? item.description);
-          const remove =
-            installed && onRemoveRegistered ? () => onRemoveRegistered(installed) : item.remove;
-          const presetId = installed ? undefined : item.agentPluginPreset;
-          const outcome = presetId ? outcomes?.[presetId] : undefined;
+          const { name, remove } = item;
+          const summary = copy?.[descriptionLanguage].short ?? item.description;
           const install =
             item.install && !remove
               ? async (trigger: HTMLElement) => {
@@ -561,11 +375,7 @@ export function NativePluginStorefront({
                         ?.focus({ preventScroll: true });
                   });
                 }
-              : presetId && available && registeredPlugins && onInstallPreset
-                ? (trigger: HTMLElement) => {
-                    void installPreset(presetId, outcome?.state === 'unknown', trigger);
-                  }
-                : undefined;
+              : undefined;
           return (
             <StorefrontRow
               key={item.id}
@@ -573,29 +383,15 @@ export function NativePluginStorefront({
               name={name}
               summary={summary}
               language={copy ? descriptionLanguage : undefined}
-              busy={
-                detail?.id !== item.id &&
-                (rowAction === item.id || (!!currentInstall && currentInstall.id === presetId))
-              }
-              locked={!!rowAction || (!!presetId && !!currentInstall)}
-              installLabel={
-                outcome?.state === 'unknown'
-                  ? '核对注册结果'
-                  : outcome?.state === 'failed'
-                    ? '重试安装'
-                    : item.installLabel
-              }
+              busy={detail?.id !== item.id && rowAction === item.id}
+              locked={!!rowAction}
+              installLabel={item.installLabel}
               error={
                 rowError?.id === item.id && !removal && detail?.id !== item.id
                   ? rowError.message
-                  : outcome &&
-                      outcome.state !== 'installed' &&
-                      currentInstall?.id !== presetId &&
-                      detail?.id !== item.id
-                    ? outcome.message
-                    : undefined
+                  : undefined
               }
-              onInstall={installed || remove ? undefined : install}
+              onInstall={install}
               onRemove={
                 remove
                   ? (trigger) => {
@@ -605,14 +401,7 @@ export function NativePluginStorefront({
                   : undefined
               }
               onTry={onTryExample ? () => trial(name, item.example) : undefined}
-              onOpen={(trigger) =>
-                show(
-                  installed
-                    ? { kind: 'registered', id: installed.pluginId }
-                    : { kind: 'catalog', id: item.id },
-                  trigger,
-                )
-              }
+              onOpen={(trigger) => show(item.id, trigger)}
             />
           );
         })}
@@ -683,14 +472,6 @@ export function NativePluginStorefront({
           ))}
         </fieldset>
       )}
-      {(!work || type === 'plugin') && registeredError && (
-        <div className="kite-storefront-read-error">
-          <span role="status">暂时无法读取已注册的插件。</span>
-          <Button type="button" variant="ghost" size="sm" onClick={onRetryRegistered}>
-            重试
-          </Button>
-        </div>
-      )}
       {work ? (
         visible.length ? (
           rows(visible)
@@ -758,21 +539,20 @@ export function NativePluginStorefront({
         </>
       )}
       <Dialog
-        open={!!(detail || registeredDetail)}
+        open={!!detail}
         onOpenChange={(value) => {
           if (!value) close(true);
         }}
       >
-        {(detail || registeredDetail) && (
+        {detail && (
           <DialogContent
             className="kite-client kite-storefront-dialog kite-storefront-detail"
-            data-installable={detailPreset ? '' : undefined}
             showCloseButton={false}
             onCloseAutoFocus={(event) => event.preventDefault()}
           >
             <header className="kite-storefront-detail-header">
-              <StorefrontIcon kind={detail?.kind ?? 'plugin'} />
-              <DialogTitle>{registeredDetail?.manifest.name ?? detail?.name}</DialogTitle>
+              <StorefrontIcon kind={detail.kind} />
+              <DialogTitle>{detail.name}</DialogTitle>
               <Button
                 ref={closeDetail}
                 type="button"
@@ -812,18 +592,6 @@ export function NativePluginStorefront({
                     </dd>
                   </>
                 )}
-                {registeredDetail?.manifest.author?.name && (
-                  <>
-                    <dt>作者</dt>
-                    <dd>{registeredDetail.manifest.author.name}</dd>
-                  </>
-                )}
-                {registeredDetail?.manifest.version && (
-                  <>
-                    <dt>版本</dt>
-                    <dd>{registeredDetail.manifest.version}</dd>
-                  </>
-                )}
                 {detail?.legal && (
                   <>
                     <dt>案件或领域</dt>
@@ -843,59 +611,12 @@ export function NativePluginStorefront({
                   </>
                 )}
               </dl>
-              {registeredDetail && <RegisteredPluginContents plugin={registeredDetail} />}
             </div>
-            {detailPreset ? (
-              <footer className="kite-storefront-detail-footer">
-                <div className="kite-storefront-detail-feedback">
-                  {detailInstall && !detailInstall.checkOnly && installationProgress && (
-                    <NativePluginRegistrationProgress progress={installationProgress} />
-                  )}
-                  {rowError && rowError.id === detail?.id && <p role="alert">{rowError.message}</p>}
-                  {!detailInstall && installedDetail && detailOutcome?.state === 'installed' && (
-                    <p role="status">插件已注册。</p>
-                  )}
-                  {!detailInstall &&
-                    !installedDetail &&
-                    detailOutcome &&
-                    detailOutcome.state !== 'installed' && (
-                      <p role="alert">{detailOutcome.message}</p>
-                    )}
-                </div>
-                <Button
-                  type="button"
-                  aria-busy={!!detailInstall || undefined}
-                  aria-disabled={!!detailInstall || undefined}
-                  disabled={
-                    !available || (!!currentInstall && !detailInstall) || !registeredPlugins
-                  }
-                  onClick={(event) => {
-                    if (detailInstall) return;
-                    if (installedDetail) {
-                      setSelection({ kind: 'registered', id: installedDetail.pluginId });
-                      closeDetail.current?.focus({ preventScroll: true });
-                    } else
-                      void installPreset(
-                        detailPreset,
-                        detailOutcome?.state === 'unknown',
-                        event.currentTarget,
-                      );
-                  }}
-                >
-                  {installedDetail
-                    ? '查看插件'
-                    : detailOutcome?.state === 'unknown'
-                      ? '核对注册结果'
-                      : detailOutcome?.state === 'failed'
-                        ? '重试安装'
-                        : '安装插件'}
-                </Button>
-              </footer>
-            ) : detail &&
-              (detail.install ||
-                detail.sourceId ||
-                (detail.example && onTryExample) ||
-                rowError?.id === detail.id) ? (
+            {detail &&
+            (detail.install ||
+              detail.sourceId ||
+              (detail.example && onTryExample) ||
+              rowError?.id === detail.id) ? (
               <footer className="kite-storefront-detail-footer">
                 <div className="kite-storefront-detail-feedback">
                   {rowError?.id === detail.id && <p role="alert">{rowError.message}</p>}

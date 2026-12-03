@@ -57,6 +57,7 @@ test('all Settings categories render a consistent heading and detail retains its
             theme: 'dark',
           }}
           onClose={() => {}}
+          onReturnToSession={() => {}}
           onEditorChange={() => {}}
           onThemeChange={() => {}}
           onSaved={() => {}}
@@ -67,8 +68,7 @@ test('all Settings categories render a consistent heading and detail retains its
       ['常规', '常规'],
       ['外观', '外观'],
       ['提供商与模型', '提供商与模型'],
-      ['MCP', 'MCP'],
-      ['技能', 'Skills'],
+      ['插件', '插件'],
       ['网页搜索', '网页搜索'],
     ] as const;
     const nav = [...doc.querySelectorAll<HTMLButtonElement>('.native-settings-rail nav button')];
@@ -82,7 +82,9 @@ test('all Settings categories render a consistent heading and detail retains its
       );
       expect(headings).toHaveLength(1);
       expect(headings[0]?.querySelector('h2')?.textContent).toBe(title);
-      expect(headings[0]?.querySelector('p')).toBeNull();
+      expect(headings[0]?.querySelector('p')?.textContent).toBe(
+        category === '插件' ? '管理当前 Kite 配置中的插件、MCP 和技能。' : undefined,
+      );
     }
     const detailFocus = createRef<HTMLHeadingElement>();
     await act(async () =>
@@ -108,6 +110,7 @@ test('all Settings categories render a consistent heading and detail retains its
     expect(doc.querySelectorAll('.native-settings-detail header')).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
+    await Bun.sleep(10);
     Object.assign(globalThis, previous);
     restore();
     dom.window.close();

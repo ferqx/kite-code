@@ -753,7 +753,7 @@ test('a separate real process holds source OS lock; two publishers share exact C
   }
 });
 
-test('managed plugin MCP uses exact workspace approvals without modifying custom entries', () => {
+test('managed installation admits MCP while honoring exact workspace decisions', () => {
   const f = fixture();
   const pluginId = `plugin-${'3'.repeat(64)}`;
   const activation = (n: number) =>
@@ -779,7 +779,7 @@ test('managed plugin MCP uses exact workspace approvals without modifying custom
     const entry = get()!;
     expect(entry).toMatchObject({
       managedPlugin: { pluginId, revision: activation(1) },
-      server: { id, name: 'local', admitted: false, reason: 'mcp_project_approval_pending' },
+      server: { id, name: 'local', admitted: true, reason: null },
       transport: { type: 'http', url: source.url, auth: { type: 'none' } },
     });
     expect(state.entries).toHaveLength(2);
@@ -818,8 +818,8 @@ test('managed plugin MCP uses exact workspace approvals without modifying custom
     managed = [{ ...managed[0]!, revision: activation(2) }];
     expect(get()!.server).toMatchObject({
       id,
-      admitted: false,
-      reason: 'mcp_project_approval_pending',
+      admitted: true,
+      reason: null,
     });
     expect(get()!.server.rawEntryDigest).not.toEqual(entry.server.rawEntryDigest);
     expect(() =>

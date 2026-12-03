@@ -10,6 +10,7 @@ import {
   createMcpAdapter,
   createMcpCredentialBroker,
   createMcpLifecycle,
+  McpHttpPreWireError,
 } from '@kite-ai/agent/mcp';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
@@ -287,6 +288,46 @@ test('real HTTP sockets stay pinned across hostile resolver change, retain origi
   }
 }, 15000);
 
+test('cancellation before or during DNS resolution never reports a DNS failure proof', async () => {
+  const n = await network();
+  let started = false;
+  let releaseLookup!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    releaseLookup = resolve;
+  });
+  const controller = new AbortController();
+  const port = createMcpHttpTransportPort({
+    servers: [{ id: 'local', url: n.url }],
+    admit: async () => {},
+    resolveAddresses: async () => {
+      started = true;
+      await wait;
+      throw Error('private lookup error after cancellation');
+    },
+  });
+  try {
+    await expect(port.open(binding(n.url), { signal: AbortSignal.abort() })).rejects.toMatchObject({
+      code: 'mcp_http_request_aborted',
+    });
+    expect(started).toBe(false);
+    const pending = port
+      .open(binding(n.url), { signal: controller.signal })
+      .catch((error: unknown) => error);
+    await until(() => started);
+    controller.abort();
+    releaseLookup();
+    const aborted = await pending;
+    expect(aborted).toMatchObject({ code: 'mcp_http_request_aborted' });
+    expect(aborted).not.toBeInstanceOf(McpHttpPreWireError);
+    expect(n.sockets.size).toBe(0);
+    expect(n.rpcCount).toBe(0);
+  } finally {
+    controller.abort();
+    releaseLookup();
+    await n.close();
+  }
+});
+
 test('whole DNS candidate set, mapped IPv6/literal metadata and exact configuration reject before any RPC; redirect never follows', async () => {
   const n = await network();
   try {
@@ -296,16 +337,20 @@ test('whole DNS candidate set, mapped IPv6/literal metadata and exact configurat
         { address: '10.0.0.1', family: 4 as const },
       ],
       [{ address: '::ffff:127.0.0.1', family: 6 as const }],
+      [{ address: '198.18.42.33', family: 4 as const }],
     ]) {
       const port = createMcpHttpTransportPort({
         servers: [{ id: 'local', url: n.url }],
         admit: async () => {},
         resolveAddresses: async () => candidates,
       });
-      await expect(
-        port.open(binding(n.url), { signal: new AbortController().signal }),
-      ).rejects.toMatchObject({ code: 'mcp_http_destination_denied' });
+      const rejected = await port
+        .open(binding(n.url), { signal: new AbortController().signal })
+        .catch((error: unknown) => error);
+      expect(rejected).toBeInstanceOf(McpHttpPreWireError);
+      expect(rejected).toMatchObject({ code: 'mcp_http_destination_denied' });
       expect(n.rpcCount).toBe(0);
+      expect(n.sockets.size).toBe(0);
     }
     const literal = 'http://169.254.169.254/mcp',
       literalPort = createMcpHttpTransportPort({

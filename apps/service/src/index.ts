@@ -45,8 +45,17 @@ import {
   UserSkillCatalogueQuerySchema,
   UserSkillDocumentQuerySchema,
   UserSkillDocumentSchema,
+  userSkillEnablementErrors,
+  userSkillEnablementPath,
+  userSkillEnablementSchema,
 } from './http/schema/skill-catalogue';
 import { createHttpLifecycle } from './lifecycle';
+import {
+  type MarketplacePublicationPort,
+  marketplacePublicationErrors,
+  marketplacePublicationPath,
+  marketplacePublicationRequestSchema,
+} from './marketplace-publication';
 import { executionResponse, messageResponses } from './message-response';
 import { modelInputResponse, modelOutputResponse } from './model-input-response';
 import {
@@ -54,6 +63,26 @@ import {
   supportsFileRecovery,
 } from './native-file-checkpoint-response';
 import type { PermissionManagementPort } from './permission-management';
+import {
+  type RegistryMcpCredentialPort,
+  registryMcpCredentialPath,
+  registryMcpCredentialRequestSchema,
+  registryMcpCredentialResponseSchema,
+} from './registry-mcp-credentials';
+import {
+  type RegistryPackageConfigurationPort,
+  registryPackageConfigurationErrors,
+  registryPackageConfigurationPath,
+  registryPackageConfigurationRequestSchema,
+  registryPackageConfigurationResponseSchema,
+} from './registry-mcp-package-config';
+import {
+  type RegistryPythonPort,
+  registryPythonErrors,
+  registryPythonPath,
+  registryPythonRequestSchema,
+  registryPythonResponseSchema,
+} from './registry-python-runtime';
 import { resolveSessionExecutionRoot } from './session-execution-root';
 import type { SessionLogsSource } from './session-logs';
 import {
@@ -77,6 +106,12 @@ export interface ServiceOptions {
   configurationManagement?: ConfigurationManagementPort;
   /** The original Windows Desktop paired caller; no public settings or configuration endpoint. */
   desktopShell?: DesktopShellSettingsPort;
+  /** Paired Desktop only. Registry secrets do not enter public configuration or actions. */
+  registryMcpCredential?: RegistryMcpCredentialPort;
+  registryPackageConfiguration?: RegistryPackageConfigurationPort;
+  registryPython?: RegistryPythonPort;
+  marketplacePublication?: MarketplacePublicationPort;
+  userSkillEnablement?: SkillCatalogueSource['setUserEnabled'];
   /** The host dispatches an explicit test through its durable, permission-checked Session command. */
   webSearchTest?: {
     run(
@@ -1832,6 +1867,119 @@ export async function startService(options: ServiceOptions) {
       return context.json(await settings.save(input.expectedStoreId, input.preference));
     });
   }
+  if (options.marketplacePublication) {
+    const publishMarketplace = options.marketplacePublication;
+    app.post(marketplacePublicationPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(
+        context.req.raw,
+        marketplacePublicationRequestSchema,
+        4096,
+      );
+      try {
+        await publishMarketplace(input, context.req.raw.signal);
+        return context.body(null, 204);
+      } catch (error) {
+        if (!(error instanceof Error)) throw new HttpFailure('plugin_update_unavailable', 503);
+        let code = 'code' in error && typeof error.code === 'string' ? error.code : error.message;
+        if (code === 'store_publication_active_work') code = 'plugin_update_active_work';
+        if (code === 'store_publication_busy') code = 'plugin_update_busy';
+        if (code === 'store_publication_outcome_unknown') code = 'plugin_update_outcome_unknown';
+        if (code === 'ENOSPC' || code === 'EDQUOT') code = 'plugin_disk_full';
+        if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')
+          code = 'plugin_store_write_denied';
+        if (!marketplacePublicationErrors.includes(code))
+          throw new HttpFailure('plugin_update_unavailable', 503);
+        throw new HttpFailure(code, 409);
+      }
+    });
+  }
+  if (options.registryPython) {
+    const managePython = options.registryPython;
+    app.post(registryPythonPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(context.req.raw, registryPythonRequestSchema, 4096);
+      try {
+        return context.json(
+          registryPythonResponseSchema.parse(await managePython(input, context.req.raw.signal)),
+        );
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        if (code === 'session_not_found' || code === 'workspace_missing')
+          throw new HttpFailure('mcp_registry_python_scope_changed', 409);
+        if (typeof code === 'string' && registryPythonErrors.includes(code))
+          throw new HttpFailure(code, 409);
+        throw new HttpFailure('mcp_registry_python_unavailable', 503);
+      }
+    });
+  }
+  if (options.registryMcpCredential) {
+    const manageCredential = options.registryMcpCredential;
+    app.post(registryMcpCredentialPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(
+        context.req.raw,
+        registryMcpCredentialRequestSchema,
+        16 * 1024,
+      );
+      try {
+        const result = await manageCredential(input, context.req.raw.signal);
+        return context.json(registryMcpCredentialResponseSchema.parse(result));
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        if (code === 'session_not_found' || code === 'workspace_missing')
+          throw new HttpFailure('mcp_registry_credential_scope_changed', 409);
+        if (
+          code === 'store_identity_mismatch' ||
+          code === 'mcp_registry_credential_scope_changed' ||
+          code === 'mcp_registry_credential_observation_changed' ||
+          code === 'mcp_registry_credential_busy'
+        )
+          throw new HttpFailure(code, 409);
+        if (code === 'mcp_registry_credential_outcome_unknown') throw new HttpFailure(code, 503);
+        throw new HttpFailure('mcp_credential_store_unavailable', 503);
+      }
+    });
+  }
+  if (options.registryPackageConfiguration) {
+    const managePackage = options.registryPackageConfiguration;
+    app.post(registryPackageConfigurationPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(
+        context.req.raw,
+        registryPackageConfigurationRequestSchema,
+        16 * 1024,
+      );
+      try {
+        const result = await managePackage(input, context.req.raw.signal);
+        return context.json(registryPackageConfigurationResponseSchema.parse(result));
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        if (typeof code === 'string' && registryPackageConfigurationErrors.includes(code))
+          throw new HttpFailure(code, 409);
+        if (code === 'session_not_found' || code === 'workspace_missing')
+          throw new HttpFailure('mcp_registry_package_config_scope_changed', 409);
+        throw new HttpFailure(
+          input.operation === 'status'
+            ? 'mcp_registry_package_config_unavailable'
+            : 'mcp_registry_package_config_outcome_unknown',
+          503,
+        );
+      }
+    });
+  }
   const userMcp = () => {
     if (!options.userMcpManagement) throw new HttpFailure('user_mcp_settings_unavailable', 503);
     return options.userMcpManagement;
@@ -1944,6 +2092,28 @@ export async function startService(options: ServiceOptions) {
       ),
     );
   });
+  if (options.userSkillEnablement) {
+    const setUserEnabled = options.userSkillEnablement;
+    app.post(userSkillEnablementPath, async (context) => {
+      context.header('cache-control', 'no-store');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const { expectedStoreId, ...input } = await readBusinessBody(
+        context.req.raw,
+        userSkillEnablementSchema,
+        1024,
+      );
+      try {
+        await setUserEnabled({ ...input, storeId: expectedStoreId, runtime, subjectId });
+        return context.body(null, 204);
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? error.code : undefined;
+        if (typeof code === 'string' && userSkillEnablementErrors.includes(code))
+          throw new HttpFailure(code, 409);
+        throw new HttpFailure('skill_enablement_unavailable', 503);
+      }
+    });
+  }
   app.get('/v1/config/user/skills/document', async (context) => {
     context.header('cache-control', 'no-store');
     const query = sessionExportQuery(context.req.queries(), UserSkillDocumentQuerySchema);

@@ -4,6 +4,8 @@
 
 ## 正在实施
 
+[Kite Marketplace V1](2026-12-02-marketplace-v1.md)采用统一插件生命周期，分阶段接入 Codex、Claude Code、MCP Registry 与自定义市场。方案已确认，当前行为与平台验收仍分别由负责文档及实际证据说明。
+
 [Windows 桌面发行制品与 VS Code 对齐](windows-desktop-packaging.md) 描述 User Setup、ZIP、版本化目录和新格式更新的实施顺序。当前已对照微软正式制品的 ZIP 目录及对应安装脚本。
 
 [浏览器统一执行入口与 computer-use 技能](2026-10-28-browser-computer-use.md)：本次自动化修复已按2026-10-31用户确认范围收尾，连续缩放缺口明确保留，不继续容器结构调整。统一执行入口、全局内置技能及页面API的实现与真实资格见负责文档；整个浏览器呈现和完整发布资格未取得，旧配置、失败和unknown保留。

@@ -8,6 +8,7 @@ import {
   isNativeSettingsReply,
   isNativeSettingsRequest,
   isNativeSettingsState,
+  matchesNativeSettingsPluginSession,
   type NativeSettingsAction,
   type NativeSettingsRequest,
   type NativeSettingsState,
@@ -53,7 +54,7 @@ export function createNativeSettingsHost(options: {
   const action = (value: NativeSettingsAction) => {
     if (!root.isDestroyed()) root.send(nativeSettingsActionChannel, value);
   };
-  const finish = (type: 'retired' | 'unavailable' = 'retired') => {
+  const finish = (type: 'retired' | 'unavailable' | 'browse-plugins' = 'retired') => {
     if (!state) return;
     const { instanceId } = state;
     state = null;
@@ -146,6 +147,16 @@ export function createNativeSettingsHost(options: {
       closing
     )
       return;
+    if (
+      intent.type === 'return-to-plugin-session' &&
+      !matchesNativeSettingsPluginSession(intent.scope, state)
+    )
+      return;
+    if (intent.type === 'browse-plugins') {
+      // Release the native input reservation before the catalogue takes focus.
+      finish('browse-plugins');
+      return;
+    }
     if (intent.type === 'close') closing = true;
     action({ ...intent, instanceId: state.instanceId });
   };

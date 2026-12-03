@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test';
+import {
+  managedPluginMcpServerId,
+  managedPluginMcpSourcePathDigest,
+} from '@kite-ai/agent/mcp-entry';
 import type { Interaction, Session } from '@kite-ai/client';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
@@ -288,6 +292,168 @@ function fixture(
     },
   };
 }
+
+test('a retained managed source review waits for fresh Session admission before its exact answer', async () => {
+  const sha = 'a'.repeat(64);
+  const name = 'owned-target-mcp';
+  const pluginId = `plugin-${'b'.repeat(64)}`;
+  const revision = `${'c'.repeat(40)}:${sha}:00000000-0000-4000-8000-000000000001`;
+  const identities = { kind: 'workspace', pathDigest: sha, rootIdentity: sha };
+  const decisions = ['approved', 'rejected', 'cancel'];
+  const card: Interaction = {
+    id: 'original-source-review',
+    sessionId: 'a',
+    presentationSessionId: 'a',
+    ancestry: ['a'],
+    originStoreId: 'store',
+    kind: 'question',
+    executionId: 'source-execution',
+    runId: null,
+    attempt: 1,
+    definitionId: 'builtin.mcp.sources/mcp.source.approve',
+    definitionVersion: '1',
+    inputDigest: sha,
+    policyRevision: 'information-1',
+    requiredRefs: [],
+    revision: '7',
+    state: 'pending',
+    acceptedDecisionRevision: null,
+    answer: null,
+    request: {
+      kind: 'mcp_source_approval',
+      executionId: 'source-execution',
+      originalStoreId: 'store',
+      sessionId: 'a',
+      server: {
+        id: managedPluginMcpServerId(pluginId, name),
+        name,
+        source: { ...identities, pathDigest: managedPluginMcpSourcePathDigest(pluginId, revision) },
+        rawEntryDigest: sha,
+        transportDigest: sha,
+        transport: 'stdio',
+        enabled: true,
+        admitted: false,
+        reason: null,
+      },
+      readSet: {
+        scopeDigest: sha,
+        user: { identity: { ...identities, kind: 'user' }, etag: sha, error: null },
+        workspace: { identity: identities, etag: sha, error: null },
+        approvalEtag: sha,
+        bindingEtag: sha,
+        variablesDigest: sha,
+      },
+      choices: decisions,
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['decision'],
+        properties: { decision: { type: 'string', enum: decisions } },
+      },
+      managedPlugin: { pluginId, revision },
+      instruction: 'Authorize the exact source',
+    },
+  };
+  let view: () => NativeState | undefined = () => undefined;
+  let blocked:
+    | keyof Pick<
+        NonNullable<NativeState['selection']>,
+        'viewLoading' | 'permissionUnavailable' | 'workspaceUnavailable'
+      >
+    | undefined;
+  let answered = false;
+  let followupReadFailed = false;
+  const f = fixture((request) => {
+    if (request.method === 'state') {
+      if (answered && !followupReadFailed) {
+        followupReadFailed = true;
+        throw Error('fixture_followup_read_unavailable');
+      }
+      return view();
+    }
+    if (request.method === 'interaction.answer') {
+      answered = true;
+      return {
+        id: 'confirmed-answer',
+        sessionId: 'a',
+        kind: 'interaction.answer',
+        status: 'applied',
+        receipt: null,
+        originStoreId: 'store',
+        subjectId: 'owner',
+        requestDigest: sha,
+        cancelRequestedAt: null,
+      };
+    }
+    return undefined;
+  });
+  view = () => {
+    const state = f.snapshot();
+    const selection = state.selection!;
+    if (selection.session.id !== 'a') return state;
+    return {
+      ...state,
+      selection: {
+        ...selection,
+        interactions: answered ? [] : [card],
+        ...(blocked ? { [blocked]: true } : {}),
+      },
+    };
+  };
+  const review = () =>
+    f.dom.window.document.querySelector('section[aria-label="MCP Source Review"]');
+  const allow = () =>
+    [...(review()?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === '允许来源',
+    );
+  const requests = () => f.calls.filter((request) => request.method === 'interaction.answer');
+  try {
+    await f.render();
+    await f.click('Other B');
+    await f.click('Original A');
+    await f.notify();
+    await until(() => allow()?.disabled === false);
+    const original = review();
+    const button = allow();
+
+    for (const flag of ['viewLoading', 'permissionUnavailable', 'workspaceUnavailable'] as const) {
+      blocked = flag;
+      await f.notify();
+      await until(() => allow()?.disabled === true);
+      expect(review()).toBe(original);
+      expect(allow()).toBe(button);
+      await act(async () => allow()!.click());
+      expect(requests()).toEqual([]);
+    }
+
+    blocked = undefined;
+    await f.notify();
+    await until(() => allow()?.disabled === false);
+    expect(review()).toBe(original);
+    await act(async () => allow()!.click());
+    await until(() => followupReadFailed);
+    expect(review()).toBe(original);
+    expect(review()?.querySelector('[role="alert"]')).toBeNull();
+    expect(allow()).toBe(button);
+    expect(button?.disabled).toBe(true);
+    expect(requests()).toHaveLength(1);
+    await act(async () => button!.click());
+    expect(requests()).toHaveLength(1);
+    await f.notify();
+    await until(() => !review());
+    expect(requests()).toEqual([
+      {
+        method: 'interaction.answer',
+        generation: 1,
+        interactionId: card.id,
+        revision: card.revision,
+        answer: { kind: 'question', answers: { decision: 'approved' } },
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
 
 for (const method of ['select', 'draft.read'] as const) {
   test(`superseded A ${method} rejection cannot replace B or open its failure dialog`, async () => {

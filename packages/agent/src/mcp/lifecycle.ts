@@ -8,6 +8,7 @@ import type {
   JobHandle,
   Json,
   OperationRef,
+  PublicExecution,
   StopConfirmation,
   ToolContext,
   ToolDefinition,
@@ -15,6 +16,7 @@ import type {
 } from '../extensions';
 import { AgentError } from '../storage/types';
 import { readConnection } from './connection-query';
+import { McpHttpPreWireError } from './errors';
 import {
   createMcpAdapter,
   McpAdapterError,
@@ -26,6 +28,7 @@ import { mcpModelInput, mcpReferenceResult } from './model-reference';
 import { requestMcpProviderAction } from './provider-action';
 import {
   confirmedStop,
+  confirmedTransportStop,
   decodeReconnectionInput,
   equal as proofEqual,
   hash as proofHash,
@@ -177,6 +180,8 @@ export interface McpLifecycleTransportPort {
     stopped: Promise<{ supervision: 'ended' | 'unknown' }>;
     /** Read-only facts for the original Job; absence or invalid data never confirms a stop. */
     readProcessEvidence?(): McpStdioProcessEvidence;
+    /** A trusted port can classify an opening failure after confirmed termination. */
+    readStartupFailure?(): McpAdapterError | undefined;
   }>;
 }
 export interface McpLifecycleOptions {
@@ -192,6 +197,30 @@ export interface McpLifecycleOptions {
   readyTimeoutMs?: number;
 }
 export const mcpSourceConnectionJobId = 'mcp.source.connection';
+export type McpManagedPublicationSource = Readonly<{
+  pluginId: string;
+  workspaceId: string;
+  revision: string;
+}>;
+export type McpPublicationCarrier = Readonly<{
+  originStoreId: string;
+  sessionId: string;
+  executionId: string;
+  commandId: string;
+  serverId: string;
+  configDigest: string;
+  definitionId: string;
+  definitionVersion: string;
+}>;
+type ReadPublicationExecution = (carrier: McpPublicationCarrier) => Promise<PublicExecution | null>;
+export type McpPublicationReservation = {
+  carriers: readonly McpPublicationCarrier[];
+  targetCount: number;
+  /** Release only while the original version is still current. */
+  release(): void;
+  /** Stop only the exact reserved transports and verify their original terminal records. */
+  retire(readExecution: ReadPublicationExecution): Promise<'ended' | 'unknown'>;
+};
 export interface McpScopedSourceResolution {
   /** Actual source display name only; never authorization evidence. */
   label?: string;
@@ -200,13 +229,19 @@ export interface McpScopedSourceResolution {
   captureDigest: string;
   /** Same selected snapshot identity only; never a bootstrap permit. */
   snapshotDigest?: string;
+  /** Scoped source identity supplied by the trusted managed plugin resolver. */
+  managedPublicationSource?: McpManagedPublicationSource;
   transportPort: McpLifecycleTransportPort;
+  /** Optional budget for an admitted STDIO opening, including its SDK handshake. */
+  startupTimeoutMs?: number;
   /** Local preparation by the admitted Job. This must not open a transport or start a process. */
   prepareOpening?(...args: Parameters<McpLifecycleTransportPort['open']>): Promise<void>;
   /** Local presentation evidence only. Never participates in connection admission. */
   observeOpening?(): (result: 'ready' | 'failed' | 'cancelled') => void;
   /** Synchronous original-source check at the final local wire boundary. */
   assertFresh(options: { signal: AbortSignal }): void;
+  /** Synchronous fence for a live, locally pinned Registry credential. */
+  assertCredentialFresh?(): void;
   /** Separate source observation for the original, already dispatched Tool response. */
   assertToolResultFresh?(options: { signal: AbortSignal }): void;
 }
@@ -304,6 +339,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     source?: McpScopedSourceResolution;
     signal: AbortSignal;
     key: string;
+    readinessTimeoutMs: number;
     ready: ReturnType<typeof deferred<void>>;
     end: ReturnType<typeof deferred<'ended' | 'unknown'>>;
     adapter?: Adapter;
@@ -344,6 +380,14 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     verifyUnopened?: (sessionId: string, executionId: string, input: Json) => Promise<boolean>;
   };
   const tickets = new Map<string, Ticket>();
+  type PublicationHolder = {
+    entry: Entry;
+    scope: string;
+    carrier: McpPublicationCarrier;
+    disposed: ReturnType<typeof deferred<void>>;
+    readExecution?: ReadPublicationExecution;
+  };
+  const publicationHolders = new Map<string, PublicationHolder>();
   let holderEpoch = 0;
   function claim(
     storeId: string,
@@ -354,7 +398,8 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     mode: Ticket['mode'],
   ): Ticket {
     const scope = scopeKey(storeId, sessionId, serverId);
-    if (tickets.has(scope)) throw new McpAdapterError('mcp_scope_transition_unconfirmed');
+    if (tickets.has(scope) || publicationHolders.has(scope))
+      throw new McpAdapterError('mcp_scope_transition_unconfirmed');
     if (tickets.size >= 512) throw new McpAdapterError('mcp_scope_limit');
     const holder = live.get(scope);
     if (holder?.terminal === 'unknown' || (holder?.stopRequested && holder.terminal !== 'ended'))
@@ -387,12 +432,14 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       throw new McpAdapterError('mcp_holder_changed');
   }
   function wireFresh(entry: Entry, publicationProbe = false) {
-    const ticket = tickets.get(scopeKey(entry.storeId, entry.sessionId, entry.serverId));
+    const scope = scopeKey(entry.storeId, entry.sessionId, entry.serverId);
+    const ticket = tickets.get(scope);
     if (
       closed ||
       entry.stopRequested ||
       entry.terminal ||
-      live.get(scopeKey(entry.storeId, entry.sessionId, entry.serverId)) !== entry ||
+      live.get(scope) !== entry ||
+      publicationHolders.has(scope) ||
       (ticket &&
         (ticket.mode === 'quarantined' ||
           (ticket.mode === 'publishing' && !publicationProbe) ||
@@ -400,6 +447,14 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
           (entry !== ticket.holder && entry !== ticket.newEntry)))
     )
       throw new McpAdapterError('mcp_scope_transition_unconfirmed');
+  }
+  function credentialFailure(entry: Entry) {
+    try {
+      entry.source?.assertCredentialFresh?.();
+      return null;
+    } catch (error) {
+      return error instanceof McpAdapterError ? error.code : 'mcp_connection_unavailable';
+    }
   }
   async function confirmPublication(entry: Entry) {
     await entry.confirmPublication?.();
@@ -413,7 +468,11 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     }
   }
   async function confirmScopePublication(storeId: string, sessionId: string, serverId: string) {
-    const entry = live.get(scopeKey(storeId, sessionId, serverId));
+    const scope = scopeKey(storeId, sessionId, serverId);
+    const holder = publicationHolders.get(scope);
+    if (holder && !(await completePublicationStop(holder)))
+      throw new McpAdapterError('mcp_scope_transition_unconfirmed');
+    const entry = live.get(scope);
     if (entry) await confirmPublication(entry);
   }
   const admitted = new Map<
@@ -428,6 +487,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       parentInputDigest?: string;
       source?: McpScopedSourceResolution;
       server?: Server;
+      withdrawn?: true;
     }
   >();
   const entries = new Map<string, Entry>();
@@ -438,6 +498,11 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
   function retire(entry: Entry | undefined) {
     if (!entry?.disposed || entry.terminal !== 'ended') return;
     const scope = scopeKey(entry.storeId, entry.sessionId, entry.serverId);
+    const publication = publicationHolders.get(scope);
+    if (publication?.entry === entry) {
+      publication.disposed.resolve();
+      return;
+    }
     const ticket = tickets.get(scope);
     // A transition still needs the exact old/new holder to verify its durable stop/publication proof.
     if (ticket && (ticket.holder === entry || ticket.newEntry === entry)) return;
@@ -499,12 +564,24 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     }
     return { ownedProcessesUnavailable: 'mcp_owned_process_evidence_unavailable' };
   }
+  function confirmedStartupFailure(entry: Entry): string | undefined {
+    if (entry.terminal !== 'ended' || entry.signal.aborted) return;
+    if (entry.failureCode && entry.failureCode !== 'mcp_connection_failed') return;
+    try {
+      return entry.transport?.readStartupFailure?.()?.code;
+    } catch {
+      // Optional local evidence cannot change the scope's stop proof.
+      return undefined;
+    }
+  }
   function end(entry: Entry, supervision: 'ended' | 'unknown') {
     if (entry.terminal) return;
     entry.terminal = supervision;
+    const startupFailure = entry.stopRequested ? undefined : confirmedStartupFailure(entry);
+    if (startupFailure) entry.failureCode = startupFailure;
     entry.adapter?.invalidateCatalogue();
     entry.end.resolve(supervision);
-    entry.ready.reject(new McpAdapterError('mcp_connection_unavailable'));
+    entry.ready.reject(new McpAdapterError(startupFailure ?? 'mcp_connection_unavailable'));
   }
   function stop(entry: Entry): Promise<StopConfirmation> {
     entry.stopRequested = true;
@@ -526,11 +603,163 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       return confirmation;
     })();
     entry.stopping = task;
-    void task.finally(() => {
+    const clear = () => {
       if (entry.stopping === task) entry.stopping = undefined;
-    });
+    };
+    void task.then(clear, clear);
     return task;
   }
+
+  function releasePublicationHolder(holder: PublicationHolder) {
+    if (publicationHolders.get(holder.scope) !== holder) return;
+    publicationHolders.delete(holder.scope);
+    retire(holder.entry);
+  }
+  async function completePublicationStop(holder: PublicationHolder): Promise<boolean> {
+    if (holder.entry.terminal !== 'ended' || !holder.entry.disposed || !holder.readExecution)
+      return false;
+    const proof = holder.carrier;
+    const stopped = await holder.readExecution(proof).catch(() => null);
+    if (
+      !stopped ||
+      stopped.id !== proof.executionId ||
+      stopped.originStoreId !== proof.originStoreId ||
+      stopped.originCommandId !== proof.commandId ||
+      stopped.sessionId !== proof.sessionId ||
+      stopped.definitionId !== proof.definitionId ||
+      stopped.definitionVersion !== proof.definitionVersion ||
+      stopped.runId !== null ||
+      stopped.kind !== 'job' ||
+      !['failed', 'cancelled', 'succeeded'].includes(stopped.status) ||
+      !/^(0|[1-9][0-9]{0,18})$/u.test(stopped.resultRevision) ||
+      object(stopped.result).outcome !== stopped.status ||
+      !confirmedTransportStop(stopped, proof)
+    )
+      return false;
+    releasePublicationHolder(holder);
+    return true;
+  }
+  function reserveManagedPublication(input: {
+    storeId: string;
+    pluginId: string;
+    targetServerId?: string | null;
+    matchesCurrent(source: McpManagedPublicationSource & { serverId: string }): boolean;
+    preserveOtherIdle?: boolean;
+    withdrawActive?: true;
+  }): McpPublicationReservation {
+    if (closed) throw new McpAdapterError('mcp_adapter_closed');
+    const matchesTarget = (candidate: {
+      storeId: string;
+      serverId: string;
+      source?: McpScopedSourceResolution;
+    }) => {
+      const source = candidate.source?.managedPublicationSource;
+      return (
+        candidate.storeId === input.storeId &&
+        source?.pluginId === input.pluginId &&
+        (input.targetServerId === undefined || input.targetServerId === candidate.serverId) &&
+        input.matchesCurrent({ ...source, serverId: candidate.serverId })
+      );
+    };
+    const targets: PublicationHolder[] = [];
+    const carriers: McpPublicationCarrier[] = [];
+    const openings = input.withdrawActive ? [...admitted.values()].filter(matchesTarget) : [];
+    for (const [scope, entry] of live) {
+      const source = entry.source?.managedPublicationSource;
+      const target =
+        source?.pluginId === input.pluginId &&
+        (input.targetServerId === undefined || input.targetServerId === entry.serverId);
+      const ticket = tickets.get(scope);
+      const withdrawing = target && input.withdrawActive;
+      const ref = entry.ref ?? (withdrawing && ticket?.newEntry === entry ? ticket.ref : undefined);
+      if (
+        entry.storeId !== input.storeId ||
+        (target ? !matchesTarget(entry) : !input.preserveOtherIdle) ||
+        publicationHolders.has(scope) ||
+        entries.get(entry.executionId) !== entry ||
+        entry.definitionId !== mcpSourceConnectionJobId ||
+        entry.terminal ||
+        (!withdrawing &&
+          (ticket ||
+            !entry.scope ||
+            !entry.transport ||
+            !entry.adapter?.isReadyIdle() ||
+            entry.signal.aborted ||
+            entry.stopRequested ||
+            entry.stopping ||
+            entry.failureCode ||
+            credentialFailure(entry))) ||
+        !ref ||
+        ref.executionId !== entry.executionId ||
+        ref.originStoreId !== entry.storeId ||
+        ref.sessionId !== entry.sessionId ||
+        ref.extensionId !== mcpLifecycleExtensionId ||
+        ref.childSessionId !== undefined ||
+        ref.key !== `connection/${entry.serverId}/${entry.key}`
+      )
+        continue;
+      const carrier = Object.freeze({
+        originStoreId: entry.storeId,
+        sessionId: entry.sessionId,
+        executionId: entry.executionId,
+        commandId: ref.commandId,
+        serverId: entry.serverId,
+        configDigest: entry.server.configDigest,
+        definitionId: entry.definitionId,
+        definitionVersion: entry.definitionVersion,
+      });
+      carriers.push(carrier);
+      if (target) targets.push({ entry, scope, disposed: deferred(), carrier });
+    }
+    // No await between capturing readiness and fencing the original wire/connection scope.
+    for (const target of targets) publicationHolders.set(target.scope, target);
+    let released = false;
+    let retirement: Promise<'ended' | 'unknown'> | undefined;
+    return {
+      carriers: Object.freeze(carriers),
+      targetCount: targets.length,
+      release() {
+        if (retirement || released) return;
+        released = true;
+        for (const target of targets) releasePublicationHolder(target);
+      },
+      retire(readExecution) {
+        if (released) return Promise.resolve('unknown');
+        if (retirement) return retirement;
+        for (const opening of openings) opening.withdrawn = true;
+        retirement = Promise.resolve().then(async () => {
+          const outcomes = await Promise.allSettled(
+            targets.map(async (target) => {
+              target.readExecution = readExecution;
+              const pendingOpen = input.withdrawActive && !target.entry.transport;
+              const confirmation = await stop(target.entry);
+              if (
+                !pendingOpen &&
+                confirmation.status !== 'stopped' &&
+                confirmation.status !== 'already_finished'
+              )
+                return false;
+              // A transport ACK precedes the Runtime's terminal database write. The original
+              // dispose hook observes the end of that write attempt, even if it failed.
+              const deadline = AbortSignal.timeout(2_000);
+              await Promise.race([
+                target.disposed.promise,
+                new Promise<void>((resolve) =>
+                  deadline.addEventListener('abort', () => resolve(), { once: true }),
+                ),
+              ]);
+              return completePublicationStop(target);
+            }),
+          );
+          return outcomes.every((outcome) => outcome.status === 'fulfilled' && outcome.value)
+            ? 'ended'
+            : 'unknown';
+        });
+        return retirement;
+      },
+    };
+  }
+
   async function waitReady(
     ref: OperationRef,
     signal: AbortSignal,
@@ -568,7 +797,10 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
           // Entry publication happens only inside the admitted Job, before open.
           // Include a hung open/discovery, but never charge human approval time.
           const deadline = new Promise<never>((_resolve, reject) => {
-            timer = setTimeout(() => reject(new McpAdapterError('mcp_ready_timeout')), timeout);
+            timer = setTimeout(
+              () => reject(new McpAdapterError('mcp_ready_timeout')),
+              entry.readinessTimeoutMs,
+            );
           });
           await Promise.race([entry.ready.promise, deadline]);
           return entry;
@@ -638,6 +870,15 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         const source = staticServer ? undefined : admission?.source;
         const jobPort = source?.transportPort ?? port;
         if (!server || !jobPort) throw new McpAdapterError('mcp_bootstrap_unavailable');
+        const startupTimeout = source?.startupTimeoutMs;
+        if (
+          startupTimeout !== undefined &&
+          (server.transport.type !== 'stdio' ||
+            !Number.isSafeInteger(startupTimeout) ||
+            startupTimeout < 1 ||
+            startupTimeout > 60_000)
+        )
+          throw new McpAdapterError('invalid_mcp_configuration');
         if (value.serverId !== server.id || value.configDigest !== server.configDigest)
           throw new McpAdapterError('mcp_catalogue_stale');
         if (
@@ -674,6 +915,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         ]);
         context.signal.throwIfAborted();
         assertTicket(admission.ticket);
+        if (admission.withdrawn) throw new McpAdapterError('mcp_source_stale');
         if (admission.ticket.bootstrapExecutionId !== context.executionId)
           throw new McpAdapterError('mcp_bootstrap_unavailable');
         admitted.delete(value.bootstrapId);
@@ -682,7 +924,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         const existing = live.get(scopeId);
         if (existing && !existing.terminal)
           throw new McpAdapterError('mcp_connection_already_live');
-        return { admission, server, source, jobPort, scopeId };
+        return { admission, server, source, jobPort, scopeId, startupTimeout };
       };
       let prepared: Awaited<ReturnType<typeof prepare>>;
       try {
@@ -714,7 +956,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         });
         return handle;
       }
-      const { admission, server, source, jobPort, scopeId } = prepared;
+      const { admission, server, source, jobPort, scopeId, startupTimeout } = prepared;
       const assertToolResultFresh = source?.assertToolResultFresh;
       const entry: Entry = {
         epoch: ++holderEpoch,
@@ -728,6 +970,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         definitionVersion: staticServer ? server.configDigest : '1',
         ...(source ? { source } : {}),
         key: value.key,
+        readinessTimeoutMs: startupTimeout ?? timeout,
         ready: deferred(),
         end: deferred(),
       };
@@ -768,11 +1011,13 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
           beginOpening();
           await source.prepareOpening(binding, { signal: context.signal });
           context.signal.throwIfAborted();
+          if (entry.stopRequested) throw new McpAdapterError('mcp_connection_stopped_before_ready');
         }
         entry.adapter = createMcpAdapter({
           id: server.id,
           transport: server.transport,
           limits: server.limits,
+          initializeTimeoutMs: startupTimeout,
           tasks: true,
           ...(source?.loginAfterToolFailure
             ? {
@@ -821,7 +1066,17 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
               throw new McpAdapterError('mcp_holder_changed');
             openingAttempted = true;
             if (!source?.prepareOpening) beginOpening();
-            entry.transport = await jobPort.open(binding, { signal: context.signal });
+            try {
+              entry.transport = await jobPort.open(binding, { signal: context.signal });
+            } catch (error) {
+              if (
+                source &&
+                server.transport.type === 'http' &&
+                error instanceof McpHttpPreWireError
+              )
+                openingAttempted = false;
+              throw error;
+            }
             void entry.transport.stopped.then(
               (value) => end(entry, value.supervision),
               () => end(entry, 'unknown'),
@@ -846,6 +1101,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         await entry.scope.snapshotTools();
         assertTicket(admission.ticket);
         context.signal.throwIfAborted();
+        source?.assertFresh({ signal: context.signal });
         if (closed || entry.stopRequested || entry.terminal)
           throw new McpAdapterError('mcp_connection_unavailable');
         publishOpening('ready');
@@ -859,15 +1115,28 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
           },
         };
       } catch (error) {
-        entry.failureCode = error instanceof McpAdapterError ? error.code : 'mcp_connection_failed';
-        publishOpening(context.signal.aborted || entry.stopRequested ? 'cancelled' : 'failed');
-        entry.ready.reject(new McpAdapterError(entry.failureCode));
+        entry.failureCode ??=
+          error instanceof McpAdapterError ? error.code : 'mcp_connection_failed';
+        const cancelled = context.signal.aborted || entry.stopRequested;
+        const classify =
+          !cancelled &&
+          entry.failureCode === 'mcp_connection_failed' &&
+          entry.transport?.readStartupFailure;
+        const publishFailure = () => {
+          publishOpening(cancelled ? 'cancelled' : 'failed');
+          entry.ready.reject(new McpAdapterError(entry.failureCode!));
+        };
+        if (!classify) publishFailure();
         if (source && !openingAttempted) {
           // This local source fence ran before the owned port was ever invoked. No handle exists.
           end(entry, 'ended');
         } else {
           const confirmation = await stop(entry);
           if (!entry.transport && confirmation.status === 'unknown') end(entry, 'unknown');
+        }
+        if (classify) {
+          entry.failureCode = confirmedStartupFailure(entry) ?? entry.failureCode;
+          publishFailure();
         }
         // Preserve a real owned handle even when discovery failed; later exact cancel can retry stop.
         return {
@@ -1272,6 +1541,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     const recordKey = `connection/${server.id}/${request.key}`;
     const prior = await context.records.get(recordKey);
     assertTicket(ticket);
+    source?.assertFresh({ signal: context.signal });
     const priorDigest = object(prior?.value).configDigest;
     if (
       prior &&
@@ -1461,6 +1731,9 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       !entry.adapter?.getCatalogue().available
     )
       return { outcome: 'failed', content: 'mcp_connection_unavailable' };
+    const credentialError = credentialFailure(entry);
+    if (credentialError)
+      return { outcome: 'failed', content: credentialError, details: { adapterAttempted: false } };
     wireFresh(entry);
     const metadata = entry.adapter.getToolsMetadata();
     const catalogue = {
@@ -2487,7 +2760,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
               } catch {
                 return { live: false, generation: null };
               }
-              const c = entry.adapter?.getCatalogue();
+              const c = credentialFailure(entry) ? undefined : entry.adapter?.getCatalogue();
               return { live: !!c?.available, generation: c?.available ? c.generation : null };
             },
           );
@@ -2658,7 +2931,8 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
             !closed &&
             !entry?.terminal &&
             entry?.executionId === snapshot.origin.connectionExecutionId &&
-            current?.available
+            current?.available &&
+            !credentialFailure(entry)
           ) {
             payload.currentGeneration = current.generation;
             payload.live = current.generation === snapshot.origin.generation;
@@ -2724,6 +2998,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
                         !entry?.terminal &&
                         entry?.executionId === binding.connectionExecutionId &&
                         entry?.adapter?.getCatalogue().available === true &&
+                        !credentialFailure(entry) &&
                         entry.adapter.getCatalogue().generation === binding.generation,
                     };
                   }),
@@ -2782,28 +3057,22 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
                       typeof value.serverId === 'string' ? value.serverId : '',
                     ),
                   );
+                  const currentCatalogue =
+                    !closed &&
+                    !record.forkProvenance &&
+                    record.sessionId === context.sessionId &&
+                    entry?.ref &&
+                    entry.ref.executionId === operation.executionId &&
+                    !entry.terminal &&
+                    !credentialFailure(entry)
+                      ? entry.adapter?.getCatalogue()
+                      : null;
                   return {
                     key: record.key,
                     record: record.value,
                     originStoreId: record.originStoreId,
-                    currentCatalogue:
-                      !closed &&
-                      !record.forkProvenance &&
-                      record.sessionId === context.sessionId &&
-                      entry?.ref &&
-                      entry.ref.executionId === operation.executionId &&
-                      !entry.terminal &&
-                      entry.adapter?.getCatalogue().available
-                        ? entry.adapter.getCatalogue()
-                        : null,
-                    live:
-                      !closed &&
-                      !record.forkProvenance &&
-                      record.sessionId === context.sessionId &&
-                      !!entry?.ref &&
-                      entry.ref.executionId === operation.executionId &&
-                      !entry.terminal &&
-                      !!entry.adapter?.getCatalogue().available,
+                    currentCatalogue: currentCatalogue?.available ? currentCatalogue : null,
+                    live: currentCatalogue?.available === true,
                   };
                 }),
                 nextAfterKey: records.length > limit ? selected[selected.length - 1]!.key : null,
@@ -2841,9 +3110,10 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
               execution.definitionVersion !== entry.definitionVersion
             )
               continue;
+            const credentialError = credentialFailure(entry);
             const catalogue = entry.adapter?.getCatalogue();
             const counts: Record<string, number | null> = { resources: null, prompts: null };
-            if (catalogue?.available && !entry.terminal) {
+            if (catalogue?.available && !entry.terminal && !credentialError) {
               for (const family of ['resources', 'prompts'] as const) {
                 let afterKey: string | undefined;
                 const sizes = new Set<number>();
@@ -2889,6 +3159,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
             const current = entry.adapter?.getCatalogue();
             if (
               live.get(scopeKey(entry.storeId, entry.sessionId, entry.serverId)) !== entry ||
+              credentialFailure(entry) !== credentialError ||
               current?.configDigest !== catalogue?.configDigest ||
               current?.generation !== catalogue?.generation ||
               current?.available !== catalogue?.available
@@ -2905,15 +3176,19 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
                     ? 'failed'
                     : entry.stopRequested
                       ? 'stopping'
-                      : catalogue?.available && !entry.terminal
-                        ? 'connected'
-                        : ['planned', 'dispatching', 'running'].includes(execution.status) &&
-                            !entry.terminal
-                          ? 'connecting'
-                          : 'disconnected',
-              reason: entry.failureCode ?? null,
+                      : credentialError
+                        ? 'disconnected'
+                        : catalogue?.available && !entry.terminal
+                          ? 'connected'
+                          : ['planned', 'dispatching', 'running'].includes(execution.status) &&
+                              !entry.terminal
+                            ? 'connecting'
+                            : 'disconnected',
+              reason: entry.failureCode ?? credentialError,
               toolCount:
-                catalogue?.available && !entry.terminal ? catalogue.definitions.length : null,
+                catalogue?.available && !entry.terminal && !credentialError
+                  ? catalogue.definitions.length
+                  : null,
               resourceCount: counts.resources ?? null,
               promptCount: counts.prompts ?? null,
             });
@@ -2935,6 +3210,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
   };
   return {
     extension,
+    reserveManagedPublication,
     readToolReviewMetadata(tool: ToolDefinition) {
       const metadata = toolReviewMetadata.get(tool);
       return metadata ? structuredClone(metadata) : null;

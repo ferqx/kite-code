@@ -103,6 +103,7 @@ export {
 } from './components/ui/sheet';
 export { Spinner } from './components/ui/spinner';
 export { Switch } from './components/ui/switch';
+export { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
 export { Textarea } from './components/ui/textarea';
 export {
   Tooltip,
@@ -158,6 +159,7 @@ export {
   type PlanExecutionOutcome,
   PlanExecutionProgress,
 } from './PlanExecutionProgress';
+export { PluginIdentity } from './PluginIdentity';
 export { PromptEditor, type PromptEditorHandle, type PromptEditorProps } from './PromptEditor';
 export { PromptMarkdown } from './PromptMarkdown';
 export { removeInlineCapabilities } from './prompt-capability-mentions';

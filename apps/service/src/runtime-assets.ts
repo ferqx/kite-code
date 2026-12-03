@@ -50,6 +50,27 @@ export function electronExecutablePath(platform: string): string {
   return `electron/${platform === 'win32' ? 'electron.exe' : 'electron'}`;
 }
 
+export interface RegistryToolVersions {
+  readonly nodeVersion: string;
+  readonly npmVersion: string;
+  readonly uvVersion: string;
+}
+
+export function registryToolPaths(platform: string) {
+  const suffix = platform === 'win32' ? '.exe' : '';
+  return {
+    node: `registry-tools/node/bin/node${suffix}`,
+    nodeLicense: 'registry-tools/node/LICENSE',
+    npmArchive: 'registry-tools/node/npm.bundle.gz',
+    npmLicense: 'registry-tools/node/npm-LICENSE',
+    uv: `registry-tools/uv/bin/uv${suffix}`,
+    uvx: `registry-tools/uv/bin/uvx${suffix}`,
+    uvApache: 'registry-tools/uv/LICENSE-APACHE',
+    uvMit: 'registry-tools/uv/LICENSE-MIT',
+    receipt: 'registry-tools/runtime.json',
+  };
+}
+
 interface RuntimeBundleManifest {
   readonly version: 1;
   readonly apiMajor: 1;
@@ -109,6 +130,24 @@ export interface TerminalBundleManifest extends RuntimeBundleManifest {
   };
 }
 export type EmbeddedRuntimeManifest = TerminalBundleManifest | DesktopRuntimeManifest;
+export interface VerifiedRegistryRuntimeAssets {
+  readonly node: {
+    readonly executable: string;
+    readonly npxCli: string;
+    readonly version: string;
+    readonly npmVersion: string;
+    readonly identity: string;
+    prepare?(signal: AbortSignal): Promise<void>;
+    release?(): void;
+  };
+  readonly uv: {
+    readonly executable: string;
+    readonly uvx: string;
+    readonly version: string;
+    readonly identity: string;
+  };
+}
+
 export interface VerifiedTerminalRuntimeBundle<
   T extends EmbeddedRuntimeManifest = TerminalBundleManifest,
 > {
@@ -116,6 +155,7 @@ export interface VerifiedTerminalRuntimeBundle<
   readonly manifest: T;
   readonly digest: string;
 }
+
 /** Fixed empty installation assets, derived from the authenticated v1 file closure. */
 export function terminalEmptyAssetDirectories(
   manifest: Pick<TerminalBundleManifest, 'files' | 'electronDirectories'>,

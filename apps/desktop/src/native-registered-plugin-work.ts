@@ -1,7 +1,4 @@
-import { agentPluginPresets } from './native-agent-plugin-presets';
 import type { MarketCatalogEntry } from './native-cline-catalog';
-import { nativeMarketRepositoryUrl } from './native-market-repository-url';
-import type { NativeInstalledPlugin } from './plugin-bridge';
 
 type Work = MarketCatalogEntry['work'];
 
@@ -49,21 +46,6 @@ function matchWork(text: string) {
   return categories.find(([, pattern]) => pattern.test(words))?.[0];
 }
 
-export function registeredPluginWork({
-  manifest,
-  mcp,
-  skills,
-  source,
-}: NativeInstalledPlugin): Work | undefined {
-  // Prefer the declared purpose of the package over the capabilities of any one component.
-  return (
-    agentPluginPresets.find(
-      ({ repository }) =>
-        nativeMarketRepositoryUrl(source)?.toLowerCase() ===
-        `https://github.com/${repository.toLowerCase()}`,
-    )?.category ??
-    matchWork(manifest.name) ??
-    matchWork(manifest.description ?? '') ??
-    matchWork([...mcp, ...skills].map(({ name }) => name).join(' '))
-  );
+export function inferPluginWork(name: string, description?: string): Work | undefined {
+  return matchWork(name) ?? matchWork(description ?? '');
 }

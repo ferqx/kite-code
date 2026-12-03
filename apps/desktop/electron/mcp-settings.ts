@@ -69,6 +69,8 @@ const code = (error: unknown) => {
 };
 const pending = (state: NativeMcpSubmission) =>
   ['submitting', 'pending', 'outcome_unknown'].includes(state.phase);
+const terminal = (phase: NativeMcpSubmission['phase']) =>
+  ['completed', 'failed', 'cancelled'].includes(phase);
 
 /** Main owns fixed requests and observations. Renderer and cold rows cannot supply authority. */
 export class NativeMcpSettings {
@@ -625,6 +627,11 @@ export class NativeMcpSettings {
       this.observation(observed.facts.observationId);
     });
   }
+  private blockers(storeId: string) {
+    return [...this.entries.values()].filter(
+      (entry) => entry.row.request.expectedStoreId === storeId && pending(entry.state),
+    );
+  }
   submit(
     observationId: number,
     raw: NativeMcpOperation,
@@ -641,17 +648,20 @@ export class NativeMcpSettings {
     const previous = previousId ? this.entries.get(previousId) : undefined;
     if (previous?.promise) return previous.promise;
     if (previous) throw new ClientError('mcp_intent_consumed');
+    const blocking = this.blockers(observed.scope.storeId);
     if (
-      [...this.entries.values()].some(
-        (entry) =>
-          entry.row.request.expectedStoreId === observed.scope.storeId && pending(entry.state),
+      blocking.some(
+        ({ row, state }) =>
+          !checkAuthority || !terminal(row.phase) || state.association !== 'current',
       )
     )
       throw new ClientError('mcp_operation_pending');
     // Reserve this UI operation before asynchronous preflight so double clicks coalesce.
     const commandId = crypto.randomUUID();
     this.actions.set(key, commandId);
-    const work = this.first(observed, operation, commandId, checkAuthority);
+    const work = Promise.resolve().then(() =>
+      this.first(observed, operation, commandId, blocking, checkAuthority),
+    );
     // Preflight has not created a row yet. A separate flight covers that interval.
     this.flights.set(commandId, work);
     void work.finally(() => this.flights.delete(commandId)).catch(() => {});
@@ -662,10 +672,24 @@ export class NativeMcpSettings {
     observed: Observation,
     operation: NativeMcpOperation,
     commandId: string,
+    blocking: readonly Entry[],
     checkAuthority?: () => void,
   ): Promise<NativeMcpSubmission> {
     let saved: Entry | undefined;
     try {
+      // A cold terminal phase only selects original IDs for readback during this explicit action.
+      // It cannot retire a genuinely unresolved request or authorize another write.
+      for (const { row } of blocking) {
+        this.observation(observed.facts.observationId);
+        checkAuthority?.();
+        const proof = await this.lookup(row.request.commandId);
+        this.observation(observed.facts.observationId);
+        checkAuthority?.();
+        if (proof.association !== 'current' || !terminal(proof.phase))
+          throw new ClientError('mcp_operation_pending');
+      }
+      if (this.blockers(observed.scope.storeId).length)
+        throw new ClientError('mcp_operation_pending');
       const management = observed.management!,
         source = observed.source,
         sourceItem = 'serverId' in operation ? observed.sources.get(operation.serverId) : undefined;
@@ -839,12 +863,7 @@ export class NativeMcpSettings {
         requestSha256: mcpSha(canonicalMcpCommandRequest(request)),
         phase: 'submitting',
       });
-      if (
-        [...this.entries.values()].some(
-          (entry) =>
-            entry.row.request.expectedStoreId === observed.scope.storeId && pending(entry.state),
-        )
-      )
+      if (this.blockers(observed.scope.storeId).length)
         throw new ClientError('mcp_operation_pending');
       checkAuthority?.();
       const durable = this.data!.beginMcp(row);
@@ -898,10 +917,7 @@ export class NativeMcpSettings {
       lookupNativeMcpResult(this.client, entry.row, signal),
     );
     // Lookup changes only the exact original row, even when another Session is selected.
-    if (
-      state.association === 'current' &&
-      !['completed', 'failed', 'cancelled'].includes(entry.row.phase)
-    ) {
+    if (state.association === 'current' && !terminal(entry.row.phase)) {
       try {
         entry.row = this.data!.finishMcp(commandId, state.phase);
       } catch {
@@ -910,9 +926,7 @@ export class NativeMcpSettings {
       }
     }
     const retained =
-      state.association === 'current' &&
-      pending(state) &&
-      ['completed', 'failed', 'cancelled'].includes(entry.state.phase);
+      state.association === 'current' && pending(state) && terminal(entry.state.phase);
     entry.state = retained
       ? {
           ...entry.state,

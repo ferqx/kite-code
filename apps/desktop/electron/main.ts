@@ -59,7 +59,7 @@ import {
   registerNativeThemeIpc,
   registerNativeWindowIpc,
 } from './native-ipc';
-import { createNativePluginWork } from './native-plugin-work';
+import { createNativeMarketplace } from './native-marketplace';
 import { createNativePreviewMenuHost } from './native-preview-menu-host';
 import {
   createNativeRootWindow,
@@ -420,12 +420,54 @@ async function openCaller(): Promise<NativeCaller> {
         'workspace_name',
       ),
       {
-        ...createNativePluginWork({
+        ...createNativeMarketplace({
           profilePath: profile.profilePath,
           workerPath: join(app.getAppPath(), 'agent-plugin-worker.cjs'),
+          ...(admittedService.publishMarketplace && admittedService.bootstrap.storeId
+            ? {
+                publishMarketplace: (publication) =>
+                  admittedService.publishMarketplace!({
+                    expectedStoreId: admittedService.bootstrap.storeId!,
+                    ...publication,
+                  }),
+              }
+            : {}),
           fetch: (url, init) =>
             session.fromPartition('agent-plugins', { cache: false }).fetch(url, init),
         }),
+        ...(admittedService.registryMcpCredential
+          ? {
+              registryCredentials: {
+                read: (scope) =>
+                  admittedService.registryMcpCredential!({ ...scope, operation: 'status' }),
+                mutate: (scope, observation, operation) =>
+                  admittedService.registryMcpCredential!({ ...scope, observation, ...operation }),
+              },
+            }
+          : {}),
+        ...(admittedService.registryPackageConfiguration
+          ? {
+              registryPackageConfiguration: {
+                read: (scope) =>
+                  admittedService.registryPackageConfiguration!({ ...scope, operation: 'status' }),
+                mutate: (scope, observation, operation) =>
+                  admittedService.registryPackageConfiguration!({
+                    ...scope,
+                    observation,
+                    ...operation,
+                  }),
+              },
+            }
+          : {}),
+        ...(admittedService.registryPython
+          ? {
+              registryPython: {
+                read: (scope) => admittedService.registryPython!({ ...scope, operation: 'status' }),
+                mutate: (scope, observation, operation) =>
+                  admittedService.registryPython!({ ...scope, observation, ...operation }),
+              },
+            }
+          : {}),
         async registerSkill(check, signal) {
           const owner = window;
           if (!owner || owner.isDestroyed() || quitting || switchingService)
@@ -451,6 +493,7 @@ async function openCaller(): Promise<NativeCaller> {
       },
       clientStartedAt,
       join(app.getAppPath(), 'git-worker.cjs'),
+      admittedService.setUserSkillEnabled,
     );
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
     caller.setScheduledTasks(scheduledTasks);

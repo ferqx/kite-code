@@ -248,7 +248,7 @@ export function decodeResultDetails(e: PublicExecution) {
     throw Error('mcp_reconnection_scope_unavailable');
   return d;
 }
-function confirmedTransportStop(
+export function confirmedTransportStop(
   job: PublicExecution,
   binding?: { serverId: string; configDigest: string },
 ) {

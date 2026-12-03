@@ -905,6 +905,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 用户级正文预览使用独立 `user_skill_document` capability 与 `GET /v1/config/user/skills/document`，参数仅为 Store、技能ID、正文版本及目录revision。`readUserDocument` 沿同一用户配置和已核来源重新发现，拒绝旧revision、换版、已禁用、未发现及重复来源，只返回准确身份与最多1MiB UTF-8正文；不接收路径，不返回资源入口。缺少执行依赖仍可阅读说明，原 `load/resource` 的依赖检查保持。目录分页仍只传元数据，读取正文不创建 Session、Run、Command、模型请求或技能激活。实现与持续取舍见[正文预览决定](../../.agents/notes/implemented/feature/2026-11-04-native-skill-document-preview.md)。
 
+配对 Desktop 可通过私有用户 Skill 启停入口提交准确 Store、完整用户目录 revision、技能 ID 和目标状态。Service 复核目录后使用用户配置的 ETag 写入 `disabledSkillIds`，对原用户配置中的显式停用亦可重新启用。工作区目录和新任务按用户配置的停用 ID 过滤绑定。目录仍显示可读取的停用项元数据，正文与资源绑定仅用于启用项。显式配置中已停用的文件仍遵循原不读取约束。原任务恢复依照封存选择。[用户目录回归](test/isolated/user-skill-catalogue.test.ts)
+
 [assembly](src/assembly.ts) 的 `skills.load/resource` 将模型参数 `id` 映射为 `skill_id`，读取资源时另带 `path`。公开 schema 不接收 `version` 或 `description`。宿主调用保留可选版本并继续验证准确来源。多余字段沿闭合 schema 返回准确校验失败，未进入 SkillSource；后续调用使用当前 schema 继续。已有历史输入及封存请求保留原记录，不因字段移除而改写或重发，Tool／Protocol 版本保持。执行描述仅由 [Browser 工具](../../packages/agent/src/tools/browser/README.md)声明。
 
 2026-10-31 参数收窄验证：[装配](test/isolated/assembly.test.ts)与[paired SDK／HTTP](test/isolated/assembly-http.test.ts)核公开及内部 schema 均无该字段、无描述正常读取、多余字段零派发失败后继续，以及原输入在存储、后续模型历史和公开 GET 中保留。相关 Service／CLI／Builtin 8文件38项通过，Service／Agent／CLI类型、定向格式与文档检查通过；这些是本地受控 Provider 及真实 Service HTTP 证据，本轮未调用真实模型或操作用户客户端。
@@ -927,7 +929,7 @@ Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_s
 
 [用户安装目录](src/installed-user-skills.ts)固定为用户配置文件所在目录的 `skills`，默认 `~/.kite-code/skills`。Service 只接纳直接子目录中的普通 `SKILL.md`，跳过暂存、未发布入口和链接。安装条目以 `user-skill.<slug>` 标识，来源为 `user/.kite-code`。显式配置优先保留原配置 ID 或原位置。对安装项的可信读取根限于该技能目录。用户目录、正文和可信 Workspace 目录共用现有 reader 与 revision 校验。
 
-新 Run 在原 Skill 选择前解析本机已发布条目，保存选中条目的配置 ID、路径和正文 digest。运行中读取、子任务与恢复按原绑定核对，旧记录沿原格式解析。安装和目录读取不生成业务 Command。模型读取和配套资源继续经过原任务权限与内容身份检查。桌面的网络和发布处理见 [Desktop owner](../desktop/README.md#skillssh-搜索与用户安装)。
+新 Run 在原 Skill 选择前解析本机已发布条目，保存选中条目的配置 ID、路径和正文 digest。运行中读取、子任务与恢复按原绑定核对，旧记录沿原格式解析。安装和目录读取不生成业务 Command。模型读取和配套资源继续经过原任务权限与内容身份检查。桌面的网络和发布处理见 [Desktop owner](../desktop/README.md#用户技能卸载与旧目录入口)。
 
 2026-11-12，本机 macOS arm64 上五个 Service 测试文件共 27 项通过。覆盖[用户 HTTP](test/isolated/user-skill-catalogue.test.ts)的目录刷新与版本绑定预览、[可信工作区 HTTP](test/isolated/skill-catalogue.test.ts)和[任务选择](test/isolated/skill-selection.test.ts)的同源发现、[装配](test/isolated/assembly.test.ts)的配套文件准入，以及[子任务能力继承](test/isolated/child-skill-capability-inheritance.test.ts)。受控 Provider 下根任务与子任务沿原绑定，后续安装不进入原任务恢复，原正文变化在读取凭据和调用 Provider 前拒绝。
 
@@ -935,7 +937,7 @@ Native 全局设置使用同一 source 的独立 `listUser(context)` 与 `user_s
 
 默认每项另返回有限 `source` 或 null：配置位置在工作区 `.agents/skills`、`.kite-code/skills` 或其他位置分别为 project/.agents、project/.kite-code、project/configured；已准入的 profile Skills 为 user/profile。来源描述目录类别，禁用的显式配置项不读取文件。全局内置项没有用户／项目配置位置，`source:null`；越界、非法或不能确定的配置位置也为 null。旧 producer 可省略新字段，消费者明确显示来源未记录。该信息参与原目录 revision。
 
-目录按配置ID排序，默认128KiB单页字节预算、可选正安全整数limit与不超过1MiB的byteLimit；预算只分页，不截总目录或单项字段，单项放不下明确413。revision涵盖原主体/Store/Workspace、信任身份与revision、Skill配置、能力及完整目录版本状态；后续页必须携原revision，实际变化（包括配置变坏）409，不将新目录拼进旧页。未见afterId拒绝，不猜下一位置。读取不提供与外部文件写者的原子事务，也不预订未来执行版本。
+目录按配置 ID 排序，默认每页 128 KiB，可指定正安全整数 `limit` 或至多 1 MiB 的 `byteLimit`。分页逐项累计 JSON 的 UTF-8 字节，加上包络、逗号及游标。单项放不下时返回 413，条目和字段保持完整。revision 涵盖原主体、Store、Workspace、信任身份与版本、Skill 配置、能力及完整目录版本状态。后续页必须携原 revision，实际变化（包括配置变坏）返回 409。未知 `afterId` 被拒绝。读取不提供与外部文件写者的原子事务，也不预订未来执行版本。
 
 用户目录复用相同排序、revision／cursor 和字节分页合同；其 revision 仅含用户主体、Store、用户 Skill 配置、能力及完整目录版本状态，不绑定当前 Session、Workspace 或信任观察。用户来源分类沿用户根的 `.agents/skills`、`.kite-code/skills`、其他配置位置与 Profile 分别返回 user/.agents、user/.kite-code、user/configured、user/profile，绝不输出项目行。[用户源反例](test/isolated/user-skill-catalogue.test.ts)核无 Workspace／permission 访问、306 条原用户行加全局内置行的完整分页、项目路径和 symlink 越界、零正文／路径泄漏、坏用户配置恢复及关闭后拒绝；[全局设置 HTTP](test/isolated/user-settings-global.test.ts)核默认 Service／Client 在无 Workspace／Session 时读取同一用户目录。
 
@@ -1050,7 +1052,7 @@ Windows 的普通 Workspace JSONC/MCP 声明采用不可信 scope 有限读取�
 
 proof恰decisionId/storeId/sessionId/interactionId/acceptedRevision/subjectId/requestDigest/recordedAt：decimal revision最多256位、实际正timestamp、准确原answered Question/accepted revision/Action/version/Execution/request hash与原decision全部一致；历史无新schema的旧request只按原实际hash验，不重写Question。从原Question.user/workspace rootIdentity、immutable profileAccessKey、原Store及Session.workspaceId重建persistentScopeDigest，再核readSet.scopeDigest=hash({persistentScopeDigest,sessionId})。binding恰persistent scope/source identity hash/serverId/rawEntryDigest/transportDigest，recordKey=hash(binding)。value为binding+kind/decision/proof，mutation ID为mcp-source-加原executionId，digest=hash({executionId,inputDigest:hash原own.input,value})；原safeRequest须user scope、原approvalEtag及operationCount1，actual applied mutation/闭合receipt applied/64hex etag和原details.mutation完全匹配。saved还核connectionAttempted与credentialLookup均false。
 
-failed/cancelled仅在准确零effect及没有不明HostMutation时解除冲突。Source cancel须完整原proof/persistent scope；普通Action未进入adapter的failed/cancelled是独立路径：原closed `{outcome,content:code,details:{code,adapterAttempted:false}}`、准确最终receipt/status、实际mutation null，code只接approval_denied/permission_denied/cancelled_before_dispatch/cancel_requested/execution_cancel_requested，cancel另有原Command/Execution durable cancelRequestedAt。reprepare、context_refresh_required、不持久cancel、service_shutdown、bad result或任何mutation继续unknown，不虚构Source Question。
+failed/cancelled仅在准确零effect及没有不明HostMutation时解除冲突。答复为取消的 Source 仍须完整原 proof 和持久作用域。普通 Action 未进入 adapter 的失败或取消沿原闭合结果、准确最终回执、无 mutation 与已持久取消请求核对。进入来源 Question 后因 Service 正常关闭或既有明确停止而取消时，读取还须核对原 Job 的准确终态回执、`effectAttempted:false`、原持久作用域和同一尝试中的原 Question。只在原卡 `cancelled`、首次 revision、无答复、无已接受 revision 且无原 HostMutation 时，才返回已取消。已有答复缺完整证明、不明关闭、不持久取消、reprepare、context_refresh_required 或不完整回执继续保留未知。读取不重新打开来源文件、配置或传输。[原结果回归](test/isolated/mcp-source-result.test.ts)
 
 [真实public Service/SQLite Query测试](test/isolated/mcp-source-result.test.ts)最终16项133断言通过、原5s/10s期限；默认Process无configure与自定义冻结subject、三decision、普通许可拒绝/持久取消零adapter、四来源CAS/零发布、缺错observer、原scope/proof/receipt/partial/运行中mutation反例及物理W移走后历史只读分别核证。此前五文件邻接32项391断言早于最终Query收紧；当前第27轮534文件/432唯一主任务完整默认已通过，准确作用域另见[进度](../../docs/plans/unified-agent-refactor-v1-progress.md)。跨独立读watermark可保守unknown，下一次准确原GET确认，不改为猜saved；物理丢回执与恢复A→B由[CLI Host](../cli/README.md#tui-mcp-项目来源决定与原申请)单独验证。
 
@@ -1259,9 +1261,97 @@ MCP Agent 工具权限由 `permission-configuration.ts` 在准确宿主注册或
 
 ## Agent Plugins 受管来源
 
-[插件包解析](src/agent-plugin-package.ts)只接受 Agent Plugins 1.0 的目录结构，按规范保留未知字段的隔离提示，对无效可选组件不发布能力。[GitHub 导入](src/agent-plugin-github.ts)在用户 Profile 下以 `git clone --no-checkout` 浅克隆公开仓库。宿主以独立环境运行 Git，禁用凭据、钩子和子模块，核对所选提交后才生成该提交的文件清单。Git 缺失或拉取失败时尝试匿名下载同一版本的 GitHub 归档，在同一 Profile 下流式解包并核对提交。拉取进程退出后异步清理暂存目录，以处理 Windows 上 Git 写出的只读对象。两条路径按区间读取与散列磁盘归档，安装按块写入普通文件，包体和资产不设固定字节或文件总数上限。清单与宿主记录仍遵循原有格式和展示边界。[安装记录](src/agent-plugin-store.ts)与完整仓库目录一同发布。显式更新核对原仓库、版本引用和新旧提交，发布后重新生成安装代次。卸载撤下当前注册并删除仓库文件。
+[Marketplace 目录](src/agent-marketplace.ts)负责各来源的发现、刷新、缓存和分发解析。它只向可信桌面 Host 提供服务。内置来源为 Claude Code、MCP Registry、ClawHub 和 skills.sh，HTTPS Git 自定义目录按路径自动识别，也可添加自定义 HTTPS Registry。按 Profile 和来源保存有效目录，失效或失败保留旧快照，首次离线用[随包数据](src/agent-marketplace-seed.ts)。刷新按源隔离，默认在 24 小时后尝试。Registry 按游标读取，按准确版本或 `latest` 解析单个安装候选。目录缓存保留可浏览元数据，不保存安装用的原始 Registry 声明或 Claude 内联配置。浏览、刷新、选择条目均不产生模型或运行时操作。见[目录回归](test/isolated/agent-marketplace.test.ts)。
 
-Agent Plugins 1.0 是 Kite 当前的兼容包格式，目的是让公开的个人插件能直接进入生态，不是 Kite 的持久化格式。入站包先由对应解析器验证，再映射成 Kite 的受管技能与 MCP 来源；包声明不能直接更改宿主权限。将来接入 Kite 自有包格式时，另行定义和验证其包格式，不重新解释已保存的原始包，也不通过放宽 1.0 解析器实现兼容。本次不定义或开放自有包格式。
+Marketplace 的 [Git 索引](src/agent-marketplace-git.ts)与[插件暂存](src/agent-plugin-github.ts)从可信桌面环境读取 `HTTPS_PROXY` 和 `NO_PROXY`，小写优先，Git 使用原生代理及绕过规则。配置显式代理的 GitHub 插件暂存沿同一 Git 出口结算。无显式代理时保留原校验后的归档回退。GitHub 的轻量目录请求继续走 Electron 网络分区，自定义镜像可通过添加其 HTTPS Git 地址选择。Windows 实际 Git 回归经过受控 CONNECT 代理，核对准确目标、代理排除及失败结果的凭据隔离。跨网络下载及远程 MCP 仍需各自的实机证据。[Git 代理回归](test/isolated/agent-marketplace-git-proxy.test.ts)
+
+[公共技能来源](src/public-skill-sources.ts)按来源能力发现独立 Skill。ClawHub 缓存已读取的目录页，按游标续读；skills.sh 仅在用户搜索时查询。目录浏览按选中的启用来源返回结果，省略来源时选择第一个启用来源。远程搜索按来源和关键词缓存五分钟，限流后遵守 Retry-After。ClawHub 保存上游的多个分类，MCP Registry 从声明提取受支持的分发方式供目录筛选。ClawHub 条目以发布者和 slug 标识，安装按指定版本的文件清单核对路径、大小和 SHA-256。skills.sh 条目使用仓库和技能名标识，按固定提交保留唯一匹配标准声明的完整目录。两个来源都沿用受管插件的确认和发布流程。标准 Skill 以可解析的 YAML、有效名称和描述为导入依据。预览投影技能名称和描述。受管安装保留原始 SKILL.md 及资源，Agent 在使用技能时读取。
+
+首次打开旧 Profile 时清理已退役的 Codex 和 Anthropic Skills 目录快照及其来源停用设置。原 Codex 安装继续由受管插件 Store 按原身份管理，自定义 Git 市场仍可解析 Codex 格式。[旧配置回归](test/isolated/agent-marketplace.test.ts)
+
+[受管包加载](src/agent-plugin-package.ts)对声明了根 `plugin.json` 的包执行严格原生校验，并用独立入口兼容 Codex、Claude 的组件路径、标准 MCP 声明和受支持的 Claude 内联配置。归档校验按固定提交及精确包子目录保留普通文件。包可以同时报告可用组件和不支持项。受管记录保存来源条目 ID、提交及组件路径。商店安装文件位于 `agent-plugins/<插件 ID>/versions/<revision>-<content>`，同仓库的多个条目各自管理。启用与更新通过原子替换当前记录生效，旧版本的实际路径保持可读，直到插件被移除。重启后的 Skill 读回和 STDIO 准备分别按其准确封存及当前授权代次核验。旧仓库根包导入仍使用原目录和校验。见[安装回归](test/isolated/agent-marketplace-installation.test.ts)。
+
+[受管安装 Store](src/agent-plugin-store.ts)在发布活动记录时写入 Unix 毫秒时间。首次安装记录 `installedAt` 和 `updatedAt`，更新及回退保留已知的首次安装时间，并在最终切换时刷新 `updatedAt`。旧记录的历史时间保持未知。检查、暂存、启停及幂等读回沿用原时间。已安装投影读取活动记录，包内容和版本快照的摘要仍用于校验原文件。
+
+Codex 和 Claude 的兼容 MCP 声明使用 `cwd: "."` 时，解析为插件自身的根目录，进入现有工作目录和路径核验。使用 OpenAI Developers 上游固定提交的清单、服务器声明及原文件校验了完整 Skill 和 STDIO MCP 均可解析。试验仅处理原文件数据。已安装插件继续读取发布时保存的组件，并沿既有工作区来源确认和连接审批。[包解析回归](test/isolated/agent-plugin-package.test.ts) · [固定上游提交](https://github.com/openai/plugins/tree/981b02c0c44058b595f3b4180002c3ae3c806d40/plugins/openai-developers)
+
+用户选择删除插件运行数据时，[安装 Store](src/agent-plugin-store.ts)在撤下注册前记录本次准确的清理意图。若清理受阻，原插件保持已移除。随后安装同一插件时，Store 核实注册已撤下并完成原数据清理，才发布新的安装代次。意图随 Profile 保留，清理只读取该插件的规范目录。有可核实的现行注册时，用户再次明确卸载可更新或取消有效的旧意图。保留旧版安装目录下的数据时，Store 在撤下注册前将数据移至同一 Profile 的私有目录。两处目录均有数据时保留原安装及原数据，提示核对。凭据由独立的配置入口管理。[卸载回归](test/isolated/agent-marketplace-installation.test.ts)
+
+市场更新在现有安装边界准备不可变版本，由配对 Desktop 的[私有发布端口](src/marketplace-publication.ts)接收准确旧版及候选身份。候选下载和完整验证均在事务前完成，配对 Service 分段扫描全部文件与目录，校验内容并记录文件身份，在扫描期间继续响应会话读取。SQLite 持有本 Profile 的写事务时检查未结工作与 Store 身份。切换前复核原记录、候选记录、全部候选路径的文件属性及原清单摘要。恢复使用同一完整性检查。候选准备后出现资源删除、增添或改写时，保留现用版本和运行数据。新工作与版本切换使用同一 Store 写入边界。正在执行、待审批或仍待协调的工作保留原版本。Windows 实测包括旧空闲读取之后进入的 Run、保留旧绑定、活动时拒绝更新或恢复，以及 Run 结束后显式重试。[候选完整性回归](test/isolated/agent-marketplace-installation.test.ts)
+
+Windows 的真配对 Service 回归在 700 份资源校验尚未完成时读取原会话，通过取消保留旧版，再经原私有发布请求成功安装候选更新。在独立的 1,000 个 4 KiB 文件样本中，前置分段扫描约 1.47 秒，期间处理了 166 个事件循环轮次，观察到的最大间隔为 19 毫秒。随后最终提交约 180 毫秒，包含文件属性核对和当前指针写入。[Service 入口回归](test/isolated/process-service.test.ts)
+
+版本切换的空闲检查只接受本进程持有、已就绪且无在途请求的所选插件旧连接。核对安装代次与具体服务器后，Core 同步暂停该范围的新请求，SQLite 复验对应的无 Run 连接 Job 和原持久回执。其他连接仍受活动检查，因为受管来源变化也会改变工作区的完整来源读集。明确未发布时解除暂停。确认发布后，在事务外沿原连接生命周期停止旧传输并核对持久结果。已切换但旧连接停止未确认时，私有端口返回该情况供 Desktop 精确读回并提示。版本指针未知时保留原连接隔离，读回不重复写入。见 [连接生命周期](../../packages/agent/src/mcp/README.md)与 [Store 发布门禁](../../packages/agent/src/storage/README.md#marketplace-发布与任务接纳)。
+
+移除商店安装时，[同一私有端口](src/marketplace-publication.ts)绑定现行安装及完整注册摘要。第一次 Store 写入门禁核实任务和连接状态，保留经确认的目标空闲连接。在事务外停止这些连接并读回原 Job 的持久终态，再取得写锁复验原注册和当前工作。等待期间进入的活动工作或重新建立的目标连接都会阻止写入。其他已就绪的空闲连接可凭自己的原 Job 通过检查，继续沿原来源读集验证及恢复。停止没有证实时保留当前注册。已核实移除时，窄事务只移动原安装目录并同步相关目录，随后 Worker 清理准确移除的目录与所选运行数据。[安装回归](test/isolated/agent-marketplace-installation.test.ts) · [连接回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
+
+停用插件及切换包内组件复用私有发布端口和现行注册摘要校验，适用于商店及自定义仓库安装。短写事务核实 Store 与准确安装后保存开关，可以与活动 Run 共存。原包资源、封存技能与安装版本继续保留，更新和回退带上当前偏好。停用 MCP 时，在事务内隔离相应服务器的原连接，写入成功后在事务外关闭并读回原 Job。已经派发的调用会得到真实结果，连接未确认时继续隔离旧范围并向设置页返回实际状态。实际任务的继续、失败及恢复由原运行流程持有。[配对回归](test/isolated/process-service.test.ts) · [安装 Store 回归](test/isolated/agent-plugin-store.test.ts)
+
+真实配对 Service 的私有 HTTP 与 SQLite 回归让另一个 Store 连接在原空闲 Job 停止期间接纳工作。第二次持锁检查返回忙碌，原注册字节保持且没有写入清理意图。工作收束后，显式重试才移除该注册。错误身份与原请求重放均未再次触发连接停止。连接的实际进程回收由生命周期和原生夹具另行验证。[配对门禁回归](test/isolated/process-service.test.ts)
+
+早期的先停连接再写开关方案曾以 Windows 实际开发配对 Service 启动两个隔离的 STDIO 插件。两个连接分别通过来源、操作与 Job 审批，并读取真实工具目录。停用目标时，原 Job 以已确认停止的取消终态保存，Windows 原进程句柄记录的实际退出时间早于注册写入约 209 毫秒。另一插件的进程和持久 Job 记录保持，由配对 Service 正常退出时收束。此证据覆盖原 guardian 的关闭，当前开关的写入顺序见上文。
+
+另一隔离 Windows Profile 验证了选择删除数据的真实空闲卸载。目标进程和原 Job 的停止均有原证明，Windows 进程退出时间早于写入清理意图约 162 毫秒。注册撤下时，准确的退役安装和运行数据均可核对。原 Desktop Worker 完成清理，只移除该安装和所选数据。另一已连接插件的进程、注册和运行数据保持，配对 Service 正常退出并收束所属进程树。此次通过真实 Service 私有端口和实际 Worker 触发。
+
+[Registry 逻辑安装](src/agent-plugin-registry.ts)将固定版本的 HTTPS Streamable HTTP、npm 或 PyPI 候选映射至受管 MCP。安装记录保存所选结构化声明和其摘要。无需预设标头的远程配置沿现有连接和 OAuth 流程。明确可省且没有值、默认值或模板的可选标头和环境变量可以省略。固定 HTTPS 候选可声明 Bearer、API Key、受限命名的 `X-` 凭据标头或完整的 Cloudflare Access 服务令牌标头对。最多八项凭据可在安装后完整配置。解析拒绝重复名称、网络控制标头、上游字面值、默认值及复合模板。其他标头、需要额外凭据的安装参数和任意启动参数标记不可用或待配置。可信宿主可设置 HTTPS `KITE_MARKETPLACE_NPM_REGISTRY` 或 `KITE_MARKETPLACE_PYPI_INDEX` 覆盖默认索引。配对 Desktop 通过固定允许列表将两个具名配置交给 Service。值不进入安装记录，改变镜像会令旧来源许可失效。[分发校验](test/isolated/agent-plugin-registry.test.ts) · [配对进程回归](test/isolated/paired-proxy.test.ts) · [实施范围](../../docs/plans/2026-12-02-marketplace-v1.md)
+
+配对 Desktop 可从已取得使用权的制品读取经散列核验的 Node、npm 与 uv 工具。npm 依赖闭包作为普通归档列入现有制品清单，只有在本机连接 Job 获准之后才解包、核验并使用。Registry 仍通过 guardian 启动，启动器、Python 选择及镜像变化重新计算来源身份。无随包运行时的既有宿主沿原路径解析 npx、uvx。依赖缓存按 Profile 和插件隔离在短路径，兼顾 Windows 原生 DLL 的路径限制。[制品运行时](src/registry-runtime-assets.ts) · [连接装配](src/registry-python-runtime.ts)
+
+Registry npm 和 PyPI 可先安装含必填普通应用参数的包。封存的参数声明保留原顺序及固定值，支持有界字符串、十进制数字、布尔值和声明的选项。用户从配对 Desktop 的[私有配置端口](src/registry-mcp-package-config.ts)核对准确 Store、工作区、Session 和原表单后整组保存或清除。参数保存在所选安装实例及封存内容的本机配置中，准确回退时可再次读回该版本已有值。参数缺失时来源只有待配置事实，用户填写的值只在所选设置详情和启动所需的私有范围读取。改动参与来源读集，旧许可不能用于新的启动。实际调用以固定包版本为开端，解析后的应用参数按原序置于包后。可执行入口、启动器选项和环境仍由宿主决定。[分发校验](test/isolated/agent-plugin-registry.test.ts) · [回退回归](test/isolated/agent-marketplace-installation.test.ts)
+
+Windows 的配对 Service 回归使用真实 SQLite、原有来源审批和实际 guardian 子进程。确认保存之前与连接等待审批时改参数之后均观察到零启动。重新批准后，子进程收到固定包标识及新的单项应用参数。清除后拒绝新调用。用于本机验证的 Model HTTP 夹具收到正常请求，未收到参数原值。原审批内容和持久回执也未暴露参数。该验证使用受控本地 npm 夹具。[实际连接回归](test/isolated/mcp-source-configuration.test.ts)
+
+Registry 本地包可声明必填、无默认值的环境变量。只封存经验证的名称及遮罩标记。配对 Service 的同一配置端口用独立 Vault 记录保存整组值，归属绑定 Profile、Store、插件、服务器、安装实例和准确版本内容。当前记录仅持有材料版本、槽位及存在状态。候选槽写入并逐项核对读回后，才以原观察切换当前记录。切换前失败保留旧组，切换后只移除原 Vault 槽。结果无法确认时，设置只读取当前状态。旧连接不能继续接受 Kite 派发的新请求。已经启动的进程须沿原生命周期停止。[凭据轮换回归](test/isolated/registry-package-environment.test.ts)
+
+Windows 原生凭据库沿四个独立进程实测本地环境组的首次保存、冷读和轮换、再次冷读和清除、清除后冷读。同一组 7,076 字节在两个槽分别跨 10 个原生分片，旧槽在轮换或清除后读不到原值。探针使用独立合成命名空间，退出后验证两个准确槽及其分片均无残留。
+
+包含此配置的本地包通过已准入的原 STDIO Job 交给固定应用启动器。下载与依赖准备只使用明确的包源和最小安装环境，在单独目录运行。npm 在禁用生命周期脚本的模式下准备锁文件和安装，并核资源来源、完整性及最终 Node 入口。PyPI 使用仅 wheel 的私有环境，再核对准确分发和 console 入口。只有最终应用收到该组值。宿主不将这些值加入命令、来源预览、模型材料或持久执行记录。guardian 确认原进程树已退出后，Service 才尝试回收原安装目录。进程所有权未知或目录身份核对失败时保留目录。[npm 启动回归](../../packages/agent/test/isolated/mcp/registry-local-launcher.test.ts) · [PyPI 启动回归](../../packages/agent/test/isolated/mcp/registry-pypi-launch.test.ts)
+
+固定启动器为依赖准备失败和应用入口校验失败保留两个退出值。最终插件应用的异常退出归入业务进程失败，无法报告启动器的准备阶段。Service 只从该启动器所属 STDIO Job 的受管停止证据读取阶段结果，已知原因沿原连接 Action 和 Job 返回。取消或结束无法确认时保留原恢复语义。无此启动器的旧路径继续使用原启动和连接错误。[npm 启动回归](../../packages/agent/test/isolated/mcp/registry-local-launcher.test.ts) · [连接生命周期回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
+
+Windows 的配对私有 HTTP 验证用受控 Registry 声明和真实 Time 2026.11.27。以固定 CPython 3.13.18、官方 uv 0.13.12 和预缓存的官方 wheel 准备应用。观察到 uv 的环境准备和依赖安装均未收到合成凭据，最终应用启动环境中的值与保存材料一致。来源、连接 Job 和业务工具分别获准，业务批准前无 `tools/call`，批准后一次调用返回 `Pacific/Chatham`。来源投影、本机模型夹具与执行记录均未出现该值。该验证使用离线缓存和隔离凭据库。[Desktop 的 npm 实窗验证](../desktop/README.md#native-插件设置)
+
+Windows 未签名桌面专用候选经正式安装后，独立宿主从隔离前缀启动原配对 Service，运行时和 guardian 均来自该制品。审批后启动真实 Memory MCP 2.2.2 并读出 9 个工具。包内容取自预先核对的缓存，npm 仍发出了公开镜像的元数据查询。由本机模型夹具请求 `read_graph`，收到工具批准后产生一次成功执行并返回空图。退出后从原 Job 核对 guardian 结束、工具服务器已等待回收，所属进程树为零。默认沙箱的受限进程令牌会在打开私有 stdin 管道时返回 Windows 错误 5。同一制品在本机正常账户下通过该流程，私有 ACL 沿原实现执行。[Native 安装验收](../desktop/docs/native-release.md#构建与安装)
+
+同一未签名 Windows 候选在另一隔离安装从制品启动原配对 Service 和 guardian。受控 Registry 声明通过原设置保存 `Pacific/Chatham`，由随包 uvx 0.13.12 在新环境启动官方 Time 2026.11.27。新环境绑定已经校验的 CPython 3.13.18，并核对实际安装包的版本。来源、连接操作、连接 Job 和工具分别获准后，本机模型夹具触发一次 `get_current_time`，返回指定时区和有效时间戳。随后从原 Job 核对所属进程树为零，配对宿主正常退出。此次预热了官方 wheel 缓存，沿正常索引策略运行，未测量公网元数据流量。[Native 安装验收](../desktop/docs/native-release.md#构建与安装)
+
+Windows 另用受控 Registry 声明将官方 Time `2026.11.27` 的 `--local-timezone` 设为必填。由经校验的 uvx 和 Python 3.13.18 从保留的依赖缓存离线组装新环境。配对 Service 从已安装待配置开始，保存 `Pacific/Chatham` 后等待来源与连接审批。实际 guardian 把时区参数交给固定的真实 PyPI 包。`get_current_time({})` 在独立工具批准前零调用，批准后恰好一次，返回所配置时区及时间。使用本机模型替身，Registry 声明和本机 DNS 均在隔离环境控制。[固定 PyPI 版本与参数](https://pypi.org/project/mcp-server-time/2026.11.27/)
+
+缺少 Python 时，配对 Service 将显式准备意图绑定到原 Store、会话、工作区、插件版本、服务器与固定分发。只读状态没有下载或进程操作。确认后下载经精确摘要核验的 CPython 分发，再核对普通文件树的固定摘要，以暂存目录原子发布到 Profile。取消会等待原操作结算，读取状态不会重提。连接获准后在开进程前复验整棵受管文件树，通过绝对解释器路径交给 uvx。GitHub 的跳转仅限发布附件主机。Windows 与 macOS 的 x64、arm64 使用各自固定的官方归档。[运行时安装](src/registry-python-installation.ts) · [已固定分发](https://github.com/astral-sh/python-build-standalone/releases/tag/20261124)
+
+本轮 Windows 隔离 Service 使用空依赖缓存和排除环境 Node 的配置运行真实 Memory MCP 2.2.2。来源 Job 获准前没有 npm 解包、缓存或 guardian 启动，随后使用制品 Node 和私有 npm CLI，23.5 秒取得 9 个工具。PyPI Time 2026.11.27 的隔离验收从缺少解释器开始。明确确认后准备固定 Python 3.13.18，再由受管 uvx 安装真实依赖。两条路径均在独立工具批准前观察到零 `tools/call`，批准后恰好一次，分别取得空图和 UTC 时间。使用本机模型替身，Python 归档由已核验的官方字节在测试中回放。Python 首次试验的依赖 DLL 路径达 267 字符且加载失败，迁移后对应路径约 167 字符并完成业务调用。
+
+另一次使用同一约 22 MB 官方归档核对 Windows 的落盘和损坏恢复。原已损坏的准确目录保留，约 55 秒完成准备与完整读回核验，未遗留准备目录。此次仅执行 Python 准备，没有连接插件或调用工具。
+
+[Registry 凭据管理](src/registry-mcp-credentials.ts)经配对 Desktop 私有端口核对当前 Store、会话工作区和启用的原受管来源。系统凭据库的专属记录由 Profile、Store、插件和服务器身份、安装实例、完整端点及准确标头集合限定。重新安装使用新实例，单标头安装继续使用原材料格式。多项凭据以一个 Vault 记录整组保存或清除。保存前核对原观察和完整字段，结果未知时以只读状态核对。连接 Job 在原来源和权限准入后冻结凭据版本。每次请求复核当前材料，并向固定 HTTPS 端点注入准确标头集合。换用或清除后旧材料不再用于新的请求，返回 401 时提示检查凭据。[凭据回归](test/isolated/registry-mcp-credentials.test.ts) · [运行链回归](test/isolated/mcp-source-configuration.test.ts)
+
+Windows 原生凭据库用随机测试账户验证 4,096 字符的合成 API Key。新 Vault 读回准确值，清除后另建 Vault 确认缺少凭据，测试结束删除原生账户与分段并复读确认。独立的受控 TLS 回归验证无凭据时零 DNS 与上游请求，错误凭据返回 401 后保留有限错误，换用有效值后取得工具目录，清除后无旧凭据请求或复用的就绪结果。
+
+Windows 原生凭据库另使用随机测试账户写入 7,432 字节的三项合成凭据，核对十个实际分段。独立进程读回准确字段后整组清除，另一新进程确认不存在可用凭据。最终删除测试账户并复读所有 88 个可能分段。默认隔离身份在第一次原生写入报告 `ERROR_ACCESS_DENIED`，上述成功结果使用获准的 Windows 宿主身份。受控 SQLite 和 TLS 回归另核对缺字段与错字段、连接携带完整标头及清除后拒绝旧材料。
+
+Windows 隔离 Electron 44.3.0 通过实际配对 Service 连接受控 HTTPS Registry MCP，独立来源、连接 Action 和连接 Job 获准后先执行 `initialize`、初始化通知、GET 和 `tools/list`。本机合成模型请求工具后，原审批卡未获准时没有业务请求。单次批准只产生一个 `tools/call`，服务端核对准确工具名、有界参数及唯一的合成 API Key 标头。远端响应暂缓时，模型尚未收到结果。释放后，Core 保存原批准和成功的 Tool 执行，模型读到准确结果，Windows 原窗口显示对应最终回复。测试的回环证书及凭据库均由隔离配对 Service 装配，公开远程业务仍无通过证据。[实窗过程](../desktop/README.md#native-插件设置)
+
+2026-12-02 在 Windows 使用当日源码和隔离 Profile 实读 Codex 65 项、Claude 316 项，自定义 `anthropics/skills` 自动识别 Claude 后返回 5 项。MCP Registry 处理 800 页后收到末页，发布 78,799 项约 47 MB 的缓存。拒绝联网请求的新目录实例读取同一缓存约 576 毫秒，另确认 Context7 `4.9.2` 的精确版本。此段证据覆盖真实公开目录、Git 索引的无 checkout 回退和离线缓存。Desktop 主进程为此使用[目录 Worker](../desktop/README.md#native-插件设置)。实际插件执行与平台发布资格单独核对。
+
+Git 插件详情在同一提交下按包目录枚举普通文件，复用安装检查器定位组件元数据，返回组件名称、技能简介、格式支持状态和有限的原因码。预览和安装检查共用 MCP 格式判定，未读齐的元数据保留待核对状态。Registry 详情只从匹配版本的公开分发记录判断支持状态。组件预览受读取时间、文件数和字节预算约束，无法读齐时保留已识别的信息。[Git 目录读取](src/agent-marketplace-git.ts) · [组件预览](src/agent-marketplace.ts)
+
+打开 Registry 商店详情后，[目录适配器](src/agent-marketplace-adapters.ts)读取同一来源和准确服务名的 `/versions`，返回有界、去重的公开版本字符串，并过滤明确下架的记录。目录列表、后台刷新及缓存没有该次详情的数据，详情也不返回分发配置。请求失效时丢弃迟到结果，上游列表无法读取或核实时保留缓存摘要。显式检查安装仍读取所选条目的具体版本，更新继续读取同一条目的 `latest`。[目录回归](test/isolated/agent-marketplace.test.ts) · [Registry API](https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/api/generic-registry-api.md#core-endpoints)
+
+同一 Windows 主机用隔离 Profile 下载并验证 Codex `981b02c0c44058b595f3b4180002c3ae3c806d40` 和 Claude `9555ab2ea7f859f614e6302923fc9a4b559c3f99` 的真实归档。各选 10 个包含可用组件的插件，分别核对目录身份、提交、组件路径、安装记录及读回，共 20 个成功注册。样本覆盖纯 Skill、纯 MCP 和组合包，执行过程没有启动插件组件或调用模型。独立 Runtime 的连接与工具调用另行验收。
+
+Windows 隔离 Service 通过官方 Registry 固定 `io.github.modelcontextprotocol/server-memory` 2.2.2，核对工作区原来源批准后的 Windows guardian 启动、MCP 初始化、`tools/list`、9 个工具的 schema 编译和已发布目录读回。实际包的输入和输出均显式声明 JSON Schema 2020-12，原失败已在[所属 Worker](../../packages/agent/src/mcp/README.md)修复。验证未调用业务工具或模型。公开 Microsoft Learn 和 Cloudflare HTTPS 端点在该主机解析到基准测试地址段，Kite 的实际端口拒绝这些地址。受控 HTTPS 测试覆盖连接和授权，公开端点资格仍待验证。
+
+工作区远程连接的 DNS 解析失败和目标地址拒绝，由[可信 HTTP 端口](src/mcp-http-port.ts)在创建传输前给出准确原因。Core 只在原连接标识及持久终态核验后发布明确失败。网络取消、结果未知及其他失败仍使用各自原回执。回归核对真实 SQLite 回执、原始 DNS 诊断与地址隔离，以及冷读取不重连。Windows 复跑使用官方已发布的 Microsoft Learn 1.0.0 条目补足 Registry 本次不可达，随后由真实端口解析官方端点，读回 DNS 失败及原 Job 明确终态。此次没有取得远程工具目录。[连接回归](test/isolated/mcp-source-configuration.test.ts) · [Microsoft Learn 官方 Registry 条目](https://registry.modelcontextprotocol.io/v0.1/servers/com.microsoft%2Fmicrosoft-learn-mcp/versions/1.0.0)
+
+另一次隔离 Windows 试验使用同一 Memory 版本和复制到测试目录的已验证 npm 缓存。本机合成模型请求 `read_graph({})`。修复后，工具参数在原 MCP Worker 校验通过才进入独立审批。允许一次前 `tools/call` 零次，批准后恰好一次，返回空 `entities` 和 `relations`。全程只有两次本机模型替身请求。
+
+同一 Windows 主机从空隔离依赖缓存连接固定 Registry PyPI 候选 `io.github.modelcontextprotocol/server-time` 2026.11.27。使用经校验的 Astral uv 0.13.10 和现有 CPython 3.14.7。获准后观察到 guardian 发送 `initialize`、uvx 下载并安装 32 个包、收到初始化响应、发送 `tools/list`，以及读回包含 `get_current_time` 的 3 个已发布工具。全项 13.79 秒、模型调用与业务工具调用零次，试验配置已关闭。Service 只对已核实的 Registry STDIO 安装使用 60 秒启动预算。此次 macOS 尚无实机结果。见[来源验证](src/agent-plugin-store.ts)、[宿主桥接](src/mcp-source-configuration.ts)和[生命周期回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)。
+
+另一份 Windows 空依赖缓存试验用相同固定 PyPI 包执行 `get_current_time`。本机合成模型发出调用意图，SQLite 记录真实 Tool 审批。一次性批准前 `tools/call` 零次，批准后恰好发送一次并读回 UTC ISO 时间。全程只有两次本机模型替身请求。
+
+[直接导入 GitHub 仓库根包](src/agent-plugin-package.ts)只接受 Agent Plugins 1.0 的目录结构，按规范保留未知字段的隔离提示，对无效可选组件不发布能力。[GitHub 导入](src/agent-plugin-github.ts)在用户 Profile 下以 `git clone --no-checkout` 浅克隆公开仓库。宿主以独立环境运行 Git，禁用凭据、钩子和子模块，核对所选提交后才生成该提交的文件清单。Git 缺失或拉取失败时尝试匿名下载同一版本的 GitHub 归档，在同一 Profile 下流式解包并核对提交。拉取进程退出后异步清理暂存目录，以处理 Windows 上 Git 写出的只读对象。两条路径按区间读取与散列磁盘归档，安装按块写入普通文件，包体和资产不设固定字节或文件总数上限。清单与宿主记录仍遵循原有格式和展示边界。[安装记录](src/agent-plugin-store.ts)与完整仓库目录一同发布。显式更新核对原仓库、版本引用和新旧提交，发布后重新生成安装代次。卸载撤下当前注册并删除仓库文件。
+
+Agent Plugins 1.0 是直接导入仓库根包的原生兼容格式。Kite 使用独立的本地记录保存安装状态。入站包先由对应解析器验证，再映射成 Kite 的受管技能与 MCP 来源；包声明不能直接更改宿主权限。将来接入 Kite 自有包格式时，另行定义和验证其包格式，不重新解释已保存的原始包，也不通过放宽 1.0 解析器实现兼容。本次不定义或开放自有包格式。
 
 ### 市场本地目录
 
@@ -1283,6 +1373,6 @@ Agent Plugins 1.0 是 Kite 当前的兼容包格式，目的是让公开的个�
 
 市场安装数据以本地文件为唯一来源，不通过数据库索引或还原安装记录。后台枚举忽略缺失或无法识别的记录、版本和必要文件，不保留不可用管理项。用户显式发起写操作时仍不能覆盖现存但无法核验的数据。可选资源在读取时按原知识边界处理，不为发现市场预读全部资源。 市场 Skill 文件消失时，冻结的版本标识仅用于核对原 Run 配置，不重新生成安装记录。运行中的上下文和原 Run 恢复均跳过缺失的受管知识，保留其他能力，不加载另一版本。已经绑定的 MCP 执行、凭据和冷恢复仍遵循原权限与结果核验，不因目录消失推定旧操作完成或未执行。
 
-Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-source.ts)，原 Run 封存版本化的市场 ID、提交、内容摘要和技能相对路径，以稳定的知识 ID 和正文摘要定位仍在磁盘上的同一版本。已有的绝对路径引用仍只在核验原目录的同一 Profile 内读取。恢复时缺少准确版本的技能会被跳过。未发布原型的拆分市场目录不做迁移，通用离线备份不因此扩大到市场文件。插件昵称不覆盖已有自定义 Skill ID。Streamable HTTP 和 STDIO 均沿用受管 MCP 的来源审批、连接和工具派发链。来源确认携带受管包身份和启用代次，持久决定的验证同时核对原问题和当前准确来源。市场默认全局启用；已批准的旧安装工作区可继续用原绑定，新工作区不会沿用其他工作区的决定。管理端只在隐式 MCP 选择时发现已准入的市场来源，不覆盖显式选择。安装代次纳入来源身份，卸载重装或更新均不能让新的调用继承旧批准。同工作区 MCP 来源集合变化遵循原完整 read-set，在线连接可能需要按原流程重连，独立配置和已保存决定不改写。[设置操作](../../docs/handbook/clients/desktop/README.md#插件) · [受管安装和工作区回归](test/isolated/agent-plugin-store.test.ts)
+Service 按当前工作区将包内 Skill 接入原[知识来源](src/skill-source.ts)，原 Run 封存版本化的市场 ID、提交、内容摘要和技能相对路径，以稳定的知识 ID 和正文摘要定位仍在磁盘上的同一版本。已有的绝对路径引用仍只在核验原目录的同一 Profile 内读取。恢复时缺少准确版本的技能会被跳过。未发布原型的拆分市场目录不做迁移，通用离线备份不因此扩大到市场文件。插件昵称不覆盖已有自定义 Skill ID。Service 从已核验且启用的安装记录投影 Streamable HTTP 和 STDIO 来源，作为当前配置下各工作区的默认来源许可。对准确来源已有拒绝的工作区保留原决定，读回已保存决定时仍核对原问题和当前绑定。管理端只在隐式 MCP 选择时发现已准入的市场来源，不覆盖显式选择。连接、凭据及工具派发复核所属工作区和权限。安装代次纳入来源身份，卸载重装或更新后的新调用使用准确的新摘要。同工作区 MCP 来源集合变化遵循原完整 read-set，在线连接可能需要按原流程重连，独立配置和已保存决定不改写。[设置操作](../../docs/handbook/clients/desktop/README.md#插件) · [受管安装和工作区回归](test/isolated/agent-plugin-store.test.ts)
 
-受管 STDIO 从已经安装的原始 `mcp.json` 和来源摘要恢复声明，已有安装可直接使用。将参数、环境变量值及工作目录中的 `PLUGIN_ROOT` 和 `PLUGIN_DATA` 占位符展开一次，默认工作目录为原包根。包内相对命令和配置的工作目录分别核对其所属目录；外部可执行命令从宿主可信 PATH 解析。连接 Job 在启动端口前复核当前安装代次、包内文件和工作目录，首次创建市场数据目录。验证失败结算为连接失败，进程尚未启动。实际启动和退出由原 STDIO guardian 管理，仅传递受限的系统环境和通过校验的包声明环境。Windows 长工作目录依赖同目录的可用系统短路径。包更新保留数据目录，更新后的新连接使用新快照和新来源确认。[STDIO 解析](src/agent-plugin-stdio.ts) · [连接 Job 回归](test/isolated/mcp-source-configuration.test.ts)
+受管 STDIO 从已经安装的原始 `mcp.json` 和来源摘要恢复声明，已有安装可直接使用。将参数、环境变量值及工作目录中的 `PLUGIN_ROOT` 和 `PLUGIN_DATA` 占位符展开一次，默认工作目录为原包根。包内相对命令和配置的工作目录分别核对其所属目录；外部可执行命令从宿主可信 PATH 解析。连接 Job 在启动端口前复核当前安装代次、包内文件和工作目录，首次创建市场数据目录。验证失败结算为连接失败，进程尚未启动。实际启动和退出由原 STDIO guardian 管理，仅传递受限的系统环境和通过校验的包声明环境。Windows 长工作目录依赖同目录的可用系统短路径。包更新保留数据目录，更新后的新连接使用已核验的新快照。[STDIO 解析](src/agent-plugin-stdio.ts) · [连接 Job 回归](test/isolated/mcp-source-configuration.test.ts)

@@ -9,6 +9,7 @@ const authenticationFailures = new Set([
   'mcp_oauth_browser_unavailable',
 ]);
 const messages: Record<string, string> = {
+  approval_denied: '请求已拒绝。',
   mcp_name_required: '请填写名称，只使用字母、数字、点、横线或下划线。',
   mcp_http_url_invalid: '请填写不含登录信息或查询参数的 HTTP 地址。',
   mcp_absolute_command_required: '请填写启动命令或可执行文件路径；npm 包名应放在 npx 的参数中。',
@@ -27,7 +28,9 @@ const messages: Record<string, string> = {
   mcp_form_value_invalid: '配置值包含无效字符，请检查后重试。',
   mcp_arguments_invalid: '启动参数格式无效，请将每个参数分开填写。',
   mcp_configuration_limit: 'MCP 配置信息过大，请减少参数、变量或标头的数量和长度。',
+  mcp_connection_failed: 'MCP 服务连接失败，请检查服务状态后重试。',
   mcp_connection_timeout: 'MCP 服务未及时响应，请检查启动参数、依赖安装和网络后重试。',
+  mcp_ready_timeout: 'MCP 服务未在启动时限内就绪，请检查依赖安装和网络后重试。',
   mcp_scope_unavailable: '暂时无法连接应用服务，请稍后重试。',
   mcp_observation_changed: '配置已变化，请刷新列表后重试。',
   mcp_operation_pending: '请先核对尚未确认的操作结果。',
@@ -43,6 +46,18 @@ const messages: Record<string, string> = {
   mcp_server_disabled: '此服务已停用，请先启用服务再连接。',
   mcp_stdio_asset_unavailable: '当前环境无法启动本地 MCP 服务，请检查应用安装是否完整。',
   plugin_mcp_stdio_preparation_failed: '无法准备插件的启动文件或数据目录，请检查插件安装后重试。',
+  mcp_registry_dependencies_failed: '无法取得或安装此插件的依赖，请检查所用镜像与网络后重试。',
+  mcp_registry_entry_invalid: '插件未通过启动校验，请检查插件来源和版本。',
+  mcp_registry_python_unavailable:
+    '当前平台没有可验证的 Python 下载来源。可先安装 Python，再刷新 MCP 状态。',
+  mcp_registry_python_required: '此 MCP 需要 Python，请在插件详情确认并准备后连接。',
+  mcp_registry_python_download_failed: '无法下载 Python，请检查网络后重试。',
+  mcp_registry_python_verification_failed: '下载的 Python 未通过校验，请重新准备。',
+  mcp_registry_python_prepare_failed: '无法准备 Python，请检查可用磁盘空间后重试。',
+  mcp_registry_python_cancel_failed: '暂时无法确认 Python 准备是否已取消，请核对原操作。',
+  mcp_registry_python_busy: '此配置中已有 Python 准备任务，请等待其完成后刷新状态。',
+  mcp_registry_python_scope_changed: '插件或会话已变化，请重新核对当前的 Python 来源。',
+  mcp_registry_python_outcome_unknown: '尚未确认 Python 准备结果，请核对原操作。',
   mcp_connection_exists: '旧连接尚未释放，请重新连接或清理旧连接。',
   mcp_connection_stop_unknown: '尚未确认旧连接已停止，请先核对原操作结果。',
   mcp_http_not_found: '找不到 MCP 接口（HTTP 404），请核对服务地址和路径。',
@@ -64,6 +79,14 @@ const messages: Record<string, string> = {
   mcp_credential_store_locked: '系统凭据存储已锁定，请解锁后重试。',
   mcp_credential_store_unavailable: '系统凭据存储暂不可用，请恢复后重试。',
   mcp_credential_binding_expired: '访问凭据已过期，请更新凭据有效期后再连接。',
+  mcp_registry_credential_required: '此服务需要访问凭据，请在插件详情保存凭据后连接。',
+  mcp_registry_credential_rejected: '服务未接受保存的凭据，请核对后更新凭据。',
+  mcp_registry_credential_changed: '凭据已变化，请使用当前凭据重新连接。',
+  mcp_registry_credential_scope_changed: '服务或会话已变化，请重新打开插件详情。',
+  mcp_registry_credential_observation_changed: '凭据状态已变化，请核对当前状态后重试。',
+  mcp_registry_credential_busy: '凭据操作尚未结算，请稍后查看状态。',
+  mcp_registry_credential_outcome_unknown: '暂时无法确认凭据操作，请核对刷新后的状态。',
+  registry_credential_result_unavailable: '暂时无法确认凭据操作，请核对刷新后的状态。',
 };
 
 export function mcpSettingsError(

@@ -14,6 +14,7 @@ import {
   type McpSourceMutationResult,
 } from '@kite-ai/client';
 import type { NativeMcpSubmission } from '../src/mcp-bridge';
+import { isPluginConnectionRuntimeFailure } from '../src/plugin-bridge';
 import { mcpSha, type NativeMcpRecord, parseNativeMcpRecord } from './mcp-journal';
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -290,7 +291,7 @@ export async function lookupNativeMcpResult(
     return { ...unknown, error: 'mcp_original_scope_unavailable' };
   try {
     signal?.throwIfAborted();
-    const c = await client.getCommand(row.request.commandId, { signal });
+    let c = await client.getCommand(row.request.commandId, { signal });
     verifyNativeMcpCommand(c, row);
     if (
       client.serverInfo?.storeId !== row.request.expectedStoreId ||
@@ -309,6 +310,17 @@ export async function lookupNativeMcpResult(
     const withExecution = { ...base, executionId: e.id };
     if (['planned', 'dispatching', 'running'].includes(e.status))
       return { ...withExecution, phase: 'pending', summary: '原执行仍在进行' };
+    if (
+      action === 'mcp.connect' &&
+      closed(c.receipt, ['executionId', 'preparingNextAttempt']) &&
+      object(c.receipt).preparingNextAttempt === false
+    ) {
+      // The command may have been read before the same execution finalized.
+      c = await client.getCommand(row.request.commandId, { signal });
+      verifyNativeMcpCommand(c, row);
+      if (c.status !== 'applied') return { ...unknown, executionId: e.id };
+      executionIdentity(e, c, row);
+    }
     if (!terminal(e, c)) return { ...unknown, executionId: e.id };
     const query = (extension: string, name: string, input: Record<string, unknown>) =>
       client.queryExtension(
@@ -368,12 +380,17 @@ export async function lookupNativeMcpResult(
           fact.created === null)
       )
         fail();
-      // Only project exact authentication reasons from the verified original terminal receipt.
-      const authenticationFailure =
+      // Expose known failure codes only after verifying the exact terminal connection.
+      const failure =
         fact.phase === 'failed' &&
         e.status === 'failed' &&
         (result.content === 'mcp_oauth_login_required' ||
-          result.content === 'mcp_oauth_reauth_required')
+          result.content === 'mcp_oauth_reauth_required' ||
+          (fact.reason === 'mcp_connection_not_attempted' &&
+            result.content === 'approval_denied' &&
+            details.code === 'approval_denied') ||
+          (fact.reason === 'mcp_connection_not_established' &&
+            isPluginConnectionRuntimeFailure(result.content)))
           ? result.content
           : undefined;
       return {
@@ -385,7 +402,7 @@ export async function lookupNativeMcpResult(
               ? 'failed'
               : 'outcome_unknown',
         fact,
-        ...(authenticationFailure ? { error: authenticationFailure } : {}),
+        ...(failure ? { error: failure } : {}),
         summary:
           fact.phase === 'ready' ? `原连接已就绪；当前${fact.live ? '在线' : '离线'}` : undefined,
       };

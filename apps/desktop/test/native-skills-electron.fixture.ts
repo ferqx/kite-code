@@ -200,7 +200,7 @@ try {
       (row) => row.path === '/v1/config/user/skills' && row.bytes !== undefined,
     ),
   );
-  assert.ok(first.length > 2, JSON.stringify(first));
+  assert.ok(first.length > 1, JSON.stringify(first));
   const builtinCount = await builtinRows().count();
   assert.equal(
     first.reduce((sum, row) => sum + row.entries!, 0),

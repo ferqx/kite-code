@@ -1848,6 +1848,9 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       assert.ok((await read()).every((item) => item.same));
 
       const tasks = page.getByRole('button', { name: '定时任务', exact: true });
+      const plugins = page
+        .getByRole('navigation', { name: '主要导航' })
+        .getByRole('button', { name: '插件', exact: true });
       const newSession = page.getByRole('button', { name: '新对话', exact: true });
       const session = page.getByRole('button', { name: 'Session A', exact: true });
       const current = page.locator('#navigation [aria-current="page"]');
@@ -1886,7 +1889,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
         highlightBackground,
         sessionHeading,
       );
-      for (const action of [newSession, tasks]) {
+      for (const action of [newSession, tasks, plugins]) {
         await expectNavigationBackground(action, transparent);
         await expectPressBackground(action, highlightBackground, transparent);
       }
@@ -1932,8 +1935,16 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expect(name).toBeHidden();
       await expectNavigationBackground(tasks, highlightBackground);
 
+      await plugins.click();
+      await expect(page.locator('.breadcrumb strong')).toHaveText('插件');
+      await page.mouse.move(1100, 650);
+      await expect(current).toHaveText('插件');
+      await expectNavigationBackground(plugins, highlightBackground);
+      await expectNavigationBackground(tasks, transparent);
+
       await session.click();
       await expect(current).toHaveText('Session A');
+      await expectNavigationBackground(plugins, transparent);
       await expectNavigationBackground(tasks, transparent);
       await expect(draft).toHaveValue('Draft A');
       await expect(page.getByText('Reply a', { exact: true })).toHaveCount(1);

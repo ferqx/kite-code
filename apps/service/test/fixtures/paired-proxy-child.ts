@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { createFixedModel } from '@kite-ai/ai';
+import { registryHostMirrors } from '../../src/agent-plugin-registry';
 import { runServiceProcess } from '../../src/main';
 
 await runServiceProcess({
@@ -22,10 +23,22 @@ await runServiceProcess({
       'OPENAI_ACCESS_TOKEN',
       'CODEX_AUTH_TOKEN',
       'KITE_PAIRED_SECRET',
+      'KITE_MARKETPLACE_OTHER_REGISTRY',
       'NODE_OPTIONS',
       'BUN_OPTIONS',
       'NODE_EXTRA_CA_CERTS',
     ];
+    const rawMirrors = {
+      npm: process.env.KITE_MARKETPLACE_NPM_REGISTRY,
+      pypi: process.env.KITE_MARKETPLACE_PYPI_INDEX,
+    };
+    const hashes = (values: Record<string, string | undefined>) =>
+      Object.fromEntries(
+        Object.entries(values).map(([key, value]) => [
+          key,
+          value === undefined ? null : createHash('sha256').update(value).digest('hex'),
+        ]),
+      );
     const responses = [];
     for (const url of fixture.requests) {
       try {
@@ -56,6 +69,8 @@ await runServiceProcess({
           process.env.KITE_SHELL_TOOL_DIRS === undefined
             ? null
             : createHash('sha256').update(process.env.KITE_SHELL_TOOL_DIRS).digest('hex'),
+        rawRegistryMirrors: hashes(rawMirrors),
+        registryMirrors: hashes(registryHostMirrors()),
         forbiddenPresent: forbidden.filter((key) => process.env[key] !== undefined),
         startupContainsProxyCredential: JSON.stringify(startup).includes('fixture-proxy-password'),
         responses,

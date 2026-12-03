@@ -1,13 +1,21 @@
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentRuntime } from '@kite-ai/agent';
 import { createProfileBackup } from '@kite-ai/agent/maintenance';
+import type { McpPublicationCarrier } from '@kite-ai/agent/mcp';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createFixedModel } from '@kite-ai/ai';
+import { semanticDigest } from '../../../../packages/agent/src/json';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { createAgentPluginStore } from '../../src/agent-plugin-store';
+import {
+  type MarketplacePublicationRequest,
+  marketplacePublicationPath,
+} from '../../src/marketplace-publication';
 import {
   assembleProcessService,
   ProcessServiceCleanupError,
@@ -385,3 +393,539 @@ test('SQLite Worker construction failure preserves safe diagnostics and allows m
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('paired plugin and component switches publish during a Run while removal still checks active work', async () => {
+  const root = temporaryDirectory('kite-market-skill-switch-');
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
+  const peer = await openSqliteStore(profile);
+  let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
+  try {
+    const { storeId: expectedStoreId } = await peer.getMetadata();
+    const workspaceId = 'active-workspace';
+    const sessionId = 'active-session';
+    const scope = { expectedStoreId, sessionId, subjectId: 'fixture-peer' };
+    await peer.createWorkspace({
+      expectedStoreId,
+      id: workspaceId,
+      rootUri: 'file:///owned',
+      name: 'Owned',
+    });
+    await peer.createSession({ ...scope, commandId: 'create', workspaceId, title: 'Keep running' });
+    const owner = (await peer.acquireSessionOwner(sessionId, 'other-process'))!;
+    const plugins = createAgentPluginStore(profile.profilePath);
+    const install = (name: string, mcp: boolean) => {
+      const files = new Map([
+        ['.codex-plugin/plugin.json', Buffer.from(JSON.stringify({ name, skills: './skills/' }))],
+        [
+          `skills/${name}/SKILL.md`,
+          Buffer.from(
+            `---\nname: ${name}\ndescription: Read test notes\n---\nOriginal skill bytes.\n`,
+          ),
+        ],
+      ]);
+      if (mcp)
+        files.set(
+          '.mcp.json',
+          Buffer.from(
+            '{"mcpServers":{"docs":{"type":"http","url":"https://mcp.example.com/tools"}}}',
+          ),
+        );
+      return plugins.install({
+        source: 'https://github.com/example/market',
+        revision: '1'.repeat(40),
+        files,
+        marketplace: { entryId: `codex:${name}`, options: { format: 'codex' } },
+      });
+    };
+    const skillOnly = install('skill-only', false);
+    const mixed = install('mixed', true);
+    const originalMcp = plugins.mcpSources(workspaceId);
+    const originalSkills = plugins.skills(workspaceId);
+    const sealed = originalSkills.map(({ id, pluginSnapshotPath, digest }) => ({
+      id,
+      path: pluginSnapshotPath!,
+      digest: digest!,
+    }));
+    service = await assembleProcessService(
+      {
+        profile: {
+          dataRoot: profile.dataRoot,
+          profile: profile.profile,
+          profileAccessKey: profile.profileAccessKey,
+        },
+        instanceId: 'skill-switch',
+        buildId: 'fixed',
+        token: 'a'.repeat(64),
+        windowsDesktop: true,
+      },
+      { configure: () => ({ modelId: 'fixed', model: createFixedModel([]) }) },
+    );
+    const endpoint = new URL(marketplacePublicationPath, service.endpoint);
+    const token = service.bootstrap.token;
+    const submit = (plan: object) =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ ...plan, expectedStoreId }),
+      });
+    const commandId = 'keep-running';
+    await peer.acceptCommand({
+      ...scope,
+      commandId,
+      request: { kind: 'run.start', content: 'Keep going' },
+    });
+    const run = await peer.startRun({ expectedStoreId, owner, commandId, configuration: {} });
+    expect(run.isActive).toBe(true);
+
+    const disable = plugins.stageMarketplaceWithdrawal(skillOnly.id, 'disable')!;
+    const response = await submit(disable);
+    expect(response.status, await response.text()).toBe(204);
+    expect((await submit(disable)).status).toBe(409);
+    const component = plugins.stageComponentToggle(
+      mixed.id,
+      mixed.revision,
+      'skill',
+      'mixed',
+      false,
+    )!;
+    expect((await submit(component)).status).toBe(204);
+    expect(plugins.skills(workspaceId)).toEqual([]);
+    expect(plugins.skills('future-workspace')).toEqual([]);
+    expect(plugins.recoverSkills(sealed)).toEqual(originalSkills);
+    expect(plugins.mcpSources(workspaceId)).toEqual(originalMcp);
+    expect(plugins.list().find(({ id }) => id === skillOnly.id)?.enabled).toBe(false);
+
+    const mcp = (enabled: boolean) =>
+      plugins.stageComponentToggle(mixed.id, mixed.revision, 'mcp', 'docs', enabled)!;
+    expect((await submit(mcp(false))).status).toBe(204);
+    expect(plugins.mcpSources(workspaceId)).toEqual([]);
+    expect((await submit(mcp(true))).status).toBe(204);
+    expect(plugins.mcpSources(workspaceId)).toEqual(originalMcp);
+    expect((await submit(plugins.stageMarketplaceWithdrawal(mixed.id, 'disable')!)).status).toBe(
+      204,
+    );
+    expect(plugins.list().find(({ id }) => id === mixed.id)?.enabled).toBe(false);
+    expect(plugins.mcpSources(workspaceId)).toEqual([]);
+    const blocked = await submit(plugins.stageMarketplaceWithdrawal(skillOnly.id, 'remove', true)!);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ code: 'plugin_update_active_work' });
+    expect((await peer.getRun(run.id))?.isActive).toBe(true);
+  } finally {
+    await service?.close();
+    await peer.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test('paired Marketplace withdrawal rechecks durable work admitted during the original connection stop', async () => {
+  const root = temporaryDirectory('kite-market-withdraw-race-');
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
+  const peer = await openSqliteStore(profile);
+  const retirementEntered = Promise.withResolvers<void>();
+  const allowRetirement = Promise.withResolvers<void>();
+  let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
+  let pendingWithdrawal: Promise<Response> | undefined;
+  try {
+    const { storeId: expectedStoreId } = await peer.getMetadata();
+    const workspaceId = 'publication-race';
+    const sessionId = 'connection-owner';
+    const scope = { expectedStoreId, sessionId, subjectId: 'fixture-peer' };
+    await peer.createWorkspace({
+      expectedStoreId,
+      id: workspaceId,
+      rootUri: 'file:///owned',
+      name: 'Owned',
+    });
+    await peer.createSession({
+      ...scope,
+      commandId: 'create',
+      workspaceId,
+      title: 'Original owner',
+    });
+    const owner = (await peer.acquireSessionOwner(sessionId, 'withdrawal-peer'))!;
+    const plugins = createAgentPluginStore(profile.profilePath);
+    const entryId = 'codex:original';
+    const plugin = plugins.install({
+      source: 'https://github.com/example/market',
+      revision: '1'.repeat(40),
+      files: new Map([
+        ['.codex-plugin/plugin.json', Buffer.from('{"name":"original"}')],
+        [
+          '.mcp.json',
+          Buffer.from(
+            '{"mcpServers":{"docs":{"type":"http","url":"https://mcp.example.com/tools"}}}',
+          ),
+        ],
+      ]),
+      marketplace: { entryId, options: { format: 'codex' } },
+    });
+    const source = plugins.mcpSources(workspaceId)[0]!;
+    const serverId = managedPluginMcpServerId(plugin.id, source.name);
+    const configDigest = 'a'.repeat(64);
+    const commandId = 'connect';
+    const parentExecutionId = 'connect-action';
+    const extensionId = 'builtin.mcp';
+    const actionId = 'mcp.connect';
+    const definitionVersion = '1';
+    const definitionId = 'mcp.source.connection';
+    const input = { serverId, key: 'original' };
+    const jobInput = { ...input, configDigest, originStoreId: expectedStoreId };
+    await peer.acceptCommand({
+      ...scope,
+      commandId,
+      request: { kind: 'extension.invoke', extensionId, actionId, definitionVersion, input },
+    });
+    const decision = {
+      kind: 'action_decision' as const,
+      commandId,
+      extensionId,
+      actionId,
+      definitionVersion,
+      preparedDigest: await semanticDigest(input),
+    };
+    const write = { expectedStoreId, owner };
+    await peer.planAction({
+      ...write,
+      commandId,
+      executionId: parentExecutionId,
+      extensionId,
+      definitionId: `${extensionId}/${actionId}`,
+      definitionVersion,
+      input,
+      decisionSource: decision,
+    });
+    const dispatch = async (executionId: string, value: Record<string, string>) =>
+      peer.markDispatching({
+        ...write,
+        executionId,
+        authorization: {
+          allowed: true,
+          revision: '0',
+          definitionVersion,
+          inputDigest: await semanticDigest(value),
+        },
+        requirements: [],
+        freshness: { checked: true, source: decision },
+      });
+    await dispatch(parentExecutionId, input);
+    const operation = await peer.ensureOperation({
+      ...write,
+      sessionId,
+      extensionId,
+      originCommandId: commandId,
+      parentExecutionId,
+      operationKey: `connection/${serverId}/original`,
+      cancellation: 'detached',
+      request: { kind: 'job', definitionId, definitionVersion, input: jobInput },
+    });
+    const executionId = operation.executionId!;
+    await dispatch(executionId, jobInput);
+    await peer.markRunning({
+      ...write,
+      executionId,
+      reference: {
+        executionId,
+        serverId,
+        configDigest,
+        scopeId: JSON.stringify([expectedStoreId, sessionId, serverId]),
+      },
+    });
+    await peer.applyExtensionAction({
+      ...write,
+      executionId: parentExecutionId,
+      extensionId,
+      status: 'succeeded',
+      result: {},
+    });
+    const carrier: McpPublicationCarrier = {
+      originStoreId: expectedStoreId,
+      sessionId,
+      executionId,
+      commandId: operation.commandId,
+      serverId,
+      configDigest,
+      definitionId,
+      definitionVersion,
+    };
+    let running = true;
+    let modelCalls = 0;
+    const steps: string[] = [];
+    const fixed = createFixedModel([]);
+    service = await assembleProcessService(
+      {
+        profile: {
+          dataRoot: profile.dataRoot,
+          profile: profile.profile,
+          profileAccessKey: profile.profileAccessKey,
+        },
+        instanceId: 'withdrawal-race',
+        buildId: 'fixed',
+        token: 'a'.repeat(64),
+        windowsDesktop: true,
+      },
+      {
+        configure: () => ({
+          modelId: 'fixed',
+          model: {
+            async *stream(...args: Parameters<typeof fixed.stream>) {
+              modelCalls++;
+              yield* fixed.stream(...args);
+            },
+          },
+          reserveManagedMcpPublication({ storeId, pluginId, matchesCurrent }) {
+            expect(storeId).toBe(expectedStoreId);
+            expect(pluginId).toBe(plugin.id);
+            expect(
+              matchesCurrent({ pluginId, serverId, workspaceId, revision: source.revision }),
+            ).toBe(true);
+            const targets = running ? [carrier] : [];
+            steps.push(running ? 'reserve-original' : 'reserve-empty');
+            return {
+              carriers: targets,
+              targetCount: targets.length,
+              release() {
+                steps.push('release');
+              },
+              async retire(readOriginal) {
+                expect(targets).toEqual([carrier]);
+                expect(await readOriginal(carrier)).toMatchObject({
+                  id: executionId,
+                  status: 'running',
+                });
+                steps.push('retirement-started');
+                retirementEntered.resolve();
+                await allowRetirement.promise;
+                const result = {
+                  outcome: 'succeeded',
+                  details: { remoteToolStopConfirmed: false, transportStopped: true },
+                };
+                await peer.finishExecution({
+                  ...write,
+                  executionId,
+                  status: 'succeeded',
+                  result,
+                });
+                expect(await readOriginal(carrier)).toMatchObject({
+                  id: executionId,
+                  status: 'succeeded',
+                  result,
+                });
+                running = false;
+                steps.push('retirement-ended');
+                return 'ended';
+              },
+            };
+          },
+        }),
+      },
+    );
+    expect(service.bootstrap.storeId).toBe(expectedStoreId);
+    const plan = plugins.stageMarketplaceWithdrawal(plugin.id, 'remove', false);
+    if (plan?.kind !== 'remove') throw Error('expected_marketplace_removal');
+    const request = { ...plan, expectedStoreId };
+    const endpoint = new URL(marketplacePublicationPath, service.endpoint);
+    const token = service.bootstrap.token;
+    const submit = (body: MarketplacePublicationRequest) =>
+      fetch(endpoint, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(8_000),
+        body: JSON.stringify(body),
+      });
+    const current = join(
+      profile.profilePath,
+      'agent-plugins',
+      plugin.id,
+      '.kite-plugin',
+      'current.json',
+    );
+    const intent = join(
+      profile.profilePath,
+      'agent-plugins',
+      '.kite-plugin-state',
+      plugin.id,
+      'discard-data.json',
+    );
+    const before = readFileSync(current);
+    for (const [body, code] of [
+      [{ ...request, expectedStoreId: 'different-store' }, 'store_identity_mismatch'],
+      [{ ...request, previousRecord: '0'.repeat(64) }, 'plugin_update_changed'],
+    ] as const) {
+      const response = await submit(body);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code });
+    }
+    expect(steps).toEqual([]);
+    expect(readFileSync(current)).toEqual(before);
+    expect(lstatSync(intent, { throwIfNoEntry: false })).toBeUndefined();
+
+    pendingWithdrawal = submit(request);
+    await Promise.race([
+      retirementEntered.promise,
+      pendingWithdrawal.then((response) => {
+        throw Error(`withdrawal_failed_before_retirement:${response.status}`);
+      }),
+    ]);
+    const late = 'accepted-during-retirement';
+    expect(
+      (
+        await peer.acceptCommand({
+          ...scope,
+          commandId: late,
+          request: { kind: 'run.start', content: 'Original accepted work' },
+        })
+      ).status,
+    ).toBe('accepted');
+    allowRetirement.resolve();
+    const rejected = await pendingWithdrawal;
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toMatchObject({ code: 'plugin_update_active_work' });
+    expect(steps).toEqual([
+      'reserve-original',
+      'retirement-started',
+      'retirement-ended',
+      'reserve-empty',
+      'release',
+    ]);
+    expect((await peer.getCommand(late))?.status).toBe('accepted');
+    expect(readFileSync(current)).toEqual(before);
+    expect(lstatSync(intent, { throwIfNoEntry: false })).toBeUndefined();
+
+    await peer.rejectCommand({ ...write, commandId: late, reason: 'fixture finished' });
+    const retry = await submit(request);
+    expect(retry.status).toBe(204);
+    expect(steps.at(-1)).toBe('reserve-empty');
+    expect(plugins.marketplaceRegistration(entryId)).toEqual({ state: 'absent' });
+    expect(JSON.parse(readFileSync(intent, 'utf8'))).toEqual({ registration: plan.previousRecord });
+    const repeated = await submit(request);
+    expect(repeated.status).toBe(409);
+    expect(await repeated.json()).toMatchObject({ code: 'plugin_update_changed' });
+    expect(steps.filter((step) => step === 'retirement-started')).toHaveLength(1);
+    expect(modelCalls).toBe(0);
+    plugins.finishMarketplaceRemoval(plan);
+  } finally {
+    allowRetirement.resolve();
+    await pendingWithdrawal?.catch(() => {});
+    await service?.close();
+    await peer.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test('Marketplace snapshot preparation lets an existing conversation load before a cancelled publication', async () => {
+  const root = temporaryDirectory('kite-market-cooperative-proof-');
+  const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
+  const token = 'a'.repeat(64);
+  let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
+  const abort = new AbortController();
+  let preflight: Promise<unknown> | undefined;
+  try {
+    const store = await openSqliteStore(profile);
+    try {
+      const { storeId: expectedStoreId } = await store.getMetadata();
+      await store.createWorkspace({
+        expectedStoreId,
+        id: 'w',
+        rootUri: 'file:///cooperative-proof',
+        name: 'Owned',
+      });
+      await store.createSession({
+        expectedStoreId,
+        commandId: 'create',
+        sessionId: 's',
+        workspaceId: 'w',
+        subjectId: 'user',
+        title: 'Original conversation',
+      });
+    } finally {
+      await store.close();
+    }
+    service = await assembleProcessService(
+      {
+        profile: {
+          dataRoot: profile.dataRoot,
+          profile: profile.profile,
+          profileAccessKey: profile.profileAccessKey,
+        },
+        instanceId: 'cooperative-proof',
+        buildId: 'fixed',
+        token,
+        windowsDesktop: true,
+      },
+      { configure: () => ({ modelId: 'fixed', model: createFixedModel([]) }) },
+    );
+    const { storeId: expectedStoreId } = service.bootstrap;
+    if (!expectedStoreId) throw Error('expected_marketplace_store');
+    const plugins = createAgentPluginStore(profile.profilePath);
+    const entryId = 'codex:proof-with-resources';
+    const originalRevision = 'a'.repeat(40);
+    const candidateRevision = 'b'.repeat(40);
+    const input = (revision: string, extraFiles: number) => {
+      const files = new Map([
+        ['.codex-plugin/plugin.json', Buffer.from('{"name":"proof","skills":"./custom/"}')],
+        [
+          'custom/proof/SKILL.md',
+          Buffer.from('---\nname: proof\ndescription: Read resources\n---\nRead the resource.'),
+        ],
+      ]);
+      for (let index = 0; index < extraFiles; index++)
+        files.set(`custom/proof/resource-${index}.txt`, Buffer.alloc(4096, index % 127));
+      return {
+        revision,
+        source: 'https://github.com/example/market',
+        files,
+        marketplace: { entryId, options: { format: 'codex' as const } },
+      };
+    };
+    const original = plugins.install(input(originalRevision, 0));
+    const staged = plugins.stageMarketplaceUpdate(
+      input(candidateRevision, 700),
+      original.id,
+      originalRevision,
+    );
+    if (staged.kind !== 'staged') throw Error('expected_marketplace_update');
+
+    const settled = plugins
+      .prepareMarketplacePublicationAsync(staged.publication, abort.signal)
+      .then(
+        () => 'prepared',
+        (error: unknown) => {
+          if (error !== abort.signal.reason) throw error;
+          return 'cancelled';
+        },
+      );
+    preflight = settled;
+    const view = fetch(new URL('/v1/sessions/s/view', service.endpoint), {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const first = await Promise.race([view.then(() => 'view'), settled]);
+    expect(first).toBe('view');
+    abort.abort(Error('fixture_cancelled'));
+    expect(await settled).toBe('cancelled');
+    const response = await view;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      session: { id: 's', title: 'Original conversation' },
+    });
+    expect(plugins.list()[0]?.revision).toBe(originalRevision);
+
+    const published = await fetch(new URL(marketplacePublicationPath, service.endpoint), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...staged.publication,
+        expectedStoreId,
+      } satisfies MarketplacePublicationRequest),
+    });
+    expect(published.status).toBe(204);
+    expect(plugins.list()[0]).toMatchObject({
+      revision: candidateRevision,
+      rollbackRevision: originalRevision,
+    });
+  } finally {
+    abort.abort();
+    await preflight?.catch(() => {});
+    await service?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 20_000);

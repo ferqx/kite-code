@@ -104,6 +104,7 @@ async function skillContentAlreadyVisible(
 /** Per-Run host registrations. Configuration chooses capabilities but never creates trusted roots or permission. */
 export async function createWorkspaceAssembly(options: {
   workspaceRoot: string;
+  disabledSkills?: ReadonlySet<string>;
   workingEnvironment?: WorkingEnvironment;
   profile: ProfileSelection;
   toolIds: readonly string[];

@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAgentPluginStore } from '../../src/agent-plugin-store';
+import { type AgentPluginInstallation, createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { readSkillSelection } from '../../src/child-configuration';
 import { SkillCataloguePageSchema } from '../../src/http/schema/skill-catalogue';
@@ -45,6 +45,20 @@ const files = new Map<string, Uint8Array>([
     ),
   ],
 ]);
+
+function expectFreshInstallation(
+  original: AgentPluginInstallation,
+  reinstalled: AgentPluginInstallation,
+  startedAt: number,
+) {
+  expect(reinstalled.installedAt!).toBeGreaterThanOrEqual(startedAt);
+  expect(reinstalled.installedAt!).toBeLessThanOrEqual(Date.now());
+  expect(reinstalled).toEqual({
+    ...original,
+    installedAt: reinstalled.installedAt,
+    updatedAt: reinstalled.installedAt,
+  });
+}
 
 test('plug-in installation applies to all Workspaces; reinstall never reuses the source identity', async () => {
   const profilePath = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-managed-plugins-')));
@@ -98,10 +112,79 @@ test('plug-in installation applies to all Workspaces; reinstall never reuses the
     expect(store.mcpSources('workspace-a')).toBeEmpty();
     expect(store.skills('workspace-b')).toBeEmpty();
     expect(store.mcpSources('workspace-b')).toBeEmpty();
-    expect(reopened.install({ source, revision, files })).toEqual(installed);
+    const reinstallStartedAt = Date.now();
+    expectFreshInstallation(
+      installed,
+      reopened.install({ source, revision, files }),
+      reinstallStartedAt,
+    );
     expect(reopened.mcpSources('workspace-a')[0]?.revision).not.toBe(before?.revision);
     expect(reopened.mcpSources('later-workspace')).toEqual(reopened.mcpSources('workspace-a'));
     expect(readFileSync(join(skill!.path, 'SKILL.md'), 'utf8')).toContain('Data only.');
+  } finally {
+    rmSync(profilePath, { recursive: true, force: true });
+  }
+});
+
+test('independent component switches preserve the installed plugin and its sibling components across workspaces', () => {
+  const profilePath = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-managed-plugins-')));
+  const parts = new Map(files);
+  parts.set(
+    'mcp.json',
+    Buffer.from(
+      JSON.stringify({
+        $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+        mcpServers: {
+          docs: { type: 'streamable-http', url: 'https://docs.example/mcp' },
+          examples: { type: 'streamable-http', url: 'https://examples.example/mcp' },
+        },
+      }),
+    ),
+  );
+  parts.set(
+    'skills/read-examples/SKILL.md',
+    Buffer.from('---\nname: read-examples\ndescription: Read the examples.\n---\n\nData only.\n'),
+  );
+  try {
+    const store = createAgentPluginStore(profilePath);
+    const plugin = store.install({ source, revision, files: parts });
+    const workspace = 'workspace-a';
+    const before = store.mcpSources(workspace);
+    const skills = store.skills(workspace);
+    const stage = (kind: 'skill' | 'mcp', name: string, enabled: boolean) =>
+      store.stageComponentToggle(plugin.id, plugin.revision, kind, name, enabled)!;
+    const stale = stage('skill', 'read-docs', false);
+    const stopMcp = store.prepareMarketplaceWithdrawal(stage('mcp', 'docs', false));
+    expect(stopMcp.readPublication()).toBe('unchanged');
+    stopMcp();
+    expect(stopMcp.readPublication()).toBe('published');
+    expect(() => store.prepareMarketplaceWithdrawal(stale)).toThrow('plugin_update_changed');
+    expect(store.skills(workspace)).toEqual(skills);
+    expect(store.mcpSources(workspace)).toEqual(before.filter(({ name }) => name === 'examples'));
+    store.prepareMarketplaceWithdrawal(stage('skill', 'read-docs', false))();
+    const reopened = createAgentPluginStore(profilePath);
+    expect(reopened.list('workspace-b')[0]).toMatchObject({
+      enabled: true,
+      disabledComponents: { mcp: ['docs'], skill: ['read-docs'] },
+    });
+    expect(reopened.mcpSources('workspace-b').map(({ name }) => name)).toEqual(['examples']);
+    expect(reopened.skills('workspace-b').map(({ path }) => path)).toEqual(
+      skills.filter(({ path }) => path.endsWith('read-examples')).map(({ path }) => path),
+    );
+    expect(
+      existsSync(join(skills.find(({ path }) => path.endsWith('read-docs'))!.path, 'SKILL.md')),
+    ).toBe(true);
+    store.prepareMarketplaceWithdrawal(stage('mcp', 'docs', true))();
+    expect(reopened.mcpSources(workspace)).toEqual(before);
+    expect(reopened.skills(workspace)).toHaveLength(1);
+    store.prepareMarketplaceWithdrawal(stage('skill', 'read-docs', true))();
+    expect(reopened.skills(workspace)).toEqual(skills);
+    expect(reopened.list(workspace)).toEqual([plugin]);
+    const disable = store.stageMarketplaceWithdrawal(plugin.id, 'disable')!;
+    store.prepareMarketplaceWithdrawal(disable)();
+    expect(reopened.list('workspace-b')[0]?.enabled).toBe(false);
+    expect(reopened.mcpSources('workspace-b')).toEqual([]);
+    expect(reopened.skills('workspace-b')).toEqual([]);
   } finally {
     rmSync(profilePath, { recursive: true, force: true });
   }
@@ -431,7 +514,8 @@ test('an original-format record and pre-marker provenance remain readable withou
     expect(readFileSync(fact, 'utf8')).toBe(factBytes);
     expect(existsSync(repository)).toBe(true);
     store.remove(installed.id);
-    expect(store.install(pack, 'workspace-a')).toEqual(installed);
+    const reinstallStartedAt = Date.now();
+    expectFreshInstallation(installed, store.install(pack, 'workspace-a'), reinstallStartedAt);
     expect(existsSync(fact)).toBe(false);
     expect(existsSync(repository)).toBe(true);
   } finally {

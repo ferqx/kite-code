@@ -10,6 +10,8 @@ import type {
   NativeSkillsScope,
 } from '../src/skills-bridge';
 
+const cataloguePageBytes = 1024 * 1024;
+
 type Lease = {
   readId: string;
   scope: NativeSkillsScope;
@@ -82,7 +84,7 @@ export class NativeSkillCatalogueReads {
       const options = {
         storeId: lease.scope.storeId,
         ...(lease.revision ? { revision: lease.revision, afterId: lease.afterId } : {}),
-        byteLimit: 131072,
+        byteLimit: cataloguePageBytes,
         signal: lease.abort.signal,
       };
       const value = await this.client.listUserSkills(options);
@@ -93,7 +95,7 @@ export class NativeSkillCatalogueReads {
       });
       this.check(lease);
       lease.revision = page.revision;
-      if (Buffer.byteLength(JSON.stringify(page)) > 131072)
+      if (Buffer.byteLength(JSON.stringify(page)) > cataloguePageBytes)
         throw new ClientError('skill_catalogue_page_too_large');
       lease.afterId = page.nextAfterId ?? undefined;
       lease.complete = page.complete;

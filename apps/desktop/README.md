@@ -2246,29 +2246,33 @@ Skills 详情按名称、简介、独立滚动的 Markdown 正文及来源展示
 
 同日修正全局目录的执行状态误判：上述[页面DOM](test/isolated/native-skills-settings.test.tsx)15项通过，覆盖能力快照变化后仍不显示依赖信息、正文保留，以及禁用和真实来源异常提示；Desktop typecheck与本轮Biome检查通过。沿同一隔离Chrome逐步核明暗主题×1280／800px四组20阶段，移除误导徽标、“所需功能”与功能供给判断，加载、切换、滚动、刷新、关闭焦点及失败恢复均通过，零业务提交和页面异常；本次仅改Renderer展示，Agent／Service／Client及Main门禁未变，复用上段对应证据；未操作用户应用窗口。本机原始证据已缺失。
 
-正式 Native 设置浮窗左侧的技能分类是用户级全局目录，无需创建或选择 Session／Workspace，只展示用户配置及可信用户／Profile 位置的名称、摘要、来源及禁用或异常提示，不合并项目配置。[Main reader](electron/skill-catalogue-reads.ts) 封存实际 attach generation 与 Store，使用 `user_skill_catalogue` capability 和 `listUserSkills`；open 只接收 generation/read ID，open/next/close 不排队在 controller refresh 后。Main 保存原 revision/cursor，每页限 128 KiB，关闭、连接或 Store 身份变化只中止所属读取。切换 Session、观察 epoch 更新和移除 Workspace 不释放用户目录。[IPC](electron/native-ipc.ts) 不接收 renderer 提供的 Session、Workspace、路径或执行 authority。
+正式 Native 设置浮窗左侧的技能分类是用户级全局目录，无需创建或选择 Session／Workspace，只展示用户配置及可信用户／Profile 位置的名称、摘要、来源及禁用或异常提示，不合并项目配置。[Main reader](electron/skill-catalogue-reads.ts) 封存实际 attach generation 与 Store，使用 `user_skill_catalogue` capability 和 `listUserSkills`；open 只接收 generation/read ID，open/next/close 不排队在 controller refresh 后。Main 保存原 revision/cursor，使用现有 HTTP 合同的 1 MiB 单页上限减少完整目录的重读次数。关闭、连接或 Store 身份变化只中止所属读取。切换 Session、观察 epoch 更新和移除 Workspace 不释放用户目录。[IPC](electron/native-ipc.ts) 不接收 renderer 提供的 Session、Workspace、路径或执行 authority。
 
 [完整读取](src/native-skills.ts)复用公共 Client 的闭合用户页 verifier，穷尽同 revision 后才发布，无总目录截断。目录列表与 MCP、提供商复用标题、列表行、状态标签和控件样式；条目详情通过 `panelHost` portal 到应用最右侧的共享 [RightSidebar](../../packages/ui/src/desktop/RightSidebar.tsx)，`editorControl` 接入设置壳的分层 Escape。关闭恢复入口焦点，移除条目后回到刷新；身份或目录资格改变立即隐藏旧详情。[页面](src/native-skills-settings.tsx)区分可用空目录与不可用；用户 JSONC 变坏、来源不可用或刷新失败时，保留同身份上次完整目录与详情并说明尚未确认最新状态，不发布新目录前缀。Store／attach 身份改变会清理旧读取和详情，普通会话切换不重开目录。来源只说明已准入的用户配置位置，缺字段说明未记录；目录页不预读正文；正文只按详情选择读取，项目 Skill 选择、信任和实际执行由 Service 负责。
 
-[Main/IPC 测试](test/native-skills-reads.test.ts)与[实际 DOM](test/isolated/native-skills-settings.test.tsx)验证无需会话、用户页完整分页、关闭、迟到响应、坏配置保旧事实和 Store／generation 隔离。[默认 Native 候选](test/isolated/native-skills-bundle.test.ts)与[Electron driver](test/native-skills-electron.fixture.ts)覆盖搬迁、删除构建源后的默认 Service／网络装配：306 项经 16 个真实同 revision 页完整展示，用户文件与配置刷新、项目坏 JSONC 隔离、两个 Session 切换后保持相同用户目录、分类关闭重开、冷启动与普通所属 Service 退出。全局设置读取阶段只发 GET；显式切换会话仍有原会话 reconcile，退出后独立公共冷 Store 无 Run/Execution 增长，Desktop DB7 的 model routes／configuration intents 保持零。关闭设置不停止执行。早期 Workspace 目录的取舍见[目录决定](../../.agents/notes/implemented/architecture/2026-10-07-native-readonly-skill-catalogue.md)，仅其只读、完整分页和独立执行授权理由继续适用于本页；当前原窗口复验、真实失败和完整默认范围归[PC 主线](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09pc-迁移完整默认回归)。本机 macOS 目录验证不代替完整 Skills/Workflow 或其他平台资格，仍按 [P5](../../docs/plans/unified-agent-refactor-v1.md#3021-当前-native-skills-消费者迁移)核对。
+[Main/IPC 测试](test/native-skills-reads.test.ts)与[实际 DOM](test/isolated/native-skills-settings.test.tsx)验证无需会话、用户页完整分页、关闭、迟到响应、坏配置保旧事实和 Store／generation 隔离。[默认 Native 候选](test/isolated/native-skills-bundle.test.ts)与[Electron driver](test/native-skills-electron.fixture.ts)覆盖搬迁、删除构建源后的默认 Service／网络装配。早期 128 KiB 分页候选通过 16 个真实同 revision 页完整展示 306 项，并核对用户文件与配置刷新、项目坏 JSONC 隔离、两个 Session 切换后保持相同用户目录、分类关闭重开、冷启动与普通所属 Service 退出。全局设置读取阶段只发 GET；显式切换会话仍有原会话 reconcile，退出后独立公共冷 Store 无 Run/Execution 增长，Desktop DB7 的 model routes／configuration intents 保持零。关闭设置不停止执行。早期 Workspace 目录的取舍见[目录决定](../../.agents/notes/implemented/architecture/2026-10-07-native-readonly-skill-catalogue.md)，仅其只读、完整分页和独立执行授权理由继续适用于本页；当前原窗口复验、真实失败和完整默认范围归[PC 主线](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09pc-迁移完整默认回归)。本机 macOS 目录验证不代替完整 Skills/Workflow 或其他平台资格，仍按 [P5](../../docs/plans/unified-agent-refactor-v1.md#3021-当前-native-skills-消费者迁移)核对。
 
-### Skills.sh 搜索与用户安装
+Windows 隔离开发制品以 301 条长描述试验技能核对从点击「技能」到完整列表首次可见的时间。旧版读取 16 页，首次约 3.6 秒。更新后读取 2 页，首次约 0.7 秒。实窗延迟后续页期间切走会取消原读取。分页中修改文件会拒绝原 revision，界面保留筛选词并提供重试，重试后可打开末项正文并返回原焦点。[页上限和取消回归](test/native-skills-reads.test.ts)
 
-目录、正文、搜索、安装与卸载的操作错误经同一错误反馈 callback；保留已有完整目录、条目“需处理”等业务状态与刷新恢复入口。关闭或替换原详情／搜索后，迟到操作失败不通知新面板；成功仍只更新条目与目录，不发成功 Toast。
+插件设置中的技能页在两路初始读取都取得结果后展示列表，其中任一路读取失败时可浏览已读到的内容。切换页签期间保留同一 Bridge、Store 与 attach generation 的完整用户目录和最近的插件技能事实。返回时沿原读租约重新核对，读齐后更新，迟到结果和其他配置的事实不能替换当前视图。[插件设置 DOM 回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
-[搜索面板](src/native-skills-settings.tsx)复用设置右栏，用户提交关键词后才搜索，明确点击结果行的安装操作后才下载。关闭面板或搜索被取代时撤销原结果的展示资格。安装完成后重读完整目录，文件安装和目录刷新分别反馈。安装或卸载未完成时切换设置分类再返回，同一 Bridge、attach generation 与 Store 的当前 Skills 页面仍接收完成通知并刷新一次；旧页面释放订阅，不将迟到结果带入新的连接身份，失败不发成功通知。
+Windows 隔离实窗延迟个人目录读取，首次进入在读取完成后一次显示全部 42 行。带筛选词切回技能页后，逐帧核对等待期间的 10 行与首行位置一致。读取失败时保留已显示的行及筛选词，重试后可以打开更新的技能正文，详情关闭时焦点返回对应行。
 
-`desktop:dev` 的界面热更新可能先显示新的 Skills 入口。旧 Main 拒绝搜索或安装请求时，通过错误 Toast 提示完全退出并重新启动开发客户端。Main 更新按[开发热更新规则](#开发热更新与服务重载)生效。2026-11-12 在用户正在运行的 Main 产物中核实搜索和安装请求均未登记，以[设置 DOM](test/isolated/native-skills-settings.test.tsx)验证旧响应提示。相同的 `claude` 查询在新启动的隔离 macOS candidate 中显示 29 条结果。
+### 用户技能卸载与旧目录入口
 
-[Main 安装器](electron/skill-marketplace.ts)通过[有限 IPC](src/skill-marketplace-contract.ts)接收关键词或公开 GitHub 仓库及 Skill 标识。请求沿现有可信顶层 Renderer 与 attach generation 校验。网络目标固定为 Skills.sh，安装位置由 Main 固定在 `~/.kite-code/skills`，请求不携带本机路径、Workspace、会话或凭据。下载有文件数和字节预算；安装校验跨平台相对路径、写入暂存目录、独占预留目标，最后发布完整 `SKILL.md`。安装只写入普通文件，配套脚本的使用仍由任务权限决定。正常并发及重试保留已有内容；强制退出打断发布时，未完成目录不会作为已安装项展示，保留占位以避免覆盖未知文件。读取、正文和后续任务装配见 [Service owner](../service/README.md#同源-skill-知识目录)。
+设置里的技能列表筛选当前配置的技能。公开技能发现和安装由主插件页的 ClawHub 与 skills.sh 来源提供。设置浮窗的请求和回执集合已经移除公开技能搜索与安装。随包推荐的已知技能仍可通过原 Main 安装器添加。
 
-用户安装项从详情发起卸载，沿[应用统一确认弹窗](../../packages/ui/src/desktop/confirmation.ts)确认。取消与 Esc 返回原卸载按钮，确认后由按钮／详情承担进行中状态，操作失败通过统一错误 Toast 反馈。Main 只接受用户安装项 ID 和已读正文版本，从固定根派生目标，核对普通目录及 `SKILL.md` 的身份与摘要后移入系统废纸篓或回收站。内置标识在请求准入和本地文件操作两层拒绝。安装和卸载互斥，文件变化后需刷新再确认；目标已不存在可重新读取目录。成功后重新读取目录并清理对应的搜索安装状态，以便再次安装。目录和详情对空描述统一显示“无描述”，元数据由[知识源](../../packages/agent/src/skills/README.md)解析。
+关闭或替换原详情后，迟到操作失败不会通知新面板。技能添加或卸载完成时，同一 Bridge、attach generation 与 Store 的当前 Skills 页面接收通知并重读完整目录。旧页面释放订阅。卸载后焦点回到筛选框，独立目录页面回到刷新按钮。
+
+[Main 安装器](electron/skill-marketplace.ts)通过[有限 IPC](src/skill-marketplace-contract.ts)核对公开 GitHub 仓库和 Skill 标识。请求沿现有可信顶层 Renderer 与 attach generation 校验。安装位置由 Main 固定在 `~/.kite-code/skills`，请求限定仓库与技能身份。下载有文件数和字节预算，安装校验相对路径并写入暂存目录，独占预留目标后发布完整 `SKILL.md`。配套脚本的使用由任务权限决定。正常并发及重试保留已有内容。强制退出打断发布时，未完成目录保留占位并从已安装目录省略。读取、正文和后续任务装配见 [Service owner](../service/README.md#同源-skill-知识目录)。
+
+用户安装项从详情发起卸载，沿[应用统一确认弹窗](../../packages/ui/src/desktop/confirmation.ts)确认。取消与 Esc 返回原卸载按钮，确认后由按钮／详情承担进行中状态，操作失败通过统一错误 Toast 反馈。Main 只接受用户安装项 ID 和已读正文版本，从固定根派生目标，核对普通目录及 `SKILL.md` 的身份与摘要后移入系统废纸篓或回收站。内置标识在请求准入和本地文件操作两层拒绝。安装和卸载互斥。文件变化后需刷新再确认，目标已不存在可重新读取目录。目录和详情对空描述统一显示“无描述”，元数据由[知识源](../../packages/agent/src/skills/README.md)解析。
 
 2026-11-12，macOS arm64 隔离打包窗口逐步核对深浅主题下确认弹窗的遮罩、默认焦点、取消和 Esc 归焦、确认后详情的进度，以及卸载完成后的目录和焦点。真实 `legal-writing` 文件的折叠描述显示正文，只有正文的测试 Skill 在列表和详情均显示“无描述”。桌面及共享确认组件 69 项、Agent 与 Service 技能回归 26 项通过。本机原始证据已缺失。
 
 2026-11-12，本机 macOS arm64 隔离打包窗口用测试 Skill 核对确认、取消、移入系统废纸篓时的等待、一次注入的废纸篓失败与重试、目录刷新和焦点恢复。重装同一项后再卸载，冷启动仍保留内置技能并排除已卸载项。内置详情没有卸载入口，直接提交其伪造用户标识也被 IPC 拒绝。Main 安装器、IPC 和设置 DOM 共 38 项通过。本机原始证据已缺失。
 
-2026-11-12，本机 macOS arm64 上从 `cd872d7b1` 加本次变更构建 Native candidate。以隔离 HOME 从空设置目录真实搜索 Skills.sh，观察 `find-skills` 从等待到安装完成，完整目录随即出现唯一新条目，随后预览正文。冷开保留条目与文件原字节，重复安装显示同名占用。隔离窗口模拟 HTTP 429 后以真实请求重试；延迟 `anthropics/skills` 的 `pdf` 下载，关闭搜索面板后焦点返回入口，待发布完成才出现条目及配套文件。本轮 [Main 安装器](test/skill-marketplace.test.ts)、[IPC](test/native-skills-reads.test.ts)与[设置 DOM](test/isolated/native-skills-settings.test.tsx)共 33 项通过。原生验收覆盖 macOS 本机构建。本机原始证据已缺失。
+2026-11-12，已退役的设置搜索面板曾在隔离 macOS arm64 候选中验证 Skills.sh 真实搜索、限流重试、关闭后继续安装、唯一新条目与冷开一致性。该候选从 `cd872d7b1` 加当时的工作树构建。本机原始证据已缺失。
 
 ## Native 普通问题与页面草稿
 
@@ -2918,7 +2922,7 @@ MCP 与 Skills 的目录行共用 [NativeSettingsListRow](src/native-settings-li
 
 MCP 列表行只展示服务摘要、连接状态和公共 Switch，点击服务进入默认420px的共享详情侧栏。新增表单直接提交校验后的有限操作，处理中锁定草稿；新增／删除即使先受理再完成，也只关闭对应且仍打开的同一侧栏，迟到回执不能关闭后来打开的其他详情；详情根据当前连接和登录资格只提供适用的主操作，ready 时自动只读加载工具。[展示组件](src/native-mcp-components.tsx)集中维护工具目录、参数展开和公共 DropdownMenu：连接维护、授权维护及删除按当前事实进入“更多”，删除／本机退出／远端撤销使用不同说明和确认，凭据有效期编辑按需展开。普通 hot submitting／pending 不生成操作记录卡；登录／连接的原按钮变为准确原申请的取消，新增沿原底栏取消，其他服务操作的取消收进“更多”，配置不可用时的必要取消仍留在恢复区。未知和失败仅用无底色的短行放在所属侧栏的主要内容之后、底部操作区之前，错误出现和关闭不挤动服务标题与连接按钮；确认失败只在所属侧栏打开时显示，关闭侧栏不清除原记录，也不转移到列表或其他服务；未决原操作在所属侧栏未打开时仍保留列表恢复入口。终态关闭调用原 clear，不重放业务操作。菜单 Portal 留在设置 Dialog 内，Escape 先关闭菜单，取消确认回到“更多”；关闭详情仍回到原服务行。读取失败使旧观察失效，不能据此编辑或自动读工具；切换来源、刷新观察与关闭侧栏继续隔离迟到工具响应。
 
-[设置页](src/native-mcp-settings.tsx)和新的 [Main manager](electron/user-mcp-settings.ts)消费 `user_mcp_settings`。身份只有实际 Store、认证 subject 与连接 generation，不依赖 Session／Workspace、trust 或对话目录。两个全局页在空 Store 可直接读取，普通会话选择和当前工作区移除不释放其读租约；全局身份替换、页面关闭与连接结束仍废止迟到读取。全局 MCP 列表只列用户来源，原新增和管理不接受任何项目范围。当前会话有已核工作区时，MCP 设置另有独立的只读「工作区 MCP」区；新读请求校验当前 Store／Session／Workspace 和完整目录代次，仅显示本工作区的自定义来源名与配置状态，不显示地址、凭据或连接状态，不开放旧项目设置写通道。用户从统一列表管理来源、启停、认证与连接，在设置浮窗的内容列新增服务或阅读工具参数；参数只显示实际已取得的 descriptor，不调用远端工具。
+[设置页](src/native-mcp-settings.tsx)和 [Main manager](electron/user-mcp-settings.ts)消费 `user_mcp_settings`。身份由实际 Store、认证 subject 与连接 generation 确定。空 Store 可直接读取，普通会话选择和工作区移除期间保留全局读租约。全局身份替换、页面关闭和连接结束会废止迟到读取。设置列表分组展示用户配置的服务器与受管插件提供的 MCP。新建、启停和认证用户来源使用全局端口。项目配置继续由项目作用域处理。设置浮窗的内容列可新增服务或查看已取得的工具参数。
 
 新增仅收无凭据 HTTP URL 或绝对 stdio command，高级声明由配置 owner 管理。Main 固定 read-set 与本次原操作，renderer 仅提供有限操作和观察 ID。Service 全局 owner 有自己的 HostMutation 与真实资源生命周期，不借用 Session Action 或建立隐藏 Workspace／Session；它不执行工具。认证、连接与真正 Agent Run 的工具授权各自独立，401 不自动 Login 或重放 RPC。关闭详情清理未提交复核和工具读取，关闭分类只释放读取，不取消已提交全局操作；取消必须明确针对原 operation ID。
 
@@ -4008,13 +4012,89 @@ Preview 初次呈现须有当前身份的几何准入与有效原生帧；恢复
 
 ## Native 插件设置
 
-[插件设置页](src/native-plugins-settings.tsx)提供 MCP、技能、插件市场三个入口。同一份全局注册的 GitHub 市场快照投影到各工作区的两份能力清单，标注所属市场。自定义条目继续由各原 owner 管理；市场注册后默认全局启用，不提供单独的工作区开关；含本地或远程 MCP 的市场添加后在详情继续设置。MCP 页和市场详情复用原连接、登录和来源确认宿主。市场详情与 MCP、技能详情共用滚动正文和固定页脚。来源、简介与不可用提示直接显示，组件和技术元数据可展开。检查、注册、更新和结果核对在原操作区反馈。[Native 插件请求](electron/native-agent-plugins.ts)由 Main 保存有界、一次性的确切检查结果，并按 Store、所选会话／工作区和预览身份执行同一份安装数据。输入框只引用已就绪的插件：纯技能包依赖工作区的可用技能目录，含 MCP 的包依赖本地工作区的连接检查记录及当前来源、配置和登录状态，不触发远程探测。没有新增模型工具或设置旁路。
+[Kite Marketplace V1 方案](../../docs/plans/2026-12-02-marketplace-v1.md)记录完整设计和当前待验收范围。
 
-[主视图插件页](src/native-plugins-page.tsx)通过[发现页](src/native-plugin-storefront.tsx)提供用途分区、分类搜索与条目详情浮层。类型筛选提供「全部」「MCP」「技能」「插件」。详情浮层共用标题、来源、滚动正文和操作区。列表与详情复用安装入口。发现页使用[固定地址和启动配置](src/native-mcp-catalogue-setup.ts)提交 MCP 添加和连接，使用已核对的下载来源安装技能。需要填写实例信息的 MCP、缺少已核对下载源的技能从发现列表过滤。MCP 自动连接在用户主动添加后发生，沿用现有观察、提交和回执核对。确认需要 OAuth 时，[登录弹窗](src/native-mcp-login-dialog.tsx)调用既有登录并在登录成功后继续连接。[Kite 推荐](src/marketplace/README.md)从随包 GitHub 快照读取九类资源、仓库 Stars、原始来源和接入条件。推荐在各分类内按 Stars 降序排列，法律详情与分类筛选共用案件或领域、法域及用途元数据。[Cline 插件包摘录](src/marketplace/cline-catalog.json)继续供用户浏览来源。内置能力不进入市场条目、精选、分类或搜索。确认配置／安装复用原有设置；浏览 Cline 插件包不执行其命令或导入配置。发现页读取当前 Profile 的本机 MCP 概况以标记已添加，浏览时不下载外部目录、不连接或修改服务。「管理插件」通过[设置状态](src/native-settings-bridge.ts)打开既有插件设置。选择、查询和浮层触发元素不随设置开关卸载；定位依据是同代次、同 Store 与工作区的已观察身份，直到设置读回确认精确 ID，不按名称模糊匹配。目标不存在时留在设置列表，不尝试其他条目或写入。[目录回归](test/native-market-catalog.test.ts)核对来源与条目范围，[DOM 回归](test/isolated/native-plugins-settings-dom.test.tsx)覆盖筛选、作用域、回读、草稿和无隐式操作。
+插件注册已撤下而文件或数据仍待清理时，[原详情](src/native-plugins-settings.tsx)保留标题、阅读位置和操作区错误。设置列表移除已撤下的插件行，原详情仍可查看结果。返回商店时，目录重新核对条目的安装标记。[卸载交互回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
-发现页和设置共用[本地注册目录读取](src/native-plugin-catalogue.ts)。「插件」标签将已注册条目和可安装预设放入与 MCP、技能共用的用途分区、分类列表和搜索结果。内置预设沿用目录核对的用途。其他已注册条目[按清单名称、简介和组件名称识别用途](src/native-registered-plugin-work.ts)，未识别项进入「其他」。预设注册后沿用目录用途，在原条目提供「更多操作」，并保留按预设名称搜索的能力。详情按插件 ID 展示其 MCP 和技能。设置关闭后重新核对目录，过期作用域的响应不参与展示。浏览详情使用本地清单中的传输类型、服务来源和技能简介。「全部」中的 Cline 插件包继续提供来源参考。
+[Native 插件宿主](electron/native-marketplace.ts)将商店版本的停用和移除交给配对 Service，凭准确安装记录和所属 Store 核对现行状态。有活动任务或连接操作时，详情在原操作区提示等待。Service 确认所属空闲连接停止且已经撤下注册后，原 Worker 才清理准确移除的目录和所选运行数据。停用后重开详情显示当前启用状态，恢复使用仍通过原连接入口。[安装与停用回归](test/isolated/native-agent-plugins.test.ts)
 
-发现页内置预设的安装使用[同一份固定提交目录](src/native-agent-plugin-presets.ts)。Renderer 只提交预设 ID。Main 核对当前 Profile、选择、预设 ID、仓库与提交，并将解析后的组件发布到原本地安装目录。已注册仓库直接投影为原记录。注册后，发现页仅在原会话和工作区作用域中检查已准入的包内远程 MCP。服务声明 OAuth 或连接返回可登录的认证要求时，使用相同登录弹窗。Main 只从核实过的原连接失败回执投影明确的登录或重新登录原因，Renderer 复核当前来源仍允许登录后才打开弹窗。来源授权、工具审批和自定义仓库管理沿用既有入口。
+Windows 开发制品用一个实际阻止删除的文件句柄复验了该流程。确认不保留运行数据后，原操作先进入忙碌，随后在同一详情显示一次清理失败。焦点回到详情标题，正文保留原阅读位置。注册已撤下，原文件和清理意图仍存在，退回商店及冷重开后，已安装列表均无该插件。早期实窗发现普通 Worker 错误在桥上丢失，修复后由原错误码传递。[Worker 错误回归](test/isolated/native-agent-plugins.test.ts)
+
+直接调用 Store 也验证了重装边界。占用期间拒绝重新发布。释放句柄后，首次 Bun 验证在发布目录的 Windows 重命名处得到 `EPERM`。核对旧运行数据和清理意图已移除、安装位置仍空后，再次调用才完成原版本注册。随后冷启动的 Native 商店仅显示一条安装记录，旧数据未恢复。重新发布部分由 Store 验证，实窗观察覆盖原卸载全过程和两次冷读。[安装与卸载回归](../service/test/isolated/agent-marketplace-installation.test.ts)
+
+[插件设置页](src/native-plugins-settings.tsx)用共享页签展示已安装插件、MCP 和技能，各页签保存本次打开期间的搜索词。「浏览目录」打开主插件页。「添加」请求交给所选菜单项对应的页签，切换页签时也沿同一规则。MCP 的直接配置和包内服务使用共享列表行，只有存在匹配服务的分组才显示。读取完成后，空目录提供添加入口，无匹配时可清除搜索。安装和用户添加全局注册到当前配置，组件按同一份注册投影到各工作区。组件的实际使用由对应的配置、当前连接和工作区权限决定。插件、MCP 与技能详情共用滚动正文和固定页脚。外部详情入口仅用于初次打开设置。手动切换页签后，切回列表时不会再次打开原详情。[Native 插件请求](electron/native-agent-plugins.ts)由 Main 保存一次性的检查结果，并核对 Store、操作作用域和候选身份。[设置 DOM 回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+各列表行复用启停开关，名称独立打开详情。手动 MCP 沿用户配置入口写入。包内开关绑定准确安装的插件、版本、组件类型和名称，经配对 Service 发布后读回注册。插件停用时仍可查看组件行和停用原因，重新启用后按原组件偏好显示。个人及内置技能使用用户目录的原 revision 通过私有 Native 请求写入，在读回前保留当前开关值。切回技能页已有完整目录时可在后台读取期间操作。新写入触发同一代次和 Store 的完整读回，失效 revision 由 Service 拒绝。[IPC 回归](test/native-skills-reads.test.ts) · [设置 DOM 回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包内 MCP、个人技能和包内技能的写入回执。观察了待保存状态、搜索保留、迟到的技能列表读取、总开关重新启用后的组件偏好，以及重启到同一配置的第二个工作区后的读回。由商店打开详情再返回，从 MCP 切回插件页签时停在列表。[设置 DOM 回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+任务运行中可使用插件总开关和包内组件开关。若停用已保存但原 MCP 连接关闭结果待确认，设置页读回停用状态并说明原连接的结果。Windows 隔离实窗在合成模型请求仍运行时切换了纯技能插件、混合插件及其 MCP 和技能，保存后筛选位置保留。随后原会话和后续任务各完成一次。实际在途 MCP 停止由[生命周期回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)验证。
+
+移除主插件页的「已安装」视图前，Windows 隔离 Electron 44.3.0 实窗核对了深浅主题、键盘切换、搜索、启停回执和详情返回。从会话或旧「已安装」视图打开设置时，「浏览目录」均回到商店。在同一配置的两个工作区，插件启停、手动 MCP 开关和已安装技能按同一全局记录读回。设置未请求项目 MCP 目录，未发起 MCP 连接。[设置回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+[主视图插件页](src/native-plugins-page.tsx)直接打开[市场目录](src/native-plugin-marketplace.tsx)。已安装条目保留标记，点击可打开对应的插件设置详情。设置发起浏览时，[Main 宿主](electron/native-settings-host.ts)先释放设置浮窗的输入占用，目录在搜索框可用后聚焦。商店按所选来源搜索。「添加插件」使用当前 Profile 的 `settings.plugins.inspect` 校验公开 GitHub 仓库根包，随后以校验回执自动安装同一候选。确认后关闭原弹窗并将焦点还给入口。已配置的市场源仍走目录适配器。当前查询读取失败时在原错误区重试，等待期间保留重试按钮的焦点，读回结果后将该焦点交给搜索框。插件页沿用右缘滚动容器，顶部控件固定。切换来源时列表区使用共享 Spinner，等待状态延续到当前查询的结果确定。刷新同一列表时保留当前内容，按同一查询读齐已加载的范围后一次替换，并按可见条目恢复阅读位置。同一窗口及 Store 内暂时离开后，可恢复查询、滚动位置和只读详情。安装准备须重新检查，待核的原注册继续只读核对。随包推荐沿原配置添加和连接入口。[目录和作用域回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+2026-12-03 Windows 隔离 Electron 使用受控 GitHub 归档，验证「添加插件」拒绝只有市场索引的包并保留输入。更正地址后，一次提交持续显示忙碌状态，直至 Worker 安装指定提交。弹窗关闭后焦点回到入口，「设置 → 插件」可见该安装记录。
+
+Windows 隔离实窗延迟目录返回，核对深色宽窗和浅色窄窗中的加载图标、顶部控件位置、键盘连续切换和迟到结果隔离。浅色窄窗还核对了减少动态效果，以及失败后用键盘重试和恢复搜索焦点。[目录交互回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+Windows 隔离开发制品以合成目录和配对 Service 实窗核对了 MCP 读取等待、失败、重试和空状态。取消新增后焦点回到添加按钮，确认添加时原按钮保持忙碌，冷开读回唯一记录。深浅主题下核对了直接配置和包内服务的行布局、搜索清除、详情返回与独立的启停操作。技能搜索仅筛选当前列表。从设置首次打开目录或从会话回到目录时，搜索框获得焦点，已有查询和滚动位置可恢复。[界面回归](test/isolated/native-plugins-settings-dom.test.tsx) · [宿主交接回归](test/isolated/native-settings-host.test.ts)
+
+用户点击「安装插件」后，Renderer 在同一操作中用 Main 返回的准确检查回执提交安装。出现多个可用分发，或候选版本与用户看到的版本不同，才停下来等待选择或核对。关闭详情或切换作用域会释放尚未提交的检查。提交后可以关闭详情，Main 继续结算已接纳的原安装。安装结果按原条目与版本归属，已确认失败留在原条目，结果未知时只核对原注册。定向回归覆盖自动选择唯一分发、候选版本变化、关闭与重开、阅读另一条目和核对途中遇到不同版本。[Marketplace 界面回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+保留两视图的旧 Windows Electron 44.3.0 候选使用合成 ClawHub 发布包，验证了切换页签后恢复搜索和滚动位置。下载时关闭详情，原检查结束且没有提交安装。重开后点一次「安装插件」，按钮保持忙碌并连续经过获取文件、核对清单和注册。注册时关闭详情，唯一一次发布继续完成，商店和当时的已安装视图读回与指定发布版本相符的记录。关闭的详情未再次出现。[安装回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+Windows Electron 44.3.0 实窗使用受控 Git 归档把原安装的 Worker 派发暂缓在已受理阶段。关闭详情后回到同一会话，完成一轮本机合成模型请求并保存下一条未送出的草稿，此时插件注册仍未建立。释放同一个 Worker 消息后，商店与已安装列表均读回准确版本及唯一记录，配套资源可读回，弹层没有自动重开，回到会话后原草稿保留。观察到一次安装提交、一次 Worker 发布和一次用户发起的模型请求，应用正常退出。[安装 Worker](electron/native-plugin-work.ts) · [Marketplace 回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+[Main 市场入口](electron/native-marketplace.ts)从 Profile 目录分页，校验当前代次、Store、工作区及请求形状。Renderer 以目录 ID 查看准备结果。列表使用目录元数据，详情可直接显示目录中的独立组件，Git 包的组件名称、简介和兼容状态由对应提交的元数据补充。安装按实际候选核对。Git 包经原 Worker 校验提交、包路径及格式，Registry 根据已选分发核对准确版本，ClawHub 的检查回执使用已校验的发布版本。原一次性预览只能提交其对应安装或更新。状态未知时按准确条目 ID 及版本读回，来源删除不影响已安装查询。商店展示组件、可用性和源刷新错误，包内连接保留旧权限与认证流程。见[Main 测试](test/isolated/native-agent-plugins.test.ts)与[设置 DOM 测试](test/isolated/native-plugins-settings-dom.test.tsx)。
+
+已安装的 Registry 固定 HTTPS 端点可在 [MCP 设置](src/native-plugin-mcp-settings.tsx)中管理已支持的凭据。表单显示目标站点与保存状态。多项声明按原标头名称显示遮罩输入，填齐后一次提交。显式提交即清空输入，在原控件内等待写入。离开当前插件、版本或会话会放弃未提交的值。整组清除需要独立确认。Main 核对当前选择、一次性凭据观察和准确声明，调用配对 [Service 私有端口](../service/src/registry-mcp-credentials.ts)并只向界面读回保存状态。连接审批使用原会话入口。
+
+Registry PyPI 的 MCP 详情在缺少 Python 时显示固定分发及「准备 Python」。显式确认绑定当前插件、会话与 Service 原观察，界面保留原操作回执用于取消与只读核对。切换详情会撤旧确认，重新打开读取当前结果。准备完成后由用户点击连接。窗体只读取分发元数据和准备状态。见 [MCP 设置](src/native-plugin-mcp-settings.tsx)及 [Service 验证](../service/README.md#agent-plugins-受管来源)。
+
+Registry 的本地包可在商店标注安装后需要配置参数。详情在原 MCP 控制区显示已封存字段与保存状态，命令预览显示固定入口、固定参数和待填写位置。编辑值经当前 Store、Session、工作区和版本观察送入[私有配置端口](../service/src/registry-mcp-package-config.ts)。写入之后刷新同一详情，结果未确认时读回当前记录。必填参数缺失时隐藏连接入口。保存后可按当前配置发起连接。见[原设置](src/native-plugin-mcp-settings.tsx)与[本机参数装配](../service/README.md#agent-plugins-受管来源)。
+
+Windows 隔离 Electron 用本机测试 npm 包验证了安装后待配置、缺项反馈、保存、重开读回、取消清除、确认清除和重新填写。审批前一直未启动程序。来源、连接 Action 和连接 Job 分别获准后，Windows guardian 通过真实 npm 从隔离缓存启动测试包。包核对了完整参数顺序，完成初始化并读回工具目录，业务工具调用和页面错误为零，原会话草稿保留。退出后读回原连接 Job 已取消，残留进程为零。夹具以专用入口启用 npm 离线模式，启动仍沿配对 Service 的原 guardian。首次使用 267 字符的启动目录时，Windows 无法返回等价短路径，未能启动。使用 250 字符目录的独立复验通过。[配置界面回归](test/isolated/native-plugins-settings-dom.test.tsx) · [Windows 启动边界](../service/README.md#agent-plugins-受管来源)
+
+Windows 隔离 Electron 另用受控 npm 包核对应用环境配置。缺项提示聚焦到字段，敏感输入遮罩，提交后重开只显示已保存状态。来源确认与两级连接审批期间保留会话和草稿，批准前没有 npm 或应用启动。采用随开发制品生成的固定启动器和真实 npm，夹具从隔离缓存离线取得包。依赖准备没有收到用户环境，最终应用取得完整配置后才完成初始化和读取工具目录。取消清除保留当前配置，确认清除后不再提供连接入口，也没有新增请求。原进程直到退出时才停止，随后核对原 Job 已取消、安装目录已回收。重开的详情、命令预览、诊断和持久执行记录中未出现测试值。实窗使用临时 Vault，系统凭据库由独立回归验证。[配置界面回归](test/isolated/native-plugins-settings-dom.test.tsx) · [Service 负责文档](../service/README.md#agent-plugins-受管来源)
+
+同一 Windows 实窗在 Electron 启动环境配置 npm 镜像，配对 Service 解析后在启动预览及真实 npm 的两步依赖准备中使用唯一的受控 HTTPS 镜像。离线夹具未向 npm 传入原镜像环境变量。两项镜像配置进入配对 Service 的边界另有真实子进程回归。[配对进程回归](../service/test/isolated/paired-proxy.test.ts)
+
+Windows 开发制品实窗在受控依赖准备失败时，通过原来源确认、连接 Action 和独立连接 Job 才运行一次安装器夹具。第一个可见错误提示检查镜像与网络，此时原 Job 已确认结束，没有应用进程或 MCP 请求。重开原会话后，草稿和环境配置状态仍可用，可明确发起新的连接。未自动重复准备。[连接生命周期](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
+
+Windows 隔离 Electron 实窗核对了先打开再取消版本确认，期间零下载。首次确认后进入下载，取消后显示已取消。再次确认才读取已核验的官方归档，并显示 Python 3.13.18 已准备。原会话草稿保留，准备结束后来源确认保持为独立操作，过程无自动连接、业务调用或页面错误。退出后核对所属进程已关闭。
+
+Windows 隔离 Electron 以受控 TLS 和合成凭据验证安装、遮罩输入、保存等待和切换插件丢弃草稿。来源确认进入当前原会话，先呈现普通操作审批，再出现一张来源确认卡，期间没有远端请求。连接收到原回执后即显示「返回会话」，确认原连接审批后才观察到初始化和读取工具目录。两次都保留原会话中的非空输入草稿。所有上游请求准确携带所选的 API Key 标头，未发出业务工具调用。取消清除保留已保存状态，确认清除并重开详情后显示缺少凭据，连接未自动重试。最终复验页面错误为零，实窗使用进程内凭据库。Windows 原生凭据库读写与清除另有验证。[Service 负责文档](../service/README.md#agent-plugins-受管来源)
+
+Windows 实窗补验了完整的远程业务调用。独立批准来源、连接操作和连接 Job 后，受控 HTTPS 服务完成初始化与工具发现。原业务审批卡出现时仍无 `tools/call`。点「允许调用」后准确发出一次请求，暂缓远端回复时窗口保持原轮次且未出现最终回复。释放该回复后，Core 保存原审批与工具结果，本机模型替身收到相同工具结果，原窗口显示最终回复。使用正常 Windows Renderer 和 Main，配对 Service 仅以隔离测试方式信任本机证书并使用合成凭据。公网端点仍待连接和业务验收。[Service 运行证据](../service/README.md#agent-plugins-受管来源)
+
+来源确认卡未答复时正常关闭应用，原 Job 可以结算为 `service_shutdown`。旧版重开仍将该操作标为未知。新版以原 Command、Job 和同次未答复的 Question 证明没有发布来源许可时，既有结果读取返回已取消。受控 Windows 旧记录经当前 Main 和配对 Service 的同一只读路径核验，只有四次本地 GET，原数据库和桌面回执字节保持。另在新隔离 Windows Profile 从原卡等待正常退出，再从原设置重开。界面自动核对同一申请，显示「操作已取消」并恢复「确认来源」按钮。两个窗口均正常退出，Core 仅有原来源命令，没有新答复、来源许可写入或模型执行。[Main 回归](test/isolated/native-mcp-main.test.ts) · [Service 历史证据](../service/README.md#项目来源决定的有限历史事实)
+
+Windows 隔离 Electron 另安装声明两项 Cloudflare Access 服务令牌标头的测试插件。仅填一项时提示补齐，原输入仍在，端点请求为零。填齐后一次保存并清空两项输入，切换到旧 Bearer 插件再返回仍保留正确的保存状态。工作区来源确认和连接分开批准，原会话草稿保留。实际 HTTPS 初始化及读目录共四次请求，均携带准确的两项合成标头，业务工具调用为零。取消清除保留原凭据，确认清除并重开详情后显示缺少凭据且连接不可用，端点计数保持为四。页面错误与退出后的残留进程为零。实窗使用隔离测试凭据库，Windows 原生大凭据组另按 Service 证据核验。[设置回归](test/isolated/native-plugins-settings-dom.test.tsx) · [Service 负责文档](../service/README.md#agent-plugins-受管来源)
+
+插件商店每次选择一个来源，目录 Worker 在分页前计算当前来源的匹配数。Renderer 默认选择 Claude Code 并自动读齐目录，也可选择其他已启用来源。MCP Registry 从本地缓存或随包目录预览一页，ClawHub 使用目录首页，skills.sh 按「开发」主题读取一页预览。[用途投影](src/native-marketplace-work.ts)让这三个来源的预览、搜索结果和详情复用[原用途分类](src/native-cline-catalog.ts)及顺序。准确匹配的精选条目沿用记录用途。其他条目根据 ClawHub 的用途标签或条目名称、简介判断，缺少依据时归入「其他」。skills.sh 的主题按同一目录定义生成，选定主题后查询对应关键词。普通关键词搜索只作用于当前来源，滚到结果末尾自动请求下一批。切换来源时清除搜索和旧结果。技能组件在详情、准备和安装结果中只展示名称和用途。图标、安装配方等宿主扩展不影响导入，确认安装后注册。ClawHub 发布包在安装 Worker 中按版本清单逐文件校验，skills.sh 从 GitHub 快照读取技能目录。[公共技能包读取](electron/claw-skill-archive.ts)
+
+Windows 隔离实窗使用带旧 Codex 快照、安装及自定义市场源的 Profile。首次打开显示 Claude Code 及其内容，切换来源清空旧搜索。旧 Codex 条目留在插件设置中并可实际启停。恢复商店时读回 Claude Code，全程没有出现 Codex 来源按钮或发起该目录请求。[默认目录回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+Windows 隔离 Profile 已从公开来源安装 ClawHub 的 `sdk-team/alibabacloud-find-skills` 0.0.26 和 skills.sh 的 `vercel-react-best-practices`（提交 `5a37a6329fba`）。隔离 Electron 窗口使用固定响应核对来源切换、分页、组件预览、准备、确认和已安装状态。限流等待和失效缓存复用由模拟响应覆盖。使用公开 ClawHub 1.0.0 版本验证了 fangkelvin/find-skills-skill 的展示扩展及 steipete/weather 的 curl 依赖：两者均可预览并完成隔离安装。桌面夹具覆盖预览、准备与注册后的技能信息。[目录回归](../service/test/isolated/agent-marketplace.test.ts) · [技能包回归](test/isolated/public-skill-archive.test.ts)
+
+市场源、搜索和 Git 轻量清单详情按 Profile 读写，冷启动后工作区就绪时保留「添加插件」表单及输入。商店条目的安装和连接复核当前工作区。市场更新由 Worker 准备不可变文件，配对 Service 在最终切换时阻止新工作取得旧版本，并在当前 Profile 有活动工作时拒绝切换。确认恢复使用同一检查，切换后可连接当前版本的 MCP。2026-12-02 Windows 隔离 Electron 使用受控市场端点，从冷开依次验证 Claude 429、单源重试、搜索保持、只读详情、显式准备、注册和独立设置启停，最终列表只有一个启用条目。实际打包 Worker 验证版本内容与恢复读回。Windows 隔离 Service 另验证桌面读取到过期的空闲结果时，新 Run 可以继续使用原版本，更新或恢复申请被拒，原 Run 结束后重新确认可切换。见[发布边界](../service/README.md#agent-plugins-受管来源)。
+
+插件详情中已发起且确认为启动或传输失败的新版 MCP 连接，可以从错误旁打开原恢复确认。确认绑定当前失败版本及准确的上一版本，Main 将目标交 Worker 验证，配对 Service 使用同一发布门禁。回执缺失或版本不符时，界面按市场条目、插件 ID 和目标版本做一次只读核对。回归覆盖历史失败、明确失败、错误回执和确认后的恢复。[设置回归](test/isolated/native-plugins-settings-dom.test.tsx) · [文件与凭据回归](../service/test/isolated/agent-marketplace-installation.test.ts)
+
+Windows 隔离 Electron 用同一 Profile 完成受控 Registry 1.0.0 更新至 2.0.0、重新确认来源并建立连接。新版初始化返回 HTTP 404。修正后的 Main 从有确定失败证据的原请求读回有界原因，详情显示恢复入口。取消确认保留新版，随后重新确认恢复原版及本机数据。原来保存的合成 API Key 仍可用，重新确认旧版来源后完成初始化并读取工具目录。最后一轮记录 5 次端点请求，业务工具调用和页面错误均为零。[Main 原结果回归](test/isolated/native-mcp-main.test.ts)
+
+Windows 隔离 Electron 使用同一受控 TLS 端点验证在线插件 1.0.0 和 2.0.0 的更新与回退。第一版已读工具目录，检查版本和取消确认期间原连接仍运行。确认切换后原 Job 持久为已取消、请求计数保持在 4。新版只在原会话的一次来源确认、草稿恢复和显式连接审批后发起请求。重开设置仍读回同一已完成连接，计数保持在 8。取消回退保留新版，确认后恢复准确旧版，原新版 Job 已取消，凭据和数据保持，恢复的版本仍要求重新确认来源。全过程未调用业务工具或模型，页面错误为零。
+
+上述实窗复验发现，连接动作的命令读取可能先于执行收尾，而下一次执行读取已返回终态。Main 只在原命令回执仍为准确的已派发形状时读回同一命令一次，再复核终态摘要及原连接投影。最终实窗重开没有进入结果未知或重复连接。[Main 回执回归](test/isolated/native-mcp-main.test.ts)
+
+[目录 Worker](electron/marketplace-catalogue-worker.ts)复用随包的 `agent-plugin-worker.cjs` 文件，以独立实例持有 Profile 缓存、索引校验、搜索与分页。Main 通过[有限目录读取端口](electron/marketplace-catalogue.ts)在原 Electron 隔离网络分区转发 HTTPS GET，省略凭据和重定向，限制响应字节和并发。每次目录读取最多 64 项，经 Main 关联本机安装状态后交给 Renderer。后台源刷新不占用工作区切换作用域，Profile 关闭时取消未完成请求并收束其 Worker。Windows 隔离 Electron 在此装配再次完整通过上述冷开和来源失败恢复操作。[Worker 回归](test/isolated/marketplace-catalogue-worker.test.ts)
+
+Registry 商店详情先显示缓存版本。目录 Worker 返回所选服务的公开版本列表后，Renderer 可展开查看。关闭或切换条目后丢弃迟到的详情结果。Windows Electron 44.3.0 实窗暂缓首个条目的版本响应，原缓存摘要和准备按钮保持可用。转到另一条目并展开版本后释放首个响应，当前列表保持。上游返回 503 时重开原详情，仍显示缓存版本和原搜索输入。观察期间只发送普通目录、三个准确版本列表的 GET，窗口正常退出。[Worker 回归](test/isolated/marketplace-catalogue-worker.test.ts) · [详情回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+Windows Node 24 对照使用相同的 78,799 项、约 47 MB 合成缓存和 10 毫秒计时器。同步读取的最长主线程间隔为 355 毫秒，移到已打包的 Worker 后为 18 毫秒，冷读取到第一页的总时间由 339 毫秒变为 453 毫秒。Worker 处理合成分页并发布时最长主线程间隔同为 18 毫秒，返回第一页 64 项且重开读取完整目录。此为目录进程的受控计时，Electron 实窗操作证据见上段。
+
+Windows 隔离 Electron 使用三页受控 Registry 数据验证商店的阅读位置。输入关键词、筛选来源与组件并加载两页后，在下半页滚动。下一轮来源分页未返回时，128 个已读条目持续可浏览。刷新插入一行后，原条目的垂直位置只变动 0.2 CSS 像素。正常回到会话后再打开商店，首帧恢复搜索、筛选和原滚动位置。实窗观察覆盖等待、替换、离开和返回。[目录回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
 Windows 隔离 Electron 验证使用本机 HTTPS 插件和独立 Chrome。单击目录安装后确认真实工作区来源，首次连接返回 401 并打开登录弹窗。浏览器确认授权，回环回调和 PKCE 换取凭据完成后，Kite 自动连接并读回工具目录中的 `owned_effect`。此验证使用测试插件与本机授权服务。[Main 回归](test/isolated/native-agent-plugins.test.ts)。
 
@@ -4026,6 +4106,24 @@ Windows 隔离 Electron 窗口使用 Hyperframes 固定提交的真实 GitHub �
 
 [MCP 预设](src/native-mcp-market-picks.ts)与精选区读取同一份目录，设置路由从该目录核验预设 ID。目录为空时设置中隐藏精选区。自定义 MCP 仍通过[原 MCP 设置操作](src/native-mcp-settings.tsx)提交，保留未知结果和操作恢复。[插件设置定向回归](test/isolated/native-plugins-settings-dom.test.tsx)覆盖读失败重试、取消、延迟确认、去重和 GitHub 草稿；[主视图回归](test/isolated/native-session-shell-dom.test.tsx)覆盖侧栏入口、前进后退与会话草稿。
 
-市场详情显示已登记的 GitHub 仓库链接；真实 Settings 浮层只将规范 GitHub 仓库路径交给系统浏览器，不开新的应用窗口。市场详情支持显式检查与确认更新。检查由 Main 选择已登记的同一仓库与版本引用；更新回执只接受原检查的内容、市场与旧版本，同一预览不能改为添加。新版预览展示组件，取消或检查失败不会更新安装记录。更新后撤回旧 MCP 展示观察，能力清单由当前目录快照重新投影。
+市场详情显示已登记的 GitHub 仓库链接；真实 Settings 浮层只将规范 GitHub 仓库路径交给系统浏览器，不开新的应用窗口。市场详情支持显式检查与确认更新。Main 根据准确条目检查上游市场的新版本，或按已经登记的同一仓库与版本引用检查直接导入包；更新回执只接受原检查的内容、市场与旧版本，同一预览不能改为添加。新版预览展示组件，取消、检查失败或确认时发现已有会话工作均保留原版本。更新后撤回旧 MCP 展示观察，能力清单由当前目录快照重新投影。
 
-[包内 MCP 控件](src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话，复用原来源审批、连接与回执。远程服务可以沿原流程登录。STDIO 设置显示包声明的启动命令和参数，连接前可确认该工作区的来源，实际进程由 Service 管理。来源卡继续由原会话呈现；连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](test/isolated/native-agent-plugins.test.ts) · [设置 DOM](test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../docs/handbook/clients/desktop/README.md#插件)。
+[Registry 更新](electron/native-marketplace.ts)从 Store 已核实的原安装读取完整 HTTPS 地址或固定 npm／PyPI 包名，在同一 Registry 服务的新版本选项中匹配唯一可用分发。目标缺失或存在多个对应候选时，更新在准备阶段结束，原注册及版本保持。准确目标用于 Main 的匹配，更新详情沿用既有来源显示范围。Main 与真实 Store、目录 Worker 的回归分别覆盖三种分发、同类型的其他目标、歧义和显式确认后的单次发布。[更新回归](test/isolated/native-agent-plugins.test.ts)
+
+检查更新时，[Main](electron/native-agent-plugins.ts)用已登记的 MCP 和核实后的候选配置比较可用入口。Registry 的本地启动配置按同一可信镜像设置比较。Renderer 在原确认页展示来源变化，以及 MCP 的新增、移除、传输切换、配置或凭据要求变化。MCP 变化摘要仅含组件名、前后传输类型和凭据要求变化标记。原注册在用户确认后才切换，新版连接仍需工作区来源批准。[Main 回归](test/isolated/native-agent-plugins.test.ts) · [确认页回归](test/isolated/native-plugins-settings-dom.test.tsx)
+
+[包内 MCP 控件](src/native-plugin-mcp-settings.tsx)需要已选中的同工作区会话。Service 核对已安装插件的来源，详情以「连接 MCP」发起连接及显示回执。已有明确来源拒绝时，同一入口可在原会话重新询问。远程服务可以沿原流程登录。STDIO 设置显示包声明的启动命令和参数，实际进程由 Service 管理。连接待决可「返回会话」。读取新的包内来源前，只读核对同一 Store、会话和工作区内仍未结算的受管原操作，不重发或把真正未知结果视为已结算。[Main 定向回归](test/isolated/native-agent-plugins.test.ts) · [设置 DOM](test/isolated/native-plugins-settings-dom.test.tsx) · [产品入口](../../docs/handbook/clients/desktop/README.md#插件)。
+
+冷重开只加载本机原操作索引。用户明确发起一个仍获当前作用域授权的受管 MCP 操作时，[Main](electron/mcp-settings.ts)可读回同一 Store 及主体的历史回执，包括其他会话中本机索引标记为已结算的原操作。每项均以原命令、执行和结果证明重新核对。真正待决的操作、错身份以及无法确认的读回仍阻止新提交。旧操作不重发，新操作沿当前会话和原审批流程。[冷读回归](test/isolated/native-mcp-main.test.ts)
+
+Windows 开发实窗使用此前复现阻塞的同一隔离 Profile 冷重开。五条已结算的原回执和两个旧连接 Job 保持。启动过程中没有新的 MCP 命令、协议请求或模型调用。用户显式连接并完成独立审批后，才产生一条新命令并启动新的准确 Job。原回执仍逐字节一致，应用正常退出时确认新 Job 已取消、所属 Windows 进程树停止。[真实 Main 与 Service 回归](test/isolated/native-mcp-main.test.ts)
+
+再次冷开同一隔离 Profile，沿原已批准来源主动连接并分别完成操作与 Job 审批。实窗确认保留数据并移除插件，依次观察到已安装且 Job 运行、仍已安装且原 Job 已取消、注册撤下且 Job 保持取消。原 Windows 句柄确认所属进程停止，页面的已安装行消失。运行数据、同工作区其他插件记录和手动配置保留，应用正常退出。其他进程并存时的回收隔离另由实际配对 Service 验证。[Service 运行证据](../service/README.md#agent-plugins-受管来源)
+
+同一隔离 Profile 对另一个原已批准的插件验证了停用及重新启用。实窗先观察到原 Job 结束，再看到插件处于停用状态。重新启用保留原数据并显示「确认来源」，期间没有新的进程或连接 Job。被移除插件仍处于未安装状态，已保留的数据与手动配置未变，应用正常退出。
+
+另一次隔离实窗切回目标会话并提交来源问卷时，显示「无法确认审批答复，请核对原提交」。原问卷在退出前仍待应答，Native 日志与 Core 均没有新的答复记录。归档可核对原问卷身份和答复格式，尚未定位点击时的前置拒绝。原问卷随后随隔离应用退出取消。
+
+会话切换或刷新期间，Main 可以保留上一次卡片供阅读，当前答复仍须使用新观察的原卡。Native 在工作区、权限或会话观察暂不可用时保留来源确认卡并停用按钮，实际点击还复核 generation、会话与观察周期。明确的范围过期提示用户等待同步。原答复获确认后，同一张卡保持禁用，后续读取失败时用户仍可等待状态刷新。[Native 状态回归](test/isolated/native-read-ownership-dom.test.tsx) · [来源卡回归](../../packages/ui/test/mcp-source-review.test.tsx)
+
+最终 Windows 开发实窗沿普通配对与设置入口复验了从持有连接的会话切到目标会话再答复的过程。原卡待审批，随后获准并退出会话待办。Native 私有回执和 Core 各核到同一条成功答复，确认后按钮持续禁用至卡片移除。目标来源出现连接入口，目标 MCP 启动与模型请求均为零，原会话回执保持。应用正常退出并核对所属测试进程全部关闭。该轮原实窗按正常构建运行。原失败归档仍缺少 Main 的准确前置错误码。

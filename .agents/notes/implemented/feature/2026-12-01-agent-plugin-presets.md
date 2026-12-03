@@ -2,6 +2,10 @@
 
 Status: implemented
 
+[Marketplace V1 取舍](../../proposed/architecture/2026-12-02-marketplace-v1-plugin-lifecycle.md)计划支持同仓库多包。现有固定提交、Worker 和原回执核对继续适用。
+
+2026-12-03 起，产品内置精选清单和固定预设安装入口已退役。浅克隆、准确提交校验与现有安装记录仍供受管安装使用。见 [Marketplace 取舍](../../proposed/architecture/2026-12-02-marketplace-v1-plugin-lifecycle.md)。
+
 ## Problem
 
 [初版插件导入](2026-11-27-agent-plugins.md)通过 codeload 下载内存归档。大型公开插件包会超过固定文件和归档限额，独立 GitHub 仓库也需要逐个输入和确认。

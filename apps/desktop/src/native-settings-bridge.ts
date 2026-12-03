@@ -12,7 +12,12 @@ import type {
 
 import { nativeMcpMarketPreset } from './native-mcp-market-picks';
 import type { PluginStoreDestination } from './native-plugin-storefront';
-import { isNativePluginRequest, type NativePluginProgress } from './plugin-bridge';
+import {
+  isNativePluginPythonPreparation,
+  isNativePluginRequest,
+  isNativeRegistryPackageConfiguration,
+  type NativePluginProgress,
+} from './plugin-bridge';
 
 export const nativeSettingsPresentChannel = 'kite:native:settings-present';
 export const nativeSettingsCloseChannel = 'kite:native:settings-close';
@@ -40,7 +45,6 @@ export type NativeSettingsState = {
   readonly pluginMcpSessionId?: string;
   readonly selection?: NativeSettingsSelection;
   readonly pluginRoute?: NativePluginSettingsRoute;
-  readonly workspaceMcpScope?: { readonly workspaceId: string; readonly sessionId: string };
   readonly webSearchSessionId?: string;
   readonly canReadWebSearch: boolean;
   readonly windowsShell: boolean;
@@ -52,8 +56,30 @@ export type NativeSettingsState = {
   readonly modelSubmissions?: readonly NativeModelSettingsSubmission[];
 };
 
+export type NativeSettingsPluginSession = {
+  generation: number;
+  expectedStoreId: string;
+  workspaceId: string;
+  sessionId: string;
+};
+
+export function matchesNativeSettingsPluginSession(
+  scope: NativeSettingsPluginSession,
+  state: Omit<NativeSettingsState, 'instanceId'>,
+) {
+  return (
+    scope.generation === state.generation &&
+    scope.expectedStoreId === state.storeId &&
+    scope.workspaceId === state.workspaceId &&
+    scope.sessionId === state.pluginMcpSessionId &&
+    scope.expectedStoreId === state.selection?.storeId &&
+    scope.sessionId === state.selection.session.id
+  );
+}
+
 export type NativeSettingsIntent =
-  | { type: 'close' | 'saved' }
+  | { type: 'close' | 'saved' | 'browse-plugins' }
+  | { type: 'return-to-plugin-session'; scope: NativeSettingsPluginSession }
   | { type: 'editor'; editor: DesktopEditor }
   | { type: 'theme'; theme: NativeThemePreference };
 export type NativeSettingsAction = { instanceId: string } & (
@@ -100,7 +126,6 @@ const methodNames = [
   'settings.models.default',
   'settings.models.lookup',
   'settings.userMcp.read',
-  'settings.workspaceMcp.read',
   'settings.userMcp.close',
   'settings.userMcp.submit',
   'settings.userMcp.lookup',
@@ -109,15 +134,20 @@ const methodNames = [
   'settings.userMcp.tools',
   'settings.plugins.mcp.read',
   'settings.plugins.mcp.submit',
+  'settings.plugins.mcp.credential',
+  'settings.plugins.mcp.packageConfiguration',
+  'settings.plugins.mcp.python',
   'settings.plugins.mcp.lookup',
   'settings.plugins.list',
   'settings.plugins.registration',
   'settings.plugins.close',
   'settings.plugins.inspect',
   'settings.plugins.install',
-  'settings.plugins.installPreset',
   'settings.plugins.checkUpdate',
   'settings.plugins.update',
+  'settings.plugins.setEnabled',
+  'settings.plugins.setComponentEnabled',
+  'settings.plugins.rollback',
   'settings.plugins.remove',
   'settings.plugins.skill.register',
   'settings.skills.open',
@@ -125,8 +155,7 @@ const methodNames = [
   'settings.skills.close',
   'settings.skills.document',
   'settings.skills.document.close',
-  'settings.skills.search',
-  'settings.skills.install',
+  'settings.skills.setEnabled',
   'settings.skills.uninstall',
   'webSearch.settings.read',
   'webSearch.settings.save',
@@ -154,17 +183,17 @@ const resultKinds: ReadonlySet<string> = new Set([
   'settings.userMcp',
   'settings.userMcp.submission',
   'settings.userMcp.tools',
-  'settings.workspaceMcp.directory',
   'settings.plugins.list',
   'settings.plugins.registration',
   'settings.plugins.inspection',
   'settings.plugins.mcp',
+  'settings.plugins.mcp.credential',
+  'settings.plugins.mcp.packageConfiguration',
+  'settings.plugins.mcp.python',
   'settings.plugins.mcp.submission',
   'settings.plugins.skill.registered',
   'settings.skills.page',
   'settings.skills.document',
-  'settings.skills.search',
-  'settings.skills.install',
   'settings.skills.uninstall',
   'webSearch.settings',
   'webSearch.test',
@@ -316,6 +345,8 @@ function pluginRoute(
     case 'preset':
       return keys(target, ['kind', 'id']) && text(target.id) && !!nativeMcpMarketPreset(target.id);
     case 'mcp':
+    case 'skill':
+    case 'plugin':
       return keys(target, ['kind', 'id']) && text(target.id) && target.id.length <= 1024;
     default:
       return false;
@@ -332,7 +363,6 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       'workspaceId',
       'pluginMcpSessionId',
       'selection',
-      'workspaceMcpScope',
       'pluginRoute',
       'webSearchSessionId',
       'canReadWebSearch',
@@ -353,13 +383,6 @@ export function isNativeSettingsState(v: unknown): v is NativeSettingsState {
       (selection(v.selection) && (v.selection as NativeSettingsSelection).storeId === v.storeId)) &&
     (v.pluginRoute === undefined ||
       pluginRoute(v.pluginRoute, v.storeId, v.generation, v.workspaceId)) &&
-    (v.workspaceMcpScope === undefined ||
-      (record(v.workspaceMcpScope) &&
-        keys(v.workspaceMcpScope, ['workspaceId', 'sessionId']) &&
-        scopeId(v.workspaceMcpScope.workspaceId) &&
-        scopeId(v.workspaceMcpScope.sessionId) &&
-        (v.selection as NativeSettingsSelection | undefined)?.session.id ===
-          v.workspaceMcpScope.sessionId)) &&
     (v.pluginMcpSessionId === undefined ||
       (text(v.pluginMcpSessionId) &&
         text(v.workspaceId) &&
@@ -389,11 +412,6 @@ export function isNativeSettingsRequest(value: unknown): value is NativeSettings
     methods.has(value.method) &&
     count(value.generation) &&
     (value.method !== 'state' || keys(value, ['method', 'generation'])) &&
-    (value.method !== 'settings.workspaceMcp.read' ||
-      (keys(value, ['method', 'generation', 'expectedStoreId', 'sessionId', 'workspaceId']) &&
-        scopeId(value.expectedStoreId) &&
-        scopeId(value.sessionId) &&
-        scopeId(value.workspaceId))) &&
     (!value.method.startsWith('settings.plugins.') || isNativePluginRequest(value))
   );
 }
@@ -402,7 +420,16 @@ export const isNativeSettingsRelease = (request: NativeRequest) =>
 export function isNativeSettingsIntent(v: unknown): v is NativeSettingsIntent {
   return (
     record(v) &&
-    ((keys(v, ['type']) && (v.type === 'close' || v.type === 'saved')) ||
+    ((keys(v, ['type']) &&
+      (v.type === 'close' || v.type === 'saved' || v.type === 'browse-plugins')) ||
+      (keys(v, ['type', 'scope']) &&
+        v.type === 'return-to-plugin-session' &&
+        record(v.scope) &&
+        keys(v.scope, ['generation', 'expectedStoreId', 'workspaceId', 'sessionId']) &&
+        count(v.scope.generation) &&
+        scopeId(v.scope.expectedStoreId) &&
+        scopeId(v.scope.workspaceId) &&
+        scopeId(v.scope.sessionId)) ||
       (keys(v, ['type', 'editor']) && v.type === 'editor' && editor(v.editor)) ||
       (keys(v, ['type', 'theme']) && v.type === 'theme' && theme(v.theme)))
   );
@@ -458,32 +485,6 @@ function recovery(v: Record<string, unknown>) {
   );
 }
 
-function isWorkspaceMcpDirectory(value: Record<string, unknown>) {
-  const scope = value.directoryScope;
-  return (
-    keys(value, ['kind', 'directoryScope', 'sources']) &&
-    record(scope) &&
-    keys(scope, ['generation', 'expectedStoreId', 'workspaceId', 'sessionId']) &&
-    count(scope.generation) &&
-    scopeId(scope.expectedStoreId) &&
-    scopeId(scope.workspaceId) &&
-    scopeId(scope.sessionId) &&
-    Array.isArray(value.sources) &&
-    value.sources.length <= 64 * 25 &&
-    value.sources.every(
-      (source: unknown) =>
-        record(source) &&
-        keys(source, ['name', 'state']) &&
-        typeof source.name === 'string' &&
-        /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(source.name) &&
-        (source.state === 'configured' ||
-          source.state === 'needs_approval' ||
-          source.state === 'disabled' ||
-          source.state === 'unavailable'),
-    )
-  );
-}
-
 export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v) || !data(v, 4_194_304)) return false;
   if (v.ok === false)
@@ -497,7 +498,21 @@ export function isNativeSettingsReply(v: unknown): v is NativeReply {
   if (!record(v.value)) return false;
   return typeof v.value.kind === 'string'
     ? resultKinds.has(v.value.kind) &&
-        (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value)) &&
-        (v.value.kind !== 'settings.workspaceMcp.directory' || isWorkspaceMcpDirectory(v.value))
+        (v.value.kind !== 'settings.plugins.mcp' ||
+          v.value.python === undefined ||
+          isNativePluginPythonPreparation(v.value.python)) &&
+        (v.value.kind !== 'settings.plugins.mcp' ||
+          v.value.packageConfiguration === undefined ||
+          isNativeRegistryPackageConfiguration(v.value.packageConfiguration)) &&
+        (v.value.kind !== 'settings.plugins.mcp.credential' ||
+          (keys(v.value, ['kind', 'credentialPresent']) &&
+            typeof v.value.credentialPresent === 'boolean')) &&
+        (v.value.kind !== 'settings.plugins.mcp.packageConfiguration' ||
+          (keys(v.value, ['kind', 'configured']) && typeof v.value.configured === 'boolean')) &&
+        (v.value.kind !== 'settings.plugins.mcp.python' ||
+          (keys(v.value, ['kind', 'serverId', 'python']) &&
+            scopeId(v.value.serverId) &&
+            isNativePluginPythonPreparation(v.value.python))) &&
+        (v.value.kind !== 'settings.userMcp.submission' || isMcpDisplaySubmission(v.value))
     : recovery(v.value);
 }

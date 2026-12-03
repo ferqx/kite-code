@@ -7,6 +7,7 @@ export function NativeSettingsListRow({
   title,
   description,
   metadata,
+  mark,
   status,
   actions,
   selected,
@@ -18,6 +19,7 @@ export function NativeSettingsListRow({
   title: string;
   description?: ReactNode;
   metadata?: ReactNode;
+  mark?: ReactNode;
   status: ReactNode;
   actions?: ReactNode;
   selected: boolean;
@@ -37,6 +39,7 @@ export function NativeSettingsListRow({
         disabled={disabled}
         onClick={onOpen}
       >
+        {mark}
         <span className="provider-instance-info">
           <strong>{title}</strong>
           {description && <span className="settings-catalogue-summary">{description}</span>}

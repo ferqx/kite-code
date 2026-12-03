@@ -206,9 +206,51 @@ test('schema compilation obeys its timeout and confirms the original Worker clea
 });
 
 test('invalid complete schema is rejected before catalogue publication, without a synchronous fallback', async () => {
-  const validation = createMcpSchemaValidation([{ input: { type: 'unavailable-type' } }], 10000);
+  for (const input of [
+    { type: 'unavailable-type' },
+    { type: 'object', $schema: 'https://example.invalid/schema' },
+  ]) {
+    const validation = createMcpSchemaValidation([{ input }], 10000);
+    try {
+      await expect(validation.prepare()).rejects.toMatchObject({ code: 'mcp_arguments_invalid' });
+    } finally {
+      await validation.close();
+    }
+  }
+});
+
+test('the same catalogue validates Draft 7 and declared 2020-12 input and output schemas', async () => {
+  const modern = {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+    properties: {
+      values: { type: 'array', prefixItems: [{ type: 'number' }], items: false, minItems: 1 },
+    },
+    required: ['values'],
+  };
+  const validation = createMcpSchemaValidation(
+    [
+      {
+        input: {
+          $schema: 'http://json-schema.org/draft-07/schema#',
+          type: 'object',
+          required: ['legacy'],
+        },
+        output: { type: 'object', required: ['legacy'] },
+      },
+      { input: modern, output: modern },
+    ],
+    10000,
+  );
+  const signal = new AbortController().signal;
   try {
-    await expect(validation.prepare()).rejects.toMatchObject({ code: 'mcp_arguments_invalid' });
+    await validation.prepare();
+    expect(await validation.validate('input', 0, { legacy: true }, signal)).toBe(true);
+    expect(await validation.validate('output', 0, {}, signal)).toBe(false);
+    expect(await validation.validate('input', 1, { values: [1] }, signal)).toBe(true);
+    expect(await validation.validate('input', 1, { values: [1, 2] }, signal)).toBe(false);
+    expect(await validation.validate('output', 1, { values: ['1'] }, signal)).toBe(false);
+    expect(await validation.validate('output', 1, { values: [1] }, signal)).toBe(true);
   } finally {
     await validation.close();
   }

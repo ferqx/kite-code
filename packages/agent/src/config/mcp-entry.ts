@@ -14,6 +14,79 @@ export interface ManagedPluginMcpApprovalProof {
   pluginId: string;
   revision: string;
 }
+
+const cloudflareAccessId = 'cf-access-client-id';
+const cloudflareAccessSecret = 'cf-access-client-secret';
+type CustomCredentialHeader =
+  `x-${string}-${'api-key' | 'key' | 'token' | 'secret' | 'credential'}`;
+export type McpRegistryCredentialHeader =
+  | 'authorization'
+  | 'x-api-key'
+  | 'api-key'
+  | typeof cloudflareAccessId
+  | typeof cloudflareAccessSecret
+  | CustomCredentialHeader;
+export type McpRegistryCredential =
+  | McpRegistryCredentialHeader
+  | readonly McpRegistryCredentialHeader[];
+
+const customCredentialHeader =
+  /^x-[a-z0-9]+(?:-[a-z0-9]+)*-(?:api-key|key|token|secret|credential)$/u;
+const networkHeaderSegment =
+  /(?:^|-)(?:transport|proxy|forward(?:ed|ing)?|override|mcp|http|https|proto|protocol|host|connection|content|transfer|route|routing|rewrite|original|method|url)(?:-|$)/u;
+
+export function isMcpRegistryCredentialHeader(
+  value: unknown,
+): value is McpRegistryCredentialHeader {
+  return (
+    value === 'authorization' ||
+    value === 'x-api-key' ||
+    value === 'api-key' ||
+    value === cloudflareAccessId ||
+    value === cloudflareAccessSecret ||
+    (typeof value === 'string' &&
+      value.length <= 64 &&
+      customCredentialHeader.test(value) &&
+      !networkHeaderSegment.test(value))
+  );
+}
+
+export function isMcpRegistryCredential(value: unknown): value is McpRegistryCredential {
+  if (!Array.isArray(value))
+    return (
+      isMcpRegistryCredentialHeader(value) &&
+      value !== cloudflareAccessId &&
+      value !== cloudflareAccessSecret
+    );
+  if (value.length < 2 || value.length > 8) return false;
+  let previous = '';
+  for (const header of value) {
+    if (!isMcpRegistryCredentialHeader(header) || header <= previous) return false;
+    previous = header;
+  }
+  return value.includes(cloudflareAccessId) === value.includes(cloudflareAccessSecret);
+}
+
+export function isMcpRegistryCredentialSecrets(value: unknown): value is Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return false;
+  const names = Reflect.ownKeys(value);
+  if (names.length < 2 || names.length > 8) return false;
+  const fields: Record<string, string> = Object.create(null);
+  for (const name of names) {
+    if (!isMcpRegistryCredentialHeader(name)) return false;
+    const field = Object.getOwnPropertyDescriptor(value, name);
+    if (
+      !field?.enumerable ||
+      typeof field.value !== 'string' ||
+      !/^[!-~]{1,4096}$/u.test(field.value)
+    )
+      return false;
+    fields[name] = field.value;
+  }
+  return JSON.stringify(fields).length <= 12_288;
+}
 export function isManagedPluginMcpApprovalProof(
   value: unknown,
 ): value is ManagedPluginMcpApprovalProof {
@@ -60,6 +133,22 @@ export type McpSourceEntry =
 export const mcpEnvironmentName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 export const mcpReservedEnvironment = /proxy|^(?:LD_|DYLD_|NODE_|BUN_)|^(?:COMSPEC|PATHEXT)$/i;
 export const mcpSecretName = /secret|token|api.?key|password|credential|authorization|cookie/i;
+
+export const registryApplicationStageVariable = 'KITE_REGISTRY_APPLICATION_STAGE';
+
+/** Registry names identify user inputs. The host never looks up ambient values by these names. */
+export function isRegistryApplicationEnvironmentName(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(value)) return false;
+  return (
+    !mcpReservedEnvironment.test(value) &&
+    !/^(?:PATH|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|WINDIR|SYSTEMDRIVE|PROGRAMDATA|USER|USERNAME|USERDOMAIN|TEMP|TMP|TMPDIR|SHELL|COMSPEC|PATHEXT|ENV|IFS|BASH_ENV|ZDOTDIR|CDPATH|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|JAVA_TOOL_OPTIONS|CLASSPATH)$/iu.test(
+      value,
+    ) &&
+    !/^(?:KITE_|PLUGIN_|ELECTRON_|NODE_|NPM_|NPX_|BUN_|PYTHON|PIP_|UV_|LD_|DYLD_|GIT_|SSH_|BASH_|PSModulePath|DOTNET_|RUBY|PERL|OPENSSL_|SSL_|XDG_|VIRTUAL_ENV)/iu.test(
+      value,
+    )
+  );
+}
 export const mcpReservedHeader =
   /^(?:host|content-length|content-type|accept|connection|transfer-encoding|proxy-.*|mcp-.*)$/i;
 export const mcpHeaderName = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;

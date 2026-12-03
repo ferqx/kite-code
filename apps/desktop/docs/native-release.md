@@ -34,6 +34,38 @@ Windows Main 保初始完整内容／语义验证，再由 [Node-API owner](../n
 
 依赖准备、构建、仓库内的 `bun run release:*` 管理命令和测试继续使用 Bun。macOS arm64 执行 `bun run release:build --product native` 可独立构建桌面候选，用 `bun run desktop` 启动。Linux 先执行 `bun run release:build` 准备 `dist/unified-terminal`。启动核对外层 Electron 和内层 Service 的完整性与使用权。日常开发使用 `bun run build` 后 `bun run desktop:dev`，并使用独立 development profile。已安装前门、配套 Service 和离线维护使用制品的 Electron Node，目标机无需另装 Bun 或 Node。 [当前发布边界](../../../docs/active/release-control.md)
 
+桌面候选将 Marketplace Registry 的独立 Node、npm 和 uv/uvx 计入 inner Terminal 原有文件库存，使用固定官方归档摘要和许可证。普通运行时记录与 npm 闭包归档沿用现有清单结构，候选树中保留普通文件。npm 的依赖目录在原连接 Job 获准后才在 Profile 里准备。Windows x64 已对官方 Node 24.23.0、npm 11.21.3、uv/uvx 0.13.12 执行生产打包辅助入口、私有闭包校验及全部版本读回。签名、完整安装制品和真实跨代码升级仍按原发布规则分别验收。[构建辅助入口](../../../scripts/release/registry-runtime.ts) · [宿主核验](../../service/src/registry-runtime-assets.ts)
+
+2026-12-02，Windows x64 在 `d9e1bbbcc` 加 Marketplace 工作树上构建了含 Registry 资产的未签名桌面专用候选。使用已核对 SHA-256 的 Electron 44.3.0 原始归档和 Registry 运行时缓存，在新建私有目录中物化输入与输出。外层清单及内层的九项 Registry 资产和固定启动器通过全量校验。`release:smoke` 通过 Electron 版本及 SQLite 引擎探针。该命令只验证制品闭包和运行时身份，启动窗口另有安装版验收。
+
+同一未签名候选经正式归档安装入口写入隔离目录。零参数稳定前门打开实际窗口后，使用随包目录浏览 Marketplace、搜索 Context7 并查看「已安装」。隔离 Store 中没有新增 Run 或 Execution。初次实窗观察分别核对了正常菜单退出和受管卸载，并确认卸载不改变两个数据库的 SHA-256。此前的短时观察在夹具关闭所属 Job 前未能确认启动，强制收尾不计正常退出。
+
+从同一归档在新隔离目录复验，连续通过稳定前门打开商店、搜索、查看已安装、原生菜单退出、整个 Job 自然结束和受管卸载。前门返回 0，窗口、配套 Service 和所属进程树均确认结束，未请求强制结束。内外层候选均可取得排他锁，卸载后准确前缀和所属进程均无残留，两个隔离数据库均通过 SQLite 快速检查。成功一轮使用处于前台的原窗口。该结果适用于本机未签名候选及离线目录。[Marketplace 实施范围](../../../docs/plans/2026-12-02-marketplace-v1.md)
+
+同一 Windows 主机在另一隔离安装使用原 Setup 替换入口，从干净源码的 `38eb928bf` 桌面专用候选切到 `d9e1bbbcc` 加 Marketplace 工作树，再用 Setup 重装旧版。两版的 Desktop Main、界面、Service 和 Agent 实现确有差异。每次切换均核对活动候选和旧管理程序目录移除，隔离 Core 文件身份和 SHA-256 保持一致。此布局的受管版本回退返回 `native_windows_previous_unavailable`。本项核验安装替换与数据保留，跨版本窗口冷读、签名和正式跨代码资格另行取得。
+
+为验证窗口冷读，在三个新隔离前缀分别通过原 Setup 安装同一干净旧候选并调用稳定前门。三次均在完成可用窗口或发送模型请求前退出，Electron 的 `debug.log` 都记录 Crashpad `not connected`。第一次前门退出为 `0xffff7003`，另两次退出为 3。尝试分别覆盖独立 Job、普通启动和以安装前缀为当前目录的常规 Windows 环境。三处隔离进程最终均为零，预置会话没有新增消息或 Run。该故障尚未定位到初始候选校验进程或桌面 Main，原旧候选及归档保持不变。
+
+补充单向冷读使用另一件经核验的历史候选 `3c225cc407d6…`，它由 `38eb928bf` 的工作树构建，与现候选 `47ba2b6b941a…` 的 Main、界面、Service 和 Agent 字节均不同。只复制历史窗口夹具生成的 Core 和 schema 元数据。现候选内的原配对 Service 冷开隔离副本，经公开读入口核对同一 Store、一个会话、三条消息、两个终态 Run 及其 Command，以及八条 Model Execution。成功输出正文和全部持久化执行结果的摘要一致。全程零模型请求，配对进程退出 0，所属 Job 自然结束且进程数为零。源 Core 字节不变，隔离副本在 Service 打开后发生文件字节变化，前述逻辑读回一致。此次只覆盖从该历史候选到当前配对 Service 的读取。
+
+另选的干净旧候选 `1b2230de8876…`（源码 `c80e5f5ec`）通过当前完整 Native 及干净源码校验。原 Setup 隔离安装后的稳定入口可启动准确 Main 和原配对 Service，创建题为 Kite 的原生窗口，未出现原候选的 Crashpad 退出。限时观察没有会话控件，另一次新安装的指定原生窗口捕获实际绘制的仍是 Kite 启动画面。观察中零模型请求，夹具收束各自的测试 Job。该前版的可用会话和升级、重装后往返冷读仍缺少证据。
+
+随后核对发现，上述 `c80e5f5ec` 窗口夹具由当前源码预建了 `0004` Profile，而旧制品的闭合迁移清单只接受到 `0003`。新的隔离验证由原装旧版配对 Service 自行初始化并写入一轮本地合成模型会话。当前 `47ba2b6b941a…` 配对 Service 冷开、迁移到 `0004`，读回同一 Store、两条原消息、原 Command、Run、Execution 与完整输出。旧版再开时只有诊断服务，会话读取返回 `data_unavailable`，该版自带的 SQLite 读入口返回 `store_incompatible`。拒绝前后迁移后的 Core 和 Profile 标记的字节、文件标识、修改时间保持，当前制品随后再次冷读同一会话，原模型操作没有重放。本项覆盖实际安装版配对 Service 的正向迁移、旧版安全拒绝及新版恢复。窗体验收仍需相同迁移基线的前版制品。
+
+从独立干净的 `bf7a91dd2` 源树构建了同一 `0004` 迁移基线的 Windows 桌面候选 `8e3e429b3d09…`。该制品完成严格来源与资产核验，以及原 Electron 44.3.0 和 SQLite 3.53.4 的无窗口自检。归档 SHA-256 为 `02c5c3d56660ac6c4cf67643433340ac9cb0b7a9707efdb19373a9075183c5f2`。它用于补充与 `47ba2b6b941a…` 的本机跨代码窗口验收。
+
+Windows 同基线本机实窗验证通过。前版 `8e3e429b3d09…` 的原配对 Service 在空安装中建立 Store，两个候选的 Main、Renderer、Service 和 Agent 文件逐项核实不同。由原 Setup 从前版切到开发候选 `47ba2b6b941a…`，随后重装前版，布局依次为 `desktop`、`desktop-update`、`desktop`。两个版本各从实际窗口发送一次本地合成模型请求。两次均观察到原用户消息、流式片段、完整回复及原输入稿保存。新版冷开读回首轮正文和草稿，回装旧版后读回两轮完整正文及新版草稿。两次切换均保留同一 Store、Session、Core 与桌面私有库，四条原消息的身份、顺序和正文摘要，以及两轮原 Command、Run、Execution 和完整输出摘要全部相同。模型请求总数为二。三个窗口均从原菜单正常退出，所属 Job 为零，均可取得双制品排他锁。受管卸载撤下隔离安装，保留原数据库。新版为未签名的开发候选，正式跨代码发布资格另行取得。
+
+正式 Windows 跨代码夹具仍固定前版 `4a4c0e440…` 的锁定依赖和原 Core 基线。对当前已提交输入运行原检查时，首个拒绝为 `compatible_predecessor_input_changed:bun.lock`，`0001-baseline.sql` 的闭合摘要也有差异。夹具的组合制品布局要求内嵌 CLI 和历史 `node_modules` 入口，并要求 v18／桌面私有库 DB9 的备份。实际当前桌面专用制品通过清单核验，使用 `terminal/code` 和单独安装 CLI 的产品布局。Windows 本机往返试验实际 Core 应用到 `0004-session-state-indexes`，独立桌面私有库为 DB12。该本机试验与历史固定前版资格各有明确适用范围。[正式验收夹具](../../../tests/fixtures/unified-agent/windows-native-installation.qualification.ts)
+
+含 Registry 版本列表和精确分发更新的新 Windows x64 开发候选 `b188b38704c5…` 通过资产闭包和 Electron 44.3.0／SQLite 3.53.4 自检。归档 SHA-256 为 `c80a570fa684c250691eeba0c7e2bfd9e6b1b414ff25ba893b32f4616aa7a378`。从归档安装到独立前缀后，通过稳定入口核对实际 Main 和原配对 Service，打开插件商店、搜索目录并读回空的已安装列表。原菜单正常退出，所属 Job 进程归零，受管卸载保留 Profile。该候选来自尚未提交的工作树，Windows 检查前门及 Electron 均为 `NotSigned`。[Registry 功能实窗](../README.md#native-插件设置)
+
+包含后台安装和候选资源校验修复的 Windows x64 开发候选 `8d8abb223429…` 通过完整候选验证及 Electron 44.3.0／SQLite 3.53.4 自检。归档 SHA-256 为 `fe3fa8aa849efdccae09a3c4f88f7d1c88cf6aebf02ca40a7c47709577ed131e`。归档安装到独立前缀后，稳定入口打开插件商店，目录搜索和已安装列表读取成功。原菜单退出后，前门返回 0，原 Main 和配对 Service 通过进程句柄核对为已退出。夹具在前门退出时强制收尾了仍计为活动的 Job 成员。复核在前门退出后未能再枚举成员。剩余成员的身份、整个 Job 的自然退出及该候选的受管卸载仍待确认。Windows 签名检查显示前门和 Electron 均为 `NotSigned`。[后台安装实窗](../README.md#native-插件设置)
+
+包含更新确认对照与受管安装时间记录的 Windows x64 未签名候选 `a71e1ed6f2c10…` 由 `d9e1bbbcc` 加当前工作树构建。`release:verify` 核验完整候选闭包，打包产物中的 Main、Renderer 与 Service 均核对到本轮变更。归档 SHA-256 为 `4c926a84d74324d859d0102304dcacdcb7ad9a2c577f01646a2a059013ce7640`。此次证据覆盖候选构建及完整性，已有实窗结果以各段记录的候选为准。[更新确认页](../README.md#native-插件设置) · [受管安装记录](../../service/README.md#agent-plugins-受管来源)
+
+同一归档经[离线安装包构建器](../../../scripts/release/windows-setup/build.ps1)组装为 `KiteDesktopSetup.exe`。准备阶段核对归档摘要并读回候选 ID `a71e1ed6f2c10…`，编译使用固定摘要核验过的 Zstandard 1.5.7 源归档。安装 EXE 为 249,862,656 字节，SHA-256 为 `ad61332de63df52dd64664edfe3e7a62521cd4802ecfd7978ccf791c8d7a4c4a`，复算与校验文件一致。Windows 签名检查结果为 `NotSigned`。本项证据覆盖该候选的离线包组装和完整性。[Zstandard 官方发布](https://github.com/meta/zstd/releases/tag/v1.5.7)
+
 Native 构建将 Word、Excel、PPT 原件预览脚本放入桌面应用目录，并随制品记录 Word、PPT 渲染器的许可与上游声明。Main 为沙箱 iframe 的已准入子帧装配这些脚本。默认运行时提供四个 Office Skill、PDF helper 与独立字体。运行时以已准入的 Service 入口定位同级 Agent 包，支持桌面专用 `terminal/code` 和完整 Terminal 的 `terminal/node_modules` 布局。 [已准入的 Service 入口](../electron/native-assets.ts) · [文档资产的构建与校验](../../../packages/agent/src/tools/documents/README.md#固定资产与执行边界)
 
 图片显示由[固定构建](../scripts/build-image-display.ts)加入独立codec JS、当前平台sharp原生绑定及libvips、完整第三方许可声明。JS与版本元数据打入固定入口，原生绑定只从入口同目录的私有assets加载，不依赖仓库或环境中的包，不新增`node_modules`目录。macOS本机的[默认路径与搬迁回归](../test/isolated/native-image-display-bundle.test.ts)核实际Electron整图／区域解码，并在禁止外部依赖查找时核包内闭包；绑定缺失时明确失败，不回退环境。此项构建验证不代表本轮完整DMG、Windows安装包或跨平台发行资格。
@@ -66,6 +98,8 @@ bun run release:native uninstall --prefix /absolute/install/native
 Mac App Store 之外的分发可以使用钥匙串中的 Developer ID Application 证书及私钥和已有 `notarytool` profile。给同一构建命令传入 `--signing-identity <证书 SHA-1>` 和 `--notary-profile <钥匙串 profile 名称>`。签名制品从源码构建，Terminal 先签署暂存 Mach-O 再生成各级清单，Electron 在应用 resize 修正后签署并重新核对 Framework 摘要。构建最后签署 `.app` 和 DMG，取得 Apple 的 `Accepted` 后附加公证票据，校验票据和 Gatekeeper，再生成最终文件摘要。最终签名制品仍需实测 Finder 生命周期。公开发行门禁见[发布边界](../../../docs/active/release-control.md)。
 
 映像的 Finder 窗口并排显示 `Kite Desktop.app` 和指向 `/Applications` 的快捷方式。应用包包含桌面 Main、renderer、Electron 和配套 Service。窗口和 Service 使用同一个 Electron 可执行文件。服务的工作区代码和第三方 JS 通过 `terminal/code` 下的私有模块映射加载，macOS arm64 原生绑定、SQLite、辅助程序、字体、CMap 和 WASM 随各自的消费方打包。构建从包内 Mach-O 的 arm64 部署目标计算 `LSMinimumSystemVersion`。启动器从 `Contents/Resources/native` 启动包内 Electron，Native 启动继续核对候选完整性和使用锁。由同一 macOS 用户安装和运行，运行时复用包内预先创建的使用锁文件。
+
+Marketplace 的四份 macOS arm64 上游归档已在 Windows 只读核对固定 SHA-256 与静态布局。Node 24.23.0 的 arm64 部署目标为 macOS 13.5.0，随包 npm 11.21.3 的 1,927 个文件及必要入口、许可证与组装器预期一致。uv／uvx 0.13.12 和 CPython 3.13.18 的 Mach-O 部署目标为 11.0.0，CPython 由原解析器校验所选 1,683 个普通文件的整树摘要。以上为上游制品和组装输入证据，macOS 安装及实际 npm／PyPI／HTTP 业务运行仍待实机验证。[Node.js 归档](https://nodejs.org/en/blog/release/v24.23.0) · [Astral uv 归档](https://github.com/astral-sh/uv/releases/expanded_assets/0.13.12) · [Astral Python 归档](https://github.com/astral-sh/python-build-standalone/releases/expanded_assets/20261124)
 
 退出 Kite Desktop 后通过 Finder 替换旧应用或将应用移到废纸篓。Profile `~/.kite-code/unified-agent`、Electron 用户数据及工作区路径位于应用包外。Finder 负责文件操作，应用使用锁仍由运行时管理。曾安装独立安装器预览版的用户可通过原 DMG 卸载后再拖入新应用。用户操作见 [桌面手册](../../../docs/handbook/clients/desktop/README.md#在-macos-上安装更新和卸载)。
 

@@ -17,6 +17,33 @@ import {
 } from './bootstrap';
 import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
 import { schemas } from './http/schema';
+import {
+  type UserSkillEnablement,
+  userSkillEnablementErrors,
+  userSkillEnablementPath,
+} from './http/schema/skill-catalogue';
+import {
+  type MarketplacePublicationRequest,
+  marketplacePublicationErrors,
+  marketplacePublicationPath,
+} from './marketplace-publication';
+import {
+  type RegistryMcpCredentialRequest,
+  registryMcpCredentialPath,
+  registryMcpCredentialResponseSchema,
+} from './registry-mcp-credentials';
+import {
+  type RegistryPackageConfigurationRequest,
+  registryPackageConfigurationErrors,
+  registryPackageConfigurationPath,
+  registryPackageConfigurationResponseSchema,
+} from './registry-mcp-package-config';
+import {
+  type RegistryPythonRequest,
+  registryPythonErrors,
+  registryPythonPath,
+  registryPythonResponseSchema,
+} from './registry-python-runtime';
 import type { RuntimeProtection } from './runtime-protection';
 import { parseServiceStartupDiagnostic, type ServiceStartupDiagnostic } from './startup-diagnostic';
 import { parseServiceStartupTiming, type ServiceStartupTiming } from './startup-timing';
@@ -223,7 +250,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
     HOME: home,
     ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
   };
-  // Preserve the trusted host's proxy policy, Codex auth and Windows tool directories.
+  // Preserve the trusted host's network settings, Codex auth and Windows tool directories.
   // Keep raw values for the owning readers; inherit no other host inputs.
   for (const key of [
     'HTTP_PROXY',
@@ -233,6 +260,8 @@ export async function launchPairedService(options: PairedServiceOptions) {
     'NO_PROXY',
     'no_proxy',
     'CODEX_HOME',
+    'KITE_MARKETPLACE_NPM_REGISTRY',
+    'KITE_MARKETPLACE_PYPI_INDEX',
     ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),
   ]) {
     const value = process.env[key];
@@ -476,6 +505,175 @@ export async function launchPairedService(options: PairedServiceOptions) {
           return result;
         }
       : undefined;
+    const registryMcpCredential =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input: RegistryMcpCredentialRequest, options: { signal?: AbortSignal } = {}) => {
+            if (closing) throw new PairedServiceError('service_draining');
+            if (input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('store_identity_mismatch');
+            options.signal?.throwIfAborted();
+            const deadline = AbortSignal.timeout(20000);
+            try {
+              const response = await fetch(new URL(registryMcpCredentialPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                redirect: 'error',
+                signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+              });
+              const body = await response.json();
+              if (!response.ok) {
+                const code = body && typeof body === 'object' && 'code' in body ? body.code : null;
+                if (
+                  typeof code === 'string' &&
+                  [
+                    'invalid_request',
+                    'store_identity_mismatch',
+                    'mcp_credential_store_unavailable',
+                    'mcp_registry_credential_scope_changed',
+                    'mcp_registry_credential_observation_changed',
+                    'mcp_registry_credential_busy',
+                    'mcp_registry_credential_outcome_unknown',
+                  ].includes(code)
+                )
+                  throw new PairedServiceError(code);
+              } else {
+                const checked = registryMcpCredentialResponseSchema.safeParse(body);
+                if (checked.success) return checked.data;
+              }
+            } catch (error) {
+              if (error instanceof PairedServiceError) throw error;
+            }
+            throw new PairedServiceError(
+              input.operation === 'status'
+                ? 'mcp_credential_store_unavailable'
+                : 'mcp_registry_credential_outcome_unknown',
+            );
+          }
+        : undefined;
+    const registryPackageConfiguration =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input: RegistryPackageConfigurationRequest) => {
+            if (closing) throw new PairedServiceError('service_draining');
+            if (input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('store_identity_mismatch');
+            try {
+              const response = await fetch(new URL(registryPackageConfigurationPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                redirect: 'error',
+                signal: AbortSignal.timeout(20000),
+              });
+              if (response.status === 404)
+                throw new PairedServiceError('mcp_registry_package_config_unavailable');
+              const body = await response.json();
+              if (response.ok) {
+                const checked = registryPackageConfigurationResponseSchema.safeParse(body);
+                if (checked.success) return checked.data;
+              } else {
+                const code = body && typeof body === 'object' && 'code' in body ? body.code : null;
+                if (
+                  typeof code === 'string' &&
+                  (code === 'invalid_request' || registryPackageConfigurationErrors.includes(code))
+                )
+                  throw new PairedServiceError(code);
+              }
+            } catch (error) {
+              if (error instanceof PairedServiceError) throw error;
+            }
+            throw new PairedServiceError(
+              input.operation === 'status'
+                ? 'mcp_registry_package_config_unavailable'
+                : 'mcp_registry_package_config_outcome_unknown',
+            );
+          }
+        : undefined;
+    const registryPython =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input: RegistryPythonRequest) => {
+            if (closing) throw new PairedServiceError('service_draining');
+            if (input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('store_identity_mismatch');
+            try {
+              const response = await fetch(new URL(registryPythonPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                redirect: 'error',
+                signal: AbortSignal.timeout(30000),
+              });
+              if (response.status === 404)
+                throw new PairedServiceError('mcp_registry_python_unavailable');
+              const body = await response.json();
+              if (response.ok) {
+                const checked = registryPythonResponseSchema.safeParse(body);
+                if (checked.success) return checked.data;
+              } else {
+                const code = body && typeof body === 'object' && 'code' in body ? body.code : null;
+                if (typeof code === 'string' && registryPythonErrors.includes(code))
+                  throw new PairedServiceError(code);
+              }
+            } catch (error) {
+              if (error instanceof PairedServiceError) throw error;
+            }
+            throw new PairedServiceError(
+              input.operation === 'status'
+                ? 'mcp_registry_python_unavailable'
+                : 'mcp_registry_python_outcome_unknown',
+            );
+          }
+        : undefined;
+    const publishMarketplace =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input: MarketplacePublicationRequest) => {
+            if (closing) throw new PairedServiceError('service_draining');
+            if (input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('store_identity_mismatch');
+            try {
+              const response = await fetch(new URL(marketplacePublicationPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                redirect: 'error',
+                signal: AbortSignal.timeout(20000),
+              });
+              if (response.status === 204) return;
+              const body = await response.json();
+              const code = body && typeof body === 'object' && 'code' in body ? body.code : null;
+              if (typeof code === 'string' && marketplacePublicationErrors.includes(code))
+                throw new PairedServiceError(code);
+            } catch (error) {
+              if (error instanceof PairedServiceError) throw error;
+            }
+            throw new PairedServiceError('plugin_update_outcome_unknown');
+          }
+        : undefined;
+    const setUserSkillEnabled =
+      isDesktopPairedStartup(startup) && bootstrap.storeId
+        ? async (input: UserSkillEnablement) => {
+            if (closing) throw new PairedServiceError('service_draining');
+            if (input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('store_identity_mismatch');
+            try {
+              const response = await fetch(new URL(userSkillEnablementPath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+                redirect: 'error',
+                signal: AbortSignal.timeout(20000),
+              });
+              if (response.status === 204) return;
+              const body = await response.json();
+              const code = body && typeof body === 'object' && 'code' in body ? body.code : null;
+              if (typeof code === 'string' && userSkillEnablementErrors.includes(code))
+                throw new PairedServiceError(code);
+            } catch (error) {
+              if (error instanceof PairedServiceError) throw error;
+            }
+            throw new PairedServiceError('skill_enablement_outcome_unknown');
+          }
+        : undefined;
     const stdoutTask = (async () => {
       try {
         while (true) {
@@ -492,6 +690,11 @@ export async function launchPairedService(options: PairedServiceOptions) {
       client,
       bootstrap,
       desktopShell,
+      registryMcpCredential,
+      registryPackageConfiguration,
+      registryPython,
+      publishMarketplace,
+      setUserSkillEnabled,
       pid: child.pid,
       exited,
       get diagnostics() {

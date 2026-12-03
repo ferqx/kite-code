@@ -5,53 +5,63 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Input,
+  PluginIdentity,
+  SettingsActionIcon,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  useErrorFeedback,
 } from '@kite-ai/ui/desktop';
-import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { NativeUserMcpFacts, NativeUserMcpSubmission } from './mcp-bridge';
+import type { NativeUserMcpSubmission } from './mcp-bridge';
 import type { NativeSettingsEditorControl, NativeSettingsRequestPort } from './native-bridge';
 import { nativeMarketRepositoryUrl } from './native-market-repository-url';
 import { nativeMarketSourceLabels } from './native-market-source-labels';
 import {
   type NativeMcpMarketId,
   type NativeMcpMarketPreset,
-  nativeMcpMarketPicks,
   nativeMcpMarketPreset,
 } from './native-mcp-market-picks';
 import { NativeMcpSettings } from './native-mcp-settings';
 import {
   checkPluginRegistration,
   type PluginMarketAction as Pending,
+  pluginComponentIssues,
   pluginError,
   useMarketCatalogue,
   usePluginProgress,
 } from './native-plugin-catalogue';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
 import { NativePluginRegistrationProgress } from './native-plugin-registration-progress';
-import { NativeFeaturedMcp, NativePluginCards } from './native-plugins-discovery';
+import { StoreIcon } from './native-plugin-storefront';
 import type { NativePluginSettingsRoute } from './native-settings-bridge';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
-import { NativeSkillsSettings } from './native-skills-settings';
-import { NativeWorkspaceMcpDirectoryView } from './native-workspace-mcp-directory';
+import { type NativeSkillsListSnapshot, NativeSkillsSettings } from './native-skills-settings';
 import type {
   NativeInstalledPlugin,
+  NativePluginComponentToggle,
   NativePluginInspection,
+  NativePluginMcpChange,
   PluginProgress,
 } from './plugin-bridge';
 import './native-plugins-settings.css';
 
-const labels = { mcp: 'MCP', skills: '技能', marketplace: '插件市场' } as const;
+const labels = { marketplace: '插件', mcp: 'MCP', skills: '技能' } as const;
+const searchLabels = { marketplace: '搜索插件', mcp: '搜索 MCP 服务器', skills: '搜索已添加技能' };
+const previousConnectionPending = '版本已切换，上一版的 MCP 连接关闭结果待核对。';
+
+function previousConnectionUnconfirmed(cause: unknown) {
+  const error = cause as { code?: string; message?: string } | undefined;
+  return (error?.code ?? error?.message) === 'plugin_update_previous_connection_unconfirmed';
+}
+
 type AddChoice = keyof typeof labels;
 type AddRequest = {
+  readonly choice: AddChoice;
   readonly trigger: HTMLElement;
   readonly workspaceId?: string;
   readonly preset?: NativeMcpMarketPreset;
@@ -65,7 +75,6 @@ export function NativePluginsSettings({
   storeId,
   workspaceId,
   pluginMcpSessionId,
-  workspaceMcpScope,
   submissions,
   panelHost,
   menuHost,
@@ -73,8 +82,8 @@ export function NativePluginsSettings({
   onRequestEditorClose,
   onReturnToSession,
   onTryExample,
+  onBrowsePlugins,
   onNavigate,
-  grouped = false,
   initialRoute,
 }: {
   bridge: NativeSettingsRequestPort;
@@ -82,7 +91,6 @@ export function NativePluginsSettings({
   storeId?: string;
   workspaceId?: string;
   pluginMcpSessionId?: string;
-  workspaceMcpScope?: { workspaceId: string; sessionId: string };
   submissions: readonly NativeUserMcpSubmission[];
   panelHost: HTMLElement | null;
   menuHost: HTMLElement | null;
@@ -90,47 +98,62 @@ export function NativePluginsSettings({
   onRequestEditorClose(): void;
   onReturnToSession(): void;
   onTryExample?(text: string): void;
+  onBrowsePlugins?(): void;
   onNavigate(proceed: () => void): void;
-  grouped?: boolean;
   initialRoute?: NativePluginSettingsRoute;
 }) {
   const presetOwner = JSON.stringify([generation, storeId]);
-  const [tab, setTab] = useState<AddChoice>(() =>
-    initialRoute?.target.kind === 'register' ? 'marketplace' : 'mcp',
-  );
-  const [managed, setManaged] = useState(false);
-  const [group, setGroup] = useState<AddChoice>();
-  const mcpControl = useRef<NativeSettingsEditorControl | null>(null);
-  const skillsControl = useRef<NativeSettingsEditorControl | null>(null);
-  const marketsControl = useRef<NativeSettingsEditorControl | null>(null);
-  const owners = { mcp: mcpControl, skills: skillsControl, marketplace: marketsControl };
-  const currentGroup = useRef<AddChoice | undefined>(undefined);
-  currentGroup.current = group;
-  const [sources, setSources] = useState<readonly NativeUserMcpFacts['sources'][number][]>([]);
-  const [feature, setFeature] = useState<NativeMcpMarketId>();
-  const clearFeature = useCallback(() => setFeature(undefined), []);
-  const catalogue = useMarketCatalogue(
-    bridge,
-    generation,
-    grouped && !managed ? undefined : storeId,
-    workspaceId,
-  );
-  const installed = new Set(
-    nativeMcpMarketPicks
-      .filter((pick) =>
-        sources.some(
-          (row) => row.configured && row.address === pick.url && row.transport === 'http',
-        ),
+  const [tab, setTab] = useState<AddChoice>(() => {
+    const target = initialRoute?.target.kind;
+    if (target === 'mcp' || target === 'preset') return 'mcp';
+    return target === 'skill' ? 'skills' : 'marketplace';
+  });
+  const [followInitialRoute, setFollowInitialRoute] = useState(true);
+  const initialTarget = followInitialRoute ? initialRoute?.target : undefined;
+  const [searches, setSearches] = useState<Partial<Record<AddChoice, string>>>({});
+  const search = searches[tab] ?? '';
+  const query = search.trim().toLowerCase();
+  const searchField = useRef<HTMLInputElement>(null);
+  function clearSearch() {
+    setSearches((prior) => ({ ...prior, [tab]: '' }));
+    searchField.current?.focus({ preventScroll: true });
+  }
+  const catalogue = useMarketCatalogue(bridge, generation, storeId, workspaceId);
+  const reportError = useErrorFeedback();
+  const componentFlight = useRef(false);
+  const [componentPending, setComponentPending] = useState(false);
+  async function changeComponent(selection: NativePluginComponentToggle) {
+    if (!storeId || componentFlight.current) return;
+    componentFlight.current = true;
+    setComponentPending(true);
+    try {
+      const reply = await bridge.request({
+        method: 'settings.plugins.setComponentEnabled',
+        generation,
+        expectedStoreId: storeId,
+        workspaceId,
+        ...selection,
+      });
+      if (
+        !reply ||
+        !('kind' in reply) ||
+        reply.kind !== 'settings.plugins.list' ||
+        !('plugins' in reply)
       )
-      .map((pick) => pick.id),
-  );
+        throw Error('plugin_update_outcome_unknown');
+      catalogue.replace(reply.plugins);
+    } catch (cause) {
+      reportError?.(pluginError(cause, 'setEnabled'));
+      catalogue.refresh();
+    } finally {
+      componentFlight.current = false;
+      setComponentPending(false);
+    }
+  }
+  const skillsList = useRef<NativeSkillsListSnapshot>(undefined);
   const marketSession =
     storeId && workspaceId && pluginMcpSessionId
       ? { generation, expectedStoreId: storeId, workspaceId, sessionId: pluginMcpSessionId }
-      : undefined;
-  const directoryScope =
-    storeId && workspaceMcpScope
-      ? { generation, expectedStoreId: storeId, ...workspaceMcpScope }
       : undefined;
   const [addFrom, setAddFrom] = useState<AddRequest>();
   const [addOpen, setAddOpen] = useState(false);
@@ -139,93 +162,37 @@ export function NativePluginsSettings({
   useLayoutEffect(() => {
     if (previousWorkspace.current === workspaceId) return;
     previousWorkspace.current = workspaceId;
-    // Custom MCP is Profile-scoped; never sacrifice its draft on a Workspace switch.
-    if (grouped ? currentGroup.current !== 'mcp' : tab !== 'mcp') setAddFrom(undefined);
-  }, [grouped, tab, workspaceId]);
+    if (tab !== 'mcp') setAddFrom(undefined);
+  }, [tab, workspaceId]);
 
-  function closeGroup() {
-    const key = currentGroup.current;
-    if (key) owners[key].current?.close();
-    currentGroup.current = undefined;
-    setGroup(undefined);
-    setAddFrom(undefined);
-    setFeature(undefined);
-  }
-  const closeGroupLatest = useRef(closeGroup);
-  closeGroupLatest.current = closeGroup;
-  useLayoutEffect(() => {
-    if (!grouped) return;
-    const control = {
-      close: () => closeGroupLatest.current(),
-      blocksNavigation: () => marketsControl.current?.blocksNavigation?.() ?? false,
-      hasUnsavedChanges: () =>
-        [mcpControl, skillsControl, marketsControl].some((ref) =>
-          ref.current?.hasUnsavedChanges?.(),
-        ),
-    };
-    editorControl.current = control;
-    return () => {
-      if (editorControl.current === control) editorControl.current = null;
-    };
-  }, [editorControl, grouped]);
-
-  function chooseGroup(key: AddChoice, callback: () => void) {
-    onNavigate(() => {
-      if (currentGroup.current !== key) closeGroup();
-      setGroup(key);
-      currentGroup.current = key;
-      callback();
-    });
-  }
-  function pickFeature(id: NativeMcpMarketId, trigger: HTMLElement) {
-    if (feature === id && mcpControl.current) return;
-    const preset = nativeMcpMarketPreset(id);
-    if (!preset) return;
-    chooseGroup('mcp', () => {
-      setFeature(id);
-      setAddFrom({ trigger, workspaceId, preset, featureId: id, presetOwner });
-    });
-  }
-  function showManaged(value: boolean) {
-    if (managed === value) return;
-    onNavigate(() => {
-      closeGroup();
-      setManaged(value);
-    });
-  }
-  const select = (choice: AddChoice, add = false, preset?: NativeMcpMarketPreset) => {
-    if (grouped) {
-      if (!add) return;
-      chooseGroup(choice, () => {
-        setManaged(true);
-        setFeature(undefined);
-        if (addButton.current) setAddFrom({ trigger: addButton.current, workspaceId });
-      });
-      return;
-    }
+  const select = (choice: AddChoice, add = false) => {
     if (choice === tab && (!add || addOpen)) return;
     onNavigate(() => {
       const trigger = addButton.current;
+      setFollowInitialRoute(false);
       setTab(choice);
-      setAddFrom(
-        add && trigger
-          ? { trigger, workspaceId, preset, presetOwner: preset ? presetOwner : undefined }
-          : undefined,
-      );
+      setAddFrom(add && trigger ? { choice, trigger, workspaceId } : undefined);
     });
   };
-  const scopedAdd = addFrom?.workspaceId === workspaceId ? addFrom : undefined;
+  const pluginAdd =
+    addFrom?.choice === 'marketplace' && addFrom.workspaceId === workspaceId ? addFrom : undefined;
+  const mcpAdd =
+    addFrom?.choice === 'mcp' && (!addFrom.preset || addFrom.presetOwner === presetOwner)
+      ? addFrom
+      : undefined;
   const initialHandled = useRef(false);
   useEffect(() => {
-    if (!initialRoute || initialHandled.current || !addButton.current || !panelHost || !menuHost)
+    if (!initialTarget || initialHandled.current || !addButton.current || !panelHost || !menuHost)
       return;
     initialHandled.current = true;
-    const target = initialRoute.target;
-    if (target.kind === 'register') setAddFrom({ trigger: addButton.current, workspaceId });
+    const target = initialTarget;
+    if (target.kind === 'register')
+      setAddFrom({ choice: 'marketplace', trigger: addButton.current, workspaceId });
     if (target.kind === 'preset') {
       const preset = nativeMcpMarketPreset(target.id);
       if (preset)
         setAddFrom({
+          choice: 'mcp',
           trigger: addButton.current,
           workspaceId,
           preset,
@@ -233,19 +200,19 @@ export function NativePluginsSettings({
           featureId: target.id,
         });
     }
-  }, [initialRoute, menuHost, panelHost, presetOwner, workspaceId]);
+  }, [initialTarget, menuHost, panelHost, presetOwner, workspaceId]);
   const addMenu = (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button
           ref={addButton}
-          aria-label={grouped ? '添加插件来源' : undefined}
-          title={grouped ? '添加插件来源' : undefined}
+          aria-label="添加"
           type="button"
+          size="sm"
           className="provider-button provider-save"
           disabled={!storeId || !panelHost || !menuHost}
         >
-          {grouped ? '＋' : '添加'}
+          添加 <SettingsActionIcon name="expand" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent container={menuHost ?? undefined} align="end">
@@ -258,127 +225,129 @@ export function NativePluginsSettings({
     </DropdownMenu>
   );
   return (
-    <section className="catalogue-settings plugin-settings" aria-label="插件设置">
-      {grouped ? (
-        <>
-          <header className="kite-plugin-page-heading">
-            <div>
-              <h2>插件</h2>
-              <p>给 Kite 加上工作里真正用得上的能力。</p>
+    <Tabs
+      value={tab}
+      activationMode="manual"
+      onValueChange={(value) => select(value as AddChoice)}
+      asChild
+    >
+      <section className="catalogue-settings plugin-settings" aria-label="插件设置">
+        <NativeSettingsHeading
+          title="插件"
+          description="管理当前 Kite 配置中的插件、MCP 和技能。"
+          actions={
+            <div className="plugin-settings-actions">
+              {onBrowsePlugins && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onNavigate(onBrowsePlugins)}
+                >
+                  浏览目录
+                </Button>
+              )}
+              {addMenu}
             </div>
-            {addMenu}
-          </header>
-          <fieldset className="kite-plugin-view-tabs" aria-label="插件视图">
-            <button type="button" aria-pressed={!managed} onClick={() => showManaged(false)}>
-              发现
-            </button>
-            <button type="button" aria-pressed={managed} onClick={() => showManaged(true)}>
-              已添加
-            </button>
-          </fieldset>
-          {!managed && (
-            <NativePluginCards onPick={pickFeature} selected={feature} installed={installed} />
-          )}
-        </>
-      ) : (
-        <>
-          <NativeSettingsHeading title="插件" actions={addMenu} />
-          <fieldset className="plugin-settings-filters" aria-label="插件分类">
-            {(Object.keys(labels) as AddChoice[]).map((choice) => (
-              <Button
-                key={choice}
-                type="button"
-                size="sm"
-                variant="ghost"
-                aria-pressed={tab === choice}
-                onClick={() => select(choice)}
-              >
-                {labels[choice]}
-              </Button>
-            ))}
-          </fieldset>
-        </>
-      )}
-      {catalogue.error && (
-        <div className="provider-notice" role="alert">
-          {catalogue.error}{' '}
-          <Button type="button" variant="ghost" onClick={catalogue.refresh}>
-            重试
-          </Button>
-        </div>
-      )}
-      {directoryScope && (grouped ? managed : tab === 'mcp') && (
-        <NativeWorkspaceMcpDirectoryView
-          key={JSON.stringify(directoryScope)}
-          scope={directoryScope}
-          bridge={bridge}
-        />
-      )}
-      {(grouped || tab === 'mcp') && (
-        <NativeMcpSettings
-          embedded
-          initialSourceId={initialRoute?.target.kind === 'mcp' ? initialRoute.target.id : undefined}
-          bridge={bridge}
-          generation={generation}
-          storeId={storeId}
-          panelHost={panelHost}
-          editorControl={grouped ? mcpControl : editorControl}
-          onRequestEditorClose={onRequestEditorClose}
-          catalogueHidden={grouped && !managed}
-          grouped={grouped}
-          onSources={grouped ? setSources : undefined}
-          onOpenEditor={grouped ? (open) => chooseGroup('mcp', open) : undefined}
-          submissions={submissions}
-          addFrom={
-            (grouped && group !== 'mcp') || (addFrom?.preset && addFrom.presetOwner !== presetOwner)
-              ? undefined
-              : addFrom
           }
-          onAddOpenChange={setAddOpen}
-          onPanelClose={grouped ? clearFeature : undefined}
-          marketplaces={catalogue.plugins}
-          marketSession={marketSession}
-          onReturnToSession={onReturnToSession}
-          onTryExample={onTryExample}
         />
-      )}
-      {(grouped ? managed : tab === 'skills') && (
-        <NativeSkillsSettings
-          embedded
-          bridge={bridge}
-          generation={generation}
-          storeId={storeId}
-          panelHost={panelHost}
-          editorControl={grouped ? skillsControl : editorControl}
-          grouped={grouped}
-          onOpenEditor={grouped ? (open) => chooseGroup('skills', open) : undefined}
-          workspaceId={workspaceId}
-          addFrom={!grouped || group === 'skills' ? scopedAdd : undefined}
-          marketplaces={catalogue.plugins}
-        />
-      )}
-      {(grouped ? managed : tab === 'marketplace') && (
-        <Marketplaces
-          key={catalogue.identity}
-          bridge={bridge}
-          generation={generation}
-          storeId={storeId}
-          workspaceId={workspaceId}
-          panelHost={panelHost}
-          editorControl={grouped ? marketsControl : editorControl}
-          onRequestEditorClose={onRequestEditorClose}
-          catalogue={catalogue}
-          grouped={grouped}
-          onOpenEditor={grouped ? (open) => chooseGroup('marketplace', open) : undefined}
-          addFrom={!grouped || group === 'marketplace' ? scopedAdd : undefined}
-          onAddOpenChange={setAddOpen}
-          restoreTo={addButton}
-          onPick={(preset) => select('mcp', true, preset)}
-          marketSession={marketSession}
-          onReturnToSession={onReturnToSession}
-        />
-      )}
-    </section>
+        <div className="plugin-settings-toolbar">
+          <TabsList className="rounded-full" aria-label="插件分类">
+            {(Object.entries(labels) as [AddChoice, string][]).map(([choice, label]) => (
+              <TabsTrigger key={choice} value={choice} className="rounded-full">
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <div className="plugin-settings-search">
+            <StoreIcon name="Search" size={16} />
+            <Input
+              ref={searchField}
+              type="search"
+              aria-label={searchLabels[tab]}
+              placeholder={searchLabels[tab]}
+              value={search}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setSearches((prior) => ({ ...prior, [tab]: value }));
+              }}
+            />
+          </div>
+        </div>
+        {catalogue.error && (
+          <div className="provider-notice" role="alert">
+            {catalogue.error}{' '}
+            <Button type="button" variant="ghost" onClick={catalogue.refresh}>
+              重试
+            </Button>
+          </div>
+        )}
+        <TabsContent value="mcp" className="m-0">
+          <NativeMcpSettings
+            embedded
+            initialSourceId={initialTarget?.kind === 'mcp' ? initialTarget.id : undefined}
+            bridge={bridge}
+            generation={generation}
+            storeId={storeId}
+            panelHost={panelHost}
+            editorControl={editorControl}
+            onRequestEditorClose={onRequestEditorClose}
+            submissions={submissions}
+            addFrom={mcpAdd}
+            onAddOpenChange={setAddOpen}
+            query={query}
+            onClearSearch={clearSearch}
+            listFocus={searchField}
+            marketplaces={catalogue.plugins}
+            marketSession={marketSession}
+            onComponentChange={changeComponent}
+            componentPending={componentPending}
+            onReturnToSession={onReturnToSession}
+            onTryExample={onTryExample}
+          />
+        </TabsContent>
+        <TabsContent value="skills" className="m-0">
+          <NativeSkillsSettings
+            embedded
+            initialSkillId={initialTarget?.kind === 'skill' ? initialTarget.id : undefined}
+            bridge={bridge}
+            generation={generation}
+            storeId={storeId}
+            panelHost={panelHost}
+            editorControl={editorControl}
+            workspaceId={workspaceId}
+            addFrom={addFrom?.choice === 'skills' ? addFrom : undefined}
+            query={query}
+            listFocus={searchField}
+            marketplaces={catalogue.plugins}
+            marketplaceUnavailable={!!catalogue.error}
+            rememberedList={skillsList}
+            onComponentChange={changeComponent}
+            componentPending={componentPending}
+          />
+        </TabsContent>
+        <TabsContent value="marketplace" className="m-0">
+          <Marketplaces
+            key={catalogue.identity}
+            initialPluginId={initialTarget?.kind === 'plugin' ? initialTarget.id : undefined}
+            bridge={bridge}
+            generation={generation}
+            storeId={storeId}
+            workspaceId={workspaceId}
+            panelHost={panelHost}
+            editorControl={editorControl}
+            onRequestEditorClose={onRequestEditorClose}
+            catalogue={catalogue}
+            addFrom={pluginAdd}
+            onAddOpenChange={setAddOpen}
+            restoreTo={addButton}
+            query={query}
+            marketSession={marketSession}
+            onReturnToSession={onReturnToSession}
+          />
+        </TabsContent>
+      </section>
+    </Tabs>
   );
 }
 
@@ -396,11 +365,10 @@ function Marketplaces({
   addFrom,
   onAddOpenChange,
   restoreTo,
-  grouped,
-  onOpenEditor,
-  onPick,
+  query,
   marketSession,
   onReturnToSession,
+  initialPluginId,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -413,15 +381,22 @@ function Marketplaces({
   addFrom?: AddRequest;
   onAddOpenChange?(open: boolean): void;
   restoreTo: RefObject<HTMLButtonElement | null>;
-  grouped?: boolean;
-  onOpenEditor?: (open: () => void) => void;
-  onPick(preset: NativeMcpMarketPreset): void;
+  query: string;
   marketSession?: PluginSession;
   onReturnToSession(): void;
+  initialPluginId?: string;
 }) {
   const panelId = useId();
   const { plugins } = catalogue;
   const marketSources = nativeMarketSourceLabels(plugins);
+  const matching = plugins?.filter((plugin) =>
+    [
+      plugin.manifest.name,
+      plugin.manifest.description,
+      plugin.manifest.author?.name,
+      plugin.source,
+    ].some((value) => value?.toLowerCase().includes(query)),
+  );
   const [panel, setPanel] = useState<Panel>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -430,15 +405,30 @@ function Marketplaces({
   const [inspection, setInspection] = useState<NativePluginInspection>();
   const [pending, setPending] = useState<Pending>();
   const progress = usePluginProgress(bridge, generation, storeId, workspaceId);
-  const [check, setCheck] = useState<{ source: string; revision: string; update: boolean }>();
+  const [check, setCheck] = useState<{
+    source: string;
+    revision: string;
+    update: boolean;
+    marketplaceEntryId?: string;
+    previousConnectionUnconfirmed?: boolean;
+  }>();
   const [checking, setChecking] = useState(false);
-  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [confirmation, setConfirmation] = useState<
+    'remove' | { pluginId: string; revision: string; targetRevision?: string }
+  >();
+  const confirmRemoval = confirmation === 'remove';
+  const rollback = typeof confirmation === 'object' ? confirmation : undefined;
+  const confirmRollback = !!rollback;
+  const [keepData, setKeepData] = useState(true);
+  const [removedPlugin, setRemovedPlugin] = useState<NativeInstalledPlugin>();
   const sourceInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const detailBody = useRef<HTMLDivElement>(null);
+  const cancelConfirmation = useRef<HTMLButtonElement>(null);
   const detailScrollTop = useRef(0);
   const origin = useRef<HTMLElement>(null);
   const observedAdd = useRef<AddRequest>(undefined);
+  const openedPlugin = useRef<string>(undefined);
   const restoreFocus = useRef(false);
   const flight = useRef(false);
   const active = useRef(false);
@@ -448,10 +438,15 @@ function Marketplaces({
   currentCatalogue.current = catalogue.identity;
   const dirty = useRef(false);
   dirty.current = panel?.kind === 'add' && !!(repository.trim() || ref.trim());
-  const detail =
-    panel?.kind === 'detail'
-      ? plugins?.find(({ pluginId }) => pluginId === panel.pluginId)
+  const removalResult =
+    panel?.kind === 'detail' && removedPlugin?.pluginId === panel.pluginId
+      ? removedPlugin
       : undefined;
+  const detail =
+    removalResult ??
+    (panel?.kind === 'detail'
+      ? plugins?.find(({ pluginId }) => pluginId === panel.pluginId)
+      : undefined);
 
   const repositoryUrl = detail && nativeMarketRepositoryUrl(detail.source);
   const previewingUpdate = !!detail && !!inspection;
@@ -459,6 +454,22 @@ function Marketplaces({
   const registrationProgress: PluginProgress | undefined = checking
     ? { phase: 'confirm' }
     : progress.progress;
+
+  useEffect(() => {
+    if (confirmRollback) cancelConfirmation.current?.focus();
+  }, [confirmRollback]);
+  useLayoutEffect(() => {
+    if (removalResult) heading.current?.focus({ preventScroll: true });
+  }, [removalResult]);
+
+  function beginRollback() {
+    if (!detail?.rollbackAvailable || working || flight.current || confirmation) return;
+    setConfirmation({
+      pluginId: detail.pluginId,
+      revision: detail.revision,
+      targetRevision: detail.rollbackRevision,
+    });
+  }
 
   const retirePreview = () => {
     if (storeId && (inspection || pending === 'inspect' || pending === 'checkUpdate')) {
@@ -479,7 +490,8 @@ function Marketplaces({
     if (dismiss) retirePreview();
     currentPanel.current = undefined;
     setPanel(undefined);
-    setConfirmRemoval(false);
+    setConfirmation(undefined);
+    setRemovedPlugin(undefined);
     setError('');
     setNotice('');
     setCheck(undefined);
@@ -497,6 +509,13 @@ function Marketplaces({
     };
   }, []);
   useEffect(() => {
+    if (!panelHost || !initialPluginId || openedPlugin.current === initialPluginId || !plugins)
+      return;
+    openedPlugin.current = initialPluginId;
+    if (plugins.some(({ pluginId }) => pluginId === initialPluginId))
+      setPanel({ kind: 'detail', pluginId: initialPluginId });
+  }, [initialPluginId, panelHost, plugins]);
+  useEffect(() => {
     if (!addFrom || observedAdd.current === addFrom || !panelHost) return;
     observedAdd.current = addFrom;
     origin.current = addFrom.trigger;
@@ -506,7 +525,8 @@ function Marketplaces({
     setNotice('');
     setCheck(undefined);
     setInspection(undefined);
-    setConfirmRemoval(false);
+    setConfirmation(undefined);
+    setRemovedPlugin(undefined);
     setPanel({ kind: 'add' });
   }, [addFrom, panelHost]);
   const addOpen = panel?.kind === 'add';
@@ -539,13 +559,13 @@ function Marketplaces({
       detailBody.current.scrollTop = previewingUpdate ? 0 : detailScrollTop.current;
   }, [previewingUpdate]);
 
-  function registered(plugin: NativeInstalledPlugin, updating: boolean) {
+  function registered(plugin: NativeInstalledPlugin, updating: boolean, stopUnconfirmed = false) {
     setCheck(undefined);
     setError('');
     setInspection(undefined);
     if (updating) {
       detailScrollTop.current = 0;
-      setNotice('市场已更新。');
+      setNotice(stopUnconfirmed ? previousConnectionPending : '市场已更新。');
     } else if (workspaceId && plugin.enabled && plugin.mcp.some(({ available }) => available)) {
       setNotice('插件已注册。');
       const next = { kind: 'detail', pluginId: plugin.pluginId } as const;
@@ -565,7 +585,12 @@ function Marketplaces({
       bridge,
       { generation, expectedStoreId: storeId, workspaceId },
       target.source,
-      { revision: target.revision, update: target.update, error: cause },
+      {
+        revision: target.revision,
+        update: target.update,
+        error: cause,
+        marketplaceEntryId: target.marketplaceEntryId,
+      },
     );
     if (
       !active.current ||
@@ -575,7 +600,7 @@ function Marketplaces({
       return;
     if (result.state === 'installed') {
       catalogue.include(result.plugin);
-      registered(result.plugin, target.update);
+      registered(result.plugin, target.update, target.previousConnectionUnconfirmed);
     } else {
       setCheck(result.state === 'unknown' ? target : undefined);
       if (result.state === 'failed') {
@@ -599,18 +624,19 @@ function Marketplaces({
     }
   }
 
-  const submit = async (action: Pending) => {
-    if (!storeId || !panel || flight.current || check) return;
+  const submit = async (action: Pending, row?: NativeInstalledPlugin) => {
+    if (!storeId || (!panel && !row) || flight.current || check || removalResult) return;
+    const toggleTarget = row ?? detail;
     const scope = { generation, expectedStoreId: storeId, workspaceId };
     const request =
-      action === 'inspect' && panel.kind === 'add' && repository.trim()
+      action === 'inspect' && panel?.kind === 'add' && repository.trim()
         ? {
             method: 'settings.plugins.inspect' as const,
             ...scope,
             repository: repository.trim(),
             ...(ref.trim() ? { ref: ref.trim() } : {}),
           }
-        : action === 'install' && panel.kind === 'add' && inspection
+        : action === 'install' && panel?.kind === 'add' && inspection
           ? {
               method: 'settings.plugins.install' as const,
               ...scope,
@@ -622,7 +648,11 @@ function Marketplaces({
                 ...scope,
                 pluginId: detail.pluginId,
               }
-            : action === 'update' && detail && inspection && inspection.revision !== detail.revision
+            : action === 'update' &&
+                detail &&
+                inspection &&
+                inspection.marketplaceInstallable !== false &&
+                inspection.revision !== detail.revision
               ? {
                   method: 'settings.plugins.update' as const,
                   ...scope,
@@ -633,15 +663,41 @@ function Marketplaces({
                     method: 'settings.plugins.remove' as const,
                     ...scope,
                     pluginId: detail.pluginId,
+                    keepData,
                   }
-                : undefined;
+                : action === 'setEnabled' && toggleTarget
+                  ? {
+                      method: 'settings.plugins.setEnabled' as const,
+                      ...scope,
+                      pluginId: toggleTarget.pluginId,
+                      enabled: !toggleTarget.enabled,
+                    }
+                  : action === 'rollback' &&
+                      rollback &&
+                      detail?.rollbackAvailable &&
+                      rollback.pluginId === detail.pluginId &&
+                      rollback.revision === detail.revision &&
+                      rollback.targetRevision === detail.rollbackRevision
+                    ? {
+                        method: 'settings.plugins.rollback' as const,
+                        ...scope,
+                        pluginId: rollback.pluginId,
+                        revision: rollback.revision,
+                        targetRevision: rollback.targetRevision,
+                      }
+                    : undefined;
+    if (!request && action === 'rollback') {
+      setConfirmation(undefined);
+      setError(pluginError(Error('plugin_update_changed'), 'rollback'));
+      catalogue.refresh();
+    }
     if (!request) return;
     flight.current = true;
     setError('');
     setNotice('');
     setPending(action);
     const progressId =
-      action === 'remove'
+      action === 'remove' || action === 'setEnabled' || action === 'rollback'
         ? undefined
         : progress.start({
             phase: action === 'inspect' || action === 'checkUpdate' ? 'fetch' : 'register',
@@ -649,8 +705,27 @@ function Marketplaces({
     const requestedPanel = panel;
     try {
       const result = await bridge.request(
-        progressId && bridge.watch ? { ...request, progressId } : request,
+        progressId &&
+          bridge.watch &&
+          request.method !== 'settings.plugins.setEnabled' &&
+          request.method !== 'settings.plugins.rollback'
+          ? { ...request, progressId }
+          : request,
       );
+      if (request.method === 'settings.plugins.setEnabled') {
+        if (
+          !result ||
+          !('kind' in result) ||
+          result.kind !== 'settings.plugins.list' ||
+          !('plugins' in result) ||
+          !result.plugins.some(
+            ({ pluginId, enabled }) => pluginId === request.pluginId && enabled === request.enabled,
+          )
+        )
+          throw Error('plugin_result_unavailable');
+        catalogue.replace(result.plugins);
+        return;
+      }
       if (
         !active.current ||
         currentPanel.current !== requestedPanel ||
@@ -684,14 +759,31 @@ function Marketplaces({
       ) {
         if ((action === 'install' || action === 'update') && inspection) {
           const added = result.plugins.find(
-            ({ source, revision }) =>
+            ({ source, revision, pluginId }) =>
               source.toLowerCase() === inspection.source.toLowerCase() &&
-              revision === inspection.revision,
+              revision === inspection.revision &&
+              (action !== 'update' || pluginId === detail?.pluginId),
           );
           if (!added) throw Error('plugin_result_unavailable');
           catalogue.replace(result.plugins);
           registered(added, action === 'update');
           return;
+        }
+        if (
+          request.method === 'settings.plugins.remove' &&
+          result.plugins.some(({ pluginId }) => pluginId === request.pluginId)
+        )
+          throw Error('plugin_remove_result_unavailable');
+        if (request.method === 'settings.plugins.rollback') {
+          const observed = result.plugins.find(({ pluginId }) => pluginId === request.pluginId);
+          if (
+            !observed ||
+            observed.revision === request.revision ||
+            (request.targetRevision && observed.revision !== request.targetRevision)
+          )
+            throw Error('plugin_result_unavailable');
+          setConfirmation(undefined);
+          setNotice('已恢复上一版本。');
         }
         catalogue.replace(result.plugins);
         if (action === 'install' || action === 'remove') {
@@ -700,6 +792,7 @@ function Marketplaces({
         }
       } else throw Error('plugin_result_unavailable');
     } catch (cause) {
+      if (row && !active.current) catalogue.refresh();
       if (
         active.current &&
         currentPanel.current === requestedPanel &&
@@ -714,6 +807,9 @@ function Marketplaces({
                 source: inspection.source,
                 revision: inspection.revision,
                 update: action === 'update',
+                marketplaceEntryId: action === 'update' ? detail?.marketplaceEntryId : undefined,
+                previousConnectionUnconfirmed:
+                  action === 'update' && previousConnectionUnconfirmed(cause),
               },
               cause,
             );
@@ -723,6 +819,51 @@ function Marketplaces({
           return;
         }
         if (action === 'install' || action === 'update') setInspection(undefined);
+        if (request.method === 'settings.plugins.rollback') {
+          if (request.targetRevision && detail?.marketplaceEntryId) {
+            const receipt = await bridge
+              .request({
+                method: 'settings.plugins.marketplace.registration',
+                ...scope,
+                entryId: detail.marketplaceEntryId,
+              })
+              .catch(() => undefined);
+            if (
+              !active.current ||
+              currentPanel.current !== requestedPanel ||
+              currentCatalogue.current !== catalogue.identity
+            )
+              return;
+            if (
+              receipt &&
+              'kind' in receipt &&
+              receipt.kind === 'settings.plugins.registration' &&
+              'state' in receipt &&
+              receipt.state === 'installed' &&
+              receipt.plugin.pluginId === request.pluginId &&
+              receipt.plugin.marketplaceEntryId === detail.marketplaceEntryId &&
+              receipt.plugin.revision === request.targetRevision
+            ) {
+              catalogue.include(receipt.plugin);
+              setConfirmation(undefined);
+              setNotice(
+                previousConnectionUnconfirmed(cause)
+                  ? previousConnectionPending
+                  : '已恢复上一版本。',
+              );
+              return;
+            }
+          }
+          setConfirmation(undefined);
+        }
+        if (request.method === 'settings.plugins.remove' && detail) {
+          const failure = cause as { code?: string; message?: string } | undefined;
+          const code = failure?.code ?? failure?.message;
+          if (code === 'plugin_removed_files_pending' || code === 'plugin_removed_data_pending') {
+            setRemovedPlugin(detail);
+            setConfirmation(undefined);
+          }
+        }
         setError(pluginError(cause, action));
         if (action !== 'inspect') catalogue.refresh();
       }
@@ -733,59 +874,79 @@ function Marketplaces({
     }
   };
 
-  const detailAction = inspection ? 'update' : confirmRemoval ? 'remove' : 'checkUpdate';
+  const detailAction = inspection
+    ? 'update'
+    : confirmRollback
+      ? 'rollback'
+      : confirmRemoval
+        ? 'remove'
+        : 'checkUpdate';
   const detailActionLabel = {
     update: pending === 'update' ? '更新中…' : '确认更新',
     remove: pending === 'remove' ? '移除中…' : '确认移除',
+    rollback: '恢复上一版本',
     checkUpdate: pending === 'checkUpdate' ? '检查中…' : '检查更新',
   }[detailAction];
   const addLabel = check ? '核对注册结果' : inspection ? '添加插件' : '检查仓库';
 
   return (
     <>
-      {grouped && plugins && plugins.length > 0 && (
-        <h3 className="kite-plugin-managed-label">插件市场</h3>
-      )}
       {!panel && notice && (
         <p className="plugin-settings-detail-note" role="status">
           {notice}
         </p>
       )}
-      {!grouped && (
-        <NativeFeaturedMcp
-          disabled={!storeId || !panelHost || !!pending}
-          onPick={(id) => {
-            const preset = nativeMcpMarketPreset(id);
-            if (preset) onPick(preset);
-          }}
-        />
+      {!panel && error && (
+        <p className="provider-notice provider-notice-error" role="alert">
+          {error}
+        </p>
       )}
-      {plugins && plugins.length > 0 && (
-        <ul className="provider-instance-list" aria-label="插件市场列表">
-          {plugins.map((plugin) => (
+      {matching && matching.length > 0 ? (
+        <ul className="provider-instance-list plugin-settings-installed" aria-label="已安装插件">
+          {matching.map((plugin) => (
             <NativeSettingsListRow
               key={plugin.pluginId}
+              mark={
+                <PluginIdentity
+                  id={plugin.marketplaceEntryId ?? plugin.pluginId}
+                  name={plugin.manifest.name}
+                />
+              }
               title={plugin.manifest.name}
-              status={undefined}
-              label={`查看插件市场 ${marketSources.label(plugin)}`}
-              metadata={marketSources.repository(plugin)}
+              status={<StoreIcon name="ChevronRight" size={14} />}
+              label={`管理插件 ${marketSources.label(plugin)}`}
+              description={plugin.manifest.description}
+              metadata={marketSources.repository(plugin) ?? plugin.manifest.author?.name}
               selected={detail?.pluginId === plugin.pluginId}
               controls={detail?.pluginId === plugin.pluginId ? panelId : undefined}
               disabled={!panelHost || !!pending}
+              actions={
+                <Switch
+                  aria-label={`启用插件 ${marketSources.label(plugin)}`}
+                  checked={plugin.enabled}
+                  disabled={working || !!panel}
+                  onCheckedChange={(enabled) => {
+                    if (enabled !== plugin.enabled) void submit('setEnabled', plugin);
+                  }}
+                />
+              }
               onOpen={(event) => {
-                const trigger = event.currentTarget;
-                const open = () => {
-                  origin.current = trigger;
-                  setError('');
-                  setConfirmRemoval(false);
-                  setPanel({ kind: 'detail', pluginId: plugin.pluginId });
-                };
-                if (onOpenEditor) onOpenEditor(open);
-                else open();
+                origin.current = event.currentTarget;
+                setError('');
+                setConfirmation(undefined);
+                setRemovedPlugin(undefined);
+                setKeepData(true);
+                setPanel({ kind: 'detail', pluginId: plugin.pluginId });
               }}
             />
           ))}
         </ul>
+      ) : (
+        matching && (
+          <p className="plugin-settings-empty">
+            {query && plugins?.length ? '没有匹配的插件。' : '还没有安装插件。'}
+          </p>
+        )
       )}
       {panelHost &&
         panel?.kind === 'add' &&
@@ -917,19 +1078,45 @@ function Marketplaces({
                     {inspection.manifest.name !== detail.manifest.name && (
                       <p>新版名称为 {inspection.manifest.name}。</p>
                     )}
+                    {inspection.source !== detail.source && (
+                      <p>
+                        来源由 {detail.source} 变更为 {inspection.source}。
+                      </p>
+                    )}
                     <p>新版会应用到所有工作区。</p>
                     {inspection.mcp.some(({ available }) => available) && (
-                      <p>新版 MCP 需要重新确认来源。</p>
+                      <p>更新后需要重新连接 MCP。</p>
+                    )}
+                    {!!inspection.mcpChanges?.length && (
+                      <ul aria-label="MCP 变更">
+                        {inspection.mcpChanges.map((change) => (
+                          <li key={change.name}>
+                            {change.name} · {mcpChangeLabel(change)}
+                            {change.credentialRequirementChanged && ' · 凭据要求有变化'}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                     <PluginDescription facts={inspection} preview updatePreview />
+                    {inspection.marketplaceInstallable === false && (
+                      <p>此版本没有 Kite 可用的 MCP 或技能。</p>
+                    )}
                   </>
-                ) : (
+                ) : removalResult ? null : (
                   <NativePluginMcpSettings
                     key={`${detail.pluginId}:${detail.revision}`}
                     bridge={bridge}
                     session={marketSession}
                     plugin={detail}
                     onReturnToSession={onReturnToSession}
+                    onRecoverPrevious={
+                      detail.marketplaceEntryId &&
+                      detail.rollbackRevision &&
+                      !working &&
+                      !confirmation
+                        ? beginRollback
+                        : undefined
+                    }
                   />
                 )}
               </div>
@@ -939,40 +1126,101 @@ function Marketplaces({
                   notice={notice}
                   progress={registrationProgress}
                 />
-                {confirmRemoval && (
-                  <p
-                    id={`${panelId}-remove-scope`}
-                    className="plugin-settings-detail-note plugin-settings-operation-scope"
-                  >
-                    移除后，所有工作区都不再使用这个插件的 MCP
-                    和技能。仓库文件将被删除，正在使用它的任务可能受影响。
-                  </p>
+                {!removalResult && (
+                  <>
+                    {confirmRemoval && (
+                      <>
+                        <p
+                          id={`${panelId}-remove-scope`}
+                          className="plugin-settings-detail-note plugin-settings-operation-scope plugin-settings-remove-scope"
+                        >
+                          此插件的 MCP 和技能将从所有工作区移除，正在使用它的任务可能受影响。
+                        </p>
+                        <label className="plugin-settings-retain-data">
+                          <input
+                            type="checkbox"
+                            className="ui-form-control"
+                            checked={keepData}
+                            disabled={working}
+                            onChange={(event) => setKeepData(event.currentTarget.checked)}
+                          />
+                          <span>保留插件数据</span>
+                        </label>
+                      </>
+                    )}
+                    {confirmRollback && (
+                      <p
+                        id={`${panelId}-rollback-scope`}
+                        className="plugin-settings-detail-note plugin-settings-operation-scope"
+                      >
+                        恢复后，所有工作区使用上一版本。插件数据与凭据会保留。
+                      </p>
+                    )}
+                    {!check && !inspection && !confirmation && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        aria-busy={pending === 'setEnabled' || undefined}
+                        disabled={working}
+                        onClick={() => void submit('setEnabled')}
+                      >
+                        {detail.enabled ? '停用插件' : '启用插件'}
+                      </Button>
+                    )}
+                    {detail.rollbackAvailable && !check && !inspection && !confirmation && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={working}
+                        onClick={beginRollback}
+                      >
+                        回退版本
+                      </Button>
+                    )}
+                    {!check && (
+                      <Button
+                        ref={confirmRollback ? cancelConfirmation : undefined}
+                        type="button"
+                        variant="outline"
+                        disabled={!!pending}
+                        onClick={
+                          inspection
+                            ? retirePreview
+                            : () => setConfirmation(confirmation ? undefined : 'remove')
+                        }
+                      >
+                        {inspection || confirmation ? '取消' : '移除插件'}
+                      </Button>
+                    )}
+                    {inspection?.marketplaceInstallable !== false && (
+                      <Button
+                        type="button"
+                        className="plugin-settings-operation"
+                        variant={
+                          check || inspection || confirmRollback
+                            ? 'default'
+                            : confirmRemoval
+                              ? 'destructive'
+                              : 'outline'
+                        }
+                        aria-disabled={working || undefined}
+                        aria-busy={working || undefined}
+                        aria-describedby={
+                          confirmRemoval
+                            ? `${panelId}-remove-scope`
+                            : confirmRollback
+                              ? `${panelId}-rollback-scope`
+                              : undefined
+                        }
+                        onClick={() => {
+                          if (!working) void (check ? lookupRegistration() : submit(detailAction));
+                        }}
+                      >
+                        {check ? '核对注册结果' : detailActionLabel}
+                      </Button>
+                    )}
+                  </>
                 )}
-                {!check && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={!!pending}
-                    onClick={inspection ? retirePreview : () => setConfirmRemoval(!confirmRemoval)}
-                  >
-                    {inspection || confirmRemoval ? '取消' : '移除插件'}
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  className="plugin-settings-operation"
-                  variant={
-                    check || inspection ? 'default' : confirmRemoval ? 'destructive' : 'outline'
-                  }
-                  aria-disabled={working || undefined}
-                  aria-busy={working || undefined}
-                  aria-describedby={confirmRemoval ? `${panelId}-remove-scope` : undefined}
-                  onClick={() => {
-                    if (!working) void (check ? lookupRegistration() : submit(detailAction));
-                  }}
-                >
-                  {check ? '核对注册结果' : detailActionLabel}
-                </Button>
               </footer>
             </div>
           </NativeSettingsDetail>,
@@ -1009,19 +1257,13 @@ function PluginRegistrationFeedback({
   );
 }
 
-const diagnosticLabel = (code: string) => {
-  switch (code) {
-    case 'plugin_manifest_field_ignored':
-    case 'plugin_extensions_ignored':
-      return '未识别的配置项已忽略';
-    case 'plugin_mcp_headers_unsupported':
-      return '暂不支持插件自带的请求标头';
-    case 'plugin_mcp_transport_unsupported':
-      return '此 MCP 连接方式暂不支持';
-    default:
-      return '配置不符合规范，未导入此内容';
-  }
-};
+function mcpChangeLabel({ before, after }: NativePluginMcpChange) {
+  const mode = { stdio: '本地进程', 'streamable-http': '远程连接', sse: '远程连接' };
+  if (!after) return before ? `移除${mode[before]}` : '运行配置有变化';
+  if (before === after) return `${mode[after]}配置有变化`;
+  const transition = before ? `${mode[before]}改为${mode[after]}` : `新增${mode[after]}`;
+  return after === 'stdio' ? `${transition}，连接后以本机账户运行` : transition;
+}
 
 function PluginDescription({
   facts,
@@ -1036,9 +1278,11 @@ function PluginDescription({
   const services = facts.mcp;
   const hasStdio = services.some(({ transport, available }) => transport === 'stdio' && available);
   const hasContents = facts.skills.length > 0 || services.length > 0;
-  const skippedContents = facts.diagnostics.some(({ code }) => {
-    return code.startsWith('plugin_skill') || code.startsWith('plugin_mcp_configuration');
-  });
+  const issues = pluginComponentIssues(facts.diagnostics);
+  const skippedContents = issues.some(
+    ({ kind, component }) =>
+      kind === 'skill' || !services.some((service) => service.name === component),
+  );
   return (
     <div className="plugin-settings-facts">
       {preview && !updatePreview && (
@@ -1051,7 +1295,7 @@ function PluginDescription({
         <p className="plugin-settings-description">{facts.manifest.description}</p>
       )}
       {preview && !updatePreview && facts.mcp.some(({ available }) => available) && (
-        <p>{hasStdio ? '添加后可确认 MCP 来源并选择连接。' : '添加后可确认外部服务来源并连接。'}</p>
+        <p>添加后可在插件详情连接 MCP。</p>
       )}
       {unavailable.length > 0 && (
         <p className="plugin-settings-detail-note">
@@ -1113,12 +1357,12 @@ function PluginDescription({
             <code>{facts.revision}</code>
           </dd>
         </dl>
-        {facts.diagnostics.length > 0 && (
+        {issues.length > 0 && (
           <ul aria-label="兼容性提示">
-            {facts.diagnostics.map(({ code, component }, index) => (
-              <li key={`${code}/${component ?? ''}/${index}`}>
+            {issues.map(({ label, component }, index) => (
+              <li key={`${label}/${component ?? ''}/${index}`}>
                 {component ? `${component}：` : ''}
-                {diagnosticLabel(code)}
+                {label}
               </li>
             ))}
           </ul>

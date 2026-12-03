@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[Marketplace V1 取舍](../../proposed/architecture/2026-12-02-marketplace-v1-plugin-lifecycle.md)计划扩展市场源和安装身份。现有包验证、工作区配置来源授权以及旧记录读回继续适用。受管插件的默认来源许可和更新后重新确认的规则由[已安装 MCP 的来源许可](../architecture/2026-12-03-installed-mcp-source-permission.md)部分替代。
+
 ## Problem
 
 用户需要直接使用符合 Agent Plugins 1.0 的公开 GitHub 仓库，同时保留原有的独立 MCP 和技能。此前两个设置入口分离，不提供标准包的添加与工作区启用。

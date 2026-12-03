@@ -10,10 +10,84 @@ export type AgentPluginFiles = Pick<
   fileSize?(path: string): number | undefined;
 };
 
+/** Files accepted into a package must be unambiguous on macOS and Windows. */
+export function assertAgentPluginFilePath(path: string): void {
+  const parts = path.split('/');
+  if (
+    Buffer.byteLength(path) > 1024 ||
+    parts.length > 24 ||
+    parts.some(
+      (part) =>
+        !part ||
+        part === '.' ||
+        part === '..' ||
+        Buffer.byteLength(part) > 240 ||
+        /[\\\p{Cc}<>:"|?*]/u.test(part) ||
+        /[ .]$/u.test(part) ||
+        /^\.git$/iu.test(part) ||
+        /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu.test(part),
+    )
+  )
+    throw Error('plugin_archive_invalid');
+}
+
+/** Keep the entire selected subtree and preserve streaming access to the original archive. */
+export function agentPluginFilesAtPath(
+  files: AgentPluginFiles,
+  path: string,
+  mount?: string,
+): AgentPluginFiles {
+  assertAgentPluginFilePath(path);
+  if (mount !== undefined) assertAgentPluginFilePath(mount);
+  const prefix = `${path}/`;
+  const selected = new Map<string, string>();
+  for (const key of files.keys()) {
+    if (!key.startsWith(prefix)) continue;
+    const suffix = key.slice(prefix.length);
+    const relativePath = mount ? `${mount}/${suffix}` : suffix;
+    assertAgentPluginFilePath(relativePath);
+    selected.set(relativePath, key);
+  }
+  if (!selected.size) throw Error('marketplace_plugin_path_missing');
+  return {
+    size: selected.size,
+    has: (name) => selected.has(name),
+    keys: () => selected.keys(),
+    get: (name) => {
+      const fullName = selected.get(name);
+      return fullName ? files.get(fullName) : undefined;
+    },
+    ...(files.fileSize && {
+      fileSize: (name: string) => {
+        const fullName = selected.get(name);
+        return fullName ? files.fileSize!(fullName) : undefined;
+      },
+    }),
+    ...(files.readChunks && {
+      readChunks: (name: string, consume: (chunk: Uint8Array) => void) => {
+        const fullName = selected.get(name);
+        if (!fullName) throw Error('plugin_archive_invalid');
+        files.readChunks!(fullName, consume);
+      },
+    }),
+  };
+}
+
 export function readPluginMetadata(files: AgentPluginFiles, path: string, limit: number) {
   if ((files.fileSize?.(path) ?? 0) > limit) return;
   const bytes = files.get(path);
   return bytes && bytes.length <= limit ? bytes : undefined;
+}
+
+/** Each view is valid until iteration advances to the next chunk. */
+export function* fileRangeChunks(fd: number, offset: number, length: number) {
+  const buffer = Buffer.allocUnsafe(Math.min(length, 1024 * 1024));
+  for (let read = 0; read < length; ) {
+    const count = readSync(fd, buffer, 0, Math.min(buffer.length, length - read), offset + read);
+    if (!count) throw Error('plugin_archive_invalid');
+    yield buffer.subarray(0, count);
+    read += count;
+  }
 }
 
 export function visitFileRange(
@@ -22,13 +96,7 @@ export function visitFileRange(
   length: number,
   consume: (chunk: Uint8Array) => void,
 ) {
-  const buffer = Buffer.allocUnsafe(Math.min(length, 1024 * 1024));
-  for (let read = 0; read < length; ) {
-    const count = readSync(fd, buffer, 0, Math.min(buffer.length, length - read), offset + read);
-    if (!count) throw Error('plugin_archive_invalid');
-    consume(buffer.subarray(0, count));
-    read += count;
-  }
+  for (const chunk of fileRangeChunks(fd, offset, length)) consume(chunk);
 }
 
 export function digestPluginFile(files: AgentPluginFiles, path: string, destination?: number) {

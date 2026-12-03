@@ -16,6 +16,15 @@ export type NativeSkillsScope = {
   storeId: string;
 };
 
+export type NativeSkillEnablementRequest = {
+  method: 'settings.skills.setEnabled';
+  generation: number;
+  expectedStoreId: string;
+  skillId: string;
+  revision: string;
+  enabled: boolean;
+};
+
 export type NativeSkillsRequest =
   | {
       method: 'settings.skills.document';

@@ -3,7 +3,7 @@ import type { AgentClient, UserSkillCataloguePage } from '@kite-ai/client';
 import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import { NativeSkillCatalogueReads } from '../electron/skill-catalogue-reads';
-import type { NativeBridge, NativeSkillsScope } from '../src/native-bridge';
+import type { NativeBridge, NativeEvent, NativeSkillsScope } from '../src/native-bridge';
 import { readNativeSkillCatalogue } from '../src/native-skills';
 
 const originalScope: NativeSkillsScope = {
@@ -96,6 +96,27 @@ test('document leases preserve Store, revision and skill identity, isolate close
     expect(() => decodeNativeRequest({ ...request, ...patch })).toThrow('invalid_native_request');
   owner.release();
 });
+test('skill enablement IPC accepts a catalogue digest and rejects malformed or workspace-scoped writes', () => {
+  const request = {
+    method: 'settings.skills.setEnabled' as const,
+    generation: 1,
+    expectedStoreId: 'store',
+    skillId: 'user-skill.find-skills',
+    revision: 'b'.repeat(64),
+    enabled: false,
+  };
+  expect(decodeNativeRequest(request)).toEqual(request);
+  for (const patch of [
+    { revision: 1 },
+    { revision: 'latest' },
+    { skillId: '../outside' },
+    { enabled: 'false' },
+    { workspaceId: 'w' },
+    { expectedStoreId: '' },
+  ])
+    expect(() => decodeNativeRequest({ ...request, ...patch })).toThrow('invalid_native_request');
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -152,10 +173,12 @@ test('marketplace IPC accepts keywords, public repositories and versioned user s
 test('marketplace requests use the attached generation independently of workspace refresh', async () => {
   const install = deferred<{ status: 'installed'; name: string }>();
   const uninstall = deferred<{ status: 'uninstalled'; skillId: string }>();
+  const events: NativeEvent[] = [];
   const searches: { signal: AbortSignal; response: ReturnType<typeof deferred<[]>> }[] = [];
   const caller = Object.assign(Object.create(NativeCaller.prototype), {
     generation: 2,
     closed: false,
+    emit: (event: NativeEvent) => events.push(event),
     controller: { snapshot: { workspaceUnavailable: true } },
     refreshing: deferred<void>().promise,
     skillMarketplace: {
@@ -207,6 +230,10 @@ test('marketplace requests use the attached generation independently of workspac
   const removed = { status: 'uninstalled', skillId: removal.selection.skillId } as const;
   uninstall.resolve(removed);
   expect(await removing).toEqual({ kind: 'settings.skills.uninstall', result: removed });
+  expect(events).toEqual([
+    { generation: 2, kind: 'changed' },
+    { generation: 2, kind: 'changed' },
+  ]);
 });
 
 test('Main owns fixed-revision user pagination without a Session, Workspace or total cap', async () => {
@@ -247,7 +274,7 @@ test('Main owns fixed-revision user pagination without a Session, Workspace or t
   expect(all.nextAfterId).toBeNull();
   expect(calls).toHaveLength(9);
   expect(
-    calls.every((call) => call.storeId === originalScope.storeId && call.byteLimit === 131072),
+    calls.every((call) => call.storeId === originalScope.storeId && call.byteLimit === 1048576),
   ).toBe(true);
   expect(calls.slice(1).every((call) => call.revision === all.revision && call.afterId)).toBe(true);
   expect(calls.every((call) => call.signal?.aborted)).toBe(true);
@@ -358,7 +385,7 @@ test('store replacement, wrong revision and an oversized public page reject loca
   await expect(reads.next('changed')).rejects.toMatchObject({ code: 'skill_catalogue_changed' });
   const large = new NativeSkillCatalogueReads(
     client(async () =>
-      page(entries.slice(0, 40).map((entry) => ({ ...entry, description: 'x'.repeat(4096) }))),
+      page(entries.slice(0, 90).map((entry) => ({ ...entry, description: '雪'.repeat(4096) }))),
     ),
     () => originalScope,
   );

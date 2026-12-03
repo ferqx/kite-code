@@ -308,6 +308,12 @@ export class NativeCaller {
   private readonly processes: NativeProcessOwner;
   private readonly nextGeneration: () => number;
   private readonly clientStartedAt?: number;
+  private readonly setUserSkillEnabled?: (input: {
+    expectedStoreId: string;
+    revision: string;
+    skillId: string;
+    enabled: boolean;
+  }) => Promise<void>;
   private initialSelectionHint: Readonly<{ storeId: string; sessionId: string }> | undefined;
   constructor(
     client: AgentClient,
@@ -324,7 +330,9 @@ export class NativeCaller {
     agentPlugins?: NativeAgentPluginPorts,
     clientStartedAt?: number,
     gitWorkerPath?: string,
+    setUserSkillEnabled?: NativeCaller['setUserSkillEnabled'],
   ) {
+    this.setUserSkillEnabled = setUserSkillEnabled;
     this.clientStartedAt = clientStartedAt;
     this.workspaceNamePreferences = workspaceNamePreferences;
     this.localFileReferences = localFileReferences;
@@ -717,38 +725,42 @@ export class NativeCaller {
       };
     });
     if (agentPlugins)
-      this.agentPlugins = new NativeAgentPlugins(agentPlugins, (requested) => {
-        const storeId = client.serverInfo?.storeId;
-        if (this.closed || !storeId) return undefined;
-        const scope = { generation: this.generation, storeId, selection: this.selection };
-        if (!requested) return scope;
-        const snapshot = this.messageReadSnapshot();
-        const observed = this.workspaceObservation;
-        if (
-          this.observationUnavailable ||
-          this.directoryUnavailable ||
-          observed?.generation !== scope.generation ||
-          observed.storeId !== storeId ||
-          !observed.workspaces.some(({ id }) => id === requested)
-        )
+      this.agentPlugins = new NativeAgentPlugins(
+        agentPlugins,
+        (requested) => {
+          const storeId = client.serverInfo?.storeId;
+          if (this.closed || !storeId) return undefined;
+          const scope = { generation: this.generation, storeId, selection: this.selection };
+          if (!requested) return scope;
+          const snapshot = this.messageReadSnapshot();
+          const observed = this.workspaceObservation;
+          if (
+            this.observationUnavailable ||
+            this.directoryUnavailable ||
+            observed?.generation !== scope.generation ||
+            observed.storeId !== storeId ||
+            !observed.workspaces.some(({ id }) => id === requested)
+          )
+            return scope;
+          if (
+            snapshot?.view.storeId === storeId &&
+            !snapshot.workspaceUnavailable &&
+            snapshot.view.session.workspaceId === requested
+          )
+            return {
+              ...scope,
+              workspaceId: requested,
+              ...(snapshot.view.session.deletedAt === null &&
+              snapshot.view.session.parentSessionId === null
+                ? { sessionId: snapshot.sessionId }
+                : {}),
+            };
+          if (requested === this.pluginDraftWorkspaceId)
+            return { ...scope, workspaceId: requested, draftSelection: this.pluginDraftSelection };
           return scope;
-        if (
-          snapshot?.view.storeId === storeId &&
-          !snapshot.workspaceUnavailable &&
-          snapshot.view.session.workspaceId === requested
-        )
-          return {
-            ...scope,
-            workspaceId: requested,
-            ...(snapshot.view.session.deletedAt === null &&
-            snapshot.view.session.parentSessionId === null
-              ? { sessionId: snapshot.sessionId }
-              : {}),
-          };
-        if (requested === this.pluginDraftWorkspaceId)
-          return { ...scope, workspaceId: requested, draftSelection: this.pluginDraftSelection };
-        return scope;
-      });
+        },
+        () => this.hasActiveWork(AbortSignal.timeout(25_000)),
+      );
     this.skills = new NativeSkillCatalogueReads(client, () => {
       return !this.closed && client.serverInfo?.storeId
         ? { generation: this.generation, storeId: client.serverInfo.storeId }
@@ -2652,6 +2664,7 @@ export class NativeCaller {
         'settings.skills.next',
         'settings.skills.document',
         'settings.skills.document.close',
+        'settings.skills.setEnabled',
         'settings.skills.search',
         'settings.skills.install',
         'settings.skills.uninstall',
@@ -3381,16 +3394,35 @@ export class NativeCaller {
       case 'settings.plugins.mcp.read':
       case 'settings.plugins.mcp.submit':
       case 'settings.plugins.mcp.lookup':
+      case 'settings.plugins.mcp.credential':
+      case 'settings.plugins.mcp.packageConfiguration':
+      case 'settings.plugins.mcp.python':
         if (!this.agentPlugins) throw new ClientError('native_host_operation_unavailable');
         result = await this.agentPlugins.invokeMcp(request, this.mcp);
-        if (request.method === 'settings.plugins.mcp.submit') this.invalidatePromptReferences();
+        if (
+          request.method === 'settings.plugins.mcp.submit' ||
+          request.method === 'settings.plugins.mcp.credential' ||
+          request.method === 'settings.plugins.mcp.packageConfiguration' ||
+          request.method === 'settings.plugins.mcp.python'
+        )
+          this.invalidatePromptReferences();
         return result;
       case 'settings.plugins.list':
       case 'settings.plugins.registration':
+      case 'settings.plugins.marketplace.list':
+      case 'settings.plugins.marketplace.describe':
+      case 'settings.plugins.marketplace.refresh':
+      case 'settings.plugins.marketplace.add':
+      case 'settings.plugins.marketplace.remove':
+      case 'settings.plugins.marketplace.setSourceEnabled':
+      case 'settings.plugins.marketplace.registration':
+      case 'settings.plugins.marketplace.inspect':
+      case 'settings.plugins.setEnabled':
+      case 'settings.plugins.setComponentEnabled':
+      case 'settings.plugins.rollback':
       case 'settings.plugins.close':
       case 'settings.plugins.inspect':
       case 'settings.plugins.install':
-      case 'settings.plugins.installPreset':
       case 'settings.plugins.checkUpdate':
       case 'settings.plugins.update':
       case 'settings.plugins.remove':
@@ -3419,13 +3451,33 @@ export class NativeCaller {
         );
         if (
           request.method === 'settings.plugins.install' ||
-          request.method === 'settings.plugins.installPreset' ||
           request.method === 'settings.plugins.update' ||
           request.method === 'settings.plugins.remove' ||
+          request.method === 'settings.plugins.setEnabled' ||
+          request.method === 'settings.plugins.setComponentEnabled' ||
+          request.method === 'settings.plugins.rollback' ||
           request.method === 'settings.plugins.skill.register'
         )
           this.invalidatePromptReferences();
         return result;
+      case 'settings.skills.setEnabled': {
+        const setEnabled = this.setUserSkillEnabled;
+        if (!setEnabled) throw new ClientError('native_host_operation_unavailable');
+        return this.serializeSettingsMutation(async () => {
+          if (this.closed || this.generation !== request.generation)
+            throw new ClientError('native_generation_changed');
+          if (this.client.serverInfo?.storeId !== request.expectedStoreId)
+            throw new ClientError('store_identity_mismatch');
+          await setEnabled({
+            expectedStoreId: request.expectedStoreId,
+            skillId: request.skillId,
+            revision: request.revision,
+            enabled: request.enabled,
+          });
+          this.invalidatePromptReferences();
+          return null;
+        });
+      }
       case 'settings.skills.open':
         result = await this.skills.open(request);
         break;

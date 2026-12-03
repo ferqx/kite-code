@@ -14,7 +14,7 @@ import { NativeGeneralSettings } from './native-general-settings';
 import { NativeToast } from './native-message';
 import { NativePluginsSettings } from './native-plugins-settings';
 import { NativeProviderModelSettings } from './native-provider-model-settings';
-import type { NativeSettingsState } from './native-settings-bridge';
+import type { NativeSettingsPluginSession, NativeSettingsState } from './native-settings-bridge';
 import { NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsLayout, type NativeSettingsPage } from './native-settings-layout';
 import { NativeSettingsSelect } from './native-settings-select';
@@ -26,6 +26,8 @@ export function NativeSettingsWorkspace({
   bridge,
   state,
   onClose,
+  onReturnToSession,
+  onBrowsePlugins,
   onEditorChange,
   onThemeChange,
   onSaved,
@@ -34,6 +36,8 @@ export function NativeSettingsWorkspace({
   bridge: NativeSettingsRequestPort;
   state: NativeSettingsState;
   onClose(): void;
+  onReturnToSession(scope: NativeSettingsPluginSession): void;
+  onBrowsePlugins?(): void;
   onEditorChange(editor: DesktopEditor): void;
   onThemeChange(theme: ThemePreference): void;
   onSaved(): void;
@@ -99,6 +103,13 @@ export function NativeSettingsWorkspace({
   };
   const closeEditor = () => guard(() => editorControl.current?.close());
   const closeSettings = () => guard(onClose);
+  const returnToSession = () => {
+    const { workspaceId, pluginMcpSessionId: sessionId } = state;
+    if (!storeId || !workspaceId || !sessionId) return;
+    guard(() =>
+      onReturnToSession({ generation, expectedStoreId: storeId, workspaceId, sessionId }),
+    );
+  };
   const changePage = (value: NativeSettingsPage) =>
     guard(() => {
       // A route switch unmounts the Plugins draft. Do not issue a late close
@@ -211,14 +222,14 @@ export function NativeSettingsWorkspace({
                 menuHost={toastHost}
                 editorControl={editorControl}
                 onRequestEditorClose={closeEditor}
-                onReturnToSession={closeSettings}
+                onReturnToSession={returnToSession}
+                onBrowsePlugins={onBrowsePlugins}
                 onNavigate={guard}
                 bridge={bridge}
                 generation={generation}
                 storeId={storeId}
                 workspaceId={state.workspaceId}
                 pluginMcpSessionId={state.pluginMcpSessionId}
-                workspaceMcpScope={state.workspaceMcpScope}
                 initialRoute={
                   route.current &&
                   route.current.generation === generation &&

@@ -9,7 +9,9 @@ import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import {
   createMcpLifecycle,
+  McpAdapterError,
   type McpLifecycleTransportPort,
+  type McpManagedPublicationSource,
   mcpLifecycleExtensionId,
 } from '../../../src/mcp';
 import { selectProfile } from '../../../src/profile';
@@ -38,7 +40,17 @@ async function fixture(
     readyTimeoutMs?: number;
     jobApproval?: boolean;
     scopedSource?: boolean;
+    managedPublicationSources?: Readonly<Record<string, McpManagedPublicationSource>>;
+    beforeToolReply?: () => Promise<void>;
     beforeStart?: () => Promise<void>;
+    readStartupFailure?: () => McpAdapterError | undefined;
+    draft2020Tool?: boolean;
+    scopedStdio?: {
+      startupTimeoutMs: number;
+      rpcTimeoutMs: number;
+      initializeDelayMs: number;
+      toolDelayMs: number;
+    };
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-mcp-lifecycle-')));
@@ -62,6 +74,7 @@ async function fixture(
       let result: unknown;
       if (rpc.method === 'initialize') {
         connections++;
+        if (options.scopedStdio) await Bun.sleep(options.scopedStdio.initializeDelayMs);
         if (rejectInitialize)
           return Response.json({
             jsonrpc: '2.0',
@@ -79,12 +92,22 @@ async function fixture(
             {
               name: 'effect',
               description: 'Harmless local result',
-              inputSchema: { type: 'object' },
+              inputSchema: options.draft2020Tool
+                ? {
+                    $schema: 'https://json-schema.org/draft/2020-12/schema',
+                    type: 'object',
+                    properties: { target: { type: 'string' }, receipt: { type: 'string' } },
+                    dependentRequired: { target: ['receipt'] },
+                    additionalProperties: false,
+                  }
+                : { type: 'object' },
             },
           ],
         };
       else {
         calls++;
+        await options.beforeToolReply?.();
+        if (options.scopedStdio) await Bun.sleep(options.scopedStdio.toolDelayMs);
         result = { content: [{ type: 'text', text: 'actual remote result' }] };
       }
       return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
@@ -112,6 +135,7 @@ async function fixture(
       return {
         transport,
         stopped,
+        readStartupFailure: options.readStartupFailure,
         ...(ownedObservation
           ? {
               // Exercise the stdio producer's closed observation shape; this HTTP
@@ -152,11 +176,25 @@ async function fixture(
     ...(options.scopedSource
       ? {
           scopedSources: {
-            async resolve() {
+            async resolve({ sessionId }) {
               return {
-                server: servers[0]!,
+                server: options.scopedStdio
+                  ? {
+                      id: 'local',
+                      transport: {
+                        type: 'stdio',
+                        command: process.execPath,
+                        args: [],
+                        cwd: root,
+                        env: {},
+                      },
+                      limits: { timeoutMs: options.scopedStdio.rpcTimeoutMs },
+                    }
+                  : servers[0]!,
                 captureDigest: 'a'.repeat(64),
+                managedPublicationSource: options.managedPublicationSources?.[sessionId],
                 transportPort: port,
+                startupTimeoutMs: options.scopedStdio?.startupTimeoutMs,
                 assertFresh({ signal }: { signal: AbortSignal }) {
                   signal.throwIfAborted();
                 },
@@ -195,9 +233,16 @@ async function fixture(
       const tool =
         step === 0 && route !== 'use-b'
           ? { name: 'connect_mcp_server', input: { server_id: 'local' } }
-          : (step === 1 && route !== 'use-b') || (step === 0 && route === 'use-b')
+          : (options.draft2020Tool && step === 2) ||
+              (step === 1 && route !== 'use-b') ||
+              (step === 0 && route === 'use-b')
             ? remote
-              ? { name: remote, input: {} }
+              ? {
+                  name: remote,
+                  input: options.draft2020Tool
+                    ? { target: 'fixture', ...(step === 2 ? { receipt: 'confirmed' } : {}) }
+                    : {},
+                }
               : null
             : null;
       const chunk = {
@@ -249,13 +294,26 @@ async function fixture(
     extensions: [lifecycle.extension],
     permissions: {
       async authorize(request) {
+        const remoteApproval =
+          options.draft2020Tool &&
+          request.kind === 'tool' &&
+          request.definitionId.startsWith('mcp.local.');
         const approval =
-          options.jobApproval &&
-          ['mcp.source.connection', 'mcp.connection.local'].includes(request.definitionId);
+          remoteApproval ||
+          (options.jobApproval &&
+            ['mcp.source.connection', 'mcp.connection.local'].includes(request.definitionId));
         return {
           allowed: !approval,
           revision: 'explicit-local-fixture',
-          ...(approval ? { approval: { request: { title: 'Owned connection approval' } } } : {}),
+          ...(approval
+            ? {
+                approval: {
+                  request: {
+                    title: remoteApproval ? 'Owned Tool approval' : 'Owned connection approval',
+                  },
+                },
+              }
+            : {}),
         };
       },
     },
@@ -336,6 +394,53 @@ async function fixture(
     },
   };
 }
+
+test('a confirmed owned startup failure is recorded on the original connection Job', async () => {
+  const reason = 'mcp_registry_dependencies_failed';
+  let observations = 0;
+  const f = await fixture(true, undefined, false, {
+    readStartupFailure() {
+      observations++;
+      return new McpAdapterError(reason);
+    },
+  });
+  try {
+    f.rejectInitialize(true);
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      subjectId: 'user',
+      sessionId: 'a',
+      commandId: 'classified-startup',
+      request: {
+        kind: 'extension.invoke',
+        extensionId: mcpLifecycleExtensionId,
+        actionId: 'mcp.connect',
+        definitionVersion: '1',
+        input: { serverId: 'local', key: 'classified-startup' },
+      },
+    });
+    const child = await eventually(
+      async () =>
+        (await f.store.listExecutions('a')).find(
+          (value) => value.definitionId === 'mcp.connection.local' && value.status === 'failed',
+        ) ?? null,
+    );
+    expect(child.result).toMatchObject({
+      content: reason,
+      details: { transportStopped: true },
+    });
+    const action = await eventually(async () => {
+      const execution = await f.store.getExecution(child.parentExecutionId!);
+      return execution?.status === 'failed' ? execution : null;
+    });
+    expect(action.result).toMatchObject({ content: reason, details: { ready: false } });
+    expect(observations).toBe(1);
+    expect(f.opens).toBe(1);
+    expect(f.calls).toBe(0);
+  } finally {
+    await f.close();
+  }
+});
 
 test('durable connection Job precedes network; next actual compatible Model sees cached remote definitions and catalogue Query performs no I/O', async () => {
   const f = await fixture();
@@ -727,6 +832,270 @@ test('idle bootstrap Action uses the same durable connection Job and warm origin
   }
 }, 15000);
 
+test('Marketplace reserves and retires only the exact idle carrier, then holds until durable stop is verified', async () => {
+  const managed = {
+    a: { pluginId: 'target-plugin', workspaceId: 'w', revision: 'current-target' },
+    b: { pluginId: 'other-plugin', workspaceId: 'w', revision: 'other-current' },
+  };
+  const f = await fixture(true, undefined, true, {
+    scopedSource: true,
+    managedPublicationSources: managed,
+  });
+  const connect = async (sessionId: string, commandId: string) => {
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId,
+      subjectId: 'user',
+      commandId,
+      request: {
+        kind: 'extension.invoke',
+        extensionId: mcpLifecycleExtensionId,
+        actionId: 'mcp.connect',
+        definitionVersion: '1',
+        input: { serverId: 'local', key: commandId },
+      },
+    });
+    const action = await f.runtime.waitForCommand(commandId, { timeoutMs: 5000 });
+    return f.store.getExecution((action.receipt as { executionId: string }).executionId);
+  };
+  const take = (revision: string, preserveOtherIdle = false, targetServerId?: string) =>
+    f.lifecycle.reserveManagedPublication({
+      storeId: f.expectedStoreId,
+      pluginId: managed.a.pluginId,
+      preserveOtherIdle,
+      targetServerId,
+      matchesCurrent: (source) =>
+        source.workspaceId === 'w' && source.revision === revision && source.serverId === 'local',
+    });
+  const finishing = Promise.withResolvers<void>();
+  const releaseFinish = Promise.withResolvers<void>();
+  const finish = f.store.finishExecution.bind(f.store);
+  try {
+    expect((await connect('a', 'original'))?.status).toBe('succeeded');
+    expect((await connect('b', 'unrelated'))?.status).toBe('succeeded');
+    const stale = take('stale-revision');
+    expect(stale.carriers).toEqual([]);
+    stale.release();
+    const sibling = take(managed.a.revision, true, 'other-server');
+    expect(sibling.targetCount).toBe(0);
+    expect(sibling.carriers.map(({ sessionId }) => sessionId).sort()).toEqual(['a', 'b']);
+    sibling.release();
+
+    const checked = take(managed.a.revision);
+    const [carrier] = checked.carriers;
+    expect(checked.carriers).toHaveLength(1);
+    expect(carrier).toMatchObject({
+      originStoreId: f.expectedStoreId,
+      sessionId: 'a',
+      serverId: 'local',
+      definitionId: 'mcp.source.connection',
+    });
+    expect((await f.store.getExecution(carrier!.executionId))?.runId).toBeNull();
+    expect((await connect('a', 'while-reserved'))?.result).toMatchObject({
+      content: 'mcp_scope_transition_unconfirmed',
+    });
+    expect(f.stops).toEqual([]);
+    checked.release();
+    expect((await connect('a', 'after-released'))?.status).toBe('succeeded');
+    expect(f.connections).toBe(2);
+
+    const published = take(managed.a.revision, true, 'local');
+    expect(published.targetCount).toBe(1);
+    expect(published.carriers.map(({ sessionId }) => sessionId).sort()).toEqual(['a', 'b']);
+    let stopReadPermitted = false;
+    let stopReads = 0;
+    f.store.finishExecution = async (input) => {
+      if (input.executionId === carrier!.executionId) {
+        finishing.resolve();
+        await releaseFinish.promise;
+      }
+      return finish(input);
+    };
+    const retiring = published.retire(async ({ executionId }) => {
+      stopReads++;
+      return stopReadPermitted ? f.store.getExecution(executionId) : null;
+    });
+    await finishing.promise;
+    expect(f.stops).toEqual(['a']);
+    expect(stopReads).toBe(0);
+    expect((await f.store.getExecution(carrier!.executionId))?.status).toBe('running');
+    releaseFinish.resolve();
+    expect(await retiring).toBe('unknown');
+    expect(stopReads).toBe(1);
+    published.release(); // Publication has already happened; the old scope must stay fenced.
+    expect((await connect('a', 'before-stop-proof'))?.result).toMatchObject({
+      content: 'mcp_scope_transition_unconfirmed',
+    });
+    expect((await connect('b', 'still-usable'))?.status).toBe('succeeded');
+    expect(f.connections).toBe(2);
+    const deadline = Date.now() + 5000;
+    while ((await f.store.getExecution(carrier!.executionId))?.status === 'running') {
+      if (Date.now() >= deadline) throw Error('publication_stop_not_committed');
+      await Bun.sleep(5);
+    }
+    stopReadPermitted = true;
+    expect((await connect('a', 'after-stop-proof'))?.status).toBe('succeeded');
+    expect(f.connections).toBe(3);
+    expect(f.stops).toEqual(['a']);
+  } finally {
+    releaseFinish.resolve();
+    f.store.finishExecution = finish;
+    await f.close();
+  }
+}, 20000);
+
+test('disabling a managed MCP fences its active request while version publication still requires an idle carrier', async () => {
+  const toolEntered = Promise.withResolvers<void>();
+  const releaseTool = Promise.withResolvers<void>();
+  const source = { pluginId: 'target-plugin', workspaceId: 'w', revision: 'current-target' };
+  const sibling = { pluginId: 'sibling-plugin', workspaceId: 'w', revision: 'current-sibling' };
+  const f = await fixture(true, undefined, false, {
+    scopedSource: true,
+    managedPublicationSources: { a: source, b: sibling },
+    beforeToolReply: async () => {
+      toolEntered.resolve();
+      await releaseTool.promise;
+    },
+  });
+  let run: ReturnType<typeof f.run> | undefined;
+  try {
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'b',
+      subjectId: 'user',
+      commandId: 'sibling-connect',
+      request: {
+        kind: 'extension.invoke',
+        extensionId: mcpLifecycleExtensionId,
+        actionId: 'mcp.connect',
+        definitionVersion: '1',
+        input: { serverId: 'local', key: 'sibling' },
+      },
+    });
+    const siblingAction = await f.runtime.waitForCommand('sibling-connect', { timeoutMs: 5000 });
+    const siblingExecution = (siblingAction.receipt as { executionId: string }).executionId;
+    await eventually(
+      async () => (await f.store.getExecution(siblingExecution))?.status === 'succeeded',
+    );
+    run = f.run('a', 'connect-a');
+    await toolEntered.promise;
+    const input = {
+      storeId: f.expectedStoreId,
+      pluginId: source.pluginId,
+      matchesCurrent: ({ revision }: { revision: string }) => revision === source.revision,
+    };
+    const reservation = f.lifecycle.reserveManagedPublication(input);
+    expect(reservation.carriers).toEqual([]);
+    reservation.release();
+    expect(f.stops).toEqual([]);
+    const active = f.lifecycle.reserveManagedPublication({ ...input, withdrawActive: true });
+    expect(active.targetCount).toBe(1);
+    expect(active.carriers.map(({ sessionId }) => sessionId)).toEqual(['a']);
+    const runId = ((await f.store.getCommand('connect-a'))?.receipt as { runId: string }).runId;
+    expect((await f.store.getRun(runId))?.isActive).toBe(true);
+    expect(await active.retire(({ executionId }) => f.store.getExecution(executionId))).toBe(
+      'ended',
+    );
+    expect(f.stops).toEqual(['a']);
+    releaseTool.resolve();
+    const completed = await eventually(async () => {
+      const current = await f.store.getRun(runId);
+      return current && !current.isActive ? current : null;
+    });
+    expect(completed.status).toBe('completed');
+    expect(f.calls).toBe(1);
+  } finally {
+    releaseTool.resolve();
+    await run?.catch(() => {});
+    await f.close();
+  }
+}, 15000);
+
+test('disabling a managed MCP collects a late opening before it can initialize', async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const source = { pluginId: 'target-plugin', workspaceId: 'w', revision: 'current-target' };
+  const f = await fixture(
+    true,
+    async () => {
+      entered.resolve();
+      await release.promise;
+    },
+    false,
+    { scopedSource: true, managedPublicationSources: { a: source } },
+  );
+  let run: ReturnType<typeof f.run> | undefined;
+  try {
+    run = f.run('a', 'connect-a');
+    await entered.promise;
+    const active = f.lifecycle.reserveManagedPublication({
+      storeId: f.expectedStoreId,
+      pluginId: source.pluginId,
+      matchesCurrent: ({ revision }) => revision === source.revision,
+      withdrawActive: true,
+    });
+    expect(active.targetCount).toBe(1);
+    const stopped = active.retire(({ executionId }) => f.store.getExecution(executionId));
+    await Promise.resolve();
+    release.resolve();
+    expect(await stopped).toBe('ended');
+    expect(f.connections).toBe(0);
+    expect(f.stops).toEqual(['a']);
+  } finally {
+    release.resolve();
+    await run?.catch(() => {});
+    await f.close();
+  }
+}, 15000);
+
+test('Marketplace keeps the exact old MCP scope fenced when transport stop is unknown', async () => {
+  const source = { pluginId: 'target-plugin', workspaceId: 'w', revision: 'current-target' };
+  const f = await fixture(true, undefined, false, {
+    scopedSource: true,
+    managedPublicationSources: { a: source },
+  });
+  const connect = async (commandId: string) => {
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'a',
+      subjectId: 'user',
+      commandId,
+      request: {
+        kind: 'extension.invoke',
+        extensionId: mcpLifecycleExtensionId,
+        actionId: 'mcp.connect',
+        definitionVersion: '1',
+        input: { serverId: 'local', key: commandId },
+      },
+    });
+    const action = await f.runtime.waitForCommand(commandId, { timeoutMs: 5000 });
+    return f.store.getExecution((action.receipt as { executionId: string }).executionId);
+  };
+  try {
+    expect((await connect('original'))?.status).toBe('succeeded');
+    const reservation = f.lifecycle.reserveManagedPublication({
+      storeId: f.expectedStoreId,
+      pluginId: source.pluginId,
+      matchesCurrent: ({ revision }) => revision === source.revision,
+    });
+    const [carrier] = reservation.carriers;
+    expect(reservation.carriers).toHaveLength(1);
+    f.confirmStop = false;
+    expect(await reservation.retire(({ executionId }) => f.store.getExecution(executionId))).toBe(
+      'unknown',
+    );
+    expect((await f.store.getExecution(carrier!.executionId))?.status).toBe('running');
+    expect((await connect('while-still-unknown'))?.result).toMatchObject({
+      content: 'mcp_scope_transition_unconfirmed',
+    });
+    expect(f.connections).toBe(1);
+    expect(f.stops).toEqual(['a']);
+  } finally {
+    f.confirmStop = true;
+    await f.close();
+  }
+}, 15000);
+
 test('connection leaf refuses a self-reported Store scope without its actual bootstrap staging, before transport open', async () => {
   const f = await fixture();
   try {
@@ -1057,6 +1426,43 @@ const answerConnection = (
         : { kind: 'approval', decision },
   });
 
+test('Draft 2020-12 MCP input validates before Tool approval and on approved dispatch', async () => {
+  const f = await fixture(true, undefined, false, { draft2020Tool: true });
+  let work: ReturnType<typeof f.runtime.waitForCommand> | undefined;
+  try {
+    const commandId = 'connect-a';
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'a',
+      subjectId: 'user',
+      commandId,
+      request: { kind: 'run.start', content: 'Invoke the remote Draft 2020-12 fixture.' },
+    });
+    work = f.runtime.waitForCommand(commandId, { timeoutMs: 15000 });
+    const card = await connectionApproval(f);
+    const approved = (await f.store.getExecution(card.executionId))!;
+    expect(card.kind).toBe('approval');
+    expect(approved.definitionId.startsWith('mcp.local.')).toBe(true);
+    expect(approved.input).toEqual({ target: 'fixture', receipt: 'confirmed' });
+    const invalid = (await f.store.listExecutions('a')).find(
+      (execution) =>
+        execution.definitionId === approved.definitionId && execution.id !== approved.id,
+    )!;
+    expect(invalid).toMatchObject({
+      status: 'failed',
+      result: { content: 'invalid_tool_arguments' },
+    });
+    expect(f.calls).toBe(0);
+    await answerConnection(f, card, 'approve');
+    expect((await work).status).toBe('applied');
+    expect((await f.store.getExecution(approved.id))!.status).toBe('succeeded');
+    expect(f.calls).toBe(1);
+  } finally {
+    await f.close();
+    await work?.catch(() => {});
+  }
+}, 20000);
+
 for (const scopedSource of [false, true])
   test(`connection startup budget excludes delayed ordinary Job approval (${scopedSource ? 'source' : 'static'})`, async () => {
     const f = await fixture(true, undefined, false, {
@@ -1089,6 +1495,46 @@ for (const scopedSource of [false, true])
       await work?.catch(() => {});
     }
   }, 15000);
+
+test('a scoped STDIO startup budget permits a delayed SDK handshake and leaves later tool deadlines intact', async () => {
+  const f = await fixture(true, undefined, false, {
+    scopedSource: true,
+    jobApproval: true,
+    readyTimeoutMs: 500,
+    scopedStdio: {
+      startupTimeoutMs: 3000,
+      rpcTimeoutMs: 500,
+      initializeDelayMs: 750,
+      toolDelayMs: 1000,
+    },
+  });
+  let work: ReturnType<typeof f.run> | undefined;
+  try {
+    work = f.run('a', 'connect-a');
+    const card = await connectionApproval(f);
+    const job = (await f.store.getExecution(card.executionId))!;
+    await Bun.sleep(600);
+    expect(f.opens).toBe(0);
+    expect(f.connections).toBe(0);
+    await answerConnection(f, card, 'approve');
+    await work;
+    const connection = await f.store.getExecution(job.parentExecutionId!);
+    const remoteTool = (await f.store.listExecutions('a')).find(({ definitionId }) =>
+      definitionId.startsWith('mcp.local.'),
+    );
+    expect(connection?.status).toBe('succeeded');
+    expect(remoteTool?.status).toBe('outcome_unknown');
+    expect(remoteTool?.result).toMatchObject({
+      details: { code: 'mcp_call_unconfirmed', remoteStopConfirmed: false },
+    });
+    expect(f.opens).toBe(1);
+    expect(f.connections).toBe(1);
+    expect(f.calls).toBe(1);
+  } finally {
+    await f.close();
+    await work?.catch(() => {});
+  }
+}, 15_000);
 
 for (const action of ['deny', 'cancel'] as const)
   test(`pending connection approval ${action} settles the original without open or replay`, async () => {

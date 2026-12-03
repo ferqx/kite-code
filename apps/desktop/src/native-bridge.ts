@@ -107,7 +107,12 @@ import type {
   NativeSkillMarketplaceRequest,
   NativeSkillMarketplaceResult,
 } from './skill-marketplace-contract';
-import type { NativeSkillDocument, NativeSkillsPage, NativeSkillsRequest } from './skills-bridge';
+import type {
+  NativeSkillDocument,
+  NativeSkillEnablementRequest,
+  NativeSkillsPage,
+  NativeSkillsRequest,
+} from './skills-bridge';
 import type {
   NativeContextUsagePage,
   NativeModelUsagePage,
@@ -805,6 +810,7 @@ export type NativeRequest =
   | NativeFileChangeRequest
   | NativeBackgroundRequest
   | NativeSkillsRequest
+  | NativeSkillEnablementRequest
   | NativePluginRequest
   | NativeSkillMarketplaceRequest
   | NativeJobOutputRequest

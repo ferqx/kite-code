@@ -11,10 +11,11 @@ import { mcpCanonical } from '@kite-ai/agent/config';
 import type { Json } from '@kite-ai/agent/extensions';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { createClient } from '@kite-ai/client';
+import { createClient, decodeMcpSourceResult } from '@kite-ai/client';
 import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src/index';
 import { createMcpSourceConfiguration } from '../../src/mcp-source-configuration';
+import { createMcpSourceResultQuery } from '../../src/mcp-source-result';
 import { assembleProcessService } from '../../src/process-service';
 
 const obj = (v: unknown) => v as Record<string, Json>;
@@ -173,6 +174,8 @@ async function fixture(
         : null;
     });
   }
+  let stopping: Promise<void> | undefined;
+  const stop = () => (stopping ??= service.close());
   return {
     root,
     workspace,
@@ -186,16 +189,133 @@ async function fixture(
     card,
     answer,
     terminal,
+    stop,
     get lookups() {
       return lookups;
     },
     async close() {
-      await service.close();
+      await stop();
       await store.close();
       rmSync(root, { recursive: true, force: true });
     },
   };
 }
+
+test('cold source lookup proves shutdown cancellation of its original unanswered question', async () => {
+  const f = await fixture();
+  let restarted: Awaited<ReturnType<typeof startService>> | undefined;
+  let reopenedStore: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
+  try {
+    await f.start();
+    const question = await f.card();
+    expect(question.kind).toBe('question');
+    expect(await f.query('original')).toMatchObject({ phase: 'pending', mutation: null });
+    await f.stop();
+    const store = await openSqliteStore(f.profile);
+    reopenedStore = store;
+    let runtime!: ReturnType<typeof createRuntime>;
+    runtime = createRuntime({
+      store,
+      permissions: {
+        async authorize() {
+          return { allowed: false, revision: 'historical-query-only' };
+        },
+      },
+      extensions: [
+        {
+          id: 'builtin.mcp.sources',
+          apiMajor: 1,
+          version: '1',
+          queries: [
+            createMcpSourceResultQuery({
+              runtime: () => runtime,
+              profileAccessKey: f.profile.profileAccessKey,
+              observerSubjectId: 'owner',
+            }),
+          ],
+        },
+      ],
+    });
+    restarted = await startService({
+      runtime,
+      profile: {
+        dataRoot: f.profile.dataRoot,
+        name: f.profile.profile,
+        accessKey: f.profile.profileAccessKey,
+      },
+      buildId: 'cold-source-result',
+      subjectId: 'owner',
+    });
+    const client = createClient({
+      endpoint: restarted.endpoint,
+      token: restarted.bootstrap.token,
+      expected: {
+        profile: restarted.bootstrap.profile,
+        apiMajor: 1,
+        requiredCapabilities: ['extension_queries'],
+      },
+    });
+    await client.connect();
+    const read = async () =>
+      decodeMcpSourceResult(
+        await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.source.result', {
+          commandId: 'original',
+        }),
+      );
+    const stopped = await runtime.getExecution(question.executionId);
+    expect(stopped?.result).toEqual({
+      outcome: 'cancelled',
+      content: 'service_shutdown',
+      details: { effectAttempted: false },
+    });
+    expect(
+      await runtime.getInteraction({
+        expectedStoreId: f.storeId,
+        sessionId: 's',
+        interactionId: question.id,
+      }),
+    ).toMatchObject({
+      state: 'cancelled',
+      answer: null,
+      acceptedDecisionRevision: null,
+    });
+    renameSync(f.workspace, join(f.root, 'renamed-before-recovery'));
+    const before = (await store.getMetadata()).lastChangeCursor;
+    const result = await read();
+    expect(result).toMatchObject({
+      phase: 'cancelled',
+      reason: 'service_shutdown',
+      decision: null,
+      proof: null,
+      mutation: null,
+      execution: { id: question.executionId, status: 'cancelled' },
+    });
+    expect((await store.getMetadata()).lastChangeCursor).toBe(before);
+    expect(f.lookups).toBe(0);
+
+    const db = new Database(f.profile.databasePath);
+    try {
+      db.exec('PRAGMA busy_timeout=1000');
+      db.run('UPDATE interaction SET input_digest=? WHERE id=?', ['0'.repeat(64), question.id]);
+      expect((await read()).phase).toBe('outcome_unknown');
+      db.run(
+        "UPDATE interaction SET input_digest=?,state='answered',answer_json=?,accepted_decision_revision=2 WHERE id=?",
+        [
+          question.inputDigest,
+          JSON.stringify({ kind: 'question', answers: { decision: 'cancel' } }),
+          question.id,
+        ],
+      );
+      expect((await read()).phase).toBe('outcome_unknown');
+    } finally {
+      db.close();
+    }
+  } finally {
+    await restarted?.close();
+    await reopenedStore?.close();
+    await f.close();
+  }
+}, 10000);
 for (const decision of ['approved', 'rejected', 'cancel'])
   test(`original source ${decision} proof and removed Workspace history are GET-only`, async () => {
     const f = await fixture();

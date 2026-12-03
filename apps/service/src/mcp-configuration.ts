@@ -370,5 +370,12 @@ export function createMcpConfiguration(options?: McpLifecycleOptions) {
         null,
     };
   }
-  return { extension: lifecycle?.extension, tools, describe, select, listCapabilities };
+  return {
+    extension: lifecycle?.extension,
+    reserveManagedPublication: lifecycle?.reserveManagedPublication,
+    tools,
+    describe,
+    select,
+    listCapabilities,
+  };
 }

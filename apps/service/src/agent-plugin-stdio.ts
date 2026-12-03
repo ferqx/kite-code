@@ -18,6 +18,7 @@ export function pluginStdioEntry(
   root: string,
   data: string,
   environment?: McpEnvironmentReader,
+  runtime?: { command: string; args: string[]; env?: Record<string, string> },
 ): Extract<McpSourceEntry, { type: 'stdio' }> {
   const expand = (text: string) =>
     text.replace(/\$\{PLUGIN_(ROOT|DATA)\}/gu, (_match, scope) => (scope === 'ROOT' ? root : data));
@@ -28,7 +29,9 @@ export function pluginStdioEntry(
     if (!stat?.isFile() || stat.nlink !== 1 || relative(command, realpathSync.native(command)))
       throw Error('plugin_mcp_path_invalid');
   }
-  const launcher = resolveMcpLaunchEntry({ type: 'stdio', command }, environment);
+  const launcher = runtime
+    ? { type: 'stdio' as const, command: runtime.command, args: runtime.args }
+    : resolveMcpLaunchEntry({ type: 'stdio', command }, environment);
   if (launcher.type !== 'stdio') throw Error('plugin_mcp_source_unavailable');
   const cwd = input.cwd;
   const cwdRoot = cwd?.startsWith(`\${PLUGIN_DATA}`) ? data : root;
@@ -46,6 +49,7 @@ export function pluginStdioEntry(
     args: [...(launcher.args ?? []), ...input.args.map(expand)],
     env: {
       ...env,
+      ...runtime?.env,
       PLUGIN_ROOT: root,
       PLUGIN_DATA: data,
     },

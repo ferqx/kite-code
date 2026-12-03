@@ -162,6 +162,7 @@ import { type LibraryView, NativeOutputLibrary } from './native-output-library';
 import { useNativePageHistory } from './native-page-history';
 import { NativePlanHistory, useNativePlanProgress } from './native-plan-progress';
 import type { NativePlanProgress } from './native-plan-progress-bridge';
+import type { NativeMarketplaceBrowseState } from './native-plugin-marketplace';
 import type { PluginStoreDestination } from './native-plugin-storefront';
 import { NativePluginsPage } from './native-plugins-page';
 import {
@@ -178,7 +179,12 @@ import { useNativeScheduledTasks } from './native-scheduled-tasks';
 import { NativeSessionRecovery } from './native-session-recovery';
 import { NativeSessionSearch, UnavailableNativeSessionSearch } from './native-session-search';
 import { NativeSessionPanel } from './native-sessions';
-import type { NativePluginSettingsRoute, NativeSettingsState } from './native-settings-bridge';
+import {
+  matchesNativeSettingsPluginSession,
+  type NativePluginSettingsRoute,
+  type NativeSettingsPluginSession,
+  type NativeSettingsState,
+} from './native-settings-bridge';
 import { NativeSettingsRoot } from './native-settings-root';
 import { NativeSettingsWorkspace } from './native-settings-workspace';
 import { nativeBackgroundShellCommands } from './native-shell-receipt';
@@ -460,6 +466,8 @@ function NativeDesktopContent({
   const browserDrafts = useRef(new Map<string, string>());
   const agentBrowserPresentation = useRef(new AgentBrowserPresentation());
   const [primaryUtility, setPrimaryUtility] = useState<'scheduled' | 'plugins' | 'outputLibrary'>();
+  const marketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
+  const focusMarketplaceSearch = useRef(false);
   const [libraryView, setLibraryView] = useState<LibraryView>({
     search: '',
     category: 'all',
@@ -3974,15 +3982,18 @@ function NativeDesktopContent({
   function openConversation(sessionId: string) {
     guardPluginNavigation(() => enterConversation(sessionId));
   }
+  function showConversationPage() {
+    pageIntent.current++;
+    setPrimaryUtility(undefined);
+    setPreparing(false);
+  }
   function enterConversation(sessionId: string) {
     const sameTarget =
       selected.current === sessionId &&
       (!!selectionRead.current ||
         (selection?.storeId === directory?.storeId && selection?.session.id === sessionId));
     if (sameTarget && readingParent && !utilityView && !preparing) return;
-    pageIntent.current++;
-    setPrimaryUtility(undefined);
-    setPreparing(false);
+    showConversationPage();
     if (!sameTarget || frame.preparation || utilityView) void report(() => select(sessionId));
   }
   function pageHistoryAction(direction: -1 | 1) {
@@ -6395,10 +6406,11 @@ function NativeDesktopContent({
     const answerGeneration = state.generation;
     const answerView = viewIntent.current;
     const planReview = interaction.kind === 'plan_review';
+    const sourceReview = isMcpSourceReview(interaction);
     const answerUnavailable =
       selection.workspaceUnavailable ||
-      (planReview &&
-        (executionUnconfirmed || selection.viewLoading || selection.permissionUnavailable));
+      (planReview && executionUnconfirmed) ||
+      ((planReview || sourceReview) && (selection.viewLoading || selection.permissionUnavailable));
     const draftKey = questionDraftKey(interaction);
     const initialDraft = interactionDrafts.current.get(draftKey);
     const saveDraft = (entry: InteractionDraft) =>
@@ -6423,7 +6435,8 @@ function NativeDesktopContent({
       <InteractionCard
         compactApproval={embedded}
         inlinePlanReview={planReview}
-        planAnswerPaused={planReview && answerUnavailable}
+        planAnswerPaused={planReview && !!answerUnavailable}
+        sourceReviewAnswerPaused={sourceReview && !!answerUnavailable}
         planDocumentTarget={
           planReview && interaction.state === 'pending'
             ? (planDocuments.get(draftKey) ?? null)
@@ -6499,19 +6512,19 @@ function NativeDesktopContent({
         initialPlanDraft={initialDraft?.kind === 'plan_review' ? initialDraft.draft : undefined}
         onPlanDraftChange={(draft) => saveDraft({ kind: 'plan_review', draft })}
         onAnswer={
-          answerUnavailable && !planReview
+          answerUnavailable && !planReview && !sourceReview
             ? undefined
             : async (_card, answer) => {
                 const backgroundQuestion = isNativeAskUserQuestion(interaction);
                 if (
                   answerUnavailable ||
-                  ((planReview || backgroundQuestion) &&
+                  ((planReview || sourceReview || backgroundQuestion) &&
                     (generation.current !== answerGeneration ||
                       viewIntent.current !== answerView ||
                       selected.current !== selection.session.id))
                 ) {
                   if (backgroundQuestion) return;
-                  throw Error('interaction_observation_changed');
+                  throw new ClientError('interaction_observation_changed');
                 }
                 const request = {
                   method: 'interaction.answer',
@@ -6563,10 +6576,11 @@ function NativeDesktopContent({
                   await bridge.request(request);
                 } finally {
                   // Observation failure cannot turn a saved answer into a retryable failure.
-                  if (planReview) await refresh().catch(() => {});
+                  if (planReview || sourceReview) await refresh().catch(() => {});
                   else if (isOrdinaryNativeApproval(interaction)) void refresh().catch(() => {});
                 }
-                if (!planReview && !isOrdinaryNativeApproval(interaction)) await refresh();
+                if (!planReview && !sourceReview && !isOrdinaryNativeApproval(interaction))
+                  await refresh();
               }
         }
       />
@@ -8129,14 +8143,6 @@ function NativeDesktopContent({
       selection?.session.workspaceId === settingsWorkspace
         ? selection.session.id
         : undefined,
-    workspaceMcpScope:
-      !preparing &&
-      !directory?.unavailable &&
-      selection?.storeId &&
-      selection.storeId === directory?.storeId &&
-      !selection.workspaceUnavailable
-        ? { workspaceId: selection.session.workspaceId, sessionId: selection.session.id }
-        : undefined,
     webSearchSessionId:
       !preparing && selection?.storeId === directory?.storeId ? selection?.session.id : undefined,
     canReadWebSearch: !!directory?.canReadWebSearchSettings && !directory.unavailable,
@@ -8828,14 +8834,12 @@ function NativeDesktopContent({
       pluginsPage={
         primaryUtility === 'plugins' ? (
           <NativePluginsPage
-            key={JSON.stringify([
-              settingsSnapshot.generation,
-              settingsSnapshot.storeId,
-              settingsSnapshot.workspaceId,
-            ])}
+            key={JSON.stringify([settingsSnapshot.generation, settingsSnapshot.storeId])}
             bridge={bridge}
             state={settingsSnapshot}
             settingsOpen={settingsOpen}
+            marketplaceBrowse={marketplaceBrowse}
+            focusSearchOnBrowse={focusMarketplaceSearch}
             onOpenSettings={(target: PluginStoreDestination, origin: HTMLElement) => {
               const { storeId, generation, workspaceId } = settingsSnapshot;
               if (!storeId || settingsOpen) return;
@@ -9667,20 +9671,41 @@ function NativeDesktopContent({
     pluginSettingsRoute.workspaceId === settingsSnapshot.workspaceId
   )
     Object.assign(settingsSnapshot, { pluginRoute: pluginSettingsRoute });
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    setPluginSettingsRoute(undefined);
+    const origin = pluginSettingsOrigin.current;
+    pluginSettingsOrigin.current = null;
+    if (origin)
+      requestAnimationFrame(() => {
+        const destination = origin.isConnected
+          ? origin
+          : document.querySelector<HTMLInputElement>('.kite-plugin-storefront input');
+        destination?.focus({ preventScroll: true });
+      });
+  };
   const settingsActions = {
     bridge,
-    onClose: () => {
-      setSettingsOpen(false);
-      setPluginSettingsRoute(undefined);
-      const origin = pluginSettingsOrigin.current;
+    onClose: closeSettings,
+    onBrowsePlugins: () => {
+      if (readLifecycle.current.quitting) return;
       pluginSettingsOrigin.current = null;
-      if (origin)
-        requestAnimationFrame(() => {
-          const destination = origin.isConnected
-            ? origin
-            : document.querySelector<HTMLInputElement>('.kite-plugin-storefront input');
-          destination?.focus({ preventScroll: true });
-        });
+      focusMarketplaceSearch.current = true;
+      openPlugins();
+      closeSettings();
+    },
+    onReturnToSession: (scope: NativeSettingsPluginSession) => {
+      if (
+        !matchesNativeSettingsPluginSession(scope, settingsSnapshot) ||
+        scope.sessionId !== selected.current ||
+        readLifecycle.current.quitting
+      )
+        return;
+      if (primaryUtility) {
+        pluginSettingsOrigin.current = null;
+        showConversationPage();
+      }
+      closeSettings();
     },
     onEditorChange: setEditor,
     onThemeChange: theme.onChange,

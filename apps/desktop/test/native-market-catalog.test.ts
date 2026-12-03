@@ -14,18 +14,18 @@ test('ships the confirmed high-star catalog and retains the source-only plugin p
   expect(clineSnapshot.entries.every((entry) => entry.type === 'plugin')).toBeTrue();
   expect(clineCatalogEntries).toHaveLength(clineSnapshot.entries.length);
   expect(clineCatalogEntries.every((entry) => entry.kind === 'plugin' && !entry.action)).toBeTrue();
-  expect(snapshot.entries).toHaveLength(92);
+  expect(snapshot.entries).toHaveLength(89);
   expect(nativeMcpMarketPicks).toEqual([]);
   const recommendations = nativeMarketCatalog.filter((entry) => entry.kind !== 'plugin');
   expect(recommendations.filter((entry) => entry.kind === 'mcp')).toHaveLength(33);
-  expect(recommendations.filter((entry) => entry.kind === 'skill')).toHaveLength(59);
+  expect(recommendations.filter((entry) => entry.kind === 'skill')).toHaveLength(56);
   expect(new Set(recommendations.map((entry) => entry.work)).size).toBe(9);
   expect(recommendations.every((entry) => (entry.stars?.count ?? 0) > 5_000)).toBeTrue();
   const stars = recommendations.map((entry) => entry.stars!.count);
   expect(stars).toEqual([...stars].sort((left, right) => right - left));
-  expect(new Set(recommendations.map((entry) => entry.source.url)).size).toBe(92);
+  expect(new Set(recommendations.map((entry) => entry.source.url)).size).toBe(89);
   expect(recommendations.filter((entry) => entry.action?.kind === 'http')).toHaveLength(8);
-  expect(recommendations.filter((entry) => entry.action?.kind === 'skill')).toHaveLength(50);
+  expect(recommendations.filter((entry) => entry.action?.kind === 'skill')).toHaveLength(47);
   expect(nativeMarketCatalog.filter((entry) => entry.kind === 'plugin')).toEqual(
     clineCatalogEntries,
   );

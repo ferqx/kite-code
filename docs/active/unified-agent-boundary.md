@@ -229,7 +229,9 @@ Native 全局总览的[后台 Main](../../apps/desktop/electron/background.ts)�
 
 TUI 当前 Session 的[后台 reader](../../packages/ui/src/tui/executions.ts)分别封存当前准入 Store 与快照中原 Job 的 origin/definition/version；恢复历史可读但停止资格仍要求当前出处。完整 child 正文沿实际 carrier/父链及原 Message/Model Execution/Run 证明出处，公共 snapshot 表示当前 Store，封存阅读不借来源 Run 后来的状态改写结果。发布前复核原身份、Model revision 与 child selection；关闭或切选择只释放所属 GET。正式 CLI host 接真实 getRun，公共 API/SQL/Artifact 合同未改变；当前消费者范围及实际恢复证据归[TUI owner](../../packages/ui/src/tui/README.md)和[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-10恢复后-tui-后台任务完整读取)，不代替完整平台/维护或阶段退出。
 
-Native 全局 Skills 目录经 [Main 的有限 reader](../../apps/desktop/electron/skill-catalogue-reads.ts)和公开 `UserSkillCataloguePage`。Main 固定实际attach generation与Store，不接收Session／Workspace或执行authority，open立即登记所属取消域，不排在另一个刷新之后；原 read ID 的 close/next 不能重绑或关闭后复活读取。Main 保留原 revision/cursor，每页 128KiB，renderer 复用公共闭合 verifier 并在穷尽全部页后发布，没有累计条目截断。有限 source 仅为配置位置分类，禁用项不因此读取文件，目录不传路径、正文或授权；独立 `user_skill_document` 预览只接受Store、技能、正文版本和目录revision，沿同一可信用户来源返回最多1MiB UTF-8正文，不接受路径或资源。Main固定实际attach generation／Store并以独立read ID取消，关闭、替换及迟到不影响继任读取；Client和Renderer均核闭合身份。缺执行依赖可供人阅读说明，原模型加载与资源读取门禁保持，正文不进入模型或执行链；目录和页面关闭不创建 Run、改变 SSE 水位或提交业务取消。Skills.sh 搜索和安装只走 Native Main 的固定外部目录和本机用户根。卸载只接收用户安装项 ID 和已读正文版本，核对固定根内的真实目标后移入系统废纸篓或回收站。内置技能没有该准入身份。安装和卸载结果通过同源目录重读确认，后续任务使用 Service 的真实技能绑定。实际交付与平台证据归 [Desktop owner](../../apps/desktop/README.md#native-skills-只读目录)。
+Native 全局 Skills 目录经 [Main 的有限 reader](../../apps/desktop/electron/skill-catalogue-reads.ts)和公开 `UserSkillCataloguePage`。Main 固定实际attach generation与Store，不接收Session／Workspace或执行authority，open立即登记所属取消域，不排在另一个刷新之后；原 read ID 的 close/next 不能重绑或关闭后复活读取。Main 保留原 revision/cursor，每页 128KiB，renderer 复用公共闭合 verifier 并在穷尽全部页后发布，没有累计条目截断。有限 source 仅为配置位置分类，目录不传路径、正文或授权；独立 `user_skill_document` 预览只接受Store、技能、正文版本和目录revision，沿同一可信用户来源返回最多1MiB UTF-8正文，不接受路径或资源。Main固定实际attach generation／Store并以独立read ID取消，关闭、替换及迟到不影响继任读取；Client和Renderer均核闭合身份。缺执行依赖可供人阅读说明，原模型加载与资源读取门禁保持，正文不进入模型或执行链；目录和页面关闭不创建 Run、改变 SSE 水位或提交业务取消。Skills.sh 搜索和安装只走 Native Main 的固定外部目录和本机用户根。卸载只接收用户安装项 ID 和已读正文版本，核对固定根内的真实目标后移入系统废纸篓或回收站。内置技能没有该准入身份。安装和卸载结果通过同源目录重读确认，后续任务使用 Service 的真实技能绑定。实际交付与平台证据归 [Desktop owner](../../apps/desktop/README.md#native-skills-只读目录)。
+
+用户级技能开关由配对 Desktop 私有请求绑定实际 Store、完整用户目录 revision 和技能 ID，在 Service 的同一用户配置内写入。包内技能与 MCP 的开关绑定当前受管安装记录，按原 SQLite 发布事务核对。开关改变工作区和新任务可选择的组件，权限与执行校验仍由原各 owner 决定。实现归 [用户目录](../../apps/service/README.md#同源-skill-知识目录)与 [受管来源](../../apps/service/README.md#agent-plugins-受管来源)。
 
 [本实例生命周期](../../packages/agent/src/lifecycle.README.md)以同步真实 busy 检查与封门实现 if_idle；status 采样不授权稍后的关闭。已受理准备、owner 接管、后台 operation 和未完成 cleanup 参与同一边界，重复关闭共用完成 Promise。只收束本实例真实拥有的工作，不因保存 command ID 就取消另一 Service 已接管的命令。普通 GET 不算执行 busy，但最终 Store 关闭等待原读取资源排空；Service 的窄 beforeResourceClose 回调先封最后业务资源入口再排空。未确认停止或清理失败保留原资源、profile 锁及诊断 HTTP，状态为 drain_failed，不伪造 completed。
 
@@ -237,7 +239,7 @@ Native 全局 Skills 目录经 [Main 的有限 reader](../../apps/desktop/electr
 
 独立 Native `/v1/lifecycle` 与 `/v1/lifecycle/shutdown` 用 lifecycleVersion 和原 profile/instance 核对目标，业务 API 不兼容或 Store 不可用不阻断有限诊断。无 Origin 的 bearer 请求才可进入，Browser gateway 不暴露；202 仅为受理，成功资源关闭及所属进程退出另行确认。公共 Lifecycle Client 丢回复后只查询原实例，不自动重发或改绑。成功 HTTP 关闭明确结束 runner 自己的父管道读取；普通网络退出仍不等于父死亡。理由见[原子关闭决定](../../.agents/notes/implemented/architecture/2026-10-02-atomic-service-shutdown.md)；正式 daemon 目标发现与 CLI 切换尚未由此完成。
 
-MCP 的完整 schema 编译及参数／结果校验继续由所属 Worker 负责，取消和关闭须核真实退出；计算缓存不缓存授权，不授效果重放。Workflow 编译 Worker 已随执行能力退役。Files 与 Artifact 的完整读取、分片摘要、原 size/hash/scope 和发布 CAS 保持。
+MCP 的完整 schema 编译及参数／结果校验继续由所属 Worker 负责。Worker 使用确切声明的受支持方言，未知方言不发布工具目录。取消和关闭须核真实退出，计算缓存不缓存授权，不授效果重放。Workflow 编译 Worker 已随执行能力退役。Files 与 Artifact 的完整读取、分片摘要、原 size/hash/scope 和发布 CAS 保持。
 
 [`client`](../../packages/client/README.md)只依赖生成 schema 和网络能力；[`ui`](../../packages/ui/README.md)消费公开投影、React 与便携展示控件，不知道参考扩展业务。SSE 的 ready/heartbeat 不推进 cursor；变化应用成功后确认，过滤范围的 checkpoint 只来自一致页。快照页不代表全局事件应用成功，切换 scope 需要相应水位。reset 后先冻结原 Store 的全局集合基线，再完整重读所需事实；SDK `startAfter` 仅设置重开 scan 起点，保留原 ACK，不将单对象 snapshotCursor 冒充全局应用。validated `onReady` 可确认流准入并等待应用准备，仍不 ACK；正常 EOF 且 ACK 尚未到达重读基线时沿原起点重开。原 Store 改变、读取失败或未完成时不解除对应写门禁，也不重发业务意图。
 
@@ -601,11 +603,33 @@ Native首次页面授权候选在原browser.open Tool内先取得既有持久Que
 
 ## Agent Plugins 的来源边界
 
-插件导入是桌面 Host 配置动作，不是 Kernel、Model Tool 或新的执行通道。Agent Plugins 1.0 是当前的导入约定，受管本地记录独立版本化；后续包格式需要自己的验证入口，不改变现有授权边界。原 Run 的新封存引用绑定受管市场的确切内容与技能相对位置，搬迁原包不产生新的执行或授权。只有通过本地 1.0 规则核实且已正式安装的快照能参与当前工作的 Skill 选择；来源不会通过插件目录即获得工作区、文件、Shell、网络或凭据权限。插件 MCP 只能沿原准确工作区来源、连接与 Tool 审批处理，当前工作区停用或卸载会阻止原绑定进入新的连接和工具派发。显式版本更新保留工作区启用状态，但不继承原版本的 MCP 来源授权，也不触发连接或登录。用户独立配置、原回执的历史读操作与包状态隔离。实现与验证范围见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
+Marketplace 的发现、缓存和分发解析属于可信 Desktop Host 和 Service 受管来源。目录中的条目 ID 只定位候选，不能授权安装、MCP 连接或工具派发。市场刷新和来源管理不会写入受管插件记录。显式确认绑定原候选、Profile、Store 和工作区作用域。由同一市场条目解析出的多种 Registry 分发选择仍需核对所选版本。Codex 和 Claude 的兼容解析仅发布 Kite 已支持的 MCP 和 Skill，宿主专属扩展保留诊断，第三方脚本和进程仍受原批准边界。逻辑 Registry 条目不持久化上游凭据声明。可信本机执行由原 guardian 管理，第三方进程内部的读写和联网不因此得到沙箱隔离。
 
-本机 Git 不可用或拉取失败时，桌面宿主可使用 GitHub 归档取得仓库内容。指定提交在两条路径中均须核对，取得文件后仍执行同一包校验和发布流程。
+Registry 的公开版本列表只提供详情元数据。更新检查由 Main 使用 Store 已核实的原完整 HTTPS 地址或 npm／PyPI 包名选择唯一对应分发，再沿原候选确认和发布边界处理。分发无法唯一匹配时保留原注册，更新选项和目录版本都不能代替来源许可。相关匹配与验收见 [Desktop owner](../../apps/desktop/README.md#native-插件设置)。
+
+更新确认页的 MCP 变化由 Main 根据原登记和准备后的候选计算。Renderer 只得到组件名、前后可用传输类型和凭据声明变化标记。实际端点路径、启动参数和凭据材料沿各自可信边界使用。确认更新后仍须经新版本的来源确认及连接审批。[确认页实现](../../apps/desktop/README.md#native-插件设置)
+
+配对 Service 在 SQLite 写事务前分段验证 Marketplace 更新和回退的完整候选，摘要和路径核验覆盖 Skill 配套资源。提交时重新检查当前与候选身份、候选文件树的原属性及已封存清单摘要。检查失败或提交前确认取消时保留原版本，后续连接和执行仍需独立许可。验证与实际边界见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
+
+Registry 固定 HTTPS 端点的受支持标头可使用专属系统凭据。配对 Desktop 的[私有 Service 路由](../../apps/service/src/registry-mcp-credentials.ts)核对 Store、工作区、会话和当前启用来源。来源记录只保留经验证的标头名称。凭据组按 Profile、Store、插件与服务器、安装实例、完整端点和准确标头集合一次保存，Renderer 读回存在状态。保存、轮换及清除均独立于 MCP 命令、来源确认和工具许可。已准入的连接 Job 冻结当前材料版本，授权 HTTP 发送前复核来源、材料及完整标头集合，拒绝重定向和新的旧版本派发。已发出的请求仍按原连接语义处理。
+
+本地 Registry 环境变量的材料按准确安装内容保存在独立 Vault 槽。来源层仅持有名称和材料版本，材料变更使旧来源观察失效。已经准入的 STDIO Job 最后核对来源和材料，将应用环境经 guardian 私有帧交给该制品的固定启动器。固定启动器为依赖安装另建环境，完成入口校验后才给最终应用传入整组值。Service 在原 guardian 确认结束后回收自己拥有的安装目录。协议、工具定义及持久过程证据沿原边界。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+
+固定 Registry 启动器的依赖或入口错误只采用准备阶段保留的退出值。已有 guardian 停止证据确认原启动器结束后，连接执行器才采用该原因并沿原 Action 和 Job 返回。最终应用的退出不会作为准备失败。结果未知、取消及普通 STDIO 源继续沿原连接语义。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+
+商店插件的安装状态与目录独立，以原子当前记录选择固定内容。Skill 已封存的精确路径可读到保留的不可变版本。停用和卸载会阻止新来源选择与连接，重新启用、版本更新及变更受管运行镜像均不能沿用失效的 MCP 来源许可。配对 Service 的市场更新与恢复在选中 Store 的短写事务内核对候选元数据摘要，再切换准确版本指针。活动 Run、待处理 Command 和未收束执行继续阻止切换。仅豁免由本进程生命周期确证、SQLite 复验身份的所选插件空闲连接 Job，原 scope 先封住新请求，发布后事务外停止并核对原持久结果。未知结果保留原隔离。新工作以同一 Store 写入准入。完整边界与验证见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)和[实施方案](../plans/2026-12-02-marketplace-v1.md)。
+
+停用插件与切换包内组件在写锁内核对原 Store 和准确注册并保存开关，活动任务可继续。若停用了 MCP，原连接范围在写入前隔离，确认写入后由原生命周期核实连接关闭。卸载仍先在锁外核对目标旧连接的持久停止，再进入写锁复验活动工作和准确注册。移除后的 Worker 清理已撤下的确切目录与所选运行数据。凭据及来源许可仍采用各自原入口。[Service owner](../../apps/service/README.md#agent-plugins-受管来源)
+
+插件导入属于桌面 Host 配置。直接导入仓库根包采用 Agent Plugins 1.0，市场的兼容包和独立 Skill 分别经对应校验入口发布。原 Run 的封存引用绑定受管市场的确切内容与技能相对位置。当前工作只可选择经校验、已安装并启用的 Skill。插件 MCP 继续按工作区确认来源并单独授权连接和工具调用。停用或卸载会阻止原绑定进入新的连接和工具派发。显式更新保留插件的启用状态，新版本需要重新确认 MCP 来源。用户独立配置和原回执的历史读操作各自受原来源管理。[Service owner](../../apps/service/README.md#agent-plugins-受管来源)
+
+本机 Git 不可用或拉取失败时，桌面宿主可使用 GitHub 归档取得仓库内容。指定提交在两条路径中均须核对，取得文件后仍执行同一包校验和发布流程。Marketplace 的 Git 索引和暂存只从可信宿主环境取得 HTTPS 代理和绕过规则。显式代理下的 GitHub 暂存沿 Git 原出口结算，市场索引、包内容和 Renderer 无法提供这些设置。见 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
 
 包内 STDIO 使用既有本地 MCP 生命周期。导入和来源确认只保存配置与决定，已准入的连接 Job 复核安装快照后才交给 guardian。启动时提供原包根及独立的数据目录，继续沿准确工作区来源和独立工具权限处理派发。
+
+Registry 的本地应用参数由配对 Service 核对固定分发、准确安装实例与当前工作区后整组保存。缺必填项时只投影待配置的来源。已保存值影响工作区读集和运行摘要，原审批不能授权修改后的启动。宿主以有界结构化参数组装固定版本的应用 argv，不借参数修改下载器或环境。具体配置、回退和验证归 [Service owner](../../apps/service/README.md#agent-plugins-受管来源)。
+
+受管 Registry 的固定 Node、npm 和 uv 从已验证的制品库存选取。确认准备 Python 只授权在 Profile 校验并发布固定解释器。私有操作按原 Store、会话、工作区、插件版本和服务器身份重新核对，准备前后的工作区来源授权按原 Store 语义复核。隐式解释器下载关闭，连接 Job 准入后校验解包材料和绝对启动态，随后仍由 guardian 和原工具审批控制。目录与 Renderer 只取得用户所需的结果与分发元数据。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
 桌面内置插件的登记意图只携带预设 ID。Main 选择随包清单中的固定公开仓库与提交，在用户 Profile 的临时目录使用受限 Git 进程拉取。Git 缺失时通过匿名下载获取仓库归档。两条路径都只产生待验证文件，复用同一安装记录和发布顺序。已注册版本的授权继续由来源决定和连接 Job 管理。发现页的主动安装使用固定目录配置，独立 MCP 复用 Profile 配置和连接操作，插件远程 MCP 只在原会话中处理已准入来源。登录使用原认证端口。
 

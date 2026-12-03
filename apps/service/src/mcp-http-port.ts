@@ -14,12 +14,18 @@ import {
   type McpHostTransportBinding,
   type McpHostTransportPort,
   McpHttpAuthRejection,
+  McpHttpPreWireError,
   type McpLifecycleTransportPort,
   type McpSessionTransportBinding,
   type McpUserTransportBinding,
   userMcpMessageAllowed,
   validMcpTransportOwner,
 } from '@kite-ai/agent/mcp';
+import {
+  isMcpRegistryCredential,
+  isMcpRegistryCredentialHeader,
+  type McpRegistryCredential,
+} from '@kite-ai/agent/mcp-entry';
 import { extractWWWAuthenticateParams } from '@modelcontextprotocol/sdk/client/auth.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
@@ -72,6 +78,14 @@ export interface McpHttpPortOptions<B extends Binding = McpSessionTransportBindi
     ): void;
     /** Only an explicit user HostMutation owner may use this private, per-request material. */
     managementCredential?: (binding: B, options: { signal: AbortSignal }) => Promise<string | null>;
+    /** Managed Registry only, with material pinned by the original Job before opening. */
+    registryCredential?: {
+      header: McpRegistryCredential;
+      withHeaders(
+        request: (headers: Record<string, string>) => Promise<Response>,
+      ): Promise<Response>;
+      onUnauthorized?(): void;
+    };
   }[];
   /** Actual host checks the original durable Job/Store identity; never remote self-report. */
   admit(binding: B, options: { signal: AbortSignal }): Promise<void>;
@@ -202,6 +216,18 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       }).getCatalogue().configDigest;
       if (server.credential && (headers.has('authorization') || headers.has('cookie')))
         throw new McpHttpPortError('mcp_http_configuration_invalid');
+      if (
+        server.registryCredential &&
+        (owner !== 'session' ||
+          url.protocol !== 'https:' ||
+          !isMcpRegistryCredential(server.registryCredential.header) ||
+          server.credential ||
+          server.resolveHeaders ||
+          server.managementCredential ||
+          server.onUnauthorized ||
+          [...headers].length > 0)
+      )
+        throw new McpHttpPortError('mcp_http_configuration_invalid');
       return [
         server.id,
         {
@@ -220,6 +246,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             : undefined,
           onUnauthorized: server.onUnauthorized,
           managementCredential: server.managementCredential,
+          registryCredential: server.registryCredential,
         },
       ];
     }),
@@ -358,13 +385,18 @@ function createHostMcpHttpTransportPort<B extends Binding>(
       let boundRevision = server.credential?.authorizationRevision?.();
       let credential = await bindCredential(signal);
       const hostname = server.url.hostname.replace(/^\[|\]$/g, '');
+      const destinationFailure = (
+        code: 'mcp_http_dns_unavailable' | 'mcp_http_destination_denied',
+      ) => (owner === 'session' ? new McpHttpPreWireError(code) : new McpHttpPortError(code));
       let addresses: readonly { address: string; family: 4 | 6 }[];
       try {
         addresses = isIP(hostname)
           ? [{ address: hostname, family: isIP(hostname) as 4 | 6 }]
           : await bounded(() => resolveAddresses(hostname), signal);
       } catch {
-        throw new McpHttpPortError('mcp_http_dns_unavailable');
+        if (owner === 'session' && signal.aborted)
+          throw new McpHttpPortError('mcp_http_request_aborted');
+        throw destinationFailure('mcp_http_dns_unavailable');
       }
       if (signal.aborted) throw new McpHttpPortError('mcp_http_request_aborted');
       assertFresh?.(binding, { signal });
@@ -375,7 +407,7 @@ function createHostMcpHttpTransportPort<B extends Binding>(
           (x) => isIP(x.address) !== x.family || !allowedAddress(x.address, allowLoopback),
         )
       )
-        throw new McpHttpPortError('mcp_http_destination_denied');
+        throw destinationFailure('mcp_http_destination_denied');
       const agentOptions = { keepAlive: true, maxSockets, proxyEnv: {} };
       const pinned = Object.freeze({ ...addresses[0]! }),
         agent =
@@ -478,6 +510,19 @@ function createHostMcpHttpTransportPort<B extends Binding>(
                 },
               },
               (incoming) => {
+                if (incoming.statusCode === 401 && server.registryCredential) {
+                  let code = 'mcp_registry_credential_rejected';
+                  try {
+                    assertFresh?.(binding, { signal: requestSignal });
+                    server.registryCredential.onUnauthorized?.();
+                  } catch {
+                    code = 'mcp_source_stale';
+                  }
+                  incoming.destroy();
+                  request.destroy();
+                  reject(new McpAdapterError(code));
+                  return;
+                }
                 if (incoming.statusCode === 401 && server.onUnauthorized) {
                   let code =
                     requestCredential || managementAuthenticated
@@ -639,6 +684,40 @@ function createHostMcpHttpTransportPort<B extends Binding>(
             if (closed || requestSignal?.aborted) abort();
             else request.end(bytes);
           });
+        if (server.registryCredential) {
+          const scope = server.registryCredential;
+          const expected = typeof scope.header === 'string' ? [scope.header] : scope.header;
+          let requestStarted = false;
+          try {
+            return await scope.withHeaders((material) => {
+              const values = Object.entries(material);
+              if (
+                values.length !== expected.length ||
+                values.some(([name, value]) => {
+                  const format =
+                    name === 'authorization' ? /^Bearer [!-~]{1,4096}$/u : /^[!-~]{1,4096}$/u;
+                  return (
+                    !isMcpRegistryCredentialHeader(name) ||
+                    !expected.includes(name) ||
+                    headers.has(name) ||
+                    typeof value !== 'string' ||
+                    !format.test(value)
+                  );
+                })
+              )
+                throw new McpHttpPortError('mcp_http_credential_unavailable');
+              for (const [name, value] of values) headers.set(name, value);
+              assertFresh?.(binding, { signal: requestSignal });
+              const pending = send();
+              requestStarted = true;
+              return pending;
+            });
+          } catch (error) {
+            if (!requestStarted && !requestSignal.aborted)
+              throw new McpCredentialUnavailableBeforeRequest();
+            throw error;
+          }
+        }
         if (server.resolveHeaders) {
           const extra = new Headers(
             await server.resolveHeaders(binding, { signal: requestSignal }),

@@ -219,7 +219,17 @@ async function buildDevelopmentWorkspaceGeneration(
       const { buildStorageAssets } = await import(
         '../../packages/agent/src/storage/worker/build-assets'
       );
-      await buildStorageAssets(destination);
+      const [, launcher] = await Promise.all([
+        buildStorageAssets(destination),
+        Bun.build({
+          entrypoints: [join(root, 'packages/agent/src/mcp/registry-local-launcher.ts')],
+          target: 'node',
+          outdir: join(destination, 'mcp'),
+          naming: '[name].js',
+        }),
+      ]);
+      if (!launcher.success)
+        throw new AggregateError(launcher.logs, 'development_registry_launcher_build_failed');
     }
     outputs[manifest.name] = destination;
   }

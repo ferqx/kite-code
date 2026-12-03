@@ -34,6 +34,38 @@ html[data-input-modality="pointer"] :focus {
   }
 }
 
+.kite-client details > summary.plugin-disclosure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-block-size: 32px;
+  list-style: none;
+  font: inherit;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.kite-client .plugin-disclosure-row:hover,
+.kite-client details[open] > .plugin-disclosure-row {
+  color: var(--foreground);
+}
+
+.kite-client .plugin-disclosure-row::-webkit-details-marker {
+  display: none;
+}
+
+.kite-client .plugin-disclosure-row > svg {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+  rotate: -90deg;
+}
+
+.kite-client details[open] > .plugin-disclosure-row > svg {
+  rotate: 0deg;
+}
+
 :root {
   --native-sidebar-border: rgb(0 0 0 / 4%);
 }

@@ -164,6 +164,35 @@ body {
   }
 }
 
+.kite-plugin-identity {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2.7rem;
+  block-size: 2.7rem;
+  border-radius: 0.8rem;
+  background: color-mix(in srgb, currentColor 12%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+  color: var(--identity-secondary);
+  font-size: 1rem;
+  font-weight: 700;
+}
+.kite-plugin-identity[data-tone="1"] {
+  color: var(--prompt-skill-foreground);
+}
+.kite-plugin-identity[data-tone="2"] {
+  color: var(--info-foreground);
+}
+.kite-plugin-identity[data-tone="3"] {
+  color: var(--attention-foreground);
+}
+.kite-plugin-identity[data-tone="4"] {
+  color: var(--identity-gold);
+}
+.kite-plugin-identity[data-tone="5"] {
+  color: var(--success);
+}
+
 .kite-client::-webkit-scrollbar,
 .kite-client ::-webkit-scrollbar,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar {
@@ -571,8 +600,7 @@ body {
     color: var(--navigation-foreground);
   }
   .sidebar-navigation-row:hover:where(:not(:disabled), [data-read-gated="true"]),
-  .primary-navigation .sidebar-navigation-row.selected,
-  .sidebar-navigation-action.scheduled-tasks-navigation[aria-current="page"],
+  .primary-navigation .sidebar-navigation-row[aria-current="page"],
   .sidebar-navigation-action[aria-pressed="true"] {
     background: var(--control-hover);
   }

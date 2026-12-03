@@ -41,7 +41,18 @@ function inside(root: string, path: string) {
   const part = relative(root, path);
   return part === '' || (!isAbsolute(part) && part !== '..' && !part.startsWith(`..${sep}`));
 }
-/** Shared metadata/body binding. Disabled locations are never read; failures belong to their configured ID. */
+
+export function disabledUserSkillIds(configuration: JsonObject): ReadonlySet<string> {
+  const ids = configuration.disabledSkillIds ?? [];
+  if (
+    !Array.isArray(ids) ||
+    !ids.every((id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(id))
+  )
+    throw new AgentError('configuration_unavailable');
+  return new Set(ids as string[]);
+}
+
+/** Shared catalogue and body bindings. Only enabled entries can enter runtime bindings. */
 export function createConfiguredSkillSource(
   options: (
     | {
@@ -56,6 +67,7 @@ export function createConfiguredSkillSource(
     profile: ProfileSelection;
     skills?: readonly JsonObject[];
     installedUserSkills?: readonly InstalledUserSkill[];
+    disabledSkills?: ReadonlySet<string>;
     toolIds: readonly string[];
     allowedCapabilities?: readonly string[];
     /** One trusted owner, independent of the replaceable catalogue metadata. */
@@ -64,6 +76,7 @@ export function createConfiguredSkillSource(
 ) {
   const configured = structuredClone(options.skills ?? []);
   const installed = structuredClone(options.installedUserSkills ?? []);
+  const disabled = new Set(options.disabledSkills);
   const configurationRoot = options.userRoot ?? options.workspaceRoot;
   const userScope = options.userRoot !== undefined;
   const profileRoot = join(options.profile.profilePath, 'skills');
@@ -124,6 +137,7 @@ export function createConfiguredSkillSource(
         const nextIds = new Map<string, string>();
         const nextDocuments = new Map<string, DocumentBinding>();
         for (const { id: builtinId, source: builtin } of builtins) {
+          const enabled = !disabled.has(builtinId);
           const entry = (await builtin.list()).entries[0]!;
           const missingCapabilities = entry.requiredCapabilities.filter(
             (id) => !allowed.includes(id),
@@ -134,12 +148,13 @@ export function createConfiguredSkillSource(
             name: entry.name,
             description: entry.description,
             version: entry.version,
-            enabled: true,
-            state: missingCapabilities.length ? 'unavailable' : 'available',
-            reason: missingCapabilities.length ? 'skill_capability_missing' : null,
+            enabled,
+            state: !enabled ? 'disabled' : missingCapabilities.length ? 'unavailable' : 'available',
+            reason: enabled && missingCapabilities.length ? 'skill_capability_missing' : null,
             requiredCapabilities: [...entry.requiredCapabilities],
             missingCapabilities,
           });
+          if (!enabled) continue;
           nextIds.set(entry.id, builtinId);
           // Installation is global and independent of a workspace path or Tool selection.
           // Keeping its reader does not grant dependencies; load rechecks the host's allowed set.
@@ -185,20 +200,21 @@ export function createConfiguredSkillSource(
         }[] = configured.map((skill) => {
           if (typeof skill.id !== 'string' || !skill.id || states.has(skill.id))
             throw new AgentError('invalid_skill_configuration');
+          const enabled = skill.enabled !== false && !disabled.has(skill.id);
           const state: ConfiguredSkillState = {
             id: skill.id,
             source: null,
             name: null,
             description: null,
             version: null,
-            enabled: skill.enabled !== false,
-            state: skill.enabled === false ? 'disabled' : 'unavailable',
+            enabled,
+            state: enabled ? 'unavailable' : 'disabled',
             reason: null,
             requiredCapabilities: [],
             missingCapabilities: [],
           };
           states.set(skill.id, state);
-          // Classify the admitted configured location without opening disabled Skill files.
+          // Classify configured locations before reading their metadata.
           const path =
             typeof skill.path === 'string'
               ? isAbsolute(skill.path)
@@ -240,6 +256,7 @@ export function createConfiguredSkillSource(
             configuredDocuments.has(pathKey(join(skill.path, 'SKILL.md')))
           )
             continue;
+          const enabled = !disabled.has(skill.id);
           const state: ConfiguredSkillState = {
             id: skill.id,
             source: skill.plugin
@@ -248,8 +265,8 @@ export function createConfiguredSkillSource(
             name: null,
             description: null,
             version: null,
-            enabled: true,
-            state: 'unavailable',
+            enabled,
+            state: enabled ? 'unavailable' : 'disabled',
             reason: null,
             requiredCapabilities: [],
             missingCapabilities: [],
@@ -270,7 +287,7 @@ export function createConfiguredSkillSource(
             locations
               .slice(offset, offset + 4)
               .map(async ({ skill, state, path, roots, installed }) => {
-                if (!state.enabled) return;
+                if (skill.enabled === false) return;
                 try {
                   if (!path) throw new AgentError('invalid_skill_configuration');
                   if (!roots.some((trusted) => inside(trusted, path)))
@@ -343,6 +360,7 @@ export function createConfiguredSkillSource(
           for (const entry of discovered) {
             if (!entry) continue;
             const { skill, state, summary, source, installed } = entry;
+            if (!state.enabled) continue;
             const duplicate = nextIds.get(summary.id);
             if (duplicate) {
               if (installed) {

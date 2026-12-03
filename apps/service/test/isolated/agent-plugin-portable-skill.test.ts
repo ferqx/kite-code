@@ -25,7 +25,8 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
   const workspaceRoot = join(root, 'workspace');
   mkdirSync(initial);
   mkdirSync(workspaceRoot);
-  const source = 'example/docs';
+  const source = 'https://github.com/example/docs';
+  const marketplace = { entryId: 'codex:docs', options: {} };
   const ref = 'stable';
   const revision = '1'.repeat(40);
   const newer = '2'.repeat(40);
@@ -60,7 +61,10 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
   };
   try {
     const store = createAgentPluginStore(initial);
-    const installed = store.install({ source, revision, ref, files: files(oldText) }, 'w');
+    const installed = store.install(
+      { source, revision, ref, marketplace, files: files(oldText) },
+      'w',
+    );
     const binding = store.skills('w')[0]!;
     const available = createConfiguredSkillSource({
       ...options(initial),
@@ -113,6 +117,7 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
           source,
           revision: updateWithSameBody,
           ref,
+          marketplace,
           files: new Map([...files(oldText), ['skills/guide/data.md', Buffer.from('New data')]]),
         },
         installed.id,
@@ -122,7 +127,7 @@ test('a sealed Run resolves the old market Skill and knowledge identity after re
       expect(inheritEnabledPluginSkills(store.skills('w'), [saved])).toEqual([]);
       expect(inheritEnabledPluginSkills(store.skills('w'), [legacy])).toEqual([]);
       store.update(
-        { source, revision: newer, ref, files: files(newText) },
+        { source, revision: newer, ref, marketplace, files: files(newText) },
         installed.id,
         updateWithSameBody,
       );

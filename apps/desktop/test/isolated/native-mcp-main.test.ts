@@ -14,6 +14,7 @@ import { createAgentPluginStore } from '@kite-ai/service/agent-plugins';
 import { createDefaultProcessConfiguration } from '@kite-ai/service/configuration';
 import { privateDirectory, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { createPermissionManagement } from '../../../service/src/permission-management';
+import { lookupNativeMcpResult } from '../../electron/mcp-results';
 import { NativeMcpSettings } from '../../electron/mcp-settings';
 import { verifyNativeMcpSourceAnswer } from '../../electron/mcp-source-answer';
 import type { NativeMcpOperation, NativeMcpSubmission } from '../../src/native-bridge';
@@ -42,6 +43,7 @@ async function fixture(withPlugin = false) {
       if (rpc.id === undefined) return new Response(null, { status: 202 });
       wire.push(rpc.method);
       const url = new URL(request.url);
+      if (url.pathname === '/missing-mcp') return new Response(null, { status: 404 });
       if (url.pathname === '/oauth-mcp')
         return new Response(null, {
           status: 401,
@@ -333,7 +335,7 @@ async function settle(
 ): Promise<NativeMcpSubmission> {
   const deadline = Date.now() + 15000;
   for (;;) {
-    const page = await f.client.listInteractions('s', {
+    const page = await f.client.listInteractions(f.scope.sessionId, {
       storeId: f.scope.storeId,
       state: 'pending',
       limit: 20,
@@ -356,7 +358,7 @@ async function settle(
             f.scope.storeId,
           ),
         ).toThrow('mcp_source_question_invalid');
-        await f.client.answerInteraction('s', card.id, {
+        await f.client.answerInteraction(f.scope.sessionId, card.id, {
           expectedStoreId: f.scope.storeId,
           commandId: crypto.randomUUID(),
           expectedRevision: card.revision,
@@ -375,7 +377,7 @@ async function settle(
       const fact =
         submission.actionId === 'mcp.source.add' || submission.actionId === 'mcp.source.remove'
           ? await f.client.queryExtension(
-              's',
+              f.scope.sessionId,
               'builtin.mcp.sources',
               'mcp.source.mutation.result',
               { commandId: submission.commandId },
@@ -402,7 +404,7 @@ async function operate(
   return settle(f, submission, decision);
 }
 
-test('Native Main preserves an original HTTP connection authentication failure for the login prompt', async () => {
+test('Native Main preserves verified authentication and runtime connection failures for recovery', async () => {
   const f = await fixture();
   try {
     const added = await operate(f, {
@@ -425,6 +427,60 @@ test('Native Main preserves an original HTTP connection authentication failure f
     });
     expect((await f.manager.lookup(connected.commandId)).error).toBe('mcp_oauth_login_required');
     expect(f.wire).toEqual(['initialize']);
+
+    await operate(f, {
+      kind: 'add',
+      scope: 'user',
+      name: 'missing-connect',
+      entry: { type: 'http', url: new URL('/missing-mcp', f.remote.url).href },
+    });
+    const missing = (await f.manager.read()).sources.find(
+      ({ name }) => name === 'missing-connect',
+    )!;
+    expect(
+      (await operate(f, { kind: 'select', serverId: missing.id, scope: 'user', enabled: true }))
+        .phase,
+    ).toBe('completed');
+    const failed = await operate(f, { kind: 'connect', serverId: missing.id });
+    expect(failed).toMatchObject({
+      phase: 'failed',
+      error: 'mcp_connection_failed',
+      fact: { phase: 'failed', reason: 'mcp_connection_not_established' },
+    });
+    expect((await f.manager.lookup(failed.commandId)).error).toBe('mcp_connection_failed');
+    expect(f.wire).toEqual(['initialize', 'initialize']);
+
+    const blockedUrl = 'https://198.18.42.33/mcp';
+    const blocked = await operate(f, {
+      kind: 'add',
+      scope: 'user',
+      name: 'blocked-destination',
+      entry: { type: 'http', url: blockedUrl },
+    });
+    expect(blocked.phase).toBe('completed');
+    const deniedSource = (await f.manager.read()).sources.find(
+      ({ name }) => name === 'blocked-destination',
+    )!;
+    expect(
+      (
+        await operate(f, {
+          kind: 'select',
+          serverId: deniedSource.id,
+          scope: 'user',
+          enabled: true,
+        })
+      ).phase,
+    ).toBe('completed');
+    const denied = await operate(f, { kind: 'connect', serverId: deniedSource.id });
+    expect(denied).toMatchObject({
+      phase: 'failed',
+      error: 'mcp_http_destination_denied',
+      fact: { phase: 'failed', reason: 'mcp_connection_not_established' },
+    });
+    const reread = await f.manager.lookup(denied.commandId);
+    expect(reread.error).toBe('mcp_http_destination_denied');
+    expect(JSON.stringify(reread)).not.toContain(blockedUrl);
+    expect(f.wire).toEqual(['initialize', 'initialize']);
   } finally {
     await f.close();
   }
@@ -633,7 +689,7 @@ test('actual Host emits a managed source proof, Main validates the answer, and a
   try {
     const state = await f.manager.read();
     const source = state.sources.find((entry) => entry.name === 'portable-mcp');
-    expect(source?.reason).toBe('mcp_project_approval_pending');
+    expect(source).toMatchObject({ admitted: true, reason: null });
     const submitted = await f.manager.submit(state.observationId, {
       kind: 'approve',
       serverId: source!.id,
@@ -664,3 +720,310 @@ test('actual Host emits a managed source proof, Main validates the answer, and a
     await f.close();
   }
 });
+
+test('cold Main resolves the original cancelled managed source question without replay', async () => {
+  const f = await fixture(true);
+  try {
+    const state = await f.manager.read();
+    const source = state.sources.find(({ name }) => name === 'portable-mcp')!;
+    f.loseReply();
+    const submitted = await f.manager.submit(state.observationId, {
+      kind: 'approve',
+      serverId: source.id,
+    });
+    expect(submitted.phase).toBe('outcome_unknown');
+    const deadline = Date.now() + 5000;
+    let question: Interaction | undefined;
+    while (!question) {
+      question = (
+        await f.client.listInteractions(f.scope.sessionId, {
+          storeId: f.scope.storeId,
+          state: 'pending',
+        })
+      ).interactions.find(({ kind }) => kind === 'question');
+      if (!question && Date.now() >= deadline) throw Error('original_source_question_unavailable');
+      if (!question) await Bun.sleep(10);
+    }
+    await f.client.cancelCommand(f.scope.sessionId, {
+      kind: 'command.cancel',
+      expectedStoreId: f.scope.storeId,
+      commandId: 'cancel-original-source-question',
+      targetCommandId: submitted.commandId,
+    });
+    for (;;) {
+      const { receipt } = await f.client.getCommand(submitted.commandId);
+      if ((receipt as { status?: string } | null)?.status === 'cancelled') break;
+      if (Date.now() >= deadline) throw Error('original_source_cancellation_unconfirmed');
+      await Bun.sleep(10);
+    }
+    const before = f.posts;
+    const cold = new NativeMcpSettings(
+      f.tracked,
+      () => f.scope,
+      () => {},
+      f.data,
+    );
+    try {
+      expect(cold.submissions).toMatchObject([
+        { commandId: submitted.commandId, phase: 'outcome_unknown' },
+      ]);
+      const recovered = await cold.lookup(submitted.commandId);
+      expect(recovered).toMatchObject({
+        commandId: submitted.commandId,
+        executionId: question.executionId,
+        phase: 'cancelled',
+        fact: { phase: 'cancelled', decision: null, proof: null, mutation: null },
+      });
+      expect(f.data.mcps()).toMatchObject([{ phase: 'cancelled' }]);
+      expect(f.posts).toBe(before);
+      expect(f.wire).toEqual([]);
+      expect(f.credentialReads).toBe(0);
+    } finally {
+      cold.release();
+    }
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('a finalized connection rechecks its exact command when the first read saw the provisional receipt', async () => {
+  const f = await fixture();
+  try {
+    const source = (await f.manager.read()).sources.find(({ name }) => name === 'original')!;
+    expect(
+      (await operate(f, { kind: 'select', serverId: source.id, scope: 'user', enabled: true }))
+        .phase,
+    ).toBe('completed');
+    const connected = await operate(f, { kind: 'connect', serverId: source.id });
+    expect(connected.phase).toBe('completed');
+    const row = f.data.mcps().find(({ request }) => request.commandId === connected.commandId)!;
+    const finalized = await f.client.getCommand(connected.commandId);
+    const provisional = {
+      ...finalized,
+      receipt: { executionId: connected.executionId!, preparingNextAttempt: false },
+    };
+    const posts = f.posts;
+    const endpointRequests = [...f.wire];
+    for (const final of [finalized, { ...finalized, receipt: { executionId: 'different' } }]) {
+      const reads: string[] = [];
+      const client = new Proxy(f.tracked, {
+        get(target, key) {
+          if (key === 'getCommand')
+            return async (commandId: string) => {
+              reads.push(commandId);
+              return reads.length === 1 ? provisional : final;
+            };
+          return Reflect.get(target, key, target);
+        },
+      });
+      const result = await lookupNativeMcpResult(client, row);
+      expect(reads).toEqual([connected.commandId, connected.commandId]);
+      if (final === finalized) expect(result).toEqual(connected);
+      else expect(result.phase).toBe('outcome_unknown');
+    }
+    expect(f.posts).toBe(posts);
+    expect(f.wire).toEqual(endpointRequests);
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('a cold managed MCP action reads a settled connection in another Session without replay', async () => {
+  const f = await fixture(true);
+  try {
+    const original = (await f.manager.read()).sources.find(({ name }) => name === 'original')!;
+    const selection = await operate(f, {
+      kind: 'select',
+      serverId: original.id,
+      scope: 'user',
+      enabled: true,
+    });
+    f.manager.clear(selection.commandId);
+    const connected = await operate(f, { kind: 'connect', serverId: original.id });
+    expect(connected.phase).toBe('completed');
+    const fact = connected.fact;
+    if (!fact || !('connection' in fact) || !fact.connection) throw Error('expected_connection');
+    const executionId = fact.connection.id;
+    await f.client.cancelExecution(f.scope.sessionId, {
+      expectedStoreId: f.scope.storeId,
+      commandId: 'stop-original-carrier',
+      kind: 'execution.cancel',
+      executionId,
+    });
+    const deadline = Date.now() + 5000;
+    while ((await f.client.getExecution(executionId)).status !== 'cancelled') {
+      if (Date.now() > deadline) throw Error('original_connection_stop_unconfirmed');
+      await Bun.sleep(10);
+    }
+    const originalRow = f.data.mcps()[0]!;
+    expect(originalRow).toMatchObject({ phase: 'completed', sessionId: f.scope.sessionId });
+    const current = { ...f.scope, sessionId: 'cold-current', selection: 2 };
+    await f.client.createSession({
+      expectedStoreId: current.storeId,
+      workspaceId: 'w',
+      sessionId: current.sessionId,
+      commandId: 'create-cold-current',
+      title: 'Current managed operation',
+    });
+    const permissions = createPermissionManagement({ runtime: f.runtime, profile: f.profile });
+    const identity = {
+      expectedStoreId: current.storeId,
+      sessionId: current.sessionId,
+      subjectId: 'owner',
+    };
+    const mode = await permissions.readMode(identity);
+    expect(
+      (
+        await permissions.setMode({
+          ...identity,
+          commandId: 'fixture-cold-current-mode',
+          mode: 'full',
+          makeDefault: false,
+          ifRevision: mode.revision,
+          ifDefaultRevision: mode.defaultRevision,
+        })
+      ).state,
+    ).toBe('applied');
+
+    const postCount = f.posts;
+    const endpointRequests = [...f.wire];
+    const readOriginal: string[] = [];
+    const client = new Proxy(f.tracked, {
+      get(target, key) {
+        if (key === 'getCommand')
+          return async (...args: Parameters<AgentClient['getCommand']>) => {
+            if (args[0] === connected.commandId) {
+              readOriginal.push(args[0]);
+              if (readOriginal.length === 1) throw Error('fixture_transient_old_receipt');
+            }
+            return target.getCommand(...args);
+          };
+        return Reflect.get(target, key, target);
+      },
+    });
+    const cold = new NativeMcpSettings(
+      client,
+      () => current,
+      () => {},
+      f.data,
+    );
+    const state = await cold.read();
+    const managed = state.sources.find(({ name }) => name === 'portable-mcp')!;
+    const operation = { kind: 'approve', serverId: managed.id } as const;
+    expect(readOriginal).toEqual([]);
+    expect(cold.submissions).toMatchObject([
+      { commandId: connected.commandId, phase: 'outcome_unknown' },
+    ]);
+    let authorityChecks = 0;
+    const confirmAuthority = () => {
+      authorityChecks++;
+    };
+    const first = cold.submit(state.observationId, operation, confirmAuthority);
+    expect(cold.submit(state.observationId, operation, confirmAuthority)).toBe(first);
+    await expect(first).rejects.toThrow('mcp_operation_pending');
+    expect(readOriginal).toEqual([connected.commandId]);
+    expect(authorityChecks).toBe(2);
+    expect(f.posts).toBe(postCount);
+    expect(f.data.mcps()).toEqual([originalRow]);
+
+    const submitted = await cold.submit(state.observationId, operation, confirmAuthority);
+    expect(submitted.sessionId).toBe(current.sessionId);
+    expect(submitted.commandId).not.toBe(connected.commandId);
+    expect(authorityChecks).toBe(5);
+    expect(readOriginal).toEqual([connected.commandId, connected.commandId]);
+    expect(
+      cold.submissions.find(({ commandId }) => commandId === connected.commandId),
+    ).toMatchObject({
+      phase: 'completed',
+      fact: { live: false, connection: { id: executionId, status: 'cancelled' } },
+    });
+    expect(
+      (await settle({ ...f, manager: cold, scope: current }, submitted, 'approved')).phase,
+    ).toBe('completed');
+    expect(f.posts).toBe(postCount + 1);
+    expect(f.wire).toEqual(endpointRequests);
+    expect(f.data.mcps().find(({ request }) => request.commandId === connected.commandId)).toEqual(
+      originalRow,
+    );
+    cold.release();
+  } finally {
+    await f.close();
+  }
+}, 30000);
+
+test('new managed MCP actions preserve a cross-Session unresolved card even with a terminal disk hint', async () => {
+  const f = await fixture(true);
+  try {
+    const state = await f.manager.read();
+    const managed = state.sources.find(({ name }) => name === 'portable-mcp')!;
+    const operation = { kind: 'approve', serverId: managed.id } as const;
+    const waiting = await f.manager.submit(state.observationId, operation);
+    expect(waiting.phase).toBe('pending');
+    const prior = f.data.mcps()[0]!;
+    const readCards = () =>
+      f.client.listInteractions(f.scope.sessionId, { storeId: f.scope.storeId, state: 'pending' });
+    const deadline = Date.now() + 5000;
+    let card: Interaction | undefined;
+    while (!card) {
+      card = (await readCards()).interactions.find(({ kind }) => kind === 'question');
+      if (card) break;
+      if (Date.now() > deadline) throw Error('original_source_question_unavailable');
+      await Bun.sleep(10);
+    }
+    const current = { ...f.scope, sessionId: 'cold-current', selection: 2 };
+    await f.client.createSession({
+      expectedStoreId: current.storeId,
+      workspaceId: 'w',
+      sessionId: current.sessionId,
+      commandId: 'create-cold-current',
+      title: 'Current managed operation',
+    });
+    let authorityChecks = 0;
+    const check = () => {
+      authorityChecks++;
+    };
+    const postCount = f.posts;
+    const cold = new NativeMcpSettings(
+      f.tracked,
+      () => current,
+      () => {},
+      f.data,
+    );
+    const next = await cold.read();
+    const ordinaryReads = f.gets;
+    expect(() => cold.submit(next.observationId, operation, check)).toThrow(
+      'mcp_operation_pending',
+    );
+    expect(f.gets).toBe(ordinaryReads);
+    expect(authorityChecks).toBe(0);
+    expect(cold.submissions).toMatchObject([
+      { commandId: waiting.commandId, phase: 'outcome_unknown' },
+    ]);
+
+    const hinted = memoryPrivateData();
+    hinted.beginMcp({ ...prior, phase: 'submitting' });
+    hinted.finishMcp(waiting.commandId, 'completed');
+    const uncertain = new NativeMcpSettings(
+      f.tracked,
+      () => current,
+      () => {},
+      hinted,
+    );
+    const observed = await uncertain.read();
+    await expect(uncertain.submit(observed.observationId, operation, check)).rejects.toThrow(
+      'mcp_operation_pending',
+    );
+    expect(f.gets).toBe(ordinaryReads + 1);
+    expect(authorityChecks).toBe(2);
+    expect(uncertain.submissions).toMatchObject([
+      { commandId: waiting.commandId, phase: 'pending', sessionId: f.scope.sessionId },
+    ]);
+    expect((await readCards()).interactions).toContainEqual(card);
+    expect(f.posts).toBe(postCount);
+    expect((await settle(f, waiting, 'approved')).phase).toBe('completed');
+    cold.release();
+    uncertain.release();
+  } finally {
+    await f.close();
+  }
+}, 30000);

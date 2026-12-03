@@ -35,6 +35,7 @@ type InteractionCardProps = {
   /** The native plan card omits the diagnostic identity disclosure. */
   inlinePlanReview?: boolean;
   planAnswerPaused?: boolean;
+  sourceReviewAnswerPaused?: boolean;
   planDocumentTarget?: HTMLElement | null;
   planDocument?: { content?: string; expanded?: boolean };
   onPlanDocumentChange?: (document: { content?: string; expanded?: boolean }) => void;
@@ -60,6 +61,7 @@ function PlainInteractionCard({
   completeContent,
   inlinePlanReview,
   planAnswerPaused,
+  sourceReviewAnswerPaused,
   planDocumentTarget,
   planDocument,
   onPlanDocumentChange,
@@ -176,7 +178,7 @@ function PlainInteractionCard({
         <McpSourceReview
           key={`${interaction.id}/${interaction.revision}`}
           interaction={interaction}
-          disabled={disabled}
+          disabled={disabled || !!sourceReviewAnswerPaused}
           onAnswer={onAnswer}
         />
       ) : (

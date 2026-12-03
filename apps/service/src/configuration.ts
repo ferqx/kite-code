@@ -125,6 +125,7 @@ import {
   readBusinessRunInputs,
   readPlanningIntent,
 } from './planning-configuration';
+import type { RegistryRuntime } from './registry-python-runtime';
 import { acquireRemoteSkillDocument } from './remote-skill-document';
 import {
   assertCompressionModelPreference,
@@ -134,6 +135,7 @@ import {
 import { resolveSessionExecutionRoot } from './session-execution-root';
 import { assertSessionModelProtocol } from './session-model-protocol';
 import { createDefaultSkillCatalogueSource } from './skill-catalogue';
+import { disabledUserSkillIds } from './skill-source';
 import { createTaskConfiguration, defaultTaskRoles } from './task-configuration';
 import { createUserConfiguration, withoutProjectModels } from './user-configuration';
 import { createUserMcpManagement } from './user-mcp-management';
@@ -399,6 +401,7 @@ export function createDefaultProcessConfiguration(options: {
   localCodex?: ReturnType<typeof createCodexLocalSource> | false;
   /** Verified host runtime closure deny paths; never supplied by JSONC, Model or public API. */
   runtimeAssets?: readonly string[];
+  registryRuntime?: RegistryRuntime;
   hostConfiguration?: Json;
   /** Trusted packaged clients select everyday tools; embedded hosts keep explicit selection. */
   ordinaryHostTools?: true;
@@ -752,7 +755,11 @@ export function createDefaultProcessConfiguration(options: {
     ...(task.extension ? [task.extension] : []),
   ];
   const sourceOptions = options.mcpSources;
-  const plugins = createAgentPluginStore(options.profile.profilePath);
+  const plugins = createAgentPluginStore(
+    options.profile.profilePath,
+    undefined,
+    options.registryRuntime,
+  );
   let oauthSerialLocks: NonNullable<RuntimeOptions['workspaceSerialLocks']> | undefined;
   const mcpSources = createMcpSourceConfiguration({
     ...(options.observerSubjectId === undefined
@@ -765,7 +772,15 @@ export function createDefaultProcessConfiguration(options: {
     },
     credentialVault: vault,
     pluginMcpSources: (workspaceId) => plugins.mcpSources(workspaceId),
+    registryPluginCredential: plugins.registryCredential,
+    registryPackageConfiguration: plugins.registryPackageConfiguration,
+    writeRegistryPackageConfiguration: plugins.writeRegistryPackageConfiguration,
+    publishRegistryPackageEnvironment: plugins.publishRegistryPackageEnvironment,
+    registryPackageEnvironment: plugins.registryPackageEnvironment,
+    registryRuntime: options.registryRuntime,
+    registryPluginPythonRevision: plugins.registryPythonRevision,
     preparePluginStdio: plugins.prepareStdio,
+    isRegistryStdioSource: plugins.isRegistryStdioSource,
     pluginConnectionChecks: plugins,
     ...(sourceOptions?.variables ? { variables: sourceOptions.variables.bind(sourceOptions) } : {}),
     ...(sourceOptions?.http ? { http: sourceOptions.http } : {}),
@@ -1126,6 +1141,7 @@ export function createDefaultProcessConfiguration(options: {
           }
         });
       const user = (await readHostState(() => userConfiguration.read(), signal)).value;
+      const disabledSkills = restoringOriginal ? undefined : disabledUserSkillIds(user);
       const rootSelection = policyRuntime
         ? await resolveSessionExecutionRoot(policyRuntime, {
             sessionId: session.id,
@@ -1603,7 +1619,7 @@ export function createDefaultProcessConfiguration(options: {
       const inheritedSkillIds = restoringOriginal
         ? inheritedSkills?.resolvedIds
         : inheritedSkills?.resolvedIds.filter(
-            (id) => !isManagedPluginSkillId(id) || managedIds.has(id),
+            (id) => !disabledSkills?.has(id) && (!isManagedPluginSkillId(id) || managedIds.has(id)),
           );
       const installedUserSkills =
         skillSelection?.length === 0
@@ -1631,6 +1647,7 @@ export function createDefaultProcessConfiguration(options: {
           toolIds,
           toolConfigurations: effective.tools,
           skills: effective.skills,
+          disabledSkills,
           installedUserSkills,
           selectedSkills: skillSelection,
           inheritedSkillIds,
@@ -2444,6 +2461,10 @@ export function createDefaultProcessConfiguration(options: {
     ...(options.authorizationCheck ? { authorizationCheck: options.authorizationCheck } : {}),
     resolveRunConfiguration,
     resolveRecoveryRunConfiguration,
+    registryMcpCredential: mcpSources.manageRegistryMcpCredential,
+    registryPackageConfiguration: mcpSources.manageRegistryPackageConfiguration,
+    registryPython: options.registryRuntime ? mcpSources.manageRegistryPython : undefined,
+    reserveManagedMcpPublication: mcp.reserveManagedPublication,
     userMcpManagement: (runtime) =>
       runtime
         ? createUserMcpManagement({

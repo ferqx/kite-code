@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import * as React from 'react';
 import { cn } from '../../lib/utils';
+import { buttonVariants } from './button';
 
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
@@ -49,8 +50,17 @@ const DialogContent = React.forwardRef<
         >
           {children}
           {showCloseButton && (
-            <DialogPrimitive.Close className="absolute right-4 top-4 rounded-[var(--button-radius,8px)] opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none">
-              <HugeiconsIcon icon={Cancel01Icon} />
+            <DialogPrimitive.Close
+              data-slot="button"
+              data-variant="ghost"
+              data-size="icon"
+              className={buttonVariants({
+                variant: 'ghost',
+                size: 'icon',
+                className: 'absolute right-4 top-4 appearance-none',
+              })}
+            >
+              <HugeiconsIcon icon={Cancel01Icon} aria-hidden="true" />
               <span className="sr-only">关闭</span>
             </DialogPrimitive.Close>
           )}

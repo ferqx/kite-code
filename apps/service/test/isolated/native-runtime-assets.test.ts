@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -28,11 +29,16 @@ import {
   verifyNativeRuntimeBundle,
   verifyNativeRuntimeProtection,
 } from '../../src/native-runtime-assets';
+import { packRegistryNpm } from '../../src/registry-runtime-assets';
 import {
   parseTerminalRuntimeProtection,
+  registryToolPaths,
   type TerminalBundleManifest,
   terminalBundleEntries,
+  terminalHostEntrypoints,
 } from '../../src/runtime-assets';
+import { readRegistryRuntimeAssets } from '../../src/runtime-protection';
+import { reviewedSqliteSources, terminalSqliteEngineRoot } from '../../src/sqlite-release-assets';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 function fixture(largeAssets = false) {
@@ -273,6 +279,165 @@ test('Native exact inventory refuses extra/missing/empty directories, same-size 
     }
   }
 });
+test('Registry paths use the original inner inventory and prepare a checked private npm closure only on demand', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-registry-runtime-manifest-')));
+  try {
+    const inner = join(root, 'terminal');
+    mkdirSync(inner);
+    const innerPath = join(inner, 'terminal-manifest.json');
+    const outerPath = join(root, 'native-manifest.json');
+    const proof = (bytes: Uint8Array) => ({
+      kind: 'native.candidate' as const,
+      root,
+      manifestSha256: sha(bytes),
+    });
+    const target = { platform: 'linux', arch: 'x64' };
+    const paths = registryToolPaths(target.platform);
+    const file = (path: string, mode: 384 | 420 | 493 = 420) => {
+      const bytes = Buffer.from(mode === 384 ? '' : path);
+      return { path, size: bytes.length, sha256: sha(bytes), mode };
+    };
+    const entries = terminalBundleEntries(target.platform);
+    const engine = file(`${terminalSqliteEngineRoot}/engine-manifest.json`);
+    const original = {
+      version: 1,
+      apiMajor: 1,
+      target,
+      bunVersion: '1.4.4',
+      sqlite: {
+        driver: 'bun:sqlite',
+        linkage: 'builtin',
+        version: '3.51.3',
+        sourceId: reviewedSqliteSources['3.51.3'],
+        manifestSha256: engine.sha256,
+      },
+      productVersion: '0.1.0',
+      source: { commit: 'a'.repeat(40), dirty: false },
+      entries,
+      files: [
+        ...[...Object.values(entries), ...terminalHostEntrypoints].map((path) =>
+          file(path, path === entries.runtime ? 493 : 420),
+        ),
+        engine,
+        file(`${terminalSqliteEngineRoot}/engine-selection.json`),
+      ],
+      links: [],
+    };
+    const publish = (manifest: object) => {
+      const bytes = Buffer.from(JSON.stringify(manifest));
+      writeFileSync(innerPath, bytes);
+      const nativeEntries = nativeBundleEntries(target.platform);
+      const outer = Buffer.from(
+        JSON.stringify({
+          version: 1,
+          apiMajor: 1,
+          target,
+          electronVersion: '44.3.0',
+          sqlite: fixtureNativeSqlite,
+          terminalRoot: 'terminal',
+          terminalManifestSha256: sha(bytes),
+          entries: nativeEntries,
+          files: [
+            ...Object.values(nativeEntries).map((path) =>
+              file(path, path === nativeEntries.electron ? 493 : 420),
+            ),
+            file('electron/version'),
+            file('.use-terminal.lock', 384),
+          ],
+          links: [],
+          directories: [],
+        }),
+      );
+      writeFileSync(outerPath, outer);
+      return proof(outer);
+    };
+    const profile = join(root, 'profile');
+    privateDirectory(profile);
+    expect(readRegistryRuntimeAssets(publish(original), profile)).toBeUndefined();
+    const versions = { nodeVersion: '24.23.0', npmVersion: '11.21.3', uvVersion: '0.13.12' };
+    const archive = packRegistryNpm(
+      new Map([
+        ['bin/npx-cli.js', Buffer.from('owned npx-cli')],
+        ['lib/cli.js', Buffer.from('owned npm cli')],
+        [
+          'package.json',
+          Buffer.from(JSON.stringify({ name: 'npm', version: versions.npmVersion })),
+        ],
+      ]),
+    );
+    const updated = {
+      ...original,
+      files: [
+        ...original.files,
+        ...Object.values(paths).map((path) => {
+          const bytes =
+            path === paths.receipt
+              ? Buffer.from(JSON.stringify(versions))
+              : path === paths.npmArchive
+                ? archive
+                : Buffer.from(path);
+          mkdirSync(dirname(join(inner, path)), { recursive: true });
+          writeFileSync(join(inner, path), bytes);
+          return {
+            path,
+            size: bytes.length,
+            sha256: sha(bytes),
+            mode: [paths.node, paths.uv, paths.uvx].includes(path) ? 493 : 420,
+          };
+        }),
+      ],
+    };
+    const selected = publish(updated);
+    const verified = readRegistryRuntimeAssets(selected, profile)!;
+    expect(verified?.node).toMatchObject({
+      executable: join(inner, paths.node),
+      npxCli: join(profile, 'registry-runtimes', `npm-${sha(archive)}`, 'bin/npx-cli.js'),
+      version: '24.23.0',
+      npmVersion: '11.21.3',
+    });
+    expect(verified?.uv).toMatchObject({
+      executable: join(inner, paths.uv),
+      uvx: join(inner, paths.uvx),
+      version: '0.13.12',
+    });
+    expect(verified?.node.identity).toMatch(/^[a-f0-9]{64}$/u);
+    expect(verified?.uv.identity).not.toBe(verified?.node.identity);
+    expect(existsSync(join(profile, 'registry-runtimes'))).toBe(false);
+    await expect(verified.node.prepare!(AbortSignal.abort())).rejects.toThrow();
+    expect(existsSync(join(profile, 'registry-runtimes'))).toBe(false);
+    try {
+      await verified.node.prepare!(new AbortController().signal);
+      expect(readFileSync(verified.node.npxCli, 'utf8')).toBe('owned npx-cli');
+    } finally {
+      verified.node.release?.();
+    }
+    writeFileSync(verified.node.npxCli, 'tampered npx!');
+    const reopened = readRegistryRuntimeAssets(selected, profile)!;
+    try {
+      await expect(reopened.node.prepare!(new AbortController().signal)).rejects.toThrow(
+        'registry_runtime_asset_changed',
+      );
+    } finally {
+      reopened.node.release?.();
+    }
+    const incomplete = publish({
+      ...updated,
+      files: updated.files.filter(({ path }) => path !== paths.npmArchive),
+    });
+    expect(() => readRegistryRuntimeAssets(incomplete, profile)).toThrow(
+      'registry_runtime_asset_changed',
+    );
+    publish(updated);
+    const changed = JSON.stringify({ ...updated, productVersion: '0.1.1' });
+    writeFileSync(innerPath, changed);
+    expect(() => readRegistryRuntimeAssets(selected, profile)).toThrow(
+      'registry_runtime_manifest_changed',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('Native and existing terminal protection remain separately closed; manifests reject path/role/version/lock aliases', () => {
   const f = fixture();
   try {

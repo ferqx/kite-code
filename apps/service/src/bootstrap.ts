@@ -1,5 +1,6 @@
 import type { AgentRuntime, RuntimeOptions } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
+import type { createMcpLifecycle } from '@kite-ai/agent/mcp';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import { z } from 'zod';
 import type { ConfigurationManagementPort } from './configuration-management';
@@ -7,6 +8,9 @@ import type { HostStatusSource } from './host-status';
 import { schemas } from './http/schema';
 import type { ServiceOptions } from './index';
 import type { PermissionManagementPort } from './permission-management';
+import type { RegistryMcpCredentialPort } from './registry-mcp-credentials';
+import type { RegistryPackageConfigurationPort } from './registry-mcp-package-config';
+import type { RegistryPythonPort } from './registry-python-runtime';
 import { parseRuntimeProtection } from './runtime-protection';
 import type { SkillCatalogueSource } from './skill-catalogue';
 import type { UserMcpManagementPort } from './user-mcp-management';
@@ -57,6 +61,10 @@ export interface ProcessHostConfiguration {
   readyPluginMcp?: ServiceOptions['readyPluginMcp'];
   skillCatalogue?: SkillCatalogueSource;
   userMcpManagement?: (runtime?: AgentRuntime) => UserMcpManagementPort | undefined;
+  registryMcpCredential?: RegistryMcpCredentialPort;
+  registryPackageConfiguration?: RegistryPackageConfigurationPort;
+  registryPython?: RegistryPythonPort;
+  reserveManagedMcpPublication?: ReturnType<typeof createMcpLifecycle>['reserveManagedPublication'];
   configurationManagement?: (runtime?: AgentRuntime) => ConfigurationManagementPort;
   webSearchTest?: (runtime: AgentRuntime) => ServiceOptions['webSearchTest'];
   permissionManagement?: (runtime?: AgentRuntime) => PermissionManagementPort;

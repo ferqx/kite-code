@@ -9,6 +9,7 @@ const result = await Bun.build({
     resolve(import.meta.dir, 'schema-worker.ts'),
     resolve(import.meta.dir, 'stdio-guardian.ts'),
     resolve(import.meta.dir, 'windows-stdio-guardian.ts'),
+    resolve(import.meta.dir, 'registry-local-launcher.ts'),
   ],
   outdir: destination,
   target: 'node',

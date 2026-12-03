@@ -172,6 +172,14 @@ Worker 的首次和积压 pump 使用 `setImmediate`，每个宏任务至多执�
 
 进入过事务回调、先前事务已经提交、COMMIT 失败、结果未知及非竞争错误都不取得重排资格，原请求不由父 Store 再次发送。准备语句清理失败返回真实失败 ACK，不能丢失出队请求、重试业务或发送成功。`DbTiming.totalMs` 包含整个等待，`sqlDurationMs` 仅覆盖最终尝试。真实 [Store 竞争](../../test/isolated/storage/store.test.ts)、[Run 结果保存](../../test/isolated/storage/writer-wait-runtime.test.ts)与[队列回归](../../test/isolated/storage/queue.test.ts)核超过旧 1 秒窗口后原意图准确受理、等待中读取、Tool 效果一次和 close barrier。新的取舍见[正常 Loop 决定](../../../../.agents/notes/implemented/bug-fix/2026-10-17-normal-loop-checkpoints.md)；[原生短等待决定](../../../../.agents/notes/implemented/bug-fix/2026-10-07-bounded-sqlite-writer-lock-wait.md)继续解释启动等待与不重放已开始事务的理由。该切片没有执行数天或数周的连续负载，也不证明 crash/提交未知的全部恢复资格。
 
+## Marketplace 发布与任务接纳
+
+可信配对宿主在[现有 Store 发布门禁](../sqlite.ts)中核实 Profile 和 Store，取得 SQLite 的写事务，再核对该 Profile 各工作区的活动 Run、已接纳或待核对的 Command 及未收束的 Execution。已取得准确调和证明的 Job 沿原规则判定。只有没有这些工作时才执行短小的同步版本切换。另一个进程的新命令接纳和工作派发必须等待同一写锁。门禁只读 Store 事实，不修改业务行或格式。已有写者占用时立即返回忙碌，由用户稍后重新确认。关闭未经确认时保留 Profile 归属，已进入发布后出现此类收尾故障时按未知结果核对。真实 Store 回归核对另一个 SQLite 写连接在发布期间无法取得写锁，以及其他工作区已接纳命令和活动 Run 都保留原注册。[并发回归](../../test/isolated/storage/store-publication.test.ts)
+
+移除 Marketplace 注册同样使用空闲门禁。若需要停止目标空闲连接，第一次门禁核实可处理的工作状态，锁外确认原 Job 停止，第二次持锁检查新接纳的工作后才更改注册。其他本进程空闲连接须凭同一规则核实其原持久 Job。插件和包内组件的启停只改安装选择，锁内仍核原 Store 与准确安装，活动工作可同时继续。停用时先写入开关，再在锁外确认目标连接的停止结果。[Service 装配](../../../../apps/service/README.md#agent-plugins-受管来源)
+
+取得同一写锁后，可信宿主可同步提供已保留的所选插件空闲 MCP 连接证明。SQLite 复核准确 Store、会话和 owner 代次、已派发且正在运行的独立连接 Job、原已应用 Command 的回执，以及服务器和配置摘要。任何证明不符或原连接进入取消即拒绝发布。其他活动工作仍照常核对。同步发布结束后才由 [MCP 生命周期](../mcp/README.md)停止旧连接并确认其持久结果。[连接证明回归](../../test/isolated/storage/store-publication.test.ts)
+
 ## 事务收尾未确认
 
 `SqliteOperations.tx`和手工只读快照共用`rollback(error)`，回滚失败保业务错误、rollback错误及cause，不静默吞掉。Worker在响应前核真实`inTransaction`；请求虽返回值但事务未结束也不能ACK成功。污染连接拒绝后继普通读写、owner释放写入与事务复用，不把未提交数据作为正常视图，不通过重发业务恢复。私有Worker错误交接保code/message/cause/errors，最多64节点/16层并防循环。

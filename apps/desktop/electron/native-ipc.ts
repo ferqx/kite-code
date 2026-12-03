@@ -226,6 +226,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'settings.skills.document.close': ['readId'],
   'settings.skills.next': ['readId'],
   'settings.skills.close': ['readId'],
+  'settings.skills.setEnabled': ['expectedStoreId', 'skillId', 'revision', 'enabled'],
   'settings.skills.search': ['query'],
   'settings.skills.install': ['selection'],
   'settings.skills.uninstall': ['selection'],
@@ -444,6 +445,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('native_request_too_large');
   const input = record(value),
     method = input.method;
+  const skillCatalogueRevision =
+    method === 'settings.skills.document' || method === 'settings.skills.setEnabled';
   if (
     method === 'session.markRead' &&
     (typeof input.runId !== 'string' ||
@@ -656,6 +659,15 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     throw Error('invalid_skill_marketplace_selection');
   const resourceId = (value: unknown) =>
     typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+  if (
+    method === 'settings.skills.setEnabled' &&
+    (typeof input.skillId !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(input.skillId) ||
+      typeof input.revision !== 'string' ||
+      !/^[a-f0-9]{64}$/u.test(input.revision) ||
+      typeof input.enabled !== 'boolean')
+  )
+    throw Error('invalid_native_request');
   if (
     input.attachmentRevision !== undefined &&
     (!['submit', 'conversation.send'].includes(method) ||
@@ -1185,7 +1197,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     if (
       method !== 'interaction.answer' &&
       method !== 'grants.read' &&
-      !(method === 'settings.skills.document' && key === 'revision') &&
+      !(skillCatalogueRevision && key === 'revision') &&
       fields[method as NativeRequest['method']].includes(key) &&
       (!Number.isSafeInteger(input[key]) || Number(input[key]) < 0)
     )

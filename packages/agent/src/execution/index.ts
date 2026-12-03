@@ -56,7 +56,11 @@ import {
   type RunRecord,
   type ToolCall,
 } from '../storage/types';
-import type { PreparedToolExecution, TrustedToolBehavior } from '../tool-behavior';
+import {
+  type PreparedToolExecution,
+  type TrustedToolBehavior,
+  toolInputValidator,
+} from '../tool-behavior';
 import { toolImages } from '../tool-images';
 import { runInternalModelCall } from './authorization-check';
 import { AuthorizationCheckUnavailableError } from './authorization-check-feedback';
@@ -1998,6 +2002,7 @@ export class UnifiedExecution {
         dispatched: false,
       };
     }
+    const validateInput = definition && toolInputValidator(definition);
     if (call.model?.error)
       return {
         result: await this.recordRejectedTool(
@@ -2009,7 +2014,7 @@ export class UnifiedExecution {
           input,
           call.model.error,
           definition?.version,
-          call.model.error === 'invalid_tool_arguments' && definition
+          call.model.error === 'invalid_tool_arguments' && definition && !validateInput
             ? modelToolArgumentError(definition, call)
             : undefined,
         ),
@@ -2028,7 +2033,13 @@ export class UnifiedExecution {
         ),
         dispatched: false,
       };
-    if (!this.validator.compile(definition.inputSchema)(input))
+    const validation = validateInput
+      ? await validateInput(input, scope.signal)
+      : this.validator.compile(definition.inputSchema)(input)
+        ? 'valid'
+        : 'invalid';
+    if (validateInput) scope.signal.throwIfAborted();
+    if (validation !== 'valid')
       return {
         result: await this.recordRejectedTool(
           scope,
@@ -2037,9 +2048,11 @@ export class UnifiedExecution {
           stepId,
           source,
           input,
-          'invalid_tool_arguments',
+          validation === 'invalid' ? 'invalid_tool_arguments' : 'tool_input_validation_unavailable',
           definition.version,
-          modelToolArgumentError(definition, call),
+          validation === 'invalid' && !validateInput
+            ? modelToolArgumentError(definition, call)
+            : undefined,
         ),
         dispatched: false,
       };

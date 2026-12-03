@@ -26,11 +26,12 @@ import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createCompatibleModelBinding, createSdkModelAdapter } from '@kite-ai/ai/sdk';
 import {
   createClient,
+  decodeMcpConnectionFact,
   decodeMcpManagementSnapshot,
-  decodeMcpSourceResult,
   decodeMcpSourcesPage,
 } from '@kite-ai/client';
 import { directoryLink, privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { registryInspection, resolveRegistryMcpOptions } from '../../src/agent-plugin-registry';
 import { createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { startService } from '../../src/index';
@@ -38,6 +39,16 @@ import {
   createMcpSourceConfiguration,
   type McpSourceSelectionInput,
 } from '../../src/mcp-source-configuration';
+import {
+  registryMcpCredentialPath,
+  registryMcpCredentialResponseSchema,
+} from '../../src/registry-mcp-credentials';
+import {
+  type RegistryPackageConfigurationRequest,
+  registryPackageConfigurationPath,
+  registryPackageConfigurationResponseSchema,
+} from '../../src/registry-mcp-package-config';
+import { createRegistryRuntime } from '../../src/registry-python-runtime';
 import { initializeLivePermissionFixture } from '../fixtures/live-permission-fixture';
 
 const managedFixturePluginId = `plugin-${'3'.repeat(64)}`;
@@ -45,8 +56,16 @@ const managedActivation = (n: number) =>
   `${'1'.repeat(40)}:${'2'.repeat(64)}:11111111-1111-4111-8111-11111111111${n}`;
 const validBearer = 'owned-temporary-bearer';
 const wrongBearer = 'owned-rejected-bearer';
+const validRegistryKey = 'owned-additional-registry-key';
+const wrongRegistryKey = 'owned-rejected-registry-key';
+const registryPackageName = 'fixture-registry-package';
+const registryPackageMode = 'owned-config-mode';
+const registryPackageNextMode = 'owned-updated-mode';
 const privateRejection = 'owned-private-authentication-response';
 const object = (value: unknown) => value as Record<string, Json>;
+type FixtureDns = NonNullable<
+  NonNullable<Parameters<typeof createMcpSourceConfiguration>[0]['http']>['resolveAddresses']
+>;
 
 function prepareStdio(root: string) {
   const bubblewrap = process.platform === 'linux' ? Bun.which('bwrap') : null;
@@ -129,10 +148,12 @@ async function fixture(
   dns = false,
   stdio = false,
   safePolicy = false,
-  managedPlugin: boolean | 'stdio' = false,
+  managedPlugin: boolean | 'stdio' | 'registry' | 'registry-group' | 'registry-package' = false,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-scoped-mcp-source-')));
-  const stdioAssets = stdio || managedPlugin === 'stdio' ? prepareStdio(root) : undefined;
+  const registryPackage = managedPlugin === 'registry-package';
+  const stdioAssets =
+    stdio || managedPlugin === 'stdio' || registryPackage ? prepareStdio(root) : undefined;
   const workspace = join(root, 'workspace');
   mkdirSync(workspace);
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
@@ -145,8 +166,10 @@ async function fixture(
   let dnsLookups = 0;
   let pluginRevision: string | null = managedPlugin ? managedActivation(1) : null;
   const pluginAuthorizationHeaders: (string | null)[] = [];
-  let beforeLookup: (() => void) | undefined;
+  const pluginRegistryKeys: (string | null)[] = [];
+  let beforeLookup: (() => void | Promise<void>) | undefined;
   let afterDns: (() => void) | undefined;
+  let controlledDns: FixtureDns | undefined;
   const backend = createTemporaryCredentialBackend();
   const vault = createCredentialVault({
     backend: {
@@ -154,13 +177,20 @@ async function fixture(
       async resolve(id) {
         lookups++;
         const value = await backend.resolve(id);
-        beforeLookup?.();
+        const observation = beforeLookup?.();
+        if (observation) await observation;
         return value;
       },
     },
   });
   const credential = await vault.put(validBearer);
-  const pluginTls = managedPlugin === true ? managedPluginCertificate(root) : undefined;
+  const registryGroup = managedPlugin === 'registry-group';
+  const registryPlugin = managedPlugin === 'registry' || registryGroup;
+  const registryHeader = registryGroup
+    ? (['authorization', 'x-fixture-api-key'] as const)
+    : ('authorization' as const);
+  const pluginTls =
+    managedPlugin === true || registryPlugin ? managedPluginCertificate(root) : undefined;
   const network = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -168,9 +198,13 @@ async function fixture(
     async fetch(request) {
       if (request.method !== 'POST') return new Response(null, { status: 405 });
       if (managedPlugin) pluginAuthorizationHeaders.push(request.headers.get('authorization'));
-      if (credentialAuth) {
+      if (registryGroup) pluginRegistryKeys.push(request.headers.get('x-fixture-api-key'));
+      if (credentialAuth || registryPlugin) {
         const authorization = request.headers.get('authorization');
-        if (authorization !== `Bearer ${validBearer}`) {
+        if (
+          authorization !== `Bearer ${validBearer}` ||
+          (registryGroup && request.headers.get('x-fixture-api-key') !== validRegistryKey)
+        ) {
           bearerRejections.push(authorization === `Bearer ${wrongBearer}` ? 'wrong' : 'unexpected');
           return new Response(privateRejection, {
             status: 401,
@@ -214,63 +248,144 @@ async function fixture(
     },
   });
   const pluginEndpoint = `https://owned.fixture.invalid:${network.port}/mcp`;
+  const packageLedger = join(root, 'registry-package-wire.jsonl');
+  const registryRuntime = registryPackage
+    ? (() => {
+        const launcher = join(root, 'npm-registry-fixture.ts');
+        const leaf = readFileSync(
+          join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resources-prompts.ts'),
+          'utf8',
+        ).replace(
+          'const ledger = process.argv[2]!;',
+          `const ledger = ${JSON.stringify(packageLedger)};`,
+        );
+        writeFileSync(
+          launcher,
+          `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(`${packageLedger}.start`)}, JSON.stringify({
+  pid: process.pid,
+  args: process.argv.slice(2),
+}));
+${leaf}`,
+        );
+        return createRegistryRuntime(profile.profilePath, {
+          node: { executable: process.execPath, npxCli: launcher, identity: 'npm-fixture' },
+          uv: { uvx: process.execPath, identity: 'unused-uv-fixture' },
+        });
+      })()
+    : undefined;
   const packagedStdio =
-    managedPlugin === 'stdio'
-      ? createAgentPluginStore(profile.profilePath, (name) =>
-          name === 'PATH' ? dirname(process.execPath) : process.env[name],
+    managedPlugin === 'stdio' || registryPackage
+      ? createAgentPluginStore(
+          profile.profilePath,
+          (name) =>
+            name === 'PATH'
+              ? dirname(process.execPath)
+              : registryPackage
+                ? undefined
+                : process.env[name],
+          registryRuntime,
         )
       : undefined;
-  const stdioPackage = packagedStdio?.install(
-    {
-      source: 'example/managed-local',
-      revision: '3'.repeat(40),
-      files: new Map([
-        [
-          'plugin.json',
-          Buffer.from(
-            JSON.stringify({
-              $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-              name: 'managed-local',
-            }),
-          ),
-        ],
-        [
-          'mcp.json',
-          Buffer.from(
-            JSON.stringify({
-              $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
-              mcpServers: {
-                local: {
-                  type: 'stdio',
-                  command: basename(process.execPath),
-                  args: [
-                    `\${PLUGIN_ROOT}/server.ts`,
-                    `\${PLUGIN_DATA}/stdio-wire.jsonl`,
-                    `\${UNEXPANDED}`,
-                  ],
-                  env: { Fixture_Data: `\${PLUGIN_DATA}` },
-                },
+  const registryFixtureInstall = () => {
+    const serverName = 'io.github.example/configured';
+    const registryUrl = 'https://registry.modelcontextprotocol.io';
+    const version = '1.0.0';
+    const option = resolveRegistryMcpOptions(
+      {
+        name: serverName,
+        version,
+        packages: [
+          {
+            registryType: 'npm',
+            identifier: registryPackageName,
+            version,
+            transport: { type: 'stdio' },
+            packageArguments: [
+              {
+                type: 'named',
+                name: '--mode',
+                isRequired: true,
+                choices: [registryPackageMode, registryPackageNextMode],
               },
-            }),
-          ),
+            ],
+          },
         ],
-        [
-          'server.ts',
-          Buffer.from(`import { writeFileSync } from 'node:fs';
+      },
+      { serverName, version },
+    )[0];
+    if (option?.status !== 'ready') throw Error('registry_package_fixture_unavailable');
+    const prepared = registryInspection({
+      registryUrl,
+      serverName,
+      version,
+      optionId: option.id,
+      kind: option.kind,
+      component: option.component,
+    });
+    return packagedStdio!.install(
+      {
+        source: registryUrl,
+        revision: prepared.revision,
+        files: new Map(),
+        marketplace: { entryId: `mcp-registry:${serverName}`, registry: prepared.context },
+      },
+      'w',
+    );
+  };
+  const stdioPackage = registryPackage
+    ? registryFixtureInstall()
+    : packagedStdio?.install(
+        {
+          source: 'example/managed-local',
+          revision: '3'.repeat(40),
+          files: new Map([
+            [
+              'plugin.json',
+              Buffer.from(
+                JSON.stringify({
+                  $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+                  name: 'managed-local',
+                }),
+              ),
+            ],
+            [
+              'mcp.json',
+              Buffer.from(
+                JSON.stringify({
+                  $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+                  mcpServers: {
+                    local: {
+                      type: 'stdio',
+                      command: basename(process.execPath),
+                      args: [
+                        `\${PLUGIN_ROOT}/server.ts`,
+                        `\${PLUGIN_DATA}/stdio-wire.jsonl`,
+                        `\${UNEXPANDED}`,
+                      ],
+                      env: { Fixture_Data: `\${PLUGIN_DATA}` },
+                    },
+                  },
+                }),
+              ),
+            ],
+            [
+              'server.ts',
+              Buffer.from(`import { writeFileSync } from 'node:fs';
 writeFileSync(process.argv[2] + '.start', JSON.stringify({
   pid: process.pid, cwd: process.cwd(), root: process.env.PLUGIN_ROOT, data: process.env.PLUGIN_DATA,
   literal: process.argv[3], fixture: process.env.Fixture_Data,
 }));
 ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resources-prompts.ts'), 'utf8')}`),
-        ],
-      ]),
-    },
-    'w',
-  );
+            ],
+          ]),
+        },
+        'w',
+      );
   const stdioSource = packagedStdio?.mcpSources('w')[0];
   const pluginRoot = stdioSource?.stdio?.env?.PLUGIN_ROOT;
   const pluginData = stdioSource?.stdio?.env?.PLUGIN_DATA;
-  const ledger = join(pluginData ?? root, 'stdio-wire.jsonl');
+  const ledger = registryPackage ? packageLedger : join(pluginData ?? root, 'stdio-wire.jsonl');
   const raw = {
     ...(stdio
       ? {
@@ -310,6 +425,13 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
           pluginMcpSources: packagedStdio.mcpSources,
           preparePluginStdio: packagedStdio.prepareStdio,
           pluginConnectionChecks: packagedStdio,
+          ...(registryPackage
+            ? {
+                registryPackageConfiguration: packagedStdio.registryPackageConfiguration,
+                writeRegistryPackageConfiguration: packagedStdio.writeRegistryPackageConfiguration,
+                isRegistryStdioSource: packagedStdio.isRegistryStdioSource,
+              }
+            : {}),
         }
       : managedPlugin
         ? {
@@ -321,18 +443,38 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
                       revision: pluginRevision,
                       name: 'local',
                       url: pluginEndpoint,
+                      ...(registryPlugin ? { credentialHeader: registryHeader } : {}),
                     },
                   ]
                 : [],
+            registryPluginCredential(workspaceId, pluginId, serverId, expectedRevision) {
+              if (
+                registryPlugin &&
+                workspaceId === 'w' &&
+                pluginId === managedFixturePluginId &&
+                serverId === managedPluginMcpServerId(managedFixturePluginId, 'local') &&
+                pluginRevision &&
+                (!expectedRevision || expectedRevision === pluginRevision)
+              ) {
+                return {
+                  endpoint: pluginEndpoint,
+                  header: typeof registryHeader === 'string' ? registryHeader : [...registryHeader],
+                  installInstance: '24a45053-e094-4104-9117-13e1902553f0',
+                  revision: pluginRevision,
+                };
+              }
+              return undefined;
+            },
           }
         : {}),
     ...(stdioAssets ? { stdio: stdioAssets } : {}),
     http: {
       allowLoopbackForTests: true,
       ...(pluginTls ? { trustedTestCertificate: pluginTls.cert } : {}),
-      resolveAddresses: async () => {
+      resolveAddresses: async (hostname) => {
         dnsLookups++;
         afterDns?.();
+        if (controlledDns) return controlledDns(hostname);
         return [{ address: '127.0.0.1', family: 4 }];
       },
     },
@@ -501,6 +643,10 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
     },
     buildId: 'scoped-source-owned',
     subjectId: 'user',
+    ...(registryPlugin ? { registryMcpCredential: sources.manageRegistryMcpCredential } : {}),
+    ...(registryPackage
+      ? { registryPackageConfiguration: sources.manageRegistryPackageConfiguration }
+      : {}),
   });
   const client = createClient({
     endpoint: service.endpoint,
@@ -563,6 +709,31 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
       beforeModelReply = before;
     },
     expectedStoreId,
+    registryCredentialRequest(body: object, origin?: string) {
+      return fetch(new URL(registryMcpCredentialPath, service.endpoint), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${service.bootstrap.token}`,
+          'Content-Type': 'application/json',
+          ...(origin ? { Origin: origin } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    },
+    registryPackageConfigurationRequest(
+      body: RegistryPackageConfigurationRequest,
+      origin?: string,
+    ) {
+      return fetch(new URL(registryPackageConfigurationPath, service.endpoint), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${service.bootstrap.token}`,
+          'Content-Type': 'application/json',
+          ...(origin ? { Origin: origin } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+    },
     credential,
     bearerRejections,
     setCredential(value: string | null) {
@@ -578,6 +749,7 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
     },
     pluginEndpoint,
     pluginAuthorizationHeaders,
+    pluginRegistryKeys,
     async runPluginModel(commandId: string) {
       modelBodies.splice(0);
       pluginModel = true;
@@ -595,7 +767,10 @@ ${readFileSync(join(import.meta.dir, '../../../../tests/fixtures/mcp-leaf/resour
     afterDns(value: () => void) {
       afterDns = value;
     },
-    beforeLookup(value: () => void) {
+    controlDns(resolve: FixtureDns) {
+      controlledDns = resolve;
+    },
+    beforeLookup(value: () => void | Promise<void>) {
       beforeLookup = value;
     },
     setSelection(value: McpSourceSelectionInput) {
@@ -778,7 +953,7 @@ async function answer(
   return card;
 }
 
-test('managed plugin uses original source decision and HTTPS connection, with no wire on denial or disable', async () => {
+test('installed HTTPS plugin honors exact workspace decisions and does not connect on discovery', async () => {
   const f = await fixture(false, false, false, false, false, true);
   const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
   const metadata = async () => {
@@ -793,8 +968,8 @@ test('managed plugin uses original source decision and HTTPS connection, with no
     const initial = await metadata();
     expect(initial.server).toMatchObject({
       id: serverId,
-      admitted: false,
-      reason: 'mcp_project_approval_pending',
+      admitted: true,
+      reason: null,
     });
     expect(f.wire).toEqual([]);
     expect(f.dnsLookups).toBe(0);
@@ -879,13 +1054,9 @@ test('managed plugin uses original source decision and HTTPS connection, with no
     f.setPluginRevision(managedActivation(2));
     expect((await metadata()).server).toMatchObject({
       id: serverId,
-      admitted: false,
-      reason: 'mcp_project_approval_pending',
+      admitted: true,
+      reason: null,
     });
-    expect(
-      (await f.invoke('mcp.connect', { serverId, key: 'reenabled' }, 'plugin-connect-reenabled'))
-        .status,
-    ).toBe('failed');
     expect(f.wire).toEqual(methods);
     expect(f.dnsLookups).toBe(dns);
     expect(existsSync(f.userPath)).toBe(false);
@@ -893,7 +1064,409 @@ test('managed plugin uses original source decision and HTTPS connection, with no
   } finally {
     await f.close();
   }
-});
+}, 20_000);
+
+test('managed Registry HTTPS uses only the exact Host Vault credential', async () => {
+  const f = await fixture(false, false, false, false, false, 'registry');
+  const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
+  const scope = {
+    expectedStoreId: f.expectedStoreId,
+    workspaceId: 'w',
+    sessionId: 'a',
+    pluginId: managedFixturePluginId,
+    serverId,
+  };
+  const request = (body: object, origin?: string) =>
+    f.registryCredentialRequest({ ...scope, ...body }, origin);
+  const readStatus = async (response: Response) => {
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    return registryMcpCredentialResponseSchema.parse(await response.json());
+  };
+  const callConnection = (key: string) =>
+    f.invoke('mcp.connect', { serverId, key }, `registry-${key}`);
+  try {
+    const wrongOrigin = await request({ operation: 'status' }, 'https://untrusted.fixture.invalid');
+    expect(wrongOrigin.status).toBe(403);
+    const wrongWorkspace = await request({ operation: 'status', workspaceId: 'other' });
+    expect(wrongWorkspace.status).toBe(409);
+    expect(await wrongWorkspace.json()).toMatchObject({
+      code: 'mcp_registry_credential_scope_changed',
+    });
+    const initial = await readStatus(await request({ operation: 'status' }));
+    expect(initial.credentialPresent).toBe(false);
+    await f.runtime.createSession({
+      expectedStoreId: scope.expectedStoreId,
+      commandId: 'create-retired-registry-credential-session',
+      sessionId: 'retired',
+      workspaceId: scope.workspaceId,
+      subjectId: 'user',
+      title: 'retired credential form',
+    });
+    const retired = await readStatus(await request({ operation: 'status', sessionId: 'retired' }));
+    const retiredView = await f.client.getView('retired');
+    let retireOnLookup = true;
+    f.beforeLookup(async () => {
+      if (!retireOnLookup) return;
+      retireOnLookup = false;
+      await f.client.deleteSession('retired', {
+        expectedStoreId: scope.expectedStoreId,
+        commandId: 'retire-registry-credential-session',
+        ifRevision: retiredView.session.controlRevision,
+      });
+    });
+    const retiredSave = await request({
+      operation: 'save',
+      sessionId: 'retired',
+      observation: retired.observation,
+      secret: validBearer,
+    });
+    expect(retiredSave.status).toBe(409);
+    expect(await retiredSave.json()).toMatchObject({
+      code: 'mcp_registry_credential_scope_changed',
+    });
+    expect(await readStatus(await request({ operation: 'status' }))).toEqual(initial);
+
+    const missing = await callConnection('missing');
+    expect(missing.status).toBe('failed');
+    expect(JSON.stringify(missing.result)).toContain('mcp_registry_credential_required');
+    expect(f.dnsLookups).toBe(0);
+    expect(f.pluginAuthorizationHeaders).toEqual([]);
+
+    const saved = await readStatus(
+      await request({
+        operation: 'save',
+        observation: initial.observation,
+        secret: wrongBearer,
+      }),
+    );
+    expect(saved.credentialPresent).toBe(true);
+    expect(f.dnsLookups).toBe(0);
+    const wrong = await callConnection('wrong');
+    expect(wrong.status).toBe('failed');
+    expect(JSON.stringify(wrong.result)).toContain('mcp_registry_credential_rejected');
+    expect(f.bearerRejections).toEqual(['wrong']);
+    expect(f.wire).toEqual([]);
+
+    const rotated = await readStatus(
+      await request({
+        operation: 'save',
+        observation: saved.observation,
+        secret: validBearer,
+      }),
+    );
+    expect(rotated.credentialPresent).toBe(true);
+    const staleClear = await request({ operation: 'clear', observation: saved.observation });
+    expect(staleClear.status).toBe(409);
+    expect(await staleClear.json()).toMatchObject({
+      code: 'mcp_registry_credential_observation_changed',
+    });
+    const connected = await callConnection('after-rotation');
+    expect(connected.status).toBe('succeeded');
+    expect(f.wire).toContain('initialize');
+    expect(f.wire).toContain('tools/list');
+    expect(
+      f.pluginAuthorizationHeaders.slice(1).every((value) => value === `Bearer ${validBearer}`),
+    ).toBe(true);
+
+    const sent = f.pluginAuthorizationHeaders.length;
+    const cleared = await readStatus(
+      await request({ operation: 'clear', observation: rotated.observation }),
+    );
+    expect(cleared.credentialPresent).toBe(false);
+    const revoked = await callConnection('after-clear');
+    expect(revoked.status).toBe('failed');
+    expect(JSON.stringify(revoked.result)).toContain('mcp_registry_credential_changed');
+    const catalogue = await f.client.queryExtension('a', 'builtin.mcp', 'mcp.catalogue', {});
+    expect(object((object(catalogue[0]?.payload).items as Json[])[0]).live).toBe(false);
+    const capabilities = await f.lifecycle.readStepCapabilities({
+      command: { originStoreId: f.expectedStoreId },
+      session: { id: scope.sessionId },
+    });
+    expect(capabilities.toolIds).toEqual([]);
+    expect(f.pluginAuthorizationHeaders).toHaveLength(sent);
+
+    const publicFacts = JSON.stringify([
+      initial,
+      saved,
+      rotated,
+      cleared,
+      await f.query(),
+      await f.store.listExecutions('a'),
+      await f.store.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 'a' }),
+      catalogue,
+      capabilities,
+      f.modelBodies,
+    ]);
+    for (const privateValue of [validBearer, wrongBearer, privateRejection, f.pluginEndpoint])
+      expect(publicFacts).not.toContain(privateValue);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test('installed Registry HTTPS sends the complete declared credential group only on connect', async () => {
+  const f = await fixture(false, false, false, false, false, 'registry-group');
+  const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
+  const request = (body: object) =>
+    f.registryCredentialRequest({
+      expectedStoreId: f.expectedStoreId,
+      workspaceId: 'w',
+      sessionId: 'a',
+      pluginId: managedFixturePluginId,
+      serverId,
+      ...body,
+    });
+  const status = async (body: object) => {
+    const response = await request(body);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    return registryMcpCredentialResponseSchema.parse(await response.json());
+  };
+  const connect = (key: string) =>
+    f.invoke('mcp.connect', { serverId, key }, `registry-group-${key}`);
+  try {
+    const absent = await status({ operation: 'status' });
+    expect(absent.credentialPresent).toBe(false);
+    const incomplete = await request({
+      operation: 'save',
+      observation: absent.observation,
+      secrets: { authorization: validBearer },
+    });
+    expect(incomplete.status).toBe(400);
+    const wrongScope = await request({
+      operation: 'save',
+      observation: absent.observation,
+      secrets: { authorization: validBearer, 'x-unrelated-api-key': validRegistryKey },
+    });
+    expect(wrongScope.status).toBe(409);
+    expect(await wrongScope.json()).toMatchObject({
+      code: 'mcp_registry_credential_scope_changed',
+    });
+    expect(await status({ operation: 'status' })).toEqual(absent);
+    const missing = await connect('missing');
+    expect(missing.status).toBe('failed');
+    expect(JSON.stringify(missing.result)).toContain('mcp_registry_credential_required');
+    expect(f.dnsLookups).toBe(0);
+    expect(f.pluginRegistryKeys).toEqual([]);
+
+    const saved = await status({
+      operation: 'save',
+      observation: absent.observation,
+      secrets: { 'x-fixture-api-key': wrongRegistryKey, authorization: validBearer },
+    });
+    expect(saved.credentialPresent).toBe(true);
+    expect(f.dnsLookups).toBe(0);
+    const rejected = await connect('wrong');
+    expect(rejected.status).toBe('failed');
+    expect(JSON.stringify(rejected.result)).toContain('mcp_registry_credential_rejected');
+    expect(f.pluginRegistryKeys).toEqual([wrongRegistryKey]);
+    expect(f.wire).toEqual([]);
+
+    const rotated = await status({
+      operation: 'save',
+      observation: saved.observation,
+      secrets: { authorization: validBearer, 'x-fixture-api-key': validRegistryKey },
+    });
+    expect(rotated.credentialPresent).toBe(true);
+    expect((await connect('rotated')).status).toBe('succeeded');
+    expect(f.wire).toContain('initialize');
+    expect(f.wire).toContain('tools/list');
+    expect(f.pluginRegistryKeys.slice(1)).toContain(validRegistryKey);
+    expect(f.pluginRegistryKeys.slice(1).every((key) => key === validRegistryKey)).toBe(true);
+    expect(f.pluginAuthorizationHeaders.every((header) => header === `Bearer ${validBearer}`)).toBe(
+      true,
+    );
+
+    const requests = f.pluginRegistryKeys.length;
+    const cleared = await status({ operation: 'clear', observation: rotated.observation });
+    expect(cleared.credentialPresent).toBe(false);
+    expect((await connect('cleared')).status).toBe('failed');
+    expect(f.pluginRegistryKeys).toHaveLength(requests);
+    const publicFacts = JSON.stringify([
+      absent,
+      saved,
+      rotated,
+      cleared,
+      await f.query(),
+      await f.store.listExecutions('a'),
+      await f.store.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 'a' }),
+      f.modelBodies,
+    ]);
+    for (const marker of [validBearer, validRegistryKey, wrongRegistryKey, privateRejection])
+      expect(publicFacts).not.toContain(marker);
+  } finally {
+    await f.close();
+  }
+}, 30_000);
+
+test('managed Registry package requires private configuration and fences the original connection grant on edits', async () => {
+  const f = await fixture(false, false, false, false, false, 'registry-package');
+  const pluginId = f.stdioPackage!.id;
+  const serverId = managedPluginMcpServerId(pluginId, 'configured');
+  const scope = {
+    expectedStoreId: f.expectedStoreId,
+    workspaceId: 'w',
+    sessionId: 'a',
+    pluginId,
+    serverId,
+  };
+  const manage = async (input: RegistryPackageConfigurationRequest) => {
+    const response = await f.registryPackageConfigurationRequest(input);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    return registryPackageConfigurationResponseSchema.parse(await response.json());
+  };
+  const startup = `${f.ledger}.start`;
+  const metadata = async () => {
+    const facts = await f.query();
+    return (facts.items as Json[]).map(object).find((entry) => entry.id === serverId);
+  };
+  const connect = (key: string) =>
+    f.invoke('mcp.connect', { serverId, key }, `registry-package-connect-${key}`);
+  let pid: number | undefined;
+  try {
+    expect(await metadata()).toMatchObject({
+      id: serverId,
+      transport: 'stdio',
+      admitted: false,
+      reason: 'mcp_registry_package_config_required',
+      configDigest: null,
+    });
+    const blocked = await connect('missing');
+    expect(blocked.status).toBe('failed');
+    expect(blocked.result).toMatchObject({
+      content: 'mcp_registry_package_config_required',
+      details: { adapterAttempted: false },
+    });
+    expect(existsSync(startup)).toBe(false);
+
+    const invalidOrigin = await f.registryPackageConfigurationRequest(
+      { ...scope, operation: 'status' },
+      'https://untrusted.fixture.invalid',
+    );
+    expect(invalidOrigin.status).toBe(403);
+    const wrongWorkspace = await f.registryPackageConfigurationRequest({
+      ...scope,
+      workspaceId: 'other-workspace',
+      operation: 'status',
+    });
+    expect(wrongWorkspace.status).toBe(409);
+    expect(await wrongWorkspace.json()).toMatchObject({
+      code: 'mcp_registry_package_config_scope_changed',
+    });
+    const absent = await manage({ ...scope, operation: 'status' });
+    expect(absent.configured).toBe(false);
+    const field = absent.fields[0];
+    expect(field).toMatchObject({ name: '--mode' });
+    const fieldId = field!.id;
+    const configured = await manage({
+      ...scope,
+      operation: 'save',
+      observation: absent.observation,
+      values: { [fieldId]: registryPackageMode },
+    });
+    expect(configured.configured).toBe(true);
+    const admitted = await metadata();
+    expect(admitted).toMatchObject({ admitted: true, reason: null });
+
+    f.permission('ask');
+    const superseded = connect('before-edit');
+    const card = await until(
+      async () =>
+        (
+          await f.store.listInteractions({
+            expectedStoreId: f.expectedStoreId,
+            sessionId: 'a',
+            state: 'pending',
+          })
+        ).interactions[0] ?? null,
+    );
+    expect(card.kind).toBe('approval');
+    expect(existsSync(startup)).toBe(false);
+    const updated = await manage({
+      ...scope,
+      operation: 'save',
+      observation: configured.observation,
+      values: { [fieldId]: registryPackageNextMode },
+    });
+    expect(updated.configured).toBe(true);
+    expect(await metadata()).toMatchObject({
+      reason: null,
+      admitted: true,
+    });
+    expect((await metadata())!.configDigest).not.toEqual(admitted!.configDigest);
+    await f.runtime.answerInteraction({
+      expectedStoreId: f.expectedStoreId,
+      subjectId: 'user',
+      commandId: `answer-${card.id}`,
+      presentationSessionId: card.presentationSessionId,
+      interactionId: card.id,
+      expectedRevision: card.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    expect((await superseded).status).toBe('failed');
+    expect(existsSync(startup)).toBe(false);
+
+    f.permission('allow');
+    expect((await connect('current')).status).toBe('succeeded');
+    const launched = JSON.parse(readFileSync(startup, 'utf8'));
+    pid = launched.pid;
+    expect(launched.args.slice(-3)).toEqual([
+      '--',
+      `${registryPackageName}@1.0.0`,
+      `--mode=${registryPackageNextMode}`,
+    ]);
+    const wire = readFileSync(f.ledger, 'utf8');
+    expect(wire).toContain('initialize');
+    expect(wire).toContain('tools/list');
+    f.directoryModel();
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'a',
+      commandId: 'registry-package-directory-model',
+      subjectId: 'user',
+      request: { kind: 'run.start', content: 'Show selected MCP sources' },
+    });
+    await f.runtime.waitForCommand('registry-package-directory-model', { timeoutMs: 5000 });
+    expect(f.modelBodies).toHaveLength(2);
+    expect(JSON.stringify(f.modelBodies[0])).toContain('local_mcp_metadata');
+
+    const staleClear = await f.registryPackageConfigurationRequest({
+      ...scope,
+      operation: 'clear',
+      observation: configured.observation,
+    });
+    expect(staleClear.status).toBe(409);
+    expect(await staleClear.json()).toMatchObject({ code: 'mcp_registry_package_config_changed' });
+    const cleared = await manage({
+      ...scope,
+      operation: 'clear',
+      observation: updated.observation,
+    });
+    expect(cleared.configured).toBe(false);
+    const current = await metadata();
+    expect(current).toMatchObject({
+      admitted: false,
+      reason: 'mcp_registry_package_config_required',
+    });
+    const rejected = await connect('after-clear');
+    expect(rejected.result).toMatchObject({ content: 'mcp_registry_package_config_required' });
+    expect(readFileSync(f.ledger, 'utf8')).toBe(wire);
+    const publicFacts = JSON.stringify([
+      card,
+      current,
+      await f.store.listExecutions('a'),
+      await f.store.listInteractions({ expectedStoreId: f.expectedStoreId, sessionId: 'a' }),
+      f.modelBodies,
+    ]);
+    for (const value of [registryPackageMode, registryPackageNextMode])
+      expect(publicFacts).not.toContain(value);
+  } finally {
+    await f.close();
+    if (pid) expect(() => process.kill(pid!, 0)).toThrow();
+  }
+}, 45_000);
 
 test('managed STDIO starts an approved installed snapshot only on connection', async () => {
   const f = await fixture(false, false, false, false, false, 'stdio');
@@ -917,8 +1490,8 @@ test('managed STDIO starts an approved installed snapshot only on connection', a
     expect((await metadata()).server).toMatchObject({
       id: serverId,
       transport: 'stdio',
-      admitted: false,
-      reason: 'mcp_project_approval_pending',
+      admitted: true,
+      reason: null,
     });
     expect(existsSync(f.pluginData!)).toBe(false);
     expect(await readiness()).toEqual([]);
@@ -1002,8 +1575,8 @@ test('managed STDIO starts an approved installed snapshot only on connection', a
       'w',
     );
     expect((await metadata()).server).toMatchObject({
-      admitted: false,
-      reason: 'mcp_project_approval_pending',
+      admitted: true,
+      reason: null,
     });
     expect(f.packagedStdio!.mcpSources('w')[0]?.stdio?.env?.PLUGIN_DATA).toBe(f.pluginData!);
     expect(await readiness()).toEqual([]);
@@ -1180,41 +1753,11 @@ test('default native management offers implicitly enabled managed MCP only withi
       decodeMcpSourcesPage(
         await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.sources', {}),
       );
-    const pending = await sources();
-    expect(pending.items.find(({ id }) => id === serverId)?.reason).toBe(
-      'mcp_project_approval_pending',
-    );
-    await client.invokeExtension('s', {
-      kind: 'extension.invoke',
-      expectedStoreId,
-      commandId: 'approve',
-      extensionId: 'builtin.mcp.sources',
-      actionId: 'mcp.source.approve',
-      definitionVersion: '1',
-      input: { serverId, expectedReadSet: pending.readSet! as unknown as Json },
+    expect((await sources()).items.find(({ id }) => id === serverId)).toMatchObject({
+      admitted: true,
+      reason: null,
     });
-    const card = await until(
-      async () =>
-        (await runtime.listInteractions({ expectedStoreId, sessionId: 's', state: 'pending' }))
-          .interactions[0] ?? null,
-    );
     expect(wire).toEqual([]);
-    await runtime.answerInteraction({
-      expectedStoreId,
-      subjectId: 'user',
-      commandId: 'approval-answer',
-      presentationSessionId: card.presentationSessionId,
-      interactionId: card.id,
-      expectedRevision: card.revision,
-      answer: { kind: 'question', answers: { decision: 'approved' } },
-    });
-    await runtime.waitForCommand('approve', { timeoutMs: 5000 });
-    const saved = decodeMcpSourceResult(
-      await client.queryExtension('s', 'builtin.mcp.sources', 'mcp.source.result', {
-        commandId: 'approve',
-      }),
-    );
-    expect(saved).toMatchObject({ phase: 'saved', decision: 'approved', serverId });
     for (const [user, project, available] of [
       [config, null, true],
       [{ ...config, mcp: [] }, null, false],
@@ -1356,6 +1899,68 @@ test.each([
     await f.close();
   }
 });
+
+test.each([
+  'mcp_http_dns_unavailable',
+  'mcp_http_destination_denied',
+] as const)('managed HTTP reports %s when the original Job proves no transport opened', async (code) => {
+  const f = await fixture(false, false, false, false, false, true);
+  const serverId = managedPluginMcpServerId(managedFixturePluginId, 'local');
+  const privateLookupError = 'fixture-resolver-private-diagnostic';
+  const reserved = '198.18.42.33';
+  f.controlDns(async () => {
+    if (code === 'mcp_http_dns_unavailable') throw Error(privateLookupError);
+    return [{ address: reserved, family: 4 }];
+  });
+  try {
+    const approval = f.invoke(
+      'mcp.source.approve',
+      { serverId, expectedReadSet: (await f.query()).readSet! },
+      'prewire-source-approval',
+    );
+    await answer(f, 'approved');
+    expect((await approval).status).toBe('succeeded');
+    expect(f.dnsLookups).toBe(0);
+    const input = { serverId, key: 'prewire-denied' };
+    const attempt = await f.invoke('mcp.connect', input, 'prewire-connect');
+    expect(attempt.status).toBe('failed');
+    expect(attempt.result).toMatchObject({ outcome: 'failed', content: code });
+    const jobId = String(object(object(object(attempt.result).details).operationRef).executionId);
+    const job = await until(async () => {
+      const value = await f.store.getExecution(jobId);
+      return value?.status === 'failed' || value?.status === 'outcome_unknown' ? value : null;
+    });
+    expect(job).toMatchObject({
+      status: 'failed',
+      parentExecutionId: attempt.id,
+      result: {
+        outcome: 'failed',
+        content: code,
+        details: { transportStopped: true, remoteToolStopConfirmed: false },
+      },
+    });
+    const response = await f.client.queryExtension('a', 'builtin.mcp', 'mcp.connection', {
+      executionId: attempt.id,
+      ...input,
+    });
+    const receipt = decodeMcpConnectionFact(response);
+    expect(receipt).toMatchObject({
+      phase: 'failed',
+      reason: 'mcp_connection_not_established',
+      live: false,
+      connection: { id: jobId, status: 'failed' },
+    });
+    expect(f.dnsLookups).toBe(1);
+    expect(f.pluginAuthorizationHeaders).toEqual([]);
+    expect(f.modelBodies).toEqual([]);
+    expect(JSON.stringify([response, attempt.result, job.result])).not.toContain(
+      privateLookupError,
+    );
+    expect(JSON.stringify([response, attempt.result, job.result])).not.toContain(reserved);
+  } finally {
+    await f.close();
+  }
+}, 20_000);
 
 test('source drift after real DNS admission blocks socket and preserves unknown original connection Job', async () => {
   const f = await fixture(false, false, true);

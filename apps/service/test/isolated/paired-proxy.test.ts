@@ -23,6 +23,7 @@ const secretEnvironment = {
   OPENAI_ACCESS_TOKEN: 'fixture-access-token',
   CODEX_AUTH_TOKEN: 'fixture-codex-token',
   KITE_PAIRED_SECRET: 'fixture-arbitrary-secret',
+  KITE_MARKETPLACE_OTHER_REGISTRY: 'fixture-unrelated-marketplace-setting',
   NODE_OPTIONS: '--trace-warnings',
   BUN_OPTIONS: '--smol',
   NODE_EXTRA_CA_CERTS: 'fixture-not-an-extra-ca.pem',
@@ -44,6 +45,10 @@ async function environment<T>(values: Record<string, string | undefined>, run: (
   }
 }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const mirrorEnvironment = {
+  KITE_MARKETPLACE_NPM_REGISTRY: 'HTTPS://NPM.fixture.invalid/registry/',
+  KITE_MARKETPLACE_PYPI_INDEX: 'https://pypi.fixture.invalid/simple',
+};
 
 test.each([
   'upper',
@@ -97,6 +102,7 @@ test.each([
       {
         ...Object.fromEntries(proxyKeys.map((key) => [key, undefined])),
         ...secretEnvironment,
+        ...mirrorEnvironment,
         ALL_PROXY: 'http://fixture-unused-all-proxy.invalid',
         all_proxy: 'http://fixture-unused-lower-all-proxy.invalid',
         ...selected,
@@ -126,7 +132,8 @@ test.each([
         });
       },
     );
-    const report = JSON.parse(readFileSync(join(root, 'report.json'), 'utf8'));
+    const reportText = readFileSync(join(root, 'report.json'), 'utf8');
+    const report = JSON.parse(reportText);
     expect(report.pid).toBe(service!.pid);
     expect(report.pid).not.toBe(process.pid);
     expect(report.proxies).toEqual(
@@ -139,6 +146,14 @@ test.each([
     expect(report.toolDirectoriesDigest).toBe(
       process.platform === 'win32' ? digest(toolDirectories) : null,
     );
+    expect(report.rawRegistryMirrors).toEqual({
+      npm: digest(mirrorEnvironment.KITE_MARKETPLACE_NPM_REGISTRY),
+      pypi: digest(mirrorEnvironment.KITE_MARKETPLACE_PYPI_INDEX),
+    });
+    expect(report.registryMirrors).toEqual({
+      npm: digest('https://npm.fixture.invalid/registry/'),
+      pypi: digest('https://pypi.fixture.invalid/simple'),
+    });
     expect(report.startupContainsProxyCredential).toBe(false);
     expect(report.responses[0]).toEqual({ url: httpUrl, status: 200, text: 'proxy-response' });
     expect(report.responses[1].url).toBe(httpsUrl);
@@ -157,9 +172,15 @@ test.each([
     ]);
     expect(originCalls).toBe(1);
     expect(service!.diagnostics).toEqual([]);
-    expect(
-      JSON.stringify({ bootstrap: service!.bootstrap, info: service!.client.serverInfo }),
-    ).not.toContain('fixture-proxy-password');
+    const published = JSON.stringify({
+      bootstrap: service!.bootstrap,
+      info: service!.client.serverInfo,
+    });
+    expect(published).not.toContain('fixture-proxy-password');
+    for (const mirror of Object.values(mirrorEnvironment)) {
+      expect(reportText.includes(mirror)).toBe(false);
+      expect(published.includes(mirror)).toBe(false);
+    }
     if (captured) {
       expect(Object.keys(captured).sort()).toEqual(
         [
@@ -169,6 +190,7 @@ test.each([
           ...(process.platform === 'win32' ? ['USERPROFILE'] : []),
           ...Object.keys(expectedProxies),
           'CODEX_HOME',
+          ...Object.keys(mirrorEnvironment),
           ...(process.platform === 'win32' ? ['KITE_SHELL_TOOL_DIRS'] : []),
         ].sort(),
       );

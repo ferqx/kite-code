@@ -95,6 +95,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 2026-11-03，Windows x64／Bun1.4.3／Chrome156，普通控件统一使用现有隔离运行器逐文件核49个非TUI UI文件及11个Desktop文件，共60个完整文件通过；覆盖原身份、问答与方案草稿往返、重复提交、未知结果、浏览器操作与注释、提示生命周期、模型设置及定时任务。[方案DOM回归](../../apps/desktop/test/isolated/native-plan-review-dom.test.tsx)按公共选择器更新可见值断言，仍核原反馈、明确模式与准确回执；[问答DOM回归](../../apps/desktop/test/native-questionnaire-dom.test.tsx)按当前手册通过侧栏原会话返回。实际组件与编译样式在隔离浏览器逐步核深浅主题×1280／390px四组44个操作阶段，包括菜单、提交中禁用、失败保留、注释编辑／保存／删除、内层Escape与旧元素失效后的清空；浮层输入不越界、深色按钮可读且页面无异常。另核公共基础及包装按钮的四组键盘焦点过渡，终态仅保留公共3px焦点环。UI／Desktop类型及定向Biome通过。此证据覆盖共享呈现与隔离Native集成，不扩大正式安装版或真实网页业务资格。本机原始证据已缺失。
 
+[共享 Dialog](src/desktop/components/ui/dialog.tsx)的默认关闭控件采用公共 ghost 图标按钮样式及键盘焦点环，并保留 Radix 的关闭和焦点恢复语义。
+
 [公共Tabs](src/desktop/components/ui/tabs.tsx)的TabsTrigger自行清除浏览器默认按钮边框与背景，并继承父层常规文字色；选中与键盘焦点由公共组件呈现。旧原生控件焦点兜底避开`data-slot=tabs-trigger`，避免叠加第二套outline。RightSidebar、会话标签页和模型提供商列仍保留各自已有布局与展示覆盖。2026-11-03，Windows x64／Bun1.4.3／Chrome156，公共筛选页隔离生产CSS核深浅主题×1280／390px四场景共28个操作阶段及无任务状态：鼠标选择、方向键、Home／End、搜索交集、无匹配及清除恢复均保持正确数量与面板关联，无默认按钮边框、重复焦点描边或横向溢出。定时任务、Native页面、会话标签、模型浮层与共享页面五个完整文件67项／752断言，UI类型与定向Biome通过。此范围为共享组件及隔离浏览器，未扩大Native安装发行资格。本机原始证据已缺失。
 
 [Switch](src/desktop/components/ui/switch.tsx)自行管理36×20px轨道、16px滑块和两端2px留白，显式设置border-box、起始对齐及零padding，避免原生button内边距将圆点推偏或推出轨道；开关两态及切换中保持垂直居中，颜色与滑动过渡遵循系统减少动态效果设置。业务层继续只传入受控状态、禁用状态和变更回调。
@@ -729,6 +731,8 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 
 
 [MCP Source Review](src/mcp-source-review.tsx)只接受准确来源批准或既有opaque Ref binding的问题：闭合原schema/choices/read-set与安全身份，提交准确decision。普通来源与凭据继续显示原请求；Agent Plugins 管理的来源仅展示名称和简短决定，当前问题的 Workspace 根、包身份、启用代次及来源摘要验证完成前禁用按钮，不显示底层 JSON。非法或未来Source request保只读，不退化为任意JSON答复；同定义产生的普通approval仍保独立Approve once，不能因definitionId被误当Source question。[实际DOM测试](test/mcp-source-review.test.tsx)核Source答复和普通审批分离；正式Native窗口与Main再次核原答案的证据归[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)。
+
+来源确认保留原卡片，接受宿主的暂时禁用状态。答复成功后，同一 ID 和 revision 的按钮保持禁用，直到宿主显示新的结果。会话状态过期与答复结果不明仍通过原卡片给出各自的提示。[状态回归](test/mcp-source-review.test.tsx)
 
 
 [completeRunReplies](src/run-reply-copy.ts)是两个正式宿主共用的纯回复资格与正文投影；宿主交准确原 Run、完整已读 Message 和当前 verified full-content callback。它以准确 completed／inactive 及完整最终回复核资格；Web 使用 `copyScope=run` 按严格 Decimal64 顺序合并同 Session／同 Run 的未封存助手正文，以空行连接。Native 显式 `copyScope=final` 保桌面手册只复制完整最终回复、不含同轮工具前说明的合同。两者均不加入 Tool 参数、结果、reasoning、其他 Run 或子消息；各自复制范围内非零 body-backed 段均须由宿主当前 reader 提供完整正文，缺失／不完整／未来格式不拿预览补齐。该 leaf 没有 I/O、cache、剪贴板或新 authority；[纯契约](test/run-reply-copy.test.ts)与两个宿主的实际消费分别证明选择和读取边界。

@@ -12,7 +12,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { assertNoSymlinkPath, type ProfileAccess } from '../../platform/profile';
+import {
+  assertNoSymlinkPath,
+  assertProfileAccess,
+  type ProfileAccess,
+} from '../../platform/profile';
 import { defaultWindowsPathSecurity, privateDirectory } from '../../platform/windows-path-security';
 import { initializeDefaultSqliteEngine, type SqliteEngineSelection } from '../../sqlite-engine';
 import { constants, Database } from './driver';
@@ -194,6 +198,16 @@ export function preflightDatabase(access: ProfileAccess, baseline: URL): StorePr
   }
   if (!existsSync(access.databasePath)) return { status: 'absent' };
   return preflight(access.databasePath, baseline);
+}
+
+/** Existing Store only. No initialization, migration, or write to its contents. */
+export function openStorePublicationConnection(access: ProfileAccess): Database {
+  assertProfileAccess(access);
+  validateFiles(access);
+  return new Database(
+    access.databasePath,
+    constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_NOFOLLOW,
+  );
 }
 
 function preflight(

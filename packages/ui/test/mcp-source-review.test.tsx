@@ -119,11 +119,12 @@ test('actual DOM submits exact Source Review decisions through original card and
   };
   try {
     for (const binding of [false, true]) {
-      const original = card(binding);
-      await act(async () =>
-        root.render(<InteractionCard interaction={original} onAnswer={onAnswer} />),
-      );
-      for (const decision of mcpSourceDecisions(original)!) {
+      const sourceQuestion = card(binding);
+      for (const decision of mcpSourceDecisions(sourceQuestion)!) {
+        const original = { ...sourceQuestion, id: `source-question-${decision}` };
+        await act(async () =>
+          root.render(<InteractionCard interaction={original} onAnswer={onAnswer} />),
+        );
         await act(async () =>
           [...host.querySelectorAll('button')]
             .find((button) => button.textContent === decision)!
@@ -246,12 +247,15 @@ test('managed source decisions wait for exact proof and keep concise localized c
   let hold = true;
   subtle.digest = (...args) =>
     (hold ? gate.promise : Promise.resolve()).then(() => realDigest.apply(subtle, args));
-  const render = async (interaction: Interaction) => {
+  let answerFailure: Error | undefined;
+  const render = async (interaction: Interaction, paused = false) => {
     await act(async () =>
       root.render(
         <InteractionCard
           interaction={interaction}
+          sourceReviewAnswerPaused={paused}
           onAnswer={(_, answer) => {
+            if (answerFailure) throw answerFailure;
             answers.push(answer);
           }}
         />,
@@ -289,13 +293,31 @@ test('managed source decisions wait for exact proof and keep concise localized c
       (button) => button.textContent === '允许来源',
     )!;
     expect(allowed.disabled).toBe(false);
+    await render(managed, true);
+    expect(allowButton()).toBe(allowed);
+    expect(allowed.disabled).toBe(true);
+    await act(async () => allowed.click());
+    expect(answers).toHaveLength(0);
+    await render(managed);
+    expect(allowed.disabled).toBe(false);
+    answerFailure = new Error('native_selection_changed');
+    await act(async () => allowed.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('当前会话同步');
+    answerFailure = undefined;
     await act(async () => allowed.click());
     expect(answers).toEqual([{ kind: 'question', answers: { decision: 'approved' } }]);
+    expect(allowed.disabled).toBe(true);
+    await act(async () => allowed.click());
+    expect(answers).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
 
     const local = { ...q, server: { ...(q.server as object), transport: 'stdio' } };
     await render({ ...managed, id: 'local-question', request: local } as Interaction);
     await waitFor(() => allowButton()?.disabled === false);
     expect(host.textContent).toContain('启动此插件声明的本地进程');
+    answerFailure = new Error('network_outcome_unknown');
+    await act(async () => allowButton()!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('请核对原提交');
 
     for (const changed of [
       { ...q, managedPlugin: { pluginId, revision, extra: true } },

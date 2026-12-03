@@ -18,15 +18,26 @@ import {
   windowsShellAssets,
   withBundledRipgrep,
 } from '@kite-ai/agent/jobs/shell';
-import { McpStdioPortError, mcpStdioGuardianAsset, mcpStdioLinuxAssets } from '@kite-ai/agent/mcp';
+import {
+  McpStdioPortError,
+  mcpRegistryLocalLauncherAsset,
+  mcpStdioGuardianAsset,
+  mcpStdioLinuxAssets,
+} from '@kite-ai/agent/mcp';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { nodeFfiAsset } from '@kite-ai/agent/native-ffi';
 import { electronFrameworks, findExecutable } from '@kite-ai/agent/platform-runtime';
 import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
-import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import {
+  openSqliteStore,
+  publishEnablementWithSqliteStore,
+  publishWithIdleSqliteStore,
+} from '@kite-ai/agent/sqlite';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
 import { readSessionLogs } from '@kite-ai/agent/storage';
+import { createAgentPluginStore } from './agent-plugin-store';
 import {
   type ConfigureProcessHost,
   isDesktopPairedStartup,
@@ -36,10 +47,20 @@ import {
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { createDesktopShellEnvironments } from './desktop-shell';
 import { startService } from './index';
+import type { McpEnvironmentReader } from './mcp-launch-configuration';
 import { assertMcpSourceStdioAssetsClosed } from './mcp-source-configuration';
 import { windowsRuntimePinCloseUnknown } from './native-runtime-assets';
 import { createOutputPreviews } from './output-previews';
-import { runtimeProtectionRoots, verifyRuntimeProtection } from './runtime-protection';
+import {
+  createRegistryRuntime,
+  type RegistryLauncherAssets,
+  type RegistryRuntime,
+} from './registry-python-runtime';
+import {
+  readRegistryRuntimeAssets,
+  runtimeProtectionRoots,
+  verifyRuntimeProtection,
+} from './runtime-protection';
 import { encodeServiceStartupDiagnostic } from './startup-diagnostic';
 import { measureServiceStartup } from './startup-timing';
 import {
@@ -99,6 +120,13 @@ export interface ProcessServiceOptions {
   credentialBackend?: NonNullable<
     Parameters<typeof createDefaultProcessConfiguration>[0]['credentialBackend']
   >;
+  /** Explicit embedded-host/fixture port. Private startup JSON cannot supply runtime paths. */
+  registryRuntime?: {
+    assets: RegistryLauncherAssets;
+    environment?: McpEnvironmentReader;
+    fetch?: typeof fetch;
+    applicationLauncher?: string;
+  };
   /** Trusted composition only; unavailable to startup JSON, configuration and HTTP callers. */
   decorateConfiguration?: (
     configuration: Awaited<ReturnType<ConfigureProcessHost>>,
@@ -211,11 +239,28 @@ export async function assembleProcessService(
     }
   }
   let configuration: Awaited<ReturnType<ConfigureProcessHost>>;
+  let registryRuntime: RegistryRuntime | undefined;
   let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let desktopShell: ReturnType<typeof createDesktopShellEnvironments> | undefined;
   const windowsDesktop =
     !configure && startup.windowsDesktop && process.platform === 'win32' && process.arch === 'x64';
   try {
+    const registryAssets =
+      options.registryRuntime?.assets ??
+      (startup.runtimeProtection && isDesktopPairedStartup(startup)
+        ? readRegistryRuntimeAssets(startup.runtimeProtection, selected.profilePath)
+        : undefined);
+    if (registryAssets)
+      registryRuntime = createRegistryRuntime(
+        selected.profilePath,
+        registryAssets,
+        options.registryRuntime?.environment,
+        {
+          fetch: options.registryRuntime?.fetch,
+          applicationLauncher:
+            options.registryRuntime?.applicationLauncher ?? packagedRegistryLauncher(),
+        },
+      );
     const shell = configure
       ? undefined
       : await measureServiceStartup('shell_runtime', () =>
@@ -244,6 +289,7 @@ export async function assembleProcessService(
             mcpSources: { ...packagedMcpSourceAssets(), ...options.mcpSources },
             ...(options.credentialBackend ? { credentialBackend: options.credentialBackend } : {}),
             runtimeAssets,
+            registryRuntime,
             shell,
             ...(desktopShell
               ? {
@@ -277,6 +323,10 @@ export async function assembleProcessService(
     readyPluginMcp,
     skillCatalogue,
     userMcpManagement,
+    registryMcpCredential,
+    registryPackageConfiguration,
+    registryPython,
+    reserveManagedMcpPublication,
     bindWorkspaceSerialLocks,
     ...runtimeConfiguration
   } = configuration;
@@ -371,6 +421,8 @@ export async function assembleProcessService(
         process.stderr.write(`${JSON.stringify({ code: 'trace_unavailable' })}\n`);
       }
     }
+    const desktopPair = runtime && isDesktopPairedStartup(startup);
+    const marketplaceStore = desktopPair ? createAgentPluginStore(selected.profilePath) : undefined;
     const service = await measureServiceStartup('http', () =>
       startService({
         subjectId,
@@ -379,8 +431,10 @@ export async function assembleProcessService(
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)
           : undefined,
         beforeResourceClose: async () => {
+          await registryRuntime?.close();
           await trace?.close();
           assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
+          registryRuntime?.releasePreparedAssets();
           await beforeResourceClose?.();
           await workspaceSerialLocks?.close();
         },
@@ -393,7 +447,136 @@ export async function assembleProcessService(
         diagnosticSource,
         readyPluginMcp,
         skillCatalogue,
+        ...(desktopPair ? { userSkillEnablement: skillCatalogue?.setUserEnabled } : {}),
         userMcpManagement: userMcpManagement?.(runtime),
+        ...(desktopPair
+          ? { registryMcpCredential, registryPackageConfiguration, registryPython }
+          : {}),
+        ...(marketplaceStore
+          ? {
+              async marketplacePublication({ expectedStoreId, ...publication }, signal) {
+                if ((await runtime!.getMetadata()).storeId !== expectedStoreId)
+                  throw new AgentError('store_identity_mismatch');
+                signal.throwIfAborted();
+                const enablement =
+                  publication.kind === 'disable' || publication.kind === 'component';
+                const removal = publication.kind === 'remove';
+                const publish =
+                  enablement || removal
+                    ? marketplaceStore.prepareMarketplaceWithdrawal(publication)
+                    : await marketplaceStore.prepareMarketplacePublicationAsync(
+                        publication,
+                        signal,
+                      );
+                const profile = { dataRoot: selected.dataRoot, profile: selected.profile };
+                let reservation:
+                  | ReturnType<NonNullable<typeof reserveManagedMcpPublication>>
+                  | undefined;
+                let attempted = false;
+                let published = false;
+                const retirePrevious = async () => {
+                  if (!reservation) return;
+                  const code = enablement
+                    ? 'plugin_disabled_connection_unconfirmed'
+                    : removal
+                      ? 'plugin_change_connection_unconfirmed'
+                      : 'plugin_update_previous_connection_unconfirmed';
+                  const result = await reservation
+                    .retire(({ executionId }) => runtime!.getExecution(executionId))
+                    .catch((cause) => {
+                      throw new AgentError(code, undefined, false, { cause });
+                    });
+                  if (result !== 'ended') throw new AgentError(code);
+                };
+                const gate = (write: () => undefined) =>
+                  publishWithIdleSqliteStore(
+                    profile,
+                    {
+                      expectedStoreId,
+                      signal,
+                      ...(reserveManagedMcpPublication
+                        ? {
+                            readIdleMcpCarriers() {
+                              reservation = reserveManagedMcpPublication({
+                                storeId: expectedStoreId,
+                                pluginId: publication.pluginId,
+                                matchesCurrent: publish.matchesCurrentSource,
+                                preserveOtherIdle: removal,
+                              });
+                              return reservation.carriers;
+                            },
+                          }
+                        : {}),
+                    },
+                    write,
+                  );
+                const write = () => {
+                  publish(() => {
+                    attempted = true;
+                  });
+                  published = true;
+                  return undefined;
+                };
+                try {
+                  if (enablement) {
+                    const targetServerId =
+                      publication.kind === 'disable'
+                        ? undefined
+                        : publication.component === 'mcp' && !publication.enabled
+                          ? managedPluginMcpServerId(publication.pluginId, publication.name)
+                          : null;
+                    await publishEnablementWithSqliteStore(
+                      profile,
+                      { expectedStoreId, signal },
+                      () => {
+                        if (targetServerId !== null)
+                          reservation = reserveManagedMcpPublication?.({
+                            storeId: expectedStoreId,
+                            pluginId: publication.pluginId,
+                            targetServerId,
+                            matchesCurrent: publish.matchesCurrentSource,
+                            withdrawActive: true,
+                          });
+                        return write();
+                      },
+                    );
+                  } else {
+                    await gate(() => {
+                      if (removal && reservation?.targetCount) {
+                        if (publish.readPublication() !== 'unchanged')
+                          throw new AgentError('plugin_update_changed');
+                        return undefined;
+                      }
+                      return write();
+                    });
+                    if (removal && !published) {
+                      // A connected server can own its working directory. Confirm its stop
+                      // before moving files, then recheck work admitted during that stop.
+                      await retirePrevious();
+                      reservation = undefined;
+                      await gate(() => {
+                        if (reservation?.targetCount)
+                          throw new AgentError('store_publication_active_work');
+                        return write();
+                      });
+                    }
+                  }
+                } catch (error) {
+                  if (reservation) {
+                    const result = published
+                      ? 'published'
+                      : attempted
+                        ? publish.readPublication()
+                        : 'unchanged';
+                    if (result === 'unchanged') reservation.release();
+                    else if (result === 'published' && !removal) await retirePrevious();
+                  }
+                  throw error;
+                }
+                if (!removal) await retirePrevious();
+              },
+            }
+          : {}),
         ...(runtime && store && desktopShell ? { desktopShell: desktopShell.settings(store) } : {}),
         sessionLogs: store
           ? (query, observer) => readSessionLogs(store!, query, observer)
@@ -457,6 +640,16 @@ function packagedMcpSourceAssets() {
     if (!(error instanceof McpStdioPortError) || error.code !== 'mcp_stdio_asset_unavailable')
       throw error;
     return {};
+  }
+}
+
+function packagedRegistryLauncher() {
+  try {
+    return mcpRegistryLocalLauncherAsset();
+  } catch (error) {
+    if (!(error instanceof McpStdioPortError) || error.code !== 'mcp_stdio_asset_unavailable')
+      throw error;
+    return undefined;
   }
 }
 

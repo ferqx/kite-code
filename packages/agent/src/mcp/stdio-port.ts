@@ -41,6 +41,13 @@ export function mcpStdioGuardianAsset(): string {
   if (!existsSync(path)) throw new McpStdioPortError('mcp_stdio_asset_unavailable');
   return path;
 }
+/** A fixed host process, loaded from the same verified package as the guardian. */
+export function mcpRegistryLocalLauncherAsset(): string {
+  if (!import.meta.url.endsWith('.js')) throw new McpStdioPortError('mcp_stdio_asset_unavailable');
+  const path = fileURLToPath(new URL('./registry-local-launcher.js', import.meta.url));
+  if (!existsSync(path)) throw new McpStdioPortError('mcp_stdio_asset_unavailable');
+  return path;
+}
 /** Installed Linux connections execute the sealed native owner; never a source or compiler fallback. */
 export function mcpStdioLinuxAssets(): { initExecutable: string; bubblewrapPath: string } {
   if (process.platform !== 'linux' || !import.meta.url.endsWith('.js'))

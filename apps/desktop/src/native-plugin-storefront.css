@@ -7,13 +7,15 @@
 }
 
 .kite-plugin-storefront {
+  --storefront-padding-top: 28px;
+  --storefront-padding-inline: clamp(18px, 4vw, 42px);
   container: kite-storefront / inline-size;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
   max-width: 1120px;
   margin-inline: auto;
-  padding: 28px clamp(18px, 4vw, 42px) 42px;
+  padding: var(--storefront-padding-top) var(--storefront-padding-inline) 42px;
   color: var(--foreground);
 }
 .kite-storefront-heading,
@@ -205,9 +207,6 @@
   max-inline-size: 36rem;
   padding: 0;
   overflow: hidden;
-}
-.kite-storefront-detail[data-installable] {
-  min-block-size: min(21rem, calc(100dvh - 32px));
 }
 .kite-storefront-detail-header {
   flex: none;

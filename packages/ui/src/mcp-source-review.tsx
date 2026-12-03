@@ -76,6 +76,23 @@ type ManagedProof = {
 };
 type ReviewFacts = { decisions: readonly string[]; managed?: ManagedProof };
 
+function sourceAnswerError(cause: unknown, managed: boolean) {
+  const failure = cause as { code?: unknown; message?: unknown } | undefined;
+  const code = failure?.code ?? failure?.message;
+  if (
+    code === 'interaction_observation_changed' ||
+    code === 'interaction_scope_mismatch' ||
+    code === 'native_selection_changed' ||
+    code === 'view_not_ready'
+  )
+    return managed
+      ? '请等待当前会话同步，来源确认可用后重试。'
+      : 'Wait for the current session and source review to become available, then try again.';
+  return managed
+    ? '无法确认审批答复，请核对原提交。'
+    : 'Source Review answer unavailable; check the original submission.';
+}
+
 function sourceReviewFacts(interaction: Interaction): ReviewFacts | undefined {
   const request = object(interaction.request),
     binding = request?.kind === 'mcp_credential_binding',
@@ -241,6 +258,7 @@ export function McpSourceReview({
   const managed = facts?.managed;
   const [verification, setVerification] = useState<{ interaction: Interaction; ok: boolean }>();
   const flight = useRef(false);
+  const [answerState, setAnswerState] = useState<'idle' | 'submitting' | 'sent'>('idle');
   const [error, setError] = useState('');
   const verified = verification?.interaction === interaction ? verification.ok : undefined;
   useEffect(() => {
@@ -267,6 +285,7 @@ export function McpSourceReview({
       <p role="alert">Exact MCP Source Review unavailable. Original request cannot be answered.</p>
     );
   const waiting = !!managed && verified !== true;
+  const answerDisabled = disabled || waiting || answerState !== 'idle';
   return (
     <section aria-label="MCP Source Review">
       {managed ? (
@@ -287,24 +306,23 @@ export function McpSourceReview({
           <pre>{JSON.stringify(interaction.request, null, 2)}</pre>
         </>
       )}
-      <div className="actions">
+      <div className="actions" aria-busy={answerState === 'submitting' || undefined}>
         {decisions.map((decision) => (
           <Button
             key={decision}
             type="button"
-            disabled={disabled || waiting}
+            disabled={answerDisabled}
             onClick={async () => {
-              if (disabled || waiting || flight.current || !onAnswer) return;
+              if (answerDisabled || flight.current || !onAnswer) return;
               flight.current = true;
+              setAnswerState('submitting');
               setError('');
               try {
                 await onAnswer(interaction, { kind: 'question', answers: { decision } });
-              } catch {
-                setError(
-                  managed
-                    ? '无法确认审批答复，请核对原提交。'
-                    : 'Source Review answer unavailable; check the original submission.',
-                );
+                setAnswerState('sent');
+              } catch (cause) {
+                setAnswerState('idle');
+                setError(sourceAnswerError(cause, !!managed));
               } finally {
                 flight.current = false;
               }

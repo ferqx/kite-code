@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { workerChannel } from '../platform/process/worker-channel';
 
 type SchemaPair = { input: object; output?: object };
@@ -9,10 +10,31 @@ let validators: { input: ReturnType<Ajv['compile']>; output?: ReturnType<Ajv['co
 workerChannel.receive<Request>(async ({ data }) => {
   try {
     if (data.kind === 'compile') {
-      const ajv = new Ajv({ strict: false, allErrors: false, validateFormats: false });
+      const options = { strict: false, allErrors: false, validateFormats: false };
+      const legacy = new Ajv(options);
+      let modern: Ajv2020 | undefined;
+      const compile = (schema: object) => {
+        const dialect = '$schema' in schema ? schema.$schema : undefined;
+        if (
+          dialect === 'https://json-schema.org/draft/2020-12/schema' ||
+          dialect === 'https://json-schema.org/draft/2020-12/schema#'
+        ) {
+          modern ??= new Ajv2020(options);
+          return modern.compile(schema);
+        }
+        if (
+          dialect !== undefined &&
+          !(
+            typeof dialect === 'string' &&
+            /^http:\/\/json-schema\.org\/(?:draft-07\/)?schema#?$/u.test(dialect)
+          )
+        )
+          throw Error('schema_dialect_unsupported');
+        return legacy.compile(schema);
+      };
       validators = data.schemas.map((schema) => {
-        const output = schema.output ? ajv.compile(schema.output) : undefined;
-        const input = ajv.compile(schema.input);
+        const output = schema.output ? compile(schema.output) : undefined;
+        const input = compile(schema.input);
         return { input, output };
       });
       workerChannel.postMessage({ id: data.id, valid: true });

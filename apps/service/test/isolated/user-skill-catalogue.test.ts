@@ -8,7 +8,10 @@ import { selectProfile } from '@kite-ai/agent/profile';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { createClient } from '@kite-ai/client';
 import { startService } from '../../src';
+import { userSkillEnablementPath } from '../../src/http/schema/skill-catalogue';
+import { discoverInstalledUserSkills } from '../../src/installed-user-skills';
 import { createDefaultSkillCatalogueSource } from '../../src/skill-catalogue';
+import { createConfiguredSkillSource, disabledUserSkillIds } from '../../src/skill-source';
 import { createUserConfiguration } from '../../src/user-configuration';
 
 const officeEntries = [
@@ -90,6 +93,94 @@ function fixture() {
     },
   };
 }
+
+test('the paired skill switch updates only the selected global skill and excludes it from new bindings', async () => {
+  const f = fixture();
+  const install = join(f.userRoot, 'skills', 'notes');
+  f.skill(install, 'notes');
+  f.skill(join(f.userRoot, 'configured'), 'configured');
+  f.configure({ skills: [{ id: 'configured', path: 'configured', enabled: false }] });
+  const catalogue = f.source();
+  const runtime = {
+    getMetadata: () => f.runtime.getMetadata(),
+    getExtensionCatalogue: () => [],
+    getLifecycleState: () => ({ state: 'accepting', reasons: [] }),
+    tryBeginShutdown: (_mode: unknown, hooks: { beforeResourceClose: () => Promise<void> }) => ({
+      accepted: true,
+      completion: hooks.beforeResourceClose(),
+    }),
+  } as unknown as AgentRuntime;
+  const service = await startService({
+    runtime,
+    skillCatalogue: catalogue,
+    userSkillEnablement: catalogue.setUserEnabled,
+    subjectId: 'owner',
+    buildId: 'skill-enablement',
+    profile: {
+      dataRoot: f.profile.dataRoot,
+      name: f.profile.profile,
+      accessKey: f.profile.profileAccessKey,
+    },
+  });
+  const list = () => catalogue.listUser!(f.context);
+  const skillId = 'user-skill.notes';
+  const toggle = (revision: string, enabled: boolean, id = skillId, storeId = f.context.storeId) =>
+    fetch(new URL(userSkillEnablementPath, service.endpoint), {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${service.bootstrap.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ expectedStoreId: storeId, skillId: id, revision, enabled }),
+    });
+  try {
+    const initial = await list();
+    expect(initial.entries.find(({ id }) => id === skillId)?.enabled).toBe(true);
+    expect((await toggle(initial.revision, false, skillId, 'other-store')).status).toBe(409);
+    expect((await toggle(initial.revision, false)).status).toBe(204);
+    const disabled = await list();
+    expect(disabled.entries.find(({ id }) => id === skillId)).toMatchObject({
+      name: 'notes',
+      description: 'metadata notes',
+      enabled: false,
+      state: 'disabled',
+    });
+    expect(disabled.entries.filter(({ id }) => id !== skillId)).toEqual(
+      initial.entries.filter(({ id }) => id !== skillId),
+    );
+    expect(existsSync(join(install, 'SKILL.md'))).toBe(true);
+    expect((await toggle(initial.revision, true)).status).toBe(409);
+
+    expect((await toggle(disabled.revision, false, 'computer-use')).status).toBe(204);
+    const noBuiltin = await list();
+    expect(noBuiltin.entries.find(({ id }) => id === 'computer-use')?.state).toBe('disabled');
+    const configuration = createUserConfiguration(f.path).read().value;
+    const bindings = createConfiguredSkillSource({
+      userRoot: f.userRoot,
+      profile: f.profile,
+      toolIds: ['browser.execute'],
+      disabledSkills: disabledUserSkillIds(configuration),
+      installedUserSkills: await discoverInstalledUserSkills(f.userRoot),
+    });
+    try {
+      const facts = await bindings.list();
+      expect(facts.states.find(({ id }) => id === skillId)?.state).toBe('disabled');
+      expect(facts.entries.some(({ name }) => ['notes', 'computer-use'].includes(name))).toBe(
+        false,
+      );
+    } finally {
+      await bindings.dispose();
+    }
+    expect((await toggle(noBuiltin.revision, true, 'configured')).status).toBe(204);
+    const configured = await list();
+    expect(configured.entries.find(({ id }) => id === 'configured')?.enabled).toBe(true);
+    expect((await toggle(configured.revision, true)).status).toBe(204);
+    expect((await list()).entries.find(({ id }) => id === skillId)?.state).toBe('available');
+  } finally {
+    await service.close();
+    f.close();
+  }
+});
 
 test('user Skill document HTTP preview is authenticated, version bound and readonly even when execution dependencies are unavailable', async () => {
   const f = fixture();
@@ -413,6 +504,43 @@ test('global user source lists builtins without creating a missing configuration
     await expect(source.listUser!(f.context)).rejects.toMatchObject({
       code: 'knowledge_source_closed',
     });
+  } finally {
+    await source.dispose!();
+    f.close();
+  }
+});
+
+test('user Skill pages count UTF-8 bytes in entries and cursors at the page limit', async () => {
+  const f = fixture();
+  f.skill(join(f.userRoot, 'guide'), '项目 "指南" \\ 路径 📘');
+  f.configure({
+    skills: [
+      { id: 'a-guide', path: 'guide' },
+      { id: 'b-team', path: 'missing', enabled: false },
+    ],
+  });
+  const source = f.source();
+  try {
+    const first = await source.listUser!({ ...f.context, limit: 1 });
+    const firstTwo = await source.listUser!({ ...f.context, limit: 2 });
+    expect(firstTwo.entries.map(({ id }) => id)).toEqual(['a-guide', 'b-team']);
+    expect(firstTwo.complete).toBe(false);
+    const serialized = JSON.stringify(firstTwo);
+    const exact = Buffer.byteLength(serialized);
+    expect(exact).toBeGreaterThan(serialized.length);
+    expect(await source.listUser!({ ...f.context, byteLimit: exact })).toEqual(firstTwo);
+    expect(await source.listUser!({ ...f.context, byteLimit: exact - 1 })).toEqual(first);
+    await expect(
+      source.listUser!({ ...f.context, byteLimit: Buffer.byteLength(JSON.stringify(first)) - 1 }),
+    ).rejects.toMatchObject({ code: 'skill_catalogue_page_too_small' });
+    const continuation = await source.listUser!({
+      ...f.context,
+      byteLimit: exact,
+      revision: firstTwo.revision,
+      afterId: firstTwo.nextAfterId!,
+    });
+    expect(continuation.entries[0]?.id).toBe('computer-use');
+    expect(Buffer.byteLength(JSON.stringify(continuation))).toBeLessThanOrEqual(exact);
   } finally {
     await source.dispose!();
     f.close();

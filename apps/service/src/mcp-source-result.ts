@@ -271,9 +271,26 @@ export function createMcpSourceResultQuery(options: {
         payload.reason = code;
         return display();
       }
+      const cancelledWithoutAnswer =
+        !mutation &&
+        command.status === 'applied' &&
+        execution.status === 'cancelled' &&
+        receipt.preparingNextAttempt === false &&
+        (command.cancelRequestedAt !== null || execution.cancelRequestedAt !== null) &&
+        result.outcome === 'cancelled' &&
+        closed(result, ['outcome', 'content', 'details']) &&
+        closed(details, ['effectAttempted']) &&
+        details.effectAttempted === false &&
+        typeof result.content === 'string' &&
+        ['service_shutdown', 'cancel_requested', 'execution_cancel_requested'].includes(
+          result.content,
+        ) &&
+        Number.isSafeInteger(execution.attempt) &&
+        execution.attempt > 0;
       payload.reason = 'decision_proof_unavailable';
       const proof = object(details.proof);
       if (
+        !cancelledWithoutAnswer &&
         !closed(proof, [
           'decisionId',
           'storeId',
@@ -301,23 +318,29 @@ export function createMcpSourceResultQuery(options: {
         return display();
       }
       if (
-        typeof proof.interactionId !== 'string' ||
-        typeof proof.acceptedRevision !== 'string' ||
-        !/^[1-9][0-9]{0,255}$/.test(proof.acceptedRevision) ||
-        typeof proof.recordedAt !== 'number' ||
-        !Number.isSafeInteger(proof.recordedAt) ||
-        proof.recordedAt <= 0 ||
-        proof.storeId !== metadata.storeId ||
-        proof.sessionId !== context.sessionId ||
-        proof.subjectId !== subjectId ||
-        proof.decisionId !== `${proof.interactionId}@${proof.acceptedRevision}`
+        !cancelledWithoutAnswer &&
+        (typeof proof.interactionId !== 'string' ||
+          typeof proof.acceptedRevision !== 'string' ||
+          !/^[1-9][0-9]{0,255}$/.test(proof.acceptedRevision) ||
+          typeof proof.recordedAt !== 'number' ||
+          !Number.isSafeInteger(proof.recordedAt) ||
+          proof.recordedAt <= 0 ||
+          proof.storeId !== metadata.storeId ||
+          proof.sessionId !== context.sessionId ||
+          proof.subjectId !== subjectId ||
+          proof.decisionId !== `${proof.interactionId}@${proof.acceptedRevision}`)
       )
         return display();
       payload.reason = 'question_proof_unverifiable';
+      // Source approval makes a single information request. The ID only locates
+      // the row. Its original action, scope, and unanswered state are checked below.
+      const interactionId = cancelledWithoutAnswer
+        ? `information-${hash({ executionId: execution.id, attempt: execution.attempt, ordinal: 1 })}`
+        : String(proof.interactionId);
       const actual = await host.getInteraction({
         expectedStoreId: metadata.storeId,
         sessionId: context.sessionId,
-        interactionId: proof.interactionId,
+        interactionId,
       });
       const question = object(actual?.request),
         answer = object(object(actual?.answer).answers),
@@ -339,17 +362,15 @@ export function createMcpSourceResultQuery(options: {
         return display();
       if (
         !actual ||
+        actual.id !== interactionId ||
         actual.originStoreId !== metadata.storeId ||
         actual.sessionId !== context.sessionId ||
         actual.subjectId !== subjectId ||
         actual.executionId !== execution.id ||
         actual.runId !== null ||
         actual.kind !== 'question' ||
-        actual.state !== 'answered' ||
         actual.definitionId !== execution.definitionId ||
         actual.definitionVersion !== '1' ||
-        actual.acceptedDecisionRevision !== proof.acceptedRevision ||
-        hash(actual.request) !== proof.requestDigest ||
         !closed(question, [
           'kind',
           'executionId',
@@ -374,10 +395,27 @@ export function createMcpSourceResultQuery(options: {
         question.originalStoreId !== metadata.storeId ||
         question.sessionId !== context.sessionId ||
         server.id !== ownInput.serverId ||
-        !equal(readSet, ownInput.expectedReadSet) ||
-        object(actual.answer).kind !== 'question' ||
-        !closed(answer, ['decision']) ||
-        answer.decision !== details.decision
+        !equal(readSet, ownInput.expectedReadSet)
+      )
+        return display();
+      if (
+        cancelledWithoutAnswer
+          ? actual.state !== 'cancelled' ||
+            actual.revision !== '1' ||
+            actual.answer !== null ||
+            actual.acceptedDecisionRevision !== null ||
+            actual.attempt !== execution.attempt ||
+            actual.inputDigest !== hash(execution.input) ||
+            actual.policyRevision !== 'information-1' ||
+            actual.informationPermission === undefined ||
+            !equal(actual.source, execution.decisionSource) ||
+            (!Object.hasOwn(question, 'managedPlugin') && !equal(sourceIdentity, workspaceIdentity))
+          : actual.state !== 'answered' ||
+            actual.acceptedDecisionRevision !== proof.acceptedRevision ||
+            hash(actual.request) !== proof.requestDigest ||
+            object(actual.answer).kind !== 'question' ||
+            !closed(answer, ['decision']) ||
+            answer.decision !== details.decision
       )
         return display();
       const session = await host.getSession(context.sessionId);
@@ -403,6 +441,11 @@ export function createMcpSourceResultQuery(options: {
         readSet.scopeDigest !== hash({ persistentScopeDigest, sessionId: context.sessionId })
       )
         return display();
+      if (cancelledWithoutAnswer) {
+        payload.phase = 'cancelled';
+        payload.reason = result.content!;
+        return display();
+      }
       if (
         details.decision === 'cancel' &&
         !mutation &&

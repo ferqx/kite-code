@@ -1,11 +1,16 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   type NativeRuntimeProtection,
+  parseNativeBundleManifest,
   parseNativeRuntimeProtection,
   type retainWindowsNativeRuntimeFiles,
   verifyNativeRuntimeProtection,
 } from './native-runtime-assets';
+import { admittedRegistryRuntimeAssets } from './registry-runtime-assets';
 import {
+  parseTerminalBundleManifest,
   parseTerminalRuntimeProtection,
   type retainWindowsTerminalRuntimeFiles,
   type TerminalRuntimeProtection,
@@ -34,6 +39,35 @@ export function runtimeProtectionRoots(value: RuntimeProtection): readonly strin
   return Object.freeze(
     proof.kind === 'native.candidate' ? [proof.root, join(proof.root, 'terminal')] : [proof.root],
   );
+}
+
+/** Host only. The original platform candidate verification and lifetime lease must already be held. */
+export function readRegistryRuntimeAssets(value: RuntimeProtection, profilePath: string) {
+  const proof = parseRuntimeProtection(value);
+  const verifiedManifest = (path: string, expected: string): unknown => {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 32 * 1024 * 1024)
+      throw Error('registry_runtime_manifest_changed');
+    const bytes = readFileSync(path);
+    if (createHash('sha256').update(bytes).digest('hex') !== expected)
+      throw Error('registry_runtime_manifest_changed');
+    return JSON.parse(bytes.toString('utf8'));
+  };
+  if (proof.kind === 'terminal.candidate') {
+    const manifest = parseTerminalBundleManifest(
+      verifiedManifest(join(proof.root, 'terminal-manifest.json'), proof.manifestSha256),
+    );
+    return admittedRegistryRuntimeAssets(proof.root, manifest, profilePath);
+  }
+  const outer = parseNativeBundleManifest(
+    verifiedManifest(join(proof.root, 'native-manifest.json'), proof.manifestSha256),
+  );
+  const root = join(proof.root, outer.terminalRoot);
+  const manifest = parseTerminalBundleManifest(
+    verifiedManifest(join(root, 'terminal-manifest.json'), outer.terminalManifestSha256),
+    true,
+  );
+  return admittedRegistryRuntimeAssets(root, manifest, profilePath);
 }
 
 /** Integrity and exact entry pins; neither this metadata nor its hash grants execution. */

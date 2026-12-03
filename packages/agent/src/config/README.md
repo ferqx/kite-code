@@ -50,9 +50,13 @@ Evidence: twelve focused tests use actual temporary files, two real Bun processe
 
 Trace HTTP 使用独立闭合 `namespace:'trace.http'`，由 [Service purpose broker](../../../../apps/service/src/trace-extensions/credentials.ts)绑定 installation、用途和精确 Origin；`mcp.oauth` 的原 key、调用与撤销语义保持。两者沿同一注入 backend 的 owned 原语和 namespace-domain-separated digest，不互相读取或借用。扩展只取得用途 handle，秘密只在可信 Host 的具体授权发送中解析；Trace 撤权及后端清理由其 Service owner 核验。这个新增 owned namespace 不为普通扩展开放通用 Vault resolver，也不引入文件秘密存储。
 
-`readOwned/writeOwned/removeOwned/statusOwned` 只接收闭合 `{namespace:'mcp.oauth',ownerDigest:<64hex>}`。key 是 domain-separated `owned-credential:<sha256>`，普通 `credential:<uuid>` 不能解析或删除它；同一 backend 与 Vault 负责全部存储，没有第二套认证 store。完整 UTF-8 材料≤64KiB，同 key 的 mutation 串行；remove/new login 会使本 Vault 的旧 pending read 失效。后端删除失败仍阻断当前 authority，但另一 Vault 可能看到实际残留，已解析字符串或已发送请求不能撤回。
+`readOwned/writeOwned/removeOwned/statusOwned` 接收闭合的 namespace 与 64 位十六进制 owner digest。命名空间包括 `mcp.oauth`、`mcp.registry`、`trace.http` 和 `web.search`。key 是分域的 `owned-credential:<sha256>`，普通 `credential:<uuid>` 不能解析或删除它。同一 backend 与 Vault 处理完整 UTF-8 材料，最多 64 KiB，同 key 的写入和删除串行。删除或重新写入会使本 Vault 的旧 pending read 失效。后端删除失败仍阻断当前 authority，另一 Vault 可能看到实际残留，已解析字符串或已发送请求不能撤回。
 
-Windows 的[原生适配](os-credentials.ts)仅对 owned OAuth 使用[有界分段](windows-owned-credential.ts)：同一 service/account 下的固定88个子项，每项最多1000个Base64字符加随机写入标记，适配原生2560字节／UTF-16限制。base 保存 writing／ready、长度、段数、摘要及标记；完整段校验与base重读通过才返回材料。部分写入、混合段、损坏或并发替换拒绝读取，失败仍为原 publication unknown，不回滚或声称多项原子提交。更新清除未使用的固定槽，Remove核对全部槽后才移除base；中断删除保留base并可明确重试。旧单项材料仍可读取并在下一次写入转换；macOS/Linux及普通手工引用保持原路径。所有材料留在同一OS后端，没有文件回退、账户枚举或新的公开协议版本。
+Registry [凭据管理](../../../../apps/service/src/registry-mcp-credentials.ts)使用独立 `mcp.registry` 命名空间。纯配置层校验受支持的标头名称和有界凭据组形状，来源读取只持有经校验的标头声明。`withOwnedValue` 核对本 Vault 的材料代次，向可信宿主回调提供值及当前版本检查。已开始的写入使旧检查失效。Registry 只在该回调内为指定端点构造标头，整组保存或清除沿原有 owned 写入语义。
+
+受管 Registry 可投影缺少必填应用参数或环境变量的本地来源。标记包含准确插件与版本身份。读取继续核对固定来源身份，将其报告为待配置且未准入。补齐后按准确配置摘要和已核验安装重读 STDIO 来源，实际派发继续核对本次连接权限。应用环境组也使用 `withOwnedValue` 的材料代次检查，持久化来源只记录版本等有限事实。保存与组装归 [Service owner](../../../../apps/service/README.md#agent-plugins-受管来源)。
+
+Windows 的[原生适配](os-credentials.ts)对 owned 记录使用[有界分段](windows-owned-credential.ts)：同一 service/account 下的固定88个子项，每项最多1000个Base64字符加随机写入标记，适配原生2560字节／UTF-16限制。base 保存 writing／ready、长度、段数、摘要及标记；完整段校验与base重读通过才返回材料。部分写入、混合段、损坏或并发替换拒绝读取，失败仍为原 publication unknown，不回滚或声称多项原子提交。更新清除未使用的固定槽，Remove核对全部槽后才移除base；中断删除保留base并可明确重试。旧单项材料仍可读取并在下一次写入转换；macOS/Linux及普通手工引用保持原路径。所有材料留在同一OS后端，没有文件回退、账户枚举或新的公开协议版本。
 
 2026-11-01 Windows x64／Bun1.4.3，默认`@napi-rs/keyring`在准确随机自有命名空间完成65536字节、20000字节Unicode和5字节缩小更新；每次由新Vault核完整值，最后由新后端核absence，共6059ms。`windows-owned-credential.test.ts`另覆盖原生单项上限、完整预算、写入中断、混合段拒绝、删除失败重试、旧材料及读中替换；模拟工厂结果不代替真实系统库记录。
 
@@ -66,7 +70,7 @@ Windows 的[原生适配](os-credentials.ts)仅对 owned OAuth 使用[有界分�
 
 用户级设置另接受闭合 `McpUserSourceScope {mode:user,profileId,storeId,sessionId:null,workspaceId:null}`，不接 Workspace 路径、不读取项目源或项目批准，不借用 Session；读取集和写锁同样排除项目批准文件，损坏、变动或被锁定的项目批准不阻断用户级增删和凭据绑定。`userMcpSourceBinding` 与 `writeUserMcpSourceCredentialBinding` 使用独立 user kind／持久 scope 和真实 HostMutation proof；原 Session／Workspace 绑定不自动扩大。实际 Run 复用全局用户凭据时仍核准确用户源、原 HostMutation 与完整绑定摘要，再执行本次权限检查。原来源读取和修改的非秘密 grammar、路径安全、CAS、未知发布及恢复约束保持。
 
-返回的 `user/workspace/approvals/bindings/entries` 是冻结的私人事实，包含完整 raw entry 与实际解析后的 transport，不能复制进 Query、Model 或普通 Run snapshot。只有 `registry {revision,servers,errors}` 及安全 `readSet` 可投影：Server 包含稳定摘要 ID、有限显示名、transport 类型、source kind/path digest/root identity、raw/transport 摘要、enabled/source-admitted/reason。这里的 admitted 只表示来源声明、项目批准及认证绑定资格，实际网络/guardian availability、当前 Tool 权限和最后派发许可仍由宿主独立检查。URL、command、args、env、authRef 和 secret body 不进入 registry。非法文件的文本不被公开；解析/路径/字节错误局部化。
+返回的 `user/workspace/approvals/bindings/entries` 是冻结的私人事实，包含完整 raw entry 与实际解析后的 transport，不能复制进 Query、Model 或普通 Run snapshot。只有 `registry {revision,servers,errors}` 及安全 `readSet` 可投影：Server 包含稳定摘要 ID、有限显示名、transport 类型、source kind/path digest/root identity、raw/transport 摘要、enabled/source-admitted/reason。这里的 admitted 表示来源声明、认证绑定以及来源许可资格。工作区配置文件中的来源使用工作区批准。宿主从已核验的插件安装投影的来源在同一配置内默认准入，同一工作区对准确来源的已有拒绝仍然有效。实际网络/guardian availability、当前 Tool 权限和最后派发许可仍由宿主独立检查。URL、command、args、env、authRef 和 secret body 不进入 registry。非法文件的文本不被公开；解析/路径/字节错误局部化。
 
 源文档保留准确原字节 SHA-256 ETag，拒绝 symlink/hardlink/非普通文件、目录重定向、无效 UTF-8、重复 JSONC key。完整原始条目（包括 unknown 字段、未展开变量、数组顺序）参与 `rawEntryDigest`。实际 URL/command/cwd/args/显式 env/认证声明参与 `transportDigest`。`registry.revision` 另覆盖准确 Store/Session/Profile/Workspace、源 identity/ETags、批准与认证文件 ETags、可信变量供应摘要及有效目录状态。项目同名条目始终遮蔽用户条目，disabled/invalid/pending/rejected 不回退；整个项目源无法解释或不安全时，用户来源也不能借未知项目内容成为 fallback。
 

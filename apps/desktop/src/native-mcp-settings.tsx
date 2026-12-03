@@ -1,5 +1,11 @@
 import type { UserMcpSettingsView, UserMcpToolsPage } from '@kite-ai/client';
-import { Button, Input, SettingsActionIcon, Switch } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  Input,
+  SettingsActionIcon,
+  SettingsNavigationIcon,
+  Switch,
+} from '@kite-ai/ui/desktop';
 import { type RefObject, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
@@ -29,11 +35,12 @@ import {
   nativeMcpMarketPicks,
 } from './native-mcp-market-picks';
 import { NativePluginMcpSettings, type PluginSession } from './native-plugin-mcp-settings';
+import { StoreIcon } from './native-plugin-storefront';
 import { NativeFeaturedMcpDetail } from './native-plugins-discovery';
 import { useNativeSettingsFeedback } from './native-settings-feedback';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
-import type { NativeInstalledPlugin } from './plugin-bridge';
+import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
 
 type Source = UserMcpSettingsView['sources'][number];
 type AddDefaults = {
@@ -114,7 +121,12 @@ export function NativeMcpSettings({
   onOpenEditor,
   onPanelClose,
   onAddOpenChange,
+  query = '',
+  onClearSearch,
+  listFocus,
   marketplaces,
+  onComponentChange,
+  componentPending,
   marketSession,
   onReturnToSession,
   onTryExample,
@@ -135,7 +147,12 @@ export function NativeMcpSettings({
   onOpenEditor?: (open: () => void) => void;
   onPanelClose?: () => void;
   onAddOpenChange?: (open: boolean) => void;
+  query?: string;
+  onClearSearch?(): void;
+  listFocus?: RefObject<HTMLElement | null>;
   marketplaces?: readonly NativeInstalledPlugin[];
+  onComponentChange?(selection: NativePluginComponentToggle): void;
+  componentPending?: boolean;
   marketSession?: PluginSession;
   onReturnToSession?: () => void;
   onTryExample?: (text: string) => void;
@@ -491,10 +508,10 @@ export function NativeMcpSettings({
         ? origin.current
         : addButton.current && !addButton.current.disabled
           ? addButton.current
-          : refreshButton.current
+          : (listFocus?.current ?? refreshButton.current)
       )?.focus();
     }
-  }, [panel, reading, busy]);
+  }, [panel, reading, busy, listFocus]);
   useEffect(() => {
     if (review) {
       heading.current?.focus();
@@ -859,42 +876,61 @@ export function NativeMcpSettings({
       </div>
     </section>
   );
+  const embeddedDirectory = embedded && !grouped;
+  const sourceCount = (facts?.sources.length ?? 0) + marketRows.length;
+  const matchingSources = facts?.sources.filter((row) =>
+    [row.name, row.address, row.transport].some((value) => value?.toLowerCase().includes(query)),
+  );
+  const matchingPlugins = marketRows.filter(({ plugin, entry }) =>
+    [entry.name, plugin.manifest.name, entry.endpoint].some((value) =>
+      value?.toLowerCase().includes(query),
+    ),
+  );
+  const hasMatches = !!matchingSources?.length || matchingPlugins.length > 0;
+  const showEmpty = facts && !hasMatches && (!embedded || marketplaces !== undefined);
+  const readFailed = !!error || !!facts?.errors.length;
+  const serviceMark = embeddedDirectory && (
+    <span className="mcp-settings-service-icon">
+      <SettingsNavigationIcon name="mcp" />
+    </span>
+  );
+  const refreshAction = (
+    <Button
+      type="button"
+      className="provider-button"
+      size="icon-sm"
+      onClick={() => void read()}
+      disabled={reading || busy}
+      aria-label="Refresh MCP settings"
+      title="刷新列表"
+      ref={refreshButton}
+    >
+      <SettingsActionIcon name="refresh" />
+    </Button>
+  );
   return (
     <section
-      className="catalogue-settings provider-settings mcp-settings"
+      className={`catalogue-settings provider-settings mcp-settings${embeddedDirectory ? ' mcp-settings-embedded' : ''}`}
       aria-label="MCP settings"
       aria-busy={reading || undefined}
     >
       <div hidden={catalogueHidden}>
-        {!grouped && (
+        {!grouped && !embedded && (
           <NativeSettingsHeading
             title="MCP"
-            description={embedded ? undefined : '连接工具服务，扩展助手的能力。'}
+            description="连接工具服务，扩展助手的能力。"
             actions={
               <div className="provider-page-actions">
+                {refreshAction}
                 <Button
                   type="button"
-                  className="provider-button"
-                  size="icon-sm"
-                  onClick={() => void read()}
-                  disabled={reading || busy}
-                  aria-label="Refresh MCP settings"
-                  title="刷新列表"
-                  ref={refreshButton}
+                  className="provider-button provider-save"
+                  ref={addButton}
+                  disabled={!writable}
+                  onClick={(event) => openPanel({ kind: 'add' }, event.currentTarget)}
                 >
-                  <SettingsActionIcon name="refresh" />
+                  新增 MCP
                 </Button>
-                {!embedded && (
-                  <Button
-                    type="button"
-                    className="provider-button provider-save"
-                    ref={addButton}
-                    disabled={!writable}
-                    onClick={(event) => openPanel({ kind: 'add' }, event.currentTarget)}
-                  >
-                    新增 MCP
-                  </Button>
-                )}
               </div>
             }
           />
@@ -909,94 +945,177 @@ export function NativeMcpSettings({
             {errorMessage(value)}
           </p>
         ))}
-        {(facts || marketRows.length > 0) && (
+        {embeddedDirectory && readFailed && !panel && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void read()}
+            disabled={reading || busy}
+            ref={refreshButton}
+          >
+            重试读取 MCP
+          </Button>
+        )}
+        {(facts || marketRows.length > 0 || embeddedDirectory) && (
           <section className="catalogue-section" aria-label="MCP sources">
-            <div className="provider-directory-heading">
-              <h3>{grouped ? 'MCP' : '我的 MCP'}</h3>
-              {!grouped && <span>{(facts?.sources.length ?? 0) + marketRows.length}</span>}
-            </div>
-            <ul className="provider-instance-list">
-              {facts?.sources.map((row) => (
-                <NativeSettingsListRow
-                  key={row.id}
-                  label={`管理 ${row.name}`}
-                  title={row.name}
-                  description={
-                    grouped
-                      ? (nativeMcpMarketPicks.find((pick) => pick.url === row.address)?.publisher ??
-                        (row.transport === 'http' ? '远程 MCP' : '自定义 MCP'))
-                      : `${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`
-                  }
-                  selected={source?.id === row.id}
-                  controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
-                  disabled={!panelHost}
-                  onOpen={(event) => {
-                    const trigger = event.currentTarget;
-                    const open = () => openPanel({ kind: 'source', id: row.id }, trigger);
-                    if (onOpenEditor) onOpenEditor(open);
-                    else open();
-                  }}
-                  status={
-                    <span
-                      className={`provider-badge${row.connection.state === 'ready' ? ' is-configured' : ''}`}
-                    >
-                      <span className="provider-status-dot" />
-                      {statusLabel(row)}
-                    </span>
-                  }
-                  actions={
-                    <Switch
-                      aria-label={`启用 ${row.name}`}
-                      checked={row.enabled}
-                      disabled={!writable || !row.configured}
-                      onCheckedChange={(enabled) =>
-                        void submit({ kind: 'enabled', serverId: row.id, enabled })
+            {(!embeddedDirectory || !!matchingSources?.length) && (
+              <>
+                <div className="provider-directory-heading">
+                  <h3>{embeddedDirectory ? '服务器' : grouped ? 'MCP' : '我的 MCP'}</h3>
+                  {!embedded && !grouped && sourceCount > 0 && <span>{sourceCount}</span>}
+                </div>
+                <ul className="provider-instance-list">
+                  {matchingSources?.map((row) => (
+                    <NativeSettingsListRow
+                      key={row.id}
+                      label={`管理 ${row.name}`}
+                      title={row.name}
+                      mark={serviceMark}
+                      description={
+                        grouped
+                          ? (nativeMcpMarketPicks.find((pick) => pick.url === row.address)
+                              ?.publisher ?? (row.transport === 'http' ? '远程 MCP' : '自定义 MCP'))
+                          : `${row.transport?.toUpperCase() ?? '配置需要检查'}${row.address ? ` · ${row.address}` : ''}`
+                      }
+                      selected={source?.id === row.id}
+                      controls={source?.id === row.id ? `${fieldId}-editor` : undefined}
+                      disabled={!panelHost}
+                      onOpen={(event) => {
+                        const trigger = event.currentTarget;
+                        const open = () => openPanel({ kind: 'source', id: row.id }, trigger);
+                        if (onOpenEditor) onOpenEditor(open);
+                        else open();
+                      }}
+                      status={
+                        <>
+                          <span
+                            className={`provider-badge${row.connection.state === 'ready' ? ' is-configured' : ''}`}
+                          >
+                            <span className="provider-status-dot" />
+                            {statusLabel(row)}
+                          </span>
+                          {embeddedDirectory && <StoreIcon name="ChevronRight" size={14} />}
+                        </>
+                      }
+                      actions={
+                        <Switch
+                          aria-label={`启用 ${row.name}`}
+                          checked={row.enabled}
+                          disabled={!writable || !row.configured}
+                          onCheckedChange={(enabled) =>
+                            void submit({ kind: 'enabled', serverId: row.id, enabled })
+                          }
+                        />
                       }
                     />
-                  }
-                />
-              ))}
-              {marketRows.map(({ plugin, entry }) => {
-                const selected =
-                  marketRow?.plugin.pluginId === plugin.pluginId &&
-                  marketRow?.entry.name === entry.name;
-                return (
-                  <NativeSettingsListRow
-                    key={`market/${plugin.pluginId}/${entry.name}`}
-                    label={`管理 ${entry.name}（来自 ${marketSources.label(plugin)}）`}
-                    title={entry.name}
-                    metadata={`来源：${marketSources.label(plugin)}`}
-                    selected={selected}
-                    controls={selected ? `${fieldId}-editor` : undefined}
-                    disabled={!panelHost}
-                    onOpen={(event) => {
-                      const trigger = event.currentTarget;
-                      const open = () =>
-                        openPanel(
-                          { kind: 'market', pluginId: plugin.pluginId, name: entry.name },
-                          trigger,
-                        );
-                      if (onOpenEditor) onOpenEditor(open);
-                      else open();
-                    }}
-                    status={
-                      !entry.available || !entry.serverId ? (
-                        <span className="provider-badge">不支持</span>
-                      ) : undefined
-                    }
-                  />
-                );
-              })}
-            </ul>
-            {facts &&
-              !facts.sources.length &&
-              !marketRows.length &&
-              (!embedded || marketplaces !== undefined) && (
-                <div className="provider-empty">
-                  <h3>暂无 MCP</h3>
-                  <p>添加工具服务即可开始使用。</p>
+                  ))}
+                </ul>
+              </>
+            )}
+            {matchingPlugins.length > 0 && (
+              <section className="plugin-settings-managed-mcp" aria-label="来自插件">
+                <div className="provider-directory-heading">
+                  <h3>来自插件</h3>
                 </div>
-              )}
+                <ul className="provider-instance-list">
+                  {matchingPlugins.map(({ plugin, entry }) => {
+                    const supported = entry.available && !!entry.serverId;
+                    const enabled =
+                      supported &&
+                      plugin.enabled &&
+                      !plugin.disabledComponents?.mcp?.includes(entry.name);
+                    const selected =
+                      marketRow?.plugin.pluginId === plugin.pluginId &&
+                      marketRow?.entry.name === entry.name;
+                    return (
+                      <NativeSettingsListRow
+                        key={`market/${plugin.pluginId}/${entry.name}`}
+                        label={`管理 ${entry.name}（来自 ${marketSources.label(plugin)}）`}
+                        title={entry.name}
+                        mark={serviceMark}
+                        metadata={`来源：${marketSources.label(plugin)}`}
+                        selected={selected}
+                        controls={selected ? `${fieldId}-editor` : undefined}
+                        disabled={!panelHost}
+                        onOpen={(event) => {
+                          const trigger = event.currentTarget;
+                          const open = () =>
+                            openPanel(
+                              { kind: 'market', pluginId: plugin.pluginId, name: entry.name },
+                              trigger,
+                            );
+                          if (onOpenEditor) onOpenEditor(open);
+                          else open();
+                        }}
+                        status={
+                          <>
+                            {!supported ? (
+                              <span className="provider-badge">不支持</span>
+                            ) : !enabled ? (
+                              <span className="provider-badge">
+                                {plugin.enabled ? '已停用' : '所属插件已停用'}
+                              </span>
+                            ) : null}
+                            {embeddedDirectory && <StoreIcon name="ChevronRight" size={14} />}
+                          </>
+                        }
+                        actions={
+                          onComponentChange && (
+                            <Switch
+                              aria-label={`启用 ${entry.name}（来自 ${marketSources.label(plugin)}）`}
+                              checked={enabled}
+                              disabled={componentPending || !plugin.enabled || !supported}
+                              onCheckedChange={(enabled) =>
+                                onComponentChange({
+                                  pluginId: plugin.pluginId,
+                                  revision: plugin.revision,
+                                  component: 'mcp',
+                                  name: entry.name,
+                                  enabled,
+                                })
+                              }
+                            />
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+            {showEmpty && embeddedDirectory && !readFailed && !reading && (
+              <div className="mcp-settings-empty">
+                {serviceMark}
+                <p role="status">
+                  {query && sourceCount > 0 ? '没有匹配的 MCP 服务器' : '还没有 MCP 服务器'}
+                </p>
+                {query && sourceCount > 0 ? (
+                  onClearSearch && (
+                    <Button type="button" variant="ghost" size="sm" onClick={onClearSearch}>
+                      清除搜索
+                    </Button>
+                  )
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    ref={addButton}
+                    disabled={!writable || !panelHost}
+                    onClick={(event) => openPanel({ kind: 'add' }, event.currentTarget)}
+                  >
+                    添加 MCP
+                  </Button>
+                )}
+              </div>
+            )}
+            {showEmpty && !embeddedDirectory && (
+              <div className="provider-empty">
+                <h3>{query && sourceCount > 0 ? '没有匹配的 MCP 服务器。' : '暂无 MCP'}</h3>
+                <p>添加工具服务即可开始使用。</p>
+              </div>
+            )}
           </section>
         )}
         {notices
@@ -1023,6 +1142,8 @@ export function NativeMcpSettings({
               </p>
               {!marketRow.entry.available || !marketRow.entry.serverId ? (
                 <p className="plugin-settings-detail-note">Kite 暂不支持此市场服务的连接方式。</p>
+              ) : marketRow.plugin.disabledComponents?.mcp?.includes(marketRow.entry.name) ? (
+                <p className="plugin-settings-detail-note">此 MCP 已停用。</p>
               ) : (
                 <NativePluginMcpSettings
                   bridge={bridge}

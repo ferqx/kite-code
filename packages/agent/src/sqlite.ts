@@ -24,6 +24,7 @@ import { deserializeStorageError, isStorageTransactionUnconfirmed } from './stor
 import { storeMethods } from './storage/worker/protocol';
 import type { DbTiming } from './storage/worker/timing';
 
+export type { StorePublicationIdleMcpCarrier } from './storage/sqlite/store-publication';
 export type { DbTiming } from './storage/worker/timing';
 export interface OpenSqliteStoreOptions extends ProfileOptions {
   mode?: 'readwrite' | 'readonly';
@@ -146,6 +147,108 @@ export async function preflightSqliteStore(options: ProfileOptions): Promise<Sql
     // Unconfirmed close conservatively retains profile use until this process exits.
     if (closeConfirmed) access?.lock.release();
   }
+}
+
+type StorePublicationInput = { expectedStoreId: string; signal?: AbortSignal };
+type ReadIdleMcpCarriers =
+  () => readonly import('./storage/sqlite/store-publication').StorePublicationIdleMcpCarrier[];
+
+/** Trusted host only. Both callbacks run synchronously under the original Store writer lock. */
+export function publishWithIdleSqliteStore(
+  options: ProfileOptions,
+  input: StorePublicationInput & { readIdleMcpCarriers?: ReadIdleMcpCarriers },
+  publish: () => undefined,
+): Promise<void> {
+  return publishUnderStoreWriter(options, input, publish, input.readIdleMcpCarriers ?? (() => []));
+}
+
+/** Trusted host only. A selection change preserves the installed package and sealed Run inputs. */
+export function publishEnablementWithSqliteStore(
+  options: ProfileOptions,
+  input: StorePublicationInput,
+  publish: () => undefined,
+): Promise<void> {
+  return publishUnderStoreWriter(options, input, publish);
+}
+
+async function publishUnderStoreWriter(
+  options: ProfileOptions,
+  input: StorePublicationInput,
+  publish: () => undefined,
+  readIdleMcpCarriers?: ReadIdleMcpCarriers,
+): Promise<void> {
+  input.signal?.throwIfAborted();
+  const [
+    { openStorePublicationConnection, preflightDatabase },
+    { assertStorePublicationIdle, assertStorePublicationIdentity },
+  ] = await Promise.all([
+    import('./storage/sqlite/connection'),
+    import('./storage/sqlite/store-publication'),
+  ]);
+  input.signal?.throwIfAborted();
+  const access = acquireProfileAccess(options);
+  let database: ReturnType<typeof openStorePublicationConnection> | undefined;
+  let publicationAttempted = false;
+  const failures: unknown[] = [];
+  try {
+    const identity = preflightDatabase(access, sqliteStorageAssets().baseline);
+    if (identity.status !== 'compatible' || identity.storeId !== input.expectedStoreId)
+      throw new AgentError('store_identity_mismatch');
+    database = openStorePublicationConnection(access);
+    database.run('PRAGMA busy_timeout=0');
+    try {
+      database.run('BEGIN IMMEDIATE');
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY')
+        throw new AgentError('store_publication_busy', 'Store writer occupied.', true, {
+          cause: error,
+        });
+      throw error;
+    }
+    input.signal?.throwIfAborted();
+    if (readIdleMcpCarriers)
+      assertStorePublicationIdle(database, input.expectedStoreId, readIdleMcpCarriers());
+    else assertStorePublicationIdentity(database, input.expectedStoreId);
+    input.signal?.throwIfAborted();
+    publicationAttempted = true;
+    if (publish() !== undefined) throw new AgentError('store_publication_outcome_unknown');
+  } catch (error) {
+    // The original profile lease must survive an unconfirmed SQLite close.
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'store_preflight_cleanup_failed'
+    )
+      throw error;
+    failures.push(error);
+  }
+  try {
+    // No Store rows are modified. Closing ends the transaction and releases the writer.
+    database?.close(true);
+  } catch (error) {
+    throw new AgentError(
+      publicationAttempted
+        ? 'store_publication_outcome_unknown'
+        : 'store_publication_close_unconfirmed',
+      'Store publication connection close was not confirmed.',
+      false,
+      { cause: new AggregateError([...failures, error]) },
+    );
+  }
+  try {
+    access.lock.release();
+  } catch (error) {
+    const cause = new AggregateError([...failures, error]);
+    if (publicationAttempted)
+      throw new AgentError(
+        'store_publication_outcome_unknown',
+        'Store publication cleanup was not confirmed.',
+        false,
+        { cause },
+      );
+    throw cause;
+  }
+  if (failures.length) throw failures[0];
 }
 
 /** Explicit I/O entry. Root import never opens a database or launches this Worker. */

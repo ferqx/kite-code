@@ -36,13 +36,23 @@ export function electronFrameworks(executable: string): string | undefined {
   return realpathSync.native(resolve(dirname(executable), '../Frameworks'));
 }
 
+// Windows worker_threads receive a case-sensitive copy of the parent's environment.
+function processEnvironmentValue(name: string): string | undefined {
+  if (Object.hasOwn(process.env, name)) return process.env[name];
+  if (process.platform !== 'win32') return undefined;
+  const key = Object.keys(process.env).find((key) => key.toUpperCase() === name.toUpperCase());
+  return key === undefined ? undefined : process.env[key];
+}
+
 export function findExecutable(name: string): string | undefined {
   const windows = process.platform === 'win32';
   const extensions =
-    windows && !extname(name) ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';') : [''];
+    windows && !extname(name)
+      ? (processEnvironmentValue('PATHEXT') ?? '.EXE;.CMD;.BAT;.COM').split(';')
+      : [''];
   const candidates = isAbsolute(name)
     ? [name]
-    : (process.env.PATH ?? '')
+    : (processEnvironmentValue('PATH') ?? '')
         .split(delimiter)
         .filter(Boolean)
         .map((entry) => join(entry, name));

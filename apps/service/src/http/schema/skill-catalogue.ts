@@ -17,6 +17,24 @@ export const PluginReadinessSchema = z.strictObject({
   readyServerIds: z.array(z.string().regex(/^mcp-[a-f0-9]{64}$/)).max(4096),
 });
 export const UserSkillCatalogueQuerySchema = SkillCatalogueQuerySchema;
+export const userSkillEnablementPath = '/internal/desktop/user-skill-enablement';
+export const userSkillEnablementSchema = z.strictObject({
+  expectedStoreId: id,
+  skillId: id.regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u),
+  revision: digest,
+  enabled: z.boolean(),
+});
+export type UserSkillEnablement = z.infer<typeof userSkillEnablementSchema>;
+export const userSkillEnablementErrors: readonly string[] = [
+  'store_identity_mismatch',
+  'skill_catalogue_changed',
+  'skill_unavailable',
+  'skill_enablement_overridden',
+  'configuration_conflict',
+  'configuration_busy',
+  'configuration_unavailable',
+  'service_draining',
+];
 export const UserSkillDocumentQuerySchema = z.strictObject({
   storeId: id,
   skillId: id,

@@ -98,6 +98,28 @@ const definitionSources = new WeakMap<
   ToolDefinition | JobDefinition | ActionDefinition,
   ToolDefinition | JobDefinition | ActionDefinition
 >();
+type ToolInputValidator = (
+  input: Json,
+  signal: AbortSignal,
+) => Promise<'valid' | 'invalid' | 'unavailable'>;
+const toolInputValidators = new WeakMap<
+  ToolDefinition | JobDefinition | ActionDefinition,
+  ToolInputValidator
+>();
+
+/** The owning adapter binds validation to its exact live definition. Nothing is serialized. */
+export function bindToolInputValidator<T extends ToolDefinition>(
+  definition: T,
+  validate: ToolInputValidator,
+): T {
+  toolInputValidators.set(definition, validate);
+  return definition;
+}
+
+export function toolInputValidator(definition: ToolDefinition): ToolInputValidator | undefined {
+  return toolInputValidators.get(definitionSources.get(definition) ?? definition);
+}
+
 /** Runtime sealing preserves provenance; never exported from the public host entry. */
 export function inheritToolBehaviorDefinition(
   original: ToolDefinition | JobDefinition | ActionDefinition,

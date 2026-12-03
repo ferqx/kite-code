@@ -1,7 +1,15 @@
 import type { UserSkillCataloguePage } from '@kite-ai/client';
-import { Button, MessageContent, useErrorFeedback } from '@kite-ai/ui/desktop';
+import { Button, MessageContent, Switch, useErrorFeedback } from '@kite-ai/ui/desktop';
 import { ApplicationConfirmationDialog } from '@kite-ai/ui/desktop/confirmation';
-import { type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type {
   NativeSettingsEditorControl,
@@ -11,15 +19,11 @@ import type {
 import { nativeMarketSourceLabels } from './native-market-source-labels';
 import { NativeSettingsDetail, NativeSettingsHeading } from './native-settings-heading';
 import { NativeSettingsListRow } from './native-settings-list-row';
-import { NativeSkillMarketplace } from './native-skill-marketplace';
 import { notifyNativeSkillMutation, watchNativeSkillMutations } from './native-skill-mutations';
 import { readNativeSkillCatalogue, readNativeSkillDocument } from './native-skills';
-import type { NativeInstalledPlugin } from './plugin-bridge';
+import type { NativeInstalledPlugin, NativePluginComponentToggle } from './plugin-bridge';
 import {
-  installedSkillIdPrefix,
-  isSkillMarketplaceSelection,
   isSkillMarketplaceUninstallSelection,
-  type SkillMarketplaceResult,
   type SkillMarketplaceUninstallSelection,
 } from './skill-marketplace-contract';
 import { isNativeBuiltinSkill } from './skills-bridge';
@@ -32,6 +36,13 @@ const safeError = (cause: unknown) => {
     : 'skill_catalogue_unavailable';
 };
 type SkillEntry = UserSkillCataloguePage['entries'][number];
+export type NativeSkillsListSnapshot = {
+  bridge: NativeSettingsRequestPort;
+  identity: string;
+  facts?: UserSkillCataloguePage;
+  marketplaces?: readonly NativeInstalledPlugin[];
+};
+
 type SkillDetailPanel = { identity: string; kind: 'detail'; id: string };
 type MarketSkillPanel = {
   identity: string;
@@ -129,7 +140,13 @@ export function NativeSkillsSettings({
   addFrom,
   workspaceId,
   marketplaces,
-  marketplaceSelection,
+  marketplaceUnavailable = false,
+  rememberedList,
+  onComponentChange,
+  componentPending,
+  query = '',
+  listFocus,
+  initialSkillId,
 }: {
   bridge: NativeSettingsRequestPort;
   generation: number;
@@ -144,7 +161,13 @@ export function NativeSkillsSettings({
   addFrom?: { readonly trigger: HTMLElement };
   workspaceId?: string;
   marketplaces?: readonly NativeInstalledPlugin[];
-  marketplaceSelection?: Pick<SkillMarketplaceResult, 'source' | 'skillId' | 'name'>;
+  marketplaceUnavailable?: boolean;
+  rememberedList?: RefObject<NativeSkillsListSnapshot | undefined>;
+  onComponentChange?(selection: NativePluginComponentToggle): void;
+  componentPending?: boolean;
+  query?: string;
+  listFocus?: RefObject<HTMLElement | null>;
+  initialSkillId?: string;
 }) {
   const onError = useErrorFeedback(errorHandler);
   const panelId = useId();
@@ -155,25 +178,26 @@ export function NativeSkillsSettings({
     [generation, storeId],
   );
   const identity = scope ? `${scope.generation}/${scope.storeId}` : '';
+  const owner = useMemo(() => ({ bridge, identity }), [bridge, identity]);
+  const canRead = !!scope && available;
+  const priorList = rememberedList?.current;
+  const retained =
+    canRead && priorList?.bridge === bridge && priorList.identity === identity
+      ? priorList
+      : undefined;
   const [refresh, setRefresh] = useState(0),
     [view, setView] = useState<{
-      identity: string;
+      owner: typeof owner;
       facts?: UserSkillCataloguePage;
       error?: string;
       busy: boolean;
-    }>({ identity, busy: false });
-  const [panel, setPanel] = useState<
-    | SkillDetailPanel
-    | MarketSkillPanel
-    | {
-        identity: string;
-        kind: 'search';
-        selection?: Pick<SkillMarketplaceResult, 'source' | 'skillId' | 'name'>;
-      }
-  >();
+      mutationRead?: true;
+    }>(() => ({ owner, facts: retained?.facts, busy: canRead }));
+  const [panel, setPanel] = useState<SkillDetailPanel | MarketSkillPanel>();
   const [uninstall, setUninstall] = useState<SkillUninstall>();
-  const [uninstalled, setUninstalled] = useState<{ identity: string; slug: string }>();
   const pendingUninstall = useRef(false);
+  const enablementFlight = useRef(false);
+  const [changingSkill, setChangingSkill] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -183,34 +207,51 @@ export function NativeSkillsSettings({
   }, []);
   const origin = useRef<HTMLButtonElement | null>(null);
   const refreshButton = useRef<HTMLButtonElement>(null);
-  const searchButton = useRef<HTMLButtonElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const uninstallButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const readIdentity = `${identity}/${refresh}`,
     current = useRef(readIdentity);
   current.current = readIdentity;
-  const facts = view.identity === identity ? view.facts : undefined;
-  const error = view.identity === identity ? view.error : undefined;
-  const busy = view.identity === identity && view.busy;
+  const currentView = view.owner === owner ? view : undefined;
+  const facts = canRead ? currentView?.facts : undefined;
+  const error = currentView?.error;
+  const busy = canRead && (currentView?.busy ?? true);
+  const skillSwitchLocked =
+    !canRead || !!error || !!currentView?.mutationRead || changingSkill || uninstall?.busy;
   const factsSnapshot = useRef(facts);
   factsSnapshot.current = facts;
-  const canRead = !!scope && available;
-  const retiredMarketplaceSelection =
-    panel?.kind === 'search' &&
-    !!panel.selection &&
-    (!marketplaceSelection ||
-      panel.selection.source !== marketplaceSelection.source ||
-      panel.selection.skillId !== marketplaceSelection.skillId);
-  const selectedPanel =
-    canRead && panel?.identity === identity && !retiredMarketplaceSelection ? panel : undefined;
+  const knownMarketplaces = marketplaces ?? retained?.marketplaces;
+  const waitingForMarketplaces =
+    embedded && canRead && knownMarketplaces === undefined && !marketplaceUnavailable;
+  const waitingForFirstList = embedded && canRead && !facts && !error;
+  useLayoutEffect(() => {
+    if (!rememberedList) return;
+    rememberedList.current = canRead
+      ? {
+          bridge,
+          identity,
+          facts: facts?.availability === 'available' ? facts : undefined,
+          marketplaces: knownMarketplaces,
+        }
+      : undefined;
+  }, [bridge, canRead, facts, identity, knownMarketplaces, rememberedList]);
+  const selectedPanel = canRead && panel?.identity === identity ? panel : undefined;
   const detail = selectedPanel?.kind === 'detail' ? selectedPanel : undefined;
   const detailId = detail?.id;
-  const searchOpen = selectedPanel?.kind === 'search';
   const userEntries = available && facts?.availability === 'available' ? facts.entries : undefined;
-  const marketSources = nativeMarketSourceLabels(marketplaces);
+  const openedSkill = useRef<string>(undefined);
+  useEffect(() => {
+    if (!panelHost || !initialSkillId || openedSkill.current === initialSkillId || !userEntries)
+      return;
+    openedSkill.current = initialSkillId;
+    if (userEntries.some(({ id }) => id === initialSkillId)) {
+      setPanel({ identity, kind: 'detail', id: initialSkillId });
+    }
+  }, [identity, initialSkillId, panelHost, userEntries]);
+  const marketSources = nativeMarketSourceLabels(knownMarketplaces);
   const marketEntries =
-    marketplaces?.flatMap((plugin) =>
+    knownMarketplaces?.flatMap((plugin) =>
       plugin.skills.map((item) => ({ id: marketSkillKey(plugin, item.name), item, plugin })),
     ) ?? [];
   const marketEntry =
@@ -222,7 +263,18 @@ export function NativeSkillsSettings({
       : undefined;
   const marketDetailId = marketEntry?.id;
   const entryCount = (userEntries?.length ?? 0) + marketEntries.length;
-  const showEmpty = !!userEntries && entryCount === 0 && (!embedded || marketplaces !== undefined);
+  const matchingSkills = userEntries?.filter((item) =>
+    [item.name, item.id, descriptionLabel(item)].some((value) =>
+      value?.toLowerCase().includes(query),
+    ),
+  );
+  const matchingProvided = marketEntries.filter(({ item, plugin }) =>
+    [item.name, item.description, plugin.manifest.name].some((value) =>
+      value?.toLowerCase().includes(query),
+    ),
+  );
+  const hasMatches = !!matchingSkills?.length || matchingProvided.length > 0;
+  const showEmpty = !!userEntries && !hasMatches && (!embedded || knownMarketplaces !== undefined);
   const active = useRef({ bridge, scope: canRead ? scope : undefined, panel: selectedPanel });
   active.current = { bridge, scope: canRead ? scope : undefined, panel: selectedPanel };
   const registration = useRef<typeof addFrom>(undefined);
@@ -276,9 +328,12 @@ export function NativeSkillsSettings({
   useEffect(() => {
     if (!canRead || !scope) return;
     return watchNativeSkillMutations(bridge, scope, () => {
-      if (active.current.scope === scope) setRefresh((value) => value + 1);
+      if (active.current.scope !== scope) return;
+      current.current = '';
+      setView((old) => (old.owner === owner ? { ...old, mutationRead: true } : old));
+      setRefresh((value) => value + 1);
     });
-  }, [bridge, scope, canRead]);
+  }, [bridge, scope, canRead, owner]);
   const entry =
     facts?.availability === 'available'
       ? facts.entries.find((value) => value.id === detailId)
@@ -365,57 +420,58 @@ export function NativeSkillsSettings({
 
   useEffect(() => {
     if (!canRead || !scope) {
-      setView({ identity, busy: false });
+      setView({ owner, busy: false });
       return;
     }
     const abort = new AbortController();
     const report = reportError.current;
-    setView((old) => ({
-      identity,
-      facts: old.identity === identity ? old.facts : undefined,
-      busy: true,
-    }));
+    const isCurrent = () =>
+      !abort.signal.aborted &&
+      current.current === readIdentity &&
+      active.current.scope === scope &&
+      active.current.bridge === bridge;
+    setView((old) => (old.owner === owner ? { ...old, busy: true } : { owner, busy: true }));
     void readNativeSkillCatalogue({
       bridge,
       scope,
       signal: abort.signal,
-      isCurrent: () => current.current === readIdentity,
+      isCurrent,
     })
       .then((value) => {
-        if (!abort.signal.aborted && current.current === readIdentity) {
+        if (isCurrent()) {
           if (value.availability === 'unavailable')
             report?.('暂时无法读取 Skills 目录，请检查技能配置后刷新。');
           setView((old) =>
             value.availability === 'unavailable' &&
-            old.identity === identity &&
+            old.owner === owner &&
             old.facts?.availability === 'available'
               ? {
-                  identity,
+                  owner,
                   facts: old.facts,
                   error: value.reason ?? 'skill_catalogue_unavailable',
                   busy: false,
                 }
-              : { identity, facts: value, busy: false },
+              : { owner, facts: value, busy: false },
           );
         }
       })
       .catch((cause) => {
-        if (!abort.signal.aborted && current.current === readIdentity) {
+        if (isCurrent()) {
           report?.(
             factsSnapshot.current
               ? 'Skills 目录读取失败。已保留上次完整目录，请刷新后重试。'
               : 'Skills 目录读取失败，尚未取得完整目录。请刷新后重试。',
           );
           setView((old) => ({
-            identity,
-            facts: old.identity === identity ? old.facts : undefined,
+            owner,
+            facts: old.owner === owner ? old.facts : undefined,
             busy: false,
             error: safeError(cause),
           }));
         }
       });
     return () => abort.abort();
-  }, [bridge, identity, readIdentity, canRead, scope]);
+  }, [bridge, owner, readIdentity, canRead, scope]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new read scope discards the old panel even when skill IDs match.
   useEffect(() => {
@@ -435,8 +491,56 @@ export function NativeSkillsSettings({
     setPanel(undefined);
   }
 
+  async function changeSkill(entry: SkillEntry, enabled: boolean) {
+    if (
+      !scope ||
+      !revision ||
+      skillSwitchLocked ||
+      enablementFlight.current ||
+      pendingUninstall.current
+    )
+      return;
+    const report = reportError.current;
+    enablementFlight.current = true;
+    setChangingSkill(true);
+    try {
+      const reply = await bridge.request({
+        method: 'settings.skills.setEnabled',
+        generation: scope.generation,
+        expectedStoreId: scope.storeId,
+        skillId: entry.id,
+        revision,
+        enabled,
+      });
+      if (reply !== null) throw Error('skill_enablement_outcome_unknown');
+    } catch (cause) {
+      if (mounted.current && active.current.scope === scope && active.current.bridge === bridge) {
+        const code = safeError(cause);
+        report?.(
+          code === 'skill_enablement_overridden'
+            ? '此技能的启用状态由配置锁定。'
+            : code === 'skill_catalogue_changed' || code === 'configuration_conflict'
+              ? '技能配置已变化，请重试。'
+              : '暂时无法确认技能的启用状态。',
+        );
+      }
+    } finally {
+      notifyNativeSkillMutation(bridge, scope);
+      enablementFlight.current = false;
+      if (mounted.current) setChangingSkill(false);
+    }
+  }
+
   async function uninstallSkill() {
-    if (!scope || !confirmation || pendingUninstall.current || busy || error) return;
+    if (
+      !scope ||
+      !confirmation ||
+      pendingUninstall.current ||
+      busy ||
+      error ||
+      enablementFlight.current
+    )
+      return;
     const report = reportError.current;
     const submitted: SkillUninstall = { ...confirmation, busy: true, error: undefined };
     const opener = origin.current;
@@ -461,15 +565,11 @@ export function NativeSkillsSettings({
       if (!mounted.current || active.current.scope !== scope || active.current.bridge !== bridge)
         return;
       setUninstall((old) => (old === submitted ? undefined : old));
-      setUninstalled({
-        identity,
-        slug: submitted.selection.skillId.slice(installedSkillIdPrefix.length),
-      });
       if (active.current.panel === submitted.panel) {
-        origin.current = searchButton.current;
+        origin.current = null;
         close();
       } else if (!active.current.panel && opener?.ownerDocument.activeElement === opener) {
-        searchButton.current?.focus();
+        (listFocus?.current ?? refreshButton.current)?.focus();
       }
     } catch (cause) {
       if (!mounted.current || active.current.scope !== scope || active.current.bridge !== bridge)
@@ -488,91 +588,41 @@ export function NativeSkillsSettings({
   useEffect(() => {
     if (editorControl)
       editorControl.current =
-        (detailId || marketDetailId || searchOpen) && panelHost
-          ? { close: () => closeCurrent.current() }
-          : null;
+        (detailId || marketDetailId) && panelHost ? { close: () => closeCurrent.current() } : null;
     if ((detailId || marketDetailId) && panelHost) detailHeading.current?.focus();
-    if (!detailId && !marketDetailId && !searchOpen && restoreFocus.current) {
+    if (!detailId && !marketDetailId && restoreFocus.current) {
       restoreFocus.current = false;
-      (origin.current?.isConnected ? origin.current : refreshButton.current)?.focus();
+      (origin.current?.isConnected
+        ? origin.current
+        : (listFocus?.current ?? refreshButton.current)
+      )?.focus();
     }
     return () => {
       if (editorControl) editorControl.current = null;
     };
-  }, [detailId, marketDetailId, searchOpen, panelHost, editorControl]);
-
-  const marketplaceRequest = useRef<{ key: string; identity: string; opened: boolean }>(undefined);
-  useEffect(() => {
-    if (!marketplaceSelection) {
-      marketplaceRequest.current = undefined;
-      if (retiredMarketplaceSelection) setPanel(undefined);
-      return;
-    }
-    const { source, skillId, name } = marketplaceSelection;
-    if (!isSkillMarketplaceSelection({ source, skillId }) || !name.trim()) return;
-    const key = JSON.stringify([source, skillId]);
-    if (marketplaceRequest.current?.key !== key)
-      marketplaceRequest.current = { key, identity, opened: false };
-    const request = marketplaceRequest.current;
-    if (
-      request.opened ||
-      request.identity !== identity ||
-      !canRead ||
-      busy ||
-      !panelHost ||
-      facts?.availability !== 'available' ||
-      selectedPanel
-    )
-      return;
-    request.opened = true;
-    origin.current = searchButton.current;
-    setPanel({ identity, kind: 'search', selection: { source, skillId, name } });
-  }, [
-    marketplaceSelection,
-    identity,
-    canRead,
-    busy,
-    panelHost,
-    facts,
-    selectedPanel,
-    retiredMarketplaceSelection,
-  ]);
-
-  function openSearch(trigger: HTMLButtonElement) {
-    const open = () => {
-      origin.current = trigger;
-      setPanel({ identity, kind: 'search' });
-    };
-    if (onOpenEditor) onOpenEditor(open);
-    else open();
-  }
+  }, [detailId, marketDetailId, panelHost, editorControl, listFocus]);
 
   return (
     <section
       className="catalogue-settings skills-settings"
       aria-label="Skills 目录"
-      aria-busy={busy || undefined}
+      aria-busy={busy || waitingForMarketplaces || undefined}
     >
-      {grouped && (
-        <div className="kite-plugin-managed-heading">
-          <h3 className="kite-plugin-managed-label">技能</h3>
-          <Button
-            ref={searchButton}
-            variant="ghost"
-            type="button"
-            disabled={!canRead || !panelHost}
-            aria-expanded={searchOpen}
-            aria-controls={searchOpen ? panelId : undefined}
-            onClick={(event) => openSearch(event.currentTarget)}
-          >
-            搜索技能
-          </Button>
-        </div>
+      {embedded && (error || facts?.availability === 'unavailable') && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={!canRead || busy}
+          onClick={() => setRefresh((value) => value + 1)}
+        >
+          重试读取技能
+        </Button>
       )}
-      {!grouped && (
+      {!grouped && !embedded && (
         <NativeSettingsHeading
-          title={embedded ? '技能' : 'Skills'}
-          description={embedded ? undefined : '查看内置和个人 Skills，或搜索并安装更多 Skills。'}
+          title="Skills"
+          description="查看内置和个人技能。"
           actions={
             <div className="provider-page-actions">
               <Button
@@ -583,17 +633,6 @@ export function NativeSkillsSettings({
                 onClick={() => setRefresh((value) => value + 1)}
               >
                 刷新 Skills 目录
-              </Button>
-              <Button
-                ref={searchButton}
-                className="provider-button provider-save"
-                type="button"
-                disabled={!canRead || !panelHost}
-                aria-expanded={searchOpen}
-                aria-controls={searchOpen ? panelId : undefined}
-                onClick={(event) => openSearch(event.currentTarget)}
-              >
-                搜索 Skills
               </Button>
             </div>
           }
@@ -618,17 +657,11 @@ export function NativeSkillsSettings({
           )}
         </>
       )}
-      {(entryCount > 0 || showEmpty) && (
+      {!waitingForFirstList && !waitingForMarketplaces && (entryCount > 0 || showEmpty) && (
         <div className="provider-workspace">
           <div className="provider-directory">
-            {!grouped && embedded && (
-              <div className="provider-directory-heading">
-                <span>技能列表</span>
-                <span>{entryCount}</span>
-              </div>
-            )}
             <ul className="provider-instance-list" aria-label="Skills 条目">
-              {userEntries?.map((item) => (
+              {matchingSkills?.map((item) => (
                 <NativeSettingsListRow
                   key={item.id}
                   label={`查看 ${item.name || item.id} 详情`}
@@ -648,18 +681,54 @@ export function NativeSkillsSettings({
                     else open();
                   }}
                   status={<SkillStatus entry={item} />}
+                  actions={
+                    embedded && (
+                      <Switch
+                        aria-label={`启用 ${item.name || item.id}`}
+                        checked={item.enabled}
+                        disabled={skillSwitchLocked}
+                        onCheckedChange={(enabled) => void changeSkill(item, enabled)}
+                      />
+                    )
+                  }
                 />
               ))}
-              {marketEntries.map(({ id, item, plugin }) => (
+              {matchingProvided.map(({ id, item, plugin }) => (
                 <NativeSettingsListRow
                   key={id}
                   label={`查看 ${item.name} 详情，来源：${marketSources.label(plugin)}`}
                   title={item.name}
-                  status={undefined}
+                  status={
+                    (!plugin.enabled || plugin.disabledComponents?.skill?.includes(item.name)) && (
+                      <span className="provider-badge">
+                        {plugin.enabled ? '已停用' : '所属插件已停用'}
+                      </span>
+                    )
+                  }
                   metadata={`来源：${marketSources.label(plugin)}`}
                   selected={marketDetailId === id}
                   controls={marketDetailId === id ? panelId : undefined}
                   disabled={!scope || !panelHost}
+                  actions={
+                    onComponentChange && (
+                      <Switch
+                        aria-label={`启用 ${item.name}（来自 ${marketSources.label(plugin)}）`}
+                        checked={
+                          plugin.enabled && !plugin.disabledComponents?.skill?.includes(item.name)
+                        }
+                        disabled={componentPending || !plugin.enabled}
+                        onCheckedChange={(enabled) =>
+                          onComponentChange({
+                            pluginId: plugin.pluginId,
+                            revision: plugin.revision,
+                            component: 'skill',
+                            name: item.name,
+                            enabled,
+                          })
+                        }
+                      />
+                    )
+                  }
                   onOpen={(event) => {
                     const trigger = event.currentTarget;
                     const open = () => {
@@ -674,8 +743,14 @@ export function NativeSkillsSettings({
             </ul>
             {showEmpty && (
               <div className="provider-empty">
-                <h3>{embedded ? '暂无技能' : '暂无 Skills'}</h3>
-                <p>{embedded ? '添加技能或注册插件市场。' : '尚未配置用户 Skill。'}</p>
+                <h3>
+                  {query && entryCount > 0
+                    ? '没有匹配的技能。'
+                    : embedded
+                      ? '暂无技能'
+                      : '暂无 Skills'}
+                </h3>
+                {!embedded && <p>尚未配置用户 Skill。</p>}
               </div>
             )}
           </div>
@@ -710,21 +785,6 @@ export function NativeSkillsSettings({
           </NativeSettingsDetail>,
           panelHost,
         )}
-      {canRead && (
-        <NativeSkillMarketplace
-          key={identity}
-          bridge={bridge}
-          generation={generation}
-          panelId={panelId}
-          panelHost={searchOpen ? panelHost : null}
-          marketplaceSelection={searchOpen ? selectedPanel.selection : undefined}
-          uninstalled={uninstalled?.identity === identity ? uninstalled : undefined}
-          uninstalling={uninstall?.busy}
-          onClose={close}
-          onError={onError}
-          onInstalled={() => notifyNativeSkillMutation(bridge, scope)}
-        />
-      )}
       {detailId &&
         panelHost &&
         createPortal(
@@ -815,7 +875,7 @@ export function NativeSkillsSettings({
                         ref={uninstallButton}
                         className="provider-button provider-delete-link"
                         type="button"
-                        disabled={busy || !!error || uninstall?.busy}
+                        disabled={busy || !!error || uninstall?.busy || changingSkill}
                         aria-busy={detailUninstall?.busy || undefined}
                         onClick={() =>
                           setUninstall({

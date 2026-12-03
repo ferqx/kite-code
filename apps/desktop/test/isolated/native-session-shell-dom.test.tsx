@@ -1602,7 +1602,9 @@ test('Plugins is a main view and back returns to the retained session draft with
         .some(
           ({ method }) =>
             method === 'settings.userMcp.submit' ||
-            (method.startsWith('settings.plugins.') && method !== 'settings.plugins.list'),
+            (method.startsWith('settings.plugins.') &&
+              method !== 'settings.plugins.list' &&
+              method !== 'settings.plugins.marketplace.list'),
         ),
     ).toBe(false);
 

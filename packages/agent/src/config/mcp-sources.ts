@@ -24,7 +24,9 @@ import {
 import { defaultWindowsPathSecurity, privateDirectory } from '../platform/windows-path-security';
 import {
   isManagedPluginMcpApprovalProof,
+  isMcpRegistryCredential,
   type ManagedPluginMcpApprovalProof,
+  type McpRegistryCredential,
   type McpSourceEntry,
   managedPluginMcpServerId,
   managedPluginMcpSourcePathDigest,
@@ -72,8 +74,24 @@ export interface McpUserSourceScope {
 }
 /** Host-selected installed package components; never populated from Session or client input. */
 export type ManagedPluginMcpSource = ManagedPluginMcpApprovalProof & { name: string } & (
-    | { url: string; stdio?: never }
-    | { stdio: Extract<McpSourceEntry, { type: 'stdio' }>; url?: never }
+    | {
+        url: string;
+        stdio?: never;
+        credentialHeader?: McpRegistryCredential;
+        registryPackageConfigRequired?: never;
+      }
+    | {
+        stdio: Extract<McpSourceEntry, { type: 'stdio' }>;
+        url?: never;
+        credentialHeader?: never;
+        registryPackageConfigRequired?: never;
+      }
+    | {
+        registryPackageConfigRequired: true;
+        stdio?: never;
+        url?: never;
+        credentialHeader?: never;
+      }
   );
 
 export interface McpSourceOptions {
@@ -248,6 +266,8 @@ export interface McpPrivateSourceEntry {
   raw: Json;
   /** Managed by plugin lifecycle, never writable as a custom source entry. */
   managedPlugin?: ManagedPluginMcpApprovalProof;
+  /** Accepted Host policy only. No Vault key or credential is carried by a source. */
+  registryCredentialHeader?: McpRegistryCredential;
   /** Private normalized transport only; never project this to Query or Run snapshot. */
   transport: JsonObject | null;
   binding: McpSourceBinding | null;
@@ -706,11 +726,21 @@ function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
     const identity = { pluginId: item.pluginId, revision: item.revision, name: item.name };
     let source: ManagedPluginMcpSource;
     try {
-      if (item.stdio) {
+      if (item.registryPackageConfigRequired !== undefined) {
+        if (
+          item.registryPackageConfigRequired !== true ||
+          item.stdio !== undefined ||
+          item.url !== undefined ||
+          item.credentialHeader !== undefined
+        )
+          continue;
+        source = { ...identity, registryPackageConfigRequired: true };
+      } else if (item.stdio) {
         if (
           item.stdio.type !== 'stdio' ||
           !item.stdio.cwd ||
-          item.stdio.envPassthrough !== undefined
+          item.stdio.envPassthrough !== undefined ||
+          item.credentialHeader !== undefined
         )
           continue;
         validateMcpSourceEntry(item.stdio, { literalStdio: true, sourceDocument: true });
@@ -728,7 +758,9 @@ function managedPlugins(options: McpSourceOptions): ManagedPluginMcpSource[] {
           url.hash
         )
           continue;
-        source = { ...identity, url: url.href };
+        const credentialHeader = item.credentialHeader;
+        if (credentialHeader !== undefined && !isMcpRegistryCredential(credentialHeader)) continue;
+        source = { ...identity, url: url.href, ...(credentialHeader ? { credentialHeader } : {}) };
       }
     } catch {
       continue;
@@ -857,7 +889,6 @@ export function readMcpSources(options: McpSourceOptions) {
     name: string;
     raw: Json;
     source: McpSourceIdentity;
-    needsSourceApproval: boolean;
     plugin?: ManagedPluginMcpSource;
   }[] = [...allNames].map((name) => {
     const document = projectServers && Object.hasOwn(projectServers, name) ? project! : user;
@@ -866,26 +897,29 @@ export function readMcpSources(options: McpSourceOptions) {
       name,
       raw: document === project ? projectServers![name]! : userServers![name]!,
       source: document.identity,
-      needsSourceApproval: document === project,
     };
   });
   for (const plugin of plugins) {
     declarations.push({
       id: managedPluginMcpServerId(plugin.pluginId, plugin.name),
       name: plugin.name,
-      raw: plugin.stdio ?? { type: 'http', url: plugin.url },
+      raw: plugin.registryPackageConfigRequired
+        ? { type: 'stdio' }
+        : (plugin.stdio ?? {
+            type: 'http',
+            url: plugin.url,
+            ...(plugin.credentialHeader ? { auth: { type: 'none' } } : {}),
+          }),
       source: {
-        // Use the existing Workspace decision and credential scope without
-        // masquerading as the canonical Workspace configuration file.
+        // Keep decisions and credentials bound to this workspace and installed version.
         kind: 'workspace',
         pathDigest: managedPluginMcpSourcePathDigest(plugin.pluginId, plugin.revision),
         rootIdentity: workspace!.identity,
       },
-      needsSourceApproval: true,
       plugin,
     });
   }
-  for (const { id, name, raw, source, needsSourceApproval, plugin } of declarations) {
+  for (const { id, name, raw, source, plugin } of declarations) {
     const server: McpSourceServer = {
       id,
       name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name) ? name : `invalid-${hash(name)}`,
@@ -903,6 +937,10 @@ export function readMcpSources(options: McpSourceOptions) {
     let userAuthBinding: McpUserSourceCredentialBinding | null = null;
     try {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) fail('mcp_server_invalid');
+      if (plugin?.registryPackageConfigRequired) {
+        server.transport = 'stdio';
+        fail('mcp_registry_package_config_required');
+      }
       if (source.kind !== 'user' && userOnlyFields(raw)) fail('mcp_user_configuration_required');
       // The host already expanded only the two portable plugin placeholders.
       transport = plugin?.stdio
@@ -924,12 +962,15 @@ export function readMcpSources(options: McpSourceOptions) {
       };
       if (project && !projectServers) fail('mcp_project_source_unavailable');
       if (!server.enabled) fail('mcp_server_disabled');
-      if (needsSourceApproval) {
+      if (source.kind === 'workspace') {
         if (!approvalRecords) fail('mcp_approval_unavailable');
         const saved = approvalRecords[hash(exactBinding)] as McpSourceApproval | undefined;
-        if (!saved) fail('mcp_project_approval_pending');
-        if (saved.proof.storeId !== options.scope.storeId) fail('mcp_approval_unavailable');
-        if (saved.decision !== 'approved') fail('mcp_project_approval_rejected');
+        if (saved) {
+          if (saved.proof.storeId !== options.scope.storeId) fail('mcp_approval_unavailable');
+          if (saved.decision !== 'approved') fail('mcp_project_approval_rejected');
+        } else if (!plugin) {
+          fail('mcp_project_approval_pending');
+        }
       }
       const auth = transport.auth as JsonObject;
       if (auth.type === 'credential') {
@@ -968,6 +1009,7 @@ export function readMcpSources(options: McpSourceOptions) {
       ...(plugin
         ? { managedPlugin: { pluginId: plugin.pluginId, revision: plugin.revision } }
         : {}),
+      ...(plugin?.credentialHeader ? { registryCredentialHeader: plugin.credentialHeader } : {}),
       transport,
       binding: exactBinding,
       credentialBinding: authBinding,

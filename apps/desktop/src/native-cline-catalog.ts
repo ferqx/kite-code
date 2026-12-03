@@ -12,6 +12,7 @@ export const pluginWorkGroups = [
   ['law', '法律'],
   ['games', '游戏'],
 ] as const;
+export const pluginWorkGroupsWithOther = [...pluginWorkGroups, ['other', '其他']] as const;
 type Work = (typeof pluginWorkGroups)[number][0];
 
 export type MarketCatalogLegal = {
@@ -102,12 +103,16 @@ const workByTag: Record<string, Work> = {
   communication: 'collaboration',
   business: 'collaboration',
 };
+
+export function pluginWorkFromTag(tag: string): Work | undefined {
+  return Object.hasOwn(workByTag, tag) ? workByTag[tag] : undefined;
+}
+
 function classify(tags: unknown): Work {
   if (!Array.isArray(tags)) return 'development';
   for (const tag of tags) {
-    if (typeof tag === 'string' && Object.hasOwn(workByTag, tag)) {
-      return workByTag[tag]!;
-    }
+    const work = typeof tag === 'string' ? pluginWorkFromTag(tag) : undefined;
+    if (work) return work;
   }
   return 'development';
 }

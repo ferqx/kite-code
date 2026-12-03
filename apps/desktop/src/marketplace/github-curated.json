@@ -137,20 +137,6 @@
       "install": "skill"
     },
     {
-      "kind": "skill",
-      "slug": "algorithmic-art",
-      "name": "Algorithmic Art",
-      "repository": "anthropics/skills",
-      "repositoryStars": 202976,
-      "starScope": "技能合集仓库",
-      "sourcePath": "/blob/main/skills/algorithmic-art/SKILL.md",
-      "author": "anthropics/skills",
-      "work": "design",
-      "description": "用 p5.js 制作带随机种子和交互参数的生成艺术",
-      "setupNote": "导入技能及配套模板",
-      "install": "skill"
-    },
-    {
       "kind": "mcp",
       "slug": "penpot",
       "name": "Penpot 图层与组件编辑",
@@ -310,34 +296,6 @@
       "work": "design",
       "description": "生成可继续编辑的 .excalidraw 架构图和流程图，并渲染预览检查布局",
       "setupNote": "预览渲染需要本地 Python 和 Playwright 浏览器",
-      "install": "skill"
-    },
-    {
-      "kind": "skill",
-      "slug": "xlsx",
-      "name": "Excel 工作簿与公式检查",
-      "repository": "anthropics/skills",
-      "repositoryStars": 202976,
-      "starScope": "技能合集仓库",
-      "sourcePath": "/blob/HEAD/skills/xlsx/SKILL.md",
-      "author": "anthropics/skills",
-      "work": "content",
-      "description": "创建和修复带公式的 XLSX 工作簿，检查计算错误及版式",
-      "setupNote": "本地使用 Python 库，重算使用 LibreOffice 无头模式",
-      "install": "skill"
-    },
-    {
-      "kind": "skill",
-      "slug": "docx",
-      "name": "Word 文档编辑与修订",
-      "repository": "anthropics/skills",
-      "repositoryStars": 202976,
-      "starScope": "技能合集仓库",
-      "sourcePath": "/blob/HEAD/skills/docx/SKILL.md",
-      "author": "anthropics/skills",
-      "work": "content",
-      "description": "创建和编辑 DOCX，保留样式、目录、批注和修订记录",
-      "setupNote": "本地脚本处理 Office Open XML，渲染可用 LibreOffice 无头模式",
       "install": "skill"
     },
     {

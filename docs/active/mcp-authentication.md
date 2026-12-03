@@ -25,6 +25,12 @@ Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-
 
 用户级自定义 MCP 可保存 `bearerTokenEnv` 和 `headersFromEnv` 的明确变量名；归一化后的私人 auth 为 `environment`，只表示外部变量引用，不查询 Vault、不报告已登录，也不取得 OAuth 自动资格。用户 Source 的原完整摘要／HostMutation 与连接准入通过后，私有 HTTP port 才逐请求读取这些名字并复核 freshness，协议保留头与重复头拒绝；实际值不进配置、SQL、journal、registry或普通结果。敏感 literal 键仍拒绝，缺失值局部失败且零对应 RPC，401不转为浏览器授权。普通来源批准不能授予项目条目读取宿主环境；项目中的这些字段明确拒绝，既有 owned OAuth 与手工 Bearer 绑定不变。STDIO 的显式变量传递与最小系统环境归[Service owner](../../apps/service/README.md#自定义-mcp-表单与启动配置)。
 
+受管 Marketplace Registry 支持固定 HTTPS 端点的 Bearer、受支持的 API Key 及有限的多标头凭据组。配对 Desktop 通过私有 Service 端口管理独立的 `mcp.registry` Vault 记录。多项凭据完整保存、轮换和清除，归属绑定完整标头集合及准确端点。授权连接在发送前复核来源、端点和材料版本。401 提示检查已保存凭据。具体范围、验证与平台限制见 [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)。
+
+受管插件以已核验的安装记录提供当前配置内的默认来源许可。明确的工作区拒绝及项目配置来源的批准仍按准确来源绑定。实际连接使用所属工作区的权限，并在解析凭据前核对当前安装、端点和配置。见[安装来源许可的取舍](../../.agents/notes/implemented/architecture/2026-12-03-installed-mcp-source-permission.md)。
+
+本地 Registry 环境变量使用同一命名空间下按安装实例和准确版本内容隔离的凭据组。候选组写入独立槽并完整读回后，当前来源才切换材料版本。旧批准不能用于新的派发。应用环境在来源及连接获准后解析，依赖下载工具使用独立环境。设置读回名称和存在状态。已运行的第三方进程仍须沿所属连接的生命周期停止。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
+
 HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只保存 profile label `credentialRef`、可选 scopes/clientId 和 opaque `clientSecretRef:credential:<uuid>`；拒绝 inline clientSecret。metadata 私人保留，不成为批准、Vault 或浏览器许可。stdio 不接受 auth。
 
 显式 oauth 的 enabled/admitted Source 可经新的普通 Login Action 请求认证。省略 auth 的 HTTP 是 auto 候选，只有当前进程、同一 owned 域的实际 401 才允许 Login，并可使用响应中经校验的 resource metadata URL/scopes；资格不持久化。显式 none 或 manual credential 不升级。普通 401 只记录有限 login/reauth required，零 browser、callback、DCR 或原 RPC 重发。
