@@ -577,7 +577,6 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
       'spawn_agent',
       'send_agent_message',
       'follow_up_agent',
-      'wait_agent',
       'list_agents',
       'interrupt_agent',
       ...browserNames,
@@ -622,8 +621,9 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
     expect(nextNames).not.toContain('web_fetch');
     expect(nextNames).not.toContain('spawn_agent');
     expect(nextNames).not.toContain('send_agent_message');
+    expect(nextNames).not.toContain('wait_agent');
     expect(nextNames).toEqual(
-      expect.arrayContaining(['follow_up_agent', 'wait_agent', 'list_agents', 'interrupt_agent']),
+      expect.arrayContaining(['follow_up_agent', 'list_agents', 'interrupt_agent']),
     );
     expect(nextTools.some((tool) => tool.function.parameters.properties.text)).toBe(false);
   } finally {

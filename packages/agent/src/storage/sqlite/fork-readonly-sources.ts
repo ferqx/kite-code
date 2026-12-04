@@ -14,6 +14,7 @@ import {
   type Json,
   type MessageRecord,
 } from '../types';
+import { readOriginalAgentReport } from './agent-result-display';
 import { historyOnlyCompression } from './compression-operations';
 import { filter } from './context-selection-operations';
 import { readExecutionGroupSafety } from './execution-group-safety';
@@ -607,6 +608,32 @@ export function readForkSourceProjection(
 }
 
 /** Project original attachment metadata through the exact selected Model source. */
+function acceptsAttachmentRun(
+  db: SqliteOperations,
+  input: Parameters<Store['readForkSourceMessage']>[0],
+  model: ForkReadonlySource,
+  message: MessageRecord,
+): boolean {
+  if (model.runId === message.runId) return true;
+  if (!model.runId || !message.runId) return false;
+  let id = model.runId;
+  const seen = new Set<string>();
+  for (;;) {
+    if (seen.size >= 64 || seen.has(id)) return false;
+    seen.add(id);
+    const original = readOriginalAgentReport(db, {
+      expectedStoreId: input.expectedStoreId,
+      originStoreId: model.originStoreId,
+      sessionId: model.sessionId,
+      subjectId: input.subjectId,
+      runId: id,
+    });
+    if (!original) return false;
+    if (original.parentRunId === message.runId) return true;
+    id = original.parentRunId;
+  }
+}
+
 function modelInputFiles(
   db: SqliteOperations,
   input: Parameters<Store['readForkSourceMessage']>[0],
@@ -620,7 +647,7 @@ function modelInputFiles(
     model?.kind !== 'model' ||
     model.sessionId !== message.sessionId ||
     model.runId === null ||
-    model.runId !== message.runId ||
+    !acceptsAttachmentRun(db, input, model, message) ||
     message.role !== 'user' ||
     messageOriginRow(db, row, input.subjectId).id !== row.id
   )

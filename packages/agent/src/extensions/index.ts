@@ -362,7 +362,10 @@ export interface OperationOptions {
 }
 export interface Operations {
   /** Stable collaborator APIs. Target choice and mutation are sealed in one owned transaction. */
-  sendStableAgentMessage?(target: string, content: string): Promise<void>;
+  sendStableAgentMessage?(
+    target: string,
+    content: string,
+  ): Promise<{ name: string; seq: string; duplicateName: boolean } | void>;
   applyAgentCommand?(input: {
     agentId: string;
     kind: 'follow_up' | 'interrupt';
@@ -382,9 +385,12 @@ export interface Operations {
     afterSeq?: string;
     waitMs?: number | null;
     workRefs?: OperationRef[];
+    /** Built-in wait for exact refs, or the original Run's dispatches when refs are omitted. */
+    waitForAll?: true;
   }): Promise<{
-    reason: 'events' | 'input' | 'timeout' | 'completed';
+    reason: 'events' | 'input' | 'timeout' | 'completed' | 'message';
     events: import('../storage/agent-collaboration').AgentMailboxEvent[];
+    dispatches?: { ref: OperationRef; status: PublicExecution['status'] }[];
     nextSeq: string;
     observation?: import('../storage/agent-collaboration').AgentEventObservation;
     historyGap?: true;

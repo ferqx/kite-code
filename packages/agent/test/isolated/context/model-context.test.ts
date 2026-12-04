@@ -314,6 +314,66 @@ test('normal, summary and expanded admission keep host context before the real c
   expect(refreshed[2]?.content).toContain('plan_requirement: approved');
 });
 
+test('ordinary input and child summaries keep the earlier provider message prefix across Run IDs', () => {
+  const contract = agentContractSource('/workspace');
+  const captured = (runId: string, state = 'disabled'): ContextSource => ({
+    ...runtime,
+    id: `builtin.planning:runtime:${runId}`,
+    digest: `digest-for-${runId}-${state}`,
+    content: `run: ${runId}\nplan_requirement: ${state}`,
+  });
+  const first = captured('b0174d4f-a778-420f-ac28-731a2d773d66');
+  const next = captured('b79a4dda-d74d-4b43-aa16-77bf3764c115');
+  const originalCapture = structuredClone(first);
+  const base = assembleModelContext([contract, project, first], history);
+  const providerMessages = (messages: readonly ModelMessage[]) =>
+    messages.map(({ sourceIds: _sourceIds, ...message }) => message);
+
+  for (const input of ['A follow-up about the original task', 'A newly admitted child report']) {
+    const followUp: ModelMessage = { role: 'user', content: input };
+    const projected = assembleModelContext([contract, project, next], [...history, followUp]);
+    expect(providerMessages(projected)).toEqual([...providerMessages(base), followUp]);
+    expect(projected[2]?.sourceIds).toEqual([next.id]);
+    expect(modelHistory([contract, project, next], projected)).toEqual([...history, followUp]);
+  }
+  expect(first).toEqual(originalCapture);
+  expect(base[2]?.sourceIds).toEqual([first.id]);
+  expect(base[2]?.content).toContain('run: current host-bound Run\nplan_requirement: disabled');
+  const changed = assembleModelContext(
+    [contract, project, captured(next.id.split(':').at(-1)!, 'pending')],
+    history,
+  );
+  expect(changed[2]?.content).toContain('plan_requirement: pending');
+  expect(changed[2]?.content).not.toBe(base[2]?.content);
+  expect(changed.slice(3)).toEqual(history);
+});
+
+test('sealed original Planning observations are peeled only at their exact source slot', () => {
+  const runId = 'b0174d4f-a778-420f-ac28-731a2d773d66';
+  const source: ContextSource = {
+    ...runtime,
+    id: `builtin.planning:runtime:${runId}`,
+    content: `run: ${runId}\nplan_requirement: approved`,
+  };
+  const legacy: ModelMessage = {
+    role: 'user',
+    content: `<runtime-state source="runtime.kernel">\n${source.content}\n</runtime-state>`,
+    sourceIds: [source.id],
+  };
+  const quoted = { ...legacy, sourceIds: ['actual-user-message'] };
+  const retained = [quoted, ...history];
+  const prefix = assembleModelContext([project], []);
+  expect(modelHistory([project, source], [...prefix, legacy, ...retained])).toEqual(retained);
+  expect(modelHistory([project, source], [...prefix, ...retained])).toEqual(retained);
+  expect(
+    modelHistory([project, source], assembleModelContext([project, source], retained)),
+  ).toEqual(retained);
+  const mismatched = { ...source, content: source.content.replace(runId, 'a-different-run') };
+  expect(assembleModelContext([mismatched], [])[0]?.content).toContain(mismatched.content);
+  const other = { ...source, id: `another-extension:runtime:${runId}` };
+  expect(assembleModelContext([other], [])[0]?.content).toContain(other.content);
+});
+
 test('only the system-role catalogue from the builtin scope precedes Skill data', () => {
   const contract = agentContractSource('/actual-workspace');
   const builtin: ContextSource = {

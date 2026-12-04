@@ -9,7 +9,7 @@ import type {
   Message,
   ModelOutputSnapshot,
 } from '@kite-ai/client';
-import { NativeBackground } from '../electron/background';
+import { NativeBackground, nativeAgentSteeringInputId } from '../electron/background';
 import { NativeCallerJournal } from '../electron/caller-journal';
 import { decodeNativeRequest } from '../electron/native-ipc';
 import { readNativeBackground, readNativeBackgroundChild } from '../src/native-background';
@@ -763,6 +763,85 @@ test('live child tail reuses only stable verified rows and resets on context rep
     const replaced = await read(updated);
     expect(after).toEqual(['0', '1', '0']);
     expect(replaced.messages[0]!.content).toBe('replaced stable');
+  } finally {
+    f.environment.release();
+  }
+});
+
+test('child steering projection uses the original command, carrier Run and verified incremental history', async () => {
+  const item = backgroundItem(1, true);
+  const f = fixture([item]);
+  const dispatchId = item.execution.id;
+  const steerId = nativeAgentSteeringInputId('store', 'root', 'parent-steering-tool');
+  const envelope = JSON.stringify({
+    carrierExecutionId: dispatchId,
+    content: '补核门店B。',
+    kind: 'agent_message',
+    sourceExecutionId: 'parent-steering-tool',
+    sourceSessionId: 'root',
+  });
+  const accepted: Message = {
+    id: 'owned-steer',
+    sessionId: item.childSession!.id,
+    runId: item.childRun!.id,
+    status: 'complete',
+    role: 'user',
+    seq: '1',
+    inputKind: 'input.steer',
+    originCommandId: steerId,
+    sourceIds: [steerId],
+    content: envelope,
+  };
+  const rows: Message[] = [
+    accepted,
+    { ...accepted, id: 'different-source', seq: '2', sourceIds: ['manual-input'] },
+    {
+      ...accepted,
+      id: 'different-parent',
+      seq: '3',
+      content: envelope.replace('"sourceSessionId":"root"', '"sourceSessionId":"other-root"'),
+    },
+  ];
+  f.port.getView = async () =>
+    ({
+      storeId: 'store',
+      session: { ...item.childSession!, nextSeq: String(rows.length) },
+      runs: [{ ...item.childRun!, carrierExecutionId: dispatchId }],
+      executions: [],
+    }) as never;
+  f.port.listMessages = async (_id, options) =>
+    structuredClone(rows.filter((row) => BigInt(row.seq) > BigInt(options!.afterSeq!)));
+  const read = async (previous?: Awaited<ReturnType<typeof readNativeBackgroundChild>>) => {
+    const page = await f.environment.open(crypto.randomUUID());
+    f.environment.close(page.readId);
+    return readNativeBackgroundChild({
+      bridge: f.bridge,
+      generation: 1,
+      storeId: 'store',
+      observationId: page.observationId,
+      item,
+      signal: new AbortController().signal,
+      isCurrent: () => true,
+      environment: { rootSessionId: 'root', viewSelection: 1 },
+      incremental: !!previous,
+      previous,
+    });
+  };
+  try {
+    const before = await read();
+    expect(before.presentation?.steering).toEqual([{ messageId: accepted.id, dispatchId }]);
+    expect(before.messages[0]?.content).toBe(envelope);
+    rows.push({
+      ...accepted,
+      id: 'ordinary-user',
+      seq: '4',
+      sourceIds: ['manual-input'],
+      originCommandId: 'manual-input',
+      content: '普通用户引导',
+    });
+    const later = await read(before);
+    expect(later.presentation?.steering).toEqual(before.presentation?.steering);
+    expect(later.messages.at(-1)?.content).toBe('普通用户引导');
   } finally {
     f.environment.release();
   }

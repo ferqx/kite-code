@@ -50,6 +50,18 @@ async function until(check: () => boolean, timeoutMs = 3000) {
   expect(check()).toBe(true);
 }
 
+function childDecoration(element: Element | null | undefined) {
+  const shape = element?.getAttribute('data-child-icon');
+  const color = element?.getAttribute('data-child-color');
+  const drawing = element?.querySelector('svg')?.innerHTML;
+  if (!shape || !color || !drawing) throw Error('Expected a shaped and colored child icon.');
+  return { shape, color, drawing };
+}
+
+function groupDecorations(trigger: HTMLButtonElement) {
+  return [...trigger.querySelectorAll('[data-child-icon]')].map(childDecoration);
+}
+
 function fixture(
   activeParent = false,
   pendingToolMetadata = false,
@@ -424,7 +436,7 @@ function fixture(
                 },
               ],
               modelOutputs: [],
-              ...(detail === item ? childBody : undefined),
+              ...(child.id === item.childSession!.id ? childBody : undefined),
             }),
           );
           bytes.set(request.readId, body);
@@ -520,7 +532,12 @@ function fixture(
       });
       item.rootSession.nextSeq = '5';
     },
-    appendCreation(title: string, status: 'succeeded' | 'outcome_unknown' = 'succeeded') {
+    appendCreation(
+      title: string,
+      status: 'succeeded' | 'outcome_unknown' = 'succeeded',
+      childSessionId?: string,
+      definitionId: 'task.spawn' | 'task.follow_up' = 'task.spawn',
+    ) {
       const index = parentHistory.length + 1;
       const child = backgroundItem(index, true);
       const childSession = child.childSession!;
@@ -528,9 +545,9 @@ function fixture(
       const messageId = `parent-spawn-receipt-${index}`;
       const executionId = `parent-spawn-tool-${index}`;
       child.run = item.run;
-      child.sourceTool = { id: executionId, definitionId: 'task.spawn', definitionVersion: '1' };
+      child.sourceTool = { id: executionId, definitionId, definitionVersion: '1' };
       child.execution.parentExecutionId = executionId;
-      childSession.id = `child-${index}`;
+      childSession.id = childSessionId ?? `child-${index}`;
       childSession.title = title;
       childSession.nextSeq = '1';
       child.execution.childSessionId = childSession.id;
@@ -550,20 +567,82 @@ function fixture(
       extraToolFacts.set(messageId, {
         messageId,
         executionId,
-        definitionId: 'task.spawn',
+        definitionId,
         definitionVersion: '1',
         status,
         resultRevision: '1',
+        ...(definitionId === 'task.follow_up'
+          ? {
+              agentControl: {
+                kind: 'follow_up',
+                mode: 'new_turn',
+                state: 'running',
+                dispatchId: child.execution.id,
+                childSessionId: childSession.id,
+                name: title,
+              },
+            }
+          : {}),
       });
       item.rootSession.nextSeq = String(index + 1);
       return {
         carrier: child.execution.id,
-        confirm: () => extraChildren.push(child),
+        confirm() {
+          // The directory sequences committed jobs independently of their Tool message positions.
+          child.seq = String(BigInt(extraChildren.at(-1)?.seq ?? item.seq) + 1n);
+          extraChildren.push(child);
+        },
+        settle(workStatus: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown') {
+          child.execution.status = workStatus;
+          child.execution.resultRevision = '1';
+          childRun.status =
+            workStatus === 'succeeded'
+              ? 'completed'
+              : workStatus === 'outcome_unknown'
+                ? 'interrupted'
+                : workStatus;
+          childRun.isActive = false;
+          childRun.finishedAt = Date.now();
+        },
       };
     },
     childBody: (body: NonNullable<typeof childBody>) => {
       childBody = body;
-      item.childSession!.nextSeq = body.upperSeq;
+      for (const entry of [item, ...extraChildren])
+        if (entry.childSession?.id === item.childSession!.id)
+          entry.childSession.nextSeq = body.upperSeq;
+    },
+    childReceipt(executionId: string, name: string) {
+      const entry = [item, ...extraChildren].find(({ execution }) => execution.id === executionId)!;
+      const childRun = entry.childRun!;
+      childRun.status = 'completed';
+      childRun.isActive = false;
+      childRun.finishedAt = 3000;
+      entry.execution.status = 'succeeded';
+      entry.execution.resultRevision = '1';
+      const id = `report-${executionId}`;
+      parentHistory.push({
+        id,
+        sessionId: 'root',
+        runId: `continuation-${executionId}`,
+        seq: String(parentHistory.length + 1),
+        role: 'system',
+        status: 'complete',
+        content: `Report received for ${name}`,
+        sourceIds: [id],
+        agentResult: {
+          sourceId: id,
+          executionId,
+          resultRevision: '1',
+          childSessionId: entry.childSession!.id,
+          childRunId: childRun.id,
+          name,
+          outcome: 'succeeded',
+          contentComplete: true,
+        },
+      });
+      item.rootSession.nextSeq = String(parentHistory.length);
+      return childRun;
     },
     waitForText,
     requests,
@@ -2082,7 +2161,7 @@ for (const diagnostics of [false, true])
       expect(tools.getAttribute('aria-expanded')).toBe('true');
       expect(child().textContent).toContain('等待 Agent 事件');
       expect(child().textContent).not.toContain('等待执行');
-      expect(f.host.querySelector('.background-execution-status')?.textContent).toBe('运行中');
+      expect(f.host.querySelector('.background-execution-status')?.textContent).toBe('工作中');
       const originalRun = f.observedRun();
       for (const owner of ['unheld', 'unknown'] as const) {
         await f.observeExecutionOwner(owner);
@@ -2092,7 +2171,7 @@ for (const diagnostics of [false, true])
         expect(child().querySelector('.conversation-trace-trigger')).not.toBeNull();
         expect(child().textContent).not.toContain('等待执行');
         expect(f.host.querySelector('.background-execution-status')?.textContent).toBe(
-          diagnostics ? '执行状态待核实' : '运行中',
+          diagnostics ? '执行状态待核实' : '工作中',
         );
         expect(f.host.querySelectorAll('.background-execution-stop')).toHaveLength(0);
         expect(f.observedRun()).toEqual(originalRun);
@@ -2102,7 +2181,7 @@ for (const diagnostics of [false, true])
         child().querySelector('.conversation-trace-trigger')?.getAttribute('aria-expanded'),
       ).toBe('true');
       expect(child().textContent).toContain('等待 Agent 事件');
-      expect(f.host.querySelector('.background-execution-status')?.textContent).toBe('运行中');
+      expect(f.host.querySelector('.background-execution-status')?.textContent).toBe('工作中');
       expect(
         f.requests.filter((request) => /submit|prepare|recover|cancel/.test(request.method)),
       ).toEqual([]);
@@ -2127,7 +2206,7 @@ test('a standalone child creation among ordinary tools opens its exact read-only
     expect(child.disabled).toBe(false);
     expect(child.getAttribute('aria-expanded')).toBeNull();
     expect(child.closest('.conversation-trace')).toBeNull();
-    expect(child.querySelector('.tool-agent-operation')?.textContent).toBe('子agent开始工作');
+    expect(child.querySelector('.tool-agent-operation')?.textContent).toBe('工作中');
     const ordinary = f.host.querySelector<HTMLElement>(
       '.agent-turn .tool-activity:not(.child-agent-activity)',
     )!;
@@ -2169,62 +2248,98 @@ test('a standalone child creation among ordinary tools opens its exact read-only
   }
 });
 
-test('Native shows adjacent confirmed child creations on one line with separate detail targets', async () => {
+test('Native starts adjacent creations in one disclosure while child identities arrive separately', async () => {
   const scenario = fixture(true, true);
   scenario.groupedParentCarrier();
-  const product = scenario.appendCreation('了解产品与使用方式');
-  const architecture = scenario.appendCreation('了解架构与实现');
+  // The old independent identity hash maps these two distinct sessions to the same icon and color.
+  const product = scenario.appendCreation('了解产品与使用方式', 'succeeded', 'child-f7au5q-mb2x8p');
+  const architecture = scenario.appendCreation(
+    '了解架构与实现',
+    'succeeded',
+    'child-1st5llg-1fqk3s7',
+  );
   product.confirm();
+  const childLabel = (title: string) => `查看子 Agent 详情：${title}`;
   const childButton = (title: string) =>
     scenario.host.querySelector<HTMLButtonElement>(
-      `.conversation button[aria-label="查看子 Agent 详情：${title}"]`,
+      `.conversation button[aria-label="${childLabel(title)}"]`,
     );
-  const groupedLine = () =>
-    scenario.host.querySelector('.conversation .child-agent-creation-line[data-grouped]');
+  const group = () =>
+    scenario.host.querySelector('.conversation article.child-agent-creation-group');
   try {
     await scenario.releaseMetadata();
     await scenario.render();
     await scenario.click('Original');
-    await until(() => !!childButton('了解产品与使用方式'));
-    const first = childButton('了解产品与使用方式')!;
-    const line = first.closest('.child-agent-creation-line')!;
+    await until(() => !!group()?.querySelector('.tool-agent-name'));
+    const article = group()!;
+    const first = article.querySelector<HTMLButtonElement>(':scope > button')!;
+    const memberNames = () =>
+      [...first.querySelectorAll('.tool-agent-name')].map((name) => name.textContent);
     const separated = childButton('Live child');
     expect(separated).not.toBeNull();
+    expect(childButton('了解产品与使用方式')).toBeNull();
     expect(childButton('了解架构与实现')).toBeNull();
-    expect(groupedLine()).toBeNull();
+    expect(memberNames()).toEqual(['了解产品与使用方式']);
+    const firstDecorations = groupDecorations(first);
+    expect(firstDecorations).toHaveLength(1);
+    expect(first.querySelector('[data-slot="trace-description"]')?.textContent).toContain('工作中');
+    expect(first.getAttribute('aria-expanded')).toBe('false');
     await act(async () => first.focus());
 
     architecture.confirm();
     await scenario.update('Child prefix');
-    await until(() => !!groupedLine());
-    expect(groupedLine()).toBe(line);
-    expect(childButton('了解产品与使用方式')).toBe(first);
-    expect(first.ownerDocument.activeElement).toBe(first);
-    expect(childButton('Live child')).toBe(separated);
-    const article = first.closest('article')!;
-    const memberNames = () =>
-      [...article.querySelectorAll('.tool-agent-name')].map((name) => name.textContent);
-    expect(line.textContent).toBe('了解产品与使用方式和了解架构与实现已创建');
+    await until(() => memberNames().length === 2);
+    expect(group() === article).toBe(true);
+    expect(group()!.querySelector(':scope > button') === first).toBe(true);
+    expect(first.ownerDocument.activeElement === first).toBe(true);
+    expect(childButton('Live child') === separated).toBe(true);
+    expect(first.getAttribute('aria-label')).toBe('了解产品与使用方式、了解架构与实现 工作中');
+    expect(first.getAttribute('aria-expanded')).toBe('false');
     expect(memberNames()).toEqual(['了解产品与使用方式', '了解架构与实现']);
-    expect(article.querySelector('.tool-agent-operation')).toBeNull();
-    expect(article.querySelector('[aria-expanded], .tool-activity-content')).toBeNull();
-    expect(line.querySelectorAll('.child-agent-creation-icons [data-child-icon]')).toHaveLength(2);
-    const productButton = childButton('了解产品与使用方式');
-    const architectureButton = childButton('了解架构与实现');
-    expect(productButton?.disabled).toBe(false);
-    expect(architectureButton?.disabled).toBe(false);
+    const currentDecorations = groupDecorations(first);
+    expect(currentDecorations).toHaveLength(2);
+    expect(currentDecorations[0]).toEqual(firstDecorations[0]);
+    expect(currentDecorations[0]?.shape).not.toBe(currentDecorations[1]?.shape);
+    expect(currentDecorations[0]?.color).not.toBe(currentDecorations[1]?.color);
+    expect(currentDecorations[0]?.drawing).not.toBe(currentDecorations[1]?.drawing);
+    expect(article.querySelector('.conversation-trace-steps')).toBeNull();
+    expect(childButton('了解产品与使用方式')).toBeNull();
+    expect(childButton('了解架构与实现')).toBeNull();
+
+    await act(async () => first.click());
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    await until(() => !!childButton('了解架构与实现'));
+    const productButton = childButton('了解产品与使用方式')!;
+    const architectureButton = childButton('了解架构与实现')!;
+    for (const button of [productButton, architectureButton]) {
+      expect(article.contains(button)).toBe(true);
+      expect(button.disabled).toBe(false);
+      expect(button.querySelector('.tool-agent-operation')?.textContent).toBe('工作中');
+    }
+    expect(
+      scenario.requests.filter((request) => request.method === 'background.child.open'),
+    ).toEqual([]);
     await scenario.edit('Keep the current draft');
     const input = scenario.host.querySelector('textarea.prompt-editor')!;
+    await act(async () => architectureButton.focus());
 
-    scenario.appendCreation('核查测试').confirm();
+    const testing = scenario.appendCreation('核查测试');
+    testing.confirm();
     scenario.appendCreation('无法核对的创建', 'outcome_unknown');
     scenario.appendCreation('后续独立创建').confirm();
     await scenario.update('Child prefix');
-    await until(() => memberNames().length === 3);
-    expect(groupedLine()).toBe(line);
+    await until(() => memberNames().length === 3 && !!childButton('核查测试'));
+    expect(group() === article).toBe(true);
+    expect(first.getAttribute('aria-expanded')).toBe('true');
     expect(memberNames()).toEqual(['了解产品与使用方式', '了解架构与实现', '核查测试']);
-    expect(childButton('了解产品与使用方式')).toBe(productButton);
-    expect(childButton('了解架构与实现')).toBe(architectureButton);
+    const expandedDecorations = groupDecorations(first);
+    expect(expandedDecorations.slice(0, 2)).toEqual(currentDecorations);
+    expect(new Set(expandedDecorations.map(({ shape }) => shape)).size).toBe(3);
+    expect(new Set(expandedDecorations.map(({ color }) => color)).size).toBe(3);
+    expect(new Set(expandedDecorations.map(({ drawing }) => drawing)).size).toBe(3);
+    expect(childButton('了解产品与使用方式') === productButton).toBe(true);
+    expect(childButton('了解架构与实现') === architectureButton).toBe(true);
+    expect(architectureButton.ownerDocument.activeElement === architectureButton).toBe(true);
     await until(() => !!childButton('后续独立创建'));
     expect(article.contains(childButton('后续独立创建'))).toBe(false);
     const unknown = scenario.host.querySelector('article[aria-label="创建子 Agent · 结果未知"]');
@@ -2233,11 +2348,20 @@ test('Native shows adjacent confirmed child creations on one line with separate 
     expect(scenario.host.querySelector('textarea.prompt-editor')).toBe(input);
     expect(promptValue(input)).toBe('Keep the current draft');
 
-    for (const [title, target] of [
+    const children = [
       ['了解产品与使用方式', product],
       ['了解架构与实现', architecture],
-    ] as const) {
-      await scenario.click(`查看子 Agent 详情：${title}`);
+      ['核查测试', testing],
+    ] as const;
+    for (const [index, [title, target]] of children.entries()) {
+      const decoration = expandedDecorations[index]!;
+      const rowIcon = childButton(title)?.querySelector('[data-child-icon]');
+      expect(childDecoration(rowIcon)).toEqual(decoration);
+      const environmentIcon = scenario.host
+        .querySelector(`[aria-label="会话摘要"] [data-execution-id="${target.carrier}"]`)
+        ?.querySelector('[data-child-icon]');
+      expect(childDecoration(environmentIcon)).toEqual(decoration);
+      await scenario.click(childLabel(title));
       await until(
         () =>
           !!scenario.host
@@ -2247,7 +2371,12 @@ test('Native shows adjacent confirmed child creations on one line with separate 
       expect(
         scenario.requests.filter((request) => request.method === 'background.child.open').at(-1),
       ).toMatchObject({ executionId: target.carrier });
-      expect(groupedLine()).toBe(line);
+      const tabIcon = scenario.host.querySelector('[role="tab"] [data-child-icon]');
+      expect(childDecoration(tabIcon)).toEqual(decoration);
+      await scenario.click(`关闭标签页：${title}`);
+      expect(group() === article).toBe(true);
+      expect(first.getAttribute('aria-expanded')).toBe('true');
+      expect(promptValue(input)).toBe('Keep the current draft');
     }
     expect(
       scenario.requests.filter((request) => /submit|prepare|recover|cancel/.test(request.method)),
@@ -2257,37 +2386,214 @@ test('Native shows adjacent confirmed child creations on one line with separate 
   }
 });
 
-test('Native preserves the focused child link when an earlier creation joins the line', async () => {
+for (const [firstOutcome, secondOutcome, firstLabel, secondLabel] of [
+  ['succeeded', 'succeeded', '已完成', '已完成'],
+  ['succeeded', 'failed', '已完成', '失败'],
+  ['cancelled', 'outcome_unknown', '已取消', '结果未知'],
+] as const) {
+  test(`Native updates the same child group through ${firstOutcome} and ${secondOutcome}`, async () => {
+    const scenario = fixture(true, true);
+    scenario.groupedParentCarrier();
+    const first = scenario.appendCreation('项目入口');
+    const second = scenario.appendCreation('核心架构');
+    first.confirm();
+    second.confirm();
+    const group = () =>
+      scenario.host.querySelector('.conversation article.child-agent-creation-group');
+    const member = (name: string) =>
+      group()?.querySelector<HTMLButtonElement>(`button[aria-label="查看子 Agent 详情：${name}"]`);
+    const status = (name: string) =>
+      member(name)?.querySelector('.tool-agent-operation')?.textContent;
+    try {
+      await scenario.releaseMetadata();
+      await scenario.render();
+      await scenario.click('Original');
+      await until(() => group()?.textContent?.includes('项目入口、核心架构') === true);
+      const article = group()!;
+      const trigger = article.querySelector<HTMLButtonElement>(':scope > button')!;
+      const summary = () => trigger.getAttribute('aria-label');
+      expect(summary()).toBe('项目入口、核心架构 工作中');
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      await act(async () => {
+        trigger.focus();
+        trigger.click();
+      });
+      const firstRow = member('项目入口')!;
+      const secondRow = member('核心架构')!;
+      expect(status('项目入口')).toBe('工作中');
+      expect(status('核心架构')).toBe('工作中');
+      const allRows = () => [
+        ...article.querySelectorAll('.conversation-trace-steps .child-agent-creation-link'),
+      ];
+      expect(allRows()).toEqual([firstRow, secondRow]);
+      await act(async () => firstRow.focus());
+
+      first.settle(firstOutcome);
+      await scenario.update('Child prefix');
+      await until(() => status('项目入口') === firstLabel);
+      const firstSettled: [name: string, status: string][] = [
+        ['项目入口', firstLabel],
+        ['核心架构', '工作中'],
+      ];
+      if (firstOutcome === 'cancelled') firstSettled.reverse();
+      expect(summary()).toBe(firstSettled.map(([name, label]) => `${name} ${label}`).join(' · '));
+      expect(
+        [...trigger.querySelectorAll('.tool-agent-name')].map((title) => title.textContent),
+      ).toEqual(firstSettled.map(([name]) => name));
+      expect(
+        [...trigger.querySelectorAll('[data-slot="trace-description"]')].map(
+          (description) => description.textContent,
+        ),
+      ).toEqual(firstSettled.map(([, label]) => label));
+      expect(status('核心架构')).toBe('工作中');
+      expect(allRows()).toEqual([firstRow, secondRow]);
+      expect(firstRow.ownerDocument.activeElement === firstRow).toBe(true);
+
+      second.settle(secondOutcome);
+      await scenario.update('Child prefix');
+      const finalSummary =
+        firstOutcome === secondOutcome
+          ? `项目入口、核心架构 ${firstLabel}`
+          : `项目入口 ${firstLabel} · 核心架构 ${secondLabel}`;
+      await until(() => status('核心架构') === secondLabel);
+      expect(summary()).toBe(finalSummary);
+      expect(group() === article).toBe(true);
+      expect(article.querySelector(':scope > button') === trigger).toBe(true);
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(firstRow.ownerDocument.activeElement === firstRow).toBe(true);
+      expect(allRows()).toEqual([firstRow, secondRow]);
+      expect(status('项目入口')).toBe(firstLabel);
+      expect(status('核心架构')).toBe(secondLabel);
+    } finally {
+      await scenario.close();
+    }
+  });
+}
+
+test('Native preserves the focused child link when an earlier creation joins an open group', async () => {
   const scenario = fixture(true, true);
   scenario.groupedParentCarrier();
   const earlier = scenario.appendCreation('先创建的子 Agent');
   scenario.appendCreation('已核实的第二项').confirm();
   scenario.appendCreation('已核实的第三项').confirm();
-  const groupedLine = () =>
-    scenario.host.querySelector('.conversation .child-agent-creation-line[data-grouped]');
+  const group = () =>
+    scenario.host.querySelector('.conversation article.child-agent-creation-group');
   try {
     await scenario.releaseMetadata();
     await scenario.render();
     await scenario.click('Original');
-    await until(() => !!groupedLine());
-    const line = groupedLine()!;
-    const member = line.querySelector<HTMLButtonElement>(
+    await until(() => !!group());
+    const article = group()!;
+    const trigger = article.querySelector<HTMLButtonElement>(':scope > button')!;
+    const memberNames = () =>
+      [...trigger.querySelectorAll('.tool-agent-name')].map((name) => name.textContent);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(memberNames()).toEqual(['已核实的第二项', '已核实的第三项']);
+    const originalDecorations = groupDecorations(trigger);
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const member = article.querySelector<HTMLButtonElement>(
       'button[aria-label="查看子 Agent 详情：已核实的第二项"]',
     )!;
     expect(member).not.toBeNull();
     await act(async () => member.focus());
     earlier.confirm();
     await scenario.update('Child prefix');
-    await until(() => line.querySelectorAll('button').length === 3);
-    expect(groupedLine() === line).toBe(true);
+    await until(() => memberNames().length === 3);
+    expect(group() === article).toBe(true);
+    expect(article.querySelector(':scope > button') === trigger).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
     expect(member.ownerDocument.activeElement === member).toBe(true);
-    expect([...line.querySelectorAll('.tool-agent-name')].map((node) => node.textContent)).toEqual([
-      '先创建的子 Agent',
-      '已核实的第二项',
-      '已核实的第三项',
-    ]);
+    expect(memberNames()).toEqual(['先创建的子 Agent', '已核实的第二项', '已核实的第三项']);
+    expect(groupDecorations(trigger).slice(1)).toEqual(originalDecorations);
+    expect(
+      [...article.querySelectorAll('.conversation-trace-steps .tool-agent-name')].map(
+        (name) => name.textContent,
+      ),
+    ).toEqual(['先创建的子 Agent', '已核实的第二项', '已核实的第三项']);
   } finally {
     await scenario.close();
+  }
+});
+
+test('task rows for the same child open the exact report once and preserve the complete conversation', async () => {
+  const f = fixture(false, true);
+  f.groupedParentCarrier();
+  const updated = f.appendCreation('Live child', 'succeeded', 'child', 'task.follow_up');
+  updated.confirm();
+  const originalRun = f.childReceipt('job-1', '核对 3.7');
+  const updatedRun = f.childReceipt(updated.carrier, '复核 3.8');
+  f.childBody({
+    upperSeq: '4',
+    messages: [originalRun, updatedRun].flatMap((run, index) => [
+      {
+        id: `task-${index}`,
+        sessionId: 'child',
+        runId: run.id,
+        seq: String(index * 2 + 1),
+        role: 'user' as const,
+        status: 'complete' as const,
+        content: `Assignment ${index}`,
+      },
+      {
+        id: `report-${index}`,
+        sessionId: 'child',
+        runId: run.id,
+        seq: String(index * 2 + 2),
+        role: 'assistant' as const,
+        status: 'complete' as const,
+        content: `Final report ${index}`,
+      },
+    ]),
+    modelOutputs: [],
+    presentation: { runs: [originalRun, updatedRun], tools: [], executions: [] },
+  });
+  const report = (index: number) =>
+    f.host.querySelector<HTMLElement>(
+      `.session-tab-child article[data-message-id="report-${index}"]`,
+    );
+  const focused = () => f.host.ownerDocument.activeElement;
+  const openTask = (carrier: string) =>
+    act(async () => {
+      const button = f.host.querySelector<HTMLButtonElement>(
+        `.conversation [data-dispatch-id="${carrier}"] button.child-agent-creation-link`,
+      );
+      expect(button).toBeTruthy();
+      button!.click();
+    });
+  try {
+    await f.releaseMetadata();
+    await f.render();
+    await f.click('Original');
+    expect(f.host.querySelector('[data-agent-result-source]')).toBeNull();
+    for (const [carrier, index] of [
+      [updated.carrier, 1],
+      ['job-1', 0],
+    ] as const) {
+      await openTask(carrier);
+      await until(() => !!report(index) && focused() === report(index));
+      expect(f.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(
+        'Live child',
+      );
+      expect(report(1 - index)?.textContent).toContain(`Final report ${1 - index}`);
+    }
+    const viewport = f.host.querySelector<HTMLElement>(
+      '.session-tab-child .conversation-viewport',
+    )!;
+    await act(async () => viewport.focus());
+    await f.update('Ignored fallback');
+    expect(focused()).toBe(viewport);
+    expect(focused()).not.toBe(report(0));
+    await openTask('job-1');
+    await until(() => focused() === report(0));
+    expect(
+      f.requests.filter((request) => request.method === 'background.child.open').slice(0, 2),
+    ).toMatchObject([{ executionId: updated.carrier }, { executionId: 'job-1' }]);
+    expect(
+      f.requests.filter((request) => /submit|prepare|recover|cancel/.test(request.method)),
+    ).toEqual([]);
+  } finally {
+    await f.close();
   }
 });
 
@@ -2581,7 +2887,7 @@ for (const diagnostics of [false, true])
           diagnostics ? 1 : 0,
         );
         expect(f.host.querySelector('.background-execution-status')?.textContent).toBe(
-          diagnostics ? '执行状态待核实' : '运行中',
+          diagnostics ? '执行状态待核实' : '工作中',
         );
         f.settleParent(status);
         await f.updateParent('Saved parent content after reconciliation');
@@ -2631,7 +2937,7 @@ test('an owner observation for an earlier Run cannot mark a later active Run unc
       'Later active parent content',
     );
     expect(f.host.querySelector('button[aria-label="停止任务"]')).not.toBeNull();
-    expect(f.host.querySelector('.background-execution-status')?.textContent).toBe('运行中');
+    expect(f.host.querySelector('.background-execution-status')?.textContent).toBe('工作中');
     await f.observeExecutionOwner('unknown');
     expect(f.host.querySelectorAll('[aria-label="会话执行状态待核实"]')).toHaveLength(0);
     expect(f.host.querySelectorAll('.response-status')).toHaveLength(0);

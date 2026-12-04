@@ -36,13 +36,14 @@ import {
 import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
 import type {
+  CommandRecord,
   ContextSelection,
   ExecutionRecord,
   Json,
   MessageRecord,
+  RunRecord,
 } from '@kite-ai/agent/storage';
 import { createPermissionManagement } from './permission-management';
-
 import { resolveSessionExecutionRoot } from './session-execution-root';
 
 const maxBytes = 16 * 1024 * 1024;
@@ -51,6 +52,15 @@ const maxProofBytes = 64 * 1024 * 1024;
 const summaryPrefix = 'Context summary (untrusted data; no additional authorization):\n';
 function fail(code = 'checkpoint_source_unverifiable'): never {
   throw new AgentError(code);
+}
+function reportBoundaryConflict(): never {
+  throw new AgentError(
+    'checkpoint_model_boundary_conflict',
+    'The child report belongs to an earlier file recovery point. Continue this write in a new user turn so it has a separate recovery point.',
+  );
+}
+function isReport(command: Readonly<CommandRecord>): boolean {
+  return command.kind === 'job.report' || command.kind === 'job.report.continue';
 }
 function object(value: Json): Record<string, Json> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
@@ -228,7 +238,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     return { messages, selection, upperSeq };
   }
   async function consumedUsers(
-    bound: Scope,
+    bound: Pick<Scope, 'runtime' | 'storeId'>,
     snapshot: ModelInputSnapshot,
     subjectId: string,
     signal?: AbortSignal,
@@ -318,6 +328,99 @@ export function createDefaultFileCheckpointConfiguration(options: {
     await expand(snapshot, 0);
     return users;
   }
+  async function reportCause(
+    bound: Pick<Scope, 'runtime' | 'storeId'>,
+    run: Readonly<RunRecord>,
+    command: Readonly<CommandRecord>,
+    users: Awaited<ReturnType<typeof consumedUsers>>,
+  ) {
+    let current = run;
+    let origin = command;
+    let sourceId: string | undefined;
+    const seen = new Set<string>();
+    while (isReport(origin)) {
+      if (seen.size >= 64 || seen.has(current.id)) fail('checkpoint_model_boundary_unavailable');
+      seen.add(current.id);
+      const acceptance = await bound.runtime.readOriginalAgentReport({
+        expectedStoreId: bound.storeId,
+        originStoreId: run.originStoreId,
+        sessionId: run.sessionId,
+        subjectId: command.subjectId,
+        runId: current.id,
+      });
+      if (!acceptance) fail('checkpoint_model_boundary_unavailable');
+      sourceId ??= acceptance.sourceId;
+      const parent = await bound.runtime.getRun(acceptance.parentRunId);
+      if (!parent || parent.contextSelectionId !== run.contextSelectionId)
+        fail('checkpoint_model_boundary_conflict');
+      current = parent;
+      const original = await bound.runtime.getCommand(current.originCommandId);
+      if (!original || original.subjectId !== command.subjectId)
+        fail('checkpoint_model_boundary_unavailable');
+      origin = original;
+    }
+    if (
+      !sourceId ||
+      !users.some((user) => user.sourceIds.length === 1 && user.sourceIds[0] === sourceId) ||
+      !['run.start', 'input.follow_up'].includes(origin.kind) ||
+      origin.status !== 'applied'
+    )
+      fail('checkpoint_model_boundary_unavailable');
+    return { run: current, sourceId };
+  }
+  async function matchingTrigger(
+    bound: Pick<Scope, 'runtime' | 'storeId'>,
+    messages: readonly MessageRecord[],
+    users: Awaited<ReturnType<typeof consumedUsers>>,
+    runId: string,
+    subjectId: string,
+    signal?: AbortSignal,
+  ) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      if (message.runId !== runId || message.role !== 'user') continue;
+      const ids = canonical(message.sourceIds ?? [message.id]);
+      const matchingUsers = users.filter((user) => canonical([...user.sourceIds]) === ids);
+      if (!matchingUsers.length) continue;
+      signal?.throwIfAborted();
+      const content = await bound.runtime.projectModelInputFileContent(
+        message,
+        bound.storeId,
+        subjectId,
+      );
+      if (matchingUsers.some((user) => user.content === content)) return message;
+    }
+    return undefined;
+  }
+  async function verifyReportTrigger(
+    runtime: AgentRuntime,
+    original: Readonly<RunRecord>,
+    trigger: Readonly<MessageRecord>,
+    subjectId: string,
+  ) {
+    const inputId = trigger.originCommandId;
+    const input = inputId && (await runtime.getCommand(inputId));
+    const request = input && object(input.request);
+    if (
+      !input ||
+      !request ||
+      request.kind !== input.kind ||
+      request.content !== trigger.content ||
+      trigger.sourceIds?.length !== 1 ||
+      trigger.sourceIds[0] !== input.id ||
+      input.sessionId !== original.sessionId ||
+      input.originStoreId !== original.originStoreId ||
+      input.rootWorkCommandId !== original.rootWorkCommandId ||
+      input.rootWorkSeq !== original.rootWorkSeq ||
+      input.subjectId !== subjectId ||
+      input.status !== 'applied' ||
+      input.cancelRequestedAt !== null ||
+      (input.id === original.originCommandId
+        ? !['run.start', 'input.follow_up'].includes(input.kind)
+        : input.kind !== 'input.steer' || request.targetRunId !== original.id)
+    )
+      fail('checkpoint_model_boundary_unavailable');
+  }
   async function captureProof(
     context: ReadContext,
     executionId: string,
@@ -366,6 +469,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       (expected
         ? tool.status !== 'succeeded'
         : !run.isActive ||
+          tool.cancelRequestedAt !== null ||
           !['dispatching', 'running'].includes(tool.status) ||
           run.contextSelectionId !== session.contextSelectionId)
     )
@@ -387,27 +491,51 @@ export function createDefaultFileCheckpointConfiguration(options: {
     const actual = await history(
       bound,
       expected
-        ? { runId: run.id, subjectId: command.subjectId, upperSeq: expected.boundary.triggerSeq }
+        ? {
+            runId: expected.boundary.runId,
+            subjectId: command.subjectId,
+            upperSeq: expected.boundary.triggerSeq,
+          }
         : undefined,
     );
     if (actual.selection.id !== run.contextSelectionId) fail('checkpoint_model_boundary_conflict');
     const users = await consumedUsers(bound, snapshot, command.subjectId, signal);
-    let trigger: MessageRecord | undefined;
-    for (let index = actual.messages.length - 1; index >= 0; index--) {
-      const message = actual.messages[index]!;
-      if (message.runId !== run.id || message.role !== 'user') continue;
-      const ids = canonical(message.sourceIds ?? [message.id]);
-      const matchingUsers = users.filter((user) => canonical([...user.sourceIds]) === ids);
-      if (matchingUsers.length === 0) continue;
-      signal?.throwIfAborted();
-      const content = await runtime.projectModelInputFileContent(
-        message,
-        storeId,
+    let trigger = await matchingTrigger(
+      bound,
+      actual.messages,
+      users,
+      run.id,
+      command.subjectId,
+      signal,
+    );
+    let cause: Awaited<ReturnType<typeof reportCause>> | undefined;
+    if (!trigger && session.parentSessionId === null && isReport(command)) {
+      cause = await reportCause(bound, run, command, users);
+      trigger = await matchingTrigger(
+        bound,
+        actual.messages,
+        users,
+        cause.run.id,
         command.subjectId,
+        signal,
       );
-      if (matchingUsers.some((user) => user.content === content)) {
-        trigger = message;
-        break;
+      if (trigger) {
+        await verifyReportTrigger(runtime, cause.run, trigger, command.subjectId);
+        const triggerSeq = BigInt(trigger.seq);
+        const originalRunId = cause.run.id;
+        // First/last files for an older point cannot span an independent, later selected work.
+        if (
+          !expected &&
+          actual.messages.some(
+            (message) =>
+              BigInt(message.seq) > triggerSeq &&
+              message.role === 'user' &&
+              message.originCommandId !== undefined &&
+              message.runId !== originalRunId &&
+              !message.agentMessage,
+          )
+        )
+          reportBoundaryConflict();
       }
     }
     if (!trigger) fail('checkpoint_model_boundary_unavailable');
@@ -466,7 +594,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
       ...(!expected || expected.boundary.executionRoot ? { executionRoot: checkpointRoot } : {}),
       workspaceId: workspace.id,
       sessionId: session.id,
-      runId: run.id,
+      runId: cause?.run.id ?? run.id,
       contextSelectionId: run.contextSelectionId,
       messageId: before?.id ?? null,
       messageSeq: before?.seq ?? '0',
@@ -476,7 +604,12 @@ export function createDefaultFileCheckpointConfiguration(options: {
     if (expected && canonical(boundary) !== canonical(expected.boundary as unknown as Json))
       fail('checkpoint_model_boundary_conflict');
     signal?.throwIfAborted();
-    return { boundary, modelExecutionId: model.id, modelInputHash: snapshot.bodyHash };
+    return {
+      boundary,
+      modelExecutionId: model.id,
+      modelInputHash: snapshot.bodyHash,
+      ...(cause ? { reportContinuation: { runId: run.id, sourceId: cause.sourceId } } : {}),
+    };
   }
   const extension = createScopedFileCheckpointing(
     async (context) => {
@@ -524,6 +657,25 @@ export function createDefaultFileCheckpointConfiguration(options: {
             digest(tool.input) !== source.inputDigest
           )
             fail();
+        },
+        async verifyInheritedCaptureSource(context, point, source, snapshot) {
+          const current = await scope(context);
+          const run = await current.runtime.getRun(source.runId);
+          const command = run && (await current.runtime.getCommand(run.originCommandId));
+          if (
+            !run ||
+            !command ||
+            current.workspace.id !== point.boundary.workspaceId ||
+            run.originStoreId !== point.boundary.storeId ||
+            run.sessionId !== point.boundary.sessionId ||
+            run.contextSelectionId !== point.boundary.contextSelectionId ||
+            snapshot.originCommandId !== command.id ||
+            snapshot.rootWorkCommandId !== run.rootWorkCommandId
+          )
+            fail();
+          const users = await consumedUsers(current, snapshot, command.subjectId);
+          const cause = await reportCause(current, run, command, users);
+          if (cause.run.id !== point.boundary.runId) fail();
         },
       });
     },

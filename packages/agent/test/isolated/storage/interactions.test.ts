@@ -134,6 +134,41 @@ async function fixture() {
       requirements: [],
       freshness: { checked: true, source },
     });
+  async function startChild() {
+    await plan('carrier');
+    await dispatch('carrier');
+    const child = await store.ensureOperation({
+      ...write,
+      sessionId: 's',
+      extensionId: 'fixture',
+      originCommandId: 'work',
+      parentExecutionId: 'carrier',
+      operationKey: 'child',
+      cancellation: 'detached',
+      request: { kind: 'agent', configurationId: 'child', input: {} },
+      childConfiguration: { id: 'child', version: '1', snapshot: configuration },
+    });
+    await store.markDispatching({
+      ...write,
+      executionId: child.executionId!,
+      authorization: {
+        allowed: true,
+        revision: 'policy-1',
+        definitionVersion: '1',
+        inputDigest: await semanticDigest({}),
+      },
+      requirements: [],
+      freshness: { checked: true, source },
+    });
+    const active = await store.activateChildRun({
+      ...write,
+      executionId: child.executionId!,
+      configuration,
+      requirementEvaluations: [],
+      freshness: { checked: true, source },
+    });
+    return { child, active };
+  }
   const db = new Database(join(dataRoot, 'test', 'core.db'));
   return {
     profile,
@@ -152,6 +187,7 @@ async function fixture() {
     answer,
     accept,
     dispatch,
+    startChild,
     cleanup: async () => {
       db.close();
       await store.close();
@@ -872,38 +908,7 @@ test('question schema rejects invalid answers and never becomes approval; plan m
 test('child authoritative request projects only to root; detached parent completion does not revoke an exact child answer', async () => {
   const f = await fixture();
   try {
-    await f.plan('carrier');
-    await f.dispatch('carrier');
-    const child = await f.store.ensureOperation({
-      ...f.write,
-      sessionId: 's',
-      extensionId: 'fixture',
-      originCommandId: 'work',
-      parentExecutionId: 'carrier',
-      operationKey: 'child',
-      cancellation: 'detached',
-      request: { kind: 'agent', configurationId: 'child', input: {} },
-      childConfiguration: { id: 'child', version: '1', snapshot: f.configuration },
-    });
-    await f.store.markDispatching({
-      ...f.write,
-      executionId: child.executionId!,
-      authorization: {
-        allowed: true,
-        revision: 'policy-1',
-        definitionVersion: '1',
-        inputDigest: await semanticDigest({}),
-      },
-      requirements: [],
-      freshness: { checked: true, source: f.source },
-    });
-    const active = await f.store.activateChildRun({
-      ...f.write,
-      executionId: child.executionId!,
-      configuration: f.configuration,
-      requirementEvaluations: [],
-      freshness: { checked: true, source: f.source },
-    });
+    const { child, active } = await f.startChild();
     await f.plan('child-tool', child.childSessionId!, active.run.id, active.command.id);
     const card = await f.store.requestInteraction(f.request('child-card', 'child-tool'));
     expect(card.sessionId).toBe(child.childSessionId!);
@@ -950,6 +955,78 @@ test('child authoritative request projects only to root; detached parent complet
     await f.dispatch('child-tool', 'child-card', '2');
     expect((await f.store.getExecution('child-tool'))?.status).toBe('dispatching');
     expect((await f.store.getRun(f.run.id))?.status).toBe('completed');
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('a child tool fenced before dispatch closes only its own pending approval in the parent projection', async () => {
+  const f = await fixture();
+  try {
+    const { child, active } = await f.startChild();
+    await f.plan('child-tool', child.childSessionId!, active.run.id, active.command.id);
+    await f.store.requestInteraction(f.request('child-card', 'child-tool'));
+    await f.plan('root-tool');
+    await f.store.requestInteraction(f.request('root-card', 'root-tool'));
+    const rootPending = () =>
+      f.store.listInteractions({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        state: 'pending',
+      });
+    const before = await rootPending();
+    expect(before.interactions.map(({ id }) => id)).toEqual(['child-card', 'root-card']);
+    const failure = {
+      ...f.write,
+      executionId: 'child-tool',
+      status: 'failed',
+      result: {
+        outcome: 'failed',
+        content: 'permission_control_changed',
+        details: {
+          code: 'permission_control_changed',
+          adapterAttempted: false,
+          dispatchCommitted: false,
+        },
+      },
+    } as const;
+    await f.store.finishExecution(failure);
+    expect((await rootPending()).interactions.map(({ id }) => id)).toEqual(['root-card']);
+    expect(
+      await f.store.getInteraction({
+        expectedStoreId: f.expectedStoreId,
+        sessionId: 's',
+        interactionId: 'child-card',
+      }),
+    ).toMatchObject({
+      executionId: 'child-tool',
+      state: 'cancelled',
+      revision: '2',
+      acceptedDecisionRevision: null,
+      answer: null,
+    });
+    expect((await f.store.getRun(active.run.id))?.status).toBe('running');
+    expect((await f.store.getRun(f.run.id))?.status).toBe('waiting_interaction');
+    await rejected(
+      f.store.answerInteraction(f.answer('child-card')),
+      'interaction_revision_conflict',
+    );
+    expect(await f.store.getCommand('answer-child-card')).toBeNull();
+    expect(f.db.query('SELECT dispatched FROM execution WHERE id=?').get('child-tool')).toEqual({
+      dispatched: 0,
+    });
+
+    // Retrying finalization leaves the original cancellation and projection events unchanged.
+    await f.store.finishExecution(failure);
+    const { events } = await f.store.getChanges({ after: before.snapshotCursor, limit: 100 });
+    expect(
+      events
+        .filter(({ type }) => type === 'interaction.cancelled')
+        .map(({ sessionId, objectId }) => [sessionId, objectId]),
+    ).toEqual([
+      [child.childSessionId!, 'child-card'],
+      ['s', 'child-card'],
+    ]);
   } finally {
     await f.cleanup();
   }

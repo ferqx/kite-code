@@ -227,6 +227,17 @@ function readServiceRecoverySnapshot(snapshot: Json | undefined) {
         snapshot.modelHiddenToolIds === undefined ||
         (Array.isArray(snapshot.modelHiddenToolIds) &&
           !snapshot.modelHiddenToolIds.includes('browser.execute')),
+      agentWaitHidden:
+        Array.isArray(snapshot.modelHiddenToolIds) &&
+        snapshot.modelHiddenToolIds.includes('task.events'),
+      agentCompletionWake:
+        snapshot.agentCompletionWake === 'after_parent_turn' ||
+        snapshot.agentCompletionWake === 'per_result'
+          ? snapshot.agentCompletionWake
+          : undefined,
+      agentCompletionBatchStatus:
+        snapshot.agentCompletionWake === 'after_parent_turn' &&
+        snapshot.agentCompletionBatchStatus === true,
       browserObservePagesSelected:
         !!capabilities &&
         typeof capabilities === 'object' &&
@@ -1465,8 +1476,19 @@ export function createDefaultProcessConfiguration(options: {
           ...(selection?.inheritedModelHiddenToolIds ?? []).filter((id) => toolIds.includes(id)),
           ...(unifiedBrowser && !browserCodeVisible ? ['browser.execute'] : []),
           ...(unifiedBrowser ? browserInternalTools : []),
+          ...((!recovery || recovery.agentWaitHidden) && toolIds.includes('task.events')
+            ? ['task.events']
+            : []),
         ]),
       ];
+      const agentCompletionWake = recovery
+        ? recovery.agentCompletionWake
+        : toolIds.includes('task.spawn') || toolIds.includes('task.follow_up')
+          ? 'after_parent_turn'
+          : undefined;
+      const agentCompletionBatchStatus =
+        agentCompletionWake === 'after_parent_turn' &&
+        (!recovery || recovery.agentCompletionBatchStatus);
       if (unifiedBrowser) {
         for (const id of browserInternalTools) {
           if (effective.tools?.some((tool) => tool.id === id && tool.enabled === false))
@@ -2194,6 +2216,8 @@ export function createDefaultProcessConfiguration(options: {
               ? { projectSkillBindings: assembly.projectSkillBindings }
               : {}),
             ...(modelHiddenToolIds.length ? { modelHiddenToolIds } : {}),
+            ...(agentCompletionWake ? { agentCompletionWake } : {}),
+            ...(agentCompletionBatchStatus ? { agentCompletionBatchStatus: true } : {}),
             mcp: { ...selectedMcp.snapshot, sources: selectedSources.snapshot },
             shell: shell.snapshot,
             web: assembly.toolIds.includes('web_fetch') ? runWeb.snapshotFor(batchFetch) : null,

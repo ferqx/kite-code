@@ -9,12 +9,22 @@ import {
   type SourceRequest,
   skillKnowledgeModelContent,
 } from '../context';
-import type { StandaloneScope, ToolScope, UnifiedExecution } from '../execution';
+import {
+  PendingUserCancellation,
+  type StandaloneScope,
+  type ToolScope,
+  type UnifiedExecution,
+} from '../execution';
 import { readExecutionToolOwner } from '../execution/definition-owner';
 import { browserContinuationSource } from '../execution/host-control';
 import { canonicalJson, semanticDigest } from '../json';
 import { imageArchiveSummaryText } from '../model-body/image-delivery';
 import { InputSchemaCompiler } from '../schema-cache';
+import {
+  type AgentCommandReceipt,
+  type AgentMailboxEvent,
+  agentControlCommandId,
+} from '../storage/agent-collaboration';
 import type { Store } from '../storage/port';
 import {
   AgentError,
@@ -48,7 +58,12 @@ import type {
 } from './index';
 import type { OutputOperations } from './output';
 import { childPreparationFailure } from './task/preparation-failure';
-import { isRootAgentObservationTaskTool } from './task/roles';
+import {
+  isAgentCreationTaskTool,
+  isAgentFollowUpTaskTool,
+  isRootAgentObservationTaskTool,
+} from './task/roles';
+import { AgentStartCancelledAfterAdmission } from './task/start-cancellation';
 
 const semanticDigestBytes = async (bytes: Uint8Array) =>
   createHash('sha256').update(bytes).digest('hex');
@@ -1423,6 +1438,7 @@ export class ExtensionHost {
       workspaceId: scope.workspaceId,
       signal: scope.signal,
       checkFreshness: scope.checkFreshness,
+      checkAcceptedChildFreshness: scope.checkAcceptedChildFreshness,
       onRequirementsRegistered: scope.onRequirementsRegistered,
       checkpoint: scope.checkpoint,
       requirements: 'run' in scope ? scope.run.requirements : scope.requirements,
@@ -1574,6 +1590,7 @@ export class ExtensionHost {
     source: Json,
   ): ActionContext {
     const { artifacts: artifactReader, ...projection } = read;
+    const binding = { extensionId: extension.id, id: definition.id, version: definition.version };
     // Tool callback lifetimes are owned by UnifiedExecution; this observer is only exposed
     // through Host-owned prepare/execute/query callbacks with an explicit close boundary.
     if (!('prepare' in definition)) {
@@ -1696,6 +1713,93 @@ export class ExtensionHost {
         contextSelectionId: session.contextSelectionId,
         run: run ? { ...publicRun(run)!, deadlineAt: run.deadlineAt } : null,
       };
+    };
+    const waitForAgent = async (
+      ref: OperationRef,
+      ready: (agent: Awaited<ReturnType<typeof readAgent>>) => boolean,
+    ) => {
+      let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+      let supervisionEnded = false;
+      for (;;) {
+        scope.signal.throwIfAborted();
+        const agent = await readAgent(ref);
+        if (ready(agent) || terminal.has(agent.execution.status)) return agent;
+        if (supervisionEnded) throw new AgentError('operation_unverifiable');
+        if (!this.options.waitForChange) throw new AgentError('wait_unavailable');
+        const task = this.operations.get(ref.commandId);
+        const controller = new AbortController();
+        try {
+          const signal = AbortSignal.any([scope.signal, controller.signal]);
+          const waiting = this.options.waitForChange(cursor, signal, 30000);
+          const events = task
+            ? await Promise.race([
+                waiting,
+                task.then(
+                  () => [],
+                  () => [],
+                ),
+              ])
+            : await waiting;
+          cursor =
+            events.at(-1)?.cursor ?? (await this.options.store.getMetadata()).lastChangeCursor;
+          supervisionEnded = !!task && !this.operations.has(ref.commandId);
+        } finally {
+          controller.abort();
+        }
+      }
+    };
+    const confirmAgentStart = async (ref: OperationRef) => {
+      try {
+        const { execution, run } = await waitForAgent(ref, (agent) => agent.run !== null);
+        if (run) return ref;
+        if (execution.status === 'outcome_unknown') throw new AgentError('operation_needs_review');
+        if (execution.status === 'cancelled') throw new AgentError('command_cancelled');
+        const result = execution.result as { details?: { code?: string } } | null;
+        if (['permission_denied', 'approval_denied'].includes(result?.details?.code ?? ''))
+          throw new AgentError('permission_denied');
+        throw new AgentError('agent_start_failed');
+      } catch (error) {
+        if (
+          isAgentCreationTaskTool(binding) &&
+          error instanceof AgentError &&
+          ['cancel_requested', 'command_cancelled'].includes(error.code)
+        ) {
+          // A local Abort can precede the Stop write, whose completion alone is not proof.
+          const cancellation = scope.signal.reason;
+          if (cancellation instanceof PendingUserCancellation) await cancellation.persisted;
+          const stopped = await this.options.store
+            .confirmCancelledAgentStart({
+              expectedStoreId: scope.command.originStoreId,
+              ref,
+              subjectId: scope.command.subjectId,
+              toolExecutionId: executionId,
+            })
+            .catch(() => false);
+          if (stopped) throw new AgentStartCancelledAfterAdmission();
+        }
+        throw error;
+      }
+    };
+    const recoverAgentAdmission = async <T>(
+      error: unknown,
+      readOriginal: () => Promise<T | null>,
+    ) => {
+      if (
+        scope.signal.aborted ||
+        (error instanceof AgentError &&
+          [
+            'cancel_requested',
+            'command_cancelled',
+            'input_cancelled',
+            'configuration_cleanup_unconfirmed',
+          ].includes(error.code))
+      )
+        throw error;
+      // A concurrent request may have accepted the same identity during preparation.
+      const original = await readOriginal();
+      if (original) return original;
+      scope.signal.throwIfAborted();
+      throw childPreparationFailure(error);
     };
     const waitAny = async (
       refs: readonly OperationRef[],
@@ -1982,6 +2086,10 @@ export class ExtensionHost {
           )
             throw new AgentError('invalid_operation_continuation');
           const admission = (options as { admission?: unknown }).admission;
+          const confirmStart =
+            isAgentCreationTaskTool(binding) && options.request.kind === 'agent'
+              ? confirmAgentStart
+              : (ref: OperationRef) => ref;
           if (
             options.resultDelivery !== undefined &&
             (options.resultDelivery !== 'caller' ||
@@ -2024,7 +2132,7 @@ export class ExtensionHost {
             return prior;
           };
           const prior = await readAgentOperation();
-          if (prior) return prior;
+          if (prior) return confirmStart(prior);
           if (options.request.kind === 'agent') {
             const session = await this.options.store.getSession(scope.command.sessionId);
             if (!session) throw new AgentError('child_parent_binding_unavailable');
@@ -2043,22 +2151,7 @@ export class ExtensionHost {
                 source,
               );
             } catch (error) {
-              if (
-                scope.signal.aborted ||
-                (error instanceof AgentError &&
-                  [
-                    'cancel_requested',
-                    'command_cancelled',
-                    'input_cancelled',
-                    'configuration_cleanup_unconfirmed',
-                  ].includes(error.code))
-              )
-                throw error;
-              // A concurrent ensure of this same identity may have been accepted.
-              const original = await readAgentOperation();
-              if (original) return original;
-              scope.signal.throwIfAborted();
-              throw childPreparationFailure(error);
+              return confirmStart(await recoverAgentAdmission(error, readAgentOperation));
             }
           }
           try {
@@ -2179,7 +2272,7 @@ export class ExtensionHost {
                 })
                 .catch(() => {});
             } else await agent?.disposeUnused();
-            return ref;
+            return confirmStart(ref);
           } catch (error) {
             await agent?.disposeUnused();
             throw error;
@@ -2444,6 +2537,7 @@ export class ExtensionHost {
             return;
           }
           let ref: OperationRef | 'parent' = 'parent';
+          let recipientSeq: string | undefined;
           if (target !== 'parent') {
             const page = await this.options.store.listStableAgents({
               expectedStoreId: scope.command.originStoreId,
@@ -2452,8 +2546,10 @@ export class ExtensionHost {
               subjectId: scope.command.subjectId,
               agentIds: [target],
             });
-            if (!page.items[0]) throw new AgentError('agent_unavailable');
-            ref = page.items[0].ref;
+            const recipient = page.items[0];
+            if (!recipient) throw new AgentError('agent_unavailable');
+            ref = recipient.ref;
+            recipientSeq = recipient.seq;
           }
           const selected = await this.options.store.readAgentMessageTarget({
             expectedStoreId: scope.command.originStoreId,
@@ -2461,6 +2557,7 @@ export class ExtensionHost {
             extensionId: extension.id,
             subjectId: scope.command.subjectId,
             target: ref,
+            ...(recipientSeq && extension.id === 'builtin.task' ? { recipientDisplay: true } : {}),
           });
           const body = await this.options.artifacts.publish({
             expectedStoreId: scope.command.originStoreId,
@@ -2502,6 +2599,9 @@ export class ExtensionHost {
                 throw error;
               return original;
             });
+          return recipientSeq && selected.recipient
+            ? { ...selected.recipient, seq: recipientSeq }
+            : undefined;
         },
         listAgentMessages: async (options = {}) => {
           if (Object.keys(options).some((key) => !['afterSeq', 'upperSeq', 'limit'].includes(key)))
@@ -2641,6 +2741,13 @@ export class ExtensionHost {
             callerRootWorkSeq: scope.command.rootWorkSeq,
             ...options,
           });
+          // The builtin directory consumes persisted status and work identities.
+          if (
+            extension.id === 'builtin.task' &&
+            definition.id === 'task.list' &&
+            definition.version === '1'
+          )
+            return page;
           for (const item of page.items) {
             if (!item.lastResultSource) continue;
             const result = JSON.parse(item.lastResultSource.content) as {
@@ -2688,12 +2795,20 @@ export class ExtensionHost {
         applyAgentCommand: async (input) => {
           this.options.assertAcceptingWork?.();
           scope.signal.throwIfAborted();
-          const commandId = `agent-control-${await semanticDigest({
-            storeId: scope.command.originStoreId,
-            sessionId: scope.command.sessionId,
+          const immediate = input.kind === 'follow_up' && isAgentFollowUpTaskTool(binding);
+          const confirmReceipt = async (
+            receipt: AgentCommandReceipt,
+          ): Promise<AgentCommandReceipt> => {
+            if (!immediate || receipt.mode !== 'new_turn') return receipt;
+            await confirmAgentStart(receipt.ref);
+            return { ...receipt, state: 'running' };
+          };
+          const commandId = await agentControlCommandId(
+            scope.command.originStoreId,
+            scope.command.sessionId,
             executionId,
-            extensionId: extension.id,
-          })}`;
+            extension.id,
+          );
           // Recovery reads the original immutable receipt before resolving any current target.
           const readAgentCommand = async () => {
             const prior = await this.options.store.getCommand(commandId);
@@ -2712,8 +2827,7 @@ export class ExtensionHost {
             return prior;
           };
           const prior = await readAgentCommand();
-          if (prior)
-            return prior.receipt as unknown as import('../storage/agent-collaboration').AgentCommandReceipt;
+          if (prior) return confirmReceipt(prior.receipt as unknown as AgentCommandReceipt);
           const page = await this.options.store.listStableAgents({
             expectedStoreId: scope.command.originStoreId,
             sessionId: scope.command.sessionId,
@@ -2725,139 +2839,131 @@ export class ExtensionHost {
           if (!observed) throw new AgentError('agent_unavailable');
           const sourceOperation = await this.options.store.getExecution(observed.ref.executionId!);
           if (!sourceOperation?.childConfiguration) throw new AgentError('operation_unverifiable');
-          // Only the immutable configuration identity is taken from this preliminary read.
-          // The Store selects and pins the actual target after asynchronous resolution finishes.
+          const observedWork = immediate
+            ? { ref: observed.ref, runId: observed.runId, active: observed.state !== 'idle' }
+            : undefined;
           let agent:
             | Awaited<ReturnType<NonNullable<ExtensionHostOptions['resolveAgent']>>>
             | undefined;
-          if (
+          let prepareTurn =
             input.kind === 'follow_up' &&
-            (observed.runId !== null || observed.state === 'idle')
-          ) {
-            try {
-              agent = await this.options.resolveAgent?.(
-                observed.configurationId,
-                scope,
-                executionId,
-                source,
-                observed.runId
-                  ? { executionId: observed.ref.executionId!, afterRunId: observed.runId }
-                  : undefined,
-                sourceOperation.id,
-              );
-            } catch (error) {
-              if (
-                scope.signal.aborted ||
-                (error instanceof AgentError &&
-                  [
-                    'cancel_requested',
-                    'command_cancelled',
-                    'input_cancelled',
-                    'configuration_cleanup_unconfirmed',
-                  ].includes(error.code))
-              )
-                throw error;
-              const original = await readAgentCommand();
-              if (original)
-                return original.receipt as unknown as import('../storage/agent-collaboration').AgentCommandReceipt;
-              scope.signal.throwIfAborted();
-              throw childPreparationFailure(error);
-            }
-          }
+            (observed.state === 'idle' || (!immediate && observed.runId !== null));
           try {
-            const configuration = agent?.configuration ?? sourceOperation.childConfiguration;
-            let afterTurnAuthorization:
-              | import('../storage/types').AfterTurnAuthorization
-              | undefined;
-            if (input.kind === 'follow_up' && agent && this.options.authorizeAfterTurn) {
-              try {
-                afterTurnAuthorization = await this.options.authorizeAfterTurn(
-                  scope,
-                  executionId,
-                  agent.configuration,
-                );
-              } catch (error) {
-                if (
-                  !(error instanceof AgentError) ||
-                  !['after_turn_not_authorized', 'after_turn_scope_unsupported'].includes(
-                    error.code,
+            for (;;) {
+              if (prepareTurn) {
+                try {
+                  agent = await this.options.resolveAgent?.(
+                    observed.configurationId,
+                    scope,
+                    executionId,
+                    source,
+                    observed.runId
+                      ? { executionId: observed.ref.executionId!, afterRunId: observed.runId }
+                      : undefined,
+                    sourceOperation.id,
+                  );
+                } catch (error) {
+                  const original = await recoverAgentAdmission(error, readAgentCommand);
+                  return confirmReceipt(original.receipt as unknown as AgentCommandReceipt);
+                }
+              }
+              let afterTurnAuthorization:
+                | import('../storage/types').AfterTurnAuthorization
+                | undefined;
+              if (agent && this.options.authorizeAfterTurn) {
+                try {
+                  afterTurnAuthorization = await this.options.authorizeAfterTurn(
+                    scope,
+                    executionId,
+                    agent.configuration,
+                  );
+                } catch (error) {
+                  if (
+                    !(error instanceof AgentError) ||
+                    !['after_turn_not_authorized', 'after_turn_scope_unsupported'].includes(
+                      error.code,
+                    )
                   )
-                )
-                  throw error;
+                    throw error;
+                }
               }
-            }
-            const command = await this.options.store
-              .applyAgentCommand({
-                expectedStoreId: scope.command.originStoreId,
-                owner: scope.owner,
-                sessionId: scope.command.sessionId,
-                extensionId: extension.id,
-                originCommandId: scope.command.id,
-                parentExecutionId: executionId,
-                commandId,
-                operationKey: commandId,
-                agentId: input.agentId,
-                kind: input.kind,
-                ...(input.expectedWork ? { expectedWork: input.expectedWork } : {}),
-                newTurnPrepared: agent !== undefined,
-                ...(input.content === undefined ? {} : { content: input.content }),
-                request: {
-                  kind: 'agent',
-                  configurationId: observed.configurationId,
-                  input: { content: input.content ?? '' },
-                },
-                childConfiguration: configuration,
-                cancellation: 'attached',
-                collaborationCompletion: true,
-                ...(afterTurnAuthorization ? { afterTurnAuthorization } : {}),
-              })
-              .catch(async (error: unknown) => {
-                const original = await this.options.store.getCommand(commandId).catch(() => null);
-                const request = original?.request as Record<string, Json> | undefined;
-                if (
-                  !original ||
-                  !request ||
-                  request.action !== input.kind ||
-                  request.agentId !== input.agentId ||
-                  request.sourceExecutionId !== executionId ||
-                  request.content !== (input.content ?? null)
-                )
-                  throw error;
-                const receipt =
-                  original.receipt as unknown as import('../storage/agent-collaboration').AgentCommandReceipt;
-                return { receipt, start: receipt.mode === 'new_turn' };
-              });
-            if (command.start) {
-              if (!agent) throw new AgentError('child_configuration_unavailable');
-              const ref = command.receipt.ref;
-              const planned = await this.options.store.getExecution(ref.executionId!);
-              if (planned?.status === 'planned' && !this.operations.has(ref.commandId)) {
-                const release = scope.bindings?.retain();
-                const task = this.performOperation(
-                  ref,
-                  scope,
-                  executionId,
-                  source,
-                  agent.definition,
-                  'job',
-                ).finally(async () => {
-                  await release?.();
-                  await agent.disposeUnused();
+              let command: Awaited<ReturnType<Store['applyAgentCommand']>>;
+              try {
+                command = await this.options.store.applyAgentCommand({
+                  expectedStoreId: scope.command.originStoreId,
+                  owner: scope.owner,
+                  sessionId: scope.command.sessionId,
+                  extensionId: extension.id,
+                  originCommandId: scope.command.id,
+                  parentExecutionId: executionId,
+                  commandId,
+                  operationKey: commandId,
+                  agentId: input.agentId,
+                  kind: input.kind,
+                  ...(input.expectedWork ? { expectedWork: input.expectedWork } : {}),
+                  ...(observedWork ? { observedWork } : {}),
+                  newTurnPrepared: agent !== undefined,
+                  ...(input.content === undefined ? {} : { content: input.content }),
+                  request: {
+                    kind: 'agent',
+                    configurationId: observed.configurationId,
+                    input: { content: input.content ?? '' },
+                  },
+                  childConfiguration: agent?.configuration ?? sourceOperation.childConfiguration,
+                  cancellation: 'attached',
+                  collaborationCompletion: true,
+                  ...(afterTurnAuthorization ? { afterTurnAuthorization } : {}),
                 });
-                this.operations.set(ref.commandId, task);
-                this.operationSessions.set(ref.commandId, scope.owner.sessionId);
-                void task
-                  .finally(() => {
-                    this.operations.delete(ref.commandId);
-                    this.operationSessions.delete(ref.commandId);
-                    this.options.onActivity?.(scope.owner.sessionId);
-                  })
-                  .catch(() => {});
-                return command.receipt;
+              } catch (error) {
+                const original = await readAgentCommand();
+                if (original) {
+                  const receipt = original.receipt as unknown as AgentCommandReceipt;
+                  command = { receipt, start: receipt.mode === 'new_turn' };
+                } else if (immediate && !prepareTurn && error instanceof AgentError) {
+                  if (error.code === 'agent_target_settling') {
+                    const predecessor = await waitForAgent(observed.ref, () => false);
+                    if (predecessor.execution.status === 'outcome_unknown')
+                      throw new AgentError('operation_needs_review');
+                    if (predecessor.execution.status !== 'succeeded')
+                      throw new AgentError('input_target_stopped');
+                  } else if (error.code !== 'agent_target_needs_preparation') throw error;
+                  prepareTurn = true;
+                  continue;
+                } else throw error;
               }
+              if (command.start) {
+                const ref = command.receipt.ref;
+                const planned = await this.options.store.getExecution(ref.executionId!);
+                if (planned?.status === 'planned' && !this.operations.has(ref.commandId)) {
+                  if (!agent) throw new AgentError('child_configuration_unavailable');
+                  const child = agent;
+                  const release = scope.bindings?.retain();
+                  const task = this.performOperation(
+                    ref,
+                    scope,
+                    executionId,
+                    source,
+                    child.definition,
+                    'job',
+                  ).finally(async () => {
+                    await release?.();
+                    await child.disposeUnused();
+                  });
+                  agent = undefined;
+                  this.operations.set(ref.commandId, task);
+                  this.operationSessions.set(ref.commandId, scope.owner.sessionId);
+                  void task
+                    .finally(() => {
+                      this.operations.delete(ref.commandId);
+                      this.operationSessions.delete(ref.commandId);
+                      this.options.onActivity?.(scope.owner.sessionId);
+                    })
+                    .catch(() => {});
+                }
+              }
+              await agent?.disposeUnused();
+              return confirmReceipt(command.receipt);
             }
-            await agent?.disposeUnused();
-            return command.receipt;
           } catch (error) {
             await agent?.disposeUnused();
             throw error;
@@ -2884,11 +2990,33 @@ export class ExtensionHost {
             throw new AgentError('invalid_wait_timeout');
           const current = await this.options.store.getExecution(executionId);
           const run = current?.runId ? await this.options.store.getRun(current.runId) : null;
+          const waitForAll = options.waitForAll === true;
+          if (
+            waitForAll &&
+            (!builtinWait ||
+              !run ||
+              options.workRefs?.length === 0 ||
+              options.afterSeq !== undefined)
+          )
+            throw new AgentError('invalid_request');
+          const targets =
+            options.workRefs ??
+            (waitForAll
+              ? await this.options.store.listRunAgentWaitRefs({
+                  expectedStoreId: scope.command.originStoreId,
+                  sessionId: scope.command.sessionId,
+                  subjectId: scope.command.subjectId,
+                  executionId,
+                })
+              : undefined);
+          let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
+          if (waitForAll && targets?.length === 0)
+            return { reason: 'completed', events: [], dispatches: [], nextSeq: cursor };
           const observation =
             builtinWait && options.afterSeq === undefined && run
               ? {
                   contextSelectionId: run.contextSelectionId,
-                  targets: options.workRefs?.map((ref) => {
+                  targets: targets?.map((ref) => {
                     if (!ref.executionId || !ref.childSessionId)
                       throw new AgentError('invalid_agent_work_reference');
                     return { executionId: ref.executionId, childSessionId: ref.childSessionId };
@@ -2902,10 +3030,9 @@ export class ExtensionHost {
               ? Number.MAX_SAFE_INTEGER
               : Date.now() + duration;
           const deadline = Math.min(observationEnd, run?.deadlineAt ?? Number.MAX_SAFE_INTEGER);
-          let cursor = (await this.options.store.getMetadata()).lastChangeCursor;
           const callerSession = await this.options.store.getSession(scope.command.sessionId);
           const humanScope =
-            callerSession?.parentSessionId === null
+            !waitForAll && callerSession?.parentSessionId === null
               ? {
                   expectedStoreId: scope.command.originStoreId,
                   sessionId: scope.command.sessionId,
@@ -2917,7 +3044,9 @@ export class ExtensionHost {
             : null;
           let afterSeq = options.afterSeq;
           let historyGap = false;
-          let workEnded = false;
+          let ready: 'completed' | 'events' | undefined;
+          let dispatches: { ref: OperationRef; status: PublicExecution['status'] }[] | undefined;
+          const completions: AgentMailboxEvent[] = [];
           for (;;) {
             scope.signal.throwIfAborted();
             const page = await this.options.store.listAgentEvents({
@@ -2930,7 +3059,6 @@ export class ExtensionHost {
             });
             afterSeq = page.nextSeq;
             historyGap ||= page.historyGap === true;
-            const targets = options.workRefs;
             const events =
               targets && !observation
                 ? page.events.filter((event) =>
@@ -2941,22 +3069,40 @@ export class ExtensionHost {
                     ),
                   )
                 : page.events;
-            const finishObservation = (reason: 'events' | 'completed' | 'input' | 'timeout') => ({
+            const finishObservation = (
+              reason: 'events' | 'completed' | 'input' | 'timeout' | 'message',
+            ) => ({
               reason,
-              events,
+              events: waitForAll ? completions : events,
               nextSeq: page.nextSeq,
+              ...(dispatches ? { dispatches } : {}),
               ...(page.observation ? { observation: page.observation } : {}),
               ...(historyGap ? { historyGap: true as const } : {}),
             });
-            if (events.length) return finishObservation('events');
-            if (workEnded) return finishObservation('completed');
+            if (waitForAll) {
+              completions.push(...events.filter((event) => event.kind === 'completed'));
+              if (ready) {
+                if (page.events.length) continue;
+                return finishObservation(ready);
+              }
+            } else {
+              if (events.length) return finishObservation('events');
+              if (ready) return finishObservation(ready);
+            }
             if (targets) {
-              const selected = await Promise.all(targets.map((ref) => readAgent(ref)));
-              workEnded = selected.every((target) =>
-                ['succeeded', 'failed', 'cancelled', 'outcome_unknown'].includes(
-                  target.execution.status,
-                ),
+              const selected = await Promise.all(
+                targets.map(async (ref) => ({
+                  ref,
+                  status: (await readAgent(ref)).execution.status,
+                })),
               );
+              if (waitForAll) dispatches = selected;
+              if (
+                waitForAll &&
+                selected.some(({ status }) => status !== 'succeeded' && terminal.has(status))
+              )
+                ready = 'events';
+              else if (selected.every(({ status }) => terminal.has(status))) ready = 'completed';
             } else if (duration !== 0) {
               let directoryAfter: string | undefined;
               let directoryUpper: string | undefined;
@@ -2975,10 +3121,10 @@ export class ExtensionHost {
                 active = directory.items.some((item) => item.state !== 'idle');
                 directoryAfter = directory.nextAfterSeq ?? undefined;
               } while (!active && directoryAfter !== undefined);
-              workEnded = !active;
+              if (!active) ready = 'completed';
             }
-            if (workEnded) {
-              if (!observation) return finishObservation('completed');
+            if (ready) {
+              if (!observation) return finishObservation(ready);
               // A completion can commit between the event read and the status check.
               continue;
             }
@@ -3009,6 +3155,30 @@ export class ExtensionHost {
                     human.controlRevision !== initialHuman.controlRevision))
               )
                 return finishObservation('input');
+              if (waitForAll) {
+                // Use the receiver's pending-mail scope. Completion mail belongs to the
+                // original dispatch and must not wake the model on a partial success.
+                let mailAfter: string | undefined;
+                let mailUpper: string | undefined;
+                do {
+                  scope.signal.throwIfAborted();
+                  const mail = await this.options.store.listAgentMessages({
+                    expectedStoreId: scope.command.originStoreId,
+                    sessionId: scope.command.sessionId,
+                    subjectId: scope.command.subjectId,
+                    runId: run.id,
+                    pendingOnly: true,
+                    ...(mailAfter === undefined ? {} : { afterSeq: mailAfter }),
+                    ...(mailUpper === undefined ? {} : { upperSeq: mailUpper }),
+                  });
+                  if (
+                    mail.items.some((item) => item.kind === 'message' && item.state === 'accepted')
+                  )
+                    return finishObservation('message');
+                  mailAfter = mail.nextAfterSeq ?? undefined;
+                  mailUpper = mail.upperSeq;
+                } while (mailAfter !== undefined);
+              }
             }
             if (Date.now() >= deadline) return finishObservation('timeout');
             if (page.events.length) continue;
@@ -3020,7 +3190,8 @@ export class ExtensionHost {
             if (updates.length) cursor = updates.at(-1)!.cursor;
             for (const event of updates) {
               if (event.sessionId !== scope.command.sessionId) continue;
-              if (event.type === 'human.input_registered') return finishObservation('input');
+              if (!waitForAll && event.type === 'human.input_registered')
+                return finishObservation('input');
               if (event.type !== 'command.accepted') continue;
               const command = await this.options.store.getCommand(event.objectId);
               const body = command?.request as Record<string, Json> | undefined;
@@ -3158,6 +3329,12 @@ export class ExtensionHost {
         // A child operation does not inherit the original Action's prepare collector.
         captureDispatchReadSet: undefined,
         command,
+        // The admitted operation retains its source checks, even if the parent accepts guidance.
+        ...(command.kind === 'operation.agent' &&
+        command.status === 'applied' &&
+        parent.checkAcceptedChildFreshness
+          ? { checkFreshness: parent.checkAcceptedChildFreshness }
+          : {}),
         parentExecutionId,
         cancelWithParent: attached,
         signal: controller.signal,

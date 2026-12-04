@@ -16,6 +16,34 @@ export const nativeAgentWaitErrors = [
   'operation_cancelled',
   'receipt_unverifiable',
 ] as const;
+
+export function nativeAgentDispatchIds(value: unknown): readonly string[] | undefined {
+  if (
+    Array.isArray(value) &&
+    value.length <= 200 &&
+    [...value].every(
+      (id) => typeof id === 'string' && id.length >= 1 && id.length <= 256 && !id.includes('\0'),
+    ) &&
+    new Set(value).size === value.length
+  )
+    return value;
+  return undefined;
+}
+
+/** Bounded, exact dispatch identities in an explicit managed wait request. */
+export function nativeAgentWaitDispatchIds(input: unknown): readonly string[] | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  if (!('dispatchIds' in input) || Object.keys(input).length !== 1) return undefined;
+  const ids = nativeAgentDispatchIds(input.dispatchIds);
+  return ids?.length ? ids : undefined;
+}
+
+export function nativeAgentWaitHasEmptyInput(input: unknown): boolean {
+  return (
+    !!input && typeof input === 'object' && !Array.isArray(input) && !Object.keys(input).length
+  );
+}
+
 /** Display-only failure facts from the exact registered Git worktree receipt. */
 export type NativeWorktreeFailure = {
   category:
@@ -59,6 +87,13 @@ export type NativeShellSessionReceipt = {
   end: NativeShellOutputPosition;
 };
 
+type NativeAgentControlTarget = {
+  childSessionId: string;
+  dispatchId: string;
+  target?: string;
+  name?: string;
+};
+
 export type NativeToolMessageFact = Pick<
   Execution,
   'definitionId' | 'definitionVersion' | 'status' | 'resultRevision'
@@ -79,9 +114,52 @@ export type NativeToolMessageFact = Pick<
   fileCreated?: true;
   /** Exact builtin Task queue acknowledgment; display only, never proof of receipt or execution. */
   agentMessageAccepted?: true;
+  /** From the original Tool receipt, or a scoped request target if no name was saved. */
+  agentMessageRecipient?: string;
+  agentMessageBody?: { text: string; truncated: boolean };
+  /** Complete original public Tool text, returned only for a single expanded receipt. */
+  agentMessageFullBody?: string;
   agentWait?:
-    | { reason: 'events' | 'completed' | 'input' | 'timeout'; events: number; historyGap?: true }
+    | {
+        reason: 'events' | 'completed' | 'input' | 'timeout' | 'message';
+        events: number;
+        historyGap?: true;
+      }
     | { reason: 'failed'; code: (typeof nativeAgentWaitErrors)[number] };
+  /** Original managed wait targets, from the exact request or a verified receipt. */
+  agentWaitDispatchIds?: readonly string[];
+  /** Original terminal observations in durable Store order. */
+  agentWaitCompletions?: readonly {
+    executionId: string;
+    status: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    seq: string;
+  }[];
+  /** Inline original delegated text when available from the exact builtin Tool receipt. */
+  agentAssignment?: string;
+  /** Exact original carrier from a verified successful builtin creation receipt. */
+  agentSpawnDispatchId?: string;
+  /** Lifecycle state at the time of the verified creation receipt. */
+  agentSpawnState?: 'queued' | 'running';
+  /** Original child title from the verified creation request. */
+  agentSpawnName?: string;
+  /** Original builtin creation request rejected by argument validation before dispatch. */
+  agentSpawnInputRejected?: { reason: 'nested_message'; name?: string };
+  /** Exact original receipt confirms that an accepted assignment was stopped before startup. */
+  agentSpawnCancelledBeforeStart?: { name?: string };
+  /** Saved collaboration action at acknowledgment time. The current work state is independent. */
+  agentControl?:
+    | ({
+        kind: 'follow_up';
+        mode: 'steer' | 'new_turn';
+        state: 'queued' | 'running' | 'waiting';
+      } & NativeAgentControlTarget)
+    | ({
+        kind: 'interrupt';
+        outcome: 'cancel_requested' | 'idle';
+        state: 'queued' | 'running' | 'waiting' | 'idle';
+      } & NativeAgentControlTarget);
+  /** Exact Task receipt left the original dispatch acceptance unresolved. */
+  agentDispatchAcceptanceUnknown?: true;
   /** Safe page accounting from the original saved builtin Web Fetch receipt. */
   webFetchBatch?: NonNullable<import('@kite-ai/ui/desktop').Message['webFetchBatch']>;
   /** Display only: verified request fields, a known directory default or the saved plan read location. */
@@ -220,7 +298,7 @@ export type NativeRunFact = Pick<
   | 'finishedAt'
   | 'reason'
 > &
-  Partial<Pick<Run, 'originCommandId'>>;
+  Partial<Pick<Run, 'originCommandId' | 'agentContinuationOf' | 'conversationTurnId'>>;
 
 /** Display facts only; no result body, request payload, or control capability. */
 export type NativeToolExecution = Pick<
@@ -308,6 +386,8 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
     id,
     originStoreId,
     originCommandId,
+    agentContinuationOf,
+    conversationTurnId,
     sessionId,
     status,
     isActive,
@@ -319,6 +399,8 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
     id,
     originStoreId,
     originCommandId,
+    ...(agentContinuationOf ? { agentContinuationOf } : {}),
+    ...(conversationTurnId ? { conversationTurnId } : {}),
     sessionId,
     status,
     isActive,
@@ -400,6 +482,7 @@ export type NativeToolMessageRequest =
       readId: string;
       messageIds: string[];
       commandOffsets?: Record<string, number>;
+      includeAgentMessageBody?: true;
       /** Current-scope observed live Tools; messageIds must be empty for this mode. */
       executionIds?: string[];
     }

@@ -174,15 +174,12 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     expect(ready()).toBe(true);
   };
   const operation = () => host.querySelector('article')?.textContent ?? '';
-  const staticOperation = () => {
-    expect(operation()).toContain('子agent开始工作');
-    expect(host.querySelector('.tool-agent-operation')?.textContent).toBe('子agent开始工作');
+  const expectOperation = (label: string) => {
+    expect(host.querySelector('.tool-agent-operation')?.textContent).toBe(label);
     expect(host.querySelector('.tool-agent-operation')?.getAttribute('role')).not.toBe('status');
     expect(operation()).toContain('Grant review');
     expect(host.querySelector('article')!.classList.contains('is-running')).toBe(false);
     expect(host.querySelector('article')!.querySelector('[data-status="running"]')).toBeNull();
-    for (const label of ['排队中', '已完成工作', '已停止工作', '结果未知', '状态待核对'])
-      expect(operation()).not.toContain(label);
   };
   try {
     await render();
@@ -198,7 +195,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     items = [item];
     await render();
     await until(() => environment.agentActivities.length === 1);
-    staticOperation();
+    expectOperation('排队中');
     expect(host.querySelector('article') === article).toBe(true);
     disclosure = host.querySelector('.tool-activity-summary') as HTMLElement;
     expect(disclosure.hasAttribute('aria-expanded')).toBe(false);
@@ -212,8 +209,8 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     item.execution.status = 'running';
     item.childRun = backgroundItem(1, true).childRun;
     await render();
-    await until(() => observation >= 3);
-    staticOperation();
+    await until(() => operation().includes('工作中'));
+    expectOperation('工作中');
     expect(selectionText.toString()).toBe('Grant review');
     expect(host.querySelector('.tool-activity-summary') === disclosure).toBe(true);
     expect(host.querySelectorAll('.child-agent-activity').length).toBe(1);
@@ -249,7 +246,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     release = undefined;
     await render();
     await until(() => !!release);
-    staticOperation();
+    expectOperation('工作中');
     expect(host.querySelector('article') === article).toBe(true);
     expect(host.querySelector('.tool-agent-name')!.textContent).toBe('Grant review');
     expect(disclosure.getAttribute('aria-label')).toBe('查看子 Agent 详情：Grant review');
@@ -262,12 +259,13 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     expect(readerCalls).toBe(readersBefore);
     await act(async () => release?.());
     await until(() => environment.agentActivities.length === 7);
-    staticOperation();
+    expectOperation('工作中');
     item.execution.status = 'succeeded';
     item.childRun!.status = 'completed';
     item.childRun!.isActive = false;
     await render();
-    staticOperation();
+    await until(() => operation().includes('已完成'));
+    expectOperation('已完成');
     expect(host.querySelector('article') === article).toBe(true);
     expect(disclosure.hasAttribute('aria-expanded')).toBe(false);
     expect(host.querySelector('.tool-activity-summary') === disclosure).toBe(true);
@@ -276,7 +274,8 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     expect(host.querySelector('article')!.textContent).not.toContain(saved.content);
     item.execution.status = 'outcome_unknown';
     await render();
-    staticOperation();
+    await until(() => operation().includes('结果未知'));
+    expectOperation('结果未知');
     expect(host.querySelector('article') === article).toBe(true);
     expect(host.querySelector('.tool-activity-summary') === disclosure).toBe(true);
     expect(readerCalls).toBe(readersBefore);
@@ -295,7 +294,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
         status,
       );
       await render();
-      staticOperation();
+      expectOperation('结果未知');
       expect(host.querySelector('article')).toBe(article);
       expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
       expect(readerCalls).toBe(readersBefore);
@@ -307,11 +306,11 @@ test('Native environment activity preserves a receipt-free detail row and exact 
     items = [...items, later];
     await render();
     await until(() => environment.agentActivities.length === 8);
-    staticOperation();
+    expectOperation('结果未知');
     expect(host.querySelector('article')).toBe(article);
     expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
     const guidanceRow = host.querySelectorAll('article')[1]!;
-    expect(guidanceRow.querySelector('.tool-agent-operation')?.textContent).toBe('继续子 Agent');
+    expect(guidanceRow.querySelector('.tool-agent-operation')?.textContent).toBe('工作中');
     expect(guidanceRow.classList.contains('is-running')).toBe(false);
     await act(async () => disclosure.click());
     await until(() => requests.some((request) => request.method === 'background.child.open'));
@@ -321,7 +320,7 @@ test('Native environment activity preserves a receipt-free detail row and exact 
       surface: 'environment',
     });
     await until(() => !!environment.child?.error);
-    staticOperation();
+    expectOperation('结果未知');
     expect(host.querySelector('article')).toBe(article);
     expect(host.querySelector('.tool-activity-summary')).toBe(disclosure);
     expect(readerCalls).toBe(readersBefore);

@@ -123,9 +123,17 @@ body {
   --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #765299;
-  --identity-gold: #795d12;
-  --identity-slate: #475c70;
   --identity-secondary: #236f78;
+  --child-agent-blue: #005c9f;
+  --child-agent-purple: #6535b4;
+  --child-agent-green: #006743;
+  --child-agent-amber: #895000;
+  --child-agent-pink: #a11970;
+  --child-agent-lime: #4a6200;
+  --child-agent-orange: #a33600;
+  --child-agent-cyan: #00666b;
+  --child-agent-indigo: #253ba6;
+  --child-agent-orchid: #87349c;
   --conversation-text-size: 14px;
   --markdown-code-background: color-mix(in srgb, var(--foreground) 5%, transparent);
   --markdown-inline-code-background: color-mix(in srgb, var(--foreground) 7%, transparent);
@@ -959,7 +967,7 @@ body {
     overflow-wrap: anywhere;
     min-width: 0;
   }
-  .message:is(.user, .agent-result, .agent-message) {
+  .message.user {
     position: relative;
     margin-left: auto;
     margin-bottom: 32px;
@@ -1067,7 +1075,7 @@ body {
     left: 0;
     height: 2px;
   }
-  .message:is(.user, .agent-result) .message-meta {
+  .message.user .message-meta {
     right: 0;
     left: auto;
     flex-direction: row-reverse;
@@ -1082,12 +1090,6 @@ body {
     font-size: 12px;
     color: var(--muted-foreground);
     margin-bottom: 8px;
-  }
-  .message:is(.agent-result, .agent-message) .message-label {
-    margin-top: 0;
-  }
-  .message:is(.agent-result, .agent-message) .user-message-body > [role="status"] {
-    margin: 8px 0 0;
   }
   .message-status {
     color: var(--muted-foreground);
@@ -1281,9 +1283,10 @@ body {
   }
   .composer-queue-row {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     min-width: 0;
-    height: 30px;
+    min-height: 30px;
     gap: 4px;
   }
   .composer-queue-row > .button {
@@ -2396,9 +2399,17 @@ body {
   --info-background: color-mix(in srgb, var(--info-foreground) 12%, var(--card));
   --info-border: color-mix(in srgb, var(--info-foreground) 75%, var(--card));
   --important-foreground: #bda4d8;
-  --identity-gold: #d9bc66;
-  --identity-slate: #a2b6cc;
   --identity-secondary: #84c8d0;
+  --child-agent-blue: #60bfff;
+  --child-agent-purple: #cfa7ff;
+  --child-agent-green: #41e69a;
+  --child-agent-amber: #ffc45a;
+  --child-agent-pink: #ff94db;
+  --child-agent-lime: #bbe75c;
+  --child-agent-orange: #ff9d62;
+  --child-agent-cyan: #64e8e6;
+  --child-agent-indigo: #9fb1ff;
+  --child-agent-orchid: #ed96ff;
   --scrollbar-thumb: color-mix(in srgb, var(--foreground) 10%, transparent);
   --scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 18%, transparent);
   --sidebar-accent: #303030;
@@ -4151,15 +4162,6 @@ body {
 .kite-client .conversation-trace-line[data-status="error"] [data-slot="trace-title"] {
   color: var(--destructive);
 }
-.kite-client [data-reasoning] > .conversation-trace-chevron {
-  opacity: 0;
-}
-.kite-client
-  .conversation-trace-trigger:is(:hover, :focus-visible, [aria-expanded="true"])
-  > [data-reasoning]
-  > .conversation-trace-chevron {
-  opacity: 1;
-}
 /* Center the icon closer to the glyphs with a font-relative margin. */
 .kite-client :where(.conversation-trace [data-trace-line])
   > :is([data-slot="trace-icon"], .tool-activity-chevron, .tool-approval-icon, .tool-diff-toggle),
@@ -4285,8 +4287,7 @@ body {
 .kite-client .agent-turn-process-messages > * + * {
   margin-top: var(--conversation-block-gap);
 }
-.kite-client .agent-turn-process-messages .message.assistant,
-.kite-client .agent-turn-process-messages .message.agent-message:not(:has(> .message-meta)) {
+.kite-client .agent-turn-process-messages .message.assistant {
   margin-block: 0;
 }
 .kite-client .agent-turn:has(> .agent-turn-final) .agent-turn-process-messages,
@@ -4353,6 +4354,78 @@ body {
 
   & .message.assistant {
     margin-block-start: 0;
+  }
+}
+.kite-client .conversation-trace-turn > .agent-turn-body:has(.message.assistant) {
+  & + .agent-turn-body:has(.message.user[data-input-kind="input.steer"]) {
+    margin-block-start: calc(var(--conversation-block-gap) * 2);
+  }
+
+  &
+    + .agent-turn-content
+    .conversation-trace-process:has(
+      > .agent-turn-body:first-child .message.user[data-input-kind="input.steer"]
+    ) {
+    padding-block-start: calc(var(--conversation-block-gap) * 2);
+  }
+}
+.kite-client .conversation-trace-turn + .conversation-trace-turn {
+  margin-block-start: var(--conversation-block-gap);
+}
+.kite-client .conversation-trace-turn[data-intermediate-reply] {
+  & > .agent-turn-final .message.assistant {
+    margin-block-end: 0;
+  }
+}
+.kite-client .conversation-trace-turn[data-conversation-turn-continuation] {
+  & > .agent-turn-body > .agent-result {
+    margin-block: 0;
+  }
+
+  & > .agent-turn-body + :is(.agent-turn-summary-row, .agent-turn-summary-static) {
+    margin-block-start: var(--conversation-block-gap);
+  }
+}
+.kite-client .agent-result-opening {
+  margin-block: 0;
+}
+.kite-client .agent-result-opening > .tool-activity-summary {
+  padding-inline-end: 8px;
+  background: var(--muted);
+}
+.kite-client .agent-result-opening .tool-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kite-client
+  .conversation-trace-turn
+  > .agent-turn-body:has(> .agent-result-opening)
+  + :is(.agent-turn-summary-row, .agent-turn-summary-static) {
+  margin-block-start: var(--conversation-block-gap);
+}
+.kite-client .conversation-turn-chain-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+
+  &:hover {
+    color: var(--foreground);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  & > svg {
+    width: var(--ui-icon-size, 14px);
+    height: var(--ui-icon-size, 14px);
   }
 }
 .kite-client
@@ -4493,6 +4566,19 @@ body {
 .kite-client .tool-activity-summary:focus-visible {
   outline: 2px solid var(--ring, var(--input));
   outline-offset: 2px;
+}
+.kite-client [data-agent-message-send] > .tool-activity-summary:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.kite-client .agent-message-details {
+  display: grid;
+  gap: 8px;
+  padding-block: 4px 8px;
+  color: var(--foreground);
+}
+.kite-client .agent-message-details .typeset-chat > :last-child {
+  margin-bottom: 0;
 }
 .kite-client .tool-activity-marker-content {
   display: flex;
@@ -4808,6 +4894,11 @@ body {
 .kite-client .tool-step-title {
   font-weight: 400;
   flex: none;
+}
+.kite-client [data-agent-message-send] :is(.tool-activity-title, .tool-step-title) {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .kite-client .tool-step-preview {
   margin: 0;
@@ -5365,23 +5456,45 @@ body {
   display: inline-flex;
   flex-shrink: 0;
 }
+.kite-client .child-agent-icon-slot {
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ui-icon-size, 14px);
+  block-size: var(--ui-icon-size, 14px);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
 .kite-client [data-child-color="0"] {
-  --child-agent-color: var(--info-foreground);
+  --child-agent-color: var(--child-agent-blue);
 }
 .kite-client [data-child-color="1"] {
-  --child-agent-color: var(--important-foreground);
+  --child-agent-color: var(--child-agent-purple);
 }
 .kite-client [data-child-color="2"] {
-  --child-agent-color: var(--success);
+  --child-agent-color: var(--child-agent-green);
 }
 .kite-client [data-child-color="3"] {
-  --child-agent-color: var(--identity-gold);
+  --child-agent-color: var(--child-agent-amber);
 }
 .kite-client [data-child-color="4"] {
-  --child-agent-color: var(--identity-slate);
+  --child-agent-color: var(--child-agent-pink);
 }
 .kite-client [data-child-color="5"] {
-  --child-agent-color: var(--identity-secondary);
+  --child-agent-color: var(--child-agent-lime);
+}
+.kite-client [data-child-color="6"] {
+  --child-agent-color: var(--child-agent-orange);
+}
+.kite-client [data-child-color="7"] {
+  --child-agent-color: var(--child-agent-cyan);
+}
+.kite-client [data-child-color="8"] {
+  --child-agent-color: var(--child-agent-indigo);
+}
+.kite-client [data-child-color="9"] {
+  --child-agent-color: var(--child-agent-orchid);
 }
 .kite-client .approval-child-icon[data-child-color] {
   color: var(--child-agent-color);
@@ -5806,18 +5919,37 @@ body {
 .kite-client .tool-file-disclosure.tool-diff-toggle {
   column-gap: 6px;
 }
-/* Tool disclosure headers show their chevrons on hover, focus, and expand. */
-.kite-client .tool-activity-chevron,
-.kite-client .tool-diff-toggle {
+/* Turn summary chevrons stay visible. Other disclosure arrows keep their space. */
+.kite-client
+:is(
+  .conversation-trace-chevron,
+  .tool-activity-chevron,
+  .tool-diff-toggle,
+  .tool-file-chevron,
+  .prompt-markdown-chevron
+),
+.kite-client .search-receipt-control > svg {
   opacity: 0;
 }
-.kite-client .tool-activity-summary:hover .tool-activity-chevron,
-.kite-client .tool-activity-summary:focus-visible .tool-activity-chevron,
-.kite-client .tool-activity-summary[aria-expanded="true"] .tool-activity-chevron,
-.kite-client .tool-edit-heading:hover .tool-diff-toggle,
-.kite-client .tool-edit-heading:focus-within .tool-diff-toggle,
-.kite-client .tool-diff-toggle[aria-expanded="true"] {
+.kite-client
+  .conversation-trace-trigger:is(:hover, :focus-visible, [aria-expanded="true"])
+  > .conversation-trace-line
+  > .conversation-trace-chevron,
+.kite-client
+  .tool-activity-summary:is(:hover, :focus-visible, [aria-expanded="true"])
+  .tool-activity-chevron,
+.kite-client
+  .tool-edit-heading:is(:hover, :has(:focus-visible))
+  :is(.tool-diff-toggle, .tool-file-chevron),
+.kite-client .tool-diff-toggle[aria-expanded="true"],
+.kite-client .tool-diff-toggle[aria-expanded="true"] .tool-file-chevron,
+.kite-client .prompt-markdown:is(:hover, [data-expanded]) .prompt-markdown-chevron,
+.kite-client .prompt-markdown-toggle:focus-visible .prompt-markdown-chevron,
+.kite-client .search-receipt-control:is(:hover, :focus-visible, [aria-expanded="true"]) > svg {
   opacity: 1;
+}
+.kite-client .conversation details:not([open]) > summary:not(:hover, :focus-visible)::marker {
+  color: transparent;
 }
 .kite-client :is(.conversation-trace-chevron, .tool-activity-chevron, .agent-turn-chevron) > svg,
 .kite-client .tool-diff-toggle > svg {
@@ -7087,10 +7219,6 @@ body {
   background: #eee;
   color: #222;
 }
-.kite-client .tool-image-activity > .tool-activity-summary .tool-activity-chevron {
-  opacity: 1;
-}
-
 .kite-client .conversation-cache-host,
 .kite-client .conversation-cache-container,
 .kite-client .conversation-cache-entry {
@@ -7419,45 +7547,25 @@ body {
   flex: none;
   font-size: inherit;
 }
-.kite-client .child-agent-creation-line[data-grouped="true"] {
-  overflow-x: auto;
-}
-.kite-client .child-agent-creation-icons,
-.kite-client .child-agent-creation-names {
+.kite-client .child-agent-creation-icons {
   display: flex;
   align-items: center;
-}
-.kite-client .child-agent-creation-icons {
   flex: none;
   gap: 4px;
-}
-.kite-client .child-agent-creation-line[data-grouped="true"] .child-agent-creation-names {
-  flex: none;
-}
-.kite-client
-  .child-agent-creation-line:not([data-grouped])
-  :is(.child-agent-creation-names, .child-agent-creation-link) {
-  width: 100%;
+  max-inline-size: 35%;
+  overflow: hidden;
 }
 .kite-client .child-agent-creation-link {
+  width: 100%;
   min-width: 0;
-  height: auto;
-  padding: 0;
-  justify-content: flex-start;
-  background: transparent;
-  font: inherit;
-  color: inherit;
 }
-.kite-client .child-agent-creation-link:hover:not(:disabled) {
-  background: transparent;
+.kite-client .child-agent-creation-link:hover:not(:disabled) .child-agent-creation-line {
   color: var(--foreground);
 }
+.kite-client .child-agent-creation-link:focus-visible,
 .kite-client
-  .child-agent-creation-line[data-grouped="true"]
-  .child-agent-creation-link:hover:not(:disabled) {
-  text-decoration: underline;
-}
-.kite-client .child-agent-creation-link:focus-visible {
+  :is(.child-agent-creation-group, .agent-result-group)
+  > .conversation-trace-trigger:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: -1px;
 }

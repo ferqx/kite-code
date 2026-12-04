@@ -63,6 +63,27 @@ const terminal = (turnId: string, status: NonNullable<Message['turnTerminalStatu
   settled: true,
   turnTerminalStatus: status,
 });
+const agentOpening: Message = {
+  id: 'accepted-result',
+  turnId: 'summary',
+  turnContinuationOf: 'run',
+  agentReportContinuation: true,
+  agentResultOpening: true,
+  systemKind: 'agent_result',
+  role: 'system',
+  text: '',
+  settled: true,
+  agentResult: {
+    sourceId: 'accepted-result',
+    executionId: 'amount-dispatch',
+    childSessionId: 'amount-session',
+    childRunId: 'amount-run',
+    resultRevision: '1',
+    name: '退款金额核对',
+    outcome: 'succeeded',
+    contentComplete: true,
+  },
+};
 function render(messages: Message[], host = false, running = false) {
   const calls: string[] = [];
   const html = renderToStaticMarkup(
@@ -85,6 +106,444 @@ function render(messages: Message[], host = false, running = false) {
   );
   return { calls, html, document: new JSDOM(html).window.document };
 }
+
+test('a child report continues the latest user Turn once, before summary progress and reply', async () => {
+  await withConversationRoot(async (host, root) => {
+    const progress: Message = {
+      id: 'progress',
+      turnId: 'run',
+      role: 'assistant',
+      text: '两项工作已派发。',
+      settled: true,
+      finalReply: true,
+    };
+    const timing: Message = {
+      id: 'summary-timing',
+      turnId: 'summary',
+      turnContinuationOf: 'run',
+      conversationTurnId: 'run',
+      agentReportContinuation: true,
+      systemKind: 'turn_timing',
+      role: 'system',
+      text: '',
+      settled: false,
+      turnStartedAtMs: Date.now(),
+    };
+    const result = agentOpening.agentResult!;
+    const opening: Message = {
+      ...agentOpening,
+      conversationTurnId: 'run',
+      agentResult: {
+        ...result,
+        members: [
+          {
+            name: result.name,
+            executionId: result.executionId,
+            childSessionId: result.childSessionId,
+            identity: result.childSessionId,
+            outcome: result.outcome,
+          },
+          {
+            name: '旧平板状态',
+            executionId: 'tablet-dispatch',
+            childSessionId: 'tablet-session',
+            identity: 'tablet-session',
+            outcome: 'cancelled',
+          },
+        ],
+      },
+    };
+    const final: Message = {
+      ...progress,
+      id: 'reply',
+      turnId: 'summary',
+      text: '退款金额核对结果',
+    };
+    const thought: Message = {
+      ...thinking('summary'),
+      reasoningSource: 'summary-reasoning-source',
+    };
+    const opened: [string, string][] = [];
+    const draw = (
+      phase: 'waiting' | 'awaiting' | 'running' | 'terminal-before-reply' | 'completed',
+      key = 'live',
+    ) =>
+      root.render(
+        <Conversation
+          key={key}
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={[
+            { ...user('first'), turnId: 'run', conversationTurnId: 'run' },
+            progress,
+            ...(phase === 'running' || phase === 'completed'
+              ? [opening, { ...thought, settled: phase === 'completed' }]
+              : []),
+            ...(phase === 'completed' ? [final] : []),
+            ...(phase === 'terminal-before-reply' || phase === 'completed'
+              ? [terminal('summary', 'completed')]
+              : []),
+            terminal('run', 'completed'),
+            ...(phase === 'waiting' ? [] : [timing]),
+          ]}
+          turnActivity={
+            phase !== 'awaiting' && phase !== 'running'
+              ? undefined
+              : {
+                  turnId: 'summary',
+                  status: 'running',
+                  automaticAgentSummary: true,
+                  awaitingAgentResultOpening: phase === 'awaiting' ? true : undefined,
+                }
+          }
+          initialReading={{ top: 0, follow: true, expanded: { 'turn:summary:complete': false } }}
+          renderReasoning={() => <p>核对结论的依据</p>}
+          onOpenAgentResultChild={(messageId, executionId) => opened.push([messageId, executionId])}
+          saveReading={() => {}}
+        />,
+      );
+    await act(async () => draw('waiting'));
+    const original = host.querySelector('[data-message-id="progress"]')!;
+    expect(original.querySelector('.message-copy')).not.toBeNull();
+    expect(original.closest('.agent-turn')?.getAttribute('data-turn-status')).toBe('completed');
+    await act(async () => draw('awaiting'));
+    expect(host.querySelector('[data-message-id="progress"]')).toBe(original);
+    expect(original.querySelector('.message-meta')).toBeNull();
+    expect(original.closest('[data-intermediate-reply]')).not.toBeNull();
+    expect(host.querySelectorAll('.agent-turn')).toHaveLength(1);
+    expect(host.querySelector('.conversation-viewport')?.getAttribute('aria-busy')).toBe('true');
+    expect(host.textContent).not.toContain('正在汇总');
+    await act(async () => draw('terminal-before-reply'));
+    expect(original.querySelector('.message-meta')).toBeNull();
+    expect(host.querySelectorAll('.conversation-trace-turn')).toHaveLength(1);
+
+    await act(async () => draw('running'));
+    expect(host.querySelector('[data-message-id="progress"]')).toBe(original);
+    expect(original.querySelector('.message-meta')).toBeNull();
+    expect(host.querySelectorAll('.agent-turn')).toHaveLength(1);
+    expect(host.querySelectorAll('.user-message-body')).toHaveLength(1);
+    const notice = host.querySelector('.agent-result-opening')!;
+    const turn = notice.closest('.conversation-trace-turn')!;
+    expect(turn.closest('.agent-turn')).toBe(original.closest('.agent-turn'));
+    expect(turn.firstElementChild).toBe(notice.parentElement);
+    expect(turn.querySelector(':scope > .agent-turn-summary-static')?.textContent).toContain(
+      '正在汇总子 Agent 结果',
+    );
+    expect(turn.querySelector('.agent-turn-summary-row, .agent-turn-content')).toBeNull();
+    const trace = turn.querySelector(':scope > .conversation-trace')!;
+    const reasoning = trace.querySelector<HTMLButtonElement>('.conversation-reasoning button')!;
+    expect(reasoning.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => reasoning.click());
+    expect(trace.textContent).toContain('核对结论的依据');
+    expect(notice.getAttribute('aria-label')).toBe(
+      '退款金额核对、旧平板状态 · 2 项子 Agent 结果已到齐',
+    );
+    const trigger = notice.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(notice.querySelectorAll('.child-agent-creation-link')).toHaveLength(0);
+    await act(async () => trigger.click());
+    expect(notice.querySelectorAll('.tool-activity-content')).toHaveLength(1);
+    expect(notice.querySelector('.conversation-trace-steps[data-grouped]')).toBeNull();
+    const children = notice.querySelectorAll<HTMLButtonElement>('.child-agent-creation-link');
+    expect([...children].map((row) => row.getAttribute('aria-description'))).toEqual([
+      '已完成',
+      '已取消',
+    ]);
+    await act(async () => children[1]!.click());
+    expect(opened).toEqual([['accepted-result', 'tablet-dispatch']]);
+
+    await act(async () => draw('completed'));
+    expect(turn.querySelector('.agent-turn-summary, .agent-turn-content')).toBeNull();
+    expect(turn.querySelector(':scope > .conversation-trace')).toBe(trace);
+    expect(reasoning.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.agent-result-opening')).toBe(notice);
+    expect(host.querySelectorAll('.agent-result-opening')).toHaveLength(1);
+    expect(turn.querySelector('[data-message-id="reply"]')).not.toBeNull();
+    expect(turn.querySelector('[data-message-id="reply"] .message-copy')).not.toBeNull();
+    expect(original.querySelector('.message-meta')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('.conversation-turn-chain-link')).toBeNull();
+    await act(async () => draw('completed', 'cold'));
+    const cold = host.querySelector('.agent-result-opening')!;
+    expect(cold.getAttribute('data-agent-result-source')).toBe('accepted-result');
+    expect(cold.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
+      'false',
+    );
+    expect(cold.closest('.agent-turn')?.querySelector('[data-message-id="reply"]')).not.toBeNull();
+    const coldSegment = cold.closest('.conversation-trace-turn')!;
+    expect(coldSegment.querySelector('.agent-turn-summary, .agent-turn-content')).toBeNull();
+    expect(
+      coldSegment.querySelector(':scope > .conversation-trace .conversation-reasoning button'),
+    ).not.toBeNull();
+    expect(host.querySelector('[data-message-id="progress"] .message-meta')).toBeNull();
+  });
+});
+
+test.each([
+  ['stopped after the notice', 'cancelled', false, '你已停止'],
+  ['stopped before the notice', 'cancelled', true, '你已停止'],
+  ['failed with partial prose', 'failed', false, '本轮异常结束'],
+  ['interrupted with partial prose', 'aborted', false, '本轮执行已中断'],
+] as const)('a summary %s restores the latest delivered reply', async (_scenario, status, beforeOpening, label) => {
+  await withConversationRoot(async (host, root) => {
+    const createdAtMs = Date.UTC(2026, 11, 4, 6, 21);
+    const progress: Message = {
+      id: 'progress',
+      turnId: 'run',
+      role: 'assistant',
+      text: '先核对原始凭证。',
+      settled: true,
+      finalReply: true,
+      createdAtMs,
+    };
+    const opening = { ...agentOpening, conversationTurnId: 'run' };
+    const delivered: Message = {
+      ...progress,
+      id: 'delivered',
+      turnId: 'summary',
+      text: '青岛的单据已齐。',
+      copyText: '青岛的单据已齐。\n\n两个日期已经重新核对。',
+    };
+    const history = [
+      { ...user('another-user-turn'), turnId: 'other', conversationTurnId: 'other' },
+      { ...progress, id: 'other-reply', turnId: 'other' },
+      terminal('other', 'completed'),
+      { ...user('current-user-turn'), turnId: 'run', conversationTurnId: 'run' },
+      progress,
+      terminal('run', 'completed'),
+      opening,
+      delivered,
+      terminal('summary', 'completed'),
+    ];
+    const timing: Message = {
+      id: 'second-summary-timing',
+      turnId: 'second-summary',
+      turnContinuationOf: 'run',
+      conversationTurnId: 'run',
+      agentReportContinuation: true,
+      systemKind: 'turn_timing',
+      role: 'system',
+      text: '',
+      settled: false,
+      turnStartedAtMs: createdAtMs + 1000,
+    };
+    const nextOpening: Message = {
+      ...opening,
+      id: 'second-result',
+      turnId: timing.turnId,
+      agentResult: { ...opening.agentResult!, sourceId: 'second-result' },
+    };
+    const prefix: Message = {
+      id: 'unfinished',
+      turnId: timing.turnId,
+      role: 'assistant',
+      text: '第二份报告还在整理。',
+      settled: false,
+    };
+    const copied: string[] = [];
+    const writeClipboardText = async (text: string) => {
+      copied.push(text);
+    };
+    const historyEntryFacts = () => [];
+    const draw = (messages: Message[], key = 'live') =>
+      root.render(
+        <Conversation
+          key={key}
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={messages}
+          historyEntryFacts={historyEntryFacts}
+          writeClipboardText={writeClipboardText}
+          saveReading={() => {}}
+        />,
+      );
+    const reply = () => host.querySelector('[data-message-id="delivered"]')!;
+    const previousBar = () => reply().querySelector('.message-meta');
+    const prefixRows = status === 'cancelled' ? [] : [prefix];
+    const timingOnly = { ...timing, settled: true };
+    const stopped = terminal(timing.turnId!, status);
+    const end = [
+      timingOnly,
+      nextOpening,
+      ...prefixRows.map((message) => ({ ...message, settled: true })),
+      stopped,
+    ];
+
+    await act(async () => draw(history));
+    const original = reply();
+    expect(previousBar()?.querySelector('time')?.dateTime).toBe(
+      new Date(createdAtMs).toISOString(),
+    );
+    await act(async () => draw([...history, timing]));
+    expect(reply()).toBe(original);
+    expect(previousBar()).toBeNull();
+    if (beforeOpening) {
+      await act(async () => draw([...history, timingOnly, stopped]));
+      expect(previousBar()).not.toBeNull();
+    } else {
+      await act(async () => draw([...history, timing, nextOpening, ...prefixRows]));
+      expect(previousBar()).toBeNull();
+    }
+
+    const checkStopped = () => {
+      expect(host.textContent).toContain(label);
+      expect(host.querySelector('[data-message-id="progress"] .message-meta')).toBeNull();
+      expect(host.querySelector('[data-message-id="other-reply"] .message-copy')).not.toBeNull();
+      expect(previousBar()?.querySelector('time')?.dateTime).toBe(
+        new Date(createdAtMs).toISOString(),
+      );
+      expect(host.querySelectorAll('.agent-result-opening')).toHaveLength(2);
+      if (prefixRows.length) {
+        const unfinished = host.querySelector('[data-message-id="unfinished"]');
+        expect(unfinished?.textContent).toContain(prefix.text);
+        expect(unfinished?.querySelector('.message-meta')).toBeNull();
+      }
+    };
+    await act(async () => draw([...history, ...end]));
+    expect(reply()).toBe(original);
+    checkStopped();
+    const copy = previousBar()!.querySelector<HTMLButtonElement>('.message-copy')!;
+    await act(async () => copy.click());
+    expect(copied).toEqual([delivered.copyText!]);
+    await act(async () => draw([...history, ...end], 'cold'));
+    checkStopped();
+
+    await act(async () =>
+      draw(
+        [
+          ...history,
+          ...end,
+          {
+            ...timing,
+            id: 'third-summary-timing',
+            turnId: 'third-summary',
+            turnStartedAtMs: createdAtMs + 2000,
+          },
+        ],
+        'cold',
+      ),
+    );
+    expect(previousBar()).toBeNull();
+    expect(host.querySelector('[data-message-id="other-reply"] .message-copy')).not.toBeNull();
+  });
+});
+
+test('reports for earlier work continue after the newest user reply in recorded order', async () => {
+  await withConversationRoot(async (host, root) => {
+    const reply = (id: string, turnId: string): Message => ({
+      id,
+      turnId,
+      role: 'assistant',
+      text: id,
+      settled: true,
+      finalReply: true,
+    });
+    const independentOpening: Message = {
+      ...agentOpening,
+      id: 'independent-source',
+      turnId: 'independent-summary',
+      turnContinuationOf: 'latest-work',
+      agentResult: {
+        ...agentOpening.agentResult!,
+        sourceId: 'independent-source',
+        name: '手续费核对',
+      },
+    };
+    const original = [
+      { ...user('first-question'), turnId: 'run' },
+      reply('原任务进展', 'run'),
+      terminal('run', 'completed'),
+    ];
+    const latest = [
+      { ...user('latest-question'), turnId: 'latest-work' },
+      reply('新任务进展', 'latest-work'),
+      terminal('latest-work', 'completed'),
+    ];
+    const reports = [
+      agentOpening,
+      reply('原任务汇总', 'summary'),
+      terminal('summary', 'completed'),
+      independentOpening,
+      reply('独立任务汇总', 'independent-summary'),
+      terminal('independent-summary', 'completed'),
+    ];
+    const draw = (messages: Message[], key = 'live') =>
+      root.render(
+        <Conversation
+          key={key}
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={messages}
+          preserveReadingAnchor
+          saveReading={() => {}}
+        />,
+      );
+
+    await act(async () => draw([...original, ...latest]));
+    const originalReply = host.querySelector('[data-message-id="原任务进展"]')!;
+    const latestReply = host.querySelector('[data-message-id="新任务进展"]')!;
+    await act(async () => draw([...original, ...latest, ...reports]));
+    const check = () => {
+      const turns = host.querySelectorAll('.agent-turn');
+      expect(turns).toHaveLength(2);
+      expect(turns[0]!.querySelectorAll('.agent-result-opening')).toHaveLength(0);
+      expect(turns[1]!.hasAttribute('data-conversation-entry-key')).toBe(false);
+      expect(turns[1]!.querySelectorAll('[data-conversation-entry-key]')).toHaveLength(3);
+      expect(
+        [...turns[1]!.querySelectorAll('[data-final-reply="true"]')].map((node) =>
+          node.getAttribute('data-message-id'),
+        ),
+      ).toEqual(['新任务进展', '原任务汇总', '独立任务汇总']);
+      expect(
+        [...turns[1]!.querySelectorAll('.agent-result-opening')].map((node) =>
+          node.getAttribute('data-agent-result-source'),
+        ),
+      ).toEqual(['accepted-result', 'independent-source']);
+      expect(host.querySelector('.conversation-turn-chain-link')).toBeNull();
+    };
+    check();
+    expect(host.querySelector('[data-message-id="原任务进展"]')).toBe(originalReply);
+    expect(host.querySelector('[data-message-id="新任务进展"]')).toBe(latestReply);
+    expect(latestReply.querySelector('.message-copy')).not.toBeNull();
+    await act(async () => draw([...original, ...latest, ...reports], 'cold'));
+    check();
+  });
+});
+
+test('a single accepted agent report still has an expandable opening and exact child link', async () => {
+  await withConversationRoot(async (host, root) => {
+    const opened: [string, string][] = [];
+    await act(async () =>
+      root.render(
+        <Conversation
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={[agentOpening]}
+          onOpenAgentResultChild={(messageId, executionId) => opened.push([messageId, executionId])}
+          saveReading={() => {}}
+        />,
+      ),
+    );
+    const notice = host.querySelector('.agent-result-opening')!;
+    expect(notice.getAttribute('aria-label')).toBe('退款金额核对 · 子 Agent 报告已到');
+    expect(notice.closest('.agent-turn')).toBeNull();
+    const trigger = notice.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => trigger.click());
+    const child = notice.querySelector<HTMLButtonElement>('.child-agent-creation-link')!;
+    expect(child.getAttribute('aria-description')).toBe('已完成');
+    await act(async () => child.click());
+    expect(opened).toEqual([['accepted-result', 'amount-dispatch']]);
+  });
+});
 
 test('reasoning-only terminal turns retain their facts and elapsed summary between the original user messages', () => {
   for (const status of ['completed', 'cancelled', 'aborted'] as const) {
@@ -824,7 +1283,7 @@ test('only exact Turn guidance joins the process; first input and failed or unkn
   expect(onlyGuidance.document.querySelector('.message.user:not([data-input-kind])')).toBeNull();
 });
 
-test('interleaved steers and child mail share input bubbles in one process through persistence, completion and cold expansion with exact copy boundaries', async () => {
+test('interleaved steers and collapsible Agent mail retain their sequence through persistence, completion and cold expansion', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisual: true });
   const keys = [
     'window',
@@ -935,6 +1394,15 @@ test('interleaved steers and child mail share input bubbles in one process throu
       />,
     );
   };
+  const agentMail = () =>
+    host.querySelector('article.agent-message[data-agent-message-id="original-agent-mail"]')!;
+  const mailToggle = () => agentMail().querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  const verifyExpandedMail = () => {
+    expect(mailToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(agentMail().querySelector('.typeset-chat strong')!.textContent).toBe('子消息完整正文');
+    expect(agentMail().textContent).toContain('邮件末行 CHILD');
+    expect(agentMail().querySelector('.message-meta,.message-copy,input')).toBeNull();
+  };
   const verify = (finished = false) => {
     expect(host.querySelectorAll('.agent-turn')).toHaveLength(1);
     expect(host.querySelectorAll('.agent-turn-process')).toHaveLength(1);
@@ -946,18 +1414,18 @@ test('interleaved steers and child mail share input bubbles in one process throu
     expect(steers[0]!.querySelector('.typeset-chat strong')!.textContent).toBe('引导一完整正文');
     expect(steers[0]!.textContent).toContain('最后一行 ONE');
     expect(steers[1]!.textContent).toContain('末尾 TWO');
-    const mail = host.querySelector('[data-agent-message-id="original-agent-mail"]')!;
+    const mail = agentMail();
     expect(mail.closest('.agent-turn-process-messages')).not.toBeNull();
     expect(mail.classList.contains('user')).toBe(false);
     expect(mail.classList.contains('agent-result')).toBe(false);
-    expect(mail.querySelectorAll('.user-message-body')).toHaveLength(1);
-    expect(mail.querySelector('.user-message-body > .message-label')!.textContent).toBe(
-      '线索检索 Agent 发送',
-    );
-    expect(mail.querySelector('.typeset-chat strong')!.textContent).toBe('子消息完整正文');
-    expect(mail.textContent).toContain('邮件末行 CHILD');
+    expect(mail.querySelector('.user-message-body') === null).toBe(true);
+    expect(mailToggle().textContent).toBe('线索检索 Agent 来信');
+    expect(mailToggle().getAttribute('aria-expanded')).toBe('false');
+    expect(
+      mail.querySelector('[data-slot="trace-collapsible-content"][data-state="open"]') === null,
+    ).toBe(true);
     expect(host.querySelectorAll('[data-agent-message-id="original-agent-mail"]')).toHaveLength(1);
-    expect(mail.querySelectorAll('.message-meta,.message-copy,button,input')).toHaveLength(0);
+    expect(mail.querySelector('.message-meta,.message-copy,input')).toBeNull();
     for (const input of [host.querySelector('[data-message-id="first"]')!, ...steers])
       expect(input.querySelectorAll('.user-message-body')).toHaveLength(1);
     const process = host.querySelector('.agent-turn-process-messages')!;
@@ -969,7 +1437,7 @@ test('interleaved steers and child mail share input bubbles in one process throu
       '模型前段',
       '引导一完整正文',
       '工具A',
-      '子消息完整正文',
+      '线索检索 Agent 来信',
       '模型中段',
       '引导二完整正文',
       '工具B',
@@ -989,7 +1457,12 @@ test('interleaved steers and child mail share input bubbles in one process throu
     await act(async () => draw('accepted'));
     verify();
     expect(host.querySelector('.agent-turn-process')).toBe(process);
+    expect(agentMail().textContent).not.toContain('邮件末行 CHILD');
+    await act(async () => mailToggle().click());
+    verifyExpandedMail();
     await act(async () => draw('saved'));
+    verifyExpandedMail();
+    await act(async () => mailToggle().click());
     verify();
     expect(host.querySelector('.agent-turn-process')).toBe(process);
     expect(host.querySelector('[data-message-id="local-steer-one"]')).toBeNull();
@@ -1013,6 +1486,11 @@ test('interleaved steers and child mail share input bubbles in one process throu
     expect(host.querySelectorAll('.agent-turn')).toHaveLength(1);
     expect(host.querySelector('.agent-turn-summary')!.getAttribute('aria-expanded')).toBe('false');
     await act(async () => (host.querySelector('.agent-turn-summary') as HTMLButtonElement).click());
+    verify(true);
+    expect(agentMail().textContent).not.toContain('邮件末行 CHILD');
+    await act(async () => mailToggle().click());
+    verifyExpandedMail();
+    await act(async () => mailToggle().click());
     verify(true);
     expect(host.querySelector('.agent-turn-status-label')!.textContent).toBe('用时 3 秒');
   } finally {
@@ -1116,7 +1594,7 @@ test('separate traces retain their own result or thinking while the Turn shows i
         dom.window.document.querySelector(
           status === 'waiting' || status === 'cancelling' || status === 'recovery_required'
             ? '.agent-turn-summary > [role="status"]'
-            : '.agent-turn > .conversation-turn-notice',
+            : '.conversation-trace-turn > .conversation-turn-notice',
         )?.textContent,
       ).toBe(notice);
       expect(dom.window.document.body.textContent).not.toContain('PRIVATE REASONING');
@@ -2158,7 +2636,7 @@ test('single MCP and Skill traces keep their tool title until the trace ends', a
       );
       for (const status of ['failed', 'cancelled', 'unknown', 'not_executed', 'queued'] as const) {
         await act(async () => draw(status, 'completed', true));
-        expect(host.querySelector('.conversation-trace > button')?.textContent).toBe('工具执行');
+        expectDirect();
       }
     }
   } finally {
@@ -2316,31 +2794,38 @@ test('completed Trace summaries preserve original single-step disclosure and det
   );
   expect(noDiffEdit.window.document.querySelector('.tool-diff-toggle')).toBeNull();
   noDiffEdit.window.close();
-  for (const toolName of [
-    undefined,
-    'browser_execute',
-    'git.worktree',
-    'planning.write',
-    'send_agent_message',
-    'wait_agent_events',
-    'tool_search',
-    'mcp.tools.search',
-    'mcp.resources.read',
-  ]) {
+  for (const [toolName, label] of [
+    [undefined, '原工具标题'],
+    ['browser_execute', '已完成浏览器操作'],
+    ['git.worktree', '原工具标题'],
+    ['planning.write', '原工具标题'],
+    ['wait_agent_events', '原工具标题'],
+    ['tool_search', '原工具标题'],
+    ['mcp.tools.search', '原工具标题'],
+    ['mcp.resources.read', '原工具标题'],
+  ] as const) {
     const dom = renderSummary([completed('omitted', toolName, { title: '原工具标题' })]);
-    expect(dom.window.document.querySelector('.conversation-trace')?.textContent).toBe('工具执行');
+    const trace = dom.window.document.querySelector('.conversation-trace')!;
+    expect(trace.querySelector(':scope > button')).toBeNull();
+    expect(trace.querySelector('[data-direct-trace-tool] .tool-label')?.textContent).toBe(label);
     dom.window.close();
   }
+  const send = renderSummary([completed('send', 'send_agent_message', { title: '发送消息' })]);
+  const sendTrace = send.window.document.querySelector('.conversation-trace')!;
+  expect(sendTrace.querySelector(':scope > button')).toBeNull();
+  expect(
+    sendTrace.querySelector('button.tool-activity-summary')?.getAttribute('aria-expanded'),
+  ).toBe('false');
+  expect(sendTrace.textContent).not.toContain('Original result');
+  send.window.close();
   const wait = renderSummary(
     [completed('wait', 'wait_agent_events', { title: '等待 Agent 事件', agentWait: true })],
     true,
   );
-  expect(
-    wait.window.document.querySelector('.conversation-trace-steps .tool-label')?.textContent,
-  ).toBe('等待 Agent 事件');
-  expect(
-    wait.window.document.querySelector('.conversation-trace-steps .tool-detail')?.textContent,
-  ).toBe('Original result');
+  const waitTrace = wait.window.document.querySelector('.conversation-trace')!;
+  expect(waitTrace.querySelector(':scope > button')).toBeNull();
+  expect(waitTrace.querySelector('.tool-label')?.textContent).toBe('等待 Agent 事件');
+  expect(waitTrace.querySelector('.tool-detail')?.textContent).toBe('Original result');
   wait.window.close();
   for (const message of [
     completed('resource', 'read_skill_resource', {
@@ -2359,8 +2844,9 @@ test('completed Trace summaries preserve original single-step disclosure and det
     const dom = renderSummary([message], true);
     const trace = dom.window.document.querySelector('.conversation-trace');
     if (message.toolName === 'read_skill_resource') {
-      expect(trace?.querySelector(':scope > button')?.textContent).toBe('工具执行');
-      expect(trace?.querySelector('.conversation-trace-steps')?.textContent).toContain(
+      expect(trace?.querySelector(':scope > button')).toBeNull();
+      expect(trace?.querySelector('.tool-label')?.textContent).toBe('已读取技能资料');
+      expect(trace?.querySelector('.tool-activity-summary')?.textContent).toContain(
         message.target!,
       );
       expect(trace?.textContent).toContain('ORIGINAL RESOURCE BODY');
@@ -2389,10 +2875,9 @@ test('completed Trace summaries preserve original single-step disclosure and det
       expect(trace.querySelector('.tool-command')?.textContent).toBe('printf original-command');
       expect(trace.textContent).not.toContain(message.target!);
     } else {
-      expect(trace.querySelector(':scope > button')?.textContent).toBe('工具执行');
-      expect(trace.querySelector('.conversation-trace-steps')?.textContent).toContain(
-        'original-shell-id',
-      );
+      expect(trace.querySelector(':scope > button')).toBeNull();
+      expect(trace.querySelector('.tool-label')?.textContent).toBe('已读取输出');
+      expect(trace.querySelector('.tool-command')?.textContent).toBe('original-shell-id');
     }
     expect(trace.querySelector('.tool-activity-content')?.textContent).toContain(
       'printf original-command',
@@ -2430,4 +2915,51 @@ test('completed Trace summaries preserve original single-step disclosure and det
     );
     dom.window.close();
   }
+});
+
+test('one visible stop tool has its own row beside a standalone child creation', () => {
+  const stop: Message = {
+    id: 'stop-child',
+    turnId: 'run',
+    role: 'tool',
+    toolName: 'interrupt_agent',
+    title: '停止『旧平板状态』 · 已停止',
+    text: '',
+    status: 'completed',
+    settled: true,
+  };
+  const dom = new JSDOM(
+    renderToStaticMarkup(
+      <Conversation
+        traceTurns
+        selected
+        connected
+        loading={false}
+        messages={[
+          stop,
+          { ...thinking('run'), tracePending: 'tool' },
+          { ...stop, id: 'hidden-call', role: 'assistant', presentation: 'hidden' },
+          {
+            ...stop,
+            id: 'rollback-child',
+            toolName: 'spawn_agent',
+            title: '试点回滚核查',
+          },
+        ]}
+        initialReading={{ top: 0, follow: false, expanded: { 'turn:run:complete': true } }}
+        turnActivity={{ turnId: 'run', status: 'completed' }}
+        saveReading={() => {}}
+      />,
+    ),
+  );
+  const rows = [...dom.window.document.querySelectorAll('.tool-activity-title')];
+  expect(rows.map((row) => row.textContent)).toEqual([
+    '停止『旧平板状态』 · 已停止',
+    '试点回滚核查',
+  ]);
+  expect(dom.window.document.querySelector('.conversation-trace > button')).toBeNull();
+  expect(dom.window.document.querySelector('.conversation-trace-steps')).toBeNull();
+  expect(rows[0]?.closest('[data-direct-trace-tool]')).not.toBeNull();
+  expect(rows[1]?.closest('.conversation-trace')).toBeNull();
+  dom.window.close();
 });

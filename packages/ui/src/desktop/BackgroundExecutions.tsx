@@ -1,9 +1,10 @@
-import { ArrowRight01Icon, BotIcon, StopIcon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { ArrowRight01Icon, StopIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { ReactNode } from 'react';
 import { ChildAgentIcon } from './ApprovalHeader';
 import { Spinner } from './components/ui/spinner';
 import { useDesktopDiagnostics } from './diagnostics';
+import { childAgentStatusLabels } from './ToolActivity';
 import { Button } from './ui';
 
 export interface BackgroundExecutionSummary {
@@ -146,7 +147,10 @@ export function BackgroundExecutions({
             <li key={execution.executionId}>
               <span>{kindLabel(execution.kind)}</span>
               <code>{execution.executionId}</code>
-              <span>{execution.activity ?? backgroundExecutionStatusLabel(execution.status)}</span>
+              <span>
+                {execution.activity ??
+                  backgroundExecutionStatusLabel(execution.status, execution.kind)}
+              </span>
               <span>{execution.cleanupConfirmed ? '清理已确认' : '清理未确认'}</span>
               {execution.cursor !== undefined && <span>游标 {execution.cursor}</span>}
               {onStop &&
@@ -207,7 +211,8 @@ function ExecutionGroup({
             (diagnostics && execution.kind !== 'shell'
               ? execution.executionId
               : kindLabel(execution.kind));
-          const status = execution.activity ?? backgroundExecutionStatusLabel(execution.status);
+          const status =
+            execution.activity ?? backgroundExecutionStatusLabel(execution.status, execution.kind);
           const stopping = stoppingExecutionId === execution.executionId;
           const open = shellDetails
             ? () => shellDetails.onOpen(execution)
@@ -216,11 +221,7 @@ function ExecutionGroup({
               : undefined;
           const childIcon =
             execution.kind === 'subagent' ? (
-              execution.childAgentIdentity ? (
-                <ChildAgentIcon identity={execution.childAgentIdentity} />
-              ) : (
-                <HugeiconsIcon icon={BotIcon} aria-hidden="true" />
-              )
+              <ChildAgentIcon identity={execution.childAgentIdentity} />
             ) : null;
           const row = (
             <>
@@ -318,7 +319,10 @@ function kindLabel(kind: BackgroundExecutionSummary['kind']): string {
 
 export function backgroundExecutionStatusLabel(
   status: BackgroundExecutionSummary['status'],
+  kind?: BackgroundExecutionSummary['kind'],
 ): string {
+  if (kind === 'subagent' && (status === 'starting' || status === 'running'))
+    return childAgentStatusLabels.running;
   if (status === 'queued') return '排队中';
   if (status === 'starting') return '正在启动';
   if (status === 'unknown') return '结果未知';

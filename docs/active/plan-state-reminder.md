@@ -33,7 +33,7 @@ Synthetic runtime-state message(exactly one)
 动态 runtime block 只从当前 epoch 的 PlanningState 构建。缺少当前 schema version、format epoch 或
 PlanDocument V2 身份的恢复数据不会进入 Context Projection、token preflight 或 Provider 调用。
 
-项目 `CLAUDE.md`/`AGENTS.md` 作为带来源标记的 synthetic user context 注入，不能提升为 System 权限；每个模型请求从磁盘重新生成 snapshot，它位于动态状态之前，二者后接原会话历史。规则和动态状态仍在原请求生效，变化时历史部分的缓存可能重新计算。其 snapshot revision 与当前 Prompt metadata 共同进入环境 digest。加载预算为单文件 16 KiB、快照 64 KiB 且最多 16,384 tokens，超限文件产生 warning 并整体跳过，不静默截断。production builtin 名称、description 与 JSON schema 不随 Planning/Building 变化；edit/write/shell 和完整 `task` role schema 在两阶段都披露，已绑定动态 MCP 也不因 phase 消失。Planning 的动态 Runtime block 引导模型只做只读检查；Runtime Policy 允许 Planning 非 Full 的 Workspace read-only baseline Shell direct，已知 external/sensitive scope 进入 Accept/Auto durable approval queue；edit/write、code/review child 与其他副作用仍按 phase hard deny，并把结构化 phase Tool Result 回灌模型。Capability 未加载、execution surface 收窄和 plan recovery 仍可改变工具面；不得把 phase-stable 声明误解为执行许可。PTY Prompt 场景若在 planning 中声明成功完成，必须经由真实 Runtime context 投影取得保存 Plan 的 identity，再驱动 submit、批准和 `update_plan` 完成 lifecycle，并以真实 request/UI evidence 验证该路径；`plan-review` 与 write-plan `tool-lifecycle` 场景另在只读、turn-scoped Runtime Store window 中证明 draft 的唯一 `completion.blocked(code=plan_draft_pending, planning=planning_draft, correctionAttempt=1)` 先于 continuation，并以 `run.completed`/`turn.completed` 收敛。所有场景都不能以第二个文本 final 绕过 completion guard。
+项目 `CLAUDE.md`/`AGENTS.md` 作为带来源标记的 synthetic user context 注入，不能提升为 System 权限；每个模型请求从磁盘重新生成 snapshot，它位于动态状态之前，二者后接原会话历史。规则和动态状态仍在原请求生效，变化时历史部分的缓存可能重新计算。其 snapshot revision 与当前 Prompt metadata 共同进入环境 digest。加载预算为单文件 16 KiB、快照 64 KiB 且最多 16,384 tokens，超限文件产生 warning 并整体跳过，不静默截断。production builtin 名称、description 与 JSON schema 不随 Planning/Building 变化；文件、Shell 与本 Run 已选且对模型可见的协作工具定义不随计划批准状态重写，已绑定动态 MCP 也不因该状态变化消失。Planning 的动态 Runtime block 引导模型只做只读检查；Runtime Policy 允许 Planning 非 Full 的 Workspace read-only baseline Shell direct，已知 external/sensitive scope 进入 Accept/Auto durable approval queue；文件编辑、子 Agent 派发与其他 Tool／Job 依实际能力判定。计划待批时，仅获准的计划管理、准确方案文件编辑和可信只读调用可通过 Planning 门禁，拒绝以原 Tool Result 交还模型。Capability 未加载、execution surface 收窄和 plan recovery 仍可改变工具面；不得把 phase-stable 声明误解为执行许可。PTY Prompt 场景若在 planning 中声明成功完成，必须经由真实 Runtime context 投影取得保存 Plan 的 identity，再驱动 submit、批准和 `update_plan` 完成 lifecycle，并以真实 request/UI evidence 验证该路径；`plan-review` 与 write-plan `tool-lifecycle` 场景另在只读、turn-scoped Runtime Store window 中证明 draft 的唯一 `completion.blocked(code=plan_draft_pending, planning=planning_draft, correctionAttempt=1)` 先于 continuation，并以 `run.completed`/`turn.completed` 收敛。所有场景都不能以第二个文本 final 绕过 completion guard。
 
 工具协议链必须保留原始 assistant tool call 与对应 tool result 关系。不得为了缓存命中率把工具结果改写为普通用户消息，或将 transient binding/tool schema 固化进长期 transcript。
 
@@ -60,3 +60,11 @@ M2 checkpoint lifecycle 术语（检查点生命周期）已进入 Runtime 术�
 启用 MCP progressive disclosure 时，稳定前缀只加入安全排序的 Provider/Tool 名称摘要和内置 `tool_search`；完整 Schema 仅为 session-loaded set 在当前 turn 生成。Provider health、connecting/failed 状态和短暂重连不得进入工具缓存键，也不得改变已保留 descriptor 的名称摘要；revision 或 schema digest 变化仍必须使旧缓存与 Binding 失效。Resources 通过独立内置列表/读取工具披露，不混入 Tool 名称摘要。
 
 上下文压缩可以摘要旧对话，但不能覆盖 Plan Artifact、Execution Receipt、required Verification 或恢复状态。实证缓存数据属于 completed/understanding 记录，不在本 active 规则中充当当前实现事实。
+
+## 跨 Run 的会话前缀复用
+
+普通新用户轮和子 Agent 自动汇总都沿现有选区读取主会话历史，保留历史消息、原工具调用与结果及报告的顺序。在已核实的内置 `builtin.planning:runtime:<Run ID>` 状态来源中，组装模型请求时把 `run: <Run ID>` 投影为固定的 `run: current host-bound Run`。动态块保留当前计划要求、实际已批准的计划身份和原角色、位置。状态相同时，技术 Run 的切换可以复用相同历史的请求前缀。计划状态或其他模型输入事实发生真实变化时，以新事实为准。 [模型上下文投影](../../packages/agent/src/model-context.ts)
+
+宿主捕获的原始 Source 保留真实 Run ID、来源摘要及决策读集。权限、计划审批、工具派发和恢复依原 Store 事实及生效时校验。汇总依原派发和已接纳的结果确定回答范围，桌面按接纳时保存的 `conversationTurnId` 定位。恢复已封存请求使用原字节。剥离已封存上下文时，在核实来源与前缀槽位后识别同一来源的新旧两种确切投影。
+
+验证先比较稳定工具目录及 SDK 序列化的消息前缀，再从真实桌面的普通新轮与自动汇总读取 Provider 返回的输入和命中 token。可复用前缀提供命中条件，实际用量以 Provider 返回为准。对照保留模型、推理档位和自然提问，记录运行路径、相邻父请求间隔与期间的子调用。 [Codex 串行复跑与 DeepSeek 对照](../../tests/e2e/live/model/collaboration-codex-native-cases.md#同一自动汇总场景的串行复跑)

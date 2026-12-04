@@ -6,6 +6,7 @@ import {
   useDesktopDiagnostics,
 } from '@kite-ai/ui/desktop';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { nativeLiveAgentWaitDispatchIds } from './native-agent-activity';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
 import { NativeDisplayCache } from './native-display-cache';
 import { nativeMcpToolLoginLive } from './native-mcp-auth-status';
@@ -16,7 +17,11 @@ import type {
   NativeToolExecution,
   NativeToolMessageFact,
 } from './tool-messages-bridge';
-import { nativeShellCommandChunkBytes, nativeShellJobMatches } from './tool-messages-bridge';
+import {
+  nativeAgentWaitHasEmptyInput,
+  nativeShellCommandChunkBytes,
+  nativeShellJobMatches,
+} from './tool-messages-bridge';
 import { nativeToolRequestTarget } from './tool-request-target';
 
 const emptyToolFacts: NativeToolMessageFact[] = [];
@@ -43,7 +48,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'task.message': [['1'], '发送 Agent 消息'],
   'task.events': [['1'], '等待 Agent 事件'],
   'task.list': [['1'], '列出子 Agent'],
-  'task.interrupt': [['1'], '中断子 Agent'],
+  'task.interrupt': [['1'], '停止子 Agent'],
   'planning.read': [['1'], '读取计划'],
   'planning.write': [['1'], '编写计划'],
   'planning.review': [['1'], '请求计划审阅'],
@@ -77,7 +82,7 @@ const labels: Record<string, readonly [readonly string[], string]> = {
   'browser.structured.pointer': [['1'], '操作网页图像'],
 };
 const exploration = new Set(['files.read']);
-const standalone = new Set(['task.spawn', 'planning.review']);
+const standalone = new Set(['task.spawn', 'task.follow_up', 'planning.review']);
 // Request targets are also used to validate a saved call. Only filter the displayed value.
 const hiddenMcpTargets = new Set([
   'mcp.sources.list',
@@ -90,19 +95,93 @@ const hiddenMcpTargets = new Set([
   'mcp.prompts.get',
 ]);
 
+export function verifiedNativeAgentControl(
+  fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &
+    Pick<Partial<NativeToolMessageFact>, 'status' | 'agentControl'>,
+) {
+  const control = fact.agentControl;
+  return control &&
+    fact.definitionVersion === '1' &&
+    fact.definitionId === `task.${control.kind}` &&
+    fact.status === 'succeeded'
+    ? control
+    : undefined;
+}
+
+export function verifiedNativeAgentUnstartedSpawn(
+  fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &
+    Pick<
+      Partial<NativeToolMessageFact>,
+      'status' | 'agentSpawnInputRejected' | 'agentSpawnCancelledBeforeStart'
+    >,
+) {
+  if (fact.definitionId !== 'task.spawn' || fact.definitionVersion !== '1') return undefined;
+  if (fact.status === 'failed') return fact.agentSpawnInputRejected;
+  if (fact.status === 'cancelled' && fact.agentSpawnCancelledBeforeStart)
+    return { ...fact.agentSpawnCancelledBeforeStart, reason: 'cancelled_before_start' as const };
+  return undefined;
+}
+
+export function agentInterruptTitle(
+  control: Extract<NonNullable<NativeToolMessageFact['agentControl']>, { kind: 'interrupt' }>,
+  label = '已请求',
+) {
+  const agent = control.name ? `『${control.name}』` : '子 Agent';
+  return control.outcome === 'idle' ? `${agent}当前空闲` : `停止${agent} · ${label}`;
+}
+
+function agentControlTitle(control: NonNullable<NativeToolMessageFact['agentControl']>) {
+  if (control.kind === 'interrupt') return agentInterruptTitle(control);
+  const agent = control.name ? `『${control.name}』` : '子 Agent';
+  return control.mode === 'new_turn' ? `请${agent}继续工作` : `给${agent}补充工作`;
+}
+
+export function agentMessageDeliveryLabel(
+  fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &
+    Pick<Partial<NativeToolMessageFact>, 'status' | 'target' | 'agentMessageAccepted'>,
+): string | undefined {
+  if (fact.definitionId !== 'task.message' || fact.definitionVersion !== '1') return undefined;
+  if (fact.agentMessageAccepted && fact.status === 'succeeded')
+    return fact.target && /^a[1-9][0-9]{0,18}$/u.test(fact.target) ? '已发送' : '已入队';
+  if (fact.status === 'outcome_unknown') return '投递结果未知';
+  if (fact.status === 'cancelled') return '已取消';
+  if (fact.status === 'failed') return '失败';
+  return undefined;
+}
+
 /** Names follow stable IDs; structured presentation still requires a supported version. */
 export function desktopToolPresentation(
   fact: Pick<NativeToolMessageFact, 'definitionId' | 'definitionVersion'> &
-    Pick<Partial<NativeToolMessageFact>, 'label' | 'mcpConnection' | 'status'>,
+    Pick<
+      Partial<NativeToolMessageFact>,
+      | 'label'
+      | 'mcpConnection'
+      | 'status'
+      | 'target'
+      | 'agentMessageAccepted'
+      | 'agentMessageRecipient'
+      | 'agentDispatchAcceptanceUnknown'
+      | 'agentControl'
+      | 'agentSpawnInputRejected'
+      | 'agentSpawnCancelledBeforeStart'
+    >,
 ): Pick<
   DesktopMessage,
   'toolName' | 'toolSummaryCategory' | 'webSearchReceipt' | 'title' | 'presentation' | 'shell'
 > {
   const label = labels[fact.definitionId];
   const known = label?.[0].includes(fact.definitionVersion);
+  const agentControl = verifiedNativeAgentControl(fact);
+  const unstartedSpawn = verifiedNativeAgentUnstartedSpawn(fact);
+  const unstartedLabel =
+    unstartedSpawn?.reason === 'cancelled_before_start' ? '启动前已停止' : '未启动';
   const mcp = /^mcp\.([A-Za-z0-9_-]{1,128})\.[a-f0-9]{32}$/.test(fact.definitionId);
   const server = mcp && /^MCP · ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) · /u.exec(fact.label ?? '')?.[1];
   const namedMcp = server && !/^mcp-[a-f0-9]{64}$/.test(server);
+  const agentMessage = known && fact.definitionId === 'task.message';
+  const recipient =
+    fact.agentMessageRecipient ?? (fact.target === 'parent' ? '主 Agent' : fact.target);
+  const delivery = agentMessageDeliveryLabel(fact);
   return {
     ...(known && fact.definitionId === 'web.search' ? { webSearchReceipt: true as const } : {}),
     // Classification follows the original definition, not a remote display name.
@@ -137,21 +216,37 @@ export function desktopToolPresentation(
           ? 'browser_execute'
           : fact.definitionId))
       : undefined,
-    title:
-      known &&
-      fact.definitionId === 'mcp.connect' &&
-      fact.status === 'succeeded' &&
-      fact.mcpConnection?.connected
-        ? ['连接 MCP 服务', fact.mcpConnection.name, '已连接'].filter(Boolean).join(' · ')
-        : label
-          ? label[1]
-          : mcp
-            ? namedMcp
-              ? `调用 MCP 工具 · ${server}`
-              : '调用 MCP 工具'
-            : fact.definitionId.startsWith('mcp.')
-              ? 'MCP 操作'
-              : fact.definitionId,
+    title: unstartedSpawn
+      ? unstartedSpawn.name
+        ? `创建「${unstartedSpawn.name}」· ${unstartedLabel}`
+        : `创建子 Agent · ${unstartedLabel}`
+      : agentControl
+        ? agentControlTitle(agentControl)
+        : agentMessage
+          ? [
+              recipient
+                ? `发给${/^a[1-9][0-9]*$/u.test(recipient) ? ' ' : ''}${recipient}`
+                : '发送 Agent 消息',
+              delivery,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : known &&
+              fact.definitionId === 'mcp.connect' &&
+              fact.status === 'succeeded' &&
+              fact.mcpConnection?.connected
+            ? ['连接 MCP 服务', fact.mcpConnection.name, '已连接'].filter(Boolean).join(' · ')
+            : label
+              ? fact.agentDispatchAcceptanceUnknown
+                ? `${label[1]} · 受理结果未知`
+                : label[1]
+              : mcp
+                ? namedMcp
+                  ? `调用 MCP 工具 · ${server}`
+                  : '调用 MCP 工具'
+                : fact.definitionId.startsWith('mcp.')
+                  ? 'MCP 操作'
+                  : fact.definitionId,
     ...(known && fact.definitionId.startsWith('shell.')
       ? {
           shell: {
@@ -456,6 +551,11 @@ export function desktopToolMessage(
       | 'reinspectedImages'
       | 'imageSourcesListed'
       | 'agentMessageAccepted'
+      | 'agentMessageRecipient'
+      | 'agentDispatchAcceptanceUnknown'
+      | 'agentControl'
+      | 'agentSpawnInputRejected'
+      | 'agentSpawnCancelledBeforeStart'
       | 'agentWait'
       | 'webFetchBatch'
       | 'shellInput'
@@ -475,6 +575,7 @@ export function desktopToolMessage(
 ): DesktopMessage {
   const shell = desktopShell(fact, text);
   const worktreeIssue = desktopWorktreeFailure(fact);
+  const agentControl = verifiedNativeAgentControl(fact);
   const wait = fact.agentWait;
   const waitText =
     wait?.reason === 'failed'
@@ -497,6 +598,7 @@ export function desktopToolMessage(
             events: `收到 ${wait.events} 条子 Agent 事件`,
             completed: '所等待的子 Agent 工作已结束',
             input: '收到新输入，已结束等待',
+            message: '收到子 Agent 消息，已结束等待',
             timeout: '等待期间暂无新事件',
           }[wait.reason];
   const messageAccepted =
@@ -522,6 +624,10 @@ export function desktopToolMessage(
     role: 'tool',
     text:
       planRead ||
+      agentControl ||
+      verifiedNativeAgentUnstartedSpawn(fact) ||
+      fact.agentDispatchAcceptanceUnknown ||
+      messageAccepted ||
       webFetchBatch ||
       (mcpSearchTool && fact.mcpSearch) ||
       fact.fileEditBatchRejectedMember ||
@@ -529,11 +635,9 @@ export function desktopToolMessage(
       (fact.definitionId === 'mcp.connect' && fact.mcpConnection?.connected)
         ? ''
         : (waitText ??
-          (messageAccepted
-            ? '消息已提交'
-            : shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text))
-              ? ''
-              : (mcpOutput ?? text))),
+          (shell && (fact.shellResultVerified || /^[\s\uFEFF]*[[{]/u.test(text))
+            ? ''
+            : (mcpOutput ?? text))),
     ...(waitText ? { agentWait: true as const } : {}),
     ...(fact.mcpLogin ? { mcpLogin: fact.mcpLogin } : {}),
     ...(fact.mcpLoginFailure ? { mcpLoginFailure: fact.mcpLoginFailure } : {}),
@@ -542,7 +646,12 @@ export function desktopToolMessage(
     settled: !['planned', 'dispatching', 'running'].includes(fact.status),
     ...(fact.fileEditBatchRejectedMember ? { fileEditBatchRejectedMember: true } : {}),
     ...desktopToolPresentation(fact),
-    target: hiddenMcpTargets.has(fact.definitionId) ? undefined : fact.target,
+    target:
+      hiddenMcpTargets.has(fact.definitionId) ||
+      agentControl ||
+      (fact.definitionId === 'task.message' && fact.definitionVersion === '1')
+        ? undefined
+        : fact.target,
     ...(shell ? { shell } : {}),
     ...(worktreeIssue ? { toolResult: { ok: false, stderr: worktreeIssue } } : {}),
     ...(fact.ask ? { ask: fact.ask } : {}),
@@ -567,7 +676,7 @@ export function desktopToolMessage(
         ? 'not_executed'
         : fact.status === 'succeeded'
           ? 'completed'
-          : fact.status === 'outcome_unknown'
+          : fact.status === 'outcome_unknown' || fact.agentDispatchAcceptanceUnknown
             ? 'unknown'
             : fact.status === 'planned'
               ? 'queued'
@@ -575,6 +684,64 @@ export function desktopToolMessage(
                 ? 'running'
                 : fact.status,
   };
+}
+
+export async function readNativeAgentMessageBody(
+  bridge: NativeBridge,
+  scope: import('./tool-messages-bridge').NativeToolMessageScope,
+  fact: NativeToolMessageFact,
+  signal: AbortSignal,
+): Promise<string> {
+  if (
+    fact.definitionVersion !== '1' ||
+    (fact.definitionId !== 'task.message' && fact.definitionId !== 'task.follow_up')
+  )
+    throw Error('tool_message_identity_mismatch');
+  const readId = crypto.randomUUID();
+  const close = () =>
+    void bridge
+      .request({ method: 'toolMessages.close', generation: scope.generation, readId })
+      .catch(() => {});
+  signal.throwIfAborted();
+  signal.addEventListener('abort', close, { once: true });
+  try {
+    const page = await bridge.request({
+      method: 'toolMessages.list',
+      generation: scope.generation,
+      viewSelection: scope.viewSelection,
+      historyEpoch: scope.historyEpoch,
+      messageIds: [fact.messageId],
+      includeAgentMessageBody: true,
+      readId,
+    });
+    signal.throwIfAborted();
+    if (
+      !page ||
+      !('kind' in page) ||
+      page.kind !== 'toolMessages.page' ||
+      !('entries' in page) ||
+      page.readId !== readId ||
+      page.entries.length !== 1 ||
+      Object.entries(scope).some(([key, value]) => page.scope[key as keyof typeof scope] !== value)
+    )
+      throw Error('tool_message_identity_mismatch');
+    const entry = page.entries[0];
+    if (
+      entry?.messageId !== fact.messageId ||
+      entry.executionId !== fact.executionId ||
+      entry.resultRevision !== fact.resultRevision ||
+      entry.definitionId !== fact.definitionId ||
+      entry.definitionVersion !== fact.definitionVersion ||
+      typeof entry.agentMessageFullBody !== 'string' ||
+      entry.agentMessageFullBody.length > 1398104
+    )
+      throw Error('tool_message_identity_mismatch');
+    return new TextDecoder('utf-8', { fatal: true }).decode(
+      Uint8Array.from(atob(entry.agentMessageFullBody), (char) => char.charCodeAt(0)),
+    );
+  } finally {
+    signal.removeEventListener('abort', close);
+  }
 }
 
 function desktopWorktreeFailure(
@@ -643,7 +810,7 @@ export function liveToolMessages(
   inputFacts: readonly NativeToolMessageFact[] = [],
   submittedInteractions: ReadonlySet<string> = new Set(),
   unconfirmedApprovals: ReadonlySet<string> = new Set(),
-): { message: DesktopMessage; execution: NativeToolExecution }[] {
+): { message: DesktopMessage; execution: NativeToolExecution & Pick<Execution, 'toolInput'> }[] {
   if (!selection) return [];
   const runIds = new Set(selection.runs.filter((run) => run.isActive).map((run) => run.id));
   const results = new Set(
@@ -803,8 +970,19 @@ export function nativeLiveToolPresentationReady(
   },
   facts: readonly NativeToolMessageFact[],
 ): boolean {
-  if (!entry.message.shell)
-    return entry.execution.inputReady === true || entry.execution.toolInput !== undefined;
+  const { message, execution } = entry;
+  if (
+    message.toolName === 'wait_agent_events' &&
+    execution.kind === 'tool' &&
+    execution.definitionId === 'task.events' &&
+    execution.definitionVersion === '1' &&
+    nativeAgentWaitHasEmptyInput(execution.toolInput) &&
+    !message.settled &&
+    !message.approval &&
+    !message.toolStopping
+  )
+    return nativeLiveAgentWaitDispatchIds(execution) !== undefined;
+  if (!message.shell) return execution.inputReady === true || execution.toolInput !== undefined;
   return facts.some(
     (fact) =>
       fact.messageId === entry.message.id &&
@@ -818,6 +996,7 @@ export function nativeLiveToolPresentationReady(
 type CompleteToolPresentation = {
   message: DesktopMessage;
   fact?: NativeToolMessageFact;
+  agentWaitDispatchIds?: readonly string[];
 };
 
 /** Retain only previously complete, exact-identity rows while replacement metadata loads. */
@@ -850,6 +1029,16 @@ export class NativeToolPresentation {
     );
   }
 
+  retainedAgentWaitDispatchIds(message: DesktopMessage) {
+    if (!message.presentationKey) return undefined;
+    const retained = this.complete.get(message.presentationKey);
+    return message.executionUnconfirmed ||
+      ((message.toolStopping || message.status === 'cancelled') &&
+        retained?.message.id === message.id)
+      ? retained?.agentWaitDispatchIds
+      : undefined;
+  }
+
   project(
     scope: string,
     messages: readonly DesktopMessage[],
@@ -860,6 +1049,7 @@ export class NativeToolPresentation {
     }[],
     boundary?: { bridge: unknown; key: string },
     pendingMessageIds?: ReadonlySet<string>,
+    creationKeys?: ReadonlySet<string>,
   ): DesktopMessage[] {
     if (boundary && (boundary.bridge !== this.bridge || boundary.key !== this.boundary)) {
       this.bridge = boundary.bridge;
@@ -901,18 +1091,45 @@ export class NativeToolPresentation {
       keep.add(key);
       if (!this.order.has(key)) this.order.set(key, this.nextOrder++);
       const entry = liveById.get(message.id);
+      const previous = this.complete.get(key);
       const ready = entry
         ? nativeLiveToolPresentationReady(entry, factsByMessage.get(message.id) ?? [])
         : complete.has(message.id);
       if (ready) {
+        const fact = complete.get(message.id);
+        // The Store stops issuing live wait targets when cancellation is requested.
+        // A prior confirmation still describes the original stopped Tool in this window.
+        const retainedWait = entry
+          ? (message.toolStopping || message.executionUnconfirmed) &&
+            previous?.message.id === message.id
+          : fact?.status === 'cancelled' &&
+            fact.definitionId === 'task.events' &&
+            fact.definitionVersion === '1' &&
+            !fact.agentWaitDispatchIds &&
+            (previous?.message.id === message.id ||
+              previous?.message.id === `native-execution:${fact.executionId}`);
         this.complete.set(key, {
           message,
-          fact: complete.get(message.id),
+          fact,
+          agentWaitDispatchIds:
+            (entry && nativeLiveAgentWaitDispatchIds(entry.execution)) ??
+            (retainedWait ? previous?.agentWaitDispatchIds : undefined),
         });
         const started = this.started.get(key);
         return [started === undefined ? message : { ...message, toolStartOrder: started }];
       }
-      const prior = this.complete.get(key)?.message;
+      const prior = previous?.message;
+      if (
+        entry &&
+        prior?.id === message.id &&
+        previous?.agentWaitDispatchIds !== undefined &&
+        (message.settled || message.executionUnconfirmed)
+      ) {
+        // View can retire the scoped input before the original receipt is readable.
+        const retained = { ...message, executionUnconfirmed: true, toolStopping: false };
+        this.complete.set(key, { ...previous, message: retained });
+        return [retained];
+      }
       if (
         !entry &&
         message.presentationKey &&
@@ -923,6 +1140,22 @@ export class NativeToolPresentation {
         // Keep the previously verified row mounted until the complete receipt takes over.
         return [{ ...prior, executionUnconfirmed: true, toolStopping: false }];
       }
+      // Creation membership is independently verified by the View or original
+      // Model batch. Preserve its slot while the request or receipt is read.
+      if (message.turnId && (message.toolName === 'spawn_agent' || creationKeys?.has(key)))
+        return entry
+          ? [message]
+          : [
+              {
+                ...message,
+                toolName: 'spawn_agent',
+                presentation: 'standalone' as const,
+                title: '创建子 Agent',
+                text: '',
+                status: undefined,
+                executionUnconfirmed: true,
+              },
+            ];
       const pending =
         factsByMessage.get(message.id)?.some((fact) => fact.inputPending) ||
         (entry && pendingExecutions.has(entry.execution.id));

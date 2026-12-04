@@ -6,15 +6,22 @@ export function agentWorkReference(ref: OperationRef): string {
   if (!ref.executionId) throw new AgentError('operation_unverifiable');
   return `aw_${modelIdentifier(ref.executionId)}`;
 }
+
+/** Decode the original dispatch spelling. This does not prove operation ownership. */
+export function agentWorkExecutionId(value: string): string {
+  if (!value.startsWith('aw_')) throw new AgentError('invalid_agent_work_reference');
+  return readModelIdentifier(value.slice(3));
+}
+
 export async function readAgentWorkReference(
   value: Json,
   context: ToolContext,
 ): Promise<OperationRef> {
   try {
     context.signal.throwIfAborted();
-    if (typeof value !== 'string' || !value.startsWith('aw_') || !context.operations.readAgent)
+    if (typeof value !== 'string' || !context.operations.readAgent)
       throw new AgentError('invalid_agent_work_reference');
-    const executionId = readModelIdentifier(value.slice(3));
+    const executionId = agentWorkExecutionId(value);
     const execution = await context.getExecution(executionId);
     const ref = execution?.operationRef;
     if (

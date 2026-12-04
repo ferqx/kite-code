@@ -54,6 +54,14 @@ export function isAgentCreationTaskTool(binding: FrozenTaskTool): boolean {
     binding.extensionId === 'builtin.task' && binding.id === 'task.spawn' && binding.version === '1'
   );
 }
+/** Exact builtin continuation identity. */
+export function isAgentFollowUpTaskTool(binding: FrozenTaskTool): boolean {
+  return (
+    binding.extensionId === 'builtin.task' &&
+    binding.id === 'task.follow_up' &&
+    binding.version === '1'
+  );
+}
 /** Only root Agents observe the builtin Task event mailbox. */
 export function isRootAgentObservationTaskTool(binding: FrozenTaskTool): boolean {
   return (

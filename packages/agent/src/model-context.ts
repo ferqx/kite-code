@@ -166,6 +166,32 @@ export function assembleModelContext(
   return [...modelContextPrefix(sources, resourcesInToolResults), ...projected];
 }
 
+function runtimeStateMessage(source: ContextSource, content = source.content): ModelMessage {
+  return {
+    role: 'user',
+    content: ['<runtime-state source="runtime.kernel">', content, '</runtime-state>'].join('\n'),
+    sourceIds: [source.id],
+  };
+}
+
+function projectRuntimeState(source: ContextSource): ModelMessage {
+  const planningSource = 'builtin.planning:runtime:';
+  if (
+    source.kind === 'runtime_state' &&
+    source.role === 'user' &&
+    source.id.startsWith(planningSource)
+  ) {
+    const runId = source.id.slice(planningSource.length);
+    const firstLineEnd = source.content.indexOf('\n');
+    if (runId && source.content.slice(0, firstLineEnd) === `run: ${runId}` && firstLineEnd >= 0)
+      return runtimeStateMessage(
+        source,
+        `run: current host-bound Run${source.content.slice(firstLineEnd)}`,
+      );
+  }
+  return runtimeStateMessage(source);
+}
+
 function modelContextPrefix(
   sources: readonly ContextSource[],
   resourcesInToolResults: ReadonlySet<string>,
@@ -210,19 +236,7 @@ function modelContextPrefix(
   return [
     ...prefix,
     ...sources.filter((source) => source.placement === 'after_history').map(message),
-    ...(runtime.length
-      ? [
-          {
-            role: 'user' as const,
-            content: [
-              '<runtime-state source="runtime.kernel">',
-              ...runtime.map((source) => source.content),
-              '</runtime-state>',
-            ].join('\n'),
-            sourceIds: runtime.map((source) => source.id),
-          },
-        ]
-      : []),
+    ...runtime.map(projectRuntimeState),
   ];
 }
 
@@ -236,9 +250,18 @@ export function modelHistory(
     sources.filter(({ kind }) => kind === 'skill_resource').map(({ id }) => id),
   );
   const prefix = modelContextPrefix(sources, new Set());
+  const runtime = sources.find((source) => source.placement === 'runtime');
+  const legacyRuntime = runtime && runtimeStateMessage(runtime);
   let start = 0;
   for (const expected of prefix) {
-    if (isDeepStrictEqual(messages[start], expected)) start++;
+    // Old sealed requests carry the original status text in this same source slot.
+    if (
+      isDeepStrictEqual(messages[start], expected) ||
+      (legacyRuntime &&
+        expected === prefix.at(-1) &&
+        isDeepStrictEqual(messages[start], legacyRuntime))
+    )
+      start++;
     else if (!resources.has(expected.sourceIds?.[0] ?? '')) break;
   }
   return messages.slice(start);

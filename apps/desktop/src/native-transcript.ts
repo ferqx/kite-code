@@ -500,6 +500,7 @@ export function desktopTranscript({
   fullReply,
   compressionProgress,
   compressionMessages = [],
+  historyLoading = false,
   traceTurns = false,
 }: {
   messages: readonly Message[];
@@ -512,6 +513,7 @@ export function desktopTranscript({
   fullReply?: (message: Message) => string | undefined;
   compressionProgress?: NativeSelection['compressionProgress'];
   compressionMessages?: NativeSelection['compressionMessages'];
+  historyLoading?: boolean;
   traceTurns?: boolean;
 }): { messages: DesktopMessage[]; turnActivity?: TurnActivity } {
   const observed = new Map(
@@ -527,6 +529,86 @@ export function desktopTranscript({
   const identity = (runId: string) => JSON.stringify(['native-run', storeId, sessionId, runId]);
   const compressionIdentity = (runId: string, executionId: string) =>
     JSON.stringify(['native-compression', storeId, sessionId, runId, executionId]);
+  const resultContinuations = new Map<string, string>();
+  const continuationByRun = new Map<string, string>();
+  const conversationTurnByRun = new Map<string, string | null>();
+  const openingByRun = new Map<string, { messageId: string; conversationTurnId?: string } | null>();
+  if (traceTurns) {
+    for (const run of observed.values()) {
+      if (
+        run.originStoreId === storeId &&
+        run.agentContinuationOf &&
+        run.agentContinuationOf !== run.id
+      ) {
+        continuationByRun.set(run.id, identity(run.agentContinuationOf));
+        if (run.conversationTurnId)
+          conversationTurnByRun.set(
+            run.id,
+            run.conversationTurnId === run.id ? null : run.conversationTurnId,
+          );
+      }
+    }
+    for (const message of history) {
+      const result = message.agentResult;
+      const run = message.runId ? observed.get(message.runId) : undefined;
+      if (
+        !result?.parentRunId ||
+        !message.runId ||
+        message.runId === result.parentRunId ||
+        message.sessionId !== sessionId ||
+        message.originMessage ||
+        message.role !== 'system' ||
+        message.status !== 'complete' ||
+        message.sourceIds?.length !== 1 ||
+        message.sourceIds[0] !== result.sourceId ||
+        (run && run.originStoreId !== storeId)
+      )
+        continue;
+      const parentTurn = identity(result.parentRunId);
+      const knownParent = continuationByRun.get(message.runId);
+      if (knownParent && knownParent !== parentTurn) continue;
+      continuationByRun.set(message.runId, parentTurn);
+      resultContinuations.set(message.id, parentTurn);
+      if (message.id !== result.sourceId || result.outcome === 'outcome_unknown') continue;
+
+      const knownConversationTurn = conversationTurnByRun.get(message.runId);
+      if (
+        knownConversationTurn === null ||
+        (result.conversationTurnId &&
+          (result.conversationTurnId === message.runId ||
+            (knownConversationTurn && knownConversationTurn !== result.conversationTurnId)))
+      ) {
+        conversationTurnByRun.set(message.runId, null);
+        openingByRun.set(message.runId, null);
+        continue;
+      }
+      const existing = openingByRun.get(message.runId);
+      const opening =
+        existing === undefined || existing?.messageId === message.id
+          ? { messageId: message.id, conversationTurnId: result.conversationTurnId }
+          : null;
+      if (!opening && (existing?.conversationTurnId || result.conversationTurnId))
+        conversationTurnByRun.set(message.runId, null);
+      openingByRun.set(message.runId, opening);
+    }
+    for (const [runId, opening] of openingByRun)
+      if (opening?.conversationTurnId) conversationTurnByRun.set(runId, opening.conversationTurnId);
+  }
+  const receivingUserRuns = new Set(conversationTurnByRun.values());
+  const turnsWaitingForOpening = new Set<string>();
+  for (const run of observed.values()) {
+    if (
+      traceTurns &&
+      (run.isActive ||
+        historyLoading ||
+        (run.status === 'completed' && conversationTurnByRun.get(run.id))) &&
+      run.originStoreId === storeId &&
+      run.agentContinuationOf &&
+      run.agentContinuationOf !== run.id &&
+      !openingByRun.get(run.id)
+    )
+      turnsWaitingForOpening.add(identity(run.id));
+  }
   // The View and complete history have independent readers. Only same-scope
   // compression metadata may fill that handoff; the bounded View never replaces
   // history or supplies summary bytes. A confirmed history terminal wins.
@@ -614,11 +696,32 @@ export function desktopTranscript({
   }
   const shellPages = new Map<string, ShellPage>();
   const modeled = desktopMessages(messages, true).map((model, index) => {
-    const message = messages[index]!,
-      run =
-        !message.originMessage && message.sessionId === sessionId && message.runId
-          ? observed.get(message.runId)
-          : undefined;
+    const message = messages[index]!;
+    const runId = !message.originMessage && message.sessionId === sessionId ? message.runId : null;
+    const run = runId ? observed.get(runId) : undefined;
+    const localRunId = run && run.originStoreId !== storeId ? null : runId;
+    const opening = localRunId ? openingByRun.get(localRunId) : undefined;
+    const conversationTurnId = localRunId ? conversationTurnByRun.get(localRunId) : undefined;
+    const agentResultOpening = !!model.agentResult && opening?.messageId === message.id;
+    // The saved opening can establish presentation scope before Run metadata loads.
+    // Final reply status and actions still require the actual observed Run.
+    const presentationRunId =
+      run?.id ??
+      (localRunId && (opening?.conversationTurnId || receivingUserRuns.has(localRunId))
+        ? localRunId
+        : undefined);
+    const scopedInputKind =
+      message.inputKind === 'input.steer' || message.inputKind === 'interaction.answer'
+        ? message.inputKind
+        : undefined;
+    const originalUserTurn =
+      traceTurns &&
+      localRunId &&
+      model.role === 'user' &&
+      message.status === 'complete' &&
+      (message.inputKind === undefined || message.inputKind === 'input.follow_up')
+        ? localRunId
+        : undefined;
     // A local submission and its saved user record keep one DOM identity.
     // Never correlate equal text or borrow an ancestor's input identity.
     const inputCommandId =
@@ -741,7 +844,7 @@ export function desktopTranscript({
         : undefined;
     const result: DesktopMessage = {
       ...(factMessage ?? model),
-      ...(displayTool
+      ...(displayTool && !(factMessage && fact?.definitionId === 'task.message')
         ? desktopToolPresentation({
             ...displayTool,
             ...(liveInput?.label ? { label: liveInput.label } : {}),
@@ -767,7 +870,31 @@ export function desktopTranscript({
             },
           }
         : {}),
-      ...(run && !model.agentResult ? { turnId: identity(run.id) } : {}),
+      ...(presentationRunId && !model.agentResult ? { turnId: identity(presentationRunId) } : {}),
+      ...(originalUserTurn ? { conversationTurnId: originalUserTurn } : {}),
+      ...(model.agentResult && message.runId && resultContinuations.has(message.id)
+        ? {
+            turnId: identity(message.runId),
+            turnContinuationOf: resultContinuations.get(message.id),
+            agentReportContinuation: true as const,
+          }
+        : {}),
+      ...(agentResultOpening
+        ? {
+            agentResultOpening: true as const,
+            ...(conversationTurnId ? { conversationTurnId } : {}),
+            agentResult: {
+              ...model.agentResult!,
+              identity: JSON.stringify([storeId, model.agentResult!.childSessionId]),
+              members: message.agentResult?.completionBatch?.map((member) => ({
+                ...member,
+                identity: JSON.stringify([storeId, member.childSessionId]),
+              })),
+            },
+          }
+        : traceTurns && model.agentResult
+          ? { presentation: 'hidden' as const }
+          : {}),
       ...(inputCommandId ? { presentationKey: inputCommandId } : {}),
       ...(run && message.role === 'tool' && message.sourceIds?.length === 1
         ? {
@@ -782,11 +909,8 @@ export function desktopTranscript({
       ...(run && message.compression && message.sourceIds?.length === 1
         ? { presentationKey: compressionIdentity(run.id, message.sourceIds[0]!) }
         : {}),
-      ...(run &&
-      run.originStoreId === storeId &&
-      message.role === 'user' &&
-      (message.inputKind === 'input.steer' || message.inputKind === 'interaction.answer')
-        ? { inputKind: message.inputKind }
+      ...(localRunId && presentationRunId && message.role === 'user' && scopedInputKind
+        ? { inputKind: scopedInputKind }
         : {}),
       ...(!model.agentResult && !model.agentMessage && replies.has(message.id)
         ? {
@@ -957,6 +1081,8 @@ export function desktopTranscript({
   for (const run of observed.values()) {
     const turnId = identity(run.id);
     const stoppedByService = run.status === 'cancelled' && run.reason === 'service_shutdown';
+    const continuation = continuationByRun.get(run.id);
+    const conversationTurnId = conversationTurnByRun.get(run.id);
     modeled.push({
       id: `native-run-timing:${turnId}`,
       presentationKey:
@@ -966,6 +1092,8 @@ export function desktopTranscript({
           ? run.originCommandId
           : undefined,
       turnId,
+      ...(continuation ? { turnContinuationOf: continuation, agentReportContinuation: true } : {}),
+      ...(conversationTurnId !== undefined ? { conversationTurnId } : {}),
       role: 'system',
       systemKind: 'turn_timing',
       text: '',
@@ -1039,9 +1167,17 @@ export function desktopTranscript({
   return {
     // An old SQL running record cannot establish current execution. Only the
     // matching hot observation above may make that attempt a visible live row.
+    // A verified summary's timing still identifies its user Turn while the
+    // saved opening and its display rows are being read independently.
     messages: modeled.filter(
       (model) =>
         !progressMessages.has(model.id) &&
+        (!model.turnId ||
+          !turnsWaitingForOpening.has(model.turnId) ||
+          model.role === 'user' ||
+          (model.systemKind === 'turn_timing' &&
+            model.agentReportContinuation &&
+            model.conversationTurnId)) &&
         !(model.systemKind === 'turn_failure' && failedConnections.has(model.turnId)) &&
         !(
           model.systemKind === 'compaction' &&
@@ -1053,6 +1189,12 @@ export function desktopTranscript({
       ? {
           turnActivity: {
             turnId: identity(active.id),
+            ...(traceTurns && continuationByRun.has(active.id)
+              ? { automaticAgentSummary: true as const }
+              : {}),
+            ...(turnsWaitingForOpening.has(identity(active.id))
+              ? { awaitingAgentResultOpening: true as const }
+              : {}),
             status:
               active.status === 'cancelling'
                 ? ('cancelling' as const)
@@ -1171,6 +1313,7 @@ export class NativeTranscriptProjection {
       previous.replyRevision === replyRevision &&
       previous.tailIndex !== -1 &&
       before.traceTurns === input.traceTurns &&
+      before.historyLoading === input.historyLoading &&
       before.storeId === input.storeId &&
       before.sessionId === input.sessionId &&
       before.clientStartedAt === input.clientStartedAt &&

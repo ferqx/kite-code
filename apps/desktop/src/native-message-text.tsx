@@ -30,6 +30,7 @@ export function NativeMessageText({
   automatic = false,
   active = true,
   childHandle,
+  projectText,
 }: {
   bridge: NativeBridge;
   generation: number;
@@ -41,6 +42,7 @@ export function NativeMessageText({
   automatic?: boolean;
   active?: boolean;
   childHandle?: string;
+  projectText?: (text: string) => string | undefined;
 }) {
   const readActive = useConversationReadActive();
   const { id, sessionId, seq, deferredText } = message;
@@ -182,7 +184,9 @@ export function NativeMessageText({
     seq,
     id,
   ]);
-  const complete = state.text;
+  const complete =
+    state.text === undefined ? undefined : projectText ? projectText(state.text) : state.text;
+  const previewText = projectText ? message.content : message.content.slice(0, 360);
   const start = page * displayCharacters;
   const safeBoundary = (position: number) =>
     complete && /[\uD800-\uDBFF]/.test(complete[position - 1] ?? '') ? position - 1 : position;
@@ -190,7 +194,7 @@ export function NativeMessageText({
   return (
     <>
       <pre ref={preview} className="tool-detail">
-        {pageText ?? message.content.slice(0, 360)}
+        {pageText ?? previewText}
       </pre>
       {!automatic && state.text === undefined && (
         <Button

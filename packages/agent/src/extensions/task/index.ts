@@ -1,10 +1,11 @@
 import { canonicalJson } from '../../json';
 import { modelCursor, readModelCursor } from '../../model-cursor';
-import { readModelIdentifier } from '../../model-identifier';
+import { modelIdentifier, readModelIdentifier } from '../../model-identifier';
 import { AgentError } from '../../storage/types';
 import type { Extension, Json, ToolContext, ToolDefinition, ToolResult } from '../index';
 import { isChildPreparationFailure } from './preparation-failure';
 import { defaultTaskRoleId } from './roles';
+import { AgentStartCancelledAfterAdmission } from './start-cancellation';
 import { agentWorkReference, readAgentWorkReference } from './work-reference';
 
 export { createDefaultTaskRequestClassifier } from '../../permissions/task-request';
@@ -15,6 +16,7 @@ export {
   isRootOnlyTaskTool,
   readOnlyTaskToolIds,
 } from './roles';
+export { agentWorkExecutionId } from './work-reference';
 
 export interface TaskRole {
   readonly id: string;
@@ -48,6 +50,23 @@ function text(input: Record<string, Json>, key: string): string {
 function result(details: Json): ToolResult {
   return { outcome: 'succeeded', content: canonicalJson(details), details };
 }
+
+function agentDirectoryText(details: Record<string, Json>): string {
+  const items = Array.isArray(details.items) ? details.items : [];
+  const lines = items.map((item) => {
+    const row = value(item);
+    const name =
+      typeof row.task_name === 'string' ? row.task_name.replace(/\s+/gu, ' ').trim() : '';
+    const outcome =
+      typeof row.last_outcome === 'string' && row.last_result_work_ref === row.work_ref
+        ? ` · ${row.last_outcome}`
+        : '';
+    return `${name || 'Child Agent'} [${text(row, 'target')}] — ${text(row, 'state')}${outcome}`;
+  });
+  if (details.next_cursor) lines.push('Additional child Agents are omitted.');
+  return lines.join('\n') || 'No child Agents.';
+}
+
 /** Import and construction perform no I/O. Every child uses the ordinary controlled operation path. */
 export function createTaskExtension(options: TaskOptions): Extension {
   const roles = new Map<string, TaskRole>();
@@ -104,12 +123,22 @@ export function createTaskExtension(options: TaskOptions): Extension {
     description:
       'Exact opaque work_ref returned for that work. Copy the entire string verbatim; ordinary UUID-backed references have 26 characters. Never shorten, decode or reconstruct it.',
   };
+  const dispatchIds = {
+    type: 'array',
+    minItems: 1,
+    maxItems: 200,
+    uniqueItems: true,
+    items: { type: 'string', minLength: 1, maxLength: 256 },
+    description:
+      'Omit this field to collect all child work started in the current turn. Specify exact dispatch_id values only to wait for a subset or for work from an earlier turn.',
+  };
   const errors: Record<string, [string, string, boolean | null]> = {
     invalid_task_arguments: ['invalid_request', 'correct_request', false],
     invalid_input_request: ['invalid_request', 'correct_request', false],
     invalid_agent_message: ['invalid_request', 'correct_request', false],
     invalid_wait_timeout: ['invalid_request', 'correct_request', false],
     child_configuration_unavailable: ['recovery_required', 'request_recovery', null],
+    agent_start_failed: ['dispatch_failed', 'inspect_original', false],
     invalid_request: ['invalid_request', 'correct_request', false],
     task_role_unavailable: ['invalid_request', 'correct_request', false],
     invalid_cursor: ['invalid_cursor', 'restart_observation', false],
@@ -132,13 +161,15 @@ export function createTaskExtension(options: TaskOptions): Extension {
     invalid_request:
       'The Agent request has invalid arguments or an unavailable role. Correct it using the declared tool schema and available presets.',
     invalid_work_reference:
-      'The work_ref could not be verified in this parent scope. Copy the exact returned work_ref from spawn_agent, follow_up_agent or list_agents. This reference check did not change existing Agent work; it may still be running.',
+      'The child work reference could not be verified in this parent scope. Copy the exact identifier returned by spawn_agent, follow_up_agent or list_agents. The referenced work may still be running.',
     invalid_cursor:
       'The observation cursor is invalid or ahead of the current mailbox or directory. Reuse the last valid next_cursor from the same tool and observation scope. This failure does not cancel existing Agent work.',
     cursor_expired:
       'The observation cursor is no longer retained. Pass resume_after_seq as cursor when provided, or restart observation. Existing Agent work may still be running.',
     agent_unavailable:
       'The requested Agent is unavailable in this parent scope. Use a target returned by list_agents. Do not create a replacement to recover an unknown result.',
+    dispatch_failed:
+      'The recorded assignment could not start a child turn. Check the original Agent state before sending another assignment.',
     target_changed:
       'The selected Agent work changed or ended before this request could be accepted. Observe its current state before making a new request.',
     operation_conflict:
@@ -153,11 +184,30 @@ export function createTaskExtension(options: TaskOptions): Extension {
       'The original Agent operation receipt could not be verified. Inspect the original receipt and current Agent state before proceeding.',
   };
   const safe =
-    (command: boolean, execute: (input: Json, context: ToolContext) => Promise<ToolResult>) =>
+    (
+      id: string,
+      command: boolean,
+      execute: (input: Json, context: ToolContext) => Promise<ToolResult>,
+    ) =>
     async (input: Json, context: ToolContext): Promise<ToolResult> => {
       try {
         return await execute(input, context);
       } catch (error) {
+        if (id === 'task.spawn' && error instanceof AgentStartCancelledAfterAdmission) {
+          const details = {
+            accepted: true,
+            error: {
+              code: 'operation_cancelled',
+              message: 'The Agent assignment was accepted and stopped before the child started.',
+              next_action: 'none',
+            },
+          };
+          return {
+            outcome: 'cancelled',
+            content: canonicalJson(details),
+            details: { ...details, diagnostic: { code: error.code } },
+          };
+        }
         const code = error instanceof AgentError ? error.code : '';
         const preparationFailed = command && isChildPreparationFailure(error);
         const creationDenied = preparationFailed && code === 'child_agent_creation_denied';
@@ -186,7 +236,9 @@ export function createTaskExtension(options: TaskOptions): Extension {
               ? 'Agent observation was cancelled.'
               : !command && projected[0] === 'receipt_unverifiable'
                 ? 'The Agent observation could not be verified. Observe the current state again; this failure does not prove any child work stopped, failed or disappeared.'
-                : errorMessages[projected[0] as string]!;
+                : id === 'task.events' && projected[0] === 'invalid_work_reference'
+                  ? 'One or more dispatch IDs could not be verified. To wait for all child work started in this turn, call wait_agent once with no arguments. To select a subset, use the exact dispatch_id for each required child.'
+                  : errorMessages[projected[0] as string]!;
         const message =
           command && projected[2] === false
             ? `This Agent request was not accepted. ${explanation}`
@@ -227,7 +279,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
     command: boolean,
     execute: (input: Json, context: ToolContext) => Promise<ToolResult>,
   ): ToolDefinition => {
-    const guarded = safe(command, execute);
+    const guarded = safe(id, command, execute);
     const model: ToolDefinition['model'] = { name, snakeCase: true, resultVersion: '1' };
     const projections: Record<string, Omit<NonNullable<ToolDefinition['model']>, 'name'>> = {
       'task.spawn': {
@@ -236,7 +288,19 @@ export function createTaskExtension(options: TaskOptions): Extension {
       },
       'task.follow_up': {
         parameterNames: { agentId: 'target', content: 'message' },
-        inputSchema: object({ agentId: shortTarget, content }, ['agentId', 'content']),
+        inputSchema: object(
+          {
+            agentId: {
+              ...shortTarget,
+              description: 'Copy the existing child target returned by spawn_agent or list_agents.',
+            },
+            content: {
+              ...content,
+              description: 'The work to perform and any new facts or material needed for it.',
+            },
+          },
+          ['agentId', 'content'],
+        ),
       },
       'task.interrupt': {
         parameterNames: { agentId: 'target' },
@@ -251,10 +315,16 @@ export function createTaskExtension(options: TaskOptions): Extension {
       },
       'task.events': {
         parameterNames: { waitMs: 'timeout_ms' },
-        inputSchema: object(
-          { waitMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } },
-          [],
-        ),
+        inputSchema: {
+          ...object(
+            {
+              dispatchIds,
+              waitMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            },
+            [],
+          ),
+          not: { required: ['dispatchIds', 'waitMs'] },
+        },
       },
       'task.list': { inputSchema: object({}, []) },
     };
@@ -284,19 +354,39 @@ export function createTaskExtension(options: TaskOptions): Extension {
             events: Array.isArray(details.events)
               ? details.events.map((event) => project(value(event)))
               : [],
+            ...(Array.isArray(details.dispatches)
+              ? { dispatches: details.dispatches.map((dispatch) => project(value(dispatch))) }
+              : {}),
           });
-        if (id === 'task.list')
+        if (id === 'task.list') return agentDirectoryText(details);
+        if (
+          id === 'task.message' &&
+          details.accepted === true &&
+          details.delivery === 'queued' &&
+          Object.hasOwn(details, 'agentMessageRecipient')
+        )
           return canonicalJson({
-            items: Array.isArray(details.items)
-              ? details.items.map((item) => project(value(item)))
-              : [],
-            ...(details.next_cursor ? { truncated: true } : {}),
+            accepted: true,
+            delivery: 'queued',
+            status_note:
+              'Message queued. An idle child stays idle and any active assignment stays in place. If the current user asked the child to do work, use follow_up_agent for the same target with the requested work and facts. If the user only asked you to relay information, confirm it was queued.',
           });
+        if (id === 'task.spawn' && details.accepted === true) {
+          const { report_pending, ...dispatch } = details;
+          return canonicalJson({
+            ...project(dispatch),
+            ...(report_pending === true ? { completion_status: 'report_pending' } : {}),
+            status_note:
+              report_pending === true
+                ? 'Dispatch accepted; the required result is still pending. Any independently checked findings are progress until the required reports arrive. Give a brief interim update, then end the current turn when only reports remain. Do not poll, send reminders, or write the complete deliverable while waiting. Keep any further assignments within the specific work requested by the user.'
+                : 'Dispatch accepted. Use the separate completion report to learn the result. Continue any independent work. If only completion reports remain, briefly update the user and end the current turn. Do not poll or send reminders while waiting. If the user asks for progress first, report only confirmed facts.',
+          });
+        }
         return canonicalJson(project(details));
       },
       description,
       inputSchema: schema,
-      ...(command ? { recovery: { version: '1' }, resume: guarded } : {}),
+      ...(command || id === 'task.events' ? { recovery: { version: '1' }, resume: guarded } : {}),
       execute: guarded,
     };
   };
@@ -336,11 +426,19 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.spawn',
         'spawn_agent',
-        `Delegate a concrete scoped message to a reusable child Agent. Default role ${defaultRole}: ${roles.get(defaultRole)!.description} Choose a registered agent_type capable of the required work within the parent tool and permission ceiling. Include exact targets, deliverables and once-only limits. The returned target identifies this child for later commands. Acceptance can be queued. The finished report arrives separately in the parent mailbox.`,
+        `Start a reusable child Agent on a concrete assignment. Pass ${presets.length ? 'task_name, message, and optional agent_type' : 'task_name and message'} at the top level. Do not wrap them in parameters. Default role ${defaultRole}: ${roles.get(defaultRole)!.description} The child delivers its finished report to the parent.`,
         object(
           {
-            prompt: content,
-            taskName: { type: 'string', minLength: 1, maxLength: 120 },
+            prompt: {
+              ...content,
+              description: 'Complete assignment, including its target, deliverable, and limits.',
+            },
+            taskName: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 120,
+              description: 'Short name for the assignment, shown in the client.',
+            },
             ...(presets.length
               ? {
                   preset: {
@@ -378,14 +476,15 @@ export function createTaskExtension(options: TaskOptions): Extension {
             agent_id: ref.childSessionId!,
             ...(agent ? { target: agent[1] } : {}),
             work_ref: agentWorkReference(ref),
-            state: 'queued',
+            state: 'running',
+            report_pending: true,
           });
         },
       ),
       make(
         'task.follow_up',
         'follow_up_agent',
-        'Continue the child identified by target. Active work receives guidance at a safe boundary. An idle child starts a new turn in the same Session. Acceptance is separate from completion. Compare the dispatch identity with the resulting report before adopting the result.',
+        'Assign concrete work the user wants an existing child to perform in response to the current request. Use send_agent_message for information the child should know for later, including when the user is still waiting for materials or wants work to wait. Use this tool directly when the request asks the child to act, even if it is phrased as telling or messaging the child. Pass only target and message. An idle child starts a new turn in the same session. An active child receives the work as guidance in its current turn at the next safe boundary. Match the dispatch to its completion report.',
         object({ agentId, content }, ['agentId', 'content']),
         true,
         command('follow_up'),
@@ -401,7 +500,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.message',
         'send_agent_message',
-        'Queue a complete message to a direct child or parent. When a child worktree creation notice arrives, relay its exact path and relevant task facts only to the direct children that need them; use this tool for active children and follow_up_agent for concrete remaining work in an idle child. A worktree notice neither changes cwd nor grants permission: use the reported path explicitly within existing permissions. A successful result acknowledges queue acceptance only; it does not confirm that the recipient received, read or acted on the message. Do not wait for an additional message acknowledgment after success. Continue independent authorized work. If a child cannot proceed without an answer, finish with an honest pending-decision result containing the complete question and completed/unfinished facts, so the parent can resolve it and explicitly continue the same child. Idle recipients stay idle; use follow_up_agent when an idle child must resume concrete remaining work.',
+        'Relay information for later to a direct child or parent. An idle recipient stays idle. Success confirms that the message was queued. When the user wants a child to do work now, use follow_up_agent with the work and the new facts. Send mail to the parent only for a real blocker, an unfinished handoff, or an explicitly requested interim update. Your final reply automatically delivers the completed work to the parent. Use that reply for the completion report.',
         {
           ...object({ agentId, target: { enum: ['parent'] }, content }, ['content']),
           oneOf: [
@@ -415,19 +514,26 @@ export function createTaskExtension(options: TaskOptions): Extension {
           if (!context.operations.sendStableAgentMessage)
             throw new AgentError('operation_unverifiable');
           const selected = args.target === 'parent' ? 'parent' : text(args, 'agentId');
-          await context.operations.sendStableAgentMessage(
+          const recipient = await context.operations.sendStableAgentMessage(
             await targetId(context, selected),
             text(args, 'content'),
           );
-          return result({ accepted: true, delivery: 'queued' });
+          const delivery = { accepted: true, delivery: 'queued' };
+          return recipient && selected === `a${recipient.seq}`
+            ? {
+                ...result(delivery),
+                details: { ...delivery, agentMessageRecipient: recipient },
+              }
+            : result(delivery);
         },
       ),
       make(
         'task.events',
         'wait_agent',
-        'Wait for any new event in the parent mailbox. Defaults to 30000ms; zero returns immediately. The runtime remembers the mailbox position for the next call. Complete child reports are delivered separately. An empty timeout does not establish failure or completion. A timeout does not stop child work. If a child result is still needed, continue independent authorized work or call wait_agent again. An empty timeout by itself does not call for a user update.',
+        'When your own work is ready, call wait_agent once with no arguments to collect all child work started in this turn. The runtime keeps this call open through partial successes. Use exact dispatch_ids only when you need a specific selection of work. The call returns when the selected work finishes, a selected operation fails, is cancelled or is unknown, or a message or steering needs attention. Complete reports are delivered separately. Use timeout_ms only to explicitly observe mailbox events for a limited time. Zero reads immediately. An empty observation does not establish failure or completion.',
         object(
           {
+            dispatchIds,
             workRefs: {
               type: 'array',
               minItems: 1,
@@ -444,8 +550,23 @@ export function createTaskExtension(options: TaskOptions): Extension {
         async (input, context) => {
           const args = value(input);
           if (!context.operations.waitAgentEvents) throw new AgentError('operation_unverifiable');
-          const refs = Array.isArray(args.workRefs)
-            ? await Promise.all(args.workRefs.map((ref) => readAgentWorkReference(ref, context)))
+          const explicitDispatches = Array.isArray(args.dispatchIds);
+          const waitForAll =
+            explicitDispatches ||
+            (args.workRefs === undefined && args.cursor === undefined && args.waitMs === undefined);
+          if (
+            explicitDispatches &&
+            (args.workRefs !== undefined || args.cursor !== undefined || args.waitMs !== undefined)
+          )
+            throw new AgentError('invalid_task_arguments');
+          const dispatches = Array.isArray(args.dispatchIds)
+            ? args.dispatchIds.map((id) => {
+                if (typeof id !== 'string') throw new AgentError('invalid_agent_work_reference');
+                return `aw_${modelIdentifier(id)}`;
+              })
+            : args.workRefs;
+          const refs = Array.isArray(dispatches)
+            ? await Promise.all(dispatches.map((ref) => readAgentWorkReference(ref, context)))
             : undefined;
           let afterSeq = args.cursor;
           if (typeof afterSeq === 'string' && !decimalPosition.test(afterSeq))
@@ -462,7 +583,8 @@ export function createTaskExtension(options: TaskOptions): Extension {
           const waited = await context.operations.waitAgentEvents({
             ...(typeof afterSeq === 'string' ? { afterSeq } : {}),
             ...(refs ? { workRefs: refs } : {}),
-            waitMs: typeof args.waitMs === 'number' ? args.waitMs : 30000,
+            ...(waitForAll ? { waitForAll: true } : {}),
+            waitMs: waitForAll ? null : typeof args.waitMs === 'number' ? args.waitMs : 30000,
           });
           const senderTargets = await targets(
             context,
@@ -472,6 +594,14 @@ export function createTaskExtension(options: TaskOptions): Extension {
             reason: waited.reason,
             ...(afterSeq === undefined ? {} : { next_cursor: waited.nextSeq }),
             ...(waited.historyGap ? { history_gap: true } : {}),
+            ...(waited.dispatches
+              ? {
+                  dispatches: waited.dispatches.map(({ ref, status }) => ({
+                    work_ref: agentWorkReference(ref),
+                    status,
+                  })),
+                }
+              : {}),
             events: waited.events.map((event) => ({
               seq: event.seq,
               agent_id: event.agentId,
@@ -496,7 +626,7 @@ export function createTaskExtension(options: TaskOptions): Extension {
       make(
         'task.list',
         'list_agents',
-        'List the current direct children, stable targets and last known work. A previous result can precede the current queued or running work. This is an observation only.',
+        'List direct children and their current status. Copy the bracketed target for follow_up_agent to assign work or send_agent_message to relay information. Idle means there is no active child work. Reports are delivered separately.',
         object(
           {
             agentIds: {
@@ -539,41 +669,19 @@ export function createTaskExtension(options: TaskOptions): Extension {
               agent_id: item.agentId,
               target: `a${item.seq}`,
               task_name: item.taskName,
-              assignment_summary: item.assignmentSummary,
-              assignment_source: item.assignmentSource,
-              current_work_summary: item.currentWorkSummary,
-              current_work_source: item.currentWorkSource,
-              work_relation: item.workRelation,
               state: item.state,
               work_ref: agentWorkReference(item.ref),
               last_outcome: item.lastOutcome,
-              last_result_source: item.lastResultSource,
               last_result_work_ref: item.lastResultRef
                 ? agentWorkReference(item.lastResultRef)
                 : null,
-              last_result_summary: item.lastResultSource?.content.slice(0, 512) ?? null,
             })),
             next_cursor:
               page.nextAfterSeq === null
                 ? null
                 : modelCursor(scope, { afterSeq: page.nextAfterSeq, upperSeq: page.upperSeq }),
-          } as unknown as Json;
-          const complete = canonicalJson(details);
-          if (new TextEncoder().encode(complete).byteLength > 32768 && context.artifacts) {
-            const reference = await context.artifacts.publish({
-              key: 'agents-directory',
-              content: new TextEncoder().encode(complete),
-              mediaType: 'application/json; charset=utf-8',
-            });
-            return {
-              outcome: 'succeeded',
-              content: 'Complete Agent directory and sources.',
-              details,
-              artifactRefs: [reference],
-              modelContent: { kind: 'artifact', reference, encoding: 'utf-8' },
-            };
-          }
-          return result(details);
+          };
+          return { outcome: 'succeeded', content: agentDirectoryText(details), details };
         },
       ),
     ],

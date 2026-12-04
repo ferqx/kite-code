@@ -228,6 +228,8 @@ export interface ExecutionScope {
   signal: AbortSignal;
   decisionSources?: readonly ContextSource[];
   checkFreshness?: (toolExecutionId?: string) => Promise<void>;
+  /** Applies after a child carrier is durably accepted and is waiting for dispatch. */
+  checkAcceptedChildFreshness?: () => Promise<void>;
   onRequirementsRegistered?: (transition: RequirementRegistrationTransition) => Promise<void>;
   checkpoint?: () => Promise<void>;
   bindings?: ScopedBindings;
@@ -259,6 +261,7 @@ export interface StandaloneScope {
   cancelWithParent?: boolean;
   requirements?: readonly RequirementRef[];
   checkFreshness?: () => Promise<void>;
+  checkAcceptedChildFreshness?: () => Promise<void>;
   onRequirementsRegistered?: (transition: RequirementRegistrationTransition) => Promise<void>;
   checkpoint?: () => Promise<void>;
   bindings?: ScopedBindings;
@@ -2018,7 +2021,15 @@ export class UnifiedExecution {
           call.model.error,
           definition?.version,
           call.model.error === 'invalid_tool_arguments' && definition && !validateInput
-            ? modelToolArgumentError(definition, call)
+            ? modelToolArgumentError(
+                definition,
+                call,
+                scope.bindings?.extensions.find((extension) =>
+                  extension.tools?.some(
+                    (tool) => tool.id === definition.id && tool.version === definition.version,
+                  ),
+                )?.id,
+              )
             : undefined,
         ),
         dispatched: false,
@@ -2823,27 +2834,8 @@ export class UnifiedExecution {
       scope.signal.removeEventListener('abort', cancel);
       await cancellation;
     }
-    let requirements: Awaited<ReturnType<UnifiedExecution['requirements']>> = [];
-    if (result!.outcome === 'succeeded') {
-      try {
-        requirements = await this.requirements(scope, 'completion', executionId);
-      } catch (error) {
-        result = {
-          outcome: 'failed',
-          content: error instanceof AgentError ? error.code : 'necessary_condition_failed',
-          details: { actualResult: JSON.parse(JSON.stringify(result)) as Json },
-        };
-      }
-    }
     try {
-      await this.options.store.finishExecution({
-        expectedStoreId: scope.command.originStoreId,
-        owner: scope.owner,
-        executionId,
-        status: result!.outcome,
-        result: JSON.parse(JSON.stringify(result)) as Json,
-        requirements,
-      });
+      await this.finishJobResult(scope, existing, result!);
     } finally {
       if (
         attempted &&
@@ -2857,6 +2849,70 @@ export class UnifiedExecution {
         release = undefined;
       } else {
         await this.disposeJob(executionId, definition, handle, release);
+      }
+    }
+  }
+  private async finishJobResult(
+    scope: StandaloneScope,
+    execution: ExecutionRecord,
+    result: ToolResult,
+  ): Promise<void> {
+    const owner = {
+      expectedStoreId: scope.command.originStoreId,
+      owner: scope.owner,
+      executionId: execution.id,
+    };
+    for (;;) {
+      let requirements: RequirementEvaluation[] = [];
+      if (result.outcome === 'succeeded') {
+        try {
+          requirements = await this.requirements(scope, 'completion', execution.id);
+        } catch (error) {
+          result = {
+            outcome: 'failed',
+            content: error instanceof AgentError ? error.code : 'necessary_condition_failed',
+            details: { actualResult: JSON.parse(JSON.stringify(result)) as Json },
+          };
+        }
+      }
+      try {
+        await this.options.store.finishExecution({
+          ...owner,
+          status: result.outcome,
+          result: JSON.parse(JSON.stringify(result)) as Json,
+          requirements,
+        });
+        return;
+      } catch (error) {
+        if (
+          !execution.childSessionId ||
+          result.outcome !== 'succeeded' ||
+          !(error instanceof AgentError) ||
+          error.code !== 'child_execution_unsettled' ||
+          !this.options.waitForChange
+        )
+          throw error;
+      }
+      // Late work in the child Session can race the observer's last check. The failed
+      // transaction committed nothing; keep the original Job under this owner and retry its result.
+      for (;;) {
+        const snapshot = await this.options.store.inspectChildSettlement(owner);
+        if (snapshot.outcomeUnknown || snapshot.cancelRequested || scope.signal.aborted) {
+          const cancelled =
+            snapshot.cancelRequested && !snapshot.pending && !snapshot.outcomeUnknown;
+          result = {
+            outcome: cancelled ? 'cancelled' : 'outcome_unknown',
+            content: cancelled ? 'cancel_requested' : 'child_settlement_unconfirmed',
+            ...(result.details !== undefined ? { details: result.details } : {}),
+          };
+          break;
+        }
+        if (!snapshot.pending) break;
+        try {
+          await this.options.waitForChange!(snapshot.cursor, scope.signal, 30000);
+        } catch (error) {
+          if (!scope.signal.aborted) throw error;
+        }
       }
     }
   }

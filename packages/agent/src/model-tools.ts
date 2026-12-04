@@ -1,6 +1,7 @@
 import type { ModelRequest, ModelTool, ModelToolCall } from '@kite-ai/ai';
 import type Ajv from 'ajv';
 import type { ToolDefinition } from './extensions';
+import { isAgentCreationTaskTool } from './extensions/task/roles';
 import { compileModelSchema } from './model-schema';
 import { AgentError, type Json, type JsonSchema, type ToolCall } from './storage/types';
 
@@ -277,6 +278,7 @@ export function modelToolMessages(messages: ModelRequest['messages']): ModelRequ
 export function modelToolArgumentError(
   definition: ToolDefinition,
   call: ToolCall,
+  extensionId?: string,
 ): string | undefined {
   try {
     const schema = definition.model
@@ -284,9 +286,32 @@ export function modelToolArgumentError(
           .inputSchema
       : definition.inputSchema;
     const validate = compileModelSchema(schema);
-    if (validate(JSON.parse(modelToolCall(call).arguments))) return;
+    const isValid: (input: Json) => boolean = validate;
+    const input = JSON.parse(modelToolCall(call).arguments) as Json;
+    if (isValid(input)) return;
+    const errors = validate.errors;
+    if (
+      isAgentCreationTaskTool({ extensionId, id: definition.id, version: definition.version }) &&
+      object(input) &&
+      !Object.hasOwn(input, 'message') &&
+      object(input.parameters)
+    ) {
+      const { parameters, ...topLevel } = input;
+      const message = parameters.message;
+      // Probe the exact mistake against the schema. Execution keeps the rejected input.
+      if (
+        typeof message === 'string' &&
+        message.trim() &&
+        Object.entries(parameters).every(
+          ([key, value]) =>
+            key === 'message' || (Object.hasOwn(topLevel, key) && topLevel[key] === value),
+        ) &&
+        isValid({ ...topLevel, message })
+      )
+        return 'The required message field belongs at the top level. Move it out of parameters and omit the parameters object.';
+    }
     // Use only the selected public schema. Instance paths and params can contain arbitrary input.
-    return validate.errors
+    return errors
       ?.map(({ keyword, schemaPath, message }) => {
         const error = `${schemaPath}: ${message}`;
         if (keyword !== 'additionalProperties' || !schemaPath.startsWith('#/')) return error;

@@ -2835,6 +2835,7 @@ export type ResultContextSource = {
   resultRevision: string;
   originStoreId: string;
   inclusion: 'automatic' | 'explicit';
+  agentCompletion?: { dispatchRunId: string; remaining: number };
   result: ResultContextSource___schema0;
 };
 export type ContextEstimateQuery = {
@@ -3602,6 +3603,8 @@ export type Run = {
   originCommandId: string;
   originStoreId: string;
   carrierExecutionId?: string;
+  agentContinuationOf?: string;
+  conversationTurnId?: string;
   rootWorkCommandId?: string;
   rootWorkSeq?: string;
   status:
@@ -3779,9 +3782,17 @@ export type Message = {
     resultRevision: string;
     childSessionId: string;
     childRunId: string | null;
+    parentRunId?: string;
+    conversationTurnId?: string;
     name: string;
     outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
     contentComplete: boolean;
+    completionBatch?: Array<{
+      executionId: string;
+      childSessionId: string;
+      name: string;
+      outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    }>;
   };
   originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
   contentFormat?: 'unsupported';
@@ -4447,6 +4458,8 @@ export type BrowserView = {
     originCommandId: string;
     originStoreId: string;
     carrierExecutionId?: string;
+    agentContinuationOf?: string;
+    conversationTurnId?: string;
     rootWorkCommandId?: string;
     rootWorkSeq?: string;
     status:
@@ -4550,6 +4563,8 @@ export type BrowserRunFacts = {
     originCommandId: string;
     originStoreId: string;
     carrierExecutionId?: string;
+    agentContinuationOf?: string;
+    conversationTurnId?: string;
     rootWorkCommandId?: string;
     rootWorkSeq?: string;
     status:
@@ -4646,9 +4661,17 @@ export type SelectedContextPage = {
       resultRevision: string;
       childSessionId: string;
       childRunId: string | null;
+      parentRunId?: string;
+      conversationTurnId?: string;
       name: string;
       outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
       contentComplete: boolean;
+      completionBatch?: Array<{
+        executionId: string;
+        childSessionId: string;
+        name: string;
+        outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      }>;
     };
     originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
     contentFormat?: 'unsupported';
@@ -4678,6 +4701,7 @@ export type SelectedContextPage = {
     resultRevision: string;
     originStoreId: string;
     inclusion: 'automatic' | 'explicit';
+    agentCompletion?: { dispatchRunId: string; remaining: number };
     result: SelectedContextPage___schema0;
   }>;
   nextAfterSeq: string | null;
@@ -4896,6 +4920,7 @@ export type IncludeResultResponse = {
     resultRevision: string;
     originStoreId: string;
     inclusion: 'automatic' | 'explicit';
+    agentCompletion?: { dispatchRunId: string; remaining: number };
     result: IncludeResultResponse___schema0;
   };
 };
@@ -5069,9 +5094,17 @@ export type MessageList = Array<{
     resultRevision: string;
     childSessionId: string;
     childRunId: string | null;
+    parentRunId?: string;
+    conversationTurnId?: string;
     name: string;
     outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
     contentComplete: boolean;
+    completionBatch?: Array<{
+      executionId: string;
+      childSessionId: string;
+      name: string;
+      outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    }>;
   };
   originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
   contentFormat?: 'unsupported';
@@ -5202,9 +5235,17 @@ export type MessageChangesPage = {
       resultRevision: string;
       childSessionId: string;
       childRunId: string | null;
+      parentRunId?: string;
+      conversationTurnId?: string;
       name: string;
       outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
       contentComplete: boolean;
+      completionBatch?: Array<{
+        executionId: string;
+        childSessionId: string;
+        name: string;
+        outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      }>;
     };
     originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
     contentFormat?: 'unsupported';
@@ -5255,6 +5296,8 @@ export type SessionView = {
     originCommandId: string;
     originStoreId: string;
     carrierExecutionId?: string;
+    agentContinuationOf?: string;
+    conversationTurnId?: string;
     rootWorkCommandId?: string;
     rootWorkSeq?: string;
     status:
@@ -5410,9 +5453,17 @@ export type SessionView = {
       resultRevision: string;
       childSessionId: string;
       childRunId: string | null;
+      parentRunId?: string;
+      conversationTurnId?: string;
       name: string;
       outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
       contentComplete: boolean;
+      completionBatch?: Array<{
+        executionId: string;
+        childSessionId: string;
+        name: string;
+        outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+      }>;
     };
     originMessage?: { storeId: string; sessionId: string; messageId: string; runId: string | null };
     contentFormat?: 'unsupported';

@@ -9,6 +9,8 @@ import { startService } from '../../../apps/service/src';
 import { BackgroundExecutionPageSchema } from '../../../apps/service/src/http/schema';
 import { semanticDigest } from '../../../packages/agent/src/json';
 import { createProfileBackup, restoreProfileBackup } from '../../../packages/agent/src/maintenance';
+import { readBackgroundExecutions } from '../../../packages/agent/src/storage/sqlite/background-directory';
+import { SqliteOperations } from '../../../packages/agent/src/storage/sqlite/operations';
 import { temporaryDirectory } from '../../fixtures/test-filesystem';
 import { prepareQualifiedSqliteFixture } from '../../fixtures/unified-agent/qualified-sqlite-fixture';
 
@@ -289,6 +291,30 @@ test('public background directory reads all original Jobs beyond history, scopes
     expect(carrier.childSession?.id).toBe(child.childSessionId);
     expect(carrier.childRun?.id).toBe(activation.run.id);
     expect(carrier.run?.id).toBe(run.id);
+    const readOnlyDatabase = new Database(join(root, 'test', 'core.db'), { readonly: true });
+    const directory = new SqliteOperations(readOnlyDatabase, true);
+    try {
+      const runRecord = directory.runRecord.bind(directory);
+      // An independently expanded Run projection must fit the same closed directory schema.
+      directory.runRecord = (row) => ({
+        ...runRecord(row),
+        agentContinuationOf: 'original-dispatch',
+        conversationTurnId: 'accepted-user-turn',
+      });
+      const exact = BackgroundExecutionPageSchema.parse(
+        readBackgroundExecutions(directory, {
+          expectedStoreId: storeId,
+          subjectId: 'owner',
+          executionId: carrier.execution.id,
+          includeSourceTool: true,
+        }),
+      );
+      expect(exact.items).toEqual([carrier]);
+      expect(exact.items[0]?.childRun?.carrierExecutionId).toBe(carrier.execution.id);
+    } finally {
+      directory.releaseStatements();
+      readOnlyDatabase.close();
+    }
     const descendant = all.find((i) => i.execution.id === nested.executionId)!;
     expect(descendant.session.id).toBe(activation.session.id);
     expect(descendant.rootSession.id).toBe('s');

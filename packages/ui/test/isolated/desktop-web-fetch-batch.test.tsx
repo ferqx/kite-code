@@ -236,13 +236,12 @@ test('a failed singleton trace names the trusted failure while preserving its or
           expanded={{ trace: open }}
           restoredExpanded={new Set()}
           onToggle={() => {}}
-          renderTool={(record, parentDisclosureOpen, traceSummaryTitle, directTraceDetails) => (
+          renderTool={(record, parentDisclosureOpen, traceSummaryTitle) => (
             <ToolActivity
               messages={[record]}
               inTrace
               expanded={open}
               traceSummaryTitle={traceSummaryTitle}
-              directTraceDetails={directTraceDetails}
               parentDisclosureOpen={parentDisclosureOpen}
               onToggle={() => {}}
               renderChildren={() => privateBody}
@@ -253,8 +252,10 @@ test('a failed singleton trace names the trusted failure while preserving its or
     );
     try {
       const host = dom.window.document.body;
-      expect(host.querySelector('.conversation-trace-trigger')?.textContent).toBe('读取网页失败');
-      expect(host.querySelectorAll('.tool-activity-title')).toHaveLength(0);
+      expect(host.querySelector('.conversation-trace-trigger')).toBeNull();
+      const row = host.querySelector('button.tool-activity-summary')!;
+      expect(row.querySelector('.tool-activity-title')?.textContent).toBe('读取网页失败');
+      expect(row.getAttribute('aria-expanded')).toBe(String(open));
       expect(pageLines(host)).toEqual(open ? [['第 1 页', '不允许读取此页']] : []);
       expect(host.textContent).not.toContain(privateBody);
     } finally {

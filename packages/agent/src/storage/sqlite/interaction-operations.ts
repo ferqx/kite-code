@@ -200,6 +200,74 @@ function binding(
     throw new AgentError('interaction_binding_changed');
 }
 
+/** Close the exact pending card when its Tool fails the permission fence before dispatch. */
+export function closeUndispatchedApprovalAfterPermissionChange(
+  db: SqliteOperations,
+  execution: Row,
+  result: Json,
+): void {
+  if (
+    execution.kind !== 'tool' ||
+    execution.state !== 'planned' ||
+    execution.dispatched !== 0n ||
+    !execution.interaction_binding_json
+  )
+    return;
+  const details = result && typeof result === 'object' && !Array.isArray(result) && result.details;
+  if (
+    !details ||
+    typeof details !== 'object' ||
+    Array.isArray(details) ||
+    details.code !== 'permission_control_changed' ||
+    details.dispatchCommitted !== false ||
+    details.adapterAttempted !== false
+  )
+    return;
+  const ref = decode<{ interactionId: string; decisionRevision: string | null }>(
+    execution.interaction_binding_json,
+  );
+  if (ref.decisionRevision !== null) return;
+  const row = db.row(
+    `SELECT * FROM interaction WHERE id=? AND execution_id=? AND attempt=?
+       AND origin_store_id=? AND session_id=? AND run_id IS ?
+       AND kind='approval' AND state='pending' AND accepted_decision_revision IS NULL`,
+    ref.interactionId,
+    execution.id!,
+    execution.attempt!,
+    execution.origin_store_id!,
+    execution.session_id!,
+    execution.run_id!,
+  );
+  if (!row) return;
+  binding(execution, record(row));
+  if (decimal(String(row.revision)) === 9223372036854775807n)
+    throw new AgentError('sequence_exhausted');
+  db.run(
+    "UPDATE interaction SET state='cancelled',revision=revision+1 WHERE id=?",
+    ref.interactionId,
+  );
+  if (
+    row.run_id !== null &&
+    !db.row(
+      "SELECT id FROM interaction WHERE run_id=? AND (state='pending' OR (state='answered' AND accepted_decision_revision IS NULL)) LIMIT 1",
+      row.run_id!,
+    )
+  )
+    db.run(
+      "UPDATE run SET status='running' WHERE id=? AND is_active=1 AND status='waiting_interaction'",
+      row.run_id!,
+    );
+  const reason = { reason: 'permission_control_changed' };
+  db.event(String(row.session_id), ref.interactionId, 'interaction.cancelled', reason);
+  if (row.session_id !== row.presentation_session_id)
+    db.event(
+      String(row.presentation_session_id),
+      ref.interactionId,
+      'interaction.cancelled',
+      reason,
+    );
+}
+
 /** A saved denial can precede cancellation even if the waiter never consumed it. */
 export function savedApprovalDenial(db: SqliteOperations, execution: Row): boolean {
   if (execution.dispatched !== 0n || !execution.interaction_binding_json) return false;

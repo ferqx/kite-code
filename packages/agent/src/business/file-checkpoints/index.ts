@@ -159,7 +159,6 @@ async function receipt(
     actual.sessionId !== checkpoint.boundary.sessionId ||
     actual.originStoreId !== checkpoint.boundary.storeId ||
     actual.runId !== original.runId ||
-    original.runId !== checkpoint.boundary.runId ||
     actual.definitionId !== original.definitionId ||
     actual.definitionVersion !== original.definitionVersion ||
     actual.attempt !== original.attempt ||
@@ -419,6 +418,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
     if (!readBoundary) fail('checkpoint_boundary_unavailable');
     const proof = structuredClone(await readBoundary(context, structuredClone(actual)));
     const value = proof.boundary;
+    const continuation = proof.reportContinuation;
     context.signal.throwIfAborted();
     // Record schema performs closed field validation; IDs are information, never authority.
     const checkpoint = { id: digest(value as unknown as Json), boundary: value, workspace };
@@ -431,8 +431,12 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
       value.workspaceId !== selected.id ||
       value.sessionId !== context.sessionId ||
       value.sessionId !== actual.sessionId ||
-      value.runId !== context.runId ||
-      value.runId !== actual.runId ||
+      actual.runId !== context.runId ||
+      (value.runId === actual.runId
+        ? continuation !== undefined
+        : !continuation ||
+          continuation.runId !== actual.runId ||
+          !/^[A-Za-z0-9_-]{1,128}$/.test(continuation.sourceId)) ||
       BigInt(value.messageSeq) > 9223372036854775807n ||
       BigInt(value.triggerSeq) > 9223372036854775807n ||
       BigInt(value.triggerSeq) <= BigInt(value.messageSeq) ||
@@ -441,9 +445,39 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
       (value.messageId === null) !== (value.messageSeq === '0')
     )
       fail('checkpoint_boundary_invalid');
-    const current = await context.getRun(value.runId);
+    const current = actual.runId ? await context.getRun(actual.runId) : null;
     if (!current?.isActive || current.sessionId !== context.sessionId)
       fail('checkpoint_boundary_invalid');
+    if (continuation) {
+      const original = await context.getRun(value.runId);
+      if (
+        !original ||
+        original.isActive ||
+        original.status !== 'completed' ||
+        original.sessionId !== value.sessionId ||
+        original.originStoreId !== value.storeId
+      )
+        fail('checkpoint_boundary_invalid');
+      let afterKey: string | undefined;
+      for (;;) {
+        const rows = await context.records.list({ contentType: intentType, limit: 200, afterKey });
+        for (const row of rows) {
+          const journal = decode<FileCheckpointRestoreJournal>(row, intentType);
+          if (
+            journal.phase === 'restored' &&
+            (row.contentVersion !== 2 || BigInt(journal.rootWorkSeq) > BigInt(value.triggerSeq))
+          )
+            throw new AgentError(
+              'checkpoint_model_boundary_conflict',
+              'A code restore occurred after the original request. Continue this write in a new user turn so it has a separate recovery point.',
+            );
+        }
+        if (rows.length < 200) break;
+        const next = rows.at(-1)!.key;
+        if (next === afterKey) fail('checkpoint_refresh_required');
+        afterKey = next;
+      }
+    }
     // Validate before any Artifact or persistent record mutation.
     validate(pointType, checkpoint);
     return proof;
@@ -938,10 +972,14 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         input.confirmation !== 'succeeded' ||
         input.executionId !== original.modelExecutionId ||
         input.sessionId !== checkpoint.boundary.sessionId ||
-        input.runId !== checkpoint.boundary.runId ||
+        input.runId !== original.runId ||
         input.bodyHash !== original.modelInputHash
       )
         fail('checkpoint_source_unconfirmed');
+      if (original.runId !== checkpoint.boundary.runId) {
+        if (!options.verifyInheritedCaptureSource) fail('checkpoint_source_unconfirmed');
+        await options.verifyInheritedCaptureSource(context, checkpoint, original, input);
+      }
       if (selectedPoint(checkpoint)) {
         const trigger = await projection.getMessage(
           checkpoint.boundary.triggerMessageId,
@@ -993,13 +1031,16 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
         const candidate = snapshotPoint(event);
         const checkpoint = candidate.checkpoint;
         const reader = sourceReader(checkpoint.boundary.sessionId);
-        const actualRun = await reader.getRun(checkpoint.boundary.runId);
-        if (!actualRun || actualRun.sessionId !== checkpoint.boundary.sessionId)
-          fail('checkpoint_scope_conflict');
+        const runs = new Map<string, Awaited<ReturnType<ReadContext['getRun']>>>();
         if (candidate.head.state !== 'idle') fail('checkpoint_capture_unconfirmed');
         for (const entry of candidate.files) {
           if (entry.state !== 'captured' || entry.pending || !entry.first || !entry.last)
             fail('checkpoint_capture_unconfirmed');
+          for (const { runId } of [entry.first.source, entry.last.source]) {
+            if (!runs.has(runId)) runs.set(runId, await reader.getRun(runId));
+            if (runs.get(runId)?.sessionId !== checkpoint.boundary.sessionId)
+              fail('checkpoint_scope_conflict');
+          }
           await receipt(reader, checkpoint, entry.first.source, entry.path);
           await receipt(reader, checkpoint, entry.last.source, entry.path, entry.last.baseline);
           await verifySource(checkpoint, entry.first.source);

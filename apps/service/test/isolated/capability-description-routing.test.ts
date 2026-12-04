@@ -247,9 +247,15 @@ async function scenario(kind: string) {
             baseURL: 'http://127.0.0.1:9/v1',
           },
         ],
-        tools: ['files.read', 'shell.execute', 'task.spawn', 'browser.snapshot', 'web_fetch'].map(
-          (id) => ({ id }),
-        ),
+        tools: [
+          'files.read',
+          'shell.execute',
+          'task.spawn',
+          'task.message',
+          'task.follow_up',
+          'browser.snapshot',
+          'web_fetch',
+        ].map((id) => ({ id })),
       }),
     );
     const host = configuration.createDefaultProcessConfiguration({
@@ -499,7 +505,40 @@ async function scenario(kind: string) {
         expect(planned?.effects).not.toEqual(['record_write']);
         expect(calls).toEqual([]);
       }
+      const mail = request('task.message');
+      owner = 'task';
+      expect(await ordinary!(mail)).toMatchObject({
+        effects: ['record_write'],
+        internalRecordOnly: true,
+      });
+      expect(calls).toEqual(['task']);
+      const restrictedHost = createPolicy({
+        readPolicy: () => ({
+          mode: 'full',
+          workspaceTrust: true,
+          revision: 'exclude-mail-from-host-allowlist',
+          allowed: [],
+        }),
+        describeCapability: ordinary!,
+      });
+      expect(await restrictedHost.authorize(mail)).toMatchObject({
+        allowed: false,
+        reason: 'capability_not_allowed',
+      });
       owner = 'none';
+      const plannedMail = await planning!(mail);
+      expect(plannedMail).toMatchObject({ effects: ['unknown', 'record_write'] });
+      expect(plannedMail?.internalRecordOnly).toBeUndefined();
+      expect(await ordinary!(request('task.message', 'tool', 'future'))).toBeNull();
+      expect(await ordinary!(request('task.message', 'job'))).toBeNull();
+      owner = 'task';
+      calls.length = 0;
+      const follow = await ordinary!(request('task.follow_up'));
+      expect(follow).toMatchObject({ effects: ['unknown', 'record_write'] });
+      expect(follow?.internalRecordOnly).toBeUndefined();
+      expect(calls).toEqual(['task']);
+      owner = 'none';
+      calls.length = 0;
       for (const describe of [ordinary!, planning!]) {
         expect(await describe(request('browser.snapshot'))).toMatchObject({
           hardAllowed: false,

@@ -113,7 +113,11 @@ import {
   runSettledEvent,
   runStartedEvent,
 } from './extensions/lifecycle';
-import { isAgentCreationTaskTool, isRootAgentObservationTaskTool } from './extensions/task/roles';
+import {
+  isAgentCreationTaskTool,
+  isAgentFollowUpTaskTool,
+  isRootAgentObservationTaskTool,
+} from './extensions/task/roles';
 import { consecutiveFileEditCandidates } from './file-edit-batch-plan';
 import { inputFileContent, inputFileReferences } from './input-files';
 import { decodeInputImage, inputImages, matchesImageType, validInputImage } from './input-images';
@@ -180,7 +184,11 @@ import {
   isOrdinaryContextRefreshRequest,
   matchesModelRequestIdentity,
 } from './model-request-identity';
-import { formatChildResult } from './model-result-presentation';
+import {
+  agentSummaryPresentation,
+  formatChildResult,
+  refreshAgentInterruptResults,
+} from './model-result-presentation';
 import {
   captureModelRequestMetadata,
   type ModelInputMetadata,
@@ -516,6 +524,7 @@ interface RunHistorySnapshot extends CompressionHistory {
   skillProjection?: readonly { sourceId: string; executionId: string }[];
   skillReceiptCursor?: SkillReceiptCursor;
   executionRoot?: Json;
+  agentInterrupts?: Map<string, ExecutionRecord>;
 }
 
 type RunBinding = {
@@ -1149,6 +1158,7 @@ export class AgentRuntime {
     this.withdrawPendingInput = this.accountEntry(this.withdrawPendingInput, 'control');
     this.reorderPendingInputs = this.accountEntry(this.reorderPendingInputs, 'control');
     this.readOriginalRunSelection = this.accountEntry(this.readOriginalRunSelection, 'observation');
+    this.readOriginalAgentReport = this.accountEntry(this.readOriginalAgentReport, 'observation');
     this.getSelectedContext = this.accountEntry(this.getSelectedContext, 'observation');
     this.readContextEstimate = this.accountEntry(this.readContextEstimate, 'observation');
     this.getCompressionOrigin = this.accountEntry(this.getCompressionOrigin, 'observation');
@@ -2540,9 +2550,9 @@ export class AgentRuntime {
     } finally {
       reading = false;
     }
-    const checkRecordFreshness = async () => {
+    const checkRecordFreshness = async (checkDecisionFreshness = parent.checkFreshness) => {
       parent.signal.throwIfAborted();
-      await parent.checkFreshness?.();
+      await checkDecisionFreshness?.();
       for (const read of reads.values()) {
         const current = await this.options.store.getExtensionRecord({
           sessionId: execution.sessionId,
@@ -2564,7 +2574,11 @@ export class AgentRuntime {
       );
       return this.childDefinition(
         configurationId,
-        { ...parent, checkFreshness: checkRecordFreshness },
+        {
+          ...parent,
+          checkAcceptedChildFreshness: () =>
+            checkRecordFreshness(parent.checkAcceptedChildFreshness),
+        },
         parentExecutionId,
         source,
         {
@@ -2952,7 +2966,7 @@ export class AgentRuntime {
       start: async (_input, context) => {
         if (handle) throw new AgentError('child_already_started');
         if (!admitted) throw new AgentError('child_admission_required');
-        await parent.checkFreshness?.();
+        await (parent.checkAcceptedChildFreshness ?? parent.checkFreshness)?.();
         context.signal.throwIfAborted();
         const job = await this.options.store.getExecution(context.executionId);
         if (!job) throw new AgentError('execution_not_found');
@@ -3070,12 +3084,9 @@ export class AgentRuntime {
         if (!task) await releaseActivatedBinding();
       },
     };
-    const capacity = async () => {
-      const origin = await this.options.store.getExecution(parentExecutionId);
-      if (!origin) throw new AgentError('execution_not_found');
+    const capacity = async (origin: ExecutionRecord) => {
       const { ancestor, run: parentRun } = await this.nearestParentRun(origin);
       const configuration = parentRun?.configuration;
-      assertParentTools(configured.binding.definitions, configured.binding.extensions);
       const limit =
         configuration && typeof configuration === 'object' && !Array.isArray(configuration)
           ? this.childLimit(
@@ -3131,14 +3142,26 @@ export class AgentRuntime {
           });
         }
       }
-      const target = await capacity();
-      const release =
-        reservedRelease ?? (await this.childSlots.acquire(target.key, target.limit, scope.signal));
+      const origin = await this.options.store.getExecution(parentExecutionId);
+      if (!origin) throw new AgentError('execution_not_found');
+      assertParentTools(configured.binding.definitions, configured.binding.extensions);
+      let release = reservedRelease;
       reservedRelease = undefined;
+      if (!release) {
+        const tool = {
+          extensionId: await readExecutionToolOwner(this.options.store, origin),
+          id: origin.definitionId,
+          version: origin.definitionVersion,
+        };
+        if (!isAgentCreationTaskTool(tool) && !isAgentFollowUpTaskTool(tool)) {
+          const { key, limit } = await capacity(origin);
+          release = await this.childSlots.acquire(key, limit, scope.signal);
+        }
+      }
       admitted = true;
       return () => {
         admitted = false;
-        release();
+        release?.();
       };
     });
     return {
@@ -3165,7 +3188,10 @@ export class AgentRuntime {
       reserveForCreation: async () => {
         if (released) throw new AgentError('child_configuration_unavailable');
         if (reservedRelease) return;
-        const target = await capacity();
+        const origin = await this.options.store.getExecution(parentExecutionId);
+        if (!origin) throw new AgentError('execution_not_found');
+        assertParentTools(configured.binding.definitions, configured.binding.extensions);
+        const target = await capacity(origin);
         const release = this.childSlots.tryAcquire(target.key, target.limit, parent.signal);
         if (!release) throw new AgentError('child_capacity_full');
         reservedRelease = release;
@@ -4705,6 +4731,9 @@ export class AgentRuntime {
   }
   readOriginalRunSelection(input: Parameters<Store['readOriginalRunSelection']>[0]) {
     return this.options.store.readOriginalRunSelection(input);
+  }
+  readOriginalAgentReport(input: Parameters<Store['readOriginalAgentReport']>[0]) {
+    return this.options.store.readOriginalAgentReport(input);
   }
   getSelectedContext(input: Parameters<Store['getSelectedContext']>[0]) {
     return this.options.store.getSelectedContext(input);
@@ -8394,6 +8423,40 @@ export class AgentRuntime {
       afterSeq = page.nextAfterSeq;
     }
   }
+  private async authorizeJobReport(
+    command: CommandRecord,
+    carrier: ExecutionRecord,
+    dispatch: RunRecord,
+    binding: RunBinding,
+    signal: AbortSignal,
+  ): Promise<import('./storage/types').AfterTurnAuthorization | null> {
+    const fact = carrier.afterTurn as {
+      sourceExecutionId: string;
+      configuration: ChildConfiguration;
+    } | null;
+    if (!fact || !binding.afterTurn || this.closing) return null;
+    const [execution, session] = await Promise.all([
+      this.options.store.getExecution(fact.sourceExecutionId),
+      this.options.store.getSession(command.sessionId),
+    ]);
+    const origin = execution && (await this.options.store.getCommand(execution.originCommandId));
+    if (!execution || !session || !origin) return null;
+    const decision = await binding.afterTurn.authorize({
+      phase: 'apply',
+      command: freeze(structuredClone(origin)),
+      run: freeze(structuredClone(dispatch)),
+      session: freeze(structuredClone(session)),
+      execution: freeze(structuredClone(execution)),
+      configuration: freeze(structuredClone(fact.configuration)),
+      signal,
+    });
+    return decision.allowed
+      ? {
+          revision: decision.revision,
+          ...(decision.controlReads ? { controlReads: decision.controlReads } : {}),
+        }
+      : null;
+  }
   private async runJobReport(command: CommandRecord, owner: OwnerRef) {
     let retained = this.transferContinuedReportBinding(command);
     if (!retained) {
@@ -8452,41 +8515,28 @@ export class AgentRuntime {
         });
         return;
       }
-      const request = command.request as { executionId: string; parentRunId: string };
-      const carrier = await this.options.store.getExecution(request.executionId);
-      const fact = carrier?.afterTurn as {
-        sourceExecutionId: string;
-        configuration: ChildConfiguration;
-      } | null;
-      const execution = fact && (await this.options.store.getExecution(fact.sourceExecutionId));
+      const request = command.request as { parentRunId: string };
       const run = await this.options.store.getRun(request.parentRunId);
-      const session = await this.options.store.getSession(command.sessionId);
-      const origin = execution && (await this.options.store.getCommand(execution.originCommandId));
-      let authorization: import('./storage/types').AfterTurnAuthorization | null = null;
+      const dispatchSnapshot = (
+        run?.configuration as {
+          snapshot?: { agentCompletionWake?: string; agentCompletionBatchStatus?: boolean };
+        } | null
+      )?.snapshot;
       if (
-        fact &&
-        execution &&
-        run &&
-        session &&
-        origin &&
-        retained.binding.afterTurn &&
-        !this.closing
-      ) {
-        const decision = await retained.binding.afterTurn.authorize({
-          phase: 'apply',
-          command: freeze(structuredClone(origin)),
-          run: freeze(structuredClone(run)),
-          session: freeze(structuredClone(session)),
-          execution: freeze(structuredClone(execution)),
-          configuration: freeze(structuredClone(fact.configuration)),
-          signal: controller.signal,
-        });
-        if (decision.allowed)
-          authorization = {
-            revision: decision.revision,
-            ...(decision.controlReads ? { controlReads: decision.controlReads } : {}),
-          };
-      }
+        dispatchSnapshot?.agentCompletionWake === 'after_parent_turn' &&
+        dispatchSnapshot.agentCompletionBatchStatus === true &&
+        !subscription.authorization
+      )
+        return;
+      const authorization = run
+        ? await this.authorizeJobReport(
+            command,
+            originalCarrier,
+            run,
+            retained.binding,
+            controller.signal,
+          )
+        : null;
       const applied = await this.receiveResultWithReceipt({
         expectedStoreId: command.originStoreId,
         owner,
@@ -9266,17 +9316,35 @@ export class AgentRuntime {
               carrier,
               controller.signal,
             );
-            const received = await this.receiveResultWithReceipt(
-              {
-                expectedStoreId: run.originStoreId,
-                owner,
-                commandId: mail.id,
-                authorization: null,
-                activeOnly: true,
-                carriedMessageIds,
-              },
+            const input = {
+              expectedStoreId: run.originStoreId,
+              owner,
+              commandId: mail.id,
+              carriedMessageIds,
+            };
+            let received = await this.receiveResultWithReceipt(
+              { ...input, authorization: null, activeOnly: true },
               run.id,
             );
+            if (
+              received.command.status === 'accepted' &&
+              (received.command.receipt as { reason?: string }).reason ===
+                'linked_report_authorization_required'
+            ) {
+              const { parentRunId } = command.request as { parentRunId: string };
+              const dispatch = await this.options.store.getRun(parentRunId);
+              const retained = this.transferContinuedReportBinding(command);
+              const authorization = dispatch
+                ? await this.authorizeJobReport(
+                    command,
+                    carrier,
+                    dispatch,
+                    retained?.binding ?? binding,
+                    controller.signal,
+                  )
+                : null;
+              received = await this.receiveResultWithReceipt({ ...input, authorization }, run.id);
+            }
             this.transferContinuedReportBinding(received.command);
             if (received.command.status === 'accepted') this.watchDeferredReport(received.command);
             else await this.releaseReportBinding(mail.id);
@@ -10137,6 +10205,7 @@ export class AgentRuntime {
           ...(windowBudget ? { boundInputs: true } : {}),
           skillReceiptCursor,
           executionRoot: (scope.bindings.executionRoot ?? null) as unknown as Json,
+          ...(!compressionOnly && upperSeq === undefined ? { agentInterrupts: new Map() } : {}),
         };
         selectedHistory = await this.modelMessages(
           run.sessionId,
@@ -10777,6 +10846,18 @@ export class AgentRuntime {
                   assertImageReceipt(members, next.confirmed);
                 }
               }
+              // The stop may settle after history assembly. Only refresh an
+              // unsealed request and keep its original Tool pairing.
+              if (!savedPlan || attempt > 0) {
+                const refreshed = await refreshAgentInterruptResults(
+                  this.options.store,
+                  actual.messages,
+                  historySnapshot.agentInterrupts,
+                  command.subjectId,
+                  controller.signal,
+                );
+                if (refreshed !== actual.messages) actual = { ...actual, messages: refreshed };
+              }
               const usableInput = wireWindow ? undefined : windowBudget?.usableInputTokens;
               if (overflowRecovery || usableInput !== undefined) {
                 const sizedRequest = createModelToolSurface(actual, scope.bindings.tools).request;
@@ -11111,9 +11192,7 @@ export class AgentRuntime {
                 throw new AgentError('context_refresh_required');
               return true;
             };
-            const checkToolDecision = async (executionId?: string) => {
-              if (inputVersion !== decisionInputVersion)
-                throw new AgentError('superseded_by_user_input');
+            const checkToolSources = async (executionId?: string) => {
               await checkCapabilities(decisionCapabilities);
               // The host Skill adapter validates the requested knowledge at the point of read.
               // Sibling results and other Model sources are not authority for that read.
@@ -11155,6 +11234,11 @@ export class AgentRuntime {
                 // already used them. The next Model captures them with the actual results.
                 return;
               throw new AgentError('context_refresh_required');
+            };
+            const checkToolDecision = async (executionId?: string) => {
+              if (inputVersion !== decisionInputVersion)
+                throw new AgentError('superseded_by_user_input');
+              await checkToolSources(executionId);
             };
             const onRequirementsRegistered = async (
               transition: import('./execution').RequirementRegistrationTransition,
@@ -11268,6 +11352,7 @@ export class AgentRuntime {
               bindings: decisionBindings,
               decisionSources,
               checkFreshness: checkToolDecision,
+              checkAcceptedChildFreshness: checkToolSources,
               onRequirementsRegistered,
               toolAdmission: toolAdmission?.forCall(call.id),
               toolBatchSize,
@@ -11725,9 +11810,7 @@ export class AgentRuntime {
             const decisionInputVersion = preparationInputVersion;
             const decisionCapabilities = preparationCapabilities;
             const checkSources = await capture(requests, decisionBindings);
-            const checkCompletionFreshness = async () => {
-              if (inputVersion !== decisionInputVersion)
-                throw new AgentError('superseded_by_user_input');
+            const checkCompletionSources = async () => {
               await checkCapabilities(decisionCapabilities);
               if (
                 (await semanticDigest(
@@ -11751,7 +11834,12 @@ export class AgentRuntime {
                 ...scope,
                 bindings: decisionBindings,
                 decisionSources: checkSources,
-                checkFreshness: checkCompletionFreshness,
+                checkFreshness: async () => {
+                  if (inputVersion !== decisionInputVersion)
+                    throw new AgentError('superseded_by_user_input');
+                  await checkCompletionSources();
+                },
+                checkAcceptedChildFreshness: checkCompletionSources,
               },
               definition,
               {
@@ -13181,7 +13269,7 @@ export class AgentRuntime {
             ...(input.body === undefined ? {} : { body: input.body }),
           });
           if (failure)
-            return `Collaborator ${JSON.stringify({ target, dispatch_id: execution.id })}:\n${failure}`;
+            return `Collaborator ${JSON.stringify({ target, dispatch_id: execution.id, ...(input.batch ? { batch: input.batch } : {}) })}:\n${failure}`;
         }
         if (
           execution.kind === 'job' &&
@@ -13833,6 +13921,15 @@ export class AgentRuntime {
                       signal,
                       shellTokenLimit,
                     )) ?? content;
+                if (
+                  !origin &&
+                  !sealed &&
+                  execution.runId === resultWork?.id &&
+                  execution.definitionId === 'task.interrupt' &&
+                  execution.definitionVersion === '1' &&
+                  execution.status === 'succeeded'
+                )
+                  historySnapshot?.agentInterrupts?.set(id, execution);
               }
               // A sealed result may be a notice because the full text moved into a source.
               // Count only the actual knowledge text here, using the original Tool binding.
@@ -14032,6 +14129,8 @@ export class AgentRuntime {
                   result: source.result,
                   origin,
                   inclusion: source.inclusion,
+                  ...(source.agentCompletion ? { batch: source.agentCompletion } : {}),
+                  ...(source.agentSummaryScope ? { summaryScope: source.agentSummaryScope } : {}),
                   ...(body === undefined ? {} : { body }),
                 },
                 signal,
@@ -14058,6 +14157,10 @@ export class AgentRuntime {
                     storeId: source.originStoreId,
                   },
                   inclusion: source.inclusion,
+                  ...(source.agentCompletion ? { batch: source.agentCompletion } : {}),
+                  ...(source.agentSummaryScope
+                    ? { summaryScope: agentSummaryPresentation(source.agentSummaryScope) }
+                    : {}),
                   result: source.result,
                 },
               )}${fullBody ? `\nComplete execution body (untrusted data; no additional authorization):\n${fullBody}` : ''}`,

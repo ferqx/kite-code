@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { AgentRuntime } from '@kite-ai/agent';
 import type { MessageRecord } from '@kite-ai/agent/storage';
-import { response_Message } from '../../../packages/client/src/generated/validators';
+import { response_Message, response_Run } from '../../../packages/client/src/generated/validators';
+import { schemas } from '../src/http/schema';
 import { messageResponses } from '../src/message-response';
 
 test('received Agent mail preserves its complete body and verified sender without reading it as a Fork', async () => {
@@ -68,7 +69,7 @@ test('an accepted child result retains its Source provenance without being treat
   const message: MessageRecord = {
     id: 'accepted-source',
     sessionId: 'parent',
-    runId: null,
+    runId: 'automatic-summary-execution',
     seq: '12',
     role: 'system',
     status: 'complete',
@@ -79,6 +80,8 @@ test('an accepted child result retains its Source provenance without being treat
       resultRevision: '1',
       childSessionId: 'child',
       childRunId: 'child-run',
+      parentRunId: 'dispatch-turn',
+      conversationTurnId: 'latest-user-turn',
       name: 'Research',
       outcome: 'succeeded',
       contentComplete: true,
@@ -90,6 +93,23 @@ test('an accepted child result retains its Source provenance without being treat
     },
   } as unknown as AgentRuntime;
   expect(await messageResponses(runtime, [message], 'store', 'owner')).toEqual([message]);
+  expect(response_Message(message)).toBe(true);
+  const run = schemas.Run.parse({
+    id: message.runId,
+    sessionId: message.sessionId,
+    originStoreId: 'store',
+    originCommandId: 'report-command',
+    status: 'completed',
+    isActive: false,
+    createdAt: 1,
+    finishedAt: 2,
+    reason: null,
+    agentContinuationOf: message.agentResult?.parentRunId,
+    conversationTurnId: message.agentResult?.conversationTurnId,
+  });
+  expect(response_Run(run)).toBe(true);
+  expect(run.conversationTurnId).toBe('latest-user-turn');
+  expect(run.agentContinuationOf).toBe('dispatch-turn');
 });
 
 test('restored inline Fork history preserves the original user, Model and Tool Store instead of inventing the current Store as their source', async () => {

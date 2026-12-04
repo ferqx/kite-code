@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../json';
 import type { AcceptAgentInput, InterruptAgentInput } from '../port';
 import { AgentError, type CommandRecord, type Json } from '../types';
+import { sealReportFollowUp } from './agent-report-groups';
 import { cancelWorkBody } from './cancel-operations';
 import { ensureAgent } from './child-operations';
 import { stableAgentsBody } from './child-query-operations';
@@ -350,12 +351,10 @@ export function applyAgentCommand(
     });
     const target = page.items[0];
     if (!target) throw new AgentError('agent_unavailable');
-    if (
-      input.expectedWork &&
-      canonicalJson(input.expectedWork as unknown as Json) !==
-        canonicalJson(target.ref as unknown as Json)
-    )
-      throw new AgentError('input_target_changed');
+    const targetRef = canonicalJson(target.ref as unknown as Json);
+    for (const ref of [input.expectedWork, input.observedWork?.ref])
+      if (ref && canonicalJson(ref as unknown as Json) !== targetRef)
+        throw new AgentError('input_target_changed');
     const carrier = db.row('SELECT * FROM execution WHERE id=?', target.ref.executionId!)!;
     if (carrier.state === 'outcome_unknown') throw new AgentError('operation_needs_review');
     const active = !['succeeded', 'failed', 'cancelled'].includes(String(carrier.state));
@@ -388,6 +387,15 @@ export function applyAgentCommand(
         Buffer.byteLength(input.content) > 1048576
       )
         throw new AgentError('invalid_request');
+      const run = target.runId
+        ? db.row('SELECT * FROM run WHERE id=? AND session_id=?', target.runId, input.agentId)
+        : null;
+      const observedCompletion =
+        input.observedWork?.active === true &&
+        input.observedWork.runId === run?.id &&
+        run?.status === 'completed' &&
+        !run.cancel_requested &&
+        !carrier.cancel_requested;
       if (active) {
         if (carrier.cancel_requested) throw new AgentError('input_target_stopped');
         const content = canonicalJson({
@@ -398,12 +406,10 @@ export function applyAgentCommand(
           content: input.content,
         });
         if (target.runId) {
-          const run = db.row(
-            'SELECT * FROM run WHERE id=? AND session_id=? AND is_active=1',
-            target.runId,
-            input.agentId,
-          );
-          if (!run || run.cancel_requested) throw new AgentError('input_target_stopped');
+          if (run?.is_active !== 1n || run.cancel_requested)
+            throw new AgentError(
+              observedCompletion ? 'agent_target_settling' : 'input_target_stopped',
+            );
           const request = {
             kind: 'input.steer',
             targetRunId: target.runId,
@@ -462,9 +468,12 @@ export function applyAgentCommand(
           ref: target.ref,
         };
       } else {
-        // A preliminary queued observation may become terminal before this transaction.
-        // Do not durably create a new carrier when Host only prepared to steer the old one.
-        if (input.newTurnPrepared === false) throw new AgentError('input_target_changed');
+        if (input.observedWork?.active && (!observedCompletion || carrier.state !== 'succeeded'))
+          throw new AgentError('input_target_changed');
+        if (input.newTurnPrepared === false)
+          throw new AgentError(
+            observedCompletion ? 'agent_target_needs_preparation' : 'input_target_changed',
+          );
         const ref = ensureAgent(
           db,
           input,
@@ -484,6 +493,10 @@ export function applyAgentCommand(
           ref,
         };
       }
+    }
+    if (input.extensionId === 'builtin.task' && input.kind === 'follow_up') {
+      const reportLink = sealReportFollowUp(db, sender, target.ref, String(origin.subject_id));
+      if (reportLink) receipt.reportLink = reportLink;
     }
     db.insertCommand(
       {

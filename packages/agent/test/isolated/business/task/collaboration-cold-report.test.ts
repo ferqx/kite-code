@@ -59,7 +59,8 @@ test('explicit cold report recovers its committed lost response once and associa
     async *stream() {
       if (rootCalls++ === 0) {
         for (const event of call('spawn_agent', {
-          prompt: 'Inspect the palette and ask the necessary question.',
+          task_name: 'Inspect palette',
+          message: 'Inspect the palette and ask the necessary question.',
         }))
           yield event;
       } else {
@@ -76,13 +77,13 @@ test('explicit cold report recovers its committed lost response once and associa
     async *stream() {
       switch (childCalls++) {
         case 0:
-          for (const event of call('send_agent_message', { target: 'parent', content: oldBody }))
+          for (const event of call('send_agent_message', { target: 'parent', message: oldBody }))
             yield event;
           break;
         case 1:
           oldMailQueued.release();
           await childRelease.promise;
-          for (const event of call('send_agent_message', { target: 'parent', content: question }))
+          for (const event of call('send_agent_message', { target: 'parent', message: question }))
             yield event;
           break;
         default:
@@ -245,10 +246,15 @@ test('explicit cold report recovers its committed lost response once and associa
     expect(lost).toBe(true);
     const report = (await store.getCommand(reportId))!;
     const accepted = report.receipt as { runId: string; sourceId: string };
-    await until(async () => {
+    expect(accepted).toMatchObject({ conversationTurnId: originalRun.id });
+    const finished = await until(async () => {
       const run = await store.getRun(accepted.runId);
       return run?.status === 'completed' ? run : undefined;
     });
+    expect(finished.conversationTurnId).toBe(originalRun.id);
+    expect(
+      (await store.listMessages('root')).find(({ id }) => id === accepted.sourceId)?.agentResult,
+    ).toMatchObject({ conversationTurnId: originalRun.id });
     expect(coldCalls).toBe(1);
     expect(coldRequests).toHaveLength(1);
     expect(coldAdmissions).toEqual([

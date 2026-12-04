@@ -14,6 +14,8 @@ Service 已按 kind、定义和版本登记能力，但命中后仍将同一请�
 
 Model 直接返回静态描述；动态事实不得改变注册的 kind、定义或版本，冲突按 `capability_metadata_invalid` 失败关闭。Browser／Web 保留 host facts，Files 复用原描述链，非 Model 未命中时保留原 MCP sources→selected 回退。默认 Task 仅在普通权限中细化，Planning 的原基础描述保持。
 
+普通父子信箱通过同一个实际注册归属核实内置 `tool/task.message@1`，由 [Task 请求分类器](../../../../packages/agent/src/permissions/task-request.ts)描述为内部记录。普通消息的唯一写入是向已核实的直接父子收件关系排队。沿用较宽的 Task 基础分类会让本可直接转告的信息停在人工卡。直接把全部 Task 标记为内部记录会放宽实际派发或改变任务的能力。收件关系、工作区信任、当前工具范围、Planning 和独立权限上限仍由原入口判定，审批历史仍沿原身份读取。
+
 这延续[默认装配去除重复规则](../simplification/2026-10-11-service-agent-default-composition.md)及[权限模块归属](2026-10-11-agent-permissions-module.md)的边界：Service 绑定真实来源，Agent 解释效果与策略，Core 接纳批准并最终复核派发。描述器不授予权限，不解除只读角色或扩大沙箱范围。
 
 ## Alternatives considered

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { frozenModelInputLimit } from '@kite-ai/agent/context-estimate';
+import { agentWorkExecutionId } from '@kite-ai/agent/task';
 import { ClientError, type Execution, type Message, type Run } from '@kite-ai/client';
 import { canonicalSerialize } from '@kite-ai/trajectory';
 import {
@@ -12,7 +13,10 @@ import {
   type NativeShellInput,
   type NativeShellOutputPosition,
   type NativeToolMessageFact,
+  nativeAgentDispatchIds,
+  nativeAgentWaitDispatchIds,
   nativeAgentWaitErrors,
+  nativeAgentWaitHasEmptyInput,
   nativeShellCommandChunkBytes,
 } from '../src/tool-messages-bridge';
 import { nativeToolRequestTarget } from '../src/tool-request-target';
@@ -281,7 +285,10 @@ function savedToolInput(
     ) === undefined &&
       !(
         execution.definitionVersion === '1' &&
-        (execution.definitionId.startsWith('shell.') || execution.definitionId === 'ask_user')
+        (execution.definitionId.startsWith('shell.') ||
+          execution.definitionId === 'ask_user' ||
+          execution.definitionId === 'task.spawn' ||
+          execution.definitionId === 'task.follow_up')
       ))
   )
     return;
@@ -628,6 +635,216 @@ function reconciledToolReceiptContent(
   return canonicalSerialize({ ...result, outcome: 'outcome_unknown', content });
 }
 
+export function nativeAgentDisplayName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 4096) return;
+  const name = value
+    .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  return [...name].slice(0, 120).join('') || undefined;
+}
+
+/** The reader can recognize candidate receipts before fetching their exact original Run. */
+export function nativeAgentSpawnBeforeStart(
+  execution: Execution,
+):
+  | Pick<NativeToolMessageFact, 'agentSpawnInputRejected' | 'agentSpawnCancelledBeforeStart'>
+  | undefined {
+  if (
+    execution.kind !== 'tool' ||
+    execution.definitionId !== 'task.spawn' ||
+    execution.definitionVersion !== '1'
+  )
+    return;
+  const result = object(execution.result);
+  const input = object(execution.toolInput);
+  if (
+    execution.status === 'failed' &&
+    execution.authorization?.dispatched === false &&
+    input &&
+    !Object.hasOwn(input, 'message') &&
+    typeof object(input.parameters)?.message === 'string' &&
+    result?.outcome === 'failed' &&
+    result.content === 'invalid_tool_arguments'
+  ) {
+    const details = object(result.details);
+    if (
+      details?.code === 'invalid_tool_arguments' &&
+      Object.keys(details).length === 2 &&
+      (details.schemaError === "#/required: must have required property 'message'" ||
+        details.schemaError ===
+          'The required message field belongs at the top level. Move it out of parameters and omit the parameters object.')
+    ) {
+      const name = nativeAgentDisplayName(input.task_name);
+      return { agentSpawnInputRejected: { reason: 'nested_message', ...(name ? { name } : {}) } };
+    }
+  }
+  if (
+    execution.status !== 'cancelled' ||
+    result?.outcome !== 'cancelled' ||
+    typeof result.content !== 'string'
+  )
+    return;
+  const receipt = {
+    accepted: true,
+    error: {
+      code: 'operation_cancelled',
+      message: 'The Agent assignment was accepted and stopped before the child started.',
+      next_action: 'none',
+    },
+  };
+  if (
+    isDeepStrictEqual(result.details, {
+      ...receipt,
+      diagnostic: { code: 'agent_start_cancelled_after_admission' },
+    }) &&
+    matchesAgentReceipt(result.content, receipt)
+  ) {
+    const name = nativeAgentDisplayName(input?.taskName);
+    return { agentSpawnCancelledBeforeStart: name ? { name } : {} };
+  }
+  return undefined;
+}
+
+function matchesAgentReceipt(content: string, receipt: Record<string, unknown>): boolean {
+  try {
+    return isDeepStrictEqual(JSON.parse(content), receipt);
+  } catch {
+    return false;
+  }
+}
+
+function agentReceiptDispatchId(details: Record<string, unknown>, content: string) {
+  if (typeof details.work_ref !== 'string' || !matchesAgentReceipt(content, details)) return;
+  try {
+    return agentWorkExecutionId(details.work_ref);
+  } catch {
+    // An unsupported work reference cannot identify an original dispatch.
+    return undefined;
+  }
+}
+
+const runningOrQueued = (state: unknown): state is 'queued' | 'running' =>
+  state === 'queued' || state === 'running';
+
+/** The calling layer verifies the original Tool, definition, Run and saved Tool message. */
+function nativeAgentControlReceipt(
+  definitionId: string,
+  input: Record<string, unknown> | undefined,
+  details: Record<string, unknown> | undefined,
+  content: string,
+): NativeToolMessageFact['agentControl'] {
+  if (!details) return;
+  const { agent_id, target, state, mode, outcome } = details;
+  const selected = input?.agentId;
+  if (
+    typeof selected !== 'string' ||
+    details.accepted !== true ||
+    typeof agent_id !== 'string' ||
+    !agent_id ||
+    agent_id.length > 128 ||
+    (/^a[1-9][0-9]{0,18}$/u.test(selected)
+      ? target !== selected
+      : agent_id !== selected || target !== undefined)
+  )
+    return;
+  const dispatchId = agentReceiptDispatchId(details, content);
+  if (!dispatchId) return;
+  const identity = {
+    childSessionId: agent_id,
+    dispatchId,
+    ...(typeof target === 'string' ? { target } : {}),
+  };
+  if (
+    definitionId === 'task.follow_up' &&
+    (mode === 'steer' || mode === 'new_turn') &&
+    (runningOrQueued(state) || (mode === 'steer' && state === 'waiting'))
+  )
+    return { kind: 'follow_up', mode, state, ...identity };
+  if (
+    definitionId === 'task.interrupt' &&
+    ((outcome === 'cancel_requested' && (runningOrQueued(state) || state === 'waiting')) ||
+      (outcome === 'idle' && state === 'idle'))
+  )
+    return { kind: 'interrupt', outcome, state, ...identity };
+  return undefined;
+}
+
+function agentWaitReceiptDetails(
+  details: Record<string, unknown>,
+  content: string,
+): Record<string, unknown> | undefined {
+  const { agentEventObservation: _observation, ...visible } = details;
+  return matchesAgentReceipt(content, visible) ? visible : undefined;
+}
+
+function agentWaitReceiptDispatchIds(dispatches: unknown): readonly string[] | undefined {
+  if (!Array.isArray(dispatches) || dispatches.length > 200) return;
+  const ids: string[] = [];
+  try {
+    for (const value of dispatches) {
+      const dispatch = object(value);
+      if (
+        typeof dispatch?.work_ref !== 'string' ||
+        typeof dispatch.status !== 'string' ||
+        ![
+          'planned',
+          'dispatching',
+          'running',
+          'succeeded',
+          'failed',
+          'cancelled',
+          'outcome_unknown',
+        ].includes(dispatch.status)
+      )
+        return;
+      ids.push(agentWorkExecutionId(dispatch.work_ref));
+    }
+  } catch {
+    return;
+  }
+  return nativeAgentDispatchIds(ids);
+}
+
+function agentWaitCompletions(
+  details: Record<string, unknown>,
+  dispatchIds: readonly string[] | undefined,
+): NativeToolMessageFact['agentWaitCompletions'] {
+  const { events } = details;
+  if (!Array.isArray(events) || !events.length || events.length > 200) return;
+  const requested = dispatchIds && new Set(dispatchIds);
+  const completions: NonNullable<NativeToolMessageFact['agentWaitCompletions']>[number][] = [];
+  const seen = new Set<string>();
+  let previous = 0n;
+  try {
+    for (const value of events) {
+      const event = object(value);
+      if (!event || typeof event.seq !== 'string' || !/^[1-9][0-9]{0,18}$/u.test(event.seq)) return;
+      const seq = BigInt(event.seq);
+      if (seq <= previous || seq > 9223372036854775807n) return;
+      previous = seq;
+      if (event.kind === 'message') continue;
+      const status = event.outcome;
+      if (
+        event.kind !== 'completed' ||
+        typeof event.work_ref !== 'string' ||
+        (status !== 'succeeded' &&
+          status !== 'failed' &&
+          status !== 'cancelled' &&
+          status !== 'outcome_unknown')
+      )
+        return;
+      const executionId = agentWorkExecutionId(event.work_ref);
+      if ((requested && !requested.has(executionId)) || seen.has(executionId)) return;
+      seen.add(executionId);
+      completions.push({ executionId, status, seq: event.seq });
+    }
+  } catch {
+    return;
+  }
+  return completions.length ? completions : undefined;
+}
+
 /** Pure presentation facts from the exact saved tool Execution and its receipt. */
 export function nativeToolMessageFact({
   execution,
@@ -636,6 +853,7 @@ export function nativeToolMessageFact({
   messages,
   sessionId,
   commandOffset = 0,
+  includeAgentMessageBody = false,
 }: {
   execution: Execution;
   run?: Run;
@@ -643,6 +861,7 @@ export function nativeToolMessageFact({
   messages: Iterable<Message>;
   sessionId: string;
   commandOffset?: number;
+  includeAgentMessageBody?: boolean;
 }): NativeToolMessageFact | undefined {
   if (!nativeToolMessageEligible(message)) return undefined;
   const origin = source(message);
@@ -684,16 +903,18 @@ export function nativeToolMessageFact({
     savedToolInput(execution, message, history, sessionId);
   if (execution.toolCallId !== undefined && execution.toolCallId !== message.toolCallId)
     call = undefined;
+  const originalTaskInput = object(execution.toolInput);
+  const expectedTarget = nativeToolRequestTarget(
+    execution.toolInput,
+    execution.definitionId,
+    execution.definitionVersion,
+  );
   if (
     call &&
     execution.toolInput !== undefined &&
     !execution.definitionId.startsWith('shell.') &&
     nativeToolRequestTarget(call, execution.definitionId, execution.definitionVersion) !==
-      nativeToolRequestTarget(
-        execution.toolInput,
-        execution.definitionId,
-        execution.definitionVersion,
-      )
+      expectedTarget
   )
     call = undefined;
   const details = object(result.details);
@@ -791,42 +1012,164 @@ export function nativeToolMessageFact({
     registered.length === 1 &&
     registered[0]?.extensionId === 'builtin.files' &&
     createdPath === call?.path;
-  const agentMessageAccepted =
-    execution.definitionId === 'task.message' &&
-    execution.definitionVersion === '1' &&
-    execution.status === 'succeeded' &&
-    run?.id === execution.runId &&
-    run.sessionId === execution.sessionId &&
-    run.originStoreId === execution.originStoreId &&
-    registered.length === 1 &&
-    registered[0]?.extensionId === 'builtin.task' &&
-    isDeepStrictEqual(details, { accepted: true, delivery: 'queued' }) &&
-    Object.keys(result).every((key) => ['outcome', 'content', 'details'].includes(key)) &&
-    result.content === '{"accepted":true,"delivery":"queued"}';
-  const registeredAgentWait =
-    execution.definitionId === 'task.events' &&
+  const registeredAgentTool =
     execution.definitionVersion === '1' &&
     run?.id === execution.runId &&
     run.sessionId === execution.sessionId &&
     run.originStoreId === execution.originStoreId &&
     registered.length === 1 &&
     registered[0]?.extensionId === 'builtin.task';
+  const registeredAgentMessage = registeredAgentTool && execution.definitionId === 'task.message';
+  const originalAgentTool =
+    registeredAgentTool &&
+    !message.originMessage &&
+    message.sessionId === sessionId &&
+    execution.toolCallId !== undefined &&
+    execution.toolCallId === message.toolCallId;
+  const originalAgentControl =
+    originalAgentTool &&
+    !!execution.toolCallId &&
+    ['task.follow_up', 'task.interrupt'].includes(execution.definitionId);
+  const recipient = registeredAgentMessage ? object(details?.agentMessageRecipient) : undefined;
+  const recipientName =
+    typeof recipient?.name === 'string' && recipient.name.length <= 4096
+      ? recipient.name.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim()
+      : '';
+  const namedRecipient =
+    recipient &&
+    Object.keys(recipient).length === 3 &&
+    typeof recipient.seq === 'string' &&
+    /^[1-9][0-9]{0,18}$/u.test(recipient.seq) &&
+    recipientName &&
+    expectedTarget === `a${recipient.seq}` &&
+    typeof recipient.duplicateName === 'boolean'
+      ? `「${recipientName}${recipient.duplicateName ? ` #${recipient.seq}` : ''}」Agent`
+      : undefined;
+  const agentMessageAccepted =
+    registeredAgentMessage &&
+    execution.status === 'succeeded' &&
+    details?.accepted === true &&
+    details.delivery === 'queued' &&
+    Object.keys(details).every(
+      (key) =>
+        key === 'accepted' ||
+        key === 'delivery' ||
+        (key === 'agentMessageRecipient' && namedRecipient !== undefined),
+    ) &&
+    Object.keys(result).every((key) => ['outcome', 'content', 'details'].includes(key)) &&
+    result.content === '{"accepted":true,"delivery":"queued"}';
+  const savedMessageBody = originalTaskInput?.content;
+  const agentMessageText =
+    (registeredAgentMessage ||
+      (originalAgentControl && execution.definitionId === 'task.follow_up')) &&
+    execution.toolCallId &&
+    execution.toolCallId === message.toolCallId &&
+    typeof savedMessageBody === 'string' &&
+    call?.content === savedMessageBody &&
+    (registeredAgentMessage || call?.agentId === originalTaskInput?.agentId) &&
+    Buffer.byteLength(savedMessageBody) <= 1048576
+      ? savedMessageBody
+      : undefined;
+  const messagePreview = agentMessageText?.slice(0, 2048).replace(/[\uD800-\uDBFF]$/u, '');
+  const agentControl =
+    originalAgentControl && execution.status === 'succeeded'
+      ? nativeAgentControlReceipt(
+          execution.definitionId,
+          originalTaskInput,
+          details,
+          result.content,
+        )
+      : undefined;
+  const assignment =
+    execution.definitionId === 'task.spawn'
+      ? originalTaskInput?.prompt
+      : originalTaskInput?.content;
+  const originalAgentSpawn = originalAgentTool && execution.definitionId === 'task.spawn';
+  const originalAgentDispatch = originalAgentSpawn || originalAgentControl;
+  const agentSpawnBeforeStart = originalAgentSpawn
+    ? nativeAgentSpawnBeforeStart(execution)
+    : undefined;
+  const unstartedAgentSpawn =
+    !agentSpawnBeforeStart?.agentSpawnInputRejected ||
+    (call && isDeepStrictEqual(call, originalTaskInput))
+      ? agentSpawnBeforeStart
+      : undefined;
+  const originalAgentAdmission =
+    originalAgentDispatch &&
+    execution.definitionId !== 'task.interrupt' &&
+    execution.status === 'succeeded' &&
+    details?.accepted === true;
+  const admissionError = object(details?.error);
+  const agentDispatchAcceptanceUnknown =
+    originalAgentDispatch &&
+    execution.status === 'failed' &&
+    details?.accepted === null &&
+    typeof admissionError?.message === 'string' &&
+    Object.keys(admissionError).length === 3 &&
+    ((admissionError.code === 'receipt_unverifiable' &&
+      admissionError.next_action === 'inspect_original') ||
+      (admissionError.code === 'recovery_required' &&
+        admissionError.next_action === 'request_recovery')) &&
+    matchesAgentReceipt(result.content, {
+      accepted: null,
+      error: admissionError,
+    });
+  const agentAssignment =
+    originalAgentAdmission &&
+    typeof assignment === 'string' &&
+    Buffer.byteLength(assignment) <= 16_384
+      ? assignment
+      : undefined;
+  const agentSpawnDispatchId =
+    originalAgentAdmission &&
+    originalAgentSpawn &&
+    details &&
+    runningOrQueued(details.state) &&
+    typeof details.agent_id === 'string' &&
+    details.agent_id
+      ? agentReceiptDispatchId(details, result.content)
+      : undefined;
+  const agentSpawnName = agentSpawnDispatchId
+    ? nativeAgentDisplayName(originalTaskInput?.taskName)
+    : undefined;
+  const registeredAgentWait = registeredAgentTool && execution.definitionId === 'task.events';
+  const originalAgentWait = registeredAgentWait && originalAgentTool && !!execution.toolCallId;
+  let agentWaitDispatchIds = originalAgentWait
+    ? nativeAgentWaitDispatchIds(originalTaskInput)
+    : undefined;
   let agentWait: NativeToolMessageFact['agentWait'];
+  let waitCompletions: NativeToolMessageFact['agentWaitCompletions'];
   if (registeredAgentWait && execution.status === 'succeeded') {
     const reason = details?.reason;
     if (
       (reason === 'events' ||
         reason === 'completed' ||
         reason === 'input' ||
+        reason === 'message' ||
         reason === 'timeout') &&
       Array.isArray(details?.events) &&
       details.events.length <= 200
-    )
+    ) {
       agentWait = {
         reason,
         events: details.events.length,
         ...(details.history_gap === true ? { historyGap: true } : {}),
       };
+      if (
+        originalAgentWait &&
+        (agentWaitDispatchIds || !Object.hasOwn(originalTaskInput ?? {}, 'dispatchIds'))
+      ) {
+        const receipt = agentWaitReceiptDetails(details, result.content);
+        if (receipt) {
+          const effectiveScope =
+            nativeAgentWaitHasEmptyInput(originalTaskInput) && Object.hasOwn(receipt, 'dispatches');
+          if (effectiveScope)
+            agentWaitDispatchIds = agentWaitReceiptDispatchIds(receipt.dispatches);
+          if (!effectiveScope || agentWaitDispatchIds)
+            waitCompletions = agentWaitCompletions(receipt, agentWaitDispatchIds);
+        }
+      }
+    }
   } else if (registeredAgentWait && execution.status === 'failed') {
     const error = object(details?.error);
     const code = nativeAgentWaitErrors.find((candidate) => candidate === error?.code);
@@ -963,7 +1306,7 @@ export function nativeToolMessageFact({
     result.content === details.code
       ? (details.code as 'context_refresh_required' | 'capability_refresh_required')
       : undefined;
-  const requestedTokens = (object(execution.toolInput) ?? call)?.max_output_tokens;
+  const requestedTokens = (originalTaskInput ?? call)?.max_output_tokens;
   const modelTokenLimit =
     run?.id === execution.runId &&
     run.sessionId === execution.sessionId &&
@@ -975,11 +1318,6 @@ export function nativeToolMessageFact({
     shell && ['execute', 'launch'].includes(shell.operation) && shell.command === undefined
       ? undefined
       : call,
-    execution.definitionId,
-    execution.definitionVersion,
-  );
-  const expectedTarget = nativeToolRequestTarget(
-    execution.toolInput,
     execution.definitionId,
     execution.definitionVersion,
   );
@@ -1042,12 +1380,40 @@ export function nativeToolMessageFact({
     ...(fileMissing ? { fileMissing: true } : {}),
     ...(fileCreated ? { fileCreated: true } : {}),
     ...(agentMessageAccepted ? { agentMessageAccepted: true } : {}),
+    ...(agentMessageAccepted && namedRecipient ? { agentMessageRecipient: namedRecipient } : {}),
+    ...(messagePreview === undefined
+      ? {}
+      : {
+          agentMessageBody: {
+            text: messagePreview,
+            truncated: messagePreview.length !== agentMessageText!.length,
+          },
+          ...(includeAgentMessageBody
+            ? { agentMessageFullBody: Buffer.from(agentMessageText!, 'utf8').toString('base64') }
+            : {}),
+        }),
     ...(agentWait ? { agentWait } : {}),
+    ...(agentWaitDispatchIds ? { agentWaitDispatchIds } : {}),
+    ...(waitCompletions ? { agentWaitCompletions: waitCompletions } : {}),
+    ...(agentAssignment !== undefined ? { agentAssignment } : {}),
+    ...unstartedAgentSpawn,
+    ...(agentSpawnDispatchId
+      ? {
+          agentSpawnDispatchId,
+          agentSpawnState: details?.state === 'running' ? 'running' : 'queued',
+          ...(agentSpawnName ? { agentSpawnName } : {}),
+        }
+      : {}),
+    ...(agentControl ? { agentControl } : {}),
+    ...(agentDispatchAcceptanceUnknown ? { agentDispatchAcceptanceUnknown: true } : {}),
     ...(webBatch ? { webFetchBatch: webBatch } : {}),
     ...(mcpConnected ? { mcpConnection: mcpConnected } : {}),
     ...(mcpSearch ? { mcpSearch } : {}),
-    target: planReadTarget ?? requestTarget,
-    ...(expectedTarget !== undefined && requestTarget === undefined ? { inputPending: true } : {}),
+    target:
+      planReadTarget ?? requestTarget ?? (registeredAgentMessage ? expectedTarget : undefined),
+    ...(expectedTarget !== undefined && requestTarget === undefined && !registeredAgentMessage
+      ? { inputPending: true }
+      : {}),
     ...(shell ? { shellInput: shell } : {}),
     ...((shell?.shellId || shell?.sessionId) &&
     call &&

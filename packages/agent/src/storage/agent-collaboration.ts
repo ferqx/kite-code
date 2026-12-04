@@ -1,5 +1,16 @@
+import { semanticDigest } from '../json';
 import type { EnsureOperationInput, RecordScope, WriteContext } from './port';
 import type { OperationRef } from './types';
+
+/** Both admission and observation of its receipt address the original control command. */
+export async function agentControlCommandId(
+  storeId: string,
+  sessionId: string,
+  executionId: string,
+  extensionId: string,
+): Promise<string> {
+  return `agent-control-${await semanticDigest({ storeId, sessionId, executionId, extensionId })}`;
+}
 
 export type AgentState = 'queued' | 'running' | 'waiting' | 'idle';
 export interface CollaborationSource {
@@ -51,6 +62,8 @@ export interface ApplyAgentCommandInput extends EnsureOperationInput {
   kind: 'follow_up' | 'interrupt';
   content?: string;
   expectedWork?: OperationRef;
+  /** Host observation pins the same work while resolving steering or preparing a new turn. */
+  observedWork?: { ref: OperationRef; runId: string | null; active: boolean };
   /** Host preparation only: false forbids admitting a turn without its executable binding. */
   newTurnPrepared?: boolean;
 }
@@ -61,6 +74,8 @@ export interface AgentCommandReceipt {
   mode?: 'steer' | 'new_turn';
   outcome?: 'cancel_requested' | 'idle';
   ref: OperationRef;
+  /** Store-only provenance for grouping still-unreceived completion reports. */
+  reportLink?: { previousParentRunId: string; previousCarrierId: string; laterParentRunId: string };
 }
 export interface AgentMailboxEvent {
   seq: string;

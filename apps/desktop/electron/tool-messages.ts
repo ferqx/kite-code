@@ -22,6 +22,8 @@ import {
 } from '../src/tool-messages-bridge';
 import { NativeMcpToolLabelBudget, nativeMcpToolLabel } from './mcp-tool-label';
 import {
+  nativeAgentDisplayName,
+  nativeAgentSpawnBeforeStart,
   nativeFileCreationCandidate,
   nativeLegacyShellOutput,
   nativeLiveShellInputFact,
@@ -194,6 +196,8 @@ export class NativeToolMessages {
             createdAt: run.createdAt,
             finishedAt: run.finishedAt,
             reason: run.reason,
+            ...(run.agentContinuationOf ? { agentContinuationOf: run.agentContinuationOf } : {}),
+            ...(run.conversationTurnId ? { conversationTurnId: run.conversationTurnId } : {}),
           });
       }
       await this.client.verifyConnection({ signal: lease.abort.signal });
@@ -477,6 +481,14 @@ export class NativeToolMessages {
     input: Extract<NativeToolMessageRequest, { method: 'toolMessages.list' }>,
   ): Promise<NativeToolMessagePage> {
     if (
+      input.includeAgentMessageBody !== undefined &&
+      (input.includeAgentMessageBody !== true ||
+        input.executionIds !== undefined ||
+        input.commandOffsets !== undefined ||
+        input.messageIds.length !== 1)
+    )
+      throw new ClientError('invalid_native_request');
+    if (
       input.executionIds !== undefined &&
       (!Array.isArray(input.executionIds) ||
         input.executionIds.length < 1 ||
@@ -510,6 +522,7 @@ export class NativeToolMessages {
       const entries: NativeToolMessagePage['entries'] = [];
       const labels = new Map<string, Promise<string | undefined>>();
       const receiptRuns = new Map<string, Run | undefined>();
+      const childNames = new Map<string, string | undefined>();
       const labelFor = (execution: Execution) => {
         const key = JSON.stringify([
           execution.originStoreId,
@@ -616,9 +629,15 @@ export class NativeToolMessages {
         const legacyShellOutput = nativeLegacyShellOutput(execution);
         const taskReceipt =
           execution.definitionVersion === '1' &&
-          ((execution.definitionId === 'task.events' &&
-            ['succeeded', 'failed'].includes(execution.status)) ||
-            (execution.definitionId === 'task.message' && execution.status === 'succeeded'));
+          (['task.events', 'task.message', 'task.follow_up', 'task.interrupt'].includes(
+            execution.definitionId,
+          ) ||
+            (execution.definitionId === 'task.spawn' &&
+              (execution.status === 'succeeded' ||
+                (execution.status === 'failed' &&
+                  object(object(execution.result)?.details)?.accepted === null) ||
+                (execution.originStoreId === scope.storeId &&
+                  nativeAgentSpawnBeforeStart(execution) !== undefined))));
         const optionalReceipt =
           taskReceipt ||
           worktreeIssue ||
@@ -658,8 +677,33 @@ export class NativeToolMessages {
           messages: this.messages().values(),
           sessionId: scope.sessionId,
           commandOffset: input.commandOffsets?.[id] ?? 0,
+          includeAgentMessageBody: input.includeAgentMessageBody,
         });
         if (fact) {
+          const control = fact.agentControl;
+          if (control && execution.originStoreId === scope.storeId) {
+            const id = control.childSessionId;
+            if (!childNames.has(id)) {
+              const child = await this.client
+                .getSessionState(id, { signal: lease.abort.signal })
+                .catch(() => undefined);
+              this.check(lease);
+              const session = child?.session;
+              childNames.set(
+                id,
+                child?.storeId === scope.storeId &&
+                  session?.id === id &&
+                  session.parentSessionId === scope.sessionId &&
+                  session.rootSessionId === scope.sessionId &&
+                  session.workspaceId === scope.workspaceId &&
+                  session.deletedAt === null
+                  ? nativeAgentDisplayName(session.title)
+                  : undefined,
+              );
+            }
+            const name = childNames.get(id);
+            if (name) fact.agentControl = { ...control, name };
+          }
           if (
             fact.shellJobExecutionId &&
             !message.originMessage &&

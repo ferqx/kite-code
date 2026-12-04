@@ -18,7 +18,6 @@ export function publicAgentResponses(
   );
   const work = script.filter((response) => response !== final);
   let cursor = 0;
-  let parentRun: string | undefined;
   const waitId = `observe-${spawns[0]!.id}`;
   const listId = `directory-${spawns[0]!.id}`;
   const requiredResults = (request: MockChatRequest) =>
@@ -27,6 +26,24 @@ export function publicAgentResponses(
       .map((message) => ({ toolCallId: message.tool_call_id! }));
   const tool = (request: MockChatRequest, id: string) =>
     request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
+  const inOriginalParentRun = (callIds: string[]) => {
+    using database = new Database(workspace.databasePath, { readonly: true });
+    const matches = database
+      .query<{ callId: string; runId: string; active: number }, [string]>(
+        `SELECT DISTINCT tool.call_id AS callId,parent.id AS runId,parent.is_active AS active
+         FROM execution tool
+         JOIN run parent ON parent.id=tool.run_id AND parent.session_id=tool.session_id
+           AND parent.origin_store_id=tool.origin_store_id
+         JOIN session ON session.id=parent.session_id AND session.parent_id IS NULL
+         WHERE tool.kind='tool' AND tool.adapter_id='task.spawn'
+           AND tool.call_id IN(SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(callIds));
+    if (matches.length !== callIds.length || new Set(matches.map(({ runId }) => runId)).size !== 1)
+      throw Error('public_agent_fixture_runtime_scope_missing');
+    // Later Runs may receive the same spawn receipts as history.
+    return matches[0]!.active === 1;
+  };
   const parsed = (content: unknown): Record<string, unknown> => {
     const value: unknown = JSON.parse(String(content));
     if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -34,15 +51,9 @@ export function publicAgentResponses(
     return value as Record<string, unknown>;
   };
   const resolve = async (request: MockChatRequest): Promise<MockResponse> => {
-    const runtime = request.messages
-      .filter((message) => message.role === 'user')
-      .map((message) => String(message.content))
-      .filter((content) => content.startsWith('<runtime-state source="runtime.kernel">'))
-      .at(-1);
-    const run = runtime && /^run: ([^\n]+)$/m.exec(runtime)?.[1];
     const receipts = spawns.map((spawn) => tool(request, spawn.id));
-    if (!run && receipts.some(Boolean)) throw Error('public_agent_fixture_runtime_scope_missing');
-    if (run && run === parentRun && receipts.some(Boolean)) {
+    const callIds = receipts.flatMap((receipt) => (receipt ? [receipt.tool_call_id!] : []));
+    if (callIds.length > 0 && inOriginalParentRun(callIds)) {
       if (!receipts.every(Boolean)) throw Error('public_agent_fixture_partial_spawn_receipts');
       const accepted = receipts.map((receipt) => {
         const value = parsed(receipt!.content);
@@ -152,11 +163,8 @@ export function publicAgentResponses(
     const next = work[cursor++];
     if (!next) throw Error('public_agent_fixture_child_script_exhausted');
     const response = next.response ? await next.response(request) : next;
-    if (response.message?.tool_calls?.some((call) => call.name === 'spawn_agent')) {
-      if (!run) throw Error('public_agent_fixture_runtime_scope_missing');
-      parentRun = run;
+    if (response.message?.tool_calls?.some((call) => call.name === 'spawn_agent'))
       return { ...response, toolContinuation: 'required' };
-    }
     return response;
   };
   return Array.from({ length: script.length + (final ? 2 : 1) }, () => ({ response: resolve }));

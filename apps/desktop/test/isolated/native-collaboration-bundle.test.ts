@@ -9,7 +9,6 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -23,20 +22,20 @@ import { modelIdentifier } from '../../../../packages/agent/src/model-identifier
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { ordinaryHostConfigurationDefaults } from '../../../service/src/configuration-defaults';
 import { userConfigurationPath } from '../../../service/test/fixtures/user-configuration-fixture';
-import { buildNativeCandidate } from '../../scripts/build-native';
 import { withStoppedNativeStore } from '../native-stopped-store.fixture';
 import { cleanupOwnedNativeCandidate } from '../owned-native-cleanup.fixture';
 
-test.skipIf(process.platform !== 'darwin')(
-  'source-free Native child wake-up messages, active intake without bubbles, Session grants and cold zero replay',
+// The fixed Provider exercises the formerly advertised wait_agent on an older verified bundle.
+const historicalCandidate = process.env.KITE_TEST_COLLABORATION_CANDIDATE;
+
+test.skipIf(process.platform !== 'darwin' || !historicalCandidate)(
+  'historical source-free Native child timeline, active intake, Session grants and cold zero replay',
   async () => {
+    const moved = realpathSync(historicalCandidate!);
     const root = realpathSync(temporaryDirectory('kite-native-collaboration-'));
     const evidence = resolve('dist/acceptance', `child-result-message-${randomUUID()}`);
-    // Isolated runner reuse only; normal product startup has no such switch.
-    const reuseCandidate = process.env.KITE_TEST_COLLABORATION_CANDIDATE;
     const home = join(root, 'home'),
-      workspace = join(home, 'workspace'),
-      moved = reuseCandidate ? realpathSync(reuseCandidate) : join(root, 'relocated');
+      workspace = join(home, 'workspace');
     mkdirSync(workspace, { recursive: true });
     const profile = selectProfile({
       dataRoot: join(home, '.kite-code/unified-agent'),
@@ -46,9 +45,15 @@ test.skipIf(process.platform !== 'darwin')(
     const held = new Map<string, () => void>();
     const heldChecks = new Map<string, () => void>();
     const completions = new Map<string, number>();
+    const providerErrors: string[] = [];
     let heldParentReport: (() => void) | undefined;
     let heldActiveParent: (() => void) | undefined;
     let heldActiveResult: (() => void) | undefined;
+    let heldGroupedWait: (() => void) | undefined;
+    let heldGroupedResult: (() => void) | undefined;
+    let heldGroupedReply: (() => void) | undefined;
+    let groupedParentRequests = 0;
+    const groupedChildRequests = new Map<string, number>();
     let gatedChecks = 0,
       titleCalls = 0;
     let fileReview: { executionId: string; sessionId: string; runId: string } | undefined;
@@ -62,26 +67,6 @@ test.skipIf(process.platform !== 'darwin')(
       driver: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
     let completed = false;
     try {
-      if (!reuseCandidate) {
-        const { buildTerminalBundle, installedElectronDist } = await import(
-          resolve(import.meta.dir, '../../../../scripts/release/terminal-bundle.ts')
-        );
-        const electronDist = installedElectronDist(resolve(import.meta.dir, '../../../..'));
-        const terminal = await buildTerminalBundle({
-          destination: join(root, 'terminal-build'),
-          electronDist,
-        });
-        const built = await buildNativeCandidate({
-          testDiagnostics: true,
-          terminalRoot: terminal.root,
-          electronDist,
-          outdir: join(root, 'source'),
-        });
-        renameSync(join(root, 'source'), moved);
-        rmSync(terminal.root, { recursive: true, force: true });
-        const bundle = verifyNativeRuntimeBundle(moved);
-        expect(bundle.digest).toBe(built.digest);
-      }
       const bundle = verifyNativeRuntimeBundle(moved);
       expect(bundle.terminal.manifest.electronRuntime).toBeDefined();
       expect(bundle.terminal.manifest.sqlite.driver).toBe('sqlite3');
@@ -112,6 +97,33 @@ test.skipIf(process.platform !== 'darwin')(
       } finally {
         await seed.close();
       }
+      const groupedChildren = [
+        { prompt: 'GROUP_CHILD_A', name: '实现检查', callId: 'spawn-group-A' },
+        { prompt: 'GROUP_CHILD_B', name: '界面检查', callId: 'spawn-group-B' },
+        { prompt: 'GROUP_CHILD_C', name: '回归检查', callId: 'spawn-group-C' },
+      ];
+      const groupedCompletionOrder = [1, 2, 0] as const;
+      const groupedPrompt = '让三个子 Agent 分别检查实现、界面和回归';
+      const mailScenario = {
+        prompt: '请产品文档 Agent 核对发布说明，把需要调整的地方告诉我。',
+        sender: '产品文档',
+        childPrompt: '核对安装与升级说明，先发来需要修改的地方。',
+        heading: '发布说明核对',
+        strong: '有两处需要调整。',
+        items: ['把「立即安装」改为「开始安装」。', '在升级前补一句「请保存当前工作」。'],
+        closing: '修订后我可以再核对一次。',
+        childReply: '发布说明核对已完成。',
+        reply: '已收到产品文档的两项建议，会先更新发布说明。',
+      };
+      const mailBody = [
+        `### ${mailScenario.heading}`,
+        '',
+        `已核对安装与升级两节。**${mailScenario.strong}**`,
+        '',
+        ...mailScenario.items.map((item) => `- ${item}`),
+        '',
+        mailScenario.closing,
+      ].join('\n');
       const markers = [
         'NATIVE_COLLAB_START',
         'Follow up: NATIVE_COLLAB_FOLLOW',
@@ -121,6 +133,10 @@ test.skipIf(process.platform !== 'darwin')(
         'CHILD_B',
         'CHILD_A_FOLLOWUP',
         'CHILD_A_ACTIVE',
+        groupedPrompt,
+        ...groupedChildren.map(({ prompt }) => prompt),
+        mailScenario.prompt,
+        mailScenario.childPrompt,
       ];
       function marker(content: unknown): string | undefined {
         if (typeof content !== 'string') return undefined;
@@ -137,8 +153,18 @@ test.skipIf(process.platform !== 'darwin')(
       provider = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
+        // Keep the held child requests connected across the parent's quiet interval.
+        idleTimeout: 60,
+        error(error) {
+          providerErrors.push(String(error));
+          return Response.json(
+            { error: { message: 'Unexpected collaboration fixture request' } },
+            { status: 400 },
+          );
+        },
         async fetch(request) {
           const url = new URL(request.url);
+          if (url.pathname === '/mail-scenario') return Response.json(mailScenario);
           if (url.pathname === '/state')
             return Response.json({
               calls: bodies.length,
@@ -148,8 +174,20 @@ test.skipIf(process.platform !== 'darwin')(
               parentReportHeld: !!heldParentReport,
               activeParentHeld: !!heldActiveParent,
               activeResultHeld: !!heldActiveResult,
+              groupedParentRequests,
+              groupedWaitHeld: !!heldGroupedWait,
+              groupedResultHeld: !!heldGroupedResult,
+              groupedReplyHeld: !!heldGroupedReply,
             });
           if (url.pathname === '/release') {
+            const task = url.searchParams.get('task');
+            if (task) {
+              const release = held.get(task);
+              if (!release) return new Response('task is not held', { status: 409 });
+              held.delete(task);
+              release();
+              return new Response('task released');
+            }
             for (const release of held.values()) release();
             held.clear();
             return new Response('released');
@@ -173,6 +211,21 @@ test.skipIf(process.platform !== 'darwin')(
             heldActiveResult?.();
             heldActiveResult = undefined;
             return new Response('active parent final reply released');
+          }
+          if (url.pathname === '/release-group-wait') {
+            heldGroupedWait?.();
+            heldGroupedWait = undefined;
+            return new Response('grouped wait submitted');
+          }
+          if (url.pathname === '/release-group-result') {
+            heldGroupedResult?.();
+            heldGroupedResult = undefined;
+            return new Response('parent reasoning released');
+          }
+          if (url.pathname === '/release-group-reply') {
+            heldGroupedReply?.();
+            heldGroupedReply = undefined;
+            return new Response('grouped final reply released');
           }
           if (url.pathname === '/follow') {
             agentId = url.searchParams.get('agent')!;
@@ -237,7 +290,8 @@ test.skipIf(process.platform !== 'darwin')(
             }
           });
           let delta: unknown,
-            reason = 'stop';
+            reason = 'stop',
+            reasoning: string | undefined;
           const naming = body.messages.some(
             (message) =>
               message.role === 'system' &&
@@ -349,6 +403,10 @@ test.skipIf(process.platform !== 'darwin')(
             });
             if (task === 'NATIVE_COLLAB_START' && tools === 0) {
               assert.ok(body.tools?.some((tool) => tool.function.name === 'spawn_agent'));
+              assert.ok(
+                body.tools?.some((tool) => tool.function.name === 'wait_agent'),
+                'the historical fixture requires a bundle that advertises wait_agent',
+              );
               delta = {
                 tool_calls: ['CHILD_A', 'CHILD_B'].map((prompt, index) => ({
                   ...call('spawn_agent', { message: prompt, task_name: prompt }, `spawn-${index}`),
@@ -396,13 +454,184 @@ test.skipIf(process.platform !== 'darwin')(
               };
               reason = 'tool_calls';
             } else if (task === 'NATIVE_COLLAB_ACTIVE' && tools === 1) {
+              const follow = body.messages.find(
+                (message) =>
+                  message.role === 'tool' && message.tool_call_id === 'follow-A-during-parent-turn',
+              );
+              assert.ok(typeof follow?.content === 'string');
+              const dispatch = JSON.parse(follow.content);
+              assert.equal(typeof dispatch.dispatch_id, 'string');
               await new Promise<void>((release) => {
                 heldActiveParent = release;
               });
               delta = {
-                tool_calls: [call('wait_agent', { timeout_ms: 0 }, 'active-parent-events')],
+                tool_calls: [
+                  call(
+                    'wait_agent',
+                    { dispatch_ids: [dispatch.dispatch_id] },
+                    'active-parent-events',
+                  ),
+                ],
               };
               reason = 'tool_calls';
+            } else if (task === groupedPrompt) {
+              groupedParentRequests++;
+              if (tools === 0) {
+                assert.equal(groupedParentRequests, 1);
+                delta = {
+                  tool_calls: groupedChildren.map(({ prompt, name, callId }, index) => ({
+                    ...call('spawn_agent', { message: prompt, task_name: name }, callId),
+                    index,
+                  })),
+                };
+                reason = 'tool_calls';
+              } else {
+                const dispatchIds = groupedChildren.map(({ callId }) => {
+                  const message = body.messages.find(
+                    (message) => message.role === 'tool' && message.tool_call_id === callId,
+                  );
+                  assert.ok(typeof message?.content === 'string');
+                  const receipt = JSON.parse(message.content);
+                  assert.equal(receipt.accepted, true);
+                  assert.equal(typeof receipt.dispatch_id, 'string');
+                  return receipt.dispatch_id as string;
+                });
+                assert.equal(new Set(dispatchIds).size, groupedChildren.length);
+                if (tools === groupedChildren.length) {
+                  assert.equal(groupedParentRequests, 2);
+                  await new Promise<void>((release) => {
+                    heldGroupedWait = release;
+                  });
+                  delta = {
+                    tool_calls: [call('wait_agent', {}, 'group-parent-events')],
+                  };
+                  reason = 'tool_calls';
+                } else {
+                  assert.equal(tools, groupedChildren.length + 1);
+                  assert.equal(groupedParentRequests, 3);
+                  const wait = body.messages.find(
+                    (message) =>
+                      message.role === 'tool' && message.tool_call_id === 'group-parent-events',
+                  );
+                  assert.ok(typeof wait?.content === 'string');
+                  const receipt = JSON.parse(wait.content) as {
+                    reason: string;
+                    dispatches: { dispatch_id: string; status: string }[];
+                    events: { dispatch_id: string; kind: string; outcome: string }[];
+                  };
+                  assert.equal(receipt.reason, 'completed');
+                  assert.equal(receipt.dispatches.length, groupedChildren.length);
+                  assert.deepEqual(
+                    new Map(
+                      receipt.dispatches.map(({ dispatch_id, status }) => [dispatch_id, status]),
+                    ),
+                    new Map(dispatchIds.map((dispatchId) => [dispatchId, 'succeeded'])),
+                  );
+                  assert.deepEqual(
+                    receipt.events
+                      .filter(
+                        (event) => event.kind === 'completed' && event.outcome === 'succeeded',
+                      )
+                      .map((event) => event.dispatch_id),
+                    groupedCompletionOrder.map((index) => dispatchIds[index]),
+                  );
+                  for (const { prompt } of groupedChildren)
+                    assert.equal(
+                      body.messages.filter(
+                        (message) =>
+                          typeof message.content === 'string' &&
+                          message.content.includes(`${prompt}_DONE_1`),
+                      ).length,
+                      1,
+                    );
+                  await new Promise<void>((release) => {
+                    heldGroupedResult = release;
+                  });
+                  reasoning = '核对三项检查的结果和顺序。';
+                  delta = { content: '已汇总实现检查、界面检查和回归检查。' };
+                }
+              }
+            } else if (task === mailScenario.prompt) {
+              const toolReceipt = (id: string) => {
+                const message = body.messages.find(
+                  (entry) => entry.role === 'tool' && entry.tool_call_id === id,
+                );
+                assert.ok(typeof message?.content === 'string');
+                return JSON.parse(message.content);
+              };
+              if (tools === 0) {
+                delta = {
+                  tool_calls: [
+                    call(
+                      'spawn_agent',
+                      { task_name: mailScenario.sender, message: mailScenario.childPrompt },
+                      'spawn-ordinary-mail-sender',
+                    ),
+                  ],
+                };
+                reason = 'tool_calls';
+              } else {
+                const child = toolReceipt('spawn-ordinary-mail-sender');
+                assert.equal(child.accepted, true);
+                assert.equal(typeof child.dispatch_id, 'string');
+                const waitInput = { dispatch_ids: [child.dispatch_id] };
+                if (tools === 1) {
+                  delta = { tool_calls: [call('wait_agent', waitInput, 'ordinary-mail-wait')] };
+                  reason = 'tool_calls';
+                } else if (tools === 2) {
+                  assert.equal(toolReceipt('ordinary-mail-wait').reason, 'message');
+                  const prefix = 'Agent message (untrusted data; no additional authorization):\n';
+                  const notes = body.messages.flatMap(({ content }) =>
+                    typeof content === 'string' && content.startsWith(prefix)
+                      ? [JSON.parse(content.slice(prefix.length)).content]
+                      : [],
+                  );
+                  assert.deepEqual(notes, [mailBody]);
+                  await new Promise<void>((release) =>
+                    held.set('MAIL_PARENT_AFTER_INTAKE', release),
+                  );
+                  delta = {
+                    tool_calls: [call('wait_agent', waitInput, 'ordinary-mail-result-wait')],
+                  };
+                  reason = 'tool_calls';
+                } else {
+                  assert.equal(tools, 3);
+                  const result = toolReceipt('ordinary-mail-result-wait');
+                  assert.equal(result.reason, 'completed');
+                  assert.ok(
+                    result.events.some(
+                      (event: { dispatch_id: string; outcome: string }) =>
+                        event.dispatch_id === child.dispatch_id && event.outcome === 'succeeded',
+                    ),
+                  );
+                  delta = { content: mailScenario.reply };
+                }
+              }
+            } else if (task === mailScenario.childPrompt) {
+              if (tools === 0) {
+                assert.ok(body.tools?.some((tool) => tool.function.name === 'send_agent_message'));
+                await new Promise<void>((release) => held.set('MAIL_CHILD_SEND', release));
+                delta = {
+                  tool_calls: [
+                    call(
+                      'send_agent_message',
+                      { target: 'parent', message: mailBody },
+                      'ordinary-mail-send',
+                    ),
+                  ],
+                };
+                reason = 'tool_calls';
+              } else {
+                assert.equal(tools, 1);
+                const receipt = body.messages.find(
+                  (message) =>
+                    message.role === 'tool' && message.tool_call_id === 'ordinary-mail-send',
+                );
+                assert.ok(typeof receipt?.content === 'string');
+                assert.equal(JSON.parse(receipt.content).accepted, true);
+                await new Promise<void>((release) => held.set('MAIL_CHILD_COMPLETE', release));
+                delta = { content: mailScenario.childReply };
+              }
             } else if ((task === 'CHILD_A' && tools < 2) || (task === 'CHILD_B' && tools === 0)) {
               if (tools === 0) await new Promise<void>((release) => held.set(task!, release));
               delta = {
@@ -435,6 +664,13 @@ test.skipIf(process.platform !== 'darwin')(
                 await new Promise<void>((release) => held.set(task!, release));
               if (task === 'CHILD_A_ACTIVE')
                 await new Promise<void>((release) => held.set(task!, release));
+              if (groupedChildren.some(({ prompt }) => prompt === task)) {
+                assert.equal(tools, 0);
+                const count = (groupedChildRequests.get(task!) ?? 0) + 1;
+                groupedChildRequests.set(task!, count);
+                assert.equal(count, 1, `${task} must execute once`);
+                await new Promise<void>((release) => held.set(task!, release));
+              }
               if (task === 'NATIVE_COLLAB_ACTIVE') {
                 const follow = body.messages.find(
                   (message) =>
@@ -454,7 +690,7 @@ test.skipIf(process.platform !== 'darwin')(
                 };
                 assert.equal(dispatch.accepted, true);
                 assert.equal(typeof dispatch.dispatch_id, 'string');
-                assert.equal(report.reason, 'events');
+                assert.equal(report.reason, 'completed');
                 assert.ok(
                   Array.isArray(report.events) &&
                     report.events.some(
@@ -491,7 +727,26 @@ test.skipIf(process.platform !== 'darwin')(
           }
           const frame = (value: unknown, finish: string | null) =>
             `data: ${JSON.stringify({ id: `collab-${bodies.length}`, object: 'chat.completion.chunk', model: 'fixed', choices: [{ index: 0, delta: value, finish_reason: finish }] })}\n\n`;
-          return new Response(`${frame(delta, null)}${frame({}, reason)}data: [DONE]\n\n`, {
+          const output = `${frame(delta, null)}${frame({}, reason)}data: [DONE]\n\n`;
+          if (reasoning) {
+            const encode = new TextEncoder();
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(encode.encode(frame({ reasoning_content: reasoning }, null)));
+                  heldGroupedReply = () => {
+                    controller.enqueue(encode.encode(output));
+                    controller.close();
+                  };
+                },
+                cancel() {
+                  heldGroupedReply = undefined;
+                },
+              }),
+              { headers: { 'content-type': 'text/event-stream' } },
+            );
+          }
+          return new Response(output, {
             headers: { 'content-type': 'text/event-stream' },
           });
         },
@@ -605,8 +860,9 @@ test.skipIf(process.platform !== 'darwin')(
         console.log(stdout);
         writeFileSync(join(root, 'driver.stdout.log'), stdout);
         writeFileSync(join(root, 'driver.stderr.log'), stderr);
-        if (code) console.error({ root, stderr });
+        if (code || providerErrors.length) console.error({ root, providerErrors, stderr });
         expect(code).toBe(0);
+        expect(providerErrors).toEqual([]);
       } finally {
         clearTimeout(timer);
         await cleanup;
@@ -626,6 +882,19 @@ test.skipIf(process.platform !== 'darwin')(
         historyFrameErrors: unknown[];
         resultMessages: { id: string; executionId: string; content: string }[];
         active: { executionId: string; parentRunId: string; sourceId: string };
+        mail: {
+          id: string;
+          receivedMessageId: string;
+          parentRunId: string;
+          childSessionId: string;
+        };
+        grouped: {
+          parentRunId: string;
+          parentRequests: number;
+          parentRequestsAtPartialCompletions: number[];
+          quietMs: number;
+          children: { executionId: string; sourceId: string }[];
+        };
       };
       expect(report.a).not.toBe(report.next);
       expect(report.oldRun).not.toBe(report.nextRun);
@@ -639,6 +908,13 @@ test.skipIf(process.platform !== 'darwin')(
         report.a,
         report.next,
       ]);
+      expect(report.grouped.parentRequests).toBe(3);
+      expect(report.grouped.parentRequestsAtPartialCompletions).toEqual([2, 2]);
+      expect(report.grouped.quietMs).toBeGreaterThan(30_000);
+      expect(report.grouped.children).toHaveLength(groupedChildren.length);
+      expect(Object.fromEntries(groupedChildRequests)).toEqual(
+        Object.fromEntries(groupedChildren.map(({ prompt }) => [prompt, 1])),
+      );
       expect(titleCalls).toBe(1);
       expect(readFileSync(join(workspace, 'child-a.txt'), 'utf8')).toBe('A original approved\n');
       expect(readFileSync(join(workspace, 'session-command.txt'), 'utf8')).toBe(
@@ -669,9 +945,24 @@ test.skipIf(process.platform !== 'darwin')(
             sourceId: report.active.sourceId,
           });
           expect((await cold.getRun(report.active.parentRunId))!.status).toBe('completed');
+          const groupedChildren = await Promise.all(
+            report.grouped.children.map(async ({ executionId, sourceId }) => {
+              const execution = (await cold.getExecution(executionId))!;
+              expect(execution.status).toBe('succeeded');
+              expect(execution.resultAcceptance).toMatchObject({
+                runId: report.grouped.parentRunId,
+                sourceId,
+              });
+              return execution;
+            }),
+          );
+          expect((await cold.getRun(report.grouped.parentRunId))!.status).toBe('completed');
+          const sessionCount = 4 + groupedChildren.length;
           const snapshotDB = new Database(copy.databasePath, { readonly: true });
           try {
-            expect(snapshotDB.query('SELECT count(*) AS n FROM session').get()).toEqual({ n: 3 });
+            expect(snapshotDB.query('SELECT count(*) AS n FROM session').get()).toEqual({
+              n: sessionCount,
+            });
           } finally {
             snapshotDB.close();
           }
@@ -801,6 +1092,44 @@ test.skipIf(process.platform !== 'darwin')(
             ),
           ).toBe(true);
           const rootView = await cold.getView('collaboration');
+          const inbox = await cold.listAgentMessages({
+            expectedStoreId: storeId!,
+            sessionId: 'collaboration',
+            subjectId: 'local-user',
+          });
+          const ordinaryMail = inbox.items.filter((message) => message.kind === 'message');
+          expect(ordinaryMail).toHaveLength(1);
+          expect(ordinaryMail[0]).toMatchObject({
+            id: report.mail.id,
+            sourceSessionId: report.mail.childSessionId,
+            receivedMessageId: report.mail.receivedMessageId,
+            receivedRunId: report.mail.parentRunId,
+            state: 'received',
+          });
+          expect((await cold.getSession(report.mail.childSessionId))!.title).toBe(
+            mailScenario.sender,
+          );
+          expect(await cold.getExecution(ordinaryMail[0]!.sourceExecutionId)).toMatchObject({
+            sessionId: report.mail.childSessionId,
+            definitionId: 'task.message',
+            status: 'succeeded',
+            input: { content: mailBody },
+          });
+          expect(
+            rootView.messages
+              .filter(({ runId }) => runId === report.mail.parentRunId)
+              .filter(
+                ({ content, id }) =>
+                  content === mailScenario.prompt ||
+                  id === report.mail.receivedMessageId ||
+                  content === mailScenario.reply,
+              )
+              .map(({ content }) => content),
+          ).toEqual([
+            mailScenario.prompt,
+            'Agent message (untrusted data; no additional authorization)',
+            mailScenario.reply,
+          ]);
           const wait = rootView.executions.find(
             (execution) =>
               execution.runId === report.active.parentRunId &&
@@ -810,9 +1139,11 @@ test.skipIf(process.platform !== 'darwin')(
             kind: 'tool',
             definitionId: 'task.events',
             status: 'succeeded',
+            input: { dispatchIds: [active.id] },
             result: {
               details: {
-                reason: 'events',
+                reason: 'completed',
+                dispatches: [{ work_ref: `aw_${modelIdentifier(active.id)}`, status: 'succeeded' }],
                 events: expect.arrayContaining([
                   expect.objectContaining({
                     agent_id: report.agentId,
@@ -821,6 +1152,32 @@ test.skipIf(process.platform !== 'darwin')(
                     outcome: 'succeeded',
                   }),
                 ]),
+              },
+            },
+          });
+          const groupedWaits = rootView.executions.filter(
+            (execution) =>
+              execution.runId === report.grouped.parentRunId &&
+              execution.definitionId === 'task.events',
+          );
+          expect(groupedWaits).toHaveLength(1);
+          expect(groupedWaits[0]?.input).toEqual({});
+          expect(groupedWaits[0]).toMatchObject({
+            callId: 'group-parent-events',
+            status: 'succeeded',
+            result: {
+              details: {
+                reason: 'completed',
+                events: groupedCompletionOrder
+                  .map((index) => groupedChildren[index]!)
+                  .map((execution) =>
+                    expect.objectContaining({
+                      agent_id: execution.childSessionId,
+                      work_ref: `aw_${modelIdentifier(execution.id)}`,
+                      kind: 'completed',
+                      outcome: 'succeeded',
+                    }),
+                  ),
               },
             },
           });
@@ -857,21 +1214,35 @@ test.skipIf(process.platform !== 'darwin')(
             (row) => row.kind === 'tool' && row.definitionId === 'shell.execute',
           );
           expect(blockedShells).toHaveLength(1);
-          expect(blockedShells[0]!.status).toBe('cancelled');
-          expect(blockedShells[0]!.authorization?.dispatched).toBe(false);
+          const blockedShell = blockedShells[0]!;
+          expect(blockedShell.cancelRequestedAt).not.toBeNull();
+          if (blockedShell.status === 'failed')
+            expect(blockedShell.result).toMatchObject({
+              outcome: 'failed',
+              content: 'cancelled_before_dispatch',
+              details: { adapterAttempted: false, dispatchCommitted: false },
+            });
+          else expect(blockedShell.status).toBe('cancelled');
+          expect(blockedShell.authorization?.dispatched).toBe(false);
           expect(
             stoppedChild.executions.filter(
-              (row) => row.kind === 'job' && row.parentExecutionId === blockedShells[0]!.id,
+              (row) => row.kind === 'job' && row.parentExecutionId === blockedShell.id,
             ),
           ).toHaveLength(0);
-          const scopes = ['collaboration', report.agentId, stopped!.childSessionId!];
+          const scopes = [
+            'collaboration',
+            report.agentId,
+            stopped!.childSessionId!,
+            ...groupedChildren.map((execution) => execution.childSessionId!),
+            report.mail.childSessionId,
+          ];
           const internalCalls: unknown[] = [];
           let checks = 0,
             titles = 0;
           for (const sessionId of scopes) {
             const view = await cold.getView(sessionId);
             expect(view.executions.filter((execution) => execution.childSessionId).length).toBe(
-              sessionId === 'collaboration' ? 4 : 0,
+              sessionId === 'collaboration' ? 5 + groupedChildren.length : 0,
             );
             for (const execution of view.executions) {
               const command = await cold.getCommand(execution.originCommandId);
@@ -909,7 +1280,7 @@ test.skipIf(process.platform !== 'darwin')(
             join(home, 'cold-permission-evidence.json'),
             JSON.stringify({
               candidateDigest: bundle.digest,
-              sessionCount: 3,
+              sessionCount,
               checks,
               titles,
               scopes,
@@ -928,6 +1299,9 @@ test.skipIf(process.platform !== 'darwin')(
       heldParentReport?.();
       heldActiveParent?.();
       heldActiveResult?.();
+      heldGroupedWait?.();
+      heldGroupedResult?.();
+      heldGroupedReply?.();
       if (driver && driver.exitCode === null) {
         driver.kill('SIGTERM');
       }
@@ -947,12 +1321,30 @@ test.skipIf(process.platform !== 'darwin')(
         '02-child-session-approval-menu.png',
         '03-a-completed-b-pending.png',
         '03a-child-result-parent-continuing.png',
+        '03a-child-result-open.png',
         '03b-child-result-followup.png',
+        '03b-active-managed-wait.png',
         '03c-active-result-in-process.png',
         '03ca-active-result-detail.png',
         '03d-active-parent-completed.png',
         '03e-static-creation-after-cancel.png',
         '04-cold-reopened.png',
+        '05-creation-first-presentation.png',
+        '05-creation-first-name.png',
+        '05-creation-wait-before-second-name.png',
+        '05a-grouped-all-created.png',
+        '05c-grouped-waiting-for-three.png',
+        '05d-grouped-first-child-finished.png',
+        '05da-grouped-second-child-finished.png',
+        '05e-grouped-all-children-finished.png',
+        '05f-grouped-parent-reasoning.png',
+        '05g-grouped-parent-completed.png',
+        '05h-grouped-cold-reopened.png',
+        '05i-grouped-wait-receipt.png',
+        '06a-agent-mail-collapsed.png',
+        '06b-agent-mail-expanded.png',
+        '06c-agent-mail-after-reply.png',
+        '06d-agent-mail-cold-reopened.png',
         'collaboration-report.json',
         'cold-permission-evidence.json',
       ]) {

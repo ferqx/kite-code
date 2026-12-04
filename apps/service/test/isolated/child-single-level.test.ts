@@ -49,6 +49,20 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         localCodex: false,
         browser: false,
         credentialBackend: createTemporaryCredentialBackend(),
+        authorizationCheck: {
+          id: 'child-level-fixture',
+          version: '1',
+          modelId: 'child-level-fixture',
+          model: {
+            async *stream() {
+              yield {
+                type: 'text_delta',
+                text: JSON.stringify({ decision: 'approve_once', reason: 'Owned test workspace' }),
+              };
+              yield { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } };
+            },
+          },
+        },
         ...(explicit
           ? {
               child: [
@@ -93,7 +107,10 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
             name: !child ? 'spawn_agent' : count ? 'write_file' : 'read_file',
             arguments: JSON.stringify(
               !child
-                ? { prompt: 'Copy source.txt to the new result.txt without delegating.' }
+                ? {
+                    task_name: 'Copy a file',
+                    message: 'Copy source.txt to the new result.txt without delegating.',
+                  }
                 : count
                   ? {
                       path: 'result.txt',
@@ -170,7 +187,9 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
           for (const card of cards.interactions) {
             if (answered.has(card.id)) continue;
             expect(card.kind).toBe('approval');
-            expect(['task.spawn', 'agent/explicit', 'files.write']).toContain(card.definitionId);
+            expect(['task.spawn', 'agent/explicit', 'agent/general', 'files.write']).toContain(
+              card.definitionId,
+            );
             await runtime.answerInteraction({
               expectedStoreId,
               subjectId: 'owner',
@@ -203,7 +222,7 @@ for (const mode of ['accept_edits', 'auto', 'full'] as const)
         for (const tools of childDirectories) {
           expect(tools).not.toContain('spawn_agent');
           expect(tools).toContain('send_agent_message');
-          expect(tools).not.toContain('wait_agent_events');
+          expect(tools).not.toContain('wait_agent');
           expect(tools).toContain('list_agents');
           expect(tools).toContain('follow_up_agent');
           expect(tools).toContain('interrupt_agent');

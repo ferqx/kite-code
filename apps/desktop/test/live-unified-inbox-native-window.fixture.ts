@@ -683,21 +683,31 @@ async function send(which: Scenario) {
   log(`${which}_submit_accepted`);
   await shot(`${which}-prompt-accepted`, await read());
 }
-async function assertBubble(sourceId: string, expectedCode: string) {
-  const card = page!.locator(`article[data-agent-result-source="${sourceId}"]`);
+async function assertResultNotice(sourceId: string, expectedCode: string) {
+  const card = parentNodes(`article[data-agent-result-source="${sourceId}"]`);
   await card.waitFor();
   assert.equal(await bubbles().count(), 1);
   assert.equal(await card.count(), 1);
-  const heading = await card.locator('.message-label').innerText();
-  assert.match(heading, /Agent\s*发送/);
-  const content = (await card.locator('.typeset-chat').innerText()).trim();
-  assert.ok(content.length > 0, 'result body is visible independently of the parent reply');
-  assert.ok(
-    expectedCode && content.includes(expectedCode),
-    'the actual material verification code is visible',
-  );
+  assert.equal(await card.getAttribute('data-agent-result-group'), null);
+  const navigation = card.getByRole('button', { name: /^查看子 Agent 详情：/ });
+  const heading = normalized(await navigation.innerText());
+  assert.match(heading, / · 报告已接收$/);
+  assert.equal(await navigation.getAttribute('aria-expanded'), null);
   assert.equal(await card.evaluate((element) => !!element.closest('.agent-turn')), false);
-  return { heading, content };
+  await navigation.click();
+  const detail = page!.locator('.session-tab-child');
+  const result = detail.locator('article[data-final-reply="true"] .typeset-chat').last();
+  assert.ok(expectedCode);
+  const content = await until(
+    () => result.innerText(),
+    (text) => text.includes(expectedCode),
+    'child_result_contains_the_actual_material_verification_code',
+  );
+  assert.equal(await card.locator('.agent-result-details').count(), 0);
+  assert.equal((await card.innerText()).includes(expectedCode), false);
+  await page!.getByRole('button', { name: '浏览面板', exact: true }).click();
+  await detail.waitFor({ state: 'detached' });
+  return { heading, content: content.trim() };
 }
 
 async function assertOrdinaryMail(facts: Facts, expectedRunId: string, screenshot?: string) {
@@ -713,8 +723,11 @@ async function assertOrdinaryMail(facts: Facts, expectedRunId: string, screensho
   const reading = await parentNodes('.conversation-viewport').evaluateAll((elements) =>
     elements.map((element) => element.scrollTop),
   );
+  const card = parentNodes(`article.agent-message[data-agent-message-id="${mail.id}"]`);
+  const toggle = card.getByRole('button', { name: `${mail.name} Agent 来信`, exact: true });
+  const markdown = card.locator('.typeset-chat');
+  let openedMail = false;
   try {
-    const card = parentNodes(`article[data-agent-message-id="${mail.id}"]`);
     await until(
       async () => {
         // Store completion can precede the renderer's terminal regrouping.
@@ -736,15 +749,20 @@ async function assertOrdinaryMail(facts: Facts, expectedRunId: string, screensho
       (visible) => visible,
       'exact_ordinary_mail_visible_after_settlement',
     );
-    assert.equal(await parentNodes('article[data-agent-message-id]').count(), 1);
+    assert.equal(await parentNodes('article.agent-message[data-agent-message-id]').count(), 1);
     assert.equal(await card.getAttribute('data-agent-result-source'), null);
-    const heading = await card.locator('.message-label').innerText();
-    assert.ok(heading.includes(`${mail.name} Agent 发送`), 'the sender label is Core-confirmed');
-    const body = await card.locator('.typeset-chat').innerText();
-    const normalize = (value: string) => value.normalize('NFC').replace(/\s+/gu, ' ').trim();
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    await markdown.waitFor({ state: 'hidden' });
+    await toggle.click();
+    openedMail = true;
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await markdown.waitFor({ state: 'visible' });
+    assert.equal(await markdown.count(), 1);
+    const body = await markdown.innerText();
     assert.equal(
-      normalize(body),
-      normalize(mail.body),
+      normalized(body),
+      normalized(mail.body),
       'the entire real send input is displayed exactly once',
     );
     assert.ok(
@@ -769,6 +787,10 @@ async function assertOrdinaryMail(facts: Facts, expectedRunId: string, screensho
     await card.scrollIntoViewIfNeeded();
     if (screenshot) await shot(screenshot, facts);
   } finally {
+    if (openedMail && (await toggle.isVisible())) {
+      await toggle.click();
+      await markdown.waitFor({ state: 'hidden' });
+    }
     for (const index of [...opened].reverse()) {
       if ((await summaries.nth(index).getAttribute('aria-expanded')) === 'true')
         await summaries.nth(index).click();
@@ -1002,8 +1024,8 @@ async function runFinalResultsOnly() {
     new Set([ended.originalRunId, received.receivedRunId]),
   );
   assert.equal(received.footprint.controls, ended.footprint.controls);
-  const idleBody = await assertBubble(received.sourceId, received.expectedCode);
-  assert.equal(idleBody.heading.trim(), `${idleName.trim()} Agent 发送`);
+  const idleBody = await assertResultNotice(received.sourceId, received.expectedCode);
+  assert.equal(idleBody.heading, `${idleName.trim()} · 已完成`);
   assert.equal(normalized(idleBody.content), normalized(received.childFinalText));
   await shot('03-idle-result-before-parent-reply', received);
   await release('idle-parent-result');
@@ -1013,7 +1035,7 @@ async function runFinalResultsOnly() {
     'final_only_idle_terminal',
   );
   await noOrdinary(scenarios.idle);
-  assert.deepEqual(await assertBubble(received.sourceId, received.expectedCode), idleBody);
+  assert.deepEqual(await assertResultNotice(received.sourceId, received.expectedCode), idleBody);
   await until(
     finalText,
     (text) => text.includes(received.expectedCode) && /[\u3400-\u9fff]/u.test(text),
@@ -1295,7 +1317,10 @@ async function runFinalResultsOnly() {
       'final_only_cold_parent_final_codes',
     );
     if (which === 'idle')
-      assert.deepEqual(await assertBubble(received.sourceId, received.expectedCode), idleBody);
+      assert.deepEqual(
+        await assertResultNotice(received.sourceId, received.expectedCode),
+        idleBody,
+      );
     else {
       assert.equal(await bubbles().count(), 0);
       assert.equal(await parentNodes('.agent-turn').count(), 1);
@@ -1361,7 +1386,7 @@ try {
     assert.ok(idleReceived.sourceId);
     assert.ok(idleReceived.receivedRunId && idleReceived.receivedRunId !== ended.originalRunId);
     assert.equal(idleReceived.rootRunIds.length, 2);
-    const idleBody = await assertBubble(idleReceived.sourceId, idleReceived.expectedCode);
+    const idleBody = await assertResultNotice(idleReceived.sourceId, idleReceived.expectedCode);
     await assertOrdinaryMail(idleReceived, idleReceived.receivedRunId);
     checks.ordinaryMailNotRenderedAsUserPlaceholder = true;
     checks.idleOrdinarySenderAndEntireBodyVisibleOnce = true;
@@ -1377,7 +1402,7 @@ try {
       'idle_all_terminal',
     );
     assert.deepEqual(
-      await assertBubble(idleReceived.sourceId, idleReceived.expectedCode),
+      await assertResultNotice(idleReceived.sourceId, idleReceived.expectedCode),
       idleBody,
     );
     await assertOrdinaryMail(scenarios.idle, idleReceived.receivedRunId);
@@ -1663,7 +1688,7 @@ try {
       );
       if (which === 'idle')
         assert.deepEqual(
-          await assertBubble(idleReceived.sourceId, idleReceived.expectedCode),
+          await assertResultNotice(idleReceived.sourceId, idleReceived.expectedCode),
           idleBody,
         );
       else assert.equal(await bubbles().count(), 0);

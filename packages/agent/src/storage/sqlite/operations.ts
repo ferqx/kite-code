@@ -38,7 +38,12 @@ import {
   receiveAgentMessages,
   settleAgentMessages,
 } from './agent-mail-operations';
-import { readPublicMessageEntries, readPublicMessages } from './agent-result-display';
+import {
+  acceptedAgentReportPositionSql,
+  readOriginalAgentReport,
+  readPublicMessageEntries,
+  readPublicMessages,
+} from './agent-result-display';
 import { callArtifact } from './artifact-operations';
 import {
   dispatchAuthorizationCheck,
@@ -74,11 +79,14 @@ import {
   inspectChildSettlement,
 } from './child-operations';
 import {
+  confirmCancelledAgentStart,
   getAgentSummary,
   listAgentEvents,
   listAgentSummaries,
+  listRunAgentWaitRefs,
   listStableAgents,
   readAgentTargets,
+  readRunAgentWaitRefs,
 } from './child-query-operations';
 import { compressionDisplay } from './compression-display';
 import {
@@ -141,7 +149,11 @@ import {
   validateInputAdmission,
 } from './input-operations';
 import { getWorkingInput, registerWorkingInput } from './input-working-files';
-import { callInteraction, verifyInteractionDispatch } from './interaction-operations';
+import {
+  callInteraction,
+  closeUndispatchedApprovalAfterPermissionChange,
+  verifyInteractionDispatch,
+} from './interaction-operations';
 import {
   dispatchInternalModel,
   ensureInternalModel,
@@ -262,6 +274,92 @@ type Input = {
     status: ExecutionRecord['status'] | RunRecord['status'];
   };
 type Row = Record<string, string | number | bigint | null>;
+
+type AgentSpawnBatch = { callId: string; executionId?: string }[];
+const agentSpawnViewBytes = 256 * 1024;
+
+const agentSpawnCalls = `
+  CASE WHEN kind='model' AND state='succeeded' AND dispatched=1
+    AND run_id IS NOT NULL AND origin_store_id=?
+    AND json_valid(decision_source_json) AND json_valid(result_json)
+    AND json_extract(decision_source_json,'$.kind')='model_request'
+    AND json_type(decision_source_json,'$.toolBindings')='array'
+    AND (SELECT CASE WHEN count(*)=1 THEN max(
+           json_extract(decision_source_json,binding.fullkey||'.version')='1'
+           AND json_extract(decision_source_json,binding.fullkey||'.extensionId')='builtin.task'
+         ) END
+         FROM json_each(decision_source_json,'$.toolBindings') binding
+         WHERE json_extract(decision_source_json,binding.fullkey||'.id')='task.spawn')=1
+    THEN (
+      SELECT json_group_array(json_array(
+        CASE WHEN typeof(call_id)='text' AND length(CAST(call_id AS BLOB)) BETWEEN 1 AND 512
+          THEN call_id END,
+        CASE WHEN typeof(tool_name)='text' AND tool_name<>'' THEN tool_name='task.spawn' END,
+        CASE WHEN tool_name='task.spawn' THEN (
+          SELECT CASE WHEN count(*)=1 THEN min(tool.id) END
+          FROM execution tool
+          WHERE tool.run_id=execution.run_id AND tool.step_id=execution.step_id
+            AND tool.call_id=calls.call_id AND tool.kind='tool'
+            AND tool.adapter_id='task.spawn' AND tool.definition_version='1'
+            AND tool.origin_store_id=execution.origin_store_id AND tool.session_id=execution.session_id
+            AND tool.root_work_command_id=execution.root_work_command_id
+            AND tool.root_work_seq=execution.root_work_seq
+            AND length(CAST(tool.id AS BLOB)) BETWEEN 1 AND 128
+            AND json_valid(tool.decision_source_json)
+            AND json_extract(tool.decision_source_json,'$.kind')='model_decision'
+            AND json_extract(tool.decision_source_json,'$.modelExecutionId')=execution.id
+        ) END
+      ) ORDER BY ordinal)
+      FROM (
+        SELECT CAST(call.key AS INTEGER) AS ordinal,
+          CASE WHEN call.type='object' THEN json_extract(call.value,'$.id') END AS call_id,
+          CASE WHEN call.type='object' THEN json_extract(call.value,'$.name') END AS tool_name
+        FROM json_each(CASE
+          WHEN json_type(result_json,'$.modelOutput') IS NULL
+            AND json_type(result_json,'$.toolCalls')='array'
+            AND json_array_length(result_json,'$.toolCalls') BETWEEN 2 AND 200
+            THEN result_json -> '$.toolCalls'
+          WHEN json_extract(result_json,'$.modelOutput.kind')='model_output'
+            AND json_extract(result_json,'$.modelOutput.version')=1
+            AND json_type(result_json,'$.modelOutput.complete')='true'
+            AND json_extract(result_json,'$.modelOutput.head.scope.kind')='execution'
+            AND json_extract(result_json,'$.modelOutput.head.scope.id')=execution.id
+            AND json_extract(result_json,'$.modelOutput.head.sessionId')=execution.session_id
+            AND json_extract(result_json,'$.modelOutput.head.storeId')=execution.origin_store_id
+            AND json_type(result_json,'$.modelToolCalls')='array'
+            AND json_array_length(result_json,'$.modelToolCalls') BETWEEN 2 AND 200
+            AND json_array_length(result_json,'$.modelToolCalls')=
+              json_extract(result_json,'$.modelOutput.toolCallCount')
+            THEN result_json -> '$.modelToolCalls'
+        END) call
+      ) calls
+    ) END AS agent_spawn_calls`;
+
+/** Preserve the sealed call order and reveal a Tool identity only when its exact owner agrees. */
+function agentSpawnBatches(value: Row[string] | undefined): AgentSpawnBatch[] | undefined {
+  if (typeof value !== 'string') return;
+  const calls = parse(value);
+  if (!Array.isArray(calls) || calls.length < 2) return;
+  const batches: AgentSpawnBatch[] = [];
+  const seen = new Set<string>();
+  let batch: AgentSpawnBatch = [];
+  for (const call of calls) {
+    if (!Array.isArray(call)) return;
+    const [callId, spawn, executionId] = call;
+    if (typeof callId !== 'string' || callId.includes('\0') || seen.has(callId)) return;
+    seen.add(callId);
+    if (spawn === 1) {
+      batch.push({ callId, ...(typeof executionId === 'string' ? { executionId } : {}) });
+    } else {
+      if (spawn !== 0) return;
+      if (batch.length > 1) batches.push(batch);
+      batch = [];
+    }
+  }
+  if (batch.length > 1) batches.push(batch);
+  return batches.length ? batches : undefined;
+}
+
 export class SqliteOperations {
   private requestId: number | undefined;
   readonly db: Database;
@@ -897,7 +995,21 @@ export class SqliteOperations {
   }
 
   private runState(row: Row) {
+    const reportPosition =
+      row.agent_report_position === undefined && String(row.origin_command_id).startsWith('report-')
+        ? this.row(
+            `SELECT ${acceptedAgentReportPositionSql('run')} AS agent_report_position FROM run WHERE id=?`,
+            row.id!,
+          )?.agent_report_position
+        : row.agent_report_position;
+    const report = parse(reportPosition) as Record<string, Json> | null;
     return {
+      ...(typeof report?.agentContinuationOf === 'string'
+        ? { agentContinuationOf: report.agentContinuationOf }
+        : {}),
+      ...(typeof report?.conversationTurnId === 'string'
+        ? { conversationTurnId: report.conversationTurnId }
+        : {}),
       contextSelectionId: String(row.context_selection_id),
       id: String(row.id),
       sessionId: String(row.session_id),
@@ -974,7 +1086,7 @@ export class SqliteOperations {
           : projected,
     };
   }
-  private executionState(row: Row): SessionStateExecution {
+  private executionState(row: Row, projectedResult?: Json): SessionStateExecution {
     return {
       id: String(row.id),
       sessionId: String(row.session_id),
@@ -1004,7 +1116,8 @@ export class SqliteOperations {
       ...(row.display_input != null ? { input: parse(row.display_input) } : {}),
       decisionSource: row.retry == null ? null : { kind: 'model_request', retry: parse(row.retry) },
       result:
-        row.model_failure_code == null
+        projectedResult ??
+        (row.model_failure_code == null
           ? null
           : {
               code: String(row.model_failure_code),
@@ -1021,7 +1134,7 @@ export class SqliteOperations {
                     },
                   }
                 : {}),
-            },
+            }),
     };
   }
   fileEditBatchRows(row: Row, phase: 'dispatch' | 'settlement') {
@@ -1661,8 +1774,15 @@ export class SqliteOperations {
         );
       case 'getAgentSummary':
         return getAgentSummary(this, args[0] as Parameters<Store['getAgentSummary']>[0]);
+      case 'confirmCancelledAgentStart':
+        return confirmCancelledAgentStart(
+          this,
+          args[0] as Parameters<Store['confirmCancelledAgentStart']>[0],
+        );
       case 'listAgentSummaries':
         return listAgentSummaries(this, args[0] as Parameters<Store['listAgentSummaries']>[0]);
+      case 'listRunAgentWaitRefs':
+        return listRunAgentWaitRefs(this, args[0] as Parameters<Store['listRunAgentWaitRefs']>[0]);
       case 'interruptAgent':
         return interruptAgent(this, args[0] as Parameters<Store['interruptAgent']>[0]);
       case 'acceptAgentInput':
@@ -1966,6 +2086,11 @@ export class SqliteOperations {
         const row = this.row('SELECT * FROM run WHERE id=?', String(args[0]));
         return row ? this.runRecord(row) : null;
       }
+      case 'readOriginalAgentReport':
+        return readOriginalAgentReport(
+          this,
+          args[0] as Parameters<Store['readOriginalAgentReport']>[0],
+        );
       case 'splitUndispatchedFileEditBatch':
         return this.tx(() => {
           const split = args[0] as Parameters<Store['splitUndispatchedFileEditBatch']>[0];
@@ -2594,10 +2719,11 @@ export class SqliteOperations {
           if (
             execution.child_session_id !== null &&
             status === 'succeeded' &&
-            (this.row(
-              'SELECT id FROM run WHERE session_id=? AND is_active=1',
-              execution.child_session_id!,
-            ) ||
+            (execution.cancel_requested ||
+              this.row(
+                'SELECT id FROM run WHERE session_id=? AND is_active=1',
+                execution.child_session_id!,
+              ) ||
               this.row(
                 // Detached Jobs retain independent supervision after their child Run completes.
                 // Unsettled Models, Tools and attached Jobs still prevent a successful carrier.
@@ -2639,6 +2765,8 @@ export class SqliteOperations {
             canonicalJson(result),
             input.executionId,
           );
+          if (status === 'failed')
+            closeUndispatchedApprovalAfterPermissionChange(this, execution, result);
           registerOutputCollectionAtTerminal(this, input.executionId);
           registerTextOutputAtTerminal(this, input.executionId);
           settleMutation(this, this.row('SELECT * FROM execution WHERE id=?', input.executionId)!);
@@ -3063,6 +3191,7 @@ export class SqliteOperations {
           const meta = this.metadata();
           const lightweight = method === 'getSessionState';
           const active = "state IN ('planned','dispatching','running','outcome_unknown')";
+          let remainingAgentSpawnBytes = agentSpawnViewBytes;
           const value = {
             session: this.session(session),
             // Keep the original protocol anchor as well as current work after a long
@@ -3078,8 +3207,10 @@ export class SqliteOperations {
                   UNION SELECT max(rowid) FROM run WHERE session_id=?
                 ) THEN config_json END AS model_config
               `
-                  : '*'
-              } FROM run WHERE rowid IN (
+                  : 'run.*'
+              }, CASE WHEN substr(run.origin_command_id,1,7)='report-'
+                THEN ${acceptedAgentReportPositionSql('run')} END AS agent_report_position
+              FROM run WHERE rowid IN (
                 SELECT rowid FROM run WHERE session_id=? AND is_active=1
                 UNION SELECT rowid FROM (
                   SELECT rowid FROM run WHERE session_id=? ORDER BY rowid LIMIT 1
@@ -3108,7 +3239,23 @@ export class SqliteOperations {
                 parent_execution_id, child_session_id, cancel_with_parent, call_id, kind, adapter_id,
                 definition_version, state, cancel_requested_at, result_revision, delivery, delivery_reason, dispatched,
                 CASE WHEN kind='tool' AND ${active} AND adapter_id NOT LIKE 'shell.%'
-                  AND length(CAST(intent_json AS BLOB))<=2048 THEN intent_json END AS display_input,
+                  AND length(CAST(intent_json AS BLOB))<=2048
+                  AND (adapter_id!='task.events' OR (
+                    definition_version='1'
+                    AND json_extract(decision_source_json,'$.kind')='model_decision'
+                    AND EXISTS (
+                      SELECT 1 FROM execution model
+                      JOIN json_each(model.decision_source_json,'$.toolBindings') binding
+                      WHERE model.id=json_extract(execution.decision_source_json,'$.modelExecutionId')
+                        AND model.kind='model' AND model.state='succeeded'
+                        AND model.run_id=execution.run_id AND model.session_id=execution.session_id
+                        AND model.origin_store_id=execution.origin_store_id
+                        AND model.step_id=execution.step_id
+                        AND json_extract(binding.value,'$.id')='task.events'
+                        AND json_extract(binding.value,'$.version')='1'
+                        AND json_extract(binding.value,'$.extensionId')='builtin.task'
+                    )
+                  )) THEN intent_json END AS display_input,
                 CASE WHEN kind='model' AND json_valid(decision_source_json)
                   AND json_extract(decision_source_json,'$.kind')='model_request'
                   AND length(CAST(decision_source_json -> '$.retry' AS BLOB))<=1024
@@ -3124,7 +3271,8 @@ export class SqliteOperations {
                 CASE WHEN kind='model' AND state='failed' AND json_valid(result_json)
                   AND json_type(result_json,'$.modelFailure.providerMessage')='text'
                   AND length(CAST(json_extract(result_json,'$.modelFailure.providerMessage') AS BLOB))<=2048
-                  THEN json_extract(result_json,'$.modelFailure.providerMessage') END AS model_provider_message
+                  THEN json_extract(result_json,'$.modelFailure.providerMessage') END AS model_provider_message,
+                ${agentSpawnCalls}
               `
                   : '*'
               } FROM execution WHERE rowid IN (
@@ -3132,10 +3280,44 @@ export class SqliteOperations {
                 UNION SELECT rowid FROM (
                   SELECT rowid FROM execution WHERE session_id=? ORDER BY rowid DESC LIMIT 200
                 )
-              ) ORDER BY rowid`,
+              ) ORDER BY rowid DESC`,
+              ...(lightweight ? [meta.storeId] : []),
               id,
               id,
-            ).map((row) => (lightweight ? this.executionState(row) : this.execution(row))),
+            )
+              .map((row) => {
+                if (!lightweight) return this.execution(row);
+                if (
+                  row.kind === 'tool' &&
+                  row.adapter_id === 'task.events' &&
+                  row.definition_version === '1' &&
+                  row.display_input === '{}' &&
+                  row.dispatched &&
+                  row.cancel_requested_at === null &&
+                  (row.state === 'dispatching' || row.state === 'running')
+                ) {
+                  const refs = readRunAgentWaitRefs(this, {
+                    expectedStoreId: meta.storeId,
+                    sessionId: id,
+                    executionId: String(row.id),
+                  });
+                  if (refs !== undefined && refs.length <= 200) {
+                    return this.executionState(row, {
+                      agentWaitDispatchIds: refs.map(({ executionId }) => executionId),
+                    });
+                  }
+                }
+                // Spend the optional display budget on the newest sealed batches first.
+                const batches = agentSpawnBatches(row.agent_spawn_calls);
+                const bytes = batches ? Buffer.byteLength(JSON.stringify(batches)) : 0;
+                if (bytes > remainingAgentSpawnBytes) return this.executionState(row);
+                remainingAgentSpawnBytes -= bytes;
+                return this.executionState(
+                  row,
+                  batches ? { agentSpawnBatches: batches } : undefined,
+                );
+              })
+              .reverse(),
             messages: lightweight
               ? this.rows(
                   `SELECT m.id,m.session_id,m.run_id,m.seq,m.role,m.status,

@@ -301,7 +301,9 @@ Provider Settings 的 `getProviderSettings({storeId})` 与 `updateProviderSettin
 
 ## 终端展示的只读 metadata
 
-同源 `Message.agentResult` 保留实际触发父续 Run 的子结果 Source ID、carrier Execution／revision、child Session／可核 Run、名称、终态与正文完整性；父原轮 active 接纳不生成独立消息。SDK 只按生成 schema 读取，不根据当前 Run 状态改判历史接纳，也不把这类系统展示消息当作用户输入或模型回复。`contentComplete:false` 只代表当前 content 未交付完整结果，完整阅读继续使用准确原任务入口。服务和持久来源证明归 [Service](../../apps/service/README.md#终端展示的新增只读字段)与 [Store](../agent/src/storage/README.md#人类工作与完成报告事务)。
+同源 `Message.agentResult` 保留实际触发父续 Run 的子结果 Source ID、carrier Execution／revision、child Session／可核 Run、名称、终态与正文完整性。`Run.agentContinuationOf` 和 `Message.agentResult.parentRunId` 共同指向核实的派发轮。客户端可在会话状态先于回执到达时识别这条回复链。同批续跑可携带 `completionBatch`，只包含已接纳到本轮的报告。父原轮 active 接纳不生成独立消息。SDK 只按生成 schema 读取，不根据当前 Run 状态改判历史接纳，也不把这类系统展示消息当作用户输入或模型回复。`contentComplete:false` 只代表当前 content 未交付完整结果，完整阅读继续使用准确原任务入口。服务和持久来源证明归 [Service](../../apps/service/README.md#终端展示的新增只读字段)与 [Store](../agent/src/storage/README.md#人类工作与完成报告事务)。
+
+根会话的空闲自动汇总若能在接纳时核实同一 Store、主体、会话及上下文选区中最新已应用的用户首消息，就在 `Run.conversationTurnId` 和 `Message.agentResult.conversationTurnId` 投影同一个用户 Turn ID。该值是开启用户轮的 Run ID。同一用户轮可包含多个按时序交付的执行段，各自保留原 Run、报告来源、授权与恢复身份。后续用户输入不会移动已接纳的汇总。旧报告或缺少可核实归属的记录可省略该字段。
 
 同源 `Message.agentMessage` 表示已验证接收的普通 Agent 邮件，保留原 mail ID、发送 Session／Tool Execution、发送者名称与 `contentComplete`；system 消息的 content 为完整展示正文。SDK 继续沿生成 validator 读取，不猜发送者、不把邮件改成用户输入，也不重新发送邮件或启动 Run。Native 由该元数据归入原接收轮次的处理过程；来源和 Artifact 读取仍由 [Runtime owner](../agent/src/storage/README.md#统一消息接收)负责。
 

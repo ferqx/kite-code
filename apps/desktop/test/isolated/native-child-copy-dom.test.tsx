@@ -94,6 +94,8 @@ async function fixture(
         readActive?: boolean;
         loading?: boolean;
         renderTurnOutputs?: NativeChildDetailProps['renderTurnOutputs'];
+        reportFocus?: NativeChildDetailProps['reportFocus'];
+        onReportFocused?: NativeChildDetailProps['onReportFocused'];
       },
     ) => Promise<void>;
     click: (label: string) => Promise<void>;
@@ -142,6 +144,8 @@ async function fixture(
               storeId={options.storeId ?? 'store'}
               sessionId={facts.session.id}
               executionId={options.executionId}
+              reportFocus={options.reportFocus}
+              onReportFocused={options.onReportFocused}
               readActive={options.readActive ?? true}
               onTitleChange={() => {}}
               writeClipboardText={writer}
@@ -167,6 +171,124 @@ async function fixture(
     }
   }
 }
+
+test('child history places assignments and delivered guidance in their original message order', async () =>
+  fixture(async (f) => {
+    const facts = childFacts();
+    const executionId = facts.item.execution.id;
+    const run = facts.item.childRun!;
+    const original: Message = {
+      id: 'exact-instruction',
+      sessionId: facts.session.id,
+      runId: run.id,
+      seq: '2',
+      role: 'user',
+      status: 'complete',
+      inputKind: 'input.follow_up',
+      originCommandId: run.originCommandId,
+      sourceIds: [run.originCommandId],
+      content: '复核补充凭证并注明订单归属月份。',
+    };
+    facts.messages.unshift(
+      {
+        ...original,
+        id: 'older-instruction',
+        runId: 'previous-child-run',
+        seq: '1',
+        inputKind: undefined,
+        originCommandId: 'child-start-previous',
+        sourceIds: ['child-start-previous', 'previous'],
+        content: '旧派发要求',
+      },
+      original,
+    );
+    facts.messages[2]!.seq = '3';
+    facts.messages[2]!.runId = run.id;
+    const guidanceId = `agent-control-${'a'.repeat(64)}-input`;
+    const guidanceText = '补记门店B，保留原始付款时间。';
+    const delivered: Message = {
+      ...original,
+      id: 'delivered-guidance',
+      seq: '4',
+      inputKind: 'input.steer',
+      originCommandId: guidanceId,
+      sourceIds: [guidanceId],
+      content: JSON.stringify({
+        carrierExecutionId: executionId,
+        content: guidanceText,
+        kind: 'agent_message',
+        sourceExecutionId: 'guidance-tool',
+        sourceSessionId: 'root',
+      }),
+    };
+    facts.messages.push(delivered, {
+      ...delivered,
+      id: 'ordinary-user',
+      seq: '5',
+      sourceIds: ['user-origin'],
+      originCommandId: 'user-origin',
+      content: '{"example":"这是用户原文"}',
+    });
+    facts.upperSeq = '5';
+    facts.presentation!.steering = [{ messageId: delivered.id, dispatchId: executionId }];
+    const focused: number[] = [];
+    await f.render(facts, {
+      executionId,
+      reportFocus: { requestId: 4 },
+      onReportFocused: (requestId) => focused.push(requestId),
+    });
+    expect(f.host.querySelector('[aria-label="任务指令"]')).toBeNull();
+    const conversation = f.host.querySelector('.conversation')!;
+    expect(
+      [...conversation.querySelectorAll('article[data-message-id]')].map((row) =>
+        row.getAttribute('data-message-id'),
+      ),
+    ).toEqual(['older-instruction', original.id, 'model', delivered.id, 'ordinary-user']);
+    expect(conversation.querySelector(`[data-message-id="${original.id}"]`)?.textContent).toContain(
+      original.content,
+    );
+    expect(
+      conversation.querySelector(`[data-message-id="${delivered.id}"]`)?.textContent,
+    ).toContain(guidanceText);
+    expect(conversation.textContent).not.toContain('carrierExecutionId');
+    expect(conversation.textContent).toContain('{"example":"这是用户原文"}');
+    expect(focused).toEqual([4]);
+  }));
+
+test('a failed dispatch with no reply opens its original assignment in the message flow', async () =>
+  fixture(async (f) => {
+    const facts = childFacts();
+    const executionId = facts.item.execution.id;
+    const run = { ...facts.item.childRun!, status: 'failed' as const, isActive: false };
+    facts.item = {
+      ...facts.item,
+      childRun: run,
+      execution: { ...facts.item.execution, status: 'failed' },
+    };
+    facts.presentation!.runs.push(run);
+    const assignment: Message = {
+      id: 'failed-assignment',
+      sessionId: facts.session.id,
+      runId: run.id,
+      seq: '2',
+      role: 'user',
+      status: 'complete',
+      content: '核对试点回滚时的账务操作。',
+      sourceIds: [run.originCommandId, executionId],
+    };
+    facts.messages.push(assignment);
+    facts.upperSeq = assignment.seq;
+
+    const focuses: number[] = [];
+    await f.render(facts, {
+      executionId,
+      reportFocus: { requestId: 5, runId: run.id },
+      onReportFocused: (requestId) => focuses.push(requestId),
+    });
+    expect(f.host.ownerDocument.activeElement?.getAttribute('data-message-id')).toBe(assignment.id);
+    expect(f.host.ownerDocument.activeElement?.textContent).toContain(assignment.content);
+    expect(focuses).toEqual([5]);
+  }));
 
 test('child automatically shows the verified body and rejected replacement revokes copy until a valid body returns', async () =>
   fixture(async (f) => {

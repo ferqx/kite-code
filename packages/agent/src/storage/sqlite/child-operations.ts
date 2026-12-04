@@ -749,9 +749,13 @@ export function inspectChildSettlement(
         carrier.child_session_id!,
       )
     );
+    const outcomeUnknown = !!db.row(
+      "SELECT id FROM execution WHERE session_id=? AND state='outcome_unknown' AND NOT (kind='job' AND cancel_with_parent=0) LIMIT 1",
+      carrier.child_session_id!,
+    );
     const cursor = db.metadata().lastChangeCursor;
     db.db.run('COMMIT');
-    return { pending, cursor };
+    return { pending, outcomeUnknown, cancelRequested: Boolean(carrier.cancel_requested), cursor };
   } catch (error) {
     return db.rollback(error);
   }

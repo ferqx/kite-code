@@ -304,7 +304,7 @@ export interface SessionPageProps {
   messages: readonly Message[];
   hideEmptyWelcome?: boolean;
   renderMessage?: (message: Message) => ReactNode;
-  renderMessageContent?: (message: Message) => ReactNode;
+  renderMessageContent?: (message: Message, open?: boolean) => ReactNode;
   renderTurnOutputs?: React.ComponentProps<typeof Conversation>['renderTurnOutputs'];
   renderTurnDetails?: React.ComponentProps<typeof Conversation>['renderTurnDetails'];
   historyEntryFacts?: React.ComponentProps<typeof Conversation>['historyEntryFacts'];
@@ -396,6 +396,7 @@ export interface SessionPageProps {
   writeClipboardText?: (text: string) => Promise<void>;
   childSessionIdsByTaskId?: ReadonlyMap<string, string>;
   onOpenChildSession?: (childSessionId: string) => void;
+  onOpenAgentResultChild?: (messageId: string, executionId: string) => void;
 }
 
 /** Keep tab-scope reconciliation outside the retained page's expensive render. */
@@ -1781,6 +1782,7 @@ function SessionPageContent({
       writeClipboardText={props.writeClipboardText}
       childSessionIdsByTaskId={props.childSessionIdsByTaskId}
       onOpenChildSession={props.onOpenChildSession}
+      onOpenAgentResultChild={props.onOpenAgentResultChild}
     />
   );
   const tabsExpanded = tabsDocked && canShowDetails && !hostDetailsOpen && !props.covered;

@@ -1,29 +1,63 @@
 import { ArrowLeft01Icon, ArrowRight01Icon, Shield01Icon } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
-  AlienIcon,
-  FlyingSaucerIcon,
-  GhostIcon,
-  PlanetIcon,
-  RobotIcon,
-  RocketLaunchIcon,
+  AnchorIcon,
+  BellIcon,
+  CameraIcon,
+  CloudIcon,
+  DiamondIcon,
+  FlagIcon,
+  FlowerIcon,
+  GiftIcon,
+  KeyIcon,
+  LeafIcon,
+  LightningIcon,
+  MoonIcon,
+  MusicNoteIcon,
+  StarIcon,
+  SunIcon,
+  UmbrellaIcon,
 } from '@phosphor-icons/react';
+import { createContext, useContext } from 'react';
 import { Button } from './ui';
 
-// Session identities are random and immutable. Hashing them gives each child a stable
-// allocation across reloads without persisting presentation data or using its title.
 const childIcons = [
-  RobotIcon,
-  AlienIcon,
-  FlyingSaucerIcon,
-  GhostIcon,
-  PlanetIcon,
-  RocketLaunchIcon,
+  FlowerIcon,
+  StarIcon,
+  DiamondIcon,
+  SunIcon,
+  MoonIcon,
+  LeafIcon,
+  CloudIcon,
+  LightningIcon,
+  MusicNoteIcon,
+  FlagIcon,
+  AnchorIcon,
+  KeyIcon,
+  BellIcon,
+  UmbrellaIcon,
+  GiftIcon,
+  CameraIcon,
 ];
-export function childAgentAppearance(identity: string) {
+const childColorCount = 10;
+
+/** Verified zero-based child order. A missing entry waits for the host directory. */
+export const ChildAgentIconSlotsContext = createContext<ReadonlyMap<string, number> | null>(null);
+
+export function childAgentAppearance(identity: string, slot?: number) {
+  if (slot !== undefined) return { icon: slot, color: slot % childColorCount };
+  // A standalone view may only have the child's stable identity.
   let hash = 2166136261;
   for (const character of identity) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-  return { icon: (hash >>> 0) % childIcons.length, color: ((hash >>> 8) >>> 0) % 6 };
+  return { icon: (hash >>> 0) % childIcons.length, color: (hash >>> 8) % childColorCount };
+}
+
+export function useChildAgentAppearance(identity?: string) {
+  const slots = useContext(ChildAgentIconSlotsContext);
+  if (!identity) return undefined;
+  const slot = slots?.get(identity);
+  if (slots && slot === undefined) return undefined;
+  return childAgentAppearance(identity, slot);
 }
 
 /** Shared stable child identity decoration; presentation only. */
@@ -31,19 +65,30 @@ export function ChildAgentIcon({
   identity,
   neutral = false,
 }: {
-  identity: string;
+  identity?: string;
   neutral?: boolean;
 }) {
-  const appearance = childAgentAppearance(identity);
-  const Icon = childIcons[appearance.icon]!;
+  const appearance = useChildAgentAppearance(identity);
+  const Icon = appearance ? childIcons[appearance.icon] : identity ? undefined : FlowerIcon;
+  const numbered = !!appearance && !Icon;
+  const placeholder = !!identity && !appearance;
   return (
     <span
-      className="approval-child-icon"
-      data-child-icon={appearance.icon}
-      data-child-color={appearance.color}
+      className={
+        numbered || placeholder
+          ? 'approval-child-icon child-agent-icon-slot'
+          : 'approval-child-icon'
+      }
+      data-child-icon={appearance?.icon}
+      data-child-color={appearance?.color}
       data-neutral={neutral || undefined}
+      aria-hidden="true"
     >
-      <Icon size="var(--ui-icon-size, 14px)" weight="regular" aria-hidden="true" />
+      {Icon ? (
+        <Icon size="var(--ui-icon-size, 14px)" weight="regular" aria-hidden="true" />
+      ) : (
+        numbered && appearance.icon + 1
+      )}
     </span>
   );
 }

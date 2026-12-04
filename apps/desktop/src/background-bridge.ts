@@ -16,6 +16,46 @@ import type {
 } from './tool-messages-bridge';
 
 export const nativeBackgroundPageBytes = 524288;
+
+export function nativeChildSteeringSource(message: Message) {
+  const id = message.sourceIds?.length === 1 ? message.sourceIds[0] : undefined;
+  if (
+    message.role === 'user' &&
+    message.status === 'complete' &&
+    !message.originMessage &&
+    id &&
+    /^agent-control-[a-f0-9]{64}-input$/u.test(id) &&
+    ((message.inputKind === 'input.steer' && message.originCommandId === id) ||
+      (message.inputKind === undefined && message.originCommandId === undefined))
+  )
+    return id;
+  return undefined;
+}
+
+export function nativeChildSteeringEnvelope(
+  text: string,
+  dispatchId: string,
+  parentSessionId: string,
+) {
+  if (!text.startsWith(`{"carrierExecutionId":${JSON.stringify(dispatchId)},"content":"`)) return;
+  try {
+    const envelope = JSON.parse(text);
+    if (
+      envelope?.kind === 'agent_message' &&
+      envelope.carrierExecutionId === dispatchId &&
+      envelope.sourceSessionId === parentSessionId &&
+      typeof envelope.sourceExecutionId === 'string' &&
+      envelope.sourceExecutionId &&
+      typeof envelope.content === 'string' &&
+      Object.keys(envelope).length === 5
+    )
+      return { sourceExecutionId: envelope.sourceExecutionId, text: envelope.content };
+  } catch {
+    // A saved preview may end inside the encoded instruction.
+  }
+  return undefined;
+}
+
 export type NativeBackgroundRequest = (
   | { method: 'background.open'; generation: number; readId: string }
   | { method: 'background.next' | 'background.close'; generation: number; readId: string }
@@ -110,6 +150,8 @@ export type NativeBackgroundChild = {
     fileTargets?: NativeFileChange[];
     textHandles?: { messageId: string; handle: string }[];
     imageHandles?: { messageId: string; handle: string }[];
+    /** Verified child-run steering source; original stored text remains untouched. */
+    steering?: { messageId: string; dispatchId: string }[];
     compressionProgress?: SessionView['compressionProgress'];
   };
   control?: {

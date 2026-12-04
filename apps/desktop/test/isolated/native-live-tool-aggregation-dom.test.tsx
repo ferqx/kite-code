@@ -614,10 +614,10 @@ for (const expanded of [false, true])
       }
       await f.complete(1);
       await f.flush();
-      const completedSummary = activity.querySelector(':scope > .conversation-trace-trigger');
-      expect(completedSummary?.textContent).toBe('工具执行');
-      expect(completedSummary?.getAttribute('aria-expanded')).toBe(String(expanded));
-      expect(completedSummary?.querySelector('[data-status="running"]')).toBeNull();
+      expect(activity.querySelector(':scope > .conversation-trace-trigger')).toBeNull();
+      expect(activity.querySelector('button.tool-activity-summary') === summary).toBe(true);
+      expect(summary.getAttribute('aria-expanded')).toBe(String(expanded));
+      expect(summary.getAttribute('data-status')).not.toBe('running');
       expect(nextRead.getAttribute('data-status')).toBe('running');
       expect(
         errors.mock.calls.some(([message]) => String(message).includes('unique "key" prop')),

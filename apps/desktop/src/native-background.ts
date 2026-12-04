@@ -3,7 +3,11 @@ import {
   ClientError,
   verifyModelOutputSnapshot,
 } from '@kite-ai/client';
-import { type NativeBackgroundChild, nativeBackgroundPageBytes } from './background-bridge';
+import {
+  type NativeBackgroundChild,
+  nativeBackgroundPageBytes,
+  nativeChildSteeringSource,
+} from './background-bridge';
 import { readNativeBodyChunks } from './native-body-chunks';
 import type { NativeBridge } from './native-bridge';
 import { nativeToolMessagePageBytes, presentableRun } from './tool-messages-bridge';
@@ -398,6 +402,26 @@ export async function readNativeBackgroundChild(
       )
         throw new ClientError('background_child_history_mismatch');
       const liveTools = body.presentation.liveTools;
+      const steering = body.presentation.steering;
+      if (
+        steering !== undefined &&
+        (!Array.isArray(steering) ||
+          new Set(steering.map((entry) => entry?.messageId)).size !== steering.length ||
+          steering.some((entry) => {
+            const message = entry && messages.get(entry.messageId);
+            return (
+              !message ||
+              !nativeChildSteeringSource(message) ||
+              !entry.dispatchId ||
+              !runs.some(
+                (run) =>
+                  run.id === message.runId &&
+                  run.originCommandId === `child-start-${entry.dispatchId}`,
+              )
+            );
+          }))
+      )
+        throw new ClientError('background_child_history_mismatch');
       const textHandles = body.presentation.textHandles;
       if (
         textHandles !== undefined &&
@@ -574,6 +598,11 @@ export async function readNativeBackgroundChild(
             []),
           ...(body.presentation.imageHandles ?? []),
         ];
+        if (previous.presentation?.steering || body.presentation.steering)
+          body.presentation.steering = [
+            ...(previous.presentation?.steering?.filter((entry) => ids.has(entry.messageId)) ?? []),
+            ...(body.presentation.steering ?? []),
+          ];
         body.presentation.runs = [
           ...new Map([
             ...(previous.presentation?.runs

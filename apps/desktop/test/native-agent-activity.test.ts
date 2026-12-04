@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
-import type { Message } from '@kite-ai/client';
-import { nativeAgentActivities, nativeAgentActivityForTool } from '../src/native-agent-activity';
+import type { Execution, Message } from '@kite-ai/client';
+import {
+  nativeAgentActivities,
+  nativeAgentActivityForTool,
+  nativeAgentWaitRemaining,
+  nativeLiveAgentWaitDispatchIds,
+} from '../src/native-agent-activity';
+import type { NativeSelection } from '../src/native-bridge';
 import type { NativeToolMessageFact } from '../src/tool-messages-bridge';
 import { backgroundItem } from './background-item.fixture';
 
@@ -30,14 +36,112 @@ function fixture(id = 1, toolId = 'spawn', definitionId = 'task.spawn') {
   return { item, message, fact };
 }
 
-test('successful spawn history preserves its identity and name across every child lifecycle', () => {
+test('a confirmed parent wait projects two exact carriers and counts down in the same turn', () => {
+  const first = fixture().item;
+  const firstCarrier: Execution = { ...first.execution, result: null };
+  const second: Execution = {
+    ...fixture(2).item.execution,
+    childSessionId: 'other-child',
+    result: null,
+  };
+  const unrelated: Execution = { ...fixture(3).item.execution, result: null };
+  const wait: Execution = {
+    ...firstCarrier,
+    id: 'wait',
+    kind: 'tool',
+    runId: first.run!.id,
+    childSessionId: null,
+    definitionId: 'task.events',
+    status: 'dispatching',
+    authorization: { dispatched: true },
+    toolInput: { dispatchIds: [first.execution.id, second.id] },
+  };
+  const selection: NativeSelection = {
+    canReadModelOutput: true,
+    viewGeneration: 1,
+    storeId: 'store',
+    session: first.session,
+    runs: [first.run!],
+    executions: [firstCarrier, second, unrelated, wait],
+    interactions: [],
+    interactionsAfterId: null,
+  };
+  const turnId = JSON.stringify(['native-run', 'store', 'root', first.run!.id]);
+  const effectiveIds = [firstCarrier.id, second.id];
+  const defaultWait = {
+    ...wait,
+    toolInput: {},
+    result: { agentWaitDispatchIds: effectiveIds },
+  };
+  const defaultSelection = {
+    ...selection,
+    executions: [firstCarrier, second, unrelated, defaultWait],
+  };
+  expect(nativeLiveAgentWaitDispatchIds(defaultWait)).toEqual(effectiveIds);
+  expect(nativeAgentWaitRemaining(defaultSelection, turnId)).toBe(2);
+  expect(nativeLiveAgentWaitDispatchIds({ ...defaultWait, result: null })).toBeUndefined();
+  expect(nativeLiveAgentWaitDispatchIds({ ...defaultWait, toolInput: undefined })).toBeUndefined();
+  expect(
+    nativeLiveAgentWaitDispatchIds({ ...defaultWait, toolInput: { waitMs: 0 } }),
+  ).toBeUndefined();
+  expect(nativeLiveAgentWaitDispatchIds({ ...defaultWait, status: 'planned' })).toBeUndefined();
+  expect(
+    nativeLiveAgentWaitDispatchIds({ ...defaultWait, authorization: { dispatched: false } }),
+  ).toBeUndefined();
+  expect(
+    nativeLiveAgentWaitDispatchIds({ ...wait, result: { agentWaitDispatchIds: [unrelated.id] } }),
+  ).toEqual(effectiveIds);
+  expect(nativeLiveAgentWaitDispatchIds(wait)).toEqual([firstCarrier.id, second.id]);
+  expect(
+    nativeLiveAgentWaitDispatchIds({
+      ...wait,
+      toolInput: { dispatchIds: [firstCarrier.id, firstCarrier.id] },
+    }),
+  ).toBeUndefined();
+  expect(
+    nativeLiveAgentWaitDispatchIds({
+      ...wait,
+      toolInput: { dispatchIds: [firstCarrier.id], waitMs: 0 },
+    }),
+  ).toBeUndefined();
+  expect(nativeLiveAgentWaitDispatchIds({ ...wait, definitionVersion: '99' })).toBeUndefined();
+  expect(nativeLiveAgentWaitDispatchIds({ ...wait, status: 'succeeded' })).toBeUndefined();
+  expect(nativeAgentWaitRemaining(selection, turnId)).toBe(2);
+  firstCarrier.status = 'succeeded';
+  expect(nativeAgentWaitRemaining(selection, turnId)).toBe(1);
+  expect(nativeAgentWaitRemaining(defaultSelection, turnId)).toBe(1);
+  expect(nativeAgentWaitRemaining(selection, turnId, (id) => id !== wait.id)).toBeUndefined();
+  const otherWait = {
+    ...wait,
+    id: 'another-wait',
+    toolInput: { dispatchIds: [second.id] },
+  };
+  expect(
+    nativeAgentWaitRemaining(
+      { ...selection, executions: [...selection.executions, otherWait] },
+      turnId,
+      (id, runId) => id === otherWait.id && runId === wait.runId,
+    ),
+  ).toBe(1);
+  expect(nativeAgentWaitRemaining({ ...selection, executions: [firstCarrier, wait] }, turnId)).toBe(
+    true,
+  );
+  second.status = 'succeeded';
+  expect(nativeAgentWaitRemaining(selection, turnId)).toBeUndefined();
+  expect(nativeAgentWaitRemaining(defaultSelection, turnId)).toBeUndefined();
+  expect(nativeAgentWaitRemaining(selection, 'other-turn')).toBeUndefined();
+});
+
+test('successful spawn history keeps its identity while reflecting the original carrier status', () => {
   const { item, message, fact } = fixture();
   const project = () =>
     nativeAgentActivityForTool(nativeAgentActivities([item], 'store', 'root'), message, fact)!;
   const original = project();
+  expect(original.started).toBe(true);
   expect(original.childAgent).toEqual({
     identity: JSON.stringify(['store', 'child']),
     name: 'Grant review',
+    workStatus: item.execution.status,
   });
   for (const status of [
     'planned',
@@ -49,8 +153,12 @@ test('successful spawn history preserves its identity and name across every chil
     'outcome_unknown',
   ] as const) {
     item.execution.status = status;
-    expect(project()).toEqual(original);
+    expect(project()).toEqual({
+      ...original,
+      childAgent: { ...original.childAgent, workStatus: status },
+    });
   }
+  item.execution.status = original.childAgent.workStatus!;
   item.execution.cancelRequested = true;
   expect(project()).toEqual(original);
   for (const status of [
@@ -68,7 +176,7 @@ test('successful spawn history preserves its identity and name across every chil
     expect(project()).toEqual(original);
   }
   item.childRun = null;
-  expect(project()).toEqual(original);
+  expect(project()).toEqual({ ...original, started: false });
 });
 
 test('later work on the same Agent never restarts an earlier spawn or active guidance row', () => {
@@ -81,8 +189,12 @@ test('later work on the same Agent never restarts an earlier spawn or active gui
   expect(first.childAgent).toEqual({
     identity: JSON.stringify(['store', 'child']),
     name: 'Grant review',
+    workStatus: 'succeeded',
   });
-  expect(second.childAgent).toEqual(first.childAgent);
+  expect(second.childAgent).toEqual({
+    ...first.childAgent,
+    workStatus: followup.item.execution.status,
+  });
   expect(first.childAgent.identity).toBe(second.childAgent.identity);
   expect(first.executionId).not.toBe(second.executionId);
   const guidance = fixture(3, 'guidance', 'task.follow_up');
@@ -91,6 +203,26 @@ test('later work on the same Agent never restarts an earlier spawn or active gui
     const other = fixture(4, 'other', definitionId);
     expect(nativeAgentActivities([other.item], 'store', 'root')).toEqual([]);
   }
+});
+
+test('a stop receipt observes only the cancelled original work after the same Agent starts again', () => {
+  const original = fixture();
+  original.item.execution.status = 'cancelled';
+  const later = fixture(2, 'followup', 'task.follow_up');
+  const stop = fixture(3, 'stop', 'task.interrupt');
+  stop.fact.agentControl = {
+    kind: 'interrupt',
+    outcome: 'cancel_requested',
+    state: 'waiting',
+    childSessionId: original.item.childSession!.id,
+    dispatchId: original.item.execution.id,
+  };
+  const activities = nativeAgentActivities([original.item, later.item], 'store', 'root');
+  expect(nativeAgentActivityForTool(activities, stop.message, stop.fact)).toMatchObject({
+    executionId: original.item.execution.id,
+    childAgent: { workStatus: 'cancelled' },
+  });
+  expect(nativeAgentActivityForTool(activities.slice(1), stop.message, stop.fact)).toBeUndefined();
 });
 
 test('an Agent activity cannot come from another run, Store, source, restored receipt or failed Tool', () => {

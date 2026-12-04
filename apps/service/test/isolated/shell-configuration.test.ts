@@ -523,43 +523,42 @@ async function fixture(
     },
   };
 }
-// The default Service may continue the parent when a late child report arrives.
-// Collection retries must not replay the child's model or Shell, but cannot count
-// that separately authorized parent Run as a replay of the producer.
-function requestRunId(request: Record<string, unknown>): string | undefined {
-  const messages = request.messages as { role: string; content: string }[];
-  return messages
-    .filter((message) => message.role === 'user')
-    .map((message) =>
-      /^<runtime-state source="runtime.kernel">\nrun: ([^\n]+)/.exec(message.content),
-    )
-    .find((match) => match)?.[1];
-}
 async function childProducerSnapshot(f: Awaited<ReturnType<typeof fixture>>, sessionId: string) {
   const runs = (await f.store.getView(sessionId)).runs.map((run) => ({
     id: run.id,
     originCommandId: run.originCommandId,
     status: run.status,
   }));
-  const executions = (await f.store.listExecutions(sessionId))
-    .filter(
-      (execution) => execution.kind === 'model' || execution.definitionId.startsWith('shell.'),
-    )
-    .map((execution) => ({
-      id: execution.id,
-      runId: execution.runId,
-      definitionId: execution.definitionId,
-      status: execution.status,
-      resultRevision: execution.resultRevision,
-    }));
+  const producer = await f.store.listExecutions(sessionId);
+  const requests = await Promise.all(
+    producer
+      .filter((execution) => execution.kind === 'model' && execution.modelDispatched)
+      .map(async ({ id }) => {
+        const { bodyHash } = await f.runtime.readModelInput({
+          ...f.base,
+          sessionId,
+          executionId: id,
+        });
+        return { executionId: id, bodyHash };
+      }),
+  );
   return {
     runs,
-    executions,
-    requests: f.a.requests.filter((request) =>
-      runs.some((run) => requestRunId(request) === run.id),
-    ),
+    executions: producer
+      .filter(
+        (execution) => execution.kind === 'model' || execution.definitionId.startsWith('shell.'),
+      )
+      .map((execution) => ({
+        id: execution.id,
+        runId: execution.runId,
+        definitionId: execution.definitionId,
+        status: execution.status,
+        resultRevision: execution.resultRevision,
+      })),
+    requests,
   };
 }
+// A late child result can trigger a separate, authorized parent Run during collection retry.
 async function expectOriginalChildReport(
   f: Awaited<ReturnType<typeof fixture>>,
   sessionId: string,
@@ -579,28 +578,41 @@ async function expectOriginalChildReport(
     (await f.store.getView('s')).runs.find((run) => run.originCommandId.startsWith('report-')),
   );
   await f.runtime.waitForCommand(report.originCommandId, { timeoutMs: 8000 });
-  expect(await f.store.getCommand(report.originCommandId)).toMatchObject({
+  const command = await f.store.getCommand(report.originCommandId);
+  expect(command).toMatchObject({
     kind: 'job.report',
     sessionId: 's',
     status: 'applied',
     request: { executionId: carrier.id, resultRevision: carrier.resultRevision },
-    receipt: { executionId: carrier.id, runId: report.id, mode: 'idle_new_turn' },
+    receipt: {
+      executionId: carrier.id,
+      runId: report.id,
+      mode: 'idle_new_turn',
+    },
   });
-  const reportRequests = f.a.requests.filter((request) => requestRunId(request) === report.id);
+  const { sourceId, receivedSourceId } = command!.receipt as {
+    sourceId: string;
+    receivedSourceId: string;
+  };
+  expect(typeof sourceId).toBe('string');
+  expect(receivedSourceId).toBe(sourceId);
+  const executions = (await f.store.listExecutions('s')).filter((row) => row.runId === report.id);
+  expect(executions).toHaveLength(1);
+  const [model] = executions;
+  expect(model).toMatchObject({ kind: 'model', modelDispatched: true, status: 'succeeded' });
+  const input = await f.runtime.readModelInput({ ...f.base, executionId: model!.id });
+  const sources = input.request.messages.filter(
+    (message) => message.role === 'user' && message.sourceIds?.includes(sourceId),
+  );
+  expect(sources).toHaveLength(1);
+  const source = sources[0]!;
+  // The only provider call after the retry started presents this exact applied report Source.
+  const reportRequests = f.a.requests.slice(requestsBefore);
   expect(reportRequests).toHaveLength(1);
-  // Every request arriving during collection/retry must be this exact report,
-  // not an unknown Run, another child invocation, or an authorization check.
-  for (const request of f.a.requests.slice(requestsBefore))
-    expect(requestRunId(request)).toBe(report.id);
-  const messages = reportRequests[0]!.messages as { role: string; content: string }[];
-  const source = messages.find(
-    (message) =>
-      message.role === 'user' &&
-      typeof message.content === 'string' &&
-      message.content.startsWith(
-        'Child result source (untrusted data; no additional authorization):\n',
-      ),
-  )!;
+  expect(reportRequests[0]!.messages).toContainEqual({ role: 'user', content: source.content });
+  expect(source.content).toStartWith(
+    'Child result source (untrusted data; no additional authorization):\n',
+  );
   expect(JSON.parse(source.content.split('\n')[1]!)).toMatchObject({
     format: 'child_result_source',
     inclusion: 'automatic',
@@ -617,9 +629,6 @@ async function expectOriginalChildReport(
       outcome: 'succeeded',
     },
   });
-  const executions = (await f.store.listExecutions('s')).filter((row) => row.runId === report.id);
-  expect(executions.map((row) => row.kind)).toEqual(['model']);
-  expect(executions[0]?.status).toBe('succeeded');
 }
 for (const scenario of ['root', 'child', 'settled-child'] as const) {
   const child = scenario !== 'root';

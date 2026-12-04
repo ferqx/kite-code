@@ -17,6 +17,12 @@ export interface Message {
   readonly createdAtMs?: number;
   /** Host-confirmed Runtime Turn or public Run ownership for presentation actions. */
   readonly turnId?: string;
+  /** Persisted user Turn that owns this original input or automatic summary. Null denotes conflicting facts. */
+  readonly conversationTurnId?: string | null;
+  /** Verified predecessor for a continuation presented within the same chain. */
+  readonly turnContinuationOf?: string;
+  /** This chain link represents automatic Agent result intake. */
+  readonly agentReportContinuation?: true;
   /** Host-confirmed input in an existing Turn. */
   readonly inputKind?: 'input.steer' | 'interaction.answer';
   readonly role: 'user' | 'assistant' | 'tool' | 'subagent' | 'system' | 'thinking';
@@ -62,6 +68,10 @@ export interface Message {
     readonly name: string;
     readonly contentComplete: boolean;
   };
+  /** An original creation row or group has verified queued or running child work. */
+  readonly agentWorkPending?: boolean;
+  /** The verified child result notification that opened this automatic summary Turn. */
+  readonly agentResultOpening?: true;
   /** Core-confirmed child result source; independent of the parent's Model replies. */
   readonly agentResult?: {
     readonly sourceId: string;
@@ -72,6 +82,15 @@ export interface Message {
     readonly name: string;
     readonly outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
     readonly contentComplete: boolean;
+    readonly identity?: string;
+    /** Verified receipts accepted by the same continuation, in dispatch order. */
+    readonly members?: readonly {
+      readonly identity: string;
+      readonly executionId: string;
+      readonly childSessionId: string;
+      readonly name: string;
+      readonly outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    }[];
   };
   /** Safe terminal facts for a reply failure; never an executable retry instruction. */
   readonly failure?: {
@@ -221,11 +240,10 @@ export interface Message {
   readonly imageSourcesListed?: true;
   /** Host-confirmed display classification; tool aggregation does not require it. */
   readonly presentation?: 'exploration' | 'standalone' | 'hidden';
-  /** Exact child-task owner for internal tool presentation. */
-  readonly presentationOwner?: {
-    readonly subagentId: string;
-    readonly parentToolCallId: string;
-  };
+  /** Exact owner of a tool displayed in a child task or host tool group. */
+  readonly presentationOwner?:
+    | { readonly subagentId: string; readonly parentToolCallId: string }
+    | { readonly toolGroupId: string };
   /** Opaque host identity for a contiguous tool activity, including its first item. */
   readonly presentationGroupId?: string;
   readonly title?: string;
@@ -265,6 +283,14 @@ export interface Message {
 /** Current Turn presentation, including local preparation before a Run exists. */
 export interface TurnActivity {
   readonly turnId: string;
+  /** An actual Run that automatically received a child Agent report for summary. */
+  readonly automaticAgentSummary?: true;
+  /** The exact automatic summary is active while history is catching up to its opening. */
+  readonly awaitingAgentResultOpening?: true;
+  /** Exact pending child count, or true when only the active wait is confirmed. */
+  readonly waitingForAgents?: number | true;
+  /** The original active wait is already represented inside a child creation group. */
+  readonly agentWaitInGroup?: boolean;
   /** Original submission identity, shared with the confirmed Turn's timing marker. */
   readonly presentationKey?: string;
   readonly responsePhase?: 'preparing' | 'thinking';

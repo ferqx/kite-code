@@ -125,6 +125,41 @@ test('invalid arguments identify public schema constraints without echoing input
   ).toBeUndefined();
 });
 
+test('spawn wrapper hint stays scoped to the builtin and an otherwise valid assignment', () => {
+  const extension = createTaskExtension({
+    roles: [{ id: 'explore', configurationId: 'explore', description: 'Read-only review' }],
+    presets: ['explore'],
+  });
+  const spawn = extension.tools!.find(({ id }) => id === 'task.spawn')!;
+  const wrapped = {
+    task_name: 'Review refunds',
+    agent_type: 'explore',
+    parameters: { task_name: 'Review refunds', agent_type: 'explore', message: 'Read receipts.' },
+  };
+  const missingMessage = "#/required: must have required property 'message'";
+  for (const [tool, owner, input] of [
+    [spawn, 'fixture', wrapped],
+    [{ ...spawn, version: '2' }, extension.id, wrapped],
+    [spawn, extension.id, { ...wrapped, parameters: { message: 1 } }],
+    [spawn, extension.id, { ...wrapped, task_name: 'Conflicting assignment' }],
+    [
+      spawn,
+      extension.id,
+      { ...wrapped, parameters: { ...wrapped.parameters, private_unexpected: true } },
+    ],
+    [spawn, extension.id, { ...wrapped, unexplained_outer_field: true }],
+  ] as const) {
+    const surface = createModelToolSurface(request([tool]), new Map([[tool.id, tool]]));
+    const call = surface.decode({
+      id: 'invalid-spawn',
+      name: 'spawn_agent',
+      arguments: JSON.stringify(input),
+    });
+    expect(call.model?.error).toBe('invalid_tool_arguments');
+    expect(modelToolArgumentError(tool, call, owner)).toBe(missingMessage);
+  }
+});
+
 test('projected schema and arguments preserve opaque JSON, array fields and conditional requirements', () => {
   const tool: ToolDefinition = {
     id: 'fixture.edit',
@@ -264,7 +299,7 @@ test('Agent tools expose exactly the current six definitions and reject retired 
     );
   }
   const event = surface.tools.find((tool) => tool.id === 'wait_agent')!;
-  expect(Object.keys(event.inputSchema.properties!)).toEqual(['timeout_ms']);
+  expect(Object.keys(event.inputSchema.properties!)).toEqual(['dispatch_ids', 'timeout_ms']);
   expect(
     surface.decode({
       id: 'valid',
@@ -272,10 +307,19 @@ test('Agent tools expose exactly the current six definitions and reject retired 
       arguments: '{"timeout_ms":0}',
     }).arguments,
   ).toBe('{"waitMs":0}');
+  expect(
+    surface.decode({
+      id: 'selected',
+      name: 'wait_agent',
+      arguments: '{"dispatch_ids":["exact-dispatch"]}',
+    }).arguments,
+  ).toBe('{"dispatchIds":["exact-dispatch"]}');
   for (const [name, args] of [
     ['spawn_agent', { prompt: 'work', key: 'old', role: 'worker', result_disposition: 'required' }],
     ['wait_agent', { task_ids: ['old'] }],
     ['wait_agent', { work_refs: ['old'], wait_ms: 0 }],
+    ['wait_agent', { dispatch_ids: [] }],
+    ['wait_agent', { dispatch_ids: ['exact-dispatch'], timeout_ms: 0 }],
     ['interrupt_agent', { task_id: 'old', target_run_id: 'old', command_id: 'old' }],
   ] as const) {
     expect(

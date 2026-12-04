@@ -839,6 +839,9 @@ export const schemas = {
     resultRevision: sequence,
     originStoreId: id,
     inclusion: z.enum(['automatic', 'explicit']),
+    agentCompletion: z
+      .object({ dispatchRunId: id, remaining: z.number().int().nonnegative() })
+      .optional(),
     result: json,
   }),
   ContextEstimateQuery: z.strictObject({
@@ -1195,6 +1198,8 @@ export const schemas = {
     originCommandId: id,
     originStoreId: id,
     carrierExecutionId: id.optional(),
+    agentContinuationOf: id.optional(),
+    conversationTurnId: id.optional(),
     rootWorkCommandId: id.optional(),
     rootWorkSeq: sequence.optional(),
     status: runStatus,
@@ -1319,9 +1324,21 @@ export const schemas = {
         resultRevision: sequence,
         childSessionId: id,
         childRunId: id.nullable(),
+        parentRunId: id.optional(),
+        conversationTurnId: id.optional(),
         name: z.string(),
         outcome: z.enum(['succeeded', 'failed', 'cancelled', 'outcome_unknown']),
         contentComplete: z.boolean(),
+        completionBatch: z
+          .array(
+            z.object({
+              executionId: id,
+              childSessionId: id,
+              name: z.string(),
+              outcome: z.enum(['succeeded', 'failed', 'cancelled', 'outcome_unknown']),
+            }),
+          )
+          .optional(),
       })
       .optional(),
     originMessage: z

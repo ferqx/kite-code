@@ -183,6 +183,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
     'historyEpoch',
     'commandOffsets',
     'executionIds',
+    'includeAgentMessageBody',
   ],
   'toolMessages.runs': ['readId', 'messageIds', 'viewSelection', 'historyEpoch'],
   'toolMessages.close': ['readId'],
@@ -1326,6 +1327,15 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   )
     throw Error('invalid_native_request');
   if (method === 'toolMessages.contextUsage' && (input.messageIds as unknown[]).length > 1)
+    throw Error('invalid_native_request');
+  if (
+    method === 'toolMessages.list' &&
+    input.includeAgentMessageBody !== undefined &&
+    (input.includeAgentMessageBody !== true ||
+      input.executionIds !== undefined ||
+      input.commandOffsets !== undefined ||
+      (input.messageIds as string[]).length !== 1)
+  )
     throw Error('invalid_native_request');
   if (method === 'toolMessages.list' && input.commandOffsets !== undefined) {
     const offsets = input.commandOffsets;

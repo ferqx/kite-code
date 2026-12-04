@@ -134,9 +134,12 @@ test('parent and direct child waits release the Model slot while a controlled Jo
           ? call('fixture.probe', {})
           : [finish]
         : stage === 0
-          ? call('spawn_agent', { prompt: 'Original worker responsibility' })
+          ? call('spawn_agent', {
+              task_name: 'Original review',
+              message: 'Original worker responsibility',
+            })
           : stage === 1
-            ? call('wait_agent_events', { wait_ms: 180000 })
+            ? call('wait_agent', {})
             : [finish])
         yield event;
     },

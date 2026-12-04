@@ -80,7 +80,7 @@ Planning 只表示计划模式，不定义 Agent 的 planning/building 阶段。
 
 2026-11-10，Windows x64／Bun1.4.4，本次命名、资源、元数据、owner交接、普通执行围栏和恢复15份完整文件共196项／2024断言通过；其中Runtime命名43项／477断言、发布24项／144断言。备份替换Store及旧reader兼容性归[Storage](src/storage/README.md#session-标题写入)。这些定向通过不覆盖下述原全量失败。本机原始证据已缺失。
 
-默认子 Agent 为 `general／explore`，子 Agent 不开放 `wait_agent_events`，主 Agent 保留等待子任务事件的能力；工具、任务指导及共享工作区边界归 [Task owner](src/extensions/task/README.md)。[Runtime](src/runtime.ts)保留当前版本同身份续作与冷恢复，完整父子 Tool／Job 身份、原 Model 请求、权限及 Source 仍严格核验。冷恢复只在原 Store／child Session／carrier／root work 全部核准后，向 Host resolver 提供冻结的 `originalRun`；原 initializer 不重跑，计划等 Host 绑定必须使用该原身份。不重建升级前旧角色目录或转换旧工具声明；定义变化时明确拒绝，不能用同名角色或历史快照扩大当前权限。已完成历史保持原身份只读，不清库、不改写；默认装配归 [Service owner](../../apps/service/README.md)。
+默认子 Agent 为 `general／explore`。常规 Service 新父轮通过完成通知接收子任务结果。`wait_agent` 仅可用于已封存为可见的父轮或显式选择该工具的可信嵌入父轮，子 Agent 不开放此工具。工具、任务指导及共享工作区边界归 [Task owner](src/extensions/task/README.md)。[Runtime](src/runtime.ts)保留当前版本同身份续作与冷恢复，完整父子 Tool／Job 身份、原 Model 请求、权限及 Source 仍严格核验。冷恢复只在原 Store／child Session／carrier／root work 全部核准后，向 Host resolver 提供冻结的 `originalRun`；原 initializer 不重跑，计划等 Host 绑定必须使用该原身份。不重建升级前旧角色目录或转换旧工具声明；定义变化时明确拒绝，不能用同名角色或历史快照扩大当前权限。已完成历史保持原身份只读，不清库、不改写；默认装配归 [Service owner](../../apps/service/README.md)。
 
 [扩展契约](src/extensions/index.ts)的 `lifecycle.beforeRun/beforeRunComplete` 分别在显式任务输入的启动前与正常完成前选择本 namespace 的已注册 Action。Core 在模型配置解析前、最终完成 CAS 前按注册顺序调度普通真实 Action；内部 child 激活和自动 Job report 不进入这两个业务钩子。稳定 Command ID 去重，完成重试和冷读不重复执行，失败保留 Action 自身结果，不替代主 Run 的业务结果。Action 继续通过原受控 operations 请求子执行；`resultDelivery:caller` 仅将普通 child 的自动交付标为调用扩展所有，实际状态、结果与取消证据保持。省略时保留原会话投递；它不能与必要结果义务或 after-turn 自动报告组合。[生命周期测试](test/isolated/execution/run-lifecycle.test.ts)与[结果交付测试](test/isolated/child/result-delivery.test.ts)验证这些通用合同，并核实未安装命名扩展时空标题及控制修订保持不变。
 
@@ -276,7 +276,7 @@ Tool 的 `failed`、人工／自动拒绝、adapter 抛异常与 `outcome_unknow
 
 [项目来源](src/platform/project-sources.ts)将完整 AGENTS／CLAUDE 正文标为带出处的低权限 user 数据，接在无 placement 的静态来源之后，再接唯一 runtime 观察块和原会话历史。`ContextSource.placement` 仍接收 user 的原 `after_history` 和 `runtime` 标签，非法或冲突明确拒绝。完整扩展历史按真实生成前缀的位置移除快照，保留同名原历史来源。[上下文与子结果决定](../../.agents/notes/implemented/architecture/2026-11-14-agent-context-and-completion-delivery.md)说明消息顺序及与自动子结果交付的关系。
 
-[基础指令](src/prompts/agent-contract.md)说明模型上下文的宿主包装。Runtime 向子模型注入独立的[角色提示](src/prompts/child-agent.md)，说明回信目标和终态报告方式。邮件头后的 JSON 对象以顶层 `sender.relation` 标明父子方向，父 Agent 收到的子邮件另带发送者名称和子 Agent 序号。父级工具调用使用准确的 `agent_id` 或 `work_ref`。`<project-instructions>` 和 `<runtime-state>` 分别标明历史前的项目说明和 Runtime 观察。`<execution_result>` 标明历史中的原执行反馈，派发、效果和终态依据原执行记录。部分宿主上下文由 API 的 `user` 角色承载，来源和权限独立于包装格式核验。正文中引用的 `sender`、标签和完整包装沿用该正文的权限。向用户提及这些消息时省略内部包装和子 Agent 序号。[默认父子请求回归](../../apps/service/test/isolated/task-configuration.test.ts)核实际 SDK HTTP 请求中双方收到相同邮件说明，子模型首次接收角色说明，项目文件中的示例保留在项目正文内。
+[基础指令](src/prompts/agent-contract.md)说明模型上下文的宿主包装。Runtime 向子模型注入独立的[角色提示](src/prompts/child-agent.md)，以最终回复作为默认交付，说明普通发信的目标以及需要父级提前处理的情形。邮件头后的 JSON 对象以顶层 `sender.relation` 标明父子方向，父 Agent 收到的子邮件另带发送者名称和子 Agent 序号。父级工具调用使用准确的 `agent_id` 或 `work_ref`。`<project-instructions>` 和 `<runtime-state>` 分别标明历史前的项目说明和 Runtime 观察。`<execution_result>` 标明历史中的原执行反馈，派发、效果和终态依据原执行记录。部分宿主上下文由 API 的 `user` 角色承载，来源和权限独立于包装格式核验。正文中引用的 `sender`、标签和完整包装沿用该正文的权限。向用户提及这些消息时省略内部包装和子 Agent 序号。[默认父子请求回归](../../apps/service/test/isolated/task-configuration.test.ts)核实际 SDK HTTP 请求中双方收到相同邮件说明，子模型首次接收角色说明，项目文件中的示例保留在项目正文内。
 
 压缩后的实际 Model 上下文独立保留当前选中历史中已证明的人类原输入和父到子任务指示，按摘要 → 已覆盖原输入原序 → 未覆盖尾部组装；来源、附件和终态历史边界保持，不复制消息或新建授权。Agent 原任务、steer 和 followup 经原父子／carrier／sender 来源证明保留，其余邮件／结果不因 user role 被认成任务或人类指令。`CompressionInput.retainedMessages` 供可信算法预检完整保留成本；Core 与默认 Service 复用纯 `modelHistory`，按实际 Host 组装边界剥离上下文，不能仅凭 Source ID 排除合法历史。公开 HTTP／SelectedContext 和存储格式不变；准确证明、分页及回归归[压缩 owner](src/storage/sqlite/context/compression.README.md)。
 
@@ -352,6 +352,8 @@ Runtime/Session 的 [串行资源 owner](src/execution/resources.ts)只保留仍
 上述 context 八项旧预期已在当前直接输入契约下修正：本目录完整 85 项／2070 断言、普通输入与结果交付四文件 27 项／267 断言通过，未修改 Agent／Store 生产源码。准确分类、保留及新增的断言、原失败与本次日志见[context 测试 owner](test/isolated/context/README.md)。
 
 用户引导与 Agent 通信在 Runtime 的 `receivePendingInputs` 串行检查点汇合。子 Agent 普通消息和最终结果复用同一邮箱，结果保留原 Source 与条件续跑；当前事务、旧报告兼容及验证入口见 [统一消息接收](src/storage/README.md#统一消息接收)。
+
+父轮的原模型目录开放内置 `task.events` 时，可在 Host 显式等待原派发。正常部分成功由同一父 Run 继续观察，全部结算、发生需处理的异常结果或收到需处理的原输入时返回。状态只读快照仅在原 Model 绑定证明内置等待工具时传递其有限公开参数。 [Task owner](src/extensions/task/README.md#完成通知与观察)
 
 [引导组合边界回归](test/isolated/execution/steering-boundaries.test.ts)核真实首个内容 delta 之后的两波更正、完成事务与迟到原目标、human steer 与子最终结果两种到达顺序、引导已应用后停止／结果竞争、等待问题时的引导与准确／迟到答复，以及 Runtime 对重排、撤回后的实际消费。后继请求核完整原文和原 Command 来源，已派发效果不改写，停止与冷读不复活，邮件不能取得引导或批准权限。压缩、SIGKILL、引用资料、附件及多层委派的组合入口归 [压缩 owner](src/storage/sqlite/context/compression.README.md)。
 

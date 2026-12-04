@@ -66,7 +66,8 @@ async function fixture(mode: 'allow' | 'deny' | 'json_only') {
                 function: {
                   name: 'spawn_agent',
                   arguments: JSON.stringify({
-                    prompt: 'read',
+                    message: 'read',
+                    task_name: 'Read input',
                   }),
                 },
               },
@@ -253,11 +254,13 @@ test('a trusted deny or JSONC-only completion intent allows ordinary child work 
       expect((await f.runtime.waitForCommand('work', { timeoutMs: 7000 })).status).toBe('applied');
       await until(async () => f.requests.find((request) => request.model === 'child'));
       f.childGate.release();
-      await until(async () =>
+      const carrier = await until(async () =>
         (await f.store.listExecutions('root')).find(
           (execution) => execution.childSessionId && execution.status === 'succeeded',
         ),
       );
+      expect(carrier.afterTurn).toMatchObject({ authorization: null });
+      expect(carrier.delivery).toBe('pending');
       const view = await f.runtime.getView('root');
       expect(view.runs.length).toBe(1);
       expect(view.executions.filter((execution) => execution.kind === 'job')).toHaveLength(1);
@@ -268,21 +271,21 @@ test('a trusted deny or JSONC-only completion intent allows ordinary child work 
           ...f.identity,
         });
         const messages = page.items.filter(
-          (message) => message.kind === 'result' && message.state === 'accepted',
+          (message) =>
+            message.kind === 'result' &&
+            message.result.executionId === carrier.id &&
+            message.state === 'accepted',
         );
         expect(messages.length).toBeLessThanOrEqual(1);
         const command = messages[0] && (await f.store.getCommand(messages[0].id));
-        const deferred =
-          (command?.receipt as { outcome?: string })?.outcome === 'report_deferred'
-            ? command
-            : undefined;
-        // The active-only preflight may publish deferred before the original
-        // idle policy finishes. Observe its denial before measuring read-only queries.
-        if (mode === 'deny' && !f.phases.includes('apply')) return undefined;
-        return deferred;
+        const receipt = command?.receipt as { outcome?: string; reason?: string } | undefined;
+        return receipt?.outcome === 'report_deferred' &&
+          receipt.reason === 'idle_authorization_required'
+          ? command
+          : undefined;
       });
       expect(f.phases.filter((phase) => phase === 'request')).toHaveLength(mode === 'deny' ? 1 : 0);
-      expect(f.phases.filter((phase) => phase === 'apply')).toHaveLength(mode === 'deny' ? 1 : 0);
+      expect(f.phases.filter((phase) => phase === 'apply')).toHaveLength(0);
       const calls = f.requests.length;
       const phases = [...f.phases];
       for (let repeat = 0; repeat < 3; repeat++) await f.runtime.getView('root');

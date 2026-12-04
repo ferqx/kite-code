@@ -2,7 +2,6 @@ import {
   Add01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
-  BotIcon,
   Cancel01Icon,
   File01Icon,
   Globe02Icon,
@@ -144,7 +143,6 @@ type SessionTabsAction =
 const tabIcons = {
   file: File01Icon,
   browser: Globe02Icon,
-  child: BotIcon,
   shell: TerminalIcon,
   workspace: Globe02Icon,
 };
@@ -819,7 +817,7 @@ function SessionTabsHeader({
             ref={tab.id === data.active ? activeTab : undefined}
           >
             <TabsTrigger value={tab.id} title={tab.title}>
-              {tab.kind === 'child' && tab.childAgentIdentity ? (
+              {tab.kind === 'child' ? (
                 <ChildAgentIcon identity={tab.childAgentIdentity} />
               ) : (
                 <HugeiconsIcon icon={tabIcons[tab.kind]} aria-hidden="true" />

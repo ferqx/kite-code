@@ -55,6 +55,8 @@ Native 只读 `GET /v1/sessions/:id/execution-root` 复用同一解析器，核�
 
 Files 写入检查点从原成功模型请求确定触发消息。带文件的输入按原绑定的导入和工作副本重建模型实际收到的附件路径，再核对完整正文和准确来源 ID。当前文件内容无需读取，证明无法核对时仍拒绝写入。[默认配对回归](test/isolated/file-checkpoint-default.test.ts)覆盖附文件的首轮、无附件的后续轮次和三种恢复权限模式。
 
+自动报告续轮保存普通文件写入时，实际 Tool、Model 和文件来源仍归技术续轮。检查点沿原报告接纳、同一用户工作和真实模型消费证明复用原人类触发点。当前读取归档的证明只能服务于检查点验证，不能授予执行、续轮或恢复权限。新的独立用户工作或后续恢复已改变可核验时间线时，要求由新明确用户轮建立独立检查点。[配对报告续轮测试](test/isolated/file-checkpoint-report-continuation.test.ts)覆盖正常写入、独立输入防护、冷读、原会话删除后的 Fork 和实际恢复。
+
 2026-11-26，Windows 源码 Desktop 与配套 Service 使用 Codex `gpt-6-luna`／`medium` 完成一次带附件的首轮。模型读取首条输入的 `sample-alpha.txt`，写入并读回 `ps-check-attachment-note.md`。本次写入生成一条持久检查点，触发消息核实为原首条用户消息。
 
 带文件工作副本的会话通过现有 Service Fork 接口保留所选消息和原附件引用，并重建 Files 检查点。准备工作副本的内部记录在回执中标记省略。源会话删除后，分支仍可按自身权限读取保留的所选附件。继承的检查点经所选消息、封存模型调用及原附件绑定核对，并按当前分支独立审批恢复。覆盖入口见[真实配对分叉回归](test/isolated/file-checkpoint-fork.test.ts)。
@@ -215,7 +217,7 @@ Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell �
 
 [协议完整回归](test/isolated/session-model-protocol.test.ts)宿主4项／38断言通过，保首实际 Run 的协议锁、同族模型更换、准备失败、processing wrapper、本机连接默认值、坏历史与冷重开。原 HTTP400夹具在现有 SDK 会真实重试并随后完成；改用明确非重试401来验证原有首 Run failed 断言，生产重试规则未改。
 
-默认协作使用通用 child，可信宿主可登记可选 prompt 预设；普通 CLI/TUI/Native 宿主在 Task 扩展可用时默认选入六个协作工具，无需用户额外配置 `tools`，不按角色名取得权限。最小嵌入宿主保持显式选择，可信宿主将 `child` 设为空数组时不加入 Task 默认项；用户明确禁用或移除仍在后续 Run 生效。[普通 paired 宿主回归](test/isolated/configuration.test.ts)核实际 SDK 工具目录与显式禁用，[源码外制品回归](test/isolated/task-packaged-default.test.ts)以仅模型配置验证默认目录、子任务完整结果排队和父轮接收。原内部 typed child、计划完成指导、MCP 发现／资源工具和 Provider 配置向导保持各自准确装配。业务行为由 Agent 对应模块实现；Service 仅选择身份、配置、公共响应和装配。Model 失败／重试响应只公开实际失败前驱的有限字段，不公开完整 decisionSource 或凭据。
+默认协作使用通用 child，可信宿主可登记可选 prompt 预设。普通 CLI/TUI/Native 宿主在 Task 扩展可用时默认登记协作工具，新 Run 的模型目录隐藏 `wait_agent`。最小嵌入宿主保持显式选择，可信宿主将 `child` 设为空数组时不加入 Task 默认项；用户明确禁用或移除仍在后续 Run 生效。[普通 paired 宿主回归](test/isolated/configuration.test.ts)核实际 SDK 工具目录与显式禁用，[源码外制品回归](test/isolated/task-packaged-default.test.ts)以仅模型配置验证默认目录、子任务完整结果排队和父轮接收。原内部 typed child、计划完成指导、MCP 发现／资源工具和 Provider 配置向导保持各自准确装配。业务行为由 Agent 对应模块实现；Service 仅选择身份、配置、公共响应和装配。Model 失败／重试响应只公开实际失败前驱的有限字段，不公开完整 decisionSource 或凭据。
 
 已取得准入的 MCP 连接可把准确 Store／Session／Run／connection generation 作为只读 Model 来源；资源列表／读取仍使用原 Tool 和目录收据的严格绑定。Run 内认证通过普通 nested Action 与真实父 Tool 绑定，沿原 Actor、root work、权限及取消收束；没有直接绕过 Core 的 OAuth 执行入口。默认压缩可在同一用户任务的已结算 Tool 边界发生，不要求额外用户轮次；user-role 来源附件仍不冒充用户输入。
 
@@ -639,9 +641,9 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 
 [test/isolated/child-configuration.test.ts](test/isolated/child-configuration.test.ts) 使用实际本机 compatible HTTP 端点、临时 SQLite、单 Model 槽、真实 Workspace 文件与受控许可/Job barrier，验证旧 child route、新 carrier Workspace 配置覆盖、source freshness、准确角色版本、父权限拒绝零文件效果、独立 carrier Job Ask 与 Model-only/trust 拒绝、可选 modelId 继承原父身份、失败前零 child Session/Provider、warm 重试、真实 Store 冷重开查回以及后台 Job 延迟释放绑定。未调用付费模型或用户凭据。此切片只交付可信默认装配，不声明产品 `task` Tool、满容量立即失败、期限、追加邮箱、正式客户端入口或跨平台资格已完成。
 
-默认协作由可信 child 声明和 `builtin.task` 装配。主 Agent 使用 `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent`、`wait_agent`、`list_agents`。公开目标绑定直接协作者，新增轮次独立归属其派发标识。完整 child 配置、权限、来源和接纳语义由原执行记录负责。
+默认协作由可信 child 声明和 `builtin.task` 装配。主 Agent 的新模型目录包含 `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent`、`list_agents`。Service 隐藏新轮的 `task.events`，并为可派发子 Agent 的轮次封存 `agentCompletionWake: after_parent_turn` 与 `agentCompletionBatchStatus: true`。原父轮活动时可直接接纳合格结果。主会话空闲时，报告等待本批直属派发与已验证续作关联的派发结算，经[当前授权与待处理用户输入检查](../../packages/agent/src/storage/README.md#统一消息接收)后由合格报告开启一次技术续轮。恢复沿用原快照中的逐份、同批或旧版续跑策略及批次状态资格。公开目标绑定直接协作者，新增轮次独立归属其派发标识。完整 child 配置、权限、来源和接纳语义由原执行记录负责。
 
-[默认配置测试](test/isolated/task-configuration.test.ts)使用真实 compatible SDK、SQLite、Workspace Files 与单 Model 槽，验证六工具目录、稳定 Agent 与职责来源、独立 carrier Ask、父策略拒绝零 child Provider、原 Command 重试零效果、角色版本与旧记录保持。默认三个槽位、三十分钟期限、unknown/fence 与取消最终门禁不因模型表面变化放宽。Mailbox completion 来自持久事实，等待不消费结果，真实人类输入直接通过原普通 Command 与 steer/follow-up 安全边界唤醒等待。
+[默认配置测试](test/isolated/task-configuration.test.ts)使用真实 compatible SDK、SQLite、Workspace Files 与单 Model 槽，验证新模型目录和完成通知、稳定 Agent 与职责来源、独立 carrier Ask、父策略拒绝零 child Provider、原 Command 重试零效果、角色版本与旧记录保持。内置创建和空闲续作不经过子任务槽，可信宿主的受控预约及模型和工具资源各有独立准入。三十分钟期限从子 Run 实际激活开始，取消与 unknown/fence 由原最终门禁处理。[直接派发回归](../../packages/agent/test/isolated/business/task/collaboration-immediate-dispatch.test.ts)核实同批第四个子 Agent 可启动。Mailbox completion 来自持久事实，历史等待不消费结果，真实人类输入继续走原普通 Command 与 steer/follow-up 安全边界。
 
 [默认权限装配](src/permission-configuration.ts)提供有限 `afterTurn` 策略，按原委派角色、当前 policy/trust 和持久控制读核对续轮资格。空闲父会话的合格终态可开启通知轮，暂不能续轮的结果由后继活动父轮接收。宿主显式提供的 `afterTurn.authorize` 优先，回调在装配时绑定冻结。结果保留原 carrier、期限、selection 和工作来源。[默认续轮](test/isolated/default-after-turn.test.ts)与[可信 SDK 装配](test/isolated/after-turn-configuration.test.ts)验证各自的原任务、配置和 Run 身份。
 
@@ -650,6 +652,8 @@ Model 必须有准确 kind 的允许项，不给同名 Tool 授权。所有非 M
 [默认 completion 测试](test/isolated/default-after-turn.test.ts)保留实际 planning 条件、当前 policy/trust 与来源漂移检查。单槽父轮在子结果完成后直接采用完整 Source；idle 报告由当前可信授权决定。`planning-configuration.ts` 只沿已消费 report 的准确 carrier/source 或历史人类 public/raw/decision/business 收据及 `continuationRunId` 回到原 planning Run，不读取 latest；同 Store/Session/root work/config/selection/requirements 必须匹配，独立新工作无法借用旧规划。新普通输入不借旧分类收据自动恢复原规划。旧人类续轮证明的字段破坏、跨工作与配置/selection 漂移由[专用证明测试](test/isolated/planning-successor-proof.test.ts)拒绝。空 MCP 选择仍封存准确 scope/inheritance，`readSet:null` 保持无选中来源的冷恢复语义，不增加连接或工具能力。
 
 自动报告的新 Run 在原 SQL 事务继承父 `requirements` 引用，不重新登记外 Run refs。[planning-configuration.ts](src/planning-configuration.ts) 的 `readBoundJobReportParent` 从实际 report Command/receipt、原 source Execution、carrier result revision/afterTurn、父 Run/config/root work 和原主体核绑定；权限沿该有限历史关系读取原批准，任意同 Session 新 Run 不获得例外。报告仍受原 refs 的最终 head/proof/CAS，初始化不生成新的 Plan/Workflow 意图。Planning 历史 receipt 按原实际 Execution 的批准 Run 重建来源 digest，inactive Run 的当前信息贡献继续 `approval:null`。原九文件 48/747 与 Planning 三文件 50/454 证据保留在[进度](../../docs/plans/unified-agent-refactor-v1-progress.md)；当前源码外默认 Task、冷报告与客户端的实际范围另见[协作验证](../../tests/README.md#子-agent-协作-v11-验证)，不据本机证据推定其他平台资格。
+
+已知取消的载体可作为完成报告续轮的原锚点。载体有明确取消请求时，必须有 Core 保存的准确 `reportCancellation` 回执；已知期限结果可能没有载体取消时间。仍核同一已消费结果、原授权、选择与停止边界。结果未知不取得此资格。[默认续轮回归](test/isolated/default-after-turn.test.ts)核真实取消只产生一个合格续轮。
 
 默认 Planning 装配调用 Planning owner 的可信 gate 与通用 `createBusinessPermissionPolicy`，封存 `builtin.business.permissions` 的 current/gate，执行范围只读取 current；Service 的 `readPlanningPermissionState` 只提供原 Runtime／Store／Run／Execution／parent／报告绑定核验后的真实状态。原单次转发工厂与重复 options 已删除，没有保留兼容 shim。当前策略先判定、required=false 零 Planning 读取、fresh state 与原 constraint/grant/revision 顺序保持；Core／SQL 的派发和完成最终复核继续独立。
 
@@ -1136,7 +1140,9 @@ Session closed query 新增可选 `snapshotCursor`；续页元数据变化返回
 
 ## 终端展示的新增只读字段
 
-公开 `Message.agentResult` 仅传递 Store 已证明实际创建父续 Run 的子结果，原样保留 Source／carrier／child Session 与 Run、结果 revision、名称、终态和 `contentComplete`；原活动轮接纳不投影此消息。`view/messages` 共用同一投影和 seq 分页，Source 不当作物理 Fork 消息查原行，也不按当前 Run 活动状态猜接纳时机。字段由 [同源 schema](src/http/schema/index.ts)生成给 Client，不接受调用者提交，也不成为模型输入、接纳或执行授权。准确准入见 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)，响应边界见 [message-response 回归](test/message-response.test.ts)。
+公开 `Message.agentResult` 仅传递 Store 已证明实际创建父续 Run 的子结果，原样保留 Source／carrier／child Session 与 Run、结果 revision、名称、终态和 `contentComplete`，以及 Store 核实后的可选 `completionBatch` 展示成员，反映本次续轮的结果归属。原活动轮接纳不单独投影此消息。`view/messages` 共用同一投影和 seq 分页，Source 不当作物理 Fork 消息查原行，也不按当前 Run 活动状态猜接纳时机。字段由 [同源 schema](src/http/schema/index.ts)生成给 Client，不接受调用者提交，也不成为模型输入、接纳或执行授权。准确准入见 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)，响应边界见 [message-response 回归](test/message-response.test.ts)。
+
+根会话空闲自动汇总的可选 `Run.conversationTurnId` 与 `Message.agentResult.conversationTurnId` 来自接纳报告时固定的真实用户轮。原派发关系由可选的 `Run.agentContinuationOf` 和 `Message.agentResult.parentRunId` 表示。HTTP 分别传递经 Store 核实的两个关系，缺少各自证明时省略对应字段。会话详情、Run 查询及历史分页经过同一响应 schema。
 
 普通已收 Agent 邮件另由 `Message.agentMessage` 保留原 mail ID、发送 Session／Tool Execution、名称和正文完整性，公开角色为 system，顶层 content 为原 Artifact 的完整展示正文。来源由 Runtime 核真实收件回执、接收 Run／selection、原发送关系与 Artifact；Service 原样交付该只读投影，同源 schema 生成给 Client。字段不接受提交、不增加 Source、实体消息、模型输入或权限；损坏来源或正文的不可读事实也沿同一消息传递。Native 在原接收轮次的处理过程中展示，边界与验证归 [Store owner](../../packages/agent/src/storage/README.md#统一消息接收)和 [Desktop owner](../desktop/README.md#native-当前会话环境信息与子详情)。
 

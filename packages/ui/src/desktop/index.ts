@@ -4,7 +4,7 @@ export {
   useConversationResourceRetention,
 } from '../conversation-activity';
 export { Approval } from './Approval';
-export { ApprovalHeader, childAgentAppearance } from './ApprovalHeader';
+export { ApprovalHeader, ChildAgentIconSlotsContext, childAgentAppearance } from './ApprovalHeader';
 export {
   AskQuestionnaire,
   type AskQuestionnaireOption,
@@ -17,7 +17,7 @@ export {
   type BackgroundExecutionsProps,
   backgroundExecutionStatusLabel,
 } from './BackgroundExecutions';
-export { ChildAgentCreationLine } from './ChildAgentCreationLine';
+export { ChildAgentCreationLine, ChildAgentOperationGroup } from './ChildAgentCreationLine';
 export {
   Conversation,
   ConversationTurnElementContext,

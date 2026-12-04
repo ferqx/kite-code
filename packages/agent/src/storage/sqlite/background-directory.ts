@@ -137,12 +137,23 @@ export function readBackgroundExecutions(
         id,
       );
       if (!row) throw new AgentError('directory_identity_conflict');
-      const {
-        configuration: _configuration,
-        requirements: _requirements,
-        ...run
-      } = db.runRecord(row);
-      return run;
+      const run = db.runRecord(row);
+      return {
+        id: run.id,
+        ...(run.carrierExecutionId ? { carrierExecutionId: run.carrierExecutionId } : {}),
+        sessionId: run.sessionId,
+        originCommandId: run.originCommandId,
+        originStoreId: run.originStoreId,
+        rootWorkCommandId: run.rootWorkCommandId,
+        rootWorkSeq: run.rootWorkSeq,
+        contextSelectionId: run.contextSelectionId,
+        status: run.status,
+        isActive: run.isActive,
+        createdAt: run.createdAt,
+        deadlineAt: run.deadlineAt,
+        finishedAt: run.finishedAt,
+        reason: run.reason,
+      };
     };
     const scanned = rows.slice(0, limit);
     const items = scanned

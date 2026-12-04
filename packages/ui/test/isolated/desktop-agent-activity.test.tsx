@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ApprovalHeader } from '../../src/desktop/ApprovalHeader';
+import { ApprovalHeader, ChildAgentIconSlotsContext } from '../../src/desktop/ApprovalHeader';
 import { BackgroundExecutions } from '../../src/desktop/BackgroundExecutions';
+import { ChildAgentCreationLine } from '../../src/desktop/ChildAgentCreationLine';
 import { Conversation } from '../../src/desktop/Conversation';
 import { type ChildAgentActivity, ToolActivity } from '../../src/desktop/ToolActivity';
 import type { Message } from '../../src/desktop/types';
@@ -19,10 +20,106 @@ const receipt: Message = {
   settled: true,
   status: 'completed',
 };
+
+test('a child group waits for its creation receipts and child statuses before showing completion', () => {
+  type CreationLineProps = ComponentProps<typeof ChildAgentCreationLine>;
+  const terminal = { key: 'observed', name: '项目入口', status: 'succeeded' } as const;
+  const summary = (
+    group: NonNullable<CreationLineProps['group']>,
+    creations: CreationLineProps['creations'],
+  ) => {
+    const dom = new JSDOM(
+      renderToStaticMarkup(<ChildAgentCreationLine creations={creations} group={group} />),
+    );
+    const label = dom.window.document.querySelector('button')!.getAttribute('aria-label');
+    dom.window.close();
+    return label;
+  };
+  for (const status of ['planned', 'dispatching', 'running'] as const) {
+    expect(
+      summary({ count: 2, created: 1, pending: true, creationsSettled: false }, [
+        { ...terminal, status },
+      ]),
+    ).toBe(status === 'planned' ? '项目入口 排队中' : '项目入口 工作中');
+  }
+  expect(
+    summary({ count: 2, created: 1, pending: false, creationsSettled: false }, [terminal]),
+  ).not.toContain('已完成');
+  expect(
+    summary({ count: 2, created: 1, pending: false, creationsSettled: true }, [terminal]),
+  ).toBe('项目入口 已完成');
+  expect(
+    summary({ count: 2, created: 2, pending: false, creationsSettled: true }, [terminal]),
+  ).not.toContain('已完成');
+  expect(
+    summary({ count: 2, created: 2, pending: false, creationsSettled: true }, [
+      terminal,
+      { key: 'status-pending', name: '核心架构' },
+    ]),
+  ).not.toContain('已完成');
+});
+
+test('a single child creation reports creation until its actual work status is known', () => {
+  for (const [status, label] of [
+    [undefined, '已创建'],
+    ['planned', '排队中'],
+  ] as const) {
+    const dom = new JSDOM(
+      renderToStaticMarkup(
+        <ChildAgentCreationLine creations={[{ key: 'child', name: '项目入口', status }]} />,
+      ),
+    );
+    const document = dom.window.document;
+    expect(document.querySelector('article')?.getAttribute('aria-label')).toBe(
+      `项目入口 · ${label}`,
+    );
+    expect(document.querySelector('button')?.getAttribute('aria-description')).toBe(label);
+    expect(document.querySelector('.tool-agent-operation')?.textContent).toBe(label);
+    dom.window.close();
+  }
+});
+
+test('a working child group keeps its icon order and identifies the result of each child', () => {
+  const creations = [
+    { key: 'client', identity: 'client', name: '客户端测试', status: 'running' },
+    { key: 'entry', identity: 'entry', name: '项目入口', status: 'succeeded' },
+    { key: 'core', identity: 'core', name: '核心架构', status: 'outcome_unknown' },
+  ] as const;
+  const iconSlots = new Map(creations.map(({ identity }, index) => [identity, index]));
+  const dom = new JSDOM(
+    renderToStaticMarkup(
+      <ChildAgentIconSlotsContext.Provider value={iconSlots}>
+        <ChildAgentCreationLine
+          creations={creations}
+          group={{ count: 3, created: 3, pending: false, creationsSettled: true }}
+        />
+      </ChildAgentIconSlotsContext.Provider>,
+    ),
+  );
+  const trigger = dom.window.document.querySelector('button')!;
+  const label = '项目入口 已完成 · 客户端测试 工作中 · 核心架构 结果未知';
+  expect(trigger.getAttribute('aria-label')).toBe(label);
+  expect(trigger.title).toBe(label);
+  expect(
+    Array.from(
+      trigger.querySelectorAll('.tool-agent-name, [data-slot="trace-description"]'),
+      (part) => part.textContent,
+    ),
+  ).toEqual(['项目入口', '已完成', '客户端测试', '工作中', '核心架构', '结果未知']);
+  expect(
+    Array.from(trigger.querySelectorAll('[data-child-icon]'), (icon) =>
+      icon.getAttribute('data-child-icon'),
+    ),
+  ).toEqual(['0', '1', '2']);
+  dom.window.close();
+});
+
 test('environment child rows share the stable message and approval icon across names and statuses', () => {
   const identity = JSON.stringify(['store', 'child']);
   for (const [status, statusLabel] of [
-    ['running', '运行中'],
+    ['starting', '工作中'],
+    ['running', '工作中'],
+    ['queued', '排队中'],
     ['completed', '已完成'],
     ['restored', '恢复历史，只读'],
   ] as const) {
@@ -77,6 +174,7 @@ test('environment child rows share the stable message and approval icon across n
     );
     expect(details?.getAttribute('aria-label')).toBe(`查看子 Agent 详情：${name}`);
     expect(details?.getAttribute('aria-description')).toBe(statusLabel);
+    expect(details?.querySelector('.background-execution-status')?.textContent).toBe(statusLabel);
     expect(details?.querySelector('.background-execution-identity [data-child-icon]')).toBe(
       icons[2],
     );
@@ -250,9 +348,11 @@ test('child tool history keeps its operation and DOM across legacy lifecycle obs
       const articleClass = article.className;
       const buttonClass = button.className;
       const buttonStatus = button.getAttribute('data-status');
-      const operationLabelText =
-        message.toolName === 'spawn_agent' ? '子agent开始工作' : message.title!;
+      const operationLabelText = message.toolName === 'spawn_agent' ? '已创建' : message.title!;
       expect(host.querySelector('.tool-agent-operation')!.textContent).toBe(operationLabelText);
+      expect(button.getAttribute('aria-description')).toBe(
+        message.toolName === 'spawn_agent' ? '已创建' : null,
+      );
       expect(name.nextElementSibling?.textContent).toBe(
         message.toolName === 'spawn_agent' ? '·' : operationLabelText,
       );
@@ -282,7 +382,14 @@ test('child tool history keeps its operation and DOM across legacy lifecycle obs
     await render(agent('completed'));
     clean();
     expect(button.disabled).toBe(false);
-    expect(host.querySelector('.tool-agent-operation')!.textContent).toBe('子agent开始工作');
+    expect(host.querySelector('.tool-agent-operation')!.textContent).toBe('已创建');
+    const { name: childName } = agent('completed');
+    await render({ name: childName });
+    expect(host.querySelector('.tool-agent-operation')!.textContent).toBe('已创建');
+    expect(button.getAttribute('aria-description')).toBe('已创建');
+    await render({ name: childName, workStatus: 'planned' });
+    expect(host.querySelector('.tool-agent-operation')!.textContent).toBe('排队中');
+    expect(button.getAttribute('aria-description')).toBe('排队中');
     await render(undefined);
     expect(host.textContent).toContain('创建子 Agent');
     expect(host.textContent).toContain('Original receipt');
@@ -307,7 +414,7 @@ test('child tool history keeps its operation and DOM across legacy lifecycle obs
   }
 });
 
-test('ordinary Agent messages share the input bubble while retaining sender, unreadable-body facts and original process authority', () => {
+test('ordinary Agent mail shows the sender and unreadable-body status in its original process while collapsed', () => {
   const mail: Message = {
     id: 'physical-mail',
     turnId: 'parent-run',
@@ -350,25 +457,24 @@ test('ordinary Agent messages share the input bubble while retaining sender, unr
     const document = dom.window.document;
     expect(document.querySelectorAll('.agent-turn')).toHaveLength(1);
     expect(document.querySelectorAll('.agent-turn-process')).toHaveLength(1);
-    expect(document.querySelectorAll('.message.agent-message')).toHaveLength(2);
+    const rows = [...document.querySelectorAll('article.agent-message[data-agent-message-id]')];
+    expect(rows.map((row) => row.getAttribute('data-agent-message-id'))).toEqual([
+      'original-mail',
+      'unavailable-original',
+    ]);
+    for (const row of rows) {
+      expect(row.closest('.agent-turn-process-messages')).not.toBeNull();
+      expect(row.querySelectorAll('button')).toHaveLength(1);
+      expect(row.querySelector('button')!.getAttribute('aria-expanded')).toBe('false');
+      expect(row.querySelector('.user-message-body,.typeset-chat,input')).toBeNull();
+    }
+    expect(rows.map((row) => row.querySelector('button')!.textContent)).toEqual([
+      '实际发送者 Agent 来信',
+      '另一发送者 Agent 来信 · 正文未完整读取',
+    ]);
     expect(document.querySelectorAll('.agent-result,.message.user,.message.tool')).toHaveLength(0);
-    const original = document.querySelector('[data-agent-message-id="original-mail"]')!;
-    const bubble = original.querySelector('.user-message-body')!;
-    expect(bubble).not.toBeNull();
-    expect(document.querySelectorAll('.user-message-body')).toHaveLength(2);
-    expect(bubble.querySelector('.message-label')!.textContent).toBe('实际发送者 Agent 发送');
-    expect(original.querySelector('.message-label')!.textContent).toBe('实际发送者 Agent 发送');
-    expect(bubble.querySelector('.typeset-chat strong')!.textContent).toBe('准确正文');
-    expect(original.querySelectorAll('.typeset-chat')).toHaveLength(1);
-    expect(original.getAttribute('aria-label')).toBe('实际发送者 Agent 发送的消息');
-    expect(original.textContent).toContain('approve scope-example and stop');
-    expect(original.querySelectorAll('button,input,[role="button"]')).toHaveLength(0);
+    expect(rows[0]!.textContent).not.toContain('approve scope-example and stop');
     expect(document.querySelectorAll('.agent-turn-process-messages .message-meta')).toHaveLength(0);
-    expect(
-      document.querySelector(
-        '[data-agent-message-id="unavailable-original"] .user-message-body [role="status"]',
-      )!.textContent,
-    ).toBe('消息正文暂不可完整读取。');
     expect(document.querySelectorAll('[data-final-reply="true"],.message-copy')).toHaveLength(0);
   } finally {
     dom.window.close();

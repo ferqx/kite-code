@@ -1,6 +1,66 @@
+import { groupedReportRunSql, reportGroupParentsSql } from './agent-report-groups';
 import type { SqliteOperations } from './operations';
 
 type Row = Record<string, string | number | bigint | null>;
+
+function dispatchSnapshotSql(c: string, expression: string): string {
+  return `(SELECT ${expression}
+    FROM run parent WHERE parent.id=${parentRun(c)}
+      AND parent.session_id=${c}.session_id AND parent.origin_store_id=${c}.origin_store_id
+      AND parent.root_work_command_id=${c}.root_work_command_id
+      AND parent.root_work_seq=${c}.root_work_seq)`;
+}
+
+const config = (run: string) =>
+  `CASE WHEN json_valid(${run}.config_json) THEN ${run}.config_json END`;
+
+/** Wake policy belongs to the original dispatch Run, even during later work. */
+export function agentCompletionWakeSql(c: string): string {
+  return dispatchSnapshotSql(
+    c,
+    `json_extract(${config('parent')},'$.snapshot.agentCompletionWake')`,
+  );
+}
+
+export function dispatchHasBatchStatusSql(command: string): string {
+  return dispatchSnapshotSql(command, groupedReportRunSql('parent'));
+}
+
+/** Granted grouped mail stays with its original work. Queue-only mail can reach an ordinary Run. */
+export function resultFitsActiveRunSql(c: string, e: string, run: string): string {
+  const reportTurn = `SELECT 1 FROM command anchor WHERE anchor.id=${run}.origin_command_id
+    AND anchor.kind IN('job.report','job.report.continue')`;
+  return `(${run}.id=${parentRun(c)} OR EXISTS(${reportTurn} AND ${parentRun('anchor')}=${parentRun(c)})
+    OR ${linkedReportFitsActiveRunSql(c, e, run)}
+    OR (NOT (COALESCE(${dispatchHasBatchStatusSql(c)},0) AND ${idleWakeGrantSql(c, e)})
+      AND NOT (${groupedReportRunSql(run)} AND EXISTS(${reportTurn}))))`;
+}
+
+const parentRun = (command: string) =>
+  `json_extract(CASE WHEN json_valid(${command}.request_json) THEN ${command}.request_json END,'$.parentRunId')`;
+
+/** Only a verified automatic continuation may receive reports across a linked dispatch. */
+export function linkedReportFitsActiveRunSql(c: string, e: string, run: string): string {
+  return `(${dispatchHasBatchStatusSql(c)} AND ${idleWakeGrantSql(c, e)} AND EXISTS(
+    SELECT 1 FROM command anchor JOIN execution anchor_execution ON anchor_execution.id=anchor.agent_source_execution_id
+    WHERE anchor.id=${run}.origin_command_id AND anchor.status='applied' AND anchor.subject_id=${c}.subject_id
+      AND anchor.mail_received_run_id=${run}.id AND anchor.mail_received_selection_id=${run}.context_selection_id
+      AND ${resultMailPredicate('anchor', 'anchor_execution')} AND ${dispatchHasBatchStatusSql('anchor')}
+      AND ${parentRun('anchor')}<>${parentRun(c)} AND ${parentRun('anchor')} IN (${reportGroupParentsSql(c)})))`;
+}
+
+export function idleWakeGrantSql(c: string, e: string): string {
+  const subscription = `CASE WHEN json_valid(${e}.after_turn_json) THEN ${e}.after_turn_json END`;
+  const receipt = `CASE WHEN json_valid(${c}.receipt_json) THEN ${c}.receipt_json END`;
+  return `(COALESCE(json_type(${subscription},'$.authorization'),'')='object'
+    AND COALESCE(json_extract(${receipt},'$.reason'),'')<>'idle_authorization_denied'
+    AND COALESCE(json_type(${receipt},'$.idleAuthorizationDenied'),'')<>'true')`;
+}
+
+/** Individual results with an idle-wake grant have their own Run. */
+export function separateResultRunSql(c: string, e: string): string {
+  return `(COALESCE(${agentCompletionWakeSql(c)},'')='per_result' AND ${idleWakeGrantSql(c, e)})`;
+}
 
 /** This marker selects a protocol, never supplies result admission authority. */
 export function resultMailMarker(c = 'c'): string {
@@ -39,6 +99,14 @@ export function resultMailPredicate(c = 'c', e = 'e'): string {
     AND EXISTS(SELECT 1 FROM command origin WHERE origin.id=${e}.origin_command_id
       AND origin.kind='operation.agent' AND origin.subject_id=${c}.subject_id
       AND origin.session_id=${e}.session_id AND origin.origin_store_id=${e}.origin_store_id))`;
+}
+
+export function pendingResultDeliverySql(c: string, e: string): string {
+  return `((${e}.state IN('succeeded','failed','cancelled') AND ${e}.cancel_requested=0 AND ${e}.delivery='pending')
+    OR (${e}.state='cancelled' AND ${e}.delivery='suppressed' AND ${e}.delivery_reason='execution_cancel')
+    OR (${c}.kind='job.report.continue' AND ${e}.state IN('succeeded','failed','cancelled')
+      AND ${e}.cancel_requested=0 AND ${e}.delivery='suppressed'
+      AND ${e}.delivery_reason IN('work_paused','continuation_required')))`;
 }
 
 /** Called in the carrier terminal/continuation transaction, before any observer can see it. */

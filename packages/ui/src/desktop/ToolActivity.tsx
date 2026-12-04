@@ -19,7 +19,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
-import { ChildAgentIcon, childAgentAppearance } from './ApprovalHeader';
+import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
 import {
   CodeBlock,
   CodeBlockActions,
@@ -1024,7 +1024,10 @@ export function ToolRow({
       status={traceStatus(message)}
       className={`tool-activity-step ${executionUnconfirmed(message) ? '' : !message.settled && automaticChecking(message) ? 'running' : (message.status ?? '')}`}
     >
-      <article aria-label={status && status !== '成功' ? status : undefined}>
+      <article
+        aria-label={status && status !== '成功' ? status : undefined}
+        data-agent-message-send={message.toolName === 'send_agent_message' || undefined}
+      >
         <TraceIcon>
           <HugeiconsIcon className="tool-step-icon" icon={toolIcon(message)} />
         </TraceIcon>
@@ -1062,7 +1065,28 @@ export function ToolRow({
 export interface ChildAgentActivity {
   readonly identity?: string;
   readonly name: string;
+  readonly workStatus?:
+    | 'planned'
+    | 'dispatching'
+    | 'running'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled'
+    | 'outcome_unknown';
 }
+
+export const childAgentCreatedLabel = '已创建';
+const childAgentWorkingLabel = '工作中';
+
+export const childAgentStatusLabels = {
+  planned: '排队中',
+  dispatching: childAgentWorkingLabel,
+  running: childAgentWorkingLabel,
+  succeeded: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+  outcome_unknown: '结果未知',
+} satisfies Record<NonNullable<ChildAgentActivity['workStatus']>, string>;
 
 function askAnswerTitle(title: string): string {
   return title.replace(/(?:[：:]\s*)+$/u, '');
@@ -1117,6 +1141,8 @@ export function ToolActivity({
   childDetail,
   childDetailForMessage,
   childAgent,
+  childIconIdentity,
+  statusInTitle = false,
   unverified,
   metadataPending,
   aggregate = false,
@@ -1164,6 +1190,10 @@ export function ToolActivity({
     message: Message,
   ) => { readonly label: string; readonly onOpen: () => void } | undefined;
   childAgent?: ChildAgentActivity;
+  /** A verified child target decorates the tool's own caption and disclosure. */
+  childIconIdentity?: string;
+  /** A verified receipt caption already states the result. */
+  statusInTitle?: boolean;
   /** The host has an original record but has not verified its execution status. */
   unverified?: boolean;
   /** Pending metadata for this item only; never gates verified siblings. */
@@ -1231,7 +1261,14 @@ export function ToolActivity({
   );
   const originalDenied = !grouped && confirmedUserRejection(message);
   const childIssue = childProcess && issues.length > 0;
-  const itemIssue = !grouped && (needsResultDetails(message) || childIssue);
+  const cancellationInTitle =
+    statusInTitle &&
+    message.status === 'cancelled' &&
+    !message.text &&
+    !message.toolResult &&
+    !message.approval;
+  const itemIssue =
+    !grouped && (childIssue || (needsResultDetails(message) && !cancellationInTitle));
   const waitFailure = !grouped && message.agentWait && message.status === 'failed';
   const webFetchBatch = !grouped && !unverified ? webFetchBatchDisplay(message) : undefined;
   const mcpSearch = !grouped && !unverified ? message.mcpSearch : undefined;
@@ -1353,6 +1390,7 @@ export function ToolActivity({
         : executionLabel(message, diagnostics);
   const showDetailStatus =
     status &&
+    !statusInTitle &&
     !message.mcpLogin &&
     status !== '成功' &&
     !(message.toolName === 'web_search' && (status === '等待执行' || status === '执行中'));
@@ -1366,11 +1404,14 @@ export function ToolActivity({
     : webFetchBatch?.succeeded && webFetchBatch.succeeded < webFetchBatch.pages.length
       ? '部分读取成功'
       : status;
-  const startedChildIdentity =
-    message.toolName === 'spawn_agent' && message.status === 'completed'
-      ? agent?.identity
-      : undefined;
-  const childOperationLabel = startedChildIdentity ? '子agent开始工作' : label;
+  const childCreated = message.toolName === 'spawn_agent' && message.status === 'completed';
+  const createdChildIdentity = childCreated ? agent?.identity : undefined;
+  const createdChildColor = useChildAgentAppearance(createdChildIdentity)?.color;
+  const childOperationLabel = agent?.workStatus
+    ? childAgentStatusLabels[agent.workStatus]
+    : childCreated
+      ? childAgentCreatedLabel
+      : label;
   const showDirectIdentity =
     directTraceDetails &&
     !!traceSummaryTitle &&
@@ -1379,31 +1420,37 @@ export function ToolActivity({
   const heading = agent ? (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        {agent.identity ? (
-          <ChildAgentIcon identity={agent.identity} neutral={!startedChildIdentity} />
-        ) : (
-          <HugeiconsIcon icon={BotIcon} />
-        )}
+        <ChildAgentIcon identity={agent.identity} neutral={!createdChildIdentity} />
       </TraceIcon>
       <TraceTitle className="tool-activity-marker-content">
         <span className="tool-agent-name tool-label" title={agent.name}>
           {agent.name}
         </span>
-        {startedChildIdentity && <span aria-hidden="true">·</span>}
+        {(childCreated || agent.workStatus) && <span aria-hidden="true">·</span>}
         <TraceDescription className="tool-agent-operation">{childOperationLabel}</TraceDescription>
       </TraceTitle>
     </>
   ) : (
     <>
       <TraceIcon className="tool-activity-marker-icon">
-        <HugeiconsIcon
-          className="tool-activity-kind-icon"
-          icon={imageOnly ? Image02Icon : grouped ? Wrench01Icon : toolIcon(message)}
-        />
+        {!grouped && !unverified && childIconIdentity ? (
+          <ChildAgentIcon identity={childIconIdentity} />
+        ) : (
+          <HugeiconsIcon
+            className="tool-activity-kind-icon"
+            icon={imageOnly ? Image02Icon : grouped ? Wrench01Icon : toolIcon(message)}
+          />
+        )}
       </TraceIcon>
       <TraceTitle
         className="tool-activity-marker-content"
-        title={grouped ? label : shell ? commandSummary?.slice(0, 2048) : undefined}
+        title={
+          grouped || message.toolName === 'send_agent_message'
+            ? label
+            : shell
+              ? commandSummary?.slice(0, 2048)
+              : undefined
+        }
         aria-live={grouped || ownSummaryTitle ? 'polite' : undefined}
         aria-atomic={grouped || ownSummaryTitle ? 'true' : undefined}
       >
@@ -1457,9 +1504,10 @@ export function ToolActivity({
     <TraceCollapsible asChild open={Boolean(open && canExpand)} onOpenChange={onToggle}>
       <article
         className={`message tool-activity${imageOnly ? ' tool-image-activity' : ''}${grouped ? ' tool-activity-aggregate' : ''}${shell ? ' shell-activity' : ''}${agent ? ' child-agent-activity' : ''}${running || pendingReview ? ' is-running' : ''}`}
-        data-child-color={
-          startedChildIdentity ? childAgentAppearance(startedChildIdentity).color : undefined
+        data-agent-message-send={
+          (!grouped && message.toolName === 'send_agent_message') || undefined
         }
+        data-child-color={createdChildColor}
         data-restored-expanded={restoredExpanded?.has(activityId ?? message.id) || undefined}
         onFocusCapture={(event) =>
           setApprovalFocused(
@@ -1474,7 +1522,7 @@ export function ToolActivity({
         aria-label={
           agent
             ? `${agent.name} · ${childOperationLabel}`
-            : `${label}${!grouped && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
+            : `${label}${!grouped && !statusInTitle && accessibleStatus ? ` · ${accessibleStatus}` : ''}`
         }
       >
         {directTraceDetails && canExpand ? (
@@ -1489,6 +1537,7 @@ export function ToolActivity({
               variant="ghost"
               disabled={!childDetail}
               aria-label={`查看子 Agent 详情：${agent.name}`}
+              aria-description={childCreated || agent.workStatus ? childOperationLabel : undefined}
               onClick={childDetail?.onOpen}
             >
               {heading}

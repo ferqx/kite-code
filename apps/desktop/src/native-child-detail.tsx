@@ -1,6 +1,12 @@
 import type { ModelOutputSnapshot } from '@kite-ai/client';
-import { Conversation, ConversationActivityContext, ReadingStateCache } from '@kite-ai/ui/desktop';
+import {
+  Button,
+  Conversation,
+  ConversationActivityContext,
+  ReadingStateCache,
+} from '@kite-ai/ui/desktop';
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from 'react';
+import { nativeChildSteeringEnvelope } from './background-bridge';
 import type { NativeFileChangeDetail } from './file-changes-bridge';
 import type { NativeBridge } from './native-bridge';
 import { useNativeDiagnostics } from './native-diagnostics';
@@ -30,6 +36,9 @@ export interface NativeChildDetailProps {
   storeId: string;
   sessionId: string;
   executionId?: string;
+  reportFocus?: { requestId: number; runId?: string };
+  onReportFocused?: (requestId: number) => void;
+  onRetry?: () => void;
   executionUnconfirmed?: boolean;
   readActive: boolean;
   writeClipboardText?: (text: string) => Promise<void>;
@@ -50,6 +59,9 @@ export function NativeChildDetail({
   storeId,
   sessionId,
   executionId,
+  reportFocus,
+  onReportFocused,
+  onRetry,
   executionUnconfirmed = false,
   readActive,
   writeClipboardText,
@@ -70,10 +82,12 @@ export function NativeChildDetail({
   const facts =
     detail?.facts?.session.id === sessionId &&
     detail.facts.item.execution.childSessionId === sessionId &&
+    detail.facts.item.execution.originStoreId === storeId &&
     (executionId === undefined || detail.facts.item.execution.id === executionId)
       ? detail.facts
       : undefined;
-  const title = facts?.session.title ?? detail?.title;
+  // An exact dispatch tab already has its title from the originating row.
+  const title = executionId === undefined ? (facts?.session.title ?? detail?.title) : undefined;
   const readingActive = readActive && !!facts && !detail?.loading;
   const activity = useMemo(() => ({ readActive: readingActive, resume: 0 }), [readingActive]);
   useEffect(() => {
@@ -82,7 +96,45 @@ export function NativeChildDetail({
   const readingKey = JSON.stringify([generation, storeId, sessionId, executionId]);
   const savedMessages = facts?.messages;
   const savedOutputs = facts?.modelOutputs;
-  const messages = useMemo(() => savedMessages ?? [], [savedMessages]);
+  const parentSessionId = facts?.item.session.id;
+  const steeringFacts = facts?.presentation?.steering;
+  const steeringDispatches = useMemo(
+    () => new Map(steeringFacts?.map(({ messageId, dispatchId }) => [messageId, dispatchId])),
+    [steeringFacts],
+  );
+  const messages = useMemo(
+    () =>
+      savedMessages?.map((message) => {
+        const dispatchId = steeringDispatches.get(message.id);
+        if (!dispatchId || !parentSessionId) return message;
+        const body = nativeChildSteeringEnvelope(message.content, dispatchId, parentSessionId);
+        return { ...message, content: body?.text ?? '补充指令' };
+      }) ?? [],
+    [parentSessionId, savedMessages, steeringDispatches],
+  );
+  const run = facts?.item.childRun;
+  const exactDispatchRun =
+    executionId &&
+    run?.sessionId === sessionId &&
+    run.originStoreId === storeId &&
+    run.originCommandId === `child-start-${executionId}`
+      ? run
+      : undefined;
+  const assignment = exactDispatchRun
+    ? messages.find(
+        (message) =>
+          message.role === 'user' &&
+          message.status === 'complete' &&
+          !message.originMessage &&
+          message.runId === exactDispatchRun.id &&
+          message.sessionId === sessionId &&
+          message.sourceIds?.[0] === exactDispatchRun.originCommandId &&
+          ((message.sourceIds.length === 2 && message.sourceIds[1] === executionId) ||
+            (message.sourceIds.length === 1 &&
+              message.inputKind === 'input.follow_up' &&
+              message.originCommandId === exactDispatchRun.originCommandId)),
+      )
+    : undefined;
   const originals = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
     [messages],
@@ -191,6 +243,56 @@ export function NativeChildDetail({
       liveTools,
     ],
   );
+  const reportId = useMemo(() => {
+    const target = exactDispatchRun;
+    if (
+      !readActive ||
+      !reportFocus ||
+      !target ||
+      !facts ||
+      target.isActive ||
+      (reportFocus.runId !== undefined && reportFocus.runId !== target.id)
+    )
+      return undefined;
+    const exact = (id: string) => {
+      const message = originals.get(id);
+      return (
+        message?.sessionId === sessionId && message.runId === target.id && !message.originMessage
+      );
+    };
+    const report = models.find((message) => message.finalReply && exact(message.id));
+    if (report) return report.id;
+    // An unsuccessful report can have no final child reply. Its own assignment
+    // is still useful here, even when a later dispatch has produced a report.
+    if (facts.item.execution.status !== 'succeeded')
+      return (
+        assignment?.id ?? models.find((message) => message.role === 'user' && exact(message.id))?.id
+      );
+    return undefined;
+  }, [assignment, exactDispatchRun, facts, models, originals, readActive, reportFocus, sessionId]);
+  useEffect(() => {
+    if (
+      !readingActive ||
+      !reportFocus ||
+      reportId ||
+      !assignment ||
+      (reportFocus.runId !== undefined && reportFocus.runId !== exactDispatchRun?.id)
+    )
+      return;
+    // Opening a running child must not move the reader later when a report arrives.
+    onReportFocused?.(reportFocus.requestId);
+  }, [assignment, exactDispatchRun, onReportFocused, readingActive, reportFocus, reportId]);
+  const focusMessage = useMemo(
+    () =>
+      reportId && reportFocus
+        ? {
+            messageId: reportId,
+            reveal: () => true,
+            onFocused: () => onReportFocused?.(reportFocus.requestId),
+          }
+        : undefined,
+    [onReportFocused, reportFocus, reportId],
+  );
   const renderMessage = (
     model: Parameters<NonNullable<ComponentProps<typeof Conversation>['renderMessageContent']>>[0],
     open = true,
@@ -199,6 +301,7 @@ export function NativeChildDetail({
     if (!message) return null;
     if (message.deferredText && (model.shell || model.toolName === 'shell_execute')) return null;
     if (message.deferredText && !model.agentWait && bridge) {
+      const steeringDispatch = steeringDispatches.get(message.id);
       const handle = facts?.presentation?.textHandles?.find(
         (entry) => entry.messageId === message.id,
       )?.handle;
@@ -214,6 +317,12 @@ export function NativeChildDetail({
             available={activity.readActive}
             active={open}
             automatic={message.role !== 'tool' && message.role !== 'user'}
+            projectText={
+              steeringDispatch && parentSessionId
+                ? (text) =>
+                    nativeChildSteeringEnvelope(text, steeringDispatch, parentSessionId)?.text
+                : undefined
+            }
           />
         );
     }
@@ -309,15 +418,35 @@ export function NativeChildDetail({
         fact?.images?.length ? renderImages(model.id, fact.images) : null,
       hasDeferredText: (model) => !!originals.get(model.id)?.deferredText,
     });
+  const readError = detail?.error ? (
+    <div className="native-child-read-error" data-no-history={!facts || undefined}>
+      <p role="alert">
+        {facts ? '子 Agent 记录刷新失败。下方保留上次读取的内容。' : '无法读取子 Agent 记录。'}
+      </p>
+      {onRetry && detail.executionId && (
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!readActive || detail.loading}
+          onClick={onRetry}
+        >
+          重新读取
+        </Button>
+      )}
+      {diagnostics && <small>{detail.error}</small>}
+    </div>
+  ) : null;
+  if (readError && !facts)
+    return (
+      <section className="native-child-detail" aria-label="子 Agent 详情">
+        {readError}
+      </section>
+    );
   return (
     <section className="native-child-detail" aria-label="子 Agent 详情">
+      {readError}
       {diagnostics && facts?.presentation?.unavailable && (
         <p role="alert">无法核对子会话轮次或工具状态，已保留原消息；后台将自动重新核对。</p>
-      )}
-      {diagnostics && detail?.error && (
-        <p role="alert">
-          子日志读取失败：{detail.error}。{facts ? '保留上次完整内容。' : '尚未取得完整内容。'}
-        </p>
       )}
       {diagnostics && facts && (
         <p>
@@ -342,13 +471,12 @@ export function NativeChildDetail({
                 }
               : undefined
           }
-          // A failed first read is still unverified history, not an empty conversation.
-          // Retained facts remain readable while the environment retries in the background.
           loading={!facts}
           selected
           connected
           initialReading={readings.get(readingKey)}
           saveReading={(state) => readings.save(readingKey, state)}
+          focusMessage={focusMessage}
           renderMessageContent={renderMessage}
           renderTurnOutputs={renderTurnOutputs}
           renderMessageAttachments={(model) => renderImages(model.id)}

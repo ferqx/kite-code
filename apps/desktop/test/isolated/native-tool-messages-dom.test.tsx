@@ -30,9 +30,13 @@ Object.assign(globalThis, {
   navigator: bootstrap.window.navigator,
 });
 const { createRoot } = await import('react-dom/client');
-const { Conversation, DesktopDiagnosticsProvider, SessionPage, ToolActivity } = await import(
-  '@kite-ai/ui/desktop'
-);
+const {
+  ChildAgentIconSlotsContext,
+  Conversation,
+  DesktopDiagnosticsProvider,
+  SessionPage,
+  ToolActivity,
+} = await import('@kite-ai/ui/desktop');
 const {
   desktopToolMessage,
   desktopToolPresentation,
@@ -44,6 +48,7 @@ const {
   useNativeToolMessages,
 } = await import('../../src/native-tool-messages');
 const { desktopTranscript } = await import('../../src/native-transcript');
+const { projectNativeAgentGroups } = await import('../../src/native-agent-groups');
 const { renderNativeToolGroup } = await import('../../src/native-tool-renderer');
 Object.assign(globalThis, originalGlobals);
 bootstrap.window.close();
@@ -230,6 +235,563 @@ test('collaboration tool labels use exact new definitions and versions without i
       'accepted',
     ),
   ).toMatchObject({ status: 'completed', title: '创建子 Agent' });
+});
+
+test('the original Agent dispatch row explicitly displays unknown acceptance', async () => {
+  const f = fixture();
+  const fact: NativeToolMessageFact = {
+    messageId: 'spawn-message',
+    executionId: 'spawn-execution',
+    definitionId: 'task.spawn',
+    definitionVersion: '1',
+    status: 'failed',
+    resultRevision: '1',
+    agentDispatchAcceptanceUnknown: true,
+  };
+  const model = desktopToolMessage(fact, fact.messageId, '{"accepted":null}');
+  try {
+    await act(async () =>
+      f.root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          messages={[model]}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: [fact],
+              retainedFact: () => undefined,
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+            })
+          }
+        />,
+      ),
+    );
+    const row = f.host.querySelector('article.tool-activity');
+    expect(row?.querySelector('.tool-activity-title')?.textContent).toBe(
+      '创建子 Agent · 受理结果未知',
+    );
+    expect(row?.getAttribute('aria-label')).toBe('创建子 Agent · 受理结果未知');
+    expect(Boolean(row?.querySelector('[aria-label^="查看子 Agent 详情"]'))).toBe(false);
+    expect(f.host.textContent).not.toContain('系统暂时无法确认这次请求是否已受理。');
+    await act(async () =>
+      row?.querySelector<HTMLButtonElement>('button.tool-activity-summary')?.click(),
+    );
+    expect(f.host.textContent).toContain('系统暂时无法确认这次请求是否已受理。');
+    expect(f.host.textContent?.match(/结果未知/g)).toHaveLength(1);
+    expect(f.host.textContent).not.toContain('"accepted"');
+
+    await act(async () =>
+      f.root.render(
+        <ToolActivity
+          messages={[
+            {
+              id: 'ordinary-tool',
+              role: 'tool',
+              title: '本机核验',
+              text: '原执行结果',
+              status: 'unknown',
+              settled: true,
+            },
+          ]}
+          expanded
+          onToggle={() => {}}
+          renderChildren={() => null}
+        />,
+      ),
+    );
+    const ordinary = f.host.querySelector('article.tool-activity');
+    expect(ordinary?.getAttribute('aria-label')).toBe('本机核验 · 结果未知');
+    expect(ordinary?.querySelector('[role="status"]')?.textContent).toBe('结果未知');
+    expect(ordinary?.textContent).toContain('原执行结果');
+  } finally {
+    await f.close();
+  }
+});
+
+test('an unknown creation receipt keeps its group open and focused through settlement', async () => {
+  const f = fixture();
+  const unknown: NativeToolMessageFact = {
+    messageId: 'tablet-creation',
+    executionId: 'tablet-tool',
+    definitionId: 'task.spawn',
+    definitionVersion: '1',
+    status: 'failed',
+    resultRevision: '1',
+    agentDispatchAcceptanceUnknown: true,
+  };
+  const accepted: NativeToolMessageFact = {
+    ...unknown,
+    messageId: 'refund-creation',
+    executionId: 'refund-tool',
+    status: 'succeeded',
+    agentDispatchAcceptanceUnknown: undefined,
+    agentSpawnDispatchId: 'refund-dispatch',
+    agentSpawnName: '退款金额核对',
+  };
+  const stopped: NativeToolMessageFact = {
+    ...unknown,
+    messageId: 'new-store-creation',
+    executionId: 'new-store-tool',
+    status: 'cancelled',
+    agentDispatchAcceptanceUnknown: undefined,
+    agentSpawnCancelledBeforeStart: { name: '新门店兼容' },
+  };
+  const opened: string[] = [];
+  const openChild = () => {
+    opened.push(accepted.agentSpawnDispatchId!);
+  };
+  const draw = (settled: boolean, key = 'warm') => {
+    const facts = settled ? [unknown, stopped, accepted] : [stopped, accepted];
+    const rows = [unknown, stopped, accepted].map((fact) => {
+      const row = desktopToolMessage(fact, fact.messageId, '');
+      return {
+        ...(fact === unknown && !settled
+          ? { ...row, title: '创建子 Agent', status: 'running' as const, settled: false }
+          : row),
+        turnId: 'run',
+        presentationKey: fact.executionId,
+      };
+    });
+    const groups = projectNativeAgentGroups(rows, {
+      activityFor: () => undefined,
+      factFor: ({ id }) => facts.find(({ messageId }) => messageId === id),
+      messageFor: () => undefined,
+      liveWaitTargets: new Map(),
+      activeTurn: settled ? undefined : 'run',
+    });
+    return act(async () =>
+      f.root.render(
+        <Conversation
+          key={key}
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={groups.messages}
+          turnActivity={{ turnId: 'run', status: key === 'cold' ? 'completed' : 'running' }}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: facts,
+              retainedFact: () => undefined,
+              liveTools: [],
+              agentGroups: groups.creationGroups,
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+              agentProps: (model) =>
+                model.id === accepted.messageId
+                  ? { childDetail: { label: '退款金额核对', onOpen: openChild } }
+                  : {},
+            })
+          }
+        />,
+      ),
+    );
+  };
+  const header = () =>
+    f.host.querySelector<HTMLButtonElement>('.child-agent-creation-group > button')!;
+  const unknownRow = () =>
+    f.host.querySelector('article[aria-label="创建子 Agent · 受理结果未知"]');
+  const stoppedRow = () =>
+    f.host.querySelector('article[aria-label="创建「新门店兼容」· 启动前已停止"]');
+  try {
+    await draw(false);
+    const trigger = header();
+    trigger.focus();
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    await draw(true);
+    expect(header() === trigger).toBe(true);
+    expect(f.host.ownerDocument.activeElement === trigger).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(unknownRow()?.closest('.child-agent-creation-group') === trigger.parentElement).toBe(
+      true,
+    );
+    expect(stoppedRow()?.closest('.child-agent-creation-group') === trigger.parentElement).toBe(
+      true,
+    );
+    expect(stoppedRow()?.querySelector('button') === null).toBe(true);
+    expect(unknownRow()?.querySelector('.child-agent-creation-link') === null).toBe(true);
+    const receipt = unknownRow()!.querySelector<HTMLButtonElement>('button')!;
+    await act(async () => receipt.click());
+    expect(unknownRow()?.textContent).toContain('系统暂时无法确认这次请求是否已受理。');
+    const child = trigger.parentElement!.querySelector<HTMLButtonElement>(
+      '.child-agent-creation-link',
+    )!;
+    await act(async () => child.click());
+    expect(opened).toEqual(['refund-dispatch']);
+
+    await draw(true, 'cold');
+    const process = f.host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
+    await act(async () => process.click());
+    expect(header().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => header().click());
+    expect(unknownRow()?.closest('.child-agent-creation-group') === header().parentElement).toBe(
+      true,
+    );
+    expect(stoppedRow()?.closest('.child-agent-creation-group') === header().parentElement).toBe(
+      true,
+    );
+    expect(f.host.querySelectorAll('.child-agent-creation-link')).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an unstarted creation expands in its original row and keeps its successful sibling openable', async () => {
+  const f = fixture();
+  const rejected: NativeToolMessageFact = {
+    messageId: 'rollback',
+    executionId: 'rollback-tool',
+    definitionId: 'task.spawn',
+    definitionVersion: '1',
+    status: 'failed',
+    resultRevision: '1',
+    agentSpawnInputRejected: { reason: 'nested_message', name: '回滚方案' },
+  };
+  const started: NativeToolMessageFact = {
+    ...rejected,
+    messageId: 'accounting',
+    executionId: 'accounting-tool',
+    status: 'succeeded',
+    agentSpawnInputRejected: undefined,
+    agentSpawnDispatchId: 'accounting-dispatch',
+  };
+  const facts = [rejected, started];
+  const reason = '任务指令放在了额外的参数层里。创建请求需要在顶层提供任务指令。';
+  const opened: string[] = [];
+  try {
+    await act(async () =>
+      f.root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          messages={[
+            desktopToolMessage(rejected, rejected.messageId, 'invalid_tool_arguments'),
+            desktopToolMessage(started, started.messageId, '{"accepted":true}'),
+          ]}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: facts,
+              retainedFact: () => undefined,
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+              agentProps: ({ id }) => ({
+                childAgent: { name: '金额对账', workStatus: 'running' },
+                childDetail: { label: '金额对账', onOpen: () => opened.push(id) },
+              }),
+            })
+          }
+        />,
+      ),
+    );
+    const label = '创建「回滚方案」· 未启动';
+    const failed = f.host.querySelector<HTMLElement>(`article[aria-label="${label}"]`)!;
+    const disclosure = failed.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+    const sibling = f.host.querySelector<HTMLButtonElement>(
+      '[data-dispatch-id="accounting-dispatch"] .child-agent-creation-link',
+    )!;
+    expect(disclosure.textContent).toBe(label);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(failed.textContent).not.toContain(reason);
+    expect(failed.querySelectorAll('button')).toHaveLength(1);
+    expect(failed.querySelector('.tool-child-detail, .tool-agent-name')).toBeNull();
+    expect(sibling.getAttribute('aria-description')).toBe('工作中');
+    await act(async () => disclosure.click());
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(failed.textContent).toContain(reason);
+    expect(failed.textContent).not.toContain('invalid_tool_arguments');
+    expect(failed.textContent).not.toContain('受理结果未知');
+    expect(opened).toEqual([]);
+    expect(f.host.querySelector('.child-agent-creation-link')).toBe(sibling);
+    await act(async () => sibling.click());
+    expect(opened).toEqual(['accounting']);
+    await act(async () => disclosure.click());
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(failed.textContent).not.toContain(reason);
+  } finally {
+    await f.close();
+  }
+});
+
+test('creation and continuation open exact work, while steering discloses the original instruction', async () => {
+  const f = fixture();
+  const opened: string[] = [];
+  const name = '退款链路';
+  const facts: NativeToolMessageFact[] = [
+    {
+      messageId: 'spawn',
+      executionId: 'spawn-tool',
+      definitionId: 'task.spawn',
+      definitionVersion: '1',
+      status: 'succeeded',
+      resultRevision: '1',
+      agentSpawnDispatchId: 'original-carrier',
+    },
+    ...(['new_turn', 'steer'] as const).map((mode) => ({
+      messageId: mode,
+      executionId: `${mode}-tool`,
+      definitionId: 'task.follow_up',
+      definitionVersion: '1',
+      status: 'succeeded' as const,
+      resultRevision: '1',
+      agentMessageBody: { text: '复核门店记录。', truncated: false },
+      agentControl: {
+        kind: 'follow_up' as const,
+        name,
+        mode,
+        state: mode === 'steer' ? ('waiting' as const) : ('running' as const),
+        childSessionId: 'same-child',
+        dispatchId: mode === 'steer' ? 'original-carrier' : 'continued-carrier',
+      },
+    })),
+  ];
+  const models = facts.map((fact) => desktopToolMessage(fact, fact.messageId, '{"accepted":true}'));
+  const render = (messages: typeof models, running = true) =>
+    act(async () =>
+      f.root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          messages={messages}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: facts,
+              retainedFact: () => undefined,
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+              agentProps: (_model, fact) => {
+                const dispatchId =
+                  fact?.agentSpawnDispatchId ??
+                  (fact?.agentControl?.kind === 'follow_up' ? fact.agentControl.dispatchId : '');
+                return {
+                  childAgent: { name, workStatus: running ? 'running' : 'succeeded' },
+                  childDetail: { label: name, onOpen: () => opened.push(dispatchId) },
+                };
+              },
+            })
+          }
+        />,
+      ),
+    );
+  try {
+    await render(models.slice(0, 2));
+    const rows = Array.from(f.host.querySelectorAll('article.child-agent-activity'));
+    expect(rows.map((row) => row.getAttribute('data-dispatch-id'))).toEqual([
+      'original-carrier',
+      'continued-carrier',
+    ]);
+    for (const row of rows) {
+      const target = row.querySelector<HTMLButtonElement>('button.child-agent-creation-link')!;
+      expect(target.getAttribute('aria-label')).toBe('查看子 Agent 详情：退款链路');
+      expect(target.getAttribute('aria-description')).toBe('工作中');
+      expect(target.hasAttribute('aria-expanded')).toBe(false);
+      expect(row.querySelectorAll('button')).toHaveLength(1);
+      await act(async () => target.click());
+    }
+    expect(opened).toEqual(['original-carrier', 'continued-carrier']);
+    expect(f.host.querySelector('.tool-child-detail')).toBeNull();
+    expect(f.host.textContent).not.toContain('已排队');
+    await render(models.slice(0, 2), false);
+    expect(f.host.querySelectorAll('article.child-agent-activity')[1]).toBe(rows[1]!);
+    expect(rows[1]?.querySelector('button')?.getAttribute('aria-description')).toBe('已完成');
+
+    await render([models[2]!]);
+    const standalone = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+    expect(standalone?.textContent).toBe('给『退款链路』补充工作');
+    expect(standalone.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.textContent).not.toContain('复核门店记录');
+    await act(async () => standalone.click());
+    expect(standalone.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.querySelector('[aria-label="原引导指令"]')?.textContent).toBe('复核门店记录。');
+    expect(f.host.textContent).not.toContain('accepted');
+    expect(f.host.querySelector('.tool-child-detail')).toBeNull();
+    expect(opened).toEqual(['original-carrier', 'continued-carrier']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Agent directory and actionable stop details remain readable, while verified stop outcomes are static', async () => {
+  const f = fixture();
+  const list: NativeToolMessageFact = {
+    messageId: 'agent-directory',
+    executionId: 'directory-execution',
+    definitionId: 'task.list',
+    definitionVersion: '1',
+    status: 'succeeded',
+    resultRevision: '1',
+  };
+  const interrupt: NativeToolMessageFact = {
+    messageId: 'stop-agent',
+    executionId: 'stop-execution',
+    definitionId: 'task.interrupt',
+    definitionVersion: '1',
+    status: 'succeeded',
+    resultRevision: '1',
+    agentControl: {
+      kind: 'interrupt',
+      name: '兼容性',
+      target: 'a3',
+      state: 'running',
+      outcome: 'cancel_requested',
+      childSessionId: 'compatibility',
+      dispatchId: 'compatibility-work',
+    },
+  };
+  const idle: NativeToolMessageFact = {
+    ...interrupt,
+    messageId: 'stop-idle',
+    executionId: 'stop-idle-execution',
+    agentControl: {
+      kind: 'interrupt',
+      name: '金额对账',
+      state: 'idle',
+      outcome: 'idle',
+      childSessionId: 'finance',
+      dispatchId: 'finance-work',
+    },
+  };
+  const empty: NativeToolMessageFact = {
+    ...list,
+    messageId: 'list-empty',
+    executionId: 'list-empty-execution',
+  };
+  const rejectedStop: NativeToolMessageFact = {
+    ...interrupt,
+    messageId: 'stop-rejected',
+    executionId: 'stop-rejected-execution',
+    status: 'failed',
+    agentControl: undefined,
+  };
+  const directoryText = '金额对账 [a2] — idle · failed\n兼容性 [a3] — running';
+  const errorText = '无法停止指定的子 Agent。';
+  const facts = [list, interrupt, idle, rejectedStop, empty];
+  const models = [
+    directoryText,
+    '{"agent_id":"private-id"}',
+    '{"idle":true}',
+    errorText,
+    'No child Agents.',
+  ].map((content, index) => desktopToolMessage(facts[index]!, facts[index]!.messageId, content));
+  let stopObservation:
+    | { dispatchId: string; status: 'cancelled' | 'succeeded' | 'failed' | 'outcome_unknown' }
+    | undefined;
+  const render = (messages: typeof models) =>
+    act(async () =>
+      f.root.render(
+        <Conversation
+          selected
+          connected
+          loading={false}
+          messages={messages}
+          saveReading={() => {}}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: facts,
+              retainedFact: () => undefined,
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              hasDeferredText: (model) => [interrupt.messageId, idle.messageId].includes(model.id),
+              renderOriginal: () => <span>DEFERRED_CONTROL_RECEIPT</span>,
+              agentProps: (model) =>
+                model.id === interrupt.messageId && stopObservation
+                  ? {
+                      childDispatchId: stopObservation.dispatchId,
+                      childAgent: { name: '兼容性', workStatus: stopObservation.status },
+                    }
+                  : {},
+            })
+          }
+        />,
+      ),
+    );
+  const summary = (title: string) =>
+    [...f.host.querySelectorAll<HTMLElement>('.tool-activity-summary')].find(
+      (element) => element.textContent === title,
+    )!;
+  try {
+    const batch = models.slice(0, 4);
+    await render(batch);
+    const group = f.host.querySelector<HTMLButtonElement>(
+      'article.tool-activity-aggregate > button.tool-activity-summary',
+    )!;
+    expect(group.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => group.click());
+    for (const [title, detail] of [
+      ['列出子 Agent', directoryText],
+      ['停止『兼容性』 · 已请求', '尚未确认原任务是否停止。'],
+      ['停止子 Agent', errorText],
+    ] as const) {
+      const control = summary(title);
+      expect(control?.tagName).toBe('BUTTON');
+      expect(control.closest('article')?.textContent).not.toContain(detail);
+      await act(async () => control.click());
+      expect(control.closest('article')?.textContent).toContain(detail);
+    }
+    const idleSummary = summary('『金额对账』当前空闲');
+    expect(idleSummary?.tagName).toBe('DIV');
+    expect(idleSummary.closest('article')?.textContent).toBe('『金额对账』当前空闲');
+    const stopRow = summary('停止『兼容性』 · 已请求').closest('article');
+    stopObservation = { dispatchId: 'later-work-on-same-agent', status: 'cancelled' };
+    await render(batch);
+    expect(summary('停止『兼容性』 · 已请求').closest('article')).toBe(stopRow);
+    for (const [status, title, detail] of [
+      ['cancelled', '已停止', undefined],
+      ['succeeded', '原任务已完成', undefined],
+      ['failed', '原任务失败', '原任务结束前未确认停止。'],
+      ['outcome_unknown', '结果未知', '目前无法确认该子任务是否停止。'],
+    ] as const) {
+      stopObservation = { dispatchId: 'compatibility-work', status };
+      await render(batch);
+      const label = `停止『兼容性』 · ${title}`;
+      const current = summary(label);
+      expect(current?.closest('article')).toBe(stopRow);
+      if (detail) {
+        expect(current.getAttribute('aria-expanded')).toBe('true');
+        expect(stopRow?.textContent).toContain(detail);
+      } else {
+        expect(current.tagName).toBe('DIV');
+        expect(current.hasAttribute('aria-expanded')).toBe(false);
+        expect(stopRow?.textContent).toBe(label);
+      }
+    }
+    expect(f.host.textContent).not.toContain('private-id');
+    expect(f.host.textContent).not.toContain('DEFERRED_CONTROL_RECEIPT');
+    expect(f.host.querySelector('.tool-child-detail')).toBeNull();
+    stopObservation = { dispatchId: 'compatibility-work', status: 'cancelled' };
+    await render([models[1]!]);
+    expect(summary('停止『兼容性』 · 已停止')?.tagName).toBe('DIV');
+    expect(f.host.textContent).toBe('停止『兼容性』 · 已停止');
+    await render([models[4]!]);
+    const emptyDirectory = f.host.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
+    expect(emptyDirectory.textContent).toBe('列出子 Agent');
+    expect(f.host.textContent).not.toContain('No child Agents.');
+    await act(async () => emptyDirectory.click());
+    expect(f.host.textContent).toContain('No child Agents.');
+  } finally {
+    await f.close();
+  }
 });
 
 test('a live long command survives queued approvals, View refresh and receipt-first takeover without borrowing execution state', async () => {
@@ -2023,6 +2585,43 @@ const statusSelection = (executions: Execution[]): NativeSelection => ({
   executions,
 });
 
+test('the default wait has no visible Tool row before Store scope and keeps the mounted row at settlement', async () => {
+  const f = fixture();
+  const presentation = new NativeToolPresentation();
+  const execution: Execution = {
+    ...statusExecution('task.events', 'planned'),
+    toolInput: {},
+    authorization: { dispatched: false },
+  };
+  async function show(observed: Execution) {
+    const live = liveToolMessages(statusSelection([observed]), []);
+    const rows = presentation.project('s', [], [], live);
+    await act(async () =>
+      f.root.render(
+        rows.map((row) => <NativeToolMessage key={row.presentationKey ?? row.id} message={row} />),
+      ),
+    );
+  }
+  try {
+    await show(execution);
+    expect(f.host.querySelector('.tool-activity')).toBeNull();
+    const dispatched: Execution = {
+      ...execution,
+      status: 'dispatching',
+      authorization: { dispatched: true },
+    };
+    await show(dispatched);
+    expect(f.host.textContent).not.toContain('等待 Agent 事件');
+    await show({ ...dispatched, result: { agentWaitDispatchIds: ['child-a', 'child-b'] } });
+    const row = f.host.querySelector('.tool-activity');
+    expect(row?.textContent).toContain('等待 Agent 事件');
+    await show({ ...dispatched, status: 'succeeded', toolInput: undefined, result: null });
+    expect(f.host.querySelector('.tool-activity')).toBe(row);
+  } finally {
+    await f.close();
+  }
+});
+
 test('retired discovery IDs use generic live and saved rows without hiding original results', async () => {
   const f = fixture();
   try {
@@ -2503,6 +3102,289 @@ test('MCP live metadata, original receipt and cold history keep one named row wi
   }
 });
 
+test('a single Agent send in a completed turn has its own disclosure for the original body', async () => {
+  const f = fixture();
+  const preview = '请核对重开后的阅读位置。';
+  const full = `${preview}\n这是正文余下未展开的部分。`;
+  const fact: NativeToolMessageFact = {
+    messageId: 'send-message',
+    executionId: 'send-execution',
+    definitionId: 'task.message',
+    definitionVersion: '1',
+    status: 'succeeded',
+    resultRevision: '1',
+    target: 'a94',
+    agentMessageAccepted: true,
+    agentMessageRecipient: '「会话界面 #94」Agent',
+    agentMessageBody: { text: preview, truncated: true },
+  };
+  const model = {
+    ...desktopToolMessage(fact, fact.messageId, '{"accepted":true,"delivery":"queued"}'),
+    turnId: 'send-turn',
+  };
+  let reads = 0;
+  try {
+    await act(async () =>
+      f.root.render(
+        <Conversation
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={[model]}
+          saveReading={() => {}}
+          turnActivity={{ turnId: model.turnId, status: 'completed' }}
+          initialReading={{ top: 0, follow: false, expanded: { 'turn:send-turn:complete': true } }}
+          renderToolActivity={(group, controls) =>
+            renderNativeToolGroup(group, controls, {
+              tools: [fact],
+              retainedFact: () => undefined,
+              liveTools: [],
+              executionUnconfirmed: false,
+              observationUnavailable: false,
+              diagnostics: false,
+              renderOriginal: () => null,
+              readAgentMessageBody: async (selected) => {
+                expect(selected.executionId).toBe(fact.executionId);
+                reads++;
+                return full;
+              },
+            })
+          }
+        />,
+      ),
+    );
+    const row = f.host.querySelector<HTMLButtonElement>(
+      '[data-agent-message-send] button.tool-activity-summary',
+    );
+    if (!row) throw Error('The send row needs its own disclosure in the completed turn.');
+    expect(row.textContent).toBe('发给「会话界面 #94」Agent · 已发送');
+    expect(row.closest('article')?.getAttribute('aria-label')).toBe(row.textContent);
+    expect(row.querySelector('[title]')?.getAttribute('title')).toBe(row.textContent);
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.textContent).not.toContain(preview);
+    await act(async () => row.click());
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(f.host.textContent).toContain(preview);
+    expect(f.host.textContent?.match(/会话界面 #94/g)).toHaveLength(1);
+    expect(f.host.textContent?.match(/已发送/g)).toHaveLength(1);
+    expect(f.host.querySelector('[aria-label="原消息"]')?.textContent).toBe(preview);
+    expect(f.host.textContent).not.toContain('accepted');
+    expect(reads).toBe(0);
+    const readFull = [...f.host.querySelectorAll('button')].find(
+      (button) => button.textContent === '查看完整消息',
+    )!;
+    await act(async () => readFull.click());
+    expect(reads).toBe(1);
+    expect(f.host.textContent).toContain(full);
+    await act(async () => row.click());
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.textContent).not.toContain(preview);
+    expect(f.host.textContent).not.toContain(full);
+  } finally {
+    await f.close();
+  }
+});
+
+test('adjacent Agent controls and a new child share the creation disclosure in original order', async () => {
+  const f = fixture();
+  const turnId = 'adjustment';
+  const mk = (messageId: string, definitionId: string): NativeToolMessageFact => ({
+    messageId,
+    executionId: `exec-${messageId}`,
+    definitionId,
+    definitionVersion: '1',
+    status: 'succeeded',
+    resultRevision: '1',
+  });
+  const stop = {
+    ...mk('stop', 'task.interrupt'),
+    agentControl: {
+      kind: 'interrupt',
+      name: '旧平板状态',
+      state: 'running',
+      outcome: 'cancel_requested',
+      childSessionId: 'tablet',
+      dispatchId: 'tablet-work',
+    },
+  } satisfies NativeToolMessageFact;
+  const guide = {
+    ...mk('guide', 'task.follow_up'),
+    agentControl: {
+      kind: 'follow_up',
+      name: '部分退款',
+      mode: 'steer',
+      state: 'running',
+      childSessionId: 'refunds',
+      dispatchId: 'refund-work',
+    },
+    agentAssignment: '查一下深圳新增的流水。',
+  } satisfies NativeToolMessageFact;
+  const create = { ...mk('create', 'task.spawn'), agentSpawnState: 'running' } as const;
+  const stopAgain = { ...stop, ...mk('stop-again', 'task.interrupt') };
+  const read = mk('read', 'files.read');
+  const display = (fact: NativeToolMessageFact, run = turnId) => ({
+    ...desktopToolMessage(fact, fact.messageId, ''),
+    turnId: run,
+    presentationKey: fact.executionId,
+  });
+  const facts = [stop, guide, create, stopAgain, read];
+  const slots = new Map([
+    ['refunds', 0],
+    ['tablet', 1],
+    ['rollback', 2],
+  ]);
+  let childOpens = 0;
+  const stopLabel = '停止『旧平板状态』 · 已停止';
+  const guideLabel = '给『部分退款』补充工作';
+  const render = (rows: ReturnType<typeof display>[], key = 'warm') => {
+    const groups = projectNativeAgentGroups(rows, {
+      activityFor: () => undefined,
+      factFor: (row) => facts.find(({ messageId }) => messageId === row.id),
+      messageFor: () => undefined,
+      liveWaitTargets: new Map(),
+    });
+    return act(async () =>
+      f.root.render(
+        <ChildAgentIconSlotsContext.Provider value={slots}>
+          <Conversation
+            key={key}
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={groups.messages}
+            saveReading={() => {}}
+            turnActivity={{ turnId, status: 'completed' }}
+            initialReading={{
+              top: 0,
+              follow: false,
+              expanded: { 'turn:adjustment:complete': true },
+            }}
+            renderToolActivity={(group, controls) =>
+              renderNativeToolGroup(group, controls, {
+                tools: facts,
+                retainedFact: () => undefined,
+                liveTools: [],
+                agentGroups: groups.creationGroups,
+                agentOperations: groups.operationGroups,
+                executionUnconfirmed: false,
+                observationUnavailable: false,
+                diagnostics: false,
+                renderOriginal: () => null,
+                agentProps: (model) => {
+                  if (model.id === stop.messageId || model.id === stopAgain.messageId)
+                    return {
+                      childDispatchId: 'tablet-work',
+                      childAgent: {
+                        identity: 'tablet',
+                        name: '旧平板状态',
+                        workStatus: 'cancelled',
+                      },
+                    };
+                  if (model.id === guide.messageId)
+                    return {
+                      childDispatchId: 'refund-work',
+                      childAgent: { identity: 'refunds', name: '部分退款', workStatus: 'running' },
+                    };
+                  if (model.id === create.messageId)
+                    return {
+                      childDispatchId: 'rollback-work',
+                      childAgent: { identity: 'rollback', name: '回滚账务', workStatus: 'running' },
+                      childDetail: {
+                        label: '回滚账务',
+                        onOpen: () => {
+                          childOpens++;
+                        },
+                      },
+                    };
+                  return {};
+                },
+              })
+            }
+          />
+        </ChildAgentIconSlotsContext.Provider>,
+      ),
+    );
+  };
+  const group = () => f.host.querySelector('.child-agent-creation-group');
+  const trigger = () => group()?.querySelector<HTMLButtonElement>(':scope > button');
+  const icons = (element: Element) =>
+    [...element.querySelectorAll<HTMLElement>('[data-child-icon]')].map(({ dataset }) => [
+      dataset.childIcon,
+      dataset.childColor,
+    ]);
+  const guideButton = () =>
+    [...f.host.querySelectorAll<HTMLButtonElement>('button.tool-activity-summary')].find(
+      (row) => row.textContent === guideLabel,
+    );
+  try {
+    await render([display(stop)]);
+    expect(group()).toBeNull();
+    expect(f.host.textContent).toContain(stopLabel);
+    await render([display(stop), display(guide)]);
+    const header = trigger()!;
+    expect(header.textContent).toBe('子 Agent 操作 · 2 项');
+    expect(icons(header)).toEqual([
+      ['1', '1'],
+      ['0', '0'],
+    ]);
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(f.host.textContent).not.toContain(stopLabel);
+    await act(async () => header.click());
+    const guidance = guideButton()!;
+    await act(async () => guidance.click());
+    guidance.focus();
+    expect(f.host.textContent).toContain(guide.agentAssignment);
+
+    await render([display(stop), display(guide), display(create)]);
+    expect(trigger()).toBe(header);
+    expect(header.textContent).toBe('子 Agent 操作 · 3 项');
+    expect(icons(header)).toEqual([
+      ['1', '1'],
+      ['0', '0'],
+      ['2', '2'],
+    ]);
+    expect(guideButton()).toBe(guidance);
+    expect(f.host.ownerDocument.activeElement).toBe(guidance);
+    const actions = [...group()!.querySelectorAll('.tool-activity-summary')];
+    expect(actions.map((row) => row.textContent)).toEqual([
+      stopLabel,
+      guideLabel,
+      '回滚账务·工作中',
+    ]);
+    expect(actions.flatMap(icons)).toEqual(icons(header));
+    const child = group()!.querySelector<HTMLButtonElement>(
+      '[aria-label="查看子 Agent 详情：回滚账务"]',
+    )!;
+    await act(async () => child.click());
+    expect(childOpens).toBe(1);
+    await act(async () => header.click());
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => header.click());
+    expect(guideButton()?.getAttribute('aria-expanded')).toBe('true');
+
+    await render([display(stop), display(guide), display(create), display(stopAgain)]);
+    expect(header.textContent).toBe('子 Agent 操作 · 4 项');
+    expect(icons(header)).toEqual([
+      ['1', '1'],
+      ['0', '0'],
+      ['2', '2'],
+    ]);
+    expect([...group()!.querySelectorAll('.tool-activity-summary')].flatMap(icons)).toEqual([
+      ['1', '1'],
+      ['0', '0'],
+      ['2', '2'],
+      ['1', '1'],
+    ]);
+
+    await render([display(stop), display(read), display(guide), display(create, 'later')], 'cold');
+    expect(group()).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
 test('mixed Trace keeps first-seen search, Skill, MCP category order and both search details independently addressable', async () => {
   const f = fixture();
   const mk = (messageId: string, definitionId: string, target?: string): NativeToolMessageFact => ({
@@ -2639,8 +3521,6 @@ test('single Native tools keep their own card, verified target and original resu
           const label = f.host.querySelector(
             '.conversation-trace article.tool-activity .tool-label',
           );
-          const omitted =
-            status === 'failed' || (status === 'succeeded' && definitionId === 'task.events');
           const expected =
             status === 'succeeded' && definitionId === 'files.edit'
               ? '编辑了文件'
@@ -2648,10 +3528,9 @@ test('single Native tools keep their own card, verified target and original resu
                 ? '读取了文件'
                 : originalTitle;
           expect(label?.textContent).toBe(expected);
-          expect(f.host.querySelector('.conversation-trace > button')?.textContent).toBe(
-            omitted ? '工具执行' : undefined,
-          );
-          expect(!!f.host.querySelector('.conversation-trace-steps')).toBe(omitted);
+          expect(f.host.querySelector('.conversation-trace > button')).toBeNull();
+          expect(f.host.querySelector('.conversation-trace-steps')).toBeNull();
+          expect(label?.closest('[data-direct-trace-tool]')).not.toBeNull();
           if (definitionId === 'files.read' && verified && status === 'succeeded')
             expect(f.host.querySelector('article.tool-activity button[aria-expanded]')).toBeNull();
           if (fact.target) expect(f.host.textContent).toContain(fact.target);
@@ -3346,12 +4225,23 @@ test.each([
         />,
       ),
     );
-    const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
-    expect(trace.getAttribute('aria-expanded')).toBe('false');
-    expect(trace.textContent).toBe(`${traceLabel} · ${unknownCall}`);
-    await act(async () => trace.click());
-    expect(trace.getAttribute('aria-expanded')).toBe('true');
-    expect(f.host.querySelector('.conversation-trace-steps')?.textContent).toContain(rowLabel);
+    const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger');
+    if (turnStatus === 'waiting') {
+      expect(trace?.getAttribute('aria-expanded')).toBe('false');
+      expect(trace?.textContent).toBe(`${traceLabel} · ${unknownCall}`);
+      await act(async () => trace?.click());
+      expect(trace?.getAttribute('aria-expanded')).toBe('true');
+      expect(f.host.querySelector('.conversation-trace-steps')?.textContent).toContain(rowLabel);
+    } else {
+      expect(trace).toBeNull();
+      const row = f.host.querySelector<HTMLButtonElement>(
+        '[data-direct-trace-tool] button.tool-activity-summary',
+      );
+      expect(row?.textContent).toContain(rowLabel);
+      expect(row?.getAttribute('aria-expanded')).toBe('false');
+      await act(async () => row?.click());
+      expect(row?.getAttribute('aria-expanded')).toBe('true');
+    }
     expect(f.host.textContent).not.toContain('工具未执行');
     expect(singleRow).toContain(rowLabel);
     expect(singleRow).not.toContain('工具未执行');

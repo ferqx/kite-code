@@ -41,7 +41,7 @@ for (const mode of modes)
           type: 'tool_call',
           id: 'spawn-once',
           name: 'spawn_agent',
-          arguments: '{"prompt":"Inspect once without modifications."}',
+          arguments: '{"task_name":"Inspect once","message":"Inspect once without modifications."}',
         },
         { ...finish, reason: 'tool_calls' },
       ],

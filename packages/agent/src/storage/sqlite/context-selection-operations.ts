@@ -96,8 +96,12 @@ function source(db: SqliteOperations, row: Row): ResultContextSource {
     execution.origin_store_id !== row.origin_store_id
   )
     throw new AgentError('context_source_unverifiable');
-  if (parse<{ statusOnly?: boolean }>(row.request_json).statusOnly)
-    throw new AgentError('context_source_unverifiable');
+  const request = parse<{
+    statusOnly?: boolean;
+    agentCompletion?: ResultContextSource['agentCompletion'];
+    agentSummaryScope?: ResultContextSource['agentSummaryScope'];
+  }>(row.request_json);
+  if (request.statusOnly) throw new AgentError('context_source_unverifiable');
   return {
     id: String(row.id),
     seq: String(row.seq),
@@ -108,6 +112,8 @@ function source(db: SqliteOperations, row: Row): ResultContextSource {
     originStoreId: String(row.origin_store_id),
     inclusion: row.inclusion as ResultContextSource['inclusion'],
     result: parse(execution.result_json),
+    ...(request.agentCompletion ? { agentCompletion: request.agentCompletion } : {}),
+    ...(request.agentSummaryScope ? { agentSummaryScope: request.agentSummaryScope } : {}),
   };
 }
 function explicitInSelection(
@@ -997,6 +1003,9 @@ export function callContextSelection(
     )
       throw new AgentError('result_revision_conflict');
     const reportConsumption = method === 'consumeJobResult' && execution.after_turn_json !== null;
+    let agentCompletion: ResultContextSource['agentCompletion'];
+    let agentSummaryScope: ResultContextSource['agentSummaryScope'];
+    let cancelledChildReport = false;
     if (reportConsumption) {
       const reportRun =
         input.targetRunId &&
@@ -1026,6 +1035,37 @@ export function callContextSelection(
             String(reportRun.root_work_seq) !== String(execution.root_work_seq)))
       )
         throw new AgentError('result_not_pending');
+      const receipt = parse<{
+        mode?: string;
+        reportCancellation?: boolean;
+        agentCompletion?: ResultContextSource['agentCompletion'];
+        agentSummaryScope?: ResultContextSource['agentSummaryScope'];
+      }>(report.receipt_json);
+      cancelledChildReport = receipt.reportCancellation === true && execution.state === 'cancelled';
+      if (receipt.agentSummaryScope) {
+        if (
+          receipt.agentSummaryScope.dispatchRunId !==
+            parse<Record<string, Json>>(report.request_json).parentRunId ||
+          receipt.agentSummaryScope.dispatchRunId !==
+            parse<Record<string, Json>>(execution.after_turn_json).parentRunId
+        )
+          throw new AgentError('context_source_unverifiable');
+        agentSummaryScope = receipt.agentSummaryScope;
+      }
+      if (receipt.agentCompletion) {
+        const { dispatchRunId, remaining } = receipt.agentCompletion;
+        if (
+          receipt.mode !== 'idle_new_turn' ||
+          reportRun.origin_command_id !== report.id ||
+          typeof dispatchRunId !== 'string' ||
+          dispatchRunId !== parse<Record<string, Json>>(execution.after_turn_json).parentRunId ||
+          dispatchRunId !== parse<Record<string, Json>>(report.request_json).parentRunId ||
+          !Number.isSafeInteger(remaining) ||
+          remaining < 0
+        )
+          throw new AgentError('context_source_unverifiable');
+        agentCompletion = receipt.agentCompletion;
+      }
     }
     const active = db.row('SELECT * FROM run WHERE session_id=? AND is_active=1', input.sessionId);
     if (method === 'includeResult') {
@@ -1056,7 +1096,7 @@ export function callContextSelection(
       if (execution.kind !== 'job' || execution.delivery !== 'pending')
         throw new AgentError('result_not_pending');
       if (
-        execution.cancel_requested ||
+        (execution.cancel_requested && !cancelledChildReport) ||
         BigInt(execution.root_work_seq!) <= BigInt(current.stop_boundary!)
       )
         throw new AgentError('result_delivery_cancelled');
@@ -1085,6 +1125,8 @@ export function callContextSelection(
           pendingInput: method === 'includeResult' && Boolean(active),
           statusOnly: false,
           diagnostic: false,
+          ...(agentCompletion ? { agentCompletion } : {}),
+          ...(agentSummaryScope ? { agentSummaryScope } : {}),
         }),
         seq,
         input.executionId,

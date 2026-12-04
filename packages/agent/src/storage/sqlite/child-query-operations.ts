@@ -4,7 +4,7 @@ import type {
   ReadAgentTargetsInput,
 } from '../agent-collaboration';
 import type { Store } from '../port';
-import { AgentError, type AgentSummary, type AgentSummaryPage } from '../types';
+import { AgentError, type AgentSummary, type AgentSummaryPage, type OperationRef } from '../types';
 import type { SqliteOperations } from './operations';
 
 const decimal = (value: string) => {
@@ -21,6 +21,214 @@ const directAgentSource = `FROM command c JOIN execution e ON e.origin_command_i
   WHERE c.kind='operation.agent' AND c.session_id=? AND c.subject_id=?
   AND e.origin_store_id=c.origin_store_id AND s.parent_id=c.session_id`;
 const stableAgentSource = `${directAgentSource} AND c.origin_store_id=? AND c.extension_id=?`;
+
+/** The Stop write rejects the exact startup in the same transaction as its durable marks. */
+export function confirmCancelledAgentStart(
+  db: SqliteOperations,
+  input: Parameters<Store['confirmCancelledAgentStart']>[0],
+): boolean {
+  db.identity(input.expectedStoreId);
+  const { ref, toolExecutionId } = input;
+  if (
+    ref.originStoreId !== input.expectedStoreId ||
+    ref.extensionId !== 'builtin.task' ||
+    ref.key !== `spawn-${toolExecutionId}` ||
+    !ref.executionId ||
+    !ref.childSessionId
+  )
+    return false;
+  return !!db.row(
+    `SELECT 1 AS confirmed FROM command operation
+    JOIN execution carrier ON carrier.origin_command_id=operation.id AND carrier.id=?
+      AND carrier.kind='job' AND carrier.session_id=operation.session_id
+      AND carrier.origin_store_id=operation.origin_store_id
+      AND carrier.root_work_command_id=operation.root_work_command_id
+      AND carrier.root_work_seq=operation.root_work_seq
+    JOIN execution tool ON tool.id=carrier.parent_execution_id AND tool.id=?
+      AND tool.kind='tool' AND tool.adapter_id='task.spawn' AND tool.definition_version='1'
+      AND tool.session_id=operation.session_id AND tool.origin_store_id=operation.origin_store_id
+      AND tool.root_session_id=carrier.root_session_id
+      AND tool.root_work_command_id=operation.root_work_command_id
+      AND tool.root_work_seq=operation.root_work_seq
+    JOIN run parent ON parent.id=tool.run_id AND parent.session_id=tool.session_id
+      AND parent.origin_command_id=tool.origin_command_id AND parent.origin_store_id=tool.origin_store_id
+      AND parent.root_work_command_id=tool.root_work_command_id AND parent.root_work_seq=tool.root_work_seq
+    JOIN command origin ON origin.id=parent.origin_command_id AND origin.subject_id=operation.subject_id
+      AND origin.session_id=parent.session_id AND origin.origin_store_id=parent.origin_store_id
+    JOIN session child ON child.id=carrier.child_session_id AND child.id=?
+      AND child.parent_id=carrier.session_id AND child.root_id=carrier.root_session_id
+    JOIN command start ON start.id='child-start-'||carrier.id AND start.kind='child.start'
+      AND start.session_id=child.id AND start.origin_store_id=carrier.origin_store_id
+      AND start.subject_id=operation.subject_id AND start.root_work_command_id=carrier.root_work_command_id
+      AND start.root_work_seq=carrier.root_work_seq
+    WHERE operation.id=? AND operation.session_id=? AND operation.subject_id=?
+      AND operation.origin_store_id=? AND operation.extension_id='builtin.task'
+      AND operation.scope_kind='session' AND operation.scope_id=operation.session_id AND operation.operation_key=?
+      AND operation.kind='operation.agent' AND operation.status='applied' AND operation.cancelled=1
+      AND json_extract(operation.request_json,'$.parentExecutionId')=tool.id
+      AND json_extract(operation.receipt_json,'$.commandId')=operation.id
+      AND json_extract(operation.receipt_json,'$.executionId')=carrier.id
+      AND json_extract(operation.receipt_json,'$.childSessionId')=child.id
+      AND parent.cancel_requested=1 AND parent.cancel_requested_at=operation.cancel_requested_at
+      AND tool.cancel_requested=1 AND tool.cancel_requested_at=parent.cancel_requested_at
+      AND carrier.cancel_with_parent=1 AND carrier.cancel_requested=1
+      AND carrier.cancel_requested_at=parent.cancel_requested_at
+      AND carrier.state IN ('planned','cancelled') AND carrier.dispatched=0 AND carrier.reference_json IS NULL
+      AND start.status='rejected' AND start.cancelled=1 AND start.cancel_requested_at=parent.cancel_requested_at
+      AND json_extract(start.request_json,'$.parentExecutionId')=carrier.id
+      AND json_extract(start.receipt_json,'$.outcome')='cancelled_before_apply'
+      AND NOT EXISTS (SELECT 1 FROM run WHERE origin_command_id=start.id)
+      AND EXISTS (SELECT 1 FROM change_event change JOIN command stop
+        ON stop.id=json_extract(change.payload_json,'$.payload.userStopCommandId')
+        WHERE change.scope_session_id=parent.session_id AND change.object_id=parent.id
+          AND change.type='run.cancel_requested' AND stop.status='applied'
+          AND stop.origin_store_id=parent.origin_store_id AND stop.subject_id=origin.subject_id)`,
+    ref.executionId,
+    toolExecutionId,
+    ref.childSessionId,
+    ref.commandId,
+    ref.sessionId,
+    input.subjectId,
+    ref.originStoreId,
+    ref.key,
+  );
+}
+
+const boundTaskModel = `JOIN execution model
+  ON model.id=json_extract(tool.decision_source_json,'$.modelExecutionId')
+  AND json_extract(tool.decision_source_json,'$.kind')='model_decision'
+  AND model.kind='model' AND model.state='succeeded' AND model.dispatched=1
+  AND model.completed_cursor IS NOT NULL
+  AND model.session_id=tool.session_id AND model.run_id=tool.run_id AND model.step_id=tool.step_id
+  AND model.origin_store_id=tool.origin_store_id AND model.origin_command_id=tool.origin_command_id
+  AND model.root_session_id=tool.root_session_id AND model.root_work_command_id=tool.root_work_command_id
+  AND model.root_work_seq=tool.root_work_seq
+  AND json_extract(model.decision_source_json,'$.kind')='model_request'
+  AND json_type(model.decision_source_json,'$.toolBindings')='array'
+  AND (SELECT CASE WHEN count(*)=1 THEN max(
+      json_extract(model.decision_source_json,binding.fullkey||'.version')=tool.definition_version
+      AND json_extract(model.decision_source_json,binding.fullkey||'.extensionId')='builtin.task'
+    ) END FROM json_each(model.decision_source_json,'$.toolBindings') binding
+    WHERE json_extract(model.decision_source_json,binding.fullkey||'.id')=tool.adapter_id)=1
+  AND (SELECT CASE WHEN count(*)=1 THEN max(
+      json_extract(call.value,'$.name')=tool.adapter_id
+    ) END FROM json_each(CASE
+      WHEN json_type(model.result_json,'$.modelOutput') IS NULL
+        AND json_type(model.result_json,'$.toolCalls')='array'
+        THEN model.result_json -> '$.toolCalls'
+      WHEN json_extract(model.result_json,'$.modelOutput.kind')='model_output'
+        AND json_extract(model.result_json,'$.modelOutput.version')=1
+        AND json_type(model.result_json,'$.modelOutput.complete')='true'
+        AND json_extract(model.result_json,'$.modelOutput.head.scope.kind')='execution'
+        AND json_extract(model.result_json,'$.modelOutput.head.scope.id')=model.id
+        AND json_extract(model.result_json,'$.modelOutput.head.sessionId')=model.session_id
+        AND json_extract(model.result_json,'$.modelOutput.head.storeId')=model.origin_store_id
+        AND json_type(model.result_json,'$.modelToolCalls')='array'
+        AND json_array_length(model.result_json,'$.modelToolCalls')=
+          json_extract(model.result_json,'$.modelOutput.toolCallCount')
+        THEN model.result_json -> '$.modelToolCalls'
+    END) call WHERE CASE WHEN call.type='object' THEN json_extract(call.value,'$.id') END=tool.call_id)=1`;
+
+type RunAgentWaitScope = Parameters<Store['listRunAgentWaitRefs']>[0];
+
+/** Shared by Runtime and SessionState under their existing read snapshots. */
+export function readRunAgentWaitRefs(
+  db: SqliteOperations,
+  input: Omit<RunAgentWaitScope, 'subjectId'> & { subjectId?: string },
+): OperationRef[] | undefined {
+  const wait = db.row(
+    `SELECT tool.run_id,tool.origin_command_id,tool.root_work_command_id,tool.root_work_seq,
+      model.completed_cursor,origin.subject_id,parent.workspace_id
+    FROM execution tool ${boundTaskModel}
+    JOIN run ON run.id=tool.run_id AND run.session_id=tool.session_id
+      AND run.origin_command_id=tool.origin_command_id AND run.origin_store_id=tool.origin_store_id
+      AND run.root_work_command_id=tool.root_work_command_id AND run.root_work_seq=tool.root_work_seq
+    JOIN command origin ON origin.id=run.origin_command_id AND origin.session_id=run.session_id
+      AND origin.origin_store_id=run.origin_store_id AND origin.root_work_command_id=run.root_work_command_id
+      AND origin.root_work_seq=run.root_work_seq AND origin.status='applied'
+    JOIN session parent ON parent.id=run.session_id AND parent.parent_id IS NULL AND parent.root_id=parent.id
+    WHERE tool.id=? AND tool.session_id=? AND tool.origin_store_id=? AND tool.root_session_id=parent.id
+      AND tool.kind='tool' AND tool.adapter_id='task.events' AND tool.definition_version='1'
+      AND tool.state IN ('dispatching','running') AND tool.dispatched=1
+      AND json_type(tool.intent_json)='object' AND NOT EXISTS (SELECT 1 FROM json_each(tool.intent_json))`,
+    input.executionId,
+    input.sessionId,
+    input.expectedStoreId,
+  );
+  if (!wait || (input.subjectId !== undefined && wait.subject_id !== input.subjectId)) return;
+
+  // The original Model completion bounds the set even if earlier operations settle while waiting.
+  // A Tool from the wait's own Model batch or from a later decision cannot enter the set.
+  return db
+    .rows(
+      `SELECT operation.id AS command_id,operation.operation_key,job.id AS execution_id,child.id AS child_session_id
+      FROM execution tool ${boundTaskModel}
+      JOIN execution job ON job.parent_execution_id=tool.id AND job.kind='job' AND job.run_id IS NULL
+        AND job.session_id=tool.session_id AND job.root_session_id=tool.root_session_id
+        AND job.origin_store_id=tool.origin_store_id AND job.root_work_command_id=tool.root_work_command_id
+        AND job.root_work_seq=tool.root_work_seq
+      JOIN session child ON child.id=job.child_session_id AND child.parent_id=tool.session_id
+        AND child.root_id=tool.root_session_id AND child.workspace_id=?
+      JOIN command operation ON operation.id=job.origin_command_id AND operation.kind='operation.agent'
+        AND operation.status='applied' AND operation.session_id=tool.session_id AND operation.extension_id='builtin.task'
+        AND operation.scope_kind='session' AND operation.scope_id=tool.session_id AND operation.subject_id=?
+        AND operation.origin_store_id=job.origin_store_id AND operation.root_work_command_id=job.root_work_command_id
+        AND operation.root_work_seq=job.root_work_seq
+        AND json_extract(operation.receipt_json,'$.commandId')=operation.id
+        AND json_extract(operation.receipt_json,'$.executionId')=job.id
+        AND json_extract(operation.receipt_json,'$.childSessionId')=child.id
+        AND json_extract(operation.request_json,'$.kind')='operation.agent'
+        AND json_extract(operation.request_json,'$.parentExecutionId')=tool.id
+        AND json_extract(operation.request_json,'$.extensionId')=operation.extension_id
+        AND json_extract(operation.request_json,'$.operationKey')=operation.operation_key
+        AND json_extract(operation.request_json,'$.definitionId')=job.adapter_id
+        AND json_extract(operation.request_json,'$.definitionVersion')=job.definition_version
+      WHERE tool.run_id=? AND tool.session_id=? AND tool.origin_command_id=? AND tool.origin_store_id=?
+        AND tool.root_session_id=tool.session_id AND tool.root_work_command_id=? AND tool.root_work_seq=?
+        AND tool.state='succeeded' AND tool.dispatched=1 AND tool.completed_cursor<?
+        AND tool.kind='tool' AND tool.definition_version='1'
+        AND ((tool.adapter_id='task.spawn' AND job.predecessor_execution_id IS NULL)
+          OR (tool.adapter_id='task.follow_up' AND job.predecessor_execution_id IS NOT NULL))
+        AND model.completed_cursor<tool.completed_cursor
+      ORDER BY operation.seq`,
+      wait.workspace_id!,
+      wait.subject_id!,
+      wait.run_id!,
+      input.sessionId,
+      wait.origin_command_id!,
+      input.expectedStoreId,
+      wait.root_work_command_id!,
+      wait.root_work_seq!,
+      wait.completed_cursor!,
+    )
+    .map((row) => ({
+      commandId: String(row.command_id),
+      sessionId: input.sessionId,
+      extensionId: 'builtin.task',
+      originStoreId: input.expectedStoreId,
+      key: String(row.operation_key),
+      executionId: String(row.execution_id),
+      childSessionId: String(row.child_session_id),
+    }));
+}
+
+export function listRunAgentWaitRefs(
+  db: SqliteOperations,
+  input: RunAgentWaitScope,
+): OperationRef[] {
+  db.db.run('BEGIN');
+  try {
+    db.identity(input.expectedStoreId);
+    if (typeof input.subjectId !== 'string' || !input.subjectId)
+      throw new AgentError('operation_unverifiable');
+    const refs = readRunAgentWaitRefs(db, input);
+    if (!refs) throw new AgentError('operation_unverifiable');
+    db.db.run('COMMIT');
+    return refs;
+  } catch (error) {
+    return db.rollback(error);
+  }
+}
 
 function validateAgentIds(ids: string[]) {
   if (

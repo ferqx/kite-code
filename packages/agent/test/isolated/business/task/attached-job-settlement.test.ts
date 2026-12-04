@@ -9,6 +9,7 @@ import type { ModelAdapter, ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../../src';
 import type { Extension } from '../../../../src/extensions';
 import { openSqliteStore } from '../../../../src/sqlite';
+import { AgentError } from '../../../../src/storage/types';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
   type: 'finish',
@@ -35,7 +36,16 @@ async function until<T>(read: () => Promise<T>, check: (value: T) => boolean) {
     await Bun.sleep(5);
   }
 }
-for (const scenario of ['attached', 'detached', 'cancel', 'wake_race', 'close'] as const)
+for (const scenario of [
+  'attached',
+  'detached',
+  'cancel',
+  'wake_race',
+  'close',
+  'late_action',
+  'late_unknown',
+  'late_cancel',
+] as const)
   test(`Task settlement preserves ${scenario} effect ownership after its Model finishes`, async () => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-task-job-settlement-')));
     const store = await openSqliteStore({ dataRoot: join(directory, 'data'), profile: 'test' });
@@ -47,6 +57,7 @@ for (const scenario of ['attached', 'detached', 'cancel', 'wake_race', 'close'] 
     let starts = 0,
       cancellations = 0,
       childCalls = 0;
+    const late = scenario.startsWith('late_');
     const jobs: Extension = {
       id: 'jobs',
       version: '1',
@@ -87,7 +98,11 @@ for (const scenario of ['attached', 'detached', 'cancel', 'wake_race', 'close'] 
               type: 'terminal',
               supervision: 'ended',
               result: {
-                outcome: signals.get(handle)!.aborted ? 'cancelled' : 'succeeded',
+                outcome: signals.get(handle)!.aborted
+                  ? 'cancelled'
+                  : scenario === 'late_unknown'
+                    ? 'outcome_unknown'
+                    : 'succeeded',
                 content: 'Owned effect ended',
               },
             };
@@ -104,7 +119,8 @@ for (const scenario of ['attached', 'detached', 'cancel', 'wake_race', 'close'] 
     const child: ModelAdapter = {
       async *stream(request) {
         childCalls++;
-        for (const event of request.messages.some((message) => message.role === 'tool')
+        for (const event of scenario === 'late_cancel' ||
+        request.messages.some((message) => message.role === 'tool')
           ? [finish]
           : calls('launch', {}))
           yield event;
@@ -115,12 +131,59 @@ for (const scenario of ['attached', 'detached', 'cancel', 'wake_race', 'close'] 
       async *stream() {
         parentCalls++;
         for (const event of parentCalls === 1
-          ? calls('spawn_agent', { prompt: 'launch supervised Jobs' })
+          ? calls('spawn_agent', { task_name: 'Supervise jobs', message: 'launch supervised Jobs' })
           : [finish])
           yield event;
       },
     };
     let staleWakeExercised = false;
+    let lateCarrier: string | undefined;
+    let unsettledCommits = 0;
+    let cancellationCommitted = false;
+    const finishExecution = store.finishExecution.bind(store);
+    if (late) {
+      const inspect = store.inspectChildSettlement.bind(store);
+      store.inspectChildSettlement = async (input) => {
+        const snapshot = await inspect(input);
+        if (scenario === 'late_cancel') lateCarrier = input.executionId;
+        if (snapshot.pending && !lateCarrier) {
+          lateCarrier = input.executionId;
+          // Reproduce what the observer sees when a Job becomes visible after the first
+          // snapshot. The real Jobs and the final Store transaction remain untouched.
+          return { ...snapshot, pending: false };
+        }
+        return snapshot;
+      };
+      store.finishExecution = async (input) => {
+        if (
+          scenario === 'late_cancel' &&
+          input.executionId === lateCarrier &&
+          input.status === 'succeeded' &&
+          !cancellationCommitted
+        ) {
+          cancellationCommitted = true;
+          await store.cancelWork({
+            expectedStoreId: input.expectedStoreId,
+            sessionId: 'root',
+            subjectId: 'owner',
+            commandId: 'stop-late-settlement',
+            kind: 'execution.cancel',
+            executionId: input.executionId,
+          });
+        }
+        try {
+          return await finishExecution(input);
+        } catch (error) {
+          if (
+            input.executionId === lateCarrier &&
+            error instanceof AgentError &&
+            error.code === 'child_execution_unsettled'
+          )
+            unsettledCommits++;
+          throw error;
+        }
+      };
+    }
     if (scenario === 'wake_race') {
       const inspect = store.inspectChildSettlement.bind(store);
       store.inspectChildSettlement = async (input) => {
@@ -199,6 +262,34 @@ for (const scenario of ['attached', 'detached', 'cancel', 'wake_race', 'close'] 
         () => store.getView(carrier.childSessionId!),
         (view) => view.runs.some((run) => !run.isActive && run.status === 'completed'),
       );
+      if (late) {
+        await until(async () => unsettledCommits === 1, Boolean);
+        const running = await store.getExecution(carrier.id);
+        if (scenario === 'late_cancel') expect(cancellationCommitted).toBe(true);
+        else expect(running).toMatchObject({ status: 'running', resultRevision: '0' });
+        expect(starts).toBe(scenario === 'late_cancel' ? 0 : 1);
+        const outcome =
+          scenario === 'late_unknown'
+            ? 'outcome_unknown'
+            : scenario === 'late_cancel'
+              ? 'cancelled'
+              : 'succeeded';
+        release();
+        const settled = await until(
+          () => store.getExecution(carrier.id),
+          (row) => row?.status === outcome,
+        );
+        expect(settled).toMatchObject({
+          resultRevision: '1',
+          reference: running!.reference,
+        });
+        if (scenario === 'late_unknown')
+          expect(settled?.result).toMatchObject({ content: 'child_settlement_unconfirmed' });
+        expect(unsettledCommits).toBe(1);
+        expect(childCalls).toBe(scenario === 'late_cancel' ? 1 : 2);
+        expect((await store.getView(carrier.childSessionId!)).runs).toHaveLength(1);
+        return;
+      }
       const childJobs = (await store.listExecutions(carrier.childSessionId!)).filter(
         (row) => row.kind === 'job',
       );

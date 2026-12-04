@@ -266,8 +266,11 @@ export async function readBoundJobReportParent(
   const binding = carrier?.afterTurn ?? undefined;
   if (
     carrier?.kind !== 'job' ||
-    !['succeeded', 'failed'].includes(carrier.status) ||
-    carrier.cancelRequestedAt !== null ||
+    !['succeeded', 'failed', 'cancelled'].includes(carrier.status) ||
+    // An explicit child stop needs Core's report-cancellation proof. A known
+    // deadline result can be cancelled without a carrier cancel request.
+    (carrier.cancelRequestedAt !== null &&
+      (carrier.status !== 'cancelled' || command.receipt.reportCancellation !== true)) ||
     carrier.originStoreId !== originStoreId ||
     carrier.sessionId !== parent.sessionId ||
     carrier.rootWorkCommandId !== parent.rootWorkCommandId ||

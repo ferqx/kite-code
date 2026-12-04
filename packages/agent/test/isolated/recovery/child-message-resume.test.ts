@@ -79,7 +79,7 @@ for (const drift of ['none', 'description', 'schema', 'snapshot'] as const)
       expect(childRequest.tools.some((tool) => tool.id === 'wait_agent')).toBe(false);
       expect(
         childRequest.tools.find((tool) => tool.id === 'send_agent_message')?.description,
-      ).toContain('A successful result acknowledges queue acceptance only');
+      ).toContain('Success confirms queue acceptance only.');
       const originalModel = ready.child.executions.find((row) => row.kind === 'model')!;
       expect(originalModel.status).toBe('succeeded');
       process_.kill('SIGKILL');

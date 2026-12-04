@@ -22,6 +22,7 @@ import {
   NativePlainHistory,
   NativeTranscriptProjection,
 } from '../src/native-transcript';
+import type { NativeRunFact } from '../src/tool-messages-bridge';
 import { memoryPrivateData } from './private-data.fixture';
 import { getSelectionPermissions } from './selection-permissions.fixture';
 
@@ -72,6 +73,94 @@ test('formal Native transcript preserves the explicit final-only copy contract f
   expect(projection.messages.find((entry) => entry.id === 'first')?.finalReply).not.toBe(true);
   expect(projection.messages.find((entry) => entry.id === 'final')?.finalReply).toBe(true);
   expect(projection.messages.find((entry) => entry.id === 'final')?.copyText).toBe(final);
+});
+
+test('Native preserves the verified summary Turn while its result notice is still unread', () => {
+  const report: NativeRunFact = {
+    id: 'report-run',
+    sessionId: 'session',
+    originStoreId: 'store',
+    agentContinuationOf: 'dispatch-run',
+    conversationTurnId: 'user-run',
+    status: 'running',
+    isActive: true,
+    createdAt: 3,
+    finishedAt: null,
+    reason: null,
+  };
+  const finished = { ...report, status: 'completed', isActive: false, finishedAt: 5 } as const;
+  const reply: Message = {
+    id: 'reply',
+    role: 'assistant',
+    seq: '2',
+    sessionId: 'session',
+    runId: report.id,
+    status: 'complete',
+    content: 'The rollback evidence is ready.',
+  };
+  const runTurn = (runId: string) => JSON.stringify(['native-run', 'store', 'session', runId]);
+  const project = (run: NativeRunFact, historyLoading: boolean, messages = [reply]) =>
+    desktopTranscript({
+      storeId: 'store',
+      sessionId: 'session',
+      tools: [],
+      runs: [run],
+      messages,
+      historyLoading,
+      traceTurns: true,
+    });
+  const ownership = {
+    turnId: runTurn(report.id),
+    turnContinuationOf: runTurn('dispatch-run'),
+    conversationTurnId: 'user-run',
+    agentReportContinuation: true,
+    systemKind: 'turn_timing',
+    text: '',
+  };
+  for (const [run, historyLoading] of [
+    [report, false],
+    [finished, true],
+  ] as const) {
+    const { messages } = project(run, historyLoading);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ ...ownership, settled: !run.isActive });
+  }
+  for (const unverified of [
+    { ...report, conversationTurnId: undefined },
+    { ...report, conversationTurnId: report.id },
+    { ...report, agentContinuationOf: report.id },
+    { ...finished, originStoreId: 'restored-store' },
+    { ...finished, sessionId: 'another-session' },
+  ])
+    expect(
+      project(unverified, true).messages.some(
+        (row) =>
+          row.systemKind === 'turn_timing' && row.agentReportContinuation && row.conversationTurnId,
+      ),
+    ).toBe(false);
+
+  const receipt: Message = {
+    ...reply,
+    id: 'receipt',
+    role: 'system',
+    seq: '1',
+    sourceIds: ['receipt'],
+    agentResult: {
+      sourceId: 'receipt',
+      executionId: 'carrier',
+      resultRevision: '1',
+      childSessionId: 'child-session',
+      childRunId: 'child-run',
+      name: 'Rollback evidence',
+      contentComplete: true,
+      outcome: 'succeeded',
+      parentRunId: 'dispatch-run',
+      conversationTurnId: 'user-run',
+    },
+  };
+  const delivered = project(finished, true, [receipt, reply]).messages;
+  expect(delivered[0]).toMatchObject({ id: 'receipt', agentResultOpening: true });
+  expect(delivered[1]).toMatchObject({ id: 'reply', finalReply: true, copyText: reply.content });
 });
 
 test('Native reuses historical transcript rows only for text changes to the same visible incomplete reply', () => {

@@ -12,6 +12,8 @@ import {
   type NativeBackgroundChildOpen,
   type NativeBackgroundPage,
   nativeBackgroundPageBytes,
+  nativeChildSteeringEnvelope,
+  nativeChildSteeringSource,
 } from '../src/background-bridge';
 import type { NativeFileChangeDetail } from '../src/file-changes-bridge';
 import type { NativeJobOutputScope } from '../src/job-output-bridge';
@@ -75,6 +77,19 @@ const decimal = (value: string) => {
     throw new ClientError('background_identity_mismatch');
   return BigInt(value);
 };
+
+/** Exact command ID written by builtin Task for input admitted to the child Run. */
+export function nativeAgentSteeringInputId(
+  storeId: string,
+  sessionId: string,
+  executionId: string,
+) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ executionId, extensionId: 'builtin.task', sessionId, storeId }))
+    .digest('hex');
+  return `agent-control-${digest}-input`;
+}
+
 /** Immutable lineage, separate from mutable lifecycle and current child Session Run. */
 export function backgroundIdentity(item: BackgroundExecutionItem) {
   const e = item.execution;
@@ -743,6 +758,9 @@ export class NativeBackground {
             : [],
         );
         const imageHandles: { messageId: string; handle: string }[] = [];
+        const steering: NonNullable<
+          NonNullable<NativeBackgroundChild['presentation']>['steering']
+        > = [];
         const imageHandle = (message: Message) =>
           imageHandles.push({
             messageId: message.id,
@@ -771,6 +789,30 @@ export class NativeBackground {
             }
           }
           for (const message of messages) {
+            const steerId = nativeChildSteeringSource(message);
+            const run = steerId ? receiptRuns.get(message.runId ?? '') : undefined;
+            const carrier = run?.carrierExecutionId;
+            if (
+              steerId &&
+              carrier &&
+              run?.sessionId === childId &&
+              run.originStoreId === lease.scope.storeId &&
+              run.originCommandId === `child-start-${carrier}`
+            ) {
+              const body = nativeChildSteeringEnvelope(message.content, carrier, item.session.id);
+              const exact = body
+                ? steerId ===
+                  nativeAgentSteeringInputId(
+                    lease.scope.storeId,
+                    item.session.id,
+                    body.sourceExecutionId,
+                  )
+                : message.deferredText &&
+                  message.content.startsWith(
+                    `{"carrierExecutionId":${JSON.stringify(carrier)},"content":"`,
+                  );
+              if (exact) steering.push({ messageId: message.id, dispatchId: carrier });
+            }
             if (message.role === 'user' && message.status === 'complete' && message.images?.length)
               imageHandle(message);
             if (!nativeToolMessageEligible(message)) continue;
@@ -886,6 +928,7 @@ export class NativeBackground {
           fileTargets,
           textHandles,
           imageHandles,
+          ...(steering.length ? { steering } : {}),
           liveTools,
           executions: final.executions
             .filter(

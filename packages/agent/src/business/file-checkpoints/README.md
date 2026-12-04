@@ -36,6 +36,8 @@ mutable head 在 journal 前置 pending，成功 idle，未知保留 unknown/pen
 
 目标 point 的 trigger/before必须准确映射为当前完整 selected Messages；跨 Fork由当前实际anchor的所有祖先aliases映射，不凭相同seq或最深origin猜身份。恢复证据另保留目标之后的完整capture/restore事件，包括未选中后序Tool的真实postimage，不能把证据可读当成该point可选。同路径按原first/last及实际confirmed restore postbaseline严格衔接，物理root、原Run/Session/Store/definition/Model输入与准确Artifact均独立核验。完整scoped records.list/get和projection自动登记最终SQL读集。
 
+自动报告续轮可复用原用户轮的 point。文件来源记录实际写入 Run、Tool、模型调用及其输入摘要。捕获时由已接纳的报告取得确切 Source，核实报告和已选原用户输入进入了该次模型请求。历史重读与候选 Fork 从封存的报告回执和模型请求复核来源，原会话删除后仍按保留的原范围读取。若已有独立后继用户输入或已完成的文件恢复影响边界，本次写入在产生文件效果前拒绝，需由新用户轮建立独立 point。[配对报告续轮测试](../../../../../apps/service/test/isolated/file-checkpoint-report-continuation.test.ts)
+
 [纯 Files rebuild](fork.ts)保存有限原point/head/file与恢复journal/effect metadata，并声明准确原Tool/自动Model及恢复Job媒体。当前namespace wrapper不重标嵌入的原point身份；inherited只转交已封存subset。`openForkSourceProjection`读取原来源，普通foreign Execution/Artifact reader保持拒绝。原source head后变不会污染历史snapshot，未声明future refs/effects不进入当前权限。规则、预算和通用封存见[Fork owner](../../extensions/fork/README.md)。
 
 factory helper 均要求 actual scoped ReadContext：

@@ -7,6 +7,7 @@ import {
   type Message,
   type ModelOutputSnapshot,
 } from '@kite-ai/client';
+import { ChildAgentIconSlotsContext } from '@kite-ai/ui/desktop';
 import { JSDOM } from 'jsdom';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -511,7 +512,7 @@ test('retained environment card separates Shell and named children, exact stop, 
       expect(region.querySelector('[aria-label="后台 Shell"] h3')?.textContent).toBe('后台 Shell');
       expect(region.querySelector('header')).toBeNull();
       const children = region.querySelector('[aria-label="子智能体"]')!;
-      expect(children.textContent).toContain('运行中');
+      expect(children.textContent).toContain('工作中');
       expect(children.querySelector('.background-execution-stop')).toBeNull();
       expect(region.querySelectorAll('.background-execution-stop')).toHaveLength(2);
       const shellRow = region.querySelector(`[data-execution-id="${shell.execution.id}"]`)!;
@@ -605,6 +606,7 @@ test('environment excludes internal title generation while retaining delegated c
         JSON.stringify([delegated.execution.originStoreId, 'delegated-child']),
       );
       expect([...display.children]).toEqual([['job-2', 'delegated-child']]);
+      expect([...display.childAgentIconSlots]).toEqual([['["store","delegated-child"]', 0]]);
       expect(JSON.stringify(items)).toBe(original);
     }
   }
@@ -677,6 +679,12 @@ test('environment updates one row per child while exact historical details remai
   second.childRun!.rootWorkCommandId = 'second-work';
   second.childRun!.rootWorkSeq = '2';
   second.run = null;
+  const deleted = structuredClone(first);
+  deleted.childSession!.deletedAt = 1;
+  expect([...environmentDisplay([deleted, sameTitle], 'store').childAgentIconSlots]).toEqual([
+    ['["store","child"]', 0],
+    ['["store","other-child"]', 1],
+  ]);
   const items = [first, sameTitle],
     opens: string[] = [],
     reads = new Map<string, Buffer>();
@@ -785,7 +793,9 @@ test('environment updates one row per child while exact historical details remai
       </>
     ) : (
       <>
-        {environment.card()}
+        <ChildAgentIconSlotsContext.Provider value={environment.childAgentIconSlots}>
+          {environment.card()}
+        </ChildAgentIconSlotsContext.Provider>
         <button type="button" onClick={() => setRevision((value) => value + 1)}>
           刷新目录
         </button>
@@ -800,6 +810,13 @@ test('environment updates one row per child while exact historical details remai
       await render(bridge);
       const group = host.querySelector('[aria-label="子智能体"]')!;
       const originalRow = group.querySelector('[data-execution-id="job-1"]')!;
+      const icon = (row: Element) =>
+        row.querySelector('[data-child-icon]')?.getAttribute('data-child-icon');
+      const originalIcon = icon(originalRow);
+      const otherIcon = icon(group.querySelector('[data-execution-id="job-2"]')!);
+      expect(originalIcon).toBeDefined();
+      expect(otherIcon).toBeDefined();
+      expect(originalIcon).not.toBe(otherIcon);
       expect(group.querySelector('h3')?.textContent).toBe('子智能体');
       expect(group.querySelectorAll('[data-execution-id]')).toHaveLength(2);
       expect(originalRow.querySelector('.background-execution-status')?.textContent).toBe('已完成');
@@ -807,6 +824,8 @@ test('environment updates one row per child while exact historical details remai
       items.push(second);
       await click(host, '刷新目录');
       expect(originalRow.getAttribute('data-execution-id')).toBe('job-3');
+      expect(icon(originalRow)).toBe(originalIcon);
+      expect(icon(group.querySelector('[data-execution-id="job-2"]')!)).toBe(otherIcon);
       expect(host.ownerDocument.activeElement === originalRow.querySelector('button')).toBe(true);
       expect(
         [...group.querySelectorAll('[data-execution-id]')].map((row) =>
@@ -814,7 +833,7 @@ test('environment updates one row per child while exact historical details remai
         ),
       ).toEqual(['job-3', 'job-2']);
       expect(group.querySelectorAll('[title="项目检查"]')).toHaveLength(2);
-      expect(originalRow.querySelector('.background-execution-status')?.textContent).toBe('运行中');
+      expect(originalRow.querySelector('.background-execution-status')?.textContent).toBe('工作中');
       await act(async () =>
         (host.querySelector('[data-execution-id="job-3"] button') as HTMLButtonElement).click(),
       );

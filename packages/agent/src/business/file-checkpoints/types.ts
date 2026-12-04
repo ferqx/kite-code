@@ -19,6 +19,8 @@ export interface FileCheckpointCaptureProof {
   boundary: FileCheckpointBoundary;
   modelExecutionId: string;
   modelInputHash: string;
+  /** Trusted cause for a Tool whose current Run is a report continuation of the human boundary. */
+  reportContinuation?: { runId: string; sourceId: string };
 }
 export interface FileCheckpointSelectedLineage {
   /** Current Store observation; each original checkpoint preserves its own origin Store. */
@@ -62,6 +64,13 @@ export interface FileCheckpointOptions {
     context: ReadContext,
     point: FileCheckpoint,
     source: Readonly<CheckpointSource>,
+  ) => Promise<void>;
+  /** Verify the retained report cause after the Fork projection seals the exact Tool and Model. */
+  verifyInheritedCaptureSource?: (
+    context: ReadContext,
+    point: FileCheckpoint,
+    source: Readonly<CheckpointSource>,
+    modelInput: Readonly<import('../../runtime').ModelInputSnapshot>,
   ) => Promise<void>;
 }
 export interface CheckpointSource {

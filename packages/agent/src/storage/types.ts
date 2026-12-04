@@ -317,6 +317,10 @@ export interface RequirementRecordRead {
 export interface RunRecord {
   /** Exact original child carrier, including verified report continuation ancestry. */
   carrierExecutionId?: string;
+  /** Original dispatch Run for a verified Agent completion continuation. */
+  agentContinuationOf?: string;
+  /** User Turn that owns an automatic Agent summary. The summary retains its actual Run ID. */
+  conversationTurnId?: string;
   /** Actual immutable selection captured by the original Run activation transaction. */
   contextSelectionId: string;
 
@@ -515,9 +519,20 @@ export interface MessageRecord extends MessageContent {
     resultRevision: string;
     childSessionId: string;
     childRunId: string | null;
+    /** Verified original dispatch Run for an automatically delivered result. */
+    parentRunId?: string;
+    /** User Turn that owned the automatic summary at report admission. */
+    conversationTurnId?: string;
     name: string;
     outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
     contentComplete: boolean;
+    /** Distinct terminal children of the original dispatch Run, in dispatch order. */
+    completionBatch?: {
+      executionId: string;
+      childSessionId: string;
+      name: string;
+      outcome: 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+    }[];
   };
   /** Read-only SQL proof linking presentation rows to one original human input. */
   humanInput?: {
@@ -883,6 +898,15 @@ export interface ContextSelection {
   tailFromSeq: string;
   ranges: { afterSeq: string; throughSeq: string }[];
 }
+export type AgentCompletionProgress = { dispatchRunId: string; remaining: number };
+export type AgentSummaryScope = {
+  dispatchRunId: string;
+  pending: boolean;
+  assignment?: string;
+  request?: string;
+  adjustment?: string;
+};
+
 export interface ResultContextSource {
   id: string;
   seq: string;
@@ -893,6 +917,10 @@ export interface ResultContextSource {
   originStoreId: string;
   inclusion: 'automatic' | 'explicit';
   result: Json;
+  /** Outstanding reports in the original dispatch Run, measured at this admission. */
+  agentCompletion?: AgentCompletionProgress;
+  /** Frozen scope of the collaboration at this Source's admission. */
+  agentSummaryScope?: AgentSummaryScope;
 }
 export interface SelectedContextPage {
   compression?: CompressionRecord;
@@ -968,7 +996,23 @@ export interface AgentSummaryPage {
   snapshotCursor: string;
 }
 
-export type BackgroundRun = Omit<RunRecord, 'configuration' | 'requirements'>;
+export type BackgroundRun = Pick<
+  RunRecord,
+  | 'id'
+  | 'carrierExecutionId'
+  | 'sessionId'
+  | 'originCommandId'
+  | 'originStoreId'
+  | 'rootWorkCommandId'
+  | 'rootWorkSeq'
+  | 'contextSelectionId'
+  | 'status'
+  | 'isActive'
+  | 'createdAt'
+  | 'deadlineAt'
+  | 'finishedAt'
+  | 'reason'
+>;
 export type BackgroundExecution = Omit<
   ExecutionRecord,
   | 'input'

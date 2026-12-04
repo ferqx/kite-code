@@ -18,6 +18,8 @@
 
 呈现在 [Runtime.modelMessages](runtime.ts) 中完成，早于输入封存、预算估算、续写／重试及压缩；只读 Inspector 读取当时封存的真实输入，不用今天的 formatter 改写旧快照。原 Message、ToolResult、Source、Artifact、邮件携带判断及结果接纳保持原内容和身份。没有生产配置开关或按搜索次数注入的提醒。回归见[真实 Runtime 呈现](../test/isolated/execution/model-result-presentation.test.ts)及[子取证](../test/isolated/business/task/child-tool-evidence.test.ts)。
 
+[原停止结果](model-result-presentation.ts)在后续主模型输入封存前复核近期准确内置发起、控制回执和子派发。只有原目标已核实取消，当前工具结果副本才补充 `observed_outcome: cancelled`。在途或无法确认时保留受理回执。原保存结果和旧 Model 输入保持原样，此次复核不等待后台结算或启动额外模型。[停止状态回归](../test/isolated/business/task/collaboration-surface.test.ts)
+
 只读上下文预测对实际进入所选历史的工具结果核原 Run 捕获的呈现版本。目录中未使用工具的动态定义已释放，不阻断普通无工具回复的预测；实际工具结果无法取得准确动态定义，或重建工具正文与已封存输入不一致时，沿原 `context_estimate_unavailable` 返回，不能把原始长 JSON 误报为模型正在使用的短正文；也不为估算重新解析配置或调用模型。[预测回归](../test/isolated/context/result-presentation-estimate.test.ts)覆盖这条边界。
 
 ## 请求、派发与历史
@@ -29,6 +31,8 @@
 5. [Model metadata](model-snapshot.ts) 的 `context.toolSurface` 保存当时完整公开工具声明。内部 assembly 仍绑定原 ID/version；[Inspector 只读入口](runtime.ts) 从原请求和封存表面恢复当时模型所见，不拿当前目录补齐旧输入。完整正文、scope、EOF/hash 及原读取资格仍由 [Model body owner](model-body/README.md)核实。
 
 参数校验失败时，Core 保持 `invalid_tool_arguments` 和零派发，在原失败回执的 `details.schemaError` 保存本次选中公开 Schema 的校验位置及说明，例如缺少 `version`。若闭合对象包含额外字段，回执可从该位置的公开声明列出有限的允许字段名，帮助模型定位嵌套参数错误。仅拒绝路径复用纯 Schema 编译缓存，不给成功调用增加一次校验、I/O、模型或等待；不回显实参值、任意对象 key、私有异常或完整 Ajv params。下一模型在 Core 已证实未派发时收到该具体反馈，已派发 leaf 自报的同名详情不加入呈现。原调用和封存输入保持，诊断失败沿原通用拒绝，不代填字段、扩大可调用范围或自动重投。验证见[参数投影](../test/isolated/execution/model-tools.test.ts)、[实际失败回路](../test/isolated/execution/tool-failure-presentation.test.ts)与[缺版本计划](../test/isolated/business/planning.test.ts)。
+
+已注册的内置 `task.spawn` v1 若缺顶层 `message`，且可核实错把它放在额外的 `parameters` 对象中，失败回执给出固定的顶层字段提示。该提示由当前公开 Schema 验证，只供模型纠正后重新调用。
 
 新目录不增加旧名称 alias；已保存模型调用按原 descriptor 还原名称和参数，不用今天的目录重写历史。内部操作身份、文件 `base` 和准确执行引用仍是必需合同；Shell 的新模型输入不含 key，改由原 Tool execution ID 派生，历史显式 key 和封存投影保持可解释；公开名称友好不代表执行去重、文件基线或授权可以省略。
 
@@ -67,7 +71,8 @@ Shell 当前模型入口以整数 `session_id` 续读或停止，对应原受管
 | `shell.execute/read/stop` | `exec_command`、`poll_command`、`terminate_session` | 启动使用 `cmd,workdir?,yield_time_ms?,max_output_tokens?,description?,filesystem?,network?`。续读和停止用整数 `session_id`，续读可指定等待和输出上限 |
 | 普通问题、网页 | `ask_user`、`web_fetch` | 问题保留闭合 `{questions}`；网页使用 `max_chars/timeout_ms` |
 | `task.spawn/follow_up/message/interrupt` | `spawn_agent`、`follow_up_agent`、`send_agent_message`、`interrupt_agent` | `spawn_agent(task_name,message,agent_type?)`。后续用 `target` 指定协作者，发消息和续派使用 `message`。子 Agent 可向 `parent` 投递 |
-| `task.events/list` | `wait_agent`、`list_agents` | `wait_agent(timeout_ms?)` 观察主 Agent 邮箱，`list_agents()` 读取当前目录；按 `target` 和派发身份归属本轮结果 |
+| `task.events` | `wait_agent` | 仅在原目录开放的父轮使用。`{}` 等待该轮原派发，`{dispatch_ids}` 等待指定派发，`{timeout_ms}` 有限观察父邮箱 |
+| `task.list` | `list_agents` | `list_agents()` 返回直接子 Agent 的名称、稳定 `target` 和当前状态，每个子 Agent 一行 |
 | `planning.read/write/review/update` | `read_plan`、`write_plan`、`request_plan_review`、`update_plan_progress` | 进度 Tool 由 owner 绑定本次 Run，不接受模型 `run_id`；模型用 `plan_ref/progress_ref/expected_plan_ref/file_base_ref`，宿主核原版本、摘要与进度CAS |
 | `browser.structured.*` | `browser_navigate`、`browser_observe_pages`、`browser_snapshot`、`browser_click`、`browser_type`、`browser_fill_form`、`browser_tabs` 等 | 使用当前任务的页面、元素或图片目标；准确参数和原子派发见 [Browser owner](tools/browser/README.md#模型入口) |
 | `skills.load/resource` | `load_skill`、`read_skill_resource` | `id → skill_id`，资源读取另含 `path`。版本由宿主选定并核验。 |
@@ -84,11 +89,11 @@ Files 的目录与检索 API 仍服务客户端文件候选等内部读取，不
 
 ## 工具选择与职责
 
-普通宿主的实际默认目录来自 [Service defaults](../../../apps/service/src/configuration-defaults.ts)：Files 读写三项、图片读取、问题、网页及可用时的六项协作工具；Shell、Git 工作树和两个 Skill 读取入口按宿主能力选择。`read_file/write_file/edit_file` 都支持准确的普通工作区外路径：请求批准模式取得本次人工批准，Auto 按实际审核结果，Full 按有效权限执行；父子限制与受保护资源不因此放宽。宿主允许 Browser 时另选择对应浏览器能力；新 Native 提供结构化浏览器工具，内部原子依赖按原来源核验。最小嵌入配置仍只默认提供问题工具。名称表同时列可选能力，不是每次 Run 的固定清单；Planning、Skill 和 MCP 仍按配置、能力及权限选择。旧 Task 工具和专用 required-result 机制已删除，不保留模型调用入口；上文已保存的证据结果只保历史读取。
+普通宿主的实际默认目录来自 [Service defaults](../../../apps/service/src/configuration-defaults.ts)。默认选择 Files 读写、图片读取、问题、网页及可用的协作工具。内置 Task 注册六项，常规 Service 新父轮隐藏 `wait_agent`，默认五项对父模型可见。Shell、Git 工作树和两个 Skill 读取入口按宿主能力选择。`read_file/write_file/edit_file` 都支持准确的普通工作区外路径：请求批准模式取得本次人工批准，Auto 按实际审核结果，Full 按有效权限执行；父子限制与受保护资源不因此放宽。宿主允许 Browser 时另选择对应浏览器能力；新 Native 提供结构化浏览器工具，内部原子依赖按原来源核验。最小嵌入配置仍只默认提供问题工具。名称表同时列可选能力，不是每次 Run 的固定清单；Planning、Skill 和 MCP 仍按配置、能力及权限选择。旧 Task 工具和专用 required-result 机制已删除，不保留模型调用入口；上文已保存的证据结果只保历史读取。
 
 工具按独立操作及可观察结果划分，不把模型填写的结论包装成事实来源。研究状态工具及其 records/context、权限例外和导出入口已撤回。计划工具管理步骤、批准和版本；专用验证工具已移除，检查通过普通 Shell 执行并如实报告。
 
-`wait_agent` 向主 Agent 提供新邮箱事件，宿主推进观察位置。发送消息后可继续独立工作；完整子报告通过原结果来源投递。`list_agents` 可以读取最近一次完整终态，以 `last_result_dispatch_id` 区分上一轮报告与当前活动工作。
+`list_agents` 只在最近结果属于当前派发时附上结果状态。内部记录保留最近结果的派发引用，完整报告经独立结果来源投递。已封存开放 `wait_agent` 的父轮仍沿原回执推进邮箱观察位置。工具适用范围归 [Task owner](extensions/task/README.md#完成通知与观察)。
 
 ## 验证边界
 

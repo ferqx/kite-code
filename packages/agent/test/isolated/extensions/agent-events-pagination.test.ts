@@ -30,7 +30,7 @@ test('Agent waits keep managed positions private and accept explicit positions f
       },
     },
   } as unknown as ToolContext;
-  const initial = await definition.execute({}, context);
+  const initial = await definition.execute({ waitMs: 30_000 }, context);
   expect(JSON.parse(initial.content)).toEqual({ reason: 'timeout', events: [], history_gap: true });
   expect(initial.details).toMatchObject({ agentEventObservation: { scope: '[]', nextSeq: '42' } });
   const legacy = modelCursor({ kind: 'agent_events', sessionId: 'root' }, '42');
@@ -92,6 +92,9 @@ for (const active of [true, false])
       },
       async readHumanWorkState() {
         return null;
+      },
+      async readAgentTargets(input: { agentIds: string[] }) {
+        return input.agentIds.map((agentId) => ({ agentId, seq: agentId.slice('child-'.length) }));
       },
       async listAgentEvents() {
         return {

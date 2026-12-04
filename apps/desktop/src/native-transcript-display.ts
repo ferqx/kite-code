@@ -8,6 +8,7 @@ type Reply = { identity: string; text: string } | undefined;
 function executionMetadata(previous: Transcript, current: Transcript): Transcript['messages'] {
   const lifecycle = (message: Transcript['messages'][number]) =>
     message.tracePending ||
+    message.systemKind === 'agent_result' ||
     ['turn_timing', 'turn_terminal', 'turn_failure', 'model_connection'].includes(
       message.systemKind ?? '',
     );
@@ -16,11 +17,25 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
       .filter((message) => message.systemKind === 'turn_timing')
       .map((message) => message.turnId),
   );
-  if (!turns.size) return previous.messages;
+  const openedSummaries = new Set(
+    current.messages
+      .filter((message) => message.agentResultOpening)
+      .map((message) => message.turnId),
+  );
+  const awaitingOpening = current.turnActivity?.awaitingAgentResultOpening
+    ? current.turnActivity.turnId
+    : undefined;
+  if (!turns.size && !openedSummaries.size && !awaitingOpening) return previous.messages;
   const fresh = new Map(current.messages.map((message) => [message.id, message]));
   const messages = previous.messages.flatMap((message) => {
-    if (!turns.has(message.turnId)) return [message];
     const next = fresh.get(message.id);
+    if (awaitingOpening && message.turnId === awaitingOpening && message.role !== 'user') return [];
+    if (
+      message.systemKind !== 'agent_result' &&
+      !turns.has(message.turnId) &&
+      !openedSummaries.has(next?.turnId)
+    )
+      return [message];
     if (lifecycle(message)) return next ? [next] : [];
     if (!next) return [message];
     // Preserve verified tool grouping while the metadata/body readers are held.
@@ -28,6 +43,7 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
     return [
       {
         ...message,
+        ...(openedSummaries.has(next.turnId) ? { turnId: next.turnId } : {}),
         settled: next.settled,
         streaming: next.streaming,
         finalReply: next.finalReply,
@@ -37,7 +53,8 @@ function executionMetadata(previous: Transcript, current: Transcript): Transcrip
   });
   const ids = new Set(messages.map((message) => message.id));
   for (const [index, message] of current.messages.entries()) {
-    if (!lifecycle(message) || ids.has(message.id)) continue;
+    if ((!lifecycle(message) && !openedSummaries.has(message.turnId)) || ids.has(message.id))
+      continue;
     // A new execution row keeps its place before the following saved history.
     const following = current.messages.slice(index + 1).find((item) => ids.has(item.id));
     const position = following

@@ -59,12 +59,16 @@ test('source-free default collaboration delivers the full child result and wakes
   ])
     expect(built.manifest.files.some((file) => file.path === path)).toBe(true);
   expect(built.manifest.entries.service.endsWith('.js')).toBe(true);
-  // Materialized third-party dependencies can include source and type files.
+  // The bundled XLSX skill names this script as a resource. Workspace runtime modules are compiled.
+  const workbookVerifier = 'node_modules/@kite-ai/agent/skills/office/xlsx/verify-sum.ts';
   expect(
     built.manifest.files
-      .filter(({ path }) => /^node_modules\/@kite-ai\/[^/]+\/(?!node_modules\/)/.test(path))
-      .some((file) => file.path.endsWith('.ts') && !file.path.endsWith('.d.ts')),
-  ).toBe(false);
+      .map(({ path }) => path)
+      .filter((path) => /^node_modules\/@kite-ai\/[^/]+\/(?!node_modules\/)/.test(path))
+      .filter(
+        (path) => path.endsWith('.ts') && !path.endsWith('.d.ts') && path !== workbookVerifier,
+      ),
+  ).toEqual([]);
   const { selectProfile } = (await import(
     join(built.root, 'node_modules/@kite-ai/agent/profile.js')
   )) as typeof import('@kite-ai/agent/profile');
@@ -78,7 +82,6 @@ test('source-free default collaboration delivers the full child result and wakes
     'follow_up_agent',
     'interrupt_agent',
     'send_agent_message',
-    'wait_agent_events',
     'list_agents',
   ];
   const legacyTaskTools = [
@@ -87,6 +90,8 @@ test('source-free default collaboration delivers the full child result and wakes
     'followup_agent',
     'cancel_agent_task',
     'run_agent',
+    'wait_agent',
+    'wait_agent_events',
     'wait_agents',
     'wait_agent_event',
   ];
@@ -133,7 +138,8 @@ test('source-free default collaboration delivers the full child result and wakes
         const index = parentCalls++;
         if (index === 0)
           selected = {
-            prompt: 'PACKAGED_CHILD_INPUT',
+            message: 'PACKAGED_CHILD_INPUT',
+            task_name: 'Packaged child',
           };
         content = 'PACKAGED_PARENT_DONE';
       }
@@ -369,7 +375,7 @@ test('source-free default collaboration delivers the full child result and wakes
       const accepted = JSON.parse((task.result as { content: string }).content);
       expect(accepted.accepted).toBe(true);
       expect(accepted.agent_id).toBe(carrier.childSessionId);
-      expect(accepted.state).toBe('queued');
+      expect(accepted.state).toBe('running');
       expect(accepted.ref).toBeUndefined();
       const exactCarrierCommandId = (
         database.query('SELECT origin_command_id FROM execution WHERE id=?').get(carrier.id) as {
@@ -439,6 +445,12 @@ test('source-free default collaboration delivers the full child result and wakes
       expect(childInput.request.tools.map((tool) => tool.id)).toContain('send_agent_message');
       {
         const reportRun = view.runs.find((run) => run.id !== parent.id)!;
+        expect(reportRun.conversationTurnId).toBe(parent.id);
+        expect(await client.getRun(reportRun.id)).toMatchObject({
+          id: reportRun.id,
+          agentContinuationOf: parent.id,
+          conversationTurnId: parent.id,
+        });
         const reportCommand = await client.getCommand(reportRun.originCommandId);
         expect(reportCommand.status).toBe('applied');
         const resultMessages = view.messages.filter((message) => message.agentResult);
@@ -446,7 +458,11 @@ test('source-free default collaboration delivers the full child result and wakes
         expect(resultMessages[0]).toMatchObject({
           role: 'system',
           runId: reportRun.id,
-          agentResult: { executionId: carrier.id, childSessionId: carrier.childSessionId },
+          agentResult: {
+            executionId: carrier.id,
+            childSessionId: carrier.childSessionId,
+            conversationTurnId: parent.id,
+          },
         });
         const model = view.executions.find(
           (execution) => execution.kind === 'model' && execution.runId === reportRun.id,
@@ -474,6 +490,7 @@ test('source-free default collaboration delivers the full child result and wakes
         expect(terminalCarrier.delivery).toBe('consumed');
         expect(reportCommand.receipt).toMatchObject({
           runId: reportRun.id,
+          conversationTurnId: parent.id,
           executionId: carrier.id,
           mode: 'idle_new_turn',
           outcome: 'report_started',

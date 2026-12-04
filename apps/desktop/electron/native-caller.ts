@@ -1340,8 +1340,8 @@ export class NativeCaller {
           : 'fresh',
       session: view.session,
       runs: view.runs,
-      // The selection already carries full results for the execution details.
-      // Only failed Model attempts need result facts in this independent observation.
+      // The fast reading must carry the Model's body-free creation batches
+      // alongside the first Tools, so the renderer can start with their group.
       executions: view.executions.map((execution) => ({
         id: execution.id,
         originStoreId: execution.originStoreId,
@@ -1358,6 +1358,14 @@ export class NativeCaller {
         modelRetry: execution.modelRetry,
         ...(execution.kind === 'model' && execution.status === 'failed'
           ? { result: execution.result }
+          : {}),
+        ...(execution.kind === 'model' &&
+        execution.status === 'succeeded' &&
+        execution.result &&
+        typeof execution.result === 'object' &&
+        !Array.isArray(execution.result) &&
+        Array.isArray(execution.result.agentSpawnBatches)
+          ? { result: { agentSpawnBatches: execution.result.agentSpawnBatches } }
           : {}),
       })),
       compressionProgress: view.compressionProgress,

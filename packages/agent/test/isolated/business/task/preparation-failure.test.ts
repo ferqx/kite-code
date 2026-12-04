@@ -33,13 +33,20 @@ for (const entry of cases)
     const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'fixture' });
     const expectedStoreId = (await store.getMetadata()).storeId;
     const child = createFixedModel([[finish]]);
+    const childCanFinish = Promise.withResolvers<void>();
+    const gatedChild = {
+      async *stream(...args: Parameters<typeof child.stream>) {
+        await childCanFinish.promise;
+        yield* child.stream(...args);
+      },
+    };
     const parent = createFixedModel([
       [
         {
           type: 'tool_call',
           id: 'original-spawn',
           name: 'spawn_agent',
-          arguments: '{"prompt":"Inspect once without modifications."}',
+          arguments: '{"task_name":"Inspect","message":"Inspect once without modifications."}',
         },
         { ...finish, reason: 'tool_calls' },
       ],
@@ -104,10 +111,18 @@ for (const entry of cases)
       store,
       model: parent,
       modelId: 'parent',
+      modelConcurrency: 2,
       extensions: [task],
       permissions: { authorize: async () => ({ allowed: true, revision: 'owned' }) },
       childConfigurations: [
-        { id: 'worker', version: '1', model: child, modelId: 'child', toolIds: [], snapshot: {} },
+        {
+          id: 'worker',
+          version: '1',
+          model: gatedChild,
+          modelId: 'child',
+          toolIds: [],
+          snapshot: {},
+        },
       ],
       async resolveChildRunConfiguration() {
         const attempt = ++prepares;
@@ -137,7 +152,7 @@ for (const entry of cases)
             });
           }
         }
-        return { model: child, modelId: 'child', toolIds: [], snapshot: {} };
+        return { model: gatedChild, modelId: 'child', toolIds: [], snapshot: {} };
       },
     });
     try {
@@ -166,6 +181,7 @@ for (const entry of cases)
         },
       });
       await runtime.waitForCommand('work', { timeoutMs: 5000 });
+      childCanFinish.resolve();
       const rows = await store.listExecutions('s');
       const carrier = rows.find((row) => row.childSessionId);
       if (entry.accepted === true && carrier)
@@ -180,7 +196,13 @@ for (const entry of cases)
       )!;
       expect(feedback.sourceIds).toEqual([spawn.id]);
       expect(feedback.toolCallId).toBe(spawn.callId);
-      expect(feedback.content).toContain(raw.content);
+      if (entry.accepted === true)
+        expect(JSON.parse(feedback.content)).toMatchObject({
+          accepted: true,
+          dispatch_id: carrier!.id,
+          state: 'running',
+        });
+      else expect(feedback.content).toContain(raw.content);
       expect(JSON.stringify(parent.requests)).not.toContain(privateMarker);
       expect(raw.content).not.toContain(privateMarker);
       if (entry.accepted === false) {
@@ -230,6 +252,7 @@ for (const entry of cases)
         expect(disposals).toBe(1);
       } else await runtime.close();
     } finally {
+      childCanFinish.resolve();
       releaseCommitted();
       if (entry.mode !== 'cleanup-unconfirmed') await runtime.close();
       await store.close();
@@ -244,9 +267,7 @@ for (const entry of cases)
     const expectedStoreId = (await store.getMetadata()).storeId;
     const child = createFixedModel([[finish], [finish]]);
     const requests: ModelRequest[] = [];
-    let assigned = false,
-      followed = false,
-      cursor = '0';
+    let assigned = false;
     let prepares = 0,
       admissions = 0,
       receiptReads = 0,
@@ -317,9 +338,13 @@ for (const entry of cases)
               type: 'tool_call',
               id: 'spawn-first',
               name: 'spawn_agent',
-              arguments: '{"prompt":"Inspect once without modifications."}',
+              arguments: '{"task_name":"Inspect","message":"Inspect once without modifications."}',
             };
-          } else if (followed) {
+          } else if (
+            request.messages.some(
+              ({ role, toolCallId }) => role === 'tool' && toolCallId === 'original-followup',
+            )
+          ) {
             yield finish;
             return;
           } else {
@@ -327,25 +352,28 @@ for (const entry of cases)
             if (original.status === 'succeeded') {
               originalId = original.id;
               originalResult = structuredClone(original.result);
-              followed = true;
+              const listing = await store.listStableAgents({
+                expectedStoreId,
+                sessionId: 's',
+                subjectId: 'owner',
+                extensionId: 'builtin.task',
+                agentIds: [original.childSessionId!],
+              });
               yield {
                 type: 'tool_call',
                 id: 'original-followup',
                 name: 'follow_up_agent',
                 arguments: JSON.stringify({
-                  agent_id: original.childSessionId,
-                  content: 'Continue this same collaborator once.',
+                  target: `a${listing.items[0]!.seq}`,
+                  message: 'Continue this same collaborator once.',
                 }),
               };
             } else {
-              const observed = request.messages.filter((message) => message.role === 'tool').at(-1);
-              if (observed?.toolCallId?.startsWith('wait-'))
-                cursor = JSON.parse(observed.content).next_seq;
               yield {
                 type: 'tool_call',
                 id: `wait-${requests.length}`,
-                name: 'wait_agent_events',
-                arguments: JSON.stringify({ after_seq: cursor, wait_ms: 1000 }),
+                name: 'wait_agent',
+                arguments: JSON.stringify({ dispatch_ids: [original.id] }),
               };
             }
           }
@@ -431,7 +459,14 @@ for (const entry of cases)
         .messages.find((message) => message.toolCallId === 'original-followup')!;
       expect(feedback.sourceIds).toEqual([follow.id]);
       expect(feedback.toolCallId).toBe(follow.callId);
-      expect(feedback.content).toContain(raw.content);
+      if (entry.accepted === true)
+        expect(JSON.parse(feedback.content)).toMatchObject({
+          accepted: true,
+          mode: 'new_turn',
+          dispatch_id: expect.any(String),
+          state: 'running',
+        });
+      else expect(feedback.content).toContain(raw.content);
       expect(JSON.stringify(requests)).not.toContain(privateMarker);
       expect((await store.getExecution(originalId))!.result).toEqual(originalResult);
       if (entry.accepted === false) {

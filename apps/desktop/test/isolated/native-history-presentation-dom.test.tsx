@@ -1480,10 +1480,15 @@ test('late verified child directory updates its direct row without replacing exp
     await f.release('runs');
     await f.release('tools');
     await act(async () => f.host.querySelector<HTMLButtonElement>(elapsedTrigger)!.click());
-    const toolDisclosure = '.conversation-trace > button.conversation-trace-trigger';
+    const toolDisclosure = '[data-direct-trace-tool] button.tool-activity-summary';
     await f.until(() => f.host.querySelectorAll(toolDisclosure).length === 2);
-    for (const button of f.host.querySelectorAll<HTMLButtonElement>(toolDisclosure)) {
-      expect(button.textContent).toBe('工具执行');
+    const disclosures = [...f.host.querySelectorAll<HTMLButtonElement>(toolDisclosure)];
+    expect(disclosures.map((button) => button.querySelector('.tool-label')?.textContent)).toEqual([
+      'custom.reader-1',
+      'custom.reader-2',
+    ]);
+    expect(f.host.querySelectorAll('.conversation-trace > button')).toHaveLength(0);
+    for (const button of disclosures) {
       await act(async () => button.click());
     }
     await f.until(() => !!f.host.querySelector('.child-agent-activity'));

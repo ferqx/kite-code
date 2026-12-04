@@ -8,7 +8,7 @@ import {
 import { canonicalJson } from '../json';
 import type { CapabilityDescription } from './index';
 
-/** Only exact current builtin role declarations receive internal-record classification. */
+/** Refines requests routed by the host from its registered builtin Task extension. */
 export function createDefaultTaskRequestClassifier(selectedRoles: readonly TrustedTaskRole[]) {
   const roles = structuredClone(selectedRoles).filter((selected) =>
     defaultTaskRoles.some(
@@ -17,6 +17,10 @@ export function createDefaultTaskRequestClassifier(selectedRoles: readonly Trust
     ),
   );
   return (request: AuthorizationRequest): Partial<CapabilityDescription> | undefined => {
+    if (request.definitionVersion !== '1') return;
+    if (request.kind === 'tool' && request.definitionId === 'task.message')
+      return { effects: ['record_write'], safeRead: false, internalRecordOnly: true };
+
     const input = request.input;
     const role =
       request.kind === 'tool' &&
@@ -30,8 +34,7 @@ export function createDefaultTaskRequestClassifier(selectedRoles: readonly Trust
         : request.kind === 'job' && request.definitionId.startsWith('agent/')
           ? request.definitionId.slice('agent/'.length)
           : undefined;
-    if (request.definitionVersion !== '1' || !roles.some((selected) => selected.id === role))
-      return undefined;
+    if (!roles.some((selected) => selected.id === role)) return undefined;
     return {
       revision: `builtin.task.internal:${createHash('sha256')
         .update(

@@ -77,6 +77,100 @@ const card: Interaction = {
 
 type ApprovalJson = NonNullable<Interaction['request']>;
 
+test('the external file read label follows the exact frozen parent and child approval policies', async () => {
+  const f = fixture();
+  const path = '/finance-archive/guangzhou/签字底稿.md';
+  const leaf = { effects: ['read', 'external'], mode: 'accept_edits', reason: 'approval_required' };
+  const inner = {
+    kind: 'parent_child_permission_intersection',
+    policies: [
+      { scope: 'parent', revision: 'p1', request: leaf },
+      { scope: 'child', revision: 'p2', request: null },
+    ],
+  };
+  const policy = {
+    kind: 'parent_child_permission_intersection',
+    policies: [
+      { scope: 'parent', revision: 'child-intersection/p1', request: inner },
+      { scope: 'child', revision: 'p2', request: null },
+    ],
+  };
+  const request = {
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    input: { path },
+    policy,
+    options: [{ optionId: 'once', kind: 'once', presentation: { label: '仅此次', details: [] } }],
+  } satisfies ApprovalJson;
+  const read: Interaction = {
+    ...card,
+    definitionId: 'files.read',
+    definitionVersion: '5',
+    sessionId: 'child',
+    ancestry: ['child', 's'],
+    request,
+  };
+  const answers: unknown[] = [];
+  const render = async (interaction: Interaction) =>
+    act(async () =>
+      f.root.render(
+        <InteractionCard
+          compactApproval
+          interaction={interaction}
+          onAnswer={(source, answer) => {
+            answers.push({ id: source.id, answer });
+          }}
+          renderApproval={(props) => <NativeApproval {...props} embedded />}
+        />,
+      ),
+    );
+  const label = () => f.host.querySelector('.approval-tool-label')?.textContent;
+  const approve = () =>
+    f.host.querySelector<HTMLButtonElement>('.approval-actions button.primary')!;
+
+  try {
+    await render(read);
+    expect(label()).toBe('读取文件');
+    expect(f.host.querySelector('.approval-command')?.textContent).toBe(path);
+    expect(approve().textContent).toBe('允许读取');
+    expect(approve().getAttribute('aria-description')).toBe('仅批准此次');
+    expect(f.host.querySelector('button[aria-label="更多批准方式"]')).toBeNull();
+    await act(async () => approve().click());
+    expect(answers).toEqual([
+      { id: read.id, answer: { kind: 'approval', decision: 'approve', optionId: 'once' } },
+    ]);
+
+    const unmatched: Interaction[] = [
+      { ...read, definitionVersion: '4', request: { ...request, definitionVersion: '4' } },
+      {
+        ...read,
+        request: { ...request, policy: { ...policy, kind: 'unrecognized_wrapper' } },
+      },
+      {
+        ...read,
+        request: {
+          ...request,
+          policy: { ...policy, policies: [{ ...policy.policies[0]!, scope: 'other' }] },
+        },
+      },
+      {
+        ...read,
+        request: { ...request, input: { path, policy }, policy: { effects: ['read'] } },
+      },
+    ];
+    for (const interaction of unmatched) {
+      await render(interaction);
+      expect(label()).toBe('files.read');
+      expect(approve().textContent).toBe('仅此次');
+    }
+    await render({ ...read, request: { ...request, definitionId: 'files.write' } });
+    expect(label()).toBe('files.read');
+    expect(approve().disabled).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
 test('the original Approval form consumes the verified complete request and submits only the original card and offered grant', async () => {
   const deadline = Date.now() + 5000;
   const f = fixture(),

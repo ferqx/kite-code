@@ -13,10 +13,11 @@ import {
   questionDraftKey,
 } from '@kite-ai/ui';
 import {
+  ChildAgentIconSlotsContext,
   CommittedErrorFeedback,
   Button as DesktopButton,
+  type Message as DesktopMessage,
   joinPromptReferences,
-  MessageContent,
   type OutputLibraryItem,
   outputLibraryFileKey,
   PlanExecutionProgress,
@@ -62,7 +63,12 @@ import type {
   NativeFileChangeDetail,
 } from './file-changes-bridge';
 import { inputImageCount } from './input-images-bridge';
-import { nativeAgentActivityForTool } from './native-agent-activity';
+import {
+  nativeAgentActivityForTool,
+  nativeAgentWaitRemaining,
+  nativeLiveAgentWaitDispatchIds,
+} from './native-agent-activity';
+import { nativeAgentCreationBatches, projectNativeAgentGroups } from './native-agent-groups';
 import { NativeApproval } from './native-approval';
 import { NativeApprovalFeedback } from './native-approval-feedback';
 import { NativeApprovalGroup } from './native-approval-group';
@@ -98,7 +104,7 @@ import {
 } from './native-browser-session';
 import { useNativeCacheMetrics } from './native-cache-metrics';
 import { NativeCallerView } from './native-caller';
-import { NativeChildDetail } from './native-child-detail';
+import { NativeChildDetail, type NativeChildDetailProps } from './native-child-detail';
 import { NativeContextView } from './native-context';
 import { useNativeContextUsage } from './native-context-usage';
 import {
@@ -195,6 +201,7 @@ import {
   liveToolMessages,
   NativeToolPresentation,
   nativeToolPresentationKey,
+  readNativeAgentMessageBody,
   useNativeToolMessages,
 } from './native-tool-messages';
 import { type NativeToolRenderer, renderNativeToolGroup } from './native-tool-renderer';
@@ -759,8 +766,18 @@ function NativeDesktopContent({
     frame.pendingSessionId && frame.preview && !state?.selection ? emptyHistory : publishedMessages;
   const executionTabSequence = useRef(0);
   const [childTabRequest, setChildTabRequest] = useState<
-    SessionChildTabRequest & { parent: string }
+    SessionChildTabRequest & {
+      parent: string;
+      reportFocus?: NativeChildDetailProps['reportFocus'];
+    }
   >();
+  const completeChildReportFocus = useCallback((requestId: number) => {
+    setChildTabRequest((current) =>
+      current?.requestId === requestId && current.reportFocus
+        ? { ...current, reportFocus: undefined }
+        : current,
+    );
+  }, []);
   const [activeChildTab, setActiveChildTab] = useState<SessionChildTarget & { parent: string }>();
   const requestedChildTab = useRef(activeChildTab);
   const [shellTabRequest, setShellTabRequest] = useState<
@@ -5813,7 +5830,11 @@ function NativeDesktopContent({
   const freshTranscript = useMemo(() => {
     if (!readingParent || !selection) {
       transcriptProjection.current.clear();
-      return { messages: readingParent ? desktopMessages(displayMessages) : [] };
+      return {
+        messages: readingParent
+          ? desktopMessages(displayMessages.filter((message) => !message.agentResult))
+          : [],
+      };
     }
     const boundary = JSON.stringify([
       replyDisplayScope,
@@ -5832,6 +5853,7 @@ function NativeDesktopContent({
       storeId: selection.storeId,
       sessionId: selection.session.id,
       clientStartedAt: state?.clientStartedAt,
+      historyLoading: historyState.phase === 'loading',
       traceTurns: true,
       fullReply: (message) => {
         const body = verifiedReplyBodies.current.get(
@@ -5854,6 +5876,7 @@ function NativeDesktopContent({
     replyDisplayScope,
     state?.historyEpoch,
     state?.clientStartedAt,
+    historyState.phase,
     verifiedReplyRevision,
   ]);
   const transcriptBoundary = JSON.stringify([
@@ -6187,19 +6210,64 @@ function NativeDesktopContent({
       ? firstSubmission.commandId
       : undefined;
   const toolPresentation = useRef(new NativeToolPresentation());
+  const creationBatches = useMemo(
+    () =>
+      selection
+        ? nativeAgentCreationBatches(
+            executionRecords ?? [],
+            selection.storeId,
+            selection.session.id,
+          )
+        : [],
+    [executionRecords, selection],
+  );
+  const creationKeys = useMemo(
+    () =>
+      new Set(
+        creationBatches.flatMap(({ toolKeys }) => toolKeys.filter((key) => key !== undefined)),
+      ),
+    [creationBatches],
+  );
+  const awaitingOpeningTurn = transcript.turnActivity?.awaitingAgentResultOpening
+    ? transcript.turnActivity.turnId
+    : undefined;
   const messageModels = useMemo(() => {
+    const creationUpper = executionObservation?.session.nextSeq ?? selection?.session.nextSeq;
+    const knownExecutions = new Set(executionRecords?.map(({ id }) => id));
+    // History can publish a receipt ahead of the fast execution reading.
+    // Its original Model batch must decide whether the first Tool is standalone.
+    const earlyCreations = new Set(
+      creationUpper === undefined
+        ? []
+        : displayMessages
+            .filter(
+              (message) =>
+                message.role === 'tool' &&
+                !message.originMessage &&
+                message.sessionId === selection?.session.id &&
+                message.sourceIds?.length === 1 &&
+                !knownExecutions.has(message.sourceIds[0]!) &&
+                BigInt(message.seq) > BigInt(creationUpper),
+            )
+            .map(({ id }) => id),
+    );
     const models = preparing
       ? []
       : toolPresentation.current.project(
           replyDisplayScope,
-          transcript.messages,
+          transcript.messages.filter(
+            (message) => message.toolName !== 'spawn_agent' || !earlyCreations.has(message.id),
+          ),
           toolMessages.entries,
-          liveTools,
+          awaitingOpeningTurn
+            ? liveTools.filter(({ message }) => message.turnId !== awaitingOpeningTurn)
+            : liveTools,
           {
             bridge,
             key: JSON.stringify([state?.generation, directory?.storeId ?? selection?.storeId]),
           },
           toolMessages.pendingMessageIds,
+          creationKeys,
         );
     // Older saved inputs may identify their command only through the exact
     // local Run and sourceIds. Keep that proven alias across later refreshes.
@@ -6316,8 +6384,12 @@ function NativeDesktopContent({
     state?.generation,
     directory?.storeId,
     transcript.messages,
+    awaitingOpeningTurn,
+    executionObservation?.session.nextSeq,
+    executionRecords,
     toolMessages.entries,
     toolMessages.pendingMessageIds,
+    creationKeys,
     liveTools,
     pendingInputModels,
     inputDeliveries,
@@ -6341,6 +6413,71 @@ function NativeDesktopContent({
     () => new Map(displayMessages.map((message) => [message.id, message])),
     [displayMessages],
   );
+  const toolFactsById = useMemo(
+    () => new Map(toolMessages.entries.map((fact) => [fact.messageId, fact])),
+    [toolMessages.entries],
+  );
+  const liveAgentWaits = useMemo(() => {
+    const targets = new Map<string, readonly string[]>();
+    for (const { message, execution } of liveTools) {
+      if (message.toolName !== 'wait_agent_events') continue;
+      const ids = nativeLiveAgentWaitDispatchIds(execution);
+      if (ids) targets.set(message.id, ids);
+    }
+    for (const row of messageModels) {
+      if (row.toolName !== 'wait_agent_events' || targets.has(row.id)) continue;
+      const ids = toolPresentation.current.retainedAgentWaitDispatchIds(row);
+      if (ids) targets.set(row.id, ids);
+    }
+    return targets;
+  }, [liveTools, messageModels]);
+  const agentGroups = useMemo(() => {
+    const factFor = (row: DesktopMessage) =>
+      toolFactsById.get(row.id) ?? toolPresentation.current.retainedFact(row);
+    return projectNativeAgentGroups(messageModels, {
+      factFor,
+      activityFor: (row) =>
+        nativeAgentActivityForTool(
+          environment.agentActivities,
+          messagesById.get(row.id),
+          factFor(row),
+        ),
+      messageFor: (row) => messagesById.get(row.id),
+      liveWaitTargets: liveAgentWaits,
+      batches: creationBatches,
+      activeTurn: executionUnconfirmed ? undefined : transcript.turnActivity?.turnId,
+    });
+  }, [
+    creationBatches,
+    environment.agentActivities,
+    executionUnconfirmed,
+    liveAgentWaits,
+    messageModels,
+    messagesById,
+    toolFactsById,
+    transcript.turnActivity?.turnId,
+  ]);
+  const waitingForAgents = executionUnconfirmed
+    ? undefined
+    : nativeAgentWaitRemaining(selection, transcript.turnActivity?.turnId);
+  let standaloneAgentWait = waitingForAgents;
+  if (selection && waitingForAgents && agentGroups.groupedWaits.size) {
+    const groupedWaitKeys = new Set(
+      messageModels
+        .filter((row) => agentGroups.groupedWaits.has(row.id))
+        .map((row) => row.presentationKey ?? row.id),
+    );
+    // The saved receipt can arrive before the live selection catches up.
+    // Its group row still owns the waiting presentation for this execution.
+    standaloneAgentWait = nativeAgentWaitRemaining(
+      selection,
+      transcript.turnActivity?.turnId,
+      (id, runId) =>
+        !groupedWaitKeys.has(
+          nativeToolPresentationKey(selection.storeId, selection.session.id, runId, id),
+        ),
+    );
+  }
   let latestFinalReply: (typeof messageModels)[number] | undefined;
   for (let index = messageModels.length - 1; index >= 0; index--) {
     const message = messageModels[index]!;
@@ -7520,6 +7657,37 @@ function NativeDesktopContent({
       const reader = searchReader(e.id, true);
       return reader ? [reader] : [];
     });
+  const openChildReport = (
+    sessionId: string,
+    executionId: string,
+    title: string,
+    runId?: string | null,
+  ) => {
+    if (!childReadAvailable || !selection || selected.current !== selection.session.id) return;
+    const requestId = ++executionTabSequence.current;
+    setChildTabRequest({
+      parent: childParent,
+      requestId,
+      sessionId,
+      executionId,
+      title,
+      childAgentIdentity: JSON.stringify([selection.storeId, sessionId]),
+      reportFocus: { requestId, ...(runId ? { runId } : {}) },
+    });
+  };
+  const openResultChild = (messageId: string, executionId: string) => {
+    const opening = transcript.messages.find(
+      (row) => row.id === messageId && row.agentResultOpening,
+    );
+    const result = opening?.agentResult;
+    if (!result) return;
+    if (result.executionId === executionId) {
+      openChildReport(result.childSessionId, executionId, result.name, result.childRunId);
+      return;
+    }
+    const member = result.members?.find((entry) => entry.executionId === executionId);
+    if (member) openChildReport(member.childSessionId, executionId, member.name);
+  };
   const renderNativeMessage = (
     model: Parameters<NonNullable<SessionPageProps['renderMessageContent']>>[0],
     detailsOpen = true,
@@ -7527,9 +7695,9 @@ function NativeDesktopContent({
     const message = messagesById.get(model.id);
     const firstPending = firstVisible && !firstSaved && model.id === firstSubmission.commandId;
     const openable = messageReadAvailable;
-    if (message?.deferredText && selection && state) {
-      if (model.shell || model.toolName === 'shell_execute') return null;
-      return (
+    if (message?.deferredText && (model.shell || model.toolName === 'shell_execute')) return null;
+    const deferredText =
+      message?.deferredText && selection && state ? (
         <NativeMessageText
           key={JSON.stringify([replyDisplayScope, message.id, message.deferredText.sha256])}
           bridge={bridge}
@@ -7542,8 +7710,8 @@ function NativeDesktopContent({
           automatic={message.role !== 'tool' && message.role !== 'user'}
           active={detailsOpen}
         />
-      );
-    }
+      ) : undefined;
+    if (deferredText) return deferredText;
     const openFile = (path: string, line?: number) => {
       if (
         !message ||
@@ -7623,7 +7791,6 @@ function NativeDesktopContent({
     if (!message || !selection || !state) return null;
     if (message.agentMessage)
       return <NativeModelOutputMessage message={message} storeId={selection.storeId} />;
-    if (message.agentResult) return message.content && <MessageContent text={message.content} />;
     if (
       message.role === 'user' &&
       !message.content &&
@@ -7712,6 +7879,23 @@ function NativeDesktopContent({
       </WebLinkContext.Provider>
     );
   };
+  const readAgentMessageBody =
+    bridge && state && selection
+      ? (fact: Parameters<typeof readNativeAgentMessageBody>[2], signal: AbortSignal) =>
+          readNativeAgentMessageBody(
+            bridge,
+            {
+              generation: state.generation,
+              historyEpoch: state.historyEpoch ?? 0,
+              viewSelection: selection.viewSelection ?? selection.viewGeneration,
+              storeId: selection.storeId,
+              sessionId: selection.session.id,
+              workspaceId: selection.session.workspaceId,
+            },
+            fact,
+            signal,
+          )
+      : undefined;
   const renderNativeTools: NativeToolRenderer = (group, controls) => {
     const plan =
       group.length === 1 && group[0]?.toolName === 'planning.review' ? group[0] : undefined;
@@ -7773,10 +7957,14 @@ function NativeDesktopContent({
       retainsLiveRow: (model) => toolPresentation.current.retainsLiveRow(model),
       targets: fileTargets.displayEntries,
       liveTools,
+      agentGroups: agentGroups.creationGroups,
+      agentOperations: agentGroups.operationGroups,
+      activeTurn: executionUnconfirmed ? undefined : transcript.turnActivity?.turnId,
       executionUnconfirmed,
       observationUnavailable: !!(selection?.viewLoading || selection?.permissionUnavailable),
       diagnostics,
       metadataPending: toolMessages.pendingMessageIds,
+      readAgentMessageBody,
       renderOriginal: renderNativeMessage,
       renderSearch: (model, executionId, live) => {
         const message = messagesById.get(model.id);
@@ -7809,11 +7997,12 @@ function NativeDesktopContent({
       agentProps: (model, fact) => {
         const activity = nativeAgentActivityForTool(
           environment.agentActivities,
-          messages.find((message) => message.id === model.id),
+          messagesById.get(model.id),
           fact,
         );
         return {
           childAgent: activity?.childAgent,
+          childDispatchId: activity?.executionId,
           childDetail:
             activity &&
             childReadAvailable &&
@@ -7821,14 +8010,11 @@ function NativeDesktopContent({
               ? {
                   label: activity.childAgent.name,
                   onOpen: () =>
-                    setChildTabRequest({
-                      parent: childParent,
-                      requestId: ++executionTabSequence.current,
-                      sessionId: activity.sessionId,
-                      executionId: activity.executionId,
-                      title: activity.childAgent.name,
-                      childAgentIdentity: activity.childAgent.identity,
-                    }),
+                    openChildReport(
+                      activity.sessionId,
+                      activity.executionId,
+                      activity.childAgent.name,
+                    ),
                 }
               : undefined,
         };
@@ -7905,7 +8091,6 @@ function NativeDesktopContent({
     });
     return plan ? <div className="native-plan-review-message">{rendered}</div> : rendered;
   };
-  const toolFactsById = new Map(toolMessages.entries.map((fact) => [fact.messageId, fact]));
   const liveToolsById = new Map(liveTools.map((tool) => [tool.message.id, tool.execution]));
   const sharedHistoryFacts = [
     bridge,
@@ -7965,6 +8150,7 @@ function NativeDesktopContent({
             toolPresentation.current.retainedFact(row),
             toolPresentation.current.retainsLiveRow(row),
             JSON.stringify(child?.childAgent),
+            child?.started,
             child?.executionId,
             child?.sessionId,
             !!child && childReadAvailable,
@@ -8263,8 +8449,8 @@ function NativeDesktopContent({
         pendingReading && !(firstVisible && !firstSaved)
           ? []
           : planReviewMessages.length
-            ? [...messageModels, ...planReviewMessages]
-            : messageModels
+            ? [...agentGroups.messages, ...planReviewMessages]
+            : agentGroups.messages
       }
       hideEmptyWelcome={
         (!preparing && rejectedInputs.size > 0) ||
@@ -8298,6 +8484,7 @@ function NativeDesktopContent({
       renderMessageContent={renderNativeMessage}
       renderMessageAttachments={renderNativeAttachments}
       renderToolActivity={renderNativeTools}
+      onOpenAgentResultChild={childReadAvailable ? openResultChild : undefined}
       historyEntryFacts={historyEntryFacts}
       plainHistoryFacts={plainHistoryFacts}
       traceTurns
@@ -8361,6 +8548,8 @@ function NativeDesktopContent({
             ? {
                 ...transcript.turnActivity,
                 executionUnconfirmed,
+                waitingForAgents: standaloneAgentWait ?? waitingForAgents,
+                agentWaitInGroup: !!waitingForAgents && !standaloneAgentWait,
                 // Read admission is revoked during scans; the last observed Run still owns its label.
                 unavailable: executionObservation
                   ? executionObservation.phase === 'unavailable'
@@ -8644,6 +8833,15 @@ function NativeDesktopContent({
           storeId={selection?.storeId ?? ''}
           sessionId={sessionId}
           executionId={executionId}
+          reportFocus={
+            childTabRequest?.parent === childParent &&
+            childTabRequest.sessionId === sessionId &&
+            childTabRequest.executionId === executionId
+              ? childTabRequest.reportFocus
+              : undefined
+          }
+          onReportFocused={completeChildReportFocus}
+          onRetry={environment.refreshChild}
           executionUnconfirmed={executionUnconfirmed}
           readActive={
             !settingsOpen &&
@@ -9728,7 +9926,9 @@ function NativeDesktopContent({
   };
   return windowFrame(
     <CommittedErrorFeedback report={showOperationMessage}>
-      {outputFiles.withReferences(sessionPage)}
+      <ChildAgentIconSlotsContext.Provider value={environment.childAgentIconSlots}>
+        {outputFiles.withReferences(sessionPage)}
+      </ChildAgentIconSlotsContext.Provider>
       {settingsOpen &&
         (settingsPort ? (
           <NativeSettingsRoot

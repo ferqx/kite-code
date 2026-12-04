@@ -1,7 +1,12 @@
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { act, useCallback, useEffect, useState } from 'react';
-import { childAgentAppearance } from '../../src/desktop/ApprovalHeader';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  ChildAgentIcon,
+  ChildAgentIconSlotsContext,
+  childAgentAppearance,
+} from '../../src/desktop/ApprovalHeader';
 import type {
   SessionChildTabRequest,
   SessionChildTarget,
@@ -1684,4 +1689,30 @@ test('local read handles remain distinct from deliveries and release only on exp
   expect(released).toEqual(['same']);
   await act(() => model.closeTab(id));
   expect(released).toEqual(['same']);
+});
+
+test('verified child appearance uses ten colors and keeps glyphs distinct beyond the icon library', () => {
+  const entries = Array.from({ length: 18 }, (_, index) => [`child-${index}`, index] as const);
+  const slots = new Map(entries);
+  const template = document.createElement('template');
+  template.innerHTML = renderToStaticMarkup(
+    <ChildAgentIconSlotsContext.Provider value={slots}>
+      {entries.map(([identity]) => (
+        <ChildAgentIcon key={identity} identity={identity} />
+      ))}
+      <ChildAgentIcon identity="unverified-child" />
+    </ChildAgentIconSlotsContext.Provider>,
+  );
+  const icons = [...template.content.querySelectorAll('[data-child-icon]')];
+  expect(icons.map((element) => element.getAttribute('data-child-icon'))).toEqual(
+    entries.map(([, index]) => String(index)),
+  );
+  expect(
+    new Set(icons.slice(0, 10).map((icon) => icon.getAttribute('data-child-color'))).size,
+  ).toBe(10);
+  const shapeMarkup = icons.slice(0, 16).map((icon) => icon.querySelector('svg')?.innerHTML);
+  expect(shapeMarkup.every((shape) => Boolean(shape))).toBe(true);
+  expect(new Set(shapeMarkup).size).toBe(16);
+  expect(icons.slice(16).map((icon) => icon.textContent)).toEqual(['17', '18']);
+  expect(template.content.lastElementChild?.innerHTML).toBe('');
 });

@@ -11,9 +11,8 @@ import {
   TraceTitle,
 } from './components/ui/trace';
 import { DeferredProcessContent } from './DeferredProcessContent';
-import { completedToolSummary, toolIcon, toolTextFailed } from './ToolActivity';
+import { completedToolSummary, toolIcon } from './ToolActivity';
 import type { Message } from './types';
-import { webFetchBatchDisplay } from './web-fetch-batch-display';
 
 export const traceKey = (boundary: Message) =>
   `trace-after:${boundary.presentationKey ?? boundary.id}`;
@@ -145,12 +144,7 @@ export function ConversationTrace({
   expanded: Readonly<Record<string, boolean>>;
   restoredExpanded: ReadonlySet<string>;
   onToggle: (id: string, open: boolean) => void;
-  renderTool: (
-    message: Message,
-    parentOpen: boolean,
-    summaryTitle?: string,
-    directDetails?: boolean,
-  ) => ReactNode;
+  renderTool: (message: Message, parentOpen: boolean, summaryTitle?: string) => ReactNode;
   renderReasoning?: (message: Message, open: boolean) => ReactNode;
 }) {
   const first = steps[0];
@@ -158,16 +152,6 @@ export function ConversationTrace({
   const singleTool = !grouped && first?.role === 'tool' ? first : undefined;
   const completedTitle =
     summarizeTools && singleTool ? completedToolSummary(singleTool) : undefined;
-  // Keep a background launch in the same row when its later Job supplies a summary.
-  // Other omitted actions still use the disclosure for their original row and result.
-  const shell = singleTool?.shell;
-  const acceptedLaunch = shell?.operation === 'launch' && shell.accepted && !!shell.jobExecutionId;
-  const omittedTool =
-    summarizeTools && singleTool && !completedTitle && !acceptedLaunch ? singleTool : undefined;
-  const showSummary = grouped || !!omittedTool;
-  const summaryLabel =
-    (omittedTool?.status === 'failed' ? webFetchBatchDisplay(omittedTool)?.label : undefined) ??
-    label;
   const firstTool = steps.find((step) => step.role === 'tool');
   const summaryIcon = firstTool ? toolIcon(firstTool) : BulbIcon;
   const panelId = useId();
@@ -176,9 +160,8 @@ export function ConversationTrace({
   // being read. Keep that first step mounted until the reader closes the group.
   const firstDetailKey = first?.role === 'tool' ? `activity:${firstKey}` : firstKey;
   const open =
-    (expanded[id] ??
-      ((grouped || omittedTool) && firstDetailKey ? expanded[firstDetailKey] : undefined)) === true;
-  const showSteps = !showSummary || open;
+    (expanded[id] ?? (grouped && firstDetailKey ? expanded[firstDetailKey] : undefined)) === true;
+  const showSteps = !grouped || open;
   const detailsOpen = processOpen && showSteps;
   // Older singleton layouts could save only their outer disclosure.
   useEffect(() => {
@@ -191,15 +174,13 @@ export function ConversationTrace({
     <TraceLine
       className="conversation-trace-line"
       data-reasoning={!firstTool || undefined}
-      status={
-        running ? 'running' : omittedTool && toolTextFailed(omittedTool) ? 'error' : undefined
-      }
+      status={running ? 'running' : undefined}
     >
       <TraceIcon>
         {showProgress ? <TraceProgress /> : <HugeiconsIcon icon={summaryIcon} />}
       </TraceIcon>
-      <TraceTitle title={summaryLabel} aria-live="polite" aria-atomic="true">
-        {summaryLabel}
+      <TraceTitle title={label} aria-live="polite" aria-atomic="true">
+        {label}
       </TraceTitle>
       <TraceIcon className="conversation-trace-chevron">
         <HugeiconsIcon icon={ArrowDown01Icon} />
@@ -213,7 +194,7 @@ export function ConversationTrace({
       open={showSteps}
       onOpenChange={(next) => onToggle(id, next)}
     >
-      {showSummary && (
+      {grouped && (
         <button
           type="button"
           className="conversation-trace-trigger"
@@ -225,16 +206,16 @@ export function ConversationTrace({
           {summary}
         </button>
       )}
-      {showSummary && notice}
+      {grouped && notice}
       <DeferredProcessContent
         component={TraceCollapsibleContent}
         id={panelId}
         data-direct-step={!grouped || undefined}
-        open={showSummary ? open : 'inline'}
+        open={grouped ? open : 'inline'}
         render={() => (
           <Trace
-            className={showSummary ? 'conversation-trace-steps' : undefined}
-            data-direct-trace-tool={(!showSummary && first.role === 'tool') || undefined}
+            className={grouped ? 'conversation-trace-steps' : undefined}
+            data-direct-trace-tool={!!singleTool || undefined}
             data-grouped={grouped || undefined}
           >
             {steps.map((step) => {
@@ -245,12 +226,7 @@ export function ConversationTrace({
                     {renderTool(
                       step,
                       detailsOpen,
-                      grouped
-                        ? undefined
-                        : omittedTool
-                          ? summaryLabel
-                          : (interactionTitle ?? completedTitle),
-                      !!omittedTool,
+                      grouped ? undefined : (interactionTitle ?? completedTitle),
                     )}
                   </Fragment>
                 );
@@ -320,7 +296,7 @@ export function ConversationTrace({
           </Trace>
         )}
       />
-      {!showSummary && notice}
+      {!grouped && notice}
     </TraceCollapsible>
   );
 }

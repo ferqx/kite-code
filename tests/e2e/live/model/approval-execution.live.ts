@@ -1030,8 +1030,6 @@ async function run(entry: Case) {
                   'shell.command',
                   'files.write',
                   'files.edit',
-                  // Existing collaboration effects still require exact operator review.
-                  'task.message',
                   'task.follow_up',
                 ].includes(card.definitionId),
               'natural-original-approval-binding',

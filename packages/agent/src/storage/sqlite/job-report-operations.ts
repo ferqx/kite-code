@@ -3,6 +3,9 @@ import { canonicalJson } from '../../json';
 import type { DispatchInput, Store } from '../port';
 import { type AfterTurnAuthorization, AgentError, type Json } from '../types';
 import { associateAgentMailWithResult, sealParentAgentMailAdoption } from './agent-mail-operations';
+import { agentReportContext } from './agent-report-context';
+import { groupedReportRunSql, reportGroupParentsSql } from './agent-report-groups';
+import { latestReportConversationTurn } from './agent-result-display';
 import { verifyFirstActivation } from './child-first-activation';
 import { callContextSelection } from './context-selection-operations';
 import { assertNoExecutionGroupFence } from './execution-group-safety';
@@ -14,7 +17,18 @@ import {
   reportRequiresContinuation,
 } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
-import { resultMailEnvelope, resultMailPredicate, sealResultMail } from './result-mail';
+import {
+  agentCompletionWakeSql,
+  dispatchHasBatchStatusSql,
+  idleWakeGrantSql,
+  linkedReportFitsActiveRunSql,
+  pendingResultDeliverySql,
+  resultFitsActiveRunSql,
+  resultMailEnvelope,
+  resultMailPredicate,
+  sealResultMail,
+  separateResultRunSql,
+} from './result-mail';
 
 type Row = Record<string, string | number | bigint | null>;
 const parse = (value: Row[string] | undefined) => JSON.parse(String(value)) as Record<string, Json>;
@@ -29,6 +43,93 @@ function queuedHumanBusinessSql(c: string): string {
         ('human_input_processing','human_input_pending','human_input_queued','human_input_unresolved'))`;
 }
 
+function incompleteChildBatchSql(c: string, includeUnreceived = false): string {
+  return `CASE WHEN ${agentCompletionWakeSql(c)}='after_parent_turn' THEN EXISTS(
+    SELECT 1 FROM execution source JOIN execution child ON child.parent_execution_id=source.id
+    JOIN run dispatch ON dispatch.id=source.run_id AND dispatch.origin_command_id=source.origin_command_id
+      AND dispatch.root_work_command_id=source.root_work_command_id AND dispatch.root_work_seq=source.root_work_seq
+      AND dispatch.session_id=source.session_id AND dispatch.origin_store_id=source.origin_store_id
+    JOIN session child_session ON child_session.id=child.child_session_id
+    WHERE source.run_id IN (${reportGroupParentsSql(c)})
+      AND source.kind='tool' AND source.session_id=${c}.session_id
+      AND source.origin_store_id=${c}.origin_store_id
+      AND dispatch.context_selection_id=${c}.mail_selection_id
+      AND child.kind='job' AND child.session_id=source.session_id
+      AND child.origin_store_id=source.origin_store_id
+      AND child.root_work_command_id=source.root_work_command_id AND child.root_work_seq=source.root_work_seq
+      AND child.root_session_id=source.root_session_id
+      AND child_session.parent_id=source.session_id AND child_session.root_id=child.root_session_id
+      AND (child.state IN('planned','dispatching','running')${
+        includeUnreceived
+          ? ` OR (child.id<>${c}.agent_source_execution_id AND child.delivery='pending' AND EXISTS(
+            SELECT 1 FROM command sibling WHERE sibling.status='accepted' AND sibling.cancelled=0
+              AND sibling.subject_id=${c}.subject_id AND sibling.mail_selection_id=${c}.mail_selection_id
+              AND ${resultMailPredicate('sibling', 'child')}
+          ))`
+          : ''
+      })
+      AND json_extract(child.after_turn_json,'$.kind')='agent_completion'
+      AND json_extract(child.after_turn_json,'$.parentRunId')=source.run_id
+      AND json_extract(child.after_turn_json,'$.sourceExecutionId')=source.id
+      AND json_extract(child.after_turn_json,'$.contextSelectionId')=json_extract(${c}.request_json,'$.contextSelectionId')
+  ) ELSE 0 END`;
+}
+
+/** Start from a report of the latest linked dispatch when it can acquire its own idle Run. */
+function laterGroupAnchorSql(c: string): string {
+  return `CASE WHEN ${dispatchHasBatchStatusSql(c)} THEN (
+    SELECT parent.id FROM command sibling
+    JOIN execution member ON member.id=sibling.agent_source_execution_id AND ${resultMailPredicate('sibling', 'member')}
+    JOIN run parent ON parent.id=json_extract(sibling.request_json,'$.parentRunId')
+      AND parent.session_id=sibling.session_id AND parent.origin_store_id=sibling.origin_store_id
+      AND parent.root_work_command_id=sibling.root_work_command_id AND parent.root_work_seq=sibling.root_work_seq
+      AND parent.context_selection_id=sibling.mail_selection_id AND parent.status='completed' AND parent.cancel_requested=0
+    WHERE sibling.session_id=${c}.session_id AND sibling.origin_store_id=${c}.origin_store_id
+      AND sibling.subject_id=${c}.subject_id AND sibling.mail_selection_id=${c}.mail_selection_id
+      AND sibling.root_work_seq>${c}.root_work_seq AND sibling.status='accepted' AND sibling.cancelled=0
+      AND sibling.mail_received_run_id IS NULL AND ${idleWakeGrantSql('sibling', 'member')}
+      AND ${pendingResultDeliverySql('sibling', 'member')} AND parent.id IN (${reportGroupParentsSql(c)})
+    ORDER BY parent.root_work_seq DESC,sibling.seq LIMIT 1
+  ) END`;
+}
+
+/** Count each sibling until it has delivered its report or can no longer do so. */
+function outstandingChildReports(db: SqliteOperations, command: Row, execution: Row) {
+  const parentRunId = String(parse(command.request_json).parentRunId);
+  const count = db.row(
+    `SELECT COUNT(*) AS remaining FROM execution source
+      JOIN execution peer ON peer.parent_execution_id=source.id AND peer.kind='job'
+        AND peer.session_id=source.session_id AND peer.origin_store_id=source.origin_store_id
+        AND peer.root_work_command_id=source.root_work_command_id AND peer.root_work_seq=source.root_work_seq
+        AND peer.root_session_id=source.root_session_id
+      JOIN session child ON child.id=peer.child_session_id AND child.parent_id=peer.session_id
+        AND child.root_id=peer.root_session_id
+      JOIN command origin ON origin.id=peer.origin_command_id AND origin.kind='operation.agent'
+        AND origin.session_id=peer.session_id AND origin.origin_store_id=peer.origin_store_id
+        AND origin.root_work_command_id=peer.root_work_command_id AND origin.root_work_seq=peer.root_work_seq
+      WHERE source.run_id=? AND source.kind='tool' AND source.state='succeeded'
+        AND source.session_id=? AND source.origin_store_id=?
+        AND source.root_work_command_id=? AND source.root_work_seq=? AND origin.subject_id=?
+        AND peer.id<>? AND json_extract(peer.after_turn_json,'$.kind')='agent_completion'
+        AND json_extract(peer.after_turn_json,'$.parentRunId')=source.run_id
+        AND json_extract(peer.after_turn_json,'$.sourceExecutionId')=source.id
+        AND json_extract(peer.after_turn_json,'$.contextSelectionId')=?
+        AND (peer.state IN('planned','dispatching','running') OR (peer.delivery<>'consumed' AND EXISTS(
+          SELECT 1 FROM command sibling WHERE sibling.status IN('accepted','needs_review')
+            AND sibling.cancelled=0 AND sibling.subject_id=origin.subject_id AND ${resultMailPredicate('sibling', 'peer')}
+        )))`,
+    parentRunId,
+    command.session_id!,
+    command.origin_store_id!,
+    command.root_work_command_id!,
+    command.root_work_seq!,
+    command.subject_id!,
+    execution.id!,
+    command.mail_selection_id!,
+  )!;
+  return { dispatchRunId: parentRunId, remaining: Number(count.remaining) };
+}
+
 /** A deferred result becomes runnable only when its actual admission inputs change. */
 function reportWaitStateSql(c: string): string {
   return `json_object(
@@ -41,6 +142,8 @@ function reportWaitStateSql(c: string): string {
     'active',(SELECT id||':'||status FROM run WHERE session_id=${c}.session_id AND is_active=1),
     'humanBusiness',${queuedHumanBusinessSql(c)},
     'parent',(SELECT status||':'||cancel_requested FROM run WHERE id=json_extract(${c}.request_json,'$.parentRunId')),
+    'childBatchPending',${incompleteChildBatchSql(c)},
+    'laterGroupAnchor',${laterGroupAnchorSql(c)},
     'carriers',(WITH RECURSIVE ancestry(kind,request_json,carrier_id,depth) AS (
       SELECT o.kind,o.request_json,o.agent_carrier_execution_id,0 FROM run p JOIN command o ON o.id=p.origin_command_id
       WHERE p.id=json_extract(${c}.request_json,'$.parentRunId') AND p.session_id=${c}.session_id
@@ -65,10 +168,12 @@ export function runnableCommandPredicate(c = 'command'): string {
     OR COALESCE(json_extract(${c}.receipt_json,'$.waitState'),'')<>${reportWaitStateSql(c)}))`;
 }
 function deferReport(db: SqliteOperations, command: Row, reason: string) {
-  const waitState = db.row(
-    `SELECT ${reportWaitStateSql('c')} AS value FROM command c WHERE c.id=?`,
+  const { waitState, batchStatus } = db.row(
+    `SELECT ${reportWaitStateSql('c')} AS waitState, ${dispatchHasBatchStatusSql('c')} AS batchStatus
+      FROM command c WHERE c.id=?`,
     command.id!,
-  )!.value;
+  )!;
+  const prior = parse(command.receipt_json);
   const receipt: Json = {
     outcome: 'report_deferred',
     reason,
@@ -78,8 +183,12 @@ function deferReport(db: SqliteOperations, command: Row, reason: string) {
         .control_revision,
     ),
     waitState: String(waitState),
+    ...(batchStatus &&
+    (reason === 'idle_authorization_denied' || prior.idleAuthorizationDenied === true)
+      ? { idleAuthorizationDenied: true }
+      : {}),
   };
-  if (canonicalJson(parse(command.receipt_json)) !== canonicalJson(receipt)) {
+  if (canonicalJson(prior) !== canonicalJson(receipt)) {
     db.run('UPDATE command SET receipt_json=? WHERE id=?', canonicalJson(receipt), command.id!);
     db.event(String(command.session_id), String(command.id), 'job.report_deferred');
   }
@@ -257,6 +366,15 @@ export function sealAfterTurn(
       : {}),
   };
 }
+function cancelledChildResult(execution: Row): boolean {
+  // The original parent may observe a child-specific Stop as a cancelled result.
+  return (
+    execution.state === 'cancelled' &&
+    execution.delivery === 'suppressed' &&
+    execution.delivery_reason === 'execution_cancel'
+  );
+}
+
 function suppression(
   db: SqliteOperations,
   execution: Row,
@@ -272,27 +390,38 @@ function suppression(
   if (!session || session.delete_requested) return 'session_deleted';
   if (execution.origin_store_id !== db.metadata().storeId) return 'origin_store_changed';
   if (session.context_selection_id !== binding.contextSelectionId) return 'context_rewound';
-  if (
-    execution.cancel_requested ||
-    BigInt(execution.root_work_seq!) <= BigInt(session.stop_boundary!)
-  )
-    return 'cancelled';
+  if (BigInt(execution.root_work_seq!) <= BigInt(session.stop_boundary!)) return 'cancelled';
+  const verifiedParent =
+    parent &&
+    parent.origin_store_id === execution.origin_store_id &&
+    parent.root_work_command_id === execution.root_work_command_id &&
+    String(parent.root_work_seq) === String(execution.root_work_seq)
+      ? parent
+      : null;
+  const reportCancellation =
+    cancelledChildResult(execution) &&
+    verifiedParent !== null &&
+    Boolean(
+      db.row(
+        `SELECT (COALESCE(json_extract(CASE WHEN json_valid(r.config_json) THEN r.config_json END,'$.snapshot.agentCompletionWake'),'')='per_result'
+        OR ${groupedReportRunSql('r')}) AS allowed FROM run r WHERE r.id=?`,
+        verifiedParent.id!,
+      )?.allowed,
+    );
+  if (execution.cancel_requested && !reportCancellation) return 'cancelled';
   if (execution.state === 'outcome_unknown') return 'outcome_unknown';
   if (!['succeeded', 'failed', 'cancelled'].includes(String(execution.state)))
     return 'result_unsettled';
+  if (!verifiedParent) return 'parent_unverifiable';
   if (
-    !parent ||
-    parent.origin_store_id !== execution.origin_store_id ||
-    parent.root_work_command_id !== execution.root_work_command_id ||
-    String(parent.root_work_seq) !== String(execution.root_work_seq)
-  )
-    return 'parent_unverifiable';
-  if (
-    parent.cancel_requested ||
-    ['failed', 'cancelled', 'interrupted'].includes(String(parent.status))
+    verifiedParent.cancel_requested ||
+    ['failed', 'cancelled', 'interrupted'].includes(String(verifiedParent.status))
   )
     return 'parent_stopped';
-  if (parent.deadline_at !== null && BigInt(parent.deadline_at!) <= BigInt(Date.now()))
+  if (
+    verifiedParent.deadline_at !== null &&
+    BigInt(verifiedParent.deadline_at!) <= BigInt(Date.now())
+  )
     return 'child_deadline_exceeded';
   if (!continued && reportRequiresContinuation(db, execution, binding)) {
     const eligibility = readWorkEligibility(db, {
@@ -307,6 +436,7 @@ function suppression(
   }
   if (
     execution.delivery !== 'pending' &&
+    !reportCancellation &&
     !(
       continued &&
       execution.delivery === 'suppressed' &&
@@ -681,6 +811,17 @@ export function applyJobReport(
       };
     }
     if (eligibility.state === 'deferred') return defer(eligibility.reason ?? 'work_not_selected');
+    const { wake, separate, batchStatus } =
+      db.row(
+        `SELECT ${agentCompletionWakeSql('c')} AS wake, ${separateResultRunSql('c', 'e')} AS separate,
+          ${groupedReportRunSql('p')} AS batchStatus
+        FROM command c JOIN execution e ON e.id=c.agent_source_execution_id, run p
+        WHERE c.id=? AND p.id=?`,
+        command.id!,
+        parent!.id!,
+      ) ?? {};
+    const reportCancellation =
+      (wake === 'per_result' || Boolean(batchStatus)) && cancelledChildResult(execution);
     const active = db.row(
       'SELECT * FROM run WHERE session_id=? AND is_active=1',
       command.session_id!,
@@ -697,15 +838,44 @@ export function applyJobReport(
     )
       return defer('human_business_queued');
 
-    if (
-      active &&
-      (active.cancel_requested || active.context_selection_id !== binding.contextSelectionId)
-    )
-      return defer('session_busy');
+    if (active) {
+      const admission =
+        !separate &&
+        !active.cancel_requested &&
+        active.context_selection_id === binding.contextSelectionId &&
+        db.row(
+          `SELECT ${linkedReportFitsActiveRunSql('c', 'e', 'r')} AS linked
+            FROM command c JOIN execution e ON e.id=c.agent_source_execution_id, run r
+            WHERE c.id=? AND r.id=? AND ${resultFitsActiveRunSql('c', 'e', 'r')}`,
+          command.id!,
+          active.id!,
+        );
+      if (!admission) return defer('session_busy');
+      if (admission.linked && !input.authorization)
+        return defer(
+          input.activeOnly ? 'linked_report_authorization_required' : 'idle_authorization_denied',
+        );
+    } else {
+      const readiness = db.row(
+        `SELECT ${incompleteChildBatchSql('c')} AS pending, ${laterGroupAnchorSql('c')} AS anchor
+          FROM command c WHERE c.id=?`,
+        command.id!,
+      )!;
+      if (readiness.pending) return defer('child_batch_pending');
+      if (readiness.anchor) return defer('related_report_anchor');
+    }
     // An active ordinary Run already has work authority. Idle wake authority is a
     // separate current decision, never inferred from observing a completion.
-    if (!active && (input.activeOnly || !input.authorization))
+    if (!active && batchStatus && binding.authorization === null)
       return defer('idle_authorization_required');
+    if (!active && (input.activeOnly || !input.authorization))
+      return defer(
+        (wake === 'per_result' || batchStatus) &&
+          !input.activeOnly &&
+          binding.authorization !== null
+          ? 'idle_authorization_denied'
+          : 'idle_authorization_required',
+      );
     if (input.authorization && source) {
       try {
         validateAfterTurnAuthorization(db, source, input.authorization);
@@ -729,6 +899,14 @@ export function applyJobReport(
     }
     if (active) db.active(input.owner, String(active.origin_command_id), String(active.id));
     else db.active(input.owner, String(command.id));
+    const conversationTurnId = !active
+      ? latestReportConversationTurn(db, {
+          sessionId: String(command.session_id),
+          storeId: String(command.origin_store_id),
+          subjectId: String(command.subject_id),
+          selectionId: String(binding.contextSelectionId),
+        })
+      : undefined;
     const runId = active ? String(active.id) : randomUUID();
     if (!active)
       db.run(
@@ -747,6 +925,19 @@ export function applyJobReport(
       );
     // The target and ack exist only in this transaction; Source publication below
     // rolls back the Run and this binding together on any failure.
+    const agentSummaryScope = batchStatus
+      ? agentReportContext(
+          db,
+          String(command.id),
+          runId,
+          Boolean(
+            db.row(
+              `SELECT ${incompleteChildBatchSql('c', true)} AS pending FROM command c WHERE c.id=?`,
+              command.id!,
+            )?.pending,
+          ),
+        )
+      : undefined;
     const receipt = {
       runId,
       executionId: String(execution.id),
@@ -756,13 +947,23 @@ export function applyJobReport(
       controlRevision: eligibility.controlRevision,
       mode: active ? 'active' : 'idle_new_turn',
       outcome: active ? 'report_received' : 'report_started',
+      ...(conversationTurnId ? { conversationTurnId } : {}),
+      ...(reportCancellation ? { reportCancellation: true } : {}),
+      ...(agentSummaryScope ? { agentSummaryScope } : {}),
+      ...(!active && (wake === 'per_result' || batchStatus)
+        ? {
+            agentCompletion: batchStatus
+              ? { dispatchRunId: String(binding.parentRunId), remaining: 0 }
+              : outstandingChildReports(db, command, execution),
+          }
+        : {}),
     };
     db.run(
       "UPDATE command SET status='applied',receipt_json=? WHERE id=?",
       canonicalJson(receipt),
       command.id!,
     );
-    if (continued && execution.delivery === 'suppressed')
+    if ((continued || reportCancellation) && execution.delivery === 'suppressed')
       db.run(
         "UPDATE execution SET delivery='pending',delivery_reason=NULL WHERE id=?",
         execution.id!,

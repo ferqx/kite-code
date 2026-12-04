@@ -315,9 +315,7 @@ test('actual QueueOnly parent/child exchange keeps twelve complete private bodie
         expect(request.messages).toContainEqual({
           role: 'system',
           sourceIds: ['agent:child-role'],
-          content: expect.stringContaining(
-            'You are a child Agent. To message your direct parent, use send_agent_message with target "parent" if the tool is available.',
-          ),
+          content: expect.stringContaining('Put your complete task report in your final reply'),
         });
         childReady.release();
         await childGate.promise;
@@ -389,6 +387,11 @@ test('actual QueueOnly parent/child exchange keeps twelve complete private bodie
     await runtime.waitForCommand(ref.commandId, { timeoutMs: 8000 });
     expect(rootRequests).toHaveLength(4);
     expect(childRequests).toHaveLength(3);
+    expect(
+      rootRequests
+        .flatMap((request) => request.messages)
+        .some((message) => message.sourceIds?.includes('agent:child-role')),
+    ).toBe(false);
     const received = rootRequests
       .at(-1)!
       .messages.filter((message) => message.content.startsWith(mailHeader));

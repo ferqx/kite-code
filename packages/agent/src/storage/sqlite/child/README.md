@@ -22,6 +22,8 @@ Session 持久 root_id/parent_id 与 Execution.root_session_id 表示归属，�
 
 `inspectChildSettlement` 是Runtime可信owner使用的有限只读快照：核当前Store、root owner／generation及准确carrier，再查询该原child Session的活动Run／未结束Model、Tool和attached Job，并在同一短读事务返回change cursor。排队Job也属于未结束效果，detached Job不阻塞；unknown交最终原附着域转换处理。事务在返回前结束，Runtime等事件后重新核实，不扫描消息／正文，也不授予扩展、Model或HTTP新能力。该快照只避免过早尝试成功提交，`finishExecution` 最终门禁、准确未知归并和取消事务均保持。[Task收敛回归](../../../../test/isolated/business/task/attached-job-settlement.test.ts)覆盖先变化后等待的游标竞态、queued与取消，实际SQL与Runtime资格分别核对。
 
+生成报告后，若最终 `finishExecution` 发现附属工作刚入场，执行层保留原载体、已生成的结果与 owner，再读准确子域并等待活动结束，然后重新提交原结果。取消和附着域结果未知由新快照识别，最终写入仍核真实取消与原成功条件。等待与重新提交沿原 Job，已有业务模型和操作各自保留原执行身份。
+
 最终创建、child 激活与每次派发均检查原 Store、命令撤销、根及每个 Session 祖先的 stop/delete 边界、carrier Job 活性、适用 attached 祖先取消、owner generation、封存来源/定义/输入和必要条件。detached 只切局部父执行取消边，根全停止仍覆盖旧因果后代；child 全停止只覆盖其 Session 子树，父和兄弟保持独立。取消事务跨 Session 沿真实 attached 边传播，标记 child Run 与启动命令；root stop 保存工作边界，不能靠迟到 detached 创建逃过。
 
 根 owner 的 acquire/release 检查整组 active Run、未结算/unknown Execution 与 accepted 命令。显式根 recover fencing 整组：模型失败、partial incomplete 保留；同 Store 未派发工作取消，可能有效果的 Job/tool unknown。原执行 generation/source/origin 不改，不自动再次派发，unknown 继续限制根组执行资格。正常重开仅查询历史。
@@ -36,6 +38,8 @@ Run 最终短事务以持久取消事实收束竞态：未终态 failed 回执�
 Runtime 仅以已保存期限安排 OS 计时器，到期先提交准确 `run.cancel` 附着取消域，再 signal 当前执行；SQL 先观察到期限时也走同一收束。取消不推断外部停止，迟到 output/result 可保存，unknown 不改成已停止，partial 保持 incomplete；只读重开不启动计时器或模型，也不续签旧期限。`test/isolated/child/deadline-store.test.ts` 与 `deadline-runtime.test.ts` 用私有临时 SQLite 将激活/期限成对移近当前时间，验证固定生产 30 分钟、最终拒绝/事务回滚、detached 独立期限、macOS 实际模型/Tool 取消及 partial/unknown。macOS 独立 qualification 已真实等待固定生产期限：elapsed 1,800,036ms，child cancelled、partial 保留、attached unknown、detached 仍 running，cleanup 后 process exit 0；跨平台计时资格仍待验证；没有用户短期限配置或新的累计额度。
 
 普通受控 follow-up 可在准确同 child Session 创建新 carrier；原创建血缘 immutable，新 Run 的 originCommandId 固定对应自己的 carrier，不通过 first/last Session row 猜测。执行与取消资格由准确 carrier/Run 关联核实；新 activation 取得自己的固定期限，旧 Ref/Run/来源不重标，公共 child input 仍拒。
+
+[续作接纳](../agent-input-operations.ts)在同一事务复核宿主已观察的工作引用。原子 Run 仍活动时，持久化绑定该 Run 的 `input.steer`。原 Run 已正常结束但载体还在结算时，宿主沿原载体变化等待。原载体成功且仍是同一最新工作时，另行准备并受理同一 Session 的后继 Run。取消、结果未知和最新工作已变化使用各自终态。 [收尾竞争回归](../../../../test/isolated/business/task/collaboration-immediate-dispatch.test.ts)
 
 Carrier terminal facts are checked again in the final SQLite transaction. An attached descendant outcome_unknown in the exact original Store/root work/parent chain cannot be downgraded to a known failed/cancelled child settlement merely because its Run ended. The carrier becomes outcome_unknown and retains the actual child Run status plus the original outcome in details. Independent detached Jobs/children keep their separate supervision domain and are excluded from this fold. Actual Task Core tests exercise a child ordinary Tool returning unknown, one parent diagnosis request with zero result acceptance, a known failed child that remains acceptably failed, and an independent detached unknown Job that does not block the genuinely completed carrier.
 
@@ -71,7 +75,7 @@ The final attached-domain read is bounded to 32 edges. If that boundary still ha
 
 ## 稳定协作者目录与原 invocation
 
-`child-query-operations.listStableAgents` 沿现有 child Session/operation Command 创建血缘聚合，首次 carrier seq 为固定锚点；目录当前状态仍读取最近准确 carrier/child-start Run，终态与未知结果分别投影。分页使用Decimal64、固定上界、limit+1和整体ID归属核实。职责与最近输入保完整原文，Host 将原结果 Artifact完整展开到调用者的受验证Tool正文；没有另建Agent registry，也不从摘要取得执行资格。
+`child-query-operations.listStableAgents` 沿现有 child Session/operation Command 创建血缘聚合，首次 carrier seq 为固定锚点；目录当前状态仍读取最近准确 carrier/child-start Run，终态与未知结果分别投影。分页使用Decimal64、固定上界、limit+1和整体ID归属核实。内置 `task.list` 使用原状态页及稳定身份生成逐行目录。其他受信任的目录读取仍可由 Host 推导和核验完整角色职责、最近输入与结果 Artifact。
 
 `readAgentTargets` 从同一创建血缘按首个 carrier seq 或子 Session 读取外露标识所需的两项值。父 Session、主体、Store 与扩展共同限定查询。Host 解析模型传入的 `target`、Runtime 呈现消息和子结果都使用该查询。当前工作选择继续由原操作事务核实。
 

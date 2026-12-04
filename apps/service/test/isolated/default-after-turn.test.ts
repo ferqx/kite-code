@@ -346,7 +346,8 @@ async function fixture(
             ? {
                 name: 'spawn_agent',
                 input: {
-                  prompt: 'ORIGINAL_CHILD_INPUT',
+                  message: 'ORIGINAL_CHILD_INPUT',
+                  task_name: 'Original child',
                 },
               }
             : null;
@@ -508,7 +509,8 @@ async function fixture(
       return {
         name: 'spawn_agent',
         input: {
-          prompt: 'ORIGINAL_CHILD_INPUT',
+          message: 'ORIGINAL_CHILD_INPUT',
+          task_name: 'Original child',
         },
       };
     if (index === 3) {
@@ -891,8 +893,13 @@ test('default Service delivers one late child result to an idle parent and start
       role: 'system',
       runId: report.id,
       content: 'ORIGINAL_CHILD_RESULT complete tail',
-      agentResult: { executionId: carrier.id, childSessionId: carrier.childSessionId },
+      agentResult: {
+        executionId: carrier.id,
+        childSessionId: carrier.childSessionId,
+        parentRunId: original.runs[0]!.id,
+      },
     });
+    expect(view.runs.at(-1)?.agentContinuationOf).toBe(original.runs[0]!.id);
     expect(f.childCalls).toBe(1);
     expect(f.reports).toBe(1);
     expect(f.calls.slice(calls)).toHaveLength(1);
@@ -904,6 +911,48 @@ test('default Service delivers one late child result to an idle parent and start
     await f.close();
   }
 }, 25000);
+
+test('a verified child stop can start one default report continuation', async () => {
+  const f = await fixture('default');
+  try {
+    await f.start();
+    await f.approve('task.spawn');
+    const { executionId } = await f.approve('agent/general');
+    await until(async () => (f.childCalls === 1 ? true : undefined));
+    await f.runtime.waitForCommand('work', { timeoutMs: 8000 });
+    const [parent] = (await f.store.getView('s')).runs;
+    expect(parent?.status).toBe('completed');
+    const submitted = await f.runtime.cancelExecution({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 's',
+      subjectId: 'user',
+      commandId: 'stop-child',
+      executionId,
+    });
+    expect(submitted.status).toBe('applied');
+    f.release();
+    const report = await until(async () =>
+      (await f.store.getView('s')).runs.find((run) => run.originCommandId.startsWith('report-')),
+    );
+    await f.runtime.waitForCommand(report.originCommandId, { timeoutMs: 8000 });
+    const view = await f.store.getView('s');
+    const carrier = (await f.store.getExecution(executionId))!;
+    const command = (await f.store.getCommand(report.originCommandId))!;
+    expect(carrier).toMatchObject({ status: 'cancelled', delivery: 'consumed' });
+    expect(carrier.cancelRequestedAt).not.toBeNull();
+    expect(command.receipt).toMatchObject({ mode: 'idle_new_turn', reportCancellation: true });
+    expect(view.runs.map(({ status }) => status)).toEqual(['completed', 'completed']);
+    expect(f.reports).toBe(1);
+    expect(view.messages.filter((message) => message.agentResult)).toEqual([
+      expect.objectContaining({
+        agentResult: expect.objectContaining({ executionId, outcome: 'cancelled' }),
+      }),
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 25000);
+
 for (const authority of ['permissions', 'both'] as const)
   test(`opaque ${authority} authority keeps late reports queued across policy drift until an ordinary parent turn`, async () => {
     const f = await fixture('default', false, false, false, false, authority);

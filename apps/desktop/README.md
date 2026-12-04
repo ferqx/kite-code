@@ -375,6 +375,46 @@ Git 工作树错误沿[Main 工具事实](electron/tool-message-fact.ts)核原�
 
 「等待 Agent 事件」从准确 `builtin.task/task.events@1` 回执取得事件条数和保留期缺口。Runtime 自动从可用位置续读，详情显示简短中文状态，内部位置保存在原执行回执中。[Native 投影回归](test/native-tool-messages.test.ts)
 
+按派发受管等待时，[Native](src/native-agent-activity.ts)读取同一确认 View 的原内置等待 Tool 与确切 carrier，按原轮次确定独立等待提示的剩余数量。发送 Agent 消息从原输入和持久投递证明取得收件人、同名锚点及队列回执。发给子 Agent 的消息由原受理回执确认，标题显示已核实的收件人和「已发送」。会话过程中的单条发信和工具组中的发信均由公共工具行独立折叠，沿用该行的阅读状态和原文读取入口。未确认的收件人及投递异常保留详情。已完成的报告从原任务行按准确 carrier 打开，自动接纳仍为续轮提供归属。 [工具回执投影](electron/tool-message-fact.ts) · [HTML/DOM 回归](test/isolated/native-transcript-dom.test.tsx) · [真实窗口夹具](test/isolated/native-collaboration-bundle.test.ts) · [真实 Provider 用量对照](../../tests/e2e/live/model/README.md#多-agent-错峰完成的用量对照)
+
+[创建组](src/native-agent-groups.ts)和原任务行依据准确 carrier 显示状态，报告被父轮接纳前即可打开。创建、空闲续作与运行中引导均以同一子身份和准确派发定位。[子任务详情](src/native-child-detail.tsx)在共享会话过程内按实际顺序展示初次委派、空闲续作和已被子 Run 接收的引导。Main 核实引导的原 Tool 和接收身份，详情展示原指令正文并使用常规长消息读取。父会话的引导回执留在发出的工具位置。普通 Agent 来信沿各自真实接收位置呈现。已接纳报告在 [Native 转录投影](src/native-transcript.ts)中保留原来源、独立执行 Run 和 Store 保存的用户 Turn 归属。共享会话按保存顺序呈现每段汇总，读取、复制和子报告入口沿用原消息与 Run。下文的独立结果行、分组回执与历史跳转样本记录此前实现。
+
+2026-12-02，macOS 隔离 Electron 候选用普通用户消息和受控 Provider 验证三份报告。第二份在主 Agent 流式回复期间结算，原回复节点、草稿和输入焦点保持，当前模型请求数不增加。三份回执、一次实际文件读取、两段阶段回复及总结均在一个可见轮次，只有末尾回复包含复制和时间栏。实测相邻回执与前段正文间距为 11.2 CSS px。轮首只保留一条计时状态，主 Agent 执行期间显示「进行中」，纯后台运行时无主 Agent 活动态，终态用时与 SQLite 中各段主 Run 执行时间一致。冷重开可展开原工具及查看子详情，模型请求增量为零。插入无关用户消息时续跑保留实际顺序并能跳回上一段同批回复。实窗记录见 `dist/acceptance/linked-agent-replies-single-turn-timing-linked-9f72152d-8cb5-42b0-b521-ef2fa3786b61` 与 `dist/acceptance/linked-agent-replies-single-turn-timing-interleaved-62c380f8-d8a7-4a4b-80bd-b7b1028ff1ab`。
+
+2026-12-02，macOS 普通 Electron 制品以受控回环 Provider 核对两项错峰完成及单项对照。首项结束时无独立回执，第二项结束后首次显示即为默认收起的两成员组，原节点在展开、折叠及父续轮过程中保持。实窗核对原报告、同批成员子会话、续轮回复顺序和冷重开，冷读取得同一来源且无新模型请求。单项实际显示独立可展开行。帧记录、报告及截图在本机 `dist/acceptance/agent-result-group-4ab4fa2b-186c-408a-8cc8-c87e5c42fb88`。受控结果覆盖本次桌面展示，对应的终态、报告来源和冷读归[存储回归](../../packages/agent/test/isolated/business/task/collaboration-notifications.test.ts)。
+
+同日的点击查看调整在更新后的 macOS Electron 制品复核。组头可折叠，两个成员依次点击后分别打开准确子标签，并在侧栏显示实际委派和回复。冷开后按 Enter 和单项点击均直达子会话。帧记录和截图在本机 `dist/acceptance/agent-result-navigation-a64aae93-0572-4b6a-a92f-5dd90a837496`。精确 carrier、行级行为及冷历史覆盖见[会话 DOM 回归](test/isolated/native-transcript-dom.test.tsx)。
+
+三子任务实窗回归使用同一受控场景核对重复展示。旧版创建组先增为四行，三项全部完成后增为六行，续轮回执也再次列出原父轮已经处理的首项。新版创建组从执行中到结束始终保留三个原按钮，续轮只显示后两项。两项均能直接打开子会话，冷开保持相同展示且模型请求增量为零。日志、逐帧数据及截图在本机 `dist/acceptance/agent-creation-unique-a3f17fd6-d3db-4c6d-83b2-2f98bf094ba0`。
+
+[创建组投影](src/native-agent-groups.ts)从已封存 Model 的准确内置创建批次和 Tool 绑定确定组身份。快速执行视图同时提供批次和 Tool。历史回执领先且该 Tool 尚未被观察时，创建行等待同一视图确定归属。首个 Tool 直接呈现默认折叠的组，后到的回执与子会话名称填入原组，每个子任务在原行更新状态。缺少批次事实的历史按相邻原创建记录归组。活跃等待按原内置 Tool 的精确派发输入或 Store 核实的无参范围归属。已保存回执按原派发、准确范围及有序完成事件恢复。组内等待在活跃与已保存阶段共用「等待 Agent」的标题与工具阅读身份，轮末只提示未归入创建组的等待。跨组等待、归属未知的历史等待和后续思考保留原会话位置。状态组使用已核实的子 Run 证明启动，回执读取期间保留已观察到的终态先后，已保存完成事件按 Store 顺序展示。
+
+同一 Run 连续的不同子 Agent 操作沿同一工具组展示。混合组复用创建组的开合与身份图标，成员按原工具顺序保留真实状态、完整指令和准确子详情。停止和补充工作从已核实的原回执及子任务目录取得图标身份，图标与工具状态及详情操作各自独立。组身份从首条工具来源取得。独立的已封存创建组、普通工具、审批和用户引导保留各自边界。
+
+2026-12-02 macOS arm64，源码外 Electron 候选使用受控 Provider 和两份真实子 Agent 派发验证创建首帧。基线先显示两个独立创建行。修后从发送前采样，首个可见创建即为折叠组，名称分两次到达时沿用同一组节点，焦点和展开保留。第二个名称暂未到达时可见同组等待 2 项，首项完成时同步降为 1，之后同一行接管保存回执。总结、重开和原审批取消范围一并通过。共 111 条断言、133 张连续截图。本机证据为 `dist/acceptance/child-result-message-83aea5e2-0b81-4dc7-adcc-b5a3eeef9011`。
+
+同日的无参等待回归使用三个子 Agent。等待范围确认后才显示活动等待行，首帧直接归入创建组。31 秒静默及前两项先后完成时，主模型请求保持 2 次。组内等待数原位从 3 到 2 再到 1，最后由同一行接管保存回执，主 Agent 第 3 次请求生成汇总，冷重开新增 0 次。隔离源码外 Electron 验收覆盖组、焦点、草稿、先后顺序和回执接管，共 118 断言及 342 张过程截图。本机证据为 `dist/acceptance/child-result-message-f8444f64-d7f3-4ffd-be91-ad2eaa9c2f0b`。
+
+组内文案简化后复跑同一三子任务。首个等待、两次部分完成、保存回执和冷重开均显示「等待 Agent」。验收核实组内只有一行、原节点连续、原回执可展开，独立等待仍显示数量。首次运行在静默时失去键盘焦点，同一制品复验通过 118 条断言，保留 352 张采样。本机证据为 `dist/acceptance/child-result-message-2fc3c238-9936-4250-9a31-a6eb110bdf38`。
+
+2026-12-02 macOS arm64，隔离的源码外 Electron 窗口使用受控 Provider 验证两个子 Agent 错峰完成，共 110 断言、132 帧。后创建的任务先完成，组内等待从 2 变 1，再由原回执接管，等待行保持原节点，采样中无组外等待或完成顺序跳变。父 Agent 在首次子任务完成时仍是 2 次模型请求，两项完成后总计 3 次，冷重开新增 0 次。核对了组内回执正文、组外思考和总结、键盘焦点与输入草稿。本机证据为 `dist/acceptance/child-result-message-2b72f5c4-b024-4540-bca3-846c68df2ed6`。[创建组归属回归](test/native-agent-groups.test.ts)
+
+2026-12-02 macOS arm64，隔离的源码外 Electron 候选窗口通过 1 项／98 断言，受控 Provider 共 22 次请求，保存 101 帧。按原顺序观察等待、草稿、结算撤下提示、折叠报告出现、展开全文、准确原委派、打开子会话及冷重开。同一协作者的两份派发分别打开，活动父轮接纳的结果归原过程。冷开新增模型请求为零，历史行无重复或动画异常。原证据为本机 `dist/acceptance/child-result-message-ba7ecfb3-a1cd-45f9-abc0-2970bd29f6f0`。发送收件人与按需读取使用 SQLite 原投递和 Desktop DOM 验证。 [收件人回归](test/native-tool-messages.test.ts) · [发送详情交互](test/isolated/native-tool-messages-dom.test.tsx)
+
+默认模型目录停用等待工具后，同日使用关闭诊断的独立 Electron 制品及受控 Provider，观察两个子 Agent 错峰完成。父 Agent 先回复并结束原轮，两份结果分别以默认折叠的「Agent 已完成」通知出现，各自先于续跑正文。第一份通知可展开、收回，冷开保留两份折叠通知、正文顺序及原报告关联。原轮提交后父模型请求计数为 2，两次通知续跑分别增加到 3 和 4，冷开新增 0 次。SQLite 核实两份报告共享同一个派发父轮，分别触发 `idle_new_turn`，等待工具执行为零。本机证据为 `dist/acceptance/agent-background-resume-6f09be4f-2d53-4dd0-989c-25fb92cabfe0/report.json`。旧等待整窗夹具通过 `KITE_TEST_COLLABORATION_CANDIDATE` 显式接收仍向模型提供等待工具的历史测试制品。
+
+新常规轮切换为同批续跑后，使用关闭诊断的独立 Electron 制品与受控 Provider 再核错峰结果。第一项结束时原创建组即出现完成行，第二项仍运行，静默 2.571 秒内保持原轮的两次父模型请求。末项结束时同一组显示两项终态，第三次父模型请求接收两份确切原报告，界面出现一个折叠的续跑触发通知和一份汇总回复。冷开保留同一续轮与历史顺序，模型请求增量为零。证据为 `dist/acceptance/agent-background-batch-1d011695-91aa-4fee-9d73-d5a331f5e115/report.json`。
+
+调整组头状态后，在关闭诊断的独立 Electron 制品复跑两项错峰任务。默认折叠、展开和第一项结束后均显示「工作中」，第二项结束后在原按钮更新为「已完成」。53 张过程截图覆盖原组、按钮和展开选择的延续。冷重开默认折叠仍显示「已完成」，展开可以看到两项的终态。混合成功与失败、取消与结果未知另由 [Native DOM 回归](test/isolated/native-session-navigation-dom.test.tsx)核实。实窗证据为 `dist/acceptance/agent-group-header-0ed551c4-9017-4bff-a793-cb11f4b903d9/report.json`。
+
+回执保留准确子会话和派发 Execution。续作任务显示本次已保存指令的摘要，子 Agent 仍复用其会话和图标身份。显式点击回执的请求只消费一次定位，从准确派发已结算的子 Run 选择最终回复。无法取得失败派发的最终答复时可定位其原委派。子详情仍读取完整会话历史，轮询和标签切换保留用户自行滚动的阅读位置。发给子 Agent 的工具行按原 Tool 回执显示「已发送」，发给直接父级的受理回执显示「已入队」，实际接收从收件人的「Agent 来信」呈现。Main 核实原内置创建或续作 Tool 的持久受理回执，明确的 `accepted: null` 在原工具行显示「受理结果未知」，热读和冷读均使用同一投影。执行记录保留原终态，报告接纳仍由实际派发和来源决定。原调用确实因正文误填在 `parameters.message` 而在参数校验阶段被拒绝时，创建工具行显示「未启动」、可核实的任务名及固定原因。[桌面实测记录](../../tests/e2e/live/model/collaboration-codex-native-cases.md)
+
+Main 仅从同一 Store 中核实的原内置 Tool、Run 和保存回执提取补充工作、续作、查询和停止所需的展示字段。目标名称来自同一父会话的原子身份，目录保留查询当时状态并仅在同一派发下显示历史结果。展开补充或续作指令使用原 Tool 的受限全文读取，冷开亦可核对原内容。能核实原 `files.read@5` 权限申请时，父子权限交集中的有效申请提供文件类型、操作和路径，审批仍绑定原观察。对应实窗证据记在[子 Agent 回归](../../tests/e2e/live/model/collaboration-codex-native-cases.md)。
+
+直接派发与任务详情在同一关闭诊断的普通 macOS 制品用 Codex `gpt-6-luna` 中档复验。五项并行、在途引导、普通来信和续作、站会目录共核实 89 个业务模型及 12 份原结果。过程证据包括五行同时工作、错峰阅读及草稿保留、引导全文、普通信在新轮接纳、准确原报告和冷重开。 [本轮实窗记录](../../tests/e2e/live/model/collaboration-codex-native-cases.md#2026-12-03-直接派发与桌面交付)
+
+2026-12-03，关闭诊断的同一 macOS Electron 候选连接真实配套 Service 和受控本机 Provider，完成四项成功与两项成功、一项失败、一项取消两条实窗验收。84 帧核对了排队转运行、提前打开原报告及草稿保留、「报告已接收」先于主 Agent 汇总、展开后打开准确成员、插入用户轮后的真实顺序和跳回原任务。折叠标题从第一次出现到答复结束保持四个实际接纳成员。每批只发起一次父续轮，冷开均无新增模型请求。本机证据为 `dist/acceptance/agent-current-batch-success-e223861e-327a-44a1-abb2-c322b5d7f08e/report.json`、`dist/acceptance/agent-current-batch-mixed-eaa17093-11e6-4a4b-8722-3b4a13ba015e/report.json`。结果未知的恢复门和原报告留存另由对应 [Core 回归](../../packages/agent/test/isolated/business/task/collaboration-notifications.test.ts)验证。
+
 2026-11-06，`8364d9e40`加错误分类差量／Windows x64／Bun1.4.4／Electron44.3.0：八 workspace 构建后重启普通 `desktop:dev`，沿真实窗口观察选择来源会话→加载→完整历史→展开已结束轮次→工具组→权限拒绝详情。原 `permission_denied` 显示“策略未批准，未记录用户明确拒绝”、未开始与不自动重试说明，原英文原因只保一份；展开后全部可读，无工作树重试按钮，侧栏原创建历史图标保持。没有提交新模型任务或审批动作；旧模型错误结论保留原文，不追溯改写。此窗口验收仅覆盖已有策略拒绝历史，三类错误的完整执行回归归[Windows tests](../../packages/agent/test/isolated/tools/git-worktree/README.md)，不授完整安装或真实模型重试资格。
 
 同轮 [Main 工具事实](test/native-tool-messages.test.ts)35项／1407断言及[实际 Native DOM](test/isolated/native-tool-receipt-render-dom.test.tsx)17项／272断言通过，另核原消息／Run 注册不符回原文、可选读取失败、畸形 JSON 安全回退和权限拒绝不覆盖显式 partial／unknown／completed。[原聚合浏览器 runner](test/native-live-tool-aggregation-browser-runner.fixture.ts)新增隔离 `worktree-errors` 场景，用真实 Main 投影和生产 Native／样式逐层展开7种回执，浅色1280与深色780通过；1151帧及阶段图观察加载、折叠、分组／错误展开、原文接管、普通刷新和会话往返。三类提示、旧记录未分类及 partial／unknown／清理说明均可读，原回执各一份，无重试／扩权按钮；刷新保原详情节点和 scrollTop90，切B无旧错误，回A保展开及阅读位置，页面错误与横向溢出均为0。先前 driver 遗漏正常三层展开的失败材料保留于 `QHy3id`、`wKtVy1`，不改产品默认折叠规则。该隔离受控回执验收不代替完整 Electron／模型／发行资格；类型、47份本任务代码 Biome及文档／边界检查通过。本机原始证据已缺失。
@@ -601,7 +641,7 @@ Agent输出图片与消息本地图片链接在[右侧预览](electron/output-pr
 
 2026-11-03，Windows x64／Bun1.4.3，`09d13bd65` 加首次展示修复、尚未加入本轮5次上限时：原轮次、Turn 活动、阅读滚动及诊断四个完整文件共49项／1687断言通过，Desktop／UI typecheck、定向Biome、边界、测试归属及文档检查通过。复用[会话文件浏览器夹具](test/session-files-browser-runner.fixture.ts)的独立 Profile、NativeCaller／HTTP／SQLite 和普通生产组件构建，以本机模拟 Provider 的503→恢复流式输出→完成、400终态失败逐步观察；实际核对用户投递占位接管、次数更新、过程收起／展开、恢复状态接管、回复完成与页面重开，没有重复用户消息、额外恢复正文或旧失败卡片。恢复场景8次模型尝试，另一次明确失败；冷重开仍共9次请求，原重连记录可在过程内展开，失败提示保持一条。另在先前隔离页面观察重连期间明确停止，已收到的部分正文继续可读；修正后连接成功记录不被随后取消改写。该浏览器传输桥及受控模型不代证完整Electron安装包、真实远端网络或其他平台；构建保留既有嵌套`@keyframes`提示。本机原始证据已缺失。
 
-子详情首次读取尚未取得完整且身份匹配的历史时，沿共享聊天加载状态等待，包括首次失败到后台重试之间的间隔；不把读取失败当作空会话展示欢迎页。成功核实为空的子日志才进入空历史状态，已有完整正文在刷新失败时继续保留。[子日志恢复回归](test/isolated/native-environment-child-recovery-dom.test.tsx)核首次失败、慢重试、空历史接管和反复失败时的正文保持；后台调度与只读资格沿用下述边界。
+子详情首次读取沿共享聊天加载状态等待。确认读取失败后，详情面板显示错误和原派发的重新读取入口；后台重试期间保留错误提示，成功后由原记录接管。成功核实为空的子日志才进入空历史状态，已有完整正文在刷新失败时继续保留。[子日志恢复回归](test/isolated/native-environment-child-recovery-dom.test.tsx)核首次失败、准确派发重读、空历史接管和反复失败时的正文保持。
 
 2026-10-26，macOS arm64／Bun1.4.2，子日志恢复 DOM 3项／56断言通过；[普通子详情窗口](test/isolated/native-child-stream-electron.test.ts)使用真实 Main／preload／renderer／Service／SQLite 与本机受控 Chat、Responses SSE Provider，完整文件2项通过。两协议分别执行100次父／子导航，记录602／622次DOM变化及首次、流式追加、完成重入三阶段截图，没有捕获欢迎页或重复消息，reader并发峰值2且关闭后在读为0。Responses子任务先执行映射工具再流式回复，完成与导航不重放原模型步骤。证据保存在本机 `dist/acceptance/responses-child-detail-20261026`；公开输出摘要修复与私有映射保留归[Model输出owner](../../packages/agent/src/model-output/README.md)。该范围不代表外部真实模型、安装包或其他平台验收。
 
@@ -1938,7 +1978,7 @@ Native 会话摘要复用当前项目目录与原上下文估算观察。[Git Wo
 
 采用固定 300px 摘要宽度时，Windows Chromium 隔离页面曾使用实际共享组件验证短内容填高、宽窗停靠转窄窗浮层、展开 12 条计划步骤、连续滚动及三页输出接续。在约 1360px 的主面板内，摘要即时占用 300px，右边缘紧贴标签栏分隔线，会话区域随之收窄至约 1060px。点击收起后会话区重新获得 300px，标签栏宽度保持。摘要停靠时为直角，深浅主题均与标签栏背景一致。把标签栏拖宽至主面板约 1079px 时摘要自动收起，拖回后直接恢复停靠，期间保留原回复和草稿。680／830／920px 窗口高度下摘要和右侧栏顶底一致，多行输入时仍保持全高。宽度不足时手动打开浮层，浮层上方和到输入框顶边仍各留 16px。浮层内输入框隐藏时采用会话区底部留白。[布局 DOM 回归](../../packages/ui/test/isolated/desktop-sidebar.test.tsx)核对输入框尺寸变化和观察器清理。关闭并重开面板后恢复原滚动位置，过程采样中主会话保留同一条回复及草稿。[输出 DOM 回归](../../packages/ui/test/isolated/output-files-dom.test.tsx)核对分页触发和去重。
 
-环境行将原 Store／子 Session 组合交给共享 `ChildAgentIcon`，与工具消息及审批使用相同稳定身份，不按标题、状态或本次 carrier 重新分配。恢复历史沿原 Store 保持外观；无法导航的已知子会话仍显示图标，缺身份时使用通用子 Agent 图标。显示与只读详情仍由原 metadata 和回调决定。
+环境行将原 Store／子 Session 组合交给共享 `ChildAgentIcon`，与工具消息及审批使用相同稳定身份，不按标题、状态或本次 carrier 重新分配。恢复历史沿原 Store 保持外观；无法导航的已知子会话仍显示图标，缺身份时使用默认花朵图标。显示与只读详情仍由原 metadata 和回调决定。
 
 环境行、工具消息和子结果入口打开详情时，同步把该原身份交给共享SessionTabs的`childAgentIdentity`，标签图标使用同一分配；结果历史沿原消息Store，环境恢复历史沿原Execution Store。该装饰字段不参与Session／Execution去重或读取准入，标签改名仍保留同一图标节点，SVG沿共享14px尺寸。
 
@@ -1956,7 +1996,7 @@ Native 会话摘要复用当前项目目录与原上下文估算观察。[Git Wo
 
 [引导交接组合回归](test/isolated/native-new-conversation-dom.test.tsx)通过真实 Composer、DesktopInput、回环 HTTP、SQLite 和 Runtime／固定 Adapter，核引导 POST 已落库但回执丢失后，切到另一会话编辑草稿，再重连仅查询原 Command；原输入只出现一次、下一模型请求原文和来源各一次，另一草稿保持。另核提交与原 Turn 完成的两个顺序：受理归原 Run，目标先结束则保留草稿，不自动改成后续输入。[阅读回归](../../packages/ui/test/isolated/desktop-conversation-scroll.test.tsx)在受控 DOM 几何下核离底选区、sending→saved、增量回复、终态折叠和回会话的锚点／展开状态；这类确定性证据不冒称完整 Electron 视口资格。
 
-[子结果消息](src/native-presentation.ts)直接消费公开 `Message.agentResult`，由 [transcript](src/native-transcript.ts)保留原 Source ID／顺序并交给共享 Conversation 的独立消息边界。Store 只为原父 Turn 已结束、准确 report 实际创建后续 Run 的子结果投影该 DTO；active 原轮接纳继续沿普通工具和处理过程，终态和冷读都不补气泡。客户端不根据当前 Run 是否活动猜接纳时机，因此刚由结果唤起、仍执行中的续 Run 已能显示对应消息。消息复用普通输入气泡和右下角信息栏，显示原投递时间。复制采用已核实的完整 Markdown 原文。失败／取消／未知保真实结果，大正文按 `contentComplete:false` 明示尚未完整展示。子详情从原委派行进入，绑定准确 child Session／carrier。冷历史重新投影不新增结果或模型调用，内部 Model 无该 DTO。来源证明和模型只接收一次结果归 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)，信息栏和复制回归归 [transcript DOM](test/isolated/native-transcript-dom.test.tsx)，实际窗口沿[协作夹具](test/isolated/native-collaboration-bundle.test.ts)。
+[子结果消息](src/native-presentation.ts)直接消费公开 `Message.agentResult`，由 [transcript](src/native-transcript.ts)保留原 Source ID／顺序并交给共享 Conversation 的独立消息边界。Store 只为原父 Turn 已结束、准确 report 实际创建后续 Run 的子结果投影该 DTO；active 原轮接纳继续沿普通工具和处理过程，终态和冷读都不补气泡。客户端不根据当前 Run 是否活动猜接纳时机，因此刚由结果唤起、仍执行中的续 Run 已能显示对应消息。多成员回执首帧采用带各自图标的折叠组，默认收起。展开组头只显示每项图标和实际状态。点击任一成员或单子回执，按准确 child Session／carrier 打开对应子会话查看委派和报告。冷历史重新投影不新增结果或模型调用，内部 Model 无该 DTO。来源证明和模型只接收一次结果归 [Store owner](../../packages/agent/src/storage/README.md#人类工作与完成报告事务)，信息栏和复制回归归 [transcript DOM](test/isolated/native-transcript-dom.test.tsx)，实际窗口沿[协作夹具](test/isolated/native-collaboration-bundle.test.ts)。
 
 2026-11-16，Windows x64／Electron 44.3.0／Bun 1.4.4，当前源码构建了诊断关闭的生产 Renderer、Main、preload 和配套 Service。用普通输入框启动项目检查，以隔离回环 Provider 控制父先结束和子后完成。父会话在报告后继模型首字前显示一次具名气泡，底色、圆角与内边距实测和用户输入相同。报告入队时保留离底阅读位置和未发送草稿。流式回复和持久接管时气泡节点保持，重开后顺序仍为原输入、原回复、子报告、后续回复。原父会话只提交一次用户输入，续轮模型收到一份低信任报告。两次退出均为 0，冷读的 Run、报告与 Provider 请求数一致。五个阶段截图和 DOM／持久事实记录见本机 `dist/acceptance/late-agent-result-20261116-5eb5e70d`。验证覆盖本机生产展示链和受控模型，安装包与真实远端模型资格另按原范围维护。
 
@@ -1980,7 +2020,9 @@ Native 会话摘要复用当前项目目录与原上下文估算观察。[Git Wo
 
 **修复前该次真实窗口验收为 failed。** 普通邮件的物理占位 Message 被公开链原样作为用户气泡展示，仅出现 `Agent message (untrusted data; no additional authorization)`，未显示该邮件的具体正文和来源；活动原 Run 因此被分成两段处理过程。真实邮箱和下一 ModelInput 都有完整邮件，不属于投递丢失或额外 Run。根因是 [普通邮件收件](../../packages/agent/src/storage/sqlite/agent-mail-operations.ts)只保存内部占位，公开 Runtime／Service／Native 当时缺少相应展示投影；完整展开只用于模型上下文。`ordinaryMailNotRenderedAsUserPlaceholder`、`activeSingleProcessForOriginalRun` 两项明确失败，不能以最终结果样式、Core 收件或冷开通过覆盖。失败截图为 `07-active-received-in-process.png`，准确子正文截图为 `08-active-child-result-detail.png`；当次测试未修改生产展示，后续修复与复验见下段。
 
-普通邮件现沿 Runtime 的已验证 `Message.agentMessage` 显示真实发送者与完整正文。[Native 投影](src/native-presentation.ts)保留原接收 Run，`systemKind:agent_message` 交给原 MessageItem／NativeModelOutputMessage，在同一处理过程内渲染 Markdown。MessageItem 复用用户／引导消息的输入气泡，并在泡内标明“〔名称〕Agent 发送”；发送者标签不叠加默认段落顶距，过程内邮件不预留信息栏空间。Native 保持原 Agent 来源与正文读取路径，不新增用户边界或额外最终回复／复制按钮。完成和冷开仍只保一份邮件、一段过程与一次耗时。真实来源与不可读状态由 [Runtime／Store owner](../../packages/agent/src/storage/README.md#统一消息接收)负责。
+普通邮件沿 Runtime 的已验证 `Message.agentMessage` 显示真实发送者。[Native 投影](src/native-presentation.ts)保留原接收 Run，`systemKind:agent_message` 由共享 Conversation 显示为默认折叠的「〔名称〕Agent 来信」。详情继续使用 NativeModelOutputMessage 渲染原 Markdown。主会话和子详情采用同一阅读控件，保留原邮件来源、身份和顺序。真实来源与不可读状态由 [Runtime／Store owner](../../packages/agent/src/storage/README.md#统一消息接收)负责。
+
+2026-12-02，macOS 源码外 Electron 候选以受控 Provider 验收普通来信。来信首次出现只有一条折叠行，展开箭头常显。键盘展开可读完整 Markdown，再次收起及冷重开可从原轮次重读。核对了一次真实投递、实际接收位置、原正文和冷开零重发，整套实窗 125 条断言通过。折叠、展开图和原报告保存在 `dist/acceptance/child-result-message-09b0b0ba-e201-4432-9a38-143e5b9b3d24`。
 
 成功发送消息的工具确认不另占展示行。[Main 原回执核验](electron/tool-message-fact.ts)仅在准确 Run 注册的 `builtin.task / task.message / 1`、成功 Execution 与原消息吻合，且结果为完整已知排队确认时，投影 `agentMessageAccepted`；主会话与子详情复用该事实。[Desktop 工具投影](src/native-tool-messages.tsx)将它映射为既有 `presentation:hidden`，原始记录与模型上下文保持。失败、拒绝、取消、未知和未核实回执保留原阅读路径；真实模型正文与来信不按“发送成功”等文字过滤。
 
@@ -1992,11 +2034,13 @@ Native 会话摘要复用当前项目目录与原上下文估算观察。[Git Wo
 
 共享 UI／Native DOM 两整文件15项／360断言、Service响应与生成Message validator整文件6项／18断言通过；Core Task业务26整文件132项／2538断言，以及输入／派发／child result／Runtime报告恢复四文件27项／375断言通过。八 workspace typecheck、同源 API、边界和测试归属检查通过。本次资格限本机普通候选、已配置真实模型与隔离读取工具／Full选择，不外推安装发布或其他平台；修复前的失败证据保持。
 
-子 Agent 工具消息使用 Trace 单行和共享身份图标。Native 只从原环境目录投影已知版本 `task.spawn / task.follow_up` 的准确 carrier，核原 Store、父 Session／Run、`sourceTool` 与工具执行、子 Session 和原 child-start。已成功受理的原工具回执与目录吻合后，消息补充名称和准确详情目标。单条创建显示「名称 · 子agent开始工作」，其中图标应用身份配色，文字沿用默认工具消息颜色。身份待核实时用通用图标和原操作标题，继续操作沿用原标签。`childAgent` 仅含 identity／name，工具行保留原操作事实。失败、取消和结果未知显示该次调用的结果。单条工具行点击后沿原右侧标签交付准确 Session／Execution，详情回调可用时启用入口。原始受理 JSON 和子日志在各自原记录中读取。[环境到工具的投影](src/native-agent-activity.ts)、[ToolActivity](../../packages/ui/src/desktop/ToolActivity.tsx)
+子 Agent 工具消息使用 Trace 单行和共享身份图标。Native 只从原环境目录投影已知版本 `task.spawn / task.follow_up` 的准确 carrier，核原 Store、父 Session／Run、`sourceTool` 与工具执行、子 Session 和原 child-start。已成功受理的原工具回执与目录吻合后，消息补充名称和准确详情目标。仅核实已受理的单条创建显示「名称 · 已创建」，后续依据准确 carrier 更新执行状态。身份图标保留默认样式，核实身份后使用对应配色，继续操作沿用原标签。失败、取消和结果未知显示该次调用的结果。单条工具行点击后沿原右侧标签交付准确 Session／Execution，详情回调可用时启用入口。原始受理 JSON 和子日志在各自原记录中读取。[环境到工具的投影](src/native-agent-activity.ts)、[ToolActivity](../../packages/ui/src/desktop/ToolActivity.tsx)
 
-[环境 hook](src/native-environment.tsx) 复用原完整目录和有界展示缓存，不增加网络读取；缓存成本包含子 Agent 展示事实，同 scope 校准先保留最新已读 display，即使完整展示超过缓存预算也不闪回旧行。普通刷新保留名称、原操作和详情目标；当前任务生命周期仍用于原环境卡、停止门禁和子详情，不投影为父历史工具行状态。图标按原 Store／child Session 稳定身份与审批卡共用。
+[环境 hook](src/native-environment.tsx) 复用原完整目录和有界展示缓存，不增加网络读取；缓存成本包含子 Agent 展示事实，同 scope 校准先保留最新已读 display，即使完整展示超过缓存预算也不闪回旧行。普通刷新保留名称、原操作和详情目标；当前任务生命周期仍用于原环境卡、停止门禁和子详情，不投影为父历史工具行状态。图标按原 Store／child Session 稳定身份与审批卡共用。环境适配从完整目录为各父 Session 分配子 Agent 的首次出现顺序，继续工作沿用原位置，删除的子会话仍保留其占位。
 
-Native 工具渲染将同一父轮中连续展示且由原回执和 carrier 核实的 `task.spawn@1` 成功项合为一行。身份图标在前，名称按原顺序排列，各名称沿自己的原读资格打开详情。行末的「已创建」表示父轮的创建操作成功受理。正文、思考、其他工具、待核实或不成功的创建会分隔这些行。回归覆盖身份迟到、末尾追加、邻接边界、焦点、草稿保留与准确详情。[Native 工具渲染](src/native-tool-renderer.tsx)、[单行创建组件](../../packages/ui/src/desktop/ChildAgentCreationLine.tsx)、[Native DOM 回归](test/isolated/native-session-navigation-dom.test.tsx)
+Native 工具渲染将同一父轮中连续展示且由原回执和 carrier 核实的 `task.spawn@1` 成功项合为一行。身份图标在前。组头按已结束与仍在工作分别列出名称，各自按原顺序排列，并标注「已完成」与「工作中」。展开后各名称沿自己的原读资格打开详情。原创建回执和所有已创建项的状态均核实后，才确认整组结束。展开保留失败、取消和结果未知等具体结算。正文、思考和其他工具按原批次和相邻规则分组。回归覆盖身份迟到、末尾追加、邻接边界、焦点、草稿保留与准确详情。[Native 工具渲染](src/native-tool-renderer.tsx)、[单行创建组件](../../packages/ui/src/desktop/ChildAgentCreationLine.tsx)、[Native DOM 回归](test/isolated/native-session-navigation-dom.test.tsx)
+
+2026-12-02，macOS 隔离 Electron 候选用受控 Provider 驱动三个子 Agent 错峰完成，核对部分结束、逆创建顺序结束、全部结束以及冷重开的组头和明细。环境栏与详情标签沿用同一图形；第二个终态到达时没有新增父模型请求。十种身份色在所测会话、环境与选中详情标签背景上，深色最低 6.51∶1、浅色最低 5.44∶1。实窗截图与时序保存在 `dist/acceptance/agent-status-and-shapes-6aca68d3-2f03-4ad8-b1f3-e0e3455df5f4`。
 
 macOS 上的 Chrome 隔离夹具使用正式会话组件、生产样式和受控工具结果。在深浅主题中观察了身份确认及末尾追加的 45 帧，创建行和当前焦点持续保留。窄阅读列可用 Tab 滚动到后面的名称。已完成轮次展开后，「用时」、子 Agent 合并行与下一条工具摘要之间的两段布局间距均约 11.2 CSS px。
 
@@ -2969,7 +3013,15 @@ macOS owned stdio 停止结果的新增观察字段已迁入[正式连接／重�
 
 ### 内部模型调用与子 Agent
 
-Native 主会话和右侧子详情共同使用 [Conversation／Trace](../../packages/ui/src/desktop/Conversation.tsx)、[工具行](src/native-tool-renderer.tsx)、[思考正文](src/native-reasoning.tsx)与 ModelOutput 组件。“创建子 Agent”在所属轮次独立显示，已核实的等待回执映射成事件数量或空等待摘要。子详情文件差异、交付快照、图片及延迟正文经 [Main 原子会话读取](electron/background.ts)绑定原载体、会话选择和消息身份，展开后交给同一展示组件。详情供阅读，父会话的编辑器和执行控制仍按原权限准入。
+Native 主会话和右侧子详情共同使用 [Conversation／Trace](../../packages/ui/src/desktop/Conversation.tsx)、[工具行](src/native-tool-renderer.tsx)、[思考正文](src/native-reasoning.tsx)与 ModelOutput 组件。创建和空闲续作可显示为对应派发的任务行，连续创建或混合操作可归入原操作组。等待回执按已核实的事件、工作结算、输入或超时在原工具行呈现。子详情文件差异、交付快照、图片及延迟正文经 [Main 原子会话读取](electron/background.ts)绑定原载体、会话选择和消息身份，展开后交给同一展示组件。详情供阅读，父会话的编辑器和执行控制仍按原权限准入。
+
+[时序投影](src/native-transcript.ts)向共享过程标记已核实的子报告自动续轮。汇总开始和正文共用原位置，自动续轮不生成历史回跳按钮。停止工具行沿准确回执绑定原派发和子会话，按原任务的终态更新，后继派发及同名任务不参与原行的状态确认。标题已表达的终态使用静态工具行，补充指令、失败和待确认等实际详情使用工具行的开合控件。[过程回归](test/isolated/native-transcript-dom.test.tsx)、[停止行回归](test/isolated/native-tool-messages-dom.test.tsx)和[子详情消息回归](test/isolated/native-child-copy-dom.test.tsx)覆盖交错轮次、冷读和准确派发。
+
+子 Agent 通知复用已接纳结果的 Source 和实际续 Run。Native 读取 Run 和结果通知的 `conversationTurnId` 确认用户轮归属，并保留原派发关系。已核实活动续轮但尚未读到 Source 时，输入区保留实际运行状态，已交付回复继续可读。持久通知接管后按通知、过程、正文的顺序呈现。缺少 Turn 归属的旧记录沿历史展示规则，缺少通知证明的旧终态回复在历史读完后仍可读。通知展开按实际接纳范围列成员，右栏读口复用原子会话、派发与报告焦点。
+
+已核实的汇总 Run 在等待持久通知时，仍向共享会话提供准确的用户 Turn 归属。该信息用于及时移除接续轮原回复的复制行及其占位，直至通知和完整回复按原持久历史接管。这个交接也覆盖汇总 Run 先结束、通知历史仍在读取的阶段。汇总取消、失败或中断且没有完整新终稿时，复制和时间恢复到同一用户轮最新一段已交付的回复。[转录回归](test/native-conversation.test.ts)核对热态和终态的读取顺序，[会话过程回归](../../packages/ui/test/desktop-reasoning-turns.test.tsx)核对原复制行撤下和恢复。
+
+实窗的通知顺序、工具行展示和子会话恢复证据归[协作验收](../../tests/e2e/live/model/collaboration-codex-native-cases.md#2026-12-03-自动汇总开场与子-agent-消息过程)。
 
 Windows Electron 44.3.0 隔离窗口用同一历史核对主／子视图切换、折叠、重开及受控连接丢失与恢复。已展开工具行的高度、对齐和顺序一致。实际历史读失败、保留已显示内容及回执接管另由[子详情回归](test/isolated/native-environment-child-recovery-dom.test.tsx)与[导航回归](test/isolated/native-session-navigation-dom.test.tsx)覆盖。
 

@@ -41,7 +41,7 @@ function mcpApprovalSummary(policy: unknown): string | undefined {
   return undefined;
 }
 // These are the frozen host policy wrappers, not fields in the model's tool arguments.
-function approvalPolicy(policy: unknown) {
+function approvalPolicy(policy: unknown, followFileReadIntersections: boolean) {
   const pending = [policy];
   let scope: { outside: boolean; online: boolean } | undefined;
   let ambiguous = false;
@@ -51,6 +51,25 @@ function approvalPolicy(policy: unknown) {
   while (pending.length) {
     const entry = object(pending.pop());
     if (!entry) continue;
+    if (followFileReadIntersections && entry.kind === 'parent_child_permission_intersection') {
+      // The intersection carries each frozen policy inside its contribution's request.
+      const contributions = Array.isArray(entry.policies) ? entry.policies.map(object) : [];
+      if (
+        Object.keys(entry).length === 2 &&
+        contributions.length > 0 &&
+        contributions.length <= 2 &&
+        contributions.every(
+          (contribution, index) =>
+            contribution?.scope === (index === 0 ? 'parent' : 'child') &&
+            Object.keys(contribution).length === 3 &&
+            typeof contribution.revision === 'string' &&
+            contribution.revision.length > 0 &&
+            (contribution.request === null || object(contribution.request) !== undefined),
+        )
+      )
+        pending.push(...contributions.map((contribution) => contribution!.request));
+      continue;
+    }
     if (Array.isArray(entry.policies)) pending.push(...entry.policies);
     if (entry.kind === 'approval_after_check_timeout') pending.push(entry.originalRequest);
     if (entry.windowsNativeUserProcess === true) nativeWindows = true;
@@ -209,13 +228,13 @@ export function NativeApproval({
     exact && shell && interaction.definitionVersion === '1' && typeof input?.command === 'string'
       ? input.command
       : undefined;
-  const verifiedPolicy = approvalPolicy(exact ? policy : undefined);
   const tool = `${interaction.definitionId}@${interaction.definitionVersion}`;
   const fileEdit =
     exact &&
     typeof input?.path === 'string' &&
     (tool === 'files.write@3' || tool === 'files.edit@2');
   const fileRead = exact && typeof input?.path === 'string' && tool === 'files.read@5';
+  const verifiedPolicy = approvalPolicy(exact ? policy : undefined, fileRead);
   const webFetch = exact && tool === 'web_fetch@1' && verifiedPolicy.network;
   const webTarget = webFetch
     ? typeof input?.url === 'string'

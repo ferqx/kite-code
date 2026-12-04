@@ -1,5 +1,44 @@
 # 真实模型 E2E 套件
 
+## 子 Agent 桌面协作
+
+[真实模型场景与实窗结果](collaboration-codex-native-cases.md)使用普通 Kite Desktop、Codex `gpt-6-luna` 与思考「中」，以实际业务提问和真实状态核对同批通知、回执展示、用户操作与恢复。分别保留自然委派、明确委派、实际失败和未覆盖的分支。
+
+## 多 Agent 错峰完成的用量对照
+
+[真实模型 runner](collaboration-managed-wait.live.ts)使用当前已配置的 Kite 模型、Runtime、SQLite 和两个子 Agent。对照两侧使用同一条普通用户消息，请两个子 Agent 分别核对库存文件，等两份结果后汇总。模型自主选择工具、参数与调用顺序。每个子 Agent 通过只读工具读取合成文件，工具内的读取屏障控制错峰。运行时参数依次为已存在父目录下尚未创建的绝对证据目录、`natural-before`／`natural-after`、实际源代码标识。通过 `KITE_RUN_LIVE_COLLABORATION=1 bun run tests/e2e/live/model/collaboration-managed-wait.live.ts …` 显式启动。
+
+2026-12-02 显式派发等待的早期受控对照运行于 macOS arm64／Bun 1.4.4。`deepseek-v4-flash`（medium）在基线 `4f0aa1018` 与初版受管等待源码上完成同一合成任务，夹具指定了需要调用的工具与选参规则。两侧均实收两个所选派发报告并答对两个文件事实。按原根会话分别核对 HTTP 尝试与 SQLite 模型用量，17 个实际请求均成功并逐条对上，其中两个子 Agent 每侧合计 4 次请求。
+
+| 主 Agent 指标 | 改动前 | 改动后 |
+| --- | ---: | ---: |
+| 模型请求 | 6 | 3 |
+| 约 72 秒静默期的模型请求 | 2 | 0 |
+| 第一与第二个子任务终态之间的模型请求 | 1 | 0 |
+| 等待调用 | 4 | 1 |
+| 输入 Token | 13,994 | 7,231 |
+| 其中缓存命中 Token | 9,856 | 4,608 |
+| 输出 Token | 769 | 888 |
+| 总 Token | 14,763 | 8,119 |
+
+本机对照索引为 `dist/acceptance/collaboration-wait-20261202-comparison.json`，引用两份成功报告、源摘要和原 Store 记录的游标。两个子任务终态分别间隔 10.548 秒和 10.738 秒。早期模型偏离夹具分工以及一次连接重置分别保存原失败，成功配对使用同版夹具。此对照测量主运行请求与 Provider 回报的用量，缓存命中计入输入，不推算计费折扣或其他模型表现。
+
+同日以普通用户消息完成自然对照。两侧使用同一任务摘要和 `deepseek-v4-flash`（medium）配置，双子结果分别间隔 14.662 和 14.839 秒到达。旧侧自行选择三次有限等待，在一次静默超时和首份报告到达后向主模型请求两次，共 4,537 Token。新侧自行选择一次无参等待，期间主模型请求为零。两侧在同一父 Run 收到两份准确报告并汇总，新侧还在收齐后自主复核两个文件。整个主 Run 的请求量为 5 次和 4 次，总用量为 11,934 和 11,484 Token。18 个实际 Provider 请求的用量均与原 Store 对上。首轮自然对照中的只读工具曾拒绝父 Agent 复核，修正双方夹具后用原消息重跑。新证据为本机 `dist/acceptance/collaboration-wait-natural-20261202-v2-before/report.json` 和 `dist/acceptance/collaboration-wait-natural-20261202-v2-after/report.json`。
+
+调整[子 Agent 发信提示](../../../../packages/agent/src/prompts/child-agent.md)后，使用相同 `deepseek-v4-flash`（medium）、合成项目和普通用户消息核对项目探索。模型自行分配项目结构和使用方式两个 `explore` 子任务及工具调用。新旧两组的普通发信调用均为零，父轮均通过一次等待收齐两份原载体报告，首末子任务终态之间没有新增父模型请求。该样本覆盖最终回复交付和等待链路。探索摘要提前发信来自另一轮本机开发环境的真实用户会话。证据为本机 `dist/acceptance/child-agent-project-20261202/before/report.json` 和 `dist/acceptance/child-agent-project-20261202/after/report.json`。
+
+禁用等待工具后，用同一条普通用户消息在同一合成项目重新运行。`deepseek-v4-flash`（medium）初始模型目录只差 `wait_agent`。父先交付阶段正文并结束原轮，两子正常完成间隔 28.190 秒，两份完成通知各触发一次续跑。最终父请求核到两份原报告。禁用样本的主 Agent 共请求 19 次、使用 440,833 Token，其中主动列目录 8 次。同任务的受管等待参考为 5 次、36,398 Token、零目录调用。两次自然样本的轮询、文件复核和报告长度均有差异。证据为 `dist/acceptance/child-agent-project-20261202/notify/verification.json`。
+
+随后用同一批 8 条原目录回执对照新版纯文本投影。正文合计由 137,154 降为 618 UTF-8 字节，最长单条由 21,075 降为 81 字节。对照固定原历史中的出现位置，测量目录文本本身。证据为 `dist/acceptance/child-agent-project-20261202/list-agent-directory-bytes.json`。
+
+启用精简目录后，以同一普通用户消息和模型重新运行。主 Agent 自行调用目录 20 次，单条 71 至 81 字节，其中 19 条已进入后续模型请求。运行达到 36 次全部主体的实际模型请求预算，未收齐两份成功报告。停止时主 Agent 已请求 27 次、使用 184,786 Token，属于未完成样本。证据为 `dist/acceptance/child-agent-project-20261202/notify-compact/verification.json`。
+
+补充[后台协作提示](../../../../packages/agent/src/prompts/agent-contract.md#collaboration)后，沿用同一普通用户消息、合成项目、模型配置和 36 次总请求预算。首次父模型目录哈希一致，已封存的来源中只有基础指令摘要变化。主 Agent 在 12.871 秒结束首轮，当时两子仍在运行。两份成功报告相隔 24.265 秒，各自触发续跑。两份报告之间的两次模型请求都属于第一份报告的处理，处理结束后到第二份报告之间 19.000 秒内没有新增请求。首轮和两轮续跑分别请求 4、2、1 次，共 55,713 Token，等待和目录调用均为零。最终请求核到两份原报告，汇总覆盖项目结构及使用方式。全部 20 个实际 Provider 请求成功，逐条与 SQLite 用量对上。对照中的旧样本在预算内未完成，不能据此推算完整任务的 Token 降幅。证据为 `dist/acceptance/child-agent-project-20261202/notify-parent-guidance/verification.json`。
+
+加入派发回执和完成通知的进一步说明后，沿用相同用户消息、合成项目、模型配置和请求预算。主 Agent 在 6.711 秒结束首轮，两份成功报告相隔 16.144 秒，各自触发续跑。首轮和两轮续跑分别请求 4、3、1 次，共 50,139 Token。第一份报告处理结束后，到第二份报告之间 10.980 秒内没有父模型请求。派发后无目录查询、等待或催问调用，最终模型输入包含两份原报告。全部 22 个实际 Provider 请求均与 SQLite 用量对上。最终汇总在 `src/` 下以目录树列出 `record.ts`，旧探针要求出现完整的 `src/record.ts` 字符串，复核确认结构描述与项目一致。证据为 `dist/acceptance/child-agent-project-20261202/notify-receipt-guidance/verification.json`。
+
+将自动续跑改为等同一父轮的直属派发全部终态后，用同一普通用户消息、模型配置和合成项目复跑。首次模型输入与工具目录摘要相同。新样本在 11.207 秒结束原轮，两个成功结果相隔 20.909 秒，先到结果保存在邮箱，期间无主模型请求。后到结果结束后仅启动一个续轮，首个模型请求包含两份确切报告。主 Agent 的 4 次请求分别属于原轮 3 次及续轮 1 次，共 26,545 Token，等待与目录调用均为零。上一份完整自然样本为 8 次请求、50,139 Token。新样本全部 16 次实际 Provider 请求均与 SQLite 用量对上。证据为 `dist/acceptance/child-agent-project-20261202/notify-one-batch/verification.json`。
+
 ## 桌面工作区 MCP：注册、登录、重启后复用
 
 这是显式运行的 Mac 实窗用例，不进入默认测试或 GitHub Actions。需要可用的现有 Codex 登录、GPT-6 Luna、默认 Chromium 浏览器、安装好的项目依赖和一份未修改的对应版本 Electron 分发目录。不复制模型凭据，也不使用真实第三方 MCP 账户。启动后，按终端的说明在默认浏览器打开本次隔离测试的本机 HTTPS 页面；如系统要求，仅核对本次公布的证书指纹，不改全局信任。

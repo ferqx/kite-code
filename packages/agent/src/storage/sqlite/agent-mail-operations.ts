@@ -7,7 +7,12 @@ import { directAgentOrdinal, getAgentSummary, stableAgentsBody } from './child-q
 import { verifyNamespace } from './extension-operations';
 import { applyJobReport, runnableCommandPredicate } from './job-report-operations';
 import type { SqliteOperations } from './operations';
-import { resultMailMarker, resultMailPredicate } from './result-mail';
+import {
+  resultFitsActiveRunSql,
+  resultMailMarker,
+  resultMailPredicate,
+  separateResultRunSql,
+} from './result-mail';
 
 type Row = Record<string, string | number | bigint | null>;
 const parse = (value: Row[string] | undefined) => JSON.parse(String(value));
@@ -39,9 +44,9 @@ function resultSource(): string {
     AND json_extract(CASE WHEN json_valid(x.request_json) THEN x.request_json ELSE '{}' END,'$.targetRunId')=c.mail_received_run_id
     AND json_extract(${receipt},'$.runId')=c.mail_received_run_id LIMIT 1)`;
 }
-function runnableResultMail(): string {
+function runnableResultMail(activeCheckpoint = false): string {
   return `(CASE WHEN json_valid(c.request_json) AND json_valid(c.receipt_json)
-    THEN ${runnableCommandPredicate('c')} ELSE 0 END)`;
+    THEN ${runnableCommandPredicate('c')}${activeCheckpoint ? " OR json_extract(c.receipt_json,'$.reason')='linked_report_authorization_required'" : ''} ELSE 0 END)`;
 }
 function mailSelect(): string {
   return `SELECT c.*,c.rowid AS mail_seq,e.state AS source_state,e.completed_cursor AS source_completed_cursor,
@@ -50,10 +55,11 @@ function mailSelect(): string {
 }
 function resultRunPredicate(runId: string) {
   return {
-    sql: `(c.mail_received_run_id=? OR (c.mail_received_run_id IS NULL AND EXISTS(
+    sql: `(c.mail_received_run_id=? OR (c.mail_received_run_id IS NULL
+      AND NOT ${separateResultRunSql('c', 'e')} AND EXISTS(
       SELECT 1 FROM run r WHERE r.id=? AND r.session_id=c.mail_target_session_id
         AND r.origin_store_id=c.origin_store_id AND r.context_selection_id=c.mail_selection_id
-        AND r.is_active=1 AND r.cancel_requested=0)))`,
+        AND r.is_active=1 AND r.cancel_requested=0 AND ${resultFitsActiveRunSql('c', 'e', 'r')})))`,
     args: [runId, runId],
   };
 }
@@ -481,7 +487,7 @@ export function hasPendingAgentMail(
         (c.kind='agent.message' AND c.mail_confirmed=1 AND c.status='applied'
           AND c.mail_received_message_id IS NULL AND json_extract(c.receipt_json,'$.carriedByResult') IS NULL
           AND e.state='succeeded' AND ${filter.sql})
-        OR (${resultMailPredicate()} AND c.status='accepted' AND ${runnableResultMail()}
+        OR (${resultMailPredicate()} AND c.status='accepted' AND ${runnableResultMail(true)}
           AND ${resultFilter.sql})) LIMIT 1`,
     sessionId,
     ...filter.args,
@@ -603,10 +609,25 @@ export function readAgentMessageTarget(
       }
     }
     const session = reader(db, sessionId, input.subjectId);
+    const recipient =
+      input.recipientDisplay && input.target !== 'parent' && typeof session.title === 'string'
+        ? {
+            name: session.title,
+            duplicateName: Boolean(
+              db.row(
+                'SELECT id FROM session WHERE parent_id=? AND title=? AND id<>? AND delete_requested=0 LIMIT 1',
+                source.session_id!,
+                session.title,
+                sessionId,
+              ),
+            ),
+          }
+        : undefined;
     const result = {
       sessionId,
       contextSelectionId: String(session.context_selection_id),
       targetRunId: runId,
+      ...(recipient ? { recipient } : {}),
     };
     db.db.run('COMMIT');
     return result;
@@ -1074,7 +1095,7 @@ export function listAgentMessages(
         ? `AND ((c.kind='agent.message' AND ${filter.sql}) OR (${resultMailPredicate()} AND ${resultFilter.sql}))`
         : '';
     const confirmed = `(c.mail_confirmed=1 AND ((c.kind='agent.message' AND c.status='applied') OR (${resultMailPredicate()} AND c.status IN('accepted','applied'))))`;
-    const pending = `((c.kind='agent.message' AND c.mail_confirmed=1 AND c.mail_received_message_id IS NULL AND c.status='applied' AND json_extract(c.receipt_json,'$.carriedByResult') IS NULL) OR (${resultMailPredicate()} AND c.status='accepted' AND c.cancelled=0 AND ${runnableResultMail()}))`;
+    const pending = `((c.kind='agent.message' AND c.mail_confirmed=1 AND c.mail_received_message_id IS NULL AND c.status='applied' AND json_extract(c.receipt_json,'$.carriedByResult') IS NULL) OR (${resultMailPredicate()} AND c.status='accepted' AND c.cancelled=0 AND ${runnableResultMail(input.runId !== undefined)}))`;
     const rows = db.rows(
       `${mailSelect()} WHERE ${mailPredicate()} AND c.mail_target_session_id=? AND c.subject_id=? AND c.rowid>? AND c.rowid<=? ${scopeFilter} ${input.confirmedOnly ? `AND ${confirmed}` : ''} ${input.pendingOnly ? `AND ${pending}` : ''} ORDER BY c.rowid LIMIT ?`,
       input.sessionId,

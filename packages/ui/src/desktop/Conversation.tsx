@@ -1,4 +1,10 @@
-import { ArrowDown01Icon, ArrowDown02Icon, ReduceParagraphIcon } from '@hugeicons/core-free-icons';
+import {
+  ArrowDown01Icon,
+  ArrowDown02Icon,
+  Link01Icon,
+  Mail01Icon,
+  ReduceParagraphIcon,
+} from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   type ComponentProps,
@@ -19,6 +25,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useConversationActivity } from '../conversation-activity';
+import { ChildAgentIcon } from './ApprovalHeader';
+import { ChildAgentStatusButton } from './ChildAgentCreationLine';
 import {
   type ConversationMessageMarker,
   ConversationMessageNavigation,
@@ -37,7 +45,16 @@ import { ClipboardWriteContext, CodeCopyEligibilityContext } from './clipboard';
 import { Collapsible, CollapsibleTrigger } from './components/ui/collapsible';
 import { ScrollArea } from './components/ui/scroll-area';
 import { Spinner } from './components/ui/spinner';
-import { TraceIcon, TraceLine, TraceTitle } from './components/ui/trace';
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from './components/ui/trace';
 import {
   type ConversationScrollAnchor,
   captureConversationScrollAnchor,
@@ -54,7 +71,12 @@ import { formatMessageTime } from './message-time';
 import { PromptMarkdown } from './PromptMarkdown';
 import { pruneReadingState } from './reading-state';
 import { statusLabel } from './status';
-import { completedToolActions, ToolActivity, toolTraceTitle } from './ToolActivity';
+import {
+  childAgentStatusLabels,
+  completedToolActions,
+  ToolActivity,
+  toolTraceTitle,
+} from './ToolActivity';
 import { TurnFailure } from './TurnFailure';
 import type { Message, TurnActivity } from './types';
 import { Button } from './ui';
@@ -83,9 +105,15 @@ export interface ToolActivityState {
 type RetainedEntry = {
   facts: readonly unknown[];
   content: ReactNode;
+  turnStatus?: string;
   openTurns: string[];
   traceProcesses: Map<string, boolean>;
 };
+
+type SharedTurnSummary =
+  | { kind: 'running'; startedAtMs?: number; label: string }
+  | { kind: 'elapsed'; duration?: number }
+  | { kind: 'notice'; label: string };
 
 function sameEntryFacts(before: readonly unknown[], after: readonly unknown[]) {
   return before.length === after.length && before.every((fact, i) => Object.is(fact, after[i]));
@@ -181,8 +209,15 @@ function turnElapsedMilliseconds(startedAtMs?: number, endedAtMs?: number): numb
 }
 
 const runningTurnLabel = '进行中';
+const agentSummaryTurnLabel = '正在汇总子 Agent 结果';
 
-function RunningTurnStatus({ startedAtMs }: { startedAtMs?: number }) {
+function RunningTurnStatus({
+  startedAtMs,
+  label = runningTurnLabel,
+}: {
+  startedAtMs?: number;
+  label?: string;
+}) {
   const { readActive } = useConversationActivity();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -200,7 +235,7 @@ function RunningTurnStatus({ startedAtMs }: { startedAtMs?: number }) {
   const elapsed = turnElapsedMilliseconds(startedAtMs, Math.max(now, startedAtMs ?? now));
   return (
     <span className="agent-turn-status-label agent-turn-running">
-      <span role="status">{runningTurnLabel}</span>
+      <span role="status">{label}</span>
       {elapsed !== undefined && ` ${formatTurnElapsed(elapsed + 1000)}`}
     </span>
   );
@@ -294,6 +329,245 @@ function MessageMetadata({ replyId, children }: { replyId?: string; children: Re
     <footer className="message-meta" data-default-visible={visible || undefined}>
       {children}
     </footer>
+  );
+}
+
+function AgentNoticeDisclosure({
+  title,
+  heading = title,
+  description,
+  ariaLabel,
+  expanded,
+  renderDetails,
+}: {
+  title: string;
+  heading?: string;
+  description?: string;
+  ariaLabel?: string;
+  expanded: boolean;
+  renderDetails: () => ReactNode;
+}) {
+  return (
+    <>
+      <TraceCollapsibleTrigger asChild>
+        <TraceLine asChild className="tool-activity-summary">
+          <Button variant="ghost" aria-label={ariaLabel} title={title}>
+            <TraceIcon className="tool-activity-marker-icon">
+              <HugeiconsIcon icon={Mail01Icon} />
+            </TraceIcon>
+            <TraceTitle className="tool-label">{heading}</TraceTitle>
+            {description && <TraceDescription>· {description}</TraceDescription>}
+            <TraceIcon className="tool-activity-chevron">
+              <HugeiconsIcon icon={ArrowDown01Icon} />
+            </TraceIcon>
+          </Button>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <DeferredProcessContent
+        component={TraceCollapsibleContent}
+        className="tool-activity-content"
+        open={expanded}
+        render={renderDetails}
+      />
+    </>
+  );
+}
+
+function AgentResultNotice({
+  messageId,
+  result,
+  opening,
+  expanded,
+  restoredExpanded,
+  onToggle,
+  onOpenChild,
+}: {
+  messageId: string;
+  result: NonNullable<Message['agentResult']>;
+  opening?: true;
+  expanded: boolean;
+  restoredExpanded: boolean;
+  onToggle: (open: boolean) => void;
+  onOpenChild?: (messageId: string, executionId: string) => void;
+}) {
+  const receiptLabel = '报告已接收';
+  const members =
+    result.members &&
+    result.members.length > 1 &&
+    new Set(result.members.map(({ executionId }) => executionId)).size === result.members.length &&
+    result.members.some(
+      (member) =>
+        member.executionId === result.executionId &&
+        member.childSessionId === result.childSessionId &&
+        member.outcome === result.outcome,
+    )
+      ? result.members
+      : undefined;
+  const counts = new Map<string, number>();
+  const positions = new Map<string, number>();
+  for (const { name } of members ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const children = members?.map((member) => {
+    const { name } = member;
+    if (counts.get(name) === 1) return member;
+    const position = (positions.get(name) ?? 0) + 1;
+    positions.set(name, position);
+    return { ...member, name: `${name || '子 Agent'} #${position}` };
+  });
+  const received = result.outcome !== 'outcome_unknown';
+  const outcomeLabel = childAgentStatusLabels[result.outcome];
+  const heading = children
+    ? children.map(({ name }) => name || '子 Agent').join('、')
+    : result.name || '子 Agent';
+  const child = { ...result, identity: result.identity ?? result.childSessionId };
+  const openingLabel = children
+    ? `${children.length} 项子 Agent 结果已到齐`
+    : result.outcome === 'succeeded'
+      ? '子 Agent 报告已到'
+      : outcomeLabel;
+  const title = opening
+    ? `${heading} · ${openingLabel}`
+    : children
+      ? `${heading} · ${receiptLabel}`
+      : [
+          heading,
+          ...(result.outcome === 'succeeded' ? [] : [outcomeLabel]),
+          ...(received ? [receiptLabel] : []),
+        ].join(' · ');
+  const row = (
+    child: {
+      executionId: string;
+      name: string;
+      identity: string;
+      outcome: NonNullable<Message['agentResult']>['outcome'];
+    },
+    receivedLabel?: string,
+  ) => (
+    <ChildAgentStatusButton
+      key={child.executionId}
+      receiptLabel={receivedLabel}
+      child={{
+        name: child.name || '子 Agent',
+        identity: child.identity,
+        status: child.outcome,
+        onOpen: onOpenChild ? () => onOpenChild(messageId, child.executionId) : undefined,
+      }}
+    />
+  );
+  const article = (
+    <article
+      className={cn(
+        'message tool-activity agent-result',
+        opening ? 'agent-result-opening' : children && 'agent-result-group conversation-trace',
+      )}
+      aria-label={title}
+      data-agent-result-source={result.sourceId}
+      data-agent-result-group={children ? true : undefined}
+      data-agent-result-outcome={children ? undefined : result.outcome}
+      data-message-id={messageId}
+      data-restored-expanded={(opening || children) && restoredExpanded ? true : undefined}
+    >
+      {opening ? (
+        <AgentNoticeDisclosure
+          title={title}
+          heading={heading}
+          description={openingLabel}
+          ariaLabel={title}
+          expanded={expanded}
+          renderDetails={() => (
+            <Trace className="conversation-trace-steps">
+              {(children ?? [child]).map((member) => row(member))}
+            </Trace>
+          )}
+        />
+      ) : children ? (
+        <>
+          <TraceCollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="conversation-trace-trigger"
+              aria-label={title}
+              title={title}
+            >
+              <TraceLine className="conversation-trace-line child-agent-creation-line">
+                <span className="child-agent-creation-icons" aria-hidden="true">
+                  {children.map(({ executionId, identity }) => (
+                    <ChildAgentIcon key={executionId} identity={identity} />
+                  ))}
+                </span>
+                <TraceTitle>{heading}</TraceTitle>
+                <TraceDescription>· {receiptLabel}</TraceDescription>
+                <TraceIcon className="conversation-trace-chevron">
+                  <HugeiconsIcon icon={ArrowDown01Icon} />
+                </TraceIcon>
+              </TraceLine>
+            </button>
+          </TraceCollapsibleTrigger>
+          <DeferredProcessContent
+            component={TraceCollapsibleContent}
+            open={expanded}
+            render={() => (
+              <Trace className="conversation-trace-steps" data-grouped>
+                {children.map((child) => row(child))}
+              </Trace>
+            )}
+          />
+        </>
+      ) : (
+        row(child, received ? receiptLabel : undefined)
+      )}
+    </article>
+  );
+  return opening || children ? (
+    <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
+      {article}
+    </TraceCollapsible>
+  ) : (
+    article
+  );
+}
+
+function AgentMailNotice({
+  message,
+  mail,
+  expanded,
+  restoredExpanded,
+  onToggle,
+  openFile,
+  renderContent,
+}: {
+  message: Message;
+  mail: NonNullable<Message['agentMessage']>;
+  expanded: boolean;
+  restoredExpanded: boolean;
+  onToggle: (open: boolean) => void;
+  openFile?: (path: string) => void;
+  renderContent?: (message: Message, open?: boolean) => ReactNode;
+}) {
+  const title = `${mail.name || '子'} Agent 来信${mail.contentComplete ? '' : ' · 正文未完整读取'}`;
+  return (
+    <TraceCollapsible asChild open={expanded} onOpenChange={onToggle}>
+      <article
+        className="message tool-activity agent-message"
+        aria-label={title}
+        data-agent-message-id={mail.messageId}
+        data-message-id={message.id}
+        data-restored-expanded={restoredExpanded || undefined}
+      >
+        <AgentNoticeDisclosure
+          title={title}
+          expanded={expanded}
+          renderDetails={() => (
+            <section className="agent-message-details" aria-label="来信正文">
+              <CodeCopyEligibilityContext.Provider value={false}>
+                {renderContent
+                  ? renderContent(message, expanded)
+                  : message.text && <MessageContent text={message.text} openFile={openFile} />}
+              </CodeCopyEligibilityContext.Provider>
+            </section>
+          )}
+        />
+      </article>
+    </TraceCollapsible>
   );
 }
 
@@ -506,10 +780,7 @@ const MessageItem = memo(function MessageItem({
         restoredExpanded={restoredExpanded?.has(message.id)}
       />
     );
-  const agentResult = message.systemKind === 'agent_result' ? message.agentResult : undefined;
-  const agentMessage = message.systemKind === 'agent_message' ? message.agentMessage : undefined;
-  const agentSource = agentResult ?? agentMessage;
-  if (message.role === 'system' && !agentSource)
+  if (message.role === 'system')
     return (
       <article className={`message system ${message.status ?? ''}`}>
         <p>
@@ -523,53 +794,23 @@ const MessageItem = memo(function MessageItem({
   const timestamp = hasMetadata ? formatMessageTime(message.createdAtMs, metadataNow) : undefined;
   return (
     <article
-      className={cn(
-        'message',
-        agentResult ? 'agent-result' : agentMessage ? 'agent-message' : message.role,
-        message.delivery,
-        {
-          responding: message.role === 'assistant' && !message.settled,
-        },
-      )}
+      className={cn('message', message.role, message.delivery, {
+        responding: message.role === 'assistant' && !message.settled,
+      })}
       data-final-reply={message.role === 'assistant' ? Boolean(message.finalReply) : undefined}
       onPointerEnter={hasMetadata ? () => setMetadataNow(Date.now()) : undefined}
       onFocus={hasMetadata ? () => setMetadataNow(Date.now()) : undefined}
-      data-agent-result-source={agentResult?.sourceId}
-      data-agent-message-id={agentMessage?.messageId}
       data-input-kind={message.inputKind}
       data-message-id={message.id}
-      aria-label={
-        agentSource
-          ? `${agentSource.name} Agent 发送的消息`
-          : message.role === 'user'
-            ? '用户消息'
-            : '助手消息'
-      }
+      aria-label={message.role === 'user' ? '用户消息' : '助手消息'}
+      tabIndex={-1}
     >
-      {message.role === 'user' && !agentSource && renderAttachments?.(message)}
+      {message.role === 'user' && renderAttachments?.(message)}
       <CodeCopyEligibilityContext.Provider value={Boolean(copyText)}>
-        {message.role === 'user' || agentSource ? (
+        {message.role === 'user' ? (
           <div className="user-message-body">
-            {agentSource && (
-              <p className="message-label">
-                {agentSource.name} Agent 发送
-                {agentResult && agentResult.outcome !== 'succeeded' && (
-                  <span className="message-status">
-                    {
-                      {
-                        failed: '失败',
-                        cancelled: '已取消',
-                        outcome_unknown: '结果未知',
-                      }[agentResult.outcome]
-                    }
-                  </span>
-                )}
-              </p>
-            )}
             {renderContent ? (
               renderContent(message)
-            ) : agentSource ? (
-              message.text && <MessageContent text={message.text} openFile={openFile} />
             ) : (
               <>
                 {message.text && <PromptMarkdown text={message.text} openFile={openFile} />}
@@ -586,11 +827,6 @@ const MessageItem = memo(function MessageItem({
                   </small>
                 )}
               </>
-            )}
-            {agentSource && !agentSource.contentComplete && (
-              <p role="status">
-                {agentResult ? '消息正文未完整展示。' : '消息正文暂不可完整读取。'}
-              </p>
             )}
           </div>
         ) : renderContent ? (
@@ -652,7 +888,7 @@ export const InitialTurnOutputPresentationContext = createContext<(() => void) |
 );
 
 export const ConversationTurnElementContext = createContext<
-  RefObject<HTMLDivElement | null> | undefined
+  RefObject<HTMLElement | null> | undefined
 >(undefined);
 
 const ConversationTurnEntry = memo(function ConversationTurnEntry({
@@ -666,6 +902,22 @@ const ConversationTurnEntry = memo(function ConversationTurnEntry({
     </div>
   );
 });
+
+function ConversationTraceSegment({
+  children,
+  open,
+  onOpenChange,
+  ...sectionProps
+}: ComponentProps<'section'> & Pick<ComponentProps<typeof Collapsible>, 'open' | 'onOpenChange'>) {
+  const ref = useRef<HTMLElement>(null);
+  return (
+    <Collapsible asChild open={open} onOpenChange={onOpenChange}>
+      <section {...sectionProps} ref={ref}>
+        <ConversationTurnElementContext value={ref}>{children}</ConversationTurnElementContext>
+      </section>
+    </Collapsible>
+  );
+}
 
 export function Conversation({
   messages: incomingMessages,
@@ -686,6 +938,7 @@ export function Conversation({
   emptyState,
   childSessionIdsByTaskId,
   onOpenChildSession,
+  onOpenAgentResultChild,
   renderMessage,
   renderMessageContent,
   renderMessageAttachments,
@@ -720,10 +973,11 @@ export function Conversation({
   emptyState?: { title: string; detail: string } | null;
   childSessionIdsByTaskId?: ReadonlyMap<string, string>;
   onOpenChildSession?: (childSessionId: string) => void;
+  onOpenAgentResultChild?: (messageId: string, executionId: string) => void;
   /** Public-body hosts supply their verified content reader without fabricating legacy tool facts. */
   renderMessage?: (message: Message) => ReactNode;
   /** Verified body reader within the original message and copy controls. */
-  renderMessageContent?: (message: Message) => ReactNode;
+  renderMessageContent?: (message: Message, open?: boolean) => ReactNode;
   /** Attachment presentation outside the user text bubble, sharing the same message identity. */
   renderMessageAttachments?: (message: Message) => ReactNode;
   renderTurnOutputs?: (target: {
@@ -735,8 +989,13 @@ export function Conversation({
     turnId: string;
     terminalStatus: NonNullable<Message['turnTerminalStatus']>;
   }) => ReactNode;
-  focusMessage?: {
-    presentationKey: string;
+  focusMessage?: (
+    | { presentationKey: string; messageId?: never }
+    | {
+        messageId: string;
+        presentationKey?: never;
+      }
+  ) & {
     /** Return false while the host's original message body is still being read. */
     reveal: (element: HTMLElement) => boolean;
     onFocused?: () => void;
@@ -849,6 +1108,30 @@ export function Conversation({
       syncMessageNavigation(element);
     },
     [syncMessageNavigation],
+  );
+  const jumpToTurnEntry = useCallback(
+    (key: string) => {
+      const element = viewport.current;
+      const target =
+        element &&
+        [...element.querySelectorAll<HTMLElement>('[data-conversation-turn-entry]')].find(
+          (entry) => entry.dataset.conversationTurnEntry === key,
+        );
+      if (!element || !target) return;
+      reading.current.follow = false;
+      jumpedMarker.current = undefined;
+      traceDisclosure.current = false;
+      writeScroll(
+        element,
+        element.scrollTop +
+          target.getBoundingClientRect().top -
+          conversationMessageNavigationTop(element),
+      );
+      if (preserveReadingAnchor) reading.current.anchor = captureConversationScrollAnchor(element);
+      setFollowing(false);
+      target.focus({ preventScroll: true });
+    },
+    [preserveReadingAnchor, writeScroll],
   );
   const restoredExpanded = useRef(
     new Set(
@@ -1044,12 +1327,15 @@ export function Conversation({
     );
     const children = new Map<string, Message[]>();
     const childTools = new Map<string, Message[]>();
+    const groupedTools = new Map<string, Message[]>();
     for (const message of messages) {
       if (message.role !== 'tool' || !message.presentationOwner) continue;
-      const owner = message.presentationOwner.subagentId;
-      const group = childTools.get(owner);
+      const owner = message.presentationOwner;
+      const [index, key] =
+        'subagentId' in owner ? [childTools, owner.subagentId] : [groupedTools, owner.toolGroupId];
+      const group = index.get(key);
       if (group) group.push(message);
-      else childTools.set(owner, [message]);
+      else index.set(key, [message]);
     }
     const childWithUniqueSteps = (child: Message): Message => {
       if (child.role !== 'subagent') return child;
@@ -1116,6 +1402,29 @@ export function Conversation({
       }),
     );
     const visibleTurns = new Set([...visible].map(processTurnId).filter(Boolean));
+    // Wait for the persisted notice before showing a live automatic summary.
+    const resultOpeningTurns = new Set(
+      [...visible]
+        .filter((message) => message.systemKind === 'agent_result' && message.agentResultOpening)
+        .map((message) => message.turnId)
+        .filter(Boolean),
+    );
+    const summariesBeforeOpening = messages.filter(
+      (message) =>
+        traceTurns &&
+        message.systemKind === 'turn_timing' &&
+        message.agentReportContinuation &&
+        message.conversationTurnId &&
+        message.turnId &&
+        !visibleTurns.has(message.turnId),
+    );
+    const hiddenSummaryTurns = new Set(summariesBeforeOpening.map((message) => message.turnId));
+    const awaitingOpeningTurn =
+      traceTurns &&
+      turnActivity?.awaitingAgentResultOpening &&
+      !resultOpeningTurns.has(turnActivity.turnId)
+        ? turnActivity.turnId
+        : undefined;
     const anchors = new Map<string, Message>();
     const turnBySubmission = new Map<string, string>();
     if (turnActivity?.presentationKey)
@@ -1152,13 +1461,21 @@ export function Conversation({
         shown.push(message);
         const turn = inputTurn(message);
         const anchor = turn && anchors.get(turn);
-        if (turn && anchor && !visibleTurns.has(turn) && !anchoredTurns.has(turn)) {
+        if (
+          turn &&
+          turn !== awaitingOpeningTurn &&
+          anchor &&
+          !visibleTurns.has(turn) &&
+          !anchoredTurns.has(turn)
+        ) {
           anchoredTurns.add(turn);
           shown.push(anchor);
         }
       } else if (
         structural(message) &&
         message.turnId &&
+        message.turnId !== awaitingOpeningTurn &&
+        !hiddenSummaryTurns.has(message.turnId) &&
         !inputTurns.has(message.turnId) &&
         !visibleTurns.has(message.turnId) &&
         !anchoredTurns.has(message.turnId)
@@ -1169,8 +1486,21 @@ export function Conversation({
     }
     const runningToolTurns = new Set<string>();
     const thinkingTurns = new Set<string>();
+    const continuationParents = new Map<string, { parent: string; agentReport?: true }>();
+    const conversationTurnsBySummaryRun = new Map<string, string | null>();
     for (const message of messages) {
       if (!message.turnId) continue;
+      if (
+        traceTurns &&
+        message.conversationTurnId !== undefined &&
+        (message.agentResultOpening || message.agentReportContinuation)
+      )
+        conversationTurnsBySummaryRun.set(message.turnId, message.conversationTurnId);
+      if (traceTurns && message.turnContinuationOf && !resultOpeningTurns.has(message.turnId))
+        continuationParents.set(message.turnId, {
+          parent: message.turnContinuationOf,
+          agentReport: message.agentReportContinuation,
+        });
       // An earlier interrupted Model prefix does not own the current attempt's
       // phase. Ordered model messages supersede that Turn's older thought marker.
       if (message.role === 'assistant' || message.role === 'thinking') {
@@ -1233,15 +1563,26 @@ export function Conversation({
             !first.tracePending &&
             !message.tracePending &&
             first.toolName === 'spawn_agent' &&
-            message.toolName === 'spawn_agent'))
+            message.toolName === 'spawn_agent' &&
+            first.presentationGroupId === message.presentationGroupId))
       )
         previous!.push(message);
       else groups.push([message]);
     }
     // Exact Turn identities bound a process. Unscoped non-user messages between
     // two parts of that same Turn stay in their original order inside it.
-    const entries: { key: string; turnId?: string; groups: Message[][] }[] = [];
+    const entries: {
+      key: string;
+      turnId?: string;
+      conversationTurnId?: string;
+      groups: Message[][];
+      continuation?: { kind: 'agent_summary' } | { kind: 'linked'; previousEntryKey?: string };
+      chainId?: string;
+      intermediateReply?: boolean;
+      anchorWithinTurn?: boolean;
+    }[] = [];
     const seenTurnIds = new Set<string>();
+    const conversationTurnsByUserRun = new Map<string, string>();
     const unscoped: Message[][] = [];
     const flushUnscoped = () => {
       for (const group of unscoped)
@@ -1250,9 +1591,14 @@ export function Conversation({
     };
     for (const group of groups) {
       const message = group[0]!;
-      // Documents and child results stay visible when the elapsed process folds.
+      // Legacy unlinked receipts and documents remain standalone.
       if (
-        message.systemKind === 'agent_result' ||
+        (message.systemKind === 'agent_result' &&
+          !(
+            traceTurns &&
+            message.turnId &&
+            (message.turnContinuationOf || message.agentResultOpening)
+          )) ||
         (traceTurns && message.toolName === 'planning.review')
       ) {
         flushUnscoped();
@@ -1271,6 +1617,17 @@ export function Conversation({
         continue;
       }
       flushUnscoped();
+      const conversationTurnId = turnId
+        ? (conversationTurnsBySummaryRun.get(turnId) ?? conversationTurnsByUserRun.get(turnId))
+        : isNavigationMessage(message) &&
+            message.settled &&
+            !message.delivery &&
+            !message.pendingSave
+          ? message.conversationTurnId
+          : undefined;
+      const userRun = !turnId && conversationTurnId ? inputTurn(message) : undefined;
+      if (userRun && conversationTurnId)
+        conversationTurnsByUserRun.set(userRun, conversationTurnId);
       entries.push({
         key: turnId
           ? seenTurnIds.has(turnId)
@@ -1278,6 +1635,7 @@ export function Conversation({
             : turnEntryKey(turnId)
           : (message.presentationKey ?? message.id),
         turnId,
+        conversationTurnId: conversationTurnId ?? undefined,
         groups: [group],
       });
       if (turnId) seenTurnIds.add(turnId);
@@ -1285,36 +1643,198 @@ export function Conversation({
     flushUnscoped();
     if (
       turnActivity &&
+      turnActivity.turnId !== awaitingOpeningTurn &&
+      !hiddenSummaryTurns.has(turnActivity.turnId) &&
       (isOngoingTurn(turnActivity) || turnActivity.status === 'cancelled') &&
       !seenTurnIds.has(turnActivity.turnId)
     ) {
       entries.push({
         key: turnEntryKey(turnActivity.turnId),
         turnId: turnActivity.turnId,
+        conversationTurnId:
+          conversationTurnsBySummaryRun.get(turnActivity.turnId) ??
+          conversationTurnsByUserRun.get(turnActivity.turnId),
         groups: [],
       });
     }
     const lastEntryByTurn = new Map(
       entries.filter((entry) => entry.turnId).map((entry) => [entry.turnId, entry]),
     );
+    const chainLinkTargets = new Set<string>();
+    const visibleEntries: (typeof entries)[] = [];
+    if (continuationParents.size || resultOpeningTurns.size || conversationTurnsBySummaryRun.size) {
+      const chainByTurn = new Map<string, string>();
+      const lastEntryByChain = new Map<string, (typeof entries)[number]>();
+      let previousTurnEntry: (typeof entries)[number] | undefined;
+      let latestUserInput: number | undefined;
+      let latestUserTurnId: string | undefined;
+      let latestUserReply: number | undefined;
+      for (const [index, entry] of entries.entries()) {
+        if (!entry.turnId) {
+          const message = entry.groups[0]?.[0];
+          if (message && isNavigationMessage(message)) {
+            previousTurnEntry = undefined;
+            if (message.settled && !message.delivery && !message.pendingSave) {
+              latestUserInput = visibleEntries.length;
+              latestUserTurnId = inputTurn(message);
+              latestUserReply = undefined;
+            }
+          }
+          visibleEntries.push([entry]);
+          continue;
+        }
+        const continuation = continuationParents.get(entry.turnId);
+        const parent = continuation?.parent;
+        const chainId = parent ? (chainByTurn.get(parent) ?? parent) : entry.turnId;
+        chainByTurn.set(entry.turnId, chainId);
+        let appended = false;
+        if (
+          resultOpeningTurns.has(entry.turnId) ||
+          continuation?.agentReport ||
+          conversationTurnsBySummaryRun.has(entry.turnId)
+        ) {
+          entry.continuation = { kind: 'agent_summary' };
+          const tailIndex = visibleEntries.length - 1;
+          const tail = visibleEntries[tailIndex];
+          // An intervening row keeps its chronological position and focus.
+          // Only old histories without a saved owner use visual adjacency.
+          const joinsTail = conversationTurnsBySummaryRun.has(entry.turnId)
+            ? !!entry.conversationTurnId &&
+              tail?.[0]?.conversationTurnId === entry.conversationTurnId
+            : (latestUserReply ?? latestUserInput) === tailIndex;
+          if (tail && joinsTail) {
+            const sections = tail;
+            const first = sections[0]!;
+            if (first.turnId) first.anchorWithinTurn = entry.anchorWithinTurn = true;
+            sections.push(entry);
+            appended = true;
+          }
+        } else if (parent) {
+          const last = lastEntryByChain.get(chainId);
+          const previousEntryKey = last !== previousTurnEntry ? last?.key : undefined;
+          entry.chainId = chainId;
+          entry.continuation = { kind: 'linked', previousEntryKey };
+          if (previousEntryKey) chainLinkTargets.add(previousEntryKey);
+          if (last && last.turnId !== entry.turnId && last === entries[index - 1]) {
+            const visibleEntry = visibleEntries.at(-1)!;
+            visibleEntry.push(entry);
+            last.intermediateReply = true;
+            last.anchorWithinTurn = entry.anchorWithinTurn = true;
+            appended = true;
+          }
+        }
+        if (!appended) {
+          if (entry.continuation?.kind !== 'agent_summary' && latestUserTurnId === entry.turnId)
+            latestUserReply ??= visibleEntries.length;
+          visibleEntries.push([entry]);
+        }
+        lastEntryByChain.set(chainId, entry);
+        previousTurnEntry = entry;
+      }
+    } else for (const entry of entries) visibleEntries.push([entry]);
+    const summaryReplacesReply = (runId: string) => {
+      const terminal = terminalByTurn.get(runId);
+      return terminal === undefined || terminal === 'completed';
+    };
+    const lastFinalEntryByConversationTurn = new Map<string, (typeof entries)[number]>();
+    for (const entry of entries) {
+      if (!entry.turnId || !entry.conversationTurnId) continue;
+      if (entry.continuation?.kind === 'agent_summary') {
+        if (!summaryReplacesReply(entry.turnId)) continue;
+        const previous = lastFinalEntryByConversationTurn.get(entry.conversationTurnId);
+        if (previous && previous.turnId !== entry.turnId) previous.intermediateReply = true;
+      }
+      const reply = finalReplyByTurn.get(entry.turnId);
+      if (reply && entry.groups.some(([message]) => message?.id === reply.id))
+        lastFinalEntryByConversationTurn.set(entry.conversationTurnId, entry);
+    }
+    // The accepted Run can be observed before the result notice and its reply.
+    // Retire the previous footer without creating a visible empty segment.
+    for (const summary of summariesBeforeOpening) {
+      if (!summaryReplacesReply(summary.turnId!)) continue;
+      const previous = lastFinalEntryByConversationTurn.get(summary.conversationTurnId!);
+      if (!previous?.turnId) continue;
+      const previousStart = timingByTurn.get(previous.turnId)?.turnStartedAtMs;
+      if (previousStart === undefined || (summary.turnStartedAtMs ?? 0) >= previousStart)
+        previous.intermediateReply = true;
+    }
+    // A visible Turn can contain several sequential Runtime Runs. Its header
+    // describes their current owner, while each Run keeps its own disclosure.
+    const sharedTurnSummaries = new Map<
+      string,
+      { showHeader: boolean; summary?: SharedTurnSummary }
+    >();
+    for (const visibleEntry of visibleEntries) {
+      // An automatic summary keeps its own process and timer.
+      const sections = visibleEntry.filter(
+        (section) => section.turnId && section.continuation?.kind !== 'agent_summary',
+      );
+      if (sections.length <= 1) continue;
+      const last = sections.at(-1)!;
+      const runId = last.turnId!;
+      const current =
+        lastEntryByTurn.get(runId) === last && turnActivity?.turnId === runId
+          ? turnActivity
+          : undefined;
+      const timing = timingByTurn.get(runId);
+      const terminal = terminalByTurn.get(runId);
+      let summary: SharedTurnSummary | undefined;
+      if (!terminal && current && !current.executionUnconfirmed) {
+        if (
+          current.status === 'running' &&
+          !current.waitingForAgents &&
+          (!current.unavailable || timing?.turnStartedAtMs !== undefined)
+        )
+          summary = {
+            kind: 'running',
+            startedAtMs: timing?.turnStartedAtMs,
+            label: current.automaticAgentSummary ? agentSummaryTurnLabel : runningTurnLabel,
+          };
+        else if (current.status === 'waiting' && !runningToolTurns.has(runId))
+          summary = { kind: 'notice', label: '正在等待' };
+        else if (current.status === 'cancelling') summary = { kind: 'notice', label: '正在停止' };
+        else if (current.status === 'queued') summary = { kind: 'notice', label: '等待处理' };
+        else if (current.status === 'recovery_required')
+          summary = { kind: 'notice', label: '需要恢复' };
+      }
+      if (!summary && (terminal || (!isOngoingTurn(current) && finalReplyByTurn.has(runId)))) {
+        const completedRuns = new Set(sections.map((section) => section.turnId!));
+        let duration: number | undefined = 0;
+        for (const id of completedRuns) {
+          const times = timingByTurn.get(id);
+          const interval = turnElapsedMilliseconds(times?.turnStartedAtMs, times?.turnFinishedAtMs);
+          if (interval === undefined) {
+            duration = undefined;
+            break;
+          }
+          duration += interval;
+        }
+        summary = { kind: 'elapsed', duration };
+      }
+      // Keep live summary progress with the new reply; elapsed history keeps
+      // one header for the whole visible chain.
+      const header =
+        current?.automaticAgentSummary && summary?.kind !== 'elapsed' ? last : sections[0];
+      for (const section of sections)
+        sharedTurnSummaries.set(section.key, { showHeader: section === header, summary });
+    }
     const renderGroup = (
       group: Message[],
       placement: 'standalone' | 'process' | 'result' | 'trace' = 'standalone',
       {
-        directTraceDetails = false,
         traceSummaryTitle,
         parentDisclosureOpen = true,
+        showReplyMetadata = true,
         turnOutputs,
       }: {
-        directTraceDetails?: boolean;
         traceSummaryTitle?: string;
         parentDisclosureOpen?: boolean;
+        showReplyMetadata?: boolean;
         turnOutputs?: ReactNode;
       } = {},
     ) => {
       const message = group[0]!;
       if (structural(message)) return null;
-      const agentResult = message.systemKind === 'agent_result' ? message.agentResult : undefined;
       if (renderMessage)
         return (
           <div key={message.presentationKey ?? message.id} className="message-group">
@@ -1324,13 +1844,39 @@ export function Conversation({
             </article>
           </div>
         );
+      if (message.systemKind === 'agent_result' && message.agentResult)
+        return (
+          <AgentResultNotice
+            key={message.presentationKey ?? message.id}
+            messageId={message.id}
+            result={message.agentResult}
+            opening={traceTurns ? message.agentResultOpening : undefined}
+            expanded={!!expanded[message.id]}
+            restoredExpanded={restoredExpanded.current.has(message.id)}
+            onToggle={(open) => onTraceToggle(message.id, open)}
+            onOpenChild={onOpenAgentResultChild}
+          />
+        );
+      if (message.systemKind === 'agent_message' && message.agentMessage)
+        return (
+          <AgentMailNotice
+            key={message.presentationKey ?? message.id}
+            message={message}
+            mail={message.agentMessage}
+            expanded={!!expanded[message.id]}
+            restoredExpanded={restoredExpanded.current.has(message.id)}
+            onToggle={(open) => onTraceToggle(message.id, open)}
+            openFile={openFile}
+            renderContent={renderMessageContent}
+          />
+        );
       // A host-provided group starts with its first tool, before metadata arrives.
       // Its disclosure and DOM survive subsequent receipts and additional tools.
       const inTrace = placement === 'trace';
       const aggregate =
         !inTrace &&
-        (group.length > 1 ||
-          (!!message.presentationGroupId && !(traceTurns && isStandaloneTraceTool(message))));
+        !(traceTurns && isStandaloneTraceTool(message)) &&
+        (group.length > 1 || !!message.presentationGroupId);
       const activityKey = aggregate
         ? `activity-group:${message.presentationGroupId ?? message.presentationKey ?? message.id}`
         : `activity:${message.presentationKey ?? message.id}`;
@@ -1342,7 +1888,7 @@ export function Conversation({
               aggregate,
               expanded: expanded[activityKey],
               inTrace,
-              directTraceDetails,
+              directTraceDetails: false,
               traceSummaryTitle,
               parentDisclosureOpen,
               activityId: activityKey,
@@ -1359,7 +1905,6 @@ export function Conversation({
           messages={group}
           aggregate={aggregate}
           inTrace={inTrace}
-          directTraceDetails={directTraceDetails}
           traceSummaryTitle={traceSummaryTitle}
           parentDisclosureOpen={parentDisclosureOpen}
           suppressGenericFailure={
@@ -1419,18 +1964,19 @@ export function Conversation({
             writeClipboardText={writeClipboardText}
             renderContent={renderMessageContent}
             renderAttachments={renderMessageAttachments}
-            showMetadata={placement !== 'process' || message.role === 'user'}
+            showMetadata={
+              message.role === 'user' ||
+              (placement !== 'process' && (message.role !== 'assistant' || showReplyMetadata))
+            }
             latestReplyCandidate={placement === 'result' && message.finalReply === true}
             copyText={
-              agentResult?.contentComplete && placement === 'standalone'
-                ? (message.copyText ?? undefined)
-                : message.role === 'user' && message.settled && !message.delivery && message.text
-                  ? message.copyText === null
-                    ? undefined
-                    : (message.copyText ?? message.text)
-                  : assistantTurnCopies.get(message.id)
+              message.role === 'user' && message.settled && !message.delivery && message.text
+                ? message.copyText === null
+                  ? undefined
+                  : (message.copyText ?? message.text)
+                : assistantTurnCopies.get(message.id)
             }
-            copyRole={agentResult ? 'agent_result' : message.role === 'user' ? 'user' : 'assistant'}
+            copyRole={message.role === 'user' ? 'user' : 'assistant'}
           />
         </div>
       );
@@ -1439,17 +1985,26 @@ export function Conversation({
       entry: (typeof entries)[number],
       openTurns: string[],
       traceProcesses: Map<string, boolean>,
-    ) => {
+    ): Pick<RetainedEntry, 'content' | 'turnStatus'> => {
       if (!entry.turnId)
-        return (
-          <Fragment key={entry.key}>{entry.groups.map((group) => renderGroup(group))}</Fragment>
-        );
+        return {
+          content: (
+            <Fragment key={entry.key}>{entry.groups.map((group) => renderGroup(group))}</Fragment>
+          ),
+        };
       const finalGroup = entry.groups.find(
         ([message]) => message?.id === finalReplyByTurn.get(entry.turnId!)?.id,
       );
+      const agentSummaryContinuation = entry.continuation?.kind === 'agent_summary';
+      const previousEntryKey =
+        entry.continuation?.kind === 'linked' ? entry.continuation.previousEntryKey : undefined;
+      const resultNotices = entry.groups.filter(
+        ([message]) => message?.systemKind === 'agent_result',
+      );
       const failureGroups = entry.groups.filter(([message]) => !!message && isTurnFailure(message));
       const processGroups = entry.groups.filter(
-        (group) => group !== finalGroup && !structural(group[0]!),
+        (group) =>
+          group !== finalGroup && group[0]?.systemKind !== 'agent_result' && !structural(group[0]!),
       );
       const activity = turnActivity?.turnId === entry.turnId ? turnActivity : undefined;
       const timing = timingByTurn.get(entry.turnId);
@@ -1505,6 +2060,16 @@ export function Conversation({
         (activity
           ? isLiveTurn(activity)
           : active && !completed && !failed && !cancelled && !aborted);
+      const waitingForAgents =
+        responding && !activity?.executionUnconfirmed && activity?.status !== 'cancelling'
+          ? activity?.waitingForAgents
+          : undefined;
+      const agentWaitLabel =
+        typeof waitingForAgents === 'number'
+          ? `正在等待 ${waitingForAgents} 个子 Agent`
+          : waitingForAgents
+            ? '正在等待子 Agent 结果'
+            : undefined;
       const ended = completed || failed || cancelled || aborted;
       const finishedDuration =
         lastTurnEntry && ended
@@ -1538,12 +2103,18 @@ export function Conversation({
         const messages = processGroups.flat();
         const lastMessage = messages.at(-1);
         const showElapsed = lastTurnEntry && ended;
+        const shared = sharedTurnSummaries.get(entry.key);
+        const sharedHeader = shared?.showHeader ? shared.summary : undefined;
+        const showOwnElapsed = !shared && showElapsed && !entry.continuation;
         const showRunning =
-          lastTurnEntry &&
-          !ended &&
-          activity?.status === 'running' &&
-          !activity.executionUnconfirmed &&
-          (!activity.unavailable || timing?.turnStartedAtMs !== undefined);
+          sharedHeader?.kind === 'running' ||
+          (!shared &&
+            lastTurnEntry &&
+            !ended &&
+            !agentWaitLabel &&
+            activity?.status === 'running' &&
+            !activity.executionUnconfirmed &&
+            (!activity.unavailable || timing?.turnStartedAtMs !== undefined));
         // Keep the trailing live body and its saved final reply under the same
         // keyed parent, outside the process disclosure.
         const reply =
@@ -1594,27 +2165,54 @@ export function Conversation({
                           ? preparationLabel
                           : undefined
           : undefined;
+        const separateWaitingLabel =
+          shared?.summary?.kind === 'notice' && shared.summary.label === waitingLabel
+            ? undefined
+            : waitingLabel;
         const turnKey = `turn:${entry.turnId}:complete`;
         const hasProcess =
+          !agentSummaryContinuation &&
           lastTurnEntry &&
           (showElapsed || ongoing) &&
           segments.some((segment) => segment.collapsible);
+        const pendingChildren = blocks.some((block) => block[0]?.agentWorkPending);
         const open =
           expanded[turnKey] ??
-          committedTraceProcesses.current.get(turnKey) ??
-          (ongoing || incompleteFailure);
-        if (lastTurnEntry && (ongoing || showElapsed)) traceProcesses.set(turnKey, open);
-        if (lastTurnEntry && open && (hasProcess || ongoing)) trackOpen(turnKey);
-        const processLabel = showElapsed
-          ? finishedLabel
-          : showRunning
-            ? runningTurnLabel
-            : (waitingLabel ?? '处理过程');
-        const waitingInSummary = hasProcess && !showElapsed && !!waitingLabel && !showRunning;
+          (pendingChildren ||
+            (committedTraceProcesses.current.get(turnKey) ?? (ongoing || incompleteFailure)));
+        if (!agentSummaryContinuation && lastTurnEntry) {
+          if (ongoing || showElapsed) traceProcesses.set(turnKey, open);
+          if (open && (hasProcess || ongoing)) trackOpen(turnKey);
+        }
+        const processLabel = showRunning
+          ? sharedHeader?.kind === 'running'
+            ? sharedHeader.label
+            : activity?.automaticAgentSummary
+              ? agentSummaryTurnLabel
+              : runningTurnLabel
+          : sharedHeader?.kind === 'elapsed'
+            ? sharedHeader.duration === undefined
+              ? '用时未知'
+              : `用时 ${formatTurnElapsed(sharedHeader.duration)}`
+            : showOwnElapsed
+              ? finishedLabel
+              : sharedHeader?.kind === 'notice'
+                ? sharedHeader.label
+                : (separateWaitingLabel ?? '处理过程');
+        const waitingInSummary =
+          hasProcess && !showElapsed && !!separateWaitingLabel && !showRunning;
         const statusContent = showRunning ? (
-          <RunningTurnStatus startedAtMs={timing?.turnStartedAtMs} />
+          <RunningTurnStatus
+            startedAtMs={
+              sharedHeader?.kind === 'running' ? sharedHeader.startedAtMs : timing?.turnStartedAtMs
+            }
+            label={processLabel}
+          />
         ) : (
-          <span className="agent-turn-status-label" role={waitingInSummary ? 'status' : undefined}>
+          <span
+            className="agent-turn-status-label"
+            role={waitingInSummary || sharedHeader?.kind === 'notice' ? 'status' : undefined}
+          >
             {processLabel}
           </span>
         );
@@ -1630,6 +2228,10 @@ export function Conversation({
               className={cn('agent-turn-body', message.finalReply && 'agent-turn-final')}
             >
               {renderGroup(group, showReply || message.finalReply ? 'result' : 'process', {
+                showReplyMetadata:
+                  !entry.intermediateReply &&
+                  (!agentSummaryContinuation ||
+                    (message === finalGroup?.[0] && !!assistantTurnCopies.get(message.id))),
                 turnOutputs: message.id === finalGroup?.[0]?.id ? turnOutputs : undefined,
               })}
             </div>
@@ -1674,9 +2276,10 @@ export function Conversation({
           const id = boundary ? traceKey(boundary) : `trace-turn:${entry.key}`;
           const running = !interaction && (!!runningTool || !!activeReasoning);
           const showProgress =
-            running ||
-            (!interaction && currentTrace && turnActive && activity?.status === 'running');
-          if (open && expanded[id] === true) trackOpen(id);
+            !agentWaitLabel &&
+            (running ||
+              (!interaction && currentTrace && turnActive && activity?.status === 'running'));
+          if ((!hasProcess || open) && expanded[id] === true) trackOpen(id);
           return (
             <ConversationTrace
               key={id}
@@ -1700,7 +2303,7 @@ export function Conversation({
               expanded={expanded}
               restoredExpanded={restoredExpanded.current}
               onToggle={onTraceToggle}
-              renderTool={(item, parentDisclosureOpen, traceSummaryTitle, directTraceDetails) =>
+              renderTool={(item, parentDisclosureOpen, traceSummaryTitle) =>
                 renderGroup(
                   [
                     steps.length === 1 && !item.settled && activity?.executionUnconfirmed
@@ -1708,7 +2311,7 @@ export function Conversation({
                       : item,
                   ],
                   'trace',
-                  { parentDisclosureOpen, traceSummaryTitle, directTraceDetails },
+                  { parentDisclosureOpen, traceSummaryTitle },
                 )
               }
               renderReasoning={renderReasoning}
@@ -1729,7 +2332,7 @@ export function Conversation({
           >
             {statusContent}
           </TurnSummary>
-        ) : showElapsed || showRunning ? (
+        ) : sharedHeader || showOwnElapsed || showRunning ? (
           <div key={turnKey} className="agent-turn-summary agent-turn-summary-static">
             {statusContent}
           </div>
@@ -1756,32 +2359,46 @@ export function Conversation({
             </Fragment>,
           );
         if (finalGroup) content.push(renderBody(finalGroup, true));
-        return (
-          <Collapsible
-            asChild
-            key={entry.key}
-            open={hasProcess && open}
-            onOpenChange={(next) => onTraceToggle(turnKey, next)}
-          >
-            <section
-              className={cn(
-                'agent-turn conversation-trace-turn',
-                hasProcess && 'agent-turn-process',
-              )}
+        const chainLinkTarget = chainLinkTargets.has(entry.key);
+        return {
+          turnStatus: terminalStatus ?? activity?.status ?? (completed ? 'completed' : 'unknown'),
+          content: (
+            <ConversationTraceSegment
+              key={entry.key}
+              open={hasProcess && open}
+              onOpenChange={(next) => onTraceToggle(turnKey, next)}
+              className={cn('conversation-trace-turn', hasProcess && 'agent-turn-process')}
+              data-conversation-entry-key={
+                preserveReadingAnchor && entry.anchorWithinTurn ? entry.key : undefined
+              }
+              data-conversation-turn-entry={chainLinkTarget ? entry.key : undefined}
+              data-conversation-turn-id={entry.conversationTurnId}
+              data-conversation-turn-continuation={entry.continuation ? true : undefined}
+              data-intermediate-reply={entry.intermediateReply || undefined}
+              tabIndex={chainLinkTarget ? -1 : undefined}
               data-instant-open={
-                (hasProcess && ongoing && expanded[turnKey] === undefined) || undefined
+                (hasProcess && (ongoing || pendingChildren) && expanded[turnKey] === undefined) ||
+                undefined
               }
               data-restored-expanded={
                 (hasProcess && restoredExpanded.current.has(turnKey)) || undefined
               }
-              data-turn-status={
-                terminalStatus ?? activity?.status ?? (completed ? 'completed' : 'unknown')
-              }
             >
+              {previousEntryKey && (
+                <button
+                  type="button"
+                  className="conversation-turn-chain-link"
+                  onClick={() => jumpToTurnEntry(previousEntryKey)}
+                >
+                  <HugeiconsIcon icon={Link01Icon} aria-hidden="true" />
+                  查看上一段任务回复
+                </button>
+              )}
+              {resultNotices.map((group) => renderBody(group))}
               {process}
               {content}
               {!finalGroup && turnOutputs}
-              {waitingLabel && !waitingInSummary && (
+              {separateWaitingLabel && !waitingInSummary && (
                 <small
                   className={cn(
                     'conversation-turn-notice',
@@ -1789,20 +2406,26 @@ export function Conversation({
                   )}
                   role="status"
                 >
-                  {waitingLabel}
+                  {separateWaitingLabel}
                 </small>
               )}
-            </section>
-          </Collapsible>
-        );
+              {agentWaitLabel && !activity?.agentWaitInGroup && (
+                <small className="conversation-turn-notice" role="status">
+                  {agentWaitLabel}
+                </small>
+              )}
+            </ConversationTraceSegment>
+          ),
+        };
       }
       const liveNote = responding
-        ? active && thinking && !runningTool && (!activity || activity.status === 'running')
-          ? '正在思考…'
-          : waitingForContent
-            ? (preparationLabel ??
-              (activity?.responsePhase === 'preparing' ? '正在准备回复…' : undefined))
-            : undefined
+        ? ((activity?.agentWaitInGroup ? undefined : agentWaitLabel) ??
+          (active && thinking && !runningTool && (!activity || activity.status === 'running')
+            ? '正在思考…'
+            : waitingForContent
+              ? (preparationLabel ??
+                (activity?.responsePhase === 'preparing' ? '正在准备回复…' : undefined))
+              : undefined))
         : undefined;
       const label = !lastTurnEntry
         ? '处理过程'
@@ -1859,83 +2482,85 @@ export function Conversation({
           )}
         </span>
       );
-      return (
-        <section
-          key={entry.key}
-          className="agent-turn"
-          data-turn-status={
-            failed
-              ? 'failed'
-              : cancelled
-                ? 'cancelled'
-                : aborted
-                  ? 'aborted'
-                  : (terminalStatus ?? activity?.status ?? (active ? 'running' : 'unknown'))
-          }
-        >
-          {showProcess && (
-            <Collapsible
-              key={turnKey}
-              asChild
-              open={open}
-              disabled={!settled}
-              onOpenChange={settled ? (next) => onToggle(turnKey, next) : undefined}
-            >
-              <div
-                className="agent-turn-process"
-                data-instant-open={!settled || undefined}
-                data-restored-expanded={restoredExpanded.current.has(turnKey) || undefined}
+      return {
+        content: (
+          <section
+            key={entry.key}
+            className="agent-turn"
+            data-turn-status={
+              failed
+                ? 'failed'
+                : cancelled
+                  ? 'cancelled'
+                  : aborted
+                    ? 'aborted'
+                    : (terminalStatus ?? activity?.status ?? (active ? 'running' : 'unknown'))
+            }
+          >
+            {showProcess && (
+              <Collapsible
+                key={turnKey}
+                asChild
+                open={open}
+                disabled={!settled}
+                onOpenChange={settled ? (next) => onToggle(turnKey, next) : undefined}
               >
-                {settled ? (
-                  <TurnSummary
-                    label={finishedDuration === undefined ? label : finishedLabel}
-                    open={open}
-                  >
-                    {statusContent}
-                  </TurnSummary>
-                ) : (
-                  <div className="agent-turn-summary-row">
-                    <div className="agent-turn-summary agent-turn-summary-static" role="status">
+                <div
+                  className="agent-turn-process"
+                  data-instant-open={!settled || undefined}
+                  data-restored-expanded={restoredExpanded.current.has(turnKey) || undefined}
+                >
+                  {settled ? (
+                    <TurnSummary
+                      label={finishedDuration === undefined ? label : finishedLabel}
+                      open={open}
+                    >
                       {statusContent}
+                    </TurnSummary>
+                  ) : (
+                    <div className="agent-turn-summary-row">
+                      <div className="agent-turn-summary agent-turn-summary-static" role="status">
+                        {statusContent}
+                      </div>
                     </div>
-                  </div>
-                )}
-                <DeferredProcessContent
-                  open={open}
-                  className="agent-turn-content"
-                  render={() => (
-                    <section className="agent-turn-process-messages" aria-label="本轮处理过程">
-                      {processGroups.map((group) =>
-                        renderGroup(group, 'process', { parentDisclosureOpen: open }),
-                      )}
-                    </section>
                   )}
-                />
-              </div>
-            </Collapsible>
-          )}
-          {!showProcess &&
-            (finalGroup || failureGroups.length === 0) &&
-            (!liveNote || label !== '处理过程') && (
-              <div className="agent-turn-summary agent-turn-summary-static" role="status">
-                {statusContent}
+                  <DeferredProcessContent
+                    open={open}
+                    className="agent-turn-content"
+                    render={() => (
+                      <section className="agent-turn-process-messages" aria-label="本轮处理过程">
+                        {processGroups.map((group) =>
+                          renderGroup(group, 'process', { parentDisclosureOpen: open }),
+                        )}
+                      </section>
+                    )}
+                  />
+                </div>
+              </Collapsible>
+            )}
+            {!showProcess &&
+              (finalGroup || failureGroups.length === 0) &&
+              (!liveNote || label !== '处理过程') && (
+                <div className="agent-turn-summary agent-turn-summary-static" role="status">
+                  {statusContent}
+                </div>
+              )}
+            {finalGroup && (
+              <div className="agent-turn-final">
+                {renderGroup(finalGroup, 'result', { turnOutputs })}
               </div>
             )}
-          {finalGroup && (
-            <div className="agent-turn-final">
-              {renderGroup(finalGroup, 'result', { turnOutputs })}
-            </div>
-          )}
-          {!finalGroup && turnOutputs}
-          {liveNote && (
-            <small className="response-status" role="status">
-              <span className="inline-block shimmer shimmer-color-foreground shimmer-spread-[16px] shimmer-duration-1500">
-                {liveNote}
-              </span>
-            </small>
-          )}
-        </section>
-      );
+            {!finalGroup && turnOutputs}
+            {liveNote && (
+              <small className="response-status" role="status">
+                <span className="inline-block shimmer shimmer-color-foreground shimmer-spread-[16px] shimmer-duration-1500">
+                  {liveNote}
+                </span>
+              </small>
+            )}
+          </section>
+        ),
+      };
     };
     const busy =
       isLiveTurn(turnActivity) ||
@@ -1973,7 +2598,10 @@ export function Conversation({
       const related = rows.flatMap((row) =>
         row.role === 'tool' ? (children.get(row.id.slice(5)) ?? []) : [],
       );
-      for (const row of [...rows, ...related]) {
+      const groupMembers = rows.flatMap(
+        (row) => groupedTools.get(row.presentationKey ?? row.id) ?? [],
+      );
+      for (const row of [...rows, ...related, ...groupMembers]) {
         const key = row.presentationKey ?? row.id;
         for (const id of [
           row.id,
@@ -1989,14 +2617,23 @@ export function Conversation({
       }
       const messageSignature = (row: Message) =>
         savedMessageSignature(messageSignatures.current, row);
-      const hostFacts = historyEntryFacts(rows, turnId);
+      const hostFacts = historyEntryFacts([...rows, ...groupMembers], turnId);
       const childRows = [...rows, ...related].filter((row) => row.role === 'subagent');
       return [
         diagnostics,
         openFile,
         writeClipboardText,
         onOpenChildSession,
+        rows.some((row) => row.agentResult) ? onOpenAgentResultChild : undefined,
         turnId,
+        entry.conversationTurnId,
+        entry.chainId,
+        entry.continuation?.kind,
+        entry.continuation?.kind === 'linked' ? entry.continuation.previousEntryKey : undefined,
+        entry.intermediateReply,
+        entry.anchorWithinTurn,
+        JSON.stringify(sharedTurnSummaries.get(entry.key)),
+        chainLinkTargets.has(entry.key),
         terminal,
         final?.id,
         timing?.turnStartedAtMs,
@@ -2009,6 +2646,8 @@ export function Conversation({
         ...entry.groups.flatMap((group) => [group.length, ...group.map(messageSignature)]),
         related.length,
         ...related.map(messageSignature),
+        groupMembers.length,
+        ...groupMembers.map(messageSignature),
         childRows.length,
         ...childRows.flatMap((row) => {
           const id = row.id.slice(9);
@@ -2021,11 +2660,11 @@ export function Conversation({
       ];
     };
     return {
-      entries,
+      visibleEntries,
       entryFacts,
       renderEntry,
       latestReplyId: latestFinalReply?.id,
-      empty: entries.length === 0,
+      empty: entries.length === 0 && awaitingOpeningTurn === undefined,
       busy,
     };
   }, [
@@ -2045,9 +2684,11 @@ export function Conversation({
     historyEntryFacts,
     childSessionIdsByTaskId,
     onOpenChildSession,
+    onOpenAgentResultChild,
     openFile,
     writeClipboardText,
     onToggle,
+    jumpToTurnEntry,
     restoredMarkerSignature,
     loading,
     preserveReadingAnchor,
@@ -2115,7 +2756,32 @@ export function Conversation({
         openTurns.push(...turns);
         for (const [id, open] of processes) traceProcesses.set(id, open);
       };
-      const entryContent = projection.entries.map((entry) => {
+      const renderSegment = (entry: (typeof projection.visibleEntries)[number][number]) => {
+        const before = committedEntries.current.get(entry.key);
+        const plain = reusePlain && before && (!activeTurnId || entry.turnId !== activeTurnId);
+        const facts = plain ? before.facts : projection.entryFacts(entry);
+        if (plain || (facts && before && sameEntryFacts(before.facts, facts))) {
+          retainedEntries.set(entry.key, before);
+          appendReading(before.openTurns, before.traceProcesses);
+          return before;
+        }
+        if (facts) {
+          const turns: string[] = [];
+          const processes = new Map<string, boolean>();
+          const rendered = projection.renderEntry(entry, turns, processes);
+          retainedEntries.set(entry.key, {
+            facts,
+            ...rendered,
+            openTurns: turns,
+            traceProcesses: processes,
+          });
+          appendReading(turns, processes);
+          return rendered;
+        }
+        return projection.renderEntry(entry, openTurns, traceProcesses);
+      };
+      const entryContent = projection.visibleEntries.map((visibleEntry) => {
+        const entry = visibleEntry[0]!;
         const message = entry.groups[0]?.[0];
         const isMarker = messageNavigation && !loading && message && isNavigationMessage(message);
         if (isMarker)
@@ -2125,45 +2791,39 @@ export function Conversation({
               message.text.slice(0, 80).replace(/\s+/g, ' ').trim() ||
               (message.hasAttachments ? '附件' : ''),
           });
-        const before = committedEntries.current.get(entry.key);
-        const plain = reusePlain && before && (!activeTurnId || entry.turnId !== activeTurnId);
-        const facts = plain ? before.facts : projection.entryFacts(entry);
-        let body: ReactNode;
-        if (plain || (facts && before && sameEntryFacts(before.facts, facts))) {
-          retainedEntries.set(entry.key, before);
-          appendReading(before.openTurns, before.traceProcesses);
-          body = before.content;
-        } else if (facts) {
-          const turns: string[] = [];
-          const processes = new Map<string, boolean>();
-          body = projection.renderEntry(entry, turns, processes);
-          retainedEntries.set(entry.key, {
-            facts,
-            content: body,
-            openTurns: turns,
-            traceProcesses: processes,
-          });
-          appendReading(turns, processes);
-        } else {
-          body = projection.renderEntry(entry, openTurns, traceProcesses);
-        }
-        if (!preserveReadingAnchor && !isMarker) return body;
-        const Entry = entry.turnId ? ConversationTurnEntry : 'div';
+        const segments = visibleEntry.map(renderSegment);
+        const traceTurn =
+          traceTurns &&
+          ((!!entry.turnId && entry.continuation?.kind !== 'agent_summary') ||
+            (visibleEntry.length > 1 && !!message && isNavigationMessage(message)));
+        if (!traceTurn && !preserveReadingAnchor && !isMarker && segments.length === 1)
+          return segments[0]!.content;
+        const Entry = entry.turnId && !traceTurn ? ConversationTurnEntry : 'div';
         return (
           <Entry
             key={entry.key}
-            className="conversation-entry"
-            data-conversation-entry-key={preserveReadingAnchor ? entry.key : undefined}
-            data-entry-kind={
-              preserveReadingAnchor
-                ? entry.turnId
-                  ? 'turn'
-                  : (message?.role ?? 'other')
-                : undefined
+            className={cn(
+              (preserveReadingAnchor || isMarker) && 'conversation-entry',
+              traceTurn && 'agent-turn',
+            )}
+            data-conversation-entry-key={
+              preserveReadingAnchor && !entry.anchorWithinTurn ? entry.key : undefined
             }
+            data-entry-kind={
+              traceTurn
+                ? 'turn'
+                : preserveReadingAnchor
+                  ? entry.turnId
+                    ? 'turn'
+                    : (message?.role ?? 'other')
+                  : undefined
+            }
+            data-conversation-turn-chain={traceTurn ? (entry.chainId ?? entry.turnId) : undefined}
+            data-conversation-turn-id={entry.conversationTurnId}
+            data-turn-status={traceTurn ? segments.at(-1)?.turnStatus : undefined}
             data-conversation-message-marker={isMarker ? entry.key : undefined}
           >
-            {body}
+            {segments.map(({ content }) => content)}
           </Entry>
         );
       });
@@ -2246,7 +2906,10 @@ export function Conversation({
   const focusedMessage = useRef<typeof focusMessage>(undefined);
   const focusTurn =
     focusMessage &&
-    messages.find((message) => message.presentationKey === focusMessage.presentationKey)?.turnId;
+    (focusMessage.messageId === undefined
+      ? messages.find((message) => message.presentationKey === focusMessage.presentationKey)
+      : messages.find((message) => message.id === focusMessage.messageId)
+    )?.turnId;
   useLayoutEffect(() => {
     const element = viewport.current;
     if (
@@ -2257,10 +2920,15 @@ export function Conversation({
       focusedMessage.current === focusMessage
     )
       return;
-    const findTarget = () =>
-      Array.from(element.querySelectorAll<HTMLElement>('[data-conversation-focus]')).find(
+    const findTarget = () => {
+      if (focusMessage.messageId !== undefined)
+        return Array.from(
+          element.querySelectorAll<HTMLElement>('article.message[data-message-id]'),
+        ).find((candidate) => candidate.dataset.messageId === focusMessage.messageId);
+      return Array.from(element.querySelectorAll<HTMLElement>('[data-conversation-focus]')).find(
         (candidate) => candidate.dataset.conversationFocus === focusMessage.presentationKey,
       );
+    };
     const focus = (target: HTMLElement | undefined) => {
       if (!target || !focusMessage.reveal(target)) return false;
       focusedMessage.current = focusMessage;

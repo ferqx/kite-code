@@ -502,8 +502,14 @@ export interface Store {
       extensionId: string;
       subjectId: string;
       target: import('./types').OperationRef | 'parent';
+      recipientDisplay?: true;
     },
-  ): Promise<{ sessionId: string; contextSelectionId: string; targetRunId: string | null }>;
+  ): Promise<{
+    sessionId: string;
+    contextSelectionId: string;
+    targetRunId: string | null;
+    recipient?: { name: string; duplicateName: boolean };
+  }>;
   queueAgentMessage(
     input: OwnedWrite & {
       stableTarget?: string;
@@ -807,9 +813,12 @@ export interface Store {
     },
   ): Promise<ExecutionRecord[]>;
   /** Original-owner observation only; detached Jobs do not hold Task settlement. */
-  inspectChildSettlement(
-    input: OwnedWrite & { executionId: string },
-  ): Promise<{ pending: boolean; cursor: string }>;
+  inspectChildSettlement(input: OwnedWrite & { executionId: string }): Promise<{
+    pending: boolean;
+    outcomeUnknown: boolean;
+    cancelRequested: boolean;
+    cursor: string;
+  }>;
   activateChildRun(
     input: OwnedWrite & {
       executionId: string;
@@ -824,10 +833,21 @@ export interface Store {
   getAgentSummary(
     input: WriteContext & { ref: OperationRef; subjectId: string },
   ): Promise<import('./types').AgentSummary>;
+  /** Verify that an admitted builtin spawn was stopped before its exact first activation. */
+  confirmCancelledAgentStart(
+    input: WriteContext & { ref: OperationRef; subjectId: string; toolExecutionId: string },
+  ): Promise<boolean>;
   listAgentSummaries(
     input: WriteContext &
       RecordScope & { subjectId: string; afterSeq?: string; upperSeq?: string; limit?: number },
   ): Promise<import('./types').AgentSummaryPage>;
+  /** Direct child work admitted by earlier Tool decisions in the original Run of an active no-arg wait. */
+  listRunAgentWaitRefs(input: {
+    expectedStoreId: string;
+    sessionId: string;
+    subjectId: string;
+    executionId: string;
+  }): Promise<OperationRef[]>;
   ensureAgentFollowUp(input: EnsureAgentFollowUpInput): Promise<OperationRef>;
   markDispatching(input: DispatchInput): Promise<ExecutionRecord>;
   /** Persists an actual started handle even if cancellation won while start was in flight. */
@@ -1555,6 +1575,14 @@ export interface Store {
     subjectId: string;
     runId: string;
   }): Promise<{ selection: ContextSelection; highWaterSeq: string }>;
+  /** Evidence for the original accepted source of a report Run. Never a continuation grant. */
+  readOriginalAgentReport(input: {
+    expectedStoreId: string;
+    originStoreId: string;
+    sessionId: string;
+    subjectId: string;
+    runId: string;
+  }): Promise<{ parentRunId: string; sourceId: string } | null>;
   getSelectedContext(
     input: WriteContext & {
       sessionId: string;

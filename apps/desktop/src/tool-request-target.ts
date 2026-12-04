@@ -21,6 +21,7 @@ const versions: Readonly<Record<string, readonly string[]>> = {
   'planning.write': ['1'],
   'planning.review': ['1'],
   'planning.update': ['1'],
+  'task.message': ['1'],
   'skills.load': ['1'],
   'skills.resource': ['1'],
   'browser.execute': ['1'],
@@ -61,6 +62,14 @@ export function nativeToolRequestTarget(
   const join = (...parts: (string | undefined)[]) =>
     bounded(parts.filter((part): part is string => part !== undefined).join(' · ')) || undefined;
   switch (definitionId) {
+    case 'task.message': {
+      const target = request.agentId ?? request.target;
+      return !(Object.hasOwn(request, 'agentId') && Object.hasOwn(request, 'target')) &&
+        typeof target === 'string' &&
+        /^(?:parent|a[1-9][0-9]{0,18})$/u.test(target)
+        ? target
+        : undefined;
+    }
     case 'skills.load':
       return text('id');
     case 'skills.resource':

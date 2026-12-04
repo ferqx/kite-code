@@ -272,12 +272,12 @@ for (const scenario of ['fork', 'combined', 'selector'] as const) {
           'follow_up_agent',
           'interrupt_agent',
           'list_agents',
+          'propose_mcp_source',
           'read_file',
           'reinspect_images',
           'send_agent_message',
           'spawn_agent',
           'view_images',
-          'wait_agent',
           'web_fetch',
           'write_file',
         ]);

@@ -13576,6 +13576,24 @@
         "type": "string",
         "enum": ["automatic", "explicit"]
       },
+      "agentCompletion": {
+        "type": "object",
+        "properties": {
+          "dispatchRunId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": ["dispatchRunId", "remaining"],
+        "additionalProperties": false
+      },
       "result": {
         "$ref": "#/$defs/__schema0"
       }
@@ -18098,6 +18116,18 @@
         "maxLength": 128,
         "pattern": "^[A-Za-z0-9_-]+$"
       },
+      "agentContinuationOf": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
+      "conversationTurnId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9_-]+$"
+      },
       "rootWorkCommandId": {
         "type": "string",
         "minLength": 1,
@@ -19052,6 +19082,18 @@
               }
             ]
           },
+          "parentRunId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "conversationTurnId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
           "name": {
             "type": "string"
           },
@@ -19061,6 +19103,35 @@
           },
           "contentComplete": {
             "type": "boolean"
+          },
+          "completionBatch": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "executionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "childSessionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                }
+              },
+              "required": ["executionId", "childSessionId", "name", "outcome"],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -22868,6 +22939,18 @@
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$"
             },
+            "agentContinuationOf": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "conversationTurnId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
             "rootWorkCommandId": {
               "type": "string",
               "minLength": 1,
@@ -23396,6 +23479,18 @@
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$"
           },
+          "agentContinuationOf": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "conversationTurnId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
           "rootWorkCommandId": {
             "type": "string",
             "minLength": 1,
@@ -23903,6 +23998,18 @@
                     }
                   ]
                 },
+                "parentRunId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "conversationTurnId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -23912,6 +24019,35 @@
                 },
                 "contentComplete": {
                   "type": "boolean"
+                },
+                "completionBatch": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "executionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "childSessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                      }
+                    },
+                    "required": ["executionId", "childSessionId", "name", "outcome"],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -24125,6 +24261,24 @@
             "inclusion": {
               "type": "string",
               "enum": ["automatic", "explicit"]
+            },
+            "agentCompletion": {
+              "type": "object",
+              "properties": {
+                "dispatchRunId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "remaining": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["dispatchRunId", "remaining"],
+              "additionalProperties": false
             },
             "result": {
               "$ref": "#/$defs/__schema0"
@@ -25490,6 +25644,24 @@
             "type": "string",
             "enum": ["automatic", "explicit"]
           },
+          "agentCompletion": {
+            "type": "object",
+            "properties": {
+              "dispatchRunId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              "remaining": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["dispatchRunId", "remaining"],
+            "additionalProperties": false
+          },
           "result": {
             "$ref": "#/$defs/__schema0"
           }
@@ -26514,6 +26686,18 @@
                 }
               ]
             },
+            "parentRunId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "conversationTurnId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
             "name": {
               "type": "string"
             },
@@ -26523,6 +26707,35 @@
             },
             "contentComplete": {
               "type": "boolean"
+            },
+            "completionBatch": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  "childSessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_-]+$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                  }
+                },
+                "required": ["executionId", "childSessionId", "name", "outcome"],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
@@ -27328,6 +27541,18 @@
                     }
                   ]
                 },
+                "parentRunId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "conversationTurnId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -27337,6 +27562,35 @@
                 },
                 "contentComplete": {
                   "type": "boolean"
+                },
+                "completionBatch": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "executionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "childSessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                      }
+                    },
+                    "required": ["executionId", "childSessionId", "name", "outcome"],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -27657,6 +27911,18 @@
               "pattern": "^[A-Za-z0-9_-]+$"
             },
             "carrierExecutionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "agentContinuationOf": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "conversationTurnId": {
               "type": "string",
               "minLength": 1,
               "maxLength": 128,
@@ -28460,6 +28726,18 @@
                     }
                   ]
                 },
+                "parentRunId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "conversationTurnId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -28469,6 +28747,35 @@
                 },
                 "contentComplete": {
                   "type": "boolean"
+                },
+                "completionBatch": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "executionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "childSessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": ["succeeded", "failed", "cancelled", "outcome_unknown"]
+                      }
+                    },
+                    "required": ["executionId", "childSessionId", "name", "outcome"],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [

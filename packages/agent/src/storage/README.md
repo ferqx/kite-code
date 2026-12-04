@@ -200,6 +200,8 @@ Run安全观察完整流式扫描递归成员，执行组安全观察完整流�
 
 轻量会话状态在同一只读事务读取会话、执行观察水位和有界元数据。查询普通执行时省略结果正文，首尾 Run 只投影会话模型选择需要的事实。历史位置索引按原序号分组，索引读取不取消息正文，现有完整 View 仍独立提供。
 
+会话状态从本 Store 已成功的原 Model 提取按调用顺序相邻的内置 `task.spawn@1` 批次。已准备的 Tool 按原 Model、Run、Step 和调用标识精确绑定，尚未准备的调用可先保留批次位置。投影只提供调用和执行标识，在最近的执行观察范围内受 256 KiB 总预算约束。[SQLite 会话状态](sqlite/operations.ts)
+
 [会话状态索引](migrations/0004-session-state-indexes.sql)按会话读取首尾 Run 和最近执行。压缩卡片从准确的模型执行反查助手消息，再核实原始压缩记录。迁移保持 Core major 1；可写打开负责建索引，既有 schema 仍能只读打开和离线备份。索引迁移仅将本 Store、原 schema cookie 仍有效的恢复证明带到新 cookie；原本过期的证明继续过期。[迁移回归](../../test/isolated/storage/trajectory-schema.test.ts)
 
 累计实际用量不通过有限 `getView` 求和。`getSessionTokenUsage` 只读准确当前 Store／Session 原 Model 终态的 usage 叶子，每个原 Execution 计一次，包含已经收到统计的失败、取消与摘要；继承和其他会话的消费不纳入。未知字段由统计覆盖数表达，不补零或混入本地估算。聚合与完整 205 次调用的验证见[上下文统计 owner](../context-estimate.README.md)。
@@ -354,6 +356,8 @@ Host 自动封存 prepare 中 session namespace 的 `records.get/list` 完整原
 
 首页 `snapshotCursor` 与 items 来自同一事务；续页带该游标时，metadata 改变返回 `directory_changed`，不修改业务、ACK或输出。HTTP/SDK 完整扫描在此冲突时丢弃前缀并从头重读，保当前 Store/subject 准入。[实际 SQLite/HTTP 测试](../../../../tests/isolated/unified-agent/background-directory.test.ts)覆盖超200条、nested child、后来无关 child Run、fixed upper、主体/删除过滤、公开物理恢复与只读计数。此 API 证据不替代 Native 实际窗口资格。
 
+目录的父 `run` 与 `childRun` 按已发布字段单独投影，包括核实后的 `carrierExecutionId`。汇总续轮的 Turn 归属继续由 Run 详情提供，目录可以读取在该续轮发起的派发及同批其他记录。
+
 [取消操作](sqlite/cancel-operations.ts)在首写前解析完整目标、attached 扩展、准确 child Run／Command 及待取消输入，并要求每个 effect 的 Execution／Run／source 属于当前 Store。新取消命令不能修改旧来源历史；范围混有旧来源时整项拒绝，零部分写入，期间新工作可按准确当前目标停止。既有原取消回执的相同请求仍只返回原记录，不重做效果。
 
 同一 Profile 的 SQLite Store 在投递命令写入前，以共享原生文件锁串行准入相同 Command ID。每个 ID 独立持锁，共享分片只保护锁文件的打开与回收。新停止命令持锁查无原回执后才能触发准确本地取消，并持锁到持久写入返回。已有回执沿原事务核验重放或冲突。取消事务记录实际受影响的 Run 和原 Command ID，回执的用户归因以持久停止记录为准。只取消一个 Tool 时，整轮的来源保持原有归属。[SQLite 写锁回归](../../test/isolated/execution/cancel-writer-wait.test.ts)覆盖写锁期间的本地停止、跨 Store 同 ID 竞争、重放及其他作用域。
@@ -373,15 +377,23 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 [首次激活证明](sqlite/child-first-activation.ts)的 `prepareFirstActivation` 在新 carrier 写入前核旧 carrier 已取消、从未派发、无 reference、准确 rejected `child.start` 回执及 child Session 尚无 Run，也拒绝未知执行。新 operation 与 `child.start` 封存相同私有 `firstActivation`，保原 Session 创建血缘和旧取消事实；`predecessor_execution_id` 指向旧 carrier，但 `after_run_id` 仍为空，不伪造前驱 Run。普通已有 Run 的后继合同不变。
 
-`verifyFirstActivation` 供 activation、邮件采用、冷 `attachGroup`、后台目录、Run 和报告读取共用，核原 Store／主体／父子／工作／配置／selection、请求摘要与准确命令链。同工作背景只引用该工作最初已取消委派，新工作不带旧背景；新输入独立保存，旧 queued 引导不复活。邮件仍按准确工作及 seq／completed cursor 双上界采用。缺失、篡改、已派发或未知事实不取得首次启动或恢复资格。真实用例入口见[Task owner](../extensions/task/README.md#稳定身份准确命令和观察)；冷只读检查不启动模型。
+`verifyFirstActivation` 供 activation、邮件采用、冷 `attachGroup`、后台目录、Run 和报告读取共用，核原 Store／主体／父子／工作／配置／selection、请求摘要与准确命令链。同工作背景只引用该工作最初已取消委派，新工作不带旧背景；新输入独立保存，旧 queued 引导不复活。邮件仍按准确工作及 seq／completed cursor 双上界采用。缺失、篡改、已派发或未知事实不取得首次启动或恢复资格。真实用例入口见[Task owner](../extensions/task/README.md#后台工作消息和引导)；冷只读检查不启动模型。
 
 ## 统一消息接收
 
 [Agent 事件观察](sqlite/child-query-operations.ts)先核 Store、会话和主体，再按具体上下文选择及排序去重后的 carrier 集合查已提交的内置 `task.events@1` 回执。成功的 Execution 结果和原 `toolCallId` 对应的 Tool 消息在同一事务中提交，续读取该范围内已提交位置的最大值。邮箱观察只读，回执提交前可重新读到同一事件。较早位置超出保留窗口时，从保留边界读取并报告 `history_gap`。旧回执没有 Runtime 位置时，从当前可用记录开始。观察位置存于现有回执，随 SQLite 重开恢复。
 
+无参等待的 `listRunAgentWaitRefs` 以原等待 Model 的 `completed_cursor` 固定范围，核对同一父 Run 在此前成功受理的原内置创建、启动新子轮的继续任务和准确子 carrier。终态仍在原集合中，同模型批次与之后的派发不进入该集合。活动 `SessionState` 使用同一查询投影 `agentWaitDispatchIds`，明确的 `[]` 表示已核实的空范围。原 Tool 输入和保存回执保持各自来源。[Store 范围回归](../../test/isolated/storage/run-agent-wait-refs.test.ts)
+
 [Runtime](../runtime.ts)以 `receivePendingInputs` 串行汇合原用户输入与[Agent 邮箱](sqlite/agent-mail-operations.ts)。用户引导继续使用 `applyInput` 与原队列／前驱校验，普通 Agent 消息和最终结果共用 `listAgentMessages/receiveAgentMessages`；用户引导等待原前台 Tool 批次收尾，低信任 inbox 保留自身接收与来源语义，Agent 数据不能撤销尚未派发决定或产生工具批准。
 
 新的 `agent_completion` 在 carrier 终态事务中，将原唯一 `job.report` Command 封存 `mailboxVersion:1` 与原邮箱目标列。`job.report.continue` 继承同一协议。两者仍保原稳定 ID、父会话准入与 Run origin，由[结果邮件证明](sqlite/result-mail.ts)核准确 child／carrier／revision／订阅；新项不进入 `listPendingJobReports` 的旧扫描，没有第二条 accepted 命令或新增表。未标记旧报告与非 Agent Job 保留原读取、应用和恢复协议，读取不补迁移或重新排队。
+
+[通知准入](sqlite/job-report-operations.ts)读取派发父 Run 已封存的 `snapshot.agentCompletionWake`。空闲时，同批策略等待原父轮直属且已受理的报告载体结算，新同批策略也计入下段所述的相关父轮。原变更订阅在末项结算后唤醒候选报告。新同批策略额外封存 `agentCompletionBatchStatus`，按原资格接纳已核实的子任务单独取消，并为结果接纳保留原批次身份。有空闲续轮资格的报告等待原父轮或该批续轮。空闲授权缺失或被拒时，普通活动轮可沿原资格接收。结果未知的报告保留抑制原因，已保存的兄弟报告保留在原记录中，执行组需恢复时不会为报告建立额外 owner。历史逐份策略、用户输入优先、当前权限、根停止和未知效果围栏沿原规则。
+
+[跨父轮汇总](sqlite/agent-report-groups.ts)在已受理的内置续作控制回执中封存准确原派发和前后父 Run。组查询核原 Store、主体、上下文、配置及真实续作和停止边界。空闲时等待关联的直属派发结算，优先由最新有资格的相关父 Run 启动汇总。每份跨原父轮接纳的报告各自核当前续轮授权，保原父 Run、来源、结算和接纳回执。已经接纳的报告、普通发信和未关联的新任务沿各自记录处理。
+
+[自动汇总的会话轮次](sqlite/agent-result-display.ts)与报告接纳同事务封存在报告回执。根会话按已落库的最新用户首消息选定所属轮，核原 Store、主体、上下文及准确的 `run.start` 或 `input.follow_up` 命令。自动汇总执行段继续使用本次实际 Run，报告保留原派发和 Source。执行段和历史通知从同一个回执投影可选 `conversationTurnId`。读取按原 Source 范围复核用户首消息，它的序号须早于该 Source。后来的用户输入不会改写所属轮。缺少归属事实的旧报告保留原历史，冷读和分页无需补写。
 
 邮箱以 `kind:message/result` 区分两种内容。普通消息只从成功 sender Tool 的原 Artifact 发布实体 Message；结果从可信 carrier 发布既有 `result_ref` Source，不额外写普通正文。结果的逻辑作者是原 child Session，`receivedSourceId` 与普通 `receivedMessageId` 分开保存，禁止把 Source ID 填入 Message 外键。`receivedSeq` 取两类发布在接收会话中的真实序号，列表、等待和 received 回执均不冒充实际 Model 已读。
 
@@ -415,7 +427,7 @@ Runtime 从已提交的完整模型回复取得原调用，Store 在 `finishRun`
 
 [报告 owner](sqlite/job-report-operations.ts)在原结果终态保存时同事务登记唯一报告，接纳时以准确 result revision、Store/主体/原父 work/selection、当前 control revision 与取消/恢复事实核资格。active/idle 共用同一 Source/ack 事务：最终选目标，必要时建一个 idle Run，再保存 Source、consume Command、report receipt 和 delivery。C2 可进入 C1 唤起的同工作 R；不将 R.origin 当作每份结果的接纳身份。原 applied 重试只读原 target/Source，不能改投后来 Run。
 
-[触发父续跑的子结果消息投影](sqlite/agent-result-display.ts)由 `listMessages/getView` 在只读事务共用。除真实 child carrier、原主体／Store／父子与工作关系、当前结果 revision／终态和准确 consume 证明外，必须核对同一 applied report 的 `idle_new_turn/report_started`、原 Source／execution／revision／selection／runId，且真实目标 Run 的 origin 必须是该 report。active 回执改标签仍不能冒认；当前 Run 是否活动不决定显示，原 active 接纳后来终态和冷读也不产生气泡。消息沿原 Source 的 ID／seq，不写第二份实体 message。`Message.agentResult` 给出具体 carrier、child Session／可核 child Run、名称及正文完整性；普通 Job、内部 Model、pending／诊断及仅显式 Include 不冒充子返回。raw 历史保留已经发生的准入，不随当前 Model selection 擦除；Fork 缺原消费链时不推断。模型上下文仍读取原物理消息与唯一 result Source，投影不增加第二次投递或授权。大型 Artifact 结果仅展示原 content 并标记 `contentComplete:false`，完整读取沿对应 carrier。active／idle、伪造模式、事务、分页、冷读零写及身份反例由 [报告回归](../../test/isolated/business/task/collaboration-report-transactions.test.ts)覆盖，普通 Job 边界由 [child context](../../test/isolated/child/result-context.test.ts)覆盖。
+[触发父续跑的子结果消息投影](sqlite/agent-result-display.ts)由 `listMessages/getView` 在只读事务共用。除真实 child carrier、原主体／Store／父子与工作关系、当前结果 revision／终态和准确 consume 证明外，必须核对同一 applied report 的 `idle_new_turn/report_started`、原 Source／execution／revision／selection／runId，且真实目标 Run 的 origin 必须是该 report。active 回执改标签仍不能冒认；当前 Run 是否活动不决定显示，原 active 接纳后来终态和冷读也不产生气泡。消息沿原 Source 的 ID／seq，不写第二份实体 message。`Message.agentResult` 给出具体 carrier、child Session／可核 child Run、名称及正文完整性。同批续轮已接纳多个准确报告时，`completionBatch` 按派发顺序提供准确 carrier、子会话、名称和终态。每个成员都须核对该续轮实际接纳的 Source 和消费回执。已由原父轮模型使用的报告留在原轮。该展示信息随原 Source 发出，普通 Job、内部 Model、pending／诊断及仅显式 Include 不冒充子返回。raw 历史保留已经发生的准入，不随当前 Model selection 擦除；Fork 缺原消费链时不推断。模型上下文仍读取原物理消息与唯一 result Source，投影不增加第二次投递或授权。大型 Artifact 结果仅展示原 content 并标记 `contentComplete:false`，完整读取沿对应 carrier。active／idle、伪造模式、事务、分页、冷读零写及身份反例由 [报告回归](../../test/isolated/business/task/collaboration-report-transactions.test.ts)覆盖，普通 Job 边界由 [child context](../../test/isolated/child/result-context.test.ts)覆盖。
 
 嵌套报告在原 child Run 已完成、但其外层 carrier 尚在真实收束时，先以完整 report/start/subject/Store/rootWork/result revision 证明核准确祖先，仅保存 `report_deferred/report_carrier_active`，不创建 Run、Source 或 ack。deferred 的有限等待指纹包含准确 carrier ancestry 的状态及取消事实，真实终态提交后才重新准入；原配置 binding 保持。普通及继续报告的派发仍由严格 sealed ancestry guard 要求合法终态，取消、unknown、错关系与过期 deadline 不取得执行资格；不通用重试 `report_unverifiable`。[嵌套整例](https://github.com/ferqx/kite-code/blob/0dc1e3b7b8a316dc9226cc4e841186cc6486d34e/packages/agent/test/isolated/business/task/nested-after-turn.test.ts)用真实 carrier 最终提交门固定该窗口，并核零提前采用与最终唯一 Source/Run。
 

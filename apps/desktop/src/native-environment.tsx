@@ -23,7 +23,9 @@ type Display = {
   rows: BackgroundExecutionSummary[];
   children: Map<string, string>;
   agents: NativeAgentActivity[];
+  childAgentIconSlots: ReadonlyMap<string, number>;
 };
+const emptyChildAgentIconSlots: ReadonlyMap<string, number> = new Map();
 type Facts = Awaited<ReturnType<typeof readNativeBackground>>;
 /** Cancel only this child's wait; the shared directory remains owned by its environment. */
 export function waitForNativeDirectory<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -162,6 +164,8 @@ export function environmentDisplay(
     string,
     { row: BackgroundExecutionSummary; childSessionId: string | null }
   >();
+  const childAgentIconSlots = new Map<string, number>();
+  const nextIconSlotByParent = new Map<string, number>();
   for (const item of items) {
     const e = item.execution;
     // Automatic title generation stays in execution history, outside this task list.
@@ -195,6 +199,12 @@ export function environmentDisplay(
     const childAgentIdentity = e.childSessionId
       ? JSON.stringify([e.originStoreId, e.childSessionId])
       : undefined;
+    // Directory sequence preserves each child's first dispatch, including retained deleted children.
+    if (childAgentIdentity && !childAgentIconSlots.has(childAgentIdentity)) {
+      const slot = nextIconSlotByParent.get(e.sessionId) ?? 0;
+      childAgentIconSlots.set(childAgentIdentity, slot);
+      nextIconSlotByParent.set(e.sessionId, slot + 1);
+    }
     const displayName = item.childSession?.title;
     const row: BackgroundExecutionSummary = {
       executionId: e.id,
@@ -227,6 +237,7 @@ export function environmentDisplay(
     rows,
     children,
     agents: nativeAgentActivities(items, storeId, items[0]?.rootSession.id),
+    childAgentIconSlots: childAgentIconSlots.size ? childAgentIconSlots : emptyChildAgentIconSlots,
   };
 }
 
@@ -431,7 +442,12 @@ export function useNativeEnvironment({
           cache.current.delete(cacheKey);
           if (
             new TextEncoder().encode(
-              JSON.stringify([display.rows, [...display.children], display.agents]),
+              JSON.stringify([
+                display.rows,
+                [...display.children],
+                display.agents,
+                [...display.childAgentIconSlots],
+              ]),
             ).byteLength <= 524288
           ) {
             cache.current.set(cacheKey, display);
@@ -735,6 +751,41 @@ export function useNativeEnvironment({
     setChild({ scope, sessionId, executionId, title: job.title, loading: true, facts: retained });
     void runChild(job);
   }
+  function retryChild(target: Child, refreshDirectory = false) {
+    const navigation = childNavigation.current;
+    if (
+      target.loading ||
+      !readable.current ||
+      live.current !== target.scope ||
+      navigation?.scope !== target.scope ||
+      navigation.sessionId !== target.sessionId ||
+      navigation.executionId !== target.executionId
+    )
+      return;
+    const job = childJob.current;
+    if (job?.running) return;
+    if (
+      refreshDirectory &&
+      latest.current?.scope === target.scope &&
+      latest.current.error &&
+      !pendingRead.current
+    )
+      setRefresh((value) => value + 1);
+    if (
+      job &&
+      job.scope === navigation.scope &&
+      job.sessionId === navigation.sessionId &&
+      job.executionId === navigation.executionId &&
+      !job.abort.signal.aborted
+    ) {
+      // Reuse the current reader and its verified transcript. Fresh reads still
+      // check the original directory and dispatch identity before publication.
+      job.full = true;
+      job.queued = true;
+      setChild((previous) => (previous === target ? { ...previous, loading: true } : previous));
+      void runChild(job);
+    } else openChild(target.sessionId, target.executionId);
+  }
   // A completed directory revision queues one tail read; changes during a read coalesce.
   // biome-ignore lint/correctness/useExhaustiveDependencies: The owned job captures its exact navigation scope.
   useEffect(() => {
@@ -970,35 +1021,7 @@ export function useNativeEnvironment({
           visibleChild.facts?.presentation?.unavailable ||
           (recovery.current.has(childKey) && visibleChild.loading))
       )
-        work.set(childKey, () => {
-          if (
-            live.current === scope &&
-            readable.current &&
-            !visibleChild.loading &&
-            childNavigation.current?.scope === scope &&
-            childNavigation.current.sessionId === visibleChild.sessionId &&
-            childNavigation.current.executionId === visibleChild.executionId
-          ) {
-            const job = childJob.current;
-            if (
-              job &&
-              job.scope === scope &&
-              job.sessionId === visibleChild.sessionId &&
-              job.executionId === visibleChild.executionId &&
-              !job.abort.signal.aborted
-            ) {
-              // Retry this reader, not navigation. Its verified transcript must
-              // survive even when the directory fails before cache restoration.
-              // Fresh directory/child reads still own all observation authority.
-              job.full = true;
-              job.queued = true;
-              setChild((previous) =>
-                previous === visibleChild ? { ...previous, loading: true } : previous,
-              );
-              void runChild(job);
-            } else openChild(visibleChild.sessionId, visibleChild.executionId);
-          }
-        });
+        work.set(childKey, () => retryChild(visibleChild));
     }
     recovery.current.reconcile(work);
   });
@@ -1014,6 +1037,7 @@ export function useNativeEnvironment({
   return {
     child: visibleChild,
     agentActivities: display?.agents ?? [],
+    childAgentIconSlots: display?.childAgentIconSlots ?? emptyChildAgentIconSlots,
     approvalOwners:
       !busy && !stale
         ? (current?.facts?.items.flatMap((item) => {
@@ -1045,11 +1069,7 @@ export function useNativeEnvironment({
       setChild(undefined);
     },
     refreshChild: () => {
-      if (visibleChild)
-        void openChild(
-          visibleChild.sessionId,
-          visibleChild.executionId ?? visibleChild.facts?.item.execution.id,
-        );
+      if (visibleChild) retryChild(visibleChild, true);
     },
     hasCard: !!(scope || previewKey),
     renderShell: (executionId: string, onTitleChange: (title: string) => void) => {

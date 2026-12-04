@@ -69,6 +69,8 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 同日补核hover：标准属性会覆盖WebKit滑块样式，Windows Chrome156的原生暗色悬停像素为178／178／179，不随10%或18%的滑块色降低。修复后隔离浏览器加载实际生产编译CSS，连续观察会话、详情和Portal的静止／悬停／按下／拖动／移开：浅色滑块为228→211→228，深色为46→63→46，按下和拖动不再使用高亮系统灰；三类viewport及附件保留10px占位，强制颜色下恢复标准原生绘制；连续滚轮到内层边界后交接外层。另核到Chromium差异：拖动后立即程序定位或End到内层底部，首个边界wheel可能被原生控件消费，下一次恢复交接；标准原生路径在同条件下首个wheel即交接。该差异也在真实共享ScrollArea隔离组件中复现，尚未核完整Native窗口；本轮不宣称完整客户端滚动体验验收通过。本机原始证据已缺失。
 
+宿主为已核实的子 Agent 操作提供含回执状态的标题时，`ToolActivity` 可用 `statusInTitle` 合并重复状态描述。原行仍可展开，能核实的子会话详情由独立按钮打开。UI 从宿主读取目标和状态。
+
 `ToolActivity` 为宿主已核实的 `view_images` 结果显示图像图标、“已查看 N 张图像”与120px圆角缩略图，默认展开，标题按钮可折叠，多图保持120px并自动换行；成功消息不直接铺原始 JSON。计数来自准确成功回执的展示字段，运行、失败、取消和未核实结果不计入成功数。宿主通过原图片 reader 提供缩略图，混合工具分组保持原顺序且不重复渲染图片；后续加入普通工具不会自动折叠已展示的图片，用户显式折叠仍优先。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)覆盖计数、增量展开与取消／失败；Native 的真实图片、读取租约及组件过程归[Desktop owner](../../apps/desktop/README.md)。
 
 [Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示8px蓝色微光圆点，并补充“有新结束的回复”无障碍描述；原运行中图标与待输入提示保留。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/README.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
@@ -115,6 +117,8 @@ Desktop 入口导出公共 shadcn Input、Textarea、Select 和 Switch 供 Nativ
 
 共享 [QueuedMessages](src/desktop/QueuedMessages.tsx) 只在宿主提供 `onSteer` 时显示每条“引导发送”，`steerable` 与 pending 门禁决定可操作性；它只返回准确原 ID，不自行撤回、发送、改变当前 Run 或消费草稿。普通 Native 发送先排队，实际原子转换、原回执与前台工具等待由 [Native owner](../../apps/desktop/README.md#原运行中消息队列)和 Agent 负责。[队列组件回归](test/isolated/desktop-queued-messages.test.tsx)核显式点击、禁用和保留原条目；Main 成功核实后才由宿主更新。
 
+队列行按预览和操作按钮的实际高度排版。列表达到高度上限后滚动，各行保留自身高度，操作按钮沿每行完整显示。
+
 桌面会话的正文阅读列与底部输入区通过[共享样式](src/desktop/style.css)统一采用 740px 最大宽度，水平居中；可用空间不足时继续随容器缩小。“回到最新消息”的覆盖层与正文视口共用内边距、滚动条预留和环境信息占位，保持按钮中心对齐；按钮采用圆形、浅阴影与不透出正文的悬停底色。会话容器建立独立层叠上下文，正文为0层，置底覆盖层为1层，仍位于外部环境卡及弹层之下；图标复用会话忙碌事实，活动时为三点跳动，静态时为向下箭头。主页面与 Native 设置页共用导航列表、分组标题和行组件。空间、会话和设置分类共用 32px 行高、14px 字号、圆角与 `--navigation-foreground`，会话行保留目录缩进。空间分组、展开更多、会话空状态和重试入口也沿用该文字色。共享导航行和空间、会话整行使用同一套导航底色。悬停、按下和选中均使用「展开更多」悬停时的 `--control-hover`，直接叠加在所在侧栏的底色上。鼠标移开后，当前项仍保留高亮。定时任务右侧编辑面板开合时仍保持选中底色。`SessionPage` 根据实际页面标记新对话、工作台或定时任务；新对话选定的项目 ID 匹配当前空间目录时，通过 `selectedWorkspace` 将唯一选中语义标记在空间按钮，并由整行 `.space-heading.selected` 显示导航选中底色，将当前页标记放在对应空间而不是“新对话”。未选项目或目录中已无对应空间时仍标记“新对话”；项目切换、读取忙碌与空间折叠不改变这套归属。这些页面打开时不同时高亮宿主保留的旧会话，返回会话后恢复对应项。Native 设置分类的当前页标记与键盘焦点由[Desktop owner](../../apps/desktop/README.md#交互状态与透明材质)维护。
 
 2026-10-25，Windows x64／Bun1.4.3，`b31d05415` 加本轮工作树，重新打开新对话往返抖动：复查时文档已记录统一占位，但负责源码仍为挂载后测量滚动条、固定环境卡基础留白的旧实现；此前临时浏览器证据不适用于该源码。现补齐首帧CSS轨道预留、28／20／12px响应式留白，回到最新消息的覆盖层也显式沿相同轨道占位，不再额外建立原生滚动条预留。[原浏览器runner](../../apps/desktop/test/session-shell-browser-runner.fixture.ts)接入[持久几何回归](../../apps/desktop/test/session-shell-geometry.fixture.ts)，原隔离bridge可显式提供首Run封存协议与40段长正文，普通DOM消费者的原夹具输入保持。修复前新增回归实际复现按钮对齐失败；修复后单独执行完整几何段：Chrome155深浅主题、500／800／1440／1920px八组，包含选择等待、模型准备、历史读取、完成、上翻和缓存返回，1446帧的输入区横纵位置、宽高及消息列对齐保持；两份草稿保留，返回后准确恢复80px阅读位置，无重复输入区和浏览器异常。原[侧栏](test/isolated/desktop-sidebar.test.tsx)与[滚动](test/isolated/desktop-conversation-scroll.test.tsx)逐文件10项／1100断言、UI／Desktop类型检查、定向Biome、测试归属与文档检查通过。未重跑原shell runner其余200次切换段、真实Service／模型或完整安装版Electron；保留既有嵌套关键帧编译提示。
@@ -135,7 +139,7 @@ Desktop入口导出现有[Popover](src/desktop/components/ui/popover.tsx)的 Roo
 
 [MessageCopyButton](src/desktop/MessageCopyButton.tsx)沿公共 `icon-sm` 使用28px按钮、14px图标及统一8px圆角，默认、成功和失败状态保持相同尺寸；不再单独指定按钮宽高。`--control-gap: 4px` 统一控制按钮与时间的横向间距，`--message-meta-offset: 2px` 保留用户气泡／Agent正文到信息栏的垂直间距；含信息栏的消息保留 `28 + 2 + 8 = 38px` 底部空间，确保工具栏与下一条消息至少间隔8px。最新一轮已确认最终回复的信息栏直接显示。共享全文阅读器在绘制前交付当前已核实正文，复制按钮与完整正文同帧出现。用户消息和较早回复在悬停或键盘聚焦时显示。复制仍使用原文及现有准入条件。
 
-[Conversation](src/desktop/Conversation.tsx)的 `.message-meta` 将复制与时间放在正文下方同一行，用户消息反向排列为时间在左、复制在右。渲染按真实位置区分独立消息、Turn 过程和轮次结果；过程内的非用户正文不生成信息栏，悬停／聚焦也不补出时间或复制，因此不会触发信息栏的额外间距。首条输入、用户引导、过程外最终回复及独立 Agent 结果在各自的信息栏显示。最终回复一经确认，同时显示时间和消息复制按钮。点击直接写入当前原文，原文为空时写入空字符串。信息栏使用 `user-select: none`，聊天全选寻找正文端点时同样排除它。[时间格式](src/desktop/message-time.ts)只接宿主 `Message.createdAtMs`，按本地日历区分当天、昨天、本年日期和其他年份；不以24小时差推断昨天，完整 `time` 语义保留 ISO instant、秒与原时刻 UTC 偏移。悬停／聚焦消息重新计算日期标签；缺失或无效时间保持未知，不调用当前时间补造来源。格式回归见[日期边界](test/desktop-message-time.test.ts)，复制与全选回归沿原[消息复制文件](test/isolated/desktop-message-copy.test.tsx)。
+[Conversation](src/desktop/Conversation.tsx)的 `.message-meta` 将复制与时间放在正文下方同一行，用户消息反向排列为时间在左、复制在右。渲染按真实位置区分独立消息、Turn 过程和轮次结果。首条输入、用户引导及符合复制资格的最终回复使用信息栏。过程内的非用户正文和子 Agent 结果通知没有信息栏，也不为它留空。点击复制直接写入原文。信息栏使用 `user-select: none`，聊天全选寻找正文端点时同样排除它。[时间格式](src/desktop/message-time.ts)只接宿主 `Message.createdAtMs`，按本地日历区分当天、昨天、本年日期和其他年份；不以24小时差推断昨天，完整 `time` 语义保留 ISO instant、秒与原时刻 UTC 偏移。悬停／聚焦消息重新计算日期标签；缺失或无效时间保持未知，不调用当前时间补造来源。格式回归见[日期边界](test/desktop-message-time.test.ts)，复制与全选回归沿原[消息复制文件](test/isolated/desktop-message-copy.test.tsx)。
 
 2026-10-23，macOS／Bun1.4.2：消息复制、轮次过程、Agent 邮件与 Native transcript DOM 四个完整文件31项／1800断言通过，UI／Desktop typecheck、格式及边界检查通过。实际 SessionPage／Conversation 与生产编译 CSS 在隔离浏览器的深浅主题、1280／390px四组场景中逐步核悬停、聚焦、流式到完成、折叠展开及冷重挂；原信息栏28px高度与38px预留可复现，修复后过程中间正文和 Agent 邮件不生成信息栏，首条输入、引导及最终回复通过浏览器 Clipboard API 写入和读回的原文一致。268条布局／复制观察和补充长历史136条观察没有额外信息栏误现、横向溢出或页面错误；上翻阅读期间追加和完成均保持400px位置。夹具不读取用户 Store、不启用生产诊断；未重验完整安装版 Electron 或 Native 系统剪贴板。本机原始证据已缺失。
 
@@ -168,6 +172,8 @@ Composer 在原停止按钮内使用 Hugeicons `StopIcon` 的实心方块，填�
 [Conversation](src/desktop/Conversation.tsx)将宿主确认的 `model_connection` 系统消息与工具放在所属 Turn 的处理过程中，共用 Trace 行组件及原折叠、阅读位置；连接等待期间由过程行表达实际重连活动。连接事实、次数及因果位置归 [Desktop owner](../../apps/desktop/README.md#普通客户端与测试诊断)，UI 不推断网络状态。[ModelConnection](src/desktop/ModelConnection.tsx)仅在宿主确认重连耗尽并提供可读原因时显示详情折叠按钮；正常重连、成功及取消保持普通过程行，详情随原阅读状态保留。供应商诊断按纯文本显示在原重连行的详情。TUI 在同一轮次呈现已耗尽重连的最后一次供应商诊断，已收到的部分回复继续可读。非重连的会话执行异常（包括启动、上下文及底层逻辑异常）由[TurnFailure](src/desktop/TurnFailure.tsx)在普通客户端统一使用公共[Alert](src/desktop/components/ui/alert.tsx)，只显示详细原因／建议，不显示可见标题；采用中性圆形信息图标、16px圆角、细边框及灰色说明，图标20px，内边距16px。无障碍名称仍保留准确异常摘要，不渲染聊天message或伪造Tool行；未知原因明确说明现有记录无法核实，技术详情继续受原构建诊断门禁控制；[诊断回归](test/desktop-diagnostics.test.tsx)核开发与生产均无折叠按钮或内部错误码。
 
 轮次摘要在所有终态统一只显示原已核实用时，缺少可靠时间时显示“用时未知”；进行中沿原阶段文字，摘要不按失败、停止、中断或恢复状态着色。真实`data-turn-status`、取消／恢复资格及过程内错误保持，失败细节仍可展开阅读。有准确 `turnId` 的 `turn_failure` 与其他过程记录一起进入原 Turn 的折叠内容，不再独立渲染在结果区域；冷打开会话时，正常完成／主动停止的过程默认收起，失败或异常中断且同Turn没有已核实最终回复时默认展开，外层过程不设高度上限，显式阅读选择优先。默认由整Turn的finalReply集合决定，不只检查当前片段；异常Alert不能覆盖准确的中断／取消／完成终态。冷读与原时间身份沿原合同。没有 Turn 的原输入拒绝通过 Native 的 Toast 提示。会话正文中的失败以原 Turn 为依据。首条输入、明确最终回复及独立 Agent 结果仍按原业务边界显示；[过程回归](test/desktop-reasoning-turns.test.tsx)和[Native 投影回归](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)核失败正文的过程归属与冷重开。
+
+已核实的子 Agent 自动汇总读取宿主提供的持久用户 Turn ID，并按保存顺序接续该轮。存在间隔时，汇总段留在原位置并保留其所属轮次。缺少归属的历史记录沿相邻用户轮的原展示规则。结果通知位于这段汇总的过程和正文之前，展开可进入实际接纳的派发。自动汇总的活动状态单行显示用时，思考链和工具详情沿原消息身份独立折叠。确认汇总接续后，原回复即移除复制和时间节点及占位，持久通知尚未读到时不单独展示空轮。最新接续段有已核实的完整终稿时，由它提供末尾复制栏。汇总取消、失败或中断且没有完整新终稿时，同一用户轮最新一段已交付回复恢复原复制按钮和时间，冷读适用相同规则。普通续段依既有相邻与跳转规则呈现。[续段过程回归](test/desktop-reasoning-turns.test.tsx)
 
 2026-11-05，Windows x64／Bun1.4.4，轮次摘要调整通过过程、响应、投影、阅读滚动及Native轮次五文件69项／2174断言，UI／Desktop类型和定向Biome通过。隔离生产组件与编译CSS逐步观察执行中→失败收起→展开真实原因→停止／中断／成功→冷重挂及深浅主题；各终态只显示“用时38秒”，实际终态仍分别保留，失败正文仍在原过程内。摘要深色computed color为`rgb(181,181,181)`，浅色为`rgb(102,102,102)`，无状态红色、重复摘要或过程外失败正文。临时入口沿原过程审查夹具；不代表完整Electron安装制品或其他平台验收。本机原始证据已缺失。
 
@@ -206,6 +212,12 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 [Conversation](src/desktop/Conversation.tsx)在 Native Trace 的摘要位置显示「进行中」。`RunningTurnStatus` 按准确 `turn_timing` 的起点从 1 秒起显示，每秒递增。计时更新限于摘要组件，可见会话恢复后从原起点重新计算。思考活动和工具随实际记录进入可折叠过程，流式正文直接显示。执行权待核实、进入等待或停止及确认终态时切换到相应的状态。终态摘要以可靠起止时间显示耗时。没有可展开过程时使用静态摘要。普通非 Trace 展示在有明确思考记录且无活动工具时保留「正在思考…」提示，其余活动阶段由轮次摘要表达。
 
 外层 Turn 过程仅在确证轮次结束后允许折叠：进行中强制展开并使用静态状态行，没有折叠按钮或 chevron，工具自己的异常详情不受影响。单条最终正文或工具结算不覆盖仍在进行的宿主 Turn；`unavailable`／执行待核实不等于终态。结束后恢复原默认折叠、手动选择和阅读缓存。
+
+单条可见工具直接使用原工具行，沿用标题、状态及自身的详情开合。多项可见步骤继续使用过程摘要。隐藏记录和独立的子 Agent 状态行不计入普通工具分组的步骤数。
+
+会话中的轮次过程箭头始终可见。其他消息折叠箭头保留占位，收起时随标题行悬停或键盘聚焦显示，展开后持续显示。文件差异、过长的用户消息和搜索来源也遵循这条规则。
+
+Trace 模式下，紧接 Agent 正文的同轮引导多留一段 `--conversation-block-gap`。可折叠过程将间距放在内容内，随内容一起展开或收起。
 
 模型或工具消息的 `settled` 不结束轮次提示；queued、running、waiting、cancelling 与 recovery_required 保持，真实 terminal 优先移除，同 Turn 分裂条目仅末条目显示一次。暂时 `unavailable` 保留已有活动展示，不显示新的思考判断或“上次确认状态”标签；不扩大当前读取或操作资格。宿主通过独立 `TurnActivity.executionUnconfirmed` 表明原执行权已释放或不能核实时，未结束轮次停止回复／思考及 busy 展示；普通界面不追加“执行状态待核实”，这两类标签仅在显式测试诊断中显示。原 status 和真实终态保持，诊断标签不能覆盖失败、取消或中断终态；撤除标记后重新按原事实展示。无 Turn 身份的旧独立流式消息保留原局部提示。[生命周期回归](test/isolated/desktop-turn-response.test.tsx)核空正文、思考／回复节点切换、工具、普通观察失败、执行权待核实、折叠及真实终态。
 
@@ -332,7 +344,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [ApplicationConfirmationDialog](src/desktop/FullPermissionConfirmationDialog.tsx)集中维护完全权限与移除空间两种应用确认的固定内容和相同视觉组件；Full包装继续由Composer的Web路径复用。取消保持默认焦点，Esc取消，危险操作按钮使用共享红色样式；组件只返回用户决定，不执行权限变更或空间移除；Native退出应用保留系统原生确认框。Native在独立WebContentsView渲染同一组件、CSS和主题，Main拥有原生层序及跨视图焦点；临时失败message由Native owner负责，不复用此模态组件。
 
-[共享主题](src/desktop/style.css)集中维护暖红、偏红的暖橙、柔绿、偏深的蓝色和淡紫，分别表达异常／危险、警告／注意、成功、信息和重要提示；中性灰表面与主操作颜色沿原规则。`--destructive`负责文字／图标，`--destructive-fill`及hover／pressed变量负责白字实心按钮，错误提示使用`--error-background`与`--error-border`；公共危险按钮和无效表单的焦点环使用75%异常色。`--success`及底色同时供成功提示、配置圆点和diff新增使用，diff删除沿异常色与底色。`--info-foreground`／`-background`／`-border`供信息提示、未读圆点、文件引用、浏览器标注与错误页图标使用，`--important-foreground`供重要提示和最高思考程度使用。Markdown五类提示直接消费对应语义色，与图表的中性线条颜色解耦。子Agent的六个固定色槽消费同族前景色及青蓝色`--identity-secondary`，身份hash和图标分配保持。代码diff的addition／deletion也消费这套颜色，字符串、数字等语法高亮保持各自颜色；Native内容框继承共享状态色，提供商提示与删除按钮沿相同文字／底色及填充阶。
+[共享主题](src/desktop/style.css)集中维护暖红、偏红的暖橙、柔绿、偏深的蓝色和淡紫，分别表达异常／危险、警告／注意、成功、信息和重要提示；中性灰表面与主操作颜色沿原规则。`--destructive`负责文字／图标，`--destructive-fill`及hover／pressed变量负责白字实心按钮，错误提示使用`--error-background`与`--error-border`；公共危险按钮和无效表单的焦点环使用75%异常色。`--success`及底色同时供成功提示、配置圆点和diff新增使用，diff删除沿异常色与底色。`--info-foreground`／`-background`／`-border`供信息提示、未读圆点、文件引用、浏览器标注与错误页图标使用，`--important-foreground`供重要提示和最高思考程度使用。Markdown五类提示直接消费对应语义色，与图表的中性线条颜色解耦。子 Agent 使用独立的十个身份色槽，深色主题用亮色，浅色主题用对应的深色。桌面从完整目录交付同一父会话内的子会话首次创建顺序，共享组件据此分配形状并循环分配颜色。未接入目录的独立视图可从稳定身份获取外观。代码diff的addition／deletion也消费这套颜色，字符串、数字等语法高亮保持各自颜色；Native内容框继承共享状态色，提供商提示与删除按钮沿相同文字／底色及填充阶。
 
 2026-11-07，警告色微调：浅色`--attention-foreground`改为`#9b4f34`，深色改为`#e5a184`，权限图标、名称、说明、警告提示底色与同族色槽通过原变量同步。生产CSS与单文件Biome通过；实际Native权限菜单在隔离浏览器逐步核深浅主题、打开、方向键高亮“完全访问”和Escape关闭。图标、名称与说明计算色一致，菜单普通／高亮文字对比度最低5.36:1；按源码配对的12%提示底色核对最低4.97:1。关闭后仍为自动审核、原草稿保留，无页面错误或警告。本轮只改两个CSS色值，沿用前述未变组件的193项行为回归与类型结果；未重验完整安装版或其他平台。本机原始证据已缺失。
 
@@ -348,9 +360,9 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 [SessionTabs](src/desktop/SessionTabs.tsx)只在宿主fresh restore明确返回`reveal:true`且准确activeId存在于本次页面列表时，投影一次展示恢复意图。SessionPage等读取与恢复结算、准确browser tab仍存在且页面未被covered／其他详情面板替代后，才恢复原右栏并选择该页；普通restore不自动打开。按scope／page记录已处理意图，用户主动收起优先于迟到或重复reveal，A→B→A不复活旧请求；关闭原tab后也不展开另一页。该字段不保存截图或授予网页控制。[tab展示回归](test/isolated/desktop-session-page-render.test.tsx)、[标签生命周期](test/isolated/desktop-session-tabs.test.tsx)与[Native完整Root回归](../../apps/desktop/test/isolated/native-browser-restore-root-dom.test.tsx)在2026-10-30完整三文件24项449断言通过，覆盖selection暂不可见、fresh恢复、完整Root重挂载、旧请求与用户关闭；UI／Desktop类型通过。JSDOM和受控宿主证据不代替真实Electron连续画面，实机资格归上述Desktop owner。
 
-子详情标签通过 `SessionChildTabRequest.childAgentIdentity` 与环境卡、工具消息和审批共用 `ChildAgentIcon`。已核实的创建消息用同一身份配色渲染图标和整行标题。身份配色的金色和灰蓝色与异常红色独立。后续操作行保留中性色。重命名和同一子会话的不同任务沿用原图标。标签去重及读取按原 Session／Execution 处理，缺身份时使用通用图标。
+子详情标签通过 `SessionChildTabRequest.childAgentIdentity` 与环境卡、工具消息和审批共用 `ChildAgentIcon`。已核实的创建消息用同一身份配色渲染图标和整行标题。身份配色使用独立的深浅主题色槽，异常状态沿共享语义色呈现。后续操作行保留中性色。重命名和同一子会话的不同任务沿用原图标。标签去重及读取按原 Session／Execution 处理，缺身份时使用通用图标。
 
-`BackgroundExecutions` 的每个子 Agent 行在名称前复用 `ChildAgentIcon`；宿主通过 `childAgentIdentity` 交付稳定的原 Store／子 Session 身份，缺身份时使用通用图标，不以标题或任务状态分配外观。详情按钮只给右侧箭头应用辅助色，子 Agent 图标保留共享配色，文字继续单行省略；无详情回调时名称行也保留图标。原详情导航、停止和只读边界保持。
+`BackgroundExecutions` 的每个子 Agent 行在名称前复用 `ChildAgentIcon`；宿主通过 `childAgentIdentity` 交付稳定的原 Store／子 Session 身份，缺身份时使用默认花朵图标，不以标题或任务状态分配外观。详情按钮只给右侧箭头应用辅助色，子 Agent 图标保留共享配色，文字继续单行省略；无详情回调时名称行也保留图标。原详情导航、停止和只读边界保持。
 
 `ToolActivity` 与轻量 `ToolRow` 显示宿主核实的目标文字，沿原单行布局省略长目标，原生 `title` 保留完整展示文本；网页目标先经原去敏规则再进入文字与悬停提示。目标本身不提供文件或执行权限，原文件打开回调仍由宿主单独授予。Native 的参数来源、版本白名单及父／子详情交接归 [Desktop owner](../../apps/desktop/README.md#原工具过程与结果阅读)。
 
@@ -386,9 +398,9 @@ TUI [通用工具结果](src/tui/ink/ToolCardBlock.tsx)保留单行300／多行�
 
 额外 tool-details 场景在嵌套文件差异尾部发现既有裁切：末行下缘546.875px而外层可见下缘535.1875px。隔离构建临时还原本次通过理由筛选前的逻辑后，得到相同几何失败；该场景与本次审批展示无关，未计为通过。保留原 [browser runner](../../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts) 断言和两个证据目录 该组原始记录，未放宽差异阅读规则。本机原始证据已缺失。
 
-Conversation 的 `systemKind:agent_result` 只消费宿主已确认实际触发父续跑的 `agentResult`，与普通输入共用 MessageItem 和 `user-message-body`。气泡内显示“〔名称〕Agent 发送”、实际 Markdown、非成功状态和正文完整性。右下角信息栏使用原投递时间及宿主明确提供的完整原文复制资格。父原轮 active 接纳不由宿主投影为此类消息，UI 也不按当前 Run 是否活动再过滤已确认的唤醒消息。独立消息边界不被相邻过程分组吸入，默认折叠及冷读仍保留正文，且不取得用户输入或助手最终回复身份。同一 Turn 如被独立消息分段，整轮最终耗时仅在最后一段显示。子详情导航由原委派行提供。真实来源与读取由 [Desktop](../../apps/desktop/README.md#native-当前会话环境信息与子详情)及 Store 负责，UI 不根据名称、正文或子 Agent 状态制造消息。
+Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源。一份或多份报告触发自动汇总时，经同一个默认收起的信封通知展开成员行。通过共享组件单独呈现非开场回执时，一份报告直接使用子任务状态行，多份报告使用默认收起的 Trace 组。各成员复用创建状态行，点击按准确的 carrier Execution 打开原子会话。真实来源与读取由 [Desktop](../../apps/desktop/README.md#native-当前会话环境信息与子详情)及 Store 负责。
 
-普通邮件使用 `systemKind:agent_message` 和宿主验证的 `agentMessage`，沿原接收 Run 的 turnId 留在同一处理过程。原 MessageItem 复用用户／引导消息的靠右输入气泡，将“〔名称〕Agent 发送”、完整 Markdown 和正文不可读状态放在同一 `user-message-body` 内；发送者与不可读提示不叠加浏览器默认段落 margin，过程内邮件不预留信息栏的32px间隔，相邻块间距交给原过程容器。保留 `agent-message` 展示类别与 Agent 来源，不改成用户输入、工具执行或助手最终回复，正文中的批准文字也不生成操作入口。`data-agent-message-id` 沿原 mail ID，终态及冷历史保持同一份正文和一段过程，普通邮件的复制／时间资格保持；最终结果的独立消息边界保持上述规则。[共享邮件 DOM](test/isolated/desktop-agent-activity.test.tsx)与 [Native 投影 DOM](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)分别核来源、气泡正文、失败状态和活动→完成→冷历史的分组、单耗时与复制边界。
+普通邮件使用 `systemKind:agent_message` 和宿主验证的 `agentMessage`，沿原接收 Run 的 turnId 留在同一处理过程。普通来信与自动汇总的开场通知共用信封折叠控件。行标题为「〔名称〕Agent 来信」，正文不完整时在标题提示。正文组件在展开时挂载，支持原 Markdown 与阅读状态。保留 `agent-message` 展示类别与 Agent 来源，不改成用户输入、工具执行或助手最终回复，正文中的批准文字也不生成操作入口。`data-agent-message-id` 沿原 mail ID，终态及冷历史保持同一份正文和一段过程。[共享邮件 DOM](test/isolated/desktop-agent-activity.test.tsx)与 [Native 投影 DOM](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)分别核来源、折叠与完整正文、不可读状态，以及活动、完成和冷历史的轮次顺序、单耗时与复制边界。
 
 共享样式以 `--font-ui` 统一正文、控件与浮层的系统界面字体。中文沿系统字形回退。`--ui-text-size: 14px` 是客户端默认字号，`body`、`.kite-client` 与会话字号变量共用它；挂到 `body` 的 Portal 因此保留14px正文，不通过修改HTML根字号缩放 `rem` 布局；基础层的原生按钮、输入框、选择器与文本框继承所属正文的字体，避免浏览器默认控件仍显示13.33px。普通通知／问卷及操作、任务表单、右栏标签和工作台会话主名称使用该基准，徽标、代码与辅助信息保留明确层级。共享 `Textarea` 统一使用 `text-sm`，移除 `text-base md:text-sm` 的宽窄差异；欢迎标题固定28px，通用页面一级标题固定36px，不再按窗口宽度变更字号。普通文字为 400，界面标题、设置名称与 `font-semibold` token 共用 `--font-weight-semibold: 600`；Markdown 标题、加粗和等宽代码保留内容层级。代码块、行内代码、Shell 输出与等宽配置输入共用 `--font-mono`。`font-synthesis: style` 保留中文斜体的倾斜效果。Native 阅读区变量由 [Desktop owner](../../apps/desktop/README.md#复用原桌面展示层)接入。
 
@@ -515,9 +527,11 @@ SessionPage 的可选 `covered` 保留主panel树、尺寸和阅读实例，以o
 
 [Clipboard context 与 hook](src/desktop/clipboard.tsx)复用原消息复制生命周期；Conversation 提供宿主 port，正文内的代码复制同时消费原 `copyText` 资格，包含自定义正文 reader 子树。预览或未核实最终回复不提供代码复制，已核实正文关闭后撤销；停用、换文或换 port 的迟到结果失效，已完成反馈沿原两秒截止时间保留。复制不从 DOM 重建文本，不新开宿主或业务接口。
 
-[ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，图形使用 Phosphor 的机器人、外星人、飞碟、幽灵、行星和火箭；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/README.md#native-当前会话环境信息与子详情)。
+[ToolActivity](src/desktop/ToolActivity.tsx) 的可选 `childAgent` 只消费宿主交付的准确身份和名称，不接收子任务生命周期或新鲜度。Trace 复用彩色图标、14px 单行名称和来自原 Message 的静态工具标题；子任务完成、失败、中断或后续工作不改写历史操作，Trace 状态与运行动画只按该次工具调用的原事实显示，不从子任务派生。图标与 [ApprovalHeader](src/desktop/ApprovalHeader.tsx) 共用 `ChildAgentIcon` 的稳定身份分配，图形使用 Phosphor 的 16 个轮廓，超出图形库范围按首次创建序号显示；已识别的子 Agent 行使用原生共享 Button，整行调用准确 `childDetail.onOpen`，没有折叠入口、独立详情按钮或回执内容，旧 `expanded=true` 也不挂载原正文 reader。缺少详情回调时禁用整行，普通工具和真实工具失败、取消、结果未知仍沿原披露路径，不建立执行或导航 authority。[消息 DOM 回归](test/isolated/desktop-agent-activity.test.tsx)核创建／继续操作在旧生命周期输入变化后文字、ARIA、DOM 和原工具状态不变，保文本选择、直接导航、旧展开隔离与真实工具失败边界；宿主关联和窗口证据归 [Desktop owner](../../apps/desktop/README.md#native-当前会话环境信息与子详情)。
 
-会话将同一轮次内相邻的创建候选交给宿主工具渲染器，宿主核对后合并。单行组件复用 Trace 与身份图标，名称可分别点击，行末共用「已创建」。宽度不足时由该行横向滚动。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
+宿主确认同一批次的相邻创建后，以固定阅读身份从首条创建起显示工具组。组头可先显示创建数量和进度，再填入已核实的身份图标、名称和状态。已结束和仍在工作的成员分别使用「已完成」「工作中」标注，沿用同一个默认折叠的 Trace 控件。各子 Agent 的状态行可独立打开详情，宿主核实归属的等待在组内复用原 Tool 行。会话折叠与阅读缓存同时保留组头和组内工具的身份。[Conversation](src/desktop/Conversation.tsx)、[ChildAgentCreationLine](src/desktop/ChildAgentCreationLine.tsx)
+
+[ConversationTrace](src/desktop/ConversationTrace.tsx) 里的发信保留原工具行的独立折叠。单条发信使用原工具标题作为入口，沿用工具行阅读状态。混合工具段保留外层过程入口，发信正文由组内原行控制。
 
 ToolActivity／ToolRow 用 TraceLine、Title、Icon、Description 和受控 Collapsible 承载原工具过程；`asChild`保留原按钮／div、独立文件操作、展开身份和恢复动画层。状态只消费已有执行事实，取消或结果未知不转成 Trace error；工具聚合、异常／原始详情、Shell输出、文件差异和原子Agent工具过程共用ScrollArea的原生viewport分支，并只在真实viewport加`scroll-fade-y`；共享适配的`fade`默认关闭，其他原消费者不因这次工具调整改变。`orientation`支持纵向、横向或双轴，代码与差异保原PRE内容，region／ARIA、键盘焦点和Shell的ref／onScroll改由viewport承接；原PRE不再形成第二滚动区。Shell以原CodeBlockHeader／Title／Footer组成灰底圆角卡片，带`$`的命令在Header内保留换行并最多展示两行，完整命令沿原CodeBlockCopyButton／宿主clipboard复制，摘要不提供全文复制；Header不绘制下边框，滚动提示沿真实viewport的scroll-fade-y；只有输出区滚动，右下角13px结果固定在Footer。外层工具行标题限制为512个UTF-16单位加省略号，Header命令节点保完整原文，摘要另明确标注。宿主的`Message.shell`只承载已核实的命令、输出和Job事实；launch受理、read／wait结果与stop请求不冒充Job成功，只有准确成功才显示勾号，成功不追加退出码、非成功结果保留实际退出码；缺少准确结果时不把最小operation称作已受理或已请求停止。失败／未知即使已有输出，仍保原完整异常记录。Shell独立输出保256px上限，聚合内按剩余空间收缩，保24px跟随阈值、截断与退出码，手动上滚停跟随、滚回底部恢复，不挂回到最新输出按钮。读取metadata期间保持同一卡片，原始记录的读取控件也在该卡片内，不切换另一输出壳。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)验证真实 DOM 和输出追加；正式生产样式与浏览器验证归 [Desktop owner](../../apps/desktop/README.md#会话消息渲染验证)。
 
@@ -674,9 +688,11 @@ Native 主会话启用 [ConversationTrace](src/desktop/ConversationTrace.tsx)，
 
 [Conversation](src/desktop/Conversation.tsx)按本段的宿主事实依次选择待回答／人工审批、最近开始且仍在执行的工具、当前「思考中」、交接期末条工具或结束摘要。两个可操作等待可以共存。已提交待确认、未派发、自动审核及已失去观察资格分别呈现。原等待／工具在可读边界出现后继续保有自己的状态。创建子 Agent、计划审阅及实际子 Agent 来信／结果沿原位置独立呈现，其他子 Agent 工具留在思维链内。思考行原位更新活动状态，模型／工具交接标记本身不生成步骤。原消息和阅读身份随回执接管。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖等待优先级、消息归属、精确思考、跨段活动及详情收展。
 
-Native 主会话最后一个轮次片段在进行中和结算后共用折叠控件及 `turn:<id>:complete` 阅读状态。每个活动轮次的过程默认展开。过程首次可显示时，`data-instant-open` 让内容直接达到完整高度。用户手动开合沿用过渡，开合状态延续到结算。折叠时延迟构造过程，各段思维链仍沿原阅读 key 开合。普通回复正文按原顺序显示在过程段之间，前后的过程段共用该轮的折叠状态。冷打开时，宿主可在已保存工具尚待首次核实期间禁用该轮的展开按钮，已显示的正文和展开过程继续可读。流式末段和同一消息的最终回复复用正文节点。没有可展开过程时显示静态耗时。[Native 历史回归](../../apps/desktop/test/isolated/native-history-presentation-dom.test.tsx)核对冷打开、展开及缓存恢复。
+Native 主会话最后一个普通轮次片段在进行中和结算后共用折叠控件及 `turn:<id>:complete` 阅读状态。每个活动轮次的过程默认展开。过程首次可显示时，`data-instant-open` 让内容直接达到完整高度。用户手动开合沿用过渡，开合状态延续到结算。折叠时延迟构造过程，各段思维链仍沿原阅读 key 开合。普通回复正文按原顺序显示在过程段之间，前后的过程段共用该轮的折叠状态。冷打开时，宿主可在已保存工具尚待首次核实期间禁用该轮的展开按钮，已显示的正文和展开过程继续可读。流式末段和同一消息的最终回复复用正文节点。没有可展开过程的普通轮次显示静态耗时。[Native 历史回归](../../apps/desktop/test/isolated/native-history-presentation-dom.test.tsx)核对冷打开、展开及缓存恢复。
 
-单条 `wait_agent_events` 和 `edit_file` 可直接打开结果。单条子 Agent 等待结算后，原工具名称和结果从「工具执行」展开。形成多步思维链后列表默认收起，重新展开列表时沿原步骤 key 恢复此前的工具详情选择。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核对单条等待的标题、完成摘要和后续分组。单条思考、单条工具和组内步骤的详情共同使用折叠内容内的竖线样式，和思维链外层竖线一样按 `--ui-icon-size` 对准各自图标中心。Native 准备回复和流式回复状态与同层工具行共用 `--conversation-line-height`，文字与正文共用 `--conversation-text-size`。
+独立的单条 `wait_agent_events` 和 `edit_file` 有详情时直接从原工具行打开。单条等待尚无详情时只显示状态。创建组拥有的等待沿原工具身份在组内打开结果。形成多步思维链后可通过过程摘要展开列表，按原步骤 key 恢复此前的工具详情选择。[思考轮次回归](test/desktop-reasoning-turns.test.tsx)核对单条等待的标题和结果，以及后续分组。单条思考、单条工具和组内步骤的详情共同使用折叠内容内的竖线样式，和思维链外层竖线一样按 `--ui-icon-size` 对准各自图标中心。Native 准备回复和流式回复状态与同层工具行共用 `--conversation-line-height`，文字与正文共用 `--conversation-text-size`。
+
+Desktop 的子任务行按准确 carrier 显示状态并原位更新。创建组标题按已观察状态显示成员，排队、工作、完成、失败、取消及结果未知各有标记。自动汇总的开场通知沿原报告来源保存阅读身份，展开后按准确 carrier 打开子会话。汇总接续、复制行和普通来信沿[桌面交互规则](../../docs/handbook/clients/desktop/README.md#子-agent-汇总与复制行)呈现。
 
 主会话的「用时」标题下无分隔线。轮次摘要、思考与工具摘要、正文、压缩状态及停止提示共用 `--conversation-line-height` 和 `--conversation-block-gap`。该层的简短标题采用正文行高，默认段间距约 11.2 CSS px；工具详情收展时外侧间距保持一致。外层 Trace 的首图标与正文同起点，图标槽使用 `--ui-icon-size`，多步详情的缩进由步骤列表维护。轮次、思维链、思考与工具行的折叠箭头使用相同的 6px 列间距，工具行的审批状态紧跟文字。
 

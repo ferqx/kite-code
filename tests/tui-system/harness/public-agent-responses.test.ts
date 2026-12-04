@@ -1,13 +1,14 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { createTaskExtension } from '@kite-ai/agent/task';
 import { createModelToolSurface } from '../../../packages/agent/src/model-tools';
 import type { MockChatRequest, MockResponse } from './fixtures';
 import { publicAgentResponses } from './public-agent-responses';
-import { createTestWorkspace } from './test-workspace';
+import { createTestWorkspace, type TestWorkspace } from './test-workspace';
 
 const runtime = {
   role: 'user',
-  content: '<runtime-state source="runtime.kernel">\nrun: parent-run\n',
+  content: '<runtime-state source="runtime.kernel">\nrun: current host-bound Run\n</runtime-state>',
 };
 const request = (messages: MockChatRequest['messages']): MockChatRequest => ({
   body: {},
@@ -31,10 +32,26 @@ const receipts = ['a', 'b'].map((id) => ({
   }),
 }));
 
-test('public collaboration waits on exactly the original admitted work references through the current model schema', async () => {
+function seedParentRun(workspace: TestWorkspace) {
+  using database = new Database(workspace.databasePath);
+  database.exec(`
+    CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT);
+    CREATE TABLE run (id TEXT PRIMARY KEY, session_id TEXT, origin_store_id TEXT, is_active INTEGER);
+    CREATE TABLE execution (run_id TEXT, session_id TEXT, origin_store_id TEXT, kind TEXT, adapter_id TEXT, call_id TEXT);
+    INSERT INTO session VALUES ('root',NULL);
+    INSERT INTO run VALUES ('parent-run','root','store',1),('report-run','root','store',0);
+    INSERT INTO execution VALUES
+      ('parent-run','root','store','tool','task.spawn','spawn-a'),
+      ('parent-run','root','store','tool','task.spawn','spawn-b');
+  `);
+}
+
+test('public collaboration routes exact spawn receipts to their active parent without a model-visible Run ID', async () => {
   const workspace = createTestWorkspace();
   try {
-    const responses = publicAgentResponses(workspace, [spawn]);
+    seedParentRun(workspace);
+    const report = { message: { content: 'Parent summary of the original work' } };
+    const responses = publicAgentResponses(workspace, [spawn, report]);
     await responses[0]!.response!(request([runtime]));
     const wait = await responses[1]!.response!(request([runtime, ...receipts]));
     const call = wait.message!.tool_calls![0]!;
@@ -44,43 +61,51 @@ test('public collaboration waits on exactly the original admitted work reference
       args: { work_refs: ['aw_soriginal_a', 'aw_soriginal_b'], wait_ms: 30_000 },
     });
     expect(wait.toolContinuation).toBe('aborted');
-    const tool = createTaskExtension({
-      roles: [{ id: 'general', configurationId: 'fixture', description: 'Fixture metadata' }],
-    }).tools!.find((candidate) => candidate.id === 'task.events')!;
-    const surface = createModelToolSurface(
-      {
-        modelId: 'fixture',
-        requestId: 'original',
-        messages: [],
-        tools: [{ id: tool.id, definitionVersion: tool.version, inputSchema: tool.inputSchema }],
-      },
-      new Map([[tool.id, tool]]),
-    );
-    const decoded = surface.decode({
-      id: call.id,
-      name: call.name,
-      arguments: JSON.stringify(call.args),
-    });
-    expect(decoded.model?.error).toBeUndefined();
-    expect(JSON.parse(decoded.arguments)).toEqual({
-      workRefs: ['aw_soriginal_a', 'aw_soriginal_b'],
-      waitMs: 30_000,
-    });
-    expect(
-      surface.decode({
-        id: call.id,
-        name: call.name,
-        arguments: JSON.stringify({ after_seq: '0', wait_ms: 30_000 }),
-      }).model?.error,
-    ).toBeDefined();
+    {
+      using database = new Database(workspace.databasePath);
+      database.exec("UPDATE run SET is_active=CASE id WHEN 'report-run' THEN 1 ELSE 0 END");
+    }
+    expect(await responses[2]!.response!(request([runtime, ...receipts]))).toEqual(report);
   } finally {
     workspace.cleanup();
   }
 });
 
+test('public collaboration wait tool decodes exactly the original admitted work references', () => {
+  const tool = createTaskExtension({
+    roles: [{ id: 'general', configurationId: 'fixture', description: 'Fixture metadata' }],
+  }).tools!.find((candidate) => candidate.id === 'task.events')!;
+  const surface = createModelToolSurface(
+    {
+      modelId: 'fixture',
+      requestId: 'original',
+      messages: [],
+      tools: [{ id: tool.id, definitionVersion: tool.version, inputSchema: tool.inputSchema }],
+    },
+    new Map([[tool.id, tool]]),
+  );
+  const call = { id: 'observe-spawn-a', name: 'wait_agent_events' };
+  const decoded = surface.decode({
+    ...call,
+    arguments: JSON.stringify({ work_refs: ['aw_soriginal_a', 'aw_soriginal_b'], wait_ms: 30_000 }),
+  });
+  expect(decoded.model?.error).toBeUndefined();
+  expect(JSON.parse(decoded.arguments)).toEqual({
+    workRefs: ['aw_soriginal_a', 'aw_soriginal_b'],
+    waitMs: 30_000,
+  });
+  expect(
+    surface.decode({
+      ...call,
+      arguments: JSON.stringify({ after_seq: '0', wait_ms: 30_000 }),
+    }).model?.error,
+  ).toBeDefined();
+});
+
 test('public collaboration rejects absent or duplicate original work references and invalid wait receipts', async () => {
   const workspace = createTestWorkspace();
   try {
+    seedParentRun(workspace);
     for (const invalid of [
       { accepted: true, agent_id: 'child-a' },
       { accepted: true, agent_id: 'child-a', work_ref: 'aw_soriginal_b' },

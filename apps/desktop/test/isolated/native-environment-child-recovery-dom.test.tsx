@@ -11,7 +11,7 @@ import { useNativeEnvironment } from '../../src/native-environment';
 import { backgroundItem } from '../background-item.fixture';
 import { prepareDesktopDom } from '../native-page-dom.fixture';
 
-test('a failed child read recovers without cancelling a slow retry at the next backoff tick', async () => {
+test('a failed first child read offers a retry for the exact dispatch and lets the slow retry finish', async () => {
   const dom = new JSDOM('<div id="root"/>', { pretendToBeVisual: true });
   const restoreLayout = prepareDesktopDom(dom);
   const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'] as const;
@@ -23,6 +23,8 @@ test('a failed child read recovers without cancelling a slow retry at the next b
   });
   const root = createRoot(dom.window.document.getElementById('root')!);
   const item = backgroundItem(1, true);
+  const later = backgroundItem(2, true);
+  later.childRun!.id = 'later-child-run';
   const facts = {
     item,
     session: item.childSession,
@@ -37,6 +39,7 @@ test('a failed child read recovers without cancelling a slow retry at the next b
     release = resolve;
   });
   let opens = 0;
+  const targets: string[] = [];
   const closed: string[] = [];
   let retriedReadId = '';
   const bridge: NativeBridge = {
@@ -52,12 +55,13 @@ test('a failed child read recovers without cancelling a slow retry at the next b
           readId: request.readId,
           observationId: 1,
           startIndex: 0,
-          nextIndex: 1,
-          total: 1,
+          nextIndex: 2,
+          total: 2,
           complete: true,
-          entries: [item],
+          entries: [item, later],
         };
       if (request.method === 'background.child.open') {
+        targets.push(request.executionId);
         opens++;
         if (opens === 1) throw Error('fixture_child_read_failed');
         retriedReadId = request.readId;
@@ -94,7 +98,7 @@ test('a failed child read recovers without cancelling a slow retry at the next b
     },
   };
   let environment!: ReturnType<typeof useNativeEnvironment>;
-  const pendingFrames: { busy: string | null; welcome: boolean }[] = [];
+  const pendingFrames: { busy: string | null; error: boolean; welcome: boolean }[] = [];
   function Harness() {
     environment = useNativeEnvironment({
       bridge,
@@ -120,6 +124,7 @@ test('a failed child read recovers without cancelling a slow retry at the next b
             dom.window.document
               .querySelector('[aria-label="会话消息"]')
               ?.getAttribute('aria-busy') ?? null,
+          error: !!dom.window.document.querySelector('.native-child-read-error'),
           welcome: !!dom.window.document.querySelector('.welcome'),
         });
     });
@@ -131,6 +136,7 @@ test('a failed child read recovers without cancelling a slow retry at the next b
         sessionId="child"
         executionId={item.execution.id}
         readActive
+        onRetry={environment.refreshChild}
         onTitleChange={() => {}}
       />
     );
@@ -141,21 +147,33 @@ test('a failed child read recovers without cancelling a slow retry at the next b
     });
   try {
     await act(async () => root.render(<Harness />));
+    expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).not.toBeNull();
     await act(async () => environment.openChild('child', item.execution.id));
     expect(environment.child?.error).toBe('fixture_child_read_failed');
-    const viewport = dom.window.document.querySelector('[aria-label="会话消息"]')!;
-    expect(viewport.getAttribute('aria-busy')).toBe('true');
+    const alert = dom.window.document.querySelector('.native-child-read-error [role="alert"]')!;
+    expect(alert.textContent).toBe('无法读取子 Agent 记录。');
     expect(dom.window.document.querySelector('.welcome')).toBeNull();
-    expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).not.toBeNull();
-    const deadline = Date.now() + 3000;
-    while (opens < 2 && Date.now() < deadline) await wait(25);
+    expect(dom.window.document.querySelector('[aria-label="正在加载聊天"]')).toBeNull();
+    const retry = dom.window.document.querySelector<HTMLButtonElement>(
+      '.native-child-read-error button',
+    )!;
+    expect(retry.textContent).toBe('重新读取');
+    expect(retry.disabled).toBe(false);
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
     expect(opens).toBe(2);
+    expect(targets).toEqual([item.execution.id, item.execution.id]);
+    expect(retry.disabled).toBe(true);
     expect(environment.child?.loading).toBe(true);
     // The next timer fires after 1000 ms while the exact retry is still held.
     await wait(1250);
     expect(opens).toBe(2);
     expect(closed).not.toContain(retriedReadId);
-    expect(viewport.getAttribute('aria-busy')).toBe('true');
+    expect(dom.window.document.querySelector('.native-child-read-error [role="alert"]')).toBe(
+      alert,
+    );
     expect(dom.window.document.querySelector('.welcome')).toBeNull();
     await act(async () => release());
     await wait(20);
@@ -163,10 +181,15 @@ test('a failed child read recovers without cancelling a slow retry at the next b
     expect(environment.child?.error).toBeUndefined();
     expect(environment.child?.facts?.session.id).toBe('child');
     // Only a successfully verified empty log can admit the empty-history state.
-    expect(viewport.getAttribute('aria-busy')).toBe('false');
+    expect(
+      dom.window.document.querySelector('[aria-label="会话消息"]')?.getAttribute('aria-busy'),
+    ).toBe('false');
+    expect(dom.window.document.querySelector('.native-child-read-error')).toBeNull();
     expect(dom.window.document.querySelector('.welcome')).not.toBeNull();
     expect(pendingFrames.length).toBeGreaterThan(2);
-    expect(pendingFrames.every((frame) => frame.busy === 'true' && !frame.welcome)).toBe(true);
+    expect(
+      pendingFrames.every((frame) => (frame.busy === 'true' || frame.error) && !frame.welcome),
+    ).toBe(true);
     await wait(1100);
     expect(opens).toBe(2);
     expect(dom.window.document.body.textContent).not.toContain('fixture_child_read_failed');
@@ -307,6 +330,7 @@ test('automatic child retries retain verified messages through repeated child an
         sessionId="child"
         executionId={item.execution.id}
         readActive
+        onRetry={environment.refreshChild}
         onTitleChange={() => {}}
       />
     );
@@ -321,11 +345,19 @@ test('automatic child retries retain verified messages through repeated child an
     await wait(30);
     expect(environment.child?.facts?.messages[0]?.content).toBe('Saved child progress');
     expect(environment.child?.facts?.session.id).toBe('child');
+    const savedMessage = dom.window.document.querySelector('[data-message-id="child-message"]');
+    expect(savedMessage).not.toBeNull();
     childFail = true;
     revision++;
     await act(async () => root.render(<Harness />));
     expect(environment.child?.error).toBe('fixture_child_read_failed');
     expect(environment.child?.facts?.session.id).toBe('child');
+    expect(dom.window.document.querySelector('[data-message-id="child-message"]')).toBe(
+      savedMessage,
+    );
+    expect(
+      dom.window.document.querySelector('.native-child-read-error [role="alert"]')?.textContent,
+    ).toBe('子 Agent 记录刷新失败。下方保留上次读取的内容。');
     directoryFail = true;
     revision++;
     await act(async () => root.render(<Harness />));
@@ -343,6 +375,7 @@ test('automatic child retries retain verified messages through repeated child an
     while (environment.child?.error && Date.now() < deadline) await wait(25);
     expect(environment.child?.error).toBeUndefined();
     expect(environment.child?.loading).toBe(false);
+    expect(dom.window.document.querySelector('.native-child-read-error')).toBeNull();
     expect(environment.child?.facts?.messages[0]?.content).toBe('Saved child progress');
     expect(opens).toBeGreaterThan(2);
     expect(frames.length).toBeGreaterThan(5);

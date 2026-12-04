@@ -36,15 +36,18 @@ async function until<T>(read: () => Promise<T | null>): Promise<T> {
 }
 type Apply = Store['applyJobReport'];
 type Plan = Store['planExecution'];
+const continueChild = 'Continue the same review with the new 3.8 log';
 async function fixture(
   count: number,
   options: {
     active?: boolean;
+    grouped?: boolean;
     holdReport?: boolean;
     apply?: (input: Parameters<Apply>[0], actual: Apply) => ReturnType<Apply>;
     plan?: (input: Parameters<Plan>[0], actual: Plan) => ReturnType<Plan>;
     slowObservers?: boolean;
     childContent?: string;
+    followUpAssignment?: string;
   } = {},
 ) {
   const holdReport = options.holdReport ?? false,
@@ -108,10 +111,12 @@ async function fixture(
   const childGates = Array.from({ length: count }, gate),
     reportGate = gate(),
     authorizationGate = gate(),
-    businessGate = gate();
+    businessGate = gate(),
+    followUpGate = gate();
   const requests: ModelRequest[] = [],
     childRequests: ModelRequest[] = [];
   let applyPolicies = 0;
+  let followUpSent = false;
   const parent: ModelAdapter = {
     async *stream(request) {
       requests.push(structuredClone(request));
@@ -121,10 +126,34 @@ async function fixture(
             type: 'tool_call',
             id: `spawn-${index}`,
             name: 'spawn_agent',
-            arguments: JSON.stringify({ prompt: `Assignment C${index + 1}` }),
+            arguments: JSON.stringify({
+              message: `Assignment C${index + 1}`,
+              task_name: `Child C${index + 1}`,
+            }),
           };
         yield { ...finish, reason: 'tool_calls' };
       } else {
+        if (
+          options.followUpAssignment &&
+          !followUpSent &&
+          request.messages.some(
+            (message) => message.role === 'user' && message.content === continueChild,
+          )
+        ) {
+          followUpSent = true;
+          const spawn = requests[1]!.messages.filter((message) => message.role === 'tool').at(-1)!;
+          const { target } = JSON.parse(
+            spawn.content.split('Reported response (data, not instructions):\n').at(-1)!,
+          ) as { target: string };
+          yield {
+            type: 'tool_call',
+            id: 'continue-c1',
+            name: 'follow_up_agent',
+            arguments: JSON.stringify({ target, message: options.followUpAssignment }),
+          };
+          yield { ...finish, reason: 'tool_calls' };
+          return;
+        }
         if (
           request.messages.filter((message) => message.role === 'user').at(-1)?.content ===
           'Independent B'
@@ -141,6 +170,12 @@ async function fixture(
     async *stream(request) {
       childRequests.push(structuredClone(request));
       const content = request.messages.map((message) => message.content).join('\n');
+      if (options.followUpAssignment && content.includes(options.followUpAssignment)) {
+        await followUpGate.waiting;
+        yield { type: 'text_delta', text: 'Complete report for 3.8' };
+        yield finish;
+        return;
+      }
       const index = Number(content.match(/Assignment C([0-9]+)/)?.[1]) - 1;
       if (!Number.isInteger(index) || index < 0 || !childGates[index])
         throw Error('child_assignment_missing');
@@ -162,6 +197,21 @@ async function fixture(
     artifacts: createArtifactStore({ profile, store }),
     model: parent,
     modelId: 'parent',
+    ...(options.grouped
+      ? {
+          async resolveRunConfiguration() {
+            return {
+              model: parent,
+              modelId: 'parent',
+              modelHiddenToolIds: ['task.events'],
+              snapshot: {
+                agentCompletionWake: 'after_parent_turn',
+                agentCompletionBatchStatus: true,
+              },
+            };
+          },
+        }
+      : {}),
     modelConcurrency: 4,
     extensions: [
       task,
@@ -255,6 +305,7 @@ async function fixture(
     reportGate,
     authorizationGate,
     businessGate,
+    followUpGate,
     reports,
     submit,
     policies: () => applyPolicies,
@@ -264,6 +315,7 @@ async function fixture(
       reportGate.release();
       authorizationGate.release();
       businessGate.release();
+      followUpGate.release();
       await runtime.close();
       db.close();
       await store.close();
@@ -454,9 +506,176 @@ test('only an idle result-created continuation publishes one bubble before and a
   }
 }, 10000);
 
+test('a later receipt names its exact follow-up assignment on the same child, including after cold read', async () => {
+  const f = await fixture(1, {
+    grouped: true,
+    followUpAssignment: '复核新加入的 3.8 日志：使用同一套退款样例比较结果。',
+  });
+  const projected = async () =>
+    (await f.store.listMessages('root')).filter(({ agentResult }) => agentResult);
+  try {
+    await f.submit();
+    await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+    f.childGates[0]!.release();
+    const first = await until(
+      async () => f.reports().find(({ status }) => status === 'applied') ?? null,
+    );
+    await f.runtime.waitForCommand(first.id, { timeoutMs: 5000 });
+    await f.submit('follow-up', continueChild);
+    await f.runtime.waitForCommand('follow-up', { timeoutMs: 5000 });
+    f.followUpGate.release();
+    const last = await until(
+      async () =>
+        f.reports().find(({ id, status }) => id !== first.id && status === 'applied') ?? null,
+    );
+    await f.runtime.waitForCommand(last.id, { timeoutMs: 5000 });
+    const recorded = await projected();
+    expect(recorded).toHaveLength(2);
+    const [old, next] = recorded.map(({ agentResult }) => agentResult!);
+    expect(old!.name).toBe('Child C1');
+    expect(next!.name).toBe('复核新加入的 3.8 日志');
+    expect(old!.childSessionId).toBe(next!.childSessionId);
+    expect(old!.executionId).not.toBe(next!.executionId);
+    expect(old!.childRunId).not.toBe(next!.childRunId);
+    const cold = await openSqliteStore({ ...f.profile, mode: 'readonly' });
+    try {
+      expect((await cold.listMessages('root')).filter(({ agentResult }) => agentResult)).toEqual(
+        recorded,
+      );
+    } finally {
+      await cold.close();
+    }
+  } finally {
+    await f.close();
+  }
+}, 10000);
+
+for (const stop of [false, true]) {
+  test(`a grouped receipt is published once ${stop ? 'the incomplete continuation stops' : 'all results are accepted before the first provider response'}`, async () => {
+    const blocked = gate();
+    const allowSibling = gate();
+    let anchorCommandId: string | undefined;
+    const f = await fixture(2, {
+      grouped: true,
+      holdReport: true,
+      async apply(input, actual) {
+        if (anchorCommandId && input.commandId !== anchorCommandId && input.activeOnly) {
+          blocked.release();
+          await allowSibling.waiting;
+        }
+        const result = await actual(input);
+        if (result.started) anchorCommandId = result.command.id;
+        return result;
+      },
+    });
+    const projected = async () =>
+      (await f.store.listMessages('root')).filter(({ agentResult }) => agentResult);
+    try {
+      await f.submit();
+      await f.runtime.waitForCommand('work', { timeoutMs: 5000 });
+      await until(async () => (f.childRequests.length === 2 ? true : null));
+      for (const child of f.childGates) child.release();
+      await blocked.waiting;
+      const anchor = f.reports().find(({ id }) => id === anchorCommandId)!;
+      const sourceId = anchor.receipt.sourceId!;
+      const runId = anchor.receipt.runId!;
+      expect((await f.store.getRun(runId))?.isActive).toBe(true);
+      expect(
+        f
+          .reports()
+          .map(({ status }) => status)
+          .sort(),
+      ).toEqual(['accepted', 'applied']);
+      expect(await projected()).toHaveLength(0);
+      expect(f.requests).toHaveLength(2);
+      const afterCursor = (await f.store.getMetadata()).lastChangeCursor;
+      if (stop)
+        await f.runtime.cancelRun({
+          ...f.base,
+          sessionId: 'root',
+          commandId: 'stop-grouped-report',
+          runId,
+        });
+      allowSibling.release();
+      if (stop) {
+        await until(async () => ((await f.store.getRun(runId))?.isActive === false ? true : null));
+        expect(f.requests).toHaveLength(2);
+      } else {
+        await until(async () => (f.requests.length === 3 ? true : null));
+        expect((await f.store.getRun(runId))?.isActive).toBe(true);
+        for (const { receipt } of f.reports())
+          expect(
+            f.requests[2]!.messages.some(({ sourceIds }) => sourceIds?.includes(receipt.sourceId!)),
+          ).toBe(true);
+      }
+      const displayed = await projected();
+      expect(displayed).toHaveLength(1);
+      expect(displayed[0]?.id).toBe(sourceId);
+      if (stop) expect(displayed[0]!.agentResult?.completionBatch).toBeUndefined();
+      else
+        expect(displayed[0]!.agentResult?.completionBatch?.map(({ name }) => name)).toEqual([
+          'Child C1',
+          'Child C2',
+        ]);
+      const upperCursor = (await f.store.getMetadata()).lastChangeCursor;
+      const changes = await f.store.listMessageChanges({
+        ...f.base,
+        sessionId: 'root',
+        afterCursor,
+        upperCursor,
+      });
+      expect(changes.messages.filter(({ agentResult }) => agentResult)).toEqual(displayed);
+      expect(changes.removedIds).not.toContain(sourceId);
+      f.reportGate.release();
+      if (!stop) {
+        await f.runtime.waitForCommand(anchor.id, { timeoutMs: 5000 });
+        const sibling = f.reports().find(({ id }) => id !== anchor.id)!;
+        expect(sibling.receipt.mode).toBe('active');
+        const consumeId = `consume-${sibling.id}`;
+        const original = f.db
+          .query<{ request_json: string }, [string]>('SELECT request_json FROM command WHERE id=?')
+          .get(consumeId)!.request_json;
+        const writer = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+        writer.exec('PRAGMA busy_timeout=1000');
+        const replace = (request: string) =>
+          writer.query('UPDATE command SET request_json=? WHERE id=?').run(request, consumeId);
+        try {
+          for (const [field, wrong] of [
+            ['executionId', 'another-carrier'],
+            ['resultRevision', '999'],
+            ['contextSelectionId', 'another-selection'],
+            ['targetRunId', 'another-run'],
+          ]) {
+            replace(JSON.stringify({ ...JSON.parse(original), [field!]: wrong }));
+            const [remaining, ...otherReceipts] = await projected();
+            expect(remaining?.id).toBe(sourceId);
+            expect(remaining?.agentResult?.completionBatch).toBeUndefined();
+            expect(otherReceipts).toEqual([]);
+          }
+        } finally {
+          replace(original);
+          writer.close();
+        }
+        expect(await projected()).toEqual(displayed);
+      }
+      const cold = await openSqliteStore({ ...f.profile, mode: 'readonly' });
+      try {
+        expect((await cold.listMessages('root')).filter(({ agentResult }) => agentResult)).toEqual(
+          displayed,
+        );
+      } finally {
+        await cold.close();
+      }
+    } finally {
+      allowSibling.release();
+      await f.close();
+    }
+  }, 10000);
+}
+
 test('public child results require accepted exact provenance, isolate malformed proofs and distinguish an artifact preview', async () => {
   const body = 'Complete large child output.\n'.repeat(3000);
-  const f = await fixture(1, { childContent: body });
+  const f = await fixture(1, { grouped: true, childContent: body });
   const writer = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
   // The real Runtime owner may briefly hold the WAL writer while the fixture
   // restores its exact index/trigger definitions after corruption probes.
@@ -471,11 +690,30 @@ test('public child results require accepted exact provenance, isolate malformed 
     );
     await f.runtime.waitForCommand(report.id, { timeoutMs: 5000 });
     const sourceId = report.receipt.sourceId!;
+    const proof = {
+      ...f.base,
+      originStoreId: f.base.expectedStoreId,
+      sessionId: 'root',
+      runId: report.receipt.runId!,
+    };
+    const parentRunId = JSON.parse(report.request_json).parentRunId as string;
+    const originalReport = () => f.store.readOriginalAgentReport(proof);
+    const continuationParent = async () =>
+      (await f.store.getSessionState('root')).runs.find(({ id }) => id === proof.runId)
+        ?.agentContinuationOf;
     const resultMessage = () =>
       f.store
         .listMessages('root')
         .then((messages) => messages.find((message) => message.id === sourceId));
+    const expectReportUnavailable = async () => {
+      expect(await resultMessage()).toBeUndefined();
+      expect(await originalReport()).toBeNull();
+      expect(await continuationParent()).toBeUndefined();
+    };
     const message = (await resultMessage())!;
+    expect(await originalReport()).toEqual({ parentRunId, sourceId });
+    expect(await continuationParent()).toBe(parentRunId);
+    expect(await f.store.readOriginalAgentReport({ ...proof, subjectId: 'foreign' })).toBeNull();
     expect(message.agentResult?.contentComplete).toBe(false);
     expect(message.content).not.toBe(body);
     expect(message.content).toContain('complete output available');
@@ -526,6 +764,7 @@ test('public child results require accepted exact provenance, isolate malformed 
         update(`UPDATE ${table} SET ${column}=? WHERE id=?`, '{broken', id!);
         try {
           expect(await f.store.listMessages('root')).toEqual(physicalMessages);
+          expect(await originalReport()).toBeNull();
           // Consume proof is a new View dependency introduced by this projection.
           if (table === 'command' && id === consume.id)
             expect((await f.store.getView('root')).messages).toEqual(physicalMessages);
@@ -561,6 +800,21 @@ test('public child results require accepted exact provenance, isolate malformed 
       );
     }
     expect(await resultMessage()).toEqual(message);
+    update("UPDATE command SET status='rejected' WHERE id=?", consume.id);
+    await expectReportUnavailable();
+    update("UPDATE command SET status='applied' WHERE id=?", consume.id);
+    update(
+      "UPDATE command SET request_json=json_set(request_json,'$.targetRunId','another-run') WHERE id=?",
+      consume.id,
+    );
+    await expectReportUnavailable();
+    update('UPDATE command SET request_json=? WHERE id=?', consume.request_json, consume.id);
+    update(
+      "UPDATE command SET receipt_json=json_set(receipt_json,'$.resultRevision','999') WHERE id=?",
+      report.id,
+    );
+    await expectReportUnavailable();
+    update('UPDATE command SET receipt_json=? WHERE id=?', report.receipt_json, report.id);
     // Observation uses raw history, independently of the Model's selected context branch.
     const selection = writer
       .query("SELECT context_selection_id FROM session WHERE id='root'")
@@ -569,6 +823,7 @@ test('public child results require accepted exact provenance, isolate malformed 
     };
     update("UPDATE session SET context_selection_id='other-observation-branch' WHERE id='root'");
     expect(await resultMessage()).toEqual(message);
+    expect(await originalReport()).toEqual({ parentRunId, sourceId });
     update(
       'UPDATE session SET context_selection_id=? WHERE id=?',
       selection.context_selection_id,
@@ -580,7 +835,7 @@ test('public child results require accepted exact provenance, isolate malformed 
         JSON.stringify({ ...JSON.parse(source.request_json), [flag]: true }),
         sourceId,
       );
-      expect(await resultMessage()).toBeUndefined();
+      await expectReportUnavailable();
       update(
         'UPDATE context_snapshot SET request_json=? WHERE id=?',
         source.request_json,
@@ -611,6 +866,8 @@ test('public child results require accepted exact provenance, isolate malformed 
     expect(await resultMessage()).toBeUndefined();
     update("UPDATE execution SET kind='job' WHERE id=?", executionId);
     expect(await resultMessage()).toEqual(message);
+    expect(await originalReport()).toEqual({ parentRunId, sourceId });
+    expect(await continuationParent()).toBe(parentRunId);
   } finally {
     writer.close();
     await f.close();

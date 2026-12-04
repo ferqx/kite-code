@@ -16,6 +16,7 @@ import {
   desktopToolMessage,
   desktopToolPresentation,
   NativeToolPresentation,
+  nativeToolPresentationKey,
 } from '../src/native-tool-messages';
 import {
   type NativeToolMessageScope,
@@ -407,6 +408,390 @@ test('the Main reader reports file creation only for a verified new file receipt
   expect((await f.list(['write'])).entries[0]).toMatchObject({ status: 'succeeded' });
 });
 
+test('a verified spawn receipt identifies its exact wait carrier before the directory arrives', async () => {
+  const f = fixture();
+  f.add('spawn', 'succeeded', 'spawn-run', 'task.spawn');
+  const message = f.messages.get('spawn')!;
+  const execution = f.executions.get('execution-spawn')!;
+  const run = {
+    id: 'spawn-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.spawn', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  execution.toolCallId = message.toolCallId;
+  const read = async () => (await f.list([message.id])).entries[0];
+  for (const state of ['queued', 'running']) {
+    const details = { accepted: true, state, agent_id: 'child', work_ref: 'aw_sam9iLTI' };
+    message.content = JSON.stringify(details);
+    execution.result = { outcome: 'succeeded', content: message.content, details };
+    expect((await read())?.agentSpawnDispatchId).toBe('job-2');
+    execution.result = {
+      outcome: 'succeeded',
+      content: message.content,
+      details: { ...details, work_ref: 'aw_sam9iLTM' },
+    };
+    expect((await read())?.agentSpawnDispatchId).toBeUndefined();
+  }
+});
+
+test('only the original builtin receipt verifies a creation stopped before startup', async () => {
+  const f = fixture();
+  f.add('stopped-spawn', 'cancelled', 'spawn-run', 'task.spawn');
+  const message = f.messages.get('stopped-spawn')!;
+  const execution = f.executions.get('execution-stopped-spawn')!;
+  const run = {
+    id: 'spawn-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.spawn', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  execution.toolCallId = message.toolCallId;
+  execution.toolInput = { taskName: '  \u202e回滚方案 ', prompt: '检查回滚案。' };
+  const receipt = {
+    accepted: true,
+    error: {
+      code: 'operation_cancelled',
+      message: 'The Agent assignment was accepted and stopped before the child started.',
+      next_action: 'none',
+    },
+  };
+  message.content = JSON.stringify(receipt);
+  const result = {
+    outcome: 'cancelled',
+    content: message.content,
+    details: { ...receipt, diagnostic: { code: 'agent_start_cancelled_after_admission' } },
+  };
+  execution.result = result;
+  const read = async () => (await f.list([message.id])).entries[0]!;
+  const fact = await read();
+  expect(fact.agentSpawnCancelledBeforeStart).toEqual({ name: '回滚方案' });
+  expect(fact.agentSpawnDispatchId).toBeUndefined();
+  expect(fact.agentDispatchAcceptanceUnknown).toBeUndefined();
+  expect(desktopToolMessage(fact, message.id, message.content)).toMatchObject({
+    title: '创建「回滚方案」· 启动前已停止',
+    status: 'cancelled',
+    text: '',
+  });
+  execution.toolInput = { prompt: '检查回滚案。' };
+  expect(desktopToolMessage(await read(), message.id, message.content).title).toBe(
+    '创建子 Agent · 启动前已停止',
+  );
+
+  execution.result = { ...result, details: receipt };
+  expect((await read()).agentSpawnCancelledBeforeStart).toBeUndefined();
+  message.content = JSON.stringify({ ...receipt, accepted: false });
+  execution.result = { ...result, content: message.content };
+  expect((await read()).agentSpawnCancelledBeforeStart).toBeUndefined();
+  message.content = result.content;
+  execution.result = result;
+  f.client.getRun = async () => ({ ...run, originStoreId: 'foreign' });
+  expect((await read()).agentSpawnCancelledBeforeStart).toBeUndefined();
+  f.client.getRun = async () => run;
+  execution.toolCallId = 'other-call';
+  expect((await read()).agentSpawnCancelledBeforeStart).toBeUndefined();
+});
+
+test('only the exact undispatched builtin creation receipt names a malformed assignment as unstarted', async () => {
+  const f = fixture();
+  f.add('spawn-rejected', 'failed', 'spawn-run', 'task.spawn');
+  const message = f.messages.get('spawn-rejected')!;
+  const originalCall = f.messages.get('call-spawn-rejected')!;
+  const execution = f.executions.get('execution-spawn-rejected')!;
+  const input = {
+    task_name: '  \u202e回滚方案 ',
+    parameters: { message: '可读任务指令不能从错误中泄露。' },
+  };
+  const run = {
+    id: 'spawn-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.spawn', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  message.content = 'invalid_tool_arguments';
+  execution.toolCallId = message.toolCallId;
+  execution.toolInput = input;
+  execution.authorization = { dispatched: false };
+  originalCall.toolCalls![0]!.arguments = JSON.stringify(input);
+  const read = async () => (await f.list([message.id])).entries[0];
+  for (const schemaError of [
+    "#/required: must have required property 'message'",
+    'The required message field belongs at the top level. Move it out of parameters and omit the parameters object.',
+  ]) {
+    execution.result = {
+      outcome: 'failed',
+      content: message.content,
+      details: { code: message.content, schemaError },
+    };
+    const fact = (await read())!;
+    expect(fact.agentSpawnInputRejected).toEqual({ reason: 'nested_message', name: '回滚方案' });
+    expect(fact.agentSpawnDispatchId).toBeUndefined();
+    expect(desktopToolMessage(fact, message.id, message.content)).toMatchObject({
+      title: '创建「回滚方案」· 未启动',
+      status: 'failed',
+      text: '',
+    });
+  }
+  originalCall.toolCalls![0]!.arguments = JSON.stringify({ ...input, task_name: '其他任务' });
+  expect((await read())?.agentSpawnInputRejected).toBeUndefined();
+  f.messages.delete(originalCall.id);
+  expect((await read())?.agentSpawnInputRejected?.name).toBe('回滚方案');
+  execution.toolInput = { parameters: { message: '指令' } };
+  const unnamed = (await read())!;
+  expect(unnamed.agentSpawnInputRejected).toEqual({ reason: 'nested_message' });
+  expect(desktopToolMessage(unnamed, message.id, message.content).title).toBe(
+    '创建子 Agent · 未启动',
+  );
+  execution.toolInput = { ...input, message: '已有顶层内容' };
+  expect((await read())?.agentSpawnInputRejected).toBeUndefined();
+  execution.toolInput = input;
+  execution.authorization = { dispatched: true };
+  const dispatched = (await read())!;
+  expect(dispatched.agentSpawnInputRejected).toBeUndefined();
+  expect(desktopToolMessage(dispatched, message.id, message.content)).toMatchObject({
+    title: '创建子 Agent',
+    status: 'failed',
+    text: message.content,
+  });
+  execution.authorization = { dispatched: false };
+  f.client.getRun = async () => ({ ...run, originStoreId: 'foreign' });
+  expect((await read())?.agentSpawnInputRejected).toBeUndefined();
+  f.client.getRun = async () => run;
+  execution.result = {
+    outcome: 'failed',
+    content: message.content,
+    details: { code: message.content, schemaError: '#/required: other field missing' },
+  };
+  expect((await read())?.agentSpawnInputRejected).toBeUndefined();
+});
+
+test('child control projects the original steering, new work or stop receipt and resolves only an owned child name', async () => {
+  const f = fixture();
+  let parent = 's';
+  let childReads = 0;
+  f.client.getSessionState = async (id) => {
+    childReads++;
+    return {
+      storeId: 'store',
+      session: {
+        id,
+        title: '退款状态链路',
+        parentSessionId: parent,
+        rootSessionId: 's',
+        workspaceId: 'w',
+        deletedAt: null,
+      },
+    } as Awaited<ReturnType<AgentClient['getSessionState']>>;
+  };
+  const instruction = '请补查 3.8 日志。\n原来的 3.7 结论分开写。';
+  for (const [id, definitionId, receipt, projected] of [
+    [
+      'steer',
+      'task.follow_up',
+      { mode: 'steer', state: 'running' },
+      { kind: 'follow_up', mode: 'steer', state: 'running' },
+    ],
+    [
+      'waiting',
+      'task.follow_up',
+      { mode: 'steer', state: 'waiting' },
+      { kind: 'follow_up', mode: 'steer', state: 'waiting' },
+    ],
+    [
+      'queued',
+      'task.follow_up',
+      { mode: 'steer', state: 'queued' },
+      { kind: 'follow_up', mode: 'steer', state: 'queued' },
+    ],
+    [
+      'continue',
+      'task.follow_up',
+      { mode: 'new_turn', state: 'running' },
+      { kind: 'follow_up', mode: 'new_turn', state: 'running' },
+    ],
+    [
+      'continue-historical',
+      'task.follow_up',
+      { mode: 'new_turn', state: 'queued' },
+      { kind: 'follow_up', mode: 'new_turn', state: 'queued' },
+    ],
+    [
+      'stop',
+      'task.interrupt',
+      { outcome: 'cancel_requested', state: 'running' },
+      { kind: 'interrupt', outcome: 'cancel_requested', state: 'running' },
+    ],
+    [
+      'stop-waiting',
+      'task.interrupt',
+      { outcome: 'cancel_requested', state: 'waiting' },
+      { kind: 'interrupt', outcome: 'cancel_requested', state: 'waiting' },
+    ],
+    [
+      'idle',
+      'task.interrupt',
+      { outcome: 'idle', state: 'idle' },
+      { kind: 'interrupt', outcome: 'idle', state: 'idle' },
+    ],
+  ] as const) {
+    const runId = `${id}-run`;
+    f.add(id, 'succeeded', runId, definitionId);
+    f.messages.delete(`call-${id}`);
+    const message = f.messages.get(id)!;
+    const execution = f.executions.get(message.sourceIds![0]!)!;
+    const run = {
+      id: runId,
+      sessionId: 's',
+      originStoreId: 'store',
+      configuration: { tools: [{ id: definitionId, version: '1', extensionId: 'builtin.task' }] },
+    } as unknown as Run;
+    f.client.getRun = async () => run;
+    const details = {
+      accepted: true,
+      agent_id: 'child',
+      target: 'a5',
+      work_ref: 'aw_sam9iLTI',
+      ...receipt,
+    };
+    message.content = JSON.stringify(details);
+    Object.assign(execution, {
+      rootSessionId: 's',
+      toolCallId: message.toolCallId,
+      toolInput:
+        definitionId === 'task.follow_up'
+          ? { agentId: 'a5', content: instruction }
+          : { agentId: 'a5' },
+      result: { outcome: 'succeeded', content: message.content, details },
+    });
+    const fact = (await f.list([id])).entries[0]!;
+    expect(fact.agentControl).toEqual({
+      ...projected,
+      childSessionId: 'child',
+      dispatchId: 'job-2',
+      target: 'a5',
+      name: '退款状态链路',
+    });
+    if (definitionId === 'task.follow_up')
+      expect(fact.agentMessageBody).toEqual({ text: instruction, truncated: false });
+    parent = 'other';
+    expect((await f.list([id])).entries[0]?.agentControl).not.toHaveProperty('name');
+    parent = 's';
+    const priorReads = childReads;
+    execution.toolInput = { agentId: 'a6', content: instruction };
+    expect((await f.list([id])).entries[0]?.agentControl).toBeUndefined();
+    expect(childReads).toBe(priorReads);
+  }
+});
+
+test('a saved Agent directory keeps its exact original Tool output', async () => {
+  const f = fixture();
+  f.add('list', 'succeeded', 'list-run', 'task.list');
+  const message = f.messages.get('list')!;
+  const execution = f.executions.get(message.sourceIds![0]!)!;
+  const run = {
+    id: 'list-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.list', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  const details = {
+    next_cursor: null,
+    items: [
+      {
+        target: 'a5',
+        task_name: '账单核对',
+        state: 'idle',
+        work_ref: 'aw_sam9iLTI',
+        last_result_work_ref: 'aw_sam9iLTI',
+        last_outcome: 'succeeded',
+      },
+      {
+        target: 'a7',
+        task_name: '账单核对',
+        state: 'running',
+        work_ref: 'aw_sam9iLTM',
+        last_result_work_ref: 'aw_sam9iLTI',
+        last_outcome: 'failed',
+      },
+    ],
+  };
+  message.content = '账单核对 [a5] — idle · succeeded\n账单核对 [a7] — running';
+  Object.assign(execution, {
+    toolCallId: message.toolCallId,
+    result: { outcome: 'succeeded', content: message.content, details },
+  });
+  const fact = (await f.list(['list'])).entries[0]!;
+  expect(fact.agentControl).toBeUndefined();
+  expect(desktopToolMessage(fact, message.id, message.content)).toMatchObject({
+    toolName: 'list_agents',
+    title: '列出子 Agent',
+    text: message.content,
+  });
+});
+
+test('unknown Agent dispatch acceptance comes only from the exact saved builtin receipt', async () => {
+  const f = fixture();
+  for (const [definitionId, title] of [
+    ['task.spawn', '创建子 Agent'],
+    ['task.follow_up', '继续子 Agent'],
+  ] as const) {
+    const runId = `${definitionId}-run`;
+    f.add(definitionId, 'failed', runId, definitionId);
+    const message = f.messages.get(definitionId)!;
+    const execution = f.executions.get(message.sourceIds![0]!)!;
+    const run = {
+      id: runId,
+      sessionId: 's',
+      originStoreId: 'store',
+      configuration: { tools: [{ id: definitionId, version: '1', extensionId: 'builtin.task' }] },
+    } as unknown as Run;
+    f.client.getRun = async () => run;
+    execution.toolCallId = message.toolCallId;
+    const error = {
+      code: 'receipt_unverifiable',
+      message: 'The original acceptance could not be verified.',
+      next_action: 'inspect_original',
+    };
+    const setReceipt = (accepted: null | false, savedAccepted = accepted) => {
+      message.content = JSON.stringify({ accepted, error });
+      execution.result = {
+        outcome: 'failed',
+        content: message.content,
+        details: { accepted: savedAccepted, error, diagnostic: { code: 'internal_fault' } },
+      };
+    };
+    const read = async () => (await f.list([message.id])).entries[0]!;
+    setReceipt(null);
+    const fact = await read();
+    expect(fact).toMatchObject({ status: 'failed', agentDispatchAcceptanceUnknown: true });
+    expect(fact.agentSpawnDispatchId).toBeUndefined();
+    expect(desktopToolMessage(fact, message.id, message.content)).toMatchObject({
+      status: 'unknown',
+      title: `${title} · 受理结果未知`,
+    });
+
+    setReceipt(false);
+    expect((await read()).agentDispatchAcceptanceUnknown).toBeUndefined();
+    setReceipt(false, null);
+    expect((await read()).agentDispatchAcceptanceUnknown).toBeUndefined();
+    setReceipt(null);
+    execution.toolCallId = 'another-call';
+    expect((await read()).agentDispatchAcceptanceUnknown).toBeUndefined();
+    execution.toolCallId = message.toolCallId;
+    f.client.getRun = async () => ({ ...run, originStoreId: 'another-store' });
+    const unverified = await read();
+    expect(unverified.agentDispatchAcceptanceUnknown).toBeUndefined();
+    expect(desktopToolMessage(unverified, message.id, message.content)).toMatchObject({
+      status: 'failed',
+      title,
+    });
+  }
+});
+
 test('the verified Task wait exposes a readable status without its cursor', async () => {
   const f = fixture();
   const details = { events: [], next_cursor: 'opaque-cursor', reason: 'timeout' };
@@ -443,6 +828,144 @@ test('the verified Task wait exposes a readable status without its cursor', asyn
     text: '较早的子 Agent 事件已过期，已从保留位置继续',
     agentWait: true,
   });
+});
+
+test('a Task wait projects the exact managed request and ordered original completions', async () => {
+  const f = fixture();
+  f.add('wait', 'succeeded', 'wait-run', 'task.events');
+  const receipt = f.messages.get('wait')!;
+  const execution = f.executions.get('execution-wait')!;
+  const firstId = '01020304-0506-0708-090a-0b0c0d0e0f01';
+  const secondId = 'job-2';
+  const dispatchIds = [firstId, secondId];
+  execution.toolCallId = receipt.toolCallId;
+  execution.toolInput = { dispatchIds };
+  const run = {
+    id: 'wait-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.events', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  const events = [
+    { kind: 'completed', work_ref: 'aw_sam9iLTI', outcome: 'succeeded', seq: '9007199254740992' },
+    {
+      kind: 'completed',
+      work_ref: 'aw_uAQIDBAUGBwgJCgsMDQ4PAQ',
+      outcome: 'failed',
+      seq: '9007199254740993',
+    },
+  ];
+  const visible = { reason: 'events', events };
+  receipt.content = JSON.stringify(visible);
+  execution.result = {
+    outcome: 'succeeded',
+    content: receipt.content,
+    details: {
+      ...visible,
+      agentEventObservation: { scope: JSON.stringify(dispatchIds), nextSeq: events[1]!.seq },
+    },
+  };
+  const read = async () => (await f.list([receipt.id])).entries[0]!;
+  const expectedCompletions = [
+    { executionId: secondId, status: 'succeeded', seq: events[0]!.seq },
+    { executionId: firstId, status: 'failed', seq: events[1]!.seq },
+  ];
+  expect(await read()).toMatchObject({
+    agentWaitDispatchIds: dispatchIds,
+    agentWaitCompletions: expectedCompletions,
+  });
+  execution.toolInput = {};
+  expect(await read()).toMatchObject({ agentWaitCompletions: expectedCompletions });
+  expect((await read()).agentWaitDispatchIds).toBeUndefined();
+  execution.toolInput = { dispatchIds: ['other-dispatch'] };
+  expect((await read()).agentWaitCompletions).toBeUndefined();
+  execution.toolInput = { dispatchIds };
+  execution.toolCallId = 'different-call';
+  expect((await read()).agentWaitDispatchIds).toBeUndefined();
+  expect((await read()).agentWaitCompletions).toBeUndefined();
+  execution.toolCallId = receipt.toolCallId;
+  f.client.getRun = async () => ({ ...run, originStoreId: 'foreign' });
+  expect((await read()).agentWaitDispatchIds).toBeUndefined();
+  expect((await read()).agentWaitCompletions).toBeUndefined();
+  f.client.getRun = async () => run;
+  execution.result = {
+    outcome: 'succeeded',
+    content: receipt.content,
+    details: { ...visible, events: [...events].reverse() },
+  };
+  expect((await read()).agentWaitCompletions).toBeUndefined();
+  for (const status of ['failed', 'cancelled', 'outcome_unknown'] as const) {
+    execution.status = status;
+    receipt.content = '本次等待已结束';
+    execution.result = { outcome: status, content: receipt.content };
+    expect(await read()).toMatchObject({ status, agentWaitDispatchIds: dispatchIds });
+    expect((await read()).agentWaitCompletions).toBeUndefined();
+  }
+});
+
+test('a saved no-argument Task wait retains only the verified effective dispatch scope', async () => {
+  const f = fixture();
+  f.add('default-wait', 'succeeded', 'wait-run', 'task.events');
+  const message = f.messages.get('default-wait')!;
+  const execution = f.executions.get('execution-default-wait')!;
+  execution.toolInput = {};
+  execution.toolCallId = message.toolCallId;
+  const run = {
+    id: 'wait-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.events', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  const first = { work_ref: 'aw_sam9iLTE', status: 'succeeded' };
+  const second = { work_ref: 'aw_sam9iLTI', status: 'running' };
+  const visible = {
+    reason: 'input',
+    dispatches: [first, second],
+    events: [{ work_ref: first.work_ref, kind: 'completed', outcome: 'succeeded', seq: '173' }],
+  };
+  const read = async () => (await f.list([message.id])).entries[0]!;
+  function save(receipt: typeof visible, details = receipt) {
+    message.content = JSON.stringify(receipt);
+    execution.result = {
+      outcome: 'succeeded',
+      content: message.content,
+      details: {
+        ...details,
+        agentEventObservation: { scope: '["job-1","job-2"]', nextSeq: '173' },
+      },
+    };
+  }
+  save(visible);
+  expect(await read()).toMatchObject({
+    agentWait: { reason: 'input', events: 1 },
+    agentWaitDispatchIds: ['job-1', 'job-2'],
+    agentWaitCompletions: [{ executionId: 'job-1', status: 'succeeded', seq: '173' }],
+  });
+  execution.toolInput = { waitMs: 0 };
+  expect((await read()).agentWaitDispatchIds).toBeUndefined();
+  execution.toolInput = { dispatchIds: ['job-2'] };
+  expect((await read()).agentWaitDispatchIds).toEqual(['job-2']);
+  execution.toolInput = {};
+  save(visible, { ...visible, dispatches: [second] });
+  expect((await read()).agentWaitDispatchIds).toBeUndefined();
+  for (const dispatches of [
+    [first, first],
+    [first, { ...second, work_ref: `${second.work_ref}=` }],
+    [first, { ...second, status: 'unrecognized' }],
+  ]) {
+    save({ ...visible, dispatches });
+    const original = await read();
+    expect(original.agentWaitDispatchIds).toBeUndefined();
+    expect(original.agentWaitCompletions).toBeUndefined();
+  }
+  save(visible);
+  f.client.getRun = async () => ({ ...run, sessionId: 'another-session' });
+  expect((await read()).agentWaitDispatchIds).toBeUndefined();
+  f.client.getRun = async () => run;
+  save({ reason: 'completed', dispatches: [], events: [] });
+  expect((await read()).agentWaitDispatchIds).toEqual([]);
 });
 
 test('only the verified builtin Task wait envelope supplies a compact failure', async () => {
@@ -526,7 +1049,8 @@ test('only an exact builtin Task message acknowledgment produces the submitted r
     expect(desktopToolMessage(fact, fact.messageId, content)).toMatchObject({
       status: 'completed',
       toolName: 'send_agent_message',
-      text: '消息已提交',
+      text: '',
+      title: '发送 Agent 消息 · 已入队',
     });
   }
   const execution = f.executions.get('execution-mail-one')!;
@@ -616,6 +1140,83 @@ test('only an exact builtin Task message acknowledgment produces the submitted r
   expect(runReads).toBe(4);
 });
 
+test('Task message rows identify the exact recipient and provide the complete original body only on demand', async () => {
+  const f = fixture();
+  const run = {
+    id: 'send-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    configuration: { tools: [{ id: 'task.message', version: '1', extensionId: 'builtin.task' }] },
+  } as unknown as Run;
+  f.client.getRun = async () => run;
+  const sent = '核对重开\n' + '保留界面 🙂'.repeat(2048);
+  const receipt = '{"accepted":true,"delivery":"queued"}';
+  f.add('to-child', 'succeeded', run.id, 'task.message');
+  f.messages.delete('call-to-child'); // Cold history may lack the Model output material.
+  const execution = f.executions.get('execution-to-child')!;
+  const message = f.messages.get('to-child')!;
+  message.content = receipt;
+  Object.assign(execution, {
+    toolCallId: message.toolCallId,
+    toolInput: { agentId: 'a73', content: sent },
+    result: {
+      outcome: 'succeeded',
+      content: receipt,
+      details: {
+        accepted: true,
+        delivery: 'queued',
+        agentMessageRecipient: { name: '会话界面', seq: '73', duplicateName: true },
+      },
+    },
+  });
+  const [fact] = (await f.list([message.id])).entries;
+  expect(fact).toMatchObject({
+    agentMessageAccepted: true,
+    agentMessageRecipient: '「会话界面 #73」Agent',
+    agentMessageBody: { truncated: true },
+  });
+  expect(fact?.agentMessageBody?.text).toStartWith('核对重开\n');
+  expect(fact?.agentMessageFullBody).toBeUndefined();
+  expect(desktopToolMessage(fact!, message.id, receipt)).toMatchObject({
+    title: '发给「会话界面 #73」Agent · 已发送',
+    text: '',
+  });
+  expect(
+    desktopToolMessage(
+      { ...fact!, target: 'parent', agentMessageRecipient: undefined },
+      message.id,
+      receipt,
+    ),
+  ).toMatchObject({ title: '发给主 Agent · 已入队', text: '' });
+  const request = {
+    method: 'toolMessages.list',
+    generation: f.scope.generation,
+    viewSelection: f.scope.viewSelection,
+    historyEpoch: f.scope.historyEpoch,
+    readId: crypto.randomUUID(),
+    messageIds: [message.id],
+    includeAgentMessageBody: true,
+  } as const;
+  const [expanded] = (await f.manager.list({ ...request, messageIds: [message.id] })).entries;
+  expect(Buffer.from(expanded!.agentMessageFullBody!, 'base64').toString('utf8')).toBe(sent);
+  expect(() => decodeNativeRequest(request)).not.toThrow();
+  await expect(f.manager.list({ ...request, messageIds: [message.id, 'other'] })).rejects.toThrow(
+    'invalid_native_request',
+  );
+  execution.toolInput = { agentId: 'a74', content: sent };
+  const [different] = (await f.list([message.id])).entries;
+  expect(different?.agentMessageRecipient).toBeUndefined();
+  expect(different?.agentMessageAccepted).toBeUndefined();
+  expect(desktopToolMessage(different!, message.id, receipt).title).toBe('发给 a74');
+  expect(
+    desktopToolMessage(
+      { ...different!, status: 'outcome_unknown', target: 'parent' },
+      message.id,
+      '',
+    ).title,
+  ).toBe('发给主 Agent · 投递结果未知');
+});
+
 test('a Task message keeps its original row while its exact receipt is being read', () => {
   const presentation = new NativeToolPresentation();
   for (const status of ['succeeded', 'failed', 'outcome_unknown'] as const) {
@@ -648,6 +1249,195 @@ test('a Task message keeps its original row while its exact receipt is being rea
       },
     ]);
   }
+});
+
+test.each([
+  'explicit',
+  'default',
+] as const)('a managed wait keeps its %s group targets while the saved receipt takes over', (scope) => {
+  const presentation = new NativeToolPresentation();
+  const dispatchIds = ['child-a', 'child-b'];
+  const execution: Execution = {
+    id: 'wait',
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'run',
+    kind: 'tool' as const,
+    definitionId: 'task.events',
+    definitionVersion: '1',
+    status: 'running' as const,
+    toolInput: scope === 'explicit' ? { dispatchIds } : {},
+    result: scope === 'default' ? { agentWaitDispatchIds: dispatchIds } : null,
+    resultRevision: '0',
+    cancelRequestedAt: null,
+    authorization: { dispatched: true },
+  };
+  const key = nativeToolPresentationKey('store', 's', 'run', execution.id);
+  const live = {
+    ...desktopToolMessage(execution, `native-execution:${execution.id}`, ''),
+    presentationKey: key,
+  };
+  const receipt = {
+    ...live,
+    id: 'saved-wait',
+    settled: true,
+    status: 'completed' as const,
+  };
+  presentation.project('s', [], [], [{ message: live, execution }]);
+  const [pending] = presentation.project('s', [receipt], [], [], undefined, new Set([receipt.id]));
+  expect(pending).toMatchObject({ id: live.id, presentationKey: key, executionUnconfirmed: true });
+  expect(presentation.retainedAgentWaitDispatchIds(pending!)).toEqual(dispatchIds);
+  const [saved] = presentation.project(
+    's',
+    [receipt],
+    [
+      {
+        messageId: receipt.id,
+        executionId: execution.id,
+        definitionId: execution.definitionId,
+        definitionVersion: execution.definitionVersion,
+        resultRevision: '1',
+        status: 'succeeded',
+        agentWaitDispatchIds: dispatchIds,
+      },
+    ],
+    [],
+  );
+  expect(saved).toMatchObject({ id: receipt.id, presentationKey: key });
+  expect(presentation.retainedAgentWaitDispatchIds(saved!)).toBeUndefined();
+  presentation.project('another-session', [], [], []);
+  expect(presentation.retainedAgentWaitDispatchIds(pending!)).toBeUndefined();
+});
+
+test('the default wait publishes after its exact scope, and a saved refusal owns the original row', () => {
+  const presentation = new NativeToolPresentation();
+  const execution: Execution = {
+    id: 'wait',
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'run',
+    kind: 'tool',
+    definitionId: 'task.events',
+    definitionVersion: '1',
+    status: 'planned',
+    toolInput: {},
+    result: null,
+    resultRevision: '0',
+    cancelRequestedAt: null,
+    authorization: { dispatched: false },
+  };
+  const key = nativeToolPresentationKey('store', 's', 'run', execution.id);
+  const queued = {
+    ...desktopToolMessage(execution, `native-execution:${execution.id}`, ''),
+    presentationKey: key,
+  };
+  expect(presentation.project('s', [], [], [{ message: queued, execution }])).toEqual([]);
+
+  const dispatched: Execution = {
+    ...execution,
+    status: 'dispatching',
+    authorization: { dispatched: true },
+  };
+  const live = { ...desktopToolMessage(dispatched, queued.id, ''), presentationKey: key };
+  expect(presentation.project('s', [], [], [{ message: live, execution: dispatched }])).toEqual([]);
+  const approval = {
+    ...queued,
+    approval: {
+      state: 'awaiting_user' as const,
+      source: 'user' as const,
+      interactionId: 'approval',
+    },
+  };
+  expect(presentation.project('s', [], [], [{ message: approval, execution }])).toEqual([approval]);
+
+  const emptyScope: Execution = { ...dispatched, result: { agentWaitDispatchIds: [] } };
+  expect(presentation.project('s', [], [], [{ message: live, execution: emptyScope }])).toEqual([
+    live,
+  ]);
+  const ids = ['child-a', 'child-b'];
+  const confirmed: Execution = { ...dispatched, result: { agentWaitDispatchIds: ids } };
+  expect(presentation.project('s', [], [], [{ message: live, execution: confirmed }])).toEqual([
+    live,
+  ]);
+  const settled: Execution = { ...confirmed, status: 'failed', toolInput: undefined, result: null };
+  const settledLive = { ...desktopToolMessage(settled, queued.id, ''), presentationKey: key };
+  const [transfer] = presentation.project(
+    's',
+    [],
+    [],
+    [{ message: settledLive, execution: settled }],
+  );
+  expect(transfer).toMatchObject({
+    executionUnconfirmed: true,
+    settled: true,
+    presentationKey: key,
+  });
+  expect(presentation.retainedAgentWaitDispatchIds(transfer!)).toEqual(ids);
+
+  const fact = {
+    ...settled,
+    messageId: 'saved-refusal',
+    executionId: settled.id,
+    agentWait: { reason: 'failed' as const, code: 'permission_denied' as const },
+  };
+  const receipt = { ...desktopToolMessage(fact, fact.messageId, ''), presentationKey: key };
+  const fresh = new NativeToolPresentation();
+  expect(fresh.project('s', [receipt], [], [], undefined, new Set([receipt.id]))).toEqual([]);
+  expect(fresh.project('s', [receipt], [fact], [])).toEqual([receipt]);
+  expect(presentation.project('s', [receipt], [fact], [])).toEqual([receipt]);
+});
+
+test('a stopped default wait keeps its confirmed targets until the window leaves its verified reading', () => {
+  const presentation = new NativeToolPresentation();
+  const dispatchIds = ['child-a', 'child-b'];
+  const execution: Execution = {
+    id: 'wait',
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'run',
+    kind: 'tool',
+    definitionId: 'task.events',
+    definitionVersion: '1',
+    status: 'running',
+    toolInput: {},
+    result: { agentWaitDispatchIds: dispatchIds },
+    resultRevision: '0',
+    cancelRequestedAt: null,
+    authorization: { dispatched: true },
+  };
+  const key = nativeToolPresentationKey('store', 's', 'run', execution.id);
+  const live = {
+    ...desktopToolMessage(execution, `native-execution:${execution.id}`, ''),
+    presentationKey: key,
+  };
+  presentation.project('s', [], [], [{ message: live, execution }]);
+  const [stopping] = presentation.project(
+    's',
+    [],
+    [],
+    [
+      {
+        message: { ...live, toolStopping: true },
+        execution: { ...execution, result: null, cancelRequestedAt: 2 },
+      },
+    ],
+  );
+  expect(presentation.retainedAgentWaitDispatchIds(stopping!)).toEqual(dispatchIds);
+  const fact = {
+    messageId: 'stopped-wait',
+    executionId: execution.id,
+    definitionId: execution.definitionId,
+    definitionVersion: execution.definitionVersion,
+    status: 'cancelled' as const,
+    resultRevision: '1',
+  };
+  const receipt = { ...desktopToolMessage(fact, fact.messageId, ''), presentationKey: key };
+  const [stopped] = presentation.project('s', [receipt], [fact], []);
+  expect(stopped).toMatchObject({ status: 'cancelled', presentationKey: key });
+  expect(presentation.retainedAgentWaitDispatchIds(stopped!)).toEqual(dispatchIds);
+  const cold = new NativeToolPresentation();
+  const [reopened] = cold.project('s', [receipt], [fact], []);
+  expect(cold.retainedAgentWaitDispatchIds(reopened!)).toBeUndefined();
 });
 
 test('saved browser purposes survive large code and sealed Model calls through the Main reader', async () => {
@@ -1875,7 +2665,7 @@ test('observed Run history beyond the bounded View preserves restored terminal o
   });
   f.client.getRun = async (id) => {
     reads.push(id);
-    return run(id);
+    return { ...run(id), agentContinuationOf: 'dispatch-r', conversationTurnId: 'later-user-r' };
   };
   for (let index = 0; index < 241; index++)
     f.messages.set(`m-${index}`, {
@@ -1907,6 +2697,8 @@ test('observed Run history beyond the bounded View preserves restored terminal o
       createdAt: 1000,
       finishedAt: 3000,
       reason: null,
+      agentContinuationOf: 'dispatch-r',
+      conversationTurnId: 'later-user-r',
     },
   ]);
   expect('configuration' in page.runs[0]!).toBe(false);

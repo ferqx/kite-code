@@ -1,12 +1,22 @@
 import {
+  Button,
   ChildAgentCreationLine,
+  ChildAgentOperationGroup,
   type Conversation,
   type Message as DesktopMessage,
+  ScrollArea,
   ToolActivity,
 } from '@kite-ai/ui/desktop';
-import { type ComponentProps, Fragment, type ReactNode } from 'react';
+import { type ComponentProps, Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { NativeFileChange } from './file-changes-bridge';
-import type { liveToolMessages } from './native-tool-messages';
+import { nativeAgentGroupSteps, type projectNativeAgentGroups } from './native-agent-groups';
+import {
+  agentInterruptTitle,
+  agentMessageDeliveryLabel,
+  type liveToolMessages,
+  verifiedNativeAgentControl,
+  verifiedNativeAgentUnstartedSpawn,
+} from './native-tool-messages';
 import type { NativeToolMessageFact } from './tool-messages-bridge';
 
 export type NativeToolRenderer = NonNullable<
@@ -18,17 +28,23 @@ type Options = {
   retainsLiveRow?: (message: DesktopMessage) => boolean;
   targets?: readonly NativeFileChange[];
   liveTools: ReturnType<typeof liveToolMessages>;
+  agentGroups?: ReturnType<typeof projectNativeAgentGroups>['creationGroups'];
+  agentOperations?: ReturnType<typeof projectNativeAgentGroups>['operationGroups'];
+  activeTurn?: string;
   executionUnconfirmed: boolean;
   observationUnavailable: boolean;
   diagnostics: boolean;
   metadataPending?: ReadonlySet<string>;
   renderSearch?: (model: DesktopMessage, executionId: string, live: boolean) => ReactNode;
+  readAgentMessageBody?: (fact: NativeToolMessageFact, signal: AbortSignal) => Promise<string>;
   renderOriginal: (message: DesktopMessage, open: boolean) => ReactNode;
   hasDeferredText?: (message: DesktopMessage) => boolean;
   agentProps?: (
     message: DesktopMessage,
     fact: NativeToolMessageFact | undefined,
-  ) => Pick<ComponentProps<typeof ToolActivity>, 'childAgent' | 'childDetail'>;
+  ) => Pick<ComponentProps<typeof ToolActivity>, 'childAgent' | 'childDetail'> & {
+    childDispatchId?: string;
+  };
   renderImages?: (message: DesktopMessage, fact: NativeToolMessageFact | undefined) => ReactNode;
   renderFileChange?: (
     entry: NativeFileChange,
@@ -39,6 +55,87 @@ type Options = {
   fileOpenBlockedForTarget?: (entry: NativeFileChange) => boolean;
 };
 
+const unknownAgentDispatch = '系统暂时无法确认这次请求是否已受理。';
+export function AgentMessageDetails({
+  fact,
+  receipt,
+  readBody,
+}: {
+  fact: NativeToolMessageFact;
+  receipt?: string;
+  readBody?: (fact: NativeToolMessageFact, signal: AbortSignal) => Promise<string>;
+}) {
+  const request = useRef<AbortController | undefined>(undefined);
+  const [full, setFull] = useState<string>();
+  const [reading, setReading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => () => request.current?.abort(), []);
+  const control = verifiedNativeAgentControl(fact);
+  const followUp = fact.definitionId === 'task.follow_up';
+  const followUpBody = fact.agentAssignment;
+  const preview =
+    fact.agentMessageBody ??
+    (followUp && followUpBody !== undefined ? { text: followUpBody, truncated: false } : undefined);
+  const bodyLabel = !followUp
+    ? '原消息'
+    : control?.kind === 'follow_up'
+      ? control.mode === 'steer'
+        ? '原引导指令'
+        : '原续作指令'
+      : '原任务指令';
+  return (
+    <div aria-busy={reading || undefined}>
+      {!followUp && !fact.agentMessageRecipient && !fact.target && (
+        <p className="tool-detail-status">收件人未确认。</p>
+      )}
+      {fact.agentDispatchAcceptanceUnknown && (
+        <p className="tool-detail-status">{unknownAgentDispatch}</p>
+      )}
+      {(full ?? preview?.text) !== undefined && (
+        <ScrollArea
+          className="tool-detail-scroll"
+          viewportClassName="tool-detail-viewport"
+          viewportProps={{ role: 'region', 'aria-label': bodyLabel, tabIndex: 0 }}
+        >
+          <pre className="tool-detail">{full ?? preview?.text}</pre>
+        </ScrollArea>
+      )}
+      {full === undefined && preview?.truncated && readBody && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={reading}
+          onClick={async () => {
+            if (request.current) return;
+            const controller = new AbortController();
+            request.current = controller;
+            setReading(true);
+            setFailed(false);
+            try {
+              const content = await readBody(fact, controller.signal);
+              if (!controller.signal.aborted) setFull(content);
+            } catch {
+              if (!controller.signal.aborted) setFailed(true);
+            } finally {
+              if (!controller.signal.aborted) setReading(false);
+              request.current = undefined;
+            }
+          }}
+        >
+          {followUp ? '查看完整指令' : '查看完整消息'}
+        </Button>
+      )}
+      {(failed || !preview || (preview.truncated && !readBody)) && full === undefined && (
+        <p className="tool-detail-status" role="status">
+          {followUp ? '指令正文暂不可完整读取。' : '消息正文暂不可完整读取。'}
+        </p>
+      )}
+      {receipt && <p className="tool-detail">{receipt}</p>}
+    </div>
+  );
+}
+
 export function renderNativeToolGroup(
   group: Parameters<NativeToolRenderer>[0],
   controls: Parameters<NativeToolRenderer>[1],
@@ -46,39 +143,148 @@ export function renderNativeToolGroup(
   ordinarySegment = false,
 ): ReactNode {
   const aggregate = !!controls.aggregate;
-  const displayTools = group.flatMap((model) => {
-    const fact =
-      options.tools.find((entry) => entry.messageId === model.id) ?? options.retainedFact(model);
-    return fact ? [fact] : [];
-  });
+  const factsByMessage = new Map<string, NativeToolMessageFact | undefined>();
+  const factFor = (model: DesktopMessage) => {
+    if (!factsByMessage.has(model.id)) {
+      const fact =
+        options.tools.find((entry) => entry.messageId === model.id) ?? options.retainedFact(model);
+      factsByMessage.set(model.id, fact?.messageId === model.id ? fact : undefined);
+    }
+    return factsByMessage.get(model.id);
+  };
   const displayTargets = options.targets ?? [];
-  const factFor = (model: DesktopMessage) =>
-    displayTools.find((fact) => fact.messageId === model.id);
-  const agentProps = (model: DesktopMessage) => options.agentProps?.(model, factFor(model));
+  const controlIdentity = (model: DesktopMessage) => {
+    const fact = factFor(model);
+    if (!fact || !verifiedNativeAgentControl(fact)) return;
+    return options.agentProps?.(model, fact)?.childAgent?.identity;
+  };
+  const statusInTitle = (model: DesktopMessage) => {
+    const fact = factFor(model);
+    return (
+      !!fact &&
+      (!!fact.agentDispatchAcceptanceUnknown ||
+        !!agentMessageDeliveryLabel(fact) ||
+        !!verifiedNativeAgentControl(fact) ||
+        !!verifiedNativeAgentUnstartedSpawn(fact))
+    );
+  };
+  const agentProps = (model: DesktopMessage) => {
+    const fact = factFor(model);
+    if (fact && verifiedNativeAgentUnstartedSpawn(fact)) return undefined;
+    const props = options.agentProps?.(model, fact);
+    return model.toolName === 'spawn_agent'
+      ? { childAgent: props?.childAgent, childDetail: props?.childDetail }
+      : undefined;
+  };
   const keyOf = (model: DesktopMessage) => model.presentationKey ?? model.id;
   const renderOriginal = (model: DesktopMessage, open: boolean) =>
     model.toolName === 'planning.read' ? null : options.renderOriginal(model, open);
+  const renderDeferredOriginal = (model: DesktopMessage, open: boolean) => {
+    const fact = factFor(model);
+    return options.hasDeferredText?.(model) &&
+      (!fact ||
+        (verifiedNativeAgentControl(fact)?.kind !== 'interrupt' &&
+          !verifiedNativeAgentUnstartedSpawn(fact)))
+      ? renderOriginal(model, open)
+      : null;
+  };
+  const interruptOutcome = (
+    model: DesktopMessage,
+    fact: NativeToolMessageFact,
+    control: Extract<NonNullable<NativeToolMessageFact['agentControl']>, { kind: 'interrupt' }>,
+  ): { label: string; detail?: string } | undefined => {
+    if (control.outcome !== 'cancel_requested') return;
+    const child = options.agentProps?.(model, fact);
+    if (child?.childDispatchId !== control.dispatchId) return;
+    switch (child.childAgent?.workStatus) {
+      case 'cancelled':
+        return { label: '已停止' };
+      case 'succeeded':
+        return { label: '原任务已完成' };
+      case 'failed':
+        return { label: '原任务失败', detail: '原任务结束前未确认停止。' };
+      case 'outcome_unknown':
+        return { label: '结果未知', detail: '目前无法确认该子任务是否停止。' };
+      default:
+        return undefined;
+    }
+  };
+  const agentReceipt = (model: DesktopMessage) => {
+    const fact = factFor(model);
+    if (fact?.definitionVersion !== '1') return;
+    if (verifiedNativeAgentUnstartedSpawn(fact)?.reason === 'nested_message')
+      return () => (
+        <p className="tool-detail-status">
+          任务指令放在了额外的参数层里。创建请求需要在顶层提供任务指令。
+        </p>
+      );
+    const control = verifiedNativeAgentControl(fact);
+    if (control?.kind === 'interrupt') {
+      if (control.outcome === 'idle') return;
+      const settled = interruptOutcome(model, fact, control);
+      const detail = settled ? settled.detail : '尚未确认原任务是否停止。';
+      return detail ? () => <p className="tool-detail-status">{detail}</p> : undefined;
+    }
+    if (
+      (fact.definitionId === 'task.message' &&
+        (fact.agentMessageAccepted || fact.agentMessageBody)) ||
+      (fact.definitionId === 'task.follow_up' &&
+        (control?.kind === 'follow_up' ||
+          fact.agentMessageBody ||
+          fact.agentAssignment !== undefined ||
+          fact.agentDispatchAcceptanceUnknown))
+    )
+      return () => (
+        <AgentMessageDetails
+          key={JSON.stringify([fact.executionId, fact.resultRevision])}
+          fact={fact}
+          receipt={
+            control ||
+            fact.agentDispatchAcceptanceUnknown ||
+            (fact.agentMessageAccepted && fact.status === 'succeeded')
+              ? undefined
+              : model.text
+          }
+          readBody={options.readAgentMessageBody}
+        />
+      );
+    if (fact.agentDispatchAcceptanceUnknown)
+      return () => <p className="tool-detail-status">{unknownAgentDispatch}</p>;
+    return undefined;
+  };
   const childOperation = (model: DesktopMessage) =>
     model.toolName === 'spawn_agent' || model.toolName === 'follow_up_agent';
-  const savedCreation = (model: DesktopMessage) => {
-    if (model.toolName !== 'spawn_agent' || model.status !== 'completed' || !model.turnId) return;
+  const savedChildWork = (model: DesktopMessage) => {
+    if (!childOperation(model) || model.status !== 'completed') return;
     const fact = factFor(model);
-    if (
-      fact?.definitionId !== 'task.spawn' ||
-      fact.definitionVersion !== '1' ||
-      fact.status !== 'succeeded'
-    )
-      return;
+    if (fact?.definitionVersion !== '1' || fact.status !== 'succeeded') return;
+    const followUpTool = model.toolName === 'follow_up_agent';
+    if (fact.definitionId !== (followUpTool ? 'task.follow_up' : 'task.spawn')) return;
+    const control = verifiedNativeAgentControl(fact);
+    const followUp = control?.kind === 'follow_up' ? control : undefined;
+    if (followUp?.mode === 'steer') return;
     const props = options.agentProps?.(model, fact);
     const agent = props?.childAgent;
+    if (followUpTool && !followUp && !agent) return;
+    const started =
+      fact.agentSpawnState === 'running' ||
+      (followUp?.mode === 'new_turn' && followUp.state === 'running');
+    const liveStart = started && model.turnId !== undefined && model.turnId === options.activeTurn;
+    const name = agent?.name ?? followUp?.name ?? fact.agentSpawnName;
     return {
       key: keyOf(model),
+      dispatchId: props?.childDispatchId ?? followUp?.dispatchId ?? fact.agentSpawnDispatchId,
       identity: agent?.identity,
-      name: agent?.name ?? '子 Agent',
+      name: name ?? '子 Agent',
+      knownName: name !== undefined,
+      status: agent?.workStatus ?? (liveStart ? ('running' as const) : undefined),
+      fallbackLabel: started ? '已启动' : followUpTool ? '已提交' : undefined,
       onOpen: props?.childDetail?.onOpen,
     };
   };
   const agentTool = (model: DesktopMessage) => {
+    const child = savedChildWork(model);
+    if (child) return <ChildAgentCreationLine creations={[child]} />;
     const props = agentProps(model);
     const key = keyOf(model);
     return (
@@ -86,24 +292,128 @@ export function renderNativeToolGroup(
         {...props}
         inTrace={controls.inTrace}
         childAgent={
-          props?.childAgent ??
-          (model.status === 'completed'
-            ? {
-                name: '子 Agent',
-              }
-            : undefined)
+          model.toolName === 'spawn_agent'
+            ? (props?.childAgent ??
+              (model.status === 'completed' ? { name: '子 Agent' } : undefined))
+            : undefined
         }
+        childIconIdentity={controlIdentity(model)}
         aggregate={false}
         messages={[model]}
         expanded={controls.expandedItems[key]}
         onToggle={(open) => controls.onToggleItem(key, open)}
         activityId={key}
         restoredExpanded={controls.restoredExpanded}
-        renderChildren={() => null}
+        receiptDetails={agentReceipt}
+        statusInTitle={statusInTitle(model)}
+        renderChildren={(_id, open) => renderDeferredOriginal(model, open)}
       />
     );
   };
-  // A verified child operation is a direct navigation row. Keep it outside
+  const operationGroup = options.agentOperations?.get(keyOf(group[0]!));
+  if (!ordinarySegment && operationGroup) {
+    const { id, members, pending } = operationGroup;
+    const detailKey = (row: DesktopMessage) =>
+      childOperation(row) ? keyOf(row) : `activity:${keyOf(row)}`;
+    return (
+      <ChildAgentOperationGroup
+        label={`子 Agent 操作 · ${members.length} 项`}
+        identities={members.flatMap((row) => {
+          const identity = controlIdentity(row) ?? savedChildWork(row)?.identity;
+          return identity ? [identity] : [];
+        })}
+        pending={pending}
+        expanded={
+          controls.expandedItems[id] ??
+          members.some((row) => controls.expandedItems[detailKey(row)])
+        }
+        onToggle={(open) => controls.onToggleItem(id, open)}
+        restoredExpanded={controls.restoredExpanded.has(id)}
+        renderDetails={() =>
+          members.map((row) => {
+            const key = detailKey(row);
+            return (
+              <Fragment key={key}>
+                {renderNativeToolGroup(
+                  [row],
+                  {
+                    ...controls,
+                    aggregate: false,
+                    inTrace: true,
+                    directTraceDetails: false,
+                    traceSummaryTitle: undefined,
+                    parentDisclosureOpen: true,
+                    activityId: key,
+                    expanded: controls.expandedItems[key],
+                    onToggle: (open) => controls.onToggleItem(key, open),
+                  },
+                  options,
+                )}
+              </Fragment>
+            );
+          })
+        }
+      />
+    );
+  }
+  const creationGroup = options.agentGroups?.get(keyOf(group[0]!));
+  if (!ordinarySegment && creationGroup) {
+    const key = creationGroup.id;
+    const steps = nativeAgentGroupSteps(creationGroup).map((step) => {
+      if (step.kind === 'wait') return step;
+      const child = savedChildWork(step.row);
+      return {
+        ...step,
+        creation: child?.knownName && {
+          ...child,
+          status: step.kind === 'child' ? step.status : child.status,
+        },
+      };
+    });
+    return (
+      <ChildAgentCreationLine
+        creations={steps.flatMap((step) =>
+          step.kind !== 'wait' && step.creation ? [step.creation] : [],
+        )}
+        group={{
+          count: creationGroup.expected,
+          created: creationGroup.succeeded,
+          pending: creationGroup.pending,
+          creationsSettled: creationGroup.creationsSettled,
+        }}
+        expanded={controls.expandedItems[key]}
+        onToggle={(open) => controls.onToggleItem(key, open)}
+        restoredExpanded={controls.restoredExpanded.has(key)}
+        renderDetails={() =>
+          steps.map((step) => {
+            if (step.kind !== 'wait' && step.creation)
+              return <ChildAgentCreationLine key={step.key} creations={[step.creation]} />;
+            if (step.kind !== 'wait')
+              return <Fragment key={step.key}>{agentTool(step.row)}</Fragment>;
+            return (
+              <Fragment key={step.key}>
+                {renderNativeToolGroup(
+                  [{ ...step.row, title: '等待 Agent' }],
+                  {
+                    ...controls,
+                    activityId: step.key,
+                    aggregate: false,
+                    inTrace: true,
+                    parentDisclosureOpen: true,
+                    expanded: controls.expandedItems[step.key],
+                    onToggle: (open) => controls.onToggleItem(step.key, open),
+                  },
+                  options,
+                  true,
+                )}
+              </Fragment>
+            );
+          })
+        }
+      />
+    );
+  }
+  // A verified single child operation is a direct navigation row. Keep it outside
   // ordinary Tool disclosures, preserving the original tool order and the
   // independent expansion identities of ordinary segments on either side.
   // Establish segment owners before a child arrives, so ongoing rows never remount.
@@ -113,7 +423,6 @@ export function renderNativeToolGroup(
     const rows: ReactNode[] = [];
     let ordinary: (typeof group)[number][] = [];
     let childBoundary: (typeof group)[number] | undefined;
-    let creationAnchor: DesktopMessage | undefined;
     let segmentIndex = 0;
     const flush = () => {
       if (!ordinary.length) return;
@@ -142,39 +451,14 @@ export function renderNativeToolGroup(
         </Fragment>,
       );
     };
-    for (let index = 0; index < group.length; index++) {
-      const model = group[index]!;
-      if (model.toolName !== 'spawn_agent') creationAnchor = undefined;
-      else if (!creationAnchor || creationAnchor.turnId !== model.turnId) creationAnchor = model;
+    for (const model of group) {
       if (!childOperation(model)) {
         ordinary.push(model);
         continue;
       }
       flush();
-      const creation = savedCreation(model);
-      // A placeholder in a batch leaves the first group key available for its later members.
-      if (!creation || (!creation.identity && group.length > 1)) {
-        rows.push(<Fragment key={keyOf(model)}>{agentTool(model)}</Fragment>);
-        childBoundary = model;
-        continue;
-      }
-      const creations = [creation];
-      let end = index + 1;
-      while (creation.identity && end < group.length && group[end]!.turnId === model.turnId) {
-        const next = savedCreation(group[end]!);
-        if (!next?.identity) break;
-        creations.push(next);
-        end++;
-      }
-      rows.push(
-        <ChildAgentCreationLine
-          key={`child-creation:${keyOf(creationAnchor ?? model)}`}
-          creations={creations}
-        />,
-      );
-      creationAnchor = undefined;
-      index = end - 1;
-      childBoundary = group[index];
+      rows.push(<Fragment key={keyOf(model)}>{agentTool(model)}</Fragment>);
+      childBoundary = model;
     }
     flush();
     return <>{rows}</>;
@@ -183,7 +467,7 @@ export function renderNativeToolGroup(
     group
       .filter(
         (model) =>
-          !displayTools.some((entry) => entry.messageId === model.id) &&
+          !factFor(model) &&
           !displayTargets.some((entry) => entry.messageId === model.id) &&
           !options.liveTools.some((entry) => entry.message.id === model.id) &&
           !options.retainsLiveRow?.(model),
@@ -238,19 +522,20 @@ export function renderNativeToolGroup(
   );
   if (!aggregate && group.length === 1 && unverified.has(group[0]!.id))
     return originalTool(group[0]!, controls.expanded, controls.onToggle);
-  const renderToolImages = (model: DesktopMessage) =>
-    options.renderImages?.(
-      model,
-      displayTools.find((fact) => fact.messageId === model.id),
-    );
+  const renderToolImages = (model: DesktopMessage) => options.renderImages?.(model, factFor(model));
   const models = group.map((model) => {
     if (unverified.has(model.id)) return { ...model, title: model.title ?? '工具结果', text: '' };
-    const image = displayTools.find((entry) => entry.messageId === model.id);
-    if (image?.definitionId === 'files.view_images' && image.definitionVersion === '1')
+    const fact = factFor(model);
+    const control = fact && verifiedNativeAgentControl(fact);
+    if (fact && control?.kind === 'interrupt') {
+      const settled = interruptOutcome(model, fact, control);
+      if (settled) return { ...model, title: agentInterruptTitle(control, settled.label) };
+    }
+    if (fact?.definitionId === 'files.view_images' && fact.definitionVersion === '1')
       return {
         ...model,
         toolName: 'view_images',
-        toolImageCount: image.status === 'succeeded' ? (image.images?.length ?? 0) : 0,
+        toolImageCount: fact.status === 'succeeded' ? (fact.images?.length ?? 0) : 0,
       };
     const target = displayTargets.find((entry) => entry.messageId === model.id);
     return target?.path && target.operation
@@ -271,13 +556,17 @@ export function renderNativeToolGroup(
       <ToolActivity
         {...controls}
         {...(!aggregate && group[0] ? agentProps(group[0]) : {})}
+        childIconIdentity={group.length === 1 ? controlIdentity(group[0]!) : undefined}
         aggregate={aggregate}
         unverified={unverified.size > 0}
         messages={models}
+        statusInTitle={!aggregate && group.length === 1 && statusInTitle(group[0]!)}
         receiptDetails={(model) => {
+          const receipt = agentReceipt(model);
+          if (receipt) return receipt;
+          const fact = factFor(model);
           if (!options.renderSearch) return;
-          const fact = displayTools.find((e) => e.messageId === model.id),
-            live = options.liveTools.find((e) => e.message.id === model.id)?.execution,
+          const live = options.liveTools.find((e) => e.message.id === model.id)?.execution,
             owner = fact ?? live;
           if (owner?.definitionId !== 'web.search' || owner.definitionVersion !== '1') return;
           const id = fact?.executionId ?? live?.id;
@@ -306,18 +595,14 @@ export function renderNativeToolGroup(
         }
         renderChildren={(_id, open, messageId) => {
           const model = group.find((entry) => entry.id === messageId);
-          if (displayTools.some((fact) => fact.messageId === messageId && fact.shellOutputError))
+          if (model && factFor(model)?.shellOutputError)
             return (
               <p key={messageId} role="status">
                 无法读取已保存的输出。
               </p>
             );
-          return model &&
-            !model.agentWait &&
-            !model.shell &&
-            !model.webFetchBatch &&
-            options.hasDeferredText?.(model)
-            ? renderOriginal(model, open)
+          return model && !model.agentWait && !model.shell && !model.webFetchBatch
+            ? renderDeferredOriginal(model, open)
             : null;
         }}
         renderImages={renderToolImages}
@@ -344,8 +629,8 @@ export function renderNativeToolGroup(
         }
       />
       {group.map((model) => {
-        const image = displayTools.find((entry) => entry.messageId === model.id);
-        return image?.definitionId === 'files.view_images' && image.definitionVersion === '1'
+        const fact = factFor(model);
+        return fact?.definitionId === 'files.view_images' && fact.definitionVersion === '1'
           ? null
           : renderToolImages(model);
       })}

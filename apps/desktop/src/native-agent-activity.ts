@@ -1,7 +1,14 @@
-import type { BackgroundExecutionItem, Message } from '@kite-ai/client';
+import type { BackgroundExecutionItem, Execution, Message } from '@kite-ai/client';
 import type { ToolActivity } from '@kite-ai/ui/desktop';
 import type { ComponentProps } from 'react';
-import type { NativeToolMessageFact } from './tool-messages-bridge';
+import type { NativeSelection } from './native-bridge';
+import { verifiedNativeAgentControl } from './native-tool-messages';
+import {
+  type NativeToolMessageFact,
+  nativeAgentDispatchIds,
+  nativeAgentWaitDispatchIds,
+  nativeAgentWaitHasEmptyInput,
+} from './tool-messages-bridge';
 
 type ChildAgent = NonNullable<ComponentProps<typeof ToolActivity>['childAgent']>;
 export type NativeAgentActivity = {
@@ -11,7 +18,8 @@ export type NativeAgentActivity = {
   sessionId: string;
   parentSessionId: string;
   storeId: string;
-  childAgent: ChildAgent;
+  started: boolean;
+  childAgent: ChildAgent & { workStatus: NonNullable<ChildAgent['workStatus']> };
 };
 
 /** Reuse the environment's verified directory; these facts grant no execution authority. */
@@ -60,16 +68,97 @@ export function nativeAgentActivities(
         sessionId: childSession.id,
         parentSessionId,
         storeId,
+        started: Boolean(childRun),
         childAgent: {
           identity: JSON.stringify([storeId, childSession.id]),
           name: childSession.title || '子 Agent',
+          workStatus: execution.status,
         },
       },
     ];
   });
 }
 
-/** A successful Tool admission and its exact carrier must agree before changing the row. */
+/** Session state supplies this input only for the exact captured builtin binding. */
+export function nativeLiveAgentWaitDispatchIds(
+  execution: Pick<
+    Execution,
+    | 'kind'
+    | 'definitionId'
+    | 'definitionVersion'
+    | 'runId'
+    | 'originStoreId'
+    | 'status'
+    | 'toolInput'
+    | 'authorization'
+  > &
+    Partial<Pick<Execution, 'result'>>,
+): readonly string[] | undefined {
+  if (
+    execution.kind !== 'tool' ||
+    execution.definitionId !== 'task.events' ||
+    execution.definitionVersion !== '1' ||
+    !execution.runId ||
+    !execution.originStoreId ||
+    !['planned', 'dispatching', 'running'].includes(execution.status)
+  )
+    return undefined;
+  const { result } = execution;
+  if (
+    nativeAgentWaitHasEmptyInput(execution.toolInput) &&
+    execution.authorization?.dispatched === true &&
+    execution.status !== 'planned' &&
+    result &&
+    typeof result === 'object' &&
+    !Array.isArray(result)
+  )
+    return nativeAgentDispatchIds(result.agentWaitDispatchIds);
+  return nativeAgentWaitDispatchIds(execution.toolInput);
+}
+
+/** Count only original carriers visible in the same confirmed view as the dispatched wait. */
+export function nativeAgentWaitRemaining(
+  selection: NativeSelection | undefined,
+  turnId: string | undefined,
+  include?: (executionId: string, runId: string) => boolean,
+): number | true | undefined {
+  if (!selection || selection.session.parentSessionId !== null || !turnId) return;
+  const { session, storeId } = selection;
+  const run = selection.runs.find(
+    (candidate) =>
+      candidate.isActive &&
+      candidate.sessionId === session.id &&
+      candidate.originStoreId === storeId &&
+      JSON.stringify(['native-run', storeId, session.id, candidate.id]) === turnId,
+  );
+  if (!run) return;
+  const local = selection.executions.filter(
+    (execution) => execution.sessionId === session.id && execution.originStoreId === storeId,
+  );
+  const ids = new Set<string>();
+  for (const execution of local) {
+    if (
+      execution.runId !== run.id ||
+      !['dispatching', 'running'].includes(execution.status) ||
+      execution.authorization?.dispatched !== true ||
+      execution.cancelRequestedAt !== null ||
+      include?.(execution.id, run.id) === false
+    )
+      continue;
+    for (const id of nativeLiveAgentWaitDispatchIds(execution) ?? []) ids.add(id);
+  }
+  if (!ids.size) return;
+  const carriers = local.filter(
+    (execution) => execution.kind === 'job' && execution.childSessionId && ids.has(execution.id),
+  );
+  if (carriers.length !== ids.size) return true;
+  const remaining = carriers.filter(({ status }) =>
+    ['planned', 'dispatching', 'running'].includes(status),
+  ).length;
+  return remaining || undefined;
+}
+
+/** Link the original tool or its verified control receipt to the exact observed carrier. */
 export function nativeAgentActivityForTool(
   activities: readonly NativeAgentActivity[],
   message: Message | undefined,
@@ -87,13 +176,24 @@ export function nativeAgentActivityForTool(
     message.sourceIds[0] !== fact.executionId
   )
     return;
-  const matches = activities.filter(
-    (activity) =>
+  const agentControl = verifiedNativeAgentControl(fact);
+  const matches = activities.filter((activity) => {
+    if (activity.parentSessionId !== message.sessionId) return false;
+    const isOriginalSource =
       activity.sourceTool.id === fact.executionId &&
       activity.sourceTool.definitionId === fact.definitionId &&
       activity.sourceTool.definitionVersion === fact.definitionVersion &&
-      activity.parentSessionId === message.sessionId &&
-      activity.parentRunId === message.runId,
-  );
+      activity.parentRunId === message.runId;
+    if (!agentControl)
+      return (
+        isOriginalSource &&
+        (!fact.agentSpawnDispatchId || activity.executionId === fact.agentSpawnDispatchId)
+      );
+    return (
+      activity.executionId === agentControl.dispatchId &&
+      activity.sessionId === agentControl.childSessionId &&
+      (agentControl.kind !== 'follow_up' || agentControl.mode !== 'new_turn' || isOriginalSource)
+    );
+  });
   return matches.length === 1 ? matches[0] : undefined;
 }
