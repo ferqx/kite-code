@@ -79,7 +79,10 @@ test('settings routes share a retained list and a separate editor host in one wo
     const back = expectBack('categories', '设置');
     expect(closeButtons()).toHaveLength(1);
     const close = closeButtons()[0]!;
-    expect(close?.parentElement?.classList.contains('native-settings-layout')).toBe(true);
+    const titlebar = target.querySelector('.native-settings-titlebar');
+    expect(titlebar?.querySelector('.native-settings-title')?.textContent).toBe('设置');
+    expect(titlebar?.contains(back)).toBe(true);
+    expect(titlebar?.contains(close)).toBe(true);
     await press(back);
     expect(
       target.querySelector('.native-settings-layout')?.getAttribute('data-narrow-screen'),

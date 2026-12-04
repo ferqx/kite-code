@@ -271,12 +271,35 @@ type MarketSnapshot = {
   error?: string;
 };
 
+export async function removePluginAndData(
+  bridge: NativeSettingsRequestPort,
+  scope: RegistrationScope,
+  pluginId: string,
+) {
+  const result = await bridge.request({
+    method: 'settings.plugins.remove',
+    ...scope,
+    pluginId,
+    keepData: false,
+  });
+  if (
+    !result ||
+    !('kind' in result) ||
+    result.kind !== 'settings.plugins.list' ||
+    !('plugins' in result) ||
+    result.plugins.some((plugin) => plugin.pluginId === pluginId)
+  )
+    throw Error('plugin_remove_result_unavailable');
+  return result;
+}
+
 export function useMarketCatalogue(
   bridge: NativeSettingsRequestPort,
   generation: number,
   storeId?: string,
   workspaceId?: string,
   paused = false,
+  registrationRevision?: number,
 ) {
   const scope = JSON.stringify([generation, storeId, workspaceId]);
   const selection = useRef({ scope, revision: 0 });
@@ -348,6 +371,6 @@ export function useMarketCatalogue(
       // Cleanup may run after an explicit mutation has already retired this read.
       if (epoch.current === read) epoch.current++;
     };
-  }, [bridge, generation, identity, paused, revision, storeId, workspaceId]);
+  }, [bridge, generation, identity, paused, registrationRevision, revision, storeId, workspaceId]);
   return { identity, error: active?.error, plugins: active?.plugins, replace, include, refresh };
 }

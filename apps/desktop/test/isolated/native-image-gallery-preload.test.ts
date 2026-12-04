@@ -11,6 +11,10 @@ import {
   nativeImageGalleryEventChannel,
   nativeImageGalleryStateChannel,
 } from '../../src/native-image-gallery-bridge';
+import {
+  nativeSettingsActiveChannel,
+  nativeSettingsPresentedChannel,
+} from '../../src/native-settings-bridge';
 
 async function preload(entry: string) {
   const result = await Bun.build({
@@ -24,11 +28,18 @@ async function preload(entry: string) {
   const sent: unknown[][] = [],
     exposed: Record<string, unknown> = {};
   const root = { inert: false };
+  const attributes = new Set<string>();
   Object.assign(ipc, { send: (...args: unknown[]) => sent.push(args) });
   runInNewContext(await result.outputs[0]!.text(), {
     exports: {},
     module: { exports: {} },
-    document: { getElementById: () => root },
+    document: {
+      getElementById: () => root,
+      documentElement: {
+        setAttribute: (name: string) => attributes.add(name),
+        removeAttribute: (name: string) => attributes.delete(name),
+      },
+    },
     require(name: string) {
       if (name !== 'electron') throw Error('unexpected_authority');
       return {
@@ -42,7 +53,7 @@ async function preload(entry: string) {
       };
     },
   });
-  return { ipc, sent, exposed, root };
+  return { ipc, sent, exposed, root, attributes };
 }
 test('isolated image preload has only watch, readiness and finite current-selection actions', async () => {
   const f = await preload('image-gallery-preload');
@@ -123,6 +134,26 @@ test('Root presentation bridge rejects extra authority and modal inertness aggre
   f.ipc.emit(nativeImageGalleryActiveChannel, {}, true);
   f.ipc.emit(nativeImageGalleryActiveChannel, {}, false);
   expect(f.root.inert).toBe(true);
+});
+
+test('the settings backdrop waits for presentation while admission still reserves input', async () => {
+  const f = await preload('preload');
+  const backdrop = 'data-native-settings-painted';
+  f.ipc.emit(nativeSettingsActiveChannel, {}, true);
+  expect(f.attributes.has(backdrop)).toBe(false);
+  expect(f.root.inert).toBe(true);
+  f.ipc.emit(nativeSettingsPresentedChannel, {});
+  expect(f.attributes.has(backdrop)).toBe(true);
+  f.ipc.emit(nativeSettingsActiveChannel, {}, 'false');
+  expect(f.attributes.has(backdrop)).toBe(true);
+  f.ipc.emit(nativeGlobalDialogActiveChannel, {}, true);
+  f.ipc.emit(nativeSettingsActiveChannel, {}, false);
+  expect(f.attributes.has(backdrop)).toBe(false);
+  f.ipc.emit(nativeSettingsPresentedChannel, {});
+  expect(f.attributes.has(backdrop)).toBe(false);
+  expect(f.root.inert).toBe(true);
+  f.ipc.emit(nativeGlobalDialogActiveChannel, {}, false);
+  expect(f.root.inert).toBe(false);
 });
 
 test('ready revisions are finite opaque presentation identities, not paths or arbitrary payloads', async () => {

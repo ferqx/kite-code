@@ -162,10 +162,10 @@ export function publishWithIdleSqliteStore(
   return publishUnderStoreWriter(options, input, publish, input.readIdleMcpCarriers ?? (() => []));
 }
 
-/** Trusted host only. A selection change preserves the installed package and sealed Run inputs. */
-export function publishEnablementWithSqliteStore(
+/** Trusted host only. The caller verifies the selected records under the original writer lock. */
+export function publishWithVerifiedSqliteStore(
   options: ProfileOptions,
-  input: StorePublicationInput,
+  input: StorePublicationInput & { waitForWriter?: true },
   publish: () => undefined,
 ): Promise<void> {
   return publishUnderStoreWriter(options, input, publish);
@@ -173,7 +173,7 @@ export function publishEnablementWithSqliteStore(
 
 async function publishUnderStoreWriter(
   options: ProfileOptions,
-  input: StorePublicationInput,
+  input: StorePublicationInput & { waitForWriter?: true },
   publish: () => undefined,
   readIdleMcpCarriers?: ReadIdleMcpCarriers,
 ): Promise<void> {
@@ -196,14 +196,21 @@ async function publishUnderStoreWriter(
       throw new AgentError('store_identity_mismatch');
     database = openStorePublicationConnection(access);
     database.run('PRAGMA busy_timeout=0');
-    try {
-      database.run('BEGIN IMMEDIATE');
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY')
-        throw new AgentError('store_publication_busy', 'Store writer occupied.', true, {
-          cause: error,
-        });
-      throw error;
+    for (;;) {
+      input.signal?.throwIfAborted();
+      try {
+        database.run('BEGIN IMMEDIATE');
+        break;
+      } catch (error) {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'SQLITE_BUSY')
+          throw error;
+        if (!input.waitForWriter || database.inTransaction)
+          throw new AgentError('store_publication_busy', 'Store writer occupied.', true, {
+            cause: error,
+          });
+        // The callback has not started. A short asynchronous wait lets the current writer finish.
+        await delay(25, undefined, { signal: input.signal });
+      }
     }
     input.signal?.throwIfAborted();
     if (readIdleMcpCarriers)

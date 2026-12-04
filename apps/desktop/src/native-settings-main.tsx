@@ -19,6 +19,13 @@ function Settings({
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
+  useLayoutEffect(() => {
+    // Allow the committed dialog a frame before changing the backing renderer.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => port.presented(instanceId));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [port, instanceId]);
   const bridge = useMemo(
     () => ({
       request: (request: import('./native-bridge').NativeRequest) =>
@@ -71,4 +78,7 @@ else if (/Windows/i.test(navigator.userAgent)) {
   updateDevicePixel();
 }
 installNativeInputModality(document);
-if (port) createRoot(document.getElementById('root')!).render(<NativeSettings port={port} />);
+if (port) {
+  document.documentElement.setAttribute('data-native-settings-view', '');
+  createRoot(document.getElementById('root')!).render(<NativeSettings port={port} />);
+}

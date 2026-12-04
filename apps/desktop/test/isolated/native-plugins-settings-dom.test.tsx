@@ -65,6 +65,123 @@ const shopFacts: NativeMarketplaceResult = {
   total: 1,
 };
 
+const marketplaceCard = (button: HTMLButtonElement) => button.closest('li')!;
+
+test('an installed marketplace card opens its own detail dialog before management', async () => {
+  const registered = { ...plugin, marketplaceEntryId: shopEntry.id };
+  await settingsFixture(
+    async ({ render, button, doc, send }) => {
+      await render('workspace-a');
+      await searchMarketplace(doc, 'Weather');
+      const list = doc.querySelector<HTMLElement>('.kite-storefront-scroll')!;
+      const search = doc.querySelector<HTMLInputElement>('.kite-marketplace-search input')!;
+      const trigger = button('查看 Weather 详情');
+      list.scrollTop = 149;
+      await press(trigger);
+      const dialog = doc.querySelector('.kite-marketplace-detail[role="dialog"]')!;
+      expect(dialog.querySelector('h2')?.textContent).toBe('Weather');
+      expect(dialog.textContent).toContain('已安装版本1.0.2');
+      expect(dialog.textContent).toContain('chrome-extensions');
+      expect(button('安装插件', dialog)).toBeUndefined();
+      expect(doc.querySelector('.native-settings-floating')).toBeNull();
+      await press(button('关闭', dialog));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(doc.querySelector('.kite-marketplace-detail')).toBeNull();
+      expect(doc.activeElement).toBe(trigger);
+      expect(search.value).toBe('Weather');
+      expect(list.scrollTop).toBe(149);
+      await press(trigger);
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
+      expect(doc.querySelector('.kite-marketplace-detail')).toBeNull();
+      expect(doc.querySelector('.native-settings-detail-dialog')).toBeNull();
+      expect(
+        doc.querySelector('.settings-editor-panel > .native-settings-detail h2')?.textContent,
+      ).toBe('modern-web-guidance');
+      expect(send.some(({ method }) => method === 'settings.plugins.marketplace.inspect')).toBe(
+        false,
+      );
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.marketplace.list') return shopFacts;
+      return undefined;
+    },
+    [registered],
+    true,
+  );
+});
+
+test('the installed card menu drafts a trial and removes the plugin with its data in place', async () => {
+  const registered = { ...plugin, marketplaceEntryId: shopEntry.id };
+  const trials: string[] = [];
+  const removal = Promise.withResolvers<void>();
+  let attempts = 0;
+  await settingsFixture(
+    async ({ render, button, doc, send }) => {
+      const { splitPromptReferences } = await import('@kite-ai/ui/desktop');
+      await render('workspace-a');
+      await searchMarketplace(doc, 'Weather');
+      const useMenu = async (name: string) => {
+        const trigger = button('Weather 更多操作');
+        await act(async () => {
+          trigger.focus();
+          trigger.dispatchEvent(
+            new doc.defaultView!.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+          );
+        });
+        const item = [...doc.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (option) => option.textContent === name,
+        );
+        expect(item).toBeDefined();
+        await act(async () => item!.click());
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      };
+      await useMenu('试用');
+      expect(trials).toHaveLength(1);
+      expect(splitPromptReferences(trials[0]!)).toEqual({
+        text: '请使用 @modern-web-guidance 演示一个适合它的任务，按需调用该插件提供的 MCP 服务或技能。',
+        references: [{ kind: 'plugin', id: registered.pluginId, name: registered.manifest.name }],
+      });
+      expect(send.filter(({ method }) => method === 'settings.plugins.remove')).toHaveLength(0);
+      await useMenu('卸载');
+      expect(doc.querySelector('[role="dialog"]')).toBeNull();
+      expect(button('Weather 更多操作').getAttribute('aria-busy')).toBe('true');
+      expect(button('Weather 更多操作').disabled).toBeTrue();
+      expect(send.filter(({ method }) => method === 'settings.plugins.remove')).toEqual([
+        expect.objectContaining({
+          pluginId: registered.pluginId,
+          keepData: false,
+          expectedStoreId: 'store',
+          workspaceId: 'workspace-a',
+        }),
+      ]);
+      await act(async () => removal.resolve());
+      expect(doc.querySelector('.native-toast')?.textContent).toContain('插件文件仍被占用');
+      expect(button('Weather 更多操作').disabled).toBe(false);
+      await useMenu('卸载');
+      expect(doc.querySelector('.native-toast')).toBeNull();
+      expect(send.filter(({ method }) => method === 'settings.plugins.remove')).toEqual(
+        Array.from({ length: 2 }, () =>
+          expect.objectContaining({ pluginId: registered.pluginId, keepData: false }),
+        ),
+      );
+      expect(button('安装 Weather')).toBeDefined();
+      expect(button('Weather 更多操作')).toBeUndefined();
+      expect(doc.activeElement).toBe(button('查看 Weather 详情'));
+    },
+    async (request) => {
+      if (request.method === 'settings.plugins.remove' && ++attempts === 1) {
+        await removal.promise;
+        throw Error('plugin_files_in_use');
+      }
+      if (request.method === 'settings.plugins.marketplace.list') return shopFacts;
+      return undefined;
+    },
+    [registered],
+    true,
+    (text) => trials.push(text),
+  );
+});
+
 test('Claude Code is the default source and shows every catalogue page', async () => {
   const sources = [
     { id: 'claude', name: 'Claude Code', builtin: true, enabled: true, lastSyncedAt: 1 },
@@ -341,6 +458,8 @@ test('Registry and public skill sources share the recorded purpose groups on the
 
 test('marketplace opens cached details immediately and ignores another entry’s late versions', async () => {
   const earlier = Promise.withResolvers<NativeResult>();
+  const reopened = Promise.withResolvers<NativeResult>();
+  let mapsReads = 0;
   const second = {
     ...shopEntry,
     id: 'registry:io.example/maps',
@@ -370,6 +489,10 @@ test('marketplace opens cached details immediately and ignores another entry’s
         }),
       );
       expect(dialog()?.textContent).toContain('Inspected maps');
+      expect(dialog()?.querySelector('header')?.textContent).not.toContain('Maps Publisher');
+      expect(dialog()?.querySelector('.kite-marketplace-info')?.textContent).toContain(
+        '发布者Maps Publisher',
+      );
       expect(dialog()?.textContent).toContain('3.0.0');
       expect(dialog()?.textContent).not.toContain('Late unrelated description');
       expect(dialog()?.textContent).not.toContain('9.8.7');
@@ -398,6 +521,15 @@ test('marketplace opens cached details immediately and ignores another entry’s
       expect(send.some(({ method }) => method === 'settings.plugins.marketplace.inspect')).toBe(
         false,
       );
+      await act(async () => button('关闭').click());
+      await act(async () => button('查看 Maps 详情').click());
+      expect(mapsReads).toBe(2);
+      expect(dialog()?.textContent).toContain('Inspected maps');
+      expect(dialog()?.textContent).toContain('map-reader');
+      expect(dialog()?.textContent).not.toContain('正在读取组件清单');
+      await act(async () => reopened.reject(Error('offline')));
+      expect(dialog()?.textContent).toContain('Inspected maps');
+      expect(dialog()?.textContent).toContain('map-reader');
     },
     async (request) => {
       if (
@@ -407,11 +539,13 @@ test('marketplace opens cached details immediately and ignores another entry’s
         return { ...shopFacts, total: 2, entries: [shopEntry, second] };
       if (request.method !== 'settings.plugins.marketplace.describe') return;
       if (request.entryId === shopEntry.id) return earlier.promise;
+      if (++mapsReads > 1) return reopened.promise;
       return {
         kind: 'settings.plugins.marketplace.detail',
         detail: {
           entryId: second.id,
           name: 'Maps',
+          author: 'Maps Publisher',
           version: '3.0.0',
           registryVersions: ['3.0.0', '2.2.0'],
           description: 'Inspected maps',
@@ -601,8 +735,9 @@ test('marketplace cancels preparation, requires a distribution choice, and check
         expect.objectContaining({ inspectionId: 'chosen-inspection', workspaceId: 'workspace-a' }),
       ]);
       await act(async () => button('关闭').click());
-      expect(button('查看 Weather 详情').textContent).toContain('已安装');
+      expect(button('查看 Weather 详情').getAttribute('aria-description')).toBe('已安装');
       await press(button('查看 Weather 详情'));
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
       expect(doc.querySelector('.settings-editor-panel h2')?.textContent).toBe(
         'modern-web-guidance',
       );
@@ -655,8 +790,7 @@ test('one click installs the only supported Registry option and keeps the origin
     async ({ render, send, doc, button, emit }) => {
       await render('workspace-a');
       await searchMarketplace(doc, 'io.example');
-      await act(async () => button('查看 Weather 详情').click());
-      await act(async () => button('安装插件').click());
+      await press(button('安装 Weather'));
       expect(button('安装中').getAttribute('aria-busy')).toBe('true');
       expect(
         send.flatMap((request) =>
@@ -680,7 +814,8 @@ test('one click installs the only supported Registry option and keeps the origin
       expect(button('关闭').disabled).toBe(false);
       await act(async () => button('关闭').click());
       expect(doc.querySelector('[role="dialog"]')).toBeNull();
-      expect(button('查看 Weather 详情').textContent).toContain('正在安装');
+      expect(marketplaceCard(button('查看 Weather 详情')).textContent).toContain('正在安装');
+      expect(button('Weather 更多操作')).toBeUndefined();
       await act(async () => button('查看 Weather 详情').click());
       expect(doc.querySelector('[role="dialog"]')?.textContent).not.toContain('暂时无法确认');
       expect(button('安装中').getAttribute('aria-disabled')).toBe('true');
@@ -698,7 +833,10 @@ test('one click installs the only supported Registry option and keeps the origin
         send.some(({ method }) => method === 'settings.plugins.marketplace.registration'),
       ).toBe(false);
       await act(async () => button('关闭').click());
-      expect(button('查看 Weather 详情').textContent).toContain('已安装');
+      expect(marketplaceCard(button('查看 Weather 详情')).textContent).not.toContain('已安装');
+      expect(button('查看 Weather 详情').getAttribute('aria-description')).toBe('已安装');
+      expect(button('Weather 更多操作')).toBeDefined();
+      expect(button('安装 Weather')).toBeUndefined();
     },
     async (request) => {
       switch (request.method) {
@@ -829,10 +967,10 @@ test('a different installed revision cannot replace the unknown original Marketp
       await act(async () => button('关闭').click());
       await hide();
       await render('workspace-a');
-      expect(button('查看 Weather 详情').textContent).toContain('已安装');
-      await act(async () => button('查看 Weather 详情').click());
+      expect(button('查看 Weather 详情').getAttribute('aria-description')).toBe('安装结果待核对');
+      expect(button('Weather 更多操作')).toBeUndefined();
+      await press(button('核对结果 Weather'));
       expect(doc.querySelector('[role="dialog"] h2')?.textContent).toBe('Weather');
-      await act(async () => button('核对安装结果').click());
       expect(doc.querySelector('[role="dialog"]')?.textContent).toContain('暂时无法确认安装结果');
       expect(doc.querySelector('[role="dialog"]')?.textContent).not.toContain('已安装。');
       expect(send.filter(({ method }) => method === 'settings.plugins.install')).toHaveLength(1);
@@ -1151,26 +1289,15 @@ test('a previously configured market keeps installed plugin actions in settings'
       expect(button('Personal Market')).toBeDefined();
       await searchMarketplace(doc, 'Weather');
       await press(button('查看 Weather 详情'));
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
       const panel = () => doc.querySelector('.settings-editor-panel')!;
       expect(panel().textContent).toContain('modern-web-guidance');
       await act(async () => button('停用插件', panel()).click());
       expect(!!button('启用插件', panel())).toBe(true);
       await act(async () => button('启用插件', panel()).click());
-      const remove = button('移除插件', panel());
-      await act(async () => remove.click());
-      const confirm = button('确认移除', panel());
-      const scope = doc.getElementById(confirm.getAttribute('aria-describedby') ?? '');
-      expect(scope?.textContent).toContain('所有工作区');
-      await act(async () => button('取消', panel()).click());
-      expect(button('移除插件', panel())).toBe(remove);
       expect(panel().querySelector('input[type="checkbox"]')).toBeNull();
       expect(send.some(({ method }) => method === 'settings.plugins.remove')).toBe(false);
-      await act(async () => remove.click());
-      const retain = panel().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      expect(retain.checked).toBe(true);
-      expect(retain.labels?.[0]?.textContent).toBe('保留插件数据');
-      await act(async () => retain.click());
-      await act(async () => button('确认移除', panel()).click());
+      await press(button('移除插件', panel()));
       const mutations = send.filter(
         ({ method }) =>
           method === 'settings.plugins.setEnabled' || method === 'settings.plugins.remove',
@@ -1209,6 +1336,7 @@ test('the plugin detail entry point is not replayed when returning from the MCP 
       await render('workspace-a');
       await searchMarketplace(doc, 'Weather');
       await press(button('查看 Weather 详情'));
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
       expect(doc.querySelector('.settings-editor-panel h2')?.textContent).toBe(
         'modern-web-guidance',
       );
@@ -1244,17 +1372,16 @@ test('installed detail keeps the result of incomplete data cleanup after the plu
       await render();
       await searchMarketplace(doc, 'Weather');
       await press(button('查看 Weather 详情'));
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
       const detail = doc.querySelector('.native-settings-detail')!;
       const body = detail.querySelector<HTMLElement>('.right-sidebar-editor-body')!;
       const footer = detail.querySelector('.right-sidebar-editor-footer')!;
       body.scrollTop = 80;
       await act(async () => button('移除插件', footer).click());
-      const keep = footer.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      await act(async () => keep.click());
-      await act(async () => button('确认移除', footer).click());
       expect(button('移除中…', footer).getAttribute('aria-busy')).toBe('true');
-      expect(keep.disabled).toBe(true);
-      expect(button('取消', footer).disabled).toBe(true);
+      expect(button('移除中…', footer).disabled).toBe(true);
+      expect(button('关闭设置').disabled).toBe(true);
+      expect(footer.querySelector('input[type="checkbox"]')).toBeNull();
       expect(footer.querySelector('[role="alert"]')).toBeNull();
       await act(async () => {
         installed = false;
@@ -1271,7 +1398,7 @@ test('installed detail keeps the result of incomplete data cleanup after the plu
       ]);
       await act(async () => button('关闭设置').click());
       expect(doc.querySelector('.native-settings-detail')).toBeNull();
-      expect(button('查看 Weather 详情').textContent).not.toContain('已安装');
+      expect(button('安装 Weather')).toBeDefined();
     },
     async (request) => {
       if (
@@ -1303,6 +1430,7 @@ test('restoring a Marketplace version requires confirmation and keeps the old re
       await render('workspace-a');
       await searchMarketplace(doc, 'Weather');
       await press(button('查看 Weather 详情'));
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
       const panel = () => doc.querySelector('.settings-editor-panel')!;
       await act(async () => button('回退版本', panel()).click());
       expect(send.some(({ method }) => method === 'settings.plugins.rollback')).toBe(false);
@@ -1715,10 +1843,11 @@ test('Plugins settings confirms a GitHub install and presents its Profile-wide c
     expect(doc.activeElement).toBe(editor.querySelector('h2'));
     expect(editor.querySelector('[role="switch"]')).toBeNull();
     await press(button('移除插件', editor));
-    expect(editor.textContent).toContain('此插件的 MCP 和技能将从所有工作区移除');
-    expect(send.at(-1)?.method).not.toBe('settings.plugins.remove');
-    await press(button('确认移除', editor));
-    expect(send.at(-1)).toMatchObject({ method: 'settings.plugins.remove', pluginId: 'package' });
+    expect(send.at(-1)).toMatchObject({
+      method: 'settings.plugins.remove',
+      pluginId: 'package',
+      keepData: false,
+    });
     expect(editor.childElementCount).toBe(0);
     expect(doc.querySelector('[aria-label="已安装插件"]')).toBeNull();
     expect(doc.querySelector('.plugin-market-picks')).toBeNull();
@@ -2802,9 +2931,7 @@ test('reopening managed MCP details shows verified history without hiding an unr
       const editor = doc.querySelector('.settings-editor-panel')!;
       const open = () => press(button('管理 Docs（来自 modern-web-guidance）'));
       const back = () =>
-        press(
-          doc.querySelector<HTMLButtonElement>('.native-settings-topbar [data-back-to="list"]')!,
-        );
+        press(doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!);
       await open();
       expect(editor.textContent).toContain('此会话的连接请求已完成。');
       expect(editor.textContent).not.toContain('已连接');
@@ -2895,8 +3022,11 @@ test('same-name markets expose their exact origin without changing standalone en
       await press(button('管理插件 modern-web-guidance · GoogleChrome/modern-web-guidance'));
       expect(editor.textContent).toContain('GoogleChrome/modern-web-guidance');
       await press(button('移除插件'));
-      await press(button('确认移除'));
-      expect(send.at(-1)).toMatchObject({ method: 'settings.plugins.remove', pluginId: 'package' });
+      expect(send.at(-1)).toMatchObject({
+        method: 'settings.plugins.remove',
+        pluginId: 'package',
+        keepData: false,
+      });
       expect(button('管理插件 modern-web-guidance')).toBeDefined();
       expect(button('管理插件 Distinct')).toBeDefined();
       await press(button('MCP'));
@@ -3059,6 +3189,7 @@ test('a Marketplace update retains the old-connection notice after retrying the 
       await render('workspace-a');
       await searchMarketplace(doc, 'Weather');
       await press(button('查看 Weather 详情'));
+      await press(button('管理插件', doc.querySelector('.kite-marketplace-detail')!));
       const footer = doc.querySelector('.settings-editor-panel .right-sidebar-editor-footer')!;
       await press(button('检查更新', footer));
       await press(button('确认更新', footer));
@@ -3789,6 +3920,39 @@ test('Plugin settings filters and manages Profile-wide components without readin
       expect(settingsTab(doc, '插件').getAttribute('aria-selected')).toBe('true');
       const pluginRow = () => button('管理插件 modern-web-guidance');
       expect(pluginRow()).toBeDefined();
+      const installedRow = pluginRow();
+      const installedList = doc.querySelector('.settings-content');
+      expect(installedRow.hasAttribute('aria-haspopup')).toBe(false);
+      await press(installedRow);
+      expect(doc.querySelector('.native-settings-detail-dialog')).toBeNull();
+      const inlineDetail = doc.querySelector('.settings-editor-panel > .native-settings-detail')!;
+      expect(inlineDetail.querySelector('h2')?.textContent).toBe('modern-web-guidance');
+      expect(installedRow.getAttribute('aria-controls')).toBe(inlineDetail.id);
+      await press(
+        doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!,
+      );
+      expect(doc.querySelector('.settings-editor-panel > .native-settings-detail')).toBeNull();
+      expect(doc.querySelector('.settings-content')).toBe(installedList);
+      expect(doc.activeElement).toBe(installedRow);
+      const closeDetail = async (trigger: HTMLButtonElement, title: string) => {
+        const list = doc.querySelector('.settings-content');
+        const search = doc.querySelector('.plugin-settings-search input');
+        expect(trigger.hasAttribute('aria-haspopup')).toBe(false);
+        trigger.focus();
+        await press(trigger);
+        const detail = doc.querySelector('.settings-editor-panel > .native-settings-detail')!;
+        expect(detail.querySelector('h2')?.textContent).toBe(title);
+        expect(doc.activeElement).toBe(detail.querySelector('h2'));
+        expect(trigger.getAttribute('aria-controls')).toBe(detail.id);
+        expect(doc.querySelector('.native-settings-floating [role="dialog"]')).toBeNull();
+        expect(doc.querySelector('.settings-content')).toBe(list);
+        expect(doc.querySelector('.plugin-settings-search input')).toBe(search);
+        await press(
+          doc.querySelector<HTMLButtonElement>('.native-settings-back[data-back-to="list"]')!,
+        );
+        expect(doc.querySelector('.settings-editor-panel > .native-settings-detail')).toBeNull();
+        expect(doc.activeElement).toBe(trigger);
+      };
       await search(doc, 'absent');
       expect(pluginRow()).toBeUndefined();
       expect(doc.querySelector('[role="tabpanel"]:not([hidden])')?.textContent).toContain(
@@ -3809,6 +3973,8 @@ test('Plugin settings filters and manages Profile-wide components without readin
       const mcp = () => button('管理 Docs（来自 modern-web-guidance）');
       expect(mcp().closest('[aria-label="来自插件"]')).not.toBeNull();
       expect(button('管理 Personal Tool')).toBeDefined();
+      await closeDetail(mcp(), 'Docs');
+      await closeDetail(button('管理 Personal Tool'), 'Personal Tool');
       const mcpToggle = () => button('启用 Docs（来自 modern-web-guidance）');
       expect(mcpToggle().getAttribute('aria-checked')).toBe('true');
       await press(mcpToggle());
@@ -3833,6 +3999,7 @@ test('Plugin settings filters and manages Profile-wide components without readin
       await press(button('技能'));
       const skill = () => button('查看 chrome-extensions 详情，来源：modern-web-guidance');
       expect(skill()).toBeDefined();
+      await closeDetail(skill(), 'chrome-extensions');
       const skillToggle = () => button('启用 chrome-extensions（来自 modern-web-guidance）');
       expect(skillToggle().getAttribute('aria-checked')).toBe('true');
       await press(skillToggle());

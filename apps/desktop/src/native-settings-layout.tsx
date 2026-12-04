@@ -34,6 +34,7 @@ export function NativeSettingsLayout({
   page,
   onPageChange,
   canReadWebSearch,
+  navigationDisabled,
   onClose,
   onEditorBack,
   setEditorHost,
@@ -42,6 +43,7 @@ export function NativeSettingsLayout({
   readonly page: NativeSettingsPage;
   readonly onPageChange: (page: NativeSettingsPage) => void;
   readonly canReadWebSearch?: boolean;
+  readonly navigationDisabled?: boolean;
   readonly onClose: () => void;
   readonly onEditorBack?: () => void;
   readonly setEditorHost: (host: HTMLDivElement | null) => void;
@@ -96,10 +98,38 @@ export function NativeSettingsLayout({
       className="settings desktop-settings native-settings-layout"
       data-narrow-screen={showCategories ? 'categories' : 'page'}
     >
-      <aside className="native-settings-rail">
-        <div className="native-settings-rail-heading">
-          <span>设置</span>
+      <header className="native-settings-titlebar">
+        <div className="native-settings-titlebar-start">
+          <span className="native-settings-title">设置</span>
+          <div className="native-settings-topbar">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="native-settings-back"
+              data-back-to={editorBack ? 'list' : 'categories'}
+              disabled={navigationDisabled}
+              ref={backButton}
+              onClick={editorBack || goToCategories}
+            >
+              <SettingsNavigationIcon name="back" />
+              {editorBack ? (listNames[page] ?? categories[page].label) : '设置'}
+            </Button>
+          </div>
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="native-settings-close"
+          aria-label="关闭设置"
+          disabled={navigationDisabled}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </Button>
+      </header>
+      <aside className="native-settings-rail">
         <SidebarNavigationList aria-label="设置分类" ref={categoriesNav}>
           {groups.map((group) => (
             <SidebarNavigationList as="section" key={group.label} aria-label={group.label}>
@@ -118,6 +148,7 @@ export function NativeSettingsLayout({
                       )
                     }
                     aria-pressed={page === key}
+                    disabled={navigationDisabled}
                     onClick={() => {
                       if (page !== key) onPageChange(key);
                       if (showCategories) moveFocus.current = true;
@@ -132,31 +163,7 @@ export function NativeSettingsLayout({
           ))}
         </SidebarNavigationList>
       </aside>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="native-settings-close"
-        aria-label="关闭设置"
-        onClick={onClose}
-      >
-        <CloseIcon />
-      </Button>
       <div className="native-settings-page">
-        <div className="native-settings-topbar">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="native-settings-back"
-            data-back-to={editorBack ? 'list' : 'categories'}
-            ref={backButton}
-            onClick={editorBack || goToCategories}
-          >
-            <SettingsNavigationIcon name="back" />
-            {editorBack ? (listNames[page] ?? categories[page].label) : '设置'}
-          </Button>
-        </div>
         <div className="native-settings-workspace">
           <div className="settings-content">
             <NativeSettingsDetailNavigation.Provider value={Boolean(onEditorBack)}>

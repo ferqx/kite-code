@@ -394,7 +394,7 @@ test('SQLite Worker construction failure preserves safe diagnostics and allows m
   }
 });
 
-test('paired plugin and component switches publish during a Run while removal still checks active work', async () => {
+test('paired plugin switches and removal publish during a Run without cancelling it', async () => {
   const root = temporaryDirectory('kite-market-skill-switch-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const peer = await openSqliteStore(profile);
@@ -506,9 +506,12 @@ test('paired plugin and component switches publish during a Run while removal st
     );
     expect(plugins.list().find(({ id }) => id === mixed.id)?.enabled).toBe(false);
     expect(plugins.mcpSources(workspaceId)).toEqual([]);
-    const blocked = await submit(plugins.stageMarketplaceWithdrawal(skillOnly.id, 'remove', true)!);
-    expect(blocked.status).toBe(409);
-    expect(await blocked.json()).toMatchObject({ code: 'plugin_update_active_work' });
+    const removal = plugins.stageMarketplaceWithdrawal(skillOnly.id, 'remove', false);
+    if (removal?.kind !== 'remove') throw Error('expected_marketplace_removal');
+    const removed = await submit(removal);
+    expect(removed.status, await removed.text()).toBe(204);
+    plugins.finishMarketplaceRemoval(removal);
+    expect(plugins.marketplaceRegistration('codex:skill-only')).toEqual({ state: 'absent' });
     expect((await peer.getRun(run.id))?.isActive).toBe(true);
   } finally {
     await service?.close();
@@ -517,7 +520,7 @@ test('paired plugin and component switches publish during a Run while removal st
   }
 }, 20_000);
 
-test('paired Marketplace withdrawal rechecks durable work admitted during the original connection stop', async () => {
+test('paired Marketplace withdrawal stops the original connection and preserves work admitted during the stop', async () => {
   const root = temporaryDirectory('kite-market-withdraw-race-');
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'test' });
   const peer = await openSqliteStore(profile);
@@ -672,9 +675,10 @@ test('paired Marketplace withdrawal rechecks durable work admitted during the or
               yield* fixed.stream(...args);
             },
           },
-          reserveManagedMcpPublication({ storeId, pluginId, matchesCurrent }) {
+          reserveManagedMcpPublication({ storeId, pluginId, matchesCurrent, removal }) {
             expect(storeId).toBe(expectedStoreId);
             expect(pluginId).toBe(plugin.id);
+            expect(removal).toBe(true);
             expect(
               matchesCurrent({ pluginId, serverId, workspaceId, revision: source.revision }),
             ).toBe(true);
@@ -777,24 +781,16 @@ test('paired Marketplace withdrawal rechecks durable work admitted during the or
       ).status,
     ).toBe('accepted');
     allowRetirement.resolve();
-    const rejected = await pendingWithdrawal;
-    expect(rejected.status).toBe(409);
-    expect(await rejected.json()).toMatchObject({ code: 'plugin_update_active_work' });
+    const removed = await pendingWithdrawal;
+    expect(removed.status, await removed.text()).toBe(204);
     expect(steps).toEqual([
       'reserve-original',
       'retirement-started',
       'retirement-ended',
-      'reserve-empty',
       'release',
     ]);
     expect((await peer.getCommand(late))?.status).toBe('accepted');
-    expect(readFileSync(current)).toEqual(before);
-    expect(lstatSync(intent, { throwIfNoEntry: false })).toBeUndefined();
-
-    await peer.rejectCommand({ ...write, commandId: late, reason: 'fixture finished' });
-    const retry = await submit(request);
-    expect(retry.status).toBe(204);
-    expect(steps.at(-1)).toBe('reserve-empty');
+    expect(lstatSync(current, { throwIfNoEntry: false })).toBeUndefined();
     expect(plugins.marketplaceRegistration(entryId)).toEqual({ state: 'absent' });
     expect(JSON.parse(readFileSync(intent, 'utf8'))).toEqual({ registration: plan.previousRecord });
     const repeated = await submit(request);
@@ -803,6 +799,7 @@ test('paired Marketplace withdrawal rechecks durable work admitted during the or
     expect(steps.filter((step) => step === 'retirement-started')).toHaveLength(1);
     expect(modelCalls).toBe(0);
     plugins.finishMarketplaceRemoval(plan);
+    await peer.rejectCommand({ ...write, commandId: late, reason: 'fixture finished' });
   } finally {
     allowRetirement.resolve();
     await pendingWithdrawal?.catch(() => {});

@@ -7,8 +7,8 @@ import { semanticDigest } from '../../../src/json';
 import { selectProfile } from '../../../src/platform/profile';
 import {
   openSqliteStore,
-  publishEnablementWithSqliteStore,
   publishWithIdleSqliteStore,
+  publishWithVerifiedSqliteStore,
   type StorePublicationIdleMcpCarrier,
 } from '../../../src/sqlite';
 
@@ -40,17 +40,36 @@ test('a host publication and peer admission contend for the same real Store writ
         publishWithIdleSqliteStore(profile, { expectedStoreId }, publish),
       ).rejects.toMatchObject({ code: 'store_publication_busy' });
       await expect(
-        publishEnablementWithSqliteStore(profile, { expectedStoreId }, publish),
+        publishWithVerifiedSqliteStore(profile, { expectedStoreId }, publish),
       ).rejects.toMatchObject({ code: 'store_publication_busy' });
     } finally {
       peer.run('ROLLBACK');
     }
     expect(published).toBe(0);
     await publishWithIdleSqliteStore(profile, { expectedStoreId }, publish);
-    await publishEnablementWithSqliteStore(profile, { expectedStoreId }, publish);
+    await publishWithVerifiedSqliteStore(profile, { expectedStoreId }, publish);
     expect(published).toBe(2);
     peer.run('BEGIN IMMEDIATE');
+    const abort = new AbortController();
+    const cancelledWait = publishWithVerifiedSqliteStore(
+      profile,
+      { expectedStoreId, waitForWriter: true, signal: abort.signal },
+      publish,
+    );
+    await Bun.sleep(60);
+    abort.abort();
+    await expect(cancelledWait).rejects.toMatchObject({ name: 'AbortError' });
+    expect(published).toBe(2);
+    const waiting = publishWithVerifiedSqliteStore(
+      profile,
+      { expectedStoreId, waitForWriter: true },
+      publish,
+    );
+    await Bun.sleep(60);
+    expect(published).toBe(2);
     peer.run('ROLLBACK');
+    await waiting;
+    expect(published).toBe(3);
   } finally {
     peer.close(true);
     await store.close();

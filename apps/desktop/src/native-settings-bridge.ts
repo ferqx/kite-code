@@ -20,6 +20,7 @@ import {
 } from './plugin-bridge';
 
 export const nativeSettingsPresentChannel = 'kite:native:settings-present';
+export const nativeSettingsPrewarmChannel = 'kite:native:settings-prewarm';
 export const nativeSettingsCloseChannel = 'kite:native:settings-close';
 export const nativeSettingsActionChannel = 'kite:native:settings-action';
 export const nativeSettingsReplyChannel = 'kite:native:settings-reply';
@@ -27,6 +28,7 @@ export const nativeSettingsStateChannel = 'kite:native:settings-state';
 export const nativeSettingsOverlayEventChannel = 'kite:native:settings-event';
 export const nativeSettingsOverlayRequestChannel = 'kite:native:settings-request';
 export const nativeSettingsActiveChannel = 'kite:native:settings-active';
+export const nativeSettingsPresentedChannel = 'kite:native:settings-presented';
 
 export type { NativeSettingsSelection } from './native-bridge';
 
@@ -89,6 +91,7 @@ export type NativeSettingsAction = { instanceId: string } & (
 );
 
 export interface NativeSettingsBridge {
+  prewarm(): void;
   present(state: NativeSettingsState, opening: boolean): void;
   close(instanceId: string): void;
   watchActions(listener: (action: NativeSettingsAction) => void): () => void;
@@ -98,6 +101,7 @@ export interface NativeSettingsOverlayBridge {
   watch(listener: (state: NativeSettingsState | null) => void): () => void;
   watchPluginProgress(listener: (event: NativePluginProgress) => void): () => void;
   ready(): void;
+  presented(instanceId: string): void;
   request(instanceId: string, request: NativeRequest): Promise<NativeResult>;
   action(instanceId: string, intent: NativeSettingsIntent): void;
 }

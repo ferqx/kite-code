@@ -31,6 +31,7 @@ import {
   type PluginMarketAction as Pending,
   pluginComponentIssues,
   pluginError,
+  removePluginAndData,
   useMarketCatalogue,
   usePluginProgress,
 } from './native-plugin-catalogue';
@@ -84,6 +85,7 @@ export function NativePluginsSettings({
   onTryExample,
   onBrowsePlugins,
   onNavigate,
+  onWritingChange,
   initialRoute,
 }: {
   bridge: NativeSettingsRequestPort;
@@ -100,6 +102,7 @@ export function NativePluginsSettings({
   onTryExample?(text: string): void;
   onBrowsePlugins?(): void;
   onNavigate(proceed: () => void): void;
+  onWritingChange(writing: boolean): void;
   initialRoute?: NativePluginSettingsRoute;
 }) {
   const presetOwner = JSON.stringify([generation, storeId]);
@@ -340,6 +343,7 @@ export function NativePluginsSettings({
             catalogue={catalogue}
             addFrom={pluginAdd}
             onAddOpenChange={setAddOpen}
+            onWritingChange={onWritingChange}
             restoreTo={addButton}
             query={query}
             marketSession={marketSession}
@@ -364,6 +368,7 @@ function Marketplaces({
   onRequestEditorClose,
   addFrom,
   onAddOpenChange,
+  onWritingChange,
   restoreTo,
   query,
   marketSession,
@@ -380,6 +385,7 @@ function Marketplaces({
   onRequestEditorClose(): void;
   addFrom?: AddRequest;
   onAddOpenChange?(open: boolean): void;
+  onWritingChange(writing: boolean): void;
   restoreTo: RefObject<HTMLButtonElement | null>;
   query: string;
   marketSession?: PluginSession;
@@ -413,13 +419,13 @@ function Marketplaces({
     previousConnectionUnconfirmed?: boolean;
   }>();
   const [checking, setChecking] = useState(false);
-  const [confirmation, setConfirmation] = useState<
-    'remove' | { pluginId: string; revision: string; targetRevision?: string }
-  >();
-  const confirmRemoval = confirmation === 'remove';
-  const rollback = typeof confirmation === 'object' ? confirmation : undefined;
+  const [confirmation, setConfirmation] = useState<{
+    pluginId: string;
+    revision: string;
+    targetRevision?: string;
+  }>();
+  const rollback = confirmation;
   const confirmRollback = !!rollback;
-  const [keepData, setKeepData] = useState(true);
   const [removedPlugin, setRemovedPlugin] = useState<NativeInstalledPlugin>();
   const sourceInput = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -455,9 +461,6 @@ function Marketplaces({
     ? { phase: 'confirm' }
     : progress.progress;
 
-  useEffect(() => {
-    if (confirmRollback) cancelConfirmation.current?.focus();
-  }, [confirmRollback]);
   useLayoutEffect(() => {
     if (removalResult) heading.current?.focus({ preventScroll: true });
   }, [removalResult]);
@@ -499,7 +502,13 @@ function Marketplaces({
     restoreFocus.current = true;
   };
   const protectedWrite = useRef(false);
-  protectedWrite.current = !!pending && pending !== 'inspect' && pending !== 'checkUpdate';
+  const writing = !!pending && pending !== 'inspect' && pending !== 'checkUpdate';
+  protectedWrite.current = writing;
+  useLayoutEffect(() => {
+    if (!writing) return;
+    onWritingChange(true);
+    return () => onWritingChange(false);
+  }, [onWritingChange, writing]);
   const closeCurrent = useRef(close);
   closeCurrent.current = close;
   useEffect(() => {
@@ -538,7 +547,7 @@ function Marketplaces({
     if (!panel && restoreFocus.current) {
       restoreFocus.current = false;
       const trigger = origin.current?.isConnected ? origin.current : restoreTo.current;
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     }
     if (!panel || !panelHost) return;
     const control = {
@@ -548,11 +557,15 @@ function Marketplaces({
     };
     editorControl.current = control;
     if (panel.kind === 'add') sourceInput.current?.focus();
-    else heading.current?.focus();
+    else heading.current?.focus({ preventScroll: true });
     return () => {
       if (editorControl.current === control) editorControl.current = null;
     };
   }, [editorControl, panel, panelHost, restoreTo]);
+
+  useEffect(() => {
+    if (confirmRollback) cancelConfirmation.current?.focus();
+  }, [confirmRollback]);
 
   useLayoutEffect(() => {
     if (detailBody.current)
@@ -658,12 +671,11 @@ function Marketplaces({
                   ...scope,
                   inspectionId: inspection.inspectionId,
                 }
-              : action === 'remove' && detail && confirmRemoval
+              : action === 'remove' && detail
                 ? {
                     method: 'settings.plugins.remove' as const,
                     ...scope,
                     pluginId: detail.pluginId,
-                    keepData,
                   }
                 : action === 'setEnabled' && toggleTarget
                   ? {
@@ -704,14 +716,17 @@ function Marketplaces({
           });
     const requestedPanel = panel;
     try {
-      const result = await bridge.request(
-        progressId &&
-          bridge.watch &&
-          request.method !== 'settings.plugins.setEnabled' &&
-          request.method !== 'settings.plugins.rollback'
-          ? { ...request, progressId }
-          : request,
-      );
+      const result =
+        request.method === 'settings.plugins.remove'
+          ? await removePluginAndData(bridge, scope, request.pluginId)
+          : await bridge.request(
+              progressId &&
+                bridge.watch &&
+                request.method !== 'settings.plugins.setEnabled' &&
+                request.method !== 'settings.plugins.rollback'
+                ? { ...request, progressId }
+                : request,
+            );
       if (request.method === 'settings.plugins.setEnabled') {
         if (
           !result ||
@@ -769,11 +784,6 @@ function Marketplaces({
           registered(added, action === 'update');
           return;
         }
-        if (
-          request.method === 'settings.plugins.remove' &&
-          result.plugins.some(({ pluginId }) => pluginId === request.pluginId)
-        )
-          throw Error('plugin_remove_result_unavailable');
         if (request.method === 'settings.plugins.rollback') {
           const observed = result.plugins.find(({ pluginId }) => pluginId === request.pluginId);
           if (
@@ -874,16 +884,9 @@ function Marketplaces({
     }
   };
 
-  const detailAction = inspection
-    ? 'update'
-    : confirmRollback
-      ? 'rollback'
-      : confirmRemoval
-        ? 'remove'
-        : 'checkUpdate';
+  const detailAction = inspection ? 'update' : confirmRollback ? 'rollback' : 'checkUpdate';
   const detailActionLabel = {
     update: pending === 'update' ? '更新中…' : '确认更新',
-    remove: pending === 'remove' ? '移除中…' : '确认移除',
     rollback: '恢复上一版本',
     checkUpdate: pending === 'checkUpdate' ? '检查中…' : '检查更新',
   }[detailAction];
@@ -935,7 +938,6 @@ function Marketplaces({
                 setError('');
                 setConfirmation(undefined);
                 setRemovedPlugin(undefined);
-                setKeepData(true);
                 setPanel({ kind: 'detail', pluginId: plugin.pluginId });
               }}
             />
@@ -1128,26 +1130,6 @@ function Marketplaces({
                 />
                 {!removalResult && (
                   <>
-                    {confirmRemoval && (
-                      <>
-                        <p
-                          id={`${panelId}-remove-scope`}
-                          className="plugin-settings-detail-note plugin-settings-operation-scope plugin-settings-remove-scope"
-                        >
-                          此插件的 MCP 和技能将从所有工作区移除，正在使用它的任务可能受影响。
-                        </p>
-                        <label className="plugin-settings-retain-data">
-                          <input
-                            type="checkbox"
-                            className="ui-form-control"
-                            checked={keepData}
-                            disabled={working}
-                            onChange={(event) => setKeepData(event.currentTarget.checked)}
-                          />
-                          <span>保留插件数据</span>
-                        </label>
-                      </>
-                    )}
                     {confirmRollback && (
                       <p
                         id={`${panelId}-rollback-scope`}
@@ -1179,39 +1161,34 @@ function Marketplaces({
                     )}
                     {!check && (
                       <Button
-                        ref={confirmRollback ? cancelConfirmation : undefined}
+                        ref={confirmation ? cancelConfirmation : undefined}
                         type="button"
-                        variant="outline"
-                        disabled={!!pending}
+                        variant={inspection || confirmation ? 'outline' : 'destructive'}
+                        aria-busy={pending === 'remove' || undefined}
+                        disabled={working}
                         onClick={
                           inspection
                             ? retirePreview
-                            : () => setConfirmation(confirmation ? undefined : 'remove')
+                            : confirmation
+                              ? () => setConfirmation(undefined)
+                              : () => void submit('remove')
                         }
                       >
-                        {inspection || confirmation ? '取消' : '移除插件'}
+                        {inspection || confirmation
+                          ? '取消'
+                          : pending === 'remove'
+                            ? '移除中…'
+                            : '移除插件'}
                       </Button>
                     )}
                     {inspection?.marketplaceInstallable !== false && (
                       <Button
                         type="button"
                         className="plugin-settings-operation"
-                        variant={
-                          check || inspection || confirmRollback
-                            ? 'default'
-                            : confirmRemoval
-                              ? 'destructive'
-                              : 'outline'
-                        }
+                        variant={check || inspection || confirmRollback ? 'default' : 'outline'}
                         aria-disabled={working || undefined}
                         aria-busy={working || undefined}
-                        aria-describedby={
-                          confirmRemoval
-                            ? `${panelId}-remove-scope`
-                            : confirmRollback
-                              ? `${panelId}-rollback-scope`
-                              : undefined
-                        }
+                        aria-describedby={confirmRollback ? `${panelId}-rollback-scope` : undefined}
                         onClick={() => {
                           if (!working) void (check ? lookupRegistration() : submit(detailAction));
                         }}

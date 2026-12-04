@@ -451,6 +451,20 @@ function NativeDesktopContent({
   const [searchHost, setSearchHost] = useState<HTMLDivElement | null>(null);
   const [sessionHeaderHost, setSessionHeaderHost] = useState<HTMLDivElement | null>(null);
   const settingsPort = nativeWindow ? window.kiteNativeSettings : undefined;
+  useEffect(() => {
+    if (startup !== 'ready' || !settingsPort) return;
+    let idle: number | undefined;
+    // Give the ready workspace a frame before preparing the hidden native view.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        idle = requestIdleCallback(() => settingsPort.prewarm?.());
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (idle !== undefined) cancelIdleCallback(idle);
+    };
+  }, [settingsPort, startup]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [agentBrowserOpen, setAgentBrowserOpen] = useState(false);
   const [agentBrowserRequest, setAgentBrowserRequest] = useState(0);
@@ -3829,7 +3843,7 @@ function NativeDesktopContent({
   function tryPluginExample(text: string) {
     if (!directory?.storeId || !state?.generation || !preparationReadsReady) return;
     guardPluginNavigation(() => {
-      beginConversation();
+      beginConversation(preparing ? undefined : settingsSnapshot.workspaceId);
       pluginTrial.current = {
         page: pageIntent.current,
         storeId: directory.storeId,
@@ -8838,6 +8852,7 @@ function NativeDesktopContent({
             bridge={bridge}
             state={settingsSnapshot}
             settingsOpen={settingsOpen}
+            registrationRevision={state?.promptReferenceRevision}
             marketplaceBrowse={marketplaceBrowse}
             focusSearchOnBrowse={focusMarketplaceSearch}
             onOpenSettings={(target: PluginStoreDestination, origin: HTMLElement) => {

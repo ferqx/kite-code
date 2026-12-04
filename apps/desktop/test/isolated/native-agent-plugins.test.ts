@@ -32,7 +32,7 @@ test('a Marketplace Registry option only installs from its exact confirmed previ
     workerPath: fileURLToPath(new URL('../../electron/agent-plugin-worker.ts', import.meta.url)),
     async publishMarketplace(publication) {
       servicePublications++;
-      if (activeInService && publication.kind !== 'disable' && publication.kind !== 'component')
+      if (activeInService && (publication.kind === 'update' || publication.kind === 'rollback'))
         throw Error('plugin_update_active_work');
       const store = createAgentPluginStore(profilePath);
       if (
@@ -217,13 +217,11 @@ test('a Marketplace Registry option only installs from its exact confirmed previ
     } as const;
     activeInService = true;
     await owner.invoke(disable);
-    await expect(owner.invoke(remove)).rejects.toThrow('plugin_update_active_work');
     expect(store.list()[0]?.enabled).toBe(false);
     expect(store.mcpSources('workspace')).toEqual([]);
     const callsAfterDisable = servicePublications;
     await owner.invoke(disable);
     expect(servicePublications).toBe(callsAfterDisable);
-    activeInService = false;
     const pluginState = join(profilePath, 'agent-plugins', '.kite-plugin-state', plugin.pluginId);
     await mkdir(pluginState, { recursive: true });
     await writeFile(join(pluginState, 'data'), 'blocked cleanup fixture');

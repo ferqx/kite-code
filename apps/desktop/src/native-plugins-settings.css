@@ -211,37 +211,6 @@
   margin-inline-end: auto;
 }
 
-.plugin-settings-remove-scope {
-  flex-basis: 100%;
-  line-height: 1.45;
-}
-
-.kite-client .right-sidebar-editor-footer .plugin-settings-retain-data {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  margin: 0;
-  margin-inline-end: auto;
-  font-size: 0.85rem;
-}
-
-.plugin-settings-retain-data:has(input:enabled) {
-  cursor: pointer;
-}
-
-.plugin-settings-retain-data input {
-  flex: none;
-  margin: 0;
-  accent-color: var(--primary);
-}
-
-.plugin-settings-retain-data input:focus-visible {
-  outline: 2px solid var(--ring, var(--input));
-  outline-offset: 3px;
-}
-
 .plugin-settings-operation[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;

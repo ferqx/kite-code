@@ -6,10 +6,12 @@ import type {
   NativeUserMcpSubmission,
 } from './mcp-bridge';
 import type { NativeSettingsRequestPort } from './native-bridge';
+import { useNativeErrorFeedback } from './native-error-feedback';
 import { nativeMarketCatalog } from './native-market-catalog';
 import { mcpCatalogueSetup } from './native-mcp-catalogue-setup';
 import { type McpLoginPrompt, NativeMcpLoginDialog } from './native-mcp-login-dialog';
-import { useMarketCatalogue } from './native-plugin-catalogue';
+import { NativeToast } from './native-message';
+import { pluginError, removePluginAndData, useMarketCatalogue } from './native-plugin-catalogue';
 import {
   type NativeMarketplaceBrowseState,
   NativePluginMarketplace,
@@ -45,6 +47,7 @@ export function NativePluginsPage({
   bridge,
   state,
   settingsOpen,
+  registrationRevision,
   onOpenSettings,
   onTryExample,
   language,
@@ -54,6 +57,7 @@ export function NativePluginsPage({
   bridge: NativeSettingsRequestPort;
   state: PluginPageState;
   settingsOpen: boolean;
+  registrationRevision?: number;
   onOpenSettings(destination: PluginStoreDestination, origin: HTMLElement): void;
   onTryExample?(text: string): void;
   language?: DescriptionLanguage;
@@ -62,13 +66,17 @@ export function NativePluginsPage({
 }) {
   const { generation, storeId, workspaceId, pluginMcpSessionId } = state;
   const [legacyMarketplace, setLegacyMarketplace] = useState(false);
+  const [removingPluginId, setRemovingPluginId] = useState<string>();
   const registered = useMarketCatalogue(
     bridge,
     generation,
     storeId,
     workspaceId,
-    settingsOpen || legacyMarketplace,
+    settingsOpen || legacyMarketplace || !!removingPluginId,
+    registrationRevision,
   );
+  const removalFeedback = useNativeErrorFeedback(registered.identity);
+  const removalFlight = useRef(false);
   const localMarketplaceBrowse = useRef<NativeMarketplaceBrowseState>(undefined);
   const noMarketplace = useCallback(() => setLegacyMarketplace(true), []);
   const [facts, setFacts] = useState<NativeUserMcpFacts>();
@@ -90,6 +98,32 @@ export function NativePluginsPage({
       mounted.current = false;
     };
   }, []);
+  async function removePlugin(pluginId: string) {
+    if (
+      !storeId ||
+      settingsOpen ||
+      removalFlight.current ||
+      !registered.plugins?.some((plugin) => plugin.pluginId === pluginId)
+    )
+      return;
+    removalFlight.current = true;
+    removalFeedback.report();
+    setRemovingPluginId(pluginId);
+    const scope = { generation, expectedStoreId: storeId, workspaceId };
+    const current = () => mounted.current && identity.current === registered.identity;
+    try {
+      const result = await removePluginAndData(bridge, scope, pluginId);
+      if (current()) registered.replace(result.plugins);
+    } catch (error) {
+      if (current()) {
+        registered.refresh();
+        removalFeedback.report(pluginError(error, 'remove'));
+      }
+    } finally {
+      removalFlight.current = false;
+      if (mounted.current) setRemovingPluginId(undefined);
+    }
+  }
   const readMcp = useCallback(
     async (publish = true) => {
       const result = await bridge.request({ method: 'settings.userMcp.read', generation });
@@ -422,7 +456,10 @@ export function NativePluginsPage({
           installedError={registered.error}
           onRetryInstalled={registered.refresh}
           onInstalled={registered.include}
+          removingPluginId={removingPluginId}
+          onRemovePlugin={removePlugin}
           onOpenSettings={onOpenSettings}
+          onTryExample={onTryExample}
           browse={marketplaceBrowse ?? localMarketplaceBrowse}
           focusSearchOnBrowse={focusSearchOnBrowse}
           onUnavailable={noMarketplace}
@@ -441,6 +478,7 @@ export function NativePluginsPage({
           }
         />
       )}
+      <NativeToast message={removalFeedback.message} onDismiss={removalFeedback.dismiss} />
     </>
   );
 }

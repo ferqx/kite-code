@@ -858,11 +858,10 @@ test('Marketplace reserves and retires only the exact idle carrier, then holds u
     const action = await f.runtime.waitForCommand(commandId, { timeoutMs: 5000 });
     return f.store.getExecution((action.receipt as { executionId: string }).executionId);
   };
-  const take = (revision: string, preserveOtherIdle = false, targetServerId?: string) =>
+  const take = (revision: string, targetServerId?: string) =>
     f.lifecycle.reserveManagedPublication({
       storeId: f.expectedStoreId,
       pluginId: managed.a.pluginId,
-      preserveOtherIdle,
       targetServerId,
       matchesCurrent: (source) =>
         source.workspaceId === 'w' && source.revision === revision && source.serverId === 'local',
@@ -876,9 +875,9 @@ test('Marketplace reserves and retires only the exact idle carrier, then holds u
     const stale = take('stale-revision');
     expect(stale.carriers).toEqual([]);
     stale.release();
-    const sibling = take(managed.a.revision, true, 'other-server');
+    const sibling = take(managed.a.revision, 'other-server');
     expect(sibling.targetCount).toBe(0);
-    expect(sibling.carriers.map(({ sessionId }) => sessionId).sort()).toEqual(['a', 'b']);
+    expect(sibling.carriers).toEqual([]);
     sibling.release();
 
     const checked = take(managed.a.revision);
@@ -899,9 +898,9 @@ test('Marketplace reserves and retires only the exact idle carrier, then holds u
     expect((await connect('a', 'after-released'))?.status).toBe('succeeded');
     expect(f.connections).toBe(2);
 
-    const published = take(managed.a.revision, true, 'local');
+    const published = take(managed.a.revision, 'local');
     expect(published.targetCount).toBe(1);
-    expect(published.carriers.map(({ sessionId }) => sessionId).sort()).toEqual(['a', 'b']);
+    expect(published.carriers.map(({ sessionId }) => sessionId)).toEqual(['a']);
     let stopReadPermitted = false;
     let stopReads = 0;
     f.store.finishExecution = async (input) => {
@@ -1011,7 +1010,77 @@ test('disabling a managed MCP fences its active request while version publicatio
   }
 }, 15000);
 
-test('disabling a managed MCP collects a late opening before it can initialize', async () => {
+test('removing a managed plugin stops active MCP work and fences new connections until publication', async () => {
+  const toolEntered = Promise.withResolvers<void>();
+  const releaseTool = Promise.withResolvers<void>();
+  const source = { pluginId: 'target-plugin', workspaceId: 'w', revision: 'old-installation' };
+  const f = await fixture(true, undefined, false, {
+    scopedSource: true,
+    managedPublicationSources: { a: source, b: source },
+    beforeToolReply: async () => {
+      toolEntered.resolve();
+      await releaseTool.promise;
+    },
+  });
+  const connect = async (commandId: string) => {
+    await f.runtime.submitCommand({
+      expectedStoreId: f.expectedStoreId,
+      sessionId: 'b',
+      subjectId: 'user',
+      commandId,
+      request: {
+        kind: 'extension.invoke',
+        extensionId: mcpLifecycleExtensionId,
+        actionId: 'mcp.connect',
+        definitionVersion: '1',
+        input: { serverId: 'local', key: commandId },
+      },
+    });
+    const action = await f.runtime.waitForCommand(commandId, { timeoutMs: 5000 });
+    return f.store.getExecution((action.receipt as { executionId: string }).executionId);
+  };
+  const run = f.run('a', 'using-plugin');
+  try {
+    await toolEntered.promise;
+    const input = {
+      storeId: f.expectedStoreId,
+      pluginId: source.pluginId,
+      removal: true,
+      matchesCurrent: () => false,
+    } as const;
+    const removal = f.lifecycle.reserveManagedPublication(input);
+    try {
+      expect(removal.targetCount).toBe(1);
+      expect(removal.carriers.map(({ sessionId }) => sessionId)).toEqual(['a']);
+      expect(() => f.lifecycle.reserveManagedPublication(input)).toThrow('plugin_update_busy');
+      expect((await connect('while-removing'))?.result).toMatchObject({
+        content: 'mcp_source_stale',
+      });
+      expect(await removal.retire(({ executionId }) => f.store.getExecution(executionId))).toBe(
+        'ended',
+      );
+      expect(f.stops).toEqual(['a']);
+      expect((await connect('before-publication'))?.result).toMatchObject({
+        content: 'mcp_source_stale',
+      });
+      expect(f.opens).toBe(1);
+    } finally {
+      removal.release();
+    }
+    releaseTool.resolve();
+    expect((await connect('after-unpublished-removal'))?.status).toBe('succeeded');
+    expect(f.opens).toBe(2);
+  } finally {
+    releaseTool.resolve();
+    await run.catch(() => {});
+    await f.close();
+  }
+}, 15000);
+
+test.each([
+  'disable',
+  'remove',
+] as const)('%s collects a late managed MCP opening before it can initialize', async (operation) => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const source = { pluginId: 'target-plugin', workspaceId: 'w', revision: 'current-target' };
@@ -1032,15 +1101,22 @@ test('disabling a managed MCP collects a late opening before it can initialize',
       storeId: f.expectedStoreId,
       pluginId: source.pluginId,
       matchesCurrent: ({ revision }) => revision === source.revision,
-      withdrawActive: true,
+      ...(operation === 'remove' ? { removal: true } : { withdrawActive: true }),
     });
     expect(active.targetCount).toBe(1);
-    const stopped = active.retire(({ executionId }) => f.store.getExecution(executionId));
-    await Promise.resolve();
+    const stopped = active.retire(
+      ({ executionId }) => f.store.getExecution(executionId),
+      AbortSignal.timeout(5000),
+    );
+    if (operation === 'remove') {
+      await Bun.sleep(2100);
+      expect(f.connections).toBe(0);
+    }
     release.resolve();
     expect(await stopped).toBe('ended');
     expect(f.connections).toBe(0);
     expect(f.stops).toEqual(['a']);
+    active.release();
   } finally {
     release.resolve();
     await run?.catch(() => {});
@@ -1090,6 +1166,19 @@ test('Marketplace keeps the exact old MCP scope fenced when transport stop is un
     });
     expect(f.connections).toBe(1);
     expect(f.stops).toEqual(['a']);
+    const removal = f.lifecycle.reserveManagedPublication({
+      storeId: f.expectedStoreId,
+      pluginId: source.pluginId,
+      matchesCurrent: () => false,
+      removal: true,
+    });
+    expect(removal.targetCount).toBe(1);
+    f.confirmStop = true;
+    expect(await removal.retire(({ executionId }) => f.store.getExecution(executionId))).toBe(
+      'ended',
+    );
+    removal.release();
+    expect(f.stops).toEqual(['a', 'a']);
   } finally {
     f.confirmStop = true;
     await f.close();

@@ -216,10 +216,13 @@ type ReadPublicationExecution = (carrier: McpPublicationCarrier) => Promise<Publ
 export type McpPublicationReservation = {
   carriers: readonly McpPublicationCarrier[];
   targetCount: number;
-  /** Release only while the original version is still current. */
+  /** Release unused holders, or finish the plugin-wide fence after a removal attempt. */
   release(): void;
   /** Stop only the exact reserved transports and verify their original terminal records. */
-  retire(readExecution: ReadPublicationExecution): Promise<'ended' | 'unknown'>;
+  retire(
+    readExecution: ReadPublicationExecution,
+    signal?: AbortSignal,
+  ): Promise<'ended' | 'unknown'>;
 };
 export interface McpScopedSourceResolution {
   /** Actual source display name only; never authorization evidence. */
@@ -388,6 +391,14 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     readExecution?: ReadPublicationExecution;
   };
   const publicationHolders = new Map<string, PublicationHolder>();
+  const managedRemovals = new Set<string>();
+  const managedRemovalKey = (storeId: string, pluginId: string) =>
+    JSON.stringify([storeId, pluginId]);
+  function assertManagedSourceNotRemoving(storeId: string, source?: McpScopedSourceResolution) {
+    const managed = source?.managedPublicationSource;
+    if (managed && managedRemovals.has(managedRemovalKey(storeId, managed.pluginId)))
+      throw new McpAdapterError('mcp_source_stale');
+  }
   let holderEpoch = 0;
   function claim(
     storeId: string,
@@ -432,6 +443,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       throw new McpAdapterError('mcp_holder_changed');
   }
   function wireFresh(entry: Entry, publicationProbe = false) {
+    assertManagedSourceNotRemoving(entry.storeId, entry.source);
     const scope = scopeKey(entry.storeId, entry.sessionId, entry.serverId);
     const ticket = tickets.get(scope);
     if (
@@ -644,10 +656,14 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
     pluginId: string;
     targetServerId?: string | null;
     matchesCurrent(source: McpManagedPublicationSource & { serverId: string }): boolean;
-    preserveOtherIdle?: boolean;
     withdrawActive?: true;
+    removal?: true;
   }): McpPublicationReservation {
     if (closed) throw new McpAdapterError('mcp_adapter_closed');
+    const removalKey = input.removal ? managedRemovalKey(input.storeId, input.pluginId) : undefined;
+    if (removalKey && managedRemovals.has(removalKey))
+      throw new McpAdapterError('plugin_update_busy');
+    const withdrawActive = input.withdrawActive || input.removal;
     const matchesTarget = (candidate: {
       storeId: string;
       serverId: string;
@@ -658,28 +674,30 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         candidate.storeId === input.storeId &&
         source?.pluginId === input.pluginId &&
         (input.targetServerId === undefined || input.targetServerId === candidate.serverId) &&
-        input.matchesCurrent({ ...source, serverId: candidate.serverId })
+        (input.removal || input.matchesCurrent({ ...source, serverId: candidate.serverId }))
       );
     };
     const targets: PublicationHolder[] = [];
+    const reserved: PublicationHolder[] = [];
     const carriers: McpPublicationCarrier[] = [];
-    const openings = input.withdrawActive ? [...admitted.values()].filter(matchesTarget) : [];
+    const openings = withdrawActive ? [...admitted.values()].filter(matchesTarget) : [];
+    let unverifiedRemovalTarget = false;
     for (const [scope, entry] of live) {
-      const source = entry.source?.managedPublicationSource;
-      const target =
-        source?.pluginId === input.pluginId &&
-        (input.targetServerId === undefined || input.targetServerId === entry.serverId);
+      if (!matchesTarget(entry)) continue;
       const ticket = tickets.get(scope);
-      const withdrawing = target && input.withdrawActive;
-      const ref = entry.ref ?? (withdrawing && ticket?.newEntry === entry ? ticket.ref : undefined);
+      const ref =
+        entry.ref ?? (withdrawActive && ticket?.newEntry === entry ? ticket.ref : undefined);
+      const existing = publicationHolders.get(scope);
+      if (input.removal && existing?.entry === entry) {
+        targets.push(existing);
+        continue;
+      }
       if (
-        entry.storeId !== input.storeId ||
-        (target ? !matchesTarget(entry) : !input.preserveOtherIdle) ||
-        publicationHolders.has(scope) ||
+        existing ||
         entries.get(entry.executionId) !== entry ||
         entry.definitionId !== mcpSourceConnectionJobId ||
-        entry.terminal ||
-        (!withdrawing &&
+        (!input.removal && entry.terminal) ||
+        (!withdrawActive &&
           (ticket ||
             !entry.scope ||
             !entry.transport ||
@@ -696,8 +714,10 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         ref.extensionId !== mcpLifecycleExtensionId ||
         ref.childSessionId !== undefined ||
         ref.key !== `connection/${entry.serverId}/${entry.key}`
-      )
+      ) {
+        if (input.removal) unverifiedRemovalTarget = true;
         continue;
+      }
       const carrier = Object.freeze({
         originStoreId: entry.storeId,
         sessionId: entry.sessionId,
@@ -709,29 +729,33 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         definitionVersion: entry.definitionVersion,
       });
       carriers.push(carrier);
-      if (target) targets.push({ entry, scope, disposed: deferred(), carrier });
+      const holder = { entry, scope, disposed: deferred<void>(), carrier };
+      targets.push(holder);
+      reserved.push(holder);
     }
     // No await between capturing readiness and fencing the original wire/connection scope.
-    for (const target of targets) publicationHolders.set(target.scope, target);
+    for (const target of reserved) publicationHolders.set(target.scope, target);
+    if (removalKey) managedRemovals.add(removalKey);
     let released = false;
     let retirement: Promise<'ended' | 'unknown'> | undefined;
     return {
       carriers: Object.freeze(carriers),
       targetCount: targets.length,
       release() {
-        if (retirement || released) return;
+        if (released || (retirement && !removalKey)) return;
         released = true;
-        for (const target of targets) releasePublicationHolder(target);
+        if (removalKey) managedRemovals.delete(removalKey);
+        if (!retirement) for (const target of reserved) releasePublicationHolder(target);
       },
-      retire(readExecution) {
-        if (released) return Promise.resolve('unknown');
+      retire(readExecution, signal) {
         if (retirement) return retirement;
+        if (released) return Promise.resolve('unknown');
         for (const opening of openings) opening.withdrawn = true;
         retirement = Promise.resolve().then(async () => {
           const outcomes = await Promise.allSettled(
             targets.map(async (target) => {
               target.readExecution = readExecution;
-              const pendingOpen = input.withdrawActive && !target.entry.transport;
+              const pendingOpen = withdrawActive && !target.entry.transport;
               const confirmation = await stop(target.entry);
               if (
                 !pendingOpen &&
@@ -741,17 +765,23 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
                 return false;
               // A transport ACK precedes the Runtime's terminal database write. The original
               // dispose hook observes the end of that write attempt, even if it failed.
-              const deadline = AbortSignal.timeout(2_000);
-              await Promise.race([
-                target.disposed.promise,
-                new Promise<void>((resolve) =>
-                  deadline.addEventListener('abort', () => resolve(), { once: true }),
-                ),
-              ]);
+              if (!target.entry.disposed) {
+                const deadline = input.removal && signal ? signal : AbortSignal.timeout(2_000);
+                let abort: () => void;
+                await Promise.race([
+                  target.disposed.promise,
+                  new Promise<void>((resolve) => {
+                    abort = resolve;
+                    if (deadline.aborted) resolve();
+                    else deadline.addEventListener('abort', abort, { once: true });
+                  }),
+                ]).finally(() => deadline.removeEventListener('abort', abort));
+              }
               return completePublicationStop(target);
             }),
           );
-          return outcomes.every((outcome) => outcome.status === 'fulfilled' && outcome.value)
+          return !unverifiedRemovalTarget &&
+            outcomes.every((outcome) => outcome.status === 'fulfilled' && outcome.value)
             ? 'ended'
             : 'unknown';
         });
@@ -916,6 +946,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
         context.signal.throwIfAborted();
         assertTicket(admission.ticket);
         if (admission.withdrawn) throw new McpAdapterError('mcp_source_stale');
+        assertManagedSourceNotRemoving(value.originStoreId, source);
         if (admission.ticket.bootstrapExecutionId !== context.executionId)
           throw new McpAdapterError('mcp_bootstrap_unavailable');
         admitted.delete(value.bootstrapId);
@@ -997,6 +1028,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
       let openingAttempted = false;
       try {
         context.signal.throwIfAborted();
+        assertManagedSourceNotRemoving(value.originStoreId, source);
         source?.assertFresh({ signal: context.signal });
         const binding = Object.freeze({
           serverId: server.id,
@@ -1060,6 +1092,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
               }
             : {}),
           createTransport: async () => {
+            assertManagedSourceNotRemoving(value.originStoreId, source);
             source?.assertFresh({ signal: context.signal });
             assertTicket(admission.ticket);
             if (admission.ticket.newEntry !== entry)
@@ -1522,6 +1555,7 @@ export function createMcpLifecycle(options: McpLifecycleOptions) {
           ...captured,
           configDigest: createMcpAdapter(captured).getCatalogue().configDigest,
         };
+        assertManagedSourceNotRemoving(own.originStoreId, source);
         source.assertFresh({ signal: context.signal });
       } catch (error) {
         return {

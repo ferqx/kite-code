@@ -28,7 +28,7 @@ Registry 的分发选项 ID 会随版本变化。更新检查从已验证的安�
 
 已就绪的 MCP 连接通过原长期 Job 保存监督。更新或回退时，所选插件的空闲连接可凭本进程 holder 和准确持久回执跨过发布门禁。先在同一写事务内封住旧范围的新请求，再切换版本指针。这样被活动任务或发布前核对挡住的切换不会先关闭原连接，而传输停止的网络或进程等待也不会占住 SQLite 写锁。只有确认指针已发布才停止原连接。关闭未确认时隔离保留，避免新连接覆盖原监督事实。其他连接仍受活动检查，工作区读集仍绑定全部受管来源。见 [MCP 生命周期](../../../../packages/agent/src/mcp/README.md)。
 
-移除在第一次门禁通过后，于锁外确认目标连接停止。Windows 的本地 MCP 可以持有自己的工作目录，实际撤下前需要原 Job 的持久停止证明。等待期间新接纳的工作会在第二次持锁核对时阻止操作。原安装和退役目录按准确摘要配对，递归删除由既有 Worker 完成。停用采用独立的[任务运行期开关决定](../../implemented/bug-fix/2026-12-03-plugin-enablement-during-work.md)，允许先保存开关，再关闭目标连接。[Service owner](../../../../apps/service/README.md#agent-plugins-受管来源)
+[任务运行期间的卸载决定](../../implemented/bug-fix/2026-12-04-plugin-removal-during-work.md)替代了卸载时的全配置空闲检查。Windows 的本地 MCP 可以持有自己的工作目录，实际撤下前仍需核对目标连接的原 Job 停止证明。原安装和退役目录按准确摘要配对，递归删除由既有 Worker 完成。停用采用独立的[任务运行期开关决定](../../implemented/bug-fix/2026-12-03-plugin-enablement-during-work.md)，允许先保存开关，再关闭目标连接。[Service owner](../../../../apps/service/README.md#agent-plugins-受管来源)
 
 随包 Registry 启动器沿当前制品库存保留验证链。npm 的依赖目录以普通归档沿用旧验证器支持的制品结构，已准入连接在专属 Profile 内准备闭包。缺少 Python 时，明确准备由 Service 校验原始归档和最终普通文件树的两个固定摘要，再发布给现有启动链。依赖缓存使用较短的 Profile 路径，避免 Windows 原生依赖受插件数据目录深度影响。[运行时边界](../../../../apps/service/README.md#agent-plugins-受管来源)
 

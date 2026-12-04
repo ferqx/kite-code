@@ -10,7 +10,7 @@ Status: implemented
 
 用户可在任务运行期间停用插件或单个包内组件。开关只修改现行安装记录，保留原包与封存技能。确认停用时锁内核对 Store 和准确安装，已经接纳的任务仍由原会话运行。涉及 MCP 时先隔离目标连接，开关写入后由原连接流程收尾，包括正在打开或处理请求的连接。已发出的远程调用按实际结果结算。
 
-此决定替代 [Marketplace V1 生命周期](../../proposed/architecture/2026-12-02-marketplace-v1-plugin-lifecycle.md)对启停采用全配置空闲检查和先停止连接的选择。更新、回退及实际卸载仍采用原保护。
+此决定替代 [Marketplace V1 生命周期](../../proposed/architecture/2026-12-02-marketplace-v1-plugin-lifecycle.md)对启停采用全配置空闲检查和先停止连接的选择。更新与回退继续采用原空闲检查。卸载边界见[任务运行期间的商店插件卸载](2026-12-04-plugin-removal-during-work.md)。
 
 ## Alternatives considered
 

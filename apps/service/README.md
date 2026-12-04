@@ -1283,7 +1283,7 @@ Windows 的真配对 Service 回归在 700 份资源校验尚未完成时读取�
 
 版本切换的空闲检查只接受本进程持有、已就绪且无在途请求的所选插件旧连接。核对安装代次与具体服务器后，Core 同步暂停该范围的新请求，SQLite 复验对应的无 Run 连接 Job 和原持久回执。其他连接仍受活动检查，因为受管来源变化也会改变工作区的完整来源读集。明确未发布时解除暂停。确认发布后，在事务外沿原连接生命周期停止旧传输并核对持久结果。已切换但旧连接停止未确认时，私有端口返回该情况供 Desktop 精确读回并提示。版本指针未知时保留原连接隔离，读回不重复写入。见 [连接生命周期](../../packages/agent/src/mcp/README.md)与 [Store 发布门禁](../../packages/agent/src/storage/README.md#marketplace-发布与任务接纳)。
 
-移除商店安装时，[同一私有端口](src/marketplace-publication.ts)绑定现行安装及完整注册摘要。第一次 Store 写入门禁核实任务和连接状态，保留经确认的目标空闲连接。在事务外停止这些连接并读回原 Job 的持久终态，再取得写锁复验原注册和当前工作。等待期间进入的活动工作或重新建立的目标连接都会阻止写入。其他已就绪的空闲连接可凭自己的原 Job 通过检查，继续沿原来源读集验证及恢复。停止没有证实时保留当前注册。已核实移除时，窄事务只移动原安装目录并同步相关目录，随后 Worker 清理准确移除的目录与所选运行数据。[安装回归](test/isolated/agent-marketplace-installation.test.ts) · [连接回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
+移除商店安装时，[同一私有端口](src/marketplace-publication.ts)在 Store 写锁内核对完整注册摘要，并封住该插件的新 MCP 开启。目标插件已就绪、在途或正建立的连接由原生命周期在事务外停止，随后读回原 Job 的持久终态。其他任务与连接继续运行。等待期间进入的普通工作仍可接纳。临时 SQLite 写锁竞争在原请求内等待，只有确认事务尚未开始才再申请写锁。停止无法核实时保留原注册及原连接隔离。取得停止证明后持锁复核准确原安装，再移动原安装目录。Worker 清理准确移除的目录和运行数据。[配对发布回归](test/isolated/process-service.test.ts) · [安装回归](test/isolated/agent-marketplace-installation.test.ts) · [连接回归](../../packages/agent/test/isolated/mcp/lifecycle.test.ts)
 
 停用插件及切换包内组件复用私有发布端口和现行注册摘要校验，适用于商店及自定义仓库安装。短写事务核实 Store 与准确安装后保存开关，可以与活动 Run 共存。原包资源、封存技能与安装版本继续保留，更新和回退带上当前偏好。停用 MCP 时，在事务内隔离相应服务器的原连接，写入成功后在事务外关闭并读回原 Job。已经派发的调用会得到真实结果，连接未确认时继续隔离旧范围并向设置页返回实际状态。实际任务的继续、失败及恢复由原运行流程持有。[配对回归](test/isolated/process-service.test.ts) · [安装 Store 回归](test/isolated/agent-plugin-store.test.ts)
 

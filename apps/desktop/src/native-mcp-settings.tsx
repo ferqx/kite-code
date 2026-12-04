@@ -197,6 +197,7 @@ export function NativeMcpSettings({
   const address = transport === 'http' ? draft.url : draft.command;
   const [expiry, setExpiry] = useState('');
   const [editingExpiry, setEditingExpiry] = useState(false);
+  const [sourceMenuHost, setSourceMenuHost] = useState<HTMLDivElement | null>(null);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [pendingObservation, setPendingObservation] = useState(0);
   const [local, setLocal] = useState<NativeUserMcpSubmission[]>([]);
@@ -209,6 +210,7 @@ export function NativeMcpSettings({
     origin = useRef<HTMLElement | null>(null),
     nameField = useRef<HTMLInputElement>(null),
     addressField = useRef<HTMLInputElement>(null),
+    sourceHeading = useRef<HTMLHeadingElement>(null),
     heading = useRef<HTMLHeadingElement>(null);
   const identity = `${generation}/${storeId ?? ''}`,
     current = useRef(identity);
@@ -497,9 +499,10 @@ export function NativeMcpSettings({
       else nameField.current?.focus();
     }
     if (panel?.kind === 'market') {
-      if (marketPanelAvailable) heading.current?.focus();
+      if (marketPanelAvailable) heading.current?.focus({ preventScroll: true });
       else abandonMarketPanel();
     }
+    if (panel?.kind === 'source') sourceHeading.current?.focus({ preventScroll: true });
   }, [panel, marketPanelAvailable]);
   useEffect(() => {
     if (!panel && !reading && !busy && restoreFocus.current) {
@@ -509,7 +512,7 @@ export function NativeMcpSettings({
         : addButton.current && !addButton.current.disabled
           ? addButton.current
           : (listFocus?.current ?? refreshButton.current)
-      )?.focus();
+      )?.focus({ preventScroll: true });
     }
   }, [panel, reading, busy, listFocus]);
   useEffect(() => {
@@ -1166,13 +1169,16 @@ export function NativeMcpSettings({
             label={
               featuredId ? '插件详情' : panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')
             }
-            detailFocus={featuredId ? heading : undefined}
+            detailFocus={panel.kind === 'source' ? sourceHeading : featuredId ? heading : undefined}
             title={
               featuredId ? '插件详情' : panel.kind === 'add' ? '新增 MCP' : (source?.name ?? 'MCP')
             }
             onClose={requestEditorClose}
           >
-            <div className="catalogue-settings provider-panel-content mcp-settings">
+            <div
+              className="catalogue-settings provider-panel-content mcp-settings"
+              ref={setSourceMenuHost}
+            >
               <div className="provider-editor right-sidebar-editor">
                 <div className="provider-editor-body right-sidebar-editor-body">
                   {panel.kind === 'add' && (
@@ -1252,7 +1258,7 @@ export function NativeMcpSettings({
                           <McpSourceMenu
                             source={source}
                             disabled={!writable}
-                            container={panelHost}
+                            container={sourceMenuHost ?? panelHost}
                             onAction={(operation, confirm) =>
                               confirm ? setReview(operation) : void submit(operation)
                             }

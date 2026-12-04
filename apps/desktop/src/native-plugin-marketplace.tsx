@@ -1,4 +1,5 @@
 import {
+  addPromptReference,
   Button,
   Dialog,
   DialogClose,
@@ -7,7 +8,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
+  inlineCapabilityText,
+  joinPromptReferences,
   PluginIdentity,
   SettingsActionIcon,
   SettingsNavigationIcon,
@@ -65,7 +72,6 @@ type Detail = {
   preview?: NativePluginInspection;
   optionId?: string;
   versionChanged?: boolean;
-  installed?: NativeInstalledPlugin;
   error?: string;
   uncertainRevision?: string;
 };
@@ -82,6 +88,35 @@ function isInstallable(preview: NativePluginInspection) {
   return (
     preview.marketplaceInstallable !== false &&
     (!preview.marketplaceOptions || !!preview.marketplaceOptionId)
+  );
+}
+
+function isPublicSkillEntry(entry: Entry) {
+  return entry.sourceId === 'clawhub' || entry.sourceId === 'skills-sh';
+}
+
+function unsupportedMarketplaceSkill(entry: Entry, components = entry.components) {
+  const firstSkill = components?.skills[0];
+  if (
+    isPublicSkillEntry(entry) &&
+    typeof firstSkill === 'object' &&
+    firstSkill.status === 'unsupported'
+  )
+    return firstSkill;
+  return undefined;
+}
+
+function entryAllowsInstall(entry: Entry) {
+  return entry.compatibility !== 'unsupported' && !unsupportedMarketplaceSkill(entry);
+}
+
+function trialDraft(id: string, name: string) {
+  const reference = { kind: 'plugin', id, name } as const;
+  const references = addPromptReference([], reference);
+  if (!references) return undefined;
+  return joinPromptReferences(
+    `请使用 ${inlineCapabilityText(reference)} 演示一个适合它的任务，按需调用该插件提供的 MCP 服务或技能。`,
+    references,
   );
 }
 
@@ -270,7 +305,10 @@ export function NativePluginMarketplace({
   installedError,
   onRetryInstalled,
   onInstalled,
+  removingPluginId,
+  onRemovePlugin,
   onOpenSettings,
+  onTryExample,
   onUnavailable,
   browse,
   focusSearchOnBrowse,
@@ -285,7 +323,10 @@ export function NativePluginMarketplace({
   installedError?: string;
   onRetryInstalled(): void;
   onInstalled(plugin: NativeInstalledPlugin): void;
+  removingPluginId?: string;
+  onRemovePlugin(id: string): void;
   onOpenSettings(destination: PluginStoreDestination, origin: HTMLElement): void;
+  onTryExample?(text: string): void;
   onUnavailable(): void;
   browse: RefObject<NativeMarketplaceBrowseState | undefined>;
   focusSearchOnBrowse?: RefObject<boolean>;
@@ -361,6 +402,9 @@ export function NativePluginMarketplace({
   const checked = useRef(new Set<string>());
   const readEpoch = useRef(0);
   const detailEpoch = useRef(0);
+  const detailCache = useRef(
+    new WeakMap<Entry, { profileIdentity: string; metadata: NativeMarketplaceDetail }>(),
+  );
   const searchId = useId();
   const search = useRef<HTMLInputElement>(null);
   const sourceTrigger = useRef<HTMLButtonElement>(null);
@@ -749,7 +793,7 @@ export function NativePluginMarketplace({
   }
 
   function closeDetail() {
-    const operation = pending.current;
+    const operation = pending.current?.entryId === detail?.entry.id ? pending.current : undefined;
     detailEpoch.current++;
     if (operation?.kind === 'registration') {
       setDetail(undefined);
@@ -784,10 +828,7 @@ export function NativePluginMarketplace({
     return result.inspection;
   }
 
-  function showRegistrationDetail(
-    entryId: string,
-    result: Pick<Detail, 'installed' | 'error' | 'uncertainRevision'>,
-  ) {
+  function showRegistrationDetail(entryId: string, result: RegistrationFeedback) {
     setDetail((prior) =>
       prior?.entry.id === entryId
         ? {
@@ -800,9 +841,14 @@ export function NativePluginMarketplace({
   }
 
   function installedResult(entry: Entry, plugin: NativeInstalledPlugin) {
+    const row = marketplaceRow(rows.current, entry.id);
+    if (row?.contains(detailTrigger.current) && detailTrigger.current === document.activeElement)
+      row
+        .querySelector<HTMLButtonElement>('.kite-marketplace-card-entry')
+        ?.focus({ preventScroll: true });
     registrationFeedback.current.delete(entry.id);
     onInstalled(plugin);
-    showRegistrationDetail(entry.id, { installed: plugin });
+    showRegistrationDetail(entry.id, {});
     setSnapshot(
       (prior) =>
         prior && {
@@ -858,7 +904,7 @@ export function NativePluginMarketplace({
   }
 
   async function install(target: Detail) {
-    if (!scope || pending.current || !current()) return;
+    if (!scope || pending.current || removingPluginId || !current()) return;
     const { entry, uncertainRevision } = target;
     const progressId = progress.start({ phase: uncertainRevision ? 'confirm' : 'fetch' });
     let operation: InstallOperation = uncertainRevision
@@ -957,29 +1003,33 @@ export function NativePluginMarketplace({
     }
   }
 
-  function openEntry(entry: Entry, trigger: HTMLButtonElement) {
+  function openEntry(entry: Entry, trigger: HTMLButtonElement, startInstall = false) {
     const feedback = registrationFeedback.current.get(entry.id);
     const registered = registeredId(entry);
-    if (registered && !feedback?.uncertainRevision) {
-      onOpenSettings({ kind: 'plugin', id: registered }, trigger);
-      return;
-    }
+    if (registered && registered === removingPluginId) return;
     detailTrigger.current = trigger;
     const operation = pending.current;
     const registering = operation?.kind === 'registration' && operation.entryId === entry.id;
-    setDetail({
+    const cached = detailCache.current.get(entry);
+    const metadata = cached?.profileIdentity === profileIdentity ? cached.metadata : undefined;
+    const target: Detail = {
       entry,
-      readingComponents: !!profileScope && !entry.components,
+      metadata,
+      readingComponents: !!profileScope && !metadata && !entry.components,
       ...(registering
         ? { uncertainRevision: operation.checking ? feedback?.uncertainRevision : undefined }
         : feedback),
-    });
+    };
+    setDetail(target);
     if (!profileScope) return;
     const read = ++detailEpoch.current;
-    function finish(metadata?: NativeMarketplaceDetail) {
+    function finish(loaded?: NativeMarketplaceDetail) {
       if (!profileCurrent() || detailEpoch.current !== read) return;
+      if (loaded) detailCache.current.set(entry, { profileIdentity, metadata: loaded });
       setDetail((prior) =>
-        prior?.entry.id === entry.id ? { ...prior, metadata, readingComponents: false } : prior,
+        prior?.entry.id === entry.id
+          ? { ...prior, metadata: loaded ?? prior.metadata, readingComponents: false }
+          : prior,
       );
     }
     void bridge
@@ -1000,6 +1050,8 @@ export function NativePluginMarketplace({
         finish(result.detail);
       })
       .catch(() => finish());
+    if (startInstall && (target.uncertainRevision || (!registered && entryAllowsInstall(entry))))
+      void install(target);
   }
 
   if (!scope || !profileScope) return null;
@@ -1017,19 +1069,36 @@ export function NativePluginMarketplace({
       : detailCategory && detailCategory !== '未分类'
         ? (categoryTitles.get(detailCategory) ?? detailCategory)
         : undefined;
+  const installedByEntry = new Map(
+    installed?.flatMap((plugin) =>
+      plugin.marketplaceEntryId ? [[plugin.marketplaceEntryId, plugin.pluginId]] : [],
+    ) ?? [],
+  );
+  const installedById = new Map(installed?.map((plugin) => [plugin.pluginId, plugin]));
+  function registeredId(entry: Entry) {
+    return (
+      installedByEntry.get(entry.id) ??
+      (!installed || (entry.installedPluginId && installedById.has(entry.installedPluginId))
+        ? entry.installedPluginId
+        : undefined)
+    );
+  }
+  const detailPluginId =
+    detail && !detail.uncertainRevision ? registeredId(detail.entry) : undefined;
+  const detailInstalled = detailPluginId ? installedById.get(detailPluginId) : undefined;
   const preview = detail?.preview;
+  const inspectedPlugin = preview ?? detailInstalled;
   const listed = detail?.metadata?.components ?? detail?.entry.components;
   const hasListedComponents = listed && (listed.mcp.length > 0 || listed.skills.length > 0);
   const currentOperation = pending.current;
   const detailBusy = working && currentOperation?.entryId === detail?.entry.id;
   const detailProgress = detailBusy ? progress.progress : undefined;
+  const detailPublisher = inspectedPlugin?.manifest.author?.name ?? detail?.metadata?.author;
   const description =
-    preview?.manifest.description ?? detail?.metadata?.description ?? detail?.entry.description;
-  const firstSkill = detail?.metadata?.components?.skills[0];
-  const publicSkill =
-    detail?.entry.sourceId === 'clawhub' || detail?.entry.sourceId === 'skills-sh';
-  const unsupportedSkill =
-    publicSkill && typeof firstSkill === 'object' && firstSkill.status === 'unsupported';
+    inspectedPlugin?.manifest.description ??
+    detail?.metadata?.description ??
+    detail?.entry.description;
+  const publicSkill = detail && isPublicSkillEntry(detail.entry);
   const selectedOption =
     detail?.optionId ?? preview?.marketplaceOptionId ?? soleInstallOption(preview);
   const installOptions = preview?.marketplaceOptions;
@@ -1038,9 +1107,9 @@ export function NativePluginMarketplace({
   const installUnavailable =
     unavailablePreview ||
     (installOptions && !installOptions.some(({ status }) => status === 'ready'));
+  const unsupportedSkill = detail && unsupportedMarketplaceSkill(detail.entry, listed);
   const canInstall =
     !installUnavailable && detail?.entry.compatibility !== 'unsupported' && !unsupportedSkill;
-  const inspectedPlugin = preview ?? detail?.installed;
   const issues = pluginComponentIssues(inspectedPlugin?.diagnostics ?? []);
   const skippedMcp = issues.some(
     ({ kind, component }) =>
@@ -1058,27 +1127,6 @@ export function NativePluginMarketplace({
       : issues.length || preview?.mcp.some(({ available }) => !available)
         ? 'partial'
         : 'compatible';
-  const installedByEntry = new Map(
-    installed?.flatMap((plugin) =>
-      plugin.marketplaceEntryId ? [[plugin.marketplaceEntryId, plugin.pluginId]] : [],
-    ) ?? [],
-  );
-  function registeredId(entry: Entry) {
-    return (
-      installedByEntry.get(entry.id) ??
-      (!installed || installed.some(({ pluginId }) => pluginId === entry.installedPluginId)
-        ? entry.installedPluginId
-        : undefined)
-    );
-  }
-  function installationStatus(entry: Entry) {
-    if (currentOperation?.entryId === entry.id)
-      return progress.progress?.phase === 'confirm' ? '正在核对结果' : '正在安装';
-    const feedback = registrationFeedback.current.get(entry.id);
-    if (feedback?.uncertainRevision) return '安装结果待核对';
-    if (feedback?.error) return '安装未完成';
-    return undefined;
-  }
   return (
     <div className="kite-storefront-scroll" ref={viewport}>
       <section
@@ -1096,7 +1144,7 @@ export function NativePluginMarketplace({
               ref={sourceTrigger}
               type="button"
               variant="outline"
-              disabled={working}
+              disabled={working || !!removingPluginId}
               aria-haspopup="dialog"
               onClick={() => setAddPluginOpen(true)}
             >
@@ -1252,46 +1300,64 @@ export function NativePluginMarketplace({
                       </li>
                     )}
                     {entries.map((entry) => {
-                      const status = installationStatus(entry);
+                      const pluginId = registeredId(entry);
+                      const removing = !!pluginId && pluginId === removingPluginId;
+                      const busy = currentOperation?.entryId === entry.id;
+                      const feedback = registrationFeedback.current.get(entry.id);
+                      const needsCheck = !!feedback?.uncertainRevision;
+                      const busyLabel =
+                        progress.progress?.phase === 'confirm' ? '正在核对结果' : '正在安装';
+                      const status = busy
+                        ? busyLabel
+                        : needsCheck
+                          ? '安装结果待核对'
+                          : feedback?.error
+                            ? '安装未完成'
+                            : undefined;
+                      const registered = pluginId ? installedById.get(pluginId) : undefined;
+                      const example =
+                        registered?.enabled && onTryExample
+                          ? trialDraft(registered.pluginId, registered.manifest.name)
+                          : undefined;
                       const sourceName =
                         snapshot?.sources.find(({ id }) => id === entry.sourceId)?.name ??
                         entry.sourceId;
                       return (
-                        <li key={entry.id} data-marketplace-entry={entry.id}>
-                          <button
-                            type="button"
-                            className="kite-marketplace-card"
-                            aria-label={`查看 ${entryName(entry)} 详情`}
-                            aria-description={status}
-                            onClick={(event) => openEntry(entry, event.currentTarget)}
-                          >
-                            <PluginIdentity id={entry.id} name={entryName(entry)} />
-                            <strong title={entryName(entry)}>{entryName(entry)}</strong>
-                            <span
-                              className="kite-marketplace-description"
-                              title={entry.description ?? sourceName}
-                            >
-                              {entry.description || sourceName}
-                            </span>
-                            <span className="kite-marketplace-card-meta">
-                              <span>
-                                {[
-                                  entry.componentTypes
-                                    ?.filter((type) => type !== 'extension')
-                                    .map((type) => (type === 'mcp' ? 'MCP' : '技能'))
-                                    .join(' + '),
-                                  entry.compatibility === 'unsupported'
-                                    ? compatibilityLabels.unsupported
-                                    : undefined,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}
-                              </span>
-                              {registeredId(entry) && <small>已安装</small>}
-                              {status && <span>{status}</span>}
-                            </span>
-                          </button>
-                        </li>
+                        <MarketplaceCard
+                          key={entry.id}
+                          entry={entry}
+                          summary={entry.description || sourceName}
+                          installed={!!pluginId}
+                          removing={removing}
+                          removeDisabled={!registered || working || !!removingPluginId}
+                          status={status}
+                          busy={busy}
+                          installLabel={
+                            busy
+                              ? busyLabel
+                              : needsCheck
+                                ? '核对结果'
+                                : feedback?.error
+                                  ? '重试安装'
+                                  : '安装'
+                          }
+                          installDisabled={
+                            !busy &&
+                            (working ||
+                              !!removingPluginId ||
+                              (!needsCheck && !entryAllowsInstall(entry)))
+                          }
+                          onOpen={(trigger) => openEntry(entry, trigger)}
+                          onInstall={(trigger) => openEntry(entry, trigger, !busy)}
+                          onRemove={
+                            pluginId && !needsCheck && !busy
+                              ? () => onRemovePlugin(pluginId)
+                              : undefined
+                          }
+                          onTrial={
+                            example && onTryExample ? () => onTryExample(example) : undefined
+                          }
+                        />
                       );
                     })}
                   </Fragment>
@@ -1364,25 +1430,21 @@ export function NativePluginMarketplace({
               <div className="kite-marketplace-title">
                 <DialogTitle>{entryName(detail.entry)}</DialogTitle>
                 <p>
-                  {[
-                    ...new Set(
-                      [
-                        preview?.manifest.author?.name ?? detail.metadata?.author,
-                        detailSource,
-                        detailCategoryTitle,
-                      ].filter(Boolean),
-                    ),
-                  ].join(' · ')}
+                  {[...new Set([detailSource, detailCategoryTitle].filter(Boolean))].join(' · ')}
                 </p>
               </div>
               <div className="kite-marketplace-primary-action">
-                {detail.installed ? (
+                {detailPluginId ? (
                   <Button
                     type="button"
+                    variant="default"
+                    className="primary"
+                    disabled={detailPluginId === removingPluginId}
                     onClick={(event) => {
+                      detailEpoch.current++;
                       setDetail(undefined);
                       onOpenSettings(
-                        { kind: 'plugin', id: detail.installed!.pluginId },
+                        { kind: 'plugin', id: detailPluginId },
                         detailTrigger.current ?? event.currentTarget,
                       );
                     }}
@@ -1392,11 +1454,13 @@ export function NativePluginMarketplace({
                 ) : canInstall || detail.uncertainRevision || detailBusy ? (
                   <Button
                     type="button"
+                    variant="default"
+                    className="primary"
                     aria-busy={detailBusy || undefined}
-                    aria-disabled={working || undefined}
+                    aria-disabled={working || !!removingPluginId || undefined}
                     disabled={needsInstallOption && !detail.uncertainRevision}
                     onClick={() => {
-                      if (!working) void install(detail);
+                      if (!working && !removingPluginId) void install(detail);
                     }}
                   >
                     {detailProgress?.phase === 'confirm'
@@ -1422,7 +1486,7 @@ export function NativePluginMarketplace({
             </header>
             <div className="kite-storefront-detail-body" aria-busy={detailBusy || undefined}>
               {description && <DialogDescription>{description}</DialogDescription>}
-              {!!detail.metadata?.examples?.length && !preview && !detail.installed && (
+              {!!detail.metadata?.examples?.length && !preview && !detailPluginId && (
                 <section className="kite-marketplace-examples">
                   <h3>发布者示例</h3>
                   <ul>
@@ -1432,10 +1496,12 @@ export function NativePluginMarketplace({
                   </ul>
                 </section>
               )}
-              {!preview &&
-                !detail.installed &&
+              {!inspectedPlugin &&
                 (hasListedComponents || detail.entry.compatibility !== 'unsupported') && (
-                  <section className="kite-marketplace-preview">
+                  <section
+                    className="kite-marketplace-preview"
+                    aria-busy={detail.readingComponents || undefined}
+                  >
                     <h3>组件预览</h3>
                     {hasListedComponents ? (
                       <>
@@ -1521,6 +1587,12 @@ export function NativePluginMarketplace({
               <section className="kite-marketplace-info">
                 <h3>插件信息</h3>
                 <dl className="kite-storefront-detail-metadata">
+                  {detailPublisher && (
+                    <>
+                      <dt>发布者</dt>
+                      <dd>{detailPublisher}</dd>
+                    </>
+                  )}
                   {detail.metadata?.listingUrl && (
                     <>
                       <dt>目录页面</dt>
@@ -1541,29 +1613,29 @@ export function NativePluginMarketplace({
                       <dd>{detailSource}</dd>
                     </>
                   )}
-                  {preview?.source && (
+                  {inspectedPlugin?.source && (
                     <>
                       <dt>插件来源</dt>
-                      <dd>{preview.source}</dd>
+                      <dd>{inspectedPlugin.source}</dd>
                     </>
                   )}
-                  <dt>版本</dt>
+                  <dt>{detailInstalled ? '已安装版本' : '版本'}</dt>
                   <dd>
-                    {checkedVersion(preview) ??
-                      detail.metadata?.version ??
-                      detail.entry.version ??
-                      preview?.revision.slice(0, 12) ??
-                      '未提供'}
+                    {detailInstalled
+                      ? (detailInstalled.manifest.version ?? detailInstalled.revision.slice(0, 12))
+                      : (checkedVersion(preview) ??
+                        detail.metadata?.version ??
+                        detail.entry.version ??
+                        preview?.revision.slice(0, 12) ??
+                        '未提供')}
                   </dd>
-                  {(!publicSkill || preview) && (
+                  {!detailPluginId && (!publicSkill || preview) && (
                     <>
                       <dt>{!preview && hasListedComponents ? '安装前检查' : '兼容性'}</dt>
                       <dd>
-                        {detail.installed
-                          ? '已安装'
-                          : preview
-                            ? compatibilityLabels[previewCompatibility]
-                            : compatibilityLabels[detail.entry.compatibility ?? 'unknown']}
+                        {preview
+                          ? compatibilityLabels[previewCompatibility]
+                          : compatibilityLabels[detail.entry.compatibility ?? 'unknown']}
                       </dd>
                     </>
                   )}
@@ -1585,25 +1657,144 @@ export function NativePluginMarketplace({
                 {detail.error && <p role="alert">{detail.error}</p>}
                 {unsupportedSkill && !detail.error && !inspectedPlugin && (
                   <p>
-                    {firstSkill.reason && Object.hasOwn(optionReasons, firstSkill.reason)
-                      ? optionReasons[firstSkill.reason]
+                    {unsupportedSkill.reason &&
+                    Object.hasOwn(optionReasons, unsupportedSkill.reason)
+                      ? optionReasons[unsupportedSkill.reason]
                       : '这个技能的声明暂不支持导入。'}
                   </p>
                 )}
                 {detailProgress && <NativePluginRegistrationProgress progress={detailProgress} />}
-                {working && !detailBusy && !detail.installed && (
+                {working && !detailBusy && !detailPluginId && (
                   <p role="status">另一个插件正在处理，完成后可继续。</p>
                 )}
                 {!working && canInstall && !detail.error && detail.versionChanged && (
                   <p role="status">安装版本有变化，请核对详情后继续。</p>
                 )}
-                {detail.installed && <p role="status">已安装。</p>}
+                {detailPluginId && <p role="status">已安装。</p>}
               </div>
             </footer>
           </DialogContent>
         )}
       </Dialog>
     </div>
+  );
+}
+
+function MarketplaceCard({
+  entry,
+  summary,
+  installed,
+  removing,
+  removeDisabled,
+  status,
+  busy,
+  installLabel,
+  installDisabled,
+  onOpen,
+  onInstall,
+  onRemove,
+  onTrial,
+}: {
+  entry: Entry;
+  summary: string;
+  installed: boolean;
+  removing: boolean;
+  removeDisabled: boolean;
+  status?: string;
+  busy: boolean;
+  installLabel: string;
+  installDisabled: boolean;
+  onOpen(trigger: HTMLButtonElement): void;
+  onInstall(trigger: HTMLButtonElement): void;
+  onRemove?(): void;
+  onTrial?(): void;
+}) {
+  const detailButton = useRef<HTMLButtonElement>(null);
+  const restoreDetailFocus = useRef(false);
+  const name = entryName(entry);
+  const componentSummary = [
+    entry.componentTypes
+      ?.filter((type) => type !== 'extension')
+      .map((type) => (type === 'mcp' ? 'MCP' : '技能'))
+      .join(' + '),
+    entry.compatibility === 'unsupported' ? compatibilityLabels.unsupported : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <li className="kite-marketplace-card" data-marketplace-entry={entry.id}>
+      <button
+        ref={detailButton}
+        type="button"
+        className="kite-marketplace-card-entry"
+        aria-label={`查看 ${name} 详情`}
+        aria-haspopup="dialog"
+        aria-description={removing ? '正在卸载' : (status ?? (installed ? '已安装' : undefined))}
+        aria-disabled={removing || undefined}
+        onClick={(event) => onOpen(event.currentTarget)}
+      >
+        <PluginIdentity id={entry.id} name={name} />
+        <strong title={name}>{name}</strong>
+        <span className="kite-marketplace-description" title={summary}>
+          {summary}
+        </span>
+        {componentSummary && <span className="kite-marketplace-card-meta">{componentSummary}</span>}
+      </button>
+      <div className="kite-marketplace-card-actions">
+        {onRemove ? (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`${name} 更多操作`}
+                aria-busy={removing || undefined}
+                disabled={removing}
+                title="更多操作"
+              >
+                {removing ? <Spinner size={14} /> : <SettingsActionIcon name="more" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                if (!restoreDetailFocus.current) return;
+                restoreDetailFocus.current = false;
+                event.preventDefault();
+                detailButton.current?.focus({ preventScroll: true });
+              }}
+            >
+              <DropdownMenuItem disabled={!onTrial} onSelect={onTrial}>
+                试用
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={removeDisabled}
+                onSelect={() => {
+                  restoreDetailFocus.current = true;
+                  onRemove();
+                }}
+              >
+                卸载
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-label={`${installLabel} ${name}`}
+            aria-haspopup="dialog"
+            aria-busy={busy || undefined}
+            disabled={installDisabled}
+            onClick={(event) => onInstall(event.currentTarget)}
+          >
+            {installLabel}
+          </Button>
+        )}
+      </div>
+    </li>
   );
 }
 

@@ -17,6 +17,8 @@ import {
   nativeSettingsOverlayEventChannel,
   nativeSettingsOverlayRequestChannel,
   nativeSettingsPresentChannel,
+  nativeSettingsPresentedChannel,
+  nativeSettingsPrewarmChannel,
   nativeSettingsReplyChannel,
   nativeSettingsStateChannel,
   projectNativeSettingsReply,
@@ -163,7 +165,7 @@ class Surface {
   setBackgroundColor() {}
 }
 
-function fixture() {
+function fixture({ failFirstCreation = false } = {}) {
   const root = new Surface(rootUrl);
   const browser = new Surface('https://example.test');
   const preview = new Surface('file:///kite/preview.html');
@@ -199,12 +201,17 @@ function fixture() {
     },
   });
   const external: string[] = [];
+  let creations = 0;
   const host = createNativeSettingsHost({
     window: window as unknown as NativeRootWindow,
     ipcMain: ipc as unknown as IpcMain,
     rootUrl,
     url,
-    createView: () => layer as unknown as WebContentsView,
+    createView: () => {
+      creations++;
+      if (failFirstCreation && creations === 1) throw Error('test_settings_create_failed');
+      return layer as unknown as WebContentsView;
+    },
     theme: () => 'dark',
     higherModalActive: () => higher,
     openRepository: (url) => {
@@ -222,6 +229,10 @@ function fixture() {
     preview,
     layer,
     window,
+    creations: () => creations,
+    prewarm(from = rootSource, ...args: unknown[]) {
+      ipc.emit(nativeSettingsPrewarmChannel, from, ...args);
+    },
     preempt(value: boolean) {
       higher = value;
     },
@@ -230,6 +241,9 @@ function fixture() {
     },
     ready() {
       ipc.emit(nativeSettingsOverlayEventChannel, layerSource, 'ready');
+    },
+    presented(id = 'first', from = layerSource) {
+      ipc.emit(nativeSettingsOverlayEventChannel, from, id, 'presented');
     },
     request(value: unknown, origin: 'layer' | 'root' | 'child' = 'layer', id = 'first') {
       const sender =
@@ -258,6 +272,59 @@ function fixture() {
     actions: () => root.webContents.sent(nativeSettingsActionChannel),
   };
 }
+
+test('settings prewarm loads the hidden surface without admitting input or data', async () => {
+  const f = fixture();
+  try {
+    f.prewarm({ sender: f.browser.webContents, senderFrame: f.browser.webContents.mainFrame });
+    f.prewarm({ sender: f.root.webContents, senderFrame: { ...f.root.webContents.mainFrame } });
+    f.prewarm(undefined, state);
+    expect(f.creations()).toBe(0);
+    f.prewarm();
+    f.prewarm();
+    expect(f.creations()).toBe(1);
+    expect(f.layer.visible).toBeFalse();
+    expect(f.host.active()).toBeFalse();
+    expect(f.root.webContents.sent(nativeSettingsActiveChannel)).toEqual([]);
+    f.ready();
+    expect(f.layer.webContents.sent(nativeSettingsStateChannel)).toEqual([null]);
+    expect(
+      await f.request({ method: 'settings.general.shell.read', generation: state.generation }),
+    ).toEqual({ ok: false, code: 'native_settings_not_dispatched' });
+    const current = { ...state, generation: state.generation + 1 };
+    f.open(current);
+    expect(f.creations()).toBe(1);
+    expect(f.layer.visible).toBeTrue();
+    expect(f.layer.webContents.sent(nativeSettingsStateChannel).at(-1)).toEqual({
+      ...current,
+      theme: 'dark',
+    });
+    f.close();
+    expect(f.layer.visible).toBeFalse();
+  } finally {
+    f.host.dispose();
+  }
+});
+
+test('settings can open after a failed prewarm, and opening joins a pending prewarm', async () => {
+  for (const failFirstCreation of [false, true]) {
+    const f = fixture({ failFirstCreation });
+    try {
+      f.prewarm();
+      if (failFirstCreation) await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(f.actions()).toEqual([]);
+      f.open();
+      f.ready();
+      expect(f.creations()).toBe(failFirstCreation ? 2 : 1);
+      expect(f.layer.visible).toBeTrue();
+      expect(f.layer.webContents.sent(nativeSettingsStateChannel)).toEqual([
+        { ...state, theme: 'dark' },
+      ]);
+    } finally {
+      f.host.dispose();
+    }
+  }
+});
 
 test('settings forwards progress only for its matching outstanding request', async () => {
   const f = fixture();
@@ -301,10 +368,17 @@ test('settings reserve full-window native hit testing without moving browser doc
     const b = f.browser.bounds;
     const o = f.preview.bounds;
     f.open();
+    f.presented();
+    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(0);
     f.ready();
     expect(f.layer.webContents.sent(nativeSettingsStateChannel)).toEqual([
       { ...state, theme: 'dark' },
     ]);
+    f.presented('previous');
+    f.presented('first', { sender: f.root.webContents, senderFrame: f.root.webContents.mainFrame });
+    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(0);
+    f.presented();
+    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(1);
     const shield = new Surface('file:///kite/shield.html');
     addNativeWindowView(
       f.window as unknown as NativeRootWindow,
@@ -333,6 +407,8 @@ test('settings reserve full-window native hit testing without moving browser doc
     f.close();
     expect(f.host.active()).toBeFalse();
     expect(f.root.webContents.sent(nativeSettingsActiveChannel)).toEqual([true, false]);
+    f.presented();
+    expect(f.root.webContents.sent(nativeSettingsPresentedChannel)).toHaveLength(1);
     f.open(state, false);
     expect(f.host.active()).toBeFalse();
   } finally {

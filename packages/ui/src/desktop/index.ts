@@ -162,8 +162,9 @@ export {
 export { PluginIdentity } from './PluginIdentity';
 export { PromptEditor, type PromptEditorHandle, type PromptEditorProps } from './PromptEditor';
 export { PromptMarkdown } from './PromptMarkdown';
-export { removeInlineCapabilities } from './prompt-capability-mentions';
+export { inlineCapabilityText } from './prompt-capability-mentions';
 export {
+  addPromptReference,
   joinPromptReferences,
   type PromptReference,
   type PromptReferenceCache,

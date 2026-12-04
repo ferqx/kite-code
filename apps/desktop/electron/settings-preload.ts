@@ -32,6 +32,10 @@ const bridge: NativeSettingsOverlayBridge = {
   ready() {
     ipcRenderer.send(nativeSettingsOverlayEventChannel, 'ready');
   },
+  presented(instanceId) {
+    if (!nativeSettingsId(instanceId)) throw Error('invalid_native_settings_presentation');
+    ipcRenderer.send(nativeSettingsOverlayEventChannel, instanceId, 'presented');
+  },
   async request(instanceId, request) {
     if (!nativeSettingsId(instanceId) || !isNativeSettingsRequest(request))
       throw Error('invalid_native_settings_request');

@@ -1136,6 +1136,91 @@ test('a late selection cannot take over the composer after opening a new convers
   }
 });
 
+test('marketplace trial opens a new conversation with the exact plugin reference and waits for Send', async () => {
+  const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
+  const bridge = f.dom.window.kiteNative! as NativeBridge & Partial<NativeModelPreferenceBridge>;
+  bridge.readRecommendedModel = async () => ({ modelId: 'model' });
+  const request = bridge.request;
+  const entry = {
+    id: 'claude:calendar',
+    sourceId: 'claude',
+    name: 'Calendar',
+    installedPluginId: 'installed-calendar',
+  };
+  const registered = {
+    pluginId: entry.installedPluginId,
+    marketplaceEntryId: entry.id,
+    source: 'https://example.test/calendar',
+    revision: 'a'.repeat(40),
+    manifest: { name: 'Calendar Assistant' },
+    skills: [{ name: 'organize-calendar', description: 'Calendar planning', path: 'skill' }],
+    mcp: [{ name: 'calendar', transport: 'streamable-http' as const, available: true }],
+    diagnostics: [],
+    enabled: true,
+  };
+  bridge.request = async (input) => {
+    const result = await request(input);
+    if (input.method === 'settings.plugins.marketplace.list')
+      return {
+        kind: 'settings.plugins.marketplace',
+        entries: [entry],
+        sources: [{ id: 'claude', name: 'Claude Code', enabled: true, builtin: true }],
+        failures: [],
+        total: 1,
+      };
+    if (input.method === 'settings.plugins.list')
+      return { kind: 'settings.plugins.list', plugins: [registered] };
+    if (input.method === 'input.references.resolve')
+      return {
+        kind: 'input.references.resolve',
+        unavailableIds: input.ids.filter((id) => id !== `plugin:${registered.pluginId}`),
+      };
+    return result;
+  };
+  const draft =
+    '请使用 @"Calendar Assistant" 演示一个适合它的任务，按需调用该插件提供的 MCP 服务或技能。';
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.until(() => !!f.input());
+    await f.click('插件');
+    const trigger = () =>
+      f.host.querySelector<HTMLButtonElement>('[aria-label="Calendar 更多操作"]');
+    await f.until(() => !!trigger());
+    await act(async () => {
+      trigger()!.focus();
+      trigger()!.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      );
+    });
+    await f.click('试用');
+    await f.until(
+      () =>
+        f.host.querySelector('[data-prompt-mention="plugin"]')?.textContent ===
+        '@"Calendar Assistant"',
+    );
+    expect(f.host.querySelector('.kite-marketplace')).toBeNull();
+    expect(promptValue(f.input())).toBe(draft);
+    expect(
+      f.calls.some(({ method }) => method === 'submit' || method === 'conversation.send'),
+    ).toBeFalse();
+    await f.until(
+      () =>
+        f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled === false,
+    );
+    await f.click('发送首条消息');
+    await f.until(() => f.calls.some(({ method }) => method === 'conversation.send'));
+    expect(f.calls.find(({ method }) => method === 'conversation.send')).toMatchObject({
+      intent: {
+        content: joinPromptReferences(draft, [
+          { kind: 'plugin', id: registered.pluginId, name: registered.manifest.name },
+        ]),
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('a pending source navigation directory read keeps the draft editable and restores the latest edit after returning', async () => {
   const f = worktreeNavigationFixture();
   try {

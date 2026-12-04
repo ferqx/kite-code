@@ -19,6 +19,8 @@ import {
   nativeSettingsOverlayEventChannel,
   nativeSettingsOverlayRequestChannel,
   nativeSettingsPresentChannel,
+  nativeSettingsPresentedChannel,
+  nativeSettingsPrewarmChannel,
   nativeSettingsReplyChannel,
   nativeSettingsStateChannel,
 } from '../src/native-settings-bridge';
@@ -86,6 +88,10 @@ export function createNativeSettingsHost(options: {
     event.sender === root &&
     event.senderFrame === root.mainFrame &&
     event.senderFrame?.url.split('#')[0] === options.rootUrl;
+  const prewarm = (event: IpcMainEvent, ...args: unknown[]) => {
+    if (args.length || !rootSender(event) || state || !surface.available()) return;
+    void surface.prepare().catch(() => {});
+  };
   const present = (event: IpcMainEvent, value: unknown, opening: unknown) => {
     if (!rootSender(event) || typeof opening !== 'boolean' || !isNativeSettingsState(value)) return;
     if (state?.instanceId === value.instanceId && !closing) {
@@ -136,6 +142,17 @@ export function createNativeSettingsHost(options: {
     if (instanceId === 'ready' && intent === undefined) {
       surface.initialized();
       send();
+      return;
+    }
+    if (intent === 'presented') {
+      if (
+        surface.isReady() &&
+        state &&
+        state.instanceId === instanceId &&
+        !closing &&
+        !root.isDestroyed()
+      )
+        root.send(nativeSettingsPresentedChannel);
       return;
     }
     if (
@@ -213,6 +230,7 @@ export function createNativeSettingsHost(options: {
     disposed = true;
     finish();
     ipcMain.off(nativeSettingsPresentChannel, present);
+    ipcMain.off(nativeSettingsPrewarmChannel, prewarm);
     ipcMain.off(nativeSettingsCloseChannel, rootClose);
     ipcMain.off(nativeSettingsReplyChannel, reply);
     ipcMain.off(nativeSettingsOverlayEventChannel, overlayEvent);
@@ -221,6 +239,7 @@ export function createNativeSettingsHost(options: {
     surface.dispose();
   };
   ipcMain.on(nativeSettingsPresentChannel, present);
+  ipcMain.on(nativeSettingsPrewarmChannel, prewarm);
   ipcMain.on(nativeSettingsCloseChannel, rootClose);
   ipcMain.on(nativeSettingsReplyChannel, reply);
   ipcMain.on(nativeSettingsOverlayEventChannel, overlayEvent);

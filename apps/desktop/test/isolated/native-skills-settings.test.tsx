@@ -768,7 +768,7 @@ test('generation replacement cancels a stalled page and an unmounted page never 
     expect(host.textContent).toBe('');
   }));
 
-test('Skill details live only in the far-right host and close controls restore the selected row focus', async () =>
+test('Skill details open in the content pane and restore the selected row focus on close', async () =>
   fixture(async (host, root, render, panelHost, editorControl) => {
     const calls: NativeSkillsRequest[] = [];
     const bridge = bridgeOf(async (request) => {
@@ -783,9 +783,10 @@ test('Skill details live only in the far-right host and close controls restore t
     expect(editorControl.current).toBeNull();
     await openDetail(host, 'Skill 0');
     expect(host.querySelector('aside')).toBeNull();
-    expect(panelHost.querySelector('aside')).not.toBeNull();
+    expect(panelHost.querySelector('[role="dialog"]')).toBeNull();
+    const detail = panelHost.querySelector('aside.native-settings-detail')!;
     expect(first.getAttribute('aria-expanded')).toBe('true');
-    expect(first.getAttribute('aria-controls')).toBe(panelHost.querySelector('aside')!.id);
+    expect(first.getAttribute('aria-controls')).toBe(detail.id);
     expect(host.ownerDocument.activeElement).toBe(panelHost.querySelector('h3'));
     const count = calls.length;
     await openDetail(host, 'Skill 1');
@@ -807,7 +808,6 @@ test('Skill details live only in the far-right host and close controls restore t
     );
     expect(host.ownerDocument.activeElement).toBe(first);
     await openDetail(host, 'Skill 1');
-    // The settings Dialog routes its first Escape through this shared control.
     await act(async () => editorControl.current!.close());
     expect(panelHost.textContent).toBe('');
     expect(editorControl.current).toBeNull();

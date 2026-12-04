@@ -2,16 +2,19 @@
 .kite-client .native-settings-layout {
   position: relative;
   display: grid;
-  grid-template-columns: clamp(174px, 22%, 224px) minmax(0, 1fr);
+  grid-template:
+    "titlebar titlebar" var(--settings-titlebar-height)
+    "rail page" minmax(0, 1fr) / clamp(174px, 22%, 224px) minmax(0, 1fr);
   height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   container: native-settings-card / inline-size;
   color: var(--foreground);
-  background: var(--background);
+  background: transparent;
 }
 .kite-client .native-settings-rail {
+  grid-area: rail;
   min-height: 0;
   overflow-y: auto;
   padding: 20px var(--sidebar-inline-padding);
@@ -22,15 +25,6 @@
 .kite-client .native-settings-topbar .native-settings-back {
   color: var(--navigation-foreground);
 }
-.kite-client .native-settings-rail-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 3px 10px 23px;
-  font-size: 20px;
-  font-weight: 625;
-  letter-spacing: -0.02em;
-}
 .kite-client .native-settings-rail > .sidebar-navigation-list {
   gap: calc(2 * var(--sidebar-section-gap));
 }
@@ -39,24 +33,34 @@
   margin-block-end: calc(var(--sidebar-section-gap) - var(--sidebar-navigation-row-gap));
 }
 .kite-client .native-settings-page {
+  grid-area: page;
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+  background: var(--background);
 }
-.kite-client .native-settings-topbar {
+.kite-client .native-settings-titlebar {
+  grid-area: titlebar;
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  padding: 10px 23px 4px;
+  justify-content: space-between;
+  padding-inline: 22px;
+  border-block-end: 1px solid var(--border);
+  background: var(--background);
 }
-.kite-client .native-settings-layout > .native-settings-close {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: 14px;
-  inset-inline-end: 23px;
+.kite-client .native-settings-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.kite-client .native-settings-topbar,
+.kite-client .native-settings-titlebar-start:has([data-back-to="list"]) .native-settings-title {
+  display: none;
+}
+.kite-client .native-settings-topbar:has([data-back-to="list"]) {
+  display: block;
+}
+.kite-client .native-settings-titlebar > .native-settings-close {
   width: 29px;
   height: 29px;
   border-radius: 50%;
@@ -66,9 +70,6 @@
 .kite-client .native-settings-close > :where(svg) {
   width: 15px;
   height: 15px;
-}
-.kite-client .native-settings-back[data-back-to="categories"] {
-  display: none;
 }
 .kite-client .native-settings-workspace {
   --settings-page-gutter: 29px;
@@ -80,6 +81,7 @@
   min-height: 0;
 }
 .kite-client .native-settings-layout.desktop-settings .settings-content {
+  grid-area: 1 / 1;
   padding: var(--settings-title-inset) var(--settings-page-gutter) 24px;
 }
 .kite-client
@@ -157,23 +159,31 @@
   min-height: 57px;
   padding: 12px var(--settings-page-gutter);
 }
+.kite-client
+  .native-settings-layout
+  .native-settings-detail
+  > .right-sidebar-content:not(:has(.right-sidebar-editor)) {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 /* The native window itself stops shrinking at 800px; its inset card is narrower. */
 @container native-settings-card (max-width: 800px) {
   .kite-client .native-settings-layout > :is(.native-settings-page, .native-settings-rail) {
-    grid-area: 1 / 1 / 2 / -1;
+    grid-area: 2 / 1 / 3 / -1;
   }
   .kite-client .native-settings-layout[data-narrow-screen="page"] > .native-settings-rail,
   .kite-client .native-settings-layout[data-narrow-screen="categories"] > .native-settings-page {
     display: none;
   }
-  .kite-client .native-settings-page .native-settings-back[data-back-to="categories"] {
-    display: inline-flex;
+  .kite-client .native-settings-layout[data-narrow-screen="page"] .native-settings-title {
+    display: none;
   }
-  .kite-client .native-settings-topbar {
+  .kite-client .native-settings-layout[data-narrow-screen="page"] .native-settings-topbar {
+    display: block;
+  }
+  .kite-client .native-settings-titlebar {
     padding-inline: 15px;
-  }
-  .kite-client .native-settings-layout > .native-settings-close {
-    inset-inline-end: 15px;
   }
   .kite-client .native-settings-workspace {
     --settings-page-gutter: 17px;

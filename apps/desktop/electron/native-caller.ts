@@ -3433,22 +3433,27 @@ export class NativeCaller {
           this.mcp.release();
           return null;
         }
-        result = await this.agentPlugins.invoke(
-          request,
-          'progressId' in request && request.progressId
-            ? (progress) => {
-                if (!this.closed)
-                  this.emit({
-                    kind: 'settings.plugins.progress',
-                    generation: request.generation,
-                    expectedStoreId: request.expectedStoreId,
-                    workspaceId: request.workspaceId,
-                    progressId: request.progressId!,
-                    progress,
-                  });
-              }
-            : undefined,
-        );
+        result = await this.agentPlugins
+          .invoke(
+            request,
+            'progressId' in request && request.progressId
+              ? (progress) => {
+                  if (!this.closed)
+                    this.emit({
+                      kind: 'settings.plugins.progress',
+                      generation: request.generation,
+                      expectedStoreId: request.expectedStoreId,
+                      workspaceId: request.workspaceId,
+                      progressId: request.progressId!,
+                      progress,
+                    });
+                }
+              : undefined,
+          )
+          .catch((error: unknown) => {
+            if (request.method === 'settings.plugins.remove') this.invalidatePromptReferences();
+            throw error;
+          });
         if (
           request.method === 'settings.plugins.install' ||
           request.method === 'settings.plugins.update' ||

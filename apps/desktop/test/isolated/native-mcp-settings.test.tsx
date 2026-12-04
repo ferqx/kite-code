@@ -155,6 +155,8 @@ async function fixture(
     await run({ host, panel, bridge, calls, render, root });
   } finally {
     await act(async () => root.unmount());
+    // Complete the dialog's deferred focus cleanup in the current DOM.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     dom.window.close();
     restoreDom();
     Object.assign(globalThis, prior);

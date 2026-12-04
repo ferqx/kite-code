@@ -589,13 +589,14 @@ export function NativeSkillsSettings({
     if (editorControl)
       editorControl.current =
         (detailId || marketDetailId) && panelHost ? { close: () => closeCurrent.current() } : null;
-    if ((detailId || marketDetailId) && panelHost) detailHeading.current?.focus();
+    if ((detailId || marketDetailId) && panelHost)
+      detailHeading.current?.focus({ preventScroll: true });
     if (!detailId && !marketDetailId && restoreFocus.current) {
       restoreFocus.current = false;
       (origin.current?.isConnected
         ? origin.current
         : (listFocus?.current ?? refreshButton.current)
-      )?.focus();
+      )?.focus({ preventScroll: true });
     }
     return () => {
       if (editorControl) editorControl.current = null;

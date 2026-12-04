@@ -32,8 +32,8 @@ import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
 import { bundledOfficeSkillDirectory } from '@kite-ai/agent/skills';
 import {
   openSqliteStore,
-  publishEnablementWithSqliteStore,
   publishWithIdleSqliteStore,
+  publishWithVerifiedSqliteStore,
 } from '@kite-ai/agent/sqlite';
 import type { DesktopShellPreference } from '@kite-ai/agent/storage';
 import { readSessionLogs } from '@kite-ai/agent/storage';
@@ -482,34 +482,12 @@ export async function assembleProcessService(
                       ? 'plugin_change_connection_unconfirmed'
                       : 'plugin_update_previous_connection_unconfirmed';
                   const result = await reservation
-                    .retire(({ executionId }) => runtime!.getExecution(executionId))
+                    .retire(({ executionId }) => runtime!.getExecution(executionId), signal)
                     .catch((cause) => {
                       throw new AgentError(code, undefined, false, { cause });
                     });
                   if (result !== 'ended') throw new AgentError(code);
                 };
-                const gate = (write: () => undefined) =>
-                  publishWithIdleSqliteStore(
-                    profile,
-                    {
-                      expectedStoreId,
-                      signal,
-                      ...(reserveManagedMcpPublication
-                        ? {
-                            readIdleMcpCarriers() {
-                              reservation = reserveManagedMcpPublication({
-                                storeId: expectedStoreId,
-                                pluginId: publication.pluginId,
-                                matchesCurrent: publish.matchesCurrentSource,
-                                preserveOtherIdle: removal,
-                              });
-                              return reservation.carriers;
-                            },
-                          }
-                        : {}),
-                    },
-                    write,
-                  );
                 const write = () => {
                   publish(() => {
                     attempted = true;
@@ -518,14 +496,31 @@ export async function assembleProcessService(
                   return undefined;
                 };
                 try {
-                  if (enablement) {
+                  if (removal) {
+                    const removeScope = { expectedStoreId, signal, waitForWriter: true } as const;
+                    await publishWithVerifiedSqliteStore(profile, removeScope, () => {
+                      if (publish.readPublication() !== 'unchanged')
+                        throw new AgentError('plugin_update_changed');
+                      reservation = reserveManagedMcpPublication?.({
+                        storeId: expectedStoreId,
+                        pluginId: publication.pluginId,
+                        matchesCurrent: publish.matchesCurrentSource,
+                        removal: true,
+                      });
+                      return undefined;
+                    });
+                    // The target can hold its package directory. Stop it outside the writer
+                    // and keep the admission fence until the exact installation is withdrawn.
+                    await retirePrevious();
+                    await publishWithVerifiedSqliteStore(profile, removeScope, write);
+                  } else if (enablement) {
                     const targetServerId =
                       publication.kind === 'disable'
                         ? undefined
                         : publication.component === 'mcp' && !publication.enabled
                           ? managedPluginMcpServerId(publication.pluginId, publication.name)
                           : null;
-                    await publishEnablementWithSqliteStore(
+                    await publishWithVerifiedSqliteStore(
                       profile,
                       { expectedStoreId, signal },
                       () => {
@@ -541,37 +536,40 @@ export async function assembleProcessService(
                       },
                     );
                   } else {
-                    await gate(() => {
-                      if (removal && reservation?.targetCount) {
-                        if (publish.readPublication() !== 'unchanged')
-                          throw new AgentError('plugin_update_changed');
-                        return undefined;
-                      }
-                      return write();
-                    });
-                    if (removal && !published) {
-                      // A connected server can own its working directory. Confirm its stop
-                      // before moving files, then recheck work admitted during that stop.
-                      await retirePrevious();
-                      reservation = undefined;
-                      await gate(() => {
-                        if (reservation?.targetCount)
-                          throw new AgentError('store_publication_active_work');
-                        return write();
-                      });
-                    }
+                    await publishWithIdleSqliteStore(
+                      profile,
+                      {
+                        expectedStoreId,
+                        signal,
+                        ...(reserveManagedMcpPublication
+                          ? {
+                              readIdleMcpCarriers() {
+                                reservation = reserveManagedMcpPublication({
+                                  storeId: expectedStoreId,
+                                  pluginId: publication.pluginId,
+                                  matchesCurrent: publish.matchesCurrentSource,
+                                });
+                                return reservation.carriers;
+                              },
+                            }
+                          : {}),
+                      },
+                      write,
+                    );
                   }
                 } catch (error) {
-                  if (reservation) {
+                  if (!removal && reservation) {
                     const result = published
                       ? 'published'
                       : attempted
                         ? publish.readPublication()
                         : 'unchanged';
                     if (result === 'unchanged') reservation.release();
-                    else if (result === 'published' && !removal) await retirePrevious();
+                    else if (result === 'published') await retirePrevious();
                   }
                   throw error;
+                } finally {
+                  if (removal) reservation?.release();
                 }
                 if (!removal) await retirePrevious();
               },

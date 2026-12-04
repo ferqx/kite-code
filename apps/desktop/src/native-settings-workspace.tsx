@@ -69,6 +69,7 @@ export function NativeSettingsWorkspace({
     JSON.stringify([state.instanceId, generation, storeId, page]),
   );
   const scope = JSON.stringify([state.instanceId, generation, storeId, page]);
+  const [pluginWriting, setPluginWriting] = useState(false);
   const modelWriting = useRef(false);
   const deferredNavigation = useRef<(() => void) | null>(null);
   const onModelWritingChange = useCallback((writing: boolean) => {
@@ -89,7 +90,12 @@ export function NativeSettingsWorkspace({
   const guard = (proceed: () => void) => {
     const editor = editorControl.current;
     const act = () => {
-      if (scopeOwner.current !== scope || editorControl.current !== editor) return;
+      if (
+        scopeOwner.current !== scope ||
+        editorControl.current !== editor ||
+        editor?.blocksNavigation?.()
+      )
+        return;
       if (editor?.hasUnsavedChanges?.()) {
         setDiscard(() => () => {
           if (scopeOwner.current === scope && editorControl.current === editor) proceed();
@@ -165,6 +171,7 @@ export function NativeSettingsWorkspace({
             page={page}
             onPageChange={changePage}
             canReadWebSearch={state.canReadWebSearch}
+            navigationDisabled={pluginWriting}
             onClose={closeSettings}
             onEditorBack={closeEditor}
             setEditorHost={setEditorHost}
@@ -225,6 +232,7 @@ export function NativeSettingsWorkspace({
                 onReturnToSession={returnToSession}
                 onBrowsePlugins={onBrowsePlugins}
                 onNavigate={guard}
+                onWritingChange={setPluginWriting}
                 bridge={bridge}
                 generation={generation}
                 storeId={storeId}

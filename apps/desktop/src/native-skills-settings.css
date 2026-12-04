@@ -26,6 +26,7 @@
 
 .skills-settings .skill-detail-content {
   display: grid;
+  align-content: start;
   gap: 16px;
 }
 
