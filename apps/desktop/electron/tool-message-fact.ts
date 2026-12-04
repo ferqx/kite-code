@@ -1031,19 +1031,25 @@ export function nativeToolMessageFact({
     !!execution.toolCallId &&
     ['task.follow_up', 'task.interrupt'].includes(execution.definitionId);
   const recipient = registeredAgentMessage ? object(details?.agentMessageRecipient) : undefined;
-  const recipientName =
-    typeof recipient?.name === 'string' && recipient.name.length <= 4096
-      ? recipient.name.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim()
-      : '';
-  const namedRecipient =
+  const verifiedRecipient =
     recipient &&
     Object.keys(recipient).length === 3 &&
+    typeof recipient.name === 'string' &&
+    recipient.name.length <= 4096 &&
     typeof recipient.seq === 'string' &&
     /^[1-9][0-9]{0,18}$/u.test(recipient.seq) &&
-    recipientName &&
     expectedTarget === `a${recipient.seq}` &&
     typeof recipient.duplicateName === 'boolean'
-      ? `「${recipientName}${recipient.duplicateName ? ` #${recipient.seq}` : ''}」Agent`
+      ? recipient
+      : undefined;
+  // A title that sanitizes to empty must not invalidate an exact delivery receipt.
+  const recipientName =
+    typeof verifiedRecipient?.name === 'string'
+      ? verifiedRecipient.name.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').trim()
+      : '';
+  const namedRecipient =
+    verifiedRecipient && recipientName
+      ? `「${recipientName}${verifiedRecipient.duplicateName ? ` #${verifiedRecipient.seq}` : ''}」Agent`
       : undefined;
   const agentMessageAccepted =
     registeredAgentMessage &&
@@ -1054,7 +1060,7 @@ export function nativeToolMessageFact({
       (key) =>
         key === 'accepted' ||
         key === 'delivery' ||
-        (key === 'agentMessageRecipient' && namedRecipient !== undefined),
+        (key === 'agentMessageRecipient' && verifiedRecipient !== undefined),
     ) &&
     Object.keys(result).every((key) => ['outcome', 'content', 'details'].includes(key)) &&
     result.content === '{"accepted":true,"delivery":"queued"}';

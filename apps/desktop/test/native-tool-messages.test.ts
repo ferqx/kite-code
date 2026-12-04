@@ -1203,6 +1203,18 @@ test('Task message rows identify the exact recipient and provide the complete or
   await expect(f.manager.list({ ...request, messageIds: [message.id, 'other'] })).rejects.toThrow(
     'invalid_native_request',
   );
+  const original = execution.result as {
+    details: { agentMessageRecipient: { name: string } };
+  };
+  original.details.agentMessageRecipient.name = '\u200B';
+  const [withoutDisplayName] = (await f.list([message.id])).entries;
+  expect(withoutDisplayName?.agentMessageRecipient).toBeUndefined();
+  expect(withoutDisplayName?.agentMessageAccepted).toBe(true);
+  expect(desktopToolMessage(withoutDisplayName!, message.id, receipt)).toMatchObject({
+    title: '发给 a73 · 已发送',
+    text: '',
+  });
+
   execution.toolInput = { agentId: 'a74', content: sent };
   const [different] = (await f.list([message.id])).entries;
   expect(different?.agentMessageRecipient).toBeUndefined();
