@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRuntime } from '@kite-ai/agent';
 import { mcpStdioGuardianAsset, mcpStdioLinuxAssets } from '@kite-ai/agent/mcp';
@@ -347,11 +347,22 @@ export async function runProbe(
     await store.close();
   }
 }
+// A fixed, single-write frame: parent can report the last boundary even if cases.json
+// is never published. These markers are not assertions or completion evidence.
+function caseProgress(
+  caseId: CaseEvidence['caseId'],
+  round: number,
+  phase: 'start' | 'end' | 'deadline',
+) {
+  writeSync(2, `soak-case:${caseId}:${round}:${phase}\n`);
+}
 export async function runCaseMatrix(root: string, cycles: number, artifact: CLIServiceArtifact) {
   const cases: CaseEvidence[] = [];
   for (const caseId of UNIFIED_SOAK_CASES) {
     if (caseId === 'runtime_sigkill_recovery') continue; // The parent owns kill/reap and cold observer.
     if (caseId === 'tui_lifecycle_churn') {
+      // The adapter owns its inner rounds. 0 denotes the whole case, not a measured round.
+      caseProgress(caseId, 0, 'start');
       cases.push(
         await runTuiCase(
           join(root, caseId),
@@ -360,10 +371,12 @@ export async function runCaseMatrix(root: string, cycles: number, artifact: CLIS
           cycles === 9 ? 9 : 2,
         ),
       );
+      caseProgress(caseId, 0, 'end');
       continue;
     }
     let combined: CaseEvidence | undefined;
     for (let sequence = 0; sequence < cycles; sequence++) {
+      caseProgress(caseId, sequence + 1, 'start');
       Bun.gc(true);
       await Bun.sleep(0);
       Bun.gc(true);
@@ -371,6 +384,7 @@ export async function runCaseMatrix(root: string, cycles: number, artifact: CLIS
       const beforeObservation = sample();
       const directory = join(root, `${caseId}-${sequence}`);
       const operationTimer = setTimeout(() => {
+        caseProgress(caseId, sequence + 1, 'deadline');
         console.error('operation_deadline');
         process.exit(1);
       }, 180_000);
@@ -414,6 +428,7 @@ export async function runCaseMatrix(root: string, cycles: number, artifact: CLIS
         if (result.status !== 'passed') combined.status = result.status;
         combined.unavailable.push(...result.unavailable);
       }
+      caseProgress(caseId, sequence + 1, 'end');
       if (result.status !== 'passed') break;
     }
     cases.push(combined!);

@@ -17,6 +17,7 @@ import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
 import {
   parseUnifiedSoakArgs,
   prepareUnifiedSoakReportPath,
+  readSoakCaseProgress,
   runUnifiedSoak,
 } from '../../../scripts/runtime/unified-soak';
 import {
@@ -113,6 +114,61 @@ function reseal(value: UnifiedSoakReport) {
   const { digest: _digest, ...body } = value;
   return seal(body);
 }
+test('case progress is visible before EOF and accepts only distinct complete known boundaries', async () => {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const observed: unknown[] = [];
+  const reading = readSoakCaseProgress(readable, 2, (value) => observed.push(value));
+  const write = (text: string) => writer.write(new TextEncoder().encode(text));
+  await write('soak-case:long_runtime_');
+  await write('replay:1:start\n');
+  expect(observed).toEqual([{ caseId: 'long_runtime_replay', round: 1, phase: 'start' }]);
+  await write('soak-case:long_runtime_replay:1:start\n'); // duplicate
+  await write('soak-case:runtime_sigkill_recovery:1:start\nsoak-case:unknown:1:start\n');
+  await write('soak-case:mcp_churn:0:start\nsoak-case:mcp_churn:3:end\n');
+  await write('unrelated stderr '.repeat(8192));
+  await write('soak-case:mcp_churn:1:start\n');
+  await write('soak-case:tui_lifecycle_churn:2:end\nsoak-case:tui_lifecycle_churn:0:start\n');
+  await write('soak-case:mcp_churn:1:end'); // unterminated when child dies
+  await writer.close();
+  await reading;
+  expect(observed).toEqual([
+    { caseId: 'long_runtime_replay', round: 1, phase: 'start' },
+    { caseId: 'tui_lifecycle_churn', round: null, phase: 'start' },
+  ]);
+});
+test('case progress from a live child is usable before it exits without manufacturing completion', async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      `
+      const {writeSync} = require('node:fs');
+      setTimeout(() => process.exit(50), 5000);
+      process.stdin.once('data', () => {
+        writeSync(2, 'other output\\nsoak-case:mcp_churn:2:end');
+        process.exit(23);
+      });
+      writeSync(2, 'soak-case:mcp_churn:2:start\\n');
+    `,
+    ],
+    { stdin: 'pipe', stdout: 'ignore', stderr: 'pipe' },
+  );
+  const seen: unknown[] = [];
+  try {
+    await readSoakCaseProgress(child.stderr, 2, (boundary) => {
+      seen.push(boundary);
+      child.stdin.write('ack');
+      child.stdin.flush();
+    });
+    expect(await child.exited).toBe(23);
+    expect(seen).toEqual([{ caseId: 'mcp_churn', round: 2, phase: 'start' }]);
+  } finally {
+    child.stdin.end();
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+  }
+}, 10_000);
 test('macOS default workload qualification preserves the whole resource gate and cannot qualify other platforms', () => {
   expect(qualificationMissing('darwin')).toEqual([
     'process_active_resources_not_proven_on_bun',

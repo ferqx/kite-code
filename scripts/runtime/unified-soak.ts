@@ -132,6 +132,43 @@ async function timeout<T>(promise: Promise<T>, ms: number) {
     clearTimeout(timer);
   }
 }
+interface CaseBoundary {
+  caseId: CaseEvidence['caseId'];
+  round: number | null;
+  phase: 'start' | 'end' | 'deadline';
+}
+// Drain stderr continuously; keep only complete, distinct frames from the fixed case
+// vocabulary. Neither raw output nor a partial frame is evidence about a case.
+export async function readSoakCaseProgress(
+  stream: ReadableStream<Uint8Array>,
+  cycles: number,
+  observe: (value: CaseBoundary) => void,
+) {
+  const seen = new Set<string>();
+  let line = '';
+  for await (const chunk of stream) {
+    for (const byte of chunk) {
+      if (byte !== 10) {
+        if (line.length < 80) line += String.fromCharCode(byte);
+        continue;
+      }
+      const match = /^soak-case:([a-z_]+):([0-9]):(start|end|deadline)$/.exec(line);
+      if (match && !seen.has(line)) {
+        const caseId = UNIFIED_SOAK_CASES.find((id) => id === match[1]);
+        const round = Number(match[2]);
+        if (
+          caseId &&
+          caseId !== 'runtime_sigkill_recovery' &&
+          (caseId === 'tui_lifecycle_churn' ? round === 0 : round > 0 && round <= cycles)
+        ) {
+          seen.add(line);
+          observe({ caseId, round: round || null, phase: match[3] as CaseBoundary['phase'] });
+        }
+      }
+      line = '';
+    }
+  }
+}
 export async function runStableCrashSeries(
   root: string,
   cycles: 2 | 9,
@@ -453,6 +490,12 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
       mkdirSync(live, { recursive: true, mode: 0o700 });
       mkdirSync(crash, { mode: 0o700 });
       const probeExits: NonNullable<UnifiedSoakReport['attempts'][number]['probeExits']> = [];
+      const clock = () => {
+        const elapsedMs = Math.floor(performance.now() - started);
+        return { elapsedMs, remainingWorkMs: Math.max(0, maximumMs - elapsedMs - 30_000) };
+      };
+      const stageStarted = (stage: 'lifecycle' | 'recovery' | 'cases' | 'continuous') =>
+        console.log(JSON.stringify({ event: 'soak_stage_started', iteration, stage, ...clock() }));
       const run = async <T = ProbeEvidence>(
         dir: string,
         mode: 'lifecycle' | 'cases' | 'continuous',
@@ -461,6 +504,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
       ) => {
         if (maximumMs - (performance.now() - started) <= 30_000)
           throw Error('unified_soak_deadline');
+        stageStarted(mode);
         const child = spawn(dir, mode, cycles, minimumMs);
         let settled = false,
           exitCode: number | null = null;
@@ -470,20 +514,34 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
           return code;
         });
         const native = observeNativeProcess(child.pid);
-        const stderr = new Response(child.stderr).text();
+        let lastCase: (CaseBoundary & ReturnType<typeof clock>) | null = null;
+        const stderr =
+          mode === 'cases'
+            ? readSoakCaseProgress(child.stderr, cycles, (boundary) => {
+                lastCase = { ...boundary, ...clock() };
+                console.log(
+                  JSON.stringify({ event: 'soak_case_progress', iteration, ...lastCase }),
+                );
+              }).then(() => '')
+            : new Response(child.stderr).text();
         let stderrEof: Promise<string> | undefined;
         const runErrors: unknown[] = [];
         let result!: T;
         let kernelState: ReturnType<typeof observeOwnedProcessExit>;
+        let workDeadline = false,
+          requestedKill = false;
         try {
           const code = await timeout(
             exited,
             Math.max(1, maximumMs - (performance.now() - started) - 30_000),
-          );
+          ).catch((error: unknown) => {
+            workDeadline = error instanceof Error && error.message === 'unified_soak_deadline';
+            throw error;
+          });
           stderrEof ??= timeout(stderr, 2000);
           const errorText = await stderrEof;
           if (code !== 0) {
-            console.error(errorText.slice(0, 2048));
+            if (errorText) console.error(errorText.slice(0, 2048));
             throw Error('unified_soak_probe_failed');
           }
           result = JSON.parse(readFileSync(join(dir, `${mode}.json`), 'utf8')) as T;
@@ -492,6 +550,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
         } finally {
           try {
             if (!settled) {
+              requestedKill = true;
               child.kill('SIGKILL');
               await timeout(exited, 5000);
             }
@@ -517,6 +576,12 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
             JSON.stringify({
               event: 'probe_failed_exit',
               mode,
+              iteration,
+              workDeadline,
+              requestedSignal: requestedKill ? 'SIGKILL' : null,
+              observedSignal: child.signalCode,
+              lastCase,
+              ...clock(),
               native,
               exitCode,
               kernelState,
@@ -555,6 +620,7 @@ export async function runUnifiedSoak(args: readonly string[]): Promise<UnifiedSo
       if (options.collectBlocked && hasRetainedResourceGrowth(lifecycle.points))
         throw Error('retained_resource_growth');
       if (maximumMs - (performance.now() - started) <= 30_000) throw Error('unified_soak_deadline');
+      stageStarted('recovery');
       const crashed = await runStableCrashSeries(crash, formalWorkload ? 9 : 2, (directory, mode) =>
         spawn(directory, mode, mode === 'crash' ? 1 : 0),
       );
