@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { isAbsolute, join } from 'node:path';
 import type { ElectronApplication } from 'playwright';
 
+console.log('driver-start');
 const require = createRequire(process.argv[2]!);
 const { _electron } = require('playwright') as typeof import('playwright');
 const directory = process.argv[3]!;
@@ -37,6 +38,7 @@ try {
     );
   electron.process().stderr?.on('data', (chunk) => console.error(String(chunk)));
   const page = await electron.firstWindow();
+  console.log('first-window');
   page.setDefaultTimeout(6000);
   page.on('pageerror', (error) => console.error('renderer_error', error.message));
   page.on('console', (message) => {
@@ -1126,11 +1128,16 @@ try {
   }
   assert.equal(await rail.getByRole('tab').count(), 1);
   await waitForTabFade(false, false);
+  console.log('assertions-complete');
   console.log(`browser_electron_artifacts:${directory}`);
   console.log(
     'browser_electron_pass: external reply links, keyboard, fragments, navigation, history, readers, resize, exact owner hide/restore, form/reading retention, isolation, foreign IPC, popup, download, explicit destruction, ten real tabs, close recovery, nine-tab Root reload',
   );
 } finally {
   clearTimeout(timeout);
-  await electron?.close();
+  if (electron) {
+    console.log('electron-close-begin');
+    await electron.close();
+    console.log('electron-closed');
+  }
 }

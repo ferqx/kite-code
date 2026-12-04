@@ -10,6 +10,10 @@ import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { prepareMacosElectronRuntime } from '../../scripts/macos-electron-runtime';
 
 test('real sandboxed manual browser owners preserve exact pages across scope changes without exposing app authority', async () => {
+  const started = performance.now();
+  const stage = (name: string) =>
+    console.log(`native_browser_phase:${name} +${Math.round(performance.now() - started)}ms`);
+  stage('prepare');
   const directory = realpathSync(temporaryDirectory('kite-sidebar-browser-'));
   const desktop = resolve(import.meta.dir, '../..');
   const require = createRequire(join(desktop, 'package.json'));
@@ -25,6 +29,7 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
           outdir: join(directory, 'electron-runtime'),
         })
       : { executable: installed, resize: null };
+  stage('bundle-fixtures');
   const mainEntry = join(directory, 'browser-main.ts');
   writeFileSync(
     mainEntry,
@@ -73,6 +78,7 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
     });
     if (!built.success) throw new AggregateError(built.logs, 'browser_fixture_build_failed');
   }
+  stage('spawn-driver');
   const child = Bun.spawn(
     [
       realpathSync(Bun.which('node')!),
@@ -84,15 +90,43 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
     ],
     { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' },
   );
-  const timer = setTimeout(() => child.kill(), 75000);
+  const timer = setTimeout(() => {
+    stage('driver-watchdog');
+    child.kill();
+  }, 75000);
+  // Keep collecting the original diagnostics while making them visible before
+  // the driver exits or either inherited pipe closes.
+  const relay = async (
+    stream: ReadableStream<Uint8Array>,
+    output: NodeJS.WriteStream,
+    name: 'stdout' | 'stderr',
+  ) => {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        output.write(value);
+        text += decoder.decode(value, { stream: true });
+      }
+      stage(`${name}-eof`);
+      return text + decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  };
   try {
     const [code, out, err] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
+      child.exited.then((code) => {
+        stage(`child-exit:${code}`);
+        return code;
+      }),
+      relay(child.stdout, process.stdout, 'stdout'),
+      relay(child.stderr, process.stderr, 'stderr'),
     ]);
     if (code !== 0) throw Error(`browser_fixture_failed:${code}\n${out}\n${err}`);
-    console.log(out.trim());
     expect(out).toContain('browser_electron_pass');
   } finally {
     clearTimeout(timer);

@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'n
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireArtifactAccess } from '@kite-ai/agent/artifact-access';
-import type { McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
+import { decodeMcpStdioProcessEvidence, type McpStdioProcessEvidence } from '@kite-ai/agent/mcp';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { createClient, ExtensionCommandRequest, Json } from '@kite-ai/client';
@@ -20,7 +20,10 @@ import {
   installTerminalBundle,
   uninstallTerminalBundle,
 } from '../../../scripts/release/terminal-bundle';
-import { observeNativeProcess } from '../../../scripts/runtime/unified-soak-native';
+import {
+  observeNativeProcess,
+  parseLinuxProcessStat,
+} from '../../../scripts/runtime/unified-soak-native';
 import { privateDirectory, temporaryDirectory } from '../../fixtures/test-filesystem';
 
 const repositoryRoot = resolve(import.meta.dir, '../../..');
@@ -65,6 +68,14 @@ function alive(pid: number) {
     return true;
   } catch {
     return false;
+  }
+}
+function linuxHostStat(pid: number) {
+  try {
+    return parseLinuxProcessStat(readFileSync(`/proc/${pid}/stat`, 'utf8'), pid);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
 }
 async function execute(argv: string[], cwd: string, home: string, env: NodeJS.ProcessEnv = {}) {
@@ -584,7 +595,39 @@ test(
           configDigest: connectionRecord.configDigest,
         },
       });
-      if (process.platform === 'win32') {
+      let peersStopped = () => !alive(owned.server) && !alive(owned.guardian);
+      if (process.platform === 'linux') {
+        const before = decodeMcpStdioProcessEvidence(
+          ready.ownedProcesses,
+          ready.ownedProcesses.binding,
+          child.pid,
+        );
+        if (before?.version !== 4 || !before.process.namespace?.root)
+          throw Error('mcp_linux_namespace_ready_required');
+        const { wrapper, namespace } = before.process;
+        const { init, root: peer } = namespace;
+        expect(before.process).toMatchObject({
+          phase: 'ready',
+          fdClosed: false,
+          closeUnknown: false,
+          wrapper: { exit: null, closed: false },
+          namespace: {
+            treeStopped: false,
+            init: { dead: false },
+            root: { dead: false, waitReceipt: null },
+          },
+        });
+        // The fixture reports namespace-local IDs. Never use those as host PIDs.
+        expect(owned).toMatchObject({ guardian: init.localPid, server: peer!.localPid });
+        const peers = [wrapper, init, peer!];
+        for (const identity of peers)
+          expect(linuxHostStat(identity.pid)).toEqual({
+            parentPid: identity.parentPid,
+            startTicks: identity.birth,
+          });
+        peersStopped = () =>
+          peers.every((identity) => linuxHostStat(identity.pid)?.startTicks !== identity.birth);
+      } else if (process.platform === 'win32') {
         expect(ready.ownedProcesses).toMatchObject({
           version: 3,
           coverage: 'windows-job-members',
@@ -641,9 +684,7 @@ test(
         kind: 'session.cancel',
         includeBackground: true,
       });
-      await until('owned peers stopped', async () =>
-        !alive(owned.server) && !alive(owned.guardian) ? true : undefined,
-      );
+      await until('owned peers stopped', async () => (peersStopped() ? true : undefined));
       const stopped = await until('owned terminal persisted', async () => {
         const fact = await child!.client.getExecution(connectionId);
         return fact.status === 'cancelled' ? fact : undefined;
@@ -658,7 +699,30 @@ test(
       expect(terminal.details.transportStopped).toBe(true);
       expect(terminal.details.remoteToolStopConfirmed).toBe(false);
       expect(terminal.details.ownedProcesses.binding).toEqual(ready.ownedProcesses.binding);
-      if (process.platform === 'win32') {
+      if (process.platform === 'linux') {
+        const before = ready.ownedProcesses;
+        // The strict decoder also verifies terminal wait/reap, all EOFs, pidfd closure and tree stop.
+        const after = decodeMcpStdioProcessEvidence(
+          terminal.details.ownedProcesses,
+          before.binding,
+          child.pid,
+        );
+        if (before.version !== 4 || !before.process.namespace?.root || after?.version !== 4)
+          throw Error('mcp_linux_namespace_terminal_required');
+        const { namespace, wrapper, admission } = before.process;
+        const { init, root: peer } = namespace;
+        expect(after.process).toMatchObject({
+          phase: 'terminal',
+          admission,
+          wrapper: { pid: wrapper.pid, birth: wrapper.birth },
+          namespace: {
+            dev: namespace.dev,
+            ino: namespace.ino,
+            init: { pid: init.pid, birth: init.birth },
+            root: { pid: peer!.pid, birth: peer!.birth, localPid: peer!.localPid },
+          },
+        });
+      } else if (process.platform === 'win32') {
         const before = ready.ownedProcesses,
           after = terminal.details.ownedProcesses;
         if (before.version !== 3 || after.version !== 3)
@@ -767,8 +831,7 @@ test(
       expect(await child.client.listExecutionOutput(connectionId)).toEqual(stoppedOutput);
       expect((await directory(child.client)).items.every((item) => item.admitted)).toBe(true);
       expect(readFileSync(ledger, 'utf8')).toBe(rpc);
-      expect(alive(owned.server)).toBe(false);
-      expect(alive(owned.guardian)).toBe(false);
+      expect(peersStopped()).toBe(true);
       expect(modelCalls).toBe(0);
       expect(wire.slice(coldStart).every((row) => row.method === 'GET')).toBe(true);
       expect((await readStoppedState()).lastChangeCursor).toBe(stoppedState.lastChangeCursor);

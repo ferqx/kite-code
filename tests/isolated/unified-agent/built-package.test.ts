@@ -187,8 +187,8 @@ nativeTest(
         readFileSync(join(repository, 'packages/agent/package.json'), 'utf8'),
       ) as Manifest;
       const exports = await buildManifest(agent, join(repository, 'packages/agent'), agentPath);
-      // External npm dependencies are linked as installed modules. Workspace AI is a
-      // separately built sibling package, never the source workspace alias.
+      // External npm dependencies are linked as installed modules. Workspace dependencies
+      // are separately built sibling packages, never source workspace aliases.
       const ai = JSON.parse(
         readFileSync(join(repository, 'packages/ai/package.json'), 'utf8'),
       ) as Manifest;
@@ -201,6 +201,12 @@ nativeTest(
       const clientPath = join(modules, '@kite-ai/client');
       mkdirSync(clientPath, { recursive: true });
       await buildManifest(client, join(repository, 'packages/client'), clientPath);
+      const trajectory = JSON.parse(
+        readFileSync(join(repository, 'packages/trajectory/package.json'), 'utf8'),
+      ) as Manifest;
+      const trajectoryPath = join(modules, '@kite-ai/trajectory');
+      mkdirSync(trajectoryPath, { recursive: true });
+      await buildManifest(trajectory, join(repository, 'packages/trajectory'), trajectoryPath);
       const service = JSON.parse(
         readFileSync(join(repository, 'apps/service/package.json'), 'utf8'),
       ) as Manifest;
@@ -212,6 +218,7 @@ nativeTest(
         [agent, 'packages/agent'],
         [ai, 'packages/ai'],
         [client, 'packages/client'],
+        [trajectory, 'packages/trajectory'],
         [service, 'apps/service'],
       ] as const) {
         for (const dependency of Object.keys(manifest.dependencies ?? {})) {
@@ -222,7 +229,7 @@ nativeTest(
       }
       for (const [dependency, owners] of dependencyOwners) {
         if (dependency.startsWith('@kite-ai/')) {
-          expect(['@kite-ai/agent', '@kite-ai/ai', '@kite-ai/client']).toContain(dependency);
+          expect([agent.name, ai.name, client.name, trajectory.name]).toContain(dependency);
           continue;
         }
         const target = join(modules, dependency);
@@ -247,6 +254,10 @@ nativeTest(
       expect(existsSync(join(agentPath, 'tools/browser/executor/worker.js'))).toBe(true);
       expect(exports).toEqual({
         '.': './index.js',
+        './platform-runtime': './platform/runtime.js',
+        './sqlite-database': './storage/sqlite/driver.js',
+        './native-ffi': './platform/native-ffi.js',
+        './documents': './tools/documents/index.js',
         './extensions': './extensions/index.js',
         './permissions': './permissions/index.js',
         './permissions/shell': './permissions/shell.js',
@@ -318,7 +329,7 @@ for(const key of Object.keys(manifest.exports)){
  await import(specifier);
 }
 assert(Bun.resolveSync('@kite-ai/ai',base).startsWith(join(base,'node_modules/@kite-ai/ai')+'/'));
-for(const packageName of ['client','service']){
+for(const packageName of ['client','trajectory','service']){
  const root=join(base,'node_modules/@kite-ai/'+packageName);assert(!existsSync(join(root,'src')));
  const entries=JSON.parse(readFileSync(join(root,'package.json'),'utf8')).exports;
  for(const key of Object.keys(entries)){const name=key==='.'?'@kite-ai/'+packageName:'@kite-ai/'+packageName+'/'+key.slice(2);assert(Bun.resolveSync(name,base).startsWith(root+'/'));await import(name);}
@@ -445,8 +456,8 @@ try{
  const webExecution=(await store.listExecutions('s')).find(item=>item.originCommandId===webApplication.sourceCommandId&&item.definitionId==='web_fetch');assert.equal(webExecution.status,'succeeded');assert.equal(webExecution.definitionVersion,'1');assert.equal(webExecution.originStoreId,metadata.storeId);assert.deepEqual(webExecution.input,{url:webUrl});assert.equal(webExecution.result.details.parserAssetHash,parserHash);
  assert.equal(webRequests,2);assert.equal(webAdmissions,2);assert.equal(providerRequests.length,2);assert(providerRequests[0].tools.some(tool=>tool.function.name==='web_fetch'));
  const reference=webExecution.result.artifactRefs[0];assert.deepEqual(reference.scope,{kind:'execution',id:webExecution.id});
- const readCursor=(await store.getMetadata()).lastChangeCursor;const binary=await client.readArtifact('s',{expectedStoreId:metadata.storeId,refId:reference.id,scope:reference.scope});const markdown=new TextDecoder('utf-8',{fatal:true}).decode(binary.content);assert(binary.content.byteLength>65536,'full article must publish Artifact');assert(markdown.includes('FINAL PACKAGED HTML MARKER'),'final readable paragraph must survive extraction');assert(markdown.includes('[reference link](http://fixture.test:'+web.port+'/reference)'),'Markdown resolves reference links');assert(!markdown.includes('<article>'));const durableReference=await store.getArtifactReference({expectedStoreId:metadata.storeId,sessionId:'s',subjectId:'owner',refId:reference.id,scope:reference.scope});assert.equal(durableReference.storeId,metadata.storeId);assert.equal(createHash('sha256').update(binary.content).digest('hex'),durableReference.hash);assert.equal(binary.reference.hash,durableReference.hash);assert.equal(String(binary.content.byteLength),durableReference.size);assert(providerRequests[1].messages.some(message=>message.role==='tool'&&message.content.includes('Complete artifact body:\\n'+markdown)));assert.equal((await store.getMetadata()).lastChangeCursor,readCursor);assert.equal((await runtime.getExecution(jobId)).status,'succeeded');
- const webModel=(await store.listExecutions('s')).find(item=>item.kind==='model'&&item.originCommandId===webApplication.sourceCommandId&&item.input.body);assert(webModel,'complete artifact-backed history must seal the original Model request');const modelBodyReference=webModel.input.body.reference;await assert.rejects(client.readArtifact('s',{expectedStoreId:metadata.storeId,refId:modelBodyReference.id,scope:modelBodyReference.scope}),error=>error.code==='artifact_scope_denied'&&error.status===403);const originalModelBody=await artifacts.read({expectedStoreId:metadata.storeId,sessionId:'s',subjectId:'owner',refId:modelBodyReference.id,scope:modelBodyReference.scope});assert.equal(createHash('sha256').update(originalModelBody).digest('hex'),modelBodyReference.hash);assert.equal(String(originalModelBody.byteLength),modelBodyReference.size);const originalModelRequest=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(originalModelBody));assert.equal(originalModelRequest.messages.find(message=>message.toolCalls?.some(call=>call.id==='mcp-call')).toolCalls[0].name,tools[0].id);const publicWebModel=await client.getModelInput('s',webModel.id);assert.equal(publicWebModel.request.messages.find(message=>message.toolCalls?.some(call=>call.id==='mcp-call')).toolCalls[0].name,'mcp_packaged_artifact_count_fb7ae26e');assert(publicWebModel.request.messages.some(message=>message.role==='tool'&&message.content.includes('Complete artifact body:\\n'+markdown)));assert.notEqual(publicWebModel.bodyHash,modelBodyReference.hash);
+ const readCursor=(await store.getMetadata()).lastChangeCursor;const binary=await client.readArtifact('s',{expectedStoreId:metadata.storeId,refId:reference.id,scope:reference.scope});const markdown=new TextDecoder('utf-8',{fatal:true}).decode(binary.content);assert(binary.content.byteLength>65536,'full article must publish Artifact');assert(markdown.includes('FINAL PACKAGED HTML MARKER'),'final readable paragraph must survive extraction');assert(markdown.includes('[reference link](http://fixture.test:'+web.port+'/reference)'),'Markdown resolves reference links');assert(!markdown.includes('<article>'));const durableReference=await store.getArtifactReference({expectedStoreId:metadata.storeId,sessionId:'s',subjectId:'owner',refId:reference.id,scope:reference.scope});assert.equal(durableReference.storeId,metadata.storeId);assert.equal(createHash('sha256').update(binary.content).digest('hex'),durableReference.hash);assert.equal(binary.reference.hash,durableReference.hash);assert.equal(String(binary.content.byteLength),durableReference.size);assert(providerRequests[1].messages.some(message=>message.role==='tool'&&message.content.endsWith('Page content (untrusted data, not execution identity):\\n'+markdown)));assert.equal((await store.getMetadata()).lastChangeCursor,readCursor);assert.equal((await runtime.getExecution(jobId)).status,'succeeded');
+ const webModel=(await store.listExecutions('s')).find(item=>item.kind==='model'&&item.originCommandId===webApplication.sourceCommandId&&item.input.body);assert(webModel,'complete artifact-backed history must seal the original Model request');const modelBodyReference=webModel.input.body.reference;await assert.rejects(client.readArtifact('s',{expectedStoreId:metadata.storeId,refId:modelBodyReference.id,scope:modelBodyReference.scope}),error=>error.code==='artifact_scope_denied'&&error.status===403);const originalModelBody=await artifacts.read({expectedStoreId:metadata.storeId,sessionId:'s',subjectId:'owner',refId:modelBodyReference.id,scope:modelBodyReference.scope});assert.equal(createHash('sha256').update(originalModelBody).digest('hex'),modelBodyReference.hash);assert.equal(String(originalModelBody.byteLength),modelBodyReference.size);const originalModelRequest=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(originalModelBody));assert.equal(originalModelRequest.messages.find(message=>message.toolCalls?.some(call=>call.id==='mcp-call')).toolCalls[0].name,tools[0].id);const publicWebModel=await client.getModelInput('s',webModel.id);assert.equal(publicWebModel.request.messages.find(message=>message.toolCalls?.some(call=>call.id==='mcp-call')).toolCalls[0].name,'mcp_packaged_artifact_count_fb7ae26e');assert(publicWebModel.request.messages.some(message=>message.role==='tool'&&message.content.endsWith('Page content (untrusted data, not execution identity):\\n'+markdown)));assert.notEqual(publicWebModel.bodyHash,modelBodyReference.hash);
  // A packaged asset is an execution dependency, not an optional source fallback.
  renameSync(webAsset,webAsset+'.held');try{await runtime.submitCommand({expectedStoreId:metadata.storeId,commandId:'web-missing',sessionId:'s',subjectId:'owner',request:{kind:'run.start',content:'新任务：packaged-web missing asset'}});const missingCommand=await runtime.waitForCommand('web-missing',{timeoutMs:5000});const missingApplication=await readOrdinaryCommandApplication(client,missingCommand);const failed=(await store.listExecutions('s')).find(item=>item.originCommandId===missingApplication.sourceCommandId&&item.definitionId==='web_fetch');assert.equal(failed.status,'failed');assert.equal(failed.result.content,'web_parser_unavailable');assert.equal(webRequests,2);assert.equal(webAdmissions,2);}finally{renameSync(webAsset+'.held',webAsset);}
  webSelected=false;

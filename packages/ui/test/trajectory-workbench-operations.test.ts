@@ -484,9 +484,11 @@ test('eight independent expansion combinations fold hierarchy into counts and re
         expect(result.rows.filter((row) => row.kind === 'message')).toHaveLength(2);
         expect(result.byId.get('execution:carrier')).toBe(result.byId.get('execution:spawn'));
         if (!rounds) {
-          expect(visible).toEqual(['message:user']);
+          expect(visible).toEqual([]);
           expect(result.byId.get('execution:main')?.collapsedById).toContain('run:');
           const round = result.byId.get(result.byId.get('execution:main')!.collapsedById!)!;
+          expect(result.visibleRows).toContain(round);
+          expect(round.turnPromptId).toBe('message:user');
           expect(round.collapse?.counts).toMatchObject({ model: 1, tool: 1, child: 1, message: 2 });
         } else if (!calls) {
           expect(visible).toEqual(['message:user', 'execution:main']);
