@@ -21,12 +21,54 @@ afterEach(async () => {
 async function setup(
   repository = true,
   watchOptions?: ConstructorParameters<typeof NativeWorkspaceChanges>[5],
-  processes = new NativeProcessOwner(),
+  spawnChild?: ConstructorParameters<typeof NativeProcessOwner>[0],
 ) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-workspace-changes-')));
-  cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, stdio: 'pipe' }).toString();
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'kite-workspace-changes-')));
+  cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const root = join(directory, 'workspace');
+  const home = join(directory, 'home');
+  const emptyConfig = join(home, 'empty.gitconfig');
+  await mkdir(root);
+  await mkdir(home);
+  await writeFile(emptyConfig, '');
+  const fixtureHome = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home };
+  const execGit = (cwd: string, args: string[], input?: string) =>
+    execFileSync('git', args, {
+      cwd,
+      input,
+      stdio: 'pipe',
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        ...fixtureHome,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: emptyConfig,
+        GIT_ATTR_NOSYSTEM: '1',
+      },
+    }).toString();
+  const git = (...args: string[]) => execGit(root, args);
+  const makeProcesses = (
+    launch: ConstructorParameters<typeof NativeProcessOwner>[0] = (command, args, options) =>
+      spawn(command, [...args], options),
+    systemConfig?: string,
+  ) => {
+    const processes = new NativeProcessOwner((command, args, options) =>
+      launch(command, args, {
+        ...options,
+        // Only direct fixture processes learn this environment. Keep explicit
+        // production shadow settings as well as all repository-local config.
+        env: {
+          ...options.env,
+          ...(options.env?.GIT_CONFIG_NOSYSTEM === undefined ? fixtureHome : {}),
+          GIT_CONFIG_GLOBAL: options.env?.GIT_CONFIG_GLOBAL ?? emptyConfig,
+          GIT_CONFIG_NOSYSTEM: options.env?.GIT_CONFIG_NOSYSTEM ?? (systemConfig ? undefined : '1'),
+          GIT_CONFIG_SYSTEM: systemConfig,
+        },
+      }),
+    );
+    cleanup.push(() => processes.close());
+    return processes;
+  };
   if (repository) {
     git('init');
     git('config', 'user.email', 'test@example.com');
@@ -39,7 +81,7 @@ async function setup(
     sessionId: 'session',
     workspaceId: 'workspace',
   };
-  cleanup.push(() => processes.close());
+  const processes = makeProcesses(spawnChild);
   const events: NativeWorkspaceChangeEvent[] = [];
   const owner = new NativeWorkspaceChanges(
     () => scope,
@@ -55,6 +97,9 @@ async function setup(
     root,
     events,
     git,
+    execGit,
+    processes,
+    makeProcesses,
     owner,
     list,
     review: (comparison: NativeWorkspaceComparison, historyLimit = 100) =>
@@ -148,7 +193,7 @@ test('large comparisons return the file list before exact line stats and cancel 
   const statsStarted = Promise.withResolvers<void>();
   const statsClosed: Promise<void>[] = [];
   let observeCancellation = false;
-  const processes = new NativeProcessOwner((command, args, options) => {
+  const f = await setup(true, undefined, (command, args, options) => {
     const child = spawn(command, [...args], options);
     if (observeCancellation && args.includes('--numstat')) {
       statsClosed.push(new Promise<void>((resolve) => child.once('close', () => resolve())));
@@ -156,7 +201,6 @@ test('large comparisons return the file list before exact line stats and cancel 
     }
     return child;
   });
-  const f = await setup(true, undefined, processes);
   f.git('symbolic-ref', 'HEAD', 'refs/heads/main');
   await writeFile(join(f.root, 'deleted.txt'), 'old line\nanother old line\n');
   const original = 'first\nsecond\nthird\nfourth\nfifth\nsixth\n';
@@ -361,14 +405,17 @@ test('subdirectory selection covers repository; broad protected root rejected', 
   await writeFile(join(f.root, 'outside-project'), 'yes');
   const scope = { generation: 1, viewSelection: 1, storeId: 's', sessionId: 's', workspaceId: 'w' };
   const workspace = () => ({ rootUri: pathToFileURL(join(f.root, 'project')).href }) as Workspace;
-  const owner = new NativeWorkspaceChanges(() => scope, workspace, []);
+  const owner = new NativeWorkspaceChanges(() => scope, workspace, [], f.processes);
   cleanup.push(async () => owner.release());
   expect(
     (await owner.list({ generation: 1, viewSelection: 1, readId: 'r' })).entries[0]?.path,
   ).toBe('outside-project');
-  const protectedOwner = new NativeWorkspaceChanges(() => scope, workspace, [
-    join(f.root, 'private'),
-  ]);
+  const protectedOwner = new NativeWorkspaceChanges(
+    () => scope,
+    workspace,
+    [join(f.root, 'private')],
+    f.processes,
+  );
   await expect(
     protectedOwner.list({ generation: 1, viewSelection: 1, readId: 'r' }),
   ).rejects.toThrow('workspace_changes_protected_root');
@@ -512,10 +559,11 @@ test('AA and DD unmerged index states have explicitly unsupported previews', asy
   const blob = f.git('rev-parse', 'HEAD:conflict').trim();
   for (const stages of [[2, 3], [1]]) {
     f.git('update-index', '--force-remove', 'conflict');
-    execFileSync('git', ['update-index', '--index-info'], {
-      cwd: f.root,
-      input: stages.map((stage) => `100644 ${blob} ${stage}\tconflict\n`).join(''),
-    });
+    f.execGit(
+      f.root,
+      ['update-index', '--index-info'],
+      stages.map((stage) => `100644 ${blob} ${stage}\tconflict\n`).join(''),
+    );
     const page = await f.list();
     const entry = page.entries.find((e) => e.path === 'conflict')!;
     expect(entry.indexStatus + entry.worktreeStatus).toBe(stages.length === 2 ? 'AA' : 'DD');
@@ -544,12 +592,18 @@ test('configured clean/process filters are refused without executing repository 
   f.git('commit', '-m', 'base');
   await writeFile(join(f.root, '.gitattributes'), 'file filter=malicious\n');
   const marker = join(f.root, 'filter-ran');
+  expect((await f.list()).entries.map(({ path }) => path)).toEqual(['.gitattributes']);
   for (const type of ['clean', 'process']) {
     f.git('config', `filter.malicious.${type}`, `echo unsafe > '${marker}'; cat`);
     await writeFile(join(f.root, 'file'), `${type}\n`);
     await expect(f.list()).rejects.toThrow('workspace_changes_filters_unsupported');
     expect(existsSync(marker)).toBe(false);
     f.git('config', '--unset', `filter.malicious.${type}`);
+    expect((await f.list()).entries.map(({ path }) => path).sort()).toEqual([
+      '.gitattributes',
+      'file',
+    ]);
+    expect(existsSync(marker)).toBe(false);
   }
 });
 
@@ -563,13 +617,7 @@ test.skipIf(process.platform !== 'win32')(
       systemConfig,
       `[filter "lfs"]\nclean = "echo unsafe > '${marker.replaceAll('\\', '/')}'"\n`,
     );
-    const processes = new NativeProcessOwner((command, args, options) =>
-      spawn(command, [...args], {
-        ...options,
-        env: { ...options.env, GIT_CONFIG_SYSTEM: systemConfig },
-      }),
-    );
-    cleanup.push(() => processes.close());
+    const processes = f.makeProcesses(undefined, systemConfig);
     const scope = {
       generation: 1,
       viewSelection: 1,
@@ -654,13 +702,12 @@ test('shadow Git blocks filters introduced after preflight, and retired snapshot
   const marker = join(f.root, 'filter-ran');
   const snapshots = new Set<string>();
   let inject = 'status';
-  const processes = new NativeProcessOwner((command, args, options) => {
+  const processes = f.makeProcesses((command, args, options) => {
     if (options.env?.GIT_DIR) snapshots.add(options.env.GIT_DIR);
     if (args.includes(inject))
       f.git('config', 'filter.malicious.clean', `echo unsafe > '${marker}'; cat`);
     return spawn(command, [...args], options);
   });
-  cleanup.push(() => processes.close());
   const scope = { generation: 1, viewSelection: 1, storeId: 's', sessionId: 's', workspaceId: 'w' };
   const owner = new NativeWorkspaceChanges(
     () => scope,
@@ -755,8 +802,7 @@ test('linked worktree reads its own HEAD, index and current content', async () =
   f.git('commit', '-m', 'base');
   const linked = join(f.root, 'linked');
   f.git('worktree', 'add', '-b', 'linked-detail', linked);
-  const linkedGit = (...args: string[]) =>
-    execFileSync('git', args, { cwd: linked, stdio: 'pipe' }).toString();
+  const linkedGit = (...args: string[]) => f.execGit(linked, args);
   await writeFile(join(linked, 'file'), 'linked base\n');
   linkedGit('add', 'file');
   linkedGit('commit', '-m', 'linked base');
@@ -776,6 +822,7 @@ test('linked worktree reads its own HEAD, index and current content', async () =
     () => scope,
     () => ({ rootUri: pathToFileURL(linked).href }) as Workspace,
     [],
+    f.processes,
   );
   cleanup.push(async () => owner.release());
   const page = await owner.list({ generation: 1, viewSelection: 1, readId: 'linked' });
@@ -813,12 +860,12 @@ test('linked worktree observes its own index and common HEAD refs', async () => 
     () => scope,
     () => ({ rootUri: pathToFileURL(linked).href }) as Workspace,
     [],
-    undefined,
+    f.processes,
     (event) => events.push(event),
   );
   cleanup.push(async () => owner.release());
   await owner.list({ generation: 1, viewSelection: 1, readId: 'linked' });
-  execFileSync('git', ['read-tree', '--empty'], { cwd: linked });
+  f.execGit(linked, ['read-tree', '--empty']);
   await until(() => events.length > 0);
   const count = events.length;
   f.git('update-ref', 'refs/heads/linked-branch', f.git('rev-parse', 'HEAD').trim());
