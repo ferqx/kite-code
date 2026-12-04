@@ -63,6 +63,12 @@ async function count() {
 async function waitForModel() {
   await bounded(fetch(`${control}/entered`));
 }
+const started = performance.now();
+const phase = (name: string) =>
+  console.log(
+    `native_electron_driver_phase:${name}:elapsed_ms=${Math.round(performance.now() - started)}`,
+  );
+phase('launch');
 const application = await _electron.launch({
   timeout: 10000,
   executablePath: electronExecutable,
@@ -88,6 +94,7 @@ try {
     else console.error('renderer', text.slice(0, 300));
   });
   page.on('pageerror', (error) => console.error('renderer_error', error.message.slice(0, 300)));
+  phase('root-ready');
   await nativeA.waitFor();
   await openSessionTools(page);
   let settingsPage = await openSettings(page);
@@ -141,6 +148,7 @@ try {
   assert.equal(JSON.stringify(modelFacts).includes(endpoint), false);
   assert.equal(await count(), 0);
   console.log('Native Settings read Node assertions: 6; original scope and zero Model');
+  phase('settings-checked');
   const beforeReload = (await page.evaluate(() =>
     window.kiteNative!.request({ method: 'state', generation: 1 }),
   )) as NativeState;
@@ -289,6 +297,7 @@ try {
   );
   expect(start).toMatchObject({ sessionId: 's' });
   await waitForModel();
+  phase('model-received');
   expect(await count()).toBe(1);
   const large = await page.evaluate(async (generation) => {
     try {
@@ -368,6 +377,7 @@ try {
   const html = await page.content();
   expect(html.includes(dataRoot)).toBe(false);
   expect(html.includes(endpoint)).toBe(false);
+  phase('request-natural-quit');
   const exited = new Promise<void>((resolve) =>
     application.process().once('exit', () => resolve()),
   );
@@ -384,6 +394,7 @@ try {
     stopped = (error as NodeJS.ErrnoException).code === 'ESRCH';
   }
   expect(stopped).toBe(true);
+  phase('natural-quit-and-service-reaped');
   console.log('Native Settings read owned Service:', JSON.stringify({ servicePid, stopped }));
 } catch (error) {
   console.error('native_error', error instanceof Error ? error.stack : error);
@@ -412,5 +423,7 @@ try {
   throw error;
 } finally {
   await fetch(`${control}/release`);
+  phase('driver-cleanup');
   await application.close().catch(() => {});
+  phase('driver-cleanup-complete');
 }

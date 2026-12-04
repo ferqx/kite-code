@@ -1023,6 +1023,7 @@ try {
   const originalMessage = page.getByText('链接后保留的回复。', { exact: true });
   const chatNotices = chat.locator('[role="alert"], [role="status"]:text("标签页已满")');
   const manyTabs = new Map<string, number>();
+  phase = 'create-ten-tabs';
   for (let index = 1; index <= 10; index++) {
     if (index > 1) await newTab.click();
     const url = `${origin}/tab-${index}`;
@@ -1047,6 +1048,7 @@ try {
     assert.equal(await chatNotices.count(), 0);
     assert.equal(await originalMessage.count(), 1);
   }
+  phase = 'verify-ten-tab-strip';
   const lastTab = rail.getByRole('tab', { name: 'Fixture Tab 10', exact: true });
   const closeLast = rail.getByRole('button', { name: '关闭标签页：Fixture Tab 10', exact: true });
   assert.equal(await tabStrip.evaluate((strip) => getComputedStyle(strip).scrollbarWidth), 'none');
@@ -1071,7 +1073,48 @@ try {
     }),
     true,
   );
-  await rail.locator('.native-browser-viewport[aria-busy="false"]:visible').waitFor();
+  phase = 'wait-tenth-viewport-ready';
+  await rail
+    .locator('.native-browser-viewport[aria-busy="false"]:visible')
+    .waitFor()
+    .catch(async (error) => {
+      diagnostic('viewport-wait-failed', error);
+      const currentId = manyTabs.get(`${origin}/tab-10`)!;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const snapshot = await Promise.race([
+          Promise.all([
+            page.evaluate(() => {
+              const viewport = document.querySelector('.native-browser-viewport');
+              const bounds = viewport?.getBoundingClientRect();
+              return {
+                present: !!viewport,
+                hasArea: !!bounds && bounds.width > 0 && bounds.height > 0,
+                busy: viewport?.getAttribute('aria-busy') ?? null,
+              };
+            }),
+            electron!.evaluate(({ webContents }, id) => {
+              const content = webContents.fromId(id);
+              return {
+                present: !!content,
+                loading: content?.isLoading() ?? null,
+                loadingMainFrame: content?.isLoadingMainFrame() ?? null,
+              };
+            }, currentId),
+          ]),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), 1000);
+          }),
+        ]);
+        writeSync(2, `browser_fixture_viewport:${JSON.stringify(snapshot)}\n`);
+      } catch {
+        diagnostic('viewport-observation-failed');
+      } finally {
+        clearTimeout(timer);
+      }
+      throw error;
+    });
+  phase = 'screenshot-ten-tabs';
   await page.screenshot({ path: join(directory, 'sidebar-ten-tabs.png') });
   const layout = () =>
     page.evaluate(() => ({

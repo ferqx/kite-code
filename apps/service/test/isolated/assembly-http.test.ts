@@ -19,14 +19,18 @@ interface AssemblyObservation {
   observed(facts: Record<string, unknown>): void;
   failed(error: unknown): void;
 }
-function assemblyObservation(requestCount: () => number, started: number): AssemblyObservation {
+function assemblyObservation(
+  requestCount: () => number,
+  started: number,
+  name = 'assembly_source_freshness',
+): AssemblyObservation {
   let phase = 'test.begin',
     facts: Record<string, unknown> = {},
     previous = '';
   const emit = (errorCode?: string) => {
     console.error(
       JSON.stringify({
-        observation: 'assembly_source_freshness',
+        observation: name,
         phase,
         elapsedMs: performance.now() - started,
         providerRequests: requestCount(),
@@ -373,6 +377,7 @@ test.each([
 );
 
 test('paired Skills reuse exact knowledge until compaction removes it and preserve the original receipts', async () => {
+  const started = performance.now();
   const load = { name: 'load_skill', input: { skill_id: 'guide' } };
   const read = {
     name: 'read_skill_resource',
@@ -392,7 +397,13 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     read,
     undefined,
   ]);
-  const f = await setup(provider, ['skills.load', 'skills.resource'], []);
+  const observation = assemblyObservation(
+    () => provider.requests.length,
+    started,
+    'assembly_skill_compaction',
+  );
+  observation.stage('test.begin');
+  const f = await setup(provider, ['skills.load', 'skills.resource'], [], false, observation);
   try {
     const skill = join(f.workspace, 'skills/guide');
     const body =
@@ -405,8 +416,35 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     const config = JSON.parse(readFileSync(file, 'utf8'));
     config.skills = [{ id: 'guide', path: 'skills/guide' }];
     writeFileSync(file, JSON.stringify(config));
+    const { client } = f.handle;
+    const waitCompleted = async (commandId: string) => {
+      observation.stage(`${commandId}.wait`);
+      // Keep the same five-second acceptance limit for each wait, even if its
+      // last pending HTTP view request never resolves.
+      const signal = AbortSignal.timeout(5000);
+      let terminal: Awaited<ReturnType<typeof client.getView>>['runs'][number] | undefined;
+      await until(async () => {
+        const run = (await client.getView('session', { signal })).runs.find(
+          (run) => run.originCommandId === commandId,
+        );
+        observation.observed({
+          runStatus: run?.status ?? 'missing',
+          runActive: run?.isActive ?? null,
+        });
+        if (!run || run.isActive) return false;
+        terminal = run;
+        return true;
+      });
+      expect(terminal).toMatchObject({
+        originCommandId: commandId,
+        isActive: false,
+        status: 'completed',
+      });
+      observation.stage(`${commandId}.completed`);
+    };
+    observation.stage('run.start');
     await run(f);
-    await finished(f);
+    await waitCompleted('run');
     expect(provider.requests).toHaveLength(5);
     const messageCopies = (request: number, content: string) =>
       (provider.requests[request]!.messages as { content: unknown; role: string }[]).filter(
@@ -430,17 +468,7 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     expect(JSON.stringify(modelExecutions[1]!.decisionSource)).toContain('skill.body:guide');
     expect(JSON.stringify(modelExecutions[2]!.decisionSource)).toContain('skill.resource:guide:');
 
-    const { client } = f.handle;
-    const waitCompleted = async (commandId: string) => {
-      await until(async () =>
-        (await client.getView('session')).runs.some(
-          (run) => run.originCommandId === commandId && !run.isActive,
-        ),
-      );
-      expect(
-        (await client.getView('session')).runs.find((run) => run.originCommandId === commandId),
-      ).toMatchObject({ status: 'completed' });
-    };
+    observation.stage('reuse.start');
     await client.startRun('session', {
       commandId: 'reuse',
       kind: 'run.start',
@@ -452,6 +480,7 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     expect(messageCopies(5, body)).toBe(1);
     expect(messageCopies(5, resource)).toBe(1);
 
+    observation.stage('compact.start');
     const context = await client.getContext('session', { storeId: f.storeId });
     await client.compressContext('session', {
       commandId: 'compact',
@@ -462,6 +491,7 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     expect((await client.getContext('session', { storeId: f.storeId })).compression?.trigger).toBe(
       'manual',
     );
+    observation.stage('reload.start');
     await client.startRun('session', {
       commandId: 'reload',
       kind: 'run.start',
@@ -475,6 +505,7 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     expect(messageCopies(11, body)).toBe(1);
     expect(messageCopies(11, resource)).toBe(1);
 
+    observation.stage('receipts.verify');
     const results = (await f.store.listExecutions('session')).filter(
       (execution) => execution.kind === 'tool',
     );
@@ -486,11 +517,19 @@ test('paired Skills reuse exact knowledge until compaction removes it and preser
     expect(results[6]!.result).toMatchObject({ content: body });
     expect(results[7]!.result).toMatchObject({ content: resource });
     expect(existsSync(join(f.workspace, 'must-not-run'))).toBe(false);
+  } catch (error) {
+    observation.failed(error);
+    throw error;
   } finally {
-    await f.close();
-    provider.close();
+    try {
+      await f.close();
+    } finally {
+      provider.close();
+    }
   }
-});
+  // The outer watchdog includes startup, four independent Run/compaction waits,
+  // and shutdown. It must not consume the next operation's own wait budget.
+}, 45000);
 
 test('Skill dependency claims do not grant a host capability and unknown selected Tool refuses only its Run', async () => {
   const provider = endpoint([{ name: 'load_skill', input: { skill_id: 'guide' } }]);
