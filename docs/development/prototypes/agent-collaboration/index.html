@@ -38,7 +38,8 @@
     .prototype-toolbar select { background:var(--card) }
     .toolbar-spacer { flex:1 }
     .shell { display:grid; grid-template-columns:236px minmax(0,1fr); grid-template-rows:minmax(0,1fr); min-height:0; flex:1 }
-    .app { display:flex; flex-direction:column; height:100vh; height:100dvh; min-height:350px }
+    .app { display:flex; flex-direction:column; height:100vh; min-height:350px }
+    @supports (height:100dvh) { .app { height:100dvh } }
     aside.sidebar { border-right:1px solid var(--line); padding:0 12px; background:var(--sidebar); user-select:none }
     .traffic { display:flex; align-items:center; height:48px; gap:8px; padding-left:5px }
     .traffic span { width:11px; height:11px; border-radius:50% }
@@ -175,7 +176,7 @@
                 <form class="composer" id="composer">
                   <textarea id="draft" aria-label="消息" placeholder="输入新的想法"></textarea>
                   <div class="composer-actions">
-                    <span class="mode" aria-label="附件"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg></span>
+                    <span class="mode" role="img" aria-label="附件"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg></span>
                     <span class="mode"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg> 请求批准</span>
                     <div class="toolbar-spacer"></div>
                     <span class="mode">GPT-5.4</span>
