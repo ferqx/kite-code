@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { realpathSync } from 'node:fs';
+import { realpathSync, writeSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join } from 'node:path';
 import type { ElectronApplication } from 'playwright';
@@ -13,8 +13,36 @@ assert.ok(executable && isAbsolute(executable), 'browser_fixture_exact_executabl
 const runtime = process.argv[5];
 assert.ok(runtime === 'macos-resize' || runtime === 'stock', 'browser_fixture_runtime_required');
 let electron: ElectronApplication | undefined;
+let phase = 'launch';
+let scenarioFailed = false;
+const diagnostic = (kind: string, error?: unknown) => {
+  // Record the original failure before close can hide it. Do not print assertion
+  // values, Playwright messages, or stack paths; they can contain local data.
+  const location =
+    error instanceof Error ? error.stack?.match(/[/\\]driver\.mjs:(\d+):(\d+)\b/) : undefined;
+  const category =
+    error instanceof assert.AssertionError
+      ? 'assertion'
+      : error instanceof Error && error.name === 'TimeoutError'
+        ? 'playwright-timeout'
+        : error === undefined
+          ? undefined
+          : 'error';
+  writeSync(
+    2,
+    `browser_fixture_diagnostic:${JSON.stringify({
+      kind,
+      phase,
+      scenarioFailed,
+      category,
+      line: location && Number(location[1]),
+      column: location && Number(location[2]),
+    })}\n`,
+  );
+};
 const timeout = setTimeout(() => {
-  console.error('browser_fixture_timeout');
+  writeSync(2, 'browser_fixture_timeout\n');
+  diagnostic('driver-timeout');
   process.exit(1);
 }, 60000);
 try {
@@ -69,6 +97,7 @@ try {
       console.error(await electron!.evaluate(() => globalThis.browserTabsHostFixture.hits));
       throw error;
     });
+  phase = 'browser-scenario';
   const rendererUrl = page.url();
   const changesToggle = page.getByRole('button', { name: '变更', exact: true });
   const browseToggle = page.getByRole('button', { name: '浏览面板', exact: true });
@@ -871,6 +900,7 @@ try {
       restored: { bounds: restoredScope.bounds, ...restoredScope.document },
     }),
   );
+  phase = 'restored-draft-inventory';
   const restoredInventory = await page.evaluate(() =>
     window.kiteNative!.restoreBrowserDraft!(window.browserTabsFixture.draft()),
   );
@@ -883,6 +913,7 @@ try {
     await electron.evaluate(() => globalThis.browserTabsHostFixture.hits['/two']),
     beforeScopeHits,
   );
+  phase = 'hide-restored-browser';
   await rail.getByRole('button', { name: '关闭浏览面板', exact: true }).click();
   await rail.waitFor({ state: 'hidden' });
   assert.equal(
@@ -894,6 +925,7 @@ try {
     }),
     false,
   );
+  phase = 'hidden-guest-popup-choice';
   await clickGuest('#popup');
   await tools.getByRole('button', { name: '浏览面板', exact: true }).click();
   await page
@@ -908,6 +940,7 @@ try {
     beforeScopeHits,
   );
   assert.equal(await electron.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().length), 1);
+  phase = 'browser-request-isolation';
   const rejected = await page.evaluate(async () => {
     try {
       await window.kiteNative!.browserRequest!({
@@ -942,6 +975,7 @@ try {
     join(directory, 'preload.cjs'),
   );
   assert.equal(foreign, 'native_sender_denied');
+  phase = 'unsupported-download-and-close';
   await clickGuest('#download');
   await rail.getByRole('alert').filter({ hasText: '暂不支持下载' }).waitFor();
   await rail.getByRole('button', { name: '关闭标签页：Page Two', exact: true }).click();
@@ -1129,15 +1163,34 @@ try {
   assert.equal(await rail.getByRole('tab').count(), 1);
   await waitForTabFade(false, false);
   console.log('assertions-complete');
+} catch (error) {
+  scenarioFailed = true;
+  diagnostic('scenario-failed', error);
+} finally {
+  if (electron) {
+    phase = 'electron-close';
+    console.log('electron-close-begin');
+    // Diagnose a stuck graceful close without extending the driver watchdog.
+    const closeTimeout = setTimeout(() => {
+      diagnostic('close-timeout');
+      process.exit(1);
+    }, 5000);
+    try {
+      await electron.close();
+      console.log('electron-closed');
+    } catch (error) {
+      diagnostic('close-failed', error);
+      process.exit(1);
+    } finally {
+      clearTimeout(closeTimeout);
+    }
+  }
+  clearTimeout(timeout);
+}
+if (scenarioFailed) process.exitCode = 1;
+else {
   console.log(`browser_electron_artifacts:${directory}`);
   console.log(
     'browser_electron_pass: external reply links, keyboard, fragments, navigation, history, readers, resize, exact owner hide/restore, form/reading retention, isolation, foreign IPC, popup, download, explicit destruction, ten real tabs, close recovery, nine-tab Root reload',
   );
-} finally {
-  clearTimeout(timeout);
-  if (electron) {
-    console.log('electron-close-begin');
-    await electron.close();
-    console.log('electron-closed');
-  }
 }

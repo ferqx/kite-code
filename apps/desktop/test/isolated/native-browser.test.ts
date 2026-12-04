@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -9,10 +9,14 @@ import { ensureWindowsElectronPermissions } from '../../../../scripts/developmen
 import { temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
 import { prepareMacosElectronRuntime } from '../../scripts/macos-electron-runtime';
 
-test('real sandboxed manual browser owners preserve exact pages across scope changes without exposing app authority', async () => {
+function phaseLogger() {
   const started = performance.now();
-  const stage = (name: string) =>
+  return (name: string) =>
     console.log(`native_browser_phase:${name} +${Math.round(performance.now() - started)}ms`);
+}
+
+async function prepareFixture() {
+  const stage = phaseLogger();
   stage('prepare');
   const directory = realpathSync(temporaryDirectory('kite-sidebar-browser-'));
   const desktop = resolve(import.meta.dir, '../..');
@@ -29,7 +33,7 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
           outdir: join(directory, 'electron-runtime'),
         })
       : { executable: installed, resize: null };
-  stage('bundle-fixtures');
+  stage('prepare-electron-done');
   const mainEntry = join(directory, 'browser-main.ts');
   writeFileSync(
     mainEntry,
@@ -43,6 +47,7 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
     ].join('\n'),
     { flag: 'wx' },
   );
+  stage('bundle-ui-start');
   await build({
     configFile: false,
     root: desktop,
@@ -63,11 +68,13 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
       rollupOptions: { output: { inlineDynamicImports: true } },
     },
   });
+  stage('bundle-ui-done');
   for (const [input, output, format] of [
     [join(desktop, 'electron/preload.ts'), 'preload.cjs', 'cjs'],
     [mainEntry, 'main.cjs', 'cjs'],
     [join(desktop, 'test/native-browser-driver.fixture.ts'), 'driver.mjs', 'esm'],
   ] as const) {
+    stage(`bundle-${output}-start`);
     const built = await Bun.build({
       entrypoints: [input],
       outdir: directory,
@@ -77,7 +84,25 @@ test('real sandboxed manual browser owners preserve exact pages across scope cha
       external: ['electron', 'playwright'],
     });
     if (!built.success) throw new AggregateError(built.logs, 'browser_fixture_build_failed');
+    stage(`bundle-${output}-done`);
   }
+  stage('prepare-done');
+  return { directory, desktop, runtime };
+}
+
+let fixture: Awaited<ReturnType<typeof prepareFixture>> | undefined;
+// Hosted build latency is not a signal that the Electron scenario hung.
+beforeAll(
+  async () => {
+    fixture = await prepareFixture();
+  },
+  { timeout: 180_000 },
+);
+
+test('real sandboxed manual browser owners preserve exact pages across scope changes without exposing app authority', async () => {
+  if (!fixture) throw Error('browser_fixture_not_prepared');
+  const { directory, desktop, runtime } = fixture;
+  const stage = phaseLogger();
   stage('spawn-driver');
   const child = Bun.spawn(
     [
