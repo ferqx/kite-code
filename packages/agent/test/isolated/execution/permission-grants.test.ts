@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
+import { createFixedModel, ModelAttemptError, type ModelEvent } from '@kite-ai/ai';
 import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import {
@@ -124,6 +124,10 @@ async function fixture(
   trustedDigest?: (input: unknown) => string,
   definitions = ['fixture.command'],
   changingRevision = false,
+  review?: {
+    beforeAttempt(store: Store): Promise<void>;
+    explicitOptionalApproval?(): boolean;
+  },
 ) {
   const root = realpathSync(temporaryDirectory('kite-grant-core-'));
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
@@ -172,7 +176,15 @@ async function fixture(
       id: 'independent.checker',
       version: '1',
       modelId: 'review',
-      model: reviewer,
+      model: review
+        ? {
+            ...reviewer,
+            async *stream(request, options) {
+              await review.beforeAttempt(store);
+              yield* reviewer.stream(request, options);
+            },
+          }
+        : reviewer,
     },
     permissions: {
       async authorize(request) {
@@ -193,7 +205,11 @@ async function fixture(
             ? {
                 check: {
                   request: { kind: 'independent', invocation: request.input },
-                  ...(independentHuman ? { requireApproval: true } : {}),
+                  ...(independentHuman
+                    ? { requireApproval: true }
+                    : review?.explicitOptionalApproval?.()
+                      ? { requireApproval: false }
+                      : {}),
                 },
               }
             : {}),
@@ -704,6 +720,86 @@ test('a reused range still executes its independent checker, carries the result 
     await f.close();
   }
 });
+
+for (const change of ['grant revoked', 'raw policy changed'] as const)
+  test(`${change} during a reviewer attempt prevents retry and dispatch`, async () => {
+    let attempts = 0;
+    let explicitOptionalApproval = false;
+    const f = await fixture(
+      [call('original'), [finish], call('original'), [finish]],
+      undefined,
+      ['fixture.command'],
+      true,
+      {
+        explicitOptionalApproval: () => explicitOptionalApproval,
+        async beforeAttempt(store) {
+          if (++attempts !== 1) return;
+          if (change === 'grant revoked') {
+            const { storeId: expectedStoreId } = await store.getMetadata();
+            const scope = { expectedStoreId, subjectId: 'owner', sessionId: 's' };
+            const grants = await store.listPermissionGrants(scope);
+            expect(grants.items).toHaveLength(1);
+            expect(
+              await store.clearPermissionGrants({
+                ...scope,
+                commandId: 'clear-during-review',
+                ifRevision: grants.revision,
+              }),
+            ).toMatchObject({ state: 'applied' });
+          } else {
+            // The policy revision, grant and effective review stay the same: the
+            // projection already sets false for either raw optional representation.
+            explicitOptionalApproval = true;
+          }
+          throw new ModelAttemptError('connection_failed', 'connection_interrupted');
+        },
+      },
+    );
+    try {
+      await f.submit('first');
+      const card = await f.pending();
+      await f.runtime.answerInteraction({
+        expectedStoreId: f.expectedStoreId,
+        subjectId: 'owner',
+        commandId: 'approve-before-review',
+        presentationSessionId: 's',
+        interactionId: card.id,
+        expectedRevision: card.revision,
+        answer: { kind: 'approval', decision: 'approve', optionId: scopeOption(card.request) },
+      });
+      await f.terminal('first');
+      expect(f.effects).toHaveLength(1);
+      f.enableIndependentChecker();
+      await f.submit('second');
+      await f.terminal('second');
+      expect(attempts).toBe(1);
+      expect(
+        (
+          await f.store.listPermissionGrants({
+            expectedStoreId: f.expectedStoreId,
+            subjectId: 'owner',
+            sessionId: 's',
+          })
+        ).items,
+      ).toHaveLength(change === 'grant revoked' ? 0 : 1);
+      expect(f.effects).toHaveLength(1);
+      const target = await exactBusinessTool(f.store, 'second', f.runtime);
+      expect(target.status).toBe('failed');
+      expect(target.result).toMatchObject({
+        details: { adapterAttempted: false, dispatchCommitted: false },
+      });
+      const check = (await f.store.listExecutions('s')).find(
+        (execution) => execution.parentExecutionId === target.id && execution.kind === 'model',
+      );
+      expect(check).toMatchObject({
+        status: 'failed',
+        result: { code: 'context_refresh_required' },
+      });
+      expect(check?.result).not.toHaveProperty('authorizationCheckOutput');
+    } finally {
+      await f.close();
+    }
+  });
 
 test('a range never removes a custom checker independently required human approval when no coverage was declared', async () => {
   const f = await fixture(

@@ -138,6 +138,7 @@ export interface InteractionScope {
   check?: (
     decision: PermissionDecision,
     signal: AbortSignal,
+    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
   ) => Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null>;
   expectedStoreId: string;
   owner: OwnerRef;
@@ -566,6 +567,24 @@ export class InteractionGate {
     }
     const previous = scope.previousPolicy as AcceptedAuthorization | undefined;
     let reusableGrant: GrantUse | null = null;
+    let originalRawReview: string | undefined;
+    const reviewWithGrant = (current: PermissionDecision, grant: GrantUse): PermissionDecision => {
+      const binding = grant.offer.policyBindings.find((binding) =>
+        sameCapability(binding.capability, request),
+      );
+      if (!binding) throw new AgentError('permission_grant_changed');
+      if (!current.check) return current;
+      return {
+        ...current,
+        check: {
+          ...current.check,
+          requireApproval:
+            execution.interactionBinding && scope.previousCheck
+              ? scope.previousCheck.requireApproval === true
+              : (binding.requireApproval ?? current.check.requireApproval) === true,
+        },
+      };
+    };
     if (
       (!execution.interactionBinding || previous?.grant) &&
       !decision.allowed &&
@@ -589,17 +608,8 @@ export class InteractionGate {
           const { check: _check, approval: _approval, ...rest } = decision;
           return { ...rest, allowed: true, grant: reusableGrant };
         }
-        if (decision.check)
-          decision = {
-            ...decision,
-            check: {
-              ...decision.check,
-              requireApproval:
-                execution.interactionBinding && scope.previousCheck
-                  ? scope.previousCheck.requireApproval === true
-                  : (binding.requireApproval ?? decision.check?.requireApproval) === true,
-            },
-          };
+        if (decision.check) originalRawReview = canonicalJson(decision.check as unknown as Json);
+        decision = reviewWithGrant(decision, reusableGrant);
         if (!execution.interactionBinding && !decision.check)
           return { ...decision, allowed: true, grant: reusableGrant };
       }
@@ -663,10 +673,48 @@ export class InteractionGate {
         const abort = () => controller.abort(scope.signal.reason);
         scope.signal.addEventListener('abort', abort, { once: true });
         if (scope.signal.aborted) abort();
+        const expectedReview = decision;
+        const expectedGrant = reusableGrant;
+        const verifyFreshReview = async (signal: AbortSignal) => {
+          signal.throwIfAborted();
+          let current = await this.permissions.authorize({ ...request, signal });
+          if (expectedGrant) {
+            // Never let a grant's projection hide changes in the raw policy decision.
+            if (
+              !current.check ||
+              canonicalJson(current.check as unknown as Json) !== originalRawReview
+            )
+              throw new AgentError('context_refresh_required');
+            // A saved reference alone is not authority: resolve the exact still-applicable
+            // grant again under the current policy before comparing effective review requests.
+            const currentGrant =
+              !current.allowed && current.grantOffers?.length
+                ? await this.store.getPermissionGrant({
+                    expectedStoreId: scope.expectedStoreId,
+                    executionId: scope.executionId,
+                    offers: current.grantOffers,
+                  })
+                : null;
+            if (
+              !currentGrant ||
+              canonicalJson(currentGrant as unknown as Json) !==
+                canonicalJson(expectedGrant as unknown as Json)
+            )
+              throw new AgentError('context_refresh_required');
+            current = reviewWithGrant(current, currentGrant);
+          }
+          signal.throwIfAborted();
+          if (
+            current.revision !== expectedReview.revision ||
+            canonicalJson((current.check ?? null) as unknown as Json) !==
+              canonicalJson(expectedReview.check as unknown as Json)
+          )
+            throw new AgentError('context_refresh_required');
+        };
         try {
           const reviewed =
             (await Promise.race([
-              scope.check(decision, controller.signal),
+              scope.check(decision, controller.signal, verifyFreshReview),
               this.policyChanged(
                 { ...scope, signal: controller.signal },
                 { ...request, signal: controller.signal },

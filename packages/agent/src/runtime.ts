@@ -962,8 +962,8 @@ export class AgentRuntime {
       prepareExecutionConfirmation: (scope, request, execution) =>
         this.prepareExecutionConfirmation(scope, request, execution),
       authorizeParent: (scope, request, decision) => this.authorizeParent(scope, request, decision),
-      checkAuthorization: (scope, request, source, decision) =>
-        this.checkAuthorization(scope, request, source, decision),
+      checkAuthorization: (scope, request, source, decision, verifyFreshReview) =>
+        this.checkAuthorization(scope, request, source, decision, verifyFreshReview),
       waitForChange: (cursor, signal, timeoutMs) => {
         const waiting = this.changeWaits.wait(cursor, signal, timeoutMs);
         this.watchControls();
@@ -1547,6 +1547,7 @@ export class AgentRuntime {
     request: AuthorizationRequest,
     source: Json,
     decision: PermissionDecision,
+    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
   ): Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null> {
     const startedAt = Date.now();
     const work = 'run' in scope ? scope.run : scope.command;
@@ -1585,7 +1586,14 @@ export class AgentRuntime {
     });
     this.authorizationOperationTasks.set(key, pending);
     try {
-      return await this.checkAutoOperation(scope, request, source, decision, startedAt);
+      return await this.checkAutoOperation(
+        scope,
+        request,
+        source,
+        decision,
+        verifyFreshReview,
+        startedAt,
+      );
     } finally {
       if (this.authorizationOperationTasks.get(key) === pending)
         this.authorizationOperationTasks.delete(key);
@@ -1597,6 +1605,7 @@ export class AgentRuntime {
     request: AuthorizationRequest,
     source: Json,
     decision: PermissionDecision,
+    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
     startedAt: number,
   ): Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null> {
     const checker = scope.bindings?.authorizationCheck ?? this.defaultChecker;
@@ -1672,6 +1681,7 @@ export class AgentRuntime {
         request,
         source,
         decision,
+        verifyFreshReview,
         {
           startedAt,
           deadlineAt,
@@ -1830,6 +1840,7 @@ export class AgentRuntime {
     request: AuthorizationRequest,
     source: Json,
     decision: PermissionDecision,
+    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
     timing: {
       startedAt: number;
       deadlineAt: number;
@@ -2011,15 +2022,7 @@ export class AgentRuntime {
             execution: fact.execution,
             checkRetryFreshness: async () => {
               scope.signal.throwIfAborted();
-              const policy = scope.bindings?.permissions ?? this.options.permissions;
-              const current = await policy?.authorize({ ...request, signal: scope.signal });
-              if (
-                !current ||
-                current.revision !== decision.revision ||
-                canonicalJson((current.check ?? null) as unknown as Json) !==
-                  canonicalJson(decision.check as unknown as Json)
-              )
-                throw new AgentError('context_refresh_required');
+              await verifyFreshReview(scope.signal);
               // Shell script bytes and other reviewed material are separately bound,
               // not necessarily part of the policy's structural capability revision.
               if (timing.behavior.prepareReview || timing.behavior.prepareParentProof) {

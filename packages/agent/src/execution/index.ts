@@ -306,6 +306,7 @@ export interface ExecutionOptions {
     request: AuthorizationRequest,
     source: Json,
     decision: import('../extensions').PermissionDecision,
+    verifyFreshReview: (signal: AbortSignal) => Promise<void>,
   ) => Promise<ReadAuthorizationCheckInput | AutoAuthorizationEvidence | null>;
   openModelInput?: (scope: ExecutionScope, input: Json) => Promise<ModelRequest>;
   sealModelInput?: (scope: ExecutionScope, request: ModelRequest) => Promise<Json>;
@@ -466,12 +467,14 @@ export class UnifiedExecution {
                 check: async (
                   decision: import('../extensions').PermissionDecision,
                   signal: AbortSignal,
+                  verifyFreshReview: (signal: AbortSignal) => Promise<void>,
                 ) => {
                   const reference = await this.options.checkAuthorization!(
                     { ...scope, signal },
                     { ...request, signal },
                     source,
                     decision,
+                    verifyFreshReview,
                   );
                   if (reference && !('policyEvidenceId' in reference) && !signal.aborted)
                     this.authorizationChecks.set(request.executionId, reference);

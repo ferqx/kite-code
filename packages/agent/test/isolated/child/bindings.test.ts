@@ -775,6 +775,7 @@ for (const reviewSide of ['parent', 'child'] as const) {
         const first = await pending();
         expect(effects).toBe(0);
         expect(review.requests).toHaveLength(1);
+        expect(first.request).not.toHaveProperty('approvalPresentation');
         expect(
           (first.request as { options: { kind: string }[] }).options.map((option) => option.kind),
         ).toEqual(mandatory ? ['once'] : ['once', 'scope']);
@@ -784,12 +785,18 @@ for (const reviewSide of ['parent', 'child'] as const) {
           expect(effects).toBe(1);
           expect(second.id).not.toBe(first.id);
           expect(review.requests).toHaveLength(2);
+          if (mandatory) expect(second.request).not.toHaveProperty('approvalPresentation');
+          else expect(second.request).toHaveProperty('approvalPresentation', 'reviewer_handoff');
           expect((second.request as { options: { kind: string }[] }).options[0]!.kind).toBe('once');
           await answer(second);
         }
         await f.done();
         expect(effects).toBe(2);
         expect(review.requests).toHaveLength(2);
+        const reviewers = (await f.store.listExecutions(f.refs[0]!.childSessionId!)).filter(
+          (execution) => execution.kind === 'model' && execution.runId === null,
+        );
+        expect(reviewers.map((execution) => execution.status)).toEqual(['succeeded', 'succeeded']);
       } finally {
         await f.close();
       }
