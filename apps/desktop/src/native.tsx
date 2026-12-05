@@ -9684,6 +9684,18 @@ function NativeDesktopContent({
                                 workspaceId: selection.session.workspaceId,
                                 revision: draftRevision.current,
                               };
+                              const key = imageScope(original.storeId, original.sessionId);
+                              // Reconcile only the CAS revision; keep the payload from this click.
+                              const payload = {
+                                content: draftCache.current.get(key)?.content ?? draft,
+                                ...(browserNotes.get(key).length ||
+                                noteDraftStates.current.get(key)?.signature
+                                  ? {
+                                      browserAnnotations: browserNotes.document(key),
+                                      annotationImageOffset: imageDrafts.get(key).length,
+                                    }
+                                  : {}),
+                              };
                               let revision = original.revision;
                               const consumed = consumedDraft.current;
                               if (
@@ -9701,8 +9713,7 @@ function NativeDesktopContent({
                                     original.view,
                                   ) &&
                                   selected.current === original.sessionId &&
-                                  draftOwner.current ===
-                                    imageScope(original.storeId, original.sessionId) &&
+                                  draftOwner.current === key &&
                                   draftRevision.current === original.revision;
                                 let saved: NativeResult;
                                 try {
@@ -9738,25 +9749,7 @@ function NativeDesktopContent({
                                 generation: original.generation,
                                 sessionId: original.sessionId,
                                 revision,
-                                content:
-                                  draftCache.current.get(
-                                    imageScope(selection.storeId, selection.session.id),
-                                  )?.content ?? draft,
-                                ...(browserNotes.get(
-                                  imageScope(selection.storeId, selection.session.id),
-                                ).length ||
-                                noteDraftStates.current.get(
-                                  imageScope(selection.storeId, selection.session.id),
-                                )?.signature
-                                  ? {
-                                      browserAnnotations: browserNotes.document(
-                                        imageScope(selection.storeId, selection.session.id),
-                                      ),
-                                      annotationImageOffset: imageDrafts.get(
-                                        imageScope(selection.storeId, selection.session.id),
-                                      ).length,
-                                    }
-                                  : {}),
+                                ...payload,
                               });
                               if (
                                 saved &&
@@ -9767,7 +9760,6 @@ function NativeDesktopContent({
                                 selected.current === original.sessionId
                               ) {
                                 draftRevision.current = saved.revision;
-                                const key = imageScope(original.storeId, original.sessionId);
                                 const current = noteDraftStates.current.get(key);
                                 if (current) {
                                   current.revision = saved.revision;

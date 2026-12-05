@@ -1493,9 +1493,13 @@ test('saved draft reconciliation preserves edits queued during acceptance and du
     expect(f.writes().map((input) => [input.revision, input.content])).toEqual([
       [2, 'B typed before acceptance'],
     ]);
+    expect(f.saved.get('a')).toMatchObject({ revision: 3, content: 'B typed before acceptance' });
     expect(promptValue(f.input('当前会话私有草稿'))).toBe('C typed while checking revision');
     await f.click('保留草稿');
-    expect(f.saved.get('a')?.content).toBe('C typed while checking revision');
+    expect(f.saved.get('a')).toMatchObject({
+      revision: 4,
+      content: 'C typed while checking revision',
+    });
     expect(f.writes().map((input) => input.revision)).toEqual([2, 3]);
   } finally {
     await f.releaseSubmit();
