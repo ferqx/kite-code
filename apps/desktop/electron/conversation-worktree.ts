@@ -49,8 +49,12 @@ function pendingFileImports(entry: NativeWorktreeStart) {
   return !!entry.request.fileIds?.length && !entry.fileImportsReleased;
 }
 
-function worktreeFailed(row: StartupWorktreeAttemptView | undefined) {
-  return row?.phase === 'failed' || (row?.phase === 'cleaning' && !!row.code);
+function worktreeOutcome(row: StartupWorktreeAttemptView | undefined) {
+  if (row?.phase === 'failed') return 'failed';
+  if (row?.phase === 'cleaning') return row.code ? 'failed' : 'cancelled';
+  // The Service reports this phase after recording the stop, while its original job is still live.
+  if (row?.phase === 'cancelling' || row?.phase === 'cancelled') return 'cancelled';
+  return undefined;
 }
 
 function originalAttempt(entry: NativeWorktreeStart, row: StartupWorktreeAttemptView) {
@@ -132,7 +136,7 @@ export class NativeConversationWorktrees {
     return [...this.records.values()].some(
       (entry) =>
         !entry.settled &&
-        !worktreeFailed(this.observed.get(entry.request.intent.commandId)) &&
+        !worktreeOutcome(this.observed.get(entry.request.intent.commandId)) &&
         (entry.request.creation.sessionId === sessionId ||
           (preparationRevision !== undefined &&
             entry.request.attachmentSessionId === undefined &&
@@ -145,15 +149,7 @@ export class NativeConversationWorktrees {
     entry?: NativeWorktreeStart,
   ): WorktreeRow['status'] {
     if (row?.phase === 'accepted') return 'created';
-    // A confirmed failure ends the visible preparation while its resources can still be released.
-    if (worktreeFailed(row)) return 'failed';
-    if (row?.phase === 'cancelled' && entry && !entry.settled && pendingFileImports(entry))
-      return 'cleaning';
-    if (entry?.terminal === 'failed') return 'failed';
-    if (row?.phase === 'cancelled' || entry?.terminal === 'cancelled') return 'cancelled';
-    if (row?.phase === 'cleaning') return 'cleaning';
-    if (row?.phase === 'cancelling' || entry?.cancel) return 'cancelling';
-    return 'creating';
+    return worktreeOutcome(row) ?? entry?.terminal ?? (entry?.cancel ? 'cancelling' : 'creating');
   }
 
   private publish(entry: NativeWorktreeStart, receipt?: NativeConversationResult['input']) {
@@ -296,8 +292,7 @@ export class NativeConversationWorktrees {
         !prior ||
         !observed ||
         !originalAttempt(prior, observed) ||
-        (!worktreeFailed(observed) &&
-          (observed.phase !== 'cancelled' || !prior.settled || !prior.terminal)) ||
+        !worktreeOutcome(observed) ||
         callerDigest(prior.request.creation) !== callerDigest(creation)
       )
         throw new ClientError('conversation_original_unresolved');
@@ -473,7 +468,7 @@ export class NativeConversationWorktrees {
     const entry = this.records.get(row.commandId);
     if (entry && !originalAttempt(entry, row)) return;
     this.observed.set(row.commandId, row);
-    if (entry && (worktreeFailed(row) || (entry.settled && entry.terminal))) {
+    if (entry && (worktreeOutcome(row) || (entry.settled && entry.terminal))) {
       if (!this.results.get(row.commandId)?.creation) this.consumeInitialPreparation(entry);
       this.publish(entry);
     }

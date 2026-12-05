@@ -755,11 +755,13 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     );
     if (!lease) return;
     const pending = await attempts(storeId, undefined, true);
-    const current = new Set(pending.map((record) => record.commandId));
+    const current = new Map(pending.map(({ commandId, state }) => [commandId, state]));
     for (const id of retry.keys()) if (!current.has(id)) retry.delete(id);
-    // A held compensation leaves one slot for preparations. The repository's
-    // writer lock still serializes concurrent Git mutations within that repo.
-    const occupied = new Set([...drives.values()].map(({ lane }) => lane));
+    // A durably cancelled drive can still be winding down. Count it in the
+    // cleanup lane so a new preparation can run under the same Git writer lock.
+    const occupied = new Set(
+      [...drives].map(([id, { lane }]) => (current.get(id) === 'cleaning' ? 'cleanup' : lane)),
+    );
     for (const record of pending) {
       if (service.signal.aborted) return;
       const { commandId, state } = record;

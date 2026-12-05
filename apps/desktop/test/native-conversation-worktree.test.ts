@@ -32,6 +32,7 @@ function request(
 function fixture(events?: {
   submitted(commandId: string): void;
   cancelled(commandId: string): void;
+  cancelReceipt?: Promise<'cancelling' | 'cleaning'>;
 }) {
   const prepared: string[] = [];
   const submitted: string[] = [];
@@ -140,7 +141,8 @@ function fixture(events?: {
     if (input.operation === 'submit') submitted.push(input.commandId);
     const updated: StartupWorktreeAttemptView = {
       ...row,
-      phase: input.operation === 'submit' ? 'creating' : 'cancelled',
+      phase:
+        input.operation === 'submit' ? 'creating' : ((await events?.cancelReceipt) ?? 'cancelled'),
       revision: String(Number(row.revision) + 1),
     };
     attempts.set(updated.commandId, updated);
@@ -368,6 +370,64 @@ test('same-session and independent sends can submit during an older failed attac
   }
 });
 
+for (const cancelledPhase of ['cancelling', 'cleaning'] as const) {
+  test(`a fresh send follows confirmed cancellation during Service ${cancelledPhase}`, async () => {
+    const cancelReceipt = Promise.withResolvers<'cancelling' | 'cleaning'>();
+    const stops: string[] = [];
+    const f = fixture({
+      submitted: () => {},
+      cancelled: (commandId) => stops.push(commandId),
+      cancelReceipt: cancelReceipt.promise,
+    });
+    const host = f.open();
+    try {
+      const firstFile = importFor('first-input', 'draft-file');
+      const retryFile = importFor('retry-input', 'draft-file');
+      f.files.set(firstFile, 'prepared');
+      f.files.set(retryFile, 'prepared');
+      host.send({ ...request(), attachmentRevision: 1, fileIds: ['draft-file'] });
+      await host.refresh();
+      const retry = {
+        ...request('retry-input'),
+        preparationRevision: 3,
+        attachmentSessionId: 'session',
+        attachmentRevision: 1,
+        fileIds: ['draft-file'],
+      };
+      retry.intent = { ...retry.intent, content: 'new input after cancellation' };
+      f.drafts.set('session', { revision: 3, content: retry.intent.content });
+
+      expect(host.cancel('first-input').worktree?.status).toBe('cancelling');
+      expect(() => host.send(retry)).toThrow('conversation_submission_pending');
+      cancelReceipt.resolve(cancelledPhase);
+      await host.refresh();
+      expect(host.state().worktreePreparation?.result.worktree?.status).toBe('cancelled');
+      expect(host.blocksSend('session')).toBe(false);
+      expect(f.saved.get('first-input')?.settled).toBeUndefined();
+
+      host.send(retry);
+      await host.refresh();
+      expect(f.reservedContents).toEqual(['draft', retry.intent.content]);
+      expect(f.attempts.get('retry-input')?.sessionId).toBe('session');
+      const old = f.attempts.get('first-input')!;
+      expect(old.phase).toBe(cancelledPhase);
+      expect(f.releasedFiles).toEqual([]);
+      expect(stops).toEqual(['first-input']);
+      f.attempts.set('first-input', { ...old, phase: 'cancelled', revision: '9' });
+      await host.refresh();
+      expect(f.releasedFiles).toEqual([firstFile]);
+      expect(f.files.get(retryFile)).toBe('prepared');
+      expect(host.state().conversationWorktrees?.map(({ status }) => status)).toEqual([
+        'cancelled',
+        'creating',
+      ]);
+    } finally {
+      cancelReceipt.resolve(cancelledPhase);
+      await host.close();
+    }
+  });
+}
+
 test('bound retry submits while the failed attempt is still cleaning and preserves the independent draft', async () => {
   const f = fixture();
   const host = f.open();
@@ -376,7 +436,7 @@ test('bound retry submits while the failed attempt is still cleaning and preserv
     await host.refresh();
     const first = f.attempts.get('first-input')!;
     expect(host.blocksSend('another-session')).toBe(false);
-    f.attempts.set('first-input', { ...first, phase: 'cleaning', revision: '8' });
+    f.attempts.set('first-input', { ...first, phase: 'creating', revision: '8' });
     await host.refresh();
     expect(host.blocksSend('another-session')).toBe(false);
     expect(host.blocksSend('session')).toBe(true);

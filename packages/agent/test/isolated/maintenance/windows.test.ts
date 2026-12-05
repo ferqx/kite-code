@@ -561,6 +561,7 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
           '0004-session-state-indexes.sql',
           '0005-startup-worktrees.sql',
           '0006-startup-worktree-failure-retry.sql',
+          '0007-startup-worktree-cancellation-retry.sql',
         ],
       });
     } finally {

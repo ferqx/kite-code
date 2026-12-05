@@ -1878,7 +1878,7 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 新对话工作树通过[Main 首发工作树协调](electron/conversation-worktree.ts)独立编排。Main 在首次调用配套 Service 前保存准确 `run.start` 意图、正文和附件字节快照。附件通过原受管导入入口发布，工作副本由 Service 在候选根中准备。发送后继续编辑只影响后续草稿；同 Store 重连或重开从原尝试和原 Command 查回。首条输入应用后仅核销所提交的修订，失败或取消后释放本次附件快照。
 
-配套 Service 在工作树开始创建前保存并发表真实会话和用户消息。Main 取得准确创建回执后立即通知 Renderer，随后准备附件并递交工作树申请。Renderer 打开该真实会话，收起新对话设置，沿原发送命令接管气泡，并在其后展示[工作树工具行](../../packages/ui/src/desktop/WorktreePreparationActivity.tsx)。首轮启动时沿用消息 ID。输入区的「停止任务」以本次命令为唯一目标。首轮已经受理时，配套 Service 按原命令停止该输入或轮次。移交前失败保留原用户消息，按原 Command 将失败工具行放在消息下方。主动取消仍撤回该次消息。两种情况均保留可编辑草稿及后续编辑。创建失败一经核实，Main 即发表失败结果并允许同一会话发送新 Command，旧尝试的回收继续按原 Command 进行。主动取消仍在回收结算后恢复重发。工具行历史按同一 Store／Session 查回。全局和项目的新对话入口打开独立准备页，首次发送按目标会话受理。旧尝试的资源回收可与同会话的重发或另一会话的首发同时继续。后台回执绑定原命令，回到任一准备会话时按会话取得其原草稿、创建进度和停止目标。
+配套 Service 在工作树开始创建前保存并发表真实会话和用户消息。Main 取得准确创建回执后立即通知 Renderer，随后准备附件并递交工作树申请。Renderer 打开该真实会话，收起新对话设置，沿原发送命令接管气泡，并在其后展示[工作树工具行](../../packages/ui/src/desktop/WorktreePreparationActivity.tsx)。首轮启动时沿用消息 ID。输入区的「停止任务」以本次命令为唯一目标。首轮已经受理时，配套 Service 按原命令停止该输入或轮次。移交前失败保留原用户消息，按原 Command 将失败工具行放在消息下方。主动取消仍撤回该次消息。两种情况均保留可编辑草稿及后续编辑。失败或主动取消经 Store 确认后，Main 即发表对应结果并允许同一会话发送新 Command。新命令使用独立目录，旧尝试继续按原 Command 停止和回收。工具行历史按同一 Store／Session 查回。全局和项目的新对话入口打开独立准备页，首次发送按目标会话受理。旧尝试的资源回收可与同会话的重发或另一会话的首发同时继续。后台回执绑定原命令，回到任一准备会话时按会话取得其原草稿、创建进度和停止目标。
 
 Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次命令派生的原导入身份查回并释放仍处于暂存状态的文件。网络回执不完整时沿原记录自动复核。草稿仍持有原附件内容，重发时以新的命令重新暂存。原已绑定输入沿已有会话记录保留。[Main 回归](test/native-conversation-worktree.test.ts)
 
@@ -1896,7 +1896,9 @@ Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次
 
 macOS 普通 Electron 窗口在真实 Git 拒绝创建后核对原消息 ID、失败工具行位置及重载后的历史。编辑后在同一会话重发，原消息和新消息顺序保留。本机模拟模型只收到新输入。新输入受理后消费对应草稿，重载依然为空。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)
 
-暂停旧失败尝试的回收时，macOS 普通 Electron 窗口可在原会话提交新消息。原消息及失败工具行保留，新消息带独立的 Git 目标进入准备。恢复后台调度后核对新工作树和首轮，以及原失败尝试的结算。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [真实 Git 并行回归](../service/test/isolated/desktop-startup-worktree.test.ts)
+暂停旧取消尝试的回收时，macOS 普通 Electron 窗口保留取消工具行，并撤回该次消息。重载后输入框恢复草稿和发送，新消息在原会话以独立 Git 目标进入准备，自己的停止入口随即可用。恢复后台调度后核对新工作树、首轮和旧尝试结算。实窗另核对回收期间保留原失败消息和工具行，以及同会话重发和重载。回收尚未结束时的失败重发由真实 Git 和客户端 DOM 回归覆盖。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [真实 Git 并行回归](../service/test/isolated/desktop-startup-worktree.test.ts) · [客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
+
+重发后、首轮受理前切换会话再返回的实窗探索中，新工作树和回复正常完成，已发送正文可能仍留在输入草稿。上述窗口回归在重发后保持选中原会话来核对草稿消费。
 
 同一普通 Electron 入口也覆盖 Windows x64。Windows 回归使用隔离的 Profile、用户目录和本机 Git，核对默认关闭、输入区取消、草稿重载、同会话重发与工具行历史。该回归和原生 Git 补偿回归已纳入[Windows Desktop CI](../../.github/workflows/required.yml)，本轮尚未在 Windows 主机执行。
 

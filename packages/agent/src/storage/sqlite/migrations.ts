@@ -27,6 +27,7 @@ export function supportedSchemas(
       '0004-session-state-indexes',
       '0005-startup-worktrees',
       '0006-startup-worktree-failure-retry',
+      '0007-startup-worktree-cancellation-retry',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

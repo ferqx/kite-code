@@ -181,11 +181,6 @@ test('authored startup messages belong to the published session before Git and e
       expectedRevision: cleaning.revision,
       change: { kind: 'claimCleanup', ownerId },
     });
-    await store.advanceStartupWorktree({
-      ...attempt,
-      expectedRevision: claimed.revision,
-      change: { kind: 'settled', ownerId },
-    });
 
     const retry = { ...original, commandId: 'second' };
     await store.reserveStartupWorktree(retry);
@@ -203,6 +198,12 @@ test('authored startup messages belong to the published session before Git and e
     expect(beforeRun.messages).toEqual([]);
     const owner = (await store.acquireSessionOwner(scope.sessionId, 'runtime-owner'))!;
     const run = await store.startRun({ ...retry, owner, configuration: {} });
+    expect(await store.getStartupWorktree(attempt)).toEqual(claimed);
+    await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: claimed.revision,
+      change: { kind: 'settled', ownerId },
+    });
     expect(await store.listMessages(scope.sessionId)).toEqual([
       expect.objectContaining({
         id: retryMessage!.id,
@@ -356,23 +357,35 @@ test('a failed worktree keeps its authored message and cleanup while the same se
   }
 });
 
-test('upgrading a 0005 Store preserves original cleanup while unlocking a same-session retry', async () => {
+test.each([
+  { migrationId: '0005-startup-worktrees', outcome: 'failure' },
+  { migrationId: '0006-startup-worktree-failure-retry', outcome: 'cancellation' },
+])('upgrading $migrationId preserves $outcome cleanup and unlocks a same-session retry', async ({
+  migrationId,
+  outcome,
+}) => {
   const f = await fixture();
   const { store, scope, attempt } = f;
   try {
     await store.reserveStartupWorktree({ ...attempt, content: request.content });
     const ready = await f.ready(attempt.commandId);
-    const cleaning = await store.advanceStartupWorktree({
-      ...attempt,
-      expectedRevision: ready.revision,
-      change: { kind: 'cleaning', ownerId, reason: 'worktree_target_changed' },
-    });
+    const cleaning =
+      outcome === 'failure'
+        ? await store.advanceStartupWorktree({
+            ...attempt,
+            expectedRevision: ready.revision,
+            change: { kind: 'cleaning', ownerId, reason: 'worktree_target_changed' },
+          })
+        : await store.cancelStartupWorktree({
+            ...attempt,
+            cancellationCommandId: 'cancel-first',
+          });
     const published = await store.listMessages(scope.sessionId);
     await store.close();
 
-    const previous = supportedSchemas().find(
-      ({ migrations }) => migrations.at(-1)?.id === '0005-startup-worktrees',
-    )!;
+    const schemas = supportedSchemas();
+    const previous = schemas.find(({ migrations }) => migrations.at(-1)?.id === migrationId)!;
+    const latest = schemas.at(-1)!;
     const originalIndex = (JSON.parse(previous.schema) as { name: string; sql: string }[]).find(
       ({ name }) => name === 'startup_worktree_active',
     )!;
@@ -380,7 +393,9 @@ test('upgrading a 0005 Store preserves original cleanup while unlocking a same-s
       using database = new Database(f.databasePath);
       database.exec('DROP INDEX startup_worktree_active');
       database.exec(originalIndex.sql);
-      database.run("DELETE FROM schema_migration WHERE id='0006-startup-worktree-failure-retry'");
+      for (const { id } of latest.migrations.slice(previous.migrations.length)) {
+        database.run('DELETE FROM schema_migration WHERE id=?', [id]);
+      }
       expect(matchingSchema(database)?.checksum).toBe(previous.checksum);
     }
     writeFileSync(
@@ -408,9 +423,7 @@ test('upgrading a 0005 Store preserves original cleanup while unlocking a same-s
       await upgraded.close();
     }
     using database = new Database(f.databasePath, { readonly: true });
-    expect(matchingSchema(database)?.migrations.at(-1)?.id).toBe(
-      '0006-startup-worktree-failure-retry',
-    );
+    expect(matchingSchema(database)?.checksum).toBe(latest.checksum);
   } finally {
     await f.close();
   }
@@ -448,7 +461,7 @@ test('invalid attachment refs cannot erase the saved message or block a reserved
   }
 });
 
-test('legacy reservations remain recoverable and permit another attempt after cancellation', async () => {
+test('legacy reservations can retry while exact cancelled resources remain in cleanup', async () => {
   const f = await fixture();
   const peer = await openSqliteStore(f.options);
   const { store, scope, attempt, source } = f;
@@ -507,21 +520,9 @@ test('legacy reservations remain recoverable and permit another attempt after ca
     expect(await store.getCommand(attempt.commandId)).toBeNull();
     expect(
       await store
-        .reserveStartupWorktree({ ...attempt, commandId: 'too-soon' })
+        .commitStartupWorktree({ ...attempt, ownerId, expectedRevision: cleaning.revision })
         .catch((error) => error),
     ).toMatchObject({ code: 'startup_worktree_changed' });
-    const settled = await store.advanceStartupWorktree({
-      ...attempt,
-      expectedRevision: cleaning.revision,
-      change: { kind: 'settled', ownerId },
-    });
-    expect(settled).toMatchObject({ state: 'cancelled', ownerId: null });
-    expect(
-      (await store.listSessionExecutionRoots({ expectedStoreId: scope.expectedStoreId })).roots,
-    ).toHaveLength(1);
-    expect(
-      await peer.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'cancel-first' }),
-    ).toEqual(settled);
 
     const retry = { ...attempt, commandId: 'second' };
     const proposed = await store.reserveStartupWorktree(retry);
@@ -529,10 +530,49 @@ test('legacy reservations remain recoverable and permit another attempt after ca
     expect(await store.getCommand(attempt.creationCommandId)).toMatchObject({
       request: { firstInputCommandId: attempt.commandId },
     });
+    expect(
+      await peer.reserveStartupWorktree({ ...attempt, commandId: 'extra' }).catch((error) => error),
+    ).toMatchObject({ code: 'startup_worktree_changed' });
+    expect(
+      await store
+        .admitStartupWorktree({ ...f.submit(retry.commandId), targetUri: ready.targetUri! })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'startup_worktree_target_conflict' });
     const prepared = await f.ready(retry.commandId);
+    expect(prepared.targetUri).not.toBe(ready.targetUri);
+    expect(await peer.listStartupWorktrees({ ...scope, pendingOnly: true })).toEqual([
+      cleaning,
+      prepared,
+    ]);
+    expect(
+      (await store.listSessionExecutionRoots({ expectedStoreId: scope.expectedStoreId })).roots
+        .filter(({ epoch }) => epoch === '1')
+        .map(({ effectiveRootUri }) => effectiveRootUri),
+    ).toEqual([ready.targetUri!, prepared.targetUri!]);
     const input = { ...retry, expectedRevision: prepared.revision, ownerId };
     const committed = await peer.commitStartupWorktree(input);
     expect(await store.commitStartupWorktree(input)).toEqual(committed);
+    expect(await store.getStartupWorktree(attempt)).toEqual(cleaning);
+    const settled = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: cleaning.revision,
+      change: { kind: 'settled', ownerId },
+    });
+    expect(settled).toMatchObject({
+      state: 'cancelled',
+      cancellationCommandId: 'cancel-first',
+      ownerId: null,
+      targetUri: ready.targetUri,
+    });
+    expect(await peer.listStartupWorktrees({ ...scope, pendingOnly: true })).toEqual([]);
+    expect(
+      (await store.listSessionExecutionRoots({ expectedStoreId: scope.expectedStoreId })).roots
+        .filter(({ epoch }) => epoch === '1')
+        .map(({ effectiveRootUri }) => effectiveRootUri),
+    ).toEqual([prepared.targetUri!]);
+    expect(
+      await peer.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'cancel-first' }),
+    ).toEqual(settled);
     expect(await store.getCommand(retry.commandId)).toMatchObject({
       status: 'accepted',
       request,

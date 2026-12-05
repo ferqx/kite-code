@@ -6846,8 +6846,8 @@ for (const outcome of ['cancelled', 'failed'] as const)
       status: NonNullable<NativeConversationResult['worktree']>['status'],
       send = attempt!,
     ) => {
-      // Main publishes a confirmed failure even while Service is still cleaning.
-      const visibleStatus = status === 'cleaning' && outcome === 'failed' ? 'failed' : status;
+      // Main publishes the confirmed outcome even while Service is still cleaning.
+      const visibleStatus = status === 'cleaning' ? outcome : status;
       receipt = {
         kind: 'conversation',
         commandId: send.intent.commandId,
@@ -7080,7 +7080,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       await f.edit(revised, '当前会话私有草稿');
       const cleaningAction = f.host.querySelector<HTMLButtonElement>('.composer-actions button')!;
       expect(cleaningAction.getAttribute('aria-label')).toBe('发送首条消息');
-      expect(cleaningAction.disabled).toBe(outcome === 'cancelled');
+      expect(cleaningAction.disabled).toBe(false);
       if (outcome === 'cancelled') {
         const independentDraft = 'Independent new conversation draft';
         await act(async () => f.flushDrafts());
@@ -7090,7 +7090,6 @@ for (const outcome of ['cancelled', 'failed'] as const)
         expect(preparationOptions()).not.toBeNull();
         expect(f.host.querySelector('.worktree-preparation, .message.user')).toBeNull();
         await f.edit(independentDraft);
-        await publish(outcome);
         expect(promptValue(f.input())).toBe(independentDraft);
         expect(f.host.querySelector('.worktree-preparation, .message.user')).toBeNull();
         await act(async () => selectedRow.click());

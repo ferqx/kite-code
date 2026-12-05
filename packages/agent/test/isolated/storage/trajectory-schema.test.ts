@@ -79,6 +79,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0004-session-state-indexes',
       '0005-startup-worktrees',
       '0006-startup-worktree-failure-retry',
+      '0007-startup-worktree-cancellation-retry',
     ]);
     expect(
       db
@@ -151,6 +152,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0004-session-state-indexes.sql',
       '0005-startup-worktrees.sql',
       '0006-startup-worktree-failure-retry.sql',
+      '0007-startup-worktree-cancellation-retry.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -160,6 +162,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
 test.each([
   '0004-session-state-indexes',
   '0006-startup-worktree-failure-retry',
+  '0007-startup-worktree-cancellation-retry',
 ])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {

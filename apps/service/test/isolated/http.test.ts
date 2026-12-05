@@ -283,6 +283,7 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0004-session-state-indexes' },
         { id: '0005-startup-worktrees' },
         { id: '0006-startup-worktree-failure-retry' },
+        { id: '0007-startup-worktree-cancellation-retry' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

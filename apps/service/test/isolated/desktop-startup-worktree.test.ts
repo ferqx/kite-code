@@ -46,7 +46,7 @@ import { messageResponses } from '../../src/message-response';
 import { createPermissionManagement } from '../../src/permission-management';
 
 const name =
-  'native startup pins a Git checkout, retries during failed cleanup, and recovers after restart';
+  'native startup pins a Git checkout, retries during cancellation and cleanup, and recovers after restart';
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const fixtureTimeout = windows ? 40_000 : 20_000;
 type StartupSubmit = Extract<StartupWorktreeRequest, { operation: 'submit' }>;
@@ -180,7 +180,8 @@ async function holdWindowsRemoval(
         'independent reply',
         'retried reply',
         'legacy retry reply',
-        'new attempt reply',
+        'reply after failure',
+        'reply after cancellation',
       ].map((text) => [
         { type: 'text_delta', text },
         { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
@@ -289,6 +290,13 @@ async function holdWindowsRemoval(
     let serviceRemovalBarrier:
       | { entered: boolean; release: ReturnType<typeof Promise.withResolvers<void>> }
       | undefined;
+    let heldWorkingVerification:
+      | {
+          sessionId: string;
+          entered: boolean;
+          release: ReturnType<typeof Promise.withResolvers<void>>;
+        }
+      | undefined;
     let heldRepositoryLock: ReturnType<typeof acquireLock> | undefined;
     let independentObservedWriter = false;
     let holdNextRemoval = false;
@@ -342,6 +350,15 @@ async function holdWindowsRemoval(
         return {
           ...worker,
           async execute(command, context) {
+            const verification = heldWorkingVerification;
+            if (
+              verification?.sessionId === input.sessionId &&
+              !verification.entered &&
+              command.phase === 'list'
+            ) {
+              verification.entered = true;
+              await verification.release.promise;
+            }
             if (input.sessionId === 'legacy') {
               if (!legacyTarget && command.phase === 'create' && command.plan?.baseOid) {
                 const { targetPath, baseOid } = command.plan;
@@ -644,6 +661,7 @@ async function holdWindowsRemoval(
       await modelCalls(1);
       await setSourceTrust('restore-source-for-explicit-retry', true);
 
+      const retryContent = 'Retry request after the cancelled worktree';
       holdNextRemoval = windows;
       onMutation = async (_target, sessionId) => {
         if (sessionId === 'second')
@@ -660,11 +678,11 @@ async function holdWindowsRemoval(
       const removalDeadline = Date.now() + fixtureTimeout;
       while (!barrier.entered && Date.now() < removalDeadline) await Bun.sleep(50);
       expect(barrier.entered).toBe(true);
-      expect(await reserve('premature-warm-retry', 'second').catch((error) => error)).toMatchObject(
-        {
-          code: 'startup_worktree_changed',
-        },
-      );
+      if (!windows) {
+        expect(
+          (await reserve('retry-input', 'second', undefined, retryContent)).attempts[0],
+        ).toMatchObject({ phase: 'reserved', sessionId: 'second' });
+      }
       heldRepositoryLock = acquireLock(join(source, '.git'), 'a'.repeat(64));
       expect((await start('independent-input', 'independent')).attempts[0]).toMatchObject({
         sessionId: 'independent',
@@ -708,10 +726,8 @@ async function holdWindowsRemoval(
         expect(existsSync(target)).toBe(true);
         expect(registeredRoots()).toContain(target);
         expect(
-          await reserve('premature-cold-retry', 'second').catch((error) => error),
-        ).toMatchObject({
-          code: 'startup_worktree_changed',
-        });
+          (await reserve('retry-input', 'second', undefined, retryContent)).attempts[0],
+        ).toMatchObject({ phase: 'reserved', sessionId: 'second' });
         await held.finish();
         heldRemoval = undefined;
       }
@@ -721,7 +737,14 @@ async function holdWindowsRemoval(
       expect(await runtime.getCommand('second-input')).toBeNull();
       expect(cancelledTarget).not.toBe(failedCheckout!);
       assertCleaned(cancelledTarget);
-      expect(await runtime.listMessages('second')).toEqual(failedMessages);
+      expect(await runtime.listMessages('second')).toEqual([
+        ...failedMessages,
+        expect.objectContaining({
+          content: retryContent,
+          originCommandId: 'retry-input',
+          runId: null,
+        }),
+      ]);
       expect(await visibleSessionIds()).toContain('second');
       await modelCalls(2);
       expect(modelRoots.has('second')).toBe(false);
@@ -730,7 +753,6 @@ async function holdWindowsRemoval(
       onMutation = async () => {
         stopping = coordinator.close();
       };
-      const retryContent = 'Retry request after the failed worktree';
       await reserve('retry-input', 'second', undefined, retryContent);
       await submit('retry-input', { kind: 'run.start', content: retryContent });
       const deadline = Date.now() + fixtureTimeout;
@@ -876,97 +898,133 @@ async function holdWindowsRemoval(
       expect((await store.getModelContext(preflightScope)).messages).toEqual([]);
       await modelCalls(4);
 
-      const liveScope = { expectedStoreId, subjectId, sessionId: 'immediate-retry' };
-      const oldCommand = 'failed-with-working-copy';
-      const newCommand = 'fresh-with-working-copy';
-      const oldPrompt = 'Original prompt before the failed handoff';
-      const newPrompt = 'New prompt while old cleanup is still waiting';
-      await reserve(oldCommand, liveScope.sessionId, undefined, oldPrompt);
-      const oldFile = await runtime.uploadInputFile({
-        ...liveScope,
-        id: 'old-worktree-attachment',
-        name: 'old.txt',
-        mediaType: 'text/plain',
-        content: [Buffer.from('old working copy\n')],
-      });
-      const workingCopies = new Map<string, string>();
-      const hold = { rootUri: '', entered: false, release: Promise.withResolvers<void>() };
-      onWorkingCopy = async ({ reference, rootUri, relativePath }) => {
-        workingCopies.set(reference.id, join(fileURLToPath(rootUri), relativePath));
-        if (reference.id === oldFile.reference!.id) {
-          hold.rootUri = rootUri;
-          heldCopyCleanup = hold;
-          await setSourceTrust('fail-after-materializing-old-copy', false);
+      for (const [index, outcome] of (['failed', 'cancelled'] as const).entries()) {
+        const sessionId = `immediate-retry-${outcome}`;
+        const liveScope = { expectedStoreId, subjectId, sessionId };
+        const oldCommand = `${outcome}-with-working-copy`;
+        const newCommand = `fresh-after-${outcome}-with-working-copy`;
+        const oldPrompt = `Original prompt in ${outcome} attempt`;
+        const newPrompt = `New prompt after ${outcome} attempt`;
+        await reserve(oldCommand, sessionId, undefined, oldPrompt);
+        const oldFile = await runtime.uploadInputFile({
+          ...liveScope,
+          id: `${outcome}-old-worktree-attachment`,
+          name: 'old.txt',
+          mediaType: 'text/plain',
+          content: [Buffer.from('old working copy\n')],
+        });
+        const workingCopies = new Map<string, string>();
+        const cleanup = { rootUri: '', entered: false, release: Promise.withResolvers<void>() };
+        const verification = { sessionId, entered: false, release: Promise.withResolvers<void>() };
+        onWorkingCopy = async ({ reference, rootUri, relativePath }) => {
+          workingCopies.set(reference.id, join(fileURLToPath(rootUri), relativePath));
+          if (reference.id === oldFile.reference!.id) {
+            cleanup.rootUri = rootUri;
+            heldCopyCleanup = cleanup;
+            if (outcome === 'cancelled') heldWorkingVerification = verification;
+            else await setSourceTrust('fail-after-materializing-old-copy', false);
+          }
+        };
+        expect(
+          (await submit(oldCommand, { kind: 'run.start', content: oldPrompt, files: [oldFile] }))
+            .attempts[0]?.phase,
+        ).toBe('creating');
+        const oldTarget = (await attempt(oldCommand))!.targetUri!;
+        const deadline = Date.now() + fixtureTimeout;
+        if (outcome === 'cancelled') {
+          while (!verification.entered && Date.now() < deadline) await Bun.sleep(50);
+          expect(verification.entered).toBe(true);
+          const cancellation = await coordinator.port({
+            operation: 'cancel',
+            expectedStoreId,
+            commandId: oldCommand,
+          });
+          expect(cancellation.attempts[0]).toMatchObject({ phase: 'cancelling', sessionId });
+        } else {
+          expect(await readResult(oldCommand, 'cleaning')).toMatchObject({
+            code: 'workspace_untrusted',
+          });
+          while (!cleanup.entered && Date.now() < deadline) await Bun.sleep(50);
+          expect(cleanup.entered).toBe(true);
+          await setSourceTrust('restore-source-for-immediate-retry', true);
         }
-      };
-      const admission = await submit(oldCommand, {
-        kind: 'run.start',
-        content: oldPrompt,
-        files: [oldFile],
-      });
-      expect(admission.attempts[0]?.phase).toBe('creating');
-      const oldTarget = (await attempt(oldCommand))!.targetUri!;
-      expect(await readResult(oldCommand, 'cleaning')).toMatchObject({
-        code: 'workspace_untrusted',
-      });
-      const heldCopyDeadline = Date.now() + fixtureTimeout;
-      while (!hold.entered && Date.now() < heldCopyDeadline) await Bun.sleep(50);
-      expect(hold.entered).toBe(true);
-      const oldCopy = workingCopies.get(oldFile.reference!.id)!;
-      expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
-      expect(await runtime.getCommand(oldCommand)).toBeNull();
+        const oldCopy = workingCopies.get(oldFile.reference!.id)!;
+        expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
+        expect(await runtime.getCommand(oldCommand)).toBeNull();
 
-      await setSourceTrust('restore-source-for-immediate-retry', true);
-      expect(
-        (await reserve(newCommand, liveScope.sessionId, undefined, newPrompt)).attempts[0],
-      ).toMatchObject({ phase: 'reserved', sessionId: liveScope.sessionId });
-      expect(await runtime.listMessages(liveScope.sessionId)).toEqual([
-        expect.objectContaining({ content: oldPrompt, originCommandId: oldCommand, runId: null }),
-        expect.objectContaining({ content: newPrompt, originCommandId: newCommand, runId: null }),
-      ]);
-      const newFile = await runtime.uploadInputFile({
-        ...liveScope,
-        id: 'new-worktree-attachment',
-        name: 'new.txt',
-        mediaType: 'text/plain',
-        content: [Buffer.from('new working copy\n')],
-      });
-      await submit(newCommand, { kind: 'run.start', content: newPrompt, files: [newFile] });
-      await readResult(newCommand, 'accepted');
-      expect(await runtime.waitForCommand(newCommand, { timeoutMs: 10_000 })).toMatchObject({
-        status: 'applied',
-      });
-      const newTarget = (await attempt(newCommand))!.targetUri!;
-      expect(newTarget).not.toBe(oldTarget);
-      expect(
-        await runtime.getSessionExecutionRoot({ sessionId: liveScope.sessionId }),
-      ).toMatchObject({ effectiveRootUri: newTarget, epoch: '1' });
-      const newCopy = workingCopies.get(newFile.reference!.id)!;
-      expect((await attempt(oldCommand))?.state).toBe('cleaning');
-      expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
-      expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
-      expect(registeredRoots()).toContain(fileURLToPath(oldTarget));
-      expect(registeredRoots()).toContain(fileURLToPath(newTarget));
-      await modelCalls(5);
-      const livePrompt = JSON.stringify(
-        model.requests[4]!.messages.filter(({ role }) => role === 'user'),
-      );
-      expect(livePrompt).toContain(newPrompt);
-      expect(livePrompt).not.toContain(oldPrompt);
-      expect(modelRoots.get(liveScope.sessionId)).toBe(newTarget);
+        expect(
+          (await reserve(newCommand, sessionId, undefined, newPrompt)).attempts[0],
+        ).toMatchObject({ phase: 'reserved', sessionId });
+        const reservedMessages = [
+          expect.objectContaining({ content: newPrompt, originCommandId: newCommand, runId: null }),
+        ];
+        if (outcome === 'failed') {
+          reservedMessages.unshift(
+            expect.objectContaining({
+              content: oldPrompt,
+              originCommandId: oldCommand,
+              runId: null,
+            }),
+          );
+        }
+        expect(await runtime.listMessages(sessionId)).toEqual(reservedMessages);
+        const newFile = await runtime.uploadInputFile({
+          ...liveScope,
+          id: `${outcome}-new-worktree-attachment`,
+          name: 'new.txt',
+          mediaType: 'text/plain',
+          content: [Buffer.from('new working copy\n')],
+        });
+        await submit(newCommand, { kind: 'run.start', content: newPrompt, files: [newFile] });
+        await readResult(newCommand, 'accepted');
+        expect(await runtime.waitForCommand(newCommand, { timeoutMs: 10_000 })).toMatchObject({
+          status: 'applied',
+        });
+        const newTarget = (await attempt(newCommand))!.targetUri!;
+        expect(newTarget).not.toBe(oldTarget);
+        expect(await runtime.getSessionExecutionRoot({ sessionId })).toMatchObject({
+          effectiveRootUri: newTarget,
+          epoch: '1',
+        });
+        const newCopy = workingCopies.get(newFile.reference!.id)!;
+        expect((await attempt(oldCommand))?.state).toBe('cleaning');
+        expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
+        expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
+        expect(registeredRoots()).toContain(fileURLToPath(oldTarget));
+        expect(registeredRoots()).toContain(fileURLToPath(newTarget));
+        await modelCalls(5 + index);
+        const livePrompt = JSON.stringify(
+          model.requests[4 + index]!.messages.filter(({ role }) => role === 'user'),
+        );
+        expect(livePrompt).toContain(newPrompt);
+        expect(livePrompt).not.toContain(oldPrompt);
+        expect(modelRoots.get(sessionId)).toBe(newTarget);
 
-      hold.release.resolve();
-      expect(await readResult(oldCommand, 'failed')).toMatchObject({ code: 'workspace_untrusted' });
-      assertCleaned(fileURLToPath(oldTarget), [legacyGate!]);
-      expect(existsSync(oldCopy)).toBe(false);
-      expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
-      expect(registeredRoots()).toContain(fileURLToPath(newTarget));
-      expect(
-        await runtime.getSessionExecutionRoot({ sessionId: liveScope.sessionId }),
-      ).toMatchObject({ effectiveRootUri: newTarget, epoch: '1' });
-      heldCopyCleanup = undefined;
+        if (outcome === 'cancelled') {
+          expect((await readResult(oldCommand, 'cancelling')).phase).toBe('cancelling');
+          expect(cleanup.entered).toBe(false);
+          verification.release.resolve();
+          const cleanupDeadline = Date.now() + fixtureTimeout;
+          while (!cleanup.entered && Date.now() < cleanupDeadline) await Bun.sleep(50);
+          expect(cleanup.entered).toBe(true);
+        }
+        cleanup.release.resolve();
+        const oldResult = await readResult(oldCommand, outcome);
+        if (outcome === 'failed') expect(oldResult.code).toBe('workspace_untrusted');
+        assertCleaned(fileURLToPath(oldTarget), [legacyGate!]);
+        expect(existsSync(oldCopy)).toBe(false);
+        expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
+        expect(registeredRoots()).toContain(fileURLToPath(newTarget));
+        expect(await runtime.getSessionExecutionRoot({ sessionId })).toMatchObject({
+          effectiveRootUri: newTarget,
+          epoch: '1',
+        });
+        heldWorkingVerification = undefined;
+        heldCopyCleanup = undefined;
+      }
     } finally {
       serviceRemovalBarrier?.release.resolve();
+      heldWorkingVerification?.release.resolve();
       heldCopyCleanup?.release.resolve();
       try {
         heldRepositoryLock?.release();
