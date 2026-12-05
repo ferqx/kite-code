@@ -27,16 +27,17 @@ test('built sqlite entry opens with its bundled Worker and SQL asset', async () 
       dependencies?: Record<string, string>;
       optionalDependencies?: Record<string, string>;
     };
-    for (const [dependency, version] of Object.entries({
+    // The build externalizes packages, so the isolated output needs its workspace
+    // dependencies as well as third-party packages.
+    for (const dependency of Object.keys({
       ...manifest.dependencies,
       ...manifest.optionalDependencies,
     })) {
-      if (version.startsWith('workspace:')) continue;
       const installed = [
         join(owner, 'node_modules', dependency),
         join(repository, 'node_modules', dependency),
       ].find(existsSync);
-      if (!installed) throw Error(`public_dependency_missing:${dependency}`);
+      if (!installed) throw Error(`storage_fixture_dependency_missing:${dependency}`);
       const target = join(output, 'node_modules', dependency);
       mkdirSync(dirname(target), { recursive: true });
       symlinkSync(
