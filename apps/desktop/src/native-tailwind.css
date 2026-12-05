@@ -66,14 +66,6 @@ html[data-input-modality="pointer"] :focus {
   rotate: 0deg;
 }
 
-:root {
-  --native-sidebar-border: rgb(0 0 0 / 4%);
-}
-
-[data-theme="dark"] {
-  --native-sidebar-border: rgb(255 255 255 / 4%);
-}
-
 html,
 body,
 #root {
@@ -883,7 +875,7 @@ html[data-native-window][data-platform="windows"] .native-window-titlebar {
 .native-window-titlebar:has(> .native-window-session)::before {
   position: absolute;
   inset: auto 0 0 var(--native-titlebar-border-left, 0px);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--native-content-dark-border, var(--border));
   pointer-events: none;
   content: "";
 }
@@ -990,7 +982,7 @@ html[data-native-window][data-platform="windows"]
       zoom: calc(1 / var(--native-titlebar-page-zoom, 1));
       inset: auto 0 anchor(--native-workspace-titlebar bottom)
         anchor(--native-workspace-content left);
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--native-content-dark-border, var(--border));
       pointer-events: none;
       content: "";
     }
@@ -1023,7 +1015,7 @@ html[data-native-window] .native-window-session > .session-header {
       calc(var(--native-titlebar-heading-start) - 16px)
     );
   width: var(--native-titlebar-divider-width, 0px);
-  background: var(--native-sidebar-border);
+  background: var(--native-content-dark-border, var(--border));
   pointer-events: none;
   content: "";
 }
@@ -1036,7 +1028,8 @@ html[data-native-window][data-platform="macos"]
   width: var(--native-window-separator-width);
   height: 18px;
   margin-block: auto;
-  border-left: var(--native-window-separator-width) solid var(--input);
+  border-left: var(--native-window-separator-width) solid
+    var(--native-content-dark-border, var(--border));
   background: none;
 }
 
@@ -1136,7 +1129,7 @@ html[data-native-window] .kite-client .client-content-frame {
 }
 
 html[data-native-window] .kite-client #navigation-resize {
-  --resize-handle-idle-color: var(--native-sidebar-border);
+  --resize-handle-idle-color: var(--native-content-dark-border, var(--border));
 }
 
 @media (forced-colors: active) {
@@ -1148,7 +1141,13 @@ html[data-native-window] .kite-client #navigation-resize {
 /* The right rail owns the idle seam without changing the allocated panel width. */
 html[data-native-window] .kite-client .right-sidebar {
   border: 0;
-  border-left: 1px solid var(--native-sidebar-border);
+  border-left: 1px solid var(--border);
+}
+
+@media (forced-colors: none) {
+  html[data-native-window] .kite-client .session-dock-panels > [data-slot="resizable-handle"] {
+    --resize-handle-idle-color: var(--border);
+  }
 }
 
 /* Overlay mode keeps the rail's seam, without a second border on its panel. */

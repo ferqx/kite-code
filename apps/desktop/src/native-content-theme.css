@@ -2,6 +2,7 @@
  * Navigation keeps its own theme and glass tint. */
 [data-theme="dark"] {
   --native-content-dark-background: #181818;
+  --native-content-dark-border: #282828;
 }
 
 .kite-client .client-content-frame {
@@ -47,7 +48,7 @@
   --control-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
   --control-selected: color-mix(in srgb, var(--foreground) 11%, transparent);
   --control-pressed: color-mix(in srgb, var(--foreground) 13%, transparent);
-  --border: #282828;
+  --border: var(--native-content-dark-border);
   --input: #343434;
   --primary: #ededed;
   --primary-hover: #ccc;
