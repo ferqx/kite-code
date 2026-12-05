@@ -4,7 +4,8 @@ import { type CSSProperties, memo, useId, useLayoutEffect, useRef, useState } fr
 import { useConversationActivity } from '../conversation-activity';
 import { MessageContent } from './MessageContent';
 import { PromptReferenceIcon } from './PromptEditor';
-import { hasInlineCapability } from './prompt-capability-mentions';
+import { inlineCapabilityText } from './prompt-capability-mentions';
+import { inlineFileText, inlineReferenceLabels } from './prompt-file-mentions';
 import { splitPromptReferences } from './prompt-references';
 import { useReadGate } from './ReadGate';
 import { Button } from './ui';
@@ -41,8 +42,10 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   text,
   openFile,
   fileRootUri,
+  files,
 }: {
   text: string;
+  files?: readonly { name: string }[];
   openFile?: (path: string, line?: number) => void;
   fileRootUri?: string;
 }) {
@@ -57,7 +60,16 @@ export const PromptMarkdown = memo(function PromptMarkdown({
   const revealing = useRef<HTMLElement | undefined>(undefined);
   const id = useId();
   const message = splitPromptReferences(text, true);
-  const inline = message.references.filter((ref) => hasInlineCapability(message.text, ref, true));
+  const fileMentions = (files ?? []).map(({ name }) => ({ kind: 'file' as const, name }));
+  const matched = inlineReferenceLabels(
+    message.text,
+    [
+      ...fileMentions.map(({ name }) => inlineFileText(name)),
+      ...message.references.map(inlineCapabilityText),
+    ],
+    true,
+  );
+  const inline = message.references.filter((ref) => matched.has(inlineCapabilityText(ref)));
   const legacy = message.references.filter((ref) => !inline.includes(ref));
   useLayoutEffect(() => {
     const element = root.current;
@@ -137,7 +149,7 @@ export const PromptMarkdown = memo(function PromptMarkdown({
             text={message.text}
             openFile={openFile}
             fileRootUri={fileRootUri}
-            inlineCapabilities={inline.length ? inline : undefined}
+            inlineMentions={inline.length ? [...fileMentions, ...inline] : undefined}
           />
         )}
         {!!legacy.length && (

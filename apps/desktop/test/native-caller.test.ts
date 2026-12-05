@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, rmdir, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import type {
   AgentClient,
   CallerCommandRequest,
@@ -22,6 +23,7 @@ import { ClientError, canonicalCallerCommandRequest, createClient } from '@kite-
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 import { callerDigest, callerTextDigest, NativeCallerJournal } from '../electron/caller-journal';
 import { nativeDisplayPreferences } from '../electron/model-preference';
+import type { NativeAgentPluginPorts, StoredPlugin } from '../electron/native-agent-plugins';
 import { createNativeCallerGenerationOwner, NativeCaller } from '../electron/native-caller';
 import { assertNativeSender, decodeNativeRequest, registerNativeIpc } from '../electron/native-ipc';
 import type {
@@ -185,6 +187,93 @@ test('prompt references include available skills and preserve verified sources w
       entries: [],
       cacheable: false,
     });
+  } finally {
+    await caller.close();
+  }
+});
+
+test('empty prompt searches list every ready plugin while keyword searches limit matches', async () => {
+  const connection = client();
+  const workspace = { id: 'w', name: 'Workspace', rootUri: 'file:///workspace' };
+  connection.listAllWorkspaces = async () => [workspace];
+  connection.listAllSkills = async () => ({
+    version: 1,
+    storeId: 'store',
+    workspaceId: workspace.id,
+    revision: 'a'.repeat(64),
+    availability: 'available',
+    reason: null,
+    entries: [],
+    nextAfterId: null,
+    complete: true,
+  });
+  const ready = ['alpha', 'bravo', 'charlie', 'delta', 'echo'].map((name) => `docs-${name}`);
+  const plugins: StoredPlugin[] = [...ready, 'docs-waiting', 'docs-disabled'].map((id) => ({
+    id,
+    source: 'fixture',
+    revision: 'a'.repeat(64),
+    enabled: id !== 'docs-disabled',
+    manifest: { name: id },
+    mcp: [{ name: 'docs', transport: 'streamable-http', endpoint: 'https://example.test/mcp' }],
+    skills: [],
+    diagnostics: [],
+  }));
+  connection.getPluginReadiness = async (workspaceId, storeId) => ({
+    workspaceId,
+    storeId,
+    readyServerIds: [...ready, 'docs-disabled'].map((id) => managedPluginMcpServerId(id, 'docs')),
+  });
+  const ports: NativeAgentPluginPorts = {
+    acquire: async () => {
+      throw Error('unexpected plugin acquisition');
+    },
+    inspect: () => {
+      throw Error('unexpected plugin inspection');
+    },
+    store: { list: () => plugins, install() {}, remove() {} },
+  };
+  const caller = new NativeCaller(
+    connection,
+    () => {},
+    undefined,
+    [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    ports,
+  );
+  try {
+    await caller.invoke({ method: 'attach' });
+    await caller.invoke({ method: 'select', generation: 1, sessionId: 's' });
+    await caller.invoke({ method: 'directory', generation: 1 });
+    const search = async (query: string) => {
+      const result = await caller.invoke({
+        method: 'input.references.search',
+        generation: 1,
+        expectedStoreId: 'store',
+        workspaceId: workspace.id,
+        sessionId: 's',
+        query,
+      });
+      if (
+        !result ||
+        !('kind' in result) ||
+        result.kind !== 'input.references.search' ||
+        !('entries' in result)
+      )
+        throw Error('missing reference results');
+      return result.entries.filter((entry) => entry.kind === 'plugin').map(({ id }) => id);
+    };
+    expect(await search('')).toEqual(ready);
+    expect(await search('  ')).toEqual(ready);
+    expect(await search('docs')).toEqual(ready.slice(0, 4));
+    expect(await search('ECHO')).toEqual(['docs-echo']);
+    expect(await search('waiting')).toEqual([]);
+    expect(await search('disabled')).toEqual([]);
   } finally {
     await caller.close();
   }

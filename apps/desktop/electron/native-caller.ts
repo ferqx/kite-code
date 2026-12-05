@@ -2345,7 +2345,8 @@ export class NativeCaller {
     this.referenceRead = abort;
     const timer = setTimeout(() => abort.abort(), 3200);
     const signal = abort.signal;
-    const previewLimit = query.trim() ? 4 : 1;
+    const hasQuery = Boolean(query.trim());
+    const previewLimit = hasQuery ? 4 : 1;
     try {
       const files = async () => {
         if (!this.localFileReferences) return [];
@@ -2444,27 +2445,23 @@ export class NativeCaller {
         const current = new Map(
           (await pluginMatches()).map((plugin) => [plugin.pluginId, plugin.revision]),
         );
-        return matchingPlugins
-          .filter(
-            (plugin) =>
-              current.get(plugin.pluginId) === plugin.revision &&
-              (plugin.mcp.length
-                ? plugin.mcp.every(
-                    (mcp) => mcp.available && mcp.serverId && ready.has(mcp.serverId),
-                  )
-                : plugin.skills.some(({ name }) =>
-                    availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
-                  )),
-          )
-          .slice(0, previewLimit)
-          .map(
-            (plugin): NativePromptReference => ({
-              kind: 'plugin',
-              id: plugin.pluginId,
-              name: plugin.manifest.name,
-              detail: plugin.manifest.description?.replace(/\s+/gu, ' ').slice(0, 180),
-            }),
-          );
+        const readyPlugins = matchingPlugins.filter(
+          (plugin) =>
+            current.get(plugin.pluginId) === plugin.revision &&
+            (plugin.mcp.length
+              ? plugin.mcp.every((mcp) => mcp.available && mcp.serverId && ready.has(mcp.serverId))
+              : plugin.skills.some(({ name }) =>
+                  availableSkillIds.has(managedPluginSkillId(plugin.pluginId, name)),
+                )),
+        );
+        return (hasQuery ? readyPlugins.slice(0, previewLimit) : readyPlugins).map(
+          (plugin): NativePromptReference => ({
+            kind: 'plugin',
+            id: plugin.pluginId,
+            name: plugin.manifest.name,
+            detail: plugin.manifest.description?.replace(/\s+/gu, ' ').slice(0, 180),
+          }),
+        );
       };
       const groups = await Promise.allSettled([files(), skillEntries, plugins()]);
       assertScope();

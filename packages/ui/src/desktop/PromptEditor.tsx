@@ -12,7 +12,11 @@ import {
 import { useConversationReadActive } from '../conversation-activity';
 import { Textarea } from './components/ui/textarea';
 import { inlineCapabilityText } from './prompt-capability-mentions';
-import { inlineFileBoundary, inlineFileRanges } from './prompt-file-mentions';
+import {
+  inlineFileBoundary,
+  inlineFileRanges,
+  referencePaddingEdges,
+} from './prompt-file-mentions';
 import type { PromptCapabilityReference } from './prompt-references';
 import {
   type PromptShortcut,
@@ -40,6 +44,7 @@ export interface PromptEditorProps {
   beforeInput?: ReactNode;
   inlineFiles?: readonly string[];
   inlineCapabilities?: readonly PromptCapabilityReference[];
+  referenceLabels?: readonly string[];
   onReferenceQuery?: (query: string | undefined) => void;
   /** The query answered by shortcuts, or null while an asynchronous search is pending. */
   referenceResultsQuery?: string | null;
@@ -106,11 +111,14 @@ export function PromptEditor(props: PromptEditorProps) {
   const capabilityLabels = new Map(
     (props.inlineCapabilities ?? []).map((ref) => [inlineCapabilityText(ref), ref.kind]),
   );
-  const inlineLabels = [...(props.inlineFiles ?? []), ...capabilityLabels.keys()];
+  const visibleLabels = new Set([...(props.inlineFiles ?? []), ...capabilityLabels.keys()]);
+  const inlineLabels = props.referenceLabels ?? [...visibleLabels];
   const selected = inlineFileRanges(text, inlineLabels).filter(
-    ({ start }) => token?.trigger !== '@' || start !== token.start,
+    ({ start, end }) =>
+      visibleLabels.has(text.slice(start, end)) &&
+      (token?.trigger !== '@' || start !== token.start),
   );
-  const paints = !composing && selected.length > 0;
+  const paints = selected.length > 0;
   const syncInk = useCallback(() => {
     const editor = root.current;
     const layer = ink.current;
@@ -233,7 +241,10 @@ export function PromptEditor(props: PromptEditorProps) {
     const inline =
       next &&
       inlineFileRanges(element.value, inlineLabels).some(
-        (file) => file.start <= next.start && next.end <= file.end,
+        ({ start, end }) =>
+          start <= next.start &&
+          next.end <= end &&
+          visibleLabels.has(element.value.slice(start, end)),
       );
     // A query that now matches an existing reference is still being typed at this position.
     const continuing = token?.trigger === '@' && token.start === next?.start;
@@ -322,7 +333,10 @@ export function PromptEditor(props: PromptEditorProps) {
     if (files?.length && admitted(element)) current.current.onFiles?.([...files]);
   };
   return (
-    <div className="prompt-editor-shell" data-reference-highlight={paints ? '' : undefined}>
+    <div
+      className="prompt-editor-shell"
+      data-reference-highlight={paints ? (composing ? 'composition' : 'text') : undefined}
+    >
       {props.beforeInput}
       <div className="prompt-editor-input-plane">
         {paints && (
@@ -336,6 +350,7 @@ export function PromptEditor(props: PromptEditorProps) {
                   <span
                     className={capability ? 'prompt-inline-capability' : 'prompt-inline-file'}
                     data-prompt-mention={capability}
+                    data-reference-padding={referencePaddingEdges(text, selected, index)}
                   >
                     {label}
                   </span>

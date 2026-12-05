@@ -1,16 +1,10 @@
-import { inlineFileRanges, inlineFileText } from './prompt-file-mentions';
-import type { PromptCapabilityReference } from './prompt-references';
+import { inlineFileRanges, inlineFileText, referencePaddingEdges } from './prompt-file-mentions';
+import type { PromptCapabilityReference, PromptReference } from './prompt-references';
+
+export type InlinePromptMention = Pick<PromptReference, 'kind' | 'name'>;
 
 export const inlineCapabilityText = (reference: PromptCapabilityReference) =>
   inlineFileText(reference.name);
-
-export function hasInlineCapability(
-  text: string,
-  reference: PromptCapabilityReference,
-  markdown = false,
-) {
-  return inlineFileRanges(text, [inlineCapabilityText(reference)], markdown).length > 0;
-}
 
 export function removeInlineCapabilities(
   text: string,
@@ -29,36 +23,76 @@ type Node = {
   value?: string;
   properties?: Record<string, unknown>;
   children?: Node[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
 };
 
 /** Reuse the native textarea offsets; only the overlay and rendered message add styling. */
-export function decorateInlineCapabilities(references?: readonly PromptCapabilityReference[]) {
+export function decorateInlineCapabilities(
+  references?: readonly InlinePromptMention[],
+  source = '',
+) {
   return (tree: Node) => {
     if (!references?.length) return;
-    const byLabel = new Map(references.map((ref) => [inlineCapabilityText(ref), ref.kind]));
+    const byLabel = new Map(references.map(({ name, kind }) => [inlineFileText(name), kind]));
     const labels = [...byLabel.keys()];
+    const starts = new Set(inlineFileRanges(source, labels, true).map(({ start }) => start));
+    const restoreReferenceText = (children: Node[]) => {
+      let changed = false;
+      const restored = children.map((child): Node => {
+        const { position, properties, tagName } = child;
+        const start = position?.start.offset;
+        const end = position?.end.offset;
+        if (tagName !== 'a' || start === undefined || end === undefined || !starts.has(start - 1))
+          return child;
+        const value = source.slice(start, end);
+        // GFM can read the inside of a file/skill pair as an email. Explicit links
+        // and ordinary emails do not start inside a registered reference.
+        if (properties?.href !== `mailto:${value}`) return child;
+        changed = true;
+        return { type: 'text', value };
+      });
+      if (!changed) return children;
+      const merged: Node[] = [];
+      for (const child of restored) {
+        const previous = merged.at(-1);
+        if (child.type === 'text' && previous?.type === 'text') {
+          merged[merged.length - 1] = {
+            type: 'text',
+            value: (previous.value ?? '') + (child.value ?? ''),
+          };
+        } else merged.push(child);
+      }
+      return merged;
+    };
     const visit = (node: Node) => {
       if (!node.children || (node.tagName && ['pre', 'code', 'a'].includes(node.tagName))) return;
-      node.children = node.children.flatMap((child): Node[] => {
+      node.children = restoreReferenceText(node.children).flatMap((child): Node[] => {
         if (child.type === 'element') visit(child);
         if (child.type !== 'text' || typeof child.value !== 'string') return [child];
         const ranges = inlineFileRanges(child.value, labels);
         if (!ranges.length) return [child];
         const pieces: Node[] = [];
         let offset = 0;
-        for (const range of ranges) {
+        for (const [index, range] of ranges.entries()) {
           if (range.start > offset)
             pieces.push({ type: 'text', value: child.value.slice(offset, range.start) });
           const value = child.value.slice(range.start, range.end);
-          pieces.push({
-            type: 'element',
-            tagName: 'span',
-            properties: {
-              className: ['prompt-inline-capability'],
-              dataPromptMention: byLabel.get(value)!,
-            },
-            children: [{ type: 'text', value }],
-          });
+          const kind = byLabel.get(value);
+          // Files keep their existing attachment presentation in saved messages.
+          pieces.push(
+            kind === 'file'
+              ? { type: 'text', value }
+              : {
+                  type: 'element',
+                  tagName: 'span',
+                  properties: {
+                    className: ['prompt-inline-capability'],
+                    dataPromptMention: kind,
+                    dataReferencePadding: referencePaddingEdges(child.value, ranges, index),
+                  },
+                  children: [{ type: 'text', value }],
+                },
+          );
           offset = range.end;
         }
         if (offset < child.value.length)

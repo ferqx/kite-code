@@ -56,11 +56,11 @@ import { ImageGallery, type ImagePreviewSource } from './ImageGallery';
 import { cn } from './lib/utils';
 import { ModelEffortSelector, type ModelOption, type ThinkingEffort } from './ModelEffortSelector';
 import { PromptEditor, type PromptEditorHandle, PromptReferenceIcon } from './PromptEditor';
-import { hasInlineCapability, inlineCapabilityText } from './prompt-capability-mentions';
+import { inlineCapabilityText } from './prompt-capability-mentions';
 import {
   inlineFileId,
-  inlineFileRanges,
   inlineFileText,
+  inlineReferenceLabels,
   isInlineFileId,
 } from './prompt-file-mentions';
 import {
@@ -544,42 +544,48 @@ export function Composer(incoming: ComposerProps) {
   const shownReferences = promptDocument.references.filter(
     (ref) => !props.unavailablePromptReferenceKeys?.includes(`${ref.kind}:${ref.id}`),
   );
+  const isInlineDraftFile = ({ uri, id }: { uri: string; id: string }) =>
+    uri.startsWith('file:') && isInlineFileId(id);
+  const referenceFiles = showPromptReferences ? (props.files ?? []).filter(isInlineDraftFile) : [];
+  const referenceLabels = [
+    ...promptDocument.references.map(inlineCapabilityText),
+    ...referenceFiles.map(({ name }) => inlineFileText(name)),
+  ];
+  const matchedLabels = inlineReferenceLabels(promptDocument.text, referenceLabels);
   const inlineCapabilities = shownReferences.filter((ref) =>
-    hasInlineCapability(promptDocument.text, ref),
+    matchedLabels.has(inlineCapabilityText(ref)),
   );
   const legacyReferences = shownReferences.filter((ref) => !inlineCapabilities.includes(ref));
-  const inlineFiles = (props.files ?? []).filter(
-    (file) =>
-      showPromptReferences &&
-      !file.error &&
-      file.uri.startsWith('file:') &&
-      isInlineFileId(file.id) &&
-      inlineFileRanges(promptDocument.text, [inlineFileText(file.name)]).length > 0,
+  const inlineFiles = referenceFiles.filter(
+    (file) => !file.error && matchedLabels.has(inlineFileText(file.name)),
   );
   const otherFiles = (props.files ?? []).filter((file) => !inlineFiles.includes(file));
   const latestReferences = () => splitPromptReferences(current.current.draft).references;
   const updatePromptText = (text: string) => {
     const latest = current.current;
-    if (latest.promptReferences) {
-      for (const file of latest.files ?? []) {
-        if (
-          file.uri.startsWith('file:') &&
-          isInlineFileId(file.id) &&
-          !inlineFileRanges(text, [inlineFileText(file.name)]).length
-        )
-          latest.onRemoveFile?.(file.id);
-      }
+    if (!latest.promptReferences) {
+      latest.onChange(text);
+      return;
+    }
+    const previous = splitPromptReferences(latest.draft);
+    const files = (latest.files ?? []).filter(isInlineDraftFile);
+    const labels = [
+      ...previous.references.map(inlineCapabilityText),
+      ...files.map(({ name }) => inlineFileText(name)),
+    ];
+    const before = inlineReferenceLabels(previous.text, labels);
+    const after = inlineReferenceLabels(text, labels);
+    for (const file of files) {
+      if (!after.has(inlineFileText(file.name))) latest.onRemoveFile?.(file.id);
     }
     latest.onChange(
-      latest.promptReferences
-        ? joinPromptReferences(
-            text,
-            latestReferences().filter(
-              (ref) =>
-                !hasInlineCapability(promptDocument.text, ref) || hasInlineCapability(text, ref),
-            ),
-          )
-        : text,
+      joinPromptReferences(
+        text,
+        previous.references.filter((ref) => {
+          const label = inlineCapabilityText(ref);
+          return !before.has(label) || after.has(label);
+        }),
+      ),
     );
   };
   const suggestedFileName = (entry: PromptReference) =>
@@ -1191,6 +1197,7 @@ export function Composer(incoming: ComposerProps) {
           shortcuts={promptShortcuts}
           inlineFiles={inlineFiles.map((file) => inlineFileText(file.name))}
           inlineCapabilities={inlineCapabilities}
+          referenceLabels={referenceLabels}
           onReferenceQuery={canLoadReferences ? queryReference : undefined}
           referenceResultsQuery={visibleReferenceEntries ? (referenceQuery?.query ?? null) : null}
           onSend={() => {

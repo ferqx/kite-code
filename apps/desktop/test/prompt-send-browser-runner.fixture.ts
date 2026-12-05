@@ -1195,12 +1195,53 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
   await page.addInitScript((theme) => localStorage.setItem('kite.desktop.theme', theme), theme);
   try {
     await page.goto(new URL('?references', server.url).toString());
+    const removeFixtureControls = () =>
+      page
+        .getByRole('navigation', { name: '隔离测试步骤' })
+        .evaluate((element) => element.remove());
+    await removeFixtureControls();
     const input = page.locator('textarea.prompt-editor');
     const menu = page.getByRole('listbox', { name: '引用到这条消息' });
     const options = menu.getByRole('option');
     const selected = menu.getByRole('option', { selected: true });
     const placeholder = menu.locator('.prompt-reference-placeholder');
     const highlights = page.locator('.prompt-editor-ink span');
+    const ink = page.locator('.prompt-editor-ink');
+    const presentation = (references: Locator) =>
+      references.evaluateAll((elements) =>
+        elements.map((element) => {
+          const style = getComputedStyle(element);
+          const { color, backgroundColor, borderRadius, boxShadow, boxDecorationBreak } = style;
+          return {
+            color,
+            backgroundColor,
+            borderRadius,
+            boxShadow,
+            boxDecorationBreak,
+            startPadding: Number.parseFloat(
+              style.getPropertyValue('--prompt-mention-padding-start'),
+            ),
+            endPadding: Number.parseFloat(style.getPropertyValue('--prompt-mention-padding-end')),
+          };
+        }),
+      );
+    const expectCompositionHighlights = async (
+      labels: string[],
+      styles: Awaited<ReturnType<typeof presentation>>,
+    ) => {
+      assert.deepEqual(await highlights.allTextContents(), labels);
+      assert.deepEqual(await presentation(highlights), styles);
+      assert.notEqual(
+        await input.evaluate((element) => getComputedStyle(element).color),
+        'rgba(0, 0, 0, 0)',
+        'the native editor paints the composing text',
+      );
+      assert.equal(
+        await ink.evaluate((element) => getComputedStyle(element).color),
+        'rgba(0, 0, 0, 0)',
+        'the overlay only adds color to references',
+      );
+    };
     const bareReads = (session = 'a') =>
       page.evaluate(
         (session) =>
@@ -1237,6 +1278,10 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
       'code-simplification',
       'document-before-commit',
       '文档插件',
+      '日历插件',
+      '资料插件',
+      '团队插件',
+      '项目插件',
     ]);
     assert.deepEqual(await options.locator('.prompt-reference-tag').allTextContents(), [
       '内置',
@@ -1267,6 +1312,17 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
         assert.ok(await tag.evaluate((label) => label.scrollWidth <= label.clientWidth));
       }
     }
+
+    await input.press('ArrowUp');
+    assert.match(await selected.innerText(), /项目插件/);
+    assert.ok(await menu.evaluate((element) => element.scrollTop > 0));
+    const lastPlugin = await selected.boundingBox();
+    assert.ok(lastPlugin && lastPlugin.y + lastPlugin.height <= panel.y + panel.height);
+    await menu.screenshot({ path: path.join(artifact, `reference-plugins-${theme}.png`) });
+    assert.deepEqual(await input.boundingBox(), original);
+    assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+    await input.press('ArrowDown');
+    assert.match(await selected.innerText(), /README\.md/);
 
     const menuFrames = await menu.evaluateHandle((element) => {
       const frames: { y: number; height: number; busy: boolean }[] = [];
@@ -1389,11 +1445,14 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
     await input.fill('查看 @docs/guide.md ');
     await input.press('ArrowLeft');
     const ime = await page.context().newCDPSession(page);
+    const fileStyles = await presentation(highlights);
     await ime.send('Input.imeSetComposition', {
       text: 'zhong',
       selectionStart: 5,
       selectionEnd: 5,
     });
+    assert.equal(await promptText(input), '查看 @docs/guide.md zhong ');
+    await expectCompositionHighlights(['@docs/guide.md'], fileStyles);
     await ime.send('Input.insertText', { text: '中文' });
     assert.equal(await promptText(input), '查看 @docs/guide.md 中文 ');
     assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
@@ -1404,10 +1463,30 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
       selectionStart: 5,
       selectionEnd: 5,
     });
+    await expectCompositionHighlights(['@docs/guide.md'], fileStyles);
     await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
-    await ime.detach();
     assert.equal(await promptText(input), '查看 @docs/guide.md ');
     assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md']);
+    await input.evaluate((element: HTMLTextAreaElement) =>
+      element.setSelectionRange(element.value.length, element.value.length),
+    );
+    await input.pressSequentially('@pdf');
+    await options.getByText('pdf', { exact: true }).click();
+    await input.evaluate((element: HTMLTextAreaElement) => {
+      const position = element.value.indexOf('@pdf');
+      element.setSelectionRange(position, position);
+    });
+    await input.press('Backspace');
+    assert.equal(await promptText(input), '查看 @docs/guide.md@pdf ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md', '@pdf']);
+    assert.equal(await menu.count(), 0);
+    await input.press('ControlOrMeta+z');
+    assert.equal(await promptText(input), '查看 @docs/guide.md @pdf ');
+    assert.deepEqual(await highlights.allTextContents(), ['@docs/guide.md', '@pdf']);
+    await input.fill('查看 @docs/guide.md ');
+    await input.evaluate((element: HTMLTextAreaElement, end) => {
+      element.setSelectionRange(end, end);
+    }, referenceEnd);
     await input.evaluate((element) => {
       const data = new DataTransfer();
       data.setData('text/plain', '批注');
@@ -1449,8 +1528,9 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
 
     await input.fill('先运行 @');
     await options.getByText('document-before-commit', { exact: true }).waitFor();
-    await input.press('ArrowUp');
-    await input.press('ArrowUp');
+    const names = await options.locator('.prompt-reference-name').allTextContents();
+    const skillIndex = names.indexOf('document-before-commit');
+    for (let index = names.length; index > skillIndex; index--) await input.press('ArrowUp');
     await selected.getByText('document-before-commit', { exact: true }).waitFor();
     await input.press('Enter');
     await menu.waitFor({ state: 'detached' });
@@ -1494,6 +1574,103 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
     );
     assert.equal(await page.locator('.native-toast').count(), 0);
     assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+
+    await input.pressSequentially('@docs-provider');
+    await options.getByText('文档插件', { exact: true }).click();
+    await menu.waitFor({ state: 'detached' });
+    const draftWithPlugin = await promptText(input);
+    const labels = ['@document-before-commit', '@xlsx', '@xlsx', '@文档插件'];
+    assert.deepEqual(await highlights.allTextContents(), labels);
+    const styles = await presentation(highlights);
+    const pluginBeforeComposition = await highlights.last().boundingBox();
+    assert.ok(pluginBeforeComposition);
+    const postsBeforeComposition = await page.evaluate(() => window.promptSendFixture.posts.length);
+    const composerForm = input.locator('xpath=ancestor::form');
+    await composerForm.screenshot({ path: path.join(artifact, `reference-ready-${theme}.png`) });
+    await input.evaluate((element: HTMLTextAreaElement) =>
+      element.setSelectionRange(element.value.length, element.value.length),
+    );
+    await ime.send('Input.imeSetComposition', { text: 'zhe', selectionStart: 3, selectionEnd: 3 });
+    assert.equal(await promptText(input), `${draftWithPlugin}zhe`);
+    await expectCompositionHighlights(labels, styles);
+    await composerForm.screenshot({
+      path: path.join(artifact, `reference-composing-after-${theme}.png`),
+    });
+    await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+    assert.equal(await promptText(input), draftWithPlugin);
+
+    await input.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 0));
+    for (const candidate of ['z', 'zhe', '这']) {
+      await ime.send('Input.imeSetComposition', {
+        text: candidate,
+        selectionStart: candidate.length,
+        selectionEnd: candidate.length,
+      });
+      assert.equal(await promptText(input), candidate + draftWithPlugin);
+      await expectCompositionHighlights(labels, styles);
+      assert.equal(await input.evaluate((element) => document.activeElement === element), true);
+      assert.equal(await ink.textContent(), candidate + draftWithPlugin);
+    }
+    await composerForm.screenshot({
+      path: path.join(artifact, `reference-composing-${theme}.png`),
+    });
+    await ime.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+    await ime.detach();
+    assert.equal(await promptText(input), draftWithPlugin);
+    assert.deepEqual(await highlights.allTextContents(), labels);
+    assert.deepEqual(await presentation(highlights), styles);
+    assert.deepEqual(await highlights.last().boundingBox(), pluginBeforeComposition);
+    assert.equal(
+      await page.evaluate(() => window.promptSendFixture.posts.length),
+      postsBeforeComposition,
+    );
+
+    await page.waitForFunction(() =>
+      window.promptSendFixture.draft('a')?.includes('（docs-provider）'),
+    );
+    await page.getByRole('button', { name: 'Session B', exact: true }).click();
+    const otherDraft = '另一会话草稿';
+    await page.waitForFunction((text) => {
+      const editor = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
+      return editor && !editor.readOnly && editor.value === text;
+    }, otherDraft);
+    await page.evaluate(() => window.promptSendFixture.holdSelection());
+    const draftFrames = await page.evaluateHandle(() => {
+      const frames: { text: string; readOnly: boolean }[] = [];
+      const sample = () => {
+        const editor = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
+        if (editor) frames.push({ text: editor.value, readOnly: editor.readOnly });
+        frame = requestAnimationFrame(sample);
+      };
+      let frame = requestAnimationFrame(sample);
+      return {
+        stop() {
+          cancelAnimationFrame(frame);
+          return frames;
+        },
+      };
+    });
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await page.waitForFunction(() => window.promptSendFixture.selectionPending());
+    assert.equal(await promptText(input), draftWithPlugin);
+    assert.deepEqual(await highlights.allTextContents(), labels);
+    assert.equal(await input.evaluate((element: HTMLTextAreaElement) => element.readOnly), true);
+    assert.equal(await menu.count(), 0);
+    await composerForm.screenshot({
+      path: path.join(artifact, `reference-draft-preview-${theme}.png`),
+    });
+    await page.evaluate(() => window.promptSendFixture.resumeSelection());
+    await page.waitForFunction((text) => {
+      const editor = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
+      return editor && !editor.readOnly && editor.value === text;
+    }, draftWithPlugin);
+    assert.deepEqual(await highlights.allTextContents(), labels);
+    const draftSamples = await draftFrames.evaluate((observation) => observation.stop());
+    await draftFrames.dispose();
+    assert.ok(draftSamples.some(({ text, readOnly }) => readOnly && text === draftWithPlugin));
+    assert.ok(
+      draftSamples.every(({ text }) => !text || text === otherDraft || text === draftWithPlugin),
+    );
 
     await input.fill('再看 @');
     await options.last().waitFor();
@@ -1558,7 +1735,112 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
     await options.getByText('Session B README.md', { exact: true }).waitFor();
     assert.equal(await bareReads('b'), 1);
     assert.equal(await bareReads(), 2);
+
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await page.waitForFunction(() => {
+      const editor = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
+      return editor && !editor.readOnly && editor.value === '@';
+    });
+    await input.fill('重开后看 @docs-provider');
+    await options.getByText('文档插件', { exact: true }).click();
+    await input.pressSequentially('@pdf');
+    await options.getByText('pdf', { exact: true }).click();
+    await input.evaluate((element: HTMLTextAreaElement) => {
+      const position = element.value.indexOf('@pdf');
+      element.setSelectionRange(position, position);
+    });
+    await input.press('Backspace');
+    const savedBody = '重开后看 @文档插件@pdf ';
+    assert.equal(await promptText(input), savedBody);
+    await page.waitForFunction((body) => {
+      const saved = window.promptSendFixture.draft('a');
+      return (
+        saved?.startsWith(body) &&
+        saved.includes('（docs-provider）') &&
+        saved.includes('（office.pdf）')
+      );
+    }, savedBody);
+    await page.reload();
+    await removeFixtureControls();
+    await page.waitForFunction((text) => {
+      const editor = document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor');
+      return editor && !editor.readOnly && editor.value === text;
+    }, savedBody);
+    assert.deepEqual(await highlights.allTextContents(), ['@文档插件', '@pdf']);
     assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 0);
+
+    await input.fill('@文档插件 ');
+    await input.pressSequentially('@pdf');
+    await options.getByText('pdf', { exact: true }).click();
+    await input.pressSequentially('@docx');
+    await options.getByText('docx', { exact: true }).click();
+    await page.keyboard.insertText('这是什么？');
+    const submittedLabels = ['@文档插件', '@pdf', '@docx'];
+    await input.evaluate((element: HTMLTextAreaElement) => {
+      const position = element.value.indexOf('@docx');
+      element.setSelectionRange(position, position);
+    });
+    await input.press('Backspace');
+    const submittedBody = '@文档插件 @pdf@docx 这是什么？';
+    assert.equal(await promptText(input), submittedBody);
+    assert.deepEqual(await highlights.allTextContents(), submittedLabels);
+    const editorStyles = await presentation(highlights);
+    assert.deepEqual(
+      editorStyles.map(({ startPadding, endPadding }) => [startPadding, endPadding]),
+      [
+        [2, 1],
+        [1, 0],
+        [0, 2],
+      ],
+    );
+    assert.ok(editorStyles.every(({ boxShadow }) => boxShadow !== 'none'));
+    const expectReferenceGap = async (references: Locator) => {
+      const separated = await references.evaluateAll((elements) => {
+        const first = Array.from(elements[0]!.getClientRects()).at(-1)!;
+        const second = elements[1]!.getClientRects()[0]!;
+        const firstEnd = Number.parseFloat(
+          getComputedStyle(elements[0]!).getPropertyValue('--prompt-mention-padding-end'),
+        );
+        const secondStart = Number.parseFloat(
+          getComputedStyle(elements[1]!).getPropertyValue('--prompt-mention-padding-start'),
+        );
+        return (
+          second.top > first.top ||
+          (second.top === first.top && second.left - first.right - firstEnd - secondStart >= 1)
+        );
+      });
+      assert.ok(separated, 'the spaced references have a gap or wrap onto separate rows');
+    };
+    await expectReferenceGap(highlights);
+    await composerForm.screenshot({
+      path: path.join(artifact, `reference-before-send-${theme}.png`),
+    });
+
+    await input.press('Enter');
+    const outgoing = page.locator('.message.user.sending .user-message-body');
+    const pendingReferences = outgoing.locator('.prompt-inline-capability');
+    await pendingReferences.last().waitFor();
+    assert.deepEqual(await pendingReferences.allTextContents(), submittedLabels);
+    assert.deepEqual(await presentation(pendingReferences), editorStyles);
+    await expectReferenceGap(pendingReferences);
+    await outgoing.screenshot({ path: path.join(artifact, `reference-sending-${theme}.png`) });
+    assert.equal(await page.evaluate(() => window.promptSendFixture.posts.length), 1);
+
+    await page.evaluate(() => window.promptSendFixture.accept());
+    await page.evaluate(() => window.promptSendFixture.save());
+    const savedMessage = page.locator(
+      '.message.user[data-message-id^="saved-"] .user-message-body',
+    );
+    const savedReferences = savedMessage.locator('.prompt-inline-capability');
+    await savedReferences.last().waitFor();
+    assert.deepEqual(await savedReferences.allTextContents(), submittedLabels);
+    assert.deepEqual(await presentation(savedReferences), editorStyles);
+    assert.equal(await savedMessage.innerText(), submittedBody);
+    await expectReferenceGap(savedReferences);
+    assert.equal(await page.locator('.message.user').count(), 1);
+    await savedMessage.screenshot({ path: path.join(artifact, `reference-saved-${theme}.png`) });
+    await page.evaluate(() => window.promptSendFixture.reply());
+    await page.locator('.message.assistant').last().waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

@@ -1161,6 +1161,13 @@ test('reference selections use scoped file attachments and removable draft chips
   expect(editor.value).toContain('@docs/guide.md');
   expect(document.querySelector('.prompt-inline-file')?.textContent).toBe('@docs/guide.md');
   expect(document.querySelector('.composer-attachments')).toBeNull();
+  await type('更新文档 @文档编写@文档插件@docs/guide.md ');
+  expect(
+    [...document.querySelectorAll('.prompt-editor-ink span')].map((span) => span.textContent),
+  ).toEqual(['@文档编写', '@文档插件', '@docs/guide.md']);
+  expect(files).toHaveLength(1);
+  expect(draft).toContain('（writer）');
+  expect(draft).toContain('（docs-provider）');
   await type('更新文档 再用 @文档插件 查看 @docs/guide.md ');
   expect(draft).not.toContain('writer');
   expect(draft).toContain('docs-provider');
@@ -1304,6 +1311,29 @@ test('new plugin and skill references stay at their original positions in sent M
   expect(document.getElementById('root')?.textContent).not.toMatch(/skill-key|plugin-key/);
 });
 
+test('sent references stay inline next to another reference or an attached file name', async () => {
+  const body = '@brief-fix.json@pdf @pdf@brief-fix.json @pdf@文档插件';
+  const text =
+    body + '\n\n本条消息引用：\n- 技能 "pdf"（skill-key）\n- 插件 "文档插件"（plugin-key）';
+  await render(<PromptMarkdown text={text} files={[{ name: 'brief-fix.json' }]} />);
+  const mentions = [...document.querySelectorAll('.typeset-chat [data-prompt-mention]')];
+  expect(mentions.map((span) => span.textContent)).toEqual(['@pdf', '@pdf', '@pdf', '@文档插件']);
+  expect(document.querySelector('.prompt-message-references')).toBeNull();
+  expect(document.querySelector('.typeset-chat')?.textContent?.trim()).toBe(body);
+
+  const emailText = 'user@example.com <pdf@brief-fix.json>';
+  await render(<PromptMarkdown text={emailText} />);
+  const ordinaryEmail = document.querySelector('.typeset-chat p')?.innerHTML;
+  expect(ordinaryEmail).toContain('user@example.com');
+  await render(
+    <PromptMarkdown
+      text={`@pdf@brief-fix.json\n\n${emailText}${text.slice(body.length)}`}
+      files={[{ name: 'brief-fix.json' }]}
+    />,
+  );
+  expect(document.querySelector('.typeset-chat p:last-child')?.innerHTML).toBe(ordinaryEmail);
+});
+
 test('unlinked references, email and paths stay plain when the editor has no slash commands', async () => {
   const query = () => {};
   await render(
@@ -1348,6 +1378,14 @@ test('inline ranges keep paths distinct and do not dress an unrelated partial to
     labels,
   );
   expect(inlineFileRanges('📄 @docs/参考.txt.bak', labels)).toEqual([]);
+  const joined = ['@docs/参考.txt', '@pdf', '@pdf-tools'];
+  const chain = joined.join('');
+  expect(inlineFileRanges(chain, joined).map(({ start, end }) => chain.slice(start, end))).toEqual(
+    joined,
+  );
+  expect(inlineFileRanges('@pdf@unknown', joined)).toEqual([]);
+  expect(inlineFileRanges('user@pdf', joined)).toEqual([]);
+  expect(inlineFileRanges('@pdf-tools.bak@pdf', joined)).toEqual([]);
 });
 
 test('manual files and image thumbnails share one draft attachment card and remove the intended item', async () => {

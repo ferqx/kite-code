@@ -3259,6 +3259,10 @@ body {
   max-height: var(--prompt-collapsed-height);
   overflow: clip;
 }
+.kite-client .prompt-markdown-viewport:has(.prompt-inline-capability) {
+  margin-inline: calc(-1 * var(--prompt-mention-padding-inline));
+  padding-inline: var(--prompt-mention-padding-inline);
+}
 .kite-client
   .prompt-markdown:not([data-expanded]):has(> .prompt-markdown-controls:not([hidden]))
   > .prompt-markdown-viewport {
@@ -9978,13 +9982,18 @@ body {
 
 .kite-client .prompt-editor-input-plane {
   position: relative;
+  isolation: isolate;
 }
 .kite-client .prompt-editor-shell[data-reference-highlight] textarea.prompt-editor {
   position: relative;
+}
+.kite-client .prompt-editor-shell[data-reference-highlight="text"] textarea.prompt-editor {
   color: transparent;
   caret-color: var(--foreground);
 }
-.kite-client .prompt-editor-shell[data-reference-highlight] textarea.prompt-editor::selection {
+.kite-client
+  .prompt-editor-shell[data-reference-highlight="text"]
+  textarea.prompt-editor::selection {
   color: var(--foreground);
   background: var(--info-background);
 }
@@ -9999,27 +10008,56 @@ body {
   overflow-wrap: break-word;
   color: var(--foreground);
 }
-/* Paint the inset visually so the mirror does not move the native caret or change wrapping. */
+.kite-client :is(.prompt-editor-shell, .prompt-markdown) {
+  --prompt-mention-padding-inline: 2px;
+}
+/* Paint the inline padding without changing the textarea's caret or wrapping. */
 .kite-client :is(.prompt-inline-file, .prompt-inline-capability) {
   --prompt-mention-foreground: var(--info-foreground);
   --prompt-mention-background: var(--info-background);
+  --prompt-mention-padding-start: var(--prompt-mention-padding-inline);
+  --prompt-mention-padding-end: var(--prompt-mention-padding-inline);
+  --prompt-mention-direction: 1;
   border-radius: 6px;
   background: var(--prompt-mention-background);
   box-shadow:
-    -2px 0 0 1px var(--prompt-mention-background),
-    2px 0 0 1px var(--prompt-mention-background);
+    calc(-1 * var(--prompt-mention-direction) * var(--prompt-mention-padding-start)) 0
+    var(--prompt-mention-background),
+    calc(var(--prompt-mention-direction) * var(--prompt-mention-padding-end)) 0
+    var(--prompt-mention-background);
   color: var(--prompt-mention-foreground);
   box-decoration-break: clone;
+}
+.kite-client :is(.prompt-inline-file, .prompt-inline-capability):dir(rtl) {
+  --prompt-mention-direction: -1;
+}
+.kite-client [data-reference-padding~="joined-start"] {
+  --prompt-mention-padding-start: 0px;
+}
+.kite-client [data-reference-padding~="joined-end"] {
+  --prompt-mention-padding-end: 0px;
+}
+/* Leave a visible gap when Markdown collapses whitespace between references. */
+.kite-client [data-reference-padding~="spaced-start"] {
+  --prompt-mention-padding-start: 1px;
+}
+.kite-client [data-reference-padding~="spaced-end"] {
+  --prompt-mention-padding-end: 1px;
 }
 .kite-client .prompt-inline-capability[data-prompt-mention="skill"] {
   --prompt-mention-foreground: var(--prompt-skill-foreground);
   --prompt-mention-background: var(--prompt-skill-background);
 }
+/* During IME composition, paint only the colored references above the native text. */
+.kite-client .prompt-editor-shell[data-reference-highlight="composition"] .prompt-editor-ink {
+  z-index: 1;
+  color: transparent;
+}
 @media (forced-colors: active) {
   .kite-client .prompt-editor-shell .prompt-editor-ink {
     display: none;
   }
-  .kite-client .prompt-editor-shell[data-reference-highlight] textarea.prompt-editor {
+  .kite-client .prompt-editor-shell[data-reference-highlight="text"] textarea.prompt-editor {
     color: CanvasText;
     caret-color: CanvasText;
   }

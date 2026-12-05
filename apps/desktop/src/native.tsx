@@ -7786,6 +7786,10 @@ function NativeDesktopContent({
           text={model.text}
           openFile={message ? openFile : undefined}
           fileRootUri={messageFileRootUri}
+          files={
+            message?.files ??
+            (firstPending ? firstSubmission.files : inputDeliveries.get(model.id)?.files)
+          }
         />
       ) : null;
     if (!message || !selection || !state) return null;
@@ -9216,6 +9220,7 @@ function NativeDesktopContent({
                 draftCache.current.get(imageScope(cachedComposer.storeId, cachedComposer.sessionId))
                   ?.content ?? cachedComposer.draft,
               ),
+              showPromptReferences: true,
               onChange: () => {},
               onSend: () => {},
               onCancel: () => {},

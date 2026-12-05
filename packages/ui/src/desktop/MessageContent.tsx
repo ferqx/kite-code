@@ -34,8 +34,7 @@ import { desktopKatexOptions, wrapMarkdownMath } from './markdown-math';
 import { type PreparedDesktopMarkdown, reuseDesktopMarkdownParse } from './markdown-parse-cache';
 import { outputFileFormat } from './output-file-format';
 
-import { decorateInlineCapabilities } from './prompt-capability-mentions';
-import type { PromptCapabilityReference } from './prompt-references';
+import { decorateInlineCapabilities, type InlinePromptMention } from './prompt-capability-mentions';
 import { decorateWebSearchAnchors, type WebSearchAnchor } from './web-search-citations';
 
 type MarkdownNode = {
@@ -330,7 +329,7 @@ export const MessageContent = memo(function MessageContent({
   streaming,
   streamingReveal = true,
   webSearchAnchors,
-  inlineCapabilities,
+  inlineMentions,
 }: {
   text: string;
   openFile?: OpenFile;
@@ -341,7 +340,7 @@ export const MessageContent = memo(function MessageContent({
   /** A first automatic body fill stays static while seeding subsequent live appends. */
   streamingReveal?: boolean;
   webSearchAnchors?: readonly WebSearchAnchor[];
-  inlineCapabilities?: readonly PromptCapabilityReference[];
+  inlineMentions?: readonly InlinePromptMention[];
 }) {
   const readActive = useConversationReadActive();
   const currentOpenFile = useRef(openFile);
@@ -367,7 +366,7 @@ export const MessageContent = memo(function MessageContent({
               streamingReveal={streamingReveal}
               readActive={readActive}
               webSearchAnchors={webSearchAnchors}
-              inlineCapabilities={inlineCapabilities}
+              inlineMentions={inlineMentions}
             />
           </TooltipProvider>
         </FileReferenceRootContext.Provider>
@@ -375,7 +374,7 @@ export const MessageContent = memo(function MessageContent({
     ),
     [
       webSearchAnchors,
-      inlineCapabilities,
+      inlineMentions,
       text,
       prepared,
       streaming,
@@ -395,10 +394,10 @@ const MarkdownContent = memo(function MarkdownContent({
   streamingReveal,
   readActive,
   webSearchAnchors,
-  inlineCapabilities,
+  inlineMentions,
 }: {
   webSearchAnchors?: readonly WebSearchAnchor[];
-  inlineCapabilities?: readonly PromptCapabilityReference[];
+  inlineMentions?: readonly InlinePromptMention[];
   text: string;
   prepared?: PreparedDesktopMarkdown;
   streaming: boolean | undefined;
@@ -428,7 +427,7 @@ const MarkdownContent = memo(function MarkdownContent({
     <div className="typeset typeset-chat">
       <MarkdownDocument
         webSearchAnchors={webSearchAnchors}
-        inlineCapabilities={inlineCapabilities}
+        inlineMentions={inlineMentions}
         text={text}
         prepared={prepared}
         prefix={prefix}
@@ -445,10 +444,10 @@ const MarkdownDocument = memo(
     prefix,
     revealAfter,
     webSearchAnchors,
-    inlineCapabilities,
+    inlineMentions,
   }: {
     webSearchAnchors?: readonly WebSearchAnchor[];
-    inlineCapabilities?: readonly PromptCapabilityReference[];
+    inlineMentions?: readonly InlinePromptMention[];
     text: string;
     prepared?: PreparedDesktopMarkdown;
     prefix: string;
@@ -469,7 +468,7 @@ const MarkdownDocument = memo(
           [rehypeKatex, desktopKatexOptions],
           [desktopMarkdownSemantics, { prefix }],
           [decorateWebSearchAnchors, { source: text, anchors: webSearchAnchors }],
-          [decorateInlineCapabilities, inlineCapabilities],
+          [decorateInlineCapabilities, inlineMentions, text],
           [segmentLongTextNodes, { source: text }],
           [incrementalMarkdown, { source: text, revealAfter }],
         ]}

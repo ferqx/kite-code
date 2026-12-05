@@ -20,17 +20,56 @@ export function inlineFileRanges(
 ): InlineFileRange[] {
   if (!labels.length) return [];
   const ranges: InlineFileRange[] = [];
-  const mentions = [...new Set(labels)].sort((a, b) => b.length - a.length);
+  const mentions = [...new Set(labels.filter((label) => label.startsWith('@')))].sort(
+    (a, b) => b.length - a.length,
+  );
   for (let start = value.indexOf('@'); start !== -1; start = value.indexOf('@', start + 1)) {
     if (!inlineFileBoundary(value[start - 1], markdown)) continue;
-    const label = mentions.find(
-      (item) =>
-        value.startsWith(item, start) && inlineFileBoundary(value[start + item.length], markdown),
-    );
-    if (!label) continue;
-    const end = start + label.length;
-    ranges.push({ start, end });
-    start = end - 1;
+    const matched: InlineFileRange[] = [];
+    let next = start;
+    // A chain must begin and end at a normal boundary, with every link registered.
+    while (value[next] === '@') {
+      const label = mentions.find((item) => {
+        const following = value[next + item.length];
+        return (
+          value.startsWith(item, next) &&
+          (following === '@' || inlineFileBoundary(following, markdown))
+        );
+      });
+      if (!label) break;
+      const end = next + label.length;
+      matched.push({ start: next, end });
+      next = end;
+      if (inlineFileBoundary(value[next], markdown)) {
+        for (const range of matched) ranges.push(range);
+        start = next - 1;
+        break;
+      }
+    }
   }
   return ranges;
+}
+
+export function referencePaddingEdges(
+  value: string,
+  ranges: readonly InlineFileRange[],
+  index: number,
+) {
+  const { start, end } = ranges[index]!;
+  const previous = ranges[index - 1];
+  const next = ranges[index + 1];
+  const flags: string[] = [];
+  const mark = (side: 'start' | 'end', gap: string) => {
+    if (!gap) flags.push(`joined-${side}`);
+    else if (!gap.trim()) flags.push(`spaced-${side}`);
+  };
+  if (previous) mark('start', value.slice(previous.end, start));
+  if (next) mark('end', value.slice(end, next.start));
+  return flags.join(' ') || undefined;
+}
+
+export function inlineReferenceLabels(value: string, labels: readonly string[], markdown = false) {
+  return new Set(
+    inlineFileRanges(value, labels, markdown).map(({ start, end }) => value.slice(start, end)),
+  );
 }

@@ -82,6 +82,10 @@ let referenceEntries: NativePromptReference[] = [
     detail: '在交付代码之前核对产品行为、技术边界及验证结果',
   },
   { kind: 'plugin', id: 'docs-provider', name: '文档插件', detail: '官方文档' },
+  { kind: 'plugin', id: 'calendar-provider', name: '日历插件' },
+  { kind: 'plugin', id: 'files-provider', name: '资料插件' },
+  { kind: 'plugin', id: 'team-provider', name: '团队插件' },
+  { kind: 'plugin', id: 'project-provider', name: '项目插件' },
 ];
 const attachmentDrafts = new Map<string, NativePendingAttachments>(
   JSON.parse(sessionStorage.getItem('prompt-fixture-attachments') ?? 'null') ??
@@ -147,6 +151,13 @@ function persist() {
 const bridge: NativeBridge = {
   ...transport.bridge,
   async request(request) {
+    if (withReferences && request.method === 'input.references.resolve') {
+      const available = new Set(referenceEntries.map(({ kind, id }) => `${kind}:${id}`));
+      return {
+        kind: 'input.references.resolve',
+        unavailableIds: request.ids.filter((id) => !available.has(id)),
+      };
+    }
     if (withReferences && request.method === 'input.references.search') {
       referenceReads.push({ sessionId: request.sessionId, query: request.query });
       if (nextHeldReferenceQuery === request.query) {
@@ -348,6 +359,9 @@ const control = {
   sample,
   posts,
   referenceReads,
+  holdSelection: transport.hold,
+  selectionPending: () => transport.pending('selection') > 0,
+  resumeSelection: transport.resume,
   holdReferenceRead: (query: string) => {
     nextHeldReferenceQuery = query;
   },

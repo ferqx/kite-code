@@ -277,7 +277,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 ## Markdown 提示词编辑
 
-输入框的 `@` 引用与桌面发现页共用[蓝色和紫色的主题色变量](src/desktop/style.css)。蓝色用于一般引用和 MCP 图标，紫色用于技能引用和技能图标。
+输入框的 `@` 引用与桌面发现页共用[蓝色和紫色的主题色变量](src/desktop/style.css)。蓝色用于一般引用和 MCP 图标，紫色用于技能引用和技能图标。输入框与用户消息复用引用的文字、底色和圆角，引用底色两侧默认各留 2px。引用之间只有空白时，接缝两侧各留 1px。直接相邻时沿文字边缘收住。光标和换行按原文对齐。删除空格后，编辑器、草稿关联和消息渲染仍按顺序识别每个已选引用。
 
 用户确认提示词输入不再渲染Markdown。[PromptEditor](src/desktop/PromptEditor.tsx)使用原生多行`Textarea`编辑原始字符串，不解析、序列化或预览Markdown；已移除Milkdown、Lexical和专用编辑依赖。用户消息和Agent回复复用[MessageContent](src/desktop/MessageContent.tsx)，[PromptMarkdown](src/desktop/PromptMarkdown.tsx)仅增加用户正文高度与展开控件，内部复用同一renderer，沿同一GFM／CJK／公式及扩展语义显示表格、提示块、脚注、代码和图表。HTML不执行，Markdown图片不发起资源读取，附件仍走Composer原流程。当前取舍见[纯文本输入决定](../../.agents/notes/implemented/bug-fix/2026-11-07-plain-prompt-markdown-messages.md)。
 
@@ -294,7 +294,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 2026-10-22，Windows x64／Bun1.4.3：Markdown、语法缓存、代码块、提示词编辑与阅读滚动五个测试文件19项／913断言通过；原[浏览器夹具](../../apps/desktop/test/ai-elements-browser-runner.fixture.ts)在Chrome155的深浅主题、1280／390px四组检查通过，保持代码滚动、过程展开和回复状态转换。另用实际 `MessageContent`、`PromptEditor` 与生产编译CSS逐步观察引用嵌套、代码复制回执、表格键盘横向阅读、输入编辑，以及追加开始／中间／结束时的布局；760／342px阅读列的深浅样式均可读。此为隔离组件验证，未运行本轮完整安装版Electron窗口；编译仍有既有嵌套 `@keyframes` 提示。
 
 [PromptEditor](src/desktop/PromptEditor.tsx)保留`Composer`的`draft/onChange`字符串接口。`onInput`同步发布完整源文，父级同值回传不重设选区和撤销；延迟回传不覆盖本地最新输入。选区、撤销和输入法沿原生文本控件；scope切换在绘制前重置原生撤销，即使两边文本相同也不会撤销出其他会话内容。只有跨scope的未结束组合输入会替换旧控件，迟到候选不能进入新草稿。读取暂停时只读并阻止发送和附件动作，普通页面切换保留控件。Enter发送、Shift+Enter换行，中文输入法确认和229按键不发送；文本粘贴保留原文，文件粘贴／拖放沿原附件入口，handle保留focus/caret操作。Composer发送等待时保留PromptEditor可编辑、原节点、透明度和焦点，仅用sending与原提交门禁挡住Enter、按钮及form重复提交；真正的业务禁用、读取失格和scope切换仍沿原规则阻止动作。
-桌面会话页从现有「新对话」入口向 Composer 提供 `/new`，沿侧栏入口的可用条件和焦点回交处理。PromptEditor 复用原候选列表处理筛选与选取，仅为已关联的 `@` 引用绘制高亮层。技能名称旁的来源标签使用紧凑的中性色样式，窄列中标签保持完整，简介按可用宽度省略。Composer 按引用类型与 ID 去重，允许同名条目共存。再次键入已引用的名称时，当前输入位置仍保留候选菜单，选取后高亮新引用。引用边缘的文字沿原生编辑事务保留独立的引用边界，输入法取消后清理准备的分隔空格。 [输入回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)
+桌面会话页从现有「新对话」入口向 Composer 提供 `/new`，沿侧栏入口的可用条件和焦点回交处理。PromptEditor 复用原候选列表处理筛选与选取，仅为已关联的 `@` 引用绘制高亮层。技能名称旁的来源标签使用紧凑的中性色样式，窄列中标签保持完整，简介按可用宽度省略。Composer 按引用类型与 ID 去重，允许同名条目共存。再次键入已引用的名称时，当前输入位置仍保留候选菜单，选取后高亮新引用。引用边缘的文字沿原生编辑事务保留独立的引用边界。输入法组词期间，高亮层在原生文本框上方保留引用的主题文字色和底色，普通文字、组词下划线和光标由原生文本框绘制。取消组词后清理准备的分隔空格。 [输入回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)
 
 [Composer](src/desktop/Composer.tsx)按宿主提供的会话作用域和筛选词复用内存快照。缓存按最近使用顺序保留最多 64 份查询结果。仅同一来源版本可立即复用。来源版本变化后立即撤下旧候选，在原菜单位置等待当前结果。部分成功只显示当次返回的候选且不缓存，读取失败不还原旧项。关闭菜单后重新打开同一查询，可接回当前在途读取。迟到结果只影响原作用域和版本。
 

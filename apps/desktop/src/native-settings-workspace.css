@@ -64,9 +64,6 @@
     .kite-client.native-settings-floating {
       background: transparent;
     }
-    .kite-client.native-settings-floating .native-settings-titlebar {
-      background-color: color-mix(in oklab, var(--background) 82%, transparent);
-    }
     html:not([data-native-settings-view]) .native-settings-backdrop {
       backdrop-filter: var(--settings-backdrop-blur);
     }
