@@ -6087,6 +6087,17 @@ body {
   flex: 1;
   line-height: inherit;
 }
+.context-menu[data-single-line="true"] .context-menu-label {
+  display: flex;
+  white-space: nowrap;
+}
+.context-menu[data-single-line="true"] .context-menu-option-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.context-menu-option-suffix {
+  flex: none;
+}
 .context-menu small {
   display: block;
   overflow: hidden;

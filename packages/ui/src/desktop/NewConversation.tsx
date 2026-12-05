@@ -50,7 +50,13 @@ export function NewConversationWelcome() {
   );
 }
 
-type ContextMenuOption = { value: string; label: string; detail?: string; disabled?: boolean };
+type ContextMenuOption = {
+  value: string;
+  label: string;
+  suffix?: string;
+  detail?: string;
+  disabled?: boolean;
+};
 
 function ContextMenu(props: {
   name: string;
@@ -58,6 +64,7 @@ function ContextMenu(props: {
   icon?: ComponentProps<typeof HugeiconsIcon>['icon'];
   selected?: string;
   options: readonly ContextMenuOption[];
+  singleLine?: boolean;
   disabled: boolean;
   onSelect: (value: string) => void;
   action?: { label: string; run: () => void };
@@ -81,6 +88,7 @@ function ContextMenu(props: {
           <DropdownMenuContent
             forceMount
             className="context-menu"
+            data-single-line={props.singleLine || undefined}
             side="top"
             align="start"
             sideOffset={6}
@@ -99,11 +107,15 @@ function ContextMenu(props: {
                         className="context-menu-item"
                         value={option.value}
                         disabled={option.disabled}
+                        title={props.singleLine ? option.label : undefined}
                         indicatorPosition="end"
                         onSelect={() => props.onSelect(option.value)}
                       >
                         <span className="context-menu-label">
-                          {option.label}
+                          <span className="context-menu-option-name">{option.label}</span>
+                          {option.suffix && (
+                            <span className="context-menu-option-suffix">{option.suffix}</span>
+                          )}
                           {option.detail && <small>{option.detail}</small>}
                         </span>
                       </DropdownMenuRadioItem>
@@ -179,7 +191,8 @@ function BranchSelector({
   if (worktree)
     options.unshift({
       value: '',
-      label: currentBranch ? `${currentBranch}（当前分支）` : headLabel,
+      label: headLabel,
+      suffix: currentBranch ? '（当前分支）' : undefined,
     });
   return (
     <ContextMenu
@@ -188,6 +201,7 @@ function BranchSelector({
       icon={inSettings ? undefined : GitBranchIcon}
       selected={selected}
       options={options}
+      singleLine
       disabled={busy || (inSettings && !branch.branches.length)}
       onSelect={worktree ? (value) => worktree.onBranch(value || undefined) : onBranch}
       action={onRefresh && { label: '刷新分支', run: onRefresh }}

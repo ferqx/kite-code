@@ -27,6 +27,8 @@ import { selectNativeFixtureModel } from './native-model-selection.fixture';
 const projectName = 'First Worktree';
 const ordinaryProjectName = 'Ordinary directory';
 const emptyProjectName = 'Empty Git repository';
+const currentBranch = 'feature/keep-long-branch-names-on-one-line';
+const currentBranchOption = new RegExp(`^${currentBranch}\\s*（当前分支）$`);
 const prompt = 'Send this after checkout';
 const reply = 'Reply after checkout';
 const cancelledLabel = '已取消创建工作树';
@@ -92,7 +94,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       env: gitEnvironment,
       encoding: 'utf8',
     }).trim();
-  git(project, 'init', '-q', '-b', 'main');
+  git(project, 'init', '-q', '-b', currentBranch);
   git(emptyProject, 'init', '-q', '-b', 'main');
   git(project, 'config', 'user.name', 'Kite Test');
   git(project, 'config', 'user.email', 'kite@example.invalid');
@@ -103,7 +105,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
   git(project, 'switch', '-qc', 'topic');
   writeFileSync(join(project, 'test.txt'), 'topic\n');
   git(project, 'commit', '-qam', 'topic');
-  git(project, 'switch', '-q', 'main');
+  git(project, 'switch', '-q', currentBranch);
   writeFileSync(join(project, 'test.txt'), 'local edit\n');
   const topic = git(project, 'rev-parse', 'topic');
   const worktrees = () =>
@@ -228,11 +230,33 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     };
     if (!(await projectSelector.getByText(projectName, { exact: true }).count()))
       await chooseProject(projectName);
+    const verifyTruncatedBranch = async (item: Locator) => {
+      assert.equal(await item.getAttribute('title'), currentBranch);
+      assert.ok(
+        await item.locator('.context-menu-option-name').evaluate((label) => {
+          const { whiteSpace, textOverflow, lineHeight } = getComputedStyle(label);
+          return (
+            whiteSpace === 'nowrap' &&
+            textOverflow === 'ellipsis' &&
+            label.clientWidth > 0 &&
+            label.scrollWidth > label.clientWidth &&
+            Math.abs(label.getBoundingClientRect().height - Number.parseFloat(lineHeight)) < 1
+          );
+        }),
+        'the long branch name overflows a single line with an ellipsis',
+      );
+    };
+    const branchMenu = page.getByRole('menu', { name: '分支', exact: true });
+    await page.getByRole('button', { name: '分支', exact: true }).press('Enter');
+    await verifyTruncatedBranch(
+      branchMenu.getByRole('menuitemradio', { name: currentBranch, exact: true }),
+    );
+    await page.keyboard.press('Escape');
+    await branchMenu.waitFor({ state: 'hidden' });
     await settings.click();
     const settingsPopover = page.getByRole('dialog', { name: '更多设置', exact: true });
     const branch = settingsPopover.getByRole('button', { name: '分支', exact: true });
-    const branchMenu = page.getByRole('menu', { name: '分支', exact: true });
-    const chooseBranch = async (trigger: Locator, menu: Locator, name: string) => {
+    const chooseBranch = async (trigger: Locator, menu: Locator, name: string | RegExp) => {
       await trigger.click();
       await menu.getByRole('menuitemradio', { name, exact: true }).click();
       await menu.waitFor({ state: 'hidden' });
@@ -258,8 +282,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const startBranch = settingsPopover.getByRole('button', { name: '起始分支', exact: true });
     const startBranchMenu = page.getByRole('menu', { name: '起始分支', exact: true });
     const defaultStart = startBranchMenu.getByRole('menuitemradio', {
-      name: 'main（当前分支）',
-      exact: true,
+      name: currentBranchOption,
     });
     const topicStart = startBranchMenu.getByRole('menuitemradio', { name: 'topic', exact: true });
     const settingsRows = settingsPopover.locator('.new-conversation-settings-row');
@@ -280,9 +303,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await startBranch.press('Enter');
     await startBranchMenu.waitFor();
     assert.deepEqual(await startBranchMenu.getByRole('menuitemradio').allTextContents(), [
-      'main（当前分支）',
+      `${currentBranch}（当前分支）`,
       'topic',
     ]);
+    await verifyTruncatedBranch(defaultStart);
+    assert.ok(await defaultStart.getByText('（当前分支）', { exact: true }).isVisible());
+    assert.ok(await defaultStart.locator('.selection-option-indicator svg').isVisible());
     assert.equal(await defaultStart.getAttribute('aria-checked'), 'true');
     await page.screenshot({ path: join(root, 'worktree-start-branch-menu.png') });
     await page.keyboard.press('Escape');
@@ -303,7 +329,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.keyboard.press('Enter');
     await startBranchMenu.waitFor({ state: 'hidden' });
     await startBranch.getByText('topic', { exact: true }).waitFor();
-    await chooseBranch(startBranch, startBranchMenu, 'main（当前分支）');
+    await chooseBranch(startBranch, startBranchMenu, currentBranchOption);
+    await startBranch.getByText(currentBranch, { exact: true }).waitFor();
     await startBranch.press('Enter');
     assert.equal(await defaultStart.getAttribute('aria-checked'), 'true');
     await page.keyboard.press('Escape');
@@ -492,7 +519,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
       assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
     }
-    assert.equal(git(project, 'branch', '--show-current'), 'main');
+    assert.equal(git(project, 'branch', '--show-current'), currentBranch);
     assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
     await page.screenshot({ path: join(root, 'after-worktree-retry.png') });
     console.log(
