@@ -305,12 +305,13 @@ test('scheduled tasks is a first-class page below workbench without inventing sa
       scheduledTasks={{ tasks: [], workspaces: base.workspaces }}
     />,
   );
-  expect(html).toContain('aria-label="定时任务"');
+  expect(html.match(/<h1\b[^>]*>定时任务<\/h1>/g)).toHaveLength(1);
   expect(html).toContain('<span>工作台</span>');
   expect(html).toContain('<span>定时任务</span>');
   expect(html.indexOf('<span>工作台</span>')).toBeLessThan(html.indexOf('<span>定时任务</span>'));
   expect(html).toContain('暂无定时任务');
   expect(html).toContain('>新建</button>');
+  expect(html).toContain('aria-haspopup="dialog"');
   expect(html).not.toContain('每日检查 CI');
   expect(html).not.toContain('conversation-footer');
 });
