@@ -20,6 +20,8 @@
 
 [桌面 Beta 候选](../../.github/workflows/desktop-beta-candidate.yml)为手动触发的内部出包入口，只在 `main` 按该次触发固定的提交构建 Windows x64 Setup 和 macOS arm64 DMG。包、SHA-256 和来源记录一起留在 Actions，不自动创建 Release。该入口不取正式签名凭据，也不授予安装或发布资格；正式 macOS 候选继续使用 [Developer ID 与公证入口](../../apps/desktop/docs/native-release.md#macos-dmg)。最终安装验收、签名检查与分发核对同一份安装包摘要。Windows Server 的构建和测试结果不作为 Windows 10 的安装证据。
 
+Windows Beta 与本机共用安装包构建入口准备并校验固定的 Zstandard 源码归档。 [Windows 安装包构建](../../apps/desktop/docs/native-release.md)
+
 ## 当前发行与源身份
 
 桌面开发入口和新建 Terminal、Native 候选使用 Electron 自带的 Node。独立 Terminal 带完整 Electron，Native 的窗口、配套 Service、权限辅助进程和组合包的 CLI 复用外层 Electron。依赖准备、构建、测试以及仓库内的 `bun run release:*` 管理命令继续使用 Bun。已安装的 `kite maintenance` 和普通 CLI 由选中候选的 Electron Node 执行，安装运行无需另装 Bun 或 Node。 [Native 发行 owner](../../apps/desktop/docs/native-release.md) · [迁移取舍](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-runtime.md)

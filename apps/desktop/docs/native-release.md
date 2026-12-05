@@ -147,7 +147,9 @@ Windows 解包前会按大小写不敏感的路径核对归档清单，拒绝同
 bun run release:windows-setup
 ```
 
-命令从已安装的 MSVC x64 Build Tools 准备编译环境，从 `.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz` 读取 Zstandard 源归档，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。
+命令从已安装的 MSVC x64 Build Tools 准备编译环境，并在 `dist/windows-setup/` 下自动创建带时间戳的新目录，输出 `KiteDesktopSetup.exe`、SHA-256 文件和 Native 归档。
+
+本机和 CI 均由同一构建入口准备 Zstandard 1.5.7 源码归档。每次构建都会按固定 SHA-256 校验 `.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz`。缓存缺失或校验不符时，从 Zstandard 的 GitHub 发行页下载，校验通过后写入缓存。离线构建可以复用已校验的缓存，或用 `--zstd-archive <路径>` 指定同一归档。显式指定的归档缺失或校验不符时，构建直接报错。 [归档准备入口](../../../scripts/release/windows-setup/zstd-source.ts)
 
 源码构建使用 Windows PowerShell 5.1。构建入口向 Windows 查询系统目录以定位 `powershell.exe`，并为构建子进程设置实际的 `SystemRoot` 和 `windir`。运行离线安装包时，安装向导使用包内运行时。 [构建入口](../../../scripts/release/windows-setup/package.ts)
 

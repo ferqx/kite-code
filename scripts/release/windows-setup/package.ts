@@ -5,6 +5,7 @@ import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import { windowsSystemDirectory } from '../../../packages/agent/src/jobs/windows-powershell';
 import { initializeDesktopBuildEnvironment } from '../../development/windows-desktop-environment';
 import { packNativeBundle } from '../native-archive';
+import { prepareWindowsSetupZstd } from './zstd-source';
 
 function preparedElectron(root: string, inputs: string): string | undefined {
   const { devDependencies } = JSON.parse(
@@ -25,9 +26,6 @@ export async function buildWindowsSetup(
 
   const cache = join(root, '.cache/desktop-win-x64-setup');
   const inputs = join(cache, 'inputs');
-  const decoder = resolve(values['zstd-archive'] ?? join(cache, 'zstd-1.5.7.tar.gz'));
-  if (!statSync(decoder, { throwIfNoEntry: false })?.isFile())
-    throw Error('windows_setup_zstd_archive_unavailable');
   const systemDirectory = windowsSystemDirectory();
   const powerShell = join(systemDirectory, 'WindowsPowerShell/v1.0/powershell.exe');
   if (!statSync(powerShell, { throwIfNoEntry: false })?.isFile())
@@ -58,6 +56,7 @@ export async function buildWindowsSetup(
   try {
     const env = { ...buildEnv };
     initializeDesktopBuildEnvironment({ env });
+    const decoder = await prepareWindowsSetupZstd(cache, values['zstd-archive']);
     privateDirectory(output);
     const bundle = join(output, 'native');
     const native = Bun.spawn(

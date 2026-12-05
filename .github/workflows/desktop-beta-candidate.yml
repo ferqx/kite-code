@@ -55,16 +55,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install the locked Electron binary for this host
         run: node apps/desktop/node_modules/electron/install.js
-      - name: Fetch the pinned Windows installer input
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path '.cache/desktop-win-x64-setup' -Force | Out-Null
-          $archive = '.cache/desktop-win-x64-setup/zstd-1.5.7.tar.gz'
-          Invoke-WebRequest -Uri 'https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz' -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine 'eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3') {
-            throw 'Windows installer source input checksum mismatch'
-          }
       - name: Build the desktop Setup EXE
         if: runner.os == 'Windows'
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-beta-package.log "{0}"
