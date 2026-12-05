@@ -1051,8 +1051,62 @@ try {
   phase = 'verify-ten-tab-strip';
   const lastTab = rail.getByRole('tab', { name: 'Fixture Tab 10', exact: true });
   const closeLast = rail.getByRole('button', { name: '关闭标签页：Fixture Tab 10', exact: true });
+  const observeTenthViewport = async (step: 'before-scroll' | 'after-scroll' | 'timeout') => {
+    const currentId = manyTabs.get(`${origin}/tab-10`)!;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const snapshot = await Promise.race([
+        Promise.all([
+          lastTab.evaluate((tab) => {
+            const controls = tab.getAttribute('aria-controls');
+            const panel = controls && document.getElementById(controls);
+            const viewport = panel ? panel.querySelector('.native-browser-viewport') : null;
+            const box = (element: Element | null) => {
+              const rect = element?.getBoundingClientRect();
+              return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
+            };
+            return {
+              id: tab.id,
+              controls,
+              selected: tab.getAttribute('aria-selected'),
+              panelState: panel ? panel.getAttribute('data-state') : null,
+              panelBounds: box(panel || null),
+              viewportBounds: box(viewport),
+              busy: viewport?.getAttribute('aria-busy') ?? null,
+            };
+          }),
+          electron!.evaluate(({ WebContentsView }, id) => {
+            const { window: owner, rootView } = globalThis.browserTabsHostFixture;
+            const children = owner.contentView.children;
+            const view = children.find(
+              (child): child is InstanceType<typeof WebContentsView> =>
+                child instanceof WebContentsView && child.webContents.id === id,
+            );
+            return {
+              id,
+              present: !!view,
+              bounds: view?.getBounds() ?? null,
+              visible: view?.getVisible() ?? null,
+              loading: view?.webContents.isLoading() ?? null,
+              loadingMainFrame: view?.webContents.isLoadingMainFrame() ?? null,
+              aboveRoot: view ? children.indexOf(view) > children.indexOf(rootView) : null,
+            };
+          }, currentId),
+        ]),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 1000);
+        }),
+      ]);
+      writeSync(2, `browser_fixture_viewport:${JSON.stringify({ step, snapshot })}\n`);
+    } catch {
+      diagnostic('viewport-observation-failed');
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   assert.equal(await tabStrip.evaluate((strip) => getComputedStyle(strip).scrollbarWidth), 'none');
   await waitForTabFade(true, false);
+  await observeTenthViewport('before-scroll');
   await tabStrip.evaluate((strip) => {
     strip.scrollLeft = 0;
   });
@@ -1079,41 +1133,10 @@ try {
     .waitFor()
     .catch(async (error) => {
       diagnostic('viewport-wait-failed', error);
-      const currentId = manyTabs.get(`${origin}/tab-10`)!;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const snapshot = await Promise.race([
-          Promise.all([
-            page.evaluate(() => {
-              const viewport = document.querySelector('.native-browser-viewport');
-              const bounds = viewport?.getBoundingClientRect();
-              return {
-                present: !!viewport,
-                hasArea: !!bounds && bounds.width > 0 && bounds.height > 0,
-                busy: viewport?.getAttribute('aria-busy') ?? null,
-              };
-            }),
-            electron!.evaluate(({ webContents }, id) => {
-              const content = webContents.fromId(id);
-              return {
-                present: !!content,
-                loading: content?.isLoading() ?? null,
-                loadingMainFrame: content?.isLoadingMainFrame() ?? null,
-              };
-            }, currentId),
-          ]),
-          new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), 1000);
-          }),
-        ]);
-        writeSync(2, `browser_fixture_viewport:${JSON.stringify(snapshot)}\n`);
-      } catch {
-        diagnostic('viewport-observation-failed');
-      } finally {
-        clearTimeout(timer);
-      }
+      await observeTenthViewport('timeout');
       throw error;
     });
+  await observeTenthViewport('after-scroll');
   phase = 'screenshot-ten-tabs';
   await page.screenshot({ path: join(directory, 'sidebar-ten-tabs.png') });
   const layout = () =>
