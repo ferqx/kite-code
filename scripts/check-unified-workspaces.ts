@@ -585,12 +585,14 @@ export function checkUnifiedFormalConsumers(root: string): {
           )
             add('required-ci-agent-shard-missing', location, jobName);
           if (name === 'required.yml' && jobName === 'desktop-client') {
-            const stepIndex = (command: string, condition?: string) =>
+            const stepIndex = (command: string, condition?: string, id?: string) =>
               steps.findIndex(
                 (step) =>
                   step.run === command &&
                   step.if === condition &&
-                  step['working-directory'] === undefined,
+                  (id === undefined || step.id === id) &&
+                  step['working-directory'] === undefined &&
+                  (step['continue-on-error'] === undefined || step['continue-on-error'] === false),
               );
             const install = stepIndex('bun install --frozen-lockfile');
             const windowsCompiler = stepIndex(
@@ -598,24 +600,30 @@ export function checkUnifiedFormalConsumers(root: string): {
               "runner.os == 'Windows'",
             );
             const electron = stepIndex('node apps/desktop/node_modules/electron/install.js');
-            const build = stepIndex('bun run build');
-            const renderer = stepIndex('bun apps/desktop/test/file-ui-electron-runner.fixture.ts');
+            const build = stepIndex('bun run build', undefined, 'desktop-build');
+            const onDesktopBuild = (platform?: 'Windows' | 'macOS') =>
+              `\${{ !cancelled() && steps.desktop-build.outcome == 'success'${platform ? ` && runner.os == '${platform}'` : ''} }}`;
+            const renderer = stepIndex(
+              'bun apps/desktop/test/file-ui-electron-runner.fixture.ts',
+              onDesktopBuild(),
+              'desktop-file-window',
+            );
             const nativeTest =
               'bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/';
             const shared = [
               'native-browser.test.ts',
               'native-model-preference-electron.test.ts',
               'native-image-display-bundle.test.ts',
-            ].map((file) => stepIndex(`${nativeTest}${file}`));
+            ].map((file) => stepIndex(`${nativeTest}${file}`, onDesktopBuild()));
             const requiredEvidence = stepIndex(
               'exit 1',
-              "success() && (hashFiles('.cache/file-ui-electron-*/report.json') == '' || hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '')",
+              `\${{ !cancelled() && steps.desktop-file-window.outcome == 'success' && (hashFiles('.cache/file-ui-electron-*/report.json') == '' || hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '') }}`,
             );
             const windows = stepIndex(
               `${nativeTest}windows-office-editor.test.ts`,
-              "runner.os == 'Windows'",
+              onDesktopBuild('Windows'),
             );
-            const mac = stepIndex(`${nativeTest}native-electron.test.ts`, "runner.os == 'macOS'");
+            const mac = stepIndex(`${nativeTest}native-electron.test.ts`, onDesktopBuild('macOS'));
             if (
               job.if !== undefined ||
               job['runs-on'] !== `\${{ matrix.os }}` ||

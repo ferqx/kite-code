@@ -14,6 +14,12 @@
 
 本轮桌面验收覆盖安装、启动、配套 Service、更新、退出与用户数据保护。TUI 交互及 PTY 结果继续记录在工程验证中。正式分发仍需取得所发安装包的原机验证和适用的签名资格。
 
+## 桌面 PR 与 Beta 制品
+
+[Required 的桌面作业](../../.github/workflows/required.yml)在 Windows x64 与 macOS arm64 上分别构建。构建成功后，浏览器、模型偏好、图片、文件窗口及平台专属检查分别运行；某项失败不跳过其他检查，也不将失败记为通过。文件窗口用例成功时仍核对其报告与截图。现有 macOS Electron 用例包含配套 Service 和固定响应回合，Windows Office 用例不替代已安装应用的 Agent 回合。
+
+[桌面 Beta 候选](../../.github/workflows/desktop-beta-candidate.yml)为手动触发的内部出包入口，只在 `main` 按该次触发固定的提交构建 Windows x64 Setup 和 macOS arm64 DMG。包、SHA-256 和来源记录一起留在 Actions，不自动创建 Release。该入口不取正式签名凭据，也不授予安装或发布资格；正式 macOS 候选继续使用 [Developer ID 与公证入口](../../apps/desktop/docs/native-release.md#macos-dmg)。最终安装验收、签名检查与分发核对同一份安装包摘要。Windows Server 的构建和测试结果不作为 Windows 10 的安装证据。
+
 ## 当前发行与源身份
 
 桌面开发入口和新建 Terminal、Native 候选使用 Electron 自带的 Node。独立 Terminal 带完整 Electron，Native 的窗口、配套 Service、权限辅助进程和组合包的 CLI 复用外层 Electron。依赖准备、构建、测试以及仓库内的 `bun run release:*` 管理命令继续使用 Bun。已安装的 `kite maintenance` 和普通 CLI 由选中候选的 Electron Node 执行，安装运行无需另装 Bun 或 Node。 [Native 发行 owner](../../apps/desktop/docs/native-release.md) · [迁移取舍](../../.agents/notes/implemented/architecture/2026-11-29-electron-node-runtime.md)

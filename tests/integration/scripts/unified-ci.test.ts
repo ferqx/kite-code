@@ -616,6 +616,13 @@ test('desktop acceptance requires native Windows and macOS renderer and platform
   const source = JSON.stringify(workflow);
   const desktop = workflow.jobs['desktop-client'];
   expect(desktop.strategy['fail-fast']).toBe(false);
+  const configured = fixture();
+  put(configured, path, source);
+  expect(
+    checkUnifiedFormalConsumers(configured).violations.some(
+      (v) => v.code === 'required-ci-desktop-client-missing',
+    ),
+  ).toBe(false);
   for (const [before, after] of [
     ['"desktop-client":', '"other":'],
     ['windows-2025', 'ubuntu-24.04'],
@@ -628,6 +635,11 @@ test('desktop acceptance requires native Windows and macOS renderer and platform
     ['windows-office-editor.test.ts', 'unrelated.test.ts'],
     ['native-electron.test.ts', 'unrelated.test.ts'],
     ["runner.os == 'macOS'", "runner.os == 'Windows'"],
+    ['"id":"desktop-build"', '"id":"other-build"'],
+    ['"id":"desktop-file-window"', '"id":"other-window"'],
+    ["!cancelled() && steps.desktop-build.outcome == 'success'", 'success()'],
+    ["steps.desktop-file-window.outcome == 'success'", "steps.desktop-build.outcome == 'success'"],
+    ['"id":"desktop-build"', '"id":"desktop-build","continue-on-error":true'],
   ]) {
     const root = fixture();
     const changed = source.replace(before!, after!);

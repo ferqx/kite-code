@@ -192,29 +192,37 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Install the locked Electron binary for this host
         run: node apps/desktop/node_modules/electron/install.js
-      - run: bun run build
-      - name: Exercise the sandboxed browser and its native window ownership
+      - id: desktop-build
+        run: bun run build
+      # A failed suite must stay red without suppressing the other desktop evidence.
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        name: Exercise the sandboxed browser and its native window ownership
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-browser.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-browser.test.ts
-      - name: Restore model preferences across Electron restarts
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        name: Restore model preferences across Electron restarts
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-preferences.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-model-preference-electron.test.ts
-      - name: Render images with the original and relocated private codec
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        name: Render images with the original and relocated private codec
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-images.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-image-display-bundle.test.ts
-      - name: Exercise file edit and write states in a real Electron window
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' }}
+        name: Exercise file edit and write states in a real Electron window
+        id: desktop-file-window
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-window.log "{0}"
         run: bun apps/desktop/test/file-ui-electron-runner.fixture.ts
       - name: Fail if the Electron report or its final screenshot is missing
         if: >-
-          success() && (hashFiles('.cache/file-ui-electron-*/report.json') == '' ||
-          hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '')
+          ${{ !cancelled() && steps.desktop-file-window.outcome == 'success' &&
+          (hashFiles('.cache/file-ui-electron-*/report.json') == '' ||
+          hashFiles('.cache/file-ui-electron-*/narrow-edit.png') == '') }}
         run: exit 1
-      - if: runner.os == 'Windows'
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'Windows' }}
         name: Check native Office file history and permissions in Electron
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-host.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/windows-office-editor.test.ts
-      - if: runner.os == 'macOS'
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS' }}
         name: Check Electron preload, service refresh and shutdown
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-host.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/native-electron.test.ts
