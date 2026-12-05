@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
 import { agentBrowserRuntimeAssets } from '../../packages/agent/src/tools/browser/assets';
+import { prepareDesktopSqliteEngine } from './desktop-sqlite';
 
 export {
   startDesktopRenderer,
@@ -216,6 +217,7 @@ async function buildDevelopmentWorkspaceGeneration(
     });
     if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
     if (manifest.name === '@kite-ai/agent') {
+      await prepareDesktopSqliteEngine(destination, join(root, '.cache/desktop-sqlite'));
       const { buildStorageAssets } = await import(
         '../../packages/agent/src/storage/worker/build-assets'
       );
@@ -258,8 +260,18 @@ try {
 `
     : '';
   const loadService = `await import(${JSON.stringify(pathToFileURL(entrypoint).href)});`;
+  const checkSqlite = `
+const { initializeDefaultSqliteEngine, SqliteEngineError } = await import('@kite-ai/agent/sqlite-engine');
+try {
+  initializeDefaultSqliteEngine();
+} catch (error) {
+  const code = error instanceof SqliteEngineError ? error.code : 'sqlite_engine_initialization_failed';
+  console.error('Electron Node could not load the SQLite engine (' + code + '). Check the development SQLite assets, then restart desktop:dev.');
+  process.exit(1);
+}
+`;
   const command = electron
-    ? [electron, '--input-type=module', '--eval', loadService + checkShell]
+    ? [electron, '--input-type=module', '--eval', loadService + checkShell + checkSqlite]
     : [process.execPath, '--no-install', '--eval', checkShell + loadService];
   const child = Bun.spawn(command, {
     cwd: root,

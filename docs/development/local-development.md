@@ -68,7 +68,9 @@ Desktop 的主页面与全局确认框均由该 Vite 服务提供，启动时预
 
 Windows 数据目录若被其他程序增加授权（例如 Agent 沙箱读取组），Desktop 会在启动 Service／SQLite 前显示准确路径和处理选项，默认退出；符合有限安全条件时可主动备份并修复该对象，操作见[桌面手册](../handbook/clients/desktop/README.md)。取消后开发命令返回 `native_profile_permissions_cancelled`，不删除 Profile。验证权限错误须使用测试自有的数据根，不在真实用户目录制造故障；正式 Native 默认数据根 `~/.kite-code/unified-agent` 与开发入口保持独立。
 
-`desktop:dev` 在打开窗口前，用同一 Electron 的独立 Node 进程检查实际 Service 版本及所选的 workspace 导入。检查只加载模块。缺失导出或模块加载失败会阻止启动，并在终端保留具体加载诊断。OfficeCLI、rg 或其清单缺失或校验失败时，终端提示用 `bun install` 修复已有构建的工具，或用 `bun run build` 重建，完成后重新启动。Electron 的父控制连接只有在实际 Service 握手、连接及 Native caller 初始化成功后才报告就绪。初次失败返回非零并等待所属进程退出，再清理应用目录。
+单独构建 Agent workspace 会清空 `packages/agent/dist`，其中的 Electron Node SQLite 引擎由仓库根构建在最后一步生成。已有 workspace 构建时，`desktop:dev` 遇到 SQLite 引擎缺件会优先复用 `.cache/desktop-sqlite` 中的桌面开发缓存。首次没有可用缓存时，只编译仓库固定的 SQLite 源码，缺少源码缓存时下载并核对摘要。终端会提示正在编译，此时无需手动运行全量构建。
+
+`desktop:dev` 在打开窗口前，用同一 Electron 的独立 Node 进程检查实际 Service 版本、所选的 workspace 导入及其 SQLite 引擎。检查无需打开 Profile 数据库。缺失导出、模块或引擎加载失败会阻止启动，并在终端保留具体诊断。OfficeCLI、rg 或其清单缺失或校验失败时，终端提示用 `bun install` 修复已有构建的工具，或用 `bun run build` 重建。Electron 的父控制连接只有在实际 Service 握手、连接及 Native caller 初始化成功后才报告就绪。初次失败返回非零并等待所属进程退出，再清理应用目录。
 
 页面、组件和样式（包括共享 UI）使用 Vite／React Fast Refresh，保存后即时更新，通常保留组件的页面状态；不能进行 Fast Refresh 的模块由 Vite 重新加载。Service、Agent、AI、Client 和 Trajectory 的 `src` 源码保存后合并连续变更，构建到新的私有 Service 版本并再次检查运行时加载。是否重启由这些源码的内容摘要决定。检查失败保持旧服务，修正保存后可再次检查。在同一 Electron 窗口内关闭并核实旧配套服务实际退出，再按新 SHA／build 身份准入新服务并重载页面。运行中的开发任务会正常取消和收尾，不自动重发或接续；Service 重载会重置页面内存中的未保存状态，持久数据保留。
 

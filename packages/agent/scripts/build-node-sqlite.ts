@@ -26,9 +26,20 @@ const libraries = {
   win32: 'sqlite3.dll',
 } as const;
 
-function writeNodeSqliteEngineManifest(root: string) {
+export const nodeSqliteEngineDirectory = 'storage/node-engine';
+
+function nodeSqliteLibrary() {
   const library = libraries[process.platform as keyof typeof libraries];
   if (!library) throw Error('sqlite_engine_platform_unsupported');
+  return library;
+}
+
+export function nodeSqliteEngineFiles() {
+  return ['engine-selection.json', 'engine-manifest.json', nodeSqliteLibrary()] as const;
+}
+
+function writeNodeSqliteEngineManifest(root: string) {
+  const library = nodeSqliteLibrary();
   const bytes = readFileSync(join(root, library));
   const manifest: DynamicSqliteEngineManifest = {
     version: 1,
@@ -48,8 +59,7 @@ function writeNodeSqliteEngineManifest(root: string) {
 }
 
 export async function buildNodeSqliteEngine(outdir: string, signLibrary?: (path: string) => void) {
-  const library = libraries[process.platform as keyof typeof libraries];
-  if (!library) throw Error('sqlite_engine_platform_unsupported');
+  const library = nodeSqliteLibrary();
   const cache = resolve(import.meta.dir, '../../../.cache/sqlite-assets');
   mkdirSync(cache, { recursive: true });
   const archive = join(cache, archiveName);
@@ -118,7 +128,7 @@ export async function buildNodeSqliteEngine(outdir: string, signLibrary?: (path:
         ];
     const build = Bun.spawn(command, { cwd: scratch, env, stdout: 'inherit', stderr: 'inherit' });
     if ((await build.exited) !== 0) throw Error('sqlite_engine_compile_failed');
-    const root = resolve(outdir, 'storage/node-engine');
+    const root = resolve(outdir, nodeSqliteEngineDirectory);
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const staged = join(root, `.${library}-${process.pid}`);
     try {

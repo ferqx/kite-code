@@ -1,12 +1,25 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { encodeFrames, responseFrames } from '../../apps/service/test/fixtures/responses-wire';
+import {
+  nodeSqliteEngineDirectory,
+  nodeSqliteEngineFiles,
+} from '../../packages/agent/scripts/build-node-sqlite';
 import { buildDevelopmentService } from '../../scripts/development/desktop-reload';
+import { prepareDesktopSqliteEngine } from '../../scripts/development/desktop-sqlite';
 import { developmentElectronExecutable } from '../../scripts/development/node-runtime';
 import { simplePdf } from '../fixtures/pdf';
 import {
@@ -253,6 +266,56 @@ await assert.rejects(owned.terminate(), (error) => {
   },
   25000,
 );
+
+test('desktop development builds a missing SQLite engine and reuses it to fill an incomplete generation', async () => {
+  const root = temporaryDirectory('kite-desktop-sqlite-');
+  const output = join(root, 'agent');
+  const cache = join(root, 'cache');
+  const engine = join(output, nodeSqliteEngineDirectory);
+  const [selection, manifest, library] = nodeSqliteEngineFiles();
+  try {
+    await prepareDesktopSqliteEngine(output, cache);
+    const [cached] = readdirSync(cache);
+    expect(readdirSync(cache)).toEqual([expect.stringMatching(/^desktop-node-/)]);
+    const original = readFileSync(join(engine, selection), 'utf8');
+    const cachedSelection = `${original}\n`;
+    writeFileSync(join(cache, cached!, selection), cachedSelection);
+
+    await prepareDesktopSqliteEngine(output, cache);
+    expect(readFileSync(join(engine, selection), 'utf8')).toBe(original);
+    rmSync(join(engine, library));
+    await prepareDesktopSqliteEngine(output, cache);
+    expect(readFileSync(join(engine, selection), 'utf8')).toBe(cachedSelection);
+    const outputSourceId = await run(
+      developmentElectronExecutable(repository),
+      [
+        '--input-type=module',
+        '--eval',
+        `
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { initializeSqliteEngine } from '@kite-ai/agent/sqlite-engine';
+const root = process.argv[1];
+const { manifestSha256 } = JSON.parse(readFileSync(join(root, 'engine-selection.json'), 'utf8'));
+console.log(initializeSqliteEngine({ root, manifestSha256 }).sourceId);
+`,
+        engine,
+      ],
+      {
+        HOME: root,
+        PATH: process.env.PATH ?? '',
+        ...(process.platform === 'win32'
+          ? { USERPROFILE: root, SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
+          : {}),
+      },
+    );
+    expect(outputSourceId.trim()).toBe(
+      JSON.parse(readFileSync(join(engine, manifest), 'utf8')).sqlite.sourceId,
+    );
+  } finally {
+    removeTemporaryDirectory(root);
+  }
+}, 60000);
 
 test('a desktop development Service generation opens PDF text and renders pages in its own Worker', async () => {
   const root = temporaryDirectory('kite-electron-pdf-');

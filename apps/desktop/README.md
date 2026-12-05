@@ -773,7 +773,9 @@ Vite 使用 middleware 模式，HTTP 与 HMR WebSocket 共用宿主拥有的 loo
 
 开发 Service 对 `@kite-ai/agent/jobs/shell` 的导入固定为当前 checkout 已构建的 `packages/agent/dist/jobs/shell.js`，以独立文件 URL 保留资产定位器的原模块位置；其余工作区导入继续使用当前源码。不能把源码 `.ts` 的资产不可用误判为宿主缺少 Shell，也不能内联定位器后按 Service 缓存目录寻找 guardian。资产准备、平台限制和实际权限仍归[默认 Shell 装配](../service/README.md#默认-shell-装配)，子 Agent 按父 Agent 实际工具范围继承。[开发 Shell 回归](../../tests/isolated/unified-agent/development-desktop-shell.test.ts)通过普通开发构建与 paired Service，在隔离 HOME／Profile／Workspace 和受控模型下，核 macOS 主 Agent、默认通用及 code 子 Agent 的真实工具声明、Shell 执行和完整短输出；不注入工具或审批策略。[构建回归](../../tests/isolated/unified-agent/development-desktop-reload.test.ts)另核连续重建及中文／空格路径保留原资产 URL。本机执行证据不赋予 Windows／Linux Shell 或正式发行资格。
 
-[开发 Service 加载检查](../../scripts/development/desktop-reload.ts)通过同一已构建入口校验 OfficeCLI 和 rg。包文件或清单缺失时，新 Service 版本无法通过检查，开发终端提示用 `bun install` 修复已有构建的工具，或用 `bun run build` 重建。[缺失资产回归](../../tests/isolated/unified-agent/development-desktop-reload.test.ts)使用真实定位器复现只完成代码构建、未生成工具清单的情况。 [安装时补齐工具](../../docs/development/local-development.md)
+[开发 Service 构建](../../scripts/development/desktop-reload.ts)发现 SQLite 动态库或选择文件缺件时，由[开发准备](../../scripts/development/desktop-sqlite.ts)补进当前私有版本目录。首次复用固定源码构建器，成功后将整份引擎发布到按构建器内容、平台和架构区分的缓存。后续启动和重载可复制该缓存，Agent workspace 可以独立清理 `dist`。同一 Electron 的加载检查初始化该版本实际引擎，核对动态库摘要及 SQLite 身份，无需打开 Profile 数据库。检查失败时，新版本无法准入，热更新继续使用原服务。[Electron Node 回归](../../tests/e2e/electron-node-runtime.test.ts)覆盖缺失编译、完整时复用当前版本、缺件时从缓存补齐和真实引擎加载。
+
+同一已构建入口也校验 OfficeCLI 和 rg。[缺失资产回归](../../tests/isolated/unified-agent/development-desktop-reload.test.ts)使用真实定位器复现只完成代码构建、未生成工具清单的情况。 [准备与修复命令](../../docs/development/local-development.md)
 
 2026-11-19，macOS arm64／Bun 1.4.4／Electron 44.3.0，使用隔离开发 Profile 复现了工具清单缺失导致的 `bootstrap_channel_closed`。修后终端在启动 Electron 前提示重建。补齐资产后的隔离实窗依次呈现空页、启动页和唯一新对话输入区，未观察到渲染错误。SIGTERM 后所属 Electron 和 Service 进程均退出，临时应用目录已清理。同一隔离 Profile 再用 `bun run desktop:dev` 启动，5.95 秒完成握手并就绪，Ctrl+C 后返回 130。
 

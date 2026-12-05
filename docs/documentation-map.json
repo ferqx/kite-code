@@ -33,6 +33,7 @@
       "id": "electron-node-development",
       "sources": [
         "scripts/development/desktop-reload.ts",
+        "scripts/development/desktop-sqlite.ts",
         "scripts/development/development-service-artifact.ts",
         "scripts/development/node-daemon.ts",
         "scripts/development/node-runtime.ts",
