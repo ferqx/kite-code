@@ -6841,24 +6841,29 @@ for (const outcome of ['cancelled', 'failed'] as const)
       )!;
       expect(toggle.getAttribute('aria-checked')).toBe('false');
       await act(async () => toggle.click());
-      const branch = f.host.querySelector<HTMLSelectElement>('select[aria-label="起始分支"]')!;
-      await act(async () => {
-        branch.value = 'dev';
-        branch.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
-      });
+      const settingsBranch = (name: string) =>
+        f.host.querySelector<HTMLButtonElement>(
+          `.new-conversation-settings-popover button[aria-label="${name}"]`,
+        )!;
+      await act(async () =>
+        settingsBranch('起始分支').dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+      await f.click('dev');
       expect(f.host.querySelector('.new-conversation-worktree-summary')?.textContent).toBe(
         '工作树 · dev',
       );
       await act(async () => toggle.click());
-      expect(f.host.querySelector('select[aria-label="分支"] option:checked')?.textContent).toBe(
-        'main',
-      );
+      expect(settingsBranch('分支').textContent).toBe('main');
       await act(async () => toggle.click());
-      expect(
-        f.host.querySelector('select[aria-label="起始分支"] option:checked')?.textContent,
-      ).toBe('dev');
+      expect(settingsBranch('起始分支').textContent).toBe('dev');
       await act(async () =>
-        branch.dispatchEvent(
+        settingsBranch('起始分支').dispatchEvent(
           new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
         ),
       );

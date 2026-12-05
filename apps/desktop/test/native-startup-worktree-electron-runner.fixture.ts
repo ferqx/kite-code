@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { tryAcquireStartupWorktreeLease, worktreeDigest } from '@kite-ai/agent/permissions/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
-import { type Browser, chromium, type Page } from 'playwright';
+import { type Browser, chromium, type Locator, type Page } from 'playwright';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import { runDevelopmentDesktop } from '../../../scripts/development/unified-desktop';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
@@ -229,42 +229,85 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     if (!(await projectSelector.getByText(projectName, { exact: true }).count()))
       await chooseProject(projectName);
     await settings.click();
-    const branch = page.getByRole('combobox', { name: '分支', exact: true });
+    const settingsPopover = page.getByRole('dialog', { name: '更多设置', exact: true });
+    const branch = settingsPopover.getByRole('button', { name: '分支', exact: true });
+    const branchMenu = page.getByRole('menu', { name: '分支', exact: true });
+    const chooseBranch = async (trigger: Locator, menu: Locator, name: string) => {
+      await trigger.click();
+      await menu.getByRole('menuitemradio', { name, exact: true }).click();
+      await menu.waitFor({ state: 'hidden' });
+    };
     const background = (element: Element) => getComputedStyle(element).backgroundColor;
     const transparent = 'rgba(0, 0, 0, 0)';
+    const waitForTriggerBackground = (trigger: Locator, hovered: boolean) =>
+      waitFor(
+        async () => ((await trigger.evaluate(background)) !== transparent) === hovered || undefined,
+        hovered ? 'branch trigger has a hover background' : 'branch trigger is transparent',
+      );
     await page.mouse.move(0, 0);
     assert.equal(await branch.evaluate(background), transparent);
     await page.screenshot({ path: join(root, 'worktree-branch-default.png') });
     await branch.hover();
-    assert.notEqual(await branch.evaluate(background), transparent);
+    await waitForTriggerBackground(branch, true);
     await page.screenshot({ path: join(root, 'worktree-branch-hover.png') });
     const enabled = page.getByRole('switch', { name: '新建工作树' });
     assert.equal(await enabled.getAttribute('aria-checked'), 'false');
-    await branch.selectOption('topic');
+    await chooseBranch(branch, branchMenu, 'topic');
+    await branch.getByText('topic', { exact: true }).waitFor();
     await enabled.click();
-    const startBranch = page.getByRole('combobox', { name: '起始分支', exact: true });
-    const settingsRows = page.locator('.new-conversation-settings-row');
+    const startBranch = settingsPopover.getByRole('button', { name: '起始分支', exact: true });
+    const startBranchMenu = page.getByRole('menu', { name: '起始分支', exact: true });
+    const defaultStart = startBranchMenu.getByRole('menuitemradio', {
+      name: 'main（当前分支）',
+      exact: true,
+    });
+    const topicStart = startBranchMenu.getByRole('menuitemradio', { name: 'topic', exact: true });
+    const settingsRows = settingsPopover.locator('.new-conversation-settings-row');
     const toggleRow = settingsRows.filter({ has: enabled });
-    const branchRow = settingsRows.filter({ has: startBranch });
+    const branchRow = settingsRows.filter({
+      has: page.getByRole('button', { name: '起始分支', exact: true }),
+    });
     await enabled.hover();
     assert.equal(await toggleRow.evaluate(background), transparent);
-    assert.equal(await startBranch.evaluate(background), transparent);
+    await waitForTriggerBackground(startBranch, false);
     await startBranch.hover();
     assert.equal(await toggleRow.evaluate(background), transparent);
     assert.equal(await branchRow.evaluate(background), transparent);
-    assert.notEqual(await startBranch.evaluate(background), transparent);
+    await waitForTriggerBackground(startBranch, true);
     await page.screenshot({ path: join(root, 'worktree-start-branch-hover.png') });
     await page.mouse.move(0, 0);
-    assert.equal(await startBranch.evaluate(background), transparent);
-    assert.deepEqual(await startBranch.locator('option').allTextContents(), [
+    await waitForTriggerBackground(startBranch, false);
+    await startBranch.press('Enter');
+    await startBranchMenu.waitFor();
+    assert.deepEqual(await startBranchMenu.getByRole('menuitemradio').allTextContents(), [
       'main（当前分支）',
       'topic',
     ]);
-    assert.equal(await startBranch.inputValue(), '');
-    await startBranch.selectOption('topic');
-    assert.equal(await startBranch.inputValue(), 'topic');
-    await startBranch.selectOption('');
-    assert.equal(await startBranch.inputValue(), '');
+    assert.equal(await defaultStart.getAttribute('aria-checked'), 'true');
+    await page.screenshot({ path: join(root, 'worktree-start-branch-menu.png') });
+    await page.keyboard.press('Escape');
+    await startBranchMenu.waitFor({ state: 'hidden' });
+    assert.equal(await settingsPopover.isVisible(), true);
+    await waitFor(
+      async () =>
+        (await startBranch.evaluate((element) => element === document.activeElement)) || undefined,
+      'branch menu returns focus to its trigger',
+    );
+    await startBranch.press('Enter');
+    await defaultStart.press('ArrowDown');
+    await waitFor(
+      async () =>
+        (await topicStart.evaluate((element) => element === document.activeElement)) || undefined,
+      'ArrowDown focuses the topic branch',
+    );
+    await page.keyboard.press('Enter');
+    await startBranchMenu.waitFor({ state: 'hidden' });
+    await startBranch.getByText('topic', { exact: true }).waitFor();
+    await chooseBranch(startBranch, startBranchMenu, 'main（当前分支）');
+    await startBranch.press('Enter');
+    assert.equal(await defaultStart.getAttribute('aria-checked'), 'true');
+    await page.keyboard.press('Escape');
+    await startBranchMenu.waitFor({ state: 'hidden' });
     await page.keyboard.press('Escape');
     await draft.fill(prompt);
     await selectNativeFixtureModel(page, 'fixed');
@@ -286,7 +329,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await settings.click();
     assert.equal(await enabled.getAttribute('aria-checked'), 'false');
     await enabled.click();
-    await startBranch.selectOption('topic');
+    await chooseBranch(startBranch, startBranchMenu, 'topic');
     await page.keyboard.press('Escape');
     await send.click();
     const original = await waitFor(async () => {

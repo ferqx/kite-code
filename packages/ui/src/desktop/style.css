@@ -5986,15 +5986,12 @@ body {
   padding-inline: 7px;
 }
 .kite-client .new-conversation-worktree-summary svg,
-.new-conversation-settings-popover
-  :is(.new-conversation-settings-label, .new-conversation-branch-picker)
-  svg {
+.new-conversation-settings-popover .new-conversation-settings-label svg {
   flex: none;
   inline-size: var(--ui-icon-size, 14px);
   block-size: var(--ui-icon-size, 14px);
 }
-.kite-client .new-conversation-worktree-summary > span,
-.new-conversation-branch-picker select {
+.kite-client .new-conversation-worktree-summary > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6009,8 +6006,7 @@ body {
   padding: 6px;
 }
 .new-conversation-settings-row,
-.new-conversation-settings-label,
-.new-conversation-branch-picker {
+.new-conversation-settings-label {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -6051,66 +6047,47 @@ body {
   opacity: 0.48;
   cursor: default;
 }
-.new-conversation-branch-picker {
-  position: relative;
+.new-conversation-settings-popover .context-selector {
   max-width: 66%;
+}
+.new-conversation-settings-popover .context-trigger {
   color: var(--muted-foreground);
 }
-.new-conversation-settings-popover .new-conversation-branch-picker svg {
-  position: absolute;
-  inset-inline-end: 6px;
-  pointer-events: none;
-}
-.new-conversation-branch-picker select {
-  appearance: none;
-  max-width: 100%;
-  height: 28px;
-  padding-inline: 7px 24px;
-  border: 0;
-  border-radius: var(--button-radius);
+.new-conversation-settings-popover .context-trigger:not(:hover) {
   background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: end;
 }
-.new-conversation-branch-picker select:enabled:hover {
+.new-conversation-settings-popover .context-trigger:hover:enabled {
   background: var(--control-hover);
-}
-.new-conversation-branch-picker select:focus-visible {
-  outline: 2px solid var(--ring);
-}
-.new-conversation-branch-picker select option {
-  color: var(--foreground);
-  background: var(--card);
 }
 .new-conversation-settings-note {
   margin: 2px 8px 6px;
   color: var(--muted-foreground);
 }
-.kite-client .context-selector {
+.context-selector {
   position: relative;
   min-width: 0;
   max-width: 240px;
 }
-.kite-client .context-trigger:disabled:not([data-read-gated="true"]) {
+.context-trigger:disabled:not([data-read-gated="true"]) {
   opacity: 1;
 }
-.kite-client :is(.context-menu, .compact-select-menu) {
+.context-menu,
+.kite-client .compact-select-menu {
   --selection-menu-min-width: 160px;
   width: max-content;
   max-inline-size: min(240px, var(--selection-available-width), calc(100vi - 16px));
   max-block-size: min(280px, var(--selection-available-height));
 }
-.kite-client .context-menu-item {
+.context-menu-item {
   width: 100%;
   text-align: start;
 }
-.kite-client .context-menu-label {
+.context-menu-label {
   min-width: 0;
   flex: 1;
   line-height: inherit;
 }
-.kite-client .context-menu small {
+.context-menu small {
   display: block;
   overflow: hidden;
   color: var(--muted-foreground);
@@ -6120,7 +6097,7 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.kite-client .context-menu .context-menu-action {
+.context-menu .context-menu-action {
   color: var(--muted-foreground);
 }
 .kite-client .new-conversation-page .composer {

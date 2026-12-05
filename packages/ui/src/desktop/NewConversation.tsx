@@ -1,5 +1,4 @@
 import {
-  ArrowDown01Icon,
   Folder01Icon,
   GitBranchIcon,
   GitForkIcon,
@@ -51,12 +50,14 @@ export function NewConversationWelcome() {
   );
 }
 
+type ContextMenuOption = { value: string; label: string; detail?: string; disabled?: boolean };
+
 function ContextMenu(props: {
   name: string;
   label: string;
-  icon: ComponentProps<typeof HugeiconsIcon>['icon'];
+  icon?: ComponentProps<typeof HugeiconsIcon>['icon'];
   selected?: string;
-  options: readonly { value: string; label: string; detail?: string }[];
+  options: readonly ContextMenuOption[];
   disabled: boolean;
   onSelect: (value: string) => void;
   action?: { label: string; run: () => void };
@@ -71,7 +72,7 @@ function ContextMenu(props: {
             aria-label={props.name}
             title={props.label}
             disabled={props.disabled}
-            leading={<HugeiconsIcon icon={props.icon} />}
+            leading={props.icon && <HugeiconsIcon icon={props.icon} />}
           >
             {props.label}
           </PillSelectTrigger>
@@ -97,6 +98,7 @@ function ContextMenu(props: {
                         key={option.value}
                         className="context-menu-item"
                         value={option.value}
+                        disabled={option.disabled}
                         indicatorPosition="end"
                         onSelect={() => props.onSelect(option.value)}
                       >
@@ -150,6 +152,49 @@ export function ProjectSelector(props: {
   );
 }
 
+function BranchSelector({
+  branch,
+  busy,
+  onBranch,
+  onRefresh,
+  worktree,
+  inSettings = false,
+}: Pick<NewConversationProps, 'busy' | 'onBranch' | 'worktree'> & {
+  branch: NonNullable<NewConversationProps['branch']>;
+  onRefresh?: () => void;
+  inSettings?: boolean;
+}) {
+  const currentBranch = worktree?.currentBranch;
+  const headLabel = currentBranch ?? '当前提交';
+  const selected = worktree
+    ? worktree.branch === currentBranch
+      ? ''
+      : (worktree.branch ?? '')
+    : branch.current;
+  const options: ContextMenuOption[] = branch.branches
+    .filter((name) => name !== currentBranch)
+    .map((name) => ({ value: name, label: name }));
+  if (inSettings && selected && !branch.branches.includes(selected))
+    options.unshift({ value: selected, label: selected, disabled: true });
+  if (worktree)
+    options.unshift({
+      value: '',
+      label: currentBranch ? `${currentBranch}（当前分支）` : headLabel,
+    });
+  return (
+    <ContextMenu
+      name={worktree ? '起始分支' : '分支'}
+      label={worktree ? selected || headLabel : branch.label}
+      icon={inSettings ? undefined : GitBranchIcon}
+      selected={selected}
+      options={options}
+      disabled={busy || (inSettings && !branch.branches.length)}
+      onSelect={worktree ? (value) => worktree.onBranch(value || undefined) : onBranch}
+      action={onRefresh && { label: '刷新分支', run: onRefresh }}
+    />
+  );
+}
+
 function NewConversationSettings({
   branch,
   busy,
@@ -160,12 +205,6 @@ function NewConversationSettings({
 }: NewConversationProps) {
   const switchId = useId();
   if (!worktree || !workspace) return null;
-  const options = branch?.branches ?? [];
-  const canChoose = !busy && branch?.repository === true && !!options.length;
-  const currentBranch = worktree.enabled ? worktree.currentBranch : undefined;
-  const startBranch = worktree.branch === currentBranch ? undefined : worktree.branch;
-  const selected = (worktree.enabled ? startBranch : branch?.current) ?? '';
-  const label = worktree.enabled ? '起始分支' : '分支';
   return (
     <>
       <PopoverTrigger asChild>
@@ -205,47 +244,19 @@ function NewConversationSettings({
           </label>
         )}
         {branch?.repository && (
-          <label className="new-conversation-settings-row">
+          <div className="new-conversation-settings-row">
             <span className="new-conversation-settings-label">
               <HugeiconsIcon icon={GitBranchIcon} aria-hidden="true" />
-              <span>{label}</span>
+              <span>{worktree.enabled ? '起始分支' : '分支'}</span>
             </span>
-            <span className="new-conversation-branch-picker">
-              <select
-                aria-label={label}
-                disabled={!canChoose}
-                value={selected}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (worktree.enabled) worktree.onBranch(value || undefined);
-                  else if (value) onBranch(value);
-                }}
-              >
-                {(!selected || worktree.enabled) && (
-                  <option value="" disabled={!worktree.enabled}>
-                    {worktree.enabled
-                      ? currentBranch
-                        ? `${currentBranch}（当前分支）`
-                        : '当前提交'
-                      : branch.label}
-                  </option>
-                )}
-                {selected && !options.includes(selected) && (
-                  <option value={selected} disabled>
-                    {selected}
-                  </option>
-                )}
-                {options
-                  .filter((option) => option !== currentBranch)
-                  .map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-              </select>
-              <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
-            </span>
-          </label>
+            <BranchSelector
+              branch={branch}
+              busy={busy}
+              inSettings
+              onBranch={onBranch}
+              worktree={worktree.enabled ? worktree : undefined}
+            />
+          </div>
         )}
         {worktree.issue && <p className="new-conversation-settings-note">{worktree.issue}</p>}
       </PopoverContent>
@@ -279,17 +290,11 @@ export function NewConversationContext(props: NewConversationProps) {
               <span>{worktreeLabel}</span>
             </span>
           ) : props.workspace && props.branch?.repository === true ? (
-            <ContextMenu
-              name="分支"
-              label={props.branch?.label ?? (props.busy ? '分支' : '分支暂不可用')}
-              icon={GitBranchIcon}
-              selected={props.branch?.current}
-              options={
-                props.branch?.branches.map((branch) => ({ value: branch, label: branch })) ?? []
-              }
-              disabled={props.busy}
-              onSelect={props.onBranch}
-              action={{ label: '刷新分支', run: props.onRefreshBranch }}
+            <BranchSelector
+              branch={props.branch}
+              busy={props.busy}
+              onBranch={props.onBranch}
+              onRefresh={props.onRefreshBranch}
             />
           ) : null}
           <NewConversationSettings {...props} />
