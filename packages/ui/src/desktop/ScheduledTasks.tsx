@@ -36,7 +36,11 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
   const searchInput = useRef<HTMLInputElement>(null);
   const [dialogHost, setDialogHost] = useState<HTMLElement | null>(null);
   const attachSurface = useCallback((node: HTMLDivElement | null) => {
-    setDialogHost(node?.closest<HTMLElement>('[data-scheduled-dialog-host]') ?? node);
+    setDialogHost(
+      node?.closest<HTMLElement>('[data-window-dialog-host]') ??
+        node?.closest<HTMLElement>('.kite-client.shell') ??
+        node,
+    );
   }, []);
   const [editor, setEditor] = useState<Editor>();
   const editorFocusOwner = useRef<Editor>(undefined);
@@ -123,7 +127,12 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
   );
   return (
     <div className="scheduled-surface" ref={attachSurface}>
-      <ScrollArea className="scheduled-scroll" inert={!!selectedTask || undefined}>
+      <ScrollArea
+        className="scheduled-scroll"
+        nativeScrollbars
+        viewportClassName="utility-page-scrollbar"
+        inert={!!selectedTask || undefined}
+      >
         <Tabs
           value={filter}
           onValueChange={(value) => {
@@ -132,16 +141,17 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
           asChild
         >
           <section
-            className="scheduled-page"
+            className="scheduled-page utility-page-content utility-page-top"
             aria-labelledby={titleId}
             aria-busy={props.loading || undefined}
           >
-            <header className="scheduled-page-header">
+            <header className="utility-page-heading">
               <h1 id={titleId} ref={title} tabIndex={-1}>
                 定时任务
               </h1>
               <Button
                 className="primary"
+                size="default"
                 aria-haspopup="dialog"
                 onClick={(event) => openEditor(event.currentTarget)}
               >
@@ -150,8 +160,8 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
               </Button>
             </header>
             {!!props.tasks.length && (
-              <div className="scheduled-toolbar">
-                <TabsList aria-label="筛选定时任务" className="rounded-full">
+              <div className="utility-page-toolbar">
+                <TabsList aria-label="筛选定时任务" className="utility-page-filters">
                   {(
                     [
                       ['all', '全部'],
@@ -159,12 +169,7 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
                       ['paused', '已暂停'],
                     ] as const
                   ).map(([value, label]) => (
-                    <TabsTrigger
-                      key={value}
-                      value={value}
-                      className="gap-1.5 rounded-full"
-                      aria-label={`${label}定时任务`}
-                    >
+                    <TabsTrigger key={value} value={value} aria-label={`${label}定时任务`}>
                       {label}
                       <span className="scheduled-count" aria-hidden="true">
                         {
@@ -175,13 +180,12 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
                     </TabsTrigger>
                   ))}
                 </TabsList>
-                <label className="scheduled-search" htmlFor={searchId}>
+                <label className="utility-page-search" htmlFor={searchId}>
                   <HugeiconsIcon icon={Search01Icon} aria-hidden="true" />
                   <Input
                     ref={searchInput}
                     id={searchId}
                     type="search"
-                    className="pl-8"
                     aria-label="搜索定时任务"
                     placeholder="搜索定时任务或项目"
                     value={search}
@@ -218,8 +222,11 @@ export function ScheduledTasks(props: ScheduledTasksProps) {
       {editor && dialogHost && (
         <Dialog open onOpenChange={(open) => !open && closeEditor()}>
           <DialogPortal container={dialogHost}>
-            <div className="scheduled-dialog-layer">
-              <DialogOverlay className="scheduled-dialog-overlay" />
+            <div className="kite-client scheduled-dialog-layer" data-window-modal="">
+              <DialogOverlay
+                className="scheduled-dialog-overlay"
+                onMouseDown={(event) => event.preventDefault()}
+              />
               <DialogContent
                 portalled={false}
                 showOverlay={false}

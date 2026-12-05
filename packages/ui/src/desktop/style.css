@@ -2443,57 +2443,105 @@ body {
 .kite-client .scheduled-scroll[inert] {
   visibility: hidden;
 }
-.kite-client .scheduled-scroll [data-radix-scroll-area-viewport] > div {
-  width: 100%;
-  table-layout: fixed;
+.utility-page-scrollbar {
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
 }
-.kite-client .scheduled-page {
-  container: scheduled-page / inline-size;
-  width: min(1040px, calc(100% - clamp(32px, 8%, 80px)));
+.utility-page-top {
+  padding-block-start: 28px;
+}
+.utility-page-content {
+  container: utility-page / inline-size;
+  inline-size: min(1040px, calc(100% - clamp(32px, 8%, 80px)));
   margin-inline: auto;
-  padding-block: 28px 24px;
 }
-.kite-client .scheduled-page :where(h1, h2, p),
-.kite-client .scheduled-editor :where(h3, p) {
-  margin: 0;
-}
-.kite-client .scheduled-page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-block-end: 20px;
-}
-.kite-client .scheduled-page-header h1 {
-  font-size: 26px;
-  line-height: 36px;
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: -0.025em;
-}
-.kite-client .scheduled-page-header > .button {
-  flex: none;
-  height: 34px;
-}
-.kite-client .scheduled-toolbar {
+.utility-page-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-block-end: 20px;
+}
+.utility-page-heading h1 {
+  margin: 0;
+  font-size: 1.625rem;
+  line-height: 1.385;
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: -0.025em;
+}
+.utility-page-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 256px);
+  align-items: start;
+  min-block-size: 40px;
+  gap: 12px;
   margin-block-end: 12px;
 }
-.kite-client .scheduled-count {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
+.utility-page-filters {
+  display: flex;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  align-items: center;
+  align-content: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
-.kite-client .scheduled-search {
+.utility-page-toolbar > .utility-page-filters {
+  block-size: auto;
+  min-block-size: 40px;
+  padding-block: 4px;
+}
+.kite-client .utility-page-filters > button:is([aria-pressed], [role="tab"]) {
+  flex: none;
+  gap: 6px;
+  max-inline-size: 100%;
+  block-size: auto;
+  min-block-size: 2rem;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--muted-foreground);
+  background: transparent;
+  font-size: var(--ui-text-size);
+  line-height: 1.25rem;
+  font-weight: var(--font-weight-medium);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+  transition: none;
+
+  &:hover:where(:not(:disabled)) {
+    color: var(--foreground);
+    background: var(--control-hover);
+  }
+
+  &:is([aria-pressed="true"], [aria-selected="true"]) {
+    border-color: var(--border);
+    color: var(--foreground);
+    background: var(--control-selected);
+
+    @media (forced-colors: active) {
+      border-color: Highlight;
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+}
+.utility-page-search {
   position: relative;
-  display: block;
-  inline-size: min(100%, 232px);
+  grid-area: 1 / 2;
+  margin-block-start: 2px;
   color: var(--muted-foreground);
 }
-.kite-client .scheduled-search svg {
+.utility-page-search svg {
   position: absolute;
   inset-inline-start: 10px;
   top: 50%;
@@ -2502,13 +2550,30 @@ body {
   height: 14px;
   pointer-events: none;
 }
+.utility-page-search input {
+  block-size: auto;
+  min-block-size: 2.25rem;
+  padding-inline-start: 32px;
+}
+.kite-client .scheduled-page {
+  padding-block-end: 24px;
+}
+.kite-client .scheduled-page :where(h2, p),
+.kite-client .scheduled-editor :where(h3, p) {
+  margin: 0;
+}
+.kite-client .scheduled-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
 .kite-client .scheduled-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 14px 16px;
 }
-@container scheduled-page (min-width: 680px) {
+@container utility-page (min-width: 680px) {
   .kite-client .scheduled-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2764,14 +2829,16 @@ body {
   margin: 12px 0 0;
   color: var(--muted-foreground);
 }
-.kite-client .scheduled-dialog-layer {
-  position: absolute;
+.kite-client.scheduled-dialog-layer {
+  position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: var(--window-dialog-z-index, 40);
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 16px;
+  background: transparent;
+  -webkit-app-region: no-drag;
 }
 .kite-client .scheduled-dialog-overlay {
   position: absolute;
@@ -2792,9 +2859,17 @@ body {
   background: var(--page-background, var(--background));
 }
 .kite-client .scheduled-dialog > h2 {
+  grid-area: 1 / 1;
   margin: 0;
-  padding: 16px 56px 14px 18px;
+  padding-block: 15px;
+  padding-inline: 18px 56px;
   font-size: 16px;
+}
+.kite-client .scheduled-dialog > [data-slot="button"] {
+  position: static;
+  grid-area: 1 / 1;
+  place-self: center end;
+  margin-inline-end: 16px;
 }
 .kite-client .scheduled-history-row + .scheduled-history-row {
   margin-block-start: 12px;
@@ -3043,36 +3118,24 @@ body {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-@container scheduled-page (max-width: 480px) {
-  .kite-client .scheduled-search {
-    inline-size: 100%;
+@container utility-page (max-width: 480px) {
+  .utility-page-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .utility-page-toolbar > .utility-page-filters {
+    block-size: 40px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .utility-page-search {
+    grid-area: auto;
+    margin-block-start: 0;
   }
 }
-@container scheduled-page (max-width: 240px) {
-  .kite-client .scheduled-page-header {
-    flex-wrap: wrap;
-  }
-  .kite-client .scheduled-toolbar [data-slot="tabs-list"] {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    max-inline-size: 100%;
-    height: auto;
-  }
-  .kite-client .scheduled-toolbar [data-slot="tabs-trigger"] {
-    gap: 4px;
-    padding-inline: 8px;
-  }
+@container utility-page (max-width: 240px) {
   .kite-client .scheduled-card {
     padding-inline: 12px;
-  }
-}
-@media (max-width: 700px) {
-  .kite-client .scheduled-page {
-    padding-block: 16px 24px;
-  }
-  .kite-client .scheduled-page h1 {
-    font-size: 22px;
-    line-height: 30px;
   }
 }
 
@@ -5979,6 +6042,11 @@ body {
   min-width: 0;
   flex: 1;
   line-height: inherit;
+}
+.kite-client .context-menu-single-line .context-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kite-client .context-menu small {
   display: block;

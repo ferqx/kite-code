@@ -10,6 +10,7 @@ import {
 } from '@kite-ai/ui/desktop';
 import { createRoot } from 'react-dom/client';
 import { NativeDesktop } from '../src/native';
+import type { NativeWindowMenuAction, NativeWindowMenuBridge } from '../src/native-menu-bridge';
 import type {
   NativeSessionSearchAction,
   NativeSessionSearchPresentation,
@@ -80,10 +81,130 @@ declare global {
     sessionShellFixture: typeof control;
     remountSessionShellFixture: () => void;
     dismissFixtureSearch?: () => void;
+    fixtureWindowMenu?: { opened: number; dispatch(action: NativeWindowMenuAction): void };
   }
+}
+if (platform === 'windows') {
+  let onAction: ((action: NativeWindowMenuAction) => void) | undefined;
+  const menu = {
+    opened: 0,
+    dispatch(action: NativeWindowMenuAction) {
+      onAction?.(action);
+    },
+  };
+  Object.assign(control.bridge, {
+    async showWindowMenu() {
+      menu.opened++;
+    },
+    watchWindowMenuAction(listener) {
+      onAction = listener;
+      return () => {
+        onAction = undefined;
+      };
+    },
+  } satisfies NativeWindowMenuBridge);
+  window.fixtureWindowMenu = menu;
 }
 Object.defineProperty(window, 'kiteNative', { value: control.bridge });
 window.sessionShellFixture = control;
+if (new URL(location.href).searchParams.has('utility-layout')) {
+  const request = control.bridge.request.bind(control.bridge);
+  control.bridge.request = async (input) => {
+    if (input.method === 'outputs.library') {
+      await request(input);
+      return {
+        kind: 'outputs.library',
+        page: {
+          storeId: input.storeId,
+          items: Array.from({ length: 32 }, (_, index) => ({
+            storeId: input.storeId,
+            sessionId: 'a',
+            rootSessionId: 'a',
+            sessionTitle: 'Session A',
+            fileId: index.toString(16).padStart(64, '0'),
+            locator: { kind: 'delivery', key: `delivery/00000000000000000001/job/file-${index}` },
+            ownerRunId: 'run-a',
+            name: `报告-${index + 1}.md`,
+            mediaType: 'text/markdown',
+            size: '10',
+            publishedAt: '2026-12-01T00:00:00Z',
+          })),
+        },
+      };
+    }
+    if (input.method === 'settings.plugins.list') {
+      return {
+        kind: 'settings.plugins.list',
+        plugins: [
+          {
+            pluginId: 'summary-notes',
+            marketplaceEntryId: 'registry:io.example/summary-notes',
+            enabled: true,
+            source: 'https://example.test/summary-notes',
+            revision: 'fixture',
+            manifest: { name: 'summary-notes', version: '1.0.0' },
+            skills: [],
+            mcp: [],
+            diagnostics: [],
+          },
+        ],
+      };
+    }
+    if (input.method === 'settings.plugins.marketplace.list') {
+      const entries =
+        input.sourceId === 'clawhub'
+          ? []
+          : [
+              {
+                id: 'registry:io.example/summary-notes',
+                sourceId: 'registry',
+                name: 'summary-notes-for-weekly-reports',
+                description:
+                  'Collect and organize weekly notes into a single running log with references to previous reports, decisions, follow-up items, and key dates.',
+              },
+              {
+                id: 'registry:io.example/file-catalogue',
+                sourceId: 'registry',
+                name: 'file-catalogue',
+                description: 'Browse saved reports and templates.',
+                componentTypes: ['mcp'] as const,
+              },
+            ];
+      return {
+        kind: 'settings.plugins.marketplace',
+        sources: [
+          { id: 'registry', name: 'MCP Registry', builtin: true, enabled: true },
+          { id: 'clawhub', name: 'ClawHub', builtin: true, enabled: true },
+        ],
+        entries,
+        failures: [],
+        total: entries.length,
+      };
+    }
+    if (input.method === 'scheduled.list') {
+      return {
+        kind: 'scheduled.tasks',
+        tasks: [
+          {
+            id: 'weekly-report',
+            name: '每周报告',
+            prompt: '整理每周进展',
+            workspaceId: 'w',
+            modelId: 'a',
+            storeId: 'store',
+            enabled: false,
+            nextRunAt: null,
+            createdAt: 1,
+            updatedAt: 1,
+            schedule: { frequency: 'weekdays', time: '09:00', timeZone: 'UTC' },
+          },
+        ],
+        runs: [],
+      };
+    }
+    return request(input);
+  };
+}
 if (new URL(location.href).searchParams.has('rename-workspaces')) {
   const request = control.bridge.request.bind(control.bridge);
   const key = (storeId: string, id: string) =>

@@ -1702,7 +1702,6 @@ function SessionPageContent({
     <header
       ref={headerInWindow ? undefined : headerElement}
       className="session-header"
-      inert={headerInWindow && canOverlayDetails && detailsOverlay}
       onMouseDown={handleHeaderMouseDown}
     >
       <div className="session-header-heading">
@@ -1710,11 +1709,7 @@ function SessionPageContent({
           <div className="session-sidebar-toggle" data-open={!sidebarOpen ? 'true' : undefined} />
         )}
         <div className="breadcrumb">
-          {props.outputLibraryPage ? (
-            <strong>资料空间</strong>
-          ) : props.pluginsPage ? (
-            <strong>插件</strong>
-          ) : props.scheduledTasks ? null : props.workbench ? (
+          {props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
           ) : props.newConversation ? (
             <strong>新对话</strong>
@@ -1889,7 +1884,6 @@ function SessionPageContent({
         >
           <div
             className="client-content-frame"
-            data-scheduled-dialog-host={props.scheduledTasks ? '' : undefined}
             data-library-preview={canOverlayDetails ? 'true' : undefined}
           >
             <ResizablePanelGroup
@@ -1948,20 +1942,25 @@ function SessionPageContent({
                   data-header-overlay={headerOverlay || undefined}
                   data-environment-mode={hasSummary ? environmentMode : undefined}
                 >
-                  {headerInWindow
-                    ? sessionHeaderHost &&
-                      !props.covered &&
-                      createPortal(sessionHeader, sessionHeaderHost)
-                    : sessionHeader}
+                  {!standalonePage &&
+                    (headerInWindow
+                      ? sessionHeaderHost &&
+                        !props.covered &&
+                        createPortal(sessionHeader, sessionHeaderHost)
+                      : sessionHeader)}
                   <main
                     className={
                       props.newConversation
                         ? 'new-conversation-page'
                         : props.scheduledTasks
                           ? 'scheduled-tasks-page'
-                          : props.workbench
-                            ? 'workbench-page'
-                            : undefined
+                          : props.outputLibraryPage
+                            ? 'output-library-page'
+                            : props.pluginsPage
+                              ? 'plugins-page'
+                              : props.workbench
+                                ? 'workbench-page'
+                                : undefined
                     }
                   >
                     {props.notices}

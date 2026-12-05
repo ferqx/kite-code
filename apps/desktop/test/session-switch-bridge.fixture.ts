@@ -314,6 +314,8 @@ export function sessionSwitchBridge(
         }
         case 'scheduled.list':
           return { kind: 'scheduled.tasks', tasks: [], runs: [] };
+        case 'outputs.library':
+          return { kind: 'outputs.library', page: { storeId: request.storeId, items: [] } };
         case 'session.markRead':
           if (receiptFailure) throw Error('turn_read_storage_unavailable');
           return wait('receipt', () => {

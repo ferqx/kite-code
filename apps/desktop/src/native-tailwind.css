@@ -593,6 +593,7 @@ html[data-native-window] {
 }
 
 .native-window-frame {
+  --window-dialog-z-index: 110;
   --native-navigation-button-width: 32px;
   --native-navigation-icon-size: 18px;
   --native-navigation-gap: 6px;
@@ -602,6 +603,11 @@ html[data-native-window] {
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
+}
+
+.native-window-frame:has(> [data-window-modal]) {
+  position: relative;
+  z-index: 20;
 }
 
 html[data-native-window]:is([data-platform="macos"], [data-platform="windows"])
@@ -816,6 +822,21 @@ html[data-native-window][data-platform="macos"]
 
 html[data-native-window][data-platform="macos"]
   .kite-client
+  :is(.output-library-page, .plugins-page) {
+  position: relative;
+  padding-block-start: var(--native-macos-header-height);
+
+  &::before {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--native-macos-header-height);
+    -webkit-app-region: drag;
+    content: "";
+  }
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
   :is(.sidebar-header, .session-header, .right-sidebar-heading, .session-dock-heading) {
   -webkit-app-region: drag;
   user-select: none;
@@ -872,15 +893,23 @@ html[data-native-window][data-platform="windows"] .native-window-titlebar {
   content: "";
 }
 
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    > .native-window-content :is(.scheduled-tasks-page, .output-library-page, .plugins-page)
+  ) {
+  --native-titlebar-bottom-border-width: 0px;
+}
+
 .native-window-titlebar:has(> .native-window-session)::before {
   position: absolute;
   inset: auto 0 0 var(--native-titlebar-border-left, 0px);
-  border-bottom: 1px solid var(--native-content-dark-border, var(--border));
+  border-bottom: var(--native-titlebar-bottom-border-width, 1px) solid
+    var(--native-content-dark-border, var(--border));
   pointer-events: none;
   content: "";
 }
 
-/* Continue the body divider through the titlebar while its resize handle is highlighted. */
+/* Match the sidebar divider's position and highlight through the titlebar. */
 html[data-native-window][data-platform="windows"]
 .native-window-frame:has(
   #navigation-resize:is(
@@ -901,27 +930,44 @@ html[data-native-window][data-platform="windows"]
         [data-separator="active"],
         :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
       )
+  ) {
+  --native-titlebar-resize-line-content: "";
+  --native-titlebar-resize-line-color: var(--resize-handle-highlight);
+}
+
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    #navigation-resize[data-open="true"]:not([aria-disabled="true"], [aria-valuenow="0"])
   )
-  > .native-window-titlebar:has(> .native-window-session)::after {
-  position: absolute;
-  z-index: 1;
-  inset-block: 0;
-  left: calc(
-    var(--native-titlebar-navigation-edge) -
-    (
-      var(--native-titlebar-resize-line-width, var(--resize-handle-width)) -
-      var(--resize-handle-width)
-    ) *
-    var(--native-titlebar-page-zoom, 1)
-  );
-  width: calc(
-    var(--native-titlebar-resize-line-width, var(--resize-handle-width)) *
-    var(--native-titlebar-page-zoom, 1)
-  );
-  background: var(--resize-handle-highlight);
-  forced-color-adjust: none;
-  pointer-events: none;
-  content: "";
+  > .native-window-titlebar:has(> .native-window-session) {
+  &::after {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    left: calc(
+      var(--native-titlebar-navigation-edge) -
+      (
+        var(--native-titlebar-resize-line-width, var(--resize-handle-width)) -
+        var(--resize-handle-width)
+      ) *
+      var(--native-titlebar-page-zoom, 1)
+    );
+    width: calc(
+      var(--native-titlebar-resize-line-width, var(--resize-handle-width)) *
+      var(--native-titlebar-page-zoom, 1)
+    );
+    background: var(
+      --native-titlebar-resize-line-color,
+      var(--native-titlebar-idle-line-color, var(--native-content-dark-border, var(--border)))
+    );
+    forced-color-adjust: none;
+    pointer-events: none;
+    content: var(--native-titlebar-resize-line-content, none);
+  }
+
+  &:has(> .native-window-session:empty)::after {
+    content: "";
+  }
 }
 
 @supports (left: anchor(--native-workspace-navigation right, 0px)) {
@@ -982,7 +1028,8 @@ html[data-native-window][data-platform="windows"]
       zoom: calc(1 / var(--native-titlebar-page-zoom, 1));
       inset: auto 0 anchor(--native-workspace-titlebar bottom)
         anchor(--native-workspace-content left);
-      border-bottom: 1px solid var(--native-content-dark-border, var(--border));
+      border-bottom: var(--native-titlebar-bottom-border-width, 1px) solid
+        var(--native-content-dark-border, var(--border));
       pointer-events: none;
       content: "";
     }
@@ -1133,6 +1180,9 @@ html[data-native-window] .kite-client #navigation-resize {
 }
 
 @media (forced-colors: active) {
+  html[data-native-window][data-platform="windows"] .native-window-titlebar {
+    --native-titlebar-idle-line-color: GrayText;
+  }
   html[data-native-window] .kite-client #navigation-resize {
     --resize-handle-idle-color: GrayText;
   }

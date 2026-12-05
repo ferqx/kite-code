@@ -38,6 +38,7 @@ function ContextMenu(props: {
   icon: ComponentProps<typeof HugeiconsIcon>['icon'];
   selected?: string;
   options: readonly { value: string; label: string; detail?: string }[];
+  singleLine?: boolean;
   disabled: boolean;
   onSelect: (value: string) => void;
   action?: { label: string; run: () => void };
@@ -60,7 +61,7 @@ function ContextMenu(props: {
         {open && (
           <DropdownMenuContent
             forceMount
-            className="context-menu"
+            className={props.singleLine ? 'context-menu context-menu-single-line' : 'context-menu'}
             side="top"
             align="start"
             sideOffset={6}
@@ -81,7 +82,10 @@ function ContextMenu(props: {
                         indicatorPosition="end"
                         onSelect={() => props.onSelect(option.value)}
                       >
-                        <span className="context-menu-label">
+                        <span
+                          className="context-menu-label"
+                          title={props.singleLine ? option.label : undefined}
+                        >
                           {option.label}
                           {option.detail && <small>{option.detail}</small>}
                         </span>
@@ -124,6 +128,7 @@ export function ProjectSelector(props: {
       icon={Folder01Icon}
       selected={props.value}
       options={props.projects.map((project) => ({ value: project.id, label: project.label }))}
+      singleLine
       disabled={!!props.disabled}
       onSelect={props.onChange}
       action={props.onAddProject ? { label: '添加项目…', run: props.onAddProject } : undefined}

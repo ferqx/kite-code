@@ -281,7 +281,7 @@ export async function verifyPageNavigation(
     const errors: string[] = [];
     page.on('pageerror', (cause) => errors.push(cause.message));
     try {
-      await page.goto(`${url}?page-navigation=${platform}`);
+      await page.goto(`${url}?page-navigation=${platform}&utility-layout`);
       const bar = page.locator('.native-window-titlebar');
       const back = bar.getByRole('button', { name: '后退', exact: true });
       const forward = bar.getByRole('button', { name: '前进', exact: true });
@@ -334,6 +334,62 @@ export async function verifyPageNavigation(
       const draft = page.locator('.composer .prompt-editor');
       const title = page.locator('.breadcrumb strong');
       const taskTitle = page.getByRole('heading', { name: '定时任务', exact: true });
+      const utilityControlSizes = (section: Locator) =>
+        section.evaluate((node) => {
+          const measure = (selector: string) => {
+            const control = node.querySelector(selector);
+            if (!control) return undefined;
+            const computed = getComputedStyle(control);
+            return [computed.fontSize, control.getBoundingClientRect().height];
+          };
+          return {
+            title: measure('h1'),
+            search: measure('.utility-page-search input'),
+            filter: measure('.utility-page-toolbar :is([role="tab"], button)'),
+            action: measure('.utility-page-heading button'),
+          };
+        });
+      const utilityFilterAppearance = (section: Locator) =>
+        section
+          .locator('.utility-page-filters')
+          .first()
+          .evaluate((group) => {
+            const active = ':is([aria-selected="true"], [aria-pressed="true"])';
+            const selected = getComputedStyle(group.querySelector(`button${active}`)!);
+            const inactive = getComputedStyle(group.querySelector(`button:not(${active})`)!);
+            return {
+              gap: getComputedStyle(group).columnGap,
+              radius: selected.borderTopLeftRadius,
+              inactiveRadius: inactive.borderTopLeftRadius,
+              selectedBackground: selected.backgroundColor,
+              inactiveBackground: inactive.backgroundColor,
+              selectedBorder: selected.borderTopColor,
+            };
+          });
+      const titlebarBottomBorderWidth = () =>
+        bar.evaluate((toolbar) => {
+          const content = toolbar.parentElement!.querySelector('.native-window-content')!;
+          const fallback = getComputedStyle(toolbar, '::before');
+          const anchored = getComputedStyle(content, '::after');
+          return fallback.content === 'none'
+            ? anchored.borderBottomWidth
+            : fallback.borderBottomWidth;
+        });
+      const titlebarSidebarSeam = () =>
+        bar.evaluate((toolbar) => {
+          const handle = document.querySelector('#navigation-resize')!;
+          const upper = getComputedStyle(toolbar, '::after');
+          const lower = getComputedStyle(handle, '::before');
+          const toolbarBounds = toolbar.getBoundingClientRect();
+          const handleBounds = handle.getBoundingClientRect();
+          return (
+            upper.content !== 'none' &&
+            upper.backgroundColor === lower.backgroundColor &&
+            upper.width === lower.width &&
+            Math.abs(toolbarBounds.x + Number.parseFloat(upper.left) - handleBounds.x) < 0.5 &&
+            Math.abs(toolbarBounds.bottom - handleBounds.top) < 0.5
+          );
+        });
       const content = (id: string) => page.getByText(`Question ${id}`, { exact: true });
       await expect(content('a')).toBeVisible();
       await expect(draft).toBeEditable();
@@ -669,10 +725,104 @@ export async function verifyPageNavigation(
       await page.getByRole('button', { name: '定时任务', exact: true }).click();
       await expect(taskTitle).toBeVisible();
       await expect(title).toHaveCount(0);
+      await expect(page.getByRole('searchbox', { name: '搜索定时任务' })).toBeVisible();
+      const scheduledSizes = await utilityControlSizes(page.locator('.scheduled-page'));
+      const taskFilters = page.getByRole('tablist', { name: '筛选定时任务' });
+      const allTasks = taskFilters.getByRole('tab', { name: '全部定时任务' });
+      const pausedTasks = taskFilters.getByRole('tab', { name: '已暂停定时任务' });
+      await allTasks.focus();
+      await page.keyboard.press('End');
+      await expect(pausedTasks).toHaveAttribute('aria-selected', 'true');
+      await expect(pausedTasks).toHaveCSS('outline-style', 'solid');
+      await page.keyboard.press('Home');
+      await expect(allTasks).toHaveAttribute('aria-selected', 'true');
+      const scheduledFilterAppearance = await utilityFilterAppearance(
+        page.locator('.scheduled-page'),
+      );
+      assert.equal(scheduledFilterAppearance.gap, '6px');
+      assert.equal(scheduledFilterAppearance.radius, '999px');
+      assert.equal(scheduledFilterAppearance.inactiveRadius, scheduledFilterAppearance.radius);
+      assert.notEqual(
+        scheduledFilterAppearance.selectedBackground,
+        scheduledFilterAppearance.inactiveBackground,
+      );
+      if (platform === 'windows') {
+        assert.equal(await titlebarBottomBorderWidth(), '0px');
+        await page.screenshot({ path: path.join(artifact, 'scheduled-titlebar-windows.png') });
+      }
+
+      const create = page.getByRole('button', { name: '新建', exact: true });
+      const dialog = page.getByRole('dialog', { name: '新建定时任务' });
+      const editorName = dialog.getByRole('textbox', { name: '名称', exact: true });
+      const backBounds = (await back.boundingBox())!;
+      const sidebarBounds = (await page
+        .getByRole('button', { name: '新对话', exact: true })
+        .boundingBox())!;
+      await create.click();
+      await expect(editorName).toBeFocused();
+      const [dialogTitle, dialogClose] = await Promise.all([
+        dialog.getByRole('heading', { name: '新建定时任务' }).boundingBox(),
+        dialog.getByRole('button', { name: '关闭', exact: true }).boundingBox(),
+      ]);
+      assert.ok(dialogTitle && dialogClose);
+      assert.ok(
+        Math.abs(dialogTitle.y + dialogTitle.height / 2 - dialogClose.y - dialogClose.height / 2) <
+          0.5,
+      );
+      await editorName.fill('窗口遮罩检查');
+      const overlay = page.locator('.scheduled-dialog-overlay');
+      const { width, height } = page.viewportSize()!;
+      assert.deepEqual(await overlay.boundingBox(), { x: 0, y: 0, width, height });
+      for (const { x, y, width, height } of [backBounds, sidebarBounds]) {
+        const point = { x: x + width / 2, y: y + height / 2 };
+        assert.equal(
+          await overlay.evaluate(
+            (node, point) => document.elementFromPoint(point.x, point.y) === node,
+            point,
+          ),
+          true,
+        );
+        await page.mouse.click(point.x, point.y);
+        await expect(dialog).toBeVisible();
+        await expect(editorName).toBeFocused();
+      }
+      if (platform === 'windows') {
+        await page.keyboard.press('F10');
+        await page.keyboard.press('Alt+f');
+        assert.equal(await page.evaluate(() => window.fixtureWindowMenu?.opened), 0);
+        await page.evaluate(() => window.fixtureWindowMenu?.dispatch('new-conversation'));
+        await expect(editorName).toBeFocused();
+      }
+      await page.keyboard.press('Tab');
+      assert.equal(await dialog.evaluate((node) => node.contains(document.activeElement)), true);
+      await expect(editorName).toHaveValue('窗口遮罩检查');
+      const outsideToastCanReceiveClicks = await page.evaluate(() => {
+        const toast = document.createElement('div');
+        toast.className = 'native-toast';
+        const card = document.createElement('div');
+        card.className = 'native-toast-card';
+        card.textContent = '后台操作失败';
+        toast.append(card);
+        document.body.append(toast);
+        const { x, y, width, height } = card.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        toast.remove();
+        return toast.contains(hit);
+      });
+      assert.equal(outsideToastCanReceiveClicks, false);
+      await page.screenshot({ path: path.join(artifact, `scheduled-modal-${platform}.png`) });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(create).toBeFocused();
+      if (platform === 'windows') {
+        await page.keyboard.press('Alt+f');
+        await expect.poll(() => page.evaluate(() => window.fixtureWindowMenu?.opened)).toBe(1);
+      }
 
       await page.evaluate(() => window.sessionShellFixture.hold());
       await back.click();
       await expect(title).toHaveText('Session B');
+      if (platform === 'windows') assert.equal(await titlebarBottomBorderWidth(), '1px');
       await page.waitForFunction(() => window.sessionShellFixture.pending('selection') === 1);
       await expect(content('b')).toBeVisible();
       await expect(content('a')).toHaveCount(0);
@@ -801,6 +951,189 @@ export async function verifyPageNavigation(
         const reopened = await macTitlebarLayout();
         assert.ok(Math.abs(reopened.title - resized.title) < 1);
         assert.equal(reopened.divider, null);
+      }
+      await page.setViewportSize({ width: 800, height: 730 });
+      await page.getByRole('button', { name: '资料空间', exact: true }).click();
+      const libraryHeading = page.getByRole('heading', { name: '全部资料', exact: true });
+      await expect(libraryHeading).toBeVisible();
+      await expect(page.locator('.session-header')).toHaveCount(0);
+      if (platform === 'windows') {
+        assert.equal(await titlebarBottomBorderWidth(), '0px');
+        await expect.poll(titlebarSidebarSeam).toBe(true);
+      }
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(layout).not.toHaveAttribute('data-animate-width', 'true');
+      const barBounds = (await bar.boundingBox())!;
+      assert.ok((await libraryHeading.boundingBox())!.y >= barBounds.y + barBounds.height);
+      const librarySearch = page.getByRole('searchbox', { name: '搜索资料' });
+      await librarySearch.fill('报告');
+      const documents = page.getByRole('button', { name: '文档', exact: true });
+      await documents.press('Space');
+      await expect(documents).toHaveAttribute('aria-pressed', 'true');
+      await expect(documents).toHaveCSS('outline-style', 'solid');
+      await page.waitForFunction(() =>
+        window.sessionShellFixture.requests.some(
+          (request) =>
+            request.method === 'outputs.library' &&
+            request.search === '报告' &&
+            request.category === 'documents',
+        ),
+      );
+      const secondFile = page.locator('.output-library-files > [data-index="1"]');
+      await expect(secondFile).toBeVisible();
+      assert.deepEqual(
+        await secondFile.evaluate((row) => {
+          const separator = getComputedStyle(row, '::before');
+          const toolbar = document.querySelector('.output-library-toolbar')!;
+          return {
+            border: separator.borderTopWidth,
+            radius: separator.borderTopRightRadius,
+            right:
+              Math.abs(row.getBoundingClientRect().right - toolbar.getBoundingClientRect().right) <
+              0.5,
+          };
+        }),
+        { border: '1px', radius: '0px', right: true },
+      );
+      await page.screenshot({ path: path.join(artifact, `output-library-${platform}.png`) });
+      const librarySizes = await utilityControlSizes(page.locator('.output-library-header'));
+      assert.deepEqual(librarySizes.title, scheduledSizes.title);
+      assert.deepEqual(librarySizes.search, scheduledSizes.search);
+      assert.deepEqual(librarySizes.filter, scheduledSizes.filter);
+      assert.deepEqual(
+        await utilityFilterAppearance(page.locator('.output-library-header')),
+        scheduledFilterAppearance,
+      );
+      await back.click();
+      await expect(title).toHaveText('Session A');
+      if (platform === 'windows') assert.equal(await titlebarBottomBorderWidth(), '1px');
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await page.getByRole('button', { name: '插件', exact: true }).click();
+      const marketplace = page.locator('.kite-marketplace');
+      await expect(marketplace.getByRole('heading', { name: '插件', exact: true })).toBeVisible();
+      await expect(marketplace.getByRole('searchbox', { name: '搜索' })).toBeVisible();
+      await expect(page.locator('.session-header')).toHaveCount(0);
+      if (platform === 'windows') {
+        assert.equal(await titlebarBottomBorderWidth(), '0px');
+        await expect.poll(titlebarSidebarSeam).toBe(true);
+      }
+      assert.deepEqual(await utilityControlSizes(marketplace), scheduledSizes);
+      await marketplace.getByPlaceholder('搜索 MCP Registry').fill('reports');
+      const installedCard = marketplace.locator(
+        '[data-marketplace-entry="registry:io.example/summary-notes"]',
+      );
+      const catalogueCard = marketplace.locator(
+        '[data-marketplace-entry="registry:io.example/file-catalogue"]',
+      );
+      await expect(installedCard.getByRole('button', { name: /更多操作/u })).toBeVisible();
+      await expect(catalogueCard.locator('.kite-marketplace-card-meta')).toHaveText('MCP');
+      for (const width of [800, 1440]) {
+        await page.setViewportSize({ width, height: 730 });
+        for (const card of [installedCard, catalogueCard]) {
+          const { height, offsets } = await card.evaluate((element) => {
+            const center = (node: Element) => {
+              const bounds = node.getBoundingClientRect();
+              return bounds.top + bounds.height / 2;
+            };
+            return {
+              height: element.getBoundingClientRect().height,
+              offsets: [
+                '.kite-plugin-identity',
+                '.kite-marketplace-card-copy',
+                '.kite-marketplace-card-actions',
+              ].map((selector) => center(element.querySelector(selector)!) - center(element)),
+            };
+          });
+          assert.ok(
+            offsets.every((offset) => Math.abs(offset) < 0.5),
+            JSON.stringify({ width, offsets }),
+          );
+          if (width === 800 && card === installedCard) assert.ok(height < 76);
+        }
+      }
+      await page.setViewportSize({ width: 800, height: 730 });
+      const more = installedCard.getByRole('button', { name: /更多操作/u });
+      await more.press('Enter');
+      await expect(page.getByRole('menuitem', { name: '卸载', exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+      await installedCard.hover();
+      await installedCard.screenshot({
+        path: path.join(artifact, `marketplace-card-${platform}.png`),
+      });
+      const clawHub = marketplace.getByRole('button', { name: 'ClawHub', exact: true });
+      await clawHub.click();
+      await expect(clawHub).toHaveAttribute('aria-pressed', 'true');
+      await expect(clawHub).toHaveCSS(
+        'background-color',
+        scheduledFilterAppearance.selectedBackground,
+      );
+      await expect(marketplace.getByPlaceholder('搜索 ClawHub')).toBeVisible();
+      await page.mouse.move(600, 350);
+      assert.deepEqual(await utilityFilterAppearance(marketplace), scheduledFilterAppearance);
+      await page.screenshot({ path: path.join(artifact, `plugins-${platform}.png`) });
+      await page.setViewportSize({ width: 650, height: 650 });
+      const marketplaceSearch = marketplace.getByRole('searchbox', { name: '搜索' });
+      const sources = marketplace.getByRole('group', { name: '市场来源' });
+      const [marketplaceBox, searchBox, sourceBox] = await Promise.all([
+        marketplace.boundingBox(),
+        marketplaceSearch.boundingBox(),
+        sources.boundingBox(),
+      ]);
+      assert.ok(marketplaceBox && searchBox && sourceBox);
+      assert.ok(Math.abs(marketplaceBox.width - searchBox.width) < 0.5);
+      assert.ok(searchBox.y >= sourceBox.y + sourceBox.height);
+      await back.click();
+      await expect(title).toHaveText('Session A');
+      for (const width of [650, 800, 1440]) {
+        await page.setViewportSize({ width, height: 730 });
+        const layouts: number[][] = [];
+        for (const [navigation, heading, searchName] of [
+          ['定时任务', '定时任务', '搜索定时任务'],
+          ['资料空间', '全部资料', '搜索资料'],
+          ['插件', '插件', '搜索'],
+        ]) {
+          await page.getByRole('button', { name: navigation, exact: true }).click();
+          await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+          await expect(
+            page.getByRole('searchbox', { name: searchName, exact: true }),
+          ).toBeVisible();
+          layouts.push(
+            await page.locator('main .utility-page-heading').evaluate((heading) => {
+              const column = heading.getBoundingClientRect();
+              const main = heading.closest('main')!.getBoundingClientRect();
+              const search = heading
+                .parentElement!.querySelector('input[type="search"]')!
+                .getBoundingClientRect();
+              const firstFilter = heading.parentElement!.querySelector(
+                '.utility-page-toolbar :is([role="tab"], button)',
+              )!;
+              return [
+                column.left - main.left,
+                main.right - column.right,
+                column.top,
+                search.x,
+                search.y,
+                search.width,
+                firstFilter.getBoundingClientRect().top,
+              ];
+            }),
+          );
+        }
+        const [reference, ...others] = layouts;
+        assert.ok(
+          Math.abs(reference![0]! - reference![1]!) < 0.5,
+          JSON.stringify({ width, layouts }),
+        );
+        for (const geometry of others) {
+          assert.ok(
+            geometry.every((value, index) => Math.abs(value - reference![index]!) < 0.5),
+            JSON.stringify({ width, layouts }),
+          );
+        }
       }
       assert.deepEqual(errors, []);
       cases.push({ platform, before, frames, errors });
@@ -1950,7 +2283,7 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await expectNavigationBackground(tasks, highlightBackground);
 
       await plugins.click();
-      await expect(page.locator('.breadcrumb strong')).toHaveText('插件');
+      await expect(page.locator('.kite-plugin-storefront h1')).toHaveText(/插件$/u);
       await page.mouse.move(1100, 650);
       await expect(current).toHaveText('插件');
       await expectNavigationBackground(plugins, highlightBackground);
