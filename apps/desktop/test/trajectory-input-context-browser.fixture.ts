@@ -41,10 +41,17 @@ export async function verifyTrajectoryInputContext(input: {
         ).trajectoryFixture.semantic.bodies,
       ]),
     );
-    assert.ok((await page.locator('.trajectory-panel').boundingBox())!.width <= 330);
+    const panel = page.locator('.trajectory-panel');
+    const sidebarHandle = page.locator('#details-resize[role="separator"]');
+    for (let attempt = 0; attempt < 24 && (await panel.boundingBox())!.width > 330; attempt++) {
+      await sidebarHandle.focus();
+      await page.keyboard.press('ArrowRight');
+    }
+    assert.ok((await panel.boundingBox())!.width <= 330);
     await row.locator('.trajectory-node-select').click();
     const detail = page.getByRole('region', { name: '选中节点详情', exact: true });
-    await page.getByRole('dialog').waitFor();
+    await page.getByRole('separator', { name: '调整轨迹详情高度', exact: true }).waitFor();
+    await detail.waitFor();
     assert.deepEqual(await detail.getByRole('tab').allTextContents(), ['内容']);
     await page.waitForFunction(
       () =>
@@ -196,7 +203,7 @@ export async function verifyTrajectoryInputContext(input: {
     await detail.getByLabel('详情正文', { exact: true }).evaluate((element) => {
       element.scrollTop = 0;
     });
-    await page.screenshot({ path: path.join(artifact, `input-${name}-drawer.png`) });
+    await page.screenshot({ path: path.join(artifact, `input-${name}-stacked.png`) });
     await detail.screenshot({ path: path.join(artifact, `input-${name}-detail.png`) });
     await detail.getByRole('button', { name: '关闭节点详情', exact: true }).click();
     await detail.waitFor({ state: 'hidden' });

@@ -27,11 +27,14 @@ import { Spinner } from '../components/ui/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { MessageContent } from '../MessageContent';
 import { highlightMarkdownCode } from '../markdown-highlight';
-import { RightSidebarCloseButton } from '../RightSidebar';
 import { Button } from '../ui';
 import { TrajectoryExecutionTiming, TrajectoryRequestMetrics } from './DetailMetrics';
 import { manualApprovalStatus } from './operations';
 import { TrajectoryAttachments, TrajectoryMessageImages } from './TrajectoryAttachments';
+import {
+  type TrajectoryDetailDisclosure,
+  TrajectoryDetailHeading,
+} from './TrajectoryDetailHeading';
 import { TrajectoryInteraction } from './TrajectoryInteraction';
 import { TrajectoryContextSelection, TrajectoryDelegation } from './TrajectoryOperationContent';
 import type { TrajectoryEvidenceView, TrajectoryMaterialTarget } from './TrajectoryPanel';
@@ -918,6 +921,7 @@ export function TrajectoryDetails({
   scrollTop,
   onScroll,
   onClose,
+  disclosure,
   onRetry,
   observationId,
   relatedRows,
@@ -937,6 +941,7 @@ export function TrajectoryDetails({
   scrollTop: number;
   onScroll: (top: number) => void;
   onClose: () => void;
+  disclosure?: TrajectoryDetailDisclosure;
   onRetry?: () => void;
   onParent: () => void;
   observationId?: string | null;
@@ -949,6 +954,7 @@ export function TrajectoryDetails({
   const viewport = useRef<HTMLDivElement>(null),
     restored = useRef('');
   const scrollKey = `${row.id}:${tab}:${observationId ?? 'latest'}`;
+  const expanded = disclosure?.open !== false;
   const ready = targets.every((target) =>
     materials.some(
       (material) =>
@@ -959,7 +965,7 @@ export function TrajectoryDetails({
     ),
   );
   useLayoutEffect(() => {
-    if (!active) {
+    if (!active || !expanded) {
       restored.current = '';
       return;
     }
@@ -967,7 +973,7 @@ export function TrajectoryDetails({
       viewport.current.scrollTop = scrollTop;
       restored.current = scrollKey;
     }
-  }, [scrollKey, scrollTop, active, ready]);
+  }, [scrollKey, scrollTop, active, ready, expanded]);
   const tabs = trajectoryDetailTabs(row);
   const current = trajectorySelectedObservation(row, observationId),
     member = trajectorySelectedMember(row, observationId),
@@ -1082,22 +1088,28 @@ export function TrajectoryDetails({
   const launchDisplay = eventDisplay(launchEvent);
   const selectedTargetStatus = eventDisplay(current)?.observedStatus;
   const operationState = observationId ? (selectedTargetStatus ?? primaryEvent?.phase) : row.phase;
+  const contextLabel = `${runLabel ?? (step?.runId ? '原执行轮次' : '当前会话')} · #${current?.sequence ?? row.firstSequence}`;
   return (
     <section className="trajectory-detail" aria-label="选中节点详情">
-      <header className="trajectory-detail-heading">
-        <div className="trajectory-detail-context">
-          <span className="trajectory-type-badge" data-tone={badge.tone}>
-            {badge.label}
-          </span>
-          <span className="trajectory-detail-context-label">
-            {runLabel ?? (step?.runId ? '原执行轮次' : '当前会话')} · #
-            {current?.sequence ?? row.firstSequence}
-          </span>
-        </div>
-        <RightSidebarCloseButton label="关闭节点详情" onClose={onClose} />
-      </header>
+      <TrajectoryDetailHeading
+        title="节点详情"
+        onClose={onClose}
+        disclosure={disclosure}
+        context={
+          <>
+            <span className="trajectory-type-badge" data-tone={badge.tone}>
+              {badge.label}
+            </span>
+            <span className="trajectory-detail-context-label" title={contextLabel}>
+              {contextLabel}
+            </span>
+          </>
+        }
+      />
       <Tabs
         className="trajectory-detail-tabs"
+        id={disclosure?.contentId}
+        hidden={!expanded}
         value={tab}
         onValueChange={(value) => onTabChange(value as TrajectoryDetailTab)}
         activationMode="manual"
@@ -1117,7 +1129,9 @@ export function TrajectoryDetails({
           viewportProps={{
             'aria-label': '详情正文',
             tabIndex: 0,
-            onScroll: (e) => onScroll(e.currentTarget.scrollTop),
+            onScroll: (e) => {
+              if (expanded) onScroll(e.currentTarget.scrollTop);
+            },
           }}
         >
           {tabs.map((value) => (

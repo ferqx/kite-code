@@ -1195,7 +1195,7 @@ html[data-native-window] .kite-client .right-sidebar {
 }
 
 @media (forced-colors: none) {
-  html[data-native-window] .kite-client .session-dock-panels > [data-slot="resizable-handle"] {
+  html[data-native-window] .kite-client .session-dock-separator {
     --resize-handle-idle-color: var(--border);
   }
 }

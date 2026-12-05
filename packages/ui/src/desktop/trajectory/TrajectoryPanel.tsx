@@ -44,7 +44,6 @@ import { Input } from '../components/ui/input';
 import { PillSelectTrigger } from '../components/ui/pill-select-trigger';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../components/ui/resizable';
 import { ScrollArea } from '../components/ui/scroll-area';
-import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet';
 import { Spinner } from '../components/ui/spinner';
 import { DockSectionHeading } from '../DockSectionHeading';
 import { cn } from '../lib/utils';
@@ -57,6 +56,10 @@ import { manualApprovalStatus } from './operations';
 import { composeTrajectoryScopes, trajectoryChildScopeTarget } from './related';
 import { normalizeTrajectoryRequestTab, trajectoryRequestTargets } from './request-details';
 import { buildTrajectoryRequestMarkers } from './request-markers';
+import {
+  type TrajectoryDetailDisclosure,
+  TrajectoryDetailHeading,
+} from './TrajectoryDetailHeading';
 import { TrajectoryDetails, trajectoryPhaseLabels, trajectoryTypeBadge } from './TrajectoryDetails';
 import { TrajectoryRequestDetails } from './TrajectoryRequestDetails';
 import { TrajectoryTimeline } from './TrajectoryTimeline';
@@ -268,7 +271,8 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     viewport = useRef<HTMLDivElement>(null),
     processToggle = useRef<HTMLButtonElement>(null);
   const sectionMotion = useDockSectionMotion(sections);
-  const [width, setWidth] = useState(1000),
+  const detailMotion = useDockSectionMotion(workspace);
+  const [stacked, setStacked] = useState(false),
     [height, setHeight] = useState(0),
     [scrollTop, setScrollTop] = useState(state.readingAnchor.scrollTop);
   const [showReplay, setShowReplay] = useState(false),
@@ -373,6 +377,10 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       : selectedCandidate;
   const selected = selectedRow ? tree.byId.get(selectedRow.nodeId) : undefined;
   const detailOpen = state.detailOpen === true;
+  const highlightedRow = detailOpen ? selectedRow : undefined;
+  const highlightedRequestId = detailOpen ? selectedRequest?.id : undefined;
+  const detailCollapsed = state.detailCollapsed === true;
+  const detailBelow = stacked || (detailOpen && detailCollapsed);
   const expandedChildren = useMemo(() => {
     const wanted = new Set(
       workbench.visibleRows
@@ -491,34 +499,66 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     setPosition(state.cursor);
     setInvalid(false);
   }, [state.cursor]);
+  const currentLayout = useRef(stacked);
+  const restoreTabAfterResize = useRef(false);
   useLayoutEffect(() => {
     const element = workspace.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      const rect = element.getBoundingClientRect();
-      if (rect.width > 0) setWidth(rect.width);
-      const h = viewport.current?.clientHeight;
-      if (h) setHeight(h);
-    });
+    const measure = () => {
+      const { width } = element.getBoundingClientRect();
+      if (!width) return;
+      const next = width < 840;
+      if (next === currentLayout.current) return;
+      const focusedDetail = document.activeElement?.closest('.trajectory-detail');
+      restoreTabAfterResize.current = !!focusedDetail && element.contains(focusedDetail);
+      currentLayout.current = next;
+      setStacked(next);
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    const rect = element.getBoundingClientRect();
-    if (rect.width > 0) setWidth(rect.width);
+    measure();
     return () => observer.disconnect();
   }, []);
-  const narrow = width < 840;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The layout switch can replace the viewport node.
+  useLayoutEffect(() => {
+    const list = viewport.current;
+    if (!list || processCollapsed || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      if (list.clientHeight) setHeight(list.clientHeight);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    measure();
+    return () => observer.disconnect();
+  }, [detailBelow, processCollapsed]);
   const timelineCollapsed = state.timelineCollapsed === true;
-  const processPaneCollapsed = processCollapsed && (narrow || !detailOpen);
+  const processPaneCollapsed = processCollapsed && (detailBelow || !detailOpen);
   const timelinePaneId = `${id}-trajectory-timeline`;
   const timelineHeight = state.timelineHeight ?? defaultTimelineHeight;
   const restored = useRef<{ identity: string; viewport: HTMLDivElement } | null>(null);
   const navigationPending = useRef(false);
   const requestedDetailFocus = useRef<string | null>(null);
+  const requestedDetailToggleFocus = useRef(false);
   useLayoutEffect(() => {
-    if (!visible || !detailOpen || requestedDetailFocus.current !== selectedRow?.id) return;
+    if (requestedDetailToggleFocus.current) {
+      requestedDetailToggleFocus.current = false;
+      panel.current
+        ?.querySelector<HTMLButtonElement>('.trajectory-detail-heading .dock-section-toggle')
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      !visible ||
+      !detailOpen ||
+      detailCollapsed ||
+      (!restoreTabAfterResize.current && requestedDetailFocus.current !== selectedRow?.id)
+    )
+      return;
     const activeTab = panel.current?.querySelector<HTMLButtonElement>(
       '.trajectory-detail [role="tab"][data-state="active"]',
     );
     if (!activeTab) return;
+    restoreTabAfterResize.current = false;
     requestedDetailFocus.current = null;
     activeTab.focus({ preventScroll: true });
   });
@@ -575,7 +615,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       restored.current?.identity !== identity ||
       restored.current.viewport !== element
     ) {
-      // Docking details replaces the list viewport; restore it before its first paint.
+      // A layout change can replace the viewport; restore it before its first paint.
       const anchoredIndex =
         filterTransition && !activeFilters && readingAnchor?.eventId
           ? rows.findIndex((row) => row.id === readingAnchor.eventId)
@@ -660,6 +700,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
           ? state.selectedRelatedScope
           : null,
       detailOpen: true,
+      detailCollapsed: false,
       workbenchTab: request ? state.workbenchTab : nextTab,
       selectedObservationId: same ? state.selectedObservationId : (row.event?.eventId ?? null),
       detailScrollTop: same ? state.detailScrollTop : 0,
@@ -756,10 +797,9 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
     focusRow(callbacks.current.state.selectedNodeId ?? undefined, false);
   };
   const close = () => {
-    if (processCollapsed && !narrow) sectionMotion.start();
+    if (processCollapsed && !detailBelow) sectionMotion.start();
     onStateChange({ ...state, detailOpen: false });
-    // The modal owns focus until Presence and hideOthers have both retired.
-    if (!narrow) requestAnimationFrame(restoreDetailFocus);
+    requestAnimationFrame(restoreDetailFocus);
   };
   const collapsed = new Set(state.collapsedNodeIds ?? []);
   const toggle = (nodeId: string) => {
@@ -866,6 +906,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
             <tbody>
               {mountedIndices.map((index, mountedIndex) => {
                 const row = rows[index]!;
+                const rowSelected = !selectedRequest && row.id === highlightedRow?.id;
                 const node = tree.byId.get(row.nodeId)!;
                 const gap = index - (mountedIndices[mountedIndex - 1] ?? -1) - 1;
                 const actualCollapsed =
@@ -957,7 +998,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                       tabIndex={-1}
                       aria-level={row.depth + 1}
                       aria-rowindex={index + 1}
-                      aria-selected={!selectedRequest && row.id === selectedRow?.id}
+                      aria-selected={rowSelected}
                       aria-expanded={hasChildren ? !actualCollapsed : undefined}
                       className={cn(
                         'trajectory-tree-node',
@@ -969,12 +1010,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                     >
                       <td
                         tabIndex={-1}
-                        className={cn(
-                          'trajectory-node',
-                          !selectedRequest &&
-                            row.id === selectedRow?.id &&
-                            'trajectory-node-selected',
-                        )}
+                        className={cn('trajectory-node', rowSelected && 'trajectory-node-selected')}
                         data-trajectory-node={node.id}
                         data-trajectory-row={row.id}
                         data-trajectory-parent={row.parentId ?? undefined}
@@ -1004,7 +1040,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                                 variant="ghost"
                                 className="trajectory-request-marker"
                                 aria-label={markerLabel}
-                                aria-pressed={selectedRequest?.id === markerOwner.id}
+                                aria-pressed={highlightedRequestId === markerOwner.id}
                                 title={[
                                   markerLabel,
                                   markerOwner.step?.display?.modelName,
@@ -1050,7 +1086,7 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
                           variant="ghost"
                           className="trajectory-node-select"
                           data-node-id={row.id}
-                          aria-pressed={!selectedRequest && row.id === selectedRow?.id}
+                          aria-pressed={rowSelected}
                           tabIndex={focus === row.id ? 0 : -1}
                           title={[rowLabel, prompt?.summary ?? prompt?.title, !isRun && metadata]
                             .filter(Boolean)
@@ -1187,74 +1223,128 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
       </ScrollArea>
     </nav>
   );
-  const detail = waiting ? (
-    <p className="trajectory-tree-loading">
-      <Spinner aria-label="正在读取所选记录" size={16} />
-    </p>
-  ) : selectedRequest ? (
-    <TrajectoryRequestDetails
-      row={selectedRequest}
-      runLabel={runLabels.get(selectedRequest.runKey ?? childRunKeys.get(selectedRequest.id) ?? '')}
-      tab={requestTab}
-      targets={targets}
-      materials={detailMaterials}
-      observationId={state.selectedObservationId}
-      active={visible && !waiting && detailOpen}
-      scrollTop={state.detailScrollTop ?? 0}
-      onScroll={(top) => {
-        if (visible && !waiting && detailOpen)
-          onStateChange({ ...callbacks.current.state, detailScrollTop: top });
-      }}
-      onTabChange={(requestTab) => onStateChange({ ...state, requestTab, detailScrollTop: 0 })}
-      onObservationChange={(selectedObservationId) =>
-        onStateChange({ ...state, selectedObservationId, detailScrollTop: 0 })
-      }
-      onRetry={props.onMaterialsRetry}
-      onClose={close}
-      rowsById={workbench.byId}
-      onOpenRecord={chooseRequestRecord}
-    />
-  ) : selected && selectedRow ? (
-    <TrajectoryDetails
-      node={selected}
-      runLabel={runLabels.get(selectedRow.runKey ?? childRunKeys.get(selectedRow.id) ?? '')}
-      active={visible && !waiting && detailOpen}
-      row={selectedRow}
-      events={selectedRow.events}
-      tab={tab}
-      targets={targets}
-      onRetry={props.onMaterialsRetry}
-      materials={detailMaterials}
-      scrollTop={state.detailScrollTop ?? 0}
-      onScroll={(top) => {
-        if (visible && !waiting && detailOpen)
-          onStateChange({ ...callbacks.current.state, detailScrollTop: top });
-      }}
-      observationId={state.selectedObservationId}
-      relatedRows={selectedRow.relatedNodeIds.flatMap((nodeId) => {
-        const related = workbench.byId.get(nodeId);
-        return related ? [related] : [];
-      })}
-      rowsById={workbench.byId}
-      onRelated={(id) => choose(id)}
-      onTabChange={(workbenchTab: TrajectoryDetailTab) =>
-        onStateChange({ ...state, workbenchTab, detailScrollTop: 0 })
-      }
-      onObservationChange={(selectedObservationId) =>
-        onStateChange({ ...state, selectedObservationId, detailScrollTop: 0 })
-      }
-      onClose={close}
-      onParent={() => {
-        if (selected.parentId) choose(selected.parentId);
-      }}
-    />
-  ) : (
-    <p role="status">所选记录不在当前来源范围中。</p>
+  const disclosure: TrajectoryDetailDisclosure = {
+    contentId: `${id}-trajectory-detail-content`,
+    open: !detailCollapsed,
+    onOpenChange: (open) => {
+      if (stacked) detailMotion.start();
+      else requestedDetailToggleFocus.current = true;
+      onStateChange({ ...state, detailCollapsed: !open });
+    },
+  };
+  const detail =
+    waiting || (!selectedRequest && !(selected && selectedRow)) ? (
+      <div className="trajectory-detail">
+        <TrajectoryDetailHeading
+          title={selectedRequest ? '请求详情' : '节点详情'}
+          disclosure={disclosure}
+          onClose={close}
+        />
+        <div id={disclosure.contentId} hidden={detailCollapsed}>
+          {waiting ? (
+            <p className="trajectory-tree-loading">
+              <Spinner aria-label="正在读取所选记录" size={16} />
+            </p>
+          ) : (
+            <p role="status">所选记录不在当前来源范围中。</p>
+          )}
+        </div>
+      </div>
+    ) : selectedRequest ? (
+      <TrajectoryRequestDetails
+        row={selectedRequest}
+        runLabel={runLabels.get(
+          selectedRequest.runKey ?? childRunKeys.get(selectedRequest.id) ?? '',
+        )}
+        tab={requestTab}
+        targets={targets}
+        materials={detailMaterials}
+        observationId={state.selectedObservationId}
+        active={visible && !waiting && detailOpen}
+        scrollTop={state.detailScrollTop ?? 0}
+        onScroll={(top) => {
+          if (visible && !waiting && detailOpen)
+            onStateChange({ ...callbacks.current.state, detailScrollTop: top });
+        }}
+        onTabChange={(requestTab) => onStateChange({ ...state, requestTab, detailScrollTop: 0 })}
+        onObservationChange={(selectedObservationId) =>
+          onStateChange({ ...state, selectedObservationId, detailScrollTop: 0 })
+        }
+        onRetry={props.onMaterialsRetry}
+        onClose={close}
+        disclosure={disclosure}
+        rowsById={workbench.byId}
+        onOpenRecord={chooseRequestRecord}
+      />
+    ) : selected && selectedRow ? (
+      <TrajectoryDetails
+        node={selected}
+        runLabel={runLabels.get(selectedRow.runKey ?? childRunKeys.get(selectedRow.id) ?? '')}
+        active={visible && !waiting && detailOpen}
+        row={selectedRow}
+        events={selectedRow.events}
+        tab={tab}
+        targets={targets}
+        onRetry={props.onMaterialsRetry}
+        materials={detailMaterials}
+        scrollTop={state.detailScrollTop ?? 0}
+        onScroll={(top) => {
+          if (visible && !waiting && detailOpen)
+            onStateChange({ ...callbacks.current.state, detailScrollTop: top });
+        }}
+        observationId={state.selectedObservationId}
+        relatedRows={selectedRow.relatedNodeIds.flatMap((nodeId) => {
+          const related = workbench.byId.get(nodeId);
+          return related ? [related] : [];
+        })}
+        rowsById={workbench.byId}
+        onRelated={(id) => choose(id)}
+        onTabChange={(workbenchTab: TrajectoryDetailTab) =>
+          onStateChange({ ...state, workbenchTab, detailScrollTop: 0 })
+        }
+        onObservationChange={(selectedObservationId) =>
+          onStateChange({ ...state, selectedObservationId, detailScrollTop: 0 })
+        }
+        onClose={close}
+        disclosure={disclosure}
+        onParent={() => {
+          if (selected.parentId) choose(selected.parentId);
+        }}
+      />
+    ) : null;
+  const detailId = `${id}-trajectory-detail`;
+  const detailSize = detailBelow ? (state.detailHeight ?? 40) : (state.detailWidth ?? 40);
+  const detailPane = detailOpen && (
+    <>
+      <ResizableHandle
+        className="session-dock-separator"
+        aria-label={detailBelow ? '调整轨迹详情高度' : '调整轨迹详情宽度'}
+        disabled={detailCollapsed || detailMotion.animating}
+      />
+      <InitialPanel
+        id={detailId}
+        defaultSize={`${detailSize}%`}
+        minSize={detailBelow ? '30%' : '300px'}
+        data-section-collapsed={detailCollapsed || undefined}
+      >
+        {detail}
+      </InitialPanel>
+    </>
   );
   const container = panel.current?.closest<HTMLElement>('.kite-client') ?? undefined;
   const readFailure = trajectoryReadFailures.get(props.errorCode ?? '');
   return (
-    <section className="trajectory-panel" aria-label="执行轨迹" hidden={!visible} ref={panel}>
+    <section
+      className="trajectory-panel"
+      aria-label="执行轨迹"
+      hidden={!visible}
+      ref={panel}
+      onKeyDown={(event) => {
+        if (!detailOpen || event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        close();
+      }}
+    >
       <header className={cn('trajectory-toolbar', props.closeButton && 'session-dock-heading')}>
         <div className="trajectory-heading">
           {props.closeButton ? <SessionDockTitle kind="trajectory" /> : <h2>执行轨迹</h2>}
@@ -1443,154 +1533,123 @@ export function TrajectoryPanel(props: TrajectoryPanelProps) {
         </div>
       )}
       <div
-        className="trajectory-sections"
-        ref={sections}
-        data-section-animating={sectionMotion.animating || undefined}
+        className="trajectory-workspace"
+        ref={workspace}
+        data-detail-layout={detailBelow ? 'stacked' : 'docked'}
       >
         <ResizablePanelGroup
-          className="trajectory-sections-layout"
           orientation="vertical"
-          data-compact={timelineCollapsed || processPaneCollapsed || undefined}
-          data-both-collapsed={(timelineCollapsed && processPaneCollapsed) || undefined}
-          onLayoutChanged={(layout, { isUserInteraction }) => {
-            const height = layout[timelinePaneId];
-            if (isUserInteraction && typeof height === 'number')
-              onStateChange({ ...callbacks.current.state, timelineHeight: height });
+          className="trajectory-stacked-layout"
+          data-detail-open={(detailBelow && detailOpen && !detailCollapsed) || undefined}
+          data-section-animating={detailMotion.animating || undefined}
+          onLayoutChanged={(layout, meta) => {
+            const size = layout[detailId];
+            if (
+              detailBelow &&
+              !detailCollapsed &&
+              meta.isUserInteraction &&
+              typeof size === 'number'
+            )
+              onStateChange({ ...callbacks.current.state, detailHeight: size });
           }}
         >
           <InitialPanel
-            id={timelinePaneId}
-            defaultSize={`${timelineHeight}%`}
-            minSize={sectionMotion.animating ? 0 : minimumSectionHeight}
-            data-section-collapsed={timelineCollapsed || undefined}
-          >
-            <TrajectoryTimeline
-              workbench={workbench}
-              labelFor={(row) =>
-                row.kind === 'model' && row.category === 'approval'
-                  ? row.label
-                  : row.category === 'model' && row.kind === 'model'
-                    ? modelThoughtLabel(row)
-                    : (row.step?.display?.title ?? row.label)
-              }
-              mode={state.timelineMode ?? 'time'}
-              open={!timelineCollapsed}
-              selectedId={selectedRow?.virtualPart?.ownerId ?? selectedRow?.id}
-              onOpenChange={(open) => {
-                sectionMotion.start();
-                onStateChange({ ...state, timelineCollapsed: !open });
-              }}
-              onChoose={(nodeId) => {
-                if (processCollapsed) sectionMotion.start();
-                choose(nodeId, { revealProcess: true });
-                if (processCollapsed) requestAnimationFrame(() => focusRow(nodeId));
-                else focusRow(nodeId);
-              }}
-            />
-          </InitialPanel>
-          <ResizableHandle
-            aria-label="调整执行概览和执行过程的高度"
-            disabled={timelineCollapsed || processCollapsed || sectionMotion.animating}
-            disableDoubleClick
-          />
-          <InitialPanel
-            id={`${id}-trajectory-process-panel`}
-            defaultSize={`${100 - timelineHeight}%`}
-            minSize={sectionMotion.animating ? 0 : minimumSectionHeight}
-            data-section-collapsed={processPaneCollapsed || undefined}
+            id={`${id}-trajectory-sections`}
+            defaultSize={`${100 - (state.detailHeight ?? 40)}%`}
+            minSize={detailBelow && detailOpen && !detailCollapsed ? '36%' : undefined}
           >
             <div
-              className="trajectory-workspace"
-              ref={workspace}
-              data-detail-layout={narrow ? 'drawer' : 'docked'}
+              className="trajectory-sections"
+              ref={sections}
+              data-section-animating={sectionMotion.animating || undefined}
             >
-              {!narrow ? (
-                <ResizablePanelGroup
-                  orientation="horizontal"
-                  onLayoutChanged={(layout, meta) => {
-                    const size = layout[`${id}-trajectory-detail`];
-                    if (meta.isUserInteraction && typeof size === 'number')
-                      onStateChange({ ...callbacks.current.state, detailWidth: size });
-                  }}
+              <ResizablePanelGroup
+                className="trajectory-sections-layout"
+                orientation="vertical"
+                data-compact={timelineCollapsed || processPaneCollapsed || undefined}
+                data-both-collapsed={(timelineCollapsed && processPaneCollapsed) || undefined}
+                onLayoutChanged={(layout, { isUserInteraction }) => {
+                  const height = layout[timelinePaneId];
+                  if (isUserInteraction && typeof height === 'number')
+                    onStateChange({ ...callbacks.current.state, timelineHeight: height });
+                }}
+              >
+                <InitialPanel
+                  id={timelinePaneId}
+                  defaultSize={`${timelineHeight}%`}
+                  minSize={sectionMotion.animating ? 0 : minimumSectionHeight}
+                  data-section-collapsed={timelineCollapsed || undefined}
                 >
-                  <InitialPanel
-                    id={`${id}-trajectory-log`}
-                    defaultSize={`${100 - (state.detailWidth ?? 40)}%`}
-                    minSize="300px"
-                  >
-                    {list}
-                  </InitialPanel>
-                  {detailOpen && (
-                    <>
-                      <ResizableHandle aria-label="调整轨迹详情宽度" />
+                  <TrajectoryTimeline
+                    workbench={workbench}
+                    labelFor={(row) =>
+                      row.kind === 'model' && row.category === 'approval'
+                        ? row.label
+                        : row.category === 'model' && row.kind === 'model'
+                          ? modelThoughtLabel(row)
+                          : (row.step?.display?.title ?? row.label)
+                    }
+                    mode={state.timelineMode ?? 'time'}
+                    open={!timelineCollapsed}
+                    selectedId={highlightedRow?.virtualPart?.ownerId ?? highlightedRow?.id}
+                    onOpenChange={(open) => {
+                      sectionMotion.start();
+                      onStateChange({ ...state, timelineCollapsed: !open });
+                    }}
+                    onChoose={(nodeId) => {
+                      if (processCollapsed) sectionMotion.start();
+                      choose(nodeId, { revealProcess: true });
+                      if (processCollapsed) requestAnimationFrame(() => focusRow(nodeId));
+                      else focusRow(nodeId);
+                    }}
+                  />
+                </InitialPanel>
+                <ResizableHandle
+                  className="session-dock-separator"
+                  aria-label="调整执行概览和执行过程的高度"
+                  disabled={timelineCollapsed || processCollapsed || sectionMotion.animating}
+                  disableDoubleClick
+                />
+                <InitialPanel
+                  id={`${id}-trajectory-process-panel`}
+                  defaultSize={`${100 - timelineHeight}%`}
+                  minSize={sectionMotion.animating ? 0 : minimumSectionHeight}
+                  data-section-collapsed={processPaneCollapsed || undefined}
+                >
+                  {detailBelow ? (
+                    list
+                  ) : (
+                    <ResizablePanelGroup
+                      className="trajectory-process-workspace"
+                      orientation="horizontal"
+                      onLayoutChanged={(layout, meta) => {
+                        const size = layout[detailId];
+                        if (meta.isUserInteraction && typeof size === 'number')
+                          onStateChange({ ...callbacks.current.state, detailWidth: size });
+                      }}
+                    >
                       <InitialPanel
-                        id={`${id}-trajectory-detail`}
-                        defaultSize={`${state.detailWidth ?? 40}%`}
+                        id={`${id}-trajectory-log`}
+                        defaultSize={`${100 - detailSize}%`}
                         minSize="300px"
-                        onKeyDown={(event) => {
-                          if (event.key !== 'Escape' || event.defaultPrevented) return;
-                          event.preventDefault();
-                          close();
-                        }}
                       >
-                        {detail}
+                        {list}
                       </InitialPanel>
-                    </>
+                      {detailPane}
+                    </ResizablePanelGroup>
                   )}
-                </ResizablePanelGroup>
-              ) : (
-                list
-              )}
+                </InitialPanel>
+                <div
+                  className="trajectory-sections-spacer"
+                  data-fill={(timelineCollapsed && processPaneCollapsed) || undefined}
+                  aria-hidden="true"
+                />
+              </ResizablePanelGroup>
             </div>
           </InitialPanel>
-          <div
-            className="trajectory-sections-spacer"
-            data-fill={(timelineCollapsed && processPaneCollapsed) || undefined}
-            aria-hidden="true"
-          />
+          {detailBelow && detailPane}
         </ResizablePanelGroup>
       </div>
-      {narrow && (
-        <Sheet
-          open={visible && detailOpen}
-          onOpenChange={(open) => {
-            if (!open) close();
-          }}
-        >
-          <SheetContent
-            portalled={false}
-            showCloseButton={false}
-            aria-describedby={undefined}
-            className="trajectory-detail-drawer"
-            onOpenAutoFocus={(event) => {
-              event.preventDefault();
-              panel.current
-                ?.querySelector<HTMLButtonElement>(
-                  '.trajectory-detail [role="tab"][data-state="active"]',
-                )
-                ?.focus({ preventScroll: true });
-            }}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              if (callbacks.current.visible === false) return;
-              if (callbacks.current.state.detailOpen) {
-                requestAnimationFrame(() =>
-                  panel.current
-                    ?.querySelector<HTMLButtonElement>(
-                      '.trajectory-detail [role="tab"][data-state="active"]',
-                    )
-                    ?.focus({ preventScroll: true }),
-                );
-              } else restoreDetailFocus();
-            }}
-          >
-            <SheetTitle className="sr-only">
-              {selectedRequest ? '模型请求详情' : '轨迹节点详情'}
-            </SheetTitle>
-            {detail}
-          </SheetContent>
-        </Sheet>
-      )}
       {showReplay && (
         <footer className="trajectory-replay-controls">
           <div className="trajectory-actions">

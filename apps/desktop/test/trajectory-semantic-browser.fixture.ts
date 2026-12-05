@@ -1036,7 +1036,7 @@ export async function verifySemanticTrajectory(input: {
               : before.viewport;
       assert.ok(
         Math.abs(value.x - baseline!.x) <= 1 &&
-          Math.abs(value.y - baseline!.y) <= 1 &&
+          (value.selector.includes('轨迹事件树') || Math.abs(value.y - baseline!.y) <= 1) &&
           Math.abs(value.width - baseline!.width) <= 1,
         `detail transition moved ${value.selector}`,
       );
@@ -1045,32 +1045,15 @@ export async function verifySemanticTrajectory(input: {
     }
   verification.semanticTransitionFrames = frames;
   await select('execution:semantic-read').click();
-  await page.getByRole('dialog').waitFor();
-  const borders = [];
-  for (const colorScheme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme });
-    await page.waitForFunction(
-      (theme) => document.documentElement.dataset.theme === theme,
-      colorScheme,
-    );
-    const border = await page.getByRole('dialog').evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        left: style.borderLeftWidth,
-        top: style.borderTopWidth,
-        right: style.borderRightWidth,
-        bottom: style.borderBottomWidth,
-        color: style.borderLeftColor,
-        token: style.getPropertyValue('--border'),
-      };
-    });
-    assert.deepEqual(
-      [border.left, border.top, border.right, border.bottom],
-      ['1px', '0px', '0px', '0px'],
-    );
-    borders.push({ colorScheme, ...border });
-  }
-  verification.semanticBorders = borders;
+  const heightHandle = page.getByRole('separator', { name: '调整轨迹详情高度', exact: true });
+  await heightHandle.waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  const stackedDetail = await detail.boundingBox();
+  const stackedList = await page.getByLabel('轨迹事件树', { exact: true }).boundingBox();
+  assert.ok(stackedDetail && stackedList);
+  assert.ok(stackedList.y + stackedList.height <= stackedDetail.y);
+  assert.ok(Math.abs(stackedList.width - stackedDetail.width) <= 2);
+  verification.semanticStackedDetail = { detail: stackedDetail, list: stackedList };
   await close();
 
   // Opening an old material, changing selection, and receiving its late reply cannot replace the new selection.
@@ -1296,7 +1279,7 @@ export async function verifySemanticTrajectory(input: {
   const sidebarWidth = (await page.locator('.trajectory-panel').boundingBox())!.width;
   assert.ok(sidebarWidth >= 299 && sidebarWidth <= 330);
   await select('execution:semantic-read').click();
-  await page.getByRole('dialog').waitFor();
+  await heightHandle.waitFor();
   await detail.getByRole('tab', { name: '参数', exact: true }).click();
   await page.waitForFunction(() =>
     document

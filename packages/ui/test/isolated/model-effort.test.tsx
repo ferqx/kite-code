@@ -281,7 +281,7 @@ test.each([
   expect(changes).toEqual(['low']);
 });
 
-test('model availability hints appear only in the model list and preserve selection and effort controls', async () => {
+test('the model availability hint appears beside the model heading and preserves selection and effort controls', async () => {
   const changes: string[] = [];
   let selectedEffort: string | undefined;
   await render(
@@ -307,9 +307,10 @@ test('model availability hints appear only in the model list and preserve select
   );
   expect(selectedEffort).toBe('ultar');
   await click(document.querySelector('.model-effort-switch'));
-  expect(document.querySelector('.model-selection-hint')?.textContent).toBe(
-    '仅显示当前对话可用的模型',
-  );
+  const hint = document.querySelector('.model-selection-hint');
+  expect(hint?.textContent).toBe('仅显示当前对话可用的模型');
+  expect(hint?.previousElementSibling?.textContent).toBe('模型');
+  expect(hint?.parentElement?.nextElementSibling?.getAttribute('role')).toBe('tabpanel');
   await click(document.querySelector('[aria-label="选择模型 another"]'));
   expect(changes).toEqual(['another-model']);
   expect(document.querySelector('.model-selection-hint')).toBeNull();

@@ -292,7 +292,12 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
             </div>
             <Separator orientation="vertical" />
             <div className="flex min-h-0 min-w-0 flex-col gap-0.5 p-1">
-              <span className="px-2 py-1.5 text-muted-foreground">模型</span>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-1 gap-y-0.5 px-2 py-1.5 text-muted-foreground">
+                <span className="shrink-0">模型</span>
+                {props.modelSelectionHint && (
+                  <span className="model-selection-hint">{props.modelSelectionHint}</span>
+                )}
+              </div>
               {providers.map((item) => (
                 <TabsContent key={item} value={item} tabIndex={-1} className="m-0 min-h-0 flex-1">
                   <Command
@@ -351,9 +356,6 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                 </TabsContent>
               ))}
             </div>
-            {props.modelSelectionHint && (
-              <p className="model-selection-hint">{props.modelSelectionHint}</p>
-            )}
           </Tabs>
         )}
       </PopoverContent>

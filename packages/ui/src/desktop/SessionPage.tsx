@@ -2211,6 +2211,7 @@ function SessionPageContent({
                           <Fragment key={layer}>
                             {index > 0 && allocated && dockPaneCount > 1 && (
                               <ResizableHandle
+                                className="session-dock-separator"
                                 aria-label={
                                   layer === 'tabs'
                                     ? '调整浏览面板高度'

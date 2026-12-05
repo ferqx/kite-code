@@ -53,7 +53,12 @@ export function mergeTrajectoryPresentation(
     sameReader && sameSelection && update.workbenchTab !== rendered.workbenchTab;
   const detailOpenChanged =
     sameReader && sameSelection && update.detailOpen !== rendered.detailOpen;
+  const detailFoldChanged =
+    sameReader &&
+    sameSelection &&
+    (update.detailCollapsed ?? false) !== (rendered.detailCollapsed ?? false);
   const widthChanged = sameSource && update.detailWidth !== rendered.detailWidth;
+  const heightChanged = sameSource && update.detailHeight !== rendered.detailHeight;
   const timelineChanged = sameSource && update.timelineMode !== rendered.timelineMode;
   const timelineFoldChanged =
     sameSource && (update.timelineCollapsed ?? false) !== (rendered.timelineCollapsed ?? false);
@@ -112,7 +117,9 @@ export function mergeTrajectoryPresentation(
     !requestTabChanged &&
     !newTabChanged &&
     !detailOpenChanged &&
+    !detailFoldChanged &&
     !widthChanged &&
+    !heightChanged &&
     !timelineChanged &&
     !timelineFoldChanged &&
     !timelineHeightChanged &&
@@ -139,7 +146,9 @@ export function mergeTrajectoryPresentation(
     ...(requestTabChanged ? { requestTab: update.requestTab } : {}),
     ...(newTabChanged ? { workbenchTab: update.workbenchTab } : {}),
     ...(detailOpenChanged ? { detailOpen: update.detailOpen } : {}),
+    ...(detailFoldChanged ? { detailCollapsed: update.detailCollapsed ?? false } : {}),
     ...(widthChanged ? { detailWidth: update.detailWidth } : {}),
+    ...(heightChanged ? { detailHeight: update.detailHeight } : {}),
     ...(timelineChanged ? { timelineMode: update.timelineMode } : {}),
     ...(timelineFoldChanged ? { timelineCollapsed: update.timelineCollapsed ?? false } : {}),
     ...(timelineHeightChanged ? { timelineHeight: update.timelineHeight } : {}),

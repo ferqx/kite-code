@@ -981,6 +981,7 @@ test('request dots keep record rows stable and open exact current, historical an
   expect(h.opened).toHaveLength(unknownReads);
   await click('关闭请求详情');
   expect(requestDetail()).toBeNull();
+  expect(marker('execution:next-model').getAttribute('aria-pressed')).toBe('false');
   expect(document.querySelector<HTMLElement>('[aria-label="轨迹事件树"]')!.scrollTop).toBe(83);
   await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
   expect(document.activeElement).toBe(marker('execution:next-model'));
@@ -1223,6 +1224,9 @@ test('retained Model selection and timeline navigation resolve to the thinking s
   expect(detail().textContent).toContain('EXACT retry-result-version');
   expect(document.body.textContent).not.toContain('决策步骤');
   expect(marker.getAttribute('aria-pressed')).toBe('true');
+  await click('关闭节点详情');
+  expect(marker.getAttribute('aria-pressed')).toBe('false');
+  expect(node(thinkingId).classList.contains('trajectory-node-selected')).toBe(false);
 });
 
 test('retained Model folding aliases and expansion state preserve flat phases, selected material and child choices', async () => {
@@ -1648,6 +1652,41 @@ test('folding and keyboard navigation preserve selected details and restore reta
   expect(document.querySelector<HTMLElement>('[aria-label="详情正文"]')!.scrollTop).toBe(73);
 });
 
+test('folding a detail retains its original material, tab and reading position', async () => {
+  const h = harness(facts().events);
+  await h.render();
+  await select('execution:tool');
+  await tab('结果');
+  await h.setState({ ...h.state(), detailScrollTop: 73 });
+  const reads = h.opened.length;
+  const toggle = () => detail().querySelector<HTMLButtonElement>('[aria-label="节点详情"]')!;
+  const body = () => document.getElementById(toggle().getAttribute('aria-controls')!)!;
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(toggle().querySelector('svg')).not.toBeNull();
+
+  await click('节点详情');
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect(body().hidden).toBe(true);
+  expect(node('execution:tool').classList.contains('trajectory-node-selected')).toBe(true);
+  expect(h.state().selectedNodeId).toBe('execution:tool');
+  expect(h.state().workbenchTab).toBe('result');
+  expect(document.activeElement).toBe(toggle());
+
+  await click('节点详情');
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(body().hidden).toBe(false);
+  expect(body().textContent).toContain('EXACT tool-result-version');
+  expect(body().querySelector<HTMLElement>('[aria-label="详情正文"]')!.scrollTop).toBe(73);
+  expect(h.opened).toHaveLength(reads);
+
+  await click('节点详情');
+  const workspace = document.querySelector<HTMLElement>('.trajectory-workspace')!;
+  expect(workspace.dataset.detailLayout).toBe('stacked');
+  await click('关闭节点详情');
+  expect(detail()).toBeNull();
+  expect(workspace.dataset.detailLayout).toBe('docked');
+});
+
 test('held initial and reopened reads preserve cached selection and legal tab without a false root flash', async () => {
   const f = facts(),
     h = harness(f.events);
@@ -1671,12 +1710,13 @@ test('held initial and reopened reads preserve cached selection and legal tab wi
   expect(h.state().detailScrollTop).toBe(73);
 });
 
-test('container width selects a modal drawer and restores the same selection, tab and material when docking again', async () => {
+test('narrow details are stacked and keep the same selection, tab and material when docking again', async () => {
   const f = facts(),
     h = harness(f.events);
   await h.render();
   await select(thinkingId);
   await tab('思考');
+  await act(() => detail().querySelector<HTMLButtonElement>('[role="tab"]')!.focus());
   const reads = h.opened.length;
   const workspace = document.querySelector<HTMLElement>('.trajectory-workspace')!;
   let width = 600;
@@ -1692,8 +1732,12 @@ test('container width selects a modal drawer and restores the same selection, ta
     toJSON: () => ({}),
   });
   await act(() => TestResizeObserver.notify());
-  expect(workspace.dataset.detailLayout).toBe('drawer');
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(workspace.dataset.detailLayout).toBe('stacked');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(
+    workspace.querySelector('[role="separator"][aria-label="调整轨迹详情高度"]'),
+  ).not.toBeNull();
+  expect(workspace.querySelector('[role="treegrid"]')).not.toBeNull();
   assertThoughtOnly();
   expect(detail().textContent).toContain('EXACT retry-result-version');
   expect(h.opened).toHaveLength(reads);
@@ -2967,6 +3011,9 @@ test('opening and closing docked details preserves focus and the list reading po
     expect(closed.scrollTop).toBe(114);
     expect(h.state().readingAnchor.scrollTop).toBe(114);
     expect(h.state().detailOpen).toBe(false);
+    expect(selected.getAttribute('aria-pressed')).toBe('false');
+    expect(selected.closest('tr')?.getAttribute('aria-selected')).toBe('false');
+    expect(node('execution:tool').classList.contains('trajectory-node-selected')).toBe(false);
     expect(document.activeElement).toBe(selected);
   } finally {
     if (original) Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', original);

@@ -6976,8 +6976,9 @@ body {
 }
 .model-effort-popover {
   --selection-panel-padding: 0px;
+  --model-effort-max-width: min(var(--selection-available-width), calc(100vi - 32px));
   width: 240px;
-  max-inline-size: min(var(--selection-available-width), calc(100vi - 32px));
+  max-inline-size: var(--model-effort-max-width);
   overflow: hidden;
 }
 .model-effort-popover * {
@@ -6991,7 +6992,8 @@ body {
   color: inherit;
 }
 .model-effort-popover-models {
-  width: 320px;
+  --model-effort-models-width: min(320px, var(--model-effort-max-width));
+  width: var(--model-effort-models-width);
 }
 .model-effort-popover-models .model-effort-option > svg {
   width: var(--select-icon-size);
@@ -7046,18 +7048,17 @@ body {
 }
 .model-effort-columns {
   display: grid;
+  /* Lay out the columns at their final width while the outer popover animates. */
+  width: calc(var(--model-effort-models-width) - 2px);
   height: min(288px, calc(var(--radix-popover-content-available-height, 290px) - 2px));
   grid-template-columns: 128px 1px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
 .model-selection-hint {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding: 6px 12px;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 18px;
+  min-width: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .model-effort-columns [data-radix-scroll-area-viewport] > div {
   width: 100%;
@@ -7433,11 +7434,11 @@ body {
   min-height: 0;
   overflow: hidden;
 }
-.kite-client .session-dock-panels > [data-slot="resizable-handle"] {
+.kite-client .session-dock-separator {
   --resize-handle-line-width: 2px;
 }
 @media (forced-colors: none) {
-  .kite-client .session-dock-panels > [data-slot="resizable-handle"] {
+  .kite-client .session-dock-separator {
     --resize-handle-idle-color: color-mix(in srgb, var(--foreground) 26%, var(--background));
   }
 }
@@ -8079,10 +8080,14 @@ body {
 .kite-client .trajectory-sections-layout[data-both-collapsed] {
   min-block-size: calc(2 * var(--dock-section-height) + var(--resize-handle-width));
 }
-.kite-client .trajectory-sections-layout > [data-section-collapsed] {
+.kite-client
+  :is(.trajectory-sections-layout, .trajectory-stacked-layout)
+  > [data-section-collapsed] {
   flex: 0 0 var(--dock-section-height) !important;
 }
-.kite-client .trajectory-sections-layout > [data-slot="resizable-handle"][aria-disabled="true"] {
+.kite-client
+  :is(.trajectory-sections-layout, .trajectory-stacked-layout)
+  > [data-slot="resizable-handle"][aria-disabled="true"] {
   cursor: default;
 }
 .kite-client .trajectory-sections-spacer {
@@ -8091,6 +8096,7 @@ body {
 .kite-client .trajectory-sections-spacer[data-fill] {
   flex-grow: 100;
 }
+.kite-client .trajectory-stacked-layout[data-section-animating] > [data-panel],
 .kite-client
   .trajectory-sections[data-section-animating]
   .trajectory-sections-layout
@@ -8315,10 +8321,21 @@ body {
   min-width: 0;
   overflow: hidden;
 }
-.kite-client .trajectory-workspace > [data-slot="resizable-panel-group"] {
-  min-height: 0;
+.kite-client .trajectory-workspace[data-detail-layout="stacked"] {
+  overflow-y: auto;
 }
-.kite-client .trajectory-workspace [data-panel] {
+.kite-client .trajectory-workspace .session-dock-separator {
+  --resize-handle-line-width: var(--resize-handle-width);
+  --resize-handle-highlight-width: var(--resize-handle-width);
+}
+.kite-client .trajectory-stacked-layout[data-detail-open] {
+  min-block-size: 360px;
+}
+.kite-client .trajectory-workspace .trajectory-sections {
+  block-size: 100%;
+}
+.kite-client .trajectory-stacked-layout > [data-panel],
+.kite-client .trajectory-process-workspace > [data-panel] {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -8363,6 +8380,7 @@ body {
   display: flex;
   align-items: center;
   position: relative;
+  isolation: isolate;
   height: 38px;
   min-width: 0;
   margin: 0;
@@ -8370,19 +8388,26 @@ body {
   border-bottom: 1px solid var(--border);
   border-radius: 0;
 }
-.kite-client .trajectory-node:hover {
-  background: var(--control-hover);
+.kite-client .trajectory-node::after {
+  position: absolute;
+  z-index: -1;
+  inset-block: 2px;
+  inset-inline: 4px;
+  border-radius: var(--button-radius);
+  pointer-events: none;
 }
-.kite-client .trajectory-node-selected,
-.kite-client .trajectory-node-selected:hover {
+.kite-client .trajectory-node-selected::after {
+  content: "";
   background: var(--control-selected);
 }
-.kite-client .trajectory-node-selected::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  background: var(--trajectory-blue);
+@media (hover: hover) {
+  .kite-client
+    .trajectory-node:hover:where(
+      :not(.trajectory-node-selected, :has(.trajectory-request-marker:hover))
+    )::after {
+    content: "";
+    background: var(--control-hover);
+  }
 }
 .kite-client .trajectory-row-branch {
   flex: 0 0 15px;
@@ -8458,7 +8483,6 @@ body {
 }
 .kite-client .trajectory-request-marker[aria-pressed="true"],
 .kite-client .trajectory-request-marker:hover {
-  background: transparent;
   color: var(--trajectory-blue);
 }
 .kite-client .trajectory-request-marker[aria-pressed="true"] > span {
@@ -8468,9 +8492,6 @@ body {
 .kite-client .trajectory-request-marker:focus-visible {
   outline: 2px solid var(--trajectory-blue);
   outline-offset: 1px;
-}
-.kite-client .trajectory-node:not(.trajectory-node-selected):has(.trajectory-request-marker:hover) {
-  background: transparent;
 }
 .kite-client .trajectory-root-mark {
   flex: 0 0 6px;
@@ -8507,8 +8528,10 @@ body {
   font-weight: 400;
 }
 .kite-client
-  .trajectory-node
-  > .button:is(:hover, :active):is(:not(:disabled), [data-read-gated="true"]) {
+  :is(.trajectory-node > .button, .trajectory-node .trajectory-request-marker):is(
+    :hover,
+    :active
+  ):is(:not(:disabled), [data-read-gated="true"]) {
   background: transparent;
 }
 .kite-client .trajectory-row-text {
@@ -8569,7 +8592,6 @@ body {
   opacity: 0.62;
 }
 .kite-client .trajectory-run-band .trajectory-node {
-  background: var(--control-hover);
   color: var(--muted-foreground);
 }
 .kite-client .trajectory-run-band .trajectory-node-select,
@@ -8581,6 +8603,8 @@ body {
 }
 .kite-client .trajectory-session-row .trajectory-node {
   color: var(--muted-foreground);
+}
+.kite-client .trajectory-session-row .trajectory-node:not(.trajectory-node-selected) {
   background: var(--control-hover);
 }
 .kite-client .trajectory-session-row .trajectory-node-select,
@@ -8627,28 +8651,38 @@ body {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  background: var(--card);
 }
 .kite-client .trajectory-detail-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex: 0 0 auto;
-  gap: 8px;
-  min-height: 49px;
-  padding: 10px 14px 8px;
+  flex: 0 0 var(--dock-section-height);
+  gap: 6px;
+  padding-inline-end: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.kite-client .trajectory-detail-heading > .dock-section-heading {
+  flex: none;
+}
+.kite-client .trajectory-detail-heading > h3:not(.dock-section-heading) {
+  margin: 0;
+  padding-inline-start: 10px;
+  font-size: var(--dock-section-title-size);
+  font-weight: 600;
 }
 .kite-client .trajectory-detail-context {
   display: flex;
   align-items: center;
+  flex: 1;
   min-width: 0;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
 }
 .kite-client .trajectory-detail-context-label {
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted-foreground);
   font-size: 10px;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kite-client .trajectory-detail-tabs {
   display: flex;
@@ -8657,6 +8691,9 @@ body {
   min-height: 0;
   min-width: 0;
   gap: 0;
+}
+.kite-client .trajectory-detail-tabs[hidden] {
+  display: none;
 }
 .kite-client .trajectory-detail-tabs > [role="tablist"] {
   display: flex;
@@ -9081,20 +9118,6 @@ body {
   margin-inline-start: 8px;
   color: var(--muted-foreground);
 }
-.kite-client .trajectory-panel > [data-slot="sheet-overlay"] {
-  position: absolute;
-  inset: 0;
-}
-.kite-client .trajectory-panel > .trajectory-detail-drawer {
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: min(100%, 640px);
-  height: 100%;
-  max-width: 100%;
-  border: 0;
-  border-inline-start: 1px solid var(--border);
-  border-radius: 0;
-}
 .kite-client .trajectory-tree-loading,
 .kite-client .trajectory-empty {
   margin: 0;
@@ -9161,11 +9184,6 @@ body {
     scroll-behavior: auto;
   }
 }
-.kite-client .trajectory-run-band .trajectory-node-selected,
-.kite-client .trajectory-session-row .trajectory-node-selected {
-  background: var(--control-selected);
-}
-
 .kite-client .trajectory-request-tools {
   container: trajectory-tools / inline-size;
   min-width: 0;
