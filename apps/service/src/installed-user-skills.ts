@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import { lstat, readdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AgentError } from '@kite-ai/agent';
 import type { Json } from '@kite-ai/agent/extensions';
-import { builtinComputerUseSkillId, SkillError } from '@kite-ai/agent/skills';
+import {
+  builtinComputerUseSkillId,
+  type KnowledgeFileAccess,
+  KnowledgeReadCleanupError,
+  SkillError,
+} from '@kite-ai/agent/skills';
 
 const prefix = 'user-skill.';
 export const isManagedPluginSkillId = (id: string) => /^plugin-skill-[a-f0-9]{64}$/.test(id);
@@ -42,6 +48,53 @@ export interface InstalledUserSkill {
   readonly digest?: string;
   readonly plugin?: true;
   readonly pluginSnapshotPath?: string;
+  readonly pluginResourceSnapshot?: { root: string; manifestPath: string; content: string };
+}
+
+export async function installedPluginResourceManifest(
+  snapshot: NonNullable<InstalledUserSkill['pluginResourceSnapshot']>,
+  files: KnowledgeFileAccess,
+): Promise<ReadonlyMap<string, string>> {
+  const { manifestPath, content } = snapshot;
+  try {
+    const before = await lstat(manifestPath);
+    if (
+      !before.isFile() ||
+      before.nlink !== 1 ||
+      relative(manifestPath, await realpath(manifestPath))
+    )
+      throw new SkillError('skill_resource_snapshot_unavailable');
+    const manifest = await files.read(
+      manifestPath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      async (handle) => {
+        const stat = await handle.stat();
+        if (
+          !stat.isFile() ||
+          stat.dev !== before.dev ||
+          stat.ino !== before.ino ||
+          stat.nlink !== 1
+        )
+          throw new SkillError('skill_resource_snapshot_unavailable');
+        return JSON.parse(await handle.readFile('utf8')) as {
+          format?: number;
+          content?: string;
+          files?: unknown;
+        } | null;
+      },
+    );
+    if (
+      manifest?.format !== 1 ||
+      manifest.content !== content ||
+      !Array.isArray(manifest.files) ||
+      createHash('sha256').update(JSON.stringify(manifest.files)).digest('hex') !== content
+    )
+      throw new SkillError('skill_resource_snapshot_unavailable');
+    return new Map(manifest.files);
+  } catch (cause) {
+    if (cause instanceof KnowledgeReadCleanupError) throw cause;
+    throw new SkillError('skill_resource_snapshot_unavailable');
+  }
 }
 
 /** A new child can retain only the exact currently enabled parent version. */
@@ -56,7 +109,7 @@ export function inheritEnabledPluginSkills(
     if (record.path === skill.pluginSnapshotPath) return [skill];
     if (!isAbsolute(record.path) || record.path !== skill.path) return [];
     // A same-profile legacy child retains the original path-derived knowledge identity.
-    const { pluginSnapshotPath: _, ...legacy } = skill;
+    const { pluginSnapshotPath: _, pluginResourceSnapshot: _resources, ...legacy } = skill;
     return [legacy];
   });
 }

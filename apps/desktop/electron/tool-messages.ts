@@ -20,6 +20,7 @@ import {
   nativeToolMessagePageBytes,
   presentableRun,
 } from '../src/tool-messages-bridge';
+import { nativePluginSkillTargetId, nativeToolRequestTarget } from '../src/tool-request-target';
 import { NativeMcpToolLabelBudget, nativeMcpToolLabel } from './mcp-tool-label';
 import {
   nativeAgentDisplayName,
@@ -642,6 +643,14 @@ export class NativeToolMessages {
           taskReceipt ||
           worktreeIssue ||
           creatingFile ||
+          nativePluginSkillTargetId(
+            nativeToolRequestTarget(
+              execution.toolInput,
+              execution.definitionId,
+              execution.definitionVersion,
+            ),
+            execution,
+          ) !== undefined ||
           nativeWebFetchBatchCandidate(execution) ||
           (execution.definitionId === 'mcp.connect' &&
             execution.definitionVersion === '1' &&

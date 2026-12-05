@@ -899,6 +899,8 @@ reconciled 回执只投影原 Store／Session、Command 和公开 RecoveryReport
 
 ## 同源 Skill 知识目录
 
+受管包的共享资料沿原插件安装快照读取。[Skill 装配](src/skill-source.ts)把单个已安装技能绑定到准确包根及文件清单，[清单读取器](src/installed-user-skills.ts)在知识读取作用域内复核包内容摘要。技能声明的包内父相对引用经 Agent 核对文件路径和原始字节摘要后才交付。已验证的原路径随知识正文在工具结果及后继请求中提供，保留正文版本和资源回执各自的身份。冷恢复只重绑原快照。安装后缺失、替换、链接、清单异常及越界用隔离包验证。[受管包与恢复回归](test/isolated/agent-plugin-portable-skill.test.ts)
+
 [Workspace 装配](src/assembly.ts)按实际绑定的注册知识源判断内置身份。本轮可用内置摘要作为 `skills.catalogue.builtin` 进入系统上下文。项目、用户和插件摘要作为带 Kite 来源标记的 `skills.catalogue.external` 用户级数据。目录包括模型使用的技能 ID、名称、描述和所需能力。来源摘要按完整目录正文计算，角色和来源身份随当次模型请求封存。
 
 [Windows 受控 Responses 回归](test/isolated/skill-compression-window.test.ts)沿实际 Runtime、SQLite 与 SDK 核对「你好」和 PDF 请求。内置目录编码为 `developer`，项目目录保留 `user`，描述中的标签字面文本保留在 JSON 数据内。问候回合零技能调用，PDF 回合先保存一次成功读取，再向后继模型提供一份正文。目录描述变化与未加载正文变化分别验证派发时的新鲜度。

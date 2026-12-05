@@ -1284,7 +1284,9 @@ Windows 的[集成终端 Shell](src/native-shell-settings.tsx)复用设置下拉
 
 [目标提取](src/tool-request-target.ts)在已支持定义／版本中只选择明确的文件路径、查找／搜索条件及范围、目录、MCP查询／服务／资源／提示词、计划与Skill引用，目标最多4096个完整Unicode码点。不打印工具正文或任意扩展参数；无单一可读目标的验证记录、空输入读取及任意远端工具不猜字段。Shell继续走原命令分片和结果证明，网页显示继续沿共享UI去掉凭据／查询部分。
 
-`browser.execute`、`skills.load`、`skills.resource` 当前版本1的工具行分别显示“浏览器操作”“加载技能”“读取技能资料”，浏览器取原输入的 `description` 作为本次动作说明；加载技能只显示原 id，例如“加载技能 computer-use”，不附调用目的；读取技能资料只显示 id／资源路径，不附执行描述。仅浏览器的新模型调用要求执行描述为1–10个Unicode字符且非空白；Skill 两入口不再接受 description 入参，历史原文保留。展示只压为单行，不从代码或结果生成说明，不把目的当成成功或权限。旧浏览器记录缺字段只保可读名称，旧 Skill 可回退原 id／资源路径；未知版本不借新 schema 解释字段。该文本复用原 target 元数据及完整呈现门禁，live、只读子详情、保存回执与来源冲突撤销沿原通道，不传原代码或新增 IPC 字段。
+`browser.execute`、`skills.load`、`skills.resource` 当前版本1的工具行分别显示“浏览器操作”“加载技能”“读取技能资料”。浏览器取原输入的 `description` 作为本次动作说明，长度为1–10个Unicode字符。插件技能名取原 Store、Session 和 Run 所封存的组件名，读取资料另附原资源路径。找不到准确快照时，工具行保留操作及可用的路径。原请求核验继续使用准确 Skill ID，通用目标投影把可读名称用于实时行、子详情和保存回执。未知版本只沿既有名称展示。读取资料失败在原活动详情解释原因，保留错误码供排查。[技能名称及失败回归](test/isolated/native-tool-targets-dom.test.tsx)
+
+2026-12-05，Windows 隔离 Chrome 使用生产活动组件和合成回执，在 390 px 与 960 px 窗口逐步观察排队、运行、暂时无实时状态、失败、详情展开、重开及加载成功。69 次过程采样中，活动行和输入位置保持稳定，失败标题保持原操作名，窄窗保留技能名称及完整目标提示。安装包内原资料由 Service 的只读核对另行验证。
 
 [实时工具适配](src/native-tool-messages.tsx)只在原Store／Session的活动Run中，从已有公开Execution输入提取展示目标；子详情的 [execution投影](src/tool-messages-bridge.ts)只加有界target，不传输入payload或控制资格。保存的ModelOutput可将消息中的toolCalls留空，Main的 [原请求核验](electron/tool-message-fact.ts)因此在同原Execution／来源／Run／toolCallId且没有可见匹配声明时读取原Execution输入；可见调用重复、未完整、错定义或错调用不能绕过原门禁。缓存订阅同来源调用变化，冲突在重读完成前撤下目标，失败保原结果；文件打开仍独立由原成功文件目标reader授予。实现取舍沿[连续工具呈现Note](../../.agents/notes/implemented/bug-fix/2026-10-25-native-contiguous-tool-aggregation.md)。[目标表回归](test/tool-request-target.test.ts)、[实际工具DOM](test/isolated/native-tool-targets-dom.test.tsx)与[元数据DOM](test/isolated/native-tool-messages-dom.test.tsx)覆盖现行参数、父／子详情、排队→运行→省略Model声明的终态及冲突撤销；实际执行结果另记于本节。
 

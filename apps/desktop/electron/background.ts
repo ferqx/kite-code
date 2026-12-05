@@ -941,7 +941,7 @@ export class NativeBackground {
                 runs.has(execution.runId),
             )
             .map((execution) => ({
-              ...nativeToolExecution(execution),
+              ...nativeToolExecution(execution, receiptRuns.get(execution.runId ?? '')),
               parentExecutionId: execution.parentExecutionId ?? null,
             })),
         };

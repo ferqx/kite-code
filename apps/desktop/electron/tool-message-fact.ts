@@ -19,7 +19,7 @@ import {
   nativeAgentWaitHasEmptyInput,
   nativeShellCommandChunkBytes,
 } from '../src/tool-messages-bridge';
-import { nativeToolRequestTarget } from '../src/tool-request-target';
+import { nativeToolDisplayTarget, nativeToolRequestTarget } from '../src/tool-request-target';
 import { nativeMcpServerName } from './mcp-tool-label';
 import { nativeToolImages } from './tool-images';
 
@@ -1416,7 +1416,9 @@ export function nativeToolMessageFact({
     ...(mcpConnected ? { mcpConnection: mcpConnected } : {}),
     ...(mcpSearch ? { mcpSearch } : {}),
     target:
-      planReadTarget ?? requestTarget ?? (registeredAgentMessage ? expectedTarget : undefined),
+      planReadTarget ??
+      nativeToolDisplayTarget(requestTarget, execution, run) ??
+      (registeredAgentMessage ? expectedTarget : undefined),
     ...(expectedTarget !== undefined && requestTarget === undefined && !registeredAgentMessage
       ? { inputPending: true }
       : {}),

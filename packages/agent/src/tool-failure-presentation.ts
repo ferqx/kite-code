@@ -102,7 +102,13 @@ const explanations: Readonly<Record<string, string>> = {
   skill_version_changed:
     'The selected skill changed since it was captured. Refresh the catalogue and load the current skill by its skill_id before using its instructions.',
   skill_resource_not_declared:
-    'This resource is not declared by the selected skill. Use a resource path from its actual declaration.',
+    'This resource is not declared by the selected skill. Use an exact path from its actual declaration or its verified package resource list.',
+  skill_resource_missing:
+    'The selected plugin skill declares this resource, but the file is missing from its installed snapshot.',
+  skill_resource_changed:
+    'The resource bytes differ from the selected plugin snapshot. Check the installed plugin before using the resource.',
+  skill_resource_snapshot_unavailable:
+    'The selected plugin snapshot could not be verified. Its shared resources are unavailable.',
   skill_capability_missing:
     'The selected skill requires an unavailable capability. Loading the skill does not grant it.',
   skill_path_changed:

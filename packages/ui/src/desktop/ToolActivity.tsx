@@ -92,6 +92,8 @@ function toolTitle(message: Message): string {
     !message.toolName ||
     !TOOL_LABELS[message.toolName] ||
     !['completed', 'failed'].includes(message.status ?? '') ||
+    (message.status === 'failed' &&
+      (message.toolName === 'load_skill' || message.toolName === 'read_skill_resource')) ||
     message.dispatchCommitted === false ||
     message.approval?.state === 'rejected' ||
     message.decisionRefresh
@@ -399,6 +401,16 @@ function toolDetailText(message: Message): string {
     parts.push(value);
   }
   const content = parts.join('\n');
+  if (message.toolName === 'read_skill_resource' && message.status === 'failed') {
+    const explanation = new Map([
+      ['skill_resource_not_declared', '技能未声明此资料。请使用技能提供的资料路径。'],
+      ['skill_resource_missing', '已安装的插件版本中缺少这份资料。'],
+      ['skill_resource_changed', '资料内容与已安装的插件版本不一致。'],
+      ['skill_resource_snapshot_unavailable', '无法核验已安装的插件版本，暂时无法读取共享资料。'],
+      ['skill_resource_denied', '此资料路径超出了技能允许的读取范围。'],
+    ]).get(content.trim());
+    if (explanation) return `${explanation}\n${content}`;
+  }
   return message.toolName === 'web_fetch' && content.trim() === 'web_timeout'
     ? `网页读取超时，网络请求或页面解析未在本次时限内完成。\n${content}`
     : content;

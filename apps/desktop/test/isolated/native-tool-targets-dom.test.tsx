@@ -533,6 +533,84 @@ test('legacy browser and Skill rows keep readable names without inventing a purp
   });
 });
 
+test('plugin Skill rows keep the saved name through live, failure and history', async () => {
+  await fixture(async ({ host, render }) => {
+    const id = `plugin-skill-${'1'.repeat(64)}`;
+    const name = 'shared-guide';
+    const path = '../../references/pre-flight.md';
+    const target = `${name} · ${path}`;
+    const pinned = {
+      ...run,
+      originCommandId: 'work',
+      configuration: {
+        snapshot: {
+          configuration: {
+            skills: [
+              {
+                id,
+                options: { managedPluginSkill: true },
+                path: `kite-plugin-skill:v1/plugin-${'2'.repeat(64)}/${'3'.repeat(40)}/${'4'.repeat(64)}/skills/${name}`,
+              },
+            ],
+          },
+        },
+      },
+    } satisfies Run;
+    const tool = execution('skills.resource', '1', { id, path });
+    const { model, receipt, saved } = history(tool);
+    for (const status of ['planned', 'running'] as const) {
+      const current = { ...tool, status };
+      for (const candidate of [current, nativeToolExecution(current, pinned)]) {
+        const [live] = liveToolMessages(
+          {
+            storeId: 'store',
+            session: { id: 'child' },
+            runs: [pinned],
+            executions: [candidate],
+          },
+          [model],
+        );
+        await render(live?.message);
+        expect(host.querySelector('.tool-step-target')?.textContent).toBe(target);
+        expect(host.textContent).not.toContain(id);
+      }
+    }
+    receipt.content = 'skill_resource_missing';
+    saved.status = 'failed';
+    saved.result = { outcome: 'failed', content: receipt.content };
+    const read = (historyRun: Run = pinned) =>
+      nativeToolMessageFact({
+        execution: saved,
+        run: historyRun,
+        message: receipt,
+        messages: [model, receipt],
+        sessionId: 'child',
+      })!;
+    for (const historyRun of [pinned, { ...pinned, isActive: false }]) {
+      const fact = read(historyRun);
+      await render(desktopToolMessage(fact, receipt.id, receipt.content), false, true);
+      expect(host.querySelector('.tool-activity-title')?.textContent).toBe('读取技能资料');
+      expect(host.querySelector('.tool-step-target')?.getAttribute('title')).toBe(target);
+      expect(host.textContent).toContain('已安装的插件版本中缺少这份资料。');
+      expect(host.textContent).not.toContain(id);
+    }
+    expect(read({ ...pinned, originStoreId: 'other' }).target).toBe(path);
+    expect(read({ ...pinned, configuration: { snapshot: {} } }).target).toBe(path);
+
+    const load = history(execution('skills.load', '1', { id }));
+    const loaded = nativeToolMessageFact({
+      execution: load.saved,
+      run: pinned,
+      message: load.receipt,
+      messages: [load.model, load.receipt],
+      sessionId: 'child',
+    })!;
+    await render(desktopToolMessage(loaded, load.receipt.id, load.receipt.content));
+    expect(host.querySelector('.tool-step-target')?.textContent).toBe(name);
+    expect(host.querySelector('.tool-activity-title')?.textContent).toBe('已加载技能');
+  });
+});
+
 test('completed browser observation batches keep page results out of the tool disclosure', async () => {
   await fixture(async ({ host, render, readerCalls }) => {
     const tool = execution('browser.structured.observe_pages', '1', {

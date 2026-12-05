@@ -440,23 +440,23 @@ test('mixed aggregate headings contain only the action label for every approval 
   }
 });
 
-test('known completed and failed tool actions use past tense without marking pending or unexecuted actions complete', () => {
-  for (const [toolName, action, completed] of [
-    ['read_file', '读取', '已读取'],
-    ['write_file', '写入', '已写入'],
-    ['edit_file', '修改', '已修改'],
-    ['load_skill', '加载技能', '已加载技能'],
+test('completed tool actions use past tense and only successful Skill reads show a completion', () => {
+  for (const [toolName, action, completed, failed] of [
+    ['read_file', '读取', '已读取', '已读取'],
+    ['write_file', '写入', '已写入', '已写入'],
+    ['edit_file', '修改', '已修改', '已修改'],
+    ['load_skill', '加载技能', '已加载技能', '加载技能'],
+    ['read_skill_resource', '读取技能资料', '已读取技能资料', '读取技能资料'],
   ]) {
     for (const status of ['queued', 'running', 'completed', 'failed', 'not_executed'] as const) {
       for (const dispatchCommitted of [undefined, false]) {
         const message: Message = { ...tool('past-tense', status), toolName, dispatchCommitted };
         const dom = new JSDOM(renderToStaticMarkup(<ToolRow message={message} />));
         try {
-          expect(dom.window.document.querySelector('.tool-step-title')?.textContent).toBe(
-            dispatchCommitted !== false && ['completed', 'failed'].includes(status)
-              ? completed
-              : action,
-          );
+          const outcomes = { completed, failed };
+          const hasOutcome = status === 'completed' || status === 'failed';
+          const label = dispatchCommitted !== false && hasOutcome ? outcomes[status] : action;
+          expect(dom.window.document.querySelector('.tool-step-title')?.textContent).toBe(label);
         } finally {
           dom.window.close();
         }

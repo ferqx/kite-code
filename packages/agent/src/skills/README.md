@@ -4,6 +4,8 @@
 
 `list()` 返回 `SkillSummary[]` 与各 location 的局部错误；正文不在目录中。`load({id, version?, availableCapabilities?})` 按需返回正文及声明引用。默认 ID 绑定规范位置。可信宿主可为单个已封存来源提供稳定的 `sealedIdentity`；这只替代身份推导，不替代当前文件位置、可信根、原正文摘要和权限核对。版本为正文 SHA-256，目录后的内容变化使旧 version 拒绝加载。资源 ID 绑定 Skill ID/版本/相对引用，`readResource({skillId,version,path,availableCapabilities?})` 返回资源自身正文 SHA-256；未声明路径不能读取。
 
+Service 可为单个受管插件 Skill 绑定准确包根和文件清单读取器。来源识别 Markdown 链接及行内代码中的包内父相对 Markdown 路径，按原路径发布有清单条目的资料。读取核包根、真实文件身份、单链接及原始字节摘要。清单不可用仍可读技能正文；明确资料请求保留未声明、路径越界、缺失、内容变化和快照不可核验各自的结果。普通 Skill 继续按自身来源读取。
+
 `readDocument({id,version,maxTextBytes})` 为人的只读预览返回已发现技能的准确正文，不读取引用资源，也不把正文加入模型上下文。版本变化继续拒绝，读取沿原可信根、文件身份与知识读取 owner；宿主必须提供正整数 UTF-8 字节预算，分配和读取前核对该预算及来源已有上限。它不要求执行依赖；`load/readResource` 的原能力门禁保持，预览不能扩大运行权限。
 
 知识目录读取 frontmatter 的 `name`、`description` 和逗号分隔／单行数组 `required-capabilities`。名称缺失时使用目录名。描述支持 YAML 字符串，包括折叠和保留换行的多行写法。描述缺失或为空时返回空字符串。缺依赖返回 `skill_capability_missing`，不影响无关 Agent。正文和资源始终是知识，不编译或执行 Workflow。

@@ -557,7 +557,7 @@ ToolActivity／ToolRow 用 TraceLine、Title、Icon、Description 和受控 Coll
 
 长普通文本在 Markdown 转换后的树中拆成相邻 Text 节点，不增加包装元素、换行或省略内容，继续沿原消息列和 GFM 展示完整正文；code／pre 保原结构。超过4096个字符串单位的文本按约2048单位组织，非ASCII沿 grapheme 边界，单一更长 grapheme 仍完整保留。原文字、标题、链接、表格、图片替代文字及 HTML 处理保持；全文仍先经宿主完整 EOF／SHA／UTF-8／scope 核验，复制使用原正文，不增加读取或文件权限。[原 Markdown 文件](test/markdown.test.tsx)保全部原断言并核实际 DOM 的完整长文本与 Unicode 边界；实际 Electron 可见性与全文资格归 Desktop owner 和[当前进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-09普通启动完整回归与制品读取)，不据此承诺固定内存或所有设备的延迟。
 
-浏览器执行沿工具行显示已核调用中的可选 `description`，使用可读动作名和最多40个Unicode字符的短说明；省略描述仍可正常执行，完整原描述保存在原调用中；加载技能只显示真实 Skill ID，不附调用目的；读取资料只显示 Skill ID／资源路径，不附执行描述。未知定义／版本不读取该字段，旧记录不补造。Native 通过原 `Message.target` 投影，通用组件也识别这三个公开名称的简短参数，保持单行省略与完整 title；描述不参与执行状态、审批或文件打开资格。已识别的浏览器操作在无真实异常时只绘制静态摘要，即使恢复了旧展开状态也不挂载原始正文或调用宿主 reader；失败、拒绝、结果未知及未核实记录继续沿原异常／原始 reader。
+浏览器执行沿工具行显示已核调用中的可选 `description`，使用可读动作名和最多40个Unicode字符的短说明。加载技能显示技能名，读取资料显示技能名和资源路径。Native 在 `Message.target` 投影准确插件版本保存的名称，缺失时保留动作和可用路径。通用组件继续识别这三个公开名称的简短参数，保留单行省略和完整 title。已识别的技能资料读取失败在原详情说明具体原因。浏览器无真实异常时只绘制静态摘要，失败、拒绝、结果未知及未核实记录沿原异常和原始 reader 呈现。
 
 原工具组件允许宿主给 `Message.target` 传展示文本，不从文本取得文件或执行权限。Native 的已知工具行沿准确执行结果与当前视图适配；未来定义／版本不借旧同名分类解释，原文仍可展开。Shell 操作继续复用原工具图标，实际身份、目标、状态与限定证据归 [Desktop owner](../../apps/desktop/README.md#原工具过程与结果阅读)。
 

@@ -14,7 +14,12 @@ import {
 } from '@kite-ai/agent/extensions';
 import { createFileTools, createWorkspaceFiles } from '@kite-ai/agent/files';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
-import { registerSkillReadTool, SkillError, type SkillSummary } from '@kite-ai/agent/skills';
+import {
+  registerSkillReadTool,
+  type SkillBody,
+  SkillError,
+  type SkillSummary,
+} from '@kite-ai/agent/skills';
 import {
   agentContractSource,
   type ContextSource,
@@ -40,6 +45,10 @@ const skillIds = ['skills.load', 'skills.resource'];
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 function source(id: string, kind: string, content: string): ContextSource {
   return { id, kind, scope: 'run-knowledge', digest: digest(content), content };
+}
+function skillBodyContent(skill: SkillBody): string {
+  if (!skill.sharedResourcePaths?.length) return skill.body;
+  return `${skill.body}\n\nKite package resource paths (pass an exact path to read_skill_resource):\n${JSON.stringify(skill.sharedResourcePaths)}`;
 }
 function object(input: Json): JsonObject {
   if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -411,13 +420,14 @@ export async function createWorkspaceAssembly(options: {
             return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
           if (id === 'skills.load') {
             const sourceId = skillKnowledgeSourceId(value.id);
+            const content = skillBodyContent(selected);
             const alreadyLoaded = await skillContentAlreadyVisible(
               context,
               id,
               sourceId,
               selected.version,
               digest(selected.id),
-              selected.body,
+              content,
             );
             if (context.signal.aborted)
               return { outcome: 'cancelled', content: 'cancelled_after_skill_read' };
@@ -425,7 +435,7 @@ export async function createWorkspaceAssembly(options: {
               outcome: 'succeeded',
               content: alreadyLoaded
                 ? 'already_loaded: The complete Skill instructions are already in this request.'
-                : selected.body,
+                : content,
               details: {
                 skillId: value.id,
                 version: selected.version,
@@ -433,7 +443,7 @@ export async function createWorkspaceAssembly(options: {
                 catalogueDigest: digest(selected.id),
                 resources: selected.resources as unknown as Json,
                 ...(alreadyLoaded
-                  ? { alreadyLoaded: true, verifiedModelContentDigest: digest(selected.body) }
+                  ? { alreadyLoaded: true, verifiedModelContentDigest: digest(content) }
                   : {}),
               },
             };
@@ -533,6 +543,9 @@ export async function createWorkspaceAssembly(options: {
               'skill_unavailable',
               'skill_version_changed',
               'skill_resource_not_declared',
+              'skill_resource_missing',
+              'skill_resource_changed',
+              'skill_resource_snapshot_unavailable',
               'skill_path_changed',
               'skill_path_denied',
               'skill_resource_denied',
@@ -615,7 +628,7 @@ export async function createWorkspaceAssembly(options: {
         const sourceId = skillKnowledgeSourceId(id);
         if (selection?.skillBodyIds && !selection.skillBodyIds.has(sourceId)) continue;
         const selected = await checkpointBody(id);
-        if (selected) result.push(source(sourceId, 'skill', selected.body));
+        if (selected) result.push(source(sourceId, 'skill', skillBodyContent(selected)));
       }
       const resourceIds = new Set([
         ...(selection?.skillResourceIds ?? []),

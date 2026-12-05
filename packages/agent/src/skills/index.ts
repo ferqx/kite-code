@@ -11,7 +11,11 @@ import {
 } from '../platform/knowledge-reads';
 
 export { registerSkillReadTool } from '../execution/definition-owner';
-export { KnowledgeReadCleanupError, type KnowledgeReadScope } from '../platform/knowledge-reads';
+export {
+  type KnowledgeFileAccess,
+  KnowledgeReadCleanupError,
+  type KnowledgeReadScope,
+} from '../platform/knowledge-reads';
 
 export interface SkillSummary {
   id: string;
@@ -26,6 +30,7 @@ export interface SkillDocument extends SkillSummary {
 }
 export interface SkillBody extends SkillDocument {
   resources: { id: string; path: string }[];
+  sharedResourcePaths?: string[];
 }
 export interface SkillSourceOptions {
   knowledgeScope?: KnowledgeReadScope;
@@ -34,6 +39,11 @@ export interface SkillSourceOptions {
   locations: readonly string[];
   /** Trusted host identity for a single sealed knowledge document, independent of its mount. */
   sealedIdentity?: string;
+  /** Exact installed package supplying parent-relative references for this one Skill. */
+  sharedResources?: {
+    root: string;
+    manifest(files: KnowledgeFileAccess): Promise<ReadonlyMap<string, string>>;
+  };
   limits?: { maxSkills?: number; maxTextBytes?: number; maxResources?: number };
 }
 export class SkillError extends Error {
@@ -68,11 +78,16 @@ export function createSkillSource(options: SkillSourceOptions) {
   const maximum = options.limits?.maxSkills;
   const textBytes = options.limits?.maxTextBytes;
   const resourceMaximum = options.limits?.maxResources;
+  const shared = options.sharedResources;
   if (
     !roots.length ||
     roots.some((root) => !isAbsolute(root) || root.length > 4096) ||
     (maximum !== undefined && locations.length > maximum) ||
     locations.some((path) => !isAbsolute(path) || path.length > 4096) ||
+    (shared !== undefined &&
+      (locations.length !== 1 ||
+        !isAbsolute(shared.root) ||
+        !inside(shared.root, locations[0]!))) ||
     (options.sealedIdentity !== undefined &&
       (locations.length !== 1 ||
         options.sealedIdentity.length !== 70 ||
@@ -84,13 +99,28 @@ export function createSkillSource(options: SkillSourceOptions) {
     throw new SkillError('invalid_skill_configuration');
   const scope = options.knowledgeScope ?? createKnowledgeReadScope();
   let entries = new Map<string, SkillSummary>();
-  async function read(path: string, files: KnowledgeFileAccess, maximumBytes = textBytes) {
+  async function read(
+    path: string,
+    files: KnowledgeFileAccess,
+    maximumBytes = textBytes,
+    verification?: { root: string; digest: string },
+  ) {
     const target = await realpath(path);
-    const trusted = await Promise.all(roots.map((root) => realpath(root)));
+    const trusted = await Promise.all(
+      (verification ? [verification.root] : roots).map((root) => realpath(root)),
+    );
+    if (verification && (relative(path, target) || relative(verification.root, trusted[0]!)))
+      throw new SkillError('skill_resource_denied');
     if (!trusted.some((root) => inside(root, target))) throw new SkillError('skill_path_denied');
     const expected = await lstat(target);
-    return files.read(target, constants.O_RDONLY | constants.O_NOFOLLOW, async (handle) => {
+    if (verification && (!expected.isFile() || expected.nlink !== 1))
+      throw new SkillError('skill_resource_denied');
+    const flags =
+      constants.O_RDONLY | constants.O_NOFOLLOW | (verification ? constants.O_NONBLOCK : 0);
+    return files.read(target, flags, async (handle) => {
       const stat = await handle.stat();
+      if (verification && (!stat.isFile() || stat.nlink !== 1))
+        throw new SkillError('skill_resource_denied');
       if (stat.dev !== expected.dev || stat.ino !== expected.ino)
         throw new SkillError('skill_path_changed');
       if (!stat.isFile() || (maximumBytes !== undefined && stat.size > maximumBytes))
@@ -108,15 +138,41 @@ export function createSkillSource(options: SkillSourceOptions) {
       }
       if ((maximumBytes !== undefined && offset > maximumBytes) || offset > stat.size)
         throw new SkillError('skill_text_limit');
+      const content = bytes.subarray(0, offset);
+      if (
+        verification &&
+        createHash('sha256').update(content).digest('hex') !== verification.digest
+      )
+        throw new SkillError('skill_resource_changed');
       let body: string;
       try {
-        body = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
+        body = new TextDecoder('utf-8', { fatal: true }).decode(content);
       } catch {
         throw new SkillError('skill_text_invalid');
       }
       if (body.includes('\0')) throw new SkillError('skill_text_invalid');
       return { target, body };
     });
+  }
+  const hasParent = (path: string) => path.split(/[\\/]/).includes('..');
+  function sharedTarget(location: string, path: string) {
+    const reference = /^((?:\.\.\/)+)([^\p{Cc}\s\\<>:"|?*#%]+)$/u.exec(path);
+    if (!shared || !reference || path.length > 4096) return;
+    const [, parents, filename] = reference;
+    const parts = filename!.split('/');
+    if (parts.some((part) => !part || part.startsWith('.') || part.endsWith('.'))) return;
+    const directory = resolve(location, '..');
+    const prefix = relative(shared.root, directory);
+    if (
+      !inside(shared.root, directory) ||
+      !prefix ||
+      parents!.length / 3 > prefix.split(sep).length
+    )
+      return;
+    const target = resolve(directory, path);
+    const key = relative(shared.root, target).split(sep).join('/');
+    if (key.split('/').some((part) => part.startsWith('.'))) return;
+    return { target, key };
   }
   function summary(target: string, body: string): SkillSummary {
     const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body)?.[1] ?? '';
@@ -172,7 +228,7 @@ export function createSkillSource(options: SkillSourceOptions) {
       availableCapabilities?: readonly string[];
     },
     files: KnowledgeFileAccess,
-  ): Promise<SkillBody> {
+  ) {
     const entry = entries.get(input.id);
     if (!entry) throw new SkillError('skill_not_discovered');
     const value = await read(entry.location, files);
@@ -184,17 +240,53 @@ export function createSkillSource(options: SkillSourceOptions) {
     );
     if (missing.length) throw new SkillError('skill_capability_missing');
     const resources: SkillBody['resources'] = [];
-    for (const match of value.body.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
-      const path = match[1]!;
-      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path) || path.startsWith('#')) continue;
-      if (isAbsolute(path) || path.length > 4096 || path.split(/[\\/]/).includes('..'))
-        throw new SkillError('skill_resource_denied');
-      if (resources.some((item) => item.path === path)) continue;
+    const sharedReferences = new Map<string, ReturnType<typeof sharedTarget>>();
+    const add = (path: string) => {
+      if (resources.some((item) => item.path === path)) return;
       if (resourceMaximum !== undefined && resources.length >= resourceMaximum)
         throw new SkillError('skill_resource_limit');
       resources.push({ id: hash(`${current.id}:${current.version}:${path}`), path });
+    };
+    for (const match of value.body.matchAll(/\[[^\]]*\]\(([^\s)]+)\)/g)) {
+      const path = match[1]!;
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path) || path.startsWith('#')) continue;
+      if (shared && hasParent(path)) {
+        sharedReferences.set(path, sharedTarget(current.location, path));
+        continue;
+      }
+      if (isAbsolute(path) || path.length > 4096 || hasParent(path))
+        throw new SkillError('skill_resource_denied');
+      add(path);
     }
-    return { ...current, body: value.body, resources };
+    if (shared) {
+      // Imported Skills also use inline code spans for literal Markdown file references.
+      for (const match of value.body.matchAll(/(?<!`)`((?:\.\.\/)+[^`\s]+\.md)`(?!`)/gi)) {
+        const path = match[1]!;
+        sharedReferences.set(path, sharedTarget(current.location, path));
+      }
+    }
+    let manifest: ReadonlyMap<string, string> | undefined;
+    if (shared && [...sharedReferences.values()].some(Boolean)) {
+      try {
+        manifest = await shared.manifest(files);
+      } catch (error) {
+        if (!(error instanceof SkillError) || error.code !== 'skill_resource_snapshot_unavailable')
+          throw error;
+      }
+    }
+    const sharedResourcePaths: string[] = [];
+    for (const [path, reference] of sharedReferences) {
+      if (!reference || !manifest?.has(reference.key)) continue;
+      add(path);
+      sharedResourcePaths.push(path);
+    }
+    const skill: SkillBody = {
+      ...current,
+      body: value.body,
+      resources,
+      ...(sharedResourcePaths.length ? { sharedResourcePaths } : {}),
+    };
+    return { skill, sharedReferences, manifest };
   }
   return {
     list() {
@@ -222,7 +314,8 @@ export function createSkillSource(options: SkillSourceOptions) {
         return { entries: [...next.values()].sort((a, b) => a.id.localeCompare(b.id)), errors };
       });
     },
-    load: (input: Parameters<typeof load>[0]) => scope.run((files) => load(input, files)),
+    load: (input: Parameters<typeof load>[0]) =>
+      scope.run(async (files) => (await load(input, files)).skill),
     /** Human-facing knowledge preview only; never supplies resources or execution authority. */
     readDocument: (input: { id: string; version: string; maxTextBytes: number }) =>
       scope.run((files) => readDocument(input, files)),
@@ -233,7 +326,7 @@ export function createSkillSource(options: SkillSourceOptions) {
       availableCapabilities?: readonly string[];
     }) {
       return scope.run(async (files) => {
-        const skill = await load(
+        const { skill, sharedReferences, manifest } = await load(
           {
             id: input.skillId,
             version: input.version,
@@ -241,9 +334,30 @@ export function createSkillSource(options: SkillSourceOptions) {
           },
           files,
         );
-        if (!skill.resources.some((resource) => resource.path === input.path))
-          throw new SkillError('skill_resource_not_declared');
-        const value = await read(resolve(skill.location, '..', input.path), files);
+        let value: Awaited<ReturnType<typeof read>>;
+        if (shared && hasParent(input.path)) {
+          const target = sharedTarget(skill.location, input.path);
+          if (!target) throw new SkillError('skill_resource_denied');
+          if (!sharedReferences.has(input.path))
+            throw new SkillError('skill_resource_not_declared');
+          if (!manifest) throw new SkillError('skill_resource_snapshot_unavailable');
+          const expected = manifest.get(target.key);
+          if (!expected) throw new SkillError('skill_resource_missing');
+          try {
+            value = await read(target.target, files, textBytes, {
+              root: shared.root,
+              digest: expected,
+            });
+          } catch (cause) {
+            if (['ENOENT', 'ENOTDIR'].includes((cause as { code?: string }).code ?? ''))
+              throw new SkillError('skill_resource_missing');
+            throw cause;
+          }
+        } else {
+          if (!skill.resources.some((resource) => resource.path === input.path))
+            throw new SkillError('skill_resource_not_declared');
+          value = await read(resolve(skill.location, '..', input.path), files);
+        }
         return {
           id: hash(`${skill.id}:${skill.version}:${input.path}`),
           version: hash(value.body),

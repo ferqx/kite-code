@@ -16,6 +16,7 @@ import {
 } from '@kite-ai/agent/sources';
 import {
   type InstalledUserSkill,
+  installedPluginResourceManifest,
   installedUserSkillDocument,
   pluginSkillSnapshotIdentity,
   verifyInstalledUserSkillResource,
@@ -315,6 +316,7 @@ export function createConfiguredSkillSource(
                     );
                   if (!roots.some((trusted) => inside(trusted, target)))
                     throw new AgentError('skill_path_denied');
+                  const pluginSnapshot = installed?.pluginResourceSnapshot;
                   const source = createSkillSource({
                     trustedRoots: roots,
                     locations: [installed ? target : path],
@@ -322,6 +324,15 @@ export function createConfiguredSkillSource(
                     ...(installed?.pluginSnapshotPath
                       ? {
                           sealedIdentity: pluginSkillSnapshotIdentity(installed.pluginSnapshotPath),
+                        }
+                      : {}),
+                    ...(pluginSnapshot
+                      ? {
+                          sharedResources: {
+                            root: pluginSnapshot.root,
+                            manifest: (files) =>
+                              installedPluginResourceManifest(pluginSnapshot, files),
+                          },
                         }
                       : {}),
                   });
@@ -431,14 +442,16 @@ export function createConfiguredSkillSource(
       return admitted(async () => {
         if (installed) {
           await installedUserSkillDocument(installed);
-          const skill = await source.load({
-            id: input.skillId,
-            version: input.version,
-            availableCapabilities: input.availableCapabilities,
-          });
-          if (!skill.resources.some((resource) => resource.path === input.path))
-            throw new SkillError('skill_resource_not_declared');
-          await verifyInstalledUserSkillResource(installed, input.path);
+          if (!(installed.pluginResourceSnapshot && input.path.split(/[\\/]/).includes('..'))) {
+            const skill = await source.load({
+              id: input.skillId,
+              version: input.version,
+              availableCapabilities: input.availableCapabilities,
+            });
+            if (!skill.resources.some((resource) => resource.path === input.path))
+              throw new SkillError('skill_resource_not_declared');
+            await verifyInstalledUserSkillResource(installed, input.path);
+          }
         }
         return source.readResource(
           builtinSources.has(source)

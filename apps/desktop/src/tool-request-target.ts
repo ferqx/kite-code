@@ -1,3 +1,5 @@
+import type { Execution, Run } from '@kite-ai/client';
+
 const versions: Readonly<Record<string, readonly string[]>> = {
   'files.read': ['2', '3', '4', '5'],
   'files.view_images': ['1'],
@@ -26,6 +28,61 @@ const versions: Readonly<Record<string, readonly string[]>> = {
   'skills.resource': ['1'],
   'browser.execute': ['1'],
 };
+
+type ToolTargetExecution = Pick<
+  Execution,
+  'definitionId' | 'definitionVersion' | 'runId' | 'sessionId' | 'originStoreId'
+>;
+
+export function nativePluginSkillTargetId(
+  target: string | undefined,
+  execution: ToolTargetExecution,
+) {
+  if (
+    execution.definitionVersion !== '1' ||
+    (execution.definitionId !== 'skills.load' && execution.definitionId !== 'skills.resource')
+  )
+    return;
+  return /^(plugin-skill-[a-f0-9]{64})(?= · |$)/u.exec(target ?? '')?.[1];
+}
+
+/** Display the original installed component name without exposing its snapshot path. */
+export function nativeToolDisplayTarget(
+  target: string | undefined,
+  execution: ToolTargetExecution,
+  run?: Pick<Run, 'id' | 'sessionId' | 'originStoreId' | 'configuration'>,
+) {
+  const id = nativePluginSkillTargetId(target, execution);
+  if (!id) return target;
+  const path = target!.slice(id.length + ' · '.length);
+  const object = (value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  let name: string | undefined;
+  if (
+    run?.id === execution.runId &&
+    run.sessionId === execution.sessionId &&
+    run.originStoreId === execution.originStoreId
+  ) {
+    const snapshot = object(object(run.configuration)?.snapshot);
+    const captured = object(snapshot?.configuration);
+    const configuration =
+      typeof snapshot?.roleId === 'string' ? object(captured?.configuration) : captured;
+    if (Array.isArray(configuration?.skills)) {
+      const matches = configuration.skills.map(object).filter((row) => row?.id === id);
+      const skill = matches.length === 1 ? matches[0] : undefined;
+      if (object(skill?.options)?.managedPluginSkill === true && typeof skill?.path === 'string') {
+        const pin =
+          /^kite-plugin-skill:v1\/plugin-[a-f0-9]{64}\/[a-f0-9]{40}\/[a-f0-9]{64}\/skills\/([a-z0-9][a-z0-9-]{0,63})$/u.exec(
+            skill.path,
+          );
+        if (pin?.[0] === skill.path) name = pin?.[1];
+      }
+    }
+  }
+  return [name, path].filter(Boolean).join(' · ') || undefined;
+}
 
 /** Keep request text bounded without splitting Unicode code points. */
 function bounded(value: string): string {

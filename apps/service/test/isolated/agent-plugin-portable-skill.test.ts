@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -11,12 +12,148 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import type { ToolContext } from '@kite-ai/agent/extensions';
 import { skillKnowledgeSourceId } from '@kite-ai/agent/sources';
 import { createAgentPluginStore } from '../../src/agent-plugin-store';
 import { createWorkspaceAssembly } from '../../src/assembly';
 import { readSkillSelection } from '../../src/child-configuration';
 import { inheritEnabledPluginSkills } from '../../src/installed-user-skills';
 import { createConfiguredSkillSource } from '../../src/skill-source';
+
+test('an installed plugin exposes its declared shared files from the original verified package', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-shared-plugin-skill-')));
+  const profilePath = join(root, 'profile');
+  const workspaceRoot = join(root, 'workspace');
+  mkdirSync(profilePath);
+  mkdirSync(workspaceRoot);
+  const shared = '../../references/pre-flight.md';
+  const linked = '../../references/second.md';
+  const outside = '../../../outside.md';
+  const absent = '../../references/absent.md';
+  const body = `---\nname: guide\ndescription: A reading guide.\n---\nRead \`${shared}\`. [Second](${linked}) [Missing](${absent}) [Outside](${outside})\n`;
+  const store = createAgentPluginStore(profilePath);
+  try {
+    store.install(
+      {
+        source: 'https://github.com/example/shared-guide',
+        revision: 'a'.repeat(40),
+        marketplace: { entryId: 'codex:shared-guide', options: {} },
+        files: new Map([
+          [
+            'plugin.json',
+            Buffer.from(
+              JSON.stringify({
+                $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+                name: 'shared-guide',
+              }),
+            ),
+          ],
+          ['skills/guide/SKILL.md', Buffer.from(body)],
+          ['references/pre-flight.md', Buffer.from('Shared first step.')],
+          ['references/second.md', Buffer.from('Shared second step.')],
+          ['references/unlisted.md', Buffer.from('No reference in the guide.')],
+        ]),
+      },
+      'w',
+    );
+    const binding = store.skills('w')[0]!;
+    const { id } = binding;
+    const assembly = await createWorkspaceAssembly({
+      workspaceRoot,
+      profile: { profilePath } as Parameters<typeof createConfiguredSkillSource>[0]['profile'],
+      toolIds: ['skills.load', 'skills.resource'],
+      installedUserSkills: [binding],
+      selectedSkills: [id],
+    });
+    try {
+      const tools = assembly.extensions.flatMap((extension) => extension.tools ?? []);
+      const load = tools.find((tool) => tool.id === 'skills.load')!;
+      const resource = tools.find((tool) => tool.id === 'skills.resource')!;
+      const context = { signal: new AbortController().signal } as ToolContext;
+      const loaded = await load.execute({ id }, context);
+      expect(loaded).toMatchObject({
+        outcome: 'succeeded',
+        details: {
+          resources: [{ path: linked }, { path: shared }],
+        },
+      });
+      expect(loaded.content.startsWith(body)).toBe(true);
+      expect(loaded.content).toContain(JSON.stringify([linked, shared]));
+      const read = (path: string) => resource.execute({ id, path }, context);
+      const sharedRead = await read(shared);
+      expect(sharedRead).toMatchObject({ outcome: 'succeeded', content: 'Shared first step.' });
+      expect(await read(linked)).toMatchObject({
+        outcome: 'succeeded',
+        content: 'Shared second step.',
+      });
+      const loadedDetails = loaded.details as { version: string; catalogueDigest: string };
+      const resourceDetails = sharedRead.details as { version: string; catalogueDigest: string };
+      const knowledge = await assembly.sources.capture(
+        {
+          sessionId: 's',
+          workspaceId: 'w',
+          definitionId: 'runtime.workspace_context',
+          input: null,
+        },
+        {
+          skillReads: [
+            { skillId: id, ...loadedDetails },
+            { skillId: id, path: shared, ...resourceDetails },
+          ],
+          skillResourceIds: new Set([skillKnowledgeSourceId(id, shared)]),
+        },
+      );
+      expect(
+        knowledge.find(({ id: sourceId }) => sourceId === skillKnowledgeSourceId(id))?.content,
+      ).toBe(loaded.content);
+      expect(knowledge.find(({ kind }) => kind === 'skill_resource')?.content).toBe(
+        sharedRead.content,
+      );
+      expect(
+        store.recoverSkills([{ id, path: binding.pluginSnapshotPath!, digest: binding.digest! }])[0]
+          ?.pluginResourceSnapshot,
+      ).toEqual(binding.pluginResourceSnapshot);
+      for (const [path, code] of [
+        ['references/pre-flight.md', 'skill_resource_not_declared'],
+        ['../../references/unlisted.md', 'skill_resource_not_declared'],
+        [absent, 'skill_resource_missing'],
+        [outside, 'skill_resource_denied'],
+        ['../../.kite-plugin/marketplace.json', 'skill_resource_denied'],
+      ] as const)
+        expect(await read(path)).toMatchObject({ outcome: 'failed', content: code });
+      const snapshot = binding.pluginResourceSnapshot!;
+      const target = join(snapshot.root, 'references', 'pre-flight.md');
+      writeFileSync(target, 'Modified after installation.');
+      expect(await read(shared)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_changed',
+      });
+      unlinkSync(target);
+      expect(await read(shared)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_missing',
+      });
+      linkSync(join(snapshot.root, 'references', 'second.md'), target);
+      expect(await read(shared)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_denied',
+      });
+      unlinkSync(snapshot.manifestPath);
+      expect(await load.execute({ id }, context)).toMatchObject({
+        outcome: 'succeeded',
+        content: body,
+      });
+      expect(await read(shared)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_snapshot_unavailable',
+      });
+    } finally {
+      await assembly.dispose();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('a sealed Run resolves the old market Skill and knowledge identity after relocating its profile', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kite-portable-market-skill-')));

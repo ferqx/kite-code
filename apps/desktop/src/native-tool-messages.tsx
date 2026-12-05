@@ -22,7 +22,7 @@ import {
   nativeShellCommandChunkBytes,
   nativeShellJobMatches,
 } from './tool-messages-bridge';
-import { nativeToolRequestTarget } from './tool-request-target';
+import { nativeToolDisplayTarget, nativeToolRequestTarget } from './tool-request-target';
 
 const emptyToolFacts: NativeToolMessageFact[] = [];
 
@@ -891,12 +891,16 @@ export function liveToolMessages(
               ...(input?.label ? { label: input.label } : {}),
               target: execution.definitionId.startsWith('shell.')
                 ? undefined
-                : (execution.target ??
-                  nativeToolRequestTarget(
-                    execution.toolInput,
-                    execution.definitionId,
-                    execution.definitionVersion,
-                  )),
+                : nativeToolDisplayTarget(
+                    execution.target ??
+                      nativeToolRequestTarget(
+                        execution.toolInput,
+                        execution.definitionId,
+                        execution.definitionVersion,
+                      ),
+                    execution,
+                    run,
+                  ),
             },
             `native-execution:${execution.id}`,
             '',

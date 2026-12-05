@@ -2144,6 +2144,11 @@ export function createAgentPluginStore(
                 root,
                 digest: entry.skillDigests[skill.name],
                 plugin: true,
+                pluginResourceSnapshot: {
+                  root: packageRoot,
+                  manifestPath: provenancePath(entry),
+                  content: entry.content,
+                },
                 pluginSnapshotPath: pluginSkillSnapshotPath(
                   entry.id,
                   entry.revision,
@@ -2235,6 +2240,15 @@ export function createAgentPluginStore(
           digest: record.digest,
           plugin: true,
           ...(portable ? { pluginSnapshotPath: record.path } : {}),
+          ...(installedEntry
+            ? {
+                pluginResourceSnapshot: {
+                  root: pack,
+                  manifestPath: provenancePath(installedEntry),
+                  content: installedEntry.content,
+                },
+              }
+            : {}),
         };
       });
     },

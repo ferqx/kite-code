@@ -1,5 +1,5 @@
 import type { ContextEstimate, Execution, Message, Run } from '@kite-ai/client';
-import { nativeToolRequestTarget } from './tool-request-target';
+import { nativeToolDisplayTarget, nativeToolRequestTarget } from './tool-request-target';
 
 /** Budget for added command fragments; existing metadata retains the original IPC response cap. */
 export const nativeToolMessagePageBytes = 524288;
@@ -412,6 +412,7 @@ export function nativeRunFact(run: NativeRunFact): NativeRunFact {
 
 export function nativeToolExecution(
   execution: NativeToolExecution & Partial<Pick<Execution, 'toolInput'>>,
+  run?: Run,
 ): NativeToolExecution {
   const {
     id,
@@ -443,7 +444,11 @@ export function nativeToolExecution(
     shellExitCode: nativeShellExitCode(execution),
     target: definitionId.startsWith('shell.')
       ? undefined
-      : nativeToolRequestTarget(execution.toolInput, definitionId, definitionVersion),
+      : nativeToolDisplayTarget(
+          nativeToolRequestTarget(execution.toolInput, definitionId, definitionVersion),
+          execution,
+          run,
+        ),
     inputReady: execution.toolInput !== undefined,
   };
 }
