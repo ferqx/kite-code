@@ -38,6 +38,12 @@ async function bounded<T>(value: Promise<T>): Promise<T> {
     clearTimeout(timer);
   }
 }
+// A public Run can finish while the Store Worker still owns the SQLite write lock.
+function openFixtureWriter(profile: { dataRoot: string; profile: string }): Database {
+  const db = new Database(join(profile.dataRoot, profile.profile, 'core.db'));
+  db.run('PRAGMA busy_timeout=1000');
+  return db;
+}
 async function fixture(
   options: {
     automatic?: boolean;
@@ -534,7 +540,7 @@ test('accepted follow-up between summary completion and publication does not cha
 for (const addition of ['message', 'result_ref'] as const)
   test(`compression final SQL rejects actual ${addition} added after summary completion`, async () => {
     const f = await fixture();
-    const physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    const physical = openFixtureWriter(f.profile);
     try {
       await f.work('original', 'original work');
       const selection = (await f.store.getView('s')).session.contextSelectionId;
@@ -708,7 +714,7 @@ for (const fault of ['provider', 'commit', 'cancel', 'append', 'source'] as cons
         }),
         selection = before.selection.id;
       if (fault === 'commit') {
-        physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+        physical = openFixtureWriter(f.profile);
         physical.run(
           "CREATE TRIGGER fail_compression BEFORE UPDATE OF kind ON context_snapshot WHEN NEW.kind='compression' BEGIN SELECT RAISE(ABORT,'commit failure'); END",
         );
@@ -868,7 +874,7 @@ test('unchanged selected history refuses another summary; final Run completion r
   try {
     await f.work('original', 'original work');
     const selection = (await f.store.getSession('s'))!.contextSelectionId;
-    physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    physical = openFixtureWriter(f.profile);
     physical.run(
       "CREATE TRIGGER fail_run_completion BEFORE UPDATE OF status ON run WHEN NEW.status='completed' AND EXISTS(SELECT 1 FROM command WHERE id=NEW.origin_command_id AND kind='context.compress') BEGIN SELECT RAISE(ABORT,'completion failure'); END",
     );
@@ -1062,7 +1068,7 @@ test('original scope denial, actual hard permission denial and unsupported Part 
     await f.work('original', 'original work');
     const selection = (await f.store.getSession('s'))!.contextSelectionId,
       count = f.requests.length;
-    physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    physical = openFixtureWriter(f.profile);
     physical.run(
       "UPDATE message_part SET kind='future.opaque',content_version=9 WHERE message_id=(SELECT id FROM message WHERE role='user' LIMIT 1)",
     );
@@ -1103,7 +1109,7 @@ test('manual-only default never auto invokes slot and reset publication rollback
         await f.store.getSelectedContext({ expectedStoreId: f.storeId, sessionId: 's' })
       ).compression!,
       count = f.requests.length;
-    physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    physical = openFixtureWriter(f.profile);
     physical.run(
       "CREATE TRIGGER reset_fault BEFORE INSERT ON context_snapshot WHEN NEW.kind='compression_reset' BEGIN SELECT RAISE(ABORT,'reset fault'); END",
     );
@@ -1375,7 +1381,7 @@ test('automatic SQL publication failure is not classified as a safe Provider fai
   let physical: Database | undefined;
   try {
     await f.work('original', 'original work');
-    physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
+    physical = openFixtureWriter(f.profile);
     physical.run(
       "CREATE TRIGGER unsafe_auto_write BEFORE UPDATE OF kind ON context_snapshot WHEN NEW.kind='compression' BEGIN SELECT RAISE(ABORT,'unconfirmed Store publication'); END",
     );
@@ -1403,10 +1409,13 @@ test('ordinary Model continuation refuses unsupported Parts while readonly histo
   try {
     await f.work('original', 'original work');
     const count = f.requests.length;
-    physical = new Database(join(f.profile.dataRoot, f.profile.profile, 'core.db'));
-    physical.run(
+    physical = openFixtureWriter(f.profile);
+    const seeded = physical.run(
       "UPDATE message_part SET content_version=91 WHERE message_id=(SELECT id FROM message WHERE role='user' LIMIT 1)",
     );
+    expect(seeded.changes).toBe(1);
+    physical.close();
+    physical = undefined;
     expect(
       (
         await f.store.getSelectedContext({ expectedStoreId: f.storeId, sessionId: 's' })

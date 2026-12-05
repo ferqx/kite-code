@@ -18,7 +18,7 @@
 
 [compression.test.ts](compression.test.ts) 使用真实 Core/SQLite/Artifact 和固定 Model，证明手动/自动共用原 Loop、独立 Model usage、贡献→压缩→必要完成策略顺序、冲突/权限零调用、原始历史与摘要范围、完整 ≥17MiB Fork/原正文 cold readonly、损坏正文零下一 Provider。真实 Provider 故障、取消 partial、新输入、压缩/最终 Run SQL rollback 都不能发布摘要；无新历史不再次收费，reset 安全预检/unsafe 保点/零 Provider/noop 有实际断言。默认算法与上层客户端装配不由这些 Core fixture 证明。
 
-同一 fixture 还验证完整大 focus/算法说明、可信摘要拒绝保旧点、自动 Provider 失败后旧上下文继续、未变化输入不重复压缩、新输入和手动重试。持久 SQL 失败不会降级成安全继续；未知 Part 可读历史但不进入下一 Model。reset 使用实际 Step capability 快照，目录变化仍保旧点，不能跳过 freshness。
+同一 fixture 还验证完整大 focus/算法说明、可信摘要拒绝保旧点、自动 Provider 失败后旧上下文继续、未变化输入不重复压缩、新输入和手动重试。持久 SQL 失败不会降级成安全继续；未知 Part 可读历史但不进入下一 Model。独立 SQLite 测试写连接使用既有 1000 ms 有界等待，覆盖写入测试数据、安装故障触发器及发布前置反例；保留原有写入时序，不调整生产写入或用例总时限。reset 使用实际 Step capability 快照，目录变化仍保旧点，不能跳过 freshness。
 
 普通输入沿原公开 Command 的 `receipt.runId` 定位实际 Run；新的 `run.start` 以原 Command 为 origin／rootWork，不因正文含“继续”或“新任务”派生另一条业务命令。历史 Source 保原出处，不能把原执行重标为新 Run。压缩的 `append` 安全反例用可信 Store 的 accept/apply 向准确维护 Run 真实提交新 Message 后再验证零生效摘要；公开人类输入在维护期间排队并不等于压缩输入已新增 Message。原 6 秒 barrier、测试预算与 finally 释放保持。
 
