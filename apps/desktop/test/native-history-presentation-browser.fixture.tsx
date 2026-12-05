@@ -15,6 +15,7 @@ import '@kite-ai/ui/desktop/style.css';
 export type PresentationPhase =
   | 'selection'
   | 'history'
+  | 'historyCatchup'
   | 'runs'
   | 'tools'
   | 'outputs'
@@ -53,6 +54,7 @@ if (!Number.isInteger(count) || count < 2 || count > 40) throw Error('invalid_fi
 const target = params.get('mode') === 'initial' ? 'a' : 'b';
 const viewAll = params.get('viewAll') === 'true';
 const turnOutputs = params.has('turnOutputs');
+const holdHistoryCatchup = params.has('holdHistoryCatchup');
 const control = sessionSwitchBridge({
   active: true,
   ...(turnOutputs ? { protocol: 'chat-completions' as const } : {}),
@@ -222,6 +224,19 @@ const bridge: NativeBridge = {
     }
     if (request.method === 'messages') {
       const sessionId = sessionFor(request);
+      if (holdHistoryCatchup && sessionId === target && request.changes) {
+        await gate(sessionId, 'historyCatchup');
+        return {
+          messages: [],
+          highWaterSeq: String(histories.get(sessionId)!.length + 1),
+          nextAfterSeq: null,
+          changes: {
+            ...request.changes,
+            nextCursor: request.changes.upperCursor,
+            removedIds: [],
+          },
+        };
+      }
       const remaining = histories
         .get(sessionId)!
         .filter(
@@ -267,6 +282,9 @@ const bridge: NativeBridge = {
           : {}),
         selection: {
           ...result.selection,
+          ...(holdHistoryCatchup && sessionId === target
+            ? { canReadHistoryPreviews: true, historyCursor: '1', historyTargetCursor: '2' }
+            : {}),
           session: {
             ...result.selection.session,
             nextSeq: String(histories.get(sessionId)!.length + 1),

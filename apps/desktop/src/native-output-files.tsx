@@ -74,6 +74,8 @@ export function useNativeOutputFiles(input: {
   historyEpoch?: number;
   pendingReading?: { storeId: string; sessionId: string };
   display?: NativeOutputDisplayState;
+  /** The current, verified history baseline may read saved outputs before catchup ends. */
+  readBaselineOutputs?: boolean;
   available?: boolean;
   onError?: (message: string) => void;
   onEdit: (file: OutputFileSummary, context?: OfficeEditContext) => Promise<void>;
@@ -386,6 +388,7 @@ export function useNativeOutputFiles(input: {
       cache,
       rootKey,
       readable,
+      !child && input.readBaselineOutputs === true,
       sourcesChecked,
       fileRevision(sessionId, runId),
       JSON.stringify(
@@ -406,6 +409,7 @@ export function useNativeOutputFiles(input: {
           cache,
           rootKey,
           readable,
+          input.readBaselineOutputs === true,
           sourcesChecked,
           displayRoot?.filesRevision ?? input.revision,
           JSON.stringify(displayRoot?.files),
@@ -559,6 +563,7 @@ export function useNativeOutputFiles(input: {
         <TurnOutputSlot
           key={`${key}/${turnId}`}
           readable={readable}
+          readBaselineOutputs={input.readBaselineOutputs}
           hasCards={() => windows.some(hasCards)}
           ready={(checked) =>
             sourcesChecked && windows.every((window) => checked.has(window) || cachedWindow(window))
@@ -653,24 +658,27 @@ export function useNativeOutputFiles(input: {
 // Share an observer for the existing turn boxes within this reading viewport.
 const turnObservers = new WeakMap<Element, IntersectionObserver>();
 const turnReaders = new WeakMap<Element, (nearby: boolean) => void>();
-const TurnOutputReadContext = createContext(true);
+const TurnOutputReadContext = createContext<boolean | undefined>(undefined);
 const TurnOutputCheckContext = createContext<((window: string) => void) | undefined>(undefined);
 
 function TurnOutputSlot({
   children,
   readable,
+  readBaselineOutputs = false,
   hasCards,
   ready,
 }: {
   children: ReactNode;
   readable: boolean;
+  readBaselineOutputs?: boolean;
   hasCards: () => boolean;
   ready: (checked: ReadonlySet<string>) => boolean;
 }) {
   const turn = useContext(ConversationTurnElementContext);
   // Undefined until the first visit. Afterwards retain the cards while new reads follow visibility.
   const [nearby, setNearby] = useState<boolean>();
-  const active = useConversationReadActive();
+  const conversationActive = useConversationReadActive();
+  const readActive = readable && (conversationActive || readBaselineOutputs);
   const release = useContext(InitialTurnOutputPresentationContext);
   const releaseRef = useRef(release);
   releaseRef.current = release;
@@ -678,12 +686,12 @@ function TurnOutputSlot({
   const markChecked = useCallback((window: string) => {
     setChecked((previous) => (previous.has(window) ? previous : new Set([...previous, window])));
   }, []);
-  const pending = !!release && active && readable && !ready(checked);
+  const pending = !!release && readActive && !ready(checked);
   useLayoutEffect(() => {
     if (!pending) release?.();
   }, [pending, release]);
   useEffect(() => {
-    if (!active) return;
+    if (!readActive) return;
     const target = turn?.current;
     const viewport = target?.closest('.conversation-viewport');
     const Observer = target?.ownerDocument.defaultView?.IntersectionObserver;
@@ -710,13 +718,13 @@ function TurnOutputSlot({
       observer.unobserve(target);
       turnReaders.delete(target);
     };
-  }, [active, turn]);
+  }, [readActive, turn]);
   // Keep the original reply mounted so releasing it preserves the reading geometry and identity.
   return (
     <>
       {pending && <span hidden data-turn-outputs-pending="" />}
       {(nearby !== undefined || hasCards()) && (
-        <TurnOutputReadContext value={nearby === true}>
+        <TurnOutputReadContext value={readActive && nearby === true}>
           <TurnOutputCheckContext value={pending ? markChecked : undefined}>
             {children}
           </TurnOutputCheckContext>
@@ -765,8 +773,7 @@ type OutputReaderInput = {
 };
 function OutputFileReader(input: OutputReaderInput) {
   const active = useConversationReadActive();
-  const nearby = useContext(TurnOutputReadContext);
-  const readActive = active && nearby;
+  const readActive = useContext(TurnOutputReadContext) ?? active;
   const markChecked = useContext(TurnOutputCheckContext);
   const reportChecked = useRef(markChecked);
   reportChecked.current = markChecked;

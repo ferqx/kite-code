@@ -2481,6 +2481,16 @@ function NativeDesktopContent({
     historyEpoch: state?.historyEpoch ?? 0,
     pendingReading,
     display: state?.outputFilesDisplay,
+    readBaselineOutputs:
+      historyState.phase === 'loading' &&
+      historyState.baselineReady &&
+      !!state?.selection?.canReadHistoryPreviews &&
+      state.selection.session.id === selected.current &&
+      !state.selection.viewLoading &&
+      !state.selection.permissionUnavailable &&
+      !directory?.unavailable &&
+      !settingsOpen &&
+      !utilityView,
     available:
       !state?.backgroundUnavailable &&
       !(state?.selection?.permissionUnavailable && !state.selection.viewLoading),

@@ -173,6 +173,7 @@ const report = {
     events: PresentationEvent[];
     historicalFrames: HistoricalOutputFrame[];
     failedReadFrames: OutputFrame[];
+    catchupFrames: OutputFrame[];
   }[],
 };
 const outputsOnly = process.argv.includes('--turn-outputs');
@@ -619,8 +620,76 @@ try {
       assert.deepEqual(failedReadFrames[firstRecoveredReply]?.files, []);
       assert.ok(failedReadFrames.slice(firstRecoveredReply).every((frame) => frame.visible));
       assert.deepEqual(failedReadFrames.at(-1)?.files, ['Output-a.pptx']);
+
+      await page.goto(
+        new URL('?mode=switch&turns=2&viewAll=true&turnOutputs=1&holdHistoryCatchup=1', server.url)
+          .href,
+      );
+      await firstFile.waitFor();
+      await page.evaluate(() => {
+        for (const phase of ['selection', 'history', 'runs', 'tools'] as const)
+          window.historyPresentationFixture.release(phase);
+        window.outputPhase = 'slow';
+      });
+      await page.getByRole('button', { name: 'Session B', exact: true }).click();
+      await page.waitForFunction(
+        () => window.historyPresentationFixture.pending().historyCatchup === 1,
+      );
+      await page.waitForFunction(
+        () => window.outputFrames.filter(({ phase }) => phase === 'slow').length >= 8,
+      );
+      assert.equal(
+        await second.isVisible(),
+        false,
+        'a saved reply must wait for its files during history catchup',
+      );
+      assert.equal(
+        await page.evaluate(() => window.historyPresentationFixture.pending().outputs),
+        1,
+      );
+      await page.screenshot({ path: path.join(artifact, `outputs-${theme}-catchup-pending.png`) });
+      await page.evaluate(() => window.historyPresentationFixture.release('outputs'));
+      await second.locator('.output-file-card').waitFor();
+      assert.equal(
+        await page.evaluate(() => window.historyPresentationFixture.pending().historyCatchup),
+        1,
+      );
+      await page.screenshot({ path: path.join(artifact, `outputs-${theme}-catchup-visible.png`) });
+      await page.evaluate(() => window.historyPresentationFixture.release('historyCatchup'));
+      await page.waitForFunction(
+        () =>
+          window.outputFrames.filter(({ phase, visible }) => phase === 'slow' && visible).length >=
+          8,
+      );
+      const catchupFrames = await page.evaluate(() =>
+        window.outputFrames.filter(({ phase }) => phase === 'slow'),
+      );
+      const firstCatchupReply = catchupFrames.findIndex(({ visible }) => visible);
+      assert.ok(firstCatchupReply > 0);
+      const visibleCatchup = catchupFrames.slice(firstCatchupReply);
+      assert.ok(visibleCatchup.every(({ visible }) => visible));
+      assert.deepEqual(
+        visibleCatchup.map(({ files }) => files),
+        visibleCatchup.map(() => ['Output-b.pptx']),
+      );
+      assert.ok(Math.abs(catchupFrames.at(-1)!.bottom) <= 1, JSON.stringify(visibleCatchup));
+      assert.equal(new Set(catchupFrames.map(({ node }) => node)).size, 1);
+      const catchupRequests = await page.evaluate(() =>
+        window.historyPresentationFixture.events.filter(
+          ({ kind, phase, sessionId }) =>
+            kind === 'request' && phase === 'outputs' && sessionId === 'b',
+        ),
+      );
+      assert.equal(catchupRequests.length, 1);
       assert.deepEqual(errors, []);
-      report.outputPresentation.push({ theme, frames, events, historicalFrames, failedReadFrames });
+      report.outputPresentation.push({
+        theme,
+        frames,
+        events,
+        historicalFrames,
+        failedReadFrames,
+        catchupFrames,
+      });
       await Bun.write(path.join(artifact, 'report.json'), JSON.stringify(report, null, 2));
       console.log(
         JSON.stringify({
