@@ -110,7 +110,10 @@ async function fixture(
           type: 'tool_call',
           id: 'spawn-worker',
           name: 'spawn_agent',
-          arguments: JSON.stringify({ prompt: 'Original child assignment' }),
+          arguments: JSON.stringify({
+            task_name: 'Inbox worker',
+            message: 'Original child assignment',
+          }),
         };
         yield { ...finish, reason: 'tool_calls' };
         return;
