@@ -6020,10 +6020,6 @@ body {
   min-height: 38px;
   justify-content: space-between;
   padding-inline: 8px;
-  border-radius: 7px;
-}
-.new-conversation-settings-popover .new-conversation-settings-row:hover {
-  background: var(--control-hover);
 }
 .new-conversation-settings-label {
   white-space: nowrap;
@@ -6072,10 +6068,13 @@ body {
   padding-inline: 7px 24px;
   border: 0;
   border-radius: var(--button-radius);
-  background: var(--accent);
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: end;
+}
+.new-conversation-branch-picker select:enabled:hover {
+  background: var(--control-hover);
 }
 .new-conversation-branch-picker select:focus-visible {
   outline: 2px solid var(--ring);

@@ -330,7 +330,7 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 ## 原桌面展示层
 
-[新对话](src/desktop/NewConversation.tsx)的「更多设置」接收宿主提供的工作树资格和起始分支选项。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题，同时保留工作树准备所需的输入区操作。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的进度或结果。[Composer](src/desktop/Composer.tsx) 的「停止任务」交由宿主取消当前尝试。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/README.md#native-新对话准备与首次发送)负责。
+[新对话](src/desktop/NewConversation.tsx)在宿主为当前 Git 项目提供工作树选项时显示「更多设置」。起始分支选择框将实际检出的分支合并到顶部的「当前分支」项，普通分支选择保留各自的值。悬停底色只绘制在可操作的选择框上，开关所在行保持透明，键盘聚焦显示描边。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题，同时保留工作树准备所需的输入区操作。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的进度或结果。[Composer](src/desktop/Composer.tsx) 的「停止任务」交由宿主取消当前尝试。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/README.md#native-新对话准备与首次发送)负责。
 
 [Conversation](src/desktop/Conversation.tsx) 在首次显示大段历史时将整段构建放入可中断的 React 更新。完整消息节点保留原身份和顺序，原生 `content-visibility` 推迟离屏条目的布局。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。连续滚动、全选、流式更新与中断恢复的实际窗口验证见 [Desktop owner](../../apps/desktop/README.md#大会话首次构建)。
 

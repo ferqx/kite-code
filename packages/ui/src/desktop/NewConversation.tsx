@@ -31,7 +31,7 @@ export interface NewConversationProps {
     enabled: boolean;
     available: boolean;
     branch?: string;
-    headLabel: string;
+    currentBranch?: string;
     issue?: string;
     onEnabledChange: (enabled: boolean) => void;
     onBranch: (branch: string | undefined) => void;
@@ -162,7 +162,9 @@ function NewConversationSettings({
   if (!worktree || !workspace) return null;
   const options = branch?.branches ?? [];
   const canChoose = !busy && branch?.repository === true && !!options.length;
-  const selected = worktree.enabled ? (worktree.branch ?? '') : (branch?.current ?? '');
+  const currentBranch = worktree.enabled ? worktree.currentBranch : undefined;
+  const startBranch = worktree.branch === currentBranch ? undefined : worktree.branch;
+  const selected = (worktree.enabled ? startBranch : branch?.current) ?? '';
   const label = worktree.enabled ? '起始分支' : '分支';
   return (
     <>
@@ -222,9 +224,9 @@ function NewConversationSettings({
                 {(!selected || worktree.enabled) && (
                   <option value="" disabled={!worktree.enabled}>
                     {worktree.enabled
-                      ? options.includes(worktree.headLabel)
-                        ? `${worktree.headLabel}（当前分支）`
-                        : worktree.headLabel
+                      ? currentBranch
+                        ? `${currentBranch}（当前分支）`
+                        : '当前提交'
                       : branch.label}
                   </option>
                 )}
@@ -233,11 +235,13 @@ function NewConversationSettings({
                     {selected}
                   </option>
                 )}
-                {options.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
+                {options
+                  .filter((option) => option !== currentBranch)
+                  .map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
               </select>
               <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
             </span>
@@ -251,7 +255,7 @@ function NewConversationSettings({
 
 export function NewConversationContext(props: NewConversationProps) {
   const worktreeLabel = props.worktree?.enabled
-    ? `工作树 · ${props.worktree.branch ?? props.worktree.headLabel}`
+    ? `工作树 · ${props.worktree.branch ?? props.worktree.currentBranch ?? '当前提交'}`
     : undefined;
   return (
     <Popover>

@@ -11,7 +11,11 @@ import { type Browser, chromium, type Page } from 'playwright';
 import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
 import { runDevelopmentDesktop } from '../../../scripts/development/unified-desktop';
 import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
-import { privateDirectory } from '../../../tests/fixtures/test-filesystem';
+import {
+  privateDirectory,
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../tests/fixtures/test-filesystem';
 import {
   persistentWorktreeDirectory,
   worktreeFixtureGitEnvironment,
@@ -21,6 +25,8 @@ import { userConfigurationPath } from '../../service/test/fixtures/user-configur
 import { selectNativeFixtureModel } from './native-model-selection.fixture';
 
 const projectName = 'First Worktree';
+const ordinaryProjectName = 'Ordinary directory';
+const emptyProjectName = 'Empty Git repository';
 const prompt = 'Send this after checkout';
 const reply = 'Reply after checkout';
 const cancelledLabel = '已取消创建工作树';
@@ -66,11 +72,13 @@ async function nativeWindow(userData: string): Promise<{ browser: Browser; page:
   }
 }
 
-async function verifyWindow(root: string) {
+async function verifyWindow(root: string, ordinaryProject: string) {
   const fixtureHome = join(root, 'home');
   assert.equal(realpathSync.native(homedir()), fixtureHome);
   const project = join(root, 'project');
+  const emptyProject = join(root, 'empty-project');
   privateDirectory(project);
+  privateDirectory(emptyProject);
   const gitExecutable = windows ? Bun.which('git.exe') : '/usr/bin/git';
   assert.ok(gitExecutable, 'fixture_git_executable_required');
   const gitEnvironment = {
@@ -85,6 +93,7 @@ async function verifyWindow(root: string) {
       encoding: 'utf8',
     }).trim();
   git(project, 'init', '-q', '-b', 'main');
+  git(emptyProject, 'init', '-q', '-b', 'main');
   git(project, 'config', 'user.name', 'Kite Test');
   git(project, 'config', 'user.email', 'kite@example.invalid');
   git(project, 'config', 'core.autocrlf', 'false');
@@ -116,6 +125,18 @@ async function verifyWindow(root: string) {
       id: 'w',
       name: projectName,
       rootUri: pathToFileURL(project).href,
+    });
+    await store.createWorkspace({
+      expectedStoreId: storeId,
+      id: 'ordinary',
+      name: ordinaryProjectName,
+      rootUri: pathToFileURL(ordinaryProject).href,
+    });
+    await store.createWorkspace({
+      expectedStoreId: storeId,
+      id: 'empty',
+      name: emptyProjectName,
+      rootUri: pathToFileURL(emptyProject).href,
     });
   } finally {
     await store.close();
@@ -190,21 +211,83 @@ async function verifyWindow(root: string) {
     window = await nativeWindow(userData);
     const { page } = window;
     page.setDefaultTimeout(operationTimeout);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.locator('html[data-theme="dark"]').waitFor();
     const history = await openSqliteStore({ ...profile, mode: 'readonly' });
     reader = history;
     const attempts = () => history.listStartupWorktrees({ expectedStoreId: storeId, subjectId });
     const draft = page.getByRole('textbox', { name: '新对话草稿' });
     if (!(await draft.isVisible()))
       await page.getByRole('button', { name: '新对话', exact: true }).click();
-    await page.getByRole('button', { name: '更多设置', exact: true }).click();
+    const projectSelector = page.getByRole('button', { name: '项目', exact: true });
+    const settings = page.getByRole('button', { name: '更多设置', exact: true });
+    const chooseProject = async (name: string) => {
+      await projectSelector.click();
+      await page.getByRole('menuitemradio', { name, exact: true }).click();
+      await projectSelector.getByText(name, { exact: true }).waitFor();
+    };
+    if (!(await projectSelector.getByText(projectName, { exact: true }).count()))
+      await chooseProject(projectName);
+    await settings.click();
+    const branch = page.getByRole('combobox', { name: '分支', exact: true });
+    const background = (element: Element) => getComputedStyle(element).backgroundColor;
+    const transparent = 'rgba(0, 0, 0, 0)';
+    await page.mouse.move(0, 0);
+    assert.equal(await branch.evaluate(background), transparent);
+    await page.screenshot({ path: join(root, 'worktree-branch-default.png') });
+    await branch.hover();
+    assert.notEqual(await branch.evaluate(background), transparent);
+    await page.screenshot({ path: join(root, 'worktree-branch-hover.png') });
     const enabled = page.getByRole('switch', { name: '新建工作树' });
     assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+    await branch.selectOption('topic');
     await enabled.click();
-    await page.getByRole('combobox', { name: '起始分支', exact: true }).selectOption('topic');
+    const startBranch = page.getByRole('combobox', { name: '起始分支', exact: true });
+    const settingsRows = page.locator('.new-conversation-settings-row');
+    const toggleRow = settingsRows.filter({ has: enabled });
+    const branchRow = settingsRows.filter({ has: startBranch });
+    await enabled.hover();
+    assert.equal(await toggleRow.evaluate(background), transparent);
+    assert.equal(await startBranch.evaluate(background), transparent);
+    await startBranch.hover();
+    assert.equal(await toggleRow.evaluate(background), transparent);
+    assert.equal(await branchRow.evaluate(background), transparent);
+    assert.notEqual(await startBranch.evaluate(background), transparent);
+    await page.screenshot({ path: join(root, 'worktree-start-branch-hover.png') });
+    await page.mouse.move(0, 0);
+    assert.equal(await startBranch.evaluate(background), transparent);
+    assert.deepEqual(await startBranch.locator('option').allTextContents(), [
+      'main（当前分支）',
+      'topic',
+    ]);
+    assert.equal(await startBranch.inputValue(), '');
+    await startBranch.selectOption('topic');
+    assert.equal(await startBranch.inputValue(), 'topic');
+    await startBranch.selectOption('');
+    assert.equal(await startBranch.inputValue(), '');
     await page.keyboard.press('Escape');
     await draft.fill(prompt);
     await selectNativeFixtureModel(page, 'fixed');
     const send = page.getByRole('button', { name: '发送首条消息' });
+    await chooseProject(ordinaryProjectName);
+    assert.equal(await settings.count(), 0);
+    assert.equal(await enabled.count(), 0);
+    assert.equal(await page.locator('.new-conversation-worktree-summary').count(), 0);
+    assert.equal(await draft.inputValue(), prompt);
+    await waitFor(async () => (await send.isEnabled()) || undefined, 'ordinary project can send');
+    await page.screenshot({ path: join(root, 'ordinary-project.png') });
+    await chooseProject(emptyProjectName);
+    await settings.click();
+    assert.equal(await enabled.isDisabled(), true);
+    await page.getByText('项目还没有可用于创建工作树的提交。', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await chooseProject(projectName);
+    assert.equal(await enabled.count(), 0);
+    await settings.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+    await enabled.click();
+    await startBranch.selectOption('topic');
+    await page.keyboard.press('Escape');
     await send.click();
     const original = await waitFor(async () => {
       const [attempt] = await attempts();
@@ -403,17 +486,28 @@ if (import.meta.main) {
   assert.ok(process.platform === 'darwin' || windows, 'native_worktree_fixture_host_unsupported');
   const root = process.env.KITE_NATIVE_WORKTREE_FIXTURE;
   if (root) {
-    await verifyWindow(root);
+    const ordinaryProject = process.env.KITE_NATIVE_WORKTREE_ORDINARY_PROJECT;
+    assert.ok(ordinaryProject, 'fixture_ordinary_project_required');
+    await verifyWindow(root, ordinaryProject);
   } else {
     const isolated = persistentWorktreeDirectory('native-startup-worktree-');
+    const ordinaryProject = temporaryDirectory('kite-worktree-ordinary-');
     const { env } = worktreeFixtureHome(isolated);
     console.log('Native startup worktree evidence', isolated);
-    const child = Bun.spawn([process.execPath, import.meta.path], {
-      env: { ...env, KITE_NATIVE_WORKTREE_FIXTURE: isolated },
-      stdin: 'ignore',
-      stdout: 'inherit',
-      stderr: 'inherit',
-    });
-    process.exitCode = await child.exited;
+    try {
+      const child = Bun.spawn([process.execPath, import.meta.path], {
+        env: {
+          ...env,
+          KITE_NATIVE_WORKTREE_FIXTURE: isolated,
+          KITE_NATIVE_WORKTREE_ORDINARY_PROJECT: ordinaryProject,
+        },
+        stdin: 'ignore',
+        stdout: 'inherit',
+        stderr: 'inherit',
+      });
+      process.exitCode = await child.exited;
+    } finally {
+      removeTemporaryDirectory(ordinaryProject);
+    }
   }
 }

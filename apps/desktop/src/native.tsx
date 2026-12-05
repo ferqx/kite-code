@@ -1059,14 +1059,16 @@ function NativeDesktopContent({
       ? firstSubmission.creation
       : undefined;
   const worktreeInputLocked = firstWorktreePending && !worktreeWithdrawsInput(firstWorktreeStatus);
-  const worktreeAvailable =
-    newBranch?.worktreeAvailable === true &&
-    newBranch.workspaceId === newWorkspace &&
-    newBranch.storeId === directory?.storeId;
+  const preparationBranch =
+    newBranch?.workspaceId === newWorkspace && newBranch.storeId === directory?.storeId
+      ? newBranch
+      : undefined;
+  const worktreeAvailable = preparationBranch?.worktreeAvailable === true;
   const worktreeBranchUnavailable =
-    targetWorktreeBranch !== undefined && !newBranch?.branches.includes(targetWorktreeBranch);
+    targetWorktreeBranch !== undefined &&
+    !preparationBranch?.branches.includes(targetWorktreeBranch);
   const worktreeSendBlocked = newWorktree && (!worktreeAvailable || worktreeBranchUnavailable);
-  const worktreeHeadLabel = newBranch?.current ?? '当前提交';
+  const worktreeHeadLabel = preparationBranch?.current ?? '当前提交';
   useLayoutEffect(() => {
     if (!preparing || primaryUtility || !firstWorktreeOwnsPreparation || !firstSubmission) return;
     const remember = () => {
@@ -4104,6 +4106,10 @@ function NativeDesktopContent({
         )
           setTargetWorktreeBranch(undefined);
       }
+      if (!value.repository) {
+        setNewWorktree(false);
+        setTargetWorktreeBranch(undefined);
+      }
       setNewWorkspace(workspaceId);
       setNewBranch(value);
       setTargetBranch(undefined);
@@ -4912,8 +4918,7 @@ function NativeDesktopContent({
       !preparationReadsReady ||
       state?.callerUnavailable ||
       !newWorkspace ||
-      newBranch?.workspaceId !== newWorkspace ||
-      newBranch.storeId !== directory.storeId ||
+      !preparationBranch ||
       newDraftReady !== newTextScope ||
       !newModelReady.ready ||
       !newModelReady.choice?.modelId ||
@@ -9603,30 +9608,30 @@ function NativeDesktopContent({
                 })) ?? [],
               workspace: newWorkspace,
               sessionBound: !!worktreeInSession,
-              branch: newBranch
+              branch: preparationBranch
                 ? {
-                    ...newBranch,
-                    current: targetBranch ?? newBranch.current,
-                    label: targetBranch ?? newBranch.label,
+                    ...preparationBranch,
+                    current: targetBranch ?? preparationBranch.current,
+                    label: targetBranch ?? preparationBranch.label,
                   }
                 : undefined,
-              worktree: {
-                enabled: newWorktree,
-                available: worktreeAvailable,
-                branch: targetWorktreeBranch,
-                headLabel: worktreeHeadLabel,
-                issue: !worktreeAvailable
-                  ? !newBranch?.repository
-                    ? '当前项目没有可用的 Git 仓库。'
-                    : newBranch.label === '尚无提交'
-                      ? '项目还没有可用于创建工作树的提交。'
-                      : '暂时无法在当前项目创建工作树。'
-                  : newWorktree && worktreeBranchUnavailable
-                    ? '所选起始分支已不可用，请重新选择。'
-                    : undefined,
-                onEnabledChange: setNewWorktree,
-                onBranch: setTargetWorktreeBranch,
-              },
+              worktree: preparationBranch?.repository
+                ? {
+                    enabled: newWorktree,
+                    available: worktreeAvailable,
+                    branch: targetWorktreeBranch,
+                    currentBranch: preparationBranch.current,
+                    issue: !worktreeAvailable
+                      ? preparationBranch.label === '尚无提交'
+                        ? '项目还没有可用于创建工作树的提交。'
+                        : '暂时无法在当前项目创建工作树。'
+                      : newWorktree && worktreeBranchUnavailable
+                        ? '所选起始分支已不可用，请重新选择。'
+                        : undefined,
+                    onEnabledChange: setNewWorktree,
+                    onBranch: setTargetWorktreeBranch,
+                  }
+                : undefined,
               busy: contextBusy || pending || firstWorktreePending,
               onProject: (id) => void chooseWorkspace(id).catch(() => {}),
               onAddProject: () => void addWorkspace(),
