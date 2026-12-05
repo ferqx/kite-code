@@ -536,19 +536,15 @@ test('actual development wrapper new argv binds original Work, cold caller, File
       if (user === undefined) return new Response('unexpected original work', { status: 500 });
       let call: { name: string; input: unknown } | undefined;
       if (user === 'seed actual checkpoint') {
-        if (seedStep === 0)
-          call = { name: 'read_file', input: { path: 'original.txt', max_lines: 10000 } };
+        if (seedStep === 0) call = { name: 'read_file', input: { path: 'original.txt' } };
         if (seedStep === 1) {
           const read = body.messages.filter((message) => message.role === 'tool').at(-1)!.content;
-          const baseline = /^baseline=(.*)$/m.exec(read);
-          expect(baseline).not.toBeNull();
+          expect(read).toStartWith('Read "original.txt";');
+          expect(read).toMatch(/^base_ref="[^"]+"$/m);
+          expect(read).toContain('原始完整字节😀\r\n');
           call = {
             name: 'write_file',
-            input: {
-              path: 'original.txt',
-              base: JSON.parse(baseline![1]!),
-              content: 'actual modified\r\n',
-            },
+            input: { path: 'original.txt', content: 'actual modified\r\n' },
           };
         }
         seedStep++;
