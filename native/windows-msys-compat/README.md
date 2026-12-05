@@ -6,4 +6,4 @@
 
 [本地运行时准备](../../packages/agent/src/jobs/windows-git-bash.ts)调整私有 MSYS 副本的 DLL 导入名称。完整文件范围直接启动原安装的 Bash，两条路径使用各自的 MSYS 共享对象空间。实际权限与生命周期由 [Windows owner](../../docs/active/windows-shell-sandbox.md)定义。
 
-Windows x64 使用 `bun run scripts/release/build-windows-runner.ts` 构建；`cargo test --manifest-path native/windows-msys-compat/Cargo.toml` 核解析边界，实际 Bash、fork／管道、Git、并发及后代生命周期由 [Windows Shell 测试](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)覆盖。本机生成转发导出，不分发系统 DLL 或 Git Bash。
+Windows x64 使用 `bun run scripts/release/build-windows-runner.ts` 构建；`cargo test --manifest-path native/windows-msys-compat/Cargo.toml` 核解析边界，实际 Bash、fork／管道、Git、并发及后代生命周期由 [Windows Shell 测试](../../packages/agent/test/isolated/jobs/windows-shell.test.ts)覆盖。本机生成转发导出，不分发系统 DLL 或 Git Bash。GNU 构建使用 `.def`；MSVC 构建保留 Rust 生成的定义，通过链接响应文件追加转发导出。两条路径都清除 PE 时间戳，不改变导出及转发边界。

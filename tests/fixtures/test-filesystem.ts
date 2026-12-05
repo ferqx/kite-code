@@ -36,6 +36,13 @@ export function temporaryDirectory(prefix: string): string {
   return root;
 }
 
+/** A fresh private fixture file; Windows POSIX mode alone cannot select the token-user owner. */
+export function createPrivateFixtureFile(path: string, contents: string): void {
+  const native = defaultWindowsPathSecurity();
+  if (native) native.writePrivateFile(path, Buffer.from(contents, 'utf8'));
+  else writeFileSync(path, contents, { flag: 'wx', mode: 0o600 });
+}
+
 /** Remove only this process's owned scratch root; never descend through a reparse entry. */
 export function removeTemporaryDirectory(root: string): void {
   if (

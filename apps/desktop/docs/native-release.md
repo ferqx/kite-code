@@ -153,7 +153,7 @@ bun run release:windows-setup
 
 源码构建使用 Windows PowerShell 5.1。构建入口向 Windows 查询系统目录以定位 `powershell.exe`，并为构建子进程设置实际的 `SystemRoot` 和 `windir`。运行离线安装包时，安装向导使用包内运行时。 [构建入口](../../../scripts/release/windows-setup/package.ts)
 
-Bun 和 Electron 优先使用 `.cache/desktop-win-x64-setup/inputs/` 下的私有构建输入。Bun 路径为 `bun-<当前 Bun 版本>/bin/bun.exe`，Electron 路径为 `electron-<仓库固定的 Electron 版本>/dist`。缺少对应缓存时使用当前 Bun 和项目安装的 Electron。Bun 用来执行构建及安装器准备脚本。写入安装包的运行时来自已校验的 Electron 分发。选中的输入仍须通过原制品权限和完整性校验。
+Bun 和 Electron 优先使用 `.cache/desktop-win-x64-setup/inputs/` 下的私有构建输入。Bun 路径为 `bun-<当前 Bun 版本>/bin/bun.exe`，Electron 路径为 `electron-<仓库固定的 Electron 版本>/dist`。缺少对应缓存时使用当前 Bun 和项目安装的 Electron。Bun 用来执行构建及安装器准备脚本。写入安装包的运行时来自已校验的 Electron 分发。选中的输入仍须通过原制品权限和完整性校验。桌面专用构建的临时目录使用 Windows 原生私有目录入口独占创建，所有者显式为当前进程用户，不接管同名已有目录，不改变制品权限校验。
 
 需要分别运行构建和安装器步骤时，使用以下命令。
 

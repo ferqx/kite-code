@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -8,7 +7,10 @@ import { createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ExecutionRecord, Store } from '@kite-ai/agent/storage';
-import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  createPrivateFixtureFile,
+  privateDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { createDefaultProcessConfiguration } from '../../src/configuration';
 import { initializeLivePermissionFixture } from './live-permission-fixture';
 
@@ -19,13 +21,12 @@ const profile = selectProfile({ dataRoot: join(directory, 'data'), profile: 'tes
 const settings = join(profile.profilePath, 'config.jsonc');
 if (phase === 'seed') {
   privateDirectory(profile.profilePath);
-  writeFileSync(
+  createPrivateFixtureFile(
     settings,
     JSON.stringify({
       modelId: 'local',
       models: [{ id: 'local', model: 'fixture', provider: 'compatible', baseURL }],
     }),
-    { mode: 0o600 },
   );
 }
 const store = await openSqliteStore(profile);

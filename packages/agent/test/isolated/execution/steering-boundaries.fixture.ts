@@ -88,7 +88,8 @@ export async function fixture(options: {
             id: 'spawn',
             name: 'spawn_agent',
             arguments: JSON.stringify({
-              prompt: 'Return the complete assigned final result only.',
+              task_name: 'Return complete child result',
+              message: 'Return the complete assigned final result only.',
             }),
           };
           yield { ...finish, reason: 'tool_calls' };

@@ -1,0 +1,145 @@
+name: Desktop Beta CI
+
+on:
+  pull_request:
+    branches: [el-refactor]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-beta-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agent-loop:
+    name: Desktop Beta Agent Loop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      KITE_CI_NO_TUI: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - if: runner.os == 'Windows'
+        run: bun run scripts/release/prepare-windows-native-ci.ts
+      - run: bun install --frozen-lockfile
+      - name: Prepare MCP runtime assets
+        id: agent-preflight
+        run: bun packages/agent/src/mcp/build-assets.ts packages/agent/dist
+      - name: Agent turns, steering, cancel and durable recovery with fixed providers
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-agent-loop.log "{0}"
+        run: >-
+          bun test --parallel=1 --max-concurrency=1
+          apps/service/test/isolated/session-model-protocol.test.ts
+          packages/agent/test/isolated/execution/long-running.test.ts
+          packages/agent/test/isolated/execution/loop-tool-results.test.ts
+          packages/agent/test/isolated/execution/parallel-tools.test.ts
+          packages/agent/test/isolated/execution/model-attempt.test.ts
+          packages/agent/test/isolated/execution/model-length-retry.test.ts
+          packages/agent/test/isolated/execution/steering-boundaries.test.ts
+          packages/agent/test/isolated/execution/stop-work.test.ts
+          packages/agent/test/isolated/recovery/crash.test.ts
+      - name: Resume approvals and tools across Service restart
+        if: "!cancelled() && steps.agent-preflight.outcome == 'success'"
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-service-recovery.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/run-resume.test.ts
+      - name: Preserve regression logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-beta-loop-${{ matrix.os }}
+          path: dist/unified-evidence/beta-*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  package:
+    name: Desktop Beta package (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows-x64
+            media: KiteDesktopSetup.exe
+            manifest: dist/beta-media/native/native-manifest.json
+          - os: macos-15
+            target: macos-arm64
+            media: KiteDesktop-arm64.dmg
+            manifest: dist/beta-native/native-manifest.json
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - if: runner.os == 'Windows'
+        run: bun run scripts/release/prepare-windows-native-ci.ts
+      - run: bun install --frozen-lockfile
+      # The frozen npm package supplies the checksum-verified downloader, not the native runtime.
+      - name: Install locked desktop Electron distribution
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-electron-install.log "{0}"
+        run: node apps/desktop/node_modules/electron/install.js
+      - name: Verify desktop Electron packaging input
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-electron-verify.log "{0}"
+        run: bun run scripts/ci/verify-beta-electron.ts
+      - name: Prepare Windows Setup build inputs
+        if: runner.os == 'Windows'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-windows-inputs.log "{0}"
+        run: bun run scripts/ci/prepare-beta-windows.ts
+      - name: Build unsigned Windows Setup
+        if: runner.os == 'Windows'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-windows-build.log "{0}"
+        run: >-
+          bun run release:windows-setup --directory dist/beta-media
+          --bun ".cache/kite-ci-input/bin/bun.exe"
+          --electron ".cache/kite-ci-input/electron/dist"
+          --zstd-archive .cache/kite-ci-input/zstd-1.5.7.tar.gz
+      - name: Build desktop-only macOS Native candidate
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-macos-native.log "{0}"
+        run: bun run release:build --product native --desktop-only true --directory dist/beta-native
+      - name: Verify native closure and source commit
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-native-verify.log "{0}"
+        run: bun run release:verify --product native --directory "${{ runner.os == 'Windows' && 'dist/beta-media/native' || 'dist/beta-native' }}" --source-commit "${{ github.sha }}" --clean-source true
+      - name: Build and verify the unsigned macOS image without mounting it
+        if: runner.os == 'macOS'
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-macos-dmg.log "{0}"
+        run: |
+          bun run release:macos-dmg --native dist/beta-native --directory dist/beta-media
+          hdiutil verify dist/beta-media/KiteDesktop-arm64.dmg
+      - name: Verify final media SHA-256
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/beta-media-checksum.log "{0}"
+        run: bun run scripts/ci/verify-beta-media.ts "dist/beta-media/${{ matrix.media }}"
+      - name: Upload verified unsigned media
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-beta-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            dist/beta-media/${{ matrix.media }}
+            dist/beta-media/${{ matrix.media }}.sha256
+            ${{ matrix.manifest }}
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve package diagnostics, including on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: desktop-beta-package-logs-${{ matrix.target }}
+          path: dist/unified-evidence/beta-*.log
+          if-no-files-found: warn
+          retention-days: 7

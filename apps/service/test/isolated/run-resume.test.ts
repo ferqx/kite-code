@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
@@ -9,6 +8,10 @@ import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import type { ExecutionRecord } from '@kite-ai/agent/storage';
 import { createClient, type ResumeRunRequest } from '@kite-ai/client';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 import { resumeBinding } from '../fixtures/run-resume-binding';
 
@@ -41,7 +44,7 @@ async function firstLine(stream: ReadableStream<Uint8Array>) {
 }
 
 test('SIGKILL with complete original Model and pending approval resumes original Run through HTTP; physical lost receipt only queries original command', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-http-run-resume-')));
+  const root = temporaryDirectory('kite-http-run-resume-');
   const profile = { dataRoot: join(root, 'data'), profile: 'owned' };
   const ledger = join(root, 'effects');
   const child = Bun.spawn(
@@ -296,7 +299,7 @@ test('SIGKILL with complete original Model and pending approval resumes original
     await service?.close();
     await runtime?.close();
     await store?.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 15000);
 
@@ -307,7 +310,7 @@ test.each([
   'new steer before a second exit',
   'queued result and steer before a second exit',
 ] as const)('original Run continues across context refresh and a cold boundary with %s', async (mode) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-resume-context-')));
+  const root = temporaryDirectory('kite-resume-context-');
   const profile = { dataRoot: join(root, 'data'), profile: 'test' };
   const workspace = join(root, 'workspace');
   const document = join(workspace, 'guide/SKILL.md');
@@ -465,7 +468,7 @@ test.each([
       expect(view.runs[0]).toMatchObject({ id: original.execution.runId, status: 'completed' });
       const tools = view.executions.filter((execution) => execution.kind === 'tool');
       expect(tools).toHaveLength(2);
-      expect(tools.every((execution) => execution.status === 'succeeded')).toBe(true);
+      for (const tool of tools) expect(tool).toMatchObject({ status: 'succeeded' });
       if (successor)
         expect(await store.getExecution(successor.execution.id)).toMatchObject({
           status: 'succeeded',
@@ -508,6 +511,6 @@ test.each([
     }
   } finally {
     server.stop(true);
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 25000);
