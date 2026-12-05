@@ -32,7 +32,9 @@ export interface TrajectoryViewState {
   workbenchTab?: TrajectoryDetailTab;
   filters?: WorkbenchFilters;
   detailOpen?: boolean;
+  detailCollapsed?: boolean;
   detailWidth?: number;
+  detailHeight?: number;
   selectedObservationId?: string | null;
   selectedRelatedScope?: {
     nodeId: string;

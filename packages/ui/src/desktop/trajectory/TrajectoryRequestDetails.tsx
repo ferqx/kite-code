@@ -9,7 +9,6 @@ import {
 } from '../components/ui/code-block';
 import { ScrollArea } from '../components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
-import { RightSidebarCloseButton } from '../RightSidebar';
 import { Button } from '../ui';
 import { TrajectoryExecutionTiming, trajectoryDetailTiming } from './DetailMetrics';
 import { trajectoryOutputState } from './output-presence';
@@ -21,6 +20,10 @@ import {
   trajectoryRequestResult,
   trajectoryRequestTabs,
 } from './request-details';
+import {
+  type TrajectoryDetailDisclosure,
+  TrajectoryDetailHeading,
+} from './TrajectoryDetailHeading';
 import type { TrajectoryEvidenceView } from './TrajectoryPanel';
 import type { WorkbenchRow } from './workbench';
 import {
@@ -176,6 +179,7 @@ export function TrajectoryRequestDetails({
   scrollTop,
   onScroll,
   onClose,
+  disclosure,
   onTabChange,
   onObservationChange,
   onRetry,
@@ -192,6 +196,7 @@ export function TrajectoryRequestDetails({
   scrollTop: number;
   onScroll: (top: number) => void;
   onClose: () => void;
+  disclosure?: TrajectoryDetailDisclosure;
   onTabChange: (tab: TrajectoryRequestTab) => void;
   onObservationChange: (id: string | null) => void;
   onRetry?: () => void;
@@ -199,6 +204,7 @@ export function TrajectoryRequestDetails({
   rowsById?: ReadonlyMap<string, WorkbenchRow>;
 }) {
   const selected = trajectorySelectedObservation(row, observationId);
+  const expanded = disclosure?.open !== false;
   const current = selected?.kind === 'model' ? selected : undefined;
   const member = trajectorySelectedMember(row, observationId);
   const input = trajectoryRequestMaterial(row, 'model_input', targets, materials, observationId);
@@ -246,7 +252,7 @@ export function TrajectoryRequestDetails({
     ),
   );
   useLayoutEffect(() => {
-    if (!active) {
+    if (!active || !expanded) {
       restored.current = '';
       return;
     }
@@ -254,29 +260,40 @@ export function TrajectoryRequestDetails({
       viewport.current.scrollTop = scrollTop;
       restored.current = key;
     }
-  }, [active, ready, key, scrollTop]);
+  }, [active, ready, key, scrollTop, expanded]);
   const attempts = row.operation?.attempts ?? (row.kind === 'model' ? [row] : []);
+  const contextLabel = [
+    runLabel ?? '当前会话',
+    row.category === 'compression' ? '自动压缩请求' : null,
+    row.requestIndex !== undefined ? `请求 ${row.requestIndex}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <section
       className="trajectory-detail trajectory-request-detail"
       aria-label="模型请求详情"
       hidden={!active}
     >
-      <header className="trajectory-detail-heading">
-        <div className="trajectory-detail-context">
-          <span className="trajectory-type-badge" data-tone="model">
-            请求
-          </span>
-          <span className="trajectory-detail-context-label">
-            {runLabel ?? '当前会话'}
-            {row.category === 'compression' ? ' · 自动压缩请求' : ''}
-            {row.requestIndex !== undefined ? ` · 请求 ${row.requestIndex}` : ''}
-          </span>
-        </div>
-        <RightSidebarCloseButton label="关闭请求详情" onClose={onClose} />
-      </header>
+      <TrajectoryDetailHeading
+        title="请求详情"
+        onClose={onClose}
+        disclosure={disclosure}
+        context={
+          <>
+            <span className="trajectory-type-badge" data-tone="model">
+              请求
+            </span>
+            <span className="trajectory-detail-context-label" title={contextLabel}>
+              {contextLabel}
+            </span>
+          </>
+        }
+      />
       <Tabs
         className="trajectory-detail-tabs"
+        id={disclosure?.contentId}
+        hidden={!expanded}
         value={tab}
         activationMode="manual"
         onValueChange={(value) => onTabChange(value as TrajectoryRequestTab)}
@@ -296,7 +313,9 @@ export function TrajectoryRequestDetails({
           viewportProps={{
             'aria-label': '请求详情正文',
             tabIndex: 0,
-            onScroll: (event) => onScroll(event.currentTarget.scrollTop),
+            onScroll: (event) => {
+              if (expanded) onScroll(event.currentTarget.scrollTop);
+            },
           }}
         >
           {(attempts.length > 1 || row.operation?.attemptsComplete === false) && (

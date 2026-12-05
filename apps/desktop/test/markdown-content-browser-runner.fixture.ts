@@ -66,7 +66,7 @@ async function checkFileReference(page: import('playwright').Page, width: number
   };
   const expectedTooltipLayout = {
     fontFamily: systemFontFamily(
-      '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+      '"Kite UI CJK", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
     ),
     fontSize: '13px',
     fits: true,

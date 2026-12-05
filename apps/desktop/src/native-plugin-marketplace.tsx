@@ -1128,22 +1128,20 @@ export function NativePluginMarketplace({
         ? 'partial'
         : 'compatible';
   return (
-    <div className="kite-storefront-scroll" ref={viewport}>
+    <div className="kite-storefront-scroll utility-page-scrollbar" ref={viewport}>
       <section
-        className="kite-plugin-storefront kite-marketplace"
+        className="kite-plugin-storefront kite-marketplace utility-page-content"
         aria-label="插件"
         data-list-loading={loadingList || undefined}
       >
-        <div className="kite-marketplace-controls" ref={controls}>
-          <header className="kite-marketplace-header">
+        <div className="kite-marketplace-controls utility-page-top" ref={controls}>
+          <header className="utility-page-heading">
             <h1>插件</h1>
-          </header>
-          <div className="kite-marketplace-section-heading">
-            <h2>市场来源</h2>
             <Button
               ref={sourceTrigger}
               type="button"
-              variant="outline"
+              className="primary"
+              size="default"
               disabled={working || !!removingPluginId}
               aria-haspopup="dialog"
               onClick={() => setAddPluginOpen(true)}
@@ -1151,9 +1149,9 @@ export function NativePluginMarketplace({
               <StoreIcon name="Plus" size={16} />
               添加插件
             </Button>
-          </div>
-          <div>
-            <fieldset className="kite-marketplace-sources">
+          </header>
+          <div className="utility-page-toolbar">
+            <fieldset className="utility-page-filters">
               <legend className="sr-only">市场来源</legend>
               {activeSources.map(({ id, name }) => (
                 <Button
@@ -1171,42 +1169,40 @@ export function NativePluginMarketplace({
               ))}
             </fieldset>
             {selectedSource && (
-              <>
-                <label className="kite-marketplace-search" htmlFor={searchId}>
-                  <span className="sr-only">搜索</span>
-                  <SettingsNavigationIcon name="webSearch" />
-                  <Input
-                    id={searchId}
-                    ref={search}
-                    type="search"
-                    placeholder={`搜索 ${selectedSource.name}`}
-                    value={query.search ?? ''}
-                    maxLength={250}
-                    onChange={(event) => {
-                      const search = event.currentTarget.value;
-                      setQuery((prior) => ({ ...prior, search }));
-                    }}
-                  />
-                </label>
-                {query.sourceId === 'skills-sh' && (
-                  <fieldset className="kite-marketplace-topics">
-                    <legend>按主题搜索</legend>
-                    {marketplaceSkillTopics.map(([label, term]) => (
-                      <Button
-                        key={term}
-                        type="button"
-                        variant="plain"
-                        aria-pressed={searchTerm === term}
-                        onClick={() => setQuery({ sourceId: 'skills-sh', search: term })}
-                      >
-                        {label}
-                      </Button>
-                    ))}
-                  </fieldset>
-                )}
-              </>
+              <label className="kite-marketplace-search utility-page-search" htmlFor={searchId}>
+                <span className="sr-only">搜索</span>
+                <SettingsNavigationIcon name="webSearch" />
+                <Input
+                  id={searchId}
+                  ref={search}
+                  type="search"
+                  placeholder={`搜索 ${selectedSource.name}`}
+                  value={query.search ?? ''}
+                  maxLength={250}
+                  onChange={(event) => {
+                    const search = event.currentTarget.value;
+                    setQuery((prior) => ({ ...prior, search }));
+                  }}
+                />
+              </label>
             )}
           </div>
+          {selectedSource && query.sourceId === 'skills-sh' && (
+            <fieldset className="kite-marketplace-topics utility-page-filters">
+              <legend>按主题搜索</legend>
+              {marketplaceSkillTopics.map(([label, term]) => (
+                <Button
+                  key={term}
+                  type="button"
+                  variant="plain"
+                  aria-pressed={searchTerm === term}
+                  onClick={() => setQuery({ sourceId: 'skills-sh', search: term })}
+                >
+                  {label}
+                </Button>
+              ))}
+            </fieldset>
+          )}
         </div>
         <div className="kite-marketplace-list">
           {installedError && (
@@ -1734,11 +1730,15 @@ function MarketplaceCard({
         onClick={(event) => onOpen(event.currentTarget)}
       >
         <PluginIdentity id={entry.id} name={name} />
-        <strong title={name}>{name}</strong>
-        <span className="kite-marketplace-description" title={summary}>
-          {summary}
+        <span className="kite-marketplace-card-copy">
+          <strong title={name}>{name}</strong>
+          <span className="kite-marketplace-description" title={summary}>
+            {summary}
+          </span>
+          {componentSummary && (
+            <span className="kite-marketplace-card-meta">{componentSummary}</span>
+          )}
         </span>
-        {componentSummary && <span className="kite-marketplace-card-meta">{componentSummary}</span>}
       </button>
       <div className="kite-marketplace-card-actions">
         {onRemove ? (

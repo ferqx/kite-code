@@ -226,58 +226,56 @@ async function verifyWorkbench(page: Page) {
   for (const key of ['panel', 'header', 'timeline'] as const) {
     assert.ok(
       Math.abs(narrowOpened[key].x - narrowBefore[key].x) <= 1,
-      `${key} moves when the drawer opens`,
+      `${key} moves when stacked detail opens`,
     );
     assert.ok(
       Math.abs(narrowOpened[key].width - narrowBefore[key].width) <= 1,
-      `${key} changes width when the drawer opens`,
+      `${key} changes width when stacked detail opens`,
     );
   }
   assert.equal(narrowOpened.panel.scrollLeft, narrowBefore.panel.scrollLeft);
   assert.equal(narrowOpened.viewport.scrollTop, narrowBefore.viewport.scrollTop);
-  verification.narrowDrawerGeometry = { before: narrowBefore, opened: narrowOpened };
+  verification.narrowDetailGeometry = { before: narrowBefore, opened: narrowOpened };
 
   assert.deepEqual(await detail.getByRole('tab').allTextContents(), ['概述', '参数', '结果']);
-  await page.getByRole('dialog').waitFor();
-  const borderCases = [];
-  for (const theme of ['dark', 'light'] as const) {
-    await page.emulateMedia({ colorScheme: theme });
-    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
-    const border = await page.getByRole('dialog').evaluate((element) => {
-      const style = getComputedStyle(element),
-        canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 1;
-      const context = canvas.getContext('2d', { willReadFrequently: true })!;
-      const normalize = (color: string) => {
-        context.clearRect(0, 0, 1, 1);
-        context.fillStyle = color;
-        context.fillRect(0, 0, 1, 1);
-        return [...context.getImageData(0, 0, 1, 1).data];
-      };
-      return {
-        leftWidth: style.borderLeftWidth,
-        leftColor: normalize(style.borderLeftColor),
-        themedColor: normalize(style.getPropertyValue('--border')),
-        otherWidths: [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth],
-        outline: style.outlineStyle,
-        shadow: style.boxShadow,
-      };
+  const heightHandle = page.getByRole('separator', { name: '调整轨迹详情高度', exact: true });
+  await heightHandle.waitFor();
+  assert.equal(await heightHandle.getAttribute('aria-orientation'), 'horizontal');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  const stackedList = await page.getByLabel('轨迹事件树', { exact: true }).boundingBox();
+  const inspector = await detail.boundingBox();
+  assert.ok(stackedList && inspector && stackedList.y + stackedList.height <= inspector.y);
+  assert.ok(Math.abs(stackedList.width - inspector.width) <= 2);
+  assert.ok(Math.abs(stackedList.x - inspector.x) <= 2);
+  const separatorThemes = [];
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction(
+      (theme) => document.documentElement.dataset.theme === theme,
+      colorScheme,
+    );
+    const separator = await heightHandle.evaluate((element) => {
+      const line = getComputedStyle(element, '::before');
+      return { width: line.width, height: line.height, color: line.backgroundColor };
     });
-    assert.equal(border.leftWidth, '1px');
-    assert.deepEqual(border.leftColor, border.themedColor);
-    assert.deepEqual(border.otherWidths, ['0px', '0px', '0px']);
-    borderCases.push({ theme, ...border });
+    assert.ok(Number.parseFloat(separator.height) > 0);
+    assert.ok(Number.parseFloat(separator.width) >= inspector.width - 2);
+    separatorThemes.push({ colorScheme, ...separator });
   }
-  verification.drawerBorders = borderCases;
-  const drawer = await page.getByRole('dialog').boundingBox(),
-    panel = await page.locator('.trajectory-panel').boundingBox();
-  assert.ok(
-    drawer &&
-      panel &&
-      Math.abs(drawer.y - panel.y) <= 1 &&
-      Math.abs(drawer.height - panel.height) <= 1,
-    'narrow drawer must cover the full trajectory tab content',
-  );
+  verification.stackedDetail = { list: stackedList, inspector, separatorThemes };
+  const handleBox = await heightHandle.boundingBox();
+  assert.ok(handleBox);
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y - 45, { steps: 6 });
+  await page.mouse.up();
+  const dragged = (await detail.boundingBox())!.height;
+  assert.ok(dragged > inspector.height + 20);
+  await heightHandle.focus();
+  await page.keyboard.press('ArrowDown');
+  const resizedHeight = (await detail.boundingBox())!.height;
+  assert.ok(resizedHeight < dragged);
+  assert.equal((await settledGeometry(page)).viewport.scrollTop, narrowBefore.viewport.scrollTop);
   await detail.getByRole('tab', { name: '参数', exact: true }).click();
   await detail.getByLabel('原公开 JSON', { exact: true }).waitFor();
   await page.waitForFunction(() =>
@@ -309,8 +307,8 @@ async function verifyWorkbench(page: Page) {
   assert.equal(tabStyles.underline, '2px');
   assert.notEqual(tabStyles.underlineColor, 'rgba(0, 0, 0, 0)');
   verification.tabStyles = tabStyles;
-  await bounds(page, 'drawer-parameters');
-  await page.screenshot({ path: path.join(artifact, 'drawer-parameters.png') });
+  await bounds(page, 'stacked-parameters');
+  await page.screenshot({ path: path.join(artifact, 'stacked-parameters.png') });
   await detail.getByRole('tab', { name: '结果', exact: true }).click();
   await detail.getByText('测试结果：12 项通过。', { exact: false }).waitFor();
   assert.ok((await detail.innerText()).includes('README.md'));
@@ -347,9 +345,9 @@ async function verifyWorkbench(page: Page) {
   });
   assert.deepEqual(savedToolEvidence, { input: true, result: true, openedOriginalResult: true });
   assert.equal(await detail.locator('[aria-label="材料版本"]').count(), 0);
-  await page.screenshot({ path: path.join(artifact, 'drawer-result.png') });
+  await page.screenshot({ path: path.join(artifact, 'stacked-result.png') });
   await page.keyboard.press('Escape');
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await detail.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => {
     const active = document.activeElement as HTMLElement | null;
     return (
@@ -366,7 +364,12 @@ async function verifyWorkbench(page: Page) {
     '[data-trajectory-row="execution:structure-tool"] .trajectory-node-select',
     'selected row',
   );
-  verification.escapeClosedDrawer = {
+  await node('execution:structure-tool').click();
+  await detail.waitFor();
+  assert.ok(Math.abs((await detail.boundingBox())!.height - resizedHeight) <= 2);
+  await detail.getByRole('button', { name: '关闭节点详情', exact: true }).click();
+  await detail.waitFor({ state: 'hidden' });
+  verification.escapeClosedStackedDetail = {
     returnedTo: 'execution:structure-tool',
     sidebarRetained: true,
     hiddenAncestor: false,
@@ -481,7 +484,7 @@ async function verifyWorkbench(page: Page) {
     ),
     initialFacts,
   );
-  assert.equal(await node('message:workbench-reply').getAttribute('aria-pressed'), 'true');
+  assert.equal(await node('message:workbench-reply').getAttribute('aria-pressed'), 'false');
   await page
     .locator('.trajectory-new-records')
     .getByRole('button', { name: '返回最新', exact: true })
@@ -493,7 +496,7 @@ async function verifyWorkbench(page: Page) {
   }, beforeAppend);
   await page.setViewportSize({ width: 900, height: 700 });
   await node('execution:structure-tool').click();
-  await page.getByRole('dialog').waitFor();
+  await page.getByRole('separator', { name: '调整轨迹详情高度', exact: true }).waitFor();
   await bounds(page, 'compact');
   await detail.getByRole('button', { name: '关闭节点详情', exact: true }).click();
   await page.waitForFunction(
@@ -513,16 +516,17 @@ async function verifyWorkbench(page: Page) {
   assert.ok(narrowWidth >= 299 && narrowWidth <= 330, `narrow sidebar width ${narrowWidth}`);
   verification.narrowPaneWidth = narrowWidth;
   await node('execution:structure-tool').click();
-  await page.getByRole('dialog').waitFor();
+  await page.getByRole('separator', { name: '调整轨迹详情高度', exact: true }).waitFor();
   await detail.getByRole('tab', { name: '参数', exact: true }).click();
   await page.waitForFunction(() =>
     document.querySelector('[aria-label="原公开 JSON"]')?.textContent?.includes('README.md'),
   );
   await bounds(page, 'pane-320');
   await page.screenshot({ path: path.join(artifact, 'pane-320.png') });
-  await page
-    .locator('.trajectory-panel')
-    .screenshot({ path: path.join(artifact, 'prototype-drawer.png'), animations: 'disabled' });
+  await page.locator('.trajectory-panel').screenshot({
+    path: path.join(artifact, 'prototype-stacked-detail.png'),
+    animations: 'disabled',
+  });
   verification.narrowScope =
     '300–330px right sidebar in a 1440px desktop viewport; actual width is recorded separately. The desktop shell collapses its sidebar at a 320px whole-window viewport';
   await detail.getByRole('button', { name: '关闭节点详情', exact: true }).click();

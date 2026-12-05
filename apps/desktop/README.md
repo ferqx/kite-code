@@ -106,6 +106,8 @@ Windows 将会话标题、环境信息、标签页及原会话标题区操作合
 
 2026-12-05，`3b01704f2` 加本次改动，Windows x64／Electron 44.3.0 普通隔离客户端通过实际 Service 交付 54 张合成 PNG。前一版实测目录刷新会中断已有缩略图读取。修正后，从交付、滚至末页、返回首屏、搜索指定图片、打开和关闭原件预览到清空搜索，共 54 次成功的缩略图请求，54 个文件各一次。滚回采样覆盖 48 帧，已挂载的首张缩略图均有解码画面。行内长边 160px，右栏预览辨认出所选文件的 1600px 原件。目录逐页接管另由[缩略图准入回归](test/isolated/output-library-thumbnails.test.ts)覆盖。
 
+资料空间以内容区的「全部资料」作为标题。Windows 隐藏该页的顶栏下边线，侧栏展开时以实际侧栏边缘定位顶栏竖线。macOS 在页面顶部保留窗口导航所需的空间和拖动区。列表分隔线独立于行的圆角。资料空间的工具栏与滚动区使用相同的对称滚动条预留，并和插件、定时任务共用内容左右留白与搜索行位置。切换、收展及搜索沿用[窗口布局回归](test/session-shell-browser-runner.fixture.ts)。
+
 资料空间右侧预览调整后，在同一 Windows 实窗数据中重新核对图片和文本跨会话切换、资料页与搜索保留、窄窗覆盖和关闭后恢复、来源会话单独跳转，以及退出重开的历史预览。[桌面回归](test/isolated/native-session-shell-dom.test.tsx)覆盖关闭后迟到的来源选择无法重新打开预览。
 
 资料空间内的来源会话激活只用于读取文件。摘要按钮与摘要区由当前页面决定，资料预览等待读取时保持选中文件的右栏。Windows 隔离实窗核对跨会话打开文本、切换图片、窄窗预览和关闭后返回。各阶段均未挂载会话摘要，回到普通会话仍可打开摘要。[桌面回归](test/isolated/native-session-shell-dom.test.tsx)核对来源切换期间的界面变动及迟到响应。
@@ -306,7 +308,7 @@ macOS arm64／Bun1.4.4／Chrome156.0.8078.81，当前生产编译制品通过`bu
 
 [前缀reader](src/trajectory-view.ts)流式扫描完整固定前缀，投影保留安全规范事件、原对象／父子、时间、ref／版本、usage与有限压缩metadata，不保存私有binding或完整正文。第一方公开display只来自原owner封存的有界模型、工具和消息摘要；缺失时不预读Evidence补写，第三方Trace继续排除display。新工作台走索引路径，选择、条件AND／多选OR、搜索和折叠只派生本地展示，不再为详情重扫原事件页。行按原观察顺序全局排列，普通阶段使用平铺展示depth，真实关系留在原事实，38px窗口化日志不把并行调用重排成DFS；全量行政观察以独立rowId区分同对象不同原事件。索引更新保留当前选择与原版本，缺失或筛选外选择给出说明，不回退成首项或祖先。
 
-工作台默认显示消息、模型、工具与子任务、自动压缩和审批。原事实完整保留，主行按准确关联聚合逻辑工作：同一Model的自动重连归一行，Shell启动、Job及读取／等待／停止观察归一行，子Agent派发、carrier和返回归一行；显式重新执行不合并。顶部“轮次”“调用”“子调用”是三个独立开关；轮次和子任务可折叠，调用只精简阶段切片，真实操作保持同级；“时长”独立切换比例轴，条件过滤在单独“筛选”。定义分类、结构祖先、空筛选与临时展开规则归[UI owner](../../packages/ui/README.md#执行轨迹展示)。顶部轴按可比较的同来源观测时间分域，未知时间保留独立定位，事件顺序模式不冒充耗时。宽容器详情默认40%，可沿分隔拖宽并保存比例；窄布局由轨迹容器而非整个窗口宽度决定，小于840px使用覆盖Sheet，关闭恢复原列表位置和焦点。右侧栏自身窄时也不会强行挤成双列。
+工作台默认显示消息、模型、工具与子任务、自动压缩和审批。原事实完整保留，主行按准确关联聚合逻辑工作：同一Model的自动重连归一行，Shell启动、Job及读取／等待／停止观察归一行，子Agent派发、carrier和返回归一行；显式重新执行不合并。顶部“轮次”“调用”“子调用”是三个独立开关；轮次和子任务可折叠，调用只精简阶段切片，真实操作保持同级；“时长”独立切换比例轴，条件过滤在单独“筛选”。定义分类、结构祖先、空筛选与临时展开规则归[UI owner](../../packages/ui/README.md#执行轨迹展示)。顶部轴按可比较的同来源观测时间分域，未知时间保留独立定位，事件顺序模式不冒充耗时。详情布局按轨迹容器宽度决定。小于840px时，概览和过程在上，详情在下，各区可单独滚动。宽容器在执行过程右侧打开详情。两个方向各自保存分栏比例，关闭详情后保留列表位置并归焦。
 
 [分型详情](../../packages/ui/src/desktop/trajectory/TrajectoryDetails.tsx)按节点选择概述／预览，Tool使用概述／参数／结果；系统、消息和思考使用各自专属Tab，没有通用生命周期列表，原事件／phase／修订继续保存。普通操作概述与筛选使用轻量索引；系统、输入上下文、思考与输出切片在各自阶段Tab读取准确event/ref/contentVersion，其他材料按预览、参数和结果读取。所有节点均无原始内容入口，底层原事件及获准公开材料继续保存和沿原导出规则使用；不开放私有reasoning、权限、transport或任意私有payload；原正式model_output已保存且获准公开的reasoning在Agent loop思考详情直接可读，压缩预览抑制reasoning。结构分组不合成整组输入／输出；Tool接纳、Job终态与child返回保持独立。
 
@@ -493,7 +495,7 @@ accepted 后若原 Command 最终被权威拒绝，且完整冻结历史与 Run 
 
 对话的公开思考来源由 [Native 投影](src/native-transcript.ts)按原模型输出来源及 reasoning 字节事实单独生成，正文仍用实际 content 通道。[思考 reader](src/native-model-output.ts)只返回准确输出快照的 reasoning；[NativeReasoning](src/native-reasoning.tsx)在所属思考子项与父过程均展开时读取，收起释放读取，不将原模型正文替换成思考。首条思考也由共享 UI 的独立 disclosure 承载，流式、工具到达、重连和历史使用同一边界。[实窗夹具](test/native-reasoning-render-electron.fixture.ts)新增每个思考正文与独立按钮的 ARIA 归属、Enter／Space 操作断言；本次修补的实际窗口验收须在最终集成版本运行，既有实窗结果不自动覆盖新布局。
 
-桌面主会话的 [Native 内容样式](src/native-content-theme.css)为用户与 Agent 消息共用 14px 正文、430 字重、1.625 倍行高、12px 正文块间距和 2px 同组列表项间距。标题沿各级比例排版，表格内容沿用正文行高。表格由共享滚动容器绘制 1px 圆角外框，Native 内容样式控制透明表头和横向分隔线。`NativeDesktop` 从当前 Store 的项目目录向共享正文传递 `fileRootUri`，供文件引用提示显示路径。引用激活仍复用原 `messageFile.open`，由 Main 核实当前消息、项目和文件。格式规则见[桌面手册](../../docs/handbook/clients/desktop/README.md#提示词与附件)。
+桌面主会话的 [Native 内容样式](src/native-content-theme.css)为用户与 Agent 消息共用 14px 正文、430 字重、1.625 倍行高、2px 同组列表项间距。正文块间距沿共享 `--conversation-block-gap`，为正文字号的 0.8 倍，14px 正文对应 11.2 CSS px。标题沿各级比例排版，表格内容沿用正文行高。表格由共享滚动容器绘制 1px 圆角外框，Native 内容样式控制透明表头和横向分隔线。`NativeDesktop` 从当前 Store 的项目目录向共享正文传递 `fileRootUri`，供文件引用提示显示路径。引用激活仍复用原 `messageFile.open`，由 Main 核实当前消息、项目和文件。格式规则见[桌面手册](../../docs/handbook/clients/desktop/README.md#提示词与附件)。
 
 2026-11-13，Windows x64／Bun 1.4.4／Chrome 157，在 `04807430e` 起的工作树用[发送夹具](test/prompt-send-browser-runner.fixture.ts)核对深浅主题与 1280／800px 的正文间距、投递占位、保存接管和冷重开。[文件引用夹具](test/markdown-content-browser-runner.fixture.ts)在 1280／390px 核对流式闭合、悬停移开、键盘提示和激活、读取暂停及缓存返回。四组[流式夹具](test/streaming-render-browser-runner.fixture.ts)逐帧核对渐显、上翻、重连、终态交接和首段正文位置。编辑器实开与安装版 Electron 未在本轮验证。
 
@@ -807,7 +809,7 @@ Input、Textarea、SelectTrigger的基础外观与交互状态归[UI公共表单
 
 模型和提供商设置的普通保存过程不再插入独立状态段落，提供商保存／删除成功直接更新原列表并关闭所属编辑面板；取消、控件忙碌及失败／结果未知的原申请查询保持。附件准备仅保留原忙碌图标、无障碍名称和取消入口。环境信息有业务名称时保留原名，否则普通页面回退为“Shell”／“子 Agent”；内部执行 ID 及“执行状态待核实”仅供测试诊断显示，实际操作仍绑定原 ID，执行权未核实仍撤销停止资格。定时任务的运行记录沿共享 UI 显示中文状态。设置、环境、附件和任务的回归归各自原有 DOM 测试，不改变 Main／Service 操作协议。
 
-Native 的会话、工具、输入、设置及浮层共用共享 `--font-ui`。macOS 默认使用系统界面字体，Windows 优先 Segoe UI，Linux 使用系统界面字体。中文沿系统字形回退。设置页的页面、右栏标题与编辑器名称为 500，字段名、分组名、模型／连接名称、徽标说明、表单标签与当前值为 400；不再让普通设置名称继承 `strong` 或标题的粗体。其他界面标题仍消费共享 `--font-weight-semibold: 600`，Markdown 强调沿原语义样式。共享 `--font-mono` 为代码块、行内代码、Shell 输出、执行轨迹与等宽配置输入提供系统等宽字体。缺少斜体字形时由 `font-synthesis: style` 保留倾斜效果。客户端默认字号由共享 `--ui-text-size: 14px` 管理；[Native样式](src/native-tailwind.css)与[设置样式](src/native-provider-settings.css)中的窗口菜单、设置普通段落、按钮、模型／连接主名称、表单标签和输入、完整详情正文，以及浏览器地址和失败正文统一消费该基准。模型名称多行输入保留等宽字体，字号与普通输入一致；页面标题、徽标、标识符与辅助说明保留各自层级。设置导航不再重复定义窄窗字号，窗口缩放只改变布局。设置与输入区沿[公共控件](../../packages/ui/README.md)的图文对齐规则，选项勾选使用14px并垂直居中，长名称截断时前后图标保持完整；具体归属与本轮隔离验证由UI owner维护。样式入口先登记 `theme, base` 层，再引入 utilities，保持原生控件的字体继承低于组件明确字号；既有 utilities 与 components 的相对优先级保持。提供商删除确认沿用共享窗口级弹窗的正文样式。
+Native 自绘的会话、工具、输入、设置及浮层共用 UI 的 [`--font-ui`](../../packages/ui/src/desktop/fonts.css)。主窗口、独立窗口和沙箱预览控件引用同一份字体定义。汉字与中文标点优先匹配本机 Noto Sans SC，字体或字形缺失时走平台回退。英文沿平台界面字体，Windows 优先 Segoe UI。设置页的页面、右栏标题与编辑器名称为 500，字段名、分组名、模型／连接名称、徽标说明、表单标签与当前值为 400；不再让普通设置名称继承 `strong` 或标题的粗体。其他界面标题仍消费共享 `--font-weight-semibold: 600`，Markdown 强调沿原语义样式。共享 `--font-mono` 为代码块、行内代码、Shell 输出、执行轨迹与等宽配置输入提供系统等宽字体。缺少斜体字形时由 `font-synthesis: style` 保留倾斜效果。客户端默认字号由共享 `--ui-text-size: 14px` 管理；[Native样式](src/native-tailwind.css)与[设置样式](src/native-provider-settings.css)中的窗口菜单、设置普通段落、按钮、模型／连接主名称、表单标签和输入、完整详情正文，以及浏览器地址和失败正文统一消费该基准。模型名称多行输入保留等宽字体，字号与普通输入一致；页面标题、徽标、标识符与辅助说明保留各自层级。设置导航不再重复定义窄窗字号，窗口缩放只改变布局。设置与输入区沿[公共控件](../../packages/ui/README.md)的图文对齐规则，选项勾选使用14px并垂直居中，长名称截断时前后图标保持完整；具体归属与本轮隔离验证由UI owner维护。样式入口先登记 `theme, base` 层，再引入 utilities，保持原生控件的字体继承低于组件明确字号；既有 utilities 与 components 的相对优先级保持。提供商删除确认沿用共享窗口级弹窗的正文样式。
 
 2026-11-06，Windows x64／Bun1.4.3，`5d39518e1` 加本轮字重调整：生产 CSS 编译与三个样式文件的 Biome 检查通过。隔离浏览器加载实际 Native 组件及生产 CSS，逐步观察用户菜单进入设置、四个分类切换、提供商右栏与下拉开合、Escape、取消及返回会话；普通标签和列表名称实测为400，页面／编辑栏标题为500，“个人工作区”为14px／400，会话正文仍为500。返回后草稿保留，用户与助手消息各一份，未见重复或卡住。本轮仅修改样式，复用未变的组件与交互回归；未重验完整安装版 Electron、真实 Service、macOS 或 Linux。本机原始证据已缺失。
 
@@ -891,7 +893,7 @@ Windows Mica 与 macOS Vibrancy 窗口的[启动样式](src/native-startup.css)�
 
 Main 迁入原 nativeTheme.themeSource、创建时背景和 updated 监听，无系统材质时窗口底色保留浅色 `#fafafa`／深色 `#191919`，关闭后移除所属监听。Mica／Vibrancy 的窗口继续透明，左侧导航仅叠半透明主题灰色，不以主体实色覆盖。固定主题随原偏好立即同步，跟随系统时由实际外观引擎更新；恢复本机偏好沿同一 Hook。窗口外观端口不打开业务 caller，连接或初始化失败不妨碍同步已有偏好，也不改变 Store、任务、草稿或 Service 生命周期。公共 HTTP 和私有数据格式保持。
 
-[内容主题](src/native-content-theme.css)由 [Native 样式入口](src/native-tailwind.css)加载：`.kite-client .client-content-frame` 统一承载会话及设置的主区、右栏配色，并重新绑定实际文字颜色；主会话 Markdown 的行距和间距由 `.client-main-panel` 局部设置。Web 使用自己的样式。深色主体为 `#181818`、输入区与用户消息为 `#262626`，卡片和代码块为 `#222222`，沿用 [Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json)的背景层级与语法高亮。主要交互恢复共享中性灰：深色为 `#ededed` 填充配 `#1c1c1c` 文字，浅色为 `#252525` 配白色文字；正文和输入区链接沿前景色并始终带下划线。现有lowlight类别继续用于代码高亮，注释改用次级文字色，不引入新的解析或协议。正文 14px／430 字重／22.75px 行高，标题和强调保留各自的层级，围栏代码为 12px／20px。字体由共享桌面样式的系统字体栈提供。浅色使用同一会话排版，左侧导航、右栏控件、全屏设置、窗口背景与顶栏布局沿 [UI 共享样式](../../packages/ui/README.md#原桌面展示层)。主区用户消息的 `.user-message-body` 直接消费现有 `--composer-background`，与提示词输入框共用深浅主题底色；不覆盖投递、失败或取消的状态展示。左栏的灰色玻璃叠层归下文的独立背景层，右栏与主区共用内容主题。DOM Portal 沿其实际容器的原主题，不向文档根节点扩散主面板覆盖。
+[内容主题](src/native-content-theme.css)由 [Native 样式入口](src/native-tailwind.css)加载：`.kite-client .client-content-frame` 统一承载会话及设置的主区、右栏配色，并重新绑定实际文字颜色；主会话 Markdown 的行距和间距由 `.client-main-panel` 局部设置。Web 使用自己的样式。深色主体为 `#181818`、输入区与用户消息为 `#262626`，卡片和代码块为 `#222222`，沿用 [Dark Modern](https://github.com/microsoft/vscode/blob/main/extensions/theme-defaults/themes/dark_modern.json)的背景层级与语法高亮。主要交互恢复共享中性灰：深色为 `#ededed` 填充配 `#1c1c1c` 文字，浅色为 `#252525` 配白色文字；正文和输入区链接沿前景色并始终带下划线。现有lowlight类别继续用于代码高亮，注释改用次级文字色，不引入新的解析或协议。正文 14px／430 字重／22.75px 行高，标题和强调保留各自的层级，围栏代码为 12px／20px。会话主区的 Markdown 正文和标题消费全桌面共享的 `--font-ui`。Markdown 代码继续使用 `--font-mono`。浅色使用同一会话排版，左侧导航、右栏控件、全屏设置、窗口背景与顶栏布局沿 [UI 共享样式](../../packages/ui/README.md#原桌面展示层)。主区用户消息的 `.user-message-body` 直接消费现有 `--composer-background`，与提示词输入框共用深浅主题底色；不覆盖投递、失败或取消的状态展示。左栏的灰色玻璃叠层归下文的独立背景层，右栏与主区共用内容主题。DOM Portal 沿其实际容器的原主题，不向文档根节点扩散主面板覆盖。
 
 内容主题以语义变量成对管理surface、foreground、muted和primary-foreground。主区保持不透明底色，玻璃仅由左栏负责；更换强调色不直接改变正文对比关系。状态层取当前前景与透明色混合，浅色hover／selected／pressed为5%／7%／9%，深色为7%／11%／13%，在page、card和composer的实际底色上合成后核对。深色正文 `#ededed`、次级与辅助文字 `#c6c6c6`，在小字号下提高文字明度并保留层级；状态文字、图标、提示底色与边框沿[UI共享主题](../../packages/ui/README.md#原桌面展示层)的五类语义色配对，Native内容框继承这些变量，不再单独覆盖红／绿／琥珀色。`--ring`沿前景色，Native Tailwind的ring映射优先消费它并保留input回退；输入区聚焦边框由65%前景与输入底色混合，外晕不承担唯一焦点提示。按[WCAG文字对比](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)核13px可用文字至少4.5:1，按[非文字对比](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)核必要焦点／状态图形与相邻底色至少3:1；不把hover前后两种装饰底色互比作为3:1要求。未来新增配色需提供完整前景／底色组合并通过同一核对，不能只替换背景值。
 
@@ -1934,7 +1936,7 @@ macOS 普通 Electron 窗口用真实 Git 和本机模拟模型复验。取消�
 
 ## Native 定时任务
 
-[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在内容区内打开新增和编辑弹窗。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。
+[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在 NativeWindowFrame 的窗口层打开新增和编辑弹窗，遮罩覆盖应用顶栏、侧栏和内容区。Windows 应用菜单的打开快捷键和原生菜单转发的应用操作在此期间暂停。Windows 定时任务页关闭顶栏下边线，锚定与兼容样式共用同一宽度规则。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。
 
 2026-11-26，Windows x64／Electron 44.3.0 实窗中，800px 宽度下按 Enter 打开表单，焦点进入名称字段，21 次 Tab 没有进入覆盖区，取消回到原新建按钮，拉宽到 1380px 后保留草稿。截图像素采样中，「定时任务」的焦点环浅色为 14.59:1，深色为 13.26:1，Chromium 强制配色模拟为 21:1。鼠标点击没有显示键盘焦点环。
 
@@ -2932,7 +2934,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 2026-11-13，Windows x64／Electron 44.3.0 普通开发窗口，隔离 Profile 与本机模型目录验证常规只保留两项设置。窗口级弹层遮罩从应用内容区原点覆盖 1100 × 782 px，根视图暂停交互。弹层初始焦点在取消，正文只显示 48 个关联模型。Escape 后保留配置、返回原删除按钮；确认删除后列表清空、焦点回新增按钮。另用隔离配置建立默认模型引用，确认后关闭弹层并显示简短 Toast，连接和配置保留。原生窗口合成图核对自绘菜单同时被遮罩，本次相关设置、Main、弹层测试 143 项通过。本机原始证据已缺失。
 
-会话首次实际 Run 后，[模型选择器](src/native-model-picker.tsx)从原有序 View 的首 Run 封存配置读取 Responses／Chat Completions 协议，只在原列表提供同协议候选；思考面板不显示协议提示；仅在模型列表底部以12px辅助文字显示“仅显示当前对话可用的模型”。同协议模型与连接仍可选择，effort 从下一轮生效，活动 Run 保持原值。首次实际 Run 前不限制协议，准备拒绝没有 Run 时也不提前绑定；首配置无法核实或原所选路由协议已变时保留当前标签并明确不可用，不跳到晚 Run、不静默回退另一协议。Core 视图额外保留最早实际 Run，超过200轮及冷重建同样有效；恢复后的旧 Store 出处由原准入 View 保留。服务端独立校验归[Service owner](../service/README.md#会话模型协议)，不以客户端过滤代替准备守卫。
+会话首次实际 Run 后，[模型选择器](src/native-model-picker.tsx)从原有序 View 的首 Run 封存配置读取 Responses／Chat Completions 协议，只在原列表提供同协议候选；思考面板不显示协议提示；仅在双栏浮层右侧“模型”标题旁显示“仅显示当前对话可用的模型”。同协议模型与连接仍可选择，effort 从下一轮生效，活动 Run 保持原值。首次实际 Run 前不限制协议，准备拒绝没有 Run 时也不提前绑定；首配置无法核实或原所选路由协议已变时保留当前标签并明确不可用，不跳到晚 Run、不静默回退另一协议。Core 视图额外保留最早实际 Run，超过200轮及冷重建同样有效；恢复后的旧 Store 出处由原准入 View 保留。服务端独立校验归[Service owner](../service/README.md#会话模型协议)，不以客户端过滤代替准备守卫。
 
 2026-10-24，macOS arm64 的独立合成 HOME／Profile，普通 development Main、真实配套 Service 和生产 renderer（`testDiagnostics:false`）完成协议实际窗口验证：首 Run 前可选 chat-a／chat-b／responses-a，Chat 首 Run 后仅两个 Chat 候选；明确选择 chat-b 和 high 后，第二次实际请求仍走 `/chat/completions`，wire 采用 chat-b／high。新对话再次提供三项，实际选中 responses-a，未发送该准备输入。125个连续过程帧保留两轮用户／回复顺序及实际档位，Renderer 零页面错误；没有外部 Provider 或真实凭据。直接 API 的双向拒绝与冷重建由上述 Service 回归负责，不把此窗口证据外推安装包或其他平台。本机原始证据已缺失。
 
@@ -4146,7 +4148,7 @@ Windows 隔离实窗以配对 Service 验证插件总开关、手动 MCP、包�
 
 移除主插件页的「已安装」视图前，Windows 隔离 Electron 44.3.0 实窗核对了深浅主题、键盘切换、搜索、启停回执和详情返回。从会话或旧「已安装」视图打开设置时，「浏览目录」均回到商店。在同一配置的两个工作区，插件启停、手动 MCP 开关和已安装技能按同一全局记录读回。设置未请求项目 MCP 目录，未发起 MCP 连接。[设置回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
-[主视图插件页](src/native-plugins-page.tsx)直接打开[市场目录](src/native-plugin-marketplace.tsx)。已安装条目右侧显示「更多操作」，点击条目名称打开商店详情弹窗。弹窗从当前注册列表取得已安装版本和组件，继续补充目录元数据。关闭时还原商店原条目焦点，点击「管理插件」后才进入设置内容区的管理详情。设置发起浏览时，[Main 宿主](electron/native-settings-host.ts)先释放设置浮窗的输入占用，目录在搜索框可用后聚焦。商店按所选来源搜索。「添加插件」使用当前 Profile 的 `settings.plugins.inspect` 校验公开 GitHub 仓库根包，随后以校验回执自动安装同一候选。确认后关闭原弹窗并将焦点还给入口。已配置的市场源仍走目录适配器。当前查询读取失败时在原错误区重试，等待期间保留重试按钮的焦点，读回结果后将该焦点交给搜索框。插件页沿用右缘滚动容器，顶部控件固定。切换来源时列表区使用共享 Spinner，等待状态延续到当前查询的结果确定。刷新同一列表时保留当前内容，按同一查询读齐已加载的范围后一次替换，并按可见条目恢复阅读位置。同一窗口及 Store 内暂时离开后，可恢复查询、滚动位置和只读详情。安装准备须重新检查，待核的原注册继续只读核对。随包推荐沿原配置添加和连接入口。[目录和作用域回归](test/isolated/native-plugins-settings-dom.test.tsx)
+[主视图插件页](src/native-plugins-page.tsx)直接打开[市场目录](src/native-plugin-marketplace.tsx)，省略会话标题栏和 Windows 顶栏下边线。市场目录与本地发现页复用共享页面标题、搜索行、按钮尺寸和筛选样式。已安装条目右侧显示「更多操作」，点击条目名称打开商店详情弹窗。弹窗从当前注册列表取得已安装版本和组件，继续补充目录元数据。关闭时还原商店原条目焦点，点击「管理插件」后才进入设置内容区的管理详情。设置发起浏览时，[Main 宿主](electron/native-settings-host.ts)先释放设置浮窗的输入占用，目录在搜索框可用后聚焦。商店按所选来源搜索。「添加插件」使用当前 Profile 的 `settings.plugins.inspect` 校验公开 GitHub 仓库根包，随后以校验回执自动安装同一候选。确认后关闭原弹窗并将焦点还给入口。已配置的市场源仍走目录适配器。当前查询读取失败时在原错误区重试，等待期间保留重试按钮的焦点，读回结果后将该焦点交给搜索框。插件页沿用右缘滚动容器，顶部控件固定。切换来源时列表区使用共享 Spinner，等待状态延续到当前查询的结果确定。刷新同一列表时保留当前内容，按同一查询读齐已加载的范围后一次替换，并按可见条目恢复阅读位置。同一窗口及 Store 内暂时离开后，可恢复查询、滚动位置和只读详情。安装准备须重新检查，待核的原注册继续只读核对。随包推荐沿原配置添加和连接入口。[目录和作用域回归](test/isolated/native-plugins-settings-dom.test.tsx)
 
 [市场卡片](src/native-plugin-marketplace.tsx)的右侧操作复用详情的安装和核对流程，继续由 Main 核验候选并发布。「试用」按已安装插件的 ID 和名称生成与提示词 `@` 选择相同的引用，沿新会话草稿交接写入空白输入框。发送前沿现有草稿引用校验核对插件，包内 MCP 和技能沿各自的连接、授权和加载流程使用。市场「卸载」和[插件设置页](src/native-plugins-settings.tsx)「移除插件」复用[同一个移除请求](src/native-plugin-catalogue.ts)，按当前 Profile、工作区和插件 ID 提交 `keepData: false`。等待期间发起控件显示忙碌状态，注册读回后刷新原条目。市场通过 Toast 反馈失败，设置详情在原操作区保留清理结果。[卸载回归](test/isolated/native-plugins-settings-dom.test.tsx) · [新会话引用回归](test/isolated/native-new-conversation-dom.test.tsx)
 

@@ -59,7 +59,7 @@ test('actual large Auto human attachment is complete over authenticated Service,
         ),
       ),
     ).toMatchObject({ code: 'artifact_metadata_mismatch' });
-    f.setCorrupt(true);
+    f.corruptAttachment(intent.reference.id);
     expect(await failure(() => f.client.readInteractionAttachment(card))).toMatchObject({
       code: 'artifact_content_mismatch',
     });

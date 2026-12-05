@@ -8,6 +8,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  Input,
   Spinner,
 } from '@kite-ai/ui/desktop';
 import { type RefObject, useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -290,6 +291,7 @@ export function NativePluginStorefront({
     search.current.focus({ preventScroll: true });
   }, [focusSearchOnBrowse, paused]);
   const headingId = useId();
+  const searchId = useId();
   const visible = selectPluginEntries(entries, type, work, work ? localQuery : query);
   const featured = visible.filter((entry) => entry.featured).slice(0, 6);
   const featuredIds = new Set(featured.map((entry) => entry.id));
@@ -409,7 +411,10 @@ export function NativePluginStorefront({
     );
   }
   const storefront = (
-    <section className="kite-plugin-storefront" aria-labelledby={headingId}>
+    <section
+      className="kite-plugin-storefront utility-page-content utility-page-top"
+      aria-labelledby={headingId}
+    >
       {work && (
         <Button
           type="button"
@@ -429,49 +434,51 @@ export function NativePluginStorefront({
           发现插件
         </Button>
       )}
-      <div className="kite-storefront-heading">
+      <div className="utility-page-heading">
         <h1 id={headingId}>{label ?? '发现插件'}</h1>
-        <div className="kite-storefront-tools">
-          <label>
-            <StoreIcon name="Search" size={15} />
-            <input
-              ref={search}
-              type="search"
-              aria-label={work ? '搜索当前分类' : '搜索插件'}
-              placeholder={work ? '搜索当前分类' : '搜索插件'}
-              value={work ? localQuery : query}
-              onChange={(event) =>
-                work ? setLocalQuery(event.target.value) : setQuery(event.target.value)
-              }
-            />
-          </label>
-          {!work && (
-            <Button
-              type="button"
-              disabled={!available}
-              onClick={(event) => onOpenSettings({ kind: 'mcp-list' }, event.currentTarget)}
-            >
-              管理插件
-            </Button>
-          )}
-        </div>
+        {!work && (
+          <Button
+            type="button"
+            size="default"
+            disabled={!available}
+            onClick={(event) => onOpenSettings({ kind: 'mcp-list' }, event.currentTarget)}
+          >
+            管理插件
+          </Button>
+        )}
       </div>
-      {!work && (
-        <fieldset className="kite-storefront-filters" aria-label="插件类型">
-          {storefrontFilters.map(([id, name]) => (
-            <Button
-              key={id}
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-pressed={type === id}
-              onClick={() => setType(id)}
-            >
-              {name}
-            </Button>
-          ))}
-        </fieldset>
-      )}
+      <div className="utility-page-toolbar">
+        {!work && (
+          <fieldset className="utility-page-filters" aria-label="插件类型">
+            {storefrontFilters.map(([id, name]) => (
+              <Button
+                key={id}
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-pressed={type === id}
+                onClick={() => setType(id)}
+              >
+                {name}
+              </Button>
+            ))}
+          </fieldset>
+        )}
+        <label className="utility-page-search" htmlFor={searchId}>
+          <StoreIcon name="Search" size={14} />
+          <Input
+            id={searchId}
+            ref={search}
+            type="search"
+            aria-label={work ? '搜索当前分类' : '搜索插件'}
+            placeholder={work ? '搜索当前分类' : '搜索插件'}
+            value={work ? localQuery : query}
+            onChange={(event) =>
+              work ? setLocalQuery(event.target.value) : setQuery(event.target.value)
+            }
+          />
+        </label>
+      </div>
       {work ? (
         visible.length ? (
           rows(visible)
@@ -730,7 +737,7 @@ export function NativePluginStorefront({
     </section>
   );
   return (
-    <div className="kite-storefront-scroll" ref={scrollViewport}>
+    <div className="kite-storefront-scroll utility-page-scrollbar" ref={scrollViewport}>
       {storefront}
     </div>
   );

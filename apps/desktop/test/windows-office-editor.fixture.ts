@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { link, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { link, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { NativeOfficeEditor } from '../electron/office-editor';
 import {
   acquireDesktopProfileAccess,
@@ -194,18 +195,25 @@ try {
   await mismatched.close();
   await writeFile(current, currentBytes);
   for (const missing of [current, archive, path]) {
-    const bytes = await readFile(missing);
-    await rm(missing);
+    const name = basename(missing);
+    // Preserve the owner and ACL of the original fixture across cases.
+    const parked = join(f.dir, `.missing-${randomUUID()}`);
+    await rename(missing, parked);
     const missingReader = createReader();
-    process.env.KITE_OFFICE_TEST_TRACE = '1';
     try {
-      await assert.rejects(missingReader.open(open), /office_editor_revision_unavailable/);
+      await assert.rejects(readFile(missing), { code: 'ENOENT' }, `${name} was not hidden`);
+      process.env.KITE_OFFICE_TEST_TRACE = '1';
+      await assert.rejects(
+        missingReader.open(open),
+        /office_editor_revision_unavailable/,
+        `expected a missing revision for ${name}`,
+      );
+      await assert.rejects(readFile(missing), { code: 'ENOENT' }, `${name} was recreated`);
     } finally {
       delete process.env.KITE_OFFICE_TEST_TRACE;
+      await missingReader.close();
+      await rename(parked, missing);
     }
-    await missingReader.close();
-    await assert.rejects(readFile(missing), /ENOENT/);
-    await writeFile(missing, bytes);
   }
   const streamReader = createReader();
   await streamReader.open(open);

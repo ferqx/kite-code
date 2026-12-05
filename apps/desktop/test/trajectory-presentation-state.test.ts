@@ -394,7 +394,7 @@ test('old request tab and attempt scroll callbacks cannot replace the current de
   ).toBe(77);
 });
 
-test('request selection rejects old cursor, filter and source readers while independent width still merges for the same source', () => {
+test('request selection rejects old readers while the two detail sizes merge independently for the same source', () => {
   const rendered = { ...state('23'), selectedNodeId: 'execution:model' };
   const update = {
     ...rendered,
@@ -413,6 +413,13 @@ test('request selection rejects old cursor, filter and source readers while inde
   }
   const foreign = { ...rendered, descriptor: { ...rendered.descriptor!, sessionId: 'foreign' } };
   expect(mergeTrajectoryPresentation(foreign, rendered, update)).toBe(foreign);
+  const heightUpdate = { ...rendered, detailHeight: 48 };
+  const resized = mergeTrajectoryPresentation(rendered, rendered, heightUpdate);
+  expect(mergeTrajectoryPresentation(resized, rendered, update)).toEqual({
+    ...update,
+    detailHeight: 48,
+  });
+  expect(mergeTrajectoryPresentation(foreign, rendered, heightUpdate)).toBe(foreign);
 });
 
 test('section folds merge independently and stay with their trajectory source', () => {

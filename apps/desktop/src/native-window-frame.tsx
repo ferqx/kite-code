@@ -1,5 +1,5 @@
 import { NAVIGATION_MIN_WIDTH } from '@kite-ai/ui/desktop';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { NativeWindowMenuAction, NativeWindowMenuId } from './native-menu-bridge';
 
 const menuShortcuts = [
@@ -33,6 +33,7 @@ export function NativeWindowFrame({
   const bridge = window.kiteNative;
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState('');
+  const windowFrame = useRef<HTMLDivElement>(null);
   const titlebar = useRef<HTMLDivElement>(null);
   const windowContent = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement | null>(null);
@@ -45,10 +46,14 @@ export function NativeWindowFrame({
   const available = !!bridge?.showWindowMenu;
   const watchWindowMenuAction = bridge?.watchWindowMenuAction;
   const getPageZoomFactor = bridge?.getPageZoomFactor;
+  const hasWindowModal = useCallback(
+    () => !!windowFrame.current?.querySelector(':scope > [data-window-modal]'),
+    [],
+  );
 
   useLayoutEffect(() => {
     const element = titlebar.current;
-    const frame = element?.parentElement;
+    const frame = windowFrame.current;
     const content = windowContent.current;
     const header = element?.querySelector('.native-window-session');
     if (!showHeader || !windows || !element || !frame || !content) return;
@@ -103,13 +108,13 @@ export function NativeWindowFrame({
     if (!windows) return;
     return watchWindowMenuAction?.((action) => {
       const handler = actionHandler.current;
-      if (handler.applicationEnabled) handler.onAction?.(action);
+      if (handler.applicationEnabled && !hasWindowModal()) handler.onAction?.(action);
     });
-  }, [watchWindowMenuAction, windows]);
+  }, [hasWindowModal, watchWindowMenuAction, windows]);
 
   async function openMenu(menu: NativeWindowMenuId = 'application') {
     const button = menuButton.current;
-    if (!button || !bridge?.showWindowMenu || opening.current) return;
+    if (!button || !bridge?.showWindowMenu || opening.current || hasWindowModal()) return;
     const bounds = button.getBoundingClientRect();
     opening.current = true;
     setExpanded(true);
@@ -143,6 +148,7 @@ export function NativeWindowFrame({
         : undefined;
       if (!shortcut && (event.altKey || event.key !== 'F10')) return;
       event.preventDefault();
+      if (hasWindowModal()) return;
       if (shortcut) void openMenu(shortcut.id);
       else menuButton.current?.focus({ preventScroll: true });
     };
@@ -151,7 +157,12 @@ export function NativeWindowFrame({
   });
 
   return (
-    <div className="native-window-frame" data-window-navigation={navigation ? 'true' : undefined}>
+    <div
+      ref={windowFrame}
+      className="native-window-frame"
+      data-window-dialog-host=""
+      data-window-navigation={navigation ? 'true' : undefined}
+    >
       {showHeader ? (
         <div className="native-window-titlebar" ref={titlebar}>
           {windows ? (

@@ -1499,6 +1499,8 @@ test('window page history includes search results and skips a superseded convers
   const press = async (label: string) => act(async () => titlebar(label).click());
   const page = (label: string) =>
     f.until(() => f.query('.breadcrumb strong').textContent === label);
+  const scheduledPage = () =>
+    f.until(() => f.query('.scheduled-page h1')?.textContent === '定时任务');
   const draft = () => promptValue(f.query('.composer [role="textbox"]'));
   try {
     await f.render();
@@ -1516,7 +1518,7 @@ test('window page history includes search results and skips a superseded convers
     await f.ready('b');
     await f.edit('Unsent history draft B');
     await act(async () => f.query<HTMLButtonElement>('.scheduled-tasks-navigation').click());
-    await page('定时任务');
+    await scheduledPage();
 
     f.hold();
     await press('后退');
@@ -1547,7 +1549,7 @@ test('window page history includes search results and skips a superseded convers
     expect(titlebar('前进').getAttribute('aria-disabled')).toBe('false');
     expect(draft()).toBe('Unsent history draft B');
     await press('前进');
-    await page('定时任务');
+    await scheduledPage();
     expect(titlebar('前进').getAttribute('aria-disabled')).toBe('true');
     await press('后退');
     await f.ready('b');
@@ -1618,7 +1620,8 @@ test('Plugins is a main view and back returns to the retained session draft with
     const before = f.requests.length;
     await act(async () => button('插件').click());
     expect(button('插件').getAttribute('aria-current')).toBe('page');
-    expect(f.query('.breadcrumb strong').textContent).toBe('插件');
+    expect(f.query('.session-header')).toBeNull();
+    expect(f.query('.kite-plugin-storefront h1').textContent).toMatch(/插件$/u);
     expect(f.query('.kite-plugin-storefront')?.textContent).toContain('Chrome DevTools MCP');
     expect(f.query('.kite-plugin-storefront [aria-label="精选"]')).toBeNull();
     expect(f.query('.conversation-footer')).toBeNull();
@@ -1642,7 +1645,8 @@ test('Plugins is a main view and back returns to the retained session draft with
       'Keep this draft while browsing plugins',
     );
     await act(async () => f.query<HTMLButtonElement>('button[aria-label="前进"]').click());
-    expect(f.query('.breadcrumb strong').textContent).toBe('插件');
+    expect(f.query('.session-header')).toBeNull();
+    expect(f.query('.kite-plugin-storefront h1').textContent).toMatch(/插件$/u);
     expect(
       f.requests
         .slice(before)
@@ -1712,7 +1716,8 @@ test('library preview owns the right side throughout source selection and ignore
         .click(),
     );
     await f.until(() => !!f.query('.output-library-file'));
-    expect(f.query(`${titlebar} .breadcrumb strong`).textContent).toBe('资料空间');
+    expect(f.query(titlebar)).toBeNull();
+    expect(f.query('.output-library h1').textContent).toBe('全部资料');
     expect(!!f.query(summarySelector)).toBe(false);
     observer.observe(f.host, { childList: true, subtree: true });
     expect(f.query('ul[aria-label="产出文件"] > li .output-library-file')).toBe(
@@ -1760,14 +1765,14 @@ test('library preview owns the right side throughout source selection and ignore
     await act(async () => f.query<HTMLButtonElement>('.output-library-file').click());
     await f.until(() => f.pending('selection') === 1);
     expect(f.query('aside[aria-label="资料预览"] h2').textContent).toBe('report.txt');
-    expect(f.query(`${titlebar} .breadcrumb strong`).textContent).toBe('资料空间');
+    expect(f.query(titlebar)).toBeNull();
     expect(!!f.query(summarySelector)).toBe(false);
     expect(reads).toEqual([]);
     await act(async () =>
       f.query<HTMLButtonElement>('aside[aria-label="资料预览"] button[aria-label="关闭"]').click(),
     );
     await act(async () => f.resume());
-    await f.until(() => f.query('.breadcrumb strong')?.textContent === '资料空间');
+    await f.until(() => f.query('.output-library h1')?.textContent === '全部资料');
     expect(f.query('aside[aria-label="资料预览"]')).toBeNull();
     expect(reads).toEqual([]);
 
@@ -1780,7 +1785,7 @@ test('library preview owns the right side throughout source selection and ignore
         target: { storeId: 'store', sessionId: 'b', fileId: file.fileId, locator: file.locator },
       },
     ]);
-    expect(f.query('.breadcrumb strong').textContent).toBe('资料空间');
+    expect(f.query(titlebar)).toBeNull();
     expect(f.query('.output-library-file').getAttribute('aria-current')).toBe('true');
     expect(!!f.query(summarySelector)).toBe(false);
     confirmRemoval = true;

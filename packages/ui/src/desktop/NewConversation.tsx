@@ -157,6 +157,7 @@ export function ProjectSelector(props: {
       icon={Folder01Icon}
       selected={props.value}
       options={props.projects.map((project) => ({ value: project.id, label: project.label }))}
+      singleLine
       disabled={!!props.disabled}
       onSelect={props.onChange}
       action={props.onAddProject ? { label: '添加项目…', run: props.onAddProject } : undefined}
