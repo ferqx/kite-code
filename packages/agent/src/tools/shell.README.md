@@ -26,7 +26,7 @@ Windows 工具说明要求在同一个 Shell 中解析路径并执行删除或�
 
 `shell_read({shell_id,cursor?,limit?})` 的 cursor 绑定原 Job 和流位置；`caught_up` 只表示读到当前水位，`terminal` 才表示原执行终态，暂时无输出不表示完成。`shell_stop({shell_id})` 由宿主按原取消 Tool 稳定派生 command 身份，结果同时保原启动 `execution_id` 和独立 `cancellation_execution_id`；请求取消不冒充进程已停止，也不重放命令。`shell_wait({shell_id,wait_ms?})` 仅观察，期限到达不取消业务。
 
-当前 [模型目录](shell.ts)提供 `yield_time_ms` 控制 `exec_command` 和 `poll_command` 本次等待。等待到期而 Job 仍活跃时，继续使用回执中的原 `session_id` 轮询。确需停止时通过 `terminate_session` 请求停止，并核原 Job 终态。
+当前 [模型目录](shell.ts)提供 `yield_time_ms` 控制 `exec_command` 和 `poll_command` 本次等待。原 Job 尚未结束时用原 `session_id` 查询终态，有剩余输出时按同一会话续读。首次回执若已核实成功且全部保留输出已经返回，[模型呈现](../shell-result-presentation.ts)在 JSON 回执副本中明确提示继续任务。持久原回执保留当时的状态、输出和续读位置。确需停止时通过 `terminate_session` 请求停止，并核原 Job 终态。 [当前入口回归](../../test/isolated/tools/shell/unified-entry.test.ts)
 
 内部和原历史前台调用保留 `execution_timeout_ms`，范围 1 至 3600000 毫秒，省略时前台路径沿原 Job 的终态结算。当前模型投影隐藏该字段和 `background`。内部校验拒绝同时使用 `background:true` 和前台期限，零 Job 派发。内部 `shell_wait` 使用 0 至 30000 毫秒的观察期限，默认 30000 毫秒。 [前台内部路径](shell-foreground.ts)
 

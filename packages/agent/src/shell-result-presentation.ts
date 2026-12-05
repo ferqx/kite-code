@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { limitShellOutput, shellOutputGapMessage, shellOutputPreview } from '@kite-ai/trajectory';
+import { canonicalJson } from './json';
 import { modelExecutionId } from './model-identifier';
 import { parseShellCommandInput, shellOperationKey } from './shell-input';
 import type { ExecutionRecord, Json } from './storage/types';
@@ -91,6 +92,49 @@ export function formatShellResult(input: {
     object(execution.input)?.shellId !== ref.key
   )
     return;
+  const observed = object(details.execution);
+  if (
+    observed &&
+    (observed.id !== operation.id ||
+      observed.kind !== 'job' ||
+      observed.definitionId !== 'shell.command' ||
+      observed.sessionId !== operation.sessionId ||
+      observed.originStoreId !== operation.originStoreId)
+  )
+    return;
+  if (
+    execution.definitionId === 'shell.execute' &&
+    execution.status === 'succeeded' &&
+    result.outcome === 'succeeded' &&
+    typeof details.session_id === 'number' &&
+    Number.isSafeInteger(details.session_id) &&
+    details.session_id > 0 &&
+    details.execution_id === starter.id &&
+    details.status === 'succeeded' &&
+    details.terminal === true &&
+    details.has_more === false &&
+    typeof details.output === 'string' &&
+    observed?.status === 'succeeded' &&
+    operation.status === 'succeeded' &&
+    isDeepStrictEqual(operation.result, observed.result)
+  ) {
+    const receipt = {
+      session_id: details.session_id,
+      execution_id: details.execution_id,
+      status: details.status,
+      terminal: details.terminal,
+      has_more: details.has_more,
+      output: details.output,
+      ...(typeof details.exit_code === 'number' ? { exit_code: details.exit_code } : {}),
+      ...(typeof details.error_code === 'string' ? { error_code: details.error_code } : {}),
+    };
+    if (result.content === canonicalJson(receipt))
+      return canonicalJson({
+        ...receipt,
+        guidance:
+          'The command succeeded and all retained output has been delivered. Continue without polling this session.',
+      });
+  }
   const savedPreview = details.outputFormat === 'model-preview';
   if (savedPreview) {
     if (
@@ -107,16 +151,6 @@ export function formatShellResult(input: {
       return;
     }
   }
-  const observed = object(details.execution);
-  if (
-    observed &&
-    (observed.id !== operation.id ||
-      observed.kind !== 'job' ||
-      observed.definitionId !== 'shell.command' ||
-      observed.sessionId !== operation.sessionId ||
-      observed.originStoreId !== operation.originStoreId)
-  )
-    return;
   const lines: string[] = [];
   const handle = `shell_id: ${JSON.stringify(ref.key)}`;
   if (details.accepted === true && !observed) {

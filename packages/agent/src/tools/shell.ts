@@ -478,7 +478,8 @@ export function createShellExtension(options: ShellToolsOptions): Extension {
         version: '1',
         description: [
           `Run one supervised command and wait up to yield_time_ms (default 1000ms) for a result.${scopeGuidance}`,
-          'Use the returned numeric session_id with poll_command for further output or terminate_session to stop it. Use execution_id as planning evidence. A poll continues the original command and a new exec_command starts separate work. Commands follow parent cancellation. Create Git worktrees only with git_worktree.',
+          'Use poll_command with the returned numeric session_id to check a command with terminal:false or to read remaining output when has_more:true. When a command succeeds with terminal:true and has_more:false, continue the task without polling it.',
+          'Use terminate_session with the same session_id to stop an active command. Use execution_id as planning evidence. A poll continues the original command and a new exec_command starts separate work. Commands follow parent cancellation. Create Git worktrees only with git_worktree.',
           windowsGuidance,
           outputGuidance,
         ]

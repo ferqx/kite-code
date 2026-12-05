@@ -1007,6 +1007,56 @@ test('background work remains attached when its active parent Run is cancelled',
   }
 }, 15000);
 
+test.each([
+  ['completed without output', false, 'succeeded'],
+  ['running without output', true, 'running'],
+] as const)('the current Shell receipt for a command %s distinguishes completion from silence', async (_name, hold, status) => {
+  const f = await fixture(
+    [calls(['exec_command', { cmd: 'silent command' }]), [finish]],
+    hold,
+    false,
+    [],
+  );
+  try {
+    const view = await f.run();
+    const starter = view.executions.find(
+      (execution) => execution.definitionId === 'shell.execute',
+    )!;
+    const original = view.executions.find((execution) => execution.kind === 'job')!;
+    expect(f.started).toEqual([original.id]);
+    expect(
+      view.executions.filter((execution) => execution.definitionId === 'shell.read'),
+    ).toHaveLength(0);
+    const description = f.model.requests[0]!.tools!.find(
+      (tool) => tool.id === 'exec_command',
+    )!.description;
+    expect(description).toContain('check a command with terminal:false');
+    expect(description).toContain('read remaining output when has_more:true');
+    expect(description).toContain(
+      'terminal:true and has_more:false, continue the task without polling',
+    );
+    const stored = JSON.parse((starter.result as { content: string }).content);
+    expect(stored).toMatchObject({ status, terminal: !hold, has_more: false, output: '' });
+    expect(stored).not.toHaveProperty('guidance');
+    const feedback = f.model.requests[1]!.messages.find((message) =>
+      message.sourceIds?.includes(starter.id),
+    )!;
+    const presented = JSON.parse(feedback.content);
+    if (hold) {
+      expect(presented).toEqual(stored);
+    } else {
+      expect(stored.exit_code).toBe(0);
+      expect(presented).toEqual({
+        ...stored,
+        guidance:
+          'The command succeeded and all retained output has been delivered. Continue without polling this session.',
+      });
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test('the current Shell session resumes output after reopening the Store without replaying its Job', async () => {
   const f = await fixture([
     calls(['exec_command', { cmd: 'current persisted command', max_output_tokens: 1 }]),
@@ -1029,10 +1079,20 @@ test('the current Shell session resumes output after reopening the Store without
       details: {
         session_id: expect.any(Number),
         output: 'orig',
+        terminal: true,
         has_more: true,
         ref: { executionId: original.id },
       },
     });
+    const firstFeedback = f.model.requests[1]!.messages.find((message) =>
+      message.sourceIds?.includes(starter.id),
+    )!;
+    expect(JSON.parse(firstFeedback.content)).toMatchObject({
+      terminal: true,
+      has_more: true,
+      output: 'orig',
+    });
+    expect(JSON.parse(firstFeedback.content)).not.toHaveProperty('guidance');
     await f.runtime.close();
     coldStore = await openSqliteStore({ dataRoot: join(f.root, 'data'), profile: 'test' });
     const model = createFixedModel([calls(['poll_command', { session_id: sessionId }]), [finish]]);
