@@ -68,6 +68,7 @@ import {
 import {
   desktopStartupWorktreeCleanupEnvironment,
   desktopStartupWorktreeGateEnvironment,
+  isDesktopStartupWorktreeRoot,
   type StartupWorktreeCleanup,
   type StartupWorktreeGate,
 } from '../tools/git-worktree/startup-gate';
@@ -429,12 +430,7 @@ async function worktreeAssets(
   const root = gitWorktreeAssetDirectory();
   const nativeWorker = launcher?.kind === 'powershell' ? launcher.powerShell : undefined;
   const startupWindows = options.platform === 'win32' && launcher?.kind === 'desktop-startup';
-  const defaultRoot = join(
-    homedir(),
-    '.kite-code',
-    'worktrees',
-    ...(startupWindows ? ['new-conversation'] : []),
-  );
+  const defaultRoot = join(homedir(), '.kite-code', 'worktrees');
   const unavailable = (code: string) => ({
     configuration: {
       configurationId: options.configurationId,
@@ -609,6 +605,7 @@ export {
   disposeStartupWorktreeGate,
   fenceStartupWorktreeGate,
   initializeStartupWorktreeGate,
+  isDesktopStartupWorktreeRoot,
   readStartupWorktreeGitProgress,
   requestStartupWorktreeStop,
   type StartupWorktreeCleanup,
@@ -717,6 +714,13 @@ export async function createDesktopStartupWorktreeWorker(input: {
       };
       let output: string;
       if (windowsLaunch) {
+        const prepareRoot =
+          command.phase === 'prepare_create' ? command.resolvedTarget?.defaultRoot : undefined;
+        if (
+          command.phase === 'prepare_create' &&
+          (!prepareRoot || !isDesktopStartupWorktreeRoot(prepareRoot, configuration.defaultRoot!))
+        )
+          throw new AgentError('worktree_target_changed');
         if (gate) {
           const plan = command.plan;
           const inside = (root: string, path: string) => {
@@ -729,7 +733,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
             !plan ||
             relative(plan.commonDir, repositoryWriteRoot!) !== '' ||
             relative(dirname(plan.targetPath), writableRoot!) !== '' ||
-            relative(configuration.defaultRoot!, writableRoot!) !== '' ||
+            !isDesktopStartupWorktreeRoot(writableRoot!, configuration.defaultRoot!) ||
             host.protectedRoots.some((root) =>
               [source, plan.commonDir, plan.targetPath].some(
                 (path) => inside(root, path) || inside(path, root),
@@ -746,7 +750,12 @@ export async function createDesktopStartupWorktreeWorker(input: {
           {
             executable,
             worker,
-            argv: workerArguments(configuration, request, mutation).slice(1),
+            // Bind preparation to the verified root, including the root of a frozen old target.
+            argv: workerArguments(
+              prepareRoot ? { ...configuration, defaultRoot: prepareRoot } : configuration,
+              request,
+              mutation,
+            ).slice(1),
             stateRoot,
             gate,
             env: {

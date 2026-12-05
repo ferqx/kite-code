@@ -29,7 +29,7 @@
 
 位于客户端私有目录内的首发工作树使用已有 Files 和文件检查点。Service 核对当前执行根、同一 Store 中已接纳的准确首发记录、原根的物理身份以及来源仓库的双向 Git 登记，只在该检出目录内启用工作区文件访问。普通私有路径沿原保护拒绝，工作树内的文件读取执行单链接检查。[工作树首发回归](test/isolated/desktop-startup-worktree.test.ts)
 
-Windows x64 将首发目标放在默认工作树根的 `new-conversation` 子目录，使用私有目录 ACL 和原目录身份核验。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
+Windows x64 将新的首发目标直接放在 `~/.kite-code/worktrees/`，并在同级的 `.kite-startup` 管理目录保存操作记录。首发目标父目录和操作记录继续要求私有 ACL，并核验原目录身份。已保存的尝试沿其原目标和同级记录继续处理，包括仍在 `worktrees/new-conversation/` 下的旧尝试。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
 
 [真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。测试分别暂停失败后的工作副本回收和已取消的工作树准备，确认同一会话可在另一目录创建工作树并完成新输入的首轮。恢复旧尝试后，核对旧 Git 登记和工作副本释放，新工作树、附件和会话绑定仍可读。另核对固定提交、首轮沿用原消息 ID、取消和重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。Linux 配套宿主已接入，实机尚未验收。
 

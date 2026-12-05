@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   resolveDefaultWorktreeTarget,
@@ -918,12 +918,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(failureRetry.targetUri);
     assert.ok(failureRetry.source);
     const failedPath = resolveDefaultWorktreeTarget({
-      defaultRoot: join(
-        fixtureHome,
-        '.kite-code',
-        'worktrees',
-        ...(windows ? ['new-conversation'] : []),
-      ),
+      defaultRoot: join(fixtureHome, '.kite-code', 'worktrees'),
       sourceCwd: fileURLToPath(failureRetry.source.rootUri),
       sessionId: failure.sessionId,
       key: worktreeDigest([storeId, failure.commandId]),
@@ -972,6 +967,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       [project, originalRetryTarget, retryTarget].map((path) => realpathSync.native(path)).sort(),
     );
     for (const target of [originalRetryTarget, retryTarget]) {
+      assert.equal(dirname(target), join(fixtureHome, '.kite-code', 'worktrees'));
       assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
       assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
     }

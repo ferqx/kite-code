@@ -360,11 +360,7 @@ export class NativeWorkspaceChanges {
   };
   private readonly protectedRoots: string[];
   private readonly privateDataDirectory = canonicalProtectedPath(join(homedir(), '.kite-code'));
-  private readonly managedWorktreeDirectory = join(
-    this.privateDataDirectory,
-    'worktrees',
-    ...(process.platform === 'win32' ? ['new-conversation'] : []),
-  );
+  private readonly managedWorktreeDirectory = join(this.privateDataDirectory, 'worktrees');
   private readonly details = new Map<string, Lease>();
   private readonly current: () => NativeWorkspaceChangeScope | undefined;
   private readonly workspace: (id: string) => Pick<Workspace, 'rootUri'> | undefined;
@@ -1703,9 +1699,12 @@ export class NativeWorkspaceChanges {
     if (!marker) return page;
     // A Service-bound checkout can live under the private home directory. Only
     // its exact checkout and ordinary .git pointer are part of this exception.
+    const parent = dirname(marker);
     const managedSource =
       marker === path &&
-      relative(this.managedWorktreeDirectory, dirname(marker)) === '' &&
+      (relative(this.managedWorktreeDirectory, parent) === '' ||
+        (process.platform === 'win32' &&
+          relative(join(this.managedWorktreeDirectory, 'new-conversation'), parent) === '')) &&
       managedWorktreeName.test(basename(marker)) &&
       this.protectedRoots.includes(this.privateDataDirectory)
         ? lease.boundWorktreeSource

@@ -1880,6 +1880,10 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 新对话工作树通过[Main 首发工作树协调](electron/conversation-worktree.ts)独立编排。Main 在首次调用配套 Service 前保存准确 `run.start` 意图、正文和附件字节快照。附件通过原受管导入入口发布，工作副本由 Service 在候选根中准备。发送后继续编辑只影响后续草稿；同 Store 重连或重开从原尝试和原 Command 查回。首条输入应用后仅核销所提交的修订，失败或取消后释放本次附件快照。
 
+Windows 的 Git 摘要与变更详情支持默认根下新建的检出目录和原首发路径。两种路径都从 Service 绑定的执行根读取，并要求 Git 确认它由原项目仓库登记。[执行根回归](test/isolated/workspace-changes-execution-root.test.ts)
+
+Windows x64 的隔离 Electron 窗口用真实 Git 和本机模拟模型核对首发、取消、重发、消息接管与重载。两次成功检出均直接登记在默认根，取消的目标已清理。原实窗脚本在快速切到空仓库时观察到工作树开关沿用先前状态，路径专项在显式关闭开关后继续。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [Service 取消与重启恢复](../service/test/isolated/desktop-startup-worktree.test.ts)
+
 配套 Service 在工作树开始创建前保存并发表真实会话和用户消息。Main 取得准确创建回执后立即通知 Renderer，随后准备附件并递交工作树申请。Renderer 打开该真实会话，收起新对话设置，沿原发送命令接管气泡，并在其后展示[工作树工具行](../../packages/ui/src/desktop/WorktreePreparationActivity.tsx)。首轮启动时沿用消息 ID。输入区的「停止任务」以本次命令为唯一目标。首轮已经受理时，配套 Service 按原命令停止该输入或轮次。移交前失败保留原用户消息，按原 Command 将失败工具行放在消息下方。主动取消仍撤回该次消息。两种情况均保留可编辑草稿及后续编辑。失败或主动取消经 Store 确认后，Main 即发表对应结果并允许同一会话发送新 Command。新命令使用独立目录，旧尝试继续按原 Command 停止和回收。工具行历史按同一 Store／Session 查回。全局和项目的新对话入口打开独立准备页，首次发送按目标会话受理。旧尝试的资源回收可与同会话的重发或另一会话的首发同时继续。后台回执绑定原命令，回到任一准备会话时按会话取得其原草稿、创建进度和停止目标。
 
 Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次命令派生的原导入身份查回并释放仍处于暂存状态的文件。网络回执不完整时沿原记录自动复核。草稿仍持有原附件内容，重发时以新的命令重新暂存。原已绑定输入沿已有会话记录保留。[Main 回归](test/native-conversation-worktree.test.ts)

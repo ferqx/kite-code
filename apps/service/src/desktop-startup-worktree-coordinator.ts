@@ -11,6 +11,7 @@ import {
   fenceStartupWorktreeGate,
   initializeStartupWorktreeGate,
   inspectWorktreeSource,
+  isDesktopStartupWorktreeRoot,
   parseGitWorktreeInput,
   readStartupWorktreeGitProgress,
   releaseRecordedWorktreeLock,
@@ -350,12 +351,16 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       baseRef: ref,
     });
     if (!input) throw new AgentError('worktree_invalid_branch');
+    const savedTarget = record.targetUri ? fileURLToPath(record.targetUri) : undefined;
+    const defaultRoot = savedTarget ? dirname(savedTarget) : worker.defaultRoot;
     const target = resolveDefaultWorktreeTarget({
-      defaultRoot: worker.defaultRoot,
+      defaultRoot,
       sourceCwd: source,
       sessionId: record.sessionId,
       key: worktreeDigest([record.storeId, record.commandId]),
     });
+    if (savedTarget && !sameDirectoryPath(target, savedTarget))
+      throw new AgentError('worktree_target_changed');
     const plan = planFrom(
       gitResult(
         await worker.execute(
@@ -363,12 +368,12 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
             phase: 'prepare_create',
             operationToken: token(record, 'prepare_create'),
             input,
-            resolvedTarget: { path: target, defaultRoot: worker.defaultRoot },
+            resolvedTarget: { path: target, defaultRoot },
           },
           { signal },
         ),
       ),
-      record.targetUri ? fileURLToPath(record.targetUri) : undefined,
+      savedTarget,
     );
     if (!plan.baseOid || (record.baseOid && plan.baseOid !== record.baseOid) || plan.newBranch)
       throw new AgentError('worktree_protocol_error');
@@ -493,21 +498,22 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       const parent = dirname(target);
       const originalParent = facts(record).parent;
       verifyParent(originalParent, target);
-      const namespace = dirname(dirname(parent));
-      if (process.platform === 'win32') {
-        await secureDirectory(dirname(namespace));
-        await ensureDirectory(namespace, true);
-      } else {
-        await secureDirectory(namespace);
-      }
-      await ensureDirectory(dirname(parent), true);
-      await ensureDirectory(parent);
-      await ensureDirectory(join(parent, '.kite-startup'));
       const worker = await options.worker({
         source: source.root,
         sessionId: record.sessionId,
         signal,
       });
+      // The frozen target may still be in the former Windows startup directory.
+      const windows = process.platform === 'win32';
+      if (windows && !isDesktopStartupWorktreeRoot(parent, worker.defaultRoot))
+        throw new AgentError('worktree_target_changed');
+      const namespace = dirname(windows ? worker.defaultRoot : parent);
+      await secureDirectory(dirname(namespace));
+      await ensureDirectory(namespace, true);
+      if (!sameDirectoryPath(dirname(parent), namespace))
+        await ensureDirectory(dirname(parent), true);
+      await ensureDirectory(parent);
+      await ensureDirectory(join(parent, '.kite-startup'));
       const plan = await prepareCreate(record, worker, source.root, signal);
       verifyParent(originalParent, target);
       const create = { token: token(record, 'create'), plan };

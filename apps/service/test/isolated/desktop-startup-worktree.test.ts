@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
@@ -118,12 +118,8 @@ async function holdWindowsRemoval(
     const dataRoot = join(home, '.kite-code');
     const control = join(parent, 'control');
     const windowsShellRoot = join(parent, 'windows-startup-worktree-shell');
-    const worktreeRoot = join(
-      home,
-      '.kite-code',
-      'worktrees',
-      ...(windows ? ['new-conversation'] : []),
-    );
+    const worktreeRoot = join(home, '.kite-code', 'worktrees');
+    const oldWindowsRoot = join(worktreeRoot, 'new-conversation');
     const gates = join(worktreeRoot, '.kite-startup');
     for (const path of [source, dataRoot, control]) privateDirectory(path);
     const assets = windows ? await windowsShellFixture() : undefined;
@@ -299,6 +295,7 @@ async function holdWindowsRemoval(
       | undefined;
     let heldRepositoryLock: ReturnType<typeof acquireLock> | undefined;
     let independentObservedWriter = false;
+    let freezeSecondTargetUnderOldRoot = false;
     let holdNextRemoval = false;
     let heldRemoval: Awaited<ReturnType<typeof holdWindowsRemoval>> | undefined;
     let fixtureFailure: unknown;
@@ -347,8 +344,12 @@ async function holdWindowsRemoval(
             },
           },
         });
+        // Only preflight supplies the old default. Create and recovery use the current worker.
+        const oldRoot = input.sessionId === 'second' && freezeSecondTargetUnderOldRoot;
+        if (oldRoot) freezeSecondTargetUnderOldRoot = false;
         return {
           ...worker,
+          defaultRoot: oldRoot ? oldWindowsRoot : worker.defaultRoot,
           async execute(command, context) {
             const verification = heldWorkingVerification;
             if (
@@ -541,6 +542,8 @@ async function holdWindowsRemoval(
       expect(created.branch).toBe('alternate');
       const active = (await attempt('first-input'))!;
       const acceptedTarget = fileURLToPath(active.targetUri!);
+      expect(dirname(acceptedTarget)).toBe(worktreeRoot);
+      expect(existsSync(oldWindowsRoot)).toBe(false);
       expect(created.gitCommands).toMatchObject({
         add: ['worktree', 'add', '--no-checkout', '--detach', '--', acceptedTarget, alternate],
         checkout: ['reset', '--hard', '--no-recurse-submodules', alternate],
@@ -702,11 +705,24 @@ async function holdWindowsRemoval(
       };
       const barrier = { entered: false, release: Promise.withResolvers<void>() };
       serviceRemovalBarrier = barrier;
-      await start('second-input', 'second');
+      freezeSecondTargetUnderOldRoot = windows;
+      const legacyAttempt = await start('second-input', 'second');
+      expect(
+        legacyAttempt.attempts[0],
+        JSON.stringify({ legacyAttempt, workerFailures }),
+      ).toMatchObject({
+        phase: 'creating',
+      });
       await readResult('second-input', 'cleaning');
       const removalDeadline = Date.now() + fixtureTimeout;
       while (!barrier.entered && Date.now() < removalDeadline) await Bun.sleep(50);
-      expect(barrier.entered).toBe(true);
+      expect(
+        barrier.entered,
+        JSON.stringify({
+          attempt: await attempt('second-input'),
+          workerFailures,
+        }),
+      ).toBe(true);
       if (!windows) {
         expect(
           (await reserve('retry-input', 'second', undefined, retryContent)).attempts[0],
@@ -750,6 +766,8 @@ async function holdWindowsRemoval(
         const target = fileURLToPath((await attempt(pending.commandId))!.targetUri!);
         await Bun.sleep(1200);
         expect((await readResult('second-input', 'cleaning')).revision).toBe(pending.revision);
+        expect(dirname(target)).toBe(oldWindowsRoot);
+        expect(dirname(dirname(held.gate.directory))).toBe(oldWindowsRoot);
         const members = held.child.retainMembers();
         try {
           const original = members.find(
@@ -775,6 +793,7 @@ async function holdWindowsRemoval(
       expect(await runtime.getCommand('second-input')).toBeNull();
       expect(cancelledTarget).not.toBe(failedCheckout!);
       assertCleaned(cancelledTarget);
+      if (windows) expect(readdirSync(join(oldWindowsRoot, '.kite-startup'))).toEqual([]);
       expect(await runtime.listMessages('second')).toEqual([
         ...failedMessages,
         expect.objectContaining({

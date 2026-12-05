@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import type { watch } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Workspace } from '@kite-ai/client';
 import {
@@ -32,9 +32,7 @@ async function fixture(
     startupFixture ?? (await realpath(await mkdtemp(join(tmpdir(), 'kite-current-root-'))));
   if (!startupFixture) cleanup.push(() => rm(root, { recursive: true, force: true }));
   const protectedRoot = startupFixture && join(homedir(), '.kite-code');
-  const startupRoot =
-    protectedRoot &&
-    join(protectedRoot, 'worktrees', ...(process.platform === 'win32' ? ['new-conversation'] : []));
+  const startupRoot = protectedRoot && join(protectedRoot, 'worktrees');
   const source = join(root, 'source');
   const target = startupRoot
     ? join(startupRoot, `worktree-${'a'.repeat(64)}`)
@@ -420,11 +418,25 @@ test(startupRootSummary, async () => {
   expect(f.owner.selectedOverview()?.detached).toBeUndefined();
   expect(sourcePage.entries.map(({ path }) => path)).toEqual(['same.txt']);
 
+  if (process.platform === 'win32') {
+    const legacy = join(f.startupRoot!, 'new-conversation', `worktree-${'d'.repeat(64)}`);
+    await mkdir(dirname(legacy));
+    execFileSync('git', ['worktree', 'add', '--detach', legacy, 'HEAD'], {
+      cwd: f.source,
+      stdio: 'pipe',
+    });
+    await writeFile(join(legacy, 'legacy-edit.txt'), 'old checkout edit\n');
+    f.select(legacy, '3');
+    const legacyPage = await f.list('legacy-startup');
+    expect(legacyPage.executionRootUri).toBe(pathToFileURL(legacy).href);
+    expect(legacyPage.entries.map(({ path }) => path)).toEqual(['legacy-edit.txt']);
+  }
+
   // An ordinary Git repository with a matching directory name has no managed checkout access.
   const privateRepo = join(f.startupRoot!, `worktree-${'b'.repeat(64)}`);
   await mkdir(privateRepo);
   execFileSync('git', ['init'], { cwd: privateRepo, stdio: 'pipe' });
-  f.select(privateRepo, '3');
+  f.select(privateRepo, '4');
   await expect(f.list('private-repo')).rejects.toThrow(/workspace_changes_(protected|unsafe)_root/);
 
   const foreignSource = join(isolated, 'foreign-source');
@@ -436,7 +448,7 @@ test(startupRootSummary, async () => {
     cwd: foreignSource,
     stdio: 'pipe',
   });
-  f.select(foreignWorktree, '4');
+  f.select(foreignWorktree, '5');
   await expect(f.list('foreign-checkout')).rejects.toThrow(
     /workspace_changes_(protected|unsafe)_root/,
   );

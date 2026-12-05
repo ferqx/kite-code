@@ -95,9 +95,24 @@ function check(gate: StartupWorktreeGate) {
   secureDirectory(gate.directory);
 }
 
-function startRoot() {
-  const root = join(homedir(), '.kite-code', 'worktrees');
-  return canonicalDirectory(process.platform === 'win32' ? join(root, 'new-conversation') : root);
+export function isDesktopStartupWorktreeRoot(root: string, defaultRoot: string) {
+  return (
+    samePath(root, defaultRoot) ||
+    (process.platform === 'win32' && samePath(root, join(defaultRoot, 'new-conversation')))
+  );
+}
+
+function startupGateRoot(gate: StartupWorktreeGate) {
+  const defaultRoot = join(homedir(), '.kite-code', 'worktrees');
+  // A recovered Windows attempt keeps its original journal beside its target.
+  const root = process.platform === 'win32' ? dirname(dirname(gate.directory)) : defaultRoot;
+  if (!isDesktopStartupWorktreeRoot(root, defaultRoot))
+    throw Error('startup_worktree_gate_unavailable');
+  const canonical = canonicalDirectory(root);
+  if (!samePath(gate.directory, join(canonical, '.kite-startup', gate.token)))
+    throw Error('startup_worktree_gate_unavailable');
+  defaultWindowsPathSecurity()?.verifyDirectory(canonical);
+  return canonical;
 }
 
 function createPrivateDirectory(path: string) {
@@ -349,11 +364,8 @@ function fenceWindows(
 
 /** The independent Windows guardian owns dispatch through the original Job's terminal proof. */
 export function openWindowsStartupWorktreeGuardian(gate: StartupWorktreeGate) {
-  if (
-    process.platform !== 'win32' ||
-    !samePath(gate.directory, join(startRoot(), '.kite-startup', gate.token))
-  )
-    throw Error('startup_worktree_gate_unavailable');
+  if (process.platform !== 'win32') throw Error('startup_worktree_gate_unavailable');
+  startupGateRoot(gate);
   check(gate);
   const lock = acquireExistingWindowsProcessLock(join(gate.directory, 'launcher.lock'));
   let started: string | undefined;
@@ -425,14 +437,10 @@ export function openWorkerStartupGate(request: WorktreeRequest, desktopStartup: 
   if (!desktopStartup && directory === undefined) return;
   if (!desktopStartup || !directory || (request.phase !== 'create' && request.phase !== 'remove'))
     throw Error('startup_worktree_gate_unavailable');
-  const root = startRoot();
-  if (
-    !request.plan ||
-    !samePath(dirname(request.plan.targetPath), root) ||
-    !samePath(directory, join(root, '.kite-startup', request.operationToken))
-  )
-    throw Error('startup_worktree_gate_unavailable');
   const gate = { directory, token: request.operationToken };
+  const root = startupGateRoot(gate);
+  if (!request.plan || !samePath(dirname(request.plan.targetPath), root))
+    throw Error('startup_worktree_gate_unavailable');
   check(gate);
   const lockPath = join(directory, 'process.lock');
   const posix = process.platform === 'win32' ? undefined : acquireExistingProcessLock(lockPath);
