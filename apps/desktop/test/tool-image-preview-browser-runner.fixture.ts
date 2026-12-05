@@ -86,21 +86,27 @@ try {
       ...window.toolImageFixture.snapshot(),
       images: document.querySelectorAll('img').length,
       busy: document.querySelectorAll('[aria-busy="true"]').length,
-      retry: document.querySelectorAll('.native-user-image button').length,
+      retry: document.querySelectorAll('.native-user-image button[aria-label^="重试读取图片"]')
+        .length,
       top: document.querySelector('.conversation-viewport')!.scrollTop,
       media: [...document.querySelectorAll('.composer-attachment-preview')].map((media) => {
         const box = media.getBoundingClientRect(),
-          content = media.closest('.tool-activity-content')!.getBoundingClientRect();
+          content = media.closest('.tool-activity-content')?.getBoundingClientRect();
         return {
           width: box.width,
           height: box.height,
-          fullyVisible: box.bottom <= content.bottom + 1,
+          fullyVisible: !content || box.bottom <= content.bottom + 1,
         };
       }),
+      sources: [...document.images].map(({ src, naturalWidth, naturalHeight }) => ({
+        src,
+        naturalWidth,
+        naturalHeight,
+      })),
     }));
     assert.ok(snapshot.images <= (snapshot.stage === 'batch' ? 10 : 1));
     assert.deepEqual(errors, []);
-    for (const media of snapshot.media) {
+    for (const media of snapshot.stage !== 'user' ? snapshot.media : []) {
       assert.equal(media.width, 120);
       assert.equal(media.height, 120);
       assert.ok(media.fullyVisible);
@@ -145,6 +151,7 @@ try {
   await page.waitForSelector('.native-user-image img');
   const ready = await checkpoint('ready');
   assert.equal(ready.images, 1);
+  assert.equal(ready.sources[0]!.naturalWidth, 512);
   assert.equal(ready.top, loading.top);
   await page
     .locator('.tool-image-activity')
@@ -174,6 +181,42 @@ try {
   stages.push({ stage: 'collapse-frames', frames: collapseFrames });
   await page.waitForFunction(() => !document.querySelector('.native-user-image img'));
   assert.equal((await checkpoint('collapsed')).images, 0);
+  for (let iteration = 0; iteration < 2; iteration++) {
+    const frames = await page
+      .locator('.tool-image-activity > .tool-activity-summary')
+      .evaluate(async (button: HTMLButtonElement) => {
+        const samples = [];
+        const start = performance.now();
+        button.click();
+        do {
+          await new Promise(requestAnimationFrame);
+          const content = document.querySelector('.tool-activity-content');
+          const disclosure = content?.getBoundingClientRect();
+          const media = content
+            ?.querySelector('.composer-attachment-preview')
+            ?.getBoundingClientRect();
+          samples.push({
+            height: disclosure?.height ?? 0,
+            visibleMedia: disclosure && media ? Math.max(0, disclosure.bottom - media.top) : 0,
+            busy: !!content?.querySelector('[aria-busy="true"]'),
+            images: content?.querySelectorAll('img').length ?? 0,
+          });
+        } while (performance.now() - start < 500);
+        return samples;
+      });
+    assert.ok(frames.some((frame) => frame.height > 1 && frame.height < 127));
+    assert.deepEqual(
+      frames.filter(({ busy, visibleMedia, images }) => busy || (visibleMedia > 1 && images !== 1)),
+      [],
+    );
+    stages.push({ stage: `reopened-frames-${iteration + 1}`, frames });
+    const reopened = await checkpoint(`reopened-${iteration + 1}`);
+    assert.deepEqual(reopened.sources, ready.sources);
+    assert.deepEqual(reopened.events, ready.events);
+    assert.equal(reopened.busy, 0);
+    await page.locator('.tool-image-activity > .tool-activity-summary').click();
+    await page.waitForFunction(() => !document.querySelector('.native-user-image img'));
+  }
   await page.evaluate(() => window.toolImageFixture.show('other-session'));
   assert.equal((await checkpoint('switched')).images, 0);
   await page.evaluate(() => {
@@ -219,6 +262,41 @@ try {
   assert.equal((await checkpoint('batch-collapsed')).images, 0);
   await page.evaluate(() => window.toolImageFixture.show('failed'));
   assert.equal((await checkpoint('tool-failed')).images, 0);
+  await page.evaluate(() => window.toolImageFixture.show('user'));
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  const userReady = await checkpoint('user-ready');
+  const viewport = page.locator('.conversation-viewport');
+  await viewport.evaluate((element) => {
+    element.scrollTop = 800;
+  });
+  await page.waitForFunction(() => document.images.length === 0);
+  const scrolledAway = await checkpoint('user-scrolled-away');
+  assert.ok(scrolledAway.top > 500);
+  assert.deepEqual(scrolledAway.events, userReady.events);
+  await viewport.evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  const returned = await checkpoint('user-scroll-return');
+  assert.equal(returned.top, userReady.top);
+  assert.deepEqual(returned.sources, userReady.sources);
+  assert.deepEqual(returned.events, userReady.events);
+  assert.equal(returned.busy, 0);
+  await page.reload();
+  await page.waitForFunction(() => !!window.toolImageFixture);
+  await page.evaluate(() => window.toolImageFixture.show('user'));
+  await page.waitForFunction(() => window.toolImageFixture.snapshot().pending === 1);
+  const cold = await checkpoint('user-cold-loading');
+  assert.deepEqual(cold.events, ['open']);
+  assert.equal(cold.images, 0);
+  assert.equal(cold.busy, 1);
+  await page.evaluate(() => window.toolImageFixture.release());
+  await page.waitForFunction(() => document.images[0]?.naturalWidth === 512);
+  const coldReady = await checkpoint('user-cold-ready');
+  assert.deepEqual(coldReady.events, ['open', 'read', 'close', 'convert']);
+  assert.notDeepEqual(coldReady.sources, userReady.sources);
   assert.equal((await page.evaluate(() => window.toolImageFixture.snapshot())).leases, 0);
   writeFileSync(
     join(artifact, 'report.json'),

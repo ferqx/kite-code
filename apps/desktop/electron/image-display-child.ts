@@ -1,6 +1,5 @@
 import sharp from 'sharp';
 import {
-  isNativeImageDisplayEdge,
   isNativeImageDisplayMediaType,
   isNativeImageDisplayRegion,
   nativeImageDisplayDimensionLimit,
@@ -9,7 +8,7 @@ import {
   nativeImageDisplayRegionFits,
   nativeImageDisplaySourceByteLimit,
 } from '../src/native-image-display-bridge';
-import { imageDisplayContainer } from './image-display-format';
+import { imageDisplayContainer, isImageDisplayCodecEdge } from './image-display-format';
 
 // One-shot, byte-only codec. No file/URL inputs or application credentials.
 // Sequential reads and resize do not guarantee bounded libvips RSS: PNG may fully decode.
@@ -23,7 +22,7 @@ async function main() {
   const mediaType = process.argv[2],
     edge = Number(process.argv[3]),
     expectedSize = Number(process.argv[4]);
-  if (!isNativeImageDisplayMediaType(mediaType) || !isNativeImageDisplayEdge(edge))
+  if (!isNativeImageDisplayMediaType(mediaType) || !isImageDisplayCodecEdge(edge))
     throw Error('native_image_display_invalid');
   const region: unknown = process.argv[5] ? JSON.parse(process.argv[5]) : null;
   if (region !== null && (!isNativeImageDisplayRegion(region) || edge > 2048))

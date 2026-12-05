@@ -21,7 +21,12 @@ const standaloneTools = new Set(['task', 'spawn_agent', 'planning.review', 'requ
 
 export const isStandaloneTraceTool = (message: Message) =>
   message.role === 'tool' &&
-  (message.presentation === 'standalone' || standaloneTools.has(message.toolName ?? ''));
+  (message.presentation === 'standalone' ||
+    isImageViewTool(message) ||
+    standaloneTools.has(message.toolName ?? ''));
+
+export const isImageViewTool = (message: Message) =>
+  message.role === 'tool' && message.toolName === 'view_images';
 
 export const isConversationTraceStep = (message: Message) =>
   message.role === 'thinking' || (message.role === 'tool' && !isStandaloneTraceTool(message));

@@ -5,18 +5,20 @@ import { open, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { Writable } from 'node:stream';
 import {
-  isNativeImageDisplayEdge,
   isNativeImageDisplayMediaType,
   isNativeImageDisplayRegion,
   isNativeImageDisplayResultForRequest,
-  type NativeImageDisplayEdge,
   type NativeImageDisplayMediaType,
   type NativeImageDisplayRegion,
   type NativeImageDisplayResult,
   nativeImageDisplayOutputByteLimit,
   nativeImageDisplaySourceByteLimit,
 } from '../src/native-image-display-bridge';
-import { imageDisplayWebpDimensions } from './image-display-format';
+import {
+  type ImageDisplayCodecEdge,
+  imageDisplayWebpDimensions,
+  isImageDisplayCodecEdge,
+} from './image-display-format';
 
 export interface ImageDisplayAssets {
   child: string;
@@ -27,7 +29,7 @@ export interface ImageDisplayInput {
   /** Paths are trusted Main snapshots, never an IPC parameter. */
   source: { path: string } | { bytes: Uint8Array };
   mediaType: NativeImageDisplayMediaType;
-  edge: NativeImageDisplayEdge;
+  edge: ImageDisplayCodecEdge;
   signal: AbortSignal;
   region?: NativeImageDisplayRegion;
 }
@@ -207,7 +209,7 @@ export function createImageDisplayService(
       if (disposed || uncertain)
         return Promise.reject(error(uncertain ? 'exit_unconfirmed' : 'unavailable'));
       if (input.signal.aborted) return Promise.reject(input.signal.reason);
-      if (!isNativeImageDisplayMediaType(input.mediaType) || !isNativeImageDisplayEdge(input.edge))
+      if (!isNativeImageDisplayMediaType(input.mediaType) || !isImageDisplayCodecEdge(input.edge))
         return Promise.reject(error('invalid'));
       if (
         input.region !== undefined &&

@@ -19,6 +19,14 @@ export type NativeImageOriginalIdentity = {
   size: number;
 };
 type OriginalEntry = { scope: NativeImageOriginalScope; blob: Blob };
+type DisplayPreview = {
+  scope: string;
+  url: string;
+  firstFrame: boolean;
+  cost: number;
+  users: number;
+  cached: boolean;
+};
 export type ImagePreviewWorker = Pick<
   Worker,
   'postMessage' | 'terminate' | 'onmessage' | 'onerror'
@@ -40,6 +48,9 @@ const originalMediaTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'im
 /** Window/connection image resources. Cache hits never admit a new original read. */
 export class NativeImagePreviews {
   private readonly entries = new Map<string, ImagePreview>();
+  private readonly displayPreviews = new Map<string, DisplayPreview>();
+  private displayCost = 0;
+  private displayDocument?: Document;
   private readonly originals = new Map<string, OriginalEntry>();
   private originalScopes = new WeakSet<NativeImageOriginalScope>();
   private originalSerial = 0;
@@ -131,6 +142,75 @@ export class NativeImagePreviews {
       }
   }
 
+  /** Reuse only a verified thumbnail for the same active selection and image reference. */
+  getDisplayPreview(scope: string, index: number) {
+    const key = JSON.stringify([scope, index]);
+    const entry = this.displayPreviews.get(key);
+    if (!entry) return undefined;
+    this.displayPreviews.delete(key);
+    this.displayPreviews.set(key, entry);
+    return this.retainDisplayPreview(entry);
+  }
+
+  rememberDisplayPreview(scope: string, index: number, preview: ImagePreview, owner: Document) {
+    const current = this.getDisplayPreview(scope, index);
+    if (current) return current;
+    const entry: DisplayPreview = {
+      scope,
+      url: URL.createObjectURL(preview.blob),
+      firstFrame: preview.frame === 'first',
+      cost: preview.cost,
+      users: 0,
+      cached: true,
+    };
+    this.displayPreviews.set(JSON.stringify([scope, index]), entry);
+    this.displayCost += entry.cost;
+    if (!this.displayDocument) {
+      this.displayDocument = owner;
+      owner.addEventListener('visibilitychange', this.releaseHiddenPreviews);
+    }
+    const retained = this.retainDisplayPreview(entry);
+    while (this.displayPreviews.size > MAX_ENTRIES || this.displayCost > MAX_COST) {
+      const [key, oldest] = this.displayPreviews.entries().next().value!;
+      this.evictDisplayPreview(key, oldest);
+    }
+    return retained;
+  }
+
+  forgetDisplayPreviews(scope: string) {
+    for (const [key, entry] of this.displayPreviews)
+      if (entry.scope === scope) this.evictDisplayPreview(key, entry);
+  }
+
+  private retainDisplayPreview(entry: DisplayPreview) {
+    entry.users++;
+    return {
+      url: entry.url,
+      firstFrame: entry.firstFrame,
+      cost: entry.cost,
+      release: () => {
+        if (--entry.users === 0 && !entry.cached) URL.revokeObjectURL(entry.url);
+      },
+    };
+  }
+
+  private evictDisplayPreview(key: string, entry: DisplayPreview) {
+    this.displayPreviews.delete(key);
+    this.displayCost -= entry.cost;
+    entry.cached = false;
+    if (!entry.users) URL.revokeObjectURL(entry.url);
+  }
+
+  private clearDisplayPreviews() {
+    for (const [key, entry] of this.displayPreviews) this.evictDisplayPreview(key, entry);
+    this.displayDocument?.removeEventListener('visibilitychange', this.releaseHiddenPreviews);
+    this.displayDocument = undefined;
+  }
+
+  private releaseHiddenPreviews = () => {
+    if (this.displayDocument?.hidden) this.clearDisplayPreviews();
+  };
+
   prepare(source: Blob, hash: string, signal: AbortSignal): Promise<ImagePreview> {
     signal.throwIfAborted();
     if (
@@ -189,6 +269,7 @@ export class NativeImagePreviews {
   }
 
   clear() {
+    this.clearDisplayPreviews();
     this.originalScopes = new WeakSet();
     this.originals.clear();
     this.originalBytes = 0;

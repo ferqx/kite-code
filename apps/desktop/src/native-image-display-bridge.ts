@@ -129,7 +129,7 @@ export function isNativeImageDisplayResult(value: unknown): value is NativeImage
 /** Bind a child/IPC result to the exact requested crop, never another viewport. */
 export function isNativeImageDisplayResultForRequest(
   value: unknown,
-  request: { edge: NativeImageDisplayEdge; region?: NativeImageDisplayRegion },
+  request: { edge: number; region?: NativeImageDisplayRegion },
 ): value is NativeImageDisplayResult {
   if (
     !isNativeImageDisplayResult(value) ||

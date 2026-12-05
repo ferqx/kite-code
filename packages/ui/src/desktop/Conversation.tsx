@@ -36,6 +36,7 @@ import {
 import {
   ConversationTrace,
   isConversationTraceStep,
+  isImageViewTool,
   isStandaloneTraceTool,
   latestRunningTraceTool,
   traceInteractionTitle,
@@ -2136,7 +2137,7 @@ export function Conversation({
         }
         const segments: { start: number; blocks: Message[][]; collapsible: boolean }[] = [];
         for (const [index, block] of blocks.entries()) {
-          const collapsible = block[0]!.role !== 'assistant';
+          const collapsible = block[0]!.role !== 'assistant' && !isImageViewTool(block[0]!);
           const previous = segments.at(-1);
           if (collapsible && previous?.collapsible) previous.blocks.push(block);
           else segments.push({ start: index, blocks: [block], collapsible });

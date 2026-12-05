@@ -71,7 +71,7 @@ Shell 工具行与当前工具的思维链摘要使用原命令或已核实的�
 
 宿主为已核实的子 Agent 操作提供含回执状态的标题时，`ToolActivity` 可用 `statusInTitle` 合并重复状态描述。原行仍可展开，能核实的子会话详情由独立按钮打开。UI 从宿主读取目标和状态。
 
-`ToolActivity` 为宿主已核实的 `view_images` 结果显示图像图标、“已查看 N 张图像”与120px圆角缩略图，默认展开，标题按钮可折叠，多图保持120px并自动换行；成功消息不直接铺原始 JSON。计数来自准确成功回执的展示字段，运行、失败、取消和未核实结果不计入成功数。宿主通过原图片 reader 提供缩略图，混合工具分组保持原顺序且不重复渲染图片；后续加入普通工具不会自动折叠已展示的图片，用户显式折叠仍优先。[聚合回归](test/isolated/desktop-tool-aggregation.test.tsx)覆盖计数、增量展开与取消／失败；Native 的真实图片、读取租约及组件过程归[Desktop owner](../../apps/desktop/README.md)。
+`ToolActivity` 为宿主已核实的 `view_images` 结果显示图像图标、「已查看 N 张图像」与 120px 圆角缩略图。标题按钮控制默认展开的详情，多图自动换行。计数来自准确成功回执的展示字段。启用轮次思维链时，[Conversation](src/desktop/Conversation.tsx) 在原消息位置独立渲染该工具，思维链在该行前后分段，轮次折叠保留独立行。行身份沿原调用的 presentationKey 保持，运行行由持久回执接管。验证覆盖[轮次切换](test/desktop-reasoning-turns.test.tsx)和[工具回执](test/isolated/desktop-tool-aggregation.test.tsx)。缩略图的读取资格与生命周期归 [Desktop owner](../../apps/desktop/README.md#markdown-与附件输入)。
 
 [Sidebar](src/desktop/Sidebar.tsx)接受宿主确认的 `SessionSummary.hasUnreadTurn`，在会话行右侧显示8px蓝色微光圆点，并补充“有新结束的回复”无障碍描述；原运行中图标与待输入提示保留。提醒不增加行高、不执行读取或业务操作，已读与持久化由[Native owner](../../apps/desktop/README.md#native-项目会话目录)负责；Web 未提供该标记时保持原目录行为。
 

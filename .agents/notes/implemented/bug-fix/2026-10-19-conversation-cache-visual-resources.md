@@ -2,6 +2,8 @@
 
 Status: implemented
 
+2026-12-05 的[会话缩略图复用](2026-12-05-conversation-thumbnail-reuse.md)部分更新离屏、解除挂载时的缩略图 URL 生命周期。原 DOM 缓存、当前 gate 及隐藏窗口释放继续适用。
+
 2026-10-20 的[原生缩略图缓存](../architecture/2026-10-20-native-image-preview-cache.md)部分更新原图URL与编码计量：显示改用小尺寸派生图并计入RGBA估算，另保留有界派生Blob；本篇的当前gate、URL owner、可见性及DOM恢复规则继续适用。
 
 2026-11-05 的[统一渲染帧](../architecture/2026-11-05-native-session-render-frame.md)替代下文 Composer 最近12项控件外观缓存与独立审核标签缓存；采用统一提交边界和业务状态／读取门禁分离。原正文缓存、资源及来源隔离决定仍适用。

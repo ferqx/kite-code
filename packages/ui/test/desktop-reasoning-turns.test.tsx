@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Conversation } from '../src/desktop/Conversation';
 import { MessageContent } from '../src/desktop/MessageContent';
+import { ToolActivity } from '../src/desktop/ToolActivity';
 import type { Message } from '../src/desktop/types';
 
 function traceHeadings(root: ParentNode) {
@@ -2751,7 +2752,6 @@ test('completed Trace summaries preserve original single-step disclosure and det
     [completed('read', 'read_file', { target: '已完成.txt' }), '读取了文件'],
     [completed('write', 'write_file', { target: '已完成.txt' }), '写入了文件'],
     [completed('create', 'write_file', { fileCreated: true, target: '已完成.txt' }), '创建了文件'],
-    [completed('images', 'view_images', { toolImageCount: 2 }), '查看了图片'],
     [
       completed('shell', 'shell_execute', {
         shell: { operation: 'execute', jobStatus: 'succeeded', command: 'echo 已完成' },
@@ -2899,11 +2899,14 @@ test('completed Trace summaries preserve original single-step disclosure and det
     true,
   );
   expect(mixed.window.document.querySelector('.conversation-trace > button')?.textContent).toBe(
-    '编辑了文件读取了文件查看了图片',
+    '编辑了文件读取了文件',
   );
   const details = mixed.window.document.querySelector('.conversation-trace-steps');
   expect(details?.textContent).toContain('已编辑');
-  expect(details?.textContent).toContain('已查看 2 张图像');
+  expect(details?.textContent).not.toContain('已查看 2 张图像');
+  expect(mixed.window.document.querySelector('.tool-image-activity')?.textContent).toContain(
+    '已查看 2 张图像',
+  );
   mixed.window.close();
   for (const status of ['failed', 'cancelled', 'unknown', 'not_executed'] as const) {
     const dom = renderSummary([
@@ -2915,6 +2918,80 @@ test('completed Trace summaries preserve original single-step disclosure and det
     );
     dom.window.close();
   }
+});
+
+test('view_images keeps its own row through live results and the surrounding Turn disclosure', async () => {
+  await withConversationRoot(async (host, root) => {
+    const view: Message = {
+      id: 'image-live',
+      presentationKey: 'image-key',
+      turnId: 'run',
+      role: 'tool',
+      toolName: 'view_images',
+      text: '',
+      status: 'running',
+      settled: false,
+    };
+    const reply: Message = {
+      id: 'reply',
+      turnId: 'run',
+      role: 'assistant',
+      text: '原回复',
+      settled: true,
+      finalReply: true,
+    };
+    const read: Message = {
+      id: 'read',
+      turnId: 'run',
+      role: 'tool',
+      toolName: 'read_file',
+      text: '',
+      status: 'completed',
+      settled: true,
+    };
+    const render = async (messages: Message[], status: 'running' | 'completed') =>
+      act(async () => {
+        root.render(
+          <Conversation
+            traceTurns
+            selected
+            connected
+            loading={false}
+            messages={messages}
+            saveReading={() => {}}
+            turnActivity={{ turnId: 'run', status }}
+            renderToolActivity={(tools, controls) => (
+              <ToolActivity {...controls} messages={tools} renderChildren={() => null} />
+            )}
+          />,
+        );
+      });
+    const thought: Message = { ...thinking('run'), settled: true };
+    await render([thought, view], 'running');
+    const image = host.querySelector('.tool-image-activity')!;
+    expect(image.textContent).toContain('查看图像');
+    const saved = {
+      ...view,
+      id: 'image-saved',
+      status: 'completed' as const,
+      settled: true,
+      toolImageCount: 2,
+    };
+    await render([thought, saved, read, reply], 'completed');
+    const trace = host.querySelectorAll('.conversation-trace');
+    expect(trace).toHaveLength(2);
+    const following = host.ownerDocument.defaultView!.Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(trace[0]!.compareDocumentPosition(image) & following).toBeTruthy();
+    expect(image.compareDocumentPosition(trace[1]!) & following).toBeTruthy();
+    expect(host.querySelector('.tool-image-activity')).toBe(image);
+    expect(image.textContent).toContain('已查看 2 张图像');
+    const process = host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
+    await act(async () => process.click());
+    expect(process.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('.tool-image-activity')).toBe(image);
+    expect(image.closest('.conversation-trace, .conversation-trace-process')).toBeNull();
+    expect(host.textContent).toContain(reply.text);
+  });
 });
 
 test('one visible stop tool has its own row beside a standalone child creation', () => {
