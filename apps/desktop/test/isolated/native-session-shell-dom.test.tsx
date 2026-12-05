@@ -1471,6 +1471,8 @@ test('window page history includes search results and skips a superseded convers
   const press = async (label: string) => act(async () => titlebar(label).click());
   const page = (label: string) =>
     f.until(() => f.query('.breadcrumb strong').textContent === label);
+  const scheduledPage = () =>
+    f.until(() => f.query('.scheduled-page h1')?.textContent === '定时任务');
   const draft = () => promptValue(f.query('.composer [role="textbox"]'));
   try {
     await f.render();
@@ -1488,7 +1490,7 @@ test('window page history includes search results and skips a superseded convers
     await f.ready('b');
     await f.edit('Unsent history draft B');
     await act(async () => f.query<HTMLButtonElement>('.scheduled-tasks-navigation').click());
-    await page('定时任务');
+    await scheduledPage();
 
     f.hold();
     await press('后退');
@@ -1519,7 +1521,7 @@ test('window page history includes search results and skips a superseded convers
     expect(titlebar('前进').getAttribute('aria-disabled')).toBe('false');
     expect(draft()).toBe('Unsent history draft B');
     await press('前进');
-    await page('定时任务');
+    await scheduledPage();
     expect(titlebar('前进').getAttribute('aria-disabled')).toBe('true');
     await press('后退');
     await f.ready('b');
