@@ -284,13 +284,15 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
   }
 });
 
-test('an independent worktree can reserve, submit and stop while an older one releases an attachment', async () => {
+test('same-session and independent sends can submit during an older failed attachment release', async () => {
   const submitted = Promise.withResolvers<void>();
+  const retrySubmitted = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
   const stops: string[] = [];
   const f = fixture({
     submitted(commandId) {
       if (commandId === 'other-input') submitted.resolve();
+      if (commandId === 'retry-input') retrySubmitted.resolve();
     },
     cancelled(commandId) {
       stops.push(commandId);
@@ -315,10 +317,10 @@ test('an independent worktree can reserve, submit and stop while an older one re
     await release.started;
     expect(host.cancel('first-input')).toMatchObject({
       code: 'git_permission_denied',
-      worktree: { status: 'cleaning' },
+      worktree: { status: 'failed' },
     });
-    expect(host.blocksSend('session')).toBe(true);
-    expect(host.blocksSend('other-session', 1)).toBe(true);
+    expect(host.blocksSend('session')).toBe(false);
+    expect(host.blocksSend('other-session', 1)).toBe(false);
     expect(host.blocksSend('other-session', 3)).toBe(false);
 
     const second = request('other-input');
@@ -337,17 +339,36 @@ test('an independent worktree can reserve, submit and stop while an older one re
       { creation: { sessionId: 'other-session' }, result: { commandId: 'other-input' } },
     ]);
     expect(host.state().worktreePreparations?.some((entry) => 'draft' in entry)).toBe(false);
+    const retryFile = importFor('retry-input', 'draft-file');
+    f.files.set(retryFile, 'prepared');
+    const retry = request('retry-input');
+    retry.intent = { ...retry.intent, content: 'new input in the same session' };
+    f.drafts.set('session', { revision: 3, content: retry.intent.content });
+    host.send({
+      ...retry,
+      attachmentSessionId: 'session',
+      preparationRevision: 3,
+      fileIds: ['draft-file'],
+      attachmentRevision: 3,
+    });
+    await retrySubmitted.promise;
+    expect(f.attempts.get('retry-input')?.sessionId).toBe(first.sessionId);
+    expect(f.saved.get('first-input')?.settled).toBeUndefined();
     expect(host.cancel('other-input').worktree?.status).toBe('cancelling');
     await cancelled.promise;
     expect(stops).toEqual(['other-input']);
     expect(f.files.get(fileId)).toBe('prepared');
+    release.resume();
+    await host.refresh();
+    expect(f.files.get(fileId)).toBe('released');
+    expect(f.files.get(retryFile)).toBe('prepared');
   } finally {
     release.resume();
     await host.close();
   }
 });
 
-test('bound retry validates the session draft and preserves a newer new-conversation draft', async () => {
+test('bound retry submits while the failed attempt is still cleaning and preserves the independent draft', async () => {
   const f = fixture();
   const host = f.open();
   try {
@@ -360,8 +381,18 @@ test('bound retry validates the session draft and preserves a newer new-conversa
     expect(host.blocksSend('another-session')).toBe(false);
     expect(host.blocksSend('session')).toBe(true);
     expect(host.busy).toBe(true);
-    f.attempts.set('first-input', { ...first, phase: 'failed', revision: '9' });
+    f.attempts.set('first-input', {
+      ...first,
+      phase: 'cleaning',
+      revision: '9',
+      code: 'git_permission_denied',
+    });
     await host.refresh();
+    expect(host.blocksSend('session')).toBe(false);
+    expect(host.state().worktreePreparation?.result).toMatchObject({
+      phase: 'failed',
+      worktree: { status: 'failed' },
+    });
 
     f.drafts.set('session', { revision: 3, content: 'retry text' });
     f.drafts.set('new-conversation', { revision: 3, content: 'another conversation' });
@@ -377,8 +408,23 @@ test('bound retry validates the session draft and preserves a newer new-conversa
     host.send(bound);
     await host.refresh();
     const submitted = f.attempts.get('retry-input')!;
+    expect(host.blocksSend('session')).toBe(true);
+    expect(f.saved.get('first-input')?.settled).toBeUndefined();
     f.attempts.set('retry-input', { ...submitted, phase: 'accepted', revision: '9' });
     await host.refresh();
+    expect(f.attempts.get('first-input')?.phase).toBe('cleaning');
+    const retryStatus = () =>
+      host.state().conversationWorktrees?.find(({ commandId }) => commandId === 'retry-input')
+        ?.status;
+    expect(retryStatus()).toBe('created');
+    f.attempts.set('first-input', {
+      ...f.attempts.get('first-input')!,
+      phase: 'failed',
+      revision: '10',
+    });
+    await host.refresh();
+    expect(f.saved.get('first-input')?.settled).toBe(true);
+    expect(retryStatus()).toBe('created');
     expect(f.reservedContents).toEqual(['draft', 'retry text']);
     expect(f.drafts.get('new-conversation')).toEqual({
       revision: 3,
@@ -458,7 +504,8 @@ test('a failed worktree retries a lost release by the original persisted import,
     f.attempts.set('first-input', { ...row, phase: 'failed', revision: '9' });
     await host.refresh();
     expect(f.releasedFiles).toEqual([originalId]);
-    expect(host.state().worktreePreparation?.result.worktree?.status).toBe('cleaning');
+    expect(host.state().worktreePreparation?.result.worktree?.status).toBe('failed');
+    expect(host.blocksSend('session')).toBe(false);
     expect(f.saved.get('first-input')?.settled).toBeUndefined();
   } finally {
     await host.close();

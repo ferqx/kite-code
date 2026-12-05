@@ -49,6 +49,10 @@ function pendingFileImports(entry: NativeWorktreeStart) {
   return !!entry.request.fileIds?.length && !entry.fileImportsReleased;
 }
 
+function worktreeFailed(row: StartupWorktreeAttemptView | undefined) {
+  return row?.phase === 'failed' || (row?.phase === 'cleaning' && !!row.code);
+}
+
 function originalAttempt(entry: NativeWorktreeStart, row: StartupWorktreeAttemptView) {
   const { creation, intent } = entry.request;
   return (
@@ -128,6 +132,7 @@ export class NativeConversationWorktrees {
     return [...this.records.values()].some(
       (entry) =>
         !entry.settled &&
+        !worktreeFailed(this.observed.get(entry.request.intent.commandId)) &&
         (entry.request.creation.sessionId === sessionId ||
           (preparationRevision !== undefined &&
             entry.request.attachmentSessionId === undefined &&
@@ -140,14 +145,11 @@ export class NativeConversationWorktrees {
     entry?: NativeWorktreeStart,
   ): WorktreeRow['status'] {
     if (row?.phase === 'accepted') return 'created';
-    if (
-      (row?.phase === 'failed' || row?.phase === 'cancelled') &&
-      entry &&
-      !entry.settled &&
-      pendingFileImports(entry)
-    )
+    // A confirmed failure ends the visible preparation while its resources can still be released.
+    if (worktreeFailed(row)) return 'failed';
+    if (row?.phase === 'cancelled' && entry && !entry.settled && pendingFileImports(entry))
       return 'cleaning';
-    if (row?.phase === 'failed' || entry?.terminal === 'failed') return 'failed';
+    if (entry?.terminal === 'failed') return 'failed';
     if (row?.phase === 'cancelled' || entry?.terminal === 'cancelled') return 'cancelled';
     if (row?.phase === 'cleaning') return 'cleaning';
     if (row?.phase === 'cancelling' || entry?.cancel) return 'cancelling';
@@ -291,11 +293,11 @@ export class NativeConversationWorktrees {
       const observed = prior && this.observed.get(prior.request.intent.commandId);
       if (
         request.attachmentSessionId !== creation.sessionId ||
-        !prior?.settled ||
-        !prior.terminal ||
+        !prior ||
         !observed ||
         !originalAttempt(prior, observed) ||
-        (observed.phase !== 'failed' && observed.phase !== 'cancelled') ||
+        (!worktreeFailed(observed) &&
+          (observed.phase !== 'cancelled' || !prior.settled || !prior.terminal)) ||
         callerDigest(prior.request.creation) !== callerDigest(creation)
       )
         throw new ClientError('conversation_original_unresolved');
@@ -471,8 +473,8 @@ export class NativeConversationWorktrees {
     const entry = this.records.get(row.commandId);
     if (entry && !originalAttempt(entry, row)) return;
     this.observed.set(row.commandId, row);
-    if (entry?.settled && entry.terminal && !this.results.get(row.commandId)?.creation) {
-      this.consumeInitialPreparation(entry);
+    if (entry && (worktreeFailed(row) || (entry.settled && entry.terminal))) {
+      if (!this.results.get(row.commandId)?.creation) this.consumeInitialPreparation(entry);
       this.publish(entry);
     }
   }

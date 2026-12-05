@@ -21,7 +21,7 @@
 
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 
-首发移交前失败时，Service 保留用户消息及其已核验的附件引用。原失败消息只进入会话历史，新一轮只受理用户重新发送的输入。收到移交前的明确取消时，撤回该次消息。Main 的准备失败仅能结束仍处于预留阶段的准确尝试，并沿原失败结果回收资源。恢复先核进程门闩、Git 登记、目录身份和占用，按同一尝试继续或清理。一个尝试的回收等待可与另一个会话的首发准备并行。仓库锁仍串行保护同一仓库的 Git 写入，受管进程和未完成核实的效果由配套 Service 继续监管。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)
+首发移交前失败时，Service 保留用户消息及其已核验的附件引用。失败确认后即可在原会话发送新消息。新的 Command 分配独立工作树目标和附件工作副本，移交后只把新的输入送入首轮。旧尝试继续按自身进程门闩、Git 登记、目录身份和占用回收。收到移交前的明确取消时，撤回该次消息。Main 的准备失败仅能结束仍处于预留阶段的准确尝试，并沿原失败结果回收资源。失败回收和后续首发分别有调度位置，仓库锁串行保护同一仓库的实际 Git 写入。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)
 
 桌面首发的 Git 创建和移除要求支持私有进程门闩的受管 worker。创建先持久记录目标目录的物理归属，再执行 Git 写入。旧尝试的原创建门闩封存后，若仍有候选目录或 Git 登记且缺少原始归属记录，Service 持久结算原失败或取消并记录保留原因。重启后沿用同一终态和保留记录。新的发送可以按原会话发起独立尝试。[受管 Git 工作进程](../../packages/agent/src/tools/git-worktree/README.md)
 
@@ -29,7 +29,7 @@
 
 Windows x64 将首发目标放在默认工作树根的 `new-conversation` 子目录，使用私有目录 ACL 和原目录身份核验。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
 
-[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。它还核对固定提交、首轮沿用原消息 ID、失败和取消后保留会话、清理 Git 登记与锁，以及重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。Linux 配套宿主已接入，实机尚未验收。
+[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。测试暂停旧工作树的附件工作副本回收，确认同一会话可在另一目录创建工作树并完成新输入的首轮。恢复回收后，核对旧 Git 登记和工作副本释放，新工作树、附件和会话绑定仍可读。另核对固定提交、首轮沿用原消息 ID、取消和重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。Linux 配套宿主已接入，实机尚未验收。
 
 [执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、项目指令、权限及检查点。创建通知、Shell workdir、客户端阅读导航没有这种 authority。
 

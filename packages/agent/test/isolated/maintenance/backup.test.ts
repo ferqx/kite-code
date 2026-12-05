@@ -482,6 +482,7 @@ test('built maintenance leaf creates and inspects a backup from a consumer outsi
       '0003-model-body-parts.sql',
       '0004-session-state-indexes.sql',
       '0005-startup-worktrees.sql',
+      '0006-startup-worktree-failure-retry.sql',
       '0002-recovery-audit.sql',
       '0003-session-reconciliation.sql',
       '0004-pending-input-order.sql',

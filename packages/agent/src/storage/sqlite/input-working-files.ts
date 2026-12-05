@@ -31,10 +31,12 @@ function root(
   if (!row || row.subject_id !== input.subjectId || row.delete_requested)
     throw new AgentError('input_file_scope_denied');
   if (ops.hasStartupWorktrees) {
+    const startup = input.startupWorktreeOwnerId !== undefined;
     const attempt = ops.row(
       `SELECT command_id,origin_store_id,owner_id,state,target_uri,target_identity_json
-       FROM startup_worktree WHERE session_id=? ORDER BY seq DESC LIMIT 1`,
+       FROM startup_worktree WHERE session_id=? ${startup ? 'AND command_id=?' : 'ORDER BY seq DESC LIMIT 1'}`,
       input.sessionId,
+      ...(startup ? [input.commandId] : []),
     );
     if (attempt?.state === 'accepted' && input.startupWorktreeOwnerId === undefined) {
       const bound = getSessionExecutionRoot(ops, { sessionId: input.sessionId });

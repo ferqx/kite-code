@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tryAcquireStartupWorktreeLease, worktreeDigest } from '@kite-ai/agent/permissions/shell';
+import {
+  resolveDefaultWorktreeTarget,
+  tryAcquireStartupWorktreeLease,
+  worktreeDigest,
+} from '@kite-ai/agent/permissions/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { type Browser, chromium, type Locator, type Page } from 'playwright';
@@ -37,7 +41,7 @@ const independentWorktreePrompt = 'Cancel this separate checkout';
 const failurePrompt = 'Keep this input when worktree creation fails';
 const failureRetryPrompt = 'Send this different input when worktree creation succeeds';
 const failureRetryReply = 'Reply after recovering from a failed checkout';
-const failedSessionTitle = 'Failed checkout session';
+const failedSessionTitle = 'Recovered';
 const cancelledLabel = '已取消创建工作树';
 const createdLabel = '已创建工作树';
 const failedLabel = '工作树创建失败';
@@ -190,7 +194,9 @@ async function verifyWindow(root: string, ordinaryProject: string) {
                 ? 'Ordinary'
                 : independentReply
               : title
-                ? 'Worktree'
+                ? failureRetry
+                  ? failedSessionTitle
+                  : 'Worktree'
                 : failureRetry
                   ? failureRetryReply
                   : reply,
@@ -600,14 +606,31 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await enabled.click();
     await chooseBranch(startBranch, startBranchMenu, 'topic');
     await page.keyboard.press('Escape');
-    await send.click();
-    const failure = await waitFor(async () => {
-      const attempt = (await attempts()).find(
-        ({ commandId }) => commandId !== original.commandId && commandId !== parallel.commandId,
-      );
-      return attempt?.state === 'queued' ? attempt : undefined;
-    }, 'the failing attempt to be queued before Git dispatch');
-    assert.ok(failure.targetUri);
+    await waitFor(
+      async () => (await send.isEnabled()) || undefined,
+      'the failed test input can send',
+    );
+    await observeUserMessageFrames();
+    // Git preflight runs before taking the dispatch lease. Invalidate the selected
+    // start branch to get a real failure while this fixture still holds cleanup.
+    const startRef = 'refs/heads/topic';
+    git(project, 'update-ref', '-d', startRef, topic);
+    const failure = await (async () => {
+      try {
+        await send.click();
+        return await waitFor(async () => {
+          const attempt = (await attempts()).find(
+            ({ commandId }) => commandId !== original.commandId && commandId !== parallel.commandId,
+          );
+          return attempt?.state === 'cleaning' && attempt.code ? attempt : undefined;
+        }, 'Git preflight to fail while cleanup is held');
+      } finally {
+        git(project, 'update-ref', startRef, topic);
+      }
+    })();
+    assert.equal(failure.code, 'invalid_base_ref');
+    assert.equal(failure.cancellationCommandId, null);
+    assert.equal(failure.targetUri, null);
     const [failedInput] = await history.listMessages(failure.sessionId);
     assert.equal(failedInput?.content, failurePrompt);
     assert.equal(failedInput.originCommandId, failure.commandId);
@@ -624,56 +647,99 @@ async function verifyWindow(root: string, ordinaryProject: string) {
               entry.querySelector('.tool-label')?.textContent,
           ),
         );
-    const verifyFailedHistory = async () => {
-      await failedBubble.getByText(failurePrompt, { exact: true }).waitFor();
-      await failureResult.waitFor();
-      assert.deepEqual(await historyOrder(), [failedInput.id, failedLabel]);
-      assert.equal(await failedBubble.locator('.delivery-status').count(), 0);
-      assert.equal(await stop.count(), 0);
-      assert.equal(await preparationOptions.count(), 0);
-      const view = await history.getView(failure.sessionId);
-      assert.equal(view.runs.length, 0);
-      assert.deepEqual(
-        view.messages.map(({ id, content, runId }) => ({ id, content, runId })),
-        [{ id: failedInput.id, content: failurePrompt, runId: null }],
-      );
-    };
     await failedBubble.getByText(failurePrompt, { exact: true }).waitFor();
-    await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
-    assert.deepEqual(await historyOrder(), [failedInput.id, '正在创建工作树…']);
+    await failureResult.waitFor();
+    assert.deepEqual(await historyOrder(), [failedInput.id, failedLabel]);
+    assert.equal(await failedBubble.locator('.delivery-status').count(), 0);
+    assert.equal(await stop.count(), 0);
+    assert.equal(await preparationOptions.count(), 0);
+    assert.deepEqual((await history.getView(failure.sessionId)).runs, []);
+    const failureFrames = await userMessageFrames();
+    const canonicalFailure = failureFrames.findIndex(([id]) => id === failedInput.id);
+    assert.ok(canonicalFailure >= 0);
+    assert.ok(failureFrames.slice(canonicalFailure).every(([id]) => id === failedInput.id));
+    assert.equal(calls.length, 2, 'the failed attempt must not call the model');
+    assert.deepEqual(worktrees(), [project]);
+    await page.screenshot({ path: join(root, 'worktree-failure-retained-message.png') });
+
+    await waitFor(
+      async () => (await sessionDraft.inputValue()) === failurePrompt || undefined,
+      'the editable failed-session draft',
+    );
     await observeUserMessageFrames();
-    // Occupy only the isolated fixture's promised target. The Git worker rejects this
-    // path on its second prepare, after the message has already been published.
-    const occupiedTarget = fileURLToPath(failure.targetUri);
-    privateDirectory(occupiedTarget);
+    await sessionDraft.fill(failureRetryPrompt);
+    await waitFor(
+      async () => (await send.isEnabled()) || undefined,
+      'same-session send becomes enabled with the old cleanup held',
+    );
+    await send.click();
+    const queuedRetry = await waitFor(async () => {
+      assert.deepEqual(
+        await page.locator('.native-toast-card').allTextContents(),
+        [],
+        'retry errors',
+      );
+      const attempt = (await attempts()).find(
+        ({ sessionId, commandId }) =>
+          sessionId === failure.sessionId && commandId !== failure.commandId,
+      );
+      return attempt?.state === 'queued' ? attempt : undefined;
+    }, 'a different worktree to queue in the same session before old cleanup');
+    assert.equal(queuedRetry.creationCommandId, failure.creationCommandId);
+    assert.ok(queuedRetry.targetUri);
+    assert.ok(queuedRetry.source);
+    const failedPath = resolveDefaultWorktreeTarget({
+      defaultRoot: join(
+        fixtureHome,
+        '.kite-code',
+        'worktrees',
+        ...(windows ? ['new-conversation'] : []),
+      ),
+      sourceCwd: fileURLToPath(queuedRetry.source.rootUri),
+      sessionId: failure.sessionId,
+      key: worktreeDigest([storeId, failure.commandId]),
+    });
+    const retryTarget = fileURLToPath(queuedRetry.targetUri);
+    assert.notEqual(retryTarget, failedPath);
+    assert.equal(existsSync(failedPath), false);
+    const queued = await history.getView(failure.sessionId);
+    assert.deepEqual(queued.runs, []);
+    const [retainedInput, queuedInput] = queued.messages;
+    assert.equal(retainedInput?.id, failedInput.id);
+    assert.equal(queuedInput?.content, failureRetryPrompt);
+    assert.equal(queuedInput.originCommandId, queuedRetry.commandId);
+    assert.equal(queuedInput.runId, null);
+    await page
+      .locator(`article.message.user[data-message-id="${queuedInput.id}"]`)
+      .getByText(failureRetryPrompt, { exact: true })
+      .waitFor();
+    await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
+    await stop.waitFor();
+    assert.deepEqual(await historyOrder(), [
+      failedInput.id,
+      failedLabel,
+      queuedInput.id,
+      '正在创建工作树…',
+    ]);
+    assert.equal(
+      (await attempts()).find(({ commandId }) => commandId === failure.commandId)?.state,
+      'cleaning',
+    );
+    assert.equal(calls.length, 2, 'neither attempt can contact the model while dispatch is held');
+    assert.ok(
+      (await userMessageFrames()).every((ids) => ids[0] === failedInput.id && ids.length <= 2),
+      'the failed bubble stays first while the new send is published',
+    );
+    await page.screenshot({ path: join(root, 'worktree-retry-while-cleaning.png') });
     lease.release();
     lease = undefined;
     await waitFor(async () => {
-      const rows = (await attempts()).filter(({ commandId }) => commandId !== failure.commandId);
+      const rows = (await attempts()).filter(
+        ({ commandId }) => commandId === original.commandId || commandId === parallel.commandId,
+      );
       return (rows.length === 2 && rows.every(({ state }) => state === 'cancelled')) || undefined;
     }, 'both attempts to finish their respective cleanup');
-    const failedAttempt = await waitFor(async () => {
-      const attempt = (await attempts()).find(({ commandId }) => commandId === failure.commandId);
-      return attempt?.state === 'failed' ? attempt : undefined;
-    }, 'the occupied Git target to fail and settle');
-    assert.equal(failedAttempt.code, 'target_exists');
-    assert.equal(failedAttempt.cancellationCommandId, null);
-    assert.deepEqual(worktrees(), [project]);
-    rmdirSync(occupiedTarget);
-    await verifyFailedHistory();
-    assert.deepEqual(await userMessageFrames(), [[failedInput.id]]);
-    assert.equal(calls.length, 2, 'the failed attempt must not call the model');
-    await page.screenshot({ path: join(root, 'worktree-failure-retained-message.png') });
-
-    await selectedSession.hover();
-    await selectedSession
-      .locator('..')
-      .getByRole('button', { name: /更多操作/ })
-      .click();
-    await page.getByRole('menuitem', { name: '重命名', exact: true }).click();
-    const rename = page.getByRole('dialog', { name: '重命名会话' });
-    await rename.getByRole('textbox', { name: '会话名称' }).fill(failedSessionTitle);
-    await rename.getByRole('button', { name: '保存', exact: true }).click();
+    await page.getByText(failureRetryReply, { exact: true }).waitFor();
     const failedSession = page.getByRole('button', { name: failedSessionTitle, exact: true });
     await failedSession.waitFor();
     await originalSession.click();
@@ -746,12 +812,18 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(
       createdAt >= 0 && createdAt < submittedAt && submittedAt < bindingAt && bindingAt < runAt,
     );
-    const worktreeCalls = calls.filter(({ ordinary }) => !ordinary);
+    const worktreeCalls = calls.filter(({ ordinary, failureRetry }) => !ordinary && !failureRetry);
     assert.deepEqual(worktreeCalls.map(({ title }) => title).sort(), [false, true]);
+    assert.ok(retry.targetUri);
+    const originalRetryTarget = fileURLToPath(retry.targetUri);
+    assert.notEqual(originalRetryTarget, retryTarget);
+    const expectedRoots = [project, originalRetryTarget, retryTarget]
+      .map((path) => realpathSync.native(path))
+      .sort();
     for (const { roots } of worktreeCalls) {
-      assert.equal(roots.length, 2);
-      const target = roots.find((path) => path !== project);
-      assert.ok(target);
+      assert.deepEqual([...roots].sort(), expectedRoots);
+    }
+    for (const target of [originalRetryTarget, retryTarget]) {
       assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
       assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
     }
@@ -760,26 +832,17 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.screenshot({ path: join(root, 'after-worktree-retry.png') });
 
     await failedSession.click();
-    await verifyFailedHistory();
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await verifyFailedHistory();
-    assert.equal(calls.length, 4, 'reopening the failed session must not replay its input');
-    await waitFor(
-      async () => (await sessionDraft.inputValue()) === failurePrompt || undefined,
-      'the editable failed-session draft',
-    );
-    await observeUserMessageFrames();
-    await sessionDraft.fill(failureRetryPrompt);
-    await selectNativeFixtureModel(page, 'fixed');
-    await send.click();
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
     const [failureHistory, failureRetry] = (await attempts()).filter(
       ({ sessionId }) => sessionId === failure.sessionId,
     );
     assert.equal(failureHistory?.state, 'failed');
+    assert.equal(failureHistory.code, 'invalid_base_ref');
+    assert.equal(failureHistory.cancellationCommandId, null);
     assert.equal(failureRetry?.state, 'accepted');
-    assert.notEqual(failureRetry.commandId, failure.commandId);
-    assert.notEqual(failureRetry.targetUri, failure.targetUri);
+    assert.equal(failureRetry.commandId, queuedRetry.commandId);
+    assert.equal(failureRetry.targetUri, queuedRetry.targetUri);
+    assert.equal(existsSync(failedPath), false);
     const retried = await history.getView(failure.sessionId);
     const userMessages = retried.messages.filter(({ role }) => role === 'user');
     assert.equal(retried.runs.length, 1);
@@ -799,23 +862,16 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       ],
     );
     assert.equal(userMessages[0]?.id, failedInput.id);
+    assert.equal(userMessages[1]?.id, queuedInput.id);
     assert.deepEqual(await historyOrder(), [
       failedInput.id,
       failedLabel,
       userMessages[1]?.id,
       createdLabel,
     ]);
-    assert.ok(
-      (await userMessageFrames()).every((ids) => ids[0] === failedInput.id && ids.length <= 2),
-      'the failed bubble stays first while the retry is published',
-    );
-    assert.deepEqual(
-      calls
-        .slice(4)
-        .filter(({ title }) => !title)
-        .map(({ failureRetry }) => failureRetry),
-      [true],
-    );
+    const retryCalls = calls.filter(({ title, failureRetry }) => !title && failureRetry);
+    assert.equal(retryCalls.length, 1);
+    assert.ok(retryCalls[0]?.roots.includes(realpathSync.native(retryTarget)));
     assert.ok(
       calls.every(({ failureInput }) => !failureInput),
       'the failed input must stay out of model requests',
@@ -830,10 +886,16 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
     await followup.waitFor();
+    assert.deepEqual(await historyOrder(), [
+      failedInput.id,
+      failedLabel,
+      queuedInput.id,
+      createdLabel,
+    ]);
     assert.equal(await sessionDraft.inputValue(), '');
     assert.equal(calls.length, modelCallCount);
     console.log(
-      'Native startup worktree passed durable first messages, independent sends during cleanup, cancellation, failure and retry.',
+      'Native startup worktree passed durable first messages and same-session worktree retry during held cleanup.',
     );
   } catch (error) {
     if (window) {

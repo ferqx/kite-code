@@ -164,7 +164,7 @@ export function listSessionExecutionRoots(
   const seen = new Set<string>();
   let bytes = 0;
   const include = (root: SessionExecutionRoot) => {
-    const key = JSON.stringify([root.sessionId, root.epoch]);
+    const key = JSON.stringify([root.sessionId, root.epoch, root.effectiveRootUri]);
     if (seen.has(key)) return;
     bytes += Buffer.byteLength(canonicalJson(json(root)));
     if (bytes > 1024 * 1024) fail('execution_root_inventory_limit');

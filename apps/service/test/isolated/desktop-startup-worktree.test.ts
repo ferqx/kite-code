@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { ToolContext } from '@kite-ai/agent/extensions';
+import { createWorkingInputFiles } from '@kite-ai/agent/files';
 import { createDesktopStartupWorktreeWorker } from '@kite-ai/agent/permissions/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
@@ -45,7 +46,7 @@ import { messageResponses } from '../../src/message-response';
 import { createPermissionManagement } from '../../src/permission-management';
 
 const name =
-  'native startup pins a Git checkout, compensates late cancel, and recovers after restart';
+  'native startup pins a Git checkout, retries during failed cleanup, and recovers after restart';
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const fixtureTimeout = windows ? 40_000 : 20_000;
 type StartupSubmit = Extract<StartupWorktreeRequest, { operation: 'submit' }>;
@@ -160,8 +161,27 @@ async function holdWindowsRemoval(
     const profile = selectProfile({ dataRoot, profile: 'fixture' });
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
     const artifacts = createArtifactStore({ profile, store });
+    const inputFiles = createWorkingInputFiles({
+      protectedPaths: [profile.profilePath, profile.coordinationPath],
+    });
+    let onWorkingCopy:
+      | ((input: Parameters<typeof inputFiles.materialize>[0]) => Promise<void>)
+      | undefined;
+    let heldCopyCleanup:
+      | {
+          rootUri: string;
+          entered: boolean;
+          release: ReturnType<typeof Promise.withResolvers<void>>;
+        }
+      | undefined;
     const model = createFixedModel(
-      ['first reply', 'independent reply', 'retried reply', 'legacy retry reply'].map((text) => [
+      [
+        'first reply',
+        'independent reply',
+        'retried reply',
+        'legacy retry reply',
+        'new attempt reply',
+      ].map((text) => [
         { type: 'text_delta', text },
         { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
       ]),
@@ -172,6 +192,21 @@ async function holdWindowsRemoval(
       store,
       model,
       artifacts,
+      workingInputFiles: {
+        async materialize(input) {
+          const result = await inputFiles.materialize(input);
+          await onWorkingCopy?.(input);
+          return result;
+        },
+        async cleanupStartup(input) {
+          const hold = heldCopyCleanup;
+          if (hold?.rootUri === input.rootUri) {
+            hold.entered = true;
+            await hold.release.promise;
+          }
+          await inputFiles.cleanupStartup!(input);
+        },
+      },
       permissions: {
         async authorize(request) {
           const root = await store.getSessionExecutionRoot({ sessionId: request.sessionId });
@@ -432,11 +467,11 @@ async function holdWindowsRemoval(
         .split('\0')
         .filter((entry) => entry.startsWith('worktree '))
         .map((entry) => realpathSync.native(entry.slice('worktree '.length)));
-    const assertCleaned = (target: string) => {
+    const assertCleaned = (target: string, retainedGates: readonly string[] = []) => {
       expect(existsSync(target)).toBe(false);
       expect(registeredRoots()).not.toContain(target);
       expect(existsSync(join(source, '.git', 'kite-worktree-operation.lock'))).toBe(false);
-      expect(readdirSync(gates)).toEqual([]);
+      expect(readdirSync(gates)).toEqual([...retainedGates]);
       if (windows) expect(readdirSync(windowsShellRoot)).toEqual([]);
     };
     const modelCalls = async (count: number) => {
@@ -840,8 +875,99 @@ async function holdWindowsRemoval(
       expect(await attempt('preflight-file')).toMatchObject({ targetUri: null, request: null });
       expect((await store.getModelContext(preflightScope)).messages).toEqual([]);
       await modelCalls(4);
+
+      const liveScope = { expectedStoreId, subjectId, sessionId: 'immediate-retry' };
+      const oldCommand = 'failed-with-working-copy';
+      const newCommand = 'fresh-with-working-copy';
+      const oldPrompt = 'Original prompt before the failed handoff';
+      const newPrompt = 'New prompt while old cleanup is still waiting';
+      await reserve(oldCommand, liveScope.sessionId, undefined, oldPrompt);
+      const oldFile = await runtime.uploadInputFile({
+        ...liveScope,
+        id: 'old-worktree-attachment',
+        name: 'old.txt',
+        mediaType: 'text/plain',
+        content: [Buffer.from('old working copy\n')],
+      });
+      const workingCopies = new Map<string, string>();
+      const hold = { rootUri: '', entered: false, release: Promise.withResolvers<void>() };
+      onWorkingCopy = async ({ reference, rootUri, relativePath }) => {
+        workingCopies.set(reference.id, join(fileURLToPath(rootUri), relativePath));
+        if (reference.id === oldFile.reference!.id) {
+          hold.rootUri = rootUri;
+          heldCopyCleanup = hold;
+          await setSourceTrust('fail-after-materializing-old-copy', false);
+        }
+      };
+      const admission = await submit(oldCommand, {
+        kind: 'run.start',
+        content: oldPrompt,
+        files: [oldFile],
+      });
+      expect(admission.attempts[0]?.phase).toBe('creating');
+      const oldTarget = (await attempt(oldCommand))!.targetUri!;
+      expect(await readResult(oldCommand, 'cleaning')).toMatchObject({
+        code: 'workspace_untrusted',
+      });
+      const heldCopyDeadline = Date.now() + fixtureTimeout;
+      while (!hold.entered && Date.now() < heldCopyDeadline) await Bun.sleep(50);
+      expect(hold.entered).toBe(true);
+      const oldCopy = workingCopies.get(oldFile.reference!.id)!;
+      expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
+      expect(await runtime.getCommand(oldCommand)).toBeNull();
+
+      await setSourceTrust('restore-source-for-immediate-retry', true);
+      expect(
+        (await reserve(newCommand, liveScope.sessionId, undefined, newPrompt)).attempts[0],
+      ).toMatchObject({ phase: 'reserved', sessionId: liveScope.sessionId });
+      expect(await runtime.listMessages(liveScope.sessionId)).toEqual([
+        expect.objectContaining({ content: oldPrompt, originCommandId: oldCommand, runId: null }),
+        expect.objectContaining({ content: newPrompt, originCommandId: newCommand, runId: null }),
+      ]);
+      const newFile = await runtime.uploadInputFile({
+        ...liveScope,
+        id: 'new-worktree-attachment',
+        name: 'new.txt',
+        mediaType: 'text/plain',
+        content: [Buffer.from('new working copy\n')],
+      });
+      await submit(newCommand, { kind: 'run.start', content: newPrompt, files: [newFile] });
+      await readResult(newCommand, 'accepted');
+      expect(await runtime.waitForCommand(newCommand, { timeoutMs: 10_000 })).toMatchObject({
+        status: 'applied',
+      });
+      const newTarget = (await attempt(newCommand))!.targetUri!;
+      expect(newTarget).not.toBe(oldTarget);
+      expect(
+        await runtime.getSessionExecutionRoot({ sessionId: liveScope.sessionId }),
+      ).toMatchObject({ effectiveRootUri: newTarget, epoch: '1' });
+      const newCopy = workingCopies.get(newFile.reference!.id)!;
+      expect((await attempt(oldCommand))?.state).toBe('cleaning');
+      expect(readFileSync(oldCopy, 'utf8')).toBe('old working copy\n');
+      expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
+      expect(registeredRoots()).toContain(fileURLToPath(oldTarget));
+      expect(registeredRoots()).toContain(fileURLToPath(newTarget));
+      await modelCalls(5);
+      const livePrompt = JSON.stringify(
+        model.requests[4]!.messages.filter(({ role }) => role === 'user'),
+      );
+      expect(livePrompt).toContain(newPrompt);
+      expect(livePrompt).not.toContain(oldPrompt);
+      expect(modelRoots.get(liveScope.sessionId)).toBe(newTarget);
+
+      hold.release.resolve();
+      expect(await readResult(oldCommand, 'failed')).toMatchObject({ code: 'workspace_untrusted' });
+      assertCleaned(fileURLToPath(oldTarget), [legacyGate!]);
+      expect(existsSync(oldCopy)).toBe(false);
+      expect(readFileSync(newCopy, 'utf8')).toBe('new working copy\n');
+      expect(registeredRoots()).toContain(fileURLToPath(newTarget));
+      expect(
+        await runtime.getSessionExecutionRoot({ sessionId: liveScope.sessionId }),
+      ).toMatchObject({ effectiveRootUri: newTarget, epoch: '1' });
+      heldCopyCleanup = undefined;
     } finally {
       serviceRemovalBarrier?.release.resolve();
+      heldCopyCleanup?.release.resolve();
       try {
         heldRepositoryLock?.release();
         await heldRemoval?.finish();

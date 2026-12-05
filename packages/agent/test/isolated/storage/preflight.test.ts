@@ -338,6 +338,13 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
     new URL('../../../src/storage/migrations/0005-startup-worktrees.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0005-startup-worktrees.sql'),
   );
+  copyFileSync(
+    new URL(
+      '../../../src/storage/migrations/0006-startup-worktree-failure-retry.sql',
+      import.meta.url,
+    ),
+    join(packageRoot, 'dist/storage/migrations/0006-startup-worktree-failure-retry.sql'),
+  );
   writeFileSync(
     join(packageRoot, 'package.json'),
     JSON.stringify({

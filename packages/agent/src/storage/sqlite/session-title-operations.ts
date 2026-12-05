@@ -107,7 +107,10 @@ export function claimAutomaticSessionTitle(
     const priorStartupFailure = db.hasStartupWorktrees
       ? `OR EXISTS (
            SELECT 1 FROM startup_worktree a
-           WHERE a.session_id=m.session_id AND a.state='failed'
+           WHERE a.session_id=m.session_id
+             AND (a.state='failed' OR (
+               a.state='cleaning' AND a.cancellation_command_id IS NULL AND a.code IS NOT NULL
+             ))
              AND a.command_id=json_extract(m.source_json,'$.originCommandId')
              AND a.origin_store_id=? AND a.subject_id=? AND a.creation_command_id=?
          )`

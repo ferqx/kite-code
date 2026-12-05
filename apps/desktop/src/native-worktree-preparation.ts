@@ -78,7 +78,6 @@ export function insertWorktreePreparation(
   for (const row of history) {
     const { branch, commandId, reason } = row;
     // The Store keeps the creation failure code or clears it for a confirmed cancellation.
-    // The original status still governs recovery and when a replacement attempt can start.
     const status = worktreeDisplayStatus(row.status, reason);
     const activity: Message = {
       id: `worktree-preparation:${commandId}`,

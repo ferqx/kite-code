@@ -81,6 +81,7 @@ test('built sqlite entry opens with its bundled Worker and SQL asset', async () 
         '0003-model-body-parts.sql',
         '0004-session-state-indexes.sql',
         '0005-startup-worktrees.sql',
+        '0006-startup-worktree-failure-retry.sql',
       ]);
       // A loaded Windows DLL remains mapped until process exit. Run the built file
       // capability in its own process so cleanup does not pretend it was unloaded.

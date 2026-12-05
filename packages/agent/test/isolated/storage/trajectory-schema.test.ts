@@ -78,6 +78,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0003-model-body-parts',
       '0004-session-state-indexes',
       '0005-startup-worktrees',
+      '0006-startup-worktree-failure-retry',
     ]);
     expect(
       db
@@ -149,17 +150,21 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0003-model-body-parts.sql',
       '0004-session-state-indexes.sql',
       '0005-startup-worktrees.sql',
+      '0006-startup-worktree-failure-retry.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('session-state indexes carry forward only the previous valid recovery cookie', () => {
+test.each([
+  '0004-session-state-indexes',
+  '0006-startup-worktree-failure-retry',
+])('%s carries forward only the previous valid recovery cookie', (id) => {
   const db = new Database(':memory:');
   try {
     const migrations = supportedSchemas().at(-1)!.migrations;
-    const indexMigration = migrations.findIndex((item) => item.id === '0004-session-state-indexes');
+    const indexMigration = migrations.findIndex((item) => item.id === id);
     for (const migration of migrations.slice(0, indexMigration)) db.exec(migration.sql);
     db.run("INSERT INTO storage_meta(singleton,store_id,format_major) VALUES(1,'original',1)");
     const cookie = () =>

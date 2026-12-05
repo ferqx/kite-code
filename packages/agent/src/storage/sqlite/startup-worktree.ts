@@ -429,7 +429,11 @@ export function reserveStartupWorktree(
         attempt.workspaceId !== input.workspaceId
       )
         throw new AgentError('session_not_found');
-      if (!['failed', 'cancelled'].includes(attempt.state)) changed();
+      if (
+        !['failed', 'cancelled'].includes(attempt.state) &&
+        !(attempt.state === 'cleaning' && attempt.cancellationCommandId === null && attempt.code)
+      )
+        changed();
       activeSession(db, attempt);
     } else {
       if (db.row('SELECT id FROM session WHERE id=?', input.sessionId))
