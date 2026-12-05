@@ -117,13 +117,33 @@ async function click(label: string) {
     button!.click();
   });
 }
-async function openTaskMenu() {
+const taskMenuTrigger = (name = task.name) =>
+  document.querySelector<HTMLButtonElement>(`button[aria-label="${name}的更多操作"]`)!;
+
+async function openTaskMenu(name?: string) {
   await act(async () => {
-    document
-      .querySelector('button[aria-label="Daily review的更多操作"]')!
-      .dispatchEvent(
-        new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }),
-      );
+    taskMenuTrigger(name).dispatchEvent(
+      new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }),
+    );
+  });
+}
+async function chooseTaskAction(label: string, name?: string) {
+  await openTaskMenu(name);
+  await click(label);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+const taskEntry = () => document.querySelector<HTMLButtonElement>('.scheduled-card-open')!;
+
+async function openTaskDetails() {
+  await act(async () => taskEntry().click());
+}
+
+async function closeTaskDetails() {
+  await click('返回定时任务');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
 async function submit() {
@@ -174,7 +194,7 @@ test('async edit preserves complete fields on failure, blocks duplicate save, an
       }}
     />,
   );
-  expect((document.querySelector('input[aria-label="名称"]') as HTMLInputElement).value).toBe(
+  expect((document.querySelector('input[name="name"]') as HTMLInputElement).value).toBe(
     'Daily review',
   );
   await submit();
@@ -237,10 +257,6 @@ test('task card edit, pause, run now, exact history session and explicit delete 
   await render(
     <ScheduledTasks
       {...base}
-      onNewTask={() => {}}
-      onEditTask={(value) => {
-        actions.push(`edit:${value.id}`);
-      }}
       onUpdate={() => {}}
       onToggle={(id, active) => {
         actions.push(`toggle:${id}:${active}`);
@@ -256,16 +272,27 @@ test('task card edit, pause, run now, exact history session and explicit delete 
       }}
     />,
   );
-  await click('编辑');
-  await openTaskMenu();
-  await click('暂停');
-  await click('立即运行');
+  expect(
+    [...document.querySelectorAll('.scheduled-card button')].map((button) => button.textContent),
+  ).not.toContain('编辑');
+  expect(
+    [...document.querySelectorAll('.scheduled-card button')].map((button) => button.textContent),
+  ).not.toContain('立即运行');
+  await chooseTaskAction('编辑');
+  expect(nameInput().value).toBe(task.name);
+  await click('取消');
+  await chooseTaskAction('暂停');
+  await chooseTaskAction('立即运行');
+  await openTaskDetails();
   await click('打开会话');
-  await openTaskMenu();
-  await click('删除');
+  await closeTaskDetails();
+  await chooseTaskAction('删除');
   expect(actions).not.toContain('delete:t');
+  await click('取消');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Daily review的更多操作');
+  await chooseTaskAction('删除');
   await click('删除');
-  expect(actions).toEqual(['edit:t', 'toggle:t:false', 'run:t', 'open:t:r', 'delete:t']);
+  expect(actions).toEqual(['toggle:t:false', 'run:t', 'open:t:r', 'delete:t']);
 });
 test('run history labels every scheduler state and preserves failed and unknown outcomes', async () => {
   const states = [
@@ -290,24 +317,38 @@ test('run history labels every scheduler state and preserves failed and unknown 
             id: status,
             status,
             startedAt: '10:00',
-            ...(status === 'failed' ? { error: '模型服务不可用' } : {}),
+            ...(status === 'failed' ? { finishedAt: '10:03', error: '模型服务不可用' } : {}),
             ...(status === 'unknown' ? { error: '运行结果尚未确认' } : {}),
           })),
         },
       ]}
-      onNewTask={() => {}}
     />,
   );
-  const rows = document.querySelectorAll('.scheduled-history-row');
+  const entry = taskEntry();
+  const summary = entry.closest('.scheduled-card')!.querySelector('.scheduled-card-history')!;
+  expect(summary.querySelector('.scheduled-count')?.textContent).toBe('10 次运行');
+  expect(summary.querySelector('.scheduled-run-status')?.textContent).toBe('排队中');
+  expect(document.querySelector('.scheduled-detail')).toBeNull();
+  await openTaskDetails();
+  const history = document.querySelector('.scheduled-detail')!;
+  expect(document.activeElement).toBe(history.querySelector('h1'));
+  expect(document.querySelector('.scheduled-scroll[inert]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector('.scheduled-card .scheduled-history-row')).toBeNull();
+  const rows = history.querySelectorAll('ol > li.scheduled-history-row');
   expect(rows).toHaveLength(states.length);
   for (const [index, [status, label]] of states.entries()) {
-    expect(rows[index]!.textContent).toContain('10:00');
+    expect(rows[index]!.textContent).toContain('开始 10:00');
     expect(rows[index]!.textContent).toContain(label);
     expect(rows[index]!.textContent).not.toContain(status);
   }
   expect(rows[6]!.textContent).toContain('模型服务不可用');
+  expect(rows[6]!.textContent).toContain('结束 10:03');
   expect(rows[7]!.textContent).toContain('运行结果尚未确认');
   expect(rows[7]!.textContent).not.toContain('运行失败');
+  await closeTaskDetails();
+  expect(document.querySelector('.scheduled-detail')).toBeNull();
+  expect(document.activeElement).toBe(entry);
 });
 test('a removed project cannot save', async () => {
   await render(
@@ -337,7 +378,6 @@ test('card pending prevents repeat run and a failed action is visible without lo
   await render(
     <ScheduledTasks
       {...base}
-      onNewTask={() => {}}
       onRunNow={() => {
         calls++;
         return new Promise<void>((_resolve, no) => {
@@ -346,33 +386,33 @@ test('card pending prevents repeat run and a failed action is visible without lo
       }}
     />,
   );
-  await click('立即运行');
+  await chooseTaskAction('立即运行');
+  expect(document.activeElement).toBe(taskMenuTrigger());
+  await openTaskMenu();
+  const run = document.querySelector('[role="menuitem"]')!;
+  expect(run.getAttribute('aria-disabled')).toBe('true');
   await click('立即运行');
   expect(calls).toBe(1);
   await act(async () => reject(new Error('service unavailable')));
   expect(document.querySelector('[role="alert"]')!.textContent).toContain('service unavailable');
-  expect(document.querySelector('.scheduled-history')!.textContent).toContain('已完成');
-  expect(
-    [...document.querySelectorAll('button')].find((item) => item.textContent === '立即运行')!
-      .disabled,
-  ).toBe(false);
+  expect(document.querySelector('.scheduled-card-history')!.textContent).toContain('已完成');
+  expect(run.getAttribute('aria-disabled')).toBeNull();
 });
 
 test('a run-now request that creates no occurrence explains the result and retains history', async () => {
   await render(
     <ScheduledTasks
       {...base}
-      onNewTask={() => {}}
       onRunNow={() => {
         throw Error('scheduled_task_not_started');
       }}
     />,
   );
-  await click('立即运行');
+  await chooseTaskAction('立即运行');
   const message = document.querySelector('[role="alert"]')!.textContent;
   expect(message).toContain('本次未新建运行');
   expect(message).not.toContain('scheduled_task_not_started');
-  expect(document.querySelector('.scheduled-history')!.textContent).toContain('已完成');
+  expect(document.querySelector('.scheduled-card-history')!.textContent).toContain('已完成');
 });
 
 async function changeField(selector: string, value: string) {
@@ -391,9 +431,7 @@ test('status and text filters compose, recover from no matches, and do not chang
     workspaceLabel: 'Backend',
     status: 'paused' as const,
   };
-  await render(
-    <ScheduledTasks {...base} tasks={[task, paused]} onCreate={() => {}} onNewTask={() => {}} />,
-  );
+  await render(<ScheduledTasks {...base} tasks={[task, paused]} onCreate={() => {}} />);
   const cards = () =>
     [...document.querySelectorAll('.scheduled-card')].map((card) =>
       card.getAttribute('aria-label'),
@@ -421,7 +459,9 @@ test('status and text filters compose, recover from no matches, and do not chang
       .getAttribute('aria-selected'),
   ).toBe('true');
   expect(cards()).toEqual(['Daily review', 'Weekly digest']);
-  expect(document.querySelector('input[type="search"]')!.getAttribute('value')).toBe('');
+  const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+  expect(search.value).toBe('');
+  expect(document.activeElement).toBe(search);
   expect(paused.status).toBe('paused');
 });
 
@@ -449,14 +489,11 @@ test('shared project and model-effort selectors save selected IDs and effort wit
       onClose={() => {}}
     />,
   );
-  await changeField('[aria-label="名称"]', 'Nightly checks');
+  await changeField('[name="name"]', 'Nightly checks');
   await changeField('textarea', 'Inspect changes');
-  await click('高级');
-  expect(document.querySelector('button[aria-label="项目"]')).toBeNull();
-  await click('高级');
-  expect(document.querySelector<HTMLInputElement>('[aria-label="名称"]')!.value).toBe(
-    'Nightly checks',
-  );
+  expect(
+    [...document.querySelectorAll('button')].some((button) => button.textContent === '高级'),
+  ).toBe(false);
   expect(document.querySelector('[aria-label="运行设置"]')!.textContent).toContain('项目');
   expect(document.querySelector('[aria-label="运行设置"]')!.textContent).toContain('模型');
   expect(document.querySelector('[aria-label="运行设置"]')!.textContent).toContain('思考程度');
@@ -499,20 +536,23 @@ test('shared project and model-effort selectors save selected IDs and effort wit
       ),
   );
   await click('每周');
-  await act(async () => document.querySelector<HTMLInputElement>('[aria-label="星期日"]')!.click());
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect((document.querySelector('input[type="time"]') as HTMLInputElement).form).toBe(
-    document.querySelector('form'),
+  await act(async () =>
+    document
+      .querySelector('button[aria-label="运行星期：星期一"]')!
+      .dispatchEvent(
+        new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }),
+      ),
   );
-  expect(
-    document.querySelector(`label[for="${document.querySelector('input[type="time"]')!.id}"]`)!
-      .textContent,
-  ).toBe('时间');
+  await click('星期日');
+  const timeInput = document.querySelector<HTMLInputElement>('input[type="time"]')!;
+  expect(timeInput.form).toBe(document.querySelector('form'));
+  expect(timeInput.getAttribute('aria-label')).toBe('时间');
   expect(document.querySelector('button[aria-label="时间"]')).toBeNull();
   await changeField('input[type="time"]', '23:45');
-  expect((document.querySelector('input[type="time"]') as HTMLInputElement).value).toBe('23:45');
+  expect(timeInput.value).toBe('23:45');
   expect(document.querySelector('[role="dialog"][aria-label="选择时间"]')).toBeNull();
   await submit();
   expect(saved).toEqual([
@@ -532,12 +572,12 @@ test('cancel history remains concise and an empty time blocks save without losin
   await render(
     <ScheduledTasks
       {...base}
-      onNewTask={() => {}}
       tasks={[
         { ...task, runs: [{ id: 'cancel', status: 'cancelled', error: 'cancel_requested' }] },
       ]}
     />,
   );
+  await openTaskDetails();
   expect(document.querySelector('.scheduled-history-row')!.textContent).toContain('已停止');
   expect(document.querySelector('.scheduled-history-row')!.textContent).not.toContain(
     '已按请求停止',
@@ -566,7 +606,7 @@ test('cancel history remains concise and an empty time blocks save without losin
   expect((document.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(
     true,
   );
-  expect(document.querySelector('[aria-label="名称"]')!.getAttribute('value')).toBe(task.name);
+  expect(document.querySelector('[name="name"]')!.getAttribute('value')).toBe(task.name);
   expect(document.querySelector('textarea')!.textContent).toBe(task.prompt);
   expect((document.querySelector('input[type="time"]') as HTMLInputElement).value).toBe('');
   await changeField('input[type="time"]', '07:20');
@@ -589,7 +629,7 @@ test('one create editor keeps its intent key after a failed edited retry and a n
   async function fill() {
     await act(async () => {
       for (const [selector, value] of [
-        ['input[aria-label="名称"]', 'Review'],
+        ['input[name="name"]', 'Review'],
         ['textarea', `Changed prompt ${keys.length}`],
       ]) {
         const input = document.querySelector(selector!)!;
@@ -630,17 +670,9 @@ function schedulePage(tasks: ScheduledTasksProps = base) {
     />
   );
 }
-const editorVisible = () =>
-  document
-    .querySelector('.right-sidebar')
-    ?.closest('.collapsible-sidebar-content')
-    ?.getAttribute('aria-hidden');
+const editorVisible = () => Boolean(document.querySelector('.scheduled-dialog'));
 const nameInput = () =>
-  document.querySelector<HTMLInputElement>('.scheduled-editor [aria-label="名称"]')!;
-const editButtons = () =>
-  [...document.querySelectorAll<HTMLButtonElement>('.scheduled-card button')].filter(
-    (button) => button.textContent === '编辑',
-  );
+  document.querySelector<HTMLInputElement>('.scheduled-editor [name="name"]')!;
 
 for (const next of ['different task', 'same task', 'new task'] as const) {
   for (const outcome of ['success', 'failure'] as const) {
@@ -667,14 +699,12 @@ for (const next of ['different task', 'same task', 'new task'] as const) {
           },
         }),
       );
-      await act(async () => editButtons()[0]!.click());
+      await chooseTaskAction('编辑');
       await submit();
       expect(saved).toEqual(['t']);
-      await act(async () =>
-        document.querySelector<HTMLButtonElement>('.right-sidebar-close')!.click(),
-      );
+      await click('关闭');
       if (next === 'new task') await click('新建');
-      else await act(async () => editButtons()[next === 'same task' ? 0 : 1]!.click());
+      else await chooseTaskAction('编辑', next === 'same task' ? task.name : later.name);
       expect(nameInput().value).toBe(
         next === 'same task' ? 'Daily review' : next === 'different task' ? 'Later task' : '',
       );
@@ -682,7 +712,7 @@ for (const next of ['different task', 'same task', 'new task'] as const) {
       nameInput().focus();
       const focus = document.activeElement;
       await act(async () => (outcome === 'success' ? resolve() : reject(Error('old save failed'))));
-      expect(editorVisible()).toBe('false');
+      expect(editorVisible()).toBe(true);
       expect(focus).toBe(nameInput());
       expect(nameInput().value).toBe(
         next === 'same task' ? 'Daily review' : next === 'different task' ? 'Later task' : '',
@@ -694,7 +724,7 @@ for (const next of ['different task', 'same task', 'new task'] as const) {
   }
 }
 
-test('The current editor successful save closes exactly its own rail and restores its trigger focus', async () => {
+test('The current editor successful save closes its own dialog and restores its trigger focus', async () => {
   let resolve!: () => void;
   await render(
     schedulePage({
@@ -706,13 +736,18 @@ test('The current editor successful save closes exactly its own rail and restore
         }),
     }),
   );
-  const trigger = editButtons()[0]!;
-  await act(async () => trigger.click());
+  expect(document.querySelector('.scheduled-page h1')?.textContent).toBe('定时任务');
+  expect(document.querySelector('.session-header .breadcrumb')?.textContent).toBe('');
+  const trigger = taskMenuTrigger();
+  await chooseTaskAction('编辑');
   await submit();
-  expect(editorVisible()).toBe('false');
+  expect(editorVisible()).toBe(true);
   await act(async () => resolve());
-  expect(editorVisible()).toBe('true');
-  expect(document.activeElement).toBe(trigger);
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  expect(editorVisible()).toBe(false);
+  expect(document.activeElement === trigger).toBe(true);
 });
 
 test('Escape invalidates a pending editor close so an old result cannot move focus after dismissal', async () => {
@@ -727,18 +762,23 @@ test('Escape invalidates a pending editor close so an old result cannot move foc
         }),
     }),
   );
-  await act(async () => editButtons()[0]!.click());
+  await chooseTaskAction('编辑');
   await submit();
   await act(async () =>
-    window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    document.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    ),
   );
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 0));
+  });
   const nextControl = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === '新建',
   )!;
   nextControl.focus();
   await act(async () => resolve());
-  expect(editorVisible()).toBe('true');
-  expect(document.activeElement).toBe(nextControl);
+  expect(editorVisible()).toBe(false);
+  expect(document.activeElement === nextControl).toBe(true);
 });
 
 test('Leaving the scheduled page invalidates the old save before another editor opens', async () => {
@@ -751,7 +791,7 @@ test('Leaving the scheduled page invalidates the old save before another editor 
       }),
   };
   await render(schedulePage(props));
-  await act(async () => editButtons()[0]!.click());
+  await chooseTaskAction('编辑');
   await submit();
   await act(async () =>
     root!.render(
@@ -768,11 +808,11 @@ test('Leaving the scheduled page invalidates the old save before another editor 
     ),
   );
   await act(async () => root!.render(schedulePage(props)));
-  await act(async () => editButtons()[0]!.click());
+  await chooseTaskAction('编辑');
   nameInput().focus();
   const focus = document.activeElement;
   await act(async () => resolve());
-  expect(editorVisible()).toBe('false');
+  expect(editorVisible()).toBe(true);
   expect(document.activeElement).toBe(focus);
   expect(document.querySelector('form')!.getAttribute('aria-busy')).toBe('false');
 });

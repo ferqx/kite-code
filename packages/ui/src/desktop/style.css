@@ -2427,30 +2427,52 @@ body {
   color-scheme: dark;
 }
 
+.kite-client .scheduled-surface {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: clip;
+}
 .kite-client .scheduled-scroll {
   width: 100%;
   min-height: 0;
   flex: 1;
+}
+.kite-client .scheduled-scroll[inert] {
+  visibility: hidden;
 }
 .kite-client .scheduled-scroll [data-radix-scroll-area-viewport] > div {
   width: 100%;
   table-layout: fixed;
 }
 .kite-client .scheduled-page {
-  container-type: inline-size;
-  width: min(920px, calc(100% - 64px));
+  container: scheduled-page / inline-size;
+  width: min(1040px, calc(100% - clamp(32px, 8%, 80px)));
   margin-inline: auto;
-  padding: 16px 0;
+  padding-block: 28px 24px;
 }
 .kite-client .scheduled-page :where(h1, h2, p),
 .kite-client .scheduled-editor :where(h3, p) {
   margin: 0;
 }
-.kite-client .scheduled-page h1 {
+.kite-client .scheduled-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 20px;
+}
+.kite-client .scheduled-page-header h1 {
   font-size: 26px;
   line-height: 36px;
   font-weight: var(--font-weight-semibold);
-  letter-spacing: -0.035em;
+  letter-spacing: -0.025em;
+}
+.kite-client .scheduled-page-header > .button {
+  flex: none;
+  height: 34px;
 }
 .kite-client .scheduled-toolbar {
   display: flex;
@@ -2458,30 +2480,17 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-block-end: 12px;
 }
 .kite-client .scheduled-count {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
-.kite-client .scheduled-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-  min-width: 0;
-  max-width: 100%;
-}
-.kite-client .scheduled-toolbar-actions > .button {
-  flex: none;
-  height: 32px;
-}
 .kite-client .scheduled-search {
   position: relative;
   display: block;
-  width: 210px;
-  min-width: 140px;
+  inline-size: min(100%, 232px);
   color: var(--muted-foreground);
 }
 .kite-client .scheduled-search svg {
@@ -2494,118 +2503,150 @@ body {
   pointer-events: none;
 }
 .kite-client .scheduled-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px 16px;
+}
+@container scheduled-page (min-width: 680px) {
+  .kite-client .scheduled-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .kite-client .scheduled-card {
-  min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--card) 60%, var(--background));
+  position: relative;
+  min-inline-size: 0;
+  padding: 12px 16px 14px;
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card) 82%, var(--background));
 }
 .kite-client .scheduled-card-header {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-}
-.kite-client .scheduled-card-identity {
-  display: flex;
-  min-width: 0;
   align-items: center;
   gap: 8px;
+  min-block-size: 32px;
 }
-.kite-client .scheduled-task-icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  color: var(--muted-foreground);
-  background: var(--background);
-}
-.kite-client .scheduled-task-icon svg {
-  width: 14px;
-  height: 14px;
+.kite-client .scheduled-card-title {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 6px;
 }
 .kite-client .scheduled-card h2 {
   min-width: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: var(--font-weight-semibold);
+}
+.kite-client .scheduled-card-open {
+  display: block;
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: var(--font-weight-semibold);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
-.kite-client .scheduled-card-tools {
-  display: flex;
+.kite-client .scheduled-card-open::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+  content: "";
+}
+.kite-client .scheduled-card-open:focus-visible {
+  outline: none;
+}
+.kite-client .scheduled-card-open:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.kite-client .scheduled-card:has(.scheduled-card-open:hover) {
+  background: var(--card);
+}
+.kite-client .scheduled-card-menu-trigger.button {
+  position: relative;
+  z-index: 1;
   flex: none;
-  align-items: center;
-  gap: 4px;
-  min-height: 28px;
+  inline-size: 32px;
+  block-size: 32px;
+  color: var(--muted-foreground);
 }
-.kite-client .scheduled-card-tools .button {
-  height: 28px;
-  font-size: 12px;
+.kite-client .scheduled-card-menu-trigger.button[aria-expanded="true"] {
+  color: var(--foreground);
+  background: var(--control-hover);
 }
-.kite-client .scheduled-status,
-.kite-client .scheduled-run-status {
+.kite-client .scheduled-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   font-size: 11px;
   line-height: 18px;
   white-space: nowrap;
   color: var(--muted-foreground);
-}
-.kite-client .scheduled-status {
+  flex: none;
   border-radius: 6px;
-  padding: 2px 7px;
+  padding-inline: 6px;
   background: var(--control-hover);
 }
-.kite-client :is(.scheduled-status, .scheduled-run-status) :where(i) {
-  width: 5px;
-  height: 5px;
+.kite-client .scheduled-run-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: var(--font-weight-medium);
+  line-height: 20px;
+}
+.kite-client .scheduled-run-status :where(i) {
+  inline-size: 6px;
+  block-size: 6px;
   flex: none;
   border-radius: 50%;
-  background: currentColor;
-}
-.kite-client .scheduled-status.active {
-  color: var(--success-foreground);
-  background: var(--success-background);
+  background: var(--scheduled-status-dot, var(--muted-foreground));
 }
 .kite-client .scheduled-run-status[data-tone="success"] {
-  color: var(--success-foreground);
+  --scheduled-status-dot: var(--success-foreground);
 }
 .kite-client .scheduled-run-status[data-tone="error"] {
-  color: var(--destructive);
+  --scheduled-status-dot: var(--destructive);
 }
 .kite-client .scheduled-run-status[data-tone="attention"] {
-  color: var(--attention-foreground);
+  --scheduled-status-dot: var(--attention-foreground);
 }
 .kite-client .scheduled-run-status[data-tone="active"] {
-  color: var(--foreground);
+  --scheduled-status-dot: var(--foreground);
 }
 .kite-client .scheduled-card-prompt {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-top: 6px;
+  margin-block-start: 3px;
   color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 20px;
 }
-.kite-client .scheduled-card-meta {
+.kite-client .scheduled-card-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  margin-top: 6px;
-  font-size: 11px;
+  gap: 2px 10px;
+  min-block-size: 28px;
+  margin-block-start: 8px;
+}
+.kite-client .scheduled-card-meta {
+  display: flex;
+  flex: 1 1 160px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--muted-foreground);
 }
@@ -2622,80 +2663,167 @@ body {
   flex: none;
   align-self: center;
 }
-.kite-client .scheduled-next-run {
-  min-width: 0;
-  color: var(--muted-foreground);
-  font-size: 11px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
+.kite-client :is(.scheduled-card-time, .scheduled-next-run) {
+  font-variant-numeric: tabular-nums;
 }
-.kite-client .scheduled-run-button {
-  background: transparent;
+.kite-client .scheduled-card-time {
+  color: var(--foreground);
+  font-weight: var(--font-weight-medium);
 }
-.kite-client .scheduled-history {
-  margin-top: 8px;
-  border-top: 1px solid var(--border);
-}
-.kite-client .scheduled-history summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 28px;
-  cursor: pointer;
-  list-style: none;
-  color: var(--muted-foreground);
-}
-.kite-client .scheduled-history summary::-webkit-details-marker {
-  display: none;
-}
-.kite-client .scheduled-history-title {
+.kite-client .scheduled-card-history {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
-  font-size: 11px;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  gap: 2px 6px;
+  min-block-size: 28px;
+  color: var(--muted-foreground);
 }
-.kite-client .scheduled-history-title > svg {
+.kite-client .scheduled-card-history > .scheduled-run-status {
+  color: inherit;
+  font-size: 12px;
+  font-weight: var(--font-weight-normal);
+}
+.kite-client .scheduled-card-history > svg {
   width: 12px;
   height: 12px;
-  transform: rotate(-90deg);
+  flex: none;
 }
-.kite-client .scheduled-history[open] .scheduled-history-title > svg {
-  transform: none;
+.kite-client .scheduled-detail-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--page-background, var(--background));
 }
-.kite-client .scheduled-history[open] > summary > .scheduled-run-status {
-  display: none;
+.kite-client .scheduled-detail {
+  width: min(760px, calc(100% - 40px));
+  margin-inline: auto;
+  padding-block: 20px 32px;
+  overflow-wrap: anywhere;
+}
+.kite-client .scheduled-detail-back.button {
+  padding-inline: 0;
+  color: var(--muted-foreground);
+}
+.kite-client .scheduled-detail-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-block-start: 12px;
+}
+.kite-client .scheduled-detail-header h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.4;
+  font-weight: var(--font-weight-semibold);
+}
+.kite-client .scheduled-detail-header h1:focus {
+  outline: none;
+}
+.kite-client .scheduled-detail-prompt {
+  margin-block: 12px 0;
+  white-space: pre-wrap;
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+.kite-client .scheduled-detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-block: 20px 0;
+}
+.kite-client .scheduled-detail-facts > div {
+  min-width: 0;
+}
+.kite-client .scheduled-detail-facts dt {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .scheduled-detail-facts :where(dd) {
+  margin: 4px 0 0;
+}
+.kite-client .scheduled-detail-history {
+  margin-block-start: 24px;
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--border);
+}
+.kite-client .scheduled-detail-history h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: var(--font-weight-semibold);
 }
 .kite-client .scheduled-history-list {
-  padding-bottom: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.kite-client .scheduled-history-row {
+.kite-client .scheduled-history-empty {
+  margin: 12px 0 0;
+  color: var(--muted-foreground);
+}
+.kite-client .scheduled-dialog-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: 16px;
+}
+.kite-client .scheduled-dialog-overlay {
+  position: absolute;
+  inset: 0;
+}
+.kite-client .scheduled-dialog {
+  position: relative;
+  inset: auto;
+  translate: none;
+  width: min(100%, 520px);
+  max-width: none;
+  max-height: 100%;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--page-background, var(--background));
+}
+.kite-client .scheduled-dialog > h2 {
+  margin: 0;
+  padding: 16px 56px 14px 18px;
+  font-size: 16px;
+}
+.kite-client .scheduled-history-row + .scheduled-history-row {
+  margin-block-start: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border);
+}
+.kite-client .scheduled-run-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-}
-.kite-client .scheduled-run-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
+  gap: 2px 12px;
+  min-block-size: 28px;
 }
 .kite-client .scheduled-run-times {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 12px;
+  gap: 2px 14px;
+  margin-block-start: 4px;
   color: var(--muted-foreground);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 19px;
+  font-variant-numeric: tabular-nums;
 }
 .kite-client .scheduled-run-times span {
   overflow-wrap: anywhere;
 }
 .kite-client .scheduled-run-reason {
+  margin-block-start: 6px;
   font-size: 12px;
   line-height: 19px;
   color: var(--muted-foreground);
@@ -2703,9 +2831,11 @@ body {
 }
 .kite-client .scheduled-open-run {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
 }
 .kite-client .scheduled-delete-confirm {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2745,43 +2875,42 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 240px;
-  padding: 40px 20px;
-  border: 1px dashed var(--border);
-  border-radius: 16px;
+  gap: 8px;
+  min-height: clamp(224px, 42vh, 336px);
+  padding: 32px 16px;
   text-align: center;
 }
 .kite-client .scheduled-empty-icon {
   display: grid;
-  width: 64px;
-  height: 64px;
-  margin-bottom: 22px;
+  width: 80px;
+  height: 80px;
+  margin-block-end: 8px;
   place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 50%;
   color: var(--muted-foreground);
-  background: var(--card);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 3%);
-  transform: rotate(-6deg);
+  background: var(--control-hover);
 }
 .kite-client .scheduled-empty-icon svg {
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  height: 40px;
 }
 .kite-client .scheduled-empty h2 {
   font-size: 18px;
   line-height: 28px;
   font-weight: var(--font-weight-semibold);
-  letter-spacing: -0.02em;
+}
+.kite-client .scheduled-empty p {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 20px;
 }
 .kite-client .scheduled-filter-empty {
-  min-height: 250px;
-  border-style: solid;
+  min-height: 208px;
+  border-block-start: 1px solid var(--border);
 }
 .kite-client .scheduled-filter-empty > svg {
   width: 24px;
   height: 24px;
-  margin-bottom: 16px;
   color: var(--muted-foreground);
 }
 .kite-client .scheduled-unavailable {
@@ -2791,42 +2920,65 @@ body {
   margin-bottom: 16px;
 }
 .kite-client .scheduled-editor-body {
-  container-type: inline-size;
+  container: scheduled-editor / inline-size;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 .kite-client .scheduled-editor-section {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.kite-client .scheduled-setting-card {
-  min-width: 0;
-  padding-inline: 10px;
-  border: 1px solid var(--input);
-  border-radius: var(--form-control-radius);
-  background: var(--card);
+.kite-client .scheduled-dialog :is(.ui-form-control, button) {
+  border: 0;
 }
-.kite-client .scheduled-editor-section.scheduled-setting-card {
-  gap: 0;
+.kite-client .scheduled-editor .scheduled-field .ui-form-control {
+  border-radius: 12px;
+  background: var(--control-hover);
+}
+.kite-client .scheduled-editor .ui-form-control:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .kite-client .scheduled-setting-row {
   display: flex;
   min-width: 0;
-  min-height: 36px;
+  min-height: 40px;
+  padding-inline: 14px 10px;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  border-radius: 12px;
+  background: var(--control-hover);
 }
-.kite-client .scheduled-setting-row + .scheduled-setting-row {
-  border-top: 1px solid var(--border);
+.kite-client .scheduled-time-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
-.kite-client .scheduled-setting-label {
+.kite-client .scheduled-time-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@container scheduled-editor (min-width: 22rem) {
+  .kite-client .scheduled-time-section {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
+}
+.kite-client :is(.scheduled-field-label, .scheduled-setting-label) {
   flex: none;
   color: var(--foreground);
   font-size: 13px;
   line-height: 20px;
+}
+.kite-client .scheduled-field-label > span {
+  color: var(--destructive);
 }
 .kite-client .scheduled-setting-value {
   display: flex;
@@ -2848,11 +3000,12 @@ body {
 }
 .kite-client .scheduled-editor .scheduled-prompt-input {
   field-sizing: fixed;
-  min-height: 80px;
+  min-height: 96px;
   max-height: 240px;
   resize: vertical;
 }
 .kite-client .scheduled-field-hint {
+  padding-inline: 14px;
   color: var(--muted-foreground);
   font-size: 11px;
   line-height: 18px;
@@ -2860,66 +3013,10 @@ body {
 .kite-client .scheduled-field-hint[role="alert"] {
   color: var(--destructive);
 }
-.kite-client .scheduled-setting-card > .scheduled-field-hint {
-  display: block;
-  padding-bottom: 12px;
-}
-.kite-client .scheduled-advanced-trigger {
-  height: 26px;
-  gap: 6px;
-  margin-bottom: 6px;
-  padding-inline: 4px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--muted-foreground);
-}
-.kite-client .scheduled-advanced-trigger svg {
-  width: 14px;
-  height: 14px;
-  transition: transform 160ms ease;
-}
-.kite-client .scheduled-advanced-trigger[data-state="open"] svg {
-  transform: rotate(180deg);
-}
-.kite-client .scheduled-weekdays {
-  display: flex;
-  justify-content: space-between;
-  gap: 4px;
-  min-width: 0;
-  padding: 2px 0 8px;
-  margin: 0;
-  border: 0;
-}
-.kite-client .scheduled-weekdays label {
-  flex: 1;
-  cursor: pointer;
-}
-.kite-client .scheduled-weekdays span {
-  display: grid;
-  height: 28px;
-  place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.kite-client .scheduled-weekdays input:checked + span {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border-color: var(--primary);
-}
-.kite-client .scheduled-weekdays input:focus-visible + span {
-  outline: 2px solid var(--input);
-  outline-offset: 2px;
-}
-.kite-client .scheduled-weekdays + .scheduled-setting-row {
-  border-top: 1px solid var(--border);
-}
 .kite-client .scheduled-editor-footer .button {
   height: 28px;
 }
-.kite-client
-  .client-content-frame:is([data-scheduled-editor="true"], [data-library-preview="true"]) {
+.kite-client .client-content-frame[data-library-preview="true"] {
   container: details-overlay-frame / inline-size;
 }
 @container details-overlay-frame (max-width: 799px) {
@@ -2942,29 +3039,35 @@ body {
 .kite-client .scheduled-editor input.time-picker-input {
   width: 80px;
   flex: none;
-  text-align: right;
+  background: var(--control-hover);
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
-@container (max-width: 480px) {
-  .kite-client .scheduled-card-header {
+@container scheduled-page (max-width: 480px) {
+  .kite-client .scheduled-search {
+    inline-size: 100%;
+  }
+}
+@container scheduled-page (max-width: 240px) {
+  .kite-client .scheduled-page-header {
     flex-wrap: wrap;
   }
-  .kite-client .scheduled-card-identity {
-    flex: 1 1 150px;
+  .kite-client .scheduled-toolbar [data-slot="tabs-list"] {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    max-inline-size: 100%;
+    height: auto;
   }
-  .kite-client .scheduled-card-tools {
-    margin-left: auto;
+  .kite-client .scheduled-toolbar [data-slot="tabs-trigger"] {
+    gap: 4px;
+    padding-inline: 8px;
   }
-  .kite-client .scheduled-search {
-    flex: 1;
-  }
-  .kite-client .scheduled-toolbar-actions {
-    width: 100%;
+  .kite-client .scheduled-card {
+    padding-inline: 12px;
   }
 }
 @media (max-width: 700px) {
   .kite-client .scheduled-page {
-    width: calc(100% - 32px);
     padding-block: 16px 24px;
   }
   .kite-client .scheduled-page h1 {
@@ -4020,6 +4123,13 @@ body {
   gap: 8px;
   padding: 8px 12px;
   border-top: 1px solid var(--border);
+}
+.kite-client .scheduled-dialog .scheduled-editor-body {
+  padding: 10px 18px 14px;
+}
+.kite-client .scheduled-dialog .scheduled-editor-footer {
+  padding: 12px 18px;
+  border: 0;
 }
 .kite-client .right-sidebar [data-slot="tabs-content"] {
   margin: 0;
@@ -7674,6 +7784,18 @@ body {
 }
 .pill-select-trigger[aria-expanded="true"],
 .kite-client .pill-select-trigger[aria-expanded="true"] {
+  background: var(--control-selected);
+}
+.kite-client .scheduled-setting-value .pill-select-trigger {
+  color: var(--muted-foreground);
+}
+.kite-client .scheduled-time-controls .pill-select-trigger {
+  min-height: 32px;
+  background: var(--control-hover);
+}
+.kite-client
+  .scheduled-time-controls
+  .pill-select-trigger:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) {
   background: var(--control-selected);
 }
 

@@ -42,6 +42,7 @@ export interface ScheduledTasksProps {
   readonly workspaces: readonly WorkspaceSummary[];
   readonly loading?: boolean;
   readonly error?: string;
+  readonly modelError?: string;
   readonly models?: readonly (ModelOption & { readonly id: string })[];
   readonly onCreate?: (draft: ScheduledTaskDraft, creationKey?: string) => ScheduledTaskMutation;
   readonly onUpdate?: (id: string, draft: ScheduledTaskDraft) => ScheduledTaskMutation;
@@ -57,6 +58,7 @@ export function scheduledTaskError(error: unknown) {
     scheduled_run_session_unavailable: '暂时无法打开这次运行的会话，请重试。',
     scheduled_tasks_scope_changed: '连接或配置已变化，请重试保存。',
     scheduled_reasoning_effort_unavailable: '思考程度不可用，请重新选择。',
+    scheduled_models_unavailable: '暂时无法读取模型。恢复后可继续填写。',
     cancel_requested: '已按请求停止。',
     model_failed: '模型回复失败，请查看会话。',
     workspace_untrusted: '项目未授权，请在会话中处理。',

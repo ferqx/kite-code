@@ -1,11 +1,4 @@
-import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { type ReactNode, useId, useRef, useState } from 'react';
-import {
-  AnimatedCollapsibleContent,
-  Collapsible,
-  CollapsibleTrigger,
-} from './components/ui/collapsible';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +9,6 @@ import {
 import { Input } from './components/ui/input';
 import { PillSelectTrigger } from './components/ui/pill-select-trigger';
 import { TimePicker } from './components/ui/time-picker';
-import { useErrorFeedback } from './error-feedback';
 import {
   ModelEffortSelector,
   type ModelEffortSelectorProps,
@@ -33,42 +25,17 @@ import {
 } from './scheduled-task-types';
 import { Button, Textarea } from './ui';
 
-function EditorSection({
-  title,
-  framed = false,
-  children,
-}: {
-  title: string;
-  framed?: boolean;
-  children: ReactNode;
-}) {
+function EditorSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section
-      className={`scheduled-editor-section${framed ? ' scheduled-setting-card' : ''}`}
-      aria-label={title}
-    >
+    <section className="scheduled-editor-section" aria-label={title}>
       {children}
     </section>
   );
 }
-function EditorRow({
-  label,
-  htmlFor,
-  children,
-}: {
-  label: string;
-  htmlFor?: string;
-  children: ReactNode;
-}) {
+function EditorRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="scheduled-setting-row">
-      {htmlFor ? (
-        <label className="scheduled-setting-label" htmlFor={htmlFor}>
-          {label}
-        </label>
-      ) : (
-        <span className="scheduled-setting-label">{label}</span>
-      )}
+      <span className="scheduled-setting-label">{label}</span>
       <div className="scheduled-setting-value">{children}</div>
     </div>
   );
@@ -93,7 +60,7 @@ export function ScheduledTaskEditor({
     formId = useId(),
     nameId = useId(),
     promptId = useId();
-  const daysName = useId(),
+  const scheduleId = useId(),
     timeId = useId();
   const [name, setName] = useState(initial?.name ?? '');
   const [prompt, setPrompt] = useState(initial?.prompt ?? '');
@@ -119,7 +86,6 @@ export function ScheduledTaskEditor({
   const [pending, setPending] = useState(false),
     pendingRef = useRef(false);
   const [error, setError] = useState<string>();
-  const reportError = useErrorFeedback();
   const modelSelection: ModelEffortSelectorProps = {
     model: selectedModel,
     models: props.models ?? [],
@@ -178,9 +144,7 @@ export function ScheduledTaskEditor({
           onClose();
         } catch (failure) {
           if (!form.isConnected) return;
-          const message = scheduledTaskError(failure);
-          if (reportError) reportError(`保存失败：${message}`);
-          else setError(message);
+          setError(scheduledTaskError(failure));
         } finally {
           pendingRef.current = false;
           setPending(false);
@@ -190,14 +154,13 @@ export function ScheduledTaskEditor({
       <div className="scheduled-editor-body right-sidebar-editor-body">
         <EditorSection title="定时任务内容">
           <div className="scheduled-field">
-            <label className="sr-only" htmlFor={nameId}>
-              名称
+            <label className="scheduled-field-label" htmlFor={nameId}>
+              名称 <span aria-hidden="true">*</span>
             </label>
             <Input
               id={nameId}
+              name="name"
               className="h-9"
-              aria-label="名称"
-              placeholder="名称"
               value={name}
               disabled={pending}
               onChange={(event) => setName(event.target.value)}
@@ -205,23 +168,26 @@ export function ScheduledTaskEditor({
             />
           </div>
           <div className="scheduled-field">
-            <label className="sr-only" htmlFor={promptId}>
-              说明
+            <label className="scheduled-field-label" htmlFor={promptId}>
+              任务说明 <span aria-hidden="true">*</span>
             </label>
             <Textarea
               id={promptId}
+              name="prompt"
               className="scheduled-prompt-input"
-              aria-label="定时任务说明"
               value={prompt}
               disabled={pending}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder="说明…"
+              placeholder="填写任务每次运行时要做的事"
               required
             />
           </div>
         </EditorSection>
-        <EditorSection title="执行时间" framed>
-          <EditorRow label="重复">
+        <section className="scheduled-time-section" aria-labelledby={scheduleId}>
+          <h3 className="scheduled-field-label" id={scheduleId}>
+            运行计划
+          </h3>
+          <div className="scheduled-time-controls">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <PillSelectTrigger aria-label="重复频率" disabled={pending}>
@@ -243,27 +209,6 @@ export function ScheduledTaskEditor({
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-          </EditorRow>
-          {frequency === 'weekly' && (
-            <fieldset className="scheduled-weekdays" disabled={pending}>
-              <legend className="sr-only">星期</legend>
-              {[1, 2, 3, 4, 5, 6, 0].map((day) => (
-                <label key={day}>
-                  <input
-                    className="sr-only"
-                    type="radio"
-                    name={daysName}
-                    aria-label={`星期${weekdays[day]}`}
-                    value={day}
-                    checked={weekday === day}
-                    onChange={() => setWeekday(day)}
-                  />
-                  <span>{weekdays[day]}</span>
-                </label>
-              ))}
-            </fieldset>
-          )}
-          <EditorRow label="时间" htmlFor={timeId}>
             <TimePicker
               id={timeId}
               value={time}
@@ -271,48 +216,60 @@ export function ScheduledTaskEditor({
               disabled={pending}
               form={formId}
             />
+            {frequency === 'weekly' && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <PillSelectTrigger
+                    aria-label={`运行星期：星期${weekdays[weekday]}`}
+                    disabled={pending}
+                  >
+                    星期{weekdays[weekday]}
+                  </PillSelectTrigger>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" collisionPadding={16}>
+                  <DropdownMenuRadioGroup
+                    value={String(weekday)}
+                    onValueChange={(value) => setWeekday(Number(value))}
+                  >
+                    {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+                      <DropdownMenuRadioItem key={day} value={String(day)} indicatorPosition="end">
+                        星期{weekdays[day]}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        </section>
+        <EditorSection title="运行设置">
+          <EditorRow label="项目">
+            <ProjectSelector
+              projects={props.workspaces}
+              value={workspaceId}
+              disabled={pending || !props.workspaces.length}
+              onChange={setWorkspaceId}
+            />
+          </EditorRow>
+          {!props.workspaces.some((workspace) => workspace.id === workspaceId) && (
+            <small className="scheduled-field-hint">请选择项目。</small>
+          )}
+          <EditorRow label="模型">
+            <ModelEffortSelector {...modelSelection} mode="model" />
+          </EditorRow>
+          {props.modelError ? (
+            <small className="scheduled-field-hint" role="alert">
+              {scheduledTaskError(props.modelError)}
+            </small>
+          ) : !selectedModel ? (
+            <small className="scheduled-field-hint">
+              {props.models?.length ? '请选择模型。' : '暂无可用模型。'}
+            </small>
+          ) : null}
+          <EditorRow label="思考程度">
+            <ModelEffortSelector {...modelSelection} mode="effort" />
           </EditorRow>
         </EditorSection>
-        <Collapsible className="scheduled-advanced" defaultOpen>
-          <CollapsibleTrigger asChild>
-            <Button className="scheduled-advanced-trigger" variant="ghost">
-              高级
-              <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden="true" />
-            </Button>
-          </CollapsibleTrigger>
-          <AnimatedCollapsibleContent>
-            <EditorSection title="运行设置">
-              <div className="scheduled-setting-card">
-                <EditorRow label="项目">
-                  <ProjectSelector
-                    projects={props.workspaces}
-                    value={workspaceId}
-                    disabled={pending || !props.workspaces.length}
-                    onChange={setWorkspaceId}
-                  />
-                </EditorRow>
-                {!props.workspaces.some((workspace) => workspace.id === workspaceId) && (
-                  <small className="scheduled-field-hint">请选择项目。</small>
-                )}
-              </div>
-              <div className="scheduled-setting-card">
-                <EditorRow label="模型">
-                  <ModelEffortSelector {...modelSelection} mode="model" />
-                </EditorRow>
-                {!selectedModel && (
-                  <small className="scheduled-field-hint">
-                    {props.models?.length ? '请选择模型。' : '暂无可用模型。'}
-                  </small>
-                )}
-              </div>
-              <div className="scheduled-setting-card">
-                <EditorRow label="思考程度">
-                  <ModelEffortSelector {...modelSelection} mode="effort" />
-                </EditorRow>
-              </div>
-            </EditorSection>
-          </AnimatedCollapsibleContent>
-        </Collapsible>
         {!save && (
           <p className="scheduled-unavailable" role="note">
             当前无法保存定时任务。

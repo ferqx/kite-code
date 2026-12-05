@@ -184,6 +184,7 @@ export function useNativeScheduledTasks(options: {
     workspaces,
     models,
     error: [error, modelError].filter(Boolean).join('；'),
+    modelError: modelError || undefined,
     loading,
     tasks: (facts?.tasks ?? []).map((task) => ({
       id: task.id,

@@ -45,12 +45,7 @@ import {
   SessionDockTitle,
 } from './RightSidebar';
 import { ReadingStateCache } from './reading-state';
-import {
-  ScheduledTaskEditor,
-  type ScheduledTaskSummary,
-  ScheduledTasks,
-  type ScheduledTasksProps,
-} from './ScheduledTasks';
+import { ScheduledTasks, type ScheduledTasksProps } from './ScheduledTasks';
 import {
   type SessionBrowserPageProps,
   type SessionBrowserRestorePage,
@@ -466,7 +461,6 @@ function SessionPageContent({
   const [pendingTabsClose, setPendingTabsClose] = useState<{ scope?: string; id: string }>();
   const pendingEmptyBrowser = useRef<{ scope?: string }>(undefined);
   const directDetails = useRef(false);
-  const retainedRightSidebarPanel = useRef<ReactNode>(null);
   const tabsScopeKey = hasTabs ? (props.tabsScopeKey ?? props.readingKey) : undefined;
   const currentTabsScope = useRef(tabsScopeKey);
   currentTabsScope.current = tabsScopeKey;
@@ -513,12 +507,6 @@ function SessionPageContent({
     if (retainTrajectory && !layers.includes('trajectory')) layout['session-dock-trajectory'] = 0;
     return layout;
   }, [dockArrangement, retainTabsPane, retainTrajectory]);
-  const scheduledEditorGeneration = useRef(0);
-  const detailsOpeningWidth = useRef<number | undefined>(undefined);
-  const [scheduledEditor, setScheduledEditor] = useState<{
-    generation: number;
-    task?: ScheduledTaskSummary;
-  }>();
   const [sessionViewElement, setSessionViewElement] = useState<HTMLDivElement | null>(null);
   const environmentInformation = props.outputLibraryPage ? undefined : props.environmentInformation;
   const hasSummary = !!environmentInformation;
@@ -582,10 +570,7 @@ function SessionPageContent({
   const detailClose = useRef(props.detailPanel?.onClose);
   detailClose.current = props.detailPanel?.onClose;
   const workspaceDetails = !!props.workspaceTab || !!props.fileChangesContent;
-  const rightSidebarFormOpen =
-    !!scheduledEditor && !!props.scheduledTasks && !props.pluginsPage && !hostDetailsOpen;
-  const libraryPreviewOpen = !!props.outputLibraryPage && hostDetailsOpen;
-  const canOverlayDetails = rightSidebarFormOpen || libraryPreviewOpen;
+  const canOverlayDetails = !!props.outputLibraryPage && hostDetailsOpen;
   const [detailsOverlay, setDetailsOverlay] = useState(false);
   const tabsToggle = useRef<HTMLButtonElement>(null);
   const changesToggle = useRef<HTMLButtonElement>(null);
@@ -604,8 +589,7 @@ function SessionPageContent({
         !!editor &&
         group.ownerDocument.defaultView?.getComputedStyle(editor).position === 'absolute';
       if (overlay && group.querySelector('#content')?.contains(group.ownerDocument.activeElement)) {
-        const field = editor.querySelector<HTMLElement>('.scheduled-editor input:not(:disabled)');
-        (field ?? editor.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus();
+        editor.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
       }
       setDetailsOverlay(overlay);
       const fits = width >= SESSION_DOCK_MIN_WIDTH;
@@ -651,20 +635,14 @@ function SessionPageContent({
     collapsible: false,
   };
   const detailsSizing = {
-    minSize: !canShowDetails
-      ? '0px'
-      : rightSidebarFormOpen
-        ? '300px'
-        : `${RIGHT_SIDEBAR_MIN_WIDTH}px`,
+    minSize: !canShowDetails ? '0px' : `${RIGHT_SIDEBAR_MIN_WIDTH}px`,
     maxSize: !canShowDetails ? '0px' : workspaceDetails || hasOpenTool ? '85%' : '640px',
-    groupResizeBehavior:
-      hasTabs || props.scheduledTasks
-        ? ('preserve-pixel-size' as const)
-        : ('preserve-relative-size' as const),
+    groupResizeBehavior: hasTabs
+      ? ('preserve-pixel-size' as const)
+      : ('preserve-relative-size' as const),
     collapsible: true,
   };
-  const rightSidebarOpen =
-    canShowDetails && (hostDetailsOpen || !!activeDock || rightSidebarFormOpen);
+  const rightSidebarOpen = canShowDetails && (hostDetailsOpen || !!activeDock);
   const dockOpen = rightSidebarOpen && !!activeDock && !hostDetailsOpen;
   const toolDockVisible =
     dockOpen && hasOpenTool && !props.covered && (!props.loading || props.fileChangesPreview);
@@ -740,7 +718,6 @@ function SessionPageContent({
   useLayoutEffect(() => {
     presentedTabsKey.current = tabsVisible ? tabsScopeKey : undefined;
   }, [tabsVisible, tabsScopeKey]);
-  const scheduledEditorToggle = useRef<HTMLButtonElement | null>(null);
   const focusControlAfterCommit = useCallback((control: { current: HTMLButtonElement | null }) => {
     queueMicrotask(() => control.current?.focus());
   }, []);
@@ -776,29 +753,17 @@ function SessionPageContent({
         if (!group || group.offsetWidth <= 0 || group.getBoundingClientRect().width <= 0) return;
         const target = panel.current;
         if (!target) return;
-        const openingWidth =
-          open && panel === detailsPanel ? detailsOpeningWidth.current : undefined;
-        if (open && panel === detailsPanel && openingWidth === undefined) {
+        if (open && panel === detailsPanel) {
           const { wideTool, activeChanges } = dockLayout.current;
           if (restoreDockWidth() || ((wideTool || activeChanges) && prepareWideDock(true))) return;
         }
-        if (
-          panel !== navigationPanel &&
-          target.isCollapsed() !== open &&
-          openingWidth === undefined
-        )
-          return;
+        if (panel !== navigationPanel && target.isCollapsed() !== open) return;
         // Navigation uses explicit size constraints; only its button changes them.
         if (panel === navigationPanel) {
           setNavigationAnimationTarget(open);
           return;
         }
-        // Keep the form's requested default while it is a narrow overlay, then
-        // acquire the same docked width once the main pane can also fit.
-        if (openingWidth !== undefined && group.getBoundingClientRect().width >= 800) {
-          detailsOpeningWidth.current = undefined;
-          target.resize(`${openingWidth}px`);
-        } else if (open) target.expand();
+        if (open) target.expand();
         else target.collapse();
       });
       frame.current = scheduled;
@@ -860,25 +825,8 @@ function SessionPageContent({
     [schedulePanelChange],
   );
   const collapseDetails = useCallback(() => {
-    detailsOpeningWidth.current = undefined;
     schedulePanelChange(detailsPanelFrame, detailsPanel, false, finishTabsClose);
   }, [schedulePanelChange, finishTabsClose]);
-  useLayoutEffect(() => {
-    if (!scheduledEditor || !props.scheduledTasks) return;
-    const group = contentGroupElement.current;
-    if (!group || typeof ResizeObserver === 'undefined') return;
-    // The narrow scheduled rail overlays the list without remounting its draft.
-    // If it could not acquire a docked allocation, expand when room returns.
-    const observer = new ResizeObserver(() => {
-      if (
-        group.getBoundingClientRect().width >= 800 &&
-        (detailsOpeningWidth.current !== undefined || detailsPanel.current?.isCollapsed())
-      )
-        expandDetails();
-    });
-    observer.observe(group);
-    return () => observer.disconnect();
-  }, [scheduledEditor, props.scheduledTasks, expandDetails]);
   const settleDetails = useCallback(
     (open: boolean) => {
       if (detailsPanelFrame.current !== undefined) cancelAnimationFrame(detailsPanelFrame.current);
@@ -904,7 +852,6 @@ function SessionPageContent({
         presentedTabsKey.current === tabsScopeKey &&
         !props.covered &&
         !hostDetailsOpen &&
-        !scheduledEditor &&
         tabModel.tabs.some((tab) => tab.kind === 'browser' && tab.id === tabModel.active) &&
         detailsPanel.current &&
         !detailsPanel.current.isCollapsed() &&
@@ -942,7 +889,6 @@ function SessionPageContent({
       finishTabsClose,
       props.covered,
       hostDetailsOpen,
-      scheduledEditor,
       tabModel.tabs,
       tabModel.active,
     ],
@@ -1295,19 +1241,8 @@ function SessionPageContent({
     tabModel.restoring,
     tabModel.restoreIssue,
   ]);
-  const closeScheduledEditor = useCallback(
-    (generation: number) => {
-      if (scheduledEditorGeneration.current !== generation) return;
-      scheduledEditorGeneration.current++;
-      collapseDetails();
-      setScheduledEditor(undefined);
-      focusControlAfterCommit(scheduledEditorToggle);
-    },
-    [collapseDetails, focusControlAfterCommit],
-  );
   useEffect(
     () => () => {
-      scheduledEditorGeneration.current++;
       if (navigationPanelFrame.current !== undefined)
         cancelAnimationFrame(navigationPanelFrame.current);
       if (detailsPanelFrame.current !== undefined) cancelAnimationFrame(detailsPanelFrame.current);
@@ -1321,19 +1256,12 @@ function SessionPageContent({
     detailsScope.current = { scope: tabsScopeKey, pending: detailsPending };
     // Apply the new owner's layout before paint, even while its readers are pending.
     if (changedScope) {
-      detailsOpeningWidth.current = undefined;
       settleDetails(rightSidebarOpen);
     } else if (!rightSidebarOpen && !closingTabsVisible && !detailsPanel.current?.isCollapsed()) {
       // The panel can re-register its constraints as the target's content arrives.
       detailsPanel.current?.collapse();
     }
   }, [tabsScopeKey, detailsPending, rightSidebarOpen, closingTabsVisible, settleDetails]);
-  useEffect(() => {
-    if (!props.scheduledTasks) {
-      scheduledEditorGeneration.current++;
-      setScheduledEditor(undefined);
-    }
-  }, [props.scheduledTasks]);
   useEffect(() => {
     const direct = directDetails.current;
     directDetails.current = false;
@@ -1449,11 +1377,10 @@ function SessionPageContent({
       }
       if (rightSidebarOpen || tabsOpen) {
         detailClose.current?.();
-        if (tabsOpen) changeTabsOpen(false);
-        else collapseDetails();
-        scheduledEditorGeneration.current++;
-        setScheduledEditor(undefined);
-        focusControlAfterCommit(tabsOpen ? tabsToggle : scheduledEditorToggle);
+        if (tabsOpen) {
+          changeTabsOpen(false);
+          focusControlAfterCommit(tabsToggle);
+        } else collapseDetails();
         return;
       }
     };
@@ -1557,8 +1484,6 @@ function SessionPageContent({
       closeToolPanel(activeDock);
     } else if (tabsOpen) {
       closeBrowserPanel();
-    } else if (scheduledEditor && props.scheduledTasks) {
-      closeScheduledEditor(scheduledEditor.generation);
     }
   };
   const rightSidebarPanel = props.detailPanel ? (
@@ -1581,25 +1506,7 @@ function SessionPageContent({
     >
       {props.detailPanel.title ? props.detailPanel.content : undefined}
     </RightSidebar>
-  ) : scheduledEditor && props.scheduledTasks ? (
-    <RightSidebar
-      key="scheduled-editor"
-      label={scheduledEditor.task ? '编辑定时任务' : '新建定时任务'}
-      title={scheduledEditor.task ? '编辑定时任务' : '新建定时任务'}
-      onClose={closeRightSidebar}
-    >
-      <ScheduledTaskEditor
-        key={scheduledEditor.generation}
-        task={scheduledEditor.task}
-        props={props.scheduledTasks}
-        onClose={() => closeScheduledEditor(scheduledEditor.generation)}
-      />
-    </RightSidebar>
   ) : null;
-  // Host panels may own active readers: closing must unmount them, not retain hidden I/O.
-  if (rightSidebarPanel && !props.detailPanel && !props.fileChangesContent)
-    retainedRightSidebarPanel.current = rightSidebarPanel;
-  else if (props.detailPanel || props.fileChangesContent) retainedRightSidebarPanel.current = null;
   const historyVisible = conversationPage && !props.diagnosticView;
   const visiblePresentationIdentity = historyVisible
     ? JSON.stringify([props.conversationCache?.scope, props.readingKey])
@@ -1807,9 +1714,7 @@ function SessionPageContent({
             <strong>资料空间</strong>
           ) : props.pluginsPage ? (
             <strong>插件</strong>
-          ) : props.scheduledTasks ? (
-            <strong>定时任务</strong>
-          ) : props.workbench ? (
+          ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
           ) : props.newConversation ? (
             <strong>新对话</strong>
@@ -1984,8 +1889,8 @@ function SessionPageContent({
         >
           <div
             className="client-content-frame"
-            data-scheduled-editor={rightSidebarFormOpen ? 'true' : undefined}
-            data-library-preview={libraryPreviewOpen ? 'true' : undefined}
+            data-scheduled-dialog-host={props.scheduledTasks ? '' : undefined}
+            data-library-preview={canOverlayDetails ? 'true' : undefined}
           >
             <ResizablePanelGroup
               id="content-layout"
@@ -2070,27 +1975,7 @@ function SessionPageContent({
                         {props.beforeConversation}
                         {standalonePage ??
                           (props.scheduledTasks ? (
-                            <ScheduledTasks
-                              {...props.scheduledTasks}
-                              onEditTask={(task, trigger) => {
-                                scheduledEditorToggle.current = trigger;
-                                detailsOpeningWidth.current = RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH;
-                                setScheduledEditor({
-                                  generation: ++scheduledEditorGeneration.current,
-                                  task,
-                                });
-                                expandDetails();
-                              }}
-                              onNewTask={(trigger) => {
-                                if (scheduledEditor && !scheduledEditor.task) return;
-                                scheduledEditorToggle.current = trigger;
-                                detailsOpeningWidth.current = RIGHT_SIDEBAR_FORM_DEFAULT_WIDTH;
-                                setScheduledEditor({
-                                  generation: ++scheduledEditorGeneration.current,
-                                });
-                                expandDetails();
-                              }}
-                            />
+                            <ScheduledTasks {...props.scheduledTasks} />
                           ) : props.workbench ? (
                             <Workbench workspaces={props.workspaces} onOpen={props.onOpen} />
                           ) : (
@@ -2203,31 +2088,21 @@ function SessionPageContent({
                     : environmentInformation}
                 </div>
               </ResizablePanel>
-              {rightSidebarFormOpen ? (
-                <div
-                  id="details-resize"
-                  className="relative collapsible-sidebar-handle"
-                  data-slot="right-sidebar-form-divider"
-                  data-open="true"
-                  aria-hidden="true"
-                />
-              ) : (
-                <ResizableHandle
-                  key={rightSidebarOpen ? 'details-open' : 'details-closed'}
-                  id="details-resize"
-                  aria-label="会话详情栏宽度"
-                  className="collapsible-sidebar-handle"
-                  data-open={rightSidebarOpen ? 'true' : 'false'}
-                  disabled={!rightSidebarOpen}
-                  disableDoubleClick
-                />
-              )}
+              <ResizableHandle
+                key={rightSidebarOpen ? 'details-open' : 'details-closed'}
+                id="details-resize"
+                aria-label="会话详情栏宽度"
+                className="collapsible-sidebar-handle"
+                data-open={rightSidebarOpen ? 'true' : 'false'}
+                disabled={!rightSidebarOpen}
+                disableDoubleClick
+              />
               <ResizablePanel
                 id="details"
                 className="collapsible-sidebar-viewport"
                 style={{ overflow: 'hidden' }}
                 panelRef={detailsPanel}
-                disabled={!rightSidebarOpen || rightSidebarFormOpen}
+                disabled={!rightSidebarOpen}
                 {...detailsSizing}
                 data-native-browser-layout={JSON.stringify(detailsSizing)}
                 collapsedSize="0px"
@@ -2362,8 +2237,7 @@ function SessionPageContent({
                       })}
                     </ResizablePanelGroup>
                   )}
-                  {rightSidebarPanel ??
-                    (!dockOpen && !closingTabsVisible && retainedRightSidebarPanel.current)}
+                  {rightSidebarPanel}
                 </div>
               </ResizablePanel>
             </ResizablePanelGroup>
