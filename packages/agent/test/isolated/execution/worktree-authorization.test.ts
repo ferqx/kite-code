@@ -413,11 +413,11 @@ async function fixture(
       {
         type: 'tool_call',
         id: 'worktree-call',
-        name: options.ordinaryShell ? 'shell_execute' : 'git_worktree',
+        name: options.ordinaryShell ? 'exec_command' : 'git_worktree',
         arguments: JSON.stringify(
           options.ordinaryShell
             ? {
-                command: buildWorkerCommand(config, {
+                cmd: buildWorkerCommand(config, {
                   schemaVersion: 1,
                   configurationId: config.configurationId,
                   operationToken: 'b'.repeat(64),
