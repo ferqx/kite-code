@@ -538,7 +538,7 @@ test('an ordinary first send starts independently of a previously observed workt
     const state = await f.caller.invoke({ method: 'state', generation: 1 });
     expect(
       state && 'conversationWorktrees' in state && state.conversationWorktrees?.[0]?.status,
-    ).toBe('cleaning');
+    ).toBe('cancelled');
     const sent = (await f.caller.invoke(f.request)) as NativeConversationResult;
     expect(sent.phase).toBe('accepted');
     expect(sent.input?.sessionId).toBe(f.request.creation.sessionId);
@@ -546,7 +546,7 @@ test('an ordinary first send starts independently of a previously observed workt
     const after = await f.caller.invoke({ method: 'state', generation: 1 });
     expect(
       after && 'conversationWorktrees' in after && after.conversationWorktrees?.[0]?.status,
-    ).toBe('cleaning');
+    ).toBe('cancelled');
   } finally {
     await f.close();
   }
