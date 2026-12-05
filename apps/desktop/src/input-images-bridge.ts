@@ -21,6 +21,8 @@ export type NativePendingAttachments = {
   kind: 'input.attachments';
   revision: number;
   sourceRevision?: number;
+  movedAttachmentIds?: readonly string[];
+  sourceAttachments?: readonly NativePendingAttachment[];
   attachments: NativePendingAttachment[];
 };
 export type NativeInputImageRequest =
@@ -31,6 +33,7 @@ export type NativeInputImageRequest =
       workspaceId: string;
       revision: number;
       targetRevision: number;
+      worktreeCommandId?: string;
     }
   | {
       method: 'input.attachments.read';

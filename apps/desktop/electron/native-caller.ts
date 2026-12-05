@@ -3058,6 +3058,7 @@ export class NativeCaller {
           request.revision,
           target,
           request.targetRevision,
+          request.worktreeCommandId,
         );
         break;
       }

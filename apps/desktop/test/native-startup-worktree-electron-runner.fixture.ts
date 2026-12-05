@@ -380,6 +380,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const selectedSession = page.locator('.session-row[aria-current="page"]');
     const message = page.locator(`article.message.user[data-message-id="${staged.id}"]`);
     const activity = page.locator('.worktree-preparation');
+    const preparationOptions = page.locator('.new-conversation-context');
     const stop = page
       .locator('.composer-actions')
       .getByRole('button', { name: '停止任务', exact: true });
@@ -388,6 +389,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       await message.getByText(prompt, { exact: true }).waitFor();
       await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
       await stop.waitFor();
+      assert.equal(await preparationOptions.count(), 0);
+      assert.equal(await page.getByText('新对话草稿尚未确认读取。', { exact: false }).count(), 0);
       assert.equal(await page.locator('article.message.user').count(), 1);
       assert.equal(await message.locator('.delivery-status').count(), 0);
       assert.equal(await activity.getByRole('button').count(), 0);
@@ -412,6 +415,22 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       return attempt?.state === 'queued' ? attempt : undefined;
     }, 'the original attempt to be queued while dispatch is held');
     assert.equal((await history.listMessages(original.sessionId))[0]?.id, staged.id);
+    const originalName = await selectedSession.getAttribute('aria-label');
+    assert.ok(originalName);
+    const originalSession = page
+      .locator('.session-row')
+      .and(page.getByRole('button', { name: originalName, exact: true }));
+    await page.locator('.space-row').getByText(projectName, { exact: true }).hover();
+    await page.getByRole('button', { name: `在 ${projectName} 中新建对话`, exact: true }).click();
+    await draft.waitFor();
+    assert.equal(await draft.inputValue(), '');
+    assert.equal(await activity.count(), 0);
+    assert.equal(await message.count(), 0);
+    await settings.waitFor();
+    await draft.fill('Independent new conversation draft');
+    await page.screenshot({ path: join(root, 'independent-draft-during-worktree.png') });
+    await originalSession.click();
+    await verifyPendingHistory();
 
     const sessionDraft = page.getByRole('textbox', { name: '当前会话私有草稿' });
     await page.bringToFront();
@@ -426,6 +445,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const cancelled = page.getByText(cancelledLabel, { exact: true });
     await cancelled.waitFor();
     await message.waitFor({ state: 'detached' });
+    assert.equal(await preparationOptions.count(), 0);
     assert.equal(calls.length, 0);
     assert.deepEqual(worktrees(), [project]);
     assert.deepEqual(
@@ -438,6 +458,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     );
     await page.reload({ waitUntil: 'domcontentloaded' });
     await cancelled.waitFor();
+    assert.equal(await preparationOptions.count(), 0);
     assert.equal(await sessionDraft.inputValue(), prompt);
     await page.screenshot({ path: join(root, 'cancelled-before-retry.png') });
     await page.evaluate(() => {
@@ -462,7 +483,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await send.click();
     await page.getByText(createdLabel, { exact: true }).waitFor();
     await page.getByText(reply, { exact: true }).waitFor();
-    await page.locator('.new-conversation-worktree-summary').waitFor({ state: 'detached' });
+    assert.equal(await preparationOptions.count(), 0);
     const followup = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
     await followup.waitFor();
     await sessionDraft.fill('Ordinary follow-up draft');

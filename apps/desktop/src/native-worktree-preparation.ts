@@ -51,7 +51,15 @@ export function insertWorktreePreparation(
   if (!history.length) return messages;
   const remaining: Message[] = [];
   for (const row of history) {
-    const { branch, commandId, status } = row;
+    const { branch, commandId, reason } = row;
+    // The Store keeps the creation failure code or clears it for a confirmed cancellation.
+    // The original status still governs recovery and when a replacement attempt can start.
+    const status =
+      row.status === 'cleaning'
+        ? reason && reason !== 'conversation_worktree_cancelled'
+          ? 'failed'
+          : 'cancelled'
+        : row.status;
     const activity: Message = {
       id: `worktree-preparation:${commandId}`,
       role: 'tool',
@@ -61,7 +69,7 @@ export function insertWorktreePreparation(
         commandId,
         branch,
         status,
-        ...(status === 'failed' ? { reason: failureReason(row.reason) } : {}),
+        ...(status === 'failed' ? { reason: failureReason(reason) } : {}),
       },
     };
     const inputId = input(commandId);

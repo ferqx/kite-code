@@ -7,7 +7,6 @@ import type { WorktreePreparation } from './types';
 const titles: Record<WorktreePreparation['status'], string> = {
   creating: '正在创建工作树…',
   cancelling: '正在取消创建工作树',
-  cleaning: '正在清理工作树',
   created: '已创建工作树',
   cancelled: '已取消创建工作树',
   failed: '工作树创建失败',
@@ -15,7 +14,7 @@ const titles: Record<WorktreePreparation['status'], string> = {
 
 export function WorktreePreparationActivity({ worktree }: { worktree: WorktreePreparation }) {
   const { branch, reason, status } = worktree;
-  const running = status === 'creating' || status === 'cancelling' || status === 'cleaning';
+  const running = status === 'creating' || status === 'cancelling';
   return (
     <article aria-label="创建工作树" className="tool-activity worktree-preparation">
       <TraceLine

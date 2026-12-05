@@ -213,7 +213,6 @@ function NewConversationSettings({
   branch,
   busy,
   onBranch,
-  sessionBound,
   worktree,
   workspace,
 }: NewConversationProps) {
@@ -242,21 +241,19 @@ function NewConversationSettings({
         sideOffset={6}
         variant="selection"
       >
-        {!sessionBound && (
-          <label className="new-conversation-settings-row" htmlFor={switchId}>
-            <span className="new-conversation-settings-label">
-              <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
-              <span>新建工作树</span>
-            </span>
-            <Switch
-              id={switchId}
-              aria-label="新建工作树"
-              checked={worktree.enabled}
-              disabled={busy || (!worktree.available && !worktree.enabled)}
-              onCheckedChange={worktree.onEnabledChange}
-            />
-          </label>
-        )}
+        <label className="new-conversation-settings-row" htmlFor={switchId}>
+          <span className="new-conversation-settings-label">
+            <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />
+            <span>新建工作树</span>
+          </span>
+          <Switch
+            id={switchId}
+            aria-label="新建工作树"
+            checked={worktree.enabled}
+            disabled={busy || (!worktree.available && !worktree.enabled)}
+            onCheckedChange={worktree.onEnabledChange}
+          />
+        </label>
         {branch?.repository && (
           <div className="new-conversation-settings-row">
             <span className="new-conversation-settings-label">
@@ -286,18 +283,16 @@ export function NewConversationContext(props: NewConversationProps) {
     <Popover>
       <PopoverAnchor asChild>
         <div className="new-conversation-context">
-          {!props.sessionBound && (
-            <ProjectSelector
-              projects={props.projects.map((project) => ({
-                id: project.path,
-                label: project.label,
-              }))}
-              value={props.workspace}
-              disabled={props.busy}
-              onChange={props.onProject}
-              onAddProject={props.onAddProject}
-            />
-          )}
+          <ProjectSelector
+            projects={props.projects.map((project) => ({
+              id: project.path,
+              label: project.label,
+            }))}
+            value={props.workspace}
+            disabled={props.busy}
+            onChange={props.onProject}
+            onAddProject={props.onAddProject}
+          />
           {worktreeLabel ? (
             <span className="new-conversation-worktree-summary" title={worktreeLabel}>
               <HugeiconsIcon icon={GitForkIcon} aria-hidden="true" />

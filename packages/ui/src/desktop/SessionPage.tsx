@@ -510,7 +510,10 @@ function SessionPageContent({
   const [sessionViewElement, setSessionViewElement] = useState<HTMLDivElement | null>(null);
   const environmentInformation = props.outputLibraryPage ? undefined : props.environmentInformation;
   const hasSummary = !!environmentInformation;
-  const preparingConversation = !!props.newConversation && !props.newConversation.sessionBound;
+  const newConversationContext = props.newConversation?.sessionBound
+    ? undefined
+    : props.newConversation;
+  const preparingConversation = !!newConversationContext;
   const welcoming = !!(
     preparingConversation &&
     props.composer &&
@@ -2040,8 +2043,8 @@ function SessionPageContent({
                                   context={
                                     <>
                                       {props.composer.context}
-                                      {props.newConversation && (
-                                        <NewConversationContext {...props.newConversation} />
+                                      {newConversationContext && (
+                                        <NewConversationContext {...newConversationContext} />
                                       )}
                                     </>
                                   }

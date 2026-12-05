@@ -15,6 +15,7 @@ import {
   composeBrowserDraft,
   readBrowserAnnotations,
 } from '../src/browser-annotation-content';
+import type { NativePendingAttachment } from '../src/input-images-bridge';
 import type {
   NativeCallerRecord,
   NativeCreation,
@@ -98,6 +99,9 @@ export type NativeWorktreeStart = {
   settled?: boolean;
   terminal?: 'failed' | 'cancelled';
   fileImportsReleased?: true;
+};
+export type StoredNativeWorktreeStart = NativeWorktreeStart & {
+  frozenAttachmentItems?: readonly NativePendingAttachment[];
 };
 export type PrivateData = NativeScheduledTaskData &
   NativeQueueData &
@@ -954,7 +958,9 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         .prepare('SELECT command_id,state FROM worktree_starts ORDER BY rowid')
         .all()
         .map((row) => {
-          const value: NativeWorktreeStart = JSON.parse(String(row.state));
+          const { frozenAttachmentItems: _items, ...value }: StoredNativeWorktreeStart = JSON.parse(
+            String(row.state),
+          );
           if (
             value?.request?.method !== 'conversation.send' ||
             !value.request.worktree ||
@@ -989,8 +995,9 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         const previous = table
           .prepare('SELECT state FROM worktree_starts WHERE command_id=?')
           .get(commandId);
+        let frozenAttachmentItems: StoredNativeWorktreeStart['frozenAttachmentItems'];
         if (previous) {
-          const original: NativeWorktreeStart = JSON.parse(String(previous.state));
+          const original: StoredNativeWorktreeStart = JSON.parse(String(previous.state));
           if (
             callerCanonical(original.request) !== callerCanonical(value.request) ||
             callerCanonical(original.draft) !== callerCanonical(value.draft) ||
@@ -998,6 +1005,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
               callerCanonical(original.prepared) !== callerCanonical(value.prepared))
           )
             throw Error('caller_intent_conflict');
+          frozenAttachmentItems = original.frozenAttachmentItems;
         } else {
           if (
             Number(table.prepare('SELECT count(*) AS count FROM worktree_starts').get()!.count) >=
@@ -1006,12 +1014,12 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
             throw Error('conversation_submission_pending');
           const { request } = value;
           if (request.attachmentRevision !== undefined) {
-            attachments.freezeWorktree(
+            frozenAttachmentItems = attachments.freezeWorktree(
               commandId,
               {
                 storeId: request.creation.expectedStoreId,
                 workspaceId: request.creation.workspaceId,
-                rootSessionId: 'new-conversation',
+                rootSessionId: request.attachmentSessionId ?? 'new-conversation',
               },
               request.attachmentRevision,
               request.imageIds ?? [],
@@ -1027,7 +1035,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         table
           .prepare(`INSERT INTO worktree_starts VALUES (?,?)
           ON CONFLICT(command_id) DO UPDATE SET state=excluded.state`)
-          .run(commandId, JSON.stringify(value));
+          .run(commandId, JSON.stringify({ ...value, frozenAttachmentItems }));
       });
     },
     officeEditorStorage() {

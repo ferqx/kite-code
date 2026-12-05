@@ -39,6 +39,8 @@ function fixture() {
   const lookedUpFiles: string[] = [];
   const releasedFiles: string[] = [];
   const reservedContents: Array<string | undefined> = [];
+  const drafts = new Map<string, { content: string; revision: number }>();
+  const consumedPreparations: string[] = [];
   let reserves = 0;
   let loseReserveReceipt = false;
   let loseReleaseReceipt = false;
@@ -61,8 +63,22 @@ function fixture() {
     },
   } as unknown as AgentClient;
   const data = {
-    read: (scope) => ({ ...scope, revision: 1, id: 'draft', content: 'draft' }),
-    save: (scope, revision, content) => ({ ...scope, revision, id: 'draft', content }),
+    read: (scope) => ({
+      ...scope,
+      id: 'draft',
+      ...(drafts.get(scope.rootSessionId) ?? { revision: 1, content: 'draft' }),
+    }),
+    save: (scope, revision, content) => {
+      const draft = { revision: revision + 1, content };
+      drafts.set(scope.rootSessionId, draft);
+      return { ...scope, id: 'draft', ...draft };
+    },
+    consumePreparation: (revision, _target, commandId) => {
+      const current = drafts.get('new-conversation') ?? { revision: 1, content: 'draft' };
+      if (current.revision !== revision) return;
+      consumedPreparations.push(commandId);
+      drafts.set('new-conversation', { revision: revision + 1, content: '' });
+    },
     worktreeStarts: () => [...saved.values()],
     saveWorktreeStart: (entry) => {
       const id = entry.request.intent.commandId;
@@ -137,6 +153,8 @@ function fixture() {
     releasedFiles,
     saved,
     stoppedAfterHandoff,
+    drafts,
+    consumedPreparations,
     loseReserve: () => {
       loseReserveReceipt = true;
     },
@@ -197,6 +215,7 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
   try {
     host.send({ ...request(), fileIds: ['draft-file'], attachmentRevision: 1 });
     await started.promise;
+    expect(host.blocksOrdinarySend('another-session')).toBe(true);
     expect(f.reservedContents).toEqual(['draft']);
     expect(publishedSessions).toEqual(['session']);
     expect(f.submitted).toEqual([]);
@@ -212,11 +231,19 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
     expect(f.files.get(firstId)).toBe('released');
     expect(host.state().worktreePreparation?.draft.content).toBe('draft');
 
-    host.send({ ...request('retry-input'), fileIds: ['draft-file'], attachmentRevision: 1 });
+    host.send({
+      ...request('retry-input'),
+      preparationRevision: 2,
+      attachmentSessionId: 'session',
+      fileIds: ['draft-file'],
+      attachmentRevision: 1,
+    });
     await host.refresh();
     expect(f.submitted).toEqual(['retry-input']);
     expect(f.attempts.get('retry-input')?.sessionId).toBe('session');
     expect(f.files.get(retryId)).toBe('prepared');
+    expect(host.blocksOrdinarySend('another-session')).toBe(false);
+    expect(f.consumedPreparations).toEqual(['first-input']);
     expect(f.releasedFiles).toEqual([firstId]);
     expect(host.state().conversationWorktrees?.map((row) => row.status)).toEqual([
       'cancelled',
@@ -224,6 +251,49 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
     ]);
   } finally {
     ready.resolve();
+    await host.close();
+  }
+});
+
+test('bound retry validates the session draft and preserves a newer new-conversation draft', async () => {
+  const f = fixture();
+  const host = f.open();
+  try {
+    host.send(request());
+    await host.refresh();
+    const first = f.attempts.get('first-input')!;
+    expect(host.blocksOrdinarySend('another-session')).toBe(false);
+    f.attempts.set('first-input', { ...first, phase: 'cleaning', revision: '8' });
+    await host.refresh();
+    expect(host.blocksOrdinarySend('another-session')).toBe(false);
+    expect(host.blocksOrdinarySend('session')).toBe(true);
+    expect(host.busy).toBe(true);
+    f.attempts.set('first-input', { ...first, phase: 'failed', revision: '9' });
+    await host.refresh();
+
+    f.drafts.set('session', { revision: 3, content: 'retry text' });
+    f.drafts.set('new-conversation', { revision: 3, content: 'another conversation' });
+    const retry = request('retry-input');
+    retry.intent = { ...retry.intent, content: 'retry text' };
+    const bound = { ...retry, attachmentSessionId: 'session', preparationRevision: 3 };
+    expect(() => host.send({ ...bound, preparationRevision: 2 })).toThrow(
+      'draft_revision_conflict',
+    );
+    expect(() =>
+      host.send({ ...bound, creation: { ...bound.creation, commandId: 'other-creation' } }),
+    ).toThrow('conversation_original_unresolved');
+    host.send(bound);
+    await host.refresh();
+    const submitted = f.attempts.get('retry-input')!;
+    f.attempts.set('retry-input', { ...submitted, phase: 'accepted', revision: '9' });
+    await host.refresh();
+    expect(f.reservedContents).toEqual(['draft', 'retry text']);
+    expect(f.drafts.get('new-conversation')).toEqual({
+      revision: 3,
+      content: 'another conversation',
+    });
+    expect(f.consumedPreparations).toEqual(['first-input']);
+  } finally {
     await host.close();
   }
 });
@@ -287,6 +357,10 @@ test('a cold Main releases the exact prepared import from a previously settled f
     expect(reopened.state().worktreePreparation?.result.worktree?.status).toBe('failed');
     expect(reopened.state().worktreePreparation?.draft.content).toBe('draft');
     expect(f.releasedFiles).toEqual([id]);
+    expect(reopened.state().worktreePreparation?.result.creation).toMatchObject({
+      phase: 'created',
+      input: { sessionId: row.sessionId, firstInputCommandId: row.commandId },
+    });
     expect(f.saved.get('first-input')?.fileImportsReleased).toBe(true);
   } finally {
     await reopened.close();

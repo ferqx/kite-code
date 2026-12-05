@@ -888,8 +888,8 @@ export function useNativeInputImages(
     }
     redraw();
   }
-  function move(from: string, to: string) {
-    const task = moveDraft(from, to);
+  function move(from: string, to: string, worktreeCommandId?: string) {
+    const task = moveDraft(from, to, worktreeCommandId);
     pendingMoves.current.add(task);
     void task.then(
       () => pendingMoves.current.delete(task),
@@ -897,7 +897,7 @@ export function useNativeInputImages(
     );
     return task;
   }
-  async function moveDraft(from: string, to: string) {
+  async function moveDraft(from: string, to: string, worktreeCommandId?: string) {
     if (from === to || !drafts.current.has(from)) return;
     const source = savedScopes.current.get(from);
     let target = savedScopes.current.get(to);
@@ -930,6 +930,7 @@ export function useNativeInputImages(
           workspaceId: source.workspaceId!,
           revision: source.revision,
           targetRevision: target.revision,
+          ...(worktreeCommandId ? { worktreeCommandId } : {}),
         });
         if (
           !active() ||
@@ -946,12 +947,13 @@ export function useNativeInputImages(
         )
           throw Error('attachment_move_unconfirmed');
         source.revision = value.sourceRevision;
-        source.signature = '[]';
-        remember(source, '[]');
+        source.signature = normalized(value.sourceAttachments ?? []);
+        remember(source, source.signature);
+        if (value.movedAttachmentIds) transferredIds = new Set(value.movedAttachmentIds);
         target.revision = value.revision;
         targetSignature = normalized(value.attachments);
         const retained = new Set(value.attachments.map((item) => item.id));
-        moved = moved.filter((item) => retained.has(item.id));
+        moved = moved.filter((item) => transferredIds.has(item.id) && retained.has(item.id));
       } catch {
         if (active()) {
           source.migrationUnknown = moveDispatched;

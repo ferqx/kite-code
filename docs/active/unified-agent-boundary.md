@@ -313,6 +313,8 @@ Native [新对话 Main](../../apps/desktop/electron/conversation.ts)只编排现
 
 Native 首发工作树在 [Main](../../apps/desktop/electron/conversation-worktree.ts)保全明确发送意图，由具备对应私有能力的[配套 Service](../../apps/service/src/desktop-startup-worktree-coordinator.ts)监管 Git 和补偿。Store 在 Git 开始前发表会话目录与已发送的用户消息。移交前的候选根只限本次首发准备，模型上下文等待实际 Run。Store 原子提交当前执行根、准确首条输入受理与尝试所有权移交，提交后由原 Runtime 启动首轮并接管同一消息。取消和冷恢复均核原尝试与主体。普通工具、公开命令和模型协议沿原版本。[Store 执行根与事务](../../packages/agent/src/storage/README.md#当前会话执行根)
 
+首发起始会话确认后，私有草稿归实际 Session。附件移转核准确原工作树命令，只转移仍匹配该次冻结记录的附件。新对话导航独立于旧尝试的回执和资源回收。重发沿原 Store／Workspace／Session 校验上一尝试已结算及当前草稿修订，新命令保有独立身份。详见 [Native owner](../../apps/desktop/README.md#native-新对话准备与首次发送)。
+
 Files 进入私有数据目录中的首发工作树时，沿当前根选择核准确 Store、Workspace、epoch 和物理身份，再核已接纳的原首发记录及来源仓库的双向登记。准入范围限本次已验证的物理检出。私有目录的外部路径及其其他内容沿原保护处理。 [配套 Service](../../apps/service/README.md#会话执行工作树)
 
 Windows x64 首发 worker 由固定守护进程通过 Windows Job 监管。进程启动前固定作业归属，宿主断开后守护进程仍持有原作业并保存停止证据。清理前复核原启动记录、Git 登记与实际目录身份，未登记的空目录也只按原分配身份删除。[配套 Service](../../apps/service/README.md#会话执行工作树)

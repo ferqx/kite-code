@@ -643,7 +643,9 @@ function NativeDesktopContent({
   }>();
   const firstRef = useRef(firstSubmission);
   firstRef.current = firstSubmission;
-  const dismissedWorktreeAttempt = useRef<string | undefined>(undefined);
+  const pageIntent = useRef(0);
+  const firstOpenPage = useRef<number | undefined>(undefined);
+  const reopenWorktree = useRef<string | undefined>(undefined);
   const firstClearedDraft = useRef<{ commandId: string; draft: { content: string } } | undefined>(
     undefined,
   );
@@ -739,9 +741,9 @@ function NativeDesktopContent({
   );
   // Keep a comparison witness, not write authority, when a generation is replaced.
   // The confirmed owner is updated in place by this window's acknowledged saves.
-  const preparationBaseline = useRef<
-    { key: string; owner: { id: string; revision: number; signature?: string } } | undefined
-  >(undefined);
+  const preparationBaselines = useRef(
+    new Map<string, { id: string; revision: number; signature?: string }>(),
+  );
   const noteSaveQueue = useRef(Promise.resolve());
   const latestNoteSaveError = useRef({
     key: '',
@@ -777,18 +779,36 @@ function NativeDesktopContent({
     ) {
       dirtyDrafts.current.clear();
       preparationDrafts.current.clear();
-      preparationBaseline.current = undefined;
+      preparationBaselines.current.clear();
     }
     newDraftOwner.current = undefined;
   }
   noteStateOwner.current = nextNoteOwner;
-  const newImageScope = JSON.stringify([directory?.storeId, 'new-conversation', newWorkspace]);
-  const newTextScope = JSON.stringify([directory?.storeId, 'new-conversation']);
+  const preparationImageScope = JSON.stringify([
+    directory?.storeId,
+    'new-conversation',
+    newWorkspace,
+  ]);
+  const preparationTextScope = JSON.stringify([directory?.storeId, 'new-conversation']);
+  const boundWorktreeDraft =
+    preparing &&
+    firstOpenPage.current === pageIntent.current &&
+    firstSubmission?.worktreeSessionCreated &&
+    firstSubmission.creation.expectedStoreId === directory?.storeId &&
+    firstSubmission.creation.workspaceId === newWorkspace
+      ? firstSubmission.creation
+      : undefined;
+  const newDraftSessionId = boundWorktreeDraft?.sessionId ?? 'new-conversation';
+  const boundDraftScope = boundWorktreeDraft && imageScope(directory?.storeId, newDraftSessionId);
+  const newImageScope = boundDraftScope ?? preparationImageScope;
+  const newTextScope = boundDraftScope ?? preparationTextScope;
+  const preparationDraftStore = boundWorktreeDraft ? draftCache : preparationDrafts;
   const preparationAttachmentReadError = imageDrafts.restoreError(newImageScope);
   const preparationAttachmentsBlocked = imageDrafts.blocked(
     newImageScope,
     !!state?.pendingAttachmentDrafts && !!newWorkspace,
   );
+  const movedWorktreeDrafts = useRef(new Set<string>());
   const [publishedMessages, setMessages] = useState<Message[]>([]);
   // The retained target owns its DOM during handoff. With no selected reader,
   // deriving tools, costs and transcript rows from the departing session is wasted work.
@@ -883,8 +903,6 @@ function NativeDesktopContent({
   const generation = useRef(0),
     historyEpoch = useRef<number | undefined>(undefined),
     viewIntent = useRef(0),
-    pageIntent = useRef(0),
-    firstOpenPage = useRef<number | undefined>(undefined),
     scheduledOpenPage = useRef<{ page: number; nonce: number } | undefined>(undefined),
     draftRevision = useRef(0),
     writing = useRef(false);
@@ -1047,6 +1065,7 @@ function NativeDesktopContent({
   const sendLoading = sending && !firstSendProgress?.created;
   const firstWorktreeOwnsPreparation =
     !!firstSubmission?.worktree &&
+    firstOpenPage.current === pageIntent.current &&
     firstSubmission.creation.expectedStoreId === directory?.storeId &&
     firstSubmission.creation.workspaceId === newWorkspace;
   const firstWorktreeStatus = firstSubmission?.result?.worktree?.status;
@@ -1067,22 +1086,32 @@ function NativeDesktopContent({
   const worktreeBranchUnavailable =
     targetWorktreeBranch !== undefined &&
     !preparationBranch?.branches.includes(targetWorktreeBranch);
-  const worktreeSendBlocked = newWorktree && (!worktreeAvailable || worktreeBranchUnavailable);
+  const worktreeSendBlocked =
+    newWorktree && !boundWorktreeDraft && (!worktreeAvailable || worktreeBranchUnavailable);
   const worktreeHeadLabel = preparationBranch?.current ?? '当前提交';
   useLayoutEffect(() => {
-    if (!preparing || primaryUtility || !firstWorktreeOwnsPreparation || !firstSubmission) return;
+    if (!preparing || primaryUtility || !directory?.storeId) return;
     const remember = () => {
       try {
+        const commandId = firstWorktreeOwnsPreparation ? firstSubmission?.commandId : undefined;
         window.sessionStorage.setItem(
           'kite.visibleWorktreePreparation',
-          JSON.stringify([firstSubmission.creation.expectedStoreId, firstSubmission.commandId]),
+          JSON.stringify([directory.storeId, commandId ?? null, newWorkspace]),
         );
       } catch {}
     };
     window.addEventListener('pagehide', remember);
     return () => window.removeEventListener('pagehide', remember);
-  }, [preparing, primaryUtility, firstWorktreeOwnsPreparation, firstSubmission]);
+  }, [
+    preparing,
+    primaryUtility,
+    firstWorktreeOwnsPreparation,
+    firstSubmission,
+    directory?.storeId,
+    newWorkspace,
+  ]);
   const firstInputAwaitingApplication =
+    firstOpenPage.current === pageIntent.current &&
     firstSubmission?.result?.phase === 'accepted' &&
     !firstConversationPublished(firstSubmission.result);
   const latestInputCommands = useRef(new Map<string, string>());
@@ -1124,6 +1153,12 @@ function NativeDesktopContent({
     directoryObservation?.generation === state.generation &&
     (!state.directory || state.directory.storeId === directory.storeId) &&
     !state.backgroundUnavailable;
+  const preparationDraftReadable =
+    preparationReadsReady &&
+    (!boundWorktreeDraft ||
+      (state?.selection?.session.id === boundWorktreeDraft.sessionId &&
+        state.selection.storeId === boundWorktreeDraft.expectedStoreId &&
+        !state.selection.viewLoading));
   // Restoring a draft is read-only; no restart path invokes submit.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Keys, not changing hook closures, own hydration.
   useEffect(() => {
@@ -1131,7 +1166,11 @@ function NativeDesktopContent({
     if (preparing && directory?.storeId && newWorkspace) {
       // A failed restore stays parked until the user opens this preparation again.
       if (preparationReadsReady && !imageDrafts.restoreError(newImageScope))
-        void imageDrafts.restore(newImageScope, 'new-conversation', newWorkspace);
+        void imageDrafts.restore(
+          newImageScope,
+          newDraftSessionId,
+          boundWorktreeDraft ? undefined : newWorkspace,
+        );
     } else if (state.selection && !state.selection.session.parentSessionId) {
       void imageDrafts.restore(
         imageScope(state.selection.storeId, state.selection.session.id),
@@ -1160,6 +1199,35 @@ function NativeDesktopContent({
     newWorkspace,
     newImageScope,
   ]);
+  // Once the original Session exists, its submitted attachments can leave the shared new draft.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The transfer is keyed by the confirmed original command.
+  useEffect(() => {
+    if (
+      !firstSubmission?.worktreeSessionCreated ||
+      !firstSubmission.imageScope ||
+      !(
+        firstSubmission.hasAttachments ||
+        firstSubmission.imageIds?.length ||
+        firstSubmission.files?.length
+      ) ||
+      state?.selection?.session.id !== firstSubmission.creation.sessionId ||
+      state.selection.storeId !== firstSubmission.creation.expectedStoreId ||
+      movedWorktreeDrafts.current.has(firstSubmission.commandId)
+    )
+      return;
+    const target = imageScope(
+      firstSubmission.creation.expectedStoreId,
+      firstSubmission.creation.sessionId,
+    );
+    if (firstSubmission.imageScope === target) return;
+    const source = firstSubmission.imageScope;
+    const { commandId } = firstSubmission;
+    movedWorktreeDrafts.current.add(commandId);
+    void imageDrafts
+      .restore(source, 'new-conversation', firstSubmission.creation.workspaceId)
+      .then(() => imageDrafts.move(source, target, commandId))
+      .catch(() => {});
+  }, [firstSubmission, state?.selection?.storeId, state?.selection?.session.id]);
   const searchGeneration = state?.generation;
   const searchBridge = window.kiteNativeSessionSearch;
   const sessionSearch = useMemo(
@@ -2017,7 +2085,7 @@ function NativeDesktopContent({
     const sessionId = first.creation.sessionId;
     // Commit edits made during first-send handoff before retiring their
     // preparation copy. Exact object/CAS ownership preserves later edits.
-    if (sourceKey && first.savedPreparationRevision !== undefined) {
+    if (!first.worktree && sourceKey && first.savedPreparationRevision !== undefined) {
       setPreparationHandoff(true);
       try {
         while (isCurrentRead(current, epoch, nonce)) {
@@ -2151,23 +2219,34 @@ function NativeDesktopContent({
       apply(value);
       const previousWorktree = value.worktreePreparation;
       let resumeWorktreePreparation = false;
+      let rememberedNewWorkspace: string | undefined;
       try {
         const key = 'kite.visibleWorktreePreparation';
         const saved = window.sessionStorage.getItem(key);
         window.sessionStorage.removeItem(key);
+        const route: unknown = saved && JSON.parse(saved);
+        if (
+          Array.isArray(route) &&
+          route[0] === (value.directory?.storeId ?? value.selection?.storeId) &&
+          route[1] === null &&
+          typeof route[2] === 'string'
+        )
+          rememberedNewWorkspace = route[2];
         resumeWorktreePreparation =
           !!previousWorktree &&
-          (saved ===
-            JSON.stringify([
-              previousWorktree.creation.expectedStoreId,
-              previousWorktree.result.commandId,
-            ]) ||
-            (value.selection?.storeId === previousWorktree.creation.expectedStoreId &&
+          ((Array.isArray(route) &&
+            route[0] === previousWorktree.creation.expectedStoreId &&
+            route[1] === previousWorktree.result.commandId) ||
+            (rememberedNewWorkspace === undefined &&
+              value.selection?.storeId === previousWorktree.creation.expectedStoreId &&
               value.selection.session.id === previousWorktree.creation.sessionId));
       } catch {}
+      if (resumeWorktreePreparation && previousWorktree)
+        reopenWorktree.current = previousWorktree.result.commandId;
       let restoredSelection =
         !keepPreparation &&
         !resumeWorktreePreparation &&
+        rememberedNewWorkspace === undefined &&
         !!value.selection &&
         !value.selection.session.deletedAt;
       if (restoredSelection && value.selection) {
@@ -2186,6 +2265,7 @@ function NativeDesktopContent({
         pageIntent.current === page &&
         !keepPreparation &&
         !resumeWorktreePreparation &&
+        rememberedNewWorkspace === undefined &&
         !value.selection &&
         previousSelection &&
         initialDirectory?.storeId === previousSelection.storeId &&
@@ -2214,8 +2294,10 @@ function NativeDesktopContent({
             : (
                 initialDirectory.workspaces.find(
                   ({ id }) =>
-                    initialDirectory.storeId === previousWorktree?.creation.expectedStoreId &&
-                    id === previousWorktree.workspaceId,
+                    id === rememberedNewWorkspace ||
+                    (resumeWorktreePreparation &&
+                      initialDirectory.storeId === previousWorktree?.creation.expectedStoreId &&
+                      id === previousWorktree.workspaceId),
                 ) ?? initialDirectory.workspaces[0]
               ).id,
           initialDirectory,
@@ -3369,6 +3451,7 @@ function NativeDesktopContent({
       draft: savedDraft,
       worktree,
       attachmentRevision,
+      attachmentSessionId,
       hasAttachments,
     } = preparation;
     if (creation.expectedStoreId !== directory?.storeId) return;
@@ -3378,12 +3461,11 @@ function NativeDesktopContent({
       return;
     }
     if (
-      current ||
       !preparing ||
       !newWorkspace ||
       creation.workspaceId !== newWorkspace ||
       primaryUtility ||
-      dismissedWorktreeAttempt.current === result.commandId
+      reopenWorktree.current !== result.commandId
     )
       return;
     const handoffPage = pageIntent.current;
@@ -3398,7 +3480,9 @@ function NativeDesktopContent({
       choice: {},
       plan: false,
       permissionMode: 'accept_edits' as const,
-      imageScope: newImageScope,
+      imageScope: attachmentSessionId
+        ? imageScope(creation.expectedStoreId, attachmentSessionId)
+        : JSON.stringify([creation.expectedStoreId, 'new-conversation', creation.workspaceId]),
       attachmentRevision,
       hasAttachments,
       worktree,
@@ -3770,6 +3854,7 @@ function NativeDesktopContent({
       } else {
         draftCache.current.delete(key);
         noteDraftStates.current.delete(key);
+        preparationBaselines.current.delete(key);
         composerSnapshots.current.delete(key);
       }
     }
@@ -4051,7 +4136,7 @@ function NativeDesktopContent({
       newDraftReady !== newTextScope
     )
       return;
-    preparationDrafts.current.set(newTextScope, { content });
+    preparationDraftStore.current.set(newTextScope, { content });
     dirtyDrafts.current.add(newTextScope);
     newDraftRevision.current++;
     setNewDraft(content);
@@ -4106,7 +4191,7 @@ function NativeDesktopContent({
         )
           setTargetWorktreeBranch(undefined);
       }
-      if (!value.repository) {
+      if (!value.repository && !boundWorktreeDraft) {
         setNewWorktree(false);
         setTargetWorktreeBranch(undefined);
       }
@@ -4141,7 +4226,7 @@ function NativeDesktopContent({
     });
   }
   function beginConversation(workspaceId?: string) {
-    if (utilityView && preparing && workspaceId === undefined) {
+    if (utilityView && preparing && workspaceId === undefined && !firstRef.current?.worktree) {
       pageIntent.current++;
       if (firstRef.current) {
         firstOpenPage.current = pageIntent.current;
@@ -4178,36 +4263,19 @@ function NativeDesktopContent({
     if (newPermission === undefined && selection?.permissions)
       setNewPermission(selection.permissions.mode.mode);
     const previousWorktree = firstRef.current?.worktree && firstRef.current;
-    const returningToWorktree =
-      previousWorktree &&
-      (firstWorktreePending || !preparing) &&
-      previousWorktree.creation.expectedStoreId === directory?.storeId &&
-      previousWorktree.result?.worktree?.status !== 'created' &&
-      (!workspaceId || previousWorktree.creation.workspaceId === workspaceId);
-    const target =
-      workspaceId ??
-      (returningToWorktree ? previousWorktree.creation.workspaceId : undefined) ??
-      directory?.workspaces[0]?.id;
+    reopenWorktree.current = undefined;
+    const target = workspaceId ?? directory?.workspaces[0]?.id;
     if (
       firstRef.current?.result?.phase !== 'unknown' &&
       !pending &&
       !firstInputAwaitingApplication &&
-      !firstWorktreePending &&
-      !returningToWorktree
+      !previousWorktree
     ) {
-      if (preparing && previousWorktree?.result?.phase === 'failed')
-        dismissedWorktreeAttempt.current = previousWorktree.commandId;
       firstRef.current = undefined;
       setFirstSubmission(undefined);
     }
-    if (returningToWorktree) {
-      firstOpenPage.current = pageIntent.current;
-      setNewWorktree(true);
-      setTargetWorktreeBranch(previousWorktree.worktree?.branch);
-    } else {
-      setNewWorktree(false);
-      setTargetWorktreeBranch(undefined);
-    }
+    setNewWorktree(false);
+    setTargetWorktreeBranch(undefined);
     if (target && preparationReadsReady && state?.pendingAttachmentDrafts) {
       const targetScope = JSON.stringify([directory?.storeId, 'new-conversation', target]);
       if (imageDrafts.restoreError(targetScope))
@@ -4322,9 +4390,11 @@ function NativeDesktopContent({
       (!!selectionRead.current ||
         (selection?.storeId === directory?.storeId && selection?.session.id === sessionId));
     if (sameTarget && readingParent && !utilityView) return;
-    const pendingWorktree = firstRef.current?.worktree
-      ? firstRef.current
-      : state?.worktreePreparation;
+    const currentWorktree =
+      firstRef.current?.worktree &&
+      firstRef.current.creation.sessionId === sessionId &&
+      firstRef.current;
+    const pendingWorktree = currentWorktree || state?.worktreePreparation;
     if (
       pendingWorktree?.worktree &&
       pendingWorktree.result &&
@@ -4334,8 +4404,10 @@ function NativeDesktopContent({
     ) {
       // The session can be read while the original worktree attempt still owns
       // cancellation and the draft used for a retry.
+      void persistPreparationDraft.current().catch(() => {});
       pageIntent.current++;
       firstOpenPage.current = pageIntent.current;
+      reopenWorktree.current = pendingWorktree.result.commandId;
       setPrimaryUtility(undefined);
       setPreparing(true);
       setNewWorktree(true);
@@ -4726,6 +4798,14 @@ function NativeDesktopContent({
     }
     const worktreeCreation =
       !!original.worktree && worktreeConversationCreated(value, original.creation);
+    if (
+      worktreeCreation &&
+      original.preparationScope === preparationTextScope &&
+      preparationDrafts.current.get(preparationTextScope) === original.draft
+    ) {
+      preparationDrafts.current.delete(preparationTextScope);
+      dirtyDrafts.current.delete(preparationTextScope);
+    }
     const nextSubmission = {
       ...previous,
       result: value,
@@ -4761,10 +4841,13 @@ function NativeDesktopContent({
       if (value.phase === 'accepted') setNewPlanMode(false);
       const sessionId = value.creation.input.sessionId;
       if (value.phase === 'accepted')
-        imageDrafts.accepted(original.imageScope ?? '', original.attachmentRevision, [
-          ...(original.imageIds ?? []),
-          ...(original.files?.map((file) => file.id) ?? []),
-        ]);
+        imageDrafts.accepted(
+          original.worktree
+            ? imageScope(original.creation.expectedStoreId, sessionId)
+            : (original.imageScope ?? ''),
+          original.attachmentRevision,
+          [...(original.imageIds ?? []), ...(original.files?.map((file) => file.id) ?? [])],
+        );
       else if (original.imageScope && value.phase === 'failed')
         await imageDrafts.move(
           original.imageScope,
@@ -4841,7 +4924,8 @@ function NativeDesktopContent({
         (provisional ? restorePreparation : value.phase !== 'accepted') &&
         newDraftRevision.current === original.preparationRevision &&
         (!original.worktree ||
-          (original.preparationScope === newDraftOwner.current &&
+          (firstOpenPage.current === pageIntent.current &&
+            original.preparationScope === newDraftOwner.current &&
             original.creation.workspaceId === newWorkspace))
       )
         setNewDraft((draft) => draft || original.draft.content);
@@ -4910,6 +4994,7 @@ function NativeDesktopContent({
     );
   }
   function sendFirst() {
+    const { images, files } = visibleComposerAttachments(newImageScope);
     if (
       writing.current ||
       contextBusy ||
@@ -4922,11 +5007,9 @@ function NativeDesktopContent({
       newDraftReady !== newTextScope ||
       !newModelReady.ready ||
       !newModelReady.choice?.modelId ||
-      (!newDraft.trim() &&
-        !imageDrafts.get(newImageScope).length &&
-        !imageDrafts.files(newImageScope).length) ||
-      imageDrafts.get(newImageScope).some((image) => image.loading || image.error) ||
-      imageDrafts.files(newImageScope).some((file) => file.error) ||
+      (!newDraft.trim() && !images.length && !files.length) ||
+      images.some((image) => image.loading || image.error) ||
+      files.some((file) => file.error) ||
       preparationAttachmentsBlocked ||
       worktreeSendBlocked ||
       firstWorktreePending ||
@@ -4959,14 +5042,14 @@ function NativeDesktopContent({
           },
       commandId: crypto.randomUUID(),
       text: promptTextForSend(newDraft),
-      draft: preparationDrafts.current.get(newTextScope) ?? { content: newDraft },
+      draft: preparationDraftStore.current.get(newTextScope) ?? { content: newDraft },
       preparationRevision: newDraftRevision.current,
       imageScope: newImageScope,
       preparationScope: newTextScope,
       attachmentRevision: undefined as number | undefined,
-      imageIds: imageDrafts.get(newImageScope).map((image) => image.id),
-      images: imageDrafts.get(newImageScope).map(({ name }) => ({ name })),
-      files: imageDrafts.files(newImageScope),
+      imageIds: images.map((image) => image.id),
+      images: images.map(({ name }) => ({ name })),
+      files,
       choice: newModelReady.choice ?? newChoice,
       plan: newPlanMode,
       permissionMode: preparedPermission,
@@ -4995,7 +5078,7 @@ function NativeDesktopContent({
             contextIntent.current !== preparationContext
           )
             throw Error('native_selection_changed');
-          if (preparationDrafts.current.get(original.preparationScope) !== original.draft)
+          if (preparationDraftStore.current.get(original.preparationScope) !== original.draft)
             throw Error('draft_changed_before_send');
           if (normalized !== original.draft.content) {
             changeNewDraft(normalized);
@@ -5007,7 +5090,7 @@ function NativeDesktopContent({
         }
         await saveBrowserDraft(
           original.preparationScope,
-          'new-conversation',
+          newDraftSessionId,
           {
             content: original.draft.content,
             browserAnnotations: [],
@@ -5022,7 +5105,7 @@ function NativeDesktopContent({
         original.attachmentRevision = await imageDrafts.flush(original.imageScope);
         if (generation.current !== current || pageIntent.current !== page)
           throw Error('native_selection_changed');
-        if (preparationDrafts.current.get(original.preparationScope) !== original.draft)
+        if (preparationDraftStore.current.get(original.preparationScope) !== original.draft)
           throw Error('draft_changed_before_send');
         // Publish the delivery and clear the composer only at the actual dispatch
         // boundary. Later edits now belong to the first Session, as before.
@@ -5056,7 +5139,14 @@ function NativeDesktopContent({
           imageIds: original.imageIds,
           fileIds: original.files?.filter((file) => file.prepared).map((file) => file.id),
           permissionMode: original.permissionMode,
-          ...(original.worktree ? { worktree: original.worktree } : { targetBranch }),
+          ...(original.worktree
+            ? {
+                worktree: original.worktree,
+                ...(boundWorktreeDraft
+                  ? { attachmentSessionId: boundWorktreeDraft.sessionId }
+                  : {}),
+              }
+            : { targetBranch }),
         });
         if (!value || !('kind' in value) || value.kind !== 'conversation' || !('stage' in value))
           throw Error('conversation_response_unknown');
@@ -5360,7 +5450,7 @@ function NativeDesktopContent({
   );
   persistPreparationDraft.current = (notify = true) => {
     const feedbackEpoch = quitFeedback.current.epoch;
-    const content = preparationDrafts.current.get(newTextScope)?.content;
+    const content = preparationDraftStore.current.get(newTextScope)?.content;
     if (!preparing || !bridge || newDraftOwner.current !== newTextScope || content === undefined)
       return noteSaveQueue.current;
     const saved = noteDraftStates.current.get(newTextScope);
@@ -5369,7 +5459,7 @@ function NativeDesktopContent({
       return Promise.reject(Error('draft_not_loaded'));
     return saveBrowserDraft(
       newTextScope,
-      'new-conversation',
+      newDraftSessionId,
       {
         content,
         browserAnnotations: [],
@@ -5390,11 +5480,11 @@ function NativeDesktopContent({
       },
     );
   };
-  // The single preparation text is private Store data, independent of the chosen workspace.
+  // A fresh preparation has a Store-private draft. A confirmed worktree Session owns its draft.
   // biome-ignore lint/correctness/useExhaustiveDependencies: The explicit same-page retry starts a new read even when the owner is unchanged.
   useEffect(() => {
     if (!preparing || !bridge || !directory?.storeId || !state?.generation) return;
-    if (!preparationReadsReady) {
+    if (!preparationDraftReadable) {
       setNewDraftReady('');
       return;
     }
@@ -5406,7 +5496,7 @@ function NativeDesktopContent({
       current = state.generation,
       feedbackEpoch = quitFeedback.current.epoch;
     newDraftOwner.current = key;
-    setNewDraft(preparationDrafts.current.get(key)?.content ?? '');
+    setNewDraft(preparationDraftStore.current.get(key)?.content ?? '');
     setNewDraftReady('');
     const ownsRead = () =>
       active && generation.current === current && newDraftOwner.current === key;
@@ -5420,7 +5510,7 @@ function NativeDesktopContent({
             bridge.request({
               method: 'draft.read',
               generation: current,
-              sessionId: 'new-conversation',
+              sessionId: newDraftSessionId,
             }),
           );
           break;
@@ -5461,8 +5551,8 @@ function NativeDesktopContent({
         !('content' in saved) ||
         !('revision' in saved) ||
         saved.storeId !== storeId ||
-        saved.rootSessionId !== 'new-conversation' ||
-        saved.workspaceId !== 'new-conversation' ||
+        saved.rootSessionId !== newDraftSessionId ||
+        saved.workspaceId !== (boundWorktreeDraft?.workspaceId ?? 'new-conversation') ||
         typeof saved.id !== 'string' ||
         !saved.id ||
         typeof saved.content !== 'string' ||
@@ -5485,14 +5575,13 @@ function NativeDesktopContent({
           outputFiles: [],
         }),
       };
-      const local = preparationDrafts.current.get(key);
+      const local = preparationDraftStore.current.get(key);
       if (local && dirtyDrafts.current.has(key)) {
-        const prior = preparationBaseline.current;
+        const prior = preparationBaselines.current.get(key);
         if (
-          prior?.key !== key ||
-          prior.owner.id !== owner.id ||
+          prior?.id !== owner.id ||
           (local.content !== saved.content &&
-            (prior.owner.revision !== owner.revision || prior.owner.signature !== owner.signature))
+            (prior.revision !== owner.revision || prior.signature !== owner.signature))
         ) {
           // Never silently rebase an unsaved edit over a different durable revision.
           // Revoke direct save/first-send paths too; keep both copies intact.
@@ -5505,10 +5594,10 @@ function NativeDesktopContent({
           return;
         }
         if (local.content === saved.content) dirtyDrafts.current.delete(key);
-      } else preparationDrafts.current.set(key, { content: saved.content });
-      preparationBaseline.current = { key, owner };
+      } else preparationDraftStore.current.set(key, { content: saved.content });
+      preparationBaselines.current.set(key, owner);
       noteDraftStates.current.set(key, owner);
-      setNewDraft(preparationDrafts.current.get(key)!.content);
+      setNewDraft(preparationDraftStore.current.get(key)!.content);
       setNewDraftReady(key);
       clearDraftPersistenceError(key);
     })().catch(() => {
@@ -5527,7 +5616,7 @@ function NativeDesktopContent({
   }, [
     bridge,
     preparing,
-    preparationReadsReady,
+    preparationDraftReadable,
     newDraftReadAttempt,
     directory?.storeId,
     state?.generation,
@@ -6137,11 +6226,13 @@ function NativeDesktopContent({
   const firstVisible =
     firstSubmission &&
     directory?.storeId === firstSubmission.creation.expectedStoreId &&
-    ((preparing && (!firstSubmission.worktree || firstWorktreeOwnsPreparation)) ||
-      ((selected.current === undefined ||
-        selected.current === firstSubmission.creation.sessionId) &&
+    (preparing
+      ? firstOpenPage.current === pageIntent.current &&
+        (!firstSubmission.worktree || firstWorktreeOwnsPreparation)
+      : (selected.current === undefined ||
+          selected.current === firstSubmission.creation.sessionId) &&
         selection?.storeId === firstSubmission.creation.expectedStoreId &&
-        selection.session.id === firstSubmission.creation.sessionId));
+        selection.session.id === firstSubmission.creation.sessionId);
   const confirmedFirstCreation =
     firstSubmission &&
     !firstSubmission.worktree &&
@@ -6768,6 +6859,7 @@ function NativeDesktopContent({
     preparing &&
     firstVisible &&
     firstWorktreePending &&
+    displayedFirstWorktreeStatus !== 'cleaning' &&
     displayedFirstWorktreeStatus !== 'cancelled' &&
     displayedFirstWorktreeStatus !== 'failed'
       ? firstSubmission.commandId
@@ -8889,16 +8981,20 @@ function NativeDesktopContent({
   function visibleComposerAttachments(key: string) {
     const files = imageDrafts.files(key);
     const images = imageDrafts.get(key);
+    const originalWorktreeDraft =
+      firstSubmission?.worktree && (firstSubmission.imageScope === key || boundDraftScope === key);
     const hidden =
       dispatchingInputDraft?.key === key && !rejectedInputs.has(dispatchingInputDraft.commandId)
         ? dispatchingInputDraft.attachmentIds
-        : firstVisible &&
-            firstSubmission.imageScope === key &&
-            !rejectedInputs.has(firstSubmission.commandId) &&
-            !worktreeWithdrawsInput(displayedFirstWorktreeStatus) &&
-            (!firstSubmission.result ||
-              firstSubmission.result.phase === 'sending' ||
-              firstInputAwaitingApplication)
+        : firstSubmission &&
+            ((originalWorktreeDraft && !firstWorktreeOwnsPreparation) ||
+              (firstVisible &&
+                (firstSubmission.imageScope === key || originalWorktreeDraft) &&
+                !rejectedInputs.has(firstSubmission.commandId) &&
+                !worktreeWithdrawsInput(displayedFirstWorktreeStatus) &&
+                (!firstSubmission.result ||
+                  firstSubmission.result.phase === 'sending' ||
+                  firstInputAwaitingApplication)))
           ? [
               ...(firstSubmission.imageIds ?? []),
               ...(firstSubmission.files?.map((file) => file.id) ?? []),
@@ -9607,7 +9703,7 @@ function NativeDesktopContent({
                   label: workspace.name,
                 })) ?? [],
               workspace: newWorkspace,
-              sessionBound: !!worktreeInSession,
+              sessionBound: !!boundWorktreeDraft,
               branch: preparationBranch
                 ? {
                     ...preparationBranch,
@@ -9968,8 +10064,7 @@ function NativeDesktopContent({
                 stopping:
                   !!worktreeStopCommand &&
                   (worktreeCancelCommand === worktreeStopCommand ||
-                    displayedFirstWorktreeStatus === 'cancelling' ||
-                    displayedFirstWorktreeStatus === 'cleaning'),
+                    displayedFirstWorktreeStatus === 'cancelling'),
                 disabled: pending,
                 readOnly:
                   !preparing ||

@@ -16,6 +16,7 @@ import {
 import { callerTextDigest, NativeCallerJournal } from '../electron/caller-journal';
 import { NativeCaller } from '../electron/native-caller';
 import { decodeNativeRequest } from '../electron/native-ipc';
+import type { NativeWorktreeStart } from '../electron/private-data';
 import type { NativeConversationResult, NativeDraft, NativeRequest } from '../src/native-bridge';
 import {
   desktopTranscript,
@@ -217,7 +218,7 @@ test('Native reuses historical transcript rows only for text changes to the same
   const complete = project([revised, { ...appended, status: 'complete' }], 'reconnected', 1);
   expect(complete.messages[1]?.settled).toBe(true);
 });
-function fixture(protectMissingUserDirectory = false, savedText = text) {
+function fixture(protectMissingUserDirectory = false, savedText = text, cleaningWorktree = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'native-conversation-')));
   const data = memoryPrivateData(),
     drafts = new Map<string, NativeDraft>();
@@ -410,12 +411,6 @@ function fixture(protectMissingUserDirectory = false, savedText = text) {
       return command;
     },
   } as unknown as AgentClient;
-  const caller = new NativeCaller(
-    port,
-    () => {},
-    data,
-    protectMissingUserDirectory ? [join(root, '.kite-code')] : [],
-  );
   const request: Extract<NativeRequest, { method: 'conversation.send' }> = {
     method: 'conversation.send',
     generation: 1,
@@ -436,6 +431,62 @@ function fixture(protectMissingUserDirectory = false, savedText = text) {
     },
     permissionMode: 'accept_edits',
   };
+  const oldCreation = { ...request.creation, commandId: 'old-creation', sessionId: 'old-session' };
+  const oldCommandId = 'old-input';
+  if (cleaningWorktree) {
+    let original: NativeWorktreeStart = {
+      request: {
+        ...request,
+        creation: oldCreation,
+        intent: { ...request.intent, commandId: oldCommandId },
+        worktree: {},
+      },
+      draft: data.save(
+        { storeId: 'store', workspaceId: 'w', rootSessionId: oldCreation.sessionId },
+        0,
+        savedText,
+      ),
+    };
+    data.worktreeStarts = () => [original];
+    data.saveWorktreeStart = (value) => {
+      original = value;
+    };
+  }
+  const caller = new NativeCaller(
+    port,
+    () => {},
+    data,
+    protectMissingUserDirectory ? [join(root, '.kite-code')] : [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    cleaningWorktree
+      ? async (input) => {
+          expect(input.operation).toBe('lookup');
+          return {
+            attempts: [
+              {
+                storeId: 'store',
+                workspaceId: 'w',
+                sessionId: oldCreation.sessionId,
+                creationCommandId: oldCreation.commandId,
+                commandId: oldCommandId,
+                phase: 'cleaning',
+                revision: '2',
+              },
+            ],
+          };
+        }
+      : undefined,
+  );
   return {
     caller,
     root,
@@ -479,6 +530,27 @@ function fixture(protectMissingUserDirectory = false, savedText = text) {
     },
   };
 }
+
+test('an ordinary first send starts independently of a previously observed worktree cleanup', async () => {
+  const f = fixture(false, text, true);
+  try {
+    await f.ready();
+    const state = await f.caller.invoke({ method: 'state', generation: 1 });
+    expect(
+      state && 'conversationWorktrees' in state && state.conversationWorktrees?.[0]?.status,
+    ).toBe('cleaning');
+    const sent = (await f.caller.invoke(f.request)) as NativeConversationResult;
+    expect(sent.phase).toBe('accepted');
+    expect(sent.input?.sessionId).toBe(f.request.creation.sessionId);
+    expect(f.counts()).toMatchObject({ creates: 1, starts: 1 });
+    const after = await f.caller.invoke({ method: 'state', generation: 1 });
+    expect(
+      after && 'conversationWorktrees' in after && after.conversationWorktrees?.[0]?.status,
+    ).toBe('cleaning');
+  } finally {
+    await f.close();
+  }
+});
 
 test('fresh Full conversation applies its exact mode before the first Run and never relies on the default display', async () => {
   const f = fixture();

@@ -6729,6 +6729,8 @@ for (const outcome of ['cancelled', 'failed'] as const)
     let retry: Send | undefined;
     let receipt: NativeConversationResult | undefined;
     let previous: NonNullable<NativeState['conversationWorktrees']>[number] | undefined;
+    const preparationOptions = () => f.host.querySelector('.new-conversation-context');
+    const outcomeLabel = outcome === 'cancelled' ? '已取消创建工作树' : '工作树创建失败';
     const staged = (send: Send): Message => ({
       id: `message-${send.intent.commandId}`,
       sessionId: send.creation.sessionId,
@@ -6751,7 +6753,10 @@ for (const outcome of ['cancelled', 'failed'] as const)
         phase: status === 'cancelled' || status === 'failed' ? 'failed' : 'sending',
         worktree: { branch: 'dev', status },
         creation: { phase: 'created', input: send.creation },
-        code: status === 'failed' ? 'invalid_base_ref' : undefined,
+        code:
+          status === 'failed' || (status === 'cleaning' && outcome === 'failed')
+            ? 'invalid_base_ref'
+            : undefined,
       };
       await f.refreshFacts();
     };
@@ -6804,10 +6809,10 @@ for (const outcome of ['cancelled', 'failed'] as const)
                   workspaceId: first.creation.workspaceId,
                   draft: {
                     storeId: first.creation.expectedStoreId,
-                    workspaceId: 'new-conversation',
-                    rootSessionId: 'new-conversation',
-                    revision: first.preparationRevision!,
-                    id: 'new-conversation',
+                    workspaceId: first.creation.workspaceId,
+                    rootSessionId: first.creation.sessionId,
+                    revision: first.attachmentSessionId ? first.preparationRevision! : 1,
+                    id: first.creation.sessionId,
                     content: first.intent.content,
                   },
                 },
@@ -6835,6 +6840,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       await act(async () => f.root.render(<NativeDesktop />));
       await f.chooseModel();
       await f.edit('Original worktree input');
+      expect(preparationOptions()).not.toBeNull();
       await f.click('更多设置');
       const toggle = f.host.querySelector<HTMLButtonElement>(
         '[role="switch"][aria-label="新建工作树"]',
@@ -6876,7 +6882,9 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(f.host.querySelector('.message.user')?.textContent).toContain(
         'Original worktree input',
       );
+      // Confirmed reservation transfers the exact first draft to its session.
       f.setDraftFacts(attempt!.creation.sessionId, attempt!.intent.content, 1);
+      f.setDraftFacts('new-conversation', '', attempt!.preparationRevision! + 1);
       await publish('creating');
       await f.publishFirstCreation(false, true);
       const stagedFirst = staged(attempt!);
@@ -6891,6 +6899,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       )!;
       expect(f.selected()).toBe(attempt!.creation.sessionId);
       expect(f.host.querySelector('.new-conversation-page')).toBeNull();
+      expect(preparationOptions()).toBeNull();
       const composerInput = () => f.input('当前会话私有草稿')!;
       let row = f.host.querySelector('.worktree-preparation')!;
       const bubble = f.host.querySelector('.message.user')!;
@@ -6924,6 +6933,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
         );
         selectedRow = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
         row = f.host.querySelector('.worktree-preparation')!;
+        expect(preparationOptions()).toBeNull();
         const stop = stopButton()!;
         await act(async () => {
           stop.focus();
@@ -6941,7 +6951,9 @@ for (const outcome of ['cancelled', 'failed'] as const)
       }
       await publish('cleaning');
       expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
-      expect(row.textContent).toContain('正在清理工作树');
+      expect(row.textContent).toContain(outcomeLabel);
+      if (outcome === 'failed') expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+      expect(row.textContent).not.toContain('正在清理工作树');
       expect(row.querySelector('button')).toBeNull();
       expect(f.host.querySelector('.message.user')).toBeNull();
       expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(selectedRow);
@@ -6952,28 +6964,44 @@ for (const outcome of ['cancelled', 'failed'] as const)
       const revised = `Revised after ${outcome}`;
       await f.edit(revised, '当前会话私有草稿');
       const cleaningAction = f.host.querySelector<HTMLButtonElement>('.composer-actions button')!;
-      expect(cleaningAction.getAttribute('aria-label')).toBe('正在停止…');
+      expect(cleaningAction.getAttribute('aria-label')).toBe('发送首条消息');
       expect(cleaningAction.disabled).toBe(true);
-      if (outcome === 'failed') {
+      if (outcome === 'cancelled') {
+        const independentDraft = 'Independent new conversation draft';
+        await act(async () => f.flushDrafts());
+        await f.click('在 Workspace 中新建对话');
+        await f.until(() => !!f.input());
+        expect(promptValue(f.input())).toBe('');
+        expect(preparationOptions()).not.toBeNull();
+        expect(f.host.querySelector('.worktree-preparation, .message.user')).toBeNull();
+        await f.edit(independentDraft);
+        await publish(outcome);
+        expect(promptValue(f.input())).toBe(independentDraft);
+        expect(f.host.querySelector('.worktree-preparation, .message.user')).toBeNull();
+        await act(async () => selectedRow.click());
+        await f.until(() => promptValue(composerInput()) === revised);
+        row = f.host.querySelector('.worktree-preparation')!;
+        expect(row.textContent).toContain(outcomeLabel);
+        expect(preparationOptions()).toBeNull();
+        await f.chooseModel();
+      } else {
         await act(async () => f.flushDrafts());
         await f.remount();
         await f.until(
           () =>
-            !!f.host
-              .querySelector('.worktree-preparation')
-              ?.textContent?.includes('正在清理工作树'),
+            !!f.host.querySelector('.worktree-preparation')?.textContent?.includes(outcomeLabel),
         );
         row = f.host.querySelector('.worktree-preparation')!;
+        expect(preparationOptions()).toBeNull();
         expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
         expect(promptValue(composerInput())).toBe(revised);
         await f.chooseModel();
+        await publish(outcome);
       }
-      await publish(outcome);
       expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
-      expect(row.textContent).toContain(
-        outcome === 'cancelled' ? '已取消创建工作树' : '工作树创建失败',
-      );
+      expect(row.textContent).toContain(outcomeLabel);
       if (outcome === 'failed') expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+      expect(preparationOptions()).toBeNull();
       expect(promptValue(composerInput())).toBe(revised);
       expect(
         f.host.querySelector<HTMLButtonElement>('.composer-actions [aria-label="发送首条消息"]')
@@ -6990,6 +7018,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       const retries = f.calls.filter((call) => call.method === 'conversation.send');
       expect(retries).toHaveLength(2);
       expect(retries[1]!.creation.sessionId).toBe(attempt!.creation.sessionId);
+      expect(retries[1]!.attachmentSessionId).toBe(attempt!.creation.sessionId);
       expect(retries[1]!.worktree).toEqual({ branch: 'dev' });
       expect(retries[1]!.intent.commandId).not.toBe(attempt!.intent.commandId);
       expect(retries[1]!.intent.content).toBe(revised);
@@ -7002,6 +7031,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
           f.host.querySelector('.message.user')?.getAttribute('data-message-id') === stagedRetry.id,
       );
       const active = f.host.querySelectorAll('.worktree-preparation')[1]!;
+      expect(preparationOptions()).toBeNull();
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       expect(
         row.compareDocumentPosition(f.host.querySelector('.message.user')!) &

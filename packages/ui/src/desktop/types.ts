@@ -10,7 +10,7 @@ export type WebFetchBatchPage =
 export interface WorktreePreparation {
   readonly commandId: string;
   readonly branch: string;
-  readonly status: 'creating' | 'cancelling' | 'cleaning' | 'created' | 'cancelled' | 'failed';
+  readonly status: 'creating' | 'cancelling' | 'created' | 'cancelled' | 'failed';
   readonly reason?: string;
 }
 

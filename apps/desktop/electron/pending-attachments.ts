@@ -7,7 +7,7 @@ import {
   pendingAttachmentBytesMissing,
 } from '../src/input-images-bridge';
 import type { NativeCallerRecord } from '../src/native-bridge';
-import type { DraftScope } from './private-data';
+import type { DraftScope, StoredNativeWorktreeStart } from './private-data';
 
 export const pendingAttachmentSchemas = [
   'CREATE TABLE pending_attachment_deleted_sessions(store_id TEXT NOT NULL,session_id TEXT NOT NULL,PRIMARY KEY(store_id,session_id))',
@@ -45,13 +45,14 @@ export interface NativePendingAttachmentData {
     imageIds: readonly string[],
     fileIds: readonly string[],
     references: readonly { name: string; uri: string }[],
-  ): void;
+  ): NativePendingAttachment[];
   worktreeAttachments(commandId: string): StoredPendingAttachment[];
   move(
     source: DraftScope,
     revision: number,
     target: DraftScope,
     targetRevision: number,
+    worktreeCommandId?: string,
   ): NativePendingAttachments;
   bind(
     commandId: string,
@@ -350,6 +351,51 @@ export function createPendingAttachments(
         boundEntries,
       );
   }
+
+  function worktreeMoveItems(
+    commandId: string,
+    source: DraftScope,
+    revision: number,
+    target: DraftScope,
+  ) {
+    if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14)
+      throw Error('attachment_scope_unavailable');
+    const saved = database()
+      .prepare('SELECT state FROM worktree_starts WHERE command_id=?')
+      .get(commandId);
+    if (!saved) throw Error('attachment_scope_unavailable');
+    const { request, draft, frozenAttachmentItems }: StoredNativeWorktreeStart = JSON.parse(
+      String(saved.state),
+    );
+    if (
+      request.method !== 'conversation.send' ||
+      !request.worktree ||
+      request.intent.commandId !== commandId ||
+      request.intent.expectedStoreId !== target.storeId ||
+      request.creation.expectedStoreId !== target.storeId ||
+      request.creation.workspaceId !== target.workspaceId ||
+      request.creation.sessionId !== target.rootSessionId ||
+      draft.storeId !== target.storeId ||
+      draft.workspaceId !== target.workspaceId ||
+      draft.rootSessionId !== target.rootSessionId
+    )
+      throw Error('attachment_scope_unavailable');
+    if (request.attachmentSessionId !== undefined) return [];
+    if (frozenAttachmentItems) return frozenAttachmentItems;
+    const legacy = stateFor(commandId);
+    if (legacy) return bindingState(legacy.entries).items;
+    // A pre-upgrade cancelled attempt may only retain its source revision. A
+    // newer draft cannot prove which of its attachments were in that attempt.
+    if (request.attachmentRevision !== revision) return [];
+    return captureBinding(
+      source,
+      revision,
+      request.imageIds ?? [],
+      request.fileIds ?? [],
+      request.intent.files ?? [],
+    ).submitted;
+  }
+
   const api: NativePendingAttachmentData = {
     read,
     readBytes: bytes,
@@ -375,6 +421,7 @@ export function createPendingAttachments(
       for (const item of binding.submitted) {
         if (item.kind !== 'reference') copy.run(commandId, binding.saved.id, item.id);
       }
+      return binding.submitted;
     },
     worktreeAttachments(commandId) {
       const binding = stateFor(commandId);
@@ -497,7 +544,7 @@ export function createPendingAttachments(
         return { kind: 'input.attachments' as const, revision: revision + 1, attachments: items };
       });
     },
-    move(source, revision, target, targetRevision) {
+    move(source, revision, target, targetRevision, worktreeCommandId) {
       if (
         source.storeId !== target.storeId ||
         source.workspaceId !== target.workspaceId ||
@@ -516,8 +563,19 @@ export function createPendingAttachments(
           !Number.isSafeInteger(targetRevision + 1)
         )
           throw Error('attachment_revision_conflict');
+        const worktreeItems =
+          worktreeCommandId && worktreeMoveItems(worktreeCommandId, source, revision, target);
+        const moving = worktreeItems
+          ? from.items.filter((item) => worktreeItems.some((prior) => sameAttachment(item, prior)))
+          : from.items;
+        const remaining = from.items.filter((item) => !moving.includes(item));
+        const worktreeReceipt = worktreeCommandId
+          ? { movedAttachmentIds: moving.map((item) => item.id), sourceAttachments: remaining }
+          : {};
+        if (worktreeCommandId && moving.length === 0)
+          return { ...read(target), sourceRevision: revision, ...worktreeReceipt };
         const combined = [...to.items];
-        for (const item of from.items) {
+        for (const item of moving) {
           const duplicate = combined.find((entry) => entry.id === item.id);
           if (duplicate && !sameAttachment(duplicate, item))
             throw Error('attachment_revision_conflict');
@@ -551,8 +609,18 @@ export function createPendingAttachments(
         )
           throw Error('attachment_capacity_exceeded');
         for (const binding of database()
-          .prepare('SELECT command_id FROM pending_attachment_commands WHERE draft_id=?')
+          .prepare('SELECT command_id, entries FROM pending_attachment_commands WHERE draft_id=?')
           .all(from.id)) {
+          if (worktreeCommandId) {
+            if (binding.command_id === worktreeCommandId) continue;
+            if (
+              bindingState(binding.entries).items.some((item) =>
+                moving.some((moved) => sameAttachment(item, moved)),
+              )
+            )
+              throw Error('attachment_scope_unavailable');
+            continue;
+          }
           const caller = database()
             .prepare('SELECT state FROM caller_intents WHERE command_id=?')
             .get(binding.command_id!);
@@ -563,7 +631,7 @@ export function createPendingAttachments(
             throw Error('attachment_scope_unavailable');
         }
         for (const [scope, id, next, items] of [
-          [source, from.id, revision + 1, []],
+          [source, from.id, revision + 1, remaining],
           [target, to.id, targetRevision + 1, combined],
         ] as const)
           database()
@@ -578,7 +646,7 @@ export function createPendingAttachments(
               next,
               JSON.stringify(items),
             );
-        for (const item of from.items) {
+        for (const item of moving) {
           if (to.items.some((entry) => entry.id === item.id))
             database()
               .prepare('DELETE FROM pending_attachment_chunks WHERE draft_id=? AND attachment_id=?')
@@ -590,12 +658,20 @@ export function createPendingAttachments(
               )
               .run(to.id, from.id, item.id);
         }
-        database()
-          .prepare(
-            'UPDATE pending_attachment_commands SET draft_id=?,session_id=?,revision=? WHERE draft_id=?',
-          )
-          .run(to.id, target.rootSessionId, targetRevision + 1, from.id);
-        return { ...read(target), sourceRevision: revision + 1 };
+        if (worktreeCommandId)
+          database()
+            .prepare(
+              `UPDATE pending_attachment_commands SET draft_id=?,session_id=?,revision=?
+               WHERE draft_id=? AND command_id=?`,
+            )
+            .run(to.id, target.rootSessionId, targetRevision + 1, from.id, worktreeCommandId);
+        else
+          database()
+            .prepare(
+              'UPDATE pending_attachment_commands SET draft_id=?,session_id=?,revision=? WHERE draft_id=?',
+            )
+            .run(to.id, target.rootSessionId, targetRevision + 1, from.id);
+        return { ...read(target), sourceRevision: revision + 1, ...worktreeReceipt };
       });
     },
     bind(commandId, scope, revision, imageIds, fileIds, references = []) {

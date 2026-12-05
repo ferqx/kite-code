@@ -850,10 +850,71 @@ try {
   );
   assert.deepEqual(Buffer.concat(data.attachments!.readBytes(newAttachments, file.id)), edited);
   assert.equal(data.read(worktreeScope).content, 'new draft');
+  const sourceRevision = data.attachments!.read(newAttachments).revision;
+  assert.throws(
+    () =>
+      data.attachments!.move(
+        newAttachments,
+        sourceRevision,
+        scope('unrelated-worktree'),
+        0,
+        'worktree-first',
+      ),
+    /attachment_scope_unavailable/,
+  );
+  const unchanged = data.attachments!.move(
+    newAttachments,
+    sourceRevision,
+    worktreeScope,
+    0,
+    'worktree-first',
+  );
+  assert.deepEqual(unchanged.movedAttachmentIds, []);
+  assert.equal(unchanged.sourceRevision, sourceRevision);
+  assert.deepEqual(Buffer.concat(data.attachments!.readBytes(newAttachments, file.id)), edited);
+  const fresh = data.attachments!.save(newAttachments, sourceRevision, [file, image]);
   data.saveWorktreeStart!({ ...start, settled: true, terminal: 'cancelled' });
   assert.throws(() => data.attachments!.worktreeAttachments('worktree-first'));
   assert.equal(data.attachments!.proof('worktree-first'), undefined);
-  assert.deepEqual(Buffer.concat(data.attachments!.readBytes(newAttachments, file.id)), edited);
+  const worktreeAttachments = data.attachments!.move(
+    newAttachments,
+    fresh.revision,
+    worktreeScope,
+    0,
+    'worktree-first',
+  );
+  assert.deepEqual(worktreeAttachments.movedAttachmentIds, [file.id]);
+  assert.deepEqual(
+    worktreeAttachments.sourceAttachments?.map(({ id }) => id),
+    [image.id],
+  );
+  assert.deepEqual(Buffer.concat(data.attachments!.readBytes(worktreeScope, file.id)), bytes);
+  const repeated = data.attachments!.move(
+    newAttachments,
+    worktreeAttachments.sourceRevision!,
+    worktreeScope,
+    worktreeAttachments.revision,
+    'worktree-first',
+  );
+  assert.deepEqual(repeated.movedAttachmentIds, []);
+  assert.equal(repeated.sourceRevision, worktreeAttachments.sourceRevision);
+  assert.equal(repeated.revision, worktreeAttachments.revision);
+  const retryDraft = data.read(worktreeScope);
+  data.saveWorktreeStart!({
+    draft: retryDraft,
+    request: {
+      ...start.request,
+      preparationRevision: retryDraft.revision,
+      attachmentSessionId: worktreeScope.rootSessionId,
+      attachmentRevision: worktreeAttachments.revision,
+      intent: { ...start.request.intent, commandId: 'worktree-retry', content: retryDraft.content },
+    },
+  });
+  assert.deepEqual(
+    Buffer.concat(data.attachments!.worktreeAttachments('worktree-retry')[0]!.chunks!),
+    bytes,
+  );
+  assert.deepEqual(Buffer.concat(data.attachments!.readBytes(newAttachments, image.id)), bytes);
   checked.push('worktree-staging-survives-edits-and-cold-reopen-until-cancelled');
 
   console.log(JSON.stringify({ checked }));

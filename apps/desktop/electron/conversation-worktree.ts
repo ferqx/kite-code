@@ -121,6 +121,18 @@ export class NativeConversationWorktrees {
     return [...this.records.values()].some((entry) => !entry.settled);
   }
 
+  blocksOrdinarySend(sessionId: string) {
+    this.load();
+    return [...this.records.values()].some((entry) => {
+      const phase = this.observed.get(entry.request.intent.commandId)?.phase;
+      // Reserved preflight shares Main's permission controller with ordinary sends.
+      return (
+        !entry.settled &&
+        (entry.request.creation.sessionId === sessionId || !phase || phase === 'reserved')
+      );
+    });
+  }
+
   private status(
     row: StartupWorktreeAttemptView | undefined,
     entry?: NativeWorktreeStart,
@@ -215,6 +227,7 @@ export class NativeConversationWorktrees {
               draft: last.draft,
               creation: last.request.creation,
               worktree: last.request.worktree ?? {},
+              attachmentSessionId: last.request.attachmentSessionId,
               workspaceId: last.request.creation.workspaceId,
               attachmentRevision: last.request.attachmentRevision,
               hasAttachments: !!(
@@ -241,17 +254,43 @@ export class NativeConversationWorktrees {
     }
     if (this.busy || preparationRevision === undefined || !request.worktree || request.targetBranch)
       throw new ClientError('conversation_submission_pending');
+    const bound = request.attachmentSessionId !== undefined;
+    if (bound) {
+      const prior = [...this.records.values()]
+        .reverse()
+        .find((entry) => entry.request.creation.sessionId === creation.sessionId);
+      const observed = prior && this.observed.get(prior.request.intent.commandId);
+      if (
+        request.attachmentSessionId !== creation.sessionId ||
+        !prior?.settled ||
+        !prior.terminal ||
+        !observed ||
+        !originalAttempt(prior, observed) ||
+        (observed.phase !== 'failed' && observed.phase !== 'cancelled') ||
+        callerDigest(prior.request.creation) !== callerDigest(creation)
+      )
+        throw new ClientError('conversation_original_unresolved');
+    }
     if (
       request.attachmentRevision === undefined &&
       (request.imageIds?.length || request.fileIds?.length)
     )
       throw new ClientError('attachment_revision_conflict');
     const data = this.data();
-    const original = data.read({
+    const scope = {
       storeId: intent.expectedStoreId,
-      workspaceId: 'new-conversation',
-      rootSessionId: 'new-conversation',
-    });
+      workspaceId: creation.workspaceId,
+      rootSessionId: creation.sessionId,
+    };
+    const original = data.read(
+      bound
+        ? scope
+        : {
+            storeId: intent.expectedStoreId,
+            workspaceId: 'new-conversation',
+            rootSessionId: 'new-conversation',
+          },
+    );
     const text = intent.content + (request.draftLineEndings ?? '');
     if (
       original.revision !== preparationRevision ||
@@ -260,12 +299,9 @@ export class NativeConversationWorktrees {
       original.outputFiles?.length
     )
       throw new ClientError('draft_revision_conflict');
-    const scope = {
-      storeId: intent.expectedStoreId,
-      workspaceId: creation.workspaceId,
-      rootSessionId: creation.sessionId,
-    };
-    const draft = worktreeJSON(data.save(scope, data.read(scope).revision, text));
+    const draft = worktreeJSON(
+      bound ? original : data.save(scope, data.read(scope).revision, text),
+    );
     const entry: NativeWorktreeStart = { request, draft };
     this.save(entry);
     const result = this.publish(entry);
@@ -361,7 +397,29 @@ export class NativeConversationWorktrees {
 
   private observe(row: StartupWorktreeAttemptView) {
     const old = this.observed.get(row.commandId);
-    if (!old || BigInt(old.revision) <= BigInt(row.revision)) this.observed.set(row.commandId, row);
+    if (old && BigInt(old.revision) > BigInt(row.revision)) return;
+    const entry = this.records.get(row.commandId);
+    if (entry && !originalAttempt(entry, row)) return;
+    this.observed.set(row.commandId, row);
+    if (entry?.settled && entry.terminal && !this.results.get(row.commandId)?.creation) {
+      this.consumeInitialPreparation(entry);
+      this.publish(entry);
+    }
+  }
+
+  private consumeInitialPreparation(entry: NativeWorktreeStart) {
+    const { request, draft } = entry;
+    if (request.preparationRevision === undefined || request.attachmentSessionId !== undefined)
+      return;
+    try {
+      this.data().consumePreparation?.(
+        request.preparationRevision,
+        draft,
+        request.intent.commandId,
+      );
+    } catch {
+      // Only the exact saved preparation may be cleared. The session already has its own copy.
+    }
   }
 
   private async forwardCancel(entry: NativeWorktreeStart) {
@@ -472,6 +530,7 @@ export class NativeConversationWorktrees {
     this.observe(row);
     entry = this.records.get(id)!;
     if (!this.results.get(id)?.creation) {
+      this.consumeInitialPreparation(entry);
       this.publish(entry);
       this.notify();
     }
@@ -513,14 +572,7 @@ export class NativeConversationWorktrees {
         command,
       };
       if (input.phase === 'applied' || input.phase === 'rejected') {
-        const data = this.data();
-        if (input.phase === 'applied' && request.preparationRevision !== undefined) {
-          try {
-            data.consumePreparation?.(request.preparationRevision, entry.draft, id);
-          } catch {
-            // A newer draft cannot change an applied command's outcome.
-          }
-        }
+        if (input.phase === 'applied') this.consumeInitialPreparation(entry);
         entry = { ...entry, settled: true };
         this.save(entry);
       }

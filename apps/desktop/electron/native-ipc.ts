@@ -135,7 +135,13 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'input.queue.lookup': ['commandId'],
   'input.queue.ack': ['commandId'],
   'input.attachments.read': ['sessionId', 'workspaceId'],
-  'input.attachments.move': ['sessionId', 'workspaceId', 'revision', 'targetRevision'],
+  'input.attachments.move': [
+    'sessionId',
+    'workspaceId',
+    'revision',
+    'targetRevision',
+    'worktreeCommandId',
+  ],
   'input.attachments.write': ['sessionId', 'workspaceId', 'revision', 'attachments'],
   'input.attachments.preview': ['sessionId', 'workspaceId', 'id', 'offset'],
   'input.images.begin': ['id', 'name', 'mediaType', 'size', 'hash'],
@@ -684,7 +690,8 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       (input.sessionId === 'new-conversation' ||
         !resourceId(input.workspaceId) ||
         !Number.isSafeInteger(input.targetRevision) ||
-        Number(input.targetRevision) < 0)
+        Number(input.targetRevision) < 0 ||
+        (input.worktreeCommandId !== undefined && !resourceId(input.worktreeCommandId)))
     )
       throw Error('invalid_native_request');
     if (input.sessionId === 'new-conversation' && !resourceId(input.workspaceId))
@@ -1611,13 +1618,14 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
       (!Number.isSafeInteger(input.preparationRevision) ||
         Number(input.preparationRevision) < 0 ||
         input.draftDocument !== undefined ||
-        input.attachmentSessionId !== undefined)
+        (input.attachmentSessionId !== undefined && input.worktree === undefined))
     )
       throw Error('invalid_native_request');
     const creation = record(input.creation);
     if (
       input.attachmentSessionId !== undefined &&
-      (input.attachmentSessionId !== creation.sessionId || input.attachmentRevision === undefined)
+      (input.attachmentSessionId !== creation.sessionId ||
+        (input.attachmentRevision === undefined && input.worktree === undefined))
     )
       throw Error('invalid_native_request');
     if (input.draftLineEndings !== undefined) {

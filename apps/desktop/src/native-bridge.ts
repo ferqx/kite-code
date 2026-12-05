@@ -599,6 +599,7 @@ export type NativeState = {
     workspaceId: string;
     draft: NativeDraft;
     attachmentRevision?: number;
+    attachmentSessionId?: string;
     hasAttachments?: boolean;
   };
   /** Start of the current Electron Main lifetime, including renderer or Service reconnects. */

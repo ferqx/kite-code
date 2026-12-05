@@ -218,7 +218,8 @@ export class NativeConversation {
       (!Number.isSafeInteger(request.preparationRevision) ||
         request.preparationRevision < 0 ||
         request.draftDocument !== undefined ||
-        request.attachmentSessionId !== undefined)
+        (request.attachmentSessionId !== undefined &&
+          (!request.worktree || request.attachmentSessionId !== request.creation.sessionId)))
     )
       throw new ClientError('invalid_native_request');
     if (
@@ -245,13 +246,14 @@ export class NativeConversation {
       if (this.sending) throw new ClientError('conversation_submission_pending');
       return Promise.resolve(this.worktrees.send(request));
     }
-    if (this.worktrees?.busy) throw new ClientError('conversation_submission_pending');
     const previous = this.entries.get(request.intent.commandId);
     if (previous) {
       if (callerDigest(previous.request) !== callerDigest(request))
         throw new ClientError('caller_intent_conflict');
       return previous.promise ?? Promise.resolve(structuredClone(previous.result));
     }
+    if (this.worktrees?.blocksOrdinarySend(request.creation.sessionId))
+      throw new ClientError('conversation_submission_pending');
     const prior = [...this.entries.values()].find(
       (entry) => entry.request.creation.commandId === request.creation.commandId,
     );
@@ -393,7 +395,8 @@ export class NativeConversation {
           if (branch.dirty) throw new ClientError('git_workspace_dirty');
           if (!branch.branches.includes(request.targetBranch))
             throw new ClientError('git_branch_unavailable');
-          if (await this.hasActiveWork()) throw new ClientError('git_active_work');
+          if (this.worktrees?.busy || (await this.hasActiveWork()))
+            throw new ClientError('git_active_work');
           this.check(scope);
           await this.git.switchBranch(path, request.targetBranch, branch);
           this.check(scope);
