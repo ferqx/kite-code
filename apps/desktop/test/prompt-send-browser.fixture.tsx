@@ -151,6 +151,17 @@ function persist() {
 const bridge: NativeBridge = {
   ...transport.bridge,
   async request(request) {
+    if (request.method === 'settings.general.shell.read')
+      return {
+        kind: 'settings.general.shell',
+        storeId: 'store',
+        preference: 'powershell',
+        automatic: 'powershell',
+        gitBashAvailable: false,
+        powerShellAvailable: true,
+        powerShellVersion: null,
+        powerShell7Version: null,
+      };
     if (withReferences && request.method === 'input.references.resolve') {
       const available = new Set(referenceEntries.map(({ kind, id }) => `${kind}:${id}`));
       return {

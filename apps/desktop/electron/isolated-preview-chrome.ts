@@ -1,7 +1,9 @@
+import desktopFontsCss from '@kite-ai/ui/desktop/fonts.css' with { type: 'text' };
+
 /** Sandboxed preview documents cannot inherit the renderer’s CSS. Mirror the desktop
  * content tokens here; Electron’s nativeTheme.themeSource drives the active scheme.
  * --office-* names are shared with the existing Office controls. */
-export const isolatedPreviewChromeCss = `
+export const isolatedPreviewChromeCss = `${desktopFontsCss}
 .kite-office-chrome, .kite-file-preview-chrome, .kite-office-preview-document {
   color-scheme: light dark;
   --office-background: light-dark(#fafafa, #181818);
@@ -17,7 +19,7 @@ export const isolatedPreviewChromeCss = `
   --office-hover: color-mix(in srgb, var(--office-foreground) 5%, transparent);
   --office-selected: color-mix(in srgb, var(--office-foreground) 7%, transparent);
   --office-pressed: color-mix(in srgb, var(--office-foreground) 9%, transparent);
-  --office-font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --office-font: var(--font-ui);
 }
 .kite-office-chrome, .kite-file-preview-chrome {
   font: 13px/1.4 var(--office-font);

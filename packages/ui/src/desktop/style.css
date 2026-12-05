@@ -2,6 +2,7 @@
 @import "./file-diff.css";
 @import "./spinner.css";
 @import "./selection-popup.css";
+@import "./fonts.css";
 @reference "shadcn/tailwind.css";
 
 :root {
@@ -41,7 +42,6 @@ body {
   font-synthesis: style;
 }
 :root {
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --ui-text-size: 14px;

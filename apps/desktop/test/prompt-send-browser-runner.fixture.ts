@@ -123,8 +123,11 @@ async function captureMarkdown(locator: Locator) {
     };
   });
 }
-async function verifyMarkdownFonts(page: Page) {
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+async function verifyDesktopFonts(page: Page) {
+  const localCjkAvailable = await page.evaluate(async () => {
+    const faces = await document.fonts.load('430 14px "Kite UI CJK"', '中，').catch(() => []);
+    return faces.some(({ status }) => status === 'loaded');
+  });
   const session = await page.context().newCDPSession(page);
   try {
     await session.send('DOM.enable');
@@ -143,15 +146,16 @@ async function verifyMarkdownFonts(page: Page) {
       proseFonts.some((family) => family === 'Segoe UI'),
       JSON.stringify(proseFonts),
     );
-    assert.ok(
-      proseFonts.some((family) => /YaHei|SimSun/i.test(family)),
-      JSON.stringify(proseFonts),
-    );
+    const isChineseFont = (family: string) =>
+      localCjkAvailable ? family === 'Noto Sans SC' : /YaHei|SimSun/i.test(family);
+    const navigationFonts = await fonts('.primary-navigation .button');
+    assert.ok(proseFonts.some(isChineseFont), JSON.stringify(proseFonts));
+    assert.ok(navigationFonts.some(isChineseFont), JSON.stringify(navigationFonts));
     assert.ok(
       codeFonts.some((family) => family === 'Consolas'),
       JSON.stringify(codeFonts),
     );
-    return { proseFonts, codeFonts };
+    return { proseFonts, navigationFonts, codeFonts };
   } finally {
     await session.detach();
   }
@@ -254,7 +258,8 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       heading: getComputedStyle(element.querySelector('h1')!).fontFamily,
       code: getComputedStyle(element.querySelector('code')!).fontFamily,
     }));
-    const sans = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+    const sans =
+      '"Kite UI CJK", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
     assert.equal(fontStyles.prose, sans);
     assert.equal(fontStyles.heading, sans);
     assert.match(fontStyles.code, /^ui-monospace,.*Consolas/i);
@@ -265,12 +270,17 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       );
     });
     assert.deepEqual(surfaceFonts, [sans, sans, sans, sans]);
-    const fontGlyphs = process.platform === 'win32' ? await verifyMarkdownFonts(page) : undefined;
+    const fontGlyphs = process.platform === 'win32' ? await verifyDesktopFonts(page) : undefined;
     results.push({ fontStyles, fontGlyphs });
     await reply.screenshot({ path: path.join(artifact, `${theme}-${width}-compact-markdown.png`) });
     const spacing = await reply.evaluate((element) => {
       const list = element.querySelector('ul')!;
       const [first, second] = list.querySelectorAll('li');
+      const [firstParagraph, secondParagraph] = element.querySelectorAll(':scope > p');
+      const blockGap = (next: Element, previous: Element) =>
+        Math.round(
+          (next.getBoundingClientRect().top - previous.getBoundingClientRect().bottom) * 10,
+        ) / 10;
       const typography = (selector: string) => {
         const { fontSize, fontWeight, lineHeight } = getComputedStyle(
           element.querySelector(selector)!,
@@ -285,9 +295,8 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
         codeBlock: typography('pre'),
         quote: typography('blockquote p'),
         table: typography('td'),
-        block:
-          list.getBoundingClientRect().top -
-          list.previousElementSibling!.getBoundingClientRect().bottom,
+        paragraphGap: blockGap(secondParagraph!, firstParagraph!),
+        listGap: blockGap(list, list.previousElementSibling!),
         item: second!.getBoundingClientRect().top - first!.getBoundingClientRect().bottom,
         fits: element.scrollWidth <= element.clientWidth,
       };
@@ -300,7 +309,8 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
       codeBlock: ['12px', '400', 20],
       quote: ['14px', '400', 22.75],
       table: ['14px', '430', 22.75],
-      block: 12,
+      paragraphGap: 11.2,
+      listGap: 11.2,
       item: 2,
       fits: true,
     });
@@ -337,7 +347,9 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
     );
     assert.deepEqual(sidebarAlignment, [
       { label: '新对话', offset: 0 },
+      { label: '资料空间', offset: 0 },
       { label: '定时任务', offset: 0 },
+      { label: '插件', offset: 0 },
       { label: 'Workspace', offset: 0 },
     ]);
     const space = page.locator('.space-row');
@@ -357,6 +369,9 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
     await settingsHeading.waitFor();
     assert.equal(await settingsHeading.evaluate((node) => getComputedStyle(node).fontFamily), sans);
     const settingsNavigation = page.getByRole('navigation', { name: '设置分类', exact: true });
+    if (!(await settingsNavigation.isVisible()))
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+    await settingsNavigation.waitFor();
     const alignment = await settingsNavigation.getByRole('button').evaluateAll((buttons) => {
       const center = ({ y, height }: DOMRect) => y + height / 2;
       return buttons.map((button) => ({
@@ -375,7 +390,7 @@ async function verifyMarkdownEdges(theme: 'light' | 'dark', width: number) {
     await page.screenshot({
       path: path.join(artifact, `${theme}-${width}-system-font-settings.png`),
     });
-    await page.getByRole('button', { name: '返回应用', exact: true }).click();
+    await page.getByRole('button', { name: '关闭设置', exact: true }).click();
     await reply.getByText('会提前返回的情况', { exact: true }).waitFor();
 
     await page.evaluate(() => sessionStorage.clear());

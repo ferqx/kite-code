@@ -1,0 +1,15 @@
+/* Han characters and CJK punctuation use the installed face. Latin keeps the platform stack. */
+@font-face {
+  font-family: "Kite UI CJK";
+  src: local("Noto Sans SC"), local("Noto-Sans-SC");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range:
+    U+2E80-2FDF, U+3000-303F, U+31C0-31EF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF,
+    U+FE10-FE19, U+FE30-FE4F, U+FF01, U+FF08-FF09, U+FF0C, U+FF0E, U+FF1A-FF1B,
+    U+FF1F, U+FF3B, U+FF3D, U+FF5B, U+FF5D, U+FF5E, U+20000-2FA1F, U+30000-323AF;
+}
+
+:root {
+  --font-ui: "Kite UI CJK", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
