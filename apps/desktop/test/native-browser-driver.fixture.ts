@@ -1076,7 +1076,7 @@ try {
             };
           }),
           electron!.evaluate(({ WebContentsView }, id) => {
-            const { window: owner, rootView } = globalThis.browserTabsHostFixture;
+            const { window: owner, rootView, frameSamples } = globalThis.browserTabsHostFixture;
             const children = owner.contentView.children;
             const view = children.find(
               (child): child is InstanceType<typeof WebContentsView> =>
@@ -1089,6 +1089,7 @@ try {
               visible: view?.getVisible() ?? null,
               loading: view?.webContents.isLoading() ?? null,
               loadingMainFrame: view?.webContents.isLoadingMainFrame() ?? null,
+              frameSample: frameSamples.get(id) ?? null,
               aboveRoot: view ? children.indexOf(view) > children.indexOf(rootView) : null,
             };
           }, currentId),

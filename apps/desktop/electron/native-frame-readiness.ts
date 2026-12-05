@@ -1,3 +1,13 @@
+export type NativeFrameObservation =
+  | { stage: 'subscribe' | 'invalidate' | 'cancelled' | 'error' | 'promoted' }
+  | { stage: 'frame'; result: 'stale' }
+  | {
+      stage: 'frame';
+      width: number;
+      height: number;
+      result: 'empty' | 'size' | 'aspect' | 'accepted';
+    };
+
 /** Compositor readiness only. Owners must arrange safe underlay drawing and verify
  * document, geometry, window and permission identity through current(). */
 export function waitForNativeFrame(input: {
@@ -19,6 +29,7 @@ export function waitForNativeFrame(input: {
   current(): boolean;
   cancel(): void;
   setStop(stop: (() => void) | undefined): void;
+  observe?(event: NativeFrameObservation): void;
   ownsStop(stop: () => void): boolean;
 }): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -41,7 +52,10 @@ export function waitForNativeFrame(input: {
       if (error) reject(error);
       else resolve();
     };
-    const abort = () => finish(input.cancelled);
+    const abort = () => {
+      if (!settled) input.observe?.({ stage: 'cancelled' });
+      finish(input.cancelled);
+    };
     input.setStop(abort);
     input.signal.addEventListener('abort', abort, { once: true });
     if (input.signal.aborted || !input.current()) {
@@ -51,26 +65,35 @@ export function waitForNativeFrame(input: {
     }
     try {
       subscribed = true;
+      input.observe?.({ stage: 'subscribe' });
       input.contents.beginFrameSubscription(false, (image) => {
         if (settled) return;
         if (!input.current()) {
+          input.observe?.({ stage: 'frame', result: 'stale' });
           input.cancel();
           abort();
           return;
         }
         const size = image.getSize(),
           bounds = input.bounds;
-        if (
-          !image.isEmpty() &&
-          [size.width, size.height].every(Number.isFinite) &&
-          size.width >= bounds.width &&
-          size.height >= bounds.height &&
-          Math.abs(size.height - (size.width / bounds.width) * bounds.height) <= 2
-        )
-          finish();
+        const result = image.isEmpty()
+          ? 'empty'
+          : ![size.width, size.height].every(Number.isFinite) ||
+              size.width < bounds.width ||
+              size.height < bounds.height
+            ? 'size'
+            : !(Math.abs(size.height - (size.width / bounds.width) * bounds.height) <= 2)
+              ? 'aspect'
+              : 'accepted';
+        input.observe?.({ stage: 'frame', ...size, result });
+        if (result === 'accepted') finish();
       });
-      if (!settled) input.contents.invalidate();
+      if (!settled) {
+        input.observe?.({ stage: 'invalidate' });
+        input.contents.invalidate();
+      }
     } catch (cause) {
+      input.observe?.({ stage: 'error' });
       finish(cause);
     }
   });

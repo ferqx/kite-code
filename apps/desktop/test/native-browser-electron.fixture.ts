@@ -15,6 +15,7 @@ import { nativeBrowserHistory } from '../electron/browser-history';
 import { desktopContentSecurityPolicy } from '../electron/development';
 import { registerNativeExternalLinks } from '../electron/external-links';
 import { registerNativeBrowserIpc } from '../electron/native-browser';
+import type { NativeFrameObservation } from '../electron/native-frame-readiness';
 import {
   createNativeRootWindow,
   getNativeRootView,
@@ -32,12 +33,14 @@ const material =
       ? 'vibrancy'
       : 'none';
 app.setPath('userData', join(directory, 'profile'));
+type FrameSample = { callbacks: number; recent: NativeFrameObservation[] };
 declare global {
   var browserTabsHostFixture: {
     window: NativeRootWindow;
     rootView: WebContentsView;
     origin: string;
     hits: Record<string, number>;
+    frameSamples: Map<number, FrameSample>;
     externalUrls: string[];
     forwardExternal: boolean;
     recoverEnginePage: boolean;
@@ -156,10 +159,21 @@ void app.whenReady().then(async () => {
   });
   // The renderer supplies explicit Root-local draft owners. No Core selection
   // or Agent page/control authority is fabricated for this manual fixture.
+  const frameSamples = new Map<number, FrameSample>();
   registerNativeBrowserIpc({
     ipcMain,
     window,
     rendererUrl: `${origin}/`,
+    observeFrame(id, event) {
+      let sample = frameSamples.get(id);
+      if (!sample) {
+        sample = { callbacks: 0, recent: [] };
+        frameSamples.set(id, sample);
+      }
+      if (event.stage === 'frame') sample.callbacks++;
+      if (sample.recent.length === 8) sample.recent.shift();
+      sample.recent.push(event);
+    },
     addressHistory: nativeBrowserHistory(join(app.getPath('userData'), 'browser-history')),
   });
   registerNativeExternalLinks(window, `${origin}/`);
@@ -178,6 +192,7 @@ void app.whenReady().then(async () => {
     origin,
     hits,
     externalUrls,
+    frameSamples,
     forwardExternal: false,
     recoverEnginePage: false,
     releaseSlowDocuments() {
