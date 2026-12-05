@@ -1246,6 +1246,23 @@ test('required workflow prepares runner paths inside steps', () => {
   );
 });
 
+test('Required unit shards build the Web Fetch parser asset before running tests', () => {
+  const root = resolve(import.meta.dir, '../../..');
+  const workflow = parse(readFileSync(join(root, '.github/workflows/required.yml'), 'utf8'));
+  const steps = workflow.jobs['unit-shard'].steps as Record<string, unknown>[];
+  const install = steps.findIndex((step) => step.run === 'bun install --frozen-lockfile');
+  const build = steps.findIndex(
+    (step) =>
+      step.run === 'bun packages/agent/src/tools/web-fetch/build-assets.ts packages/agent/dist',
+  );
+  const unit = steps.findIndex((step) => step.run === 'xvfb-run -a bun run test');
+  expect(install).toBeGreaterThanOrEqual(0);
+  expect(build).toBeGreaterThan(install);
+  expect(unit).toBeGreaterThan(build);
+  expect(steps[build]?.if).toBeUndefined();
+  expect(steps[build]?.['continue-on-error'] ?? false).toBe(false);
+});
+
 test('unit aggregation retains every mandatory shard and rejects failed, skipped or cancelled work', () => {
   const workflow = parse(
     readFileSync(resolve(import.meta.dir, '../../../.github/workflows/required.yml'), 'utf8'),
