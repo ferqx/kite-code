@@ -1898,7 +1898,9 @@ macOS 普通 Electron 窗口在真实 Git 拒绝创建后核对原消息 ID、�
 
 暂停旧取消尝试的回收时，macOS 普通 Electron 窗口保留取消工具行，并撤回该次消息。重载后输入框恢复草稿和发送，新消息在原会话以独立 Git 目标进入准备，自己的停止入口随即可用。恢复后台调度后核对新工作树、首轮和旧尝试结算。实窗另核对回收期间保留原失败消息和工具行，以及同会话重发和重载。回收尚未结束时的失败重发由真实 Git 和客户端 DOM 回归覆盖。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [真实 Git 并行回归](../service/test/isolated/desktop-startup-worktree.test.ts) · [客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
 
-重发后、首轮受理前切换会话再返回的实窗探索中，新工作树和回复正常完成，已发送正文可能仍留在输入草稿。上述窗口回归在重发后保持选中原会话来核对草稿消费。
+工作树重发把该次提交的草稿快照与 Store、Session、Command 和已保存修订绑定。切换会话后，Renderer 仍按原命令隐藏已提交正文并跳过该快照的自动保存。Main 的准确受理回执只消费该次提交。较晚读取到的旧修订不能恢复已消费正文，正文相同的后来编辑也拥有自己的快照。创建失败或取消时，原会话按实际结果恢复可编辑草稿。[Renderer](src/native.tsx) · [窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
+
+macOS 普通 Electron 窗口用真实 Git 和本机模拟模型复验。取消后重发，首轮受理前切到另一个工作树会话再返回，核对原消息与工具行保留、已发送正文未回到输入框。模型回复期间输入的新草稿在切换及重载后仍保留。DOM 回归还核对后来重新输入相同正文的草稿，以及原会话在后台受理后的恢复。
 
 同一普通 Electron 入口也覆盖 Windows x64。Windows 回归使用隔离的 Profile、用户目录和本机 Git，核对默认关闭、输入区取消、草稿重载、同会话重发与工具行历史。该回归和原生 Git 补偿回归已纳入[Windows Desktop CI](../../.github/workflows/required.yml)，本轮尚未在 Windows 主机执行。
 

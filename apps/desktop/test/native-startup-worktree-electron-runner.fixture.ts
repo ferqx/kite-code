@@ -42,6 +42,7 @@ const independentWorktreePrompt = 'Cancel this separate checkout';
 const failurePrompt = 'Keep this input when worktree creation fails';
 const failureRetryPrompt = 'Send this different input when worktree creation succeeds';
 const failureRetryReply = 'Reply after recovering from a failed checkout';
+const laterDraft = 'Keep this new draft after switching conversations';
 const failedSessionTitle = 'Recovered';
 const cancelledLabel = '已取消创建工作树';
 const createdLabel = '已创建工作树';
@@ -166,6 +167,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     failureRetry: boolean;
     roots: string[];
   }[] = [];
+  const finishFailureReply = Promise.withResolvers<void>();
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -184,6 +186,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
         failureRetry,
         roots: worktrees(),
       });
+      if (!title && failureRetry) await finishFailureReply.promise;
       const event = (delta: object, finish_reason: string | null) =>
         `data: ${JSON.stringify({
           id: 'worktree-smoke',
@@ -550,6 +553,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await send.click();
     await page.getByText(independentReply, { exact: true }).waitFor();
     await page.locator('.session-row[aria-current="page"][aria-label="Ordinary"]').waitFor();
+    const ordinarySession = page.getByRole('button', { name: 'Ordinary', exact: true });
     const otherSession = (await history.listSessions({ limit: 10 })).find(
       ({ id, workspaceId }) => id !== original.sessionId && workspaceId === original.workspaceId,
     );
@@ -747,6 +751,21 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     );
     await page.screenshot({ path: join(root, 'worktree-cancel-retry-while-cleaning.png') });
 
+    await failedSession.click();
+    await failedBubble.waitFor();
+    await waitFor(
+      async () => (await sessionDraft.inputValue()) === failurePrompt || undefined,
+      'the separate private draft while cancellation retry remains pending',
+    );
+    await cancelledSession.click();
+    await cancelRetryBubble.waitFor();
+    await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
+    await stop.waitFor();
+    assert.equal(await sessionDraft.inputValue(), '');
+    assert.equal(calls.length, 2);
+    await observeUserMessageFrames();
+    await page.screenshot({ path: join(root, 'returned-during-worktree-retry.png') });
+
     lease.release();
     lease = undefined;
     await waitFor(async () => {
@@ -767,12 +786,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await followup.waitFor();
     await waitFor(
       async () => (await sessionDraft.inputValue()) === '' || undefined,
-      'the accepted cancellation retry draft to clear',
+      'the accepted cancellation retry draft to clear after returning to its session',
     );
-    await selectNativeFixtureModel(page, 'fixed');
-    await sessionDraft.fill('Ordinary follow-up draft');
-    await waitFor(async () => ((await followup.isEnabled()) ? true : undefined), 'follow-up send');
-    await sessionDraft.fill('');
     await page.locator('.session-row[aria-current="page"][aria-label="Worktree"]').waitFor();
     await cancelled.scrollIntoViewIfNeeded();
     assert.deepEqual(await historyOrder(), [cancelledLabel, queuedCancelInput.id, createdLabel]);
@@ -830,7 +845,17 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     for (const { roots } of worktreeCalls) {
       assert.ok(roots.includes(realpathSync.native(originalRetryTarget)));
     }
+    await ordinarySession.click();
+    await page.getByText(independentReply, { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Worktree', exact: true }).click();
+    await page.getByText(reply, { exact: true }).waitFor();
+    await followup.waitFor();
+    assert.equal(await sessionDraft.inputValue(), '');
     await page.screenshot({ path: join(root, 'after-worktree-retry.png') });
+    await selectNativeFixtureModel(page, 'fixed');
+    await sessionDraft.fill('Ordinary follow-up draft');
+    await waitFor(async () => ((await followup.isEnabled()) ? true : undefined), 'follow-up send');
+    await sessionDraft.fill('');
 
     await failedSession.click();
     await failedBubble.waitFor();
@@ -846,8 +871,29 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       'same-session send becomes enabled after failure',
     );
     await send.click();
+    await activity.getByText(createdLabel, { exact: true }).waitFor();
+    await waitFor(
+      async () => calls.some(({ title, failureRetry }) => !title && failureRetry) || undefined,
+      'the retried first run to request the held model reply',
+    );
+    await waitFor(
+      async () =>
+        ((await sessionDraft.isEditable()) && (await sessionDraft.inputValue()) === '') ||
+        undefined,
+      'the retried first run to open a fresh, editable draft',
+    );
+    const failureRetryFrames = await userMessageFrames();
+    await sessionDraft.fill(laterDraft);
+    await ordinarySession.click();
+    await page.getByText(independentReply, { exact: true }).waitFor();
+    assert.equal(await sessionDraft.inputValue(), '');
+    finishFailureReply.resolve();
+    await waitFor(async () => {
+      const messages = await history.listMessages(failure.sessionId);
+      return messages.some(({ content }) => content === failureRetryReply) || undefined;
+    }, 'the retried reply to be stored while its session is in the background');
+    await page.getByRole('button', { name: failedSessionTitle, exact: true }).click();
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
-    await page.getByRole('button', { name: failedSessionTitle, exact: true }).waitFor();
     const [failureHistory, failureRetry] = (await attempts()).filter(
       ({ sessionId }) => sessionId === failure.sessionId,
     );
@@ -898,7 +944,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const expectedHistory = [failedInput.id, failedLabel, retriedInput.id, createdLabel];
     assert.deepEqual(await historyOrder(), expectedHistory);
     assert.ok(
-      (await userMessageFrames()).every((ids) => ids[0] === failedInput.id && ids.length <= 2),
+      failureRetryFrames.every((ids) => ids[0] === failedInput.id && ids.length <= 2),
       'the failed bubble stays first while the new send is published',
     );
     const retryCalls = calls.filter(({ title, failureRetry }) => !title && failureRetry);
@@ -921,8 +967,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
     await followup.waitFor();
     await waitFor(
-      async () => (await sessionDraft.inputValue()) === '' || undefined,
-      'the accepted retry draft to clear',
+      async () => (await sessionDraft.inputValue()) === laterDraft || undefined,
+      'the later draft to be restored after returning to its session',
     );
     await page.screenshot({ path: join(root, 'after-worktree-failure-retry.png') });
     const modelCallCount = calls.length;
@@ -930,10 +976,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
     await followup.waitFor();
     assert.deepEqual(await historyOrder(), expectedHistory);
-    assert.equal(await sessionDraft.inputValue(), '');
+    assert.equal(await sessionDraft.inputValue(), laterDraft);
     assert.equal(calls.length, modelCallCount);
     console.log(
-      'Native startup worktree passed durable first messages, cancellation retry before cleanup, and failure history after retry and reload.',
+      'Native startup worktree passed cancellation retry before cleanup, sent draft removal after switching, and later draft preservation after switching and reload.',
     );
   } catch (error) {
     if (window) {
@@ -954,6 +1000,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     throw error;
   } finally {
     lease?.release();
+    finishFailureReply.resolve();
     child?.kill();
     await window?.browser.close().catch(() => {});
     await reader?.close();

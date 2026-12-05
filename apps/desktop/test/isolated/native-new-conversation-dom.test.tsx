@@ -556,6 +556,7 @@ function fixture(
     },
     host,
     drafts,
+    draftRevision: (sessionId: string) => draftRevisions.get(sessionId) ?? 1,
     setDraftFacts: (sessionId: string, content: string, revision: number) => {
       drafts.set(sessionId, content);
       draftRevisions.set(sessionId, revision);
@@ -776,9 +777,12 @@ function fixture(
             message.originCommandId === send.intent.commandId &&
             message.runId === null,
         );
-        if (staged >= 0) messages[staged] = { ...messages[staged], ...userMessage };
+        if (staged >= 0)
+          messages[staged] = { ...messages[staged], ...userMessage, seq: messages[staged]!.seq };
         else messages.push(userMessage);
-        sessions.find((session) => session.id === send.creation.sessionId)!.nextSeq = '1';
+        sessions.find((session) => session.id === send.creation.sessionId)!.nextSeq = messages
+          .filter(({ sessionId }) => sessionId === send.creation.sessionId)
+          .at(-1)!.seq;
       }
       await act(async () =>
         release?.({
@@ -6817,7 +6821,7 @@ test('switching directly between failed worktree sessions in one project restore
 });
 
 for (const outcome of ['cancelled', 'failed'] as const)
-  test(`new-conversation worktree ${outcome} keeps the tool row and retries in the same session`, async () => {
+  test(`new-conversation worktree ${outcome} keeps its history and reconciles the retry draft across navigation`, async () => {
     const f = fixture(true, true, 'accept_edits', {
       withoutSelection: true,
       provisionalFirst: true,
@@ -6829,6 +6833,25 @@ for (const outcome of ['cancelled', 'failed'] as const)
     let retry: Send | undefined;
     let receipt: NativeConversationResult | undefined;
     let previous: NonNullable<NativeState['conversationWorktrees']>[number] | undefined;
+    let consumedFrom: NativeDraft['consumedFrom'];
+    let releaseAcceptedDraftRead: (() => void) | undefined;
+    let firstAcceptanceObservation: NativeRequest['method'] | undefined;
+    const otherCreation = {
+      expectedStoreId: 'store',
+      workspaceId: 'w',
+      sessionId: 'b',
+      commandId: 'other-creation',
+      title: '',
+    };
+    const otherResult: NativeConversationResult = {
+      kind: 'conversation',
+      commandId: 'other-worktree-input',
+      stage: 'create',
+      phase: 'failed',
+      worktree: { branch: 'dev', status: 'failed' },
+      creation: { phase: 'created', input: otherCreation },
+      code: 'invalid_base_ref',
+    };
     const preparationOptions = () => f.host.querySelector('.new-conversation-context');
     const outcomeLabel = outcome === 'cancelled' ? '已取消创建工作树' : '工作树创建失败';
     const staged = (send: Send): Message => ({
@@ -6877,10 +6900,20 @@ for (const outcome of ['cancelled', 'failed'] as const)
           return receipt;
         }
         retry = input;
-        const result = await request(input);
-        if (result && 'kind' in result && result.kind === 'conversation')
-          return { ...result, worktree: { status: 'created', branch: 'dev' } };
-        return result;
+        // Main acknowledges the submission before Git settles. A later watcher
+        // observation and lookup carry the recorded first Run receipt.
+        void request(input).then((result) => {
+          if (result && 'kind' in result && result.kind === 'conversation' && 'stage' in result)
+            receipt = { ...result, worktree: { status: 'created', branch: 'dev' } };
+        });
+        receipt = {
+          kind: 'conversation',
+          commandId: input.intent.commandId,
+          phase: 'sending',
+          stage: 'create',
+          worktree: { branch: 'dev', status: 'creating' },
+        };
+        return receipt;
       }
       if (input.method === 'conversation.cancel') {
         f.calls.push(input);
@@ -6890,25 +6923,75 @@ for (const outcome of ['cancelled', 'failed'] as const)
       }
       if (input.method === 'conversation.lookup' && input.commandId === receipt?.commandId)
         return receipt;
+      if (input.method === 'conversation.lookup' && input.commandId === otherResult.commandId)
+        return otherResult;
       const result = await request(input);
+      if (
+        input.method === 'draft.read' &&
+        input.sessionId === retry?.creation.sessionId &&
+        consumedFrom &&
+        result &&
+        'revision' in result &&
+        result.revision === consumedFrom.revision + 1
+      ) {
+        if (
+          outcome === 'failed' &&
+          firstAcceptanceObservation === 'select' &&
+          !releaseAcceptedDraftRead
+        )
+          await new Promise<void>((resolve) => {
+            releaseAcceptedDraftRead = resolve;
+          });
+        return { ...result, consumedFrom };
+      }
       if (input.method === 'conversation.branch' && result && 'repository' in result)
         return { ...result, worktreeAvailable: result.repository };
       if (
-        (input.method === 'attach' || input.method === 'state') &&
+        (input.method === 'attach' || input.method === 'state' || input.method === 'select') &&
         result &&
         'generation' in result
       ) {
         const first = receipt?.commandId === retry?.intent.commandId ? retry : attempt;
         const worktree = receipt?.worktree;
         const preparation = first &&
-          worktree && {
+          worktree &&
+          receipt?.input?.command?.status !== 'applied' && {
             result: receipt!,
             creation: first.creation,
             worktree: first.worktree!,
             workspaceId: first.creation.workspaceId,
           };
+        const otherPreparation = retry && {
+          creation: otherCreation,
+          worktree: { branch: 'dev' },
+          workspaceId: 'w',
+          result: otherResult,
+        };
+        const caller =
+          retry &&
+          receipt?.input?.command?.status === 'applied' &&
+          ({
+            scope: {
+              storeId: retry.creation.expectedStoreId,
+              sessionId: retry.creation.sessionId,
+              workspaceId: retry.creation.workspaceId,
+            },
+            subjectId: 'local-user',
+            target: { kind: 'session', id: retry.creation.sessionId },
+            bodyDigest: '0'.repeat(64),
+            requestDigest: '0'.repeat(64),
+            request: receipt.input.intent,
+            phase: 'applied',
+            draft: {
+              id: retry.creation.sessionId,
+              revision: String(retry.preparationRevision),
+              textDigest: '0'.repeat(64),
+            },
+          } satisfies NativeCallerMetadata);
+        if (caller) firstAcceptanceObservation ??= input.method;
         return {
           ...result,
+          callerSubmissions: caller ? [caller] : [],
           ...(preparation && first && outcome === 'cancelled'
             ? {
                 worktreePreparation: {
@@ -6924,9 +7007,22 @@ for (const outcome of ['cancelled', 'failed'] as const)
                 },
               }
             : {}),
-          worktreePreparations: preparation ? [preparation] : [],
+          worktreePreparations: [
+            ...(preparation ? [preparation] : []),
+            ...(otherPreparation ? [otherPreparation] : []),
+          ],
           conversationWorktrees: [
             ...(previous ? [previous] : []),
+            ...(otherPreparation
+              ? [
+                  {
+                    ...otherResult.worktree!,
+                    commandId: otherResult.commandId,
+                    workspaceId: 'w',
+                    sessionId: 'b',
+                  },
+                ]
+              : []),
             ...(first && worktree && first.intent.commandId !== previous?.commandId
               ? [
                   {
@@ -7139,7 +7235,9 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(retries[1]!.worktree).toEqual({ branch: 'dev' });
       expect(retries[1]!.intent.commandId).not.toBe(attempt!.intent.commandId);
       expect(retries[1]!.intent.content).toBe(revised);
-      f.setDraftFacts(attempt!.creation.sessionId, revised, 2);
+      expect(f.drafts.get(attempt!.creation.sessionId)).toBe(revised);
+      const retryRevision = retries[1]!.preparationRevision!;
+      expect(f.draftRevision(attempt!.creation.sessionId)).toBe(retryRevision);
       await publish('creating', retries[1]);
       const stagedRetry = { ...staged(retries[1]!), seq: '2' };
       await f.publishMessages(
@@ -7149,24 +7247,57 @@ for (const outcome of ['cancelled', 'failed'] as const)
       const retryBubble = () =>
         f.host.querySelector(`.message.user[data-message-id="${stagedRetry.id}"]`);
       await f.until(() => retryBubble()?.textContent?.includes(revised) === true);
-      const active = f.host.querySelectorAll('.worktree-preparation')[1]!;
       expect(preparationOptions()).toBeNull();
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(outcome === 'failed' ? 2 : 1);
       expect(
         row.compareDocumentPosition(retryBubble()!) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      f.setDraftFacts(attempt!.creation.sessionId, '', 3);
+      const openOriginal = () =>
+        act(async () =>
+          f.host.querySelector<HTMLButtonElement>('.session-row[aria-label="新对话"]')!.click(),
+        );
+      const originalSessionId = attempt!.creation.sessionId;
+      const afterSubmit = f.calls.length;
+      await f.click('Other B');
+      await f.until(
+        () =>
+          f.selected() === 'b' &&
+          promptValue(composerInput()) === 'saved B' &&
+          f.host.querySelector('.worktree-preparation')?.textContent?.includes('工作树创建失败') ===
+            true,
+      );
+      if (outcome === 'cancelled') {
+        await openOriginal();
+        await f.until(() => f.selected() === originalSessionId && !!retryBubble());
+        expect(promptValue(composerInput())).toBe('');
+      }
+      // The Main journal only consumes the revision submitted by this command.
+      expect(f.draftRevision(originalSessionId)).toBe(retryRevision);
+      f.setDraftFacts(originalSessionId, '', retryRevision + 1);
+      consumedFrom = { commandId: retries[1]!.intent.commandId, revision: retryRevision };
       await f.resolve('accepted');
-      await f.until(() => !!active.textContent?.includes('已创建工作树'));
+      if (outcome === 'failed') {
+        await f.until(() => f.selected() === 'b' && promptValue(composerInput()) === 'saved B');
+        await openOriginal();
+        await f.until(() => !!releaseAcceptedDraftRead && !!retryBubble());
+        expect(firstAcceptanceObservation).toBe('select');
+        expect(promptValue(composerInput())).toBe('');
+        await act(async () => releaseAcceptedDraftRead!());
+      } else await f.refreshFacts();
+      await f.until(
+        () =>
+          !!f.host
+            .querySelectorAll('.worktree-preparation')[1]
+            ?.textContent?.includes('已创建工作树'),
+      );
       await f.until(
         () => !!f.host.querySelector('.composer-actions [aria-label="发送明确的新轮次"]'),
       );
-      const afterApplication = f.calls.length;
       await act(async () => f.flushDrafts());
       expect(promptValue(composerInput())).toBe('');
       expect(
         f.calls
-          .slice(afterApplication)
+          .slice(afterSubmit)
           .some(
             (call) =>
               call.method === 'draft.write' &&
@@ -7176,11 +7307,27 @@ for (const outcome of ['cancelled', 'failed'] as const)
       ).toBe(false);
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(outcome === 'failed' ? 2 : 1);
       expect(retryBubble()?.textContent).toContain(revised);
-      expect(f.host.querySelectorAll('.worktree-preparation')[1] === active).toBe(true);
-      expect(active.textContent).toContain('已创建工作树');
-      expect(active.querySelector('button')).toBeNull();
+      expect(
+        f.host.querySelectorAll('.worktree-preparation')[1]?.querySelector('button'),
+      ).toBeNull();
       expect(f.host.body.textContent).not.toContain('待确认');
+      const later = outcome === 'failed' ? revised : `Later draft after ${outcome}`;
+      await f.edit(later, '当前会话私有草稿');
+      await f.click('Other B');
+      await f.until(() => f.selected() === 'b' && promptValue(composerInput()) === 'saved B');
+      await openOriginal();
+      await f.until(
+        () => f.selected() === originalSessionId && promptValue(composerInput()) === later,
+      );
+      await f.refreshFacts();
+      expect(promptValue(composerInput())).toBe(later);
+      await act(async () => f.flushDrafts());
+      expect(f.drafts.get(originalSessionId)).toBe(later);
+      await f.remount();
+      await f.until(() => promptValue(composerInput()) === later);
+      expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(2);
     } finally {
+      await act(async () => releaseAcceptedDraftRead?.());
       await f.close();
     }
   });

@@ -655,6 +655,18 @@ function NativeDesktopContent({
   const contextIntent = useRef(0);
   const draftCache = useRef(new Map<string, { content: string }>());
   const draftOwner = useRef<string | undefined>(undefined);
+  const submittedWorktreeDrafts = useRef(
+    new Map<
+      string,
+      {
+        commandId: string;
+        id: string;
+        revision: number;
+        draft: { content: string };
+        accepted?: true;
+      }
+    >(),
+  );
   const submittedDrafts = useRef(
     new Map<string, { storeId: string; sessionId: string; draft: { content: string } }>(),
   );
@@ -1374,6 +1386,19 @@ function NativeDesktopContent({
       for (const caller of value.callerSubmissions ?? []) {
         const key = imageScope(caller.scope.storeId, caller.scope.sessionId);
         const phase = caller.withdrawn ? 'accepted' : caller.phase;
+        const submitted = submittedWorktreeDrafts.current.get(key);
+        if (
+          submitted?.commandId === caller.request.commandId &&
+          caller.draft?.id === submitted.id &&
+          caller.draft.revision === String(submitted.revision) &&
+          (phase === 'accepted' || phase === 'applied' || phase === 'rejected')
+        )
+          settleWorktreeDraft(
+            key,
+            caller.scope.sessionId,
+            submitted.commandId,
+            phase !== 'rejected',
+          );
         if (caller.draft?.browserAnnotations)
           browserNotesRef.current.restoreBinding(
             caller.request.commandId,
@@ -1393,6 +1418,15 @@ function NativeDesktopContent({
           imageDraftsRef.current.accepted(attachmentKey, proof.revision, proof.ids);
         }
       }
+      if (value.directory)
+        for (const attempt of value.conversationWorktrees ?? [])
+          if (attempt.status === 'cancelled' || attempt.status === 'failed')
+            settleWorktreeDraft(
+              imageScope(value.directory.storeId, attempt.sessionId),
+              attempt.sessionId,
+              attempt.commandId,
+              false,
+            );
       for (const input of value.inputSubmissions)
         if (input.withdrawn || ['accepted', 'applied', 'terminal'].includes(input.phase))
           consumeInputDraft(input.intent.commandId, input.intent.expectedStoreId, input.sessionId);
@@ -1442,6 +1476,11 @@ function NativeDesktopContent({
           ) ?? false,
         );
       const selecting = !!selectionRead.current;
+      // A receipt in this selection can consume its cached draft before the prepared frame is published.
+      const preparedDraft =
+        preparedView && value.selection
+          ? draftCache.current.get(imageScope(value.selection.storeId, value.selection.session.id))
+          : undefined;
       if (preparedView) editorDraft.current = undefined;
       setFrame((previousFrame) => {
         const previous = previousFrame.state;
@@ -1494,6 +1533,7 @@ function NativeDesktopContent({
           state: { ...value, selection: observedSelection },
           ...(preparedView && {
             ...preparedView,
+            draft: preparedDraft?.content ?? preparedView.draft,
             preparation: false,
             pendingSessionId: undefined,
             preview: undefined,
@@ -1937,6 +1977,12 @@ function NativeDesktopContent({
         if (saved && 'content' in saved && 'revision' in saved) {
           const key = imageScope(saved.storeId, sessionId);
           const known = noteDraftStates.current.get(key);
+          const submitted = submittedWorktreeDrafts.current.get(key);
+          if (
+            submitted?.id === saved.id &&
+            isCommittedPlainDraftClear(saved, submitted.revision, submitted.commandId)
+          )
+            settleWorktreeDraft(key, sessionId, submitted.commandId, true);
           const cached = draftCache.current.get(key);
           let restoredPlain: NonNullable<typeof known>['restoredPlain'];
           if (
@@ -3855,7 +3901,12 @@ function NativeDesktopContent({
     });
   }
   function trimSavedDrafts(target: string) {
-    const pinned = new Set([target, newTextScope, draftOwner.current]);
+    const pinned = new Set([
+      target,
+      newTextScope,
+      draftOwner.current,
+      ...submittedWorktreeDrafts.current.keys(),
+    ]);
     for (const rows of [submittedDrafts.current, clearedInputDrafts.current])
       for (const row of rows.values()) pinned.add(imageScope(row.storeId, row.sessionId));
     const first = firstRef.current?.creation;
@@ -3892,6 +3943,34 @@ function NativeDesktopContent({
       const key = imageScope(state.selection.storeId, state.selection.session.id);
       // An input event already owns newer content, even before React commits it.
       if (!draftCache.current.has(key)) draftCache.current.set(key, { content: draft });
+    }
+  }
+  function isSubmittedWorktreeDraft(key: string) {
+    const submitted = submittedWorktreeDrafts.current.get(key);
+    return !!submitted && draftCache.current.get(key) === submitted.draft;
+  }
+  function settleWorktreeDraft(
+    key: string,
+    sessionId: string,
+    commandId: string,
+    accepted: boolean,
+  ) {
+    const submitted = submittedWorktreeDrafts.current.get(key);
+    if (submitted?.commandId !== commandId) return;
+    submittedWorktreeDrafts.current.delete(key);
+    if (!accepted) return;
+    submitted.accepted = true;
+    const owner = noteDraftStates.current.get(key);
+    if (owner?.id === submitted.id && owner.revision === submitted.revision) {
+      owner.consumedCommand = commandId;
+      owner.signature = undefined;
+    }
+    if (draftCache.current.get(key) !== submitted.draft) return;
+    draftCache.current.set(key, { content: '' });
+    dirtyDrafts.current.delete(key);
+    if (selected.current === sessionId) {
+      if (draftOwner.current === key) setDraft('');
+      if (newDraftOwner.current === key) setNewDraft('');
     }
   }
   function consumeInputDraft(commandId: string, storeId: string, sessionId: string) {
@@ -4850,6 +4929,13 @@ function NativeDesktopContent({
     const provisional =
       !!original.worktree || value.creation?.input.firstInputCommandId === original.commandId;
     const published = firstConversationPublished(value);
+    if (original.worktree && (published || value.phase === 'failed'))
+      settleWorktreeDraft(
+        imageScope(original.creation.expectedStoreId, original.creation.sessionId),
+        original.creation.sessionId,
+        original.commandId,
+        value.phase === 'accepted',
+      );
     if (value.creation?.phase === 'created' && (worktreeCreation || published))
       markFirstCreation(original.commandId);
     if (sendingReceipt && (value.phase === 'failed' || value.phase === 'unknown'))
@@ -5028,6 +5114,7 @@ function NativeDesktopContent({
   }
   function isPendingFirstDraft(key: string) {
     // Main still owns the submitted draft until the input receipt. The empty editor is temporary.
+    if (isSubmittedWorktreeDraft(key)) return true;
     const first = firstRef.current;
     if (!first || key !== imageScope(first.creation.expectedStoreId, first.creation.sessionId))
       return false;
@@ -5152,9 +5239,9 @@ function NativeDesktopContent({
           },
           original.creation.workspaceId,
         );
-        original.savedPreparationRevision = noteDraftStates.current.get(
-          original.preparationScope,
-        )!.revision;
+        const savedDraft = noteDraftStates.current.get(original.preparationScope)!;
+        const savedDraftId = savedDraft.id;
+        original.savedPreparationRevision = savedDraft.revision;
         original.attachmentRevision = await imageDrafts.flush(original.imageScope);
         if (generation.current !== current || pageIntent.current !== page)
           throw Error('native_selection_changed');
@@ -5169,14 +5256,23 @@ function NativeDesktopContent({
           original.commandId,
         );
         setFirstSubmission(original);
-        draftCache.current.set(
-          imageScope(original.creation.expectedStoreId, original.creation.sessionId),
-          original.draft,
+        const sessionKey = imageScope(
+          original.creation.expectedStoreId,
+          original.creation.sessionId,
         );
+        draftCache.current.set(sessionKey, original.draft);
         setNewDraft('');
         // Only an exact committed source revision may be consumed by this first send.
-        noteDraftStates.current.get(original.preparationScope)!.consumedCommand =
-          original.commandId;
+        const owner = noteDraftStates.current.get(original.preparationScope);
+        if (owner?.id === savedDraftId && owner.revision === original.savedPreparationRevision)
+          owner.consumedCommand = original.commandId;
+        if (boundWorktreeDraft)
+          submittedWorktreeDrafts.current.set(sessionKey, {
+            commandId: original.commandId,
+            id: savedDraftId,
+            revision: original.savedPreparationRevision,
+            draft: original.draft,
+          });
         dispatched = true;
         const value = await bridge.request({
           method: 'conversation.send',
@@ -5562,6 +5658,7 @@ function NativeDesktopContent({
       storeId = directory.storeId,
       current = state.generation,
       feedbackEpoch = quitFeedback.current.epoch;
+    const submitted = boundWorktreeDraft && submittedWorktreeDrafts.current.get(key);
     newDraftOwner.current = key;
     setNewDraft(preparationDraftStore.current.get(key)?.content ?? '');
     setNewDraftReady('');
@@ -5630,11 +5727,16 @@ function NativeDesktopContent({
         saved.revision < 0
       )
         throw Error('draft_not_loaded');
+      const submittedRevision =
+        submitted && saved.id === submitted.id && saved.revision === submitted.revision;
+      // A read begun before admission can still return the submitted revision.
+      if (submittedRevision && submitted.accepted) return;
       const owner = {
         id: saved.id,
         workspaceId: saved.workspaceId,
         revision: saved.revision,
         managed: !!saved.content,
+        consumedCommand: submittedRevision ? submitted.commandId : undefined,
         signature: JSON.stringify({
           content: saved.content,
           browserAnnotations: [],
@@ -9048,6 +9150,7 @@ function NativeDesktopContent({
     (firstSubmission?.creation.sessionId === selection.session.id &&
       firstSubmission.result?.phase === 'unknown');
   function visibleComposerDraft(key: string, fallback: string) {
+    if (isSubmittedWorktreeDraft(key)) return '';
     const snapshot = draftCache.current.get(key);
     if (
       dispatchingInputDraft?.key === key &&
@@ -10104,7 +10207,9 @@ function NativeDesktopContent({
           : (worktreeInSession || (frame.preparation && !pendingReading)) && state && directory
             ? {
                 draft:
-                  newDraftOwner.current === newTextScope && !worktreeInputLocked ? newDraft : '',
+                  newDraftOwner.current === newTextScope && !worktreeInputLocked
+                    ? visibleComposerDraft(newTextScope, newDraft)
+                    : '',
                 scopeKey: newImageScope,
                 promptReferenceCache: promptReferenceCache.current,
                 promptReferenceScope: JSON.stringify([
