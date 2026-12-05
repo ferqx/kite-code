@@ -4,15 +4,124 @@
 
 读取时机：修改 Runtime 持久化/恢复、persistent command receipt、Protocol/Server/Client carrier/reconnect、模型或 MCP 故障处理、Sub-agent 取消清理、TUI 长生命周期测试，或生成 release fault/soak evidence 时。
 
-验证：`bun run test:runtime:fault`、`bun run test:runtime:soak`、`bun test packages/runtime-host/test/persistent-command-crash-windows.test.ts packages/runtime-storage-sqlite/test/store-conformance.test.ts apps/kite-service/test/isolated/runtime-command-restart.test.ts apps/kite-service/test/isolated/runtime-server-multi-client.test.ts apps/kite-service/test/isolated/runtime-stdio-carrier.test.ts apps/kite-service/test/isolated/runtime-transport-conformance.test.ts apps/kite-service/test/isolated/development-websocket-runtime-client.test.ts`、`bun test apps/kite-service/test/model-invocation-gateway.test.ts apps/kite-service/test/model-invocation-recovery.test.ts tests/integration/execution/workspace-filesystem-provider.test.ts apps/kite-service/test/isolated/execution/sandbox-execution-provider.test.ts apps/kite-service/test/isolated/execution/posix-supervisor.test.ts apps/kite-service/test/runtime/store.test.ts tests/integration/mcp-manager.test.ts`、`bun test apps/kite-service/test/subagent-artifacts.test.ts apps/kite-service/test/subagent-provider.test.ts apps/kite-service/test/isolated/runtime/agent.integration.test.ts tests/integration/runtime/event-codec.test.ts apps/kite-service/test/runtime/kernel.test.ts`、`bun run test:tui:system`、`bun run typecheck`。
+验证：`bun run test:runtime:fault`、`bun run test:runtime:soak`、`bun test tests/isolated/unified-agent/unified-soak.test.ts tests/isolated/unified-agent/dispatch-recovery.test.ts`、`bun run test:tui:system`、`bun run typecheck`、`bun run check:plan-evidence`。完整 formal 门禁与实际范围见[当前进度](../plans/unified-agent-refactor-v1-progress.md)。
 
-相关：`six-concept-runtime-architecture.md`、`failure-classification.md`、`cancel-resume-cleanup.md`、`../../apps/kite-cli/docs/tui-system-testing.md`、ADR-0115、ADR-0116、ADR-0164、ADR-0165、ADR-0166、Task 1C.7。
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+[历史报告模型](../../scripts/runtime/fault-soak-report.ts)、[其严格 verifier](../../scripts/runtime/verify-fault-soak-qualification.ts)与独立测试采样/重复原语保留，供原 retained evidence 和明确测试使用；旧 Runtime launcher 不恢复。当前正式 workflow 仍只调用 `unified-soak.ts` 与 `unified-soak-verify.ts`，不能将历史 verifier 的通过转授当前资格。
+
+## 当前 V1.3 owner 与资格边界
+
+当前 Store 内具备原输入证明的同会话历史，在新任务的模型上下文中须包含其他已中断、取消或失败轮次的准确生命周期事实，不能仅将旧用户输入原样排列后让新模型把它当作未完成授权。投影、显式接续及 Fork 封存边界归[Agent owner](../../packages/agent/README.md#人类输入工作选择与可靠结果)，原 Command／Execution 幂等与新模型重新提出旧任务分别核验。真实模型桌面断线、回执丢失及 SIGKILL 重开的过程证据归[Desktop owner](../../apps/desktop/README.md#普通客户端与测试诊断)；本机有界实测不授其他模型、平台或完整发布资格。
+
+用户最新确认按业务与清理正常、重复运行的内存趋势和没有已确认持续保留问题结束当前开发实施；原32MiB正式门禁保留为尚未取得的发布资格，不作为当前开发完成的唯一标准。按[当前Goal范围](../plans/unified-agent-refactor-v1-progress.md#当前-goal-收尾范围2026-10-13)停止root校准、性能负载与完整来源扩展。原断言、阈值、unknown和缺项拒绝保持，开发交付完成不授完整观测或正式阶段资格；Win/Linux发布前实测仍后置。
+
+用户要求避免过度验证和性能采集，正式功能证据按未变范围复用。已授权观测扩展的[耐久原生源码](../../native/runtime-observer/README.md)目前只接所有 Job／POSIX FilePoll、EventLoopTimer 实际准入与真实 partial 快照，未替换正式 Bun／安装资产；原 SDK27 编译失败保留，现已修复原生 SDK 选择并用本机 SDK26.5 取得完整构建和真实 Job／FilePoll 释放证据。其他资源类别与完整出生来源尚未接齐，独立 coalition task 前缀不代全 Runtime 出生证明。RSS 原红、全资源／身份与阶段门禁仍未闭合，源码审查不能证明“无内存泄漏”；准确已有失败归[原生观测记录](../plans/unified-agent-refactor-v1-progress.md#2026-10-13原生观测源码与性能诊断收束)。
+
+本轮消除 SQL finalized statement 的额外缓存 owner 后，只执行一次原450秒／九点生命周期验证：7386 cycles／14772 Model调用、实际子进程退出0与双EOF，八个原测量点RSS增长 `+166.609375MiB >32MiB`，仍为真实失败。它只有一个outer，不授原八outer／60–168分钟或完整资源资格；与旧负载／输入不同，不推改善或恶化因果。准确新输入与原始证据归[集中收尾进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13actions-恢复接线与-sql-语句缓存-owner-收尾)，不追加参数对照或采集。
+
+按用户2026-10-13最新安排，Win/Linux 本轮只以 Actions 配置完成和明确未实测备注验收，不要求本地／远端实际执行，也不作为当前实施收尾前置；本轮不触发 Actions。正式安装、版本切换、MCP、维护恢复与保数据卸载的现有接线保持，transport 同一三端矩阵另补四份独立正式恢复整例。未运行的平台仍标未实测，任何 macOS 结果不授 Win/Linux 原生资格，Windows Shell 原合同 guard 和原断言保持。
+
+原 macOS RSS `+115.203125MiB >32MiB` 仍为真实失败。该指标来自[原 lifecycle probe](../../scripts/runtime/unified-soak-probe.ts)自身 PID：同进程 Runtime／HTTPService／Client 和 SQLite Worker 完成任务、取消、重连、删除；[原 sampler](../../scripts/runtime/unified-soak-cases.ts)读取 `process.memoryUsage().rss`。它与源码外两 Service 的[默认 Shell／Task／MCP continuous](../../tests/fixtures/unified-agent/soak/continuous-default-shell.ts)是不同负载，不能混称。旧原始临时目录目前缺失，历史数值仍保留为未闭合失败，不声称已重新核验旧 raw。一次有界 JS heap 持有链诊断没有定位可据此修复的业务持有链：root 可达字节略降，Worker 增长主要落在 JSC FunctionCodeBlock；快照引入 full GC、停顿和分配，且候选不是当前输入，不能替代原 RSS 证据。native live allocation owner 尚未确定，不再重复参数对照。全 Runtime 出生后代可靠 producer、Bun activeResources/handles 仍缺失，formal verifier 的原拒绝保持；当前准确输入、原始记录与限制归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-12原生命周期的-vm-调用观察与严格读取)。
+
+按用户2026-10-13“性能这块不要过度检查，目前没有正式发布”的安排，本次性能诊断到此收束，不追加 Instruments 导出／采集、参数对照或性能矩阵，也不再要求用户操作现有采集窗口。RSS、资源观测和发布／阶段退出门禁仍保原失败与缺项；当前功能收尾按确定源码缺口和必要验证推进，不以本安排解除资格或宣布阶段退出。
+
+完整资格退出条件仍以原 formal verifier 和 §35 为准；当前开发交付已按用户另行确认的口径结束。历史间歇 SIGTERM 的首发送者仍未知，但解释该首发送者不是原独立门禁；原失败收据、当前 Shell 完整功能断言和真实清理证明分别保留，不能据后续绿色倒推历史原因。助手全文的再次人工粘贴确认也不是新增功能推进条件，未直接观测的 OS 剪贴板字节仍按证据范围说明。两项诊断未知不再单独扩大退出条件；原 RSS、完整资源／出生后代、平台及整体资格要求不变，准确核对归[门禁收束进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13回到原退出条件收束额外诊断依赖)。
+
+2026-10-19真实模型后的默认复验，在16槽Shell负载中另见原Job先以 `darwin_owned_child_read/errno=1` 失败、全Store随后才有cancel；这份现场与历史SIGTERM未知分别保留。Darwin pipe现使用同次原生错误快照，[确定性干扰回归及原4/16槽整例](../../packages/agent/src/jobs/README.md)已核实暂态错误不被后来线程errno覆盖、完整输出及准确停止。原子诊断未复现该自然EPERM，不声称已证其具体触发源，也不据局部通过解除上述资源或平台门禁。本轮真实模型与默认复验的准确代码、失败及覆盖边界归[测试记录](../../tests/e2e/live/model/collaboration-v1.1-cases.md#真实模型之后的默认复验)。
+
+macOS 的正式 web_fetch／SQLite [原 Worker owner](../../packages/agent/src/platform/process/owned-worker.ts)现保可信 preload 捕获的原 Mach right 到严格死名并准确释放；SQL ACK仍独立必要，缺身份、查询／释放失败或五秒收尾耗尽保未知与原锁，取消／timeout不掩盖清理未知。source observer／native leaf与built chunk属于准确运行资产保护，Service只装配metadata。当前[完整公开交接和真实窗口证据](../plans/unified-agent-refactor-v1-progress.md#2026-10-13macos-原-worker-收尾与准确锁交接)只授本机单Worker终态与原权释放；不能填全Runtime资源／出生后代、JSC／VM全部回收、activeResources／handles或RSS，也不解除Win/Linux或阶段资格。原formal verifier／八outer／九点／原RSS拒绝继续保持。
+
+原binary的Instruments诊断已取得采集器自身会话认证与方法实际运行，但backend拒绝non-debuggable目标的task-control附加，controller实际失败；[认证后原始证据](../plans/unified-agent-refactor-v1-progress.md#2026-10-13采集器认证后附加失败与当前完整回归)继续保留，不再将观测缺失归因为用户尚未认证。后续只在私有诊断目录给原Bun副本增加get-task-allow，原17个file-backed section字节、全部section／加载地址保护和UUID保持，LINKEDIT／签名size差异明确记录；安装Bun、正式运行资产和永久系统权限保持原输入。新副本的原五秒方法采集与公开detail导出均实际0，但1118条live行没有匹配原两块缓冲区，释放／存续字段和VM区间／业务frame覆盖仍未证明。该副本是新签名／SHA的诊断输入，不授原binary／RSS／完整资源或阶段资格；准确表筛选、检查区间和时基映射仍待核对，不从当前表无样本推断整trace无分配，也不重复参数／负载。实际范围归[副本观测进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13私有调试副本与原生分配导出范围)。
+
+默认Web的parser原owner现另接入已有Run binding disposer，普通Tool保存unknown及释放permit不会抹掉其清理失败；Service仅组合独立清理接口，Runtime保原lease、拒绝关闭和Profile维护交接。实际scope在授权派发后取得，配置及目录保持被动。三端可执行的[完整未知收尾调用者](../../apps/service/test/isolated/web-fetch-cleanup-ownership.test.ts)在本机核实际parser、注入JavaScript terminate失败、活进程维护拒绝、所属进程实际退出和原数据冷读零重放；它不授真实OS API故障、全资源观测或阶段资格；通用配置准备交接另按下述当前范围核实。准确范围见[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13默认-web-run-的清理所有权)。
+
+配置准备／清理双失败现经Agent公开可信类型移交实际资源，五个根／child／恢复resolver复用原配置清理预约及严格门禁，不猜任意cause或重放disposer。Service默认externalFiles的无消费者第二目录owner已删除，standalone真实Files仍保功能；实际资源未闭合时Profile使用权及恢复lease保持。[原准备证据](../plans/unified-agent-refactor-v1-progress.md#2026-10-13配置准备清理与正式维护交接)含真实Service返回前失败整链、返回配置后的失败／健康对照及child父Tool unknown／零后续Model。[显式恢复准备验收](../../apps/service/test/isolated/recovery-preparation-ownership.test.ts)另从正式 SDK 直接进入三个返回前失败接收者，核实际 Files、两原错误、一次关闭与原数据保持；关闭拒绝之后原 lease／Session owner 和维护锁仍保留，所属进程实际 0 与双 EOF 后才公开备份及完整冷读零重放。它补齐这三个直接分支的本机证据，原完整恢复回归仍核正常、版本和后置 cleanup 合同。瞬时I/O全部失败路径、全census／handles／出生后代、RSS、Win/Linux及阶段资格继续保留，准确范围见[当前进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13显式恢复准备失败的维护交接)。
+
+项目指令、Skill 正文／资源及 Workflow 同步文件读取现由[Agent 知识作用域](../../packages/agent/src/platform/knowledge-reads.ts)保实际 FileHandle／fd、原读取和关闭错误，封口后等待已准入完整读取，关闭未知不重试。正式 Run 沿原 disposer／准备 marker，任务外普通和手动 Workflow 目录沿本实例 list 收尾及 Service beforeResourceClose 接线；metadata 重建不丢资源。三端可调度的[完整 Service 验收](../../apps/service/test/isolated/knowledge-cleanup-ownership.test.ts)在本机核原 close 边界 JS 拒绝、取消不吞 unknown、在途关闭与维护拒绝，所属 child 实际0和双 EOF 后完整冷读零重放；[Agent owner 验收](../../packages/agent/test/isolated/knowledge-reads/owner.test.ts)另核两原错误与全部并发资源。它只部分收束上述瞬时 I/O 缺口，不给其他 I/O、自然 OS 失败、全 Bun 资源／handles／出生后代、RSS或阶段资格。取舍见[知识资源决定](../../.agents/notes/implemented/bug-fix/2026-10-13-knowledge-read-custody.md)，实际输入和有限结果归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13同源知识读取与正式目录收尾)。
+
+私有[Darwin VM 导入观察器](../../scripts/runtime/native/unified-soak-vm-observer.darwin.c)现记录构造器之后的 mmap／munmap／madvise、原返回值与 errno、PID／kernel birth／线程、保守 Mach 时间区间和 image／相对 PC。它按原参数转交 syscall；V2 分别保留 mmap 请求地址与实际返回地址，记录容量溢出整条拒绝并计 writeErrors。原采样之后才允许插入诊断 mark，不替换生产资产、sampler、GC、负载或 allocator。观察器不覆盖所有 VM API、活跃分配块或全 Runtime 资源／后代，不纳入正式报告或平台 backend。
+
+[纯读取器](../../scripts/runtime/unified-soak-vm-observer.ts)和[无平台跳过的完整测试](../../tests/isolated/unified-agent/unified-soak-vm-observer.test.ts)在三端读取同一封闭协议：严格核 UTF-8／重复键／出生身份／时基／序列／完整 frame／footer／writeErrors，64 位地址与时间保原字符串／BigInt。V1 缺 mmap 请求地址明确为 unknown，不能补零；V2 每项必须保请求字段，非 mmap 为零。默认限 256MiB／10 万事件／16KiB 记录，显式上限 1GiB／100 万事件。交集分析现分别索引 mmap／munmap，剪去不交地址及全部早于原 mapping 的子树；mmap 只查询是否存在歧义，munmap 保留每条准确交集与原 trace 顺序。默认 200 万／上限 1 亿计算预算保持，索引构建、排序、访问及区间处理均计费，超限失败，不截断、去重或推定释放。当前原 450 秒／九点 V1 诊断的 358,342 条记录严格读取成功，但完整交集仍超限：仅相同地址／长度的必要 munmap 交集已至少 527,712,192 条，停止重复这一全量分析。与原 Bun UUID 匹配的既有符号现确认主要导入调用栈为 mimalloc 后台清扫，不等于 SQLite Worker 或业务分配持有链。mapping／live allocations／business owner 继续 unknown；准确失败与计数依据归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-13rss-离线读取缺口与完整观测来源)，不作正式稳定性通过证据。
+
+macOS MCP stdio 的原启动失败已按准备清理缺口修复，原连接／Tool／RPC取消与准确 owned stop、正常退出、源码树外默认 Source 和维护后 cold 原结果的完整文件证据归[当前进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-11macos-mcp-stdio-完整连接与正常退出)。启动与停止合同仍归[MCP owner](../../packages/agent/src/mcp/README.md#显式-stdio-guardian-port)和共享 platform；本轮只闭合该完整用户链的本机缺口。原 RSS 红、activeResources／handles、全 Runtime 出生后代观测和八 outer／九点仍阻 P6／§35／最终退役；Win／Linux实机按上述用户安排后置，不以这些局部结果宣布阶段退出。
+
+Windows installed TUI 源码现接独立 Terminal／登记 Native 的同一稳定前门与真实 ConPTY 完整用户链，当前合同归 [Terminal owner](../../apps/cli/docs/terminal-release.md#windows-installed-tui-正式调用者)。原九份私有记录的 Profile guard 在权限探针之前登记操作；准确 Close 未确认保原 SH／EX 和首次错误，不释放锁或自动重试。PTY 在创建前纳入原 Job，普通退出另核产品／PTY／driver 与全部输出 EOF、Job0／wait／strict Close、未 Terminate 和安装 EX。原 Job 成员证明只覆盖这次用户链，不填补整个 Runtime census、activeResources／handles、原 RSS 红或八 outer／九点。Windows/Linux 实际执行按上述用户安排后置，本机 mock／适用原测试不代平台资格，不提前退出 P6／§35／最终退役。
+
+根默认八 workspace、fault/CI soak、stdio/transport 和真实 TUI runner 已使用新公共 Runtime/Client/Store；旧 `run-fault-soak.ts`、旧 State/Host/carrier 测试不参与正式/default/CI。当前负责入口是[新 runner](../../scripts/runtime/unified-soak.ts)、[报告/verifier](../../scripts/runtime/unified-soak-report.ts)和[实际测试](../../tests/isolated/unified-agent/unified-soak.test.ts)。下面旧阶段、场景和遥测实现只保历史依据；适用的 no-replay、原 scope、实际清理、资源增长和平台身份约束继续有效。
+
+新 runner 的已有直系 probe 现交接真实收尾来源：每个 attempt 的 lifecycle／cases／continuous 保存 `probeExits`，原 crash／recover point 保存 `kernelState`。它们绑定实际 spawn 的 kernel birth、父 runner、原 `exited` 返回值及退出后同身份核验，stderr 从启动即消费并确认 EOF；absent／reused 才能确认，alive／unavailable 拒绝。信号退出是否已结算使用原 Promise，不能凭仍为 null 的 `exitCode` 再发停止；正常和失败收尾均保原错误，多个错误分别保留。v2 新字段出现时严格核封闭字段／顺序／采样出生与父身份；旧诊断可读，formal／full collection 缺新收据仍拒绝，不加入 eligibility 排除。这只补原 runner 直接拥有的 probe，不代整个 Runtime 后代、Bun activeResources／handles、RSS 或旧异常 Source 窗口的清理证明；准确执行归[当前进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-12资格收尾来源与-web-固定能力归属)。
+
+当前 closed `unified-soak-v2` CI 固定七类：长历史/显式资源策略、子任务取消、Model传输、MCP churn、Runtime SIGKILL、SQLite/日志故障和真实TUI生命周期。当前enum图的源码外CLI实测66.894s，七类各两点passed且cleanup确认；报告digest87a6c8fd760930c09ca49cd490bdc06793286782a8466f26a2cfcabe66acf50a。完整Soak5文件52项298断言与Root native4项32断言分别通过，旧26/81及其他报告只属于各自源窗口。v2必须保存原probe/sampler SHA，TUI使用owned compiled sampler，不回退源码路径；具体冻结见[进度](../plans/unified-agent-refactor-v1-progress.md)。旧v1不得升级formal。persisted diagnostic退出0；同报告formal退出1，拒绝资源/完整后代、来源、点数/时长与连续负载缺资格。8外层、每类同一真实进程warmup0+measured1—8、每outer≥450s且总≥60分钟真实busy、168分钟全局上界和单point/operation180s仍强制；构建、固定sleep、collector等待及并行busy求和不能充数。
+
+[V1.3 D17/§7.5](../plans/unified-agent-refactor-v1.md#75-调度与重试)明确退役旧隐式累计预算和隐藏子任务总步数。旧 budget/reservation lifecycle 不能成为新运行或资格前提；替代场景核实际显式并发/等待/取消释放和输出保留策略，并证明不存在旧隐藏门槛。v2已去掉旧 `actual_runtime_budget_ledger` 条件；真实公开路径核单槽等待、取消释放、13顺序Run及同Run13个Tool、完整输出hash和真实审批/压缩，不重建资金账本。效果 fixture 的物理 ledger 仍只证明原效果及零重放。safe retry由明确单层负责并记录原 attempt；MCP局部失败/未知停止按新§15.3，不为测试重建旧 Manager/circuit engine。
+
+[新原生观测](../../scripts/runtime/unified-soak-native.ts)在macOS调用固定公开libproc ABI，核FD与准确BSD启动sec/usec；Linux保原proc目录FD及bootID/startTicks，尚未本机执行，Windows明确unsupported。失败记不可用，不以数值PID或随机nonce替代原生身份。本机[独立测试](../../tests/isolated/unified-agent/unified-soak-native.test.ts)4项32断言核真实FD增长/关闭、所属子PID原启动/退出及四个process EventEmitter listener注册/完整移除。runner已接原逐点收据，稳定SIGKILL collector与真实TUI自身各九点专项已通过；当前CI另各保两点。原FD/ppid/start与raw listener是对应指标，不能冒称全部资源或全部后代资格。
+
+[Bun兼容说明](https://bun.sh/docs/runtime/nodejs-compat)明确getActiveResourcesInfo、_getActiveHandles和_getActiveRequests返回空数组，async_hooks不能提供完整生命周期hook。[固定 1.4.2 源码](https://github.com/oven-sh/bun/blob/744846f844374847c902b5e7fd59b4342a51ef99/src/jsc/bindings/BunProcess.cpp#L2653)另确认 report 的 libuv／workers 同样是空数组 stub，不能作替代来源。所需 activeResources／handles 是采样时真实活跃资源及保留增长，不能以历史 alloc/free、FD／线程／Mach port 或已登记 owner 数量替代。当前两项仍为 null。process EventEmitter的eventNames/listenerCount/rawListeners已在真实TUI自身接线，本机九点与当前两点均保原收据；仅因此移除listener/stable SIGKILL/TUI focus三项。activeResources、handles及整个Runtime的全部owned descendant启动身份仍缺资格。默认macOS Shell的独占coalition全树证明只覆盖本次Job，不补齐这些全局指标；Win/Linux运行资格仍需其实际平台证据。当前qualification preflight在macOS列上述三项、其他平台另保背景Shell/required-platform continuous两项；整体仍blocked，不能以局部默认producer或原生FD代替完整资源观测。用户已授权扩展到可审计 runtime 观测实现及所需系统权限的原生采集端；授权不等于已有完整 producer、受限系统 entitlement 或采集通过，当前接线与拒绝保持，实施范围归上述本轮进度。
+
+显式本机完整采集使用 `bun run scripts/runtime/unified-soak.ts --profile=qualification --collect-blocked --output="${TMPDIR%/}/kite-full-soak/report.json"`。报告父目录必须属于当前用户且不可被其他用户写入；macOS 的私有 TMPDIR 可创建缺失的0700子目录，共享 `/private/tmp` 不能直接作为报告父目录。仅 macOS 接受此选择；未指定时仍执行原有界 preflight。完整采集沿同一 runner 固定执行8outer、七类各warmup0+measured1—8、每outer真实busy≥450000ms、全局60—168分钟及单操作180000ms；没有iterations/seed/duration override。closed preflight仅增加准确 `collectionMode:"full"`，仍保blocked和全部缺项。已支持的检查全部通过时报告仍inconclusive／CLI退出1；实际负载失败则报告failed／退出1，formal verifier继续拒绝。单独的采集校验复用原formal行为、身份、清理、时长与已支持数值资源增长检查；仅分类现有资格缺项，FD/listener缺失、真实失败、缩短/删点/虚增busy均失败，不能据此发布或退役旧路径。
+
+完整采集每个已完成的lifecycle、crash series及case matrix阶段复用最终报告的原保留资源增长判定，触发时立即以 `retained_resource_growth` 失败并保留私有原root与JSON。原32MiB RSS阈值、连续三点／六次增长规则、warmup与测量点基线均保持；提前失败不能作为少于八轮的通过。当前真实450秒九点负载已自然触发RSS增长失败，尚未取得完整稳定性资格，原始观测及冻结核对归同一[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-08macos-完整负载采集与冻结候选)。
+
+Store Worker 当前在同步请求的成功或失败 ACK 前释放 Operations 创建的原生 query/prepare 语句，关闭前继续使用 strict close；实现和原生句柄验收归 [Store owner](../../packages/agent/src/storage/README.md#worker-请求内的原生语句)。私有原 450 秒归因对照中，SQLite 原生分配峰值由约134.6MiB降至约2.8MiB，但释放对照仍触发原 RSS 门槛；该结果仅支持 SQL 语句 owner 的收束，不补齐八轮稳定性、Bun 全局指标或整个 Runtime 后代资格。
+
+公共 Store 的 Worker 构造同步失败现释放此前取得的 Profile 使用锁；正式 Service 的安全 unavailable 诊断存活期间，同一 Profile 维护备份可实际取得 EX，原数据与恢复后的冷读身份保持。准确源码和整例归 [Store owner](../../packages/agent/src/storage/README.md#worker-构造失败的-profile-释放)；构造失败没有创建线程，这项清理不补齐正常 Worker 物理退出、原 RSS 增长或整个 Runtime 资源资格。
+
+Runtime/Session 的空闲串行 Semaphore 索引现由 [原资源 owner](../../packages/agent/README.md)在最后许可归还或无 holder 的取消后移除；handoff 和未确认 Job 的原 permit 继续保留。真实 Runtime／SQLite 原结果、取消与 cold 回归仅证明该保留引用收束，原 Model-only lifecycle 不消费这些串行 Tool 键，不能据此解除原 RSS 失败、Bun 全局指标或全部后代资格。
+
+Store strict-close 未确认时，[原锁 owner](../../packages/agent/src/storage/README.md#store-关闭未确认时的锁归属)现保持原 Session／恢复／Profile 锁，失败 Service 的诊断与原错误继续保留；同一实际宿主退出后，才由维护与冷读回归核原任务和完整结果。成功 ACK 的正常交接保持。该错误修正不把 terminate 请求当线程退出，也不证明原 Model-only RSS 增长已解决或全 Runtime 后代／资源指标具备资格。
+
+原 Model-only RSS 的[本次原生归因](../plans/unified-agent-refactor-v1-progress.md#2026-10-10原-rss-负载的原生分配与驻留归因)复用当前候选的原450秒／九点负载，只在私有副本增加观察。完整 mimalloc 页与 system malloc 统计、同一原进程的两份 VM 映射已取得；root／Worker native dump 重叠，不按角色求和。增长主要见于 allocator tag 的 clean resident 类别，尚无具体业务分配或可重用页证明。诊断接口自身 collect 与同步 dump 会干预分配器；业务完成退出0不等于原资源门禁通过。原 RSS 增长仍失败，不以 physical footprint、在用块容量或此私有候选替换原32MiB、八outer和全部资格要求。
+
+同一归因的本机自身进程观察确认MADV_FREE_REUSABLE可让footprint下降而原RSS保持，真正munmap后RSS才下降；不能据此解释原负载全部增长。唯一 `MIMALLOC_ARENA_RESERVE=0` 启动控制恢复原未插桩Worker／probe／sampler，完成原450秒／九点业务后RSS仍增115.203125MiB，原三点与增长规则失败。参数未接入正式入口，此候选已收束，准确源码、实际进程、冻结核对与失败保留在上述进度。Bun完整全局观测、全Runtime后代与平台资格缺项继续保持，不重复关闭矩阵或将本控制建为独立目标。
+
+完整probe的default continuous现使用父runner已冻结且重新核验的Terminal候选，传递原canonical root，两个Service、包内Bun/SQLite、Shell producer和cold reader共享该完整包。源码外编译后不重新定位仓库或构建另一候选。普通独立fixture未提供候选时仍沿既有builder；实际完整8outer结果与当前编译验收归[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-08macos-完整负载采集与冻结候选)。采集probe失败保留私有原root与精确阶段日志以核原Job／DB／错误；它不建立新的执行authority或扩大生产启动行为。
+
+持续lifecycle采样以首个真实周期为warmup，随后按原活动窗口分布固定观测点；每个窗口继续执行原完成／取消／重连／删除周期，而不是sleep等待。只在边界采样并保准确0—8序号，原180秒timer覆盖整个观测窗口，结束／异常均释放。旧滚动数组丢弃早期点的实现已移除；报告另核每个原point序号，不能把最后几次快速循环当整段资源稳定性。实际两秒红／绿与当前完整结果归同一[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-08macos-完整负载采集与冻结候选)。
+
+[持续负载 fixture](../../tests/fixtures/unified-agent/soak/continuous.ts)使用[计时/verifier leaf](../../scripts/runtime/unified-soak-continuous.ts)。旧 closed v1 diagnostic 两Service/20Session/40个同步Tool和attached Child Execution保原范围；这些子Agent不是OS进程，v1不能提升为formal。[默认 producer](../../tests/fixtures/unified-agent/soak/continuous-default-shell.ts)现由 macOS closed v2 与 Linux closed v3 选择同一完整source-free Terminal默认Service，未传configure/customTool/Job/permission adapter。普通Files.write、通过spawn_agent及wait_agent_events核准确成功终态的child、detached Shell/wait经过原权限/Job和持久Store；普通spawn不生成legacy required义务，原内部required门禁继续由Agent回归验证。真实Shell执行固定65536次64KiB SHA256，原stdout包含command nonce/start/end/units/digest并逐一关联原Execution、完整输出SHA和全树停止事实。macOS保原coalition条件，Linux必须使用自身namespace证明，不借用Mac字段或diagnostic回退。
+
+macOS 默认 producer 已沿原公开 `spawnChild` 保存两个真实 Service 的出生身份，并在 READY 后及原关闭前以同 PID／PPID／启动时间包围 libproc RSS／FD 读取；独立 closed v1 [Service 资源收据](../../scripts/runtime/unified-soak-service-resources.ts)严格核同 Store／候选／实例，原 `close()` 与 `exited` 的退出码、reap 及原身份已不存在或被准确新身份取代。冷收据只由原关闭后只读核验的 cursor／Provider 次数生成。旧 persisted native observation 与 closed v1／v2 continuous 格式保持；资源字段出现时必须通过严格 leaf，旧缺字段结果不补授新资源证据。观测不发送信号；SDK关闭自身仍可能使用 fallback，因此零退出码／reap不单独证明没有fallback。activeResources／handles明确unsupported并保持null。仅两个Service边界，不证明全部Runtime后代、九点增长或八轮稳定性。原完整短例的全部18项断言与180秒预算保留，另核资源收据及缺RSS／仍存活拒绝；当前实际执行归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-10默认普通任务的service资源与退出证据)。
+
+Linux continuous v3另要求两Service closed v2边界收据：同一原 `/proc` 目录FD内，以boot UUID／start ticks／PPID前后核有界VmRSS与FD枚举，严格关闭未确认时返回null／unavailable。原spawn、READY、preclose、实际exit0／reap／kernel absence或reuse以及cold Store／cursor／Provider必须连续一致；原Mac资源v1保持。它仅为默认调用者提供有限Service证据，不修改原RSS增长门槛或全Runtime观测缺项，Linux真实内核运行资格仍pending。
+
+Linux每个原Job必须同时保存warm只读原Store取得的完整startup reference与原终态result。v3严核原Session／Execution／nonce、Service owner、wrapper／init／root的原PID／parent／birth／localPid和namespace dev／ino；ready尚无退出或关闭，terminal须实际root code0／raw0、空树、两pidfd死亡、wrapper实际exit0／reap／close、双EOF及全部原FD关闭。关闭后新readonly reader核完整原reference／result／output／Command／cursor和零Provider；冷收据不重开控制对象。namespace inode可重用，不能单独当永久身份。报告按实际平台选择版本；原v2历史缺字段语义及全部formal资格缺项保留。准确源码与本机限定验证归[当前进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-10linux-持续普通任务的正式调用者迁移)。
+
+正式[MCP stdio后端](../../packages/agent/src/mcp/README.md#显式-stdio-guardian-port)已从继承PGID切换到独占launchd resource coalition。原connection Job保存closed v2三角色：Service直接broker与guardian直接server的实际exit／reap，launchd guardian的真实出生／PPID／kernel absence及exit:null；另存原coalition id／unique／pidversion、claim／terminal count1、processTreeStopped和准确registrationRemoved。源码外Tool／取消／维护恢复和installed默认Service明确连接／退出／cold原GET保完整记录、输出、cursor与零重放。原自然exit整例核setsid／reparent后代确实停止且外部树存活；认证前broker强杀的未启动清理单独核原注册。旧v1仍原guardian-and-server-only语义；完整所属MCP树不补全Shell证据交接、OAuth launcher或整个Runtime后代，activeResources／handles和完整报告的原descendant拒绝仍保。配置与秘密不入收据，远端Tool效果停止仍未知；具体当前实现和真实失败归owner与[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-10正式-mcp-完整所属进程树与旧组路径退役)。
+
+三平台原 `mcp_churn` stdio collector 现均接默认 Source→Core 准入→connection Job，保原实际 exit7／Tool outcome_unknown、HTTP catalogue drift／release、全部断言和180秒预算；非macOS旧直接stdio adapter回退已删除。每个point使用closed v1 [原 Job 交接](../../scripts/runtime/unified-soak-mcp-handoff.ts)，严核原 Store／Session／Job、独立 operation Command、原用户 Run 的 connect／call 身份、同平台原 progress→terminal，以及cold原完整 Execution／两个 Command／Run／输出／reference、cursor与Provider零重放。v2保原Mac三角色／coalition合取；v3核原FILETIME／root wait7／Job0及guardian实际exit0／reap／观察关闭；v4核原namespace devino／init-root birth／本地PID、root wait7／raw1792和wrapper实际exit0／双EOF／全FD关闭。Windows ready的active计数尚未采样时可为null，terminal必须实际0；ready与unknown不充作结束。
+
+top仅重复首point，不能借另一点身份或遗漏其余point收据。出现字段时CI及formal均严核；formal缺原Job交接另拒绝，旧无字段CI保诊断范围。compiled probe只从父runner同候选定位built guardian、Bun及Linux init／canonical Bubblewrap，无源码／构建／adapter回退；缺资产或正式owner失败保原失败。原Source关闭unknown时`cleanupConfirmed`保false，不因相邻旧fixture释放而覆盖。该有限Job交接不补整个Runtime census、Bun counters、原RSS、八outer／九点或全报告资格；Win/Linux实际原生／installed尚待既定验收。准确错误与本轮完整文件证据归[当前进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-10三平台-mcp-正式-soak-调用者迁移)。
+
+默认 Shell 原 Job 现交接完整 `shell-owned-coalition` 启动／终态事实：准确 root WNOWAIT／waitpid、原 guardian／coalition／注册清理及直接 broker 实际 exit/close；新 continuous producer 必须取得严格 ended 记录，并在 cold 原 Store 核完整 result 与 startup reference 身份不漂移。旧 v2 无字段保持原有限语义，新字段存在必核原 Session／Execution／coalition／Service owner；具体实现归[Jobs owner](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)。OAuth 原 Login 的 launcher 另随原 Auth result 保存实际出生及 exited/reap，cold Query 核原证明和完整 finalization digest，公开九字段 payload 保持，浏览器 external，范围归[认证 owner](mcp-authentication.md)。这些 owner 交接不合并成全部 Runtime descendant census，不替代原 RSS、activeResources／handles、八outer／九点或全报告门禁。
+
+Native Main 的普通用户 Git 查询／切换和编辑器 launcher 已沿同一 [Caller owner](../../apps/desktop/README.md#原窗口关闭与退出收尾)封闭退出准入，保存首次失败并等待直接 ChildProcess 的实际 close；原15秒／10秒操作期限与20秒退出等待保持。该直接 handle 证明只覆盖所属 helper，外部编辑器、任意后代树及整个 Runtime 的资源观测不因此闭合；原 RSS 失败、八outer／九点、activeResources／handles和全报告 descendant 拒绝继续保持。必要 Node／原完整窗口证据归[本轮进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-10native-普通用户操作的所属-helper-收尾)。
+
+Windows installed Native正式caller现接同job准确候选、零参数稳定前门和真实窗口／维护完整链，边界归[Native owner](../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现)。私有Job成员原HANDLE观察只证明本次原Job归属，普通退出必须另核原Main／Service wait、Job空树、完整close及未请求强制终止；公共MCP v3投影保持。这份源码与本机mock不填补完整Runtime census或RSS／activeResources／handles，Windows原生正向执行与P6／§35／最终退役资格仍未闭合；按用户顺序在重构后执行平台验收，本轮不dispatch或重复参数实验。
+
+每cycle固定两Service/20原Session，slowSSE实际阻塞、peer事件及原cursor重连，busy仅取实际Shell计算区间并集。独立[短验收](../../tests/isolated/unified-agent/unified-default-shell-continuous.test.ts)做两cycle/40Command并cold核原Job/输出/Command、游标和Provider零重放；它本身不满足450000ms。formal组件须实际并集≥450000ms，每个operation/admission≤180000ms，固定两Service/20Session/≥2cycle，完整source hash/工作量/原IDs/输出/stop/cold proof均成立；延长wall、并行求和或伪造busy不能通过。macOS／Linux以外的平台与预取消在Profile I/O前拒绝，未知效果或清理失败保原证据；Linux源码准入不解除required-platform qualification缺项。原注册unknown与之后子策略接入后的两次启动unknown保留；当前带有界诊断的producer正式组件14cycle/280Command、busy并集482073ms、wall570070ms及完整cold/零重放实际通过，原两次启动unknown的准确原因仍未确认。准确代码、原失败与修正证据归[当前进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-07macos-默认宿主-shell-与持续负载)。单个macOS组件不等于8outer/60分钟、全局资源、T110三平台或发布资格；Win/Linux依用户选择在重构完成后由GitHub Actions另验。
+
+
+[默认 Native Shell 用户路径](../../apps/desktop/test/isolated/native-shell-lifecycle-bundle.test.ts)已在 macOS 真实安装、删除全部原候选后核页面新建三个 Job、完整 stdout/stderr、准确单项停止、Main SIGKILL/父 EOF 和 Service SIGKILL 的真实全树清理，两次冷读保原 Store/Job/输出/游标且零重放。实际 installed 前门与 Main/Service 保双层使用锁，全部退出后可独占，卸载保原 Core/Native DB/config 字节及 inode。只读 kernel observer 保存原 unique/version、不同组/真实 orphan 和本次 coalition 空证明，身份暂不可读不当作 absence。这补齐默认 Native 的安装 Shell 消费者组合，不给 MCP stdio 或整个 Runtime 的全部所属后代、activeResources/handles、其他安装故障、完整 formal 或其他平台赋资格；当前原始证据与完整默认门禁归[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-08默认-shell-实际安装入口与保数据卸载)。
+
+SQLite的当前FULL证据来自独立owned pager真实max_page_count；公共Store日志故障来自真实trigger事务回滚和移除故障后成功，两者不能合并宣称公共Worker实际磁盘FULL。Model传输429/503与partial/abort保持准确单attempt，不以测试重跑制造生产retry。
+
+Linux Native 阶段的原完整默认图实际在本机持续负载出现 `SQLITE_BUSY` Run 失败，qualification 报告准确记 failed、不是 blocked 通过。正式写连接的原100ms实验窗口现改为 SQLite 原生累计等待1000ms，只读/preflight保100ms；真实300ms持锁正例与持续持锁失败/原意图缺席沿 [Store owner](../../packages/agent/src/storage/README.md#写锁的有界等待)验收。它不重发事务回调或业务请求，也不改变180s诊断、8outer/60分钟/168分钟formal预算；原红日志和阶段复验归[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-07linux-native-安装生命周期)。
+
+Windows真实代码安装／冷回退完整caller现另接[同job两候选与原源码物化](../../tests/fixtures/unified-agent/windows-cross-version.qualification.ts)，沿实际CLI／Native普通任务、完整历史、明确接续和installed维护恢复／卸载验收；具体产品链与绝对预算归[Terminal](../../apps/cli/docs/terminal-release.md#windows-真实代码升级与冷回退调用者)和[Native](../../apps/desktop/docs/native-release.md#windows-managed-native-当前实现)。自然exit0／完整双EOF／原Job0／未Terminate／strict Close是成功条件，关闭未知保同原owner而不二次关闭充通过。本机公开Runtime普通与sealed读回仅证明对应读取修正，不证明Windows原生、完整Runtime后代／activeResources／handles或RSS。原`+115.203125MiB >32MiB`、八outer／九点／60—168分钟及完整观测仍直接阻P6／§35／最终退役和依赖其结果的P7，不构成独立安装／版本／维护源码的前置；没有重复参数对照或放宽门槛。当前平台运行按用户安排留后续GitHub Actions，源码接线及局部通过不宣告阶段退出。
+
+## 历史实现与仍适用的约束
+
+旧实现验证：`bun run test:runtime:fault`、`bun run test:runtime:soak`、`bun test packages/runtime-host/test/persistent-command-crash-windows.test.ts packages/runtime-storage-sqlite/test/store-conformance.test.ts apps/kite-service/test/isolated/exclusive/runtime-command-restart.test.ts apps/kite-service/test/isolated/runtime-server-multi-client.test.ts apps/kite-service/test/isolated/runtime-stdio-carrier.test.ts apps/kite-service/test/isolated/exclusive/runtime-transport-conformance.test.ts apps/kite-service/test/isolated/development-websocket-runtime-client.test.ts`、`bun test apps/kite-service/test/model-invocation-gateway.test.ts apps/kite-service/test/model-invocation-recovery.test.ts tests/integration/execution/workspace-filesystem-provider.test.ts apps/kite-service/test/isolated/exclusive/execution/sandbox-execution-provider.test.ts apps/kite-service/test/isolated/exclusive/execution/posix-supervisor.test.ts apps/kite-service/test/runtime/store.test.ts tests/integration/mcp-manager.test.ts`、`bun test apps/kite-service/test/subagent-artifacts.test.ts apps/kite-service/test/subagent-provider.test.ts apps/kite-service/test/isolated/runtime/agent.integration.test.ts tests/integration/runtime/event-codec.test.ts apps/kite-service/test/runtime/kernel.test.ts`、`bun run test:tui:system`、`bun run typecheck`。
+
+相关：`six-concept-runtime-architecture.md`、`failure-classification.md`、`cancel-resume-cleanup.md`、`../../apps/kite-cli/docs/tui-system-testing.md`、[Agent Note 0115](../../.agents/notes/implemented/process/2026-08-18-ps03-deterministic-synthetic-replay-qualification.md)、[Agent Note 0116](../../.agents/notes/implemented/process/2026-08-18-ps02-github-actions-native-evidence-authority.md)、[Agent Note 0166](../../.agents/notes/implemented/simplification/2026-09-02-decouple-app-server-process-from-durable-session-authority.md)。
 
 ## KASD-01局部资格
 
 KASD-01 Store前置已取得局部资格：两个真实Bun进程可在同一空`kite-session.sqlite`上并发首次open并收敛到唯一exact epoch；同Workspace两个
 真实进程可分别写不同Session，争用同一Session只有一个generation writer。旧epoch、partial与corrupt target均fail closed为
-`store_upgrade_required`，现有`kite.sqlite`保持不变。全部Session write port进入统一mutation scope；并发open的深验固定单一read snapshot；
+`store_incompatible` 或 `store_migration_required`，现有`kite.sqlite`保持不变。全部Session write port进入统一mutation scope；并发open的深验固定单一read snapshot；
 fork source fence、target generation 1与全部target事实同事务并覆盖后段fault rollback。
 
 effect matrix证明prepare/dispatch/renew、State receipt settle、late terminal与unknown generation binding。真实SIGKILL fixture在prepared effect后杀死
@@ -22,7 +131,7 @@ Host恢复或TUI lifecycle，因此不是release qualification。验证：`bun t
 
 global config局部资格以真实process证明同一文件互斥、不同文件无global lock、两个TUI并发保留不同preference字段，以及TUI与模拟App Server并发
 保留preference/provider字段。Workspace Trust不再按5秒mtime抢锁；MCP与provider/model在锁内重读revision。该证据不替代Windows owner ACL或完整
-App Server lifecycle qualification。验证：`bun test packages/kite-local-runtime/test/isolated/config-file-mutation-lock.test.ts apps/kite-cli/test/isolated/preferences-concurrency.test.ts apps/kite-service/test/isolated/config-multi-process.test.ts`。
+App Server lifecycle qualification。验证：`bun test packages/kite-local-runtime/test/isolated/config-file-mutation-lock.test.ts apps/kite-cli/test/isolated/preferences-concurrency.test.ts apps/kite-service/test/isolated/exclusive/config-multi-process.test.ts`。
 
 KASD-02真实process局部资格覆盖：stdio initialize/list/History/App Control只写protocol stdout且不创建global endpoint；History/App Control在
 initialize前拒绝，未组合owner时fail closed，组合owner后可从同一SQLite read snapshot加载已创建Session的完整closed transcript；active model收到parent EOF后cancel并在
@@ -33,7 +142,7 @@ response不回显secret。source resolver真实启动checked-in App Server，ins
 App Server SIGKILL会经POSIX watchdog杀死已批准且已dispatch的host-shell child，lease到期后successor必须显式reconcile，resume不会再次启动
 该command。local stdio MCP当前没有release-approved process port，因此本阶段不注入测试旁路；首次真实启用必须在对应execution qualification
 中补parent-crash child证据。该证据尚不替代三平台qualification。验证：
-`bun test apps/kite-service/test/isolated/app-server-process.test.ts apps/kite-service/test/isolated/runtime-server-multi-workspace.test.ts`。
+`bun test apps/kite-service/test/isolated/exclusive/app-server-process.test.ts apps/kite-service/test/isolated/runtime-server-multi-workspace.test.ts`。
 
 KASD-03本机client资格覆盖default source TUI startup、退出后重启/History恢复、两个并存TUI通过各自App Server读取同一profile，以及普通
 历史打开的observer-only边界；首次mutation惰性resume，rewind continuation在交给UI前完成写准入与subscription readiness，连续两次
@@ -54,6 +163,10 @@ loopback Web listener及Browser/Native Store共享证据。
 Host 仍是唯一 mailbox/lifecycle/recovery/receipt owner。一个 applied Runtime command 的 State/event/snapshot/revision decision 与 scoped Store 6 receipt 是同一 transaction。必测 crash windows 为：commit 前没有任何 applied 事实；commit 后、response 前，以相同 scope/session 加 command ID retry 返回原 committed fact；restart/recovery 后，该 retry 是 idempotent replay，绝不再次 prepare 或 dispatch external effect。同 scope/key 而 command digest 改变必须 fail closed。receipt 不是 transport cache：parse、codec、admission、overload 和 transport failure 不创建 receipt；close/delete 保留 receipt；fork 不复制 source receipt；retention 不设 TTL/capacity pruning。
 
 Model lease并发资格还必须覆盖运行中user control revision：durable attempt-start之后切换interaction mode，原exact invocation的stream继续投影，response/retry/terminal evidence仍原子提交且Run继续；同一变化发生在attempt-start之前必须拒绝旧Surface dispatch。Turn abort、不同invocation ID、已terminal invocation或夹带非Model批次事件必须拒绝迟到结果。该测试证明无关revision不会产生`Model invocation evidence acknowledgement was rejected`，不放宽跨Turn、跨identity或pre-dispatch revision fence。
+
+执行权韧性回归覆盖一次 Store 续租写失败后，在原租约有效且 owner／generation 未变时重试，以及写失败持续至到期或 generation 变化时停止；[续租测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/session-execution-renewal.test.ts)还验证清理失败向排空调用传播、Host 已进入释放阶段时不启动新的失权回调。[Server 生命周期测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/runtime-server-multi-workspace.test.ts)以受控延迟证明关闭先等待已启动的失权清理再释放 Host，并验证三条实际子模型连接会中止。[三子屏障测试](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/runtime-server-required-background-three-child-barrier.test.ts)另验证 required 独立子租约过期会让父 Run 及时记录恢复错误而不伪完成。这些是本机定向证据，不代替故障注入 soak 或发布资格。
+
+终态预约移出活动 State 后，[续轮 SIGKILL 回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/exclusive/cross-session-followup-sigkill.test.ts)核对未路由的准备意图保持待恢复、已激活且未尝试的首模型沿原身份执行一次、结果不明的已尝试调用保持 unknown 而不重派。Service 按目标准确 Run 合并活动及归档模型预约，归档查询绑定所观察的快照 revision；[多模型续轮回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/cross-session-followup-new-turn.test.ts)另核对两个模型加读工具正常完成，来源 ACK 已结算后恢复扫描不再次派发。[排队续轮 SIGKILL 回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/exclusive/cross-session-followup-queued-sigkill.test.ts)固定来源 Tool 已成功且槽位未释放的崩溃窗口，核对未知执行占满容量后及时报告需恢复、准确 queued 意图保持、零目标重派；并发等待分类另核对混合占位继续等待、空位仍可取得。这些是本机真实 Store／受控 Provider 证据。
 
 Agent API context是纯Worker内存admission事实，不是receipt或Session lifecycle。contract incompatibility、Workspace
 untrusted/unavailable与context overload在认证前拒绝且不消费capability；一旦one-shot capability已认证并消费，后续private read connection
@@ -76,7 +189,7 @@ Run keyset page，SQLite query plan命中专用index且不扫event journal。
 LFC exact lifecycle qualification在相同Store 8边界上增加：V2创建仍令runId等于initial Turn，但Provider Action continuation
 transaction推进唯一active Run row，terminal与History继续使用original runId；无法唯一恢复时保持recovery_required。Session projection
 schema v2与start receipt derived messageId作为同一candidate切换，不双发旧词汇、不修改receipt resource JSON。RuntimeClient只有在
-generation/revision store返回applied后才dispatch；durable或ephemeral gap把Session置为not-ready并重新订阅，截断packet不进入presentation。
+generation/revision store返回applied后才dispatch；durable或已有游标的ephemeral gap把Session置为not-ready并重新订阅，截断packet不进入presentation。经父子身份校验的独立子Session可在订阅初始reset后以首个实际收到的ephemeral sequence建立游标；后续缺帧仍重新订阅，普通Session仍要求首帧从1开始。
 
 KRSRUN-02A focused matrix现已证明unpublished Store 8 owner上的delete FK cascade/retained receipt、rewind partial-boundary refusal与fault
 rollback、fork settled-terminal copy/origin/coverage/no-source-receipt、reopen及cross-Workspace binding isolation。Host GET/list在resume前只做
@@ -166,7 +279,7 @@ owner-only DACL与non-reparse验证fail closed；其owner负向测试已接入Wi
 candidate build/verify/smoke也通过；smoke结束后无残留Service进程。该结果不升级任何上述pending三平台或formal
 qualification结论，CI-profile soak按设计`qualificationMetricsSupported=false`。
 
-本地 implementation evidence 覆盖 in-process、stdio 与 development loopback WebSocket path：bounded stdio JSONL 与 protocol-only stdout；queued 与 in-flight send 共同计入 connection/global byte ceiling 的 outbound/backpressure；malformed/oversized frame rejection；generation 切换清空旧 Session readiness/projection、cursor 超前时 authoritative reset、stale-generation rejection 和 atomic Session-index reset 的 reconnect/resubscribe；WebSocket bootstrap auth、Host/Origin checks、heartbeat 与对 restarted carrier 的 reconnect；以及 bounded sequential ping soak。这些只是 local/conformance evidence，不构成 production Web support claim。development-only WebSocket carrier 不改变 ADR-0053。
+本地 implementation evidence 覆盖 in-process、stdio 与 development loopback WebSocket path：bounded stdio JSONL 与 protocol-only stdout；outbound 暂满时等待、可靠帧以 Service-owned 私有磁盘 spool 排队且实际发送预留全局 resident bytes，carrier stdout 也等待容量而非因累计条数／字节直接断链；从入队到 send 完成受 drain 时限约束，关闭回收容量、等待者、监听器和文件；malformed/oversized frame rejection；generation 切换清空旧 Session readiness/projection、cursor 超前时 authoritative reset、stale-generation rejection 和 atomic Session-index reset 的 reconnect/resubscribe；WebSocket bootstrap auth、Host/Origin checks、heartbeat 与对 restarted carrier 的 reconnect；以及 bounded sequential ping soak。ephemeral 展示通知可丢弃，Runtime mutation 不因 transport failure 重放。这些只是 local/conformance evidence，不构成 production Web support claim。development-only WebSocket carrier 不改变 [Agent Note 0053](../../.agents/notes/implemented/architecture/2026-07-30-local-single-user-first-topology.md)。
 
 本 tranche 的 implementation head `f3646fec1d99db053304dfc013806caf0e3d8272` 已形成三平台 PR CI evidence：
 [Required run 32978173084](https://github.com/ferqx/kite-code/actions/runs/32978173084) 的 unit、quality、
@@ -221,9 +334,7 @@ sealed handle publish → low-information handle-ready ack → activate。Provid
 cleanup intent/receipt 闭合；ready ack 前失败不得 activate。ready/activate 后 crash、stale、oversize、Artifact fault
 或 cleanup timeout 必须进入 `capability.execution_unknown`，不得提交普通失败 receipt 或自动重放。
 
-Subagent正常执行还必须独立于共享`resourceBudget`证明模型工具循环有界：12轮成功工具响应后只允许一次空工具面的总结请求，
-正常总结继续闭合parent Run，伪造工具调用则child失败且模型请求数不再增长。owner单元测试固定上限、失败关闭与continuation ordinal；
-Service集成测试显式关闭`resourceBudget`并执行12个真实只读步骤；串行PTY再证明child总结、parent最终回复与`Working`共同收敛。
+历史有限预算或关闭共享 `resourceBudget` 的 Subagent 模型工具循环保留 12 轮工具响应上限：达到上限后只允许一次空工具面的总结请求，伪造工具调用则 child 失败。新独立子 Run 与新主 Run 不因该固定轮数提前截断，必须由 Run 截止时间、取消、并发和工具授权收敛。原 owner 单元测试和关闭预算的 Service 集成测试继续验证旧路径；新模式的继续执行由资源准入和正式 Runtime Server 回归验证。
 
 current schema v25 以五类 `capability.subagent_*` 事实保存 exact attempt、opaque task/handle ref、keyed
 dispatch intent、observation 与 cleanup ordinal；event codec、reducer 和 snapshot invariant 都拒绝额外字段、非法
@@ -274,7 +385,7 @@ control base，Linux Full 也用只读空 tmpfs 覆盖整个 control base，因�
 identity 都不可见。首个合法连接后立即停止 listen。release executable 内嵌同一
 supervisor mode，supervisor 只继承显式最小环境，output pipe EOF 使用固定 deadline，超时 abort 且
 `cleanupConfirmed=false`。Darwin Seatbelt 的实际 detached/session negative conformance 位于
-`apps/kite-service/test/isolated/execution/posix-supervisor.test.ts`；恢复路径即使成功终止 PGID，也必须把
+`apps/kite-service/test/isolated/exclusive/execution/posix-supervisor.test.ts`；恢复路径即使成功终止 PGID，也必须把
 `descendantContainmentProven=false` 传给 reconciliation，保留 pending cleanup authority。Apple
 `launchd.plist(5)` 仅定义同 process group 的 kill 行为，不能替代 detached/session descendant 的
 kernel/descriptor owner；因此 Seatbelt 当前直接 backend unavailable。Windows 也因 handle-relative
@@ -315,7 +426,7 @@ seed 只决定每轮 case 的旋转顺序；不能减少固定 case 集，也不
 
 报告 schema 当前为 v2，并包含 runner revision、seed、profile、平台/Bun 版本、逐 attempt 的状态/清理/resource series、每个 case 的 p50/p95/p99、状态不变量、资源摘要和 SHA-256 canonical digest。CI 报告可记录 `source.kind=local`；qualification 只有在 `source.kind=github_actions` 且 repository、40 位 head SHA、完整 ref、workflow 文件名、GitHub `workflow_ref`/`workflow_sha`、run ID 和正整数 run attempt 全部存在时才可能为 `passed`，缺失时必须为 `inconclusive`。这些字段和 retained attempt evidence 都进入 canonical digest，不能靠 artifact 页面上的旁证补写。digest 是完整性字段，不是单独的真实性证明；真实性根是成功的 GitHub Actions run、由可信 GitHub context 提供的 expected identity 以及被审查 head。`runnerBudgetUsage` 只表示外层 probe invocation 与 wall-clock 上限；`runtimeBudgetUsage` 仅来自 long-runtime case 中 `runTestRuntimeAgent → executeRuntimeTurn` workload 的 actual reconciled/committed `ResourceBudget` ledger receipt，reducer-only 合成状态不得作为该证据，二者也不得混写。Qualification 的每个 long-runtime attempt 必须保留 9 条 receipt provenance；每条 receipt 还必须与同一条 process resource lifecycle 在 case、iteration、lifecycle、PID、sequence、attempt nonce、OS process-start identity 和 group nonce 上完全匹配，错轮或未绑定的 receipt 一律使该证据 unsupported。
 
-正式 workflow 在上传前运行 `scripts/runtime/verify-fault-soak-qualification.ts`。verifier 以 workflow 的可信 GitHub context 重新匹配 source identity、重算 report digest，再从 retained attempts 重新构建 case/aggregate 摘要；它要求 Linux x64/Bun 1.4.0、固定 7 case、每 case 8/8 通过、合计 56/56 probe、精确 wall time、完整 terminal/state assertion、零 orphan/residual、long-runtime 每项资源 128 个 measured 样本、其他 case 每项 64 个样本、全部资源不超阈值，以及 long-runtime 分 8 个 attempt 的 72 条带 provenance Runtime ledger receipt。runner 或 verifier 任一失败都使 workflow 失败；artifact 即使被保留也只是诊断材料，不能登记为通过证据。
+正式 workflow 在上传前运行 `scripts/runtime/verify-fault-soak-qualification.ts`。verifier 以 workflow 的可信 GitHub context 重新匹配 source identity、重算 report digest，再从 retained attempts 重新构建 case/aggregate 摘要；它要求 Linux x64/Bun 1.4.2、固定 7 case、每 case 8/8 通过、合计 56/56 probe、精确 wall time、完整 terminal/state assertion、零 orphan/residual、long-runtime 每项资源 128 个 measured 样本、其他 case 每项 64 个样本、全部资源不超阈值，以及 long-runtime 分 8 个 attempt 的 72 条带 provenance Runtime ledger receipt。runner 或 verifier 任一失败都使 workflow 失败；artifact 即使被保留也只是诊断材料，不能登记为通过证据。
 
 `terminalTaxonomyAssertions` 表示“通过的 probe 对该终态分类完成过断言”的覆盖次数，不是线上事件发生频率。runner 只能从对应测试的 `(pass)` evidence 中提取该字段，不能因为进程 exit=0 就按 manifest 硬编码覆盖；任一固定 case 缺少必需分类证据时直接失败。不得把它解释为 incident count 或成功率。
 
@@ -342,7 +453,7 @@ CI profile 的普通 Bun test probe 通过 preload 采集 fresh child 的 `befor
 替代或升级本节的正式 Ubuntu fault/soak qualification artifact。后续 release evidence 若引用
 Runtime 韧性结论，仍必须绑定上文默认分支 run、独立 verifier 与完整 retained attempts identity。
 
-ADR-0068/ADR-0069 的 G0/G1 不以该深度 qualification artifact 为门禁；当前 `release:build`、
+[Agent Note 0068](../../.agents/notes/implemented/process/2026-08-04-single-maintainer-open-source-first-release.md)/[Agent Note 0069](../../.agents/notes/implemented/process/2026-08-04-first-release-terminal-scope.md) 的 G0/G1 不以该深度 qualification artifact 为门禁；当前 `release:build`、
 `release:verify`、`release:smoke` 是普通开源候选包构建、校验与安装/启动/回滚 smoke。上文
 qualification 流程只保留为按需诊断工具，不是发布后 Task 或 milestone；未运行时不得登记为已通过。
 
@@ -415,7 +526,7 @@ fault/soak qualification 仍由独立 workflow 绑定最终 SHA。
 
 真实 MCP stdio server 在 tool invocation 中退出时，调用必须返回 typed `provider_unavailable`，provider 进入 `degraded`，并保留最后一次成功 catalog 供诊断；它不等于签发新 Binding 或自动重放调用。
 
-模型 HTTP `429` 属于可重试的 rate-limit failure，但只允许消费统一的 bounded attempt/time budget；attempt budget 包含首次请求，time budget 从第一次可重试失败开始，首次请求在失败前的 wall time 不得提前耗尽重试窗口。长时间 in-flight 后发生 socket/网络错误时，只要 attempt budget 尚有余量就必须观察到第一次 retry。生产分类必须读取 AI SDK `APICallError.statusCode`（并兼容旧 adapter 的 `status`），预算耗尽必须抛出最后一次 429，并由 failure-mode policy 收敛为 `model_retry_exhausted`。本地 HTTP fixture 必须穿透 `createChatModel` 和 provider middleware 证明 429 后恢复；其他 4xx 仍不可重试。
+模型 HTTP `429` 属于可重试的 rate-limit failure。新 `unboundedCumulativeUsage` 主 Run 和 `durationOnlyChildRun` 子 Run 的重试以各自持久截止时间和取消信号为界；历史有限请求沿原有 bounded attempt/time budget，attempt budget 包含首次请求，time budget 从第一次可重试失败开始。长时间 in-flight 后发生 socket/网络错误时，只要执行权仍有效且该路径仍可重试，就必须观察到第一次 retry。生产分类必须读取 AI SDK `APICallError.statusCode`（并兼容旧 adapter 的 `status`）；历史请求的预算耗尽抛出最后一次 429，由 failure-mode policy 收敛为 `model_retry_exhausted`。本地 HTTP fixture 必须穿透 `createChatModel` 和 provider middleware 证明 429 后恢复；其他 4xx 仍不可重试。
 
 专门验证下游统一取消信号的 wall-clock deadline fixture 必须给 provider 或 interaction 留出在繁忙
 CI worker 上完成入场的调度余量，再断言 in-flight AbortSignal。若 deadline 在模型 dispatch 前
@@ -424,7 +535,11 @@ CI worker 上完成入场的调度余量，再断言 in-flight AbortSignal。若
 跨过 deadline；不得使用会在 hosted runner 负载下先于 `run.completed` 到期的亚秒窗口制造竞态。
 RA-06 current Runtime State/SQLite Store 是新会话的唯一 production writer；qualification 分别证明未知 source 被静默忽略，
 已知历史 source 保持 byte-for-byte 不变，且选中的单个 session exactly-once 导入。current write API 仍拒绝历史 metadata；迁移
-只能经过 ADR-0138 的 readonly-source/atomic-target boundary，并清除旧 authority/effect。corrupt Event/Snapshot、writer
+只能经过 [Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md) 的 readonly-source/atomic-target boundary，并清除旧 authority/effect。corrupt Event/Snapshot、writer
 mismatch、fork/rollback/delete inconsistency 只隔离受影响 session，且都必须在 dispatch 前 fail closed；健康会话与新会话
 继续可用。内部 Runtime/Artifact key、authority ledger 与 key-loss Gate 已删除。
 > 路径同步：runtime resilience 验证引用当前无版本命名的 state/store 实现路径；格式版本仍由 metadata 校验。
+
+## 空闲释放与显式恢复
+
+日常执行资格补充：完成且实际清理后的 Session 不再续租；确定性时钟推进超过租期后可取得新 generation 继续。终态先于清理不得提前释放，竞争服务仍只有一个 writer，旧 handle 不可 dispatch/commit。只读历史和恢复摘要不改变 authority 或业务 revision；恢复 CAS 与持久回执原子提交，未知 Provider/Shell/子任务不重放。实现验证入口：[Service 回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/runtime-server-multi-workspace.test.ts)、[Host 清理与回执](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-host/test/persistent-command-host.test.ts)、[Store 事务](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/test/isolated/kite-session-runtime-storage.test.ts)。这组协议/存储证据不替代 Electron 原生资格。

@@ -1,0 +1,131 @@
+import { spawn } from 'node:child_process';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { DesktopEditor } from '../src/file-changes-bridge';
+import type { NativeProcessOwner } from './native-processes';
+
+function checkFilePath(supplied: string) {
+  if (
+    !supplied ||
+    Buffer.byteLength(supplied, 'utf8') > 8192 ||
+    [...supplied].some((character) => {
+      const code = character.codePointAt(0) ?? 0;
+      return code <= 0x1f || code === 0x7f;
+    })
+  )
+    throw new Error('文件目标无效。');
+}
+
+function regularFileTarget(path: string): string {
+  try {
+    const target = realpathSync.native(path);
+    if (statSync(target).isFile()) return target;
+  } catch {
+    throw new Error('文件不存在或已不可用。');
+  }
+  throw new Error('文件目标不是普通文件。');
+}
+
+/** Paths from tool receipts are still checked against the producing project's root. */
+export function editorFileTarget(workspace: string, supplied: string): string {
+  checkFilePath(supplied);
+  let root: string;
+  try {
+    root = realpathSync.native(workspace);
+  } catch {
+    throw new Error('项目已不可用。');
+  }
+  if (root !== workspace) throw new Error('项目路径发生变化，请重新连接。');
+  if (supplied.split(process.platform === 'win32' ? /[/\\]/ : '/').includes('..'))
+    throw new Error('文件目标不能包含上级目录。');
+  const target = regularFileTarget(isAbsolute(supplied) ? supplied : resolve(root, supplied));
+  const fromRoot = relative(root, target);
+  if (fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot))
+    throw new Error('只能打开当前项目内的普通文件。');
+  return target;
+}
+
+/** A clicked Markdown link may name a local file outside the project. */
+export function messageFileTarget(workspace: string, supplied: string): string {
+  checkFilePath(supplied);
+  if (
+    process.platform === 'win32' &&
+    (/^[/\\]{2}/.test(supplied) || supplied.replace(/^[a-z]:[/\\]/i, '').includes(':'))
+  )
+    throw new Error('文件目标须为本地普通文件路径。');
+  const target = regularFileTarget(resolve(workspace, supplied));
+  accessSync(target, constants.R_OK);
+  return target;
+}
+
+export type EditorHandoff = {
+  openUrl(url: string): Promise<void>;
+  vscodeExecutable?: string;
+};
+
+export function windowsVsCodeArgs(target: string, line?: number): string[] {
+  return line === undefined
+    ? ['--reuse-window', '--', target]
+    : ['--reuse-window', '--goto', '--', `${target}:${line}:1`];
+}
+
+export async function launchDesktopProcess(executable: string, args: string[], cwd: string) {
+  const child = spawn(executable, args, {
+    cwd,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  await new Promise<void>((accept, reject) => {
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      accept();
+    });
+  });
+}
+
+export async function openEditor(
+  editor: DesktopEditor,
+  target: string,
+  processes: NativeProcessOwner,
+  line?: number,
+  handoff?: EditorHandoff,
+): Promise<void> {
+  if (process.platform === 'win32' && editor === 'vscode') {
+    const registered = handoff?.vscodeExecutable;
+    if (!registered || !isAbsolute(registered) || basename(registered).toLowerCase() !== 'code.exe')
+      throw Error('文件编辑器不可用。');
+    const executable = realpathSync.native(registered);
+    if (basename(executable).toLowerCase() !== 'code.exe' || !statSync(executable).isFile())
+      throw Error('文件编辑器不可用。');
+    // With no existing window this process can become the editor itself.
+    await launchDesktopProcess(executable, windowsVsCodeArgs(target, line), dirname(executable));
+    return;
+  }
+  if (process.platform === 'darwin' && editor === 'vscode' && line !== undefined && handoff) {
+    const { host, pathname } = pathToFileURL(target);
+    const path = host ? `//${host}${pathname}` : pathname;
+    await handoff.openUrl(`vscode://file${path}:${line}:1`);
+    return;
+  }
+  if (process.platform !== 'darwin') throw new Error('外部编辑器跳转尚未在此平台验证。');
+  const application = {
+    vscode: 'Visual Studio Code',
+    zed: 'Zed',
+    textedit: 'TextEdit',
+  }[editor];
+  const running = processes.start(
+    '/usr/bin/open',
+    ['-a', application, '--', target],
+    { stdio: 'ignore', windowsHide: true },
+    {
+      timeoutMs: 10_000,
+      timeoutError: '打开编辑器超时。',
+      launchError: '无法启动编辑器。',
+    },
+  );
+  const code = await running.result;
+  if (code !== 0) throw new Error('无法打开文件，请确认所选编辑器已安装。');
+}

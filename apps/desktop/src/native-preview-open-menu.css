@@ -1,0 +1,26 @@
+.native-preview-file-actions .pill-select-trigger.native-preview-open-trigger {
+  --button-radius: 9999px;
+  height: var(--icon-button-size, 32px);
+  min-height: var(--icon-button-size, 32px);
+  padding: 0 10px;
+}
+
+.native-preview-open-menu {
+  --selection-menu-min-width: 10rem;
+}
+
+.native-preview-open-item-icon {
+  display: inline-flex;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+
+.native-preview-open-item-icon > :is(img, svg) {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}

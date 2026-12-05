@@ -1,0 +1,53 @@
+import type { Workspace } from '@kite-ai/client';
+import type {
+  NativeWorkspaceChangeDetail,
+  NativeWorkspaceChangeEvent,
+  NativeWorkspaceChangeLineStats,
+  NativeWorkspaceChangePage,
+  NativeWorkspaceChangeRequest,
+  NativeWorkspaceChangeScope,
+  NativeWorkspaceGitStatus,
+} from '../src/workspace-changes-bridge';
+import type { BranchSnapshot } from './git';
+
+export type GitWorkspace = Pick<Workspace, 'id' | 'rootUri'>;
+export type ExecutionRoot = { rootUri: string; revision: string };
+export type GitCommand =
+  | NativeWorkspaceChangeRequest
+  | { method: 'projects'; workspaces: readonly GitWorkspace[]; warm: boolean }
+  | { method: 'selection.release'; keepWatch: boolean }
+  | { method: 'selection.invalidate' | 'selection.prepare' | 'selection.observe' | 'shutdown' }
+  | { method: 'branch.query' | 'github.url'; path: string }
+  | { method: 'branch.switch'; path: string; target: string; expected: BranchSnapshot };
+
+export type GitResult =
+  | NativeWorkspaceChangePage
+  | NativeWorkspaceChangeLineStats
+  | NativeWorkspaceChangeDetail
+  | BranchSnapshot
+  | string
+  | undefined;
+
+export type GitWorkerInput =
+  | { kind: 'command'; id?: number; scope?: NativeWorkspaceChangeScope; command: GitCommand }
+  | { kind: 'executionRoot'; id: number; root?: ExecutionRoot; error?: string };
+
+export type GitWorkerOutput =
+  | { kind: 'result'; id: number; result?: GitResult; error?: string }
+  | { kind: 'executionRoot'; id: number; scope: NativeWorkspaceChangeScope }
+  | { kind: 'cancelExecutionRoot'; id: number }
+  | { kind: 'event'; event: NativeWorkspaceChangeEvent }
+  | { kind: 'overview'; scope?: NativeWorkspaceChangeScope; overview?: NativeWorkspaceGitStatus };
+
+export function gitScopeKey(scope?: NativeWorkspaceChangeScope) {
+  return (
+    scope &&
+    JSON.stringify([
+      scope.generation,
+      scope.viewSelection,
+      scope.storeId,
+      scope.sessionId,
+      scope.workspaceId,
+    ])
+  );
+}

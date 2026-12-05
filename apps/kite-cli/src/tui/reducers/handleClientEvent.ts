@@ -318,6 +318,8 @@ function reducePresentationBlocks(
   envelope: AcceptedPresentationEnvelope,
 ): TuiState {
   switch (event.type) {
+    case 'agent.mail_status':
+      return projectAgentMailStatus(state, event);
     case 'user.message': {
       // Runtime message identity, rather than text, is the display authority.
       // A subscription may replay the durable notification after reconnect;
@@ -401,6 +403,13 @@ function reducePresentationBlocks(
       return projectModelTextDelta(state, event);
     case 'model.responded':
       return projectModelResponded(state, event);
+    case 'model.response_superseded': {
+      const answer = findBlock(
+        state,
+        (block) => block.kind === 'text' && block.modelRequestId === event.requestId,
+      );
+      return answer ? removeBlockById(state, answer.id) : state;
+    }
     case 'model.retry':
       return {
         ...settlePresentationBoundary(state),
@@ -519,13 +528,32 @@ function reducePresentationBlocks(
             event.summary ?? `Verification is ${event.status}.`,
           );
     case 'subagent.started':
-      if (
-        findBlock(
+      {
+        const existing = findBlock(
           state,
           (block) => block.kind === 'subagent' && block.subagentId === event.subagentId,
-        )
-      ) {
-        return state;
+        );
+        if (existing?.kind === 'subagent') {
+          if (
+            existing.status === 'done' ||
+            existing.status === 'error' ||
+            existing.status === 'interrupted' ||
+            existing.status === 'cancelled' ||
+            event.status === 'creating'
+          )
+            return state;
+          return replaceBlockById(state, existing.id, {
+            ...existing,
+            status: 'running',
+            presentationState: 'live',
+            approvalState: undefined,
+            awaitingApproval: false,
+            ...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
+            ...(event.concurrencyGroupId === undefined
+              ? {}
+              : { concurrencyGroupId: event.concurrencyGroupId }),
+          });
+        }
       }
       {
         const prepared = settlePresentationBoundary(state);
@@ -536,7 +564,7 @@ function reducePresentationBlocks(
           subagentId: event.subagentId,
           role: event.role,
           task: event.name,
-          status: pendingTerminal?.status ?? ('running' as const),
+          status: pendingTerminal?.status ?? event.status ?? ('running' as const),
           presentationState: pendingTerminal ? 'sealed' : 'live',
           summary: pendingTerminal?.summary ?? '',
           toolCallCount: pendingTerminal?.toolCallCount ?? 0,
@@ -546,7 +574,7 @@ function reducePresentationBlocks(
           ...(pendingTerminal?.diagnostic === undefined
             ? {}
             : { failureDiagnostic: pendingTerminal.diagnostic }),
-          ...(pendingTerminal?.status === 'error'
+          ...(pendingTerminal?.status === 'error' || pendingTerminal?.status === 'interrupted'
             ? { error: pendingTerminal.summary }
             : pendingTerminal?.status === 'cancelled'
               ? { error: 'Cancelled' }
@@ -566,7 +594,20 @@ function reducePresentationBlocks(
     case 'subagent.completed':
       return settleSubagent(state, event.subagentId, 'done', event, envelope);
     case 'subagent.failed':
-      return settleSubagent(state, event.subagentId, 'error', event, envelope);
+      return settleSubagent(
+        state,
+        event.subagentId,
+        event.status === 'interrupted'
+          ? 'interrupted'
+          : event.status === 'cancelled'
+            ? 'cancelled'
+            : 'error',
+        event,
+        envelope,
+      );
+    case 'tool.review':
+      // Graphical clients display this metadata; TUI keeps its existing approval projection.
+      return state;
     case 'context.compaction':
       return appendNotice(
         settlePresentationBoundary(state),
@@ -575,6 +616,9 @@ function reducePresentationBlocks(
     case 'task.terminal':
       if (!terminalMatchesCurrentAuthority(state, event, envelope)) return state;
       return settleTerminal(state, event.summary, false, terminalOutcome(event.status));
+    case 'turn.started':
+      // The TUI opens presentation from the user message and subsequent output.
+      return state;
     case 'turn.terminal':
       if (!terminalMatchesCurrentAuthority(state, event, envelope)) return state;
       return event.status === 'cancelled' && event.cause === 'user'
@@ -827,7 +871,7 @@ function isTableRowLike(line: string): boolean {
 }
 
 /**
- * ADR-0045/0046 streaming commit boundary. Ordinary text stays hidden until
+ * Streaming commit boundary. Ordinary text stays hidden until
  * a complete paragraph/list item is proven. Recognized code/table shells may
  * stay as the one mutable structural component, but only complete child rows
  * enter that component.
@@ -2905,7 +2949,12 @@ function updateSubagentApproval(
     (candidate) => candidate.kind === 'subagent' && candidate.subagentId === owner.subagentId,
   );
   if (block?.kind !== 'subagent') return state;
-  if (block.status === 'done' || block.status === 'error' || block.status === 'cancelled') {
+  if (
+    block.status === 'done' ||
+    block.status === 'error' ||
+    block.status === 'interrupted' ||
+    block.status === 'cancelled'
+  ) {
     return state;
   }
   const steps = block.steps.map((step) =>
@@ -2983,7 +3032,12 @@ function projectSubagentStep(
     (candidate) => candidate.kind === 'subagent' && candidate.subagentId === event.subagentId,
   );
   if (block?.kind !== 'subagent') return state;
-  if (block.status === 'done' || block.status === 'error' || block.status === 'cancelled') {
+  if (
+    block.status === 'done' ||
+    block.status === 'error' ||
+    block.status === 'interrupted' ||
+    block.status === 'cancelled'
+  ) {
     // A child terminal is a one-way fence.  Replayed/late child tool facts
     // remain diagnostic-only and can never reopen the sealed card.
     return state;
@@ -3076,6 +3130,14 @@ function projectSubagentStep(
     ...block,
     steps,
     toolCallCount: steps.length,
+    ...(event.status === 'started'
+      ? {
+          status: 'running' as const,
+          presentationState: 'live' as const,
+          approvalState: undefined,
+          awaitingApproval: false,
+        }
+      : {}),
   });
 }
 
@@ -3085,7 +3147,12 @@ function projectSubagentPhase(state: TuiState, event: SubagentPhaseEvent): TuiSt
     (candidate) => candidate.kind === 'subagent' && candidate.subagentId === event.subagentId,
   );
   if (block?.kind !== 'subagent') return state;
-  if (block.status === 'done' || block.status === 'error' || block.status === 'cancelled') {
+  if (
+    block.status === 'done' ||
+    block.status === 'error' ||
+    block.status === 'interrupted' ||
+    block.status === 'cancelled'
+  ) {
     return state;
   }
   const waiting =
@@ -3099,6 +3166,7 @@ function projectSubagentPhase(state: TuiState, event: SubagentPhaseEvent): TuiSt
   let next = replaceBlockById(state, block.id, {
     ...block,
     status: event.status,
+    presentationState: 'live',
     parentToolCallId: event.parentToolCallId,
     ...(clearApprovalState
       ? { approvalState: undefined }
@@ -3144,7 +3212,12 @@ function projectSubagentReview(state: TuiState, event: SubagentReviewEvent): Tui
     (candidate) => candidate.kind === 'subagent' && candidate.subagentId === event.subagentId,
   );
   if (block?.kind !== 'subagent') return state;
-  if (block.status === 'done' || block.status === 'error' || block.status === 'cancelled') {
+  if (
+    block.status === 'done' ||
+    block.status === 'error' ||
+    block.status === 'interrupted' ||
+    block.status === 'cancelled'
+  ) {
     return state;
   }
   const stepIndex = [...block.steps]
@@ -3181,6 +3254,7 @@ function projectSubagentReview(state: TuiState, event: SubagentReviewEvent): Tui
   return replaceBlockById(state, block.id, {
     ...block,
     status: 'suspended',
+    presentationState: 'live',
     parentToolCallId: event.parentToolCallId,
     approvalState,
     awaitingApproval: true,
@@ -3192,7 +3266,7 @@ function projectSubagentReview(state: TuiState, event: SubagentReviewEvent): Tui
 function settleSubagent(
   state: TuiState,
   subagentId: string,
-  status: 'done' | 'error',
+  status: 'done' | 'error' | 'interrupted' | 'cancelled',
   event: Extract<RuntimeClientEvent, { type: 'subagent.completed' | 'subagent.failed' }>,
   envelope: AcceptedPresentationEnvelope,
 ): TuiState {
@@ -3203,7 +3277,12 @@ function settleSubagent(
   if (block?.kind === 'subagent') {
     // Child terminality is monotonic.  A reconnect/replay duplicate and a
     // contradictory late terminal must not rewrite a sealed child card.
-    if (block.status === 'done' || block.status === 'error' || block.status === 'cancelled') {
+    if (
+      block.status === 'done' ||
+      block.status === 'error' ||
+      block.status === 'interrupted' ||
+      block.status === 'cancelled'
+    ) {
       return state;
     }
     return replaceBlockById(state, block.id, {
@@ -3213,7 +3292,7 @@ function settleSubagent(
       summary: event.summary,
       ...(event.toolCallCount === undefined ? {} : { toolCallCount: event.toolCallCount }),
       ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
-      ...(status === 'error' ? { error: event.summary } : {}),
+      ...(status !== 'done' ? { error: event.summary } : {}),
       ...(event.type === 'subagent.failed' && event.diagnostic !== undefined
         ? { failureDiagnostic: event.diagnostic }
         : {}),
@@ -3262,4 +3341,46 @@ function appendNotice(state: TuiState, text: string): TuiState {
     streaming: false,
     presentationState: 'sealed',
   });
+}
+
+function projectAgentMailStatus(
+  state: TuiState,
+  event: Extract<RuntimeClientEvent, { type: 'agent.mail_status' }>,
+): TuiState {
+  const entries =
+    event.status === 'result_settled'
+      ? [{ identity: `followup:${event.submissionId}`, label: 'Agent 续轮' }]
+      : (event.messageIds ?? []).map((messageId) => ({
+          identity: `mail:${messageId}`,
+          label: 'Agent 消息',
+        }));
+  let next = state;
+  for (const entry of entries) {
+    const existing = findBlock(
+      next,
+      (block) => block.kind === 'text' && block.agentMailStatus?.identity === entry.identity,
+    );
+    if (
+      existing?.kind === 'text' &&
+      existing.agentMailStatus?.stage === 'input_prepared' &&
+      event.status === 'accepted'
+    )
+      continue;
+    const phase =
+      event.status === 'accepted'
+        ? '已受理，等待目标读取'
+        : event.status === 'input_prepared'
+          ? '已准备进入目标模型输入'
+          : `结果已结算（${event.resultStatus}）`;
+    const block = {
+      id: existing?.id ?? next.nextBlockId,
+      kind: 'text' as const,
+      content: `${entry.label}：${phase}`,
+      streaming: false,
+      presentationState: 'sealed' as const,
+      agentMailStatus: { identity: entry.identity, stage: event.status },
+    };
+    next = existing ? replaceBlockById(next, existing.id, block) : appendBlock(next, block);
+  }
+  return next;
 }

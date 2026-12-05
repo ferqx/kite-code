@@ -4,13 +4,21 @@
 
 读取时机：修改工具路由、Capability binding、Tool Controller、副作用分类、审批、authorization、sandbox、MCP/Skill/Subagent 执行或最终完成条件时。
 
-验证：`bun test packages/agent-kernel/test packages/runtime-spi/test packages/runtime-host/test packages/builtin-runtime/test tests/runtime tests/sandbox`、`bun run typecheck`。
+验证：当前正式链路使用 `bun test packages/agent/test/isolated/permissions/policy.test.ts packages/agent/test/isolated/permissions/shell-scoped-permissions.test.ts apps/service/test/isolated/web-permissions.test.ts packages/agent/test/isolated/execution/authorization-check.test.ts`、`bun run typecheck`；下面历史 Kernel/SAQ 使用 `bun test packages/agent-kernel/test packages/runtime-spi/test packages/runtime-host/test packages/builtin-runtime/test tests/runtime tests/sandbox`。
 
 附加验证：`bun run check:core-boundary`、`bun run check:runtime-packages`。
 
-相关：`authorization.md`、`mcp-runtime-governance.md`、`verification-governance.md`、`cancel-resume-cleanup.md`、ADR-0007、ADR-0008、ADR-0042、ADR-0048、ADR-0049、ADR-0110、ADR-0111、ADR-0114、ADR-0115、ADR-0131、ADR-0137。
+相关：`authorization.md`、`mcp-runtime-governance.md`、`verification-governance.md`、`cancel-resume-cleanup.md`、[Agent Note 0007](../../.agents/notes/implemented/architecture/2026-07-14-capability-bindings.md)、[Agent Note 0008](../../.agents/notes/implemented/testing/2026-07-14-verification-completion-semantics.md)、[Agent Note 0042](../../.agents/notes/implemented/feature/2026-07-25-file-tool-semantics-and-write-safety.md)、[Agent Note 0048](../../.agents/notes/implemented/bug-fix/2026-07-29-durable-user-turn-cancellation.md)、[Agent Note 0049](../../.agents/notes/implemented/bug-fix/2026-07-30-effect-aware-read-scheduling.md)、[Agent Note 0110](../../.agents/notes/implemented/feature/2026-08-18-tool-pipeline-commit-boundaries.md)、[Agent Note 0111](../../.agents/notes/implemented/feature/2026-08-18-governed-local-provider-seams.md)、[Agent Note 0114](../../.agents/notes/implemented/testing/2026-08-18-stable-subagent-actor-identity-for-strict-replay.md)、[Agent Note 0115](../../.agents/notes/implemented/process/2026-08-18-ps03-deterministic-synthetic-replay-qualification.md)、[Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)、[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)。
 
-## 统一执行链路
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
+
+## 当前 V1.3 正式工具授权
+
+正式 CLI/TUI/Native、Service 和唯一 Agent 使用请求批准（`accept_edits`）、自动审核（`auto`）、完全访问（`full`）三策略，旧 raw `ask` 输入与持久控制明确拒绝。Shell 的单次 filesystem/network 请求由最终接纳的权限快照决定实际范围；未知脚本不取得“已证明只读”资格，默认范围由 OS 拦截越界，失败不自动扩权重放。Auto 的 `ask_user` 是审核决定中的人工回退，普通 `ask_user` 工具仍只提供信息，不构成第四种权限。
+
+当前行为与验证归[工具手册](../handbook/features/tools-and-approvals.md)、[Service](../../apps/service/README.md#默认-shell-装配)、[Jobs](../../packages/agent/src/jobs/README.md#默认-macos-宿主-shell)和[授权溯源](authorization.md#当前-v13-正式授权)。下面保留旧 Kernel/SAQ 的机制与仍适用理由；其中旧 phase、`uncertainEffects` 与 Full 人工确认矩阵不用于推导新正式 Shell 权限，平台与资源门禁保持独立。
+
+## 历史统一执行链路
 
 ```text
 模型 tool call
@@ -29,7 +37,7 @@
 
 Builtin capability 的 schema/parser/canonicalizer、availability、effects、traits、contract 与 operation identity
 只来自一个 frozen `CapabilityRegistrySnapshot` 及其 `createBuiltinToolCatalogProjection()`；package tests
-机械断言 projection 为 28 entries、19 model-visible、9 internal；`git_inspect`是internal entry，不能在文档或App bridge中
+机械断言 projection 为 27 entries、19 model-visible、8 internal；`git_inspect` 已退役，不能在文档或 App bridge 中
 手工复制这些事实或重新暴露第二个模型脚本入口。
 对应 package/manifests checks 与 RM-16 final manifest/docs/journey/fault/soak Gate 均已通过，并由完成记录绑定
 implementation final SHA。
@@ -128,7 +136,7 @@ adapter result 字段；其他 post-dispatch 异常仍按 unknown 收敛。dispa
 Subagent task adapter 与 Builtin catalog/Host dispatch；Provider-neutral MCP contract、readiness 与 Policy metadata 仍可作为
 Pipeline 输入。Verification 读取侧必须复用 production composition 注入的同一 Capability Artifact access，
 不存在模块级默认 store；reader/key/artifact 缺失会在 reviewer 模型 dispatch 前收敛为 `inconclusive`。
-迁移不增加 runtime execution fallback flag。SAQ clean cutover 已统一切换 State 27/SQLite Store/SAQ epoch；ADR-0138
+迁移不增加 runtime execution fallback flag。SAQ clean cutover 已统一切换 State 27/SQLite Store/SAQ epoch；[Agent Note 0138](../../.agents/notes/implemented/simplification/2026-08-25-silent-session-format-compatibility.md)
 只允许选中已知历史会话后导入安全 transcript/Task/Plan 投影，旧 dispatch、旧 approval grant、effect authority 和旧单槽
 shape 不进入新 epoch，未知 source 静默忽略。
 
@@ -187,16 +195,16 @@ framed restricted-token runner 的 process spawn、output、timeout、cancel、p
 导入 Policy、approval、Runtime state/event 或 App。ready 后 crash 由 Kernel 从 keyed private Artifact 恢复
 cleanup handle，并先记录 disposal intent，再执行 provider reconciliation 与 receipt。旧 Windows executor
 入口已删除；intent 后、ready 前的崩溃通过 preparation digest 可重建的确定性 allocation identity 和独立
-abandonment intent/receipt 回收。Local Provider 对 backend unavailable 仍 fail closed；按 ADR-0119，App 只在
+abandonment intent/receipt 回收。Local Provider 对 backend unavailable 仍 fail closed；按 [Agent Note 0119](../../.agents/notes/implemented/bug-fix/2026-08-18-acknowledged-host-shell-availability-fallback.md)，App 只在
 typed pre-dispatch unavailable 且 cleanup receipt 已确认后，为同一条已获 Policy/approval 与 attempt ack 的
 命令选择一次 host Shell。该 availability 路径不属于 Provider fallback，也不改变 schema/format epoch。
 
 Development Shell 的文件系统能力是逐 invocation 的：Planning 非 Full 使用 Workspace read-only baseline，Building 非 Full 使用
-Workspace read/write baseline；默认 baseline 使用 native backend。`externalRead`、`externalWrite`在命令启动前按phase/mode
-路由；`uncertainEffects`在Accept Edits、Auto与Full中固定进入exact真人审批，批准后仍只投影backend实际可兑现的sealed scope。该选择本身不是
-host fallback；ADR-0119 的 App availability 仍只在 native command 尚未启动且 cleanup 已确认时生效，用户命令只能执行一次。Auto
-模式由自动审批模型先判断；模型可批准、拒绝或请求真人审批，技术异常、无效响应和 circuit breaker 也升级
-真人审批。显式敏感路径以及因变量、任意脚本或间接 child 无法证明文件目标的 Shell 都投影
+Workspace read/write baseline；默认 baseline 使用 native backend。这里的 baseline 限定写入：开发期 Native Shell 的 read scope 默认广泛只读，封存生产仍使用 exact roots。`externalRead`、`externalWrite`在命令启动前按phase/mode
+路由；`uncertainEffects`在Auto中先进入审批模型，在Accept Edits/Full中请求exact真人审批，批准后仍只投影backend实际可兑现的sealed scope。该选择本身不是
+host fallback；[Agent Note 0119](../../.agents/notes/implemented/bug-fix/2026-08-18-acknowledged-host-shell-availability-fallback.md) 的 App availability 仍只在 native command 尚未启动且 cleanup 已确认时生效，用户命令只能执行一次。Auto
+模式由自动审批模型先判断；模型可批准、拒绝或请求真人审批，技术异常和无效响应升级真人审批；此前审查的 circuit breaker 不让新的 Shell 命令跳过模型。
+显式敏感路径以及因变量、任意脚本或间接 child 无法证明文件目标的 Shell 都投影
 `sensitiveExternalAccess`。Workspace 外固定 credential/persistence/system identity 也必须投影该 fact：Full 直接授权，Auto 三态
 审查，其他模式进入 exact user approval；显式敏感 identity 不允许 same-command 静默复用；Auto reviewer 的新响应使用
 `approve_once|reject|ask_user`；旧/未知或矛盾
@@ -206,16 +214,16 @@ host fallback；ADR-0119 的 App availability 仍只在 native command 尚未启
 Workspace 外文件不是硬拒绝对象。sealed production admission 仍独立治理，development capability 不形成
 qualification evidence。
 
-Shell command surface不可穷举。ADR-0160规定只读grammar仅为通过验证的命令生成`proven_read_only`免审事实；未命中且
-无法完整确定effects时生成`uncertainEffects`并请求exact真人审批，而不是fixed-list hard deny。已知Workspace mutation与
-已知扩scope继续按既有phase/mode矩阵治理。Auto reviewer不接管uncertain Shell，也不接管关键系统hard deny或native
+Shell command surface不可穷举。[Agent Note 0160](../../.agents/notes/implemented/bug-fix/2026-09-01-uncertain-shell-requires-exact-approval.md)规定只读grammar仅为通过验证的命令生成`proven_read_only`免审事实；[Agent Note 0189](../../.agents/notes/implemented/bug-fix/2026-09-17-auto-review-uncertain-shell.md)调整Auto路由。未命中且
+无法完整确定effects时生成`uncertainEffects`并按模式审批，而不是fixed-list hard deny。已知Workspace mutation与
+已知扩scope继续按既有phase/mode矩阵治理。Auto reviewer接管uncertain Shell的审批判断，但不接管关键系统hard deny或native
 capability qualification；Full同样不能绕过uncertain Shell的exact确认。
 新配置与新 TUI 会话默认 Auto；显式配置和 live `/permissions` mode 不被覆盖。内部 Runtime/child grant 缺少
 mode 时仍回退 Accept Edits，以区分“产品推荐的 reviewer 路径”和“缺失授权事实时的 fail-safe 行为”。Full 只由
 interactionMode 表达，不能由 approval grant 或 reviewer payload 产生第二个 Full authority。
 
 Shell的read-only classifier是唯一可证明只读的免审事实来源，并同时用于只读Subagent role ceiling、scheduler metadata与
-hardened execution environment；未命中不表示写入或破坏，只表示必须进入exact真人审批。
+hardened execution environment；未命中不表示写入或破坏，只表示必须按当前模式审批。
 classifier的program/shape事实来自Builtin-owned冻结v1 semantics registry；registry digest进入`shell_execute`
 capability revision。缺项只能扩展descriptor或局部inspector，App、TUI与Sandbox不得复制白名单。unknown reason只使用
 `unregistered_program|unsupported_invocation|output_redirect|dynamic_expansion|background_execution|empty_or_multiline`
@@ -240,7 +248,7 @@ mode review，它不会作为无需交互的 read batch 成员；RM-09 后 Sched
 `access/resourceScopes/conflictKeys/isolation/causalGroup/interactionBarrier/concurrencyGroup/leaseFenceRequired`
 判定 overlap，不读取具体工具名。误分类不能依赖
 Workspace sandbox 兜底，因为 development 的 `workspace_only` capability 仍可能允许 Workspace 写入。
-按ADR-0162，uncertain Shell的人类approval grants固定为`approve_once|same_command`，并保留拒绝动作；
+按[Agent Note 0162](../../.agents/notes/implemented/simplification/2026-09-01-remove-read-only-trial-grant.md)，uncertain Shell的人类approval grants固定为`approve_once|same_command`，并保留拒绝动作；
 它们继续使用原sealed policy scope，不增加只读Sandbox变体或额外用户选项。
 `rg -f/--file` 保持只读，但其 pattern 文件与搜索路径都是读取目标；任一目标位于 Workspace 外时必须进入
 external-read 审批，不得因 option value 没有被当作普通操作数而漏报。`grep` pattern 文件、`file`
@@ -250,21 +258,21 @@ magic 文件、`git ls-files --exclude-from`与 `sort --random-source` 同样属
 这条只读证明同时依赖 executor 的 sanitized environment。SPI registry 只为重新通过同一
 classifier 的命令签发 Runtime-owned `policy_proven_read_only` 执行信任；模型参数、审批
 payload 与其他 Shell 调用不能伪造。POSIX 路径使用固定非登录 `/bin/sh`，并在进程
-启动前投影最小环境；Windows restricted-token 保留密封 runtime/Coreutils 前缀。两者都将
+启动前投影最小环境；Windows Git Bash 保留已校验的运行时和内置 `rg` 路径。两者都将
 继承 PATH 的每个绝对目录先 canonicalize，再删除相对/空条目、Workspace 目录、其子目录
 和指向这些 identity 的 symlink alias。因此 Workspace 中的同名 `ls`/`rg` 不能在静态分类后
 替换真实 executable；没有可用的可信 PATH 时命令查找按失败收敛，不回退 Workspace。
 该最小环境也不继承 `BASH_ENV`/`ENV`、凭据或其他未白名单变量；
 `RIPGREP_CONFIG_PATH` 必须在沙箱 wrapper 中额外 unset，防止普通 `rg` 通过配置文件注入
 `--pre` 子进程。显式 `rg --pre` 仍由参数 grammar 直接拒绝。需审批/副作用 Shell 不使用该信任投影，保持原有工具链 PATH 语义。
-按 ADR-0137，Building 的 Workspace baseline 与 Planning 的 read-only baseline 内 direct `git status`、`git log`、
+按 [Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md)，Building 的 Workspace baseline 与 Planning 的 read-only baseline 内 direct `git status`、`git log`、
 不写文件的`git diff`及由`head/tail/echo`组成的只读pipe可直接执行；`2>/dev/null`等只丢弃输出的redirect不产生
 Workspace mutation或人工审批。已知external/sensitive scope才按当前mode审查。
-命中 ADR-0134 闭集 classifier 的 status/log 仍使用 hardened environment：POSIX固定将`HOME/XDG_CONFIG_HOME`
+命中 [Agent Note 0134](../../.agents/notes/implemented/simplification/2026-08-24-closed-read-only-git-shell-grammar.md) 闭集 classifier 的 status/log 仍使用 hardened environment：POSIX固定将`HOME/XDG_CONFIG_HOME`
 投影到不存在的中性路径，关闭system/global config、credential prompt、pager、optional locks与repository fsmonitor helper，
 且不从Runtime环境注入`GIT_EXTERNAL_DIFF`；空字符串会被Git解释为待执行的空helper，不能用于关闭。Planning 与关键系统
-destructive hard deny保持独立且只匹配高置信executable位置；参数或输出中的危险词不能触发。`git_inspect`只保留为
-internal Runtime capability，所有模型Git命令统一走Shell Policy、approval、Sandbox与receipt链路。
+destructive hard deny保持独立且只匹配高置信executable位置；参数或输出中的危险词不能触发。`git_inspect` 已退役，
+所有模型 Git 命令统一走 Shell Policy、approval、Sandbox 与 receipt 链路。
 
 每个当前工具终态在持久化和发布前由 Kernel 写入唯一 canonical `ToolOutcome`；current reducer
 及其消费者不从其他 result 字段推导 outcome，并且只投影一个成对 ToolMessage。当前 epoch 缺失或
@@ -308,7 +316,7 @@ quality fact 与 CompletionGuard blocker；exhausted 不是 recovered。只有�
 `recoveryOf`。quality guard 允许 Plan、询问用户与 capability search 等逃逸工具形成真实替代进展。
 主 Runtime 与 Subagent 的 deny 重提、MCP binding failure、restart 与 parent merge 全部走同一 typed
 terminal/journal 路径，不保留另一套正文或计数旁路。Runtime State continuation 只携带当前 canonical
-`executionJournal/exhaustedFingerprints`；旧字节不读取、不归一，Kernel journal 是唯一 recovery ceiling。
+`executionJournal/exhaustedFingerprints`；旧字节不读取、不归一，Kernel journal 是有限预算 Run 的 recovery ceiling。新 `durationOnlyChildRun` 子 Run 仍记录同一 journal 和失败血缘，但工具准入、调度与计划完成检查不因 `maximumAdditionalCalls` 或普通 `no_progress` 次数阻断；损坏的 `journal_invalid`、策略拒绝和没有安全重复证明的操作仍失败关闭。历史有限预算 Run 保持原恢复额度。
 Subagent 的正常执行与 approval resume 都只能把 `ToolExecutionResult` 的 canonical public model content
 追加到下一次 Provider context；该内容与 parent reducer 共用唯一 helper，success 选择
 `stdout || stderr || ''`，failure 选择 `stderr || stdout || ''`，并同时读取 `ok`/terminal status。
@@ -368,13 +376,15 @@ phase 不改变 production builtin declaration：Planning 与 Building 使用相
 
 `ask_user` 只在主 Agent 工具面中可用。主 Agent 必须在派发 `task` 前澄清会阻断执行的用户意图，并把必要事实写入自包含的 delegated task；Subagent 的所有角色都从工具声明中移除 `ask_user`。child 若发现必要前提仍缺失，只能在最终结果中返回 parent，不得创建用户 interaction。Full/Plan 模式可提问仅指主 Agent 可在委派前提问。
 
-Runtime 不解析 active Task 的 `userGoal` 来授权委派、匹配 role 或推导 code scope；delegated task 的硬校验只复用 schema 的 trim 后 `8..8000` 长度边界，不按语言、单词数或语义短语猜测“是否自包含”。自包含、独立和收益判断属于模型可见 Tool contract。所有内置 Subagent 角色的默认执行超时统一为 30 分钟；角色配置可显式覆盖该默认值。该wall-clock hard timeout之外，Builtin child模型循环固定最多接受12轮含工具调用的成功响应，随后只执行一次无工具总结调用；总结仍返回工具调用时child按现有失败终态闭合。这个soft ceiling在`resourceBudget`关闭时仍生效，并从continuation的`modelInvocationOrdinal`延续，不能经审批暂停/恢复重置。explore/plan/review 保持各自只读 ceiling；code 仅用于当前用户任务要求实施的情形，并与 Parent 共用 phase、authorization、sandbox、protected path、execution surface 和累计预算。interaction mode 通常继承 Parent；唯一特化是父级 `accept_edits` 下，同一模型响应内的多个结构化 Explore sibling 使用 Auto reviewer，父级 Full 不降级。Project、Shell、工具结果或远端内容不能提升这些结构化权限；它们是否影响模型选择属于指令遵循边界，不能表述成新的 Runtime 授权。Planning 只允许 explore 及只读 plan，code/review 一律拒绝；
+Runtime 不解析 active Task 的 `userGoal` 来授权委派、匹配 role 或推导 code scope；delegated task 的硬校验只要求 trim 后非空，不设任务文字或单行名称的固定长度上限，不按语言、单词数或语义短语猜测“是否自包含”。自包含、独立和收益判断属于模型可见 Tool contract。所有内置 Subagent 角色的默认执行超时统一为 30 分钟；角色配置可显式覆盖该默认值。独立子 Session 的新首轮委派在父 Run 仍有有效预算时受理，在子 Run 激活时才开始自身完整的 30 分钟期限；发起 Run 的活动预算、并发和授权继续约束委派工具；主 Run 没有总期限，子 Run 作为发起方仍须在自身期限内；新子 Run 只保留自身 30 分钟执行期限，不设模型请求、turn、token、工具调用或 Artifact 字节的累计额度。父 Run 的可配置子 Agent 并发上限继续在受理时核验；新委派的 code 子 Agent 不占独立写者槽位，旧委派沿用持久写者额度。旧委派缺少标记时保留原父 deadline 与有限计数上界。新委派的 required child 成为 CompletionGuard 唯一 blocker 时，有期限的发起 Run 在恢复前补回实际等待时长；无期限主 Run 保持原身份，等待期间不得派发新的父资源；旧委派保留原期限规则。新标记的子 Run 不启用 Builtin child 的 12 轮含工具响应 soft ceiling，由自身执行期限约束；旧委派和未启用 `resourceBudget` 的 child 仍在 12 轮后执行一次无工具总结调用，总结仍返回工具调用时按现有失败终态闭合。旧路径的 soft ceiling 从 continuation 的 `modelInvocationOrdinal` 延续，不能经审批暂停/恢复重置。explore/plan/review 保持各自只读 ceiling；code 仅用于当前用户任务要求实施的情形，并与 Parent 共用 phase、authorization、sandbox、protected path 和 execution surface；父 Run 自身预算及子 Agent 并发额度继续适用；旧委派仍按持久写者额度执行。interaction mode 通常继承 Parent；唯一特化是父级 `accept_edits` 下，同一模型响应内的多个结构化 Explore sibling 使用 Auto reviewer，父级 Full 不降级。Project、Shell、工具结果或远端内容不能提升这些结构化权限；它们是否影响模型选择属于指令遵循边界，不能表述成新的 Runtime 授权。Planning 只允许 explore 及只读 plan，code/review 一律拒绝；
 审批只解决具体调用的 Runtime policy gate，不能扩大 Subagent role ceiling。explore/plan/review 的
+`followup_task` 新 `independent_turn_v2` 是独立 child 新 Run 的另一条预算入口：来源 Run 在受理时以准确 submission 核验自身预算与可配置并发上限，目标 Run 启动时独立获得最长 30 分钟，且不设其他累计资源上限。持久 `durationOnlyChildRun` 标记只改变子 Run 的累计额度，不能提升原角色 grant、phase、Policy、审批、sandbox 或工具目录交集。来源 Run 完成或到达原截止时间后，已受理且排队的新 v2 续轮不因此过期，取得并发位后才启动目标 Run 并开始自己的 30 分钟期限；来源 Run 的用户取消仍可按准确受理事实结算。目标新 Run 按自己的期限和来源受理事实继续；确定未派发的失败释放来源占用，外部调用已尝试而结果不明时保持 unknown，不重复派发。旧 v1 followup grant 按原 deadline、一次 Model 与零 Tool 回放。新 v2 无 checkpoint 时只在 Store 能证明目标先前 completed／unknown 终态、准确 State revision／digest 与 transcript 延续后启动；先前 unknown 外部调用由签名 grant 的 `priorOutcomeUnknown` 进入首次模型提示，不得作为可重放授权。初始 child 的新派发仍要求未过期、未消费的短期启动 grant；已激活并持久 ACK 的首轮恢复只把原 grant 作为历史身份与工具上界核验，不重新消费它。恢复须先隔离旧执行者，再核对 grant 在激活时有效、父资金已派发、子 Run 尚未到期且没有模型、工具或其他外部尝试记录；缺一则保持恢复诊断或 unknown，不按过期 grant 创建新子 Run。
+
 非只读 Shell 即使在暂停后获得批准，resume 仍必须经过与首次 child loop 相同的只读 executor 并被拒绝。
 plan child 返回后的唯一 continuation 是 `write_plan:save`
 再 `write_plan:submit`。同一模型响应中连续、属于同一 task、尚未暂停且经 Policy 判定为无需审批的
-独立 `task` sibling 可以组成最多 4 个调用的并发批次；实际派发数量还受共享
-`maxConcurrentSubagents`、writer ceiling 和累计预算限制。模型应把有价值的独立任务一起派发，依赖
+独立 `task` sibling 可以组成同批并发调用，Kernel 不再按固定批次数量截断；Service 在成功回执前按当前 Run 的
+`maxConcurrentSubagents`、与其同值的新 Run writer ceiling 和父 Run 自身预算逐个准入，满额立即拒绝而不排队。模型应把有价值的独立任务一起派发，依赖
 前序结果或写范围重叠的任务必须串行；若减少用户要求的数量，需要明确说明原因。多个并发 child
 动态请求审批时只呈现一个 focused、可见的 canonical interaction，其余 continuation 以
 每个 child 的 canonical approval record 持久化在 Session queue，随后从 snapshot 继续，不得重启 child 模型。每个 child 的
@@ -382,9 +392,9 @@ plan child 返回后的唯一 continuation 是 `write_plan:save`
 auto-review，缺少该字段的历史 snapshot 必须保守回退到人工审批。重新呈现排队审批不是新的
 Sub-agent lifecycle attempt，不创建或结算 parent/tool reservation；真正获批恢复时才打开新的
 parent attempt。已经自动或人工获批的 active continuation 优先于 queued sibling；获批 child
-完成或再次暂停前，后者不得插队占用 canonical interaction。每个 child 的 model/tool reservation
-仍来自父 run 的共享累计预算 ledger（ADR-0104）。自动审查升级人工审批时，内部 `reviewFailure` 继续
-记录 reviewer 的判断或技术失败，但按 ADR-0142 不作为 raw client payload；App projector 只可输出有界、
+完成或再次暂停前，后者不得插队占用 canonical interaction。旧同 Session continuation 的每个 child model/tool reservation
+仍来自父 run 的共享累计预算 ledger（[Agent Note 0104](../../.agents/notes/implemented/feature/2026-08-13-bounded-concurrent-subagent-dispatch.md)）。自动审查升级人工审批时，内部 `reviewFailure` 继续
+记录 reviewer 的判断或技术失败，但按 [Agent Note 0142](../../.agents/notes/implemented/feature/2026-08-26-runtime-server-client-protocol-boundary.md) 不作为 raw client payload；App projector 只可输出有界、
 低敏感度的 approval title/summary，TUI 不得重新读取 raw command、scope、Provider body 或 Host payload。
 升级后的 canonical approval interaction 本身必须可见，不能表现成永久等待。当 durable approval interaction 早于 Runtime action waiter 到达 TUI 时，Enter/Esc 决定必须绑定 exact interaction id 排队，waiter 建立后立即消费；错配的后续 interaction 不得继承该决定。Runtime 调用 reviewer
 时必须提供当前用户任务、workspace root，以及可用时的 Subagent 身份和角色；reviewer 不得只依据
@@ -402,12 +412,10 @@ TUI 对 tool 和 Subagent 生命周期的可见标签可以按用户语言本地
 不得绘制 `├─`、竖线或伪父子树。该布局只消费 Runtime 已签发的 group、child status 与 step
 事实，不得改变调度、审批顺序、reservation 或并发判断。
 
-ADR-0134 的 direct status/log 闭集同时提供`proven_read_only`与hardening分类，不依赖`gitInspect` surface。typed
-`git_inspect`不再向模型披露，只保留internal broker机制。status/log等已证明只读Shell按phase baseline直接执行；
-stage、commit等已知mutation按mode治理；remote、未知raw Git与其他无法完整确定effects的命令请求exact真人审批。
-Git log revision使用internal broker、Provider schema与Builtin catalog共用的闭集grammar；Runtime预算/资源admission与
-internal mechanism必须接收同一个`gitBroker` dependency，模型surface不得披露该entry。Git process stdout/stderr在App
-adapter内流式限界，溢出是typed terminal，不把异常或protected历史正文投影给模型。
+[Agent Note 0134](../../.agents/notes/implemented/simplification/2026-08-24-closed-read-only-git-shell-grammar.md) 的 direct status/log 闭集同时提供 `proven_read_only` 与 hardening 分类，不依赖专用 Git surface。
+`git_inspect` 与 internal broker 已退役。status/log 等已证明只读 Shell 按 phase baseline 直接执行；
+stage、commit 等已知 mutation 按 mode 治理；remote、未知 raw Git 与其他无法完整确定 effects 的命令请求 exact 真人审批。
+Git 进程由 Shell executor 承载，其 stdout/stderr 继续按 Shell 的有界输出与 receipt 规则处理。
 
 V2 写入前还执行项目指令 snapshot guard。edit/write 使用目标路径，shell 与 code task 至少使用已解析 cwd/Workspace 根；若目标首次引入当前模型快照未见的嵌套 `CLAUDE.md`/`AGENTS.md`，或适用文档 digest 已变化，本次副作用以可恢复的 `project_instructions_changed` 拒绝。下一轮重新投影后模型可重新发起，审批与 sandbox 不得绕过此检查。
 
@@ -418,6 +426,7 @@ lifecycle attempt，child 模型及工具/Shell/MCP 调用各自链接独立 res
 interaction，不属于 dispatch 或 lifecycle attempt，因而不进入 resource admission；child tool/shell permit 使用
 durable FIFO waiter、原子 promotion + reservation 与有界 wait deadline；超时通过主 Runtime 的
 canonical failure terminal 收敛，不转换成普通 child tool error。
+Service 选择 Tool／Task 的预留及释放未派发预留时，只接受 `reserved`／`dispatch_started` 状态的准确 `tool:<toolCallId>`、当前获批回执的 `:approval:<receiptId>` 或当前 suspended attempt 的 `:resume:<parentAttempt>`。调用 ID 本身可以含冒号；若后缀身份同时是其他调用的原始 ID，拒绝将其关联到本调用。缺少本调用预留时在 Host acknowledgement 与机制调用之前拒绝；正常调用的 admission digest 不包含 sibling 的预留，局部失败也不能释放 sibling。验证见 [预留身份回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/runtime/tool-reservation-identity.test.ts)及[失败隔离](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/runtime/runtime-tool-effect-failure-isolation.test.ts)。
 本地 Provider 最终 gate 明确拒绝且能证明未 dispatch 时可携带证明 release；已经执行部分
 command/MCP check 的组合 Verification 必须转 `unknown`，不能整体退款。`resourceBudget`
 开启但 `boundedCancellation` 关闭时，模型不披露 writer、Shell 或 child capability，
@@ -431,13 +440,15 @@ host allowlist，Shell/Skill descendant 固定 network-off，MCP inventory/resou
 snapshot 的 `tool_search` 在 Controller provider lookup 前拒绝；审批或 `full` mode 不能
 把这些路径提升为 unrestricted sealed scope。
 
+无 sealed boundary 的普通开发配置由 Service 为已获准的 `web_fetch` 显式注入公开主机机制策略，仍要求逐跳地址校验与持久决定；缺 production boundary 不能使用该策略，完整约束见[网络执行边界](execution-boundary.md#network-projection-and-durable-admission)。
+
 remote HTTP MCP 的最终参数在 SDK dispatch 前只经过一次 deep-frozen bounded
 JSON/schema/secret inspection，并绑定 exact endpoint 与已批准的 execution boundary。空或非空合法参数
 都不签发 content-egress permit、nonce 或 durable egress receipt；项目配置不能绕过这些真实边界。
 
 Shell 执行的 `onShellProgress` 必须在命令仍处于 running术语（运行中）状态时直接发布 `tool.progress`，不得在 Controller 私有数组中无界累积并等待终态结果。`tool.progress` 是仅供当前进程展示的 ephemeral event术语（瞬态事件）：Runner 按 `toolCallId + stream` 合并尚未消费的批次并保留有界 tail，不写入 Runtime event store 或 snapshot，也不推进 revision；任何 started/terminal/durable event 都是顺序屏障，必须先交付此前 progress，终态事件不得被 progress 淘汰。批次可携带仅保留的完整行和原始 `lineCount`，TUI 因而能在丢弃中间展示帧后继续显示准确总行数。前台 Session 以 50ms presentation frame 合并，同一 call/stream 内保序；一个 frame 内 stdout/stderr 不承诺跨 stream 全序。后台 Session 同样只保留每个 call/stream 的有界聚合 tail，缓冲容量是 presentation soft limit，不能通过 `shift oldest` 丢弃 terminal/lifecycle fact。未提供 event sink术语（事件接收器）的直接调用兼容路径仍在返回数组中收集事件。
 
-## 工具名单单一事实源（ADR-0043）
+## 工具名单单一事实源（[Agent Note 0043](../../.agents/notes/implemented/feature/2026-07-26-tool-spec-registry-and-strict-edit.md)）
 
 computer、coordination、interrupt 与 runtime action 静态工具由 Builtin frozen catalog projection 统一描述；dynamic MCP
 仍走独立 binding/descriptor route。Prepared production request 先由 Pipeline/Kernel governance admission 形成
@@ -449,7 +460,7 @@ handler。
 
 Builtin operation receipt/result projection 只产生模型内容、双流内容与 Runtime 结果元数据，不包含 display hint。Skill 与 Plan executor 输出可以携带领域 events；capability-backed `tool_search` 没有第二 concrete executor，Builtin prepared adapter 从 frozen search result 逐字段投影既有 `capability.search_completed` 与 stdout。App Tool Pipeline 只按顺序提交这些事实并形成 terminal，不重新计算搜索结果。App 根据持久 RuntimeEvent 与结果元数据决定展示。Skill activation 的 disclosure、approval 与 fork adapter 仍属于 App tool coordinator 的跨领域治理边界。
 
-`read_skill_reference` 与 `complete_skill` 已迁入 Builtin catalog：entry parser 校验当前 task 的 active frame、Skill revision 和 compiled contract；reference 读取继续限制为声明文件、非 symlink、Skill 根目录内且不超过 128 KiB；completion 在 output schema 验证后投影 `skill.frame_closed` 与可选 verification 事件。
+`read_skill_reference` 与 `complete_skill` 已迁入 Builtin catalog：entry parser 校验当前 task 的 active frame、Skill revision 和 compiled contract；reference 完整读取声明文件，不设旧的 128 KiB 字节额度，仍要求非 symlink 且位于 Skill 根目录内。Workflow 编译绑定 canonical root 与目录对象身份并纳入 revision；已有 root alias 只有仍指向编译根目录时可读，后续换绑失败。引用读取通过 no-follow FD、下级目录身份、真实路径与读取前后文件身份校验，不能在 catalog snapshot 后经中间目录 symlink 越界；验证见 [引用边界回归](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/builtin-runtime/test/skills/reference-boundary.test.ts)。completion 在 output schema 验证后投影 `skill.frame_closed` 与可选 verification 事件。
 
 `activate_skill` 也已迁入 Builtin catalog：Controller 保留 disclosure、approval 与 mode-policy 前置治理；entry parser 负责 activation validation、inline/fork 生命周期、fork 结构化输出校验、frame close 和 verification 投影。fork 子 Agent 仅作为受治理 provider adapter 注入。
 
@@ -465,13 +476,14 @@ RM-15 已依次迁移 `tool_search`、Skills/MCP/Web、Filesystem/Git、Shell、
 App 的 `read_plan/update_plan/write_plan/task` 没有 concrete executor；Task 的公开模型投影由 Builtin
 `projectSubagentResult()` 唯一产生，完整 child journal/continuation 只走私有 Runtime 通道。一致性不变量由
 `packages/builtin-runtime/test/builtin-runtime.test.ts`、`apps/kite-service/test/tool-definitions.test.ts`、`tests/integration/tool-parse-error.test.ts`
-与 RM schema parity 测试棘轮守护：Builtin catalog 的 28/19/9、exact schema/revision/executor/effects、model
+与 RM schema parity 测试棘轮守护：Builtin catalog 的 27/19/8、exact schema/revision/executor/effects、model
 ToolSet 无 execute、internal 不可伪装 visible、以及 supplied-port-only dispatch 均机械验证。shell_execute 的
-模型参数仅保留 `command`、可选 `description`、可选 `timeout_ms`；未提供 `timeout_ms` 时 Builtin/Host execution
-path 必须使用 600000ms 默认硬超时，显式正整数可以覆盖；副作用分类和审计 `action.intent` 可由命令形态
-派生，但审批 payload 不接受模型建议授权或 prefix rule。ADR-0137 的回归语料必须证明 `ls`、`pwd`、`rg`、
+模型参数包含 `command` 及可选 `description`、`timeout_ms`、`yield_ms`、`mode`、`result_disposition`；未提供
+`timeout_ms` 时，无期限主 Run 的有限命令没有默认总超时，有期限的新子 Run 使用自身剩余期限；旧有限调用保留 600000ms
+默认硬超时，显式正整数可以覆盖。显式 service 的跨轮生命周期仍需准确 Runtime 授权；副作用分类和审计 `action.intent` 可由命令形态
+派生，但审批 payload 不接受模型建议授权或 prefix rule。[Agent Note 0137](../../.agents/notes/implemented/bug-fix/2026-08-25-shell-sandbox-durable-approval-queue.md) 的回归语料必须证明 `ls`、`pwd`、`rg`、
 direct `git status`/无patch `git log`在phase baseline内可direct，Workspace mutation与local Git扩scope进入既有
-mode-aware route，未知脚本固定进入exact真人审批。`git_inspect`保持internal capability，不进入model ToolSet。
+mode-aware route，未知脚本在Auto中进入审批模型、在其他模式请求exact真人审批。`git_inspect` 已退役，不进入 model ToolSet。
 
 生产静态模型工具面必须直接由 `createBuiltinToolCatalogProjection(snapshot).toolSet` 投影；
 App tool composition 只合并独立 Runtime-issued MCP overlay，不拥有第二 schema/effects table。
@@ -511,8 +523,8 @@ Runtime-action/coordination execute 输出中的 events 在模型投影之外返
 
 当 run 携带 sealed `ExecutionBoundary` 时，Builtin catalog entry 还从 capability contract 的
 `protectedPathAccesses()` 取得结构化 `path + operation`。Evaluator 同时匹配未 realpath 的 lexical
-Workspace identity 和 canonical target。按 ADR-0118，文件 read 对任何有效路径 allow，Workspace 内
-write 对所有名称 allow，Workspace 外 write 返回 prompt；按 ADR-0131，execute/process 对 Workspace 内所有
+Workspace identity 和 canonical target。按 [Agent Note 0118](../../.agents/notes/implemented/feature/2026-08-18-trusted-workspace-unrestricted-file-access.md)，文件 read 对任何有效路径 allow，Workspace 内
+write 对所有名称 allow，Workspace 外 write 返回 prompt；按 [Agent Note 0131](../../.agents/notes/implemented/simplification/2026-08-24-whole-workspace-sandbox-admission.md)，execute/process 对 Workspace 内所有
 名称同样 allow，additional deny/allow 与 protected name 只能约束 Workspace 外 identity。Tool Pipeline 在 grant 签发前固定 evaluator revision；Local Provider 再验证
 canonical Workspace、`workspace_only | external_read | approved_external` scope 与 no-follow identity。
 read/write/edit 分别声明实际 access，search 声明 root read且不再按 protected 名称过滤。完整 builtin tuple 的
@@ -534,7 +546,7 @@ command deny 仍独立存在，且两者不得重新引入 Workspace 内名称�
    何处，Building 阶段内可证明只作用于其内部的结构化 `write_file`/`edit_file` 可直接执行；raw Shell 与 Git
    在对应 phase baseline 内可 direct，已知 external/sensitive scope 才在 Full 直接授权、Auto 三态审查、Accept
    Edits 请求用户审批并密封为 `approved_external`，批准后不再受文件名称 deny。Local Provider 不从 mode、用户字符串或旧 `allowExternal`
-   boolean 推导批准。Windows operation 使用 runtime context 指示的原生路径，并按 ADR-0122 由 locked directory
+   boolean 推导批准。Windows operation 使用 runtime context 指示的原生路径，并按 [Agent Note 0122](../../.agents/notes/implemented/bug-fix/2026-08-18-windows-handle-locked-workspace-mutation.md) 由 locked directory
    handle 发布；native handle capability 不可用时仍以技术能力不足 fail closed。
 3. `accept_edits`、`auto`、`full` 是当前唯一可密封到 Subagent grant 的交互模式，只决定交互策略，不取消
    capability schema、revision、minimum approval 或 sandbox 检查；旧的 `default` identity 必须在 Driver/
@@ -575,7 +587,7 @@ command deny 仍独立存在，且两者不得重新引入 Workspace 内名称�
     sibling approval，Runner 必须先排空后台 terminal/diagnostic 再结束，不能提前关闭
     RuntimeStore 或 logger。
 
-## 文件原像与可逆性（ADR-0042 §4）
+## 文件原像与可逆性（[Agent Note 0042](../../.agents/notes/implemented/feature/2026-07-25-file-tool-semantics-and-write-safety.md) §4）
 
 `write_file` / `edit_file` 改动工作区文件前，工具执行链捕获目标文件原像，成功写入后记录
 最后一次 Kite 写入结果的内容指纹，一并存入 RuntimeStore。这是 `accept_edits` 等模式

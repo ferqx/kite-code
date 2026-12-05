@@ -1,0 +1,66 @@
+.native-browser-toolbar:has(.native-browser-address-history) {
+  height: auto;
+  max-height: none;
+}
+
+.native-browser-address-history {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.native-browser-page[data-new-tab] .native-browser-toolbar {
+  position: relative;
+}
+.native-browser-page[data-new-tab] .native-browser-address-history {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: calc(100% + 4px);
+  inset-inline: 0;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+}
+
+.native-browser-address-history button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.native-browser-address-history button:is(:hover, [aria-selected="true"]) {
+  background: var(--control-selected);
+}
+.native-browser-address-history button[aria-selected="true"] {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+.native-browser-address-history svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--muted-foreground);
+}
+.native-browser-address-history button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .native-browser-address-history button {
+    min-block-size: 44px;
+  }
+}

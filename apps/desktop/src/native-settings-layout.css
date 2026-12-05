@@ -1,0 +1,227 @@
+/* The owner supplies the native/window overlay; this file styles only its settings content. */
+.kite-client .native-settings-layout {
+  position: relative;
+  display: grid;
+  grid-template:
+    "titlebar titlebar" var(--settings-titlebar-height)
+    "rail page" minmax(0, 1fr) / clamp(174px, 22%, 224px) minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container: native-settings-card / inline-size;
+  color: var(--foreground);
+  background: transparent;
+}
+.kite-client .native-settings-rail {
+  grid-area: rail;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px var(--sidebar-inline-padding);
+  border-inline-end: 1px solid var(--border);
+  background: var(--sidebar);
+}
+.kite-client .native-settings-rail,
+.kite-client .native-settings-topbar .native-settings-back {
+  color: var(--navigation-foreground);
+}
+.kite-client .native-settings-rail > .sidebar-navigation-list {
+  gap: calc(2 * var(--sidebar-section-gap));
+}
+.kite-client .native-settings-rail .sidebar-navigation-heading {
+  min-height: var(--icon-button-size-sm);
+  margin-block-end: calc(var(--sidebar-section-gap) - var(--sidebar-navigation-row-gap));
+}
+.kite-client .native-settings-page {
+  grid-area: page;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--background);
+}
+.kite-client .native-settings-titlebar {
+  grid-area: titlebar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 22px;
+  border-block-end: 1px solid var(--border);
+  background: var(--background);
+}
+.kite-client .native-settings-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.kite-client .native-settings-topbar,
+.kite-client .native-settings-titlebar-start:has([data-back-to="list"]) .native-settings-title {
+  display: none;
+}
+.kite-client .native-settings-topbar:has([data-back-to="list"]) {
+  display: block;
+}
+.kite-client .native-settings-titlebar > .native-settings-close {
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  background: var(--control-hover);
+  color: var(--muted-foreground);
+}
+.kite-client .native-settings-close > :where(svg) {
+  width: 15px;
+  height: 15px;
+}
+.kite-client .native-settings-workspace {
+  --settings-page-gutter: 29px;
+  --settings-title-inset: 13px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.kite-client .native-settings-layout.desktop-settings .settings-content {
+  grid-area: 1 / 1;
+  padding: var(--settings-title-inset) var(--settings-page-gutter) 24px;
+}
+.kite-client
+  .native-settings-workspace:has(.settings-editor-panel > .right-sidebar)
+  > .settings-content {
+  display: none;
+}
+.kite-client .native-settings-layout.desktop-settings .settings-editor-panel {
+  grid-area: 1 / 1;
+  min-width: 0;
+  background: transparent;
+}
+.kite-client .native-settings-layout.desktop-settings .settings-editor-panel:empty {
+  display: none;
+}
+.kite-client .native-settings-layout.desktop-settings .settings-editor-panel > .right-sidebar {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border: 0;
+  background: transparent;
+}
+.kite-client
+  .native-settings-layout.desktop-settings
+  .settings-editor-panel
+  .right-sidebar-heading {
+  min-height: 0;
+  padding: var(--settings-title-inset) var(--settings-page-gutter) 15px;
+  border-block-end: 1px solid var(--border);
+}
+.kite-client .native-settings-layout.desktop-settings .native-settings-heading-copy {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.kite-client
+  .native-settings-layout.desktop-settings
+  .native-settings-heading-copy
+  > div:last-child {
+  min-width: 0;
+}
+.kite-client .native-settings-layout.desktop-settings .native-settings-heading h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 29px;
+  overflow-wrap: anywhere;
+}
+.kite-client .native-settings-layout.desktop-settings .native-settings-heading :is(p, h3) {
+  margin: 6px 0 0;
+  color: var(--muted-foreground);
+  font-size: var(--ui-text-size, 14px);
+  font-weight: 400;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+.kite-client .native-settings-layout .native-settings-detail-header > .native-settings-heading {
+  width: 100%;
+  margin: 0;
+}
+.kite-client .native-settings-layout .native-settings-detail-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.kite-client .native-settings-layout .right-sidebar-editor-body {
+  padding: 20px var(--settings-page-gutter);
+}
+.kite-client .native-settings-layout .right-sidebar-editor-footer {
+  min-height: 57px;
+  padding: 12px var(--settings-page-gutter);
+}
+.kite-client
+  .native-settings-layout
+  .native-settings-detail
+  > .right-sidebar-content:not(:has(.right-sidebar-editor)) {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+/* The native window itself stops shrinking at 800px; its inset card is narrower. */
+@container native-settings-card (max-width: 800px) {
+  .kite-client .native-settings-layout > :is(.native-settings-page, .native-settings-rail) {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .kite-client .native-settings-layout[data-narrow-screen="page"] > .native-settings-rail,
+  .kite-client .native-settings-layout[data-narrow-screen="categories"] > .native-settings-page {
+    display: none;
+  }
+  .kite-client .native-settings-layout[data-narrow-screen="page"] .native-settings-title {
+    display: none;
+  }
+  .kite-client .native-settings-layout[data-narrow-screen="page"] .native-settings-topbar {
+    display: block;
+  }
+  .kite-client .native-settings-titlebar {
+    padding-inline: 15px;
+  }
+  .kite-client .native-settings-workspace {
+    --settings-page-gutter: 17px;
+  }
+}
+/* Match the connected rows in the approved MCP layout without changing field owners. */
+.kite-client .native-settings-layout.desktop-settings .mcp-settings .provider-form-grid {
+  gap: 0;
+  padding-inline: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.kite-client
+  .native-settings-layout.desktop-settings
+  .mcp-settings
+  .provider-form-grid
+  .provider-field {
+  min-height: 51px;
+  padding-block: 8px;
+}
+.kite-client
+  .native-settings-layout
+  .mcp-settings
+  .provider-form-grid
+  .provider-field
+  + .provider-field {
+  border-block-start: 1px solid var(--border);
+}
+@container provider-editor (min-width: 480px) {
+  .kite-client
+    .native-settings-layout.desktop-settings
+    .mcp-settings
+    .provider-form-grid
+    .provider-field {
+    display: grid;
+    grid-template-columns: minmax(80px, 118px) minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+  }
+}

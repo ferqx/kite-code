@@ -1,0 +1,187 @@
+import { expect, test } from 'bun:test';
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { selectProfile } from '@kite-ai/agent/profile';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { directoryLink, temporaryDirectory } from '../../../../tests/fixtures/test-filesystem';
+import { buildNativePermissionFixture } from '../native-permission-build.fixture';
+
+function gate() {
+  let release!: () => void, enter!: () => void;
+  return {
+    promise: new Promise<void>((r) => {
+      release = r;
+    }),
+    entered: new Promise<void>((r) => {
+      enter = r;
+    }),
+    release: () => release(),
+    enter: () => enter(),
+  };
+}
+async function bounded<T>(promise: Promise<T>, milliseconds = 15000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error('native_fixture_timeout')), milliseconds);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+test.skipIf(process.platform !== 'darwin')(
+  'actual Electron keyboard mode/default/trust/revoke and unknown original permission lookup create no Model work',
+  async () => {
+    const root = realpathSync(temporaryDirectory('kite-native-electron-')),
+      barrier = gate();
+    const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'desktop' }),
+      workspace = join(root, 'workspace');
+    mkdirSync(workspace);
+    const store = await openSqliteStore({ dataRoot: profile.dataRoot, profile: profile.profile });
+    const storeId = (await store.getMetadata()).storeId;
+    await store.createWorkspace({
+      expectedStoreId: storeId,
+      id: 'w',
+      name: 'Native fixture',
+      rootUri: pathToFileURL(workspace).href,
+    });
+    for (const id of ['s', 'other'])
+      await store.createSession({
+        expectedStoreId: storeId,
+        subjectId: 'local-user',
+        commandId: `create-${id}`,
+        sessionId: id,
+        workspaceId: 'w',
+        title: id === 's' ? 'Native A' : 'Native B',
+      });
+    await store.close();
+    let requests = 0;
+    const provider = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === '/release') {
+          barrier.release();
+          return new Response('ok');
+        }
+        if (path === '/count') return new Response(String(requests));
+        if (path === '/entered') {
+          await barrier.entered;
+          return new Response('ok');
+        }
+        await request.json();
+        requests++;
+        barrier.enter();
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  'data: ' +
+                    JSON.stringify({
+                      id: 'native',
+                      object: 'chat.completion.chunk',
+                      choices: [
+                        {
+                          index: 0,
+                          delta: { role: 'assistant', content: 'NATIVE STREAM START' },
+                          finish_reason: null,
+                        },
+                      ],
+                    }) +
+                    '\n\n',
+                ),
+              );
+              await barrier.promise;
+              controller.enqueue(
+                new TextEncoder().encode(
+                  'data: ' +
+                    JSON.stringify({
+                      id: 'native',
+                      object: 'chat.completion.chunk',
+                      choices: [
+                        {
+                          index: 0,
+                          delta: { content: ' NATIVE STREAM END' },
+                          finish_reason: 'stop',
+                        },
+                      ],
+                      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+                    }) +
+                    '\n\ndata: [DONE]\n\n',
+                ),
+              );
+              controller.close();
+            } catch {
+              /* A canceled client owns its socket; no success is fabricated. */
+            }
+          },
+        });
+        return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    writeFileSync(
+      join(profile.profilePath, 'config.jsonc'),
+      JSON.stringify({
+        modelId: 'local',
+        models: [
+          {
+            id: 'local',
+            provider: 'compatible',
+            model: 'local',
+            baseURL: `http://127.0.0.1:${provider.port}/v1`,
+          },
+        ],
+      }),
+    );
+    const { app, electron, serviceEntry } = await buildNativePermissionFixture(root, profile);
+    const built = await Bun.build({
+      entrypoints: [resolve(import.meta.dir, '../native-permissions-electron.fixture.ts')],
+      target: 'node',
+      format: 'esm',
+      outdir: root,
+      naming: 'driver.mjs',
+      packages: 'external',
+    });
+    if (!built.success) throw new AggregateError(built.logs, 'driver_build_failed');
+    directoryLink(resolve(import.meta.dir, '../../node_modules'), join(root, 'node_modules'));
+    const driver = Bun.spawn(
+      [
+        realpathSync(Bun.which('node')!),
+        join(root, 'driver.mjs'),
+        app,
+        root,
+        profile.dataRoot,
+        storeId,
+        `127.0.0.1:${provider.port}`,
+        electron,
+        `http://127.0.0.1:${provider.port}`,
+        serviceEntry,
+      ],
+      {
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' },
+      },
+    );
+    const stderrPromise = new Response(driver.stderr).text();
+    try {
+      const exit = await bounded(driver.exited, 45000);
+      const stderr = await stderrPromise;
+      if (exit !== 0) console.error(stderr.slice(0, 5000));
+      expect(exit).toBe(0);
+    } finally {
+      barrier.release();
+      driver.kill('SIGKILL');
+      await driver.exited;
+      provider.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  60000,
+);

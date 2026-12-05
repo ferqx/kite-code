@@ -8,7 +8,6 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { sqliteRuntimeStorePath } from '@kite-ai/runtime-storage-sqlite';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer } from '../harness/fixtures';
 import { submitCommand } from '../harness/input-helpers';
@@ -33,9 +32,7 @@ describe('TUI PTY System — Startup', () => {
 
     // Seed an incompatible Runtime Store so startup listSessions() fails in a
     // deterministic way without making the TUI process itself fail to mount.
-    const runtimeStorePath = sqliteRuntimeStorePath(
-      join(workspace.home, '.kite-code', 'checkpoints.sqlite'),
-    );
+    const runtimeStorePath = join(workspace.home, '.kite-code', 'kite.sqlite');
     const database = new Database(runtimeStorePath);
     database.run('CREATE TABLE runtime_store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     database.run("INSERT INTO runtime_store_meta (key, value) VALUES ('format_version', '999')");
@@ -63,12 +60,15 @@ describe('TUI PTY System — Startup', () => {
           const viewport = tui.viewport();
           return (
             screenContains(viewport, '会话列表') &&
-            screenHasSessionRow(viewport, 'tui-', { selected: true, active: true })
+            screenHasSessionRow(viewport, '新会话', { selected: true, active: true })
           );
         },
         'fresh current session row after the incompatible historical Store is ignored',
         10_000,
-      );
+      ).catch((error) => {
+        console.error('STARTUP_SESSION_VIEWPORT', tui.viewport());
+        throw error;
+      });
       const output = tui.viewport();
       expect(screenContains(output, '历史会话服务不可用')).toBe(false);
       expect(screenContains(output, '请输入 /resume 重试')).toBe(false);

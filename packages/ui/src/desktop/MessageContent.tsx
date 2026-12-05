@@ -1,0 +1,503 @@
+import {
+  Alert02Icon,
+  AlertCircleIcon,
+  BulbIcon,
+  InformationCircleIcon,
+  Notification01Icon,
+} from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import type { ComponentPropsWithoutRef } from 'react';
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import Markdown, { defaultUrlTransform, type ExtraProps } from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { useConversationReadActive } from '../conversation-activity';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
+import { FileTypeIcon } from './FileTypeIcon';
+import { incrementalMarkdown, incrementalMarkdownComponents } from './incremental-markdown';
+import { MarkdownCodeBlock } from './MarkdownCodeBlock';
+import { desktopMarkdownSemantics, markdownFileLineReference } from './markdown-extensions';
+import { desktopKatexOptions, wrapMarkdownMath } from './markdown-math';
+import { type PreparedDesktopMarkdown, reuseDesktopMarkdownParse } from './markdown-parse-cache';
+import { outputFileFormat } from './output-file-format';
+
+import { decorateInlineCapabilities, type InlinePromptMention } from './prompt-capability-mentions';
+import { decorateWebSearchAnchors, type WebSearchAnchor } from './web-search-citations';
+
+type MarkdownNode = {
+  type: string;
+  tagName?: string;
+  value?: string;
+  spread?: boolean;
+  children?: MarkdownNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+};
+
+/** Preserve paragraph boxes in tight lists, including text after a code block. */
+function retainListParagraphs() {
+  return (tree: MarkdownNode) => {
+    const pending = [tree];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      if (node.type === 'list') node.spread = true;
+      if (node.children) pending.push(...node.children);
+    }
+  };
+}
+
+/** Keep long text nodes small without omitting text or changing its normal inline flow. */
+function segmentLongTextNodes({ source }: { source: string }) {
+  return (tree: MarkdownNode) => {
+    const pending = [tree];
+    for (let parent = pending.pop(); parent; parent = pending.pop()) {
+      if (!parent.children || parent.tagName === 'code' || parent.tagName === 'pre') continue;
+      parent.children = parent.children.flatMap((child) => {
+        if (child.type !== 'text' || !child.value || child.value.length <= 2048) {
+          if (child.children) pending.push(child);
+          return [child];
+        }
+        // Decoded entities and escapes do not have one-to-one source offsets.
+        // Keep their original positions instead of inventing chunk boundaries.
+        const start = child.position?.start.offset;
+        const end = child.position?.end.offset;
+        if (start === undefined || end === undefined || source.slice(start, end) !== child.value)
+          return [child];
+        const text = child.value,
+          segments = /[^\p{ASCII}]/u.test(text)
+            ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)
+            : undefined,
+          parts: MarkdownNode[] = [];
+        for (let offset = 0; offset < text.length; ) {
+          let end = Math.min(offset + 2048, text.length);
+          const boundary = segments?.containing(end);
+          if (boundary && boundary.index < end)
+            end =
+              boundary.index > offset ? boundary.index : boundary.index + boundary.segment.length;
+          parts.push({
+            type: 'text',
+            value: text.slice(offset, end),
+            ...(start !== undefined
+              ? { position: { start: { offset: start + offset }, end: { offset: start + end } } }
+              : {}),
+          });
+          offset = end;
+        }
+        return parts;
+      });
+    }
+  };
+}
+
+type OpenFile = (path: string, line?: number) => void;
+const FileLinkContext = createContext<OpenFile | undefined>(undefined);
+const FileReferenceRootContext = createContext<string | undefined>(undefined);
+
+function projectFilePath(rootUri: string | undefined, path: string): string {
+  if (!rootUri) return path;
+  try {
+    const root = new URL(rootUri);
+    if (root.protocol !== 'file:') return path;
+    const directory = decodeURIComponent(root.pathname).replace(/\/$/, '');
+    const joined = `${root.hostname ? `//${root.hostname}` : ''}${directory}/${path}`;
+    return root.hostname || /^\/[a-z]:\//i.test(joined)
+      ? joined.replace(/^\/(?=[a-z]:)/i, '').replaceAll('/', '\\')
+      : joined;
+  } catch {
+    return path;
+  }
+}
+export const WebLinkContext = createContext<((url: string) => void) | undefined>(undefined);
+
+function absoluteMarkdownPath(href: string): string | undefined {
+  try {
+    const path = decodeURIComponent(href);
+    if (/\p{Cc}/u.test(path)) return;
+    if (/^(?:[a-z]:[/\\][^/\\]|\/[^/])/i.test(path)) return path;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+const alertIcons = new Map([
+  ['note', InformationCircleIcon],
+  ['tip', BulbIcon],
+  ['important', Notification01Icon],
+  ['warning', Alert02Icon],
+  ['caution', AlertCircleIcon],
+]);
+
+function MarkdownParagraph({
+  children,
+  node,
+  ...props
+}: ComponentPropsWithoutRef<'p'> & ExtraProps) {
+  const kind = node?.properties?.['data-alert'];
+  const icon = typeof kind === 'string' ? alertIcons.get(kind) : undefined;
+  return (
+    <p {...props}>
+      {icon && <HugeiconsIcon icon={icon} className="markdown-alert-icon" aria-hidden="true" />}
+      {children}
+    </p>
+  );
+}
+
+function MarkdownLink({
+  href,
+  children,
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<'a'> & ExtraProps) {
+  const openWebLink = useContext(WebLinkContext);
+  const readActive = useConversationReadActive();
+  if (!href) return <span>{children}</span>;
+  if (href.startsWith('#'))
+    return (
+      <a
+        {...props}
+        href={href}
+        onClick={(event) => {
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          if (!readActive) return;
+          const root = event.currentTarget.closest('.typeset-chat');
+          const target = [...(root?.querySelectorAll<HTMLElement>('[id]') ?? [])].find(
+            (element) => element.id === href.slice(1),
+          );
+          target?.scrollIntoView({ block: 'nearest' });
+          target?.focus({ preventScroll: true });
+        }}
+      >
+        {children}
+      </a>
+    );
+  if (/^https?:\/\//i.test(href))
+    return (
+      <a
+        {...props}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        onClick={(event) => {
+          if (!readActive || openWebLink) event.preventDefault();
+          if (readActive) openWebLink?.(href);
+        }}
+      >
+        {children}
+      </a>
+    );
+  const path = decodeMarkdownHref(href);
+  const reference = markdownFileLineReference(path);
+  if (reference) return <MarkdownFileLink {...reference}>{children}</MarkdownFileLink>;
+  const absolute = absoluteMarkdownPath(href);
+  if (absolute)
+    return (
+      <MarkdownFileLink path={absolute} className="absolute-file-link">
+        {children}
+      </MarkdownFileLink>
+    );
+  if (/^[a-z][a-z\d+.-]*:/i.test(href)) return <span>{children}</span>;
+  return <MarkdownFileLink path={path}>{children}</MarkdownFileLink>;
+}
+
+function decodeMarkdownHref(href: string): string {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
+function MarkdownFileLink({
+  path,
+  line,
+  className,
+  children,
+}: {
+  path: string;
+  line?: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const openFile = useContext(FileLinkContext);
+  const readActive = useConversationReadActive();
+  const activate = () => {
+    if (readActive) openFile?.(path, line);
+  };
+  if (line !== undefined) {
+    if (!openFile) return <span>{children}</span>;
+    return (
+      <MarkdownReference path={path} line={line} readActive={readActive} activate={activate}>
+        {children}
+      </MarkdownReference>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={className ? `file-link ${className}` : 'file-link'}
+      aria-disabled={!readActive || !openFile || undefined}
+      onClick={activate}
+    >
+      <FileTypeIcon format={outputFileFormat(path)} className="file-reference-icon" />
+      {children}
+    </button>
+  );
+}
+
+function MarkdownReference({
+  path,
+  line,
+  readActive,
+  activate,
+  children,
+}: {
+  path: string;
+  line: number;
+  readActive: boolean;
+  activate: () => void;
+  children: ReactNode;
+}) {
+  const rootUri = useContext(FileReferenceRootContext);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (!readActive) setOpen(false);
+  }, [readActive]);
+  return (
+    <Tooltip open={readActive && open} onOpenChange={setOpen} disableHoverableContent>
+      <TooltipTrigger asChild>
+        <a
+          className="file-link file-reference"
+          role="link"
+          tabIndex={0}
+          aria-disabled={!readActive || undefined}
+          // biome-ignore lint/a11y/useValidAnchor: The host resolves the file on activation; there is no browser href.
+          onClick={activate}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.repeat) {
+              event.preventDefault();
+              activate();
+            }
+          }}
+        >
+          <FileTypeIcon format={outputFileFormat(path)} className="file-reference-icon" />
+          {children}
+          {`（第 ${line} 行）`}
+        </a>
+      </TooltipTrigger>
+      <TooltipContent
+        className="kite-client directory-tooltip markdown-file-tooltip"
+        sideOffset={5}
+      >
+        {projectFilePath(rootUri, path)}
+        {`（第 ${line} 行）`}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function MarkdownTable({ children }: { children?: ReactNode } & ExtraProps) {
+  return (
+    <section
+      className="markdown-table-scroll"
+      aria-label="表格"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: Wide tables need a keyboard-scrollable reading region.
+      tabIndex={0}
+    >
+      <table>{children}</table>
+    </section>
+  );
+}
+
+export const MessageContent = memo(function MessageContent({
+  text,
+  openFile,
+  fileRootUri,
+  prepared,
+  streaming,
+  streamingReveal = true,
+  webSearchAnchors,
+  inlineMentions,
+}: {
+  text: string;
+  openFile?: OpenFile;
+  fileRootUri?: string;
+  prepared?: PreparedDesktopMarkdown;
+  /** true: live preview; false: its settled preview; omitted: static or explicit full-body read. */
+  streaming?: boolean;
+  /** A first automatic body fill stays static while seeding subsequent live appends. */
+  streamingReveal?: boolean;
+  webSearchAnchors?: readonly WebSearchAnchor[];
+  inlineMentions?: readonly InlinePromptMention[];
+}) {
+  const readActive = useConversationReadActive();
+  const currentOpenFile = useRef(openFile);
+  useLayoutEffect(() => {
+    currentOpenFile.current = openFile;
+    return () => {
+      currentOpenFile.current = undefined;
+    };
+  }, [openFile]);
+  const dispatchOpenFile = useCallback<OpenFile>(
+    (path, line) => currentOpenFile.current?.(path, line),
+    [],
+  );
+  return useMemo(
+    () => (
+      <FileLinkContext.Provider value={openFile ? dispatchOpenFile : undefined}>
+        <FileReferenceRootContext.Provider value={fileRootUri}>
+          <TooltipProvider delayDuration={300}>
+            <MarkdownContent
+              text={text}
+              prepared={prepared}
+              streaming={streaming}
+              streamingReveal={streamingReveal}
+              readActive={readActive}
+              webSearchAnchors={webSearchAnchors}
+              inlineMentions={inlineMentions}
+            />
+          </TooltipProvider>
+        </FileReferenceRootContext.Provider>
+      </FileLinkContext.Provider>
+    ),
+    [
+      webSearchAnchors,
+      inlineMentions,
+      text,
+      prepared,
+      streaming,
+      streamingReveal,
+      readActive,
+      openFile,
+      dispatchOpenFile,
+      fileRootUri,
+    ],
+  );
+});
+
+const MarkdownContent = memo(function MarkdownContent({
+  text,
+  prepared,
+  streaming,
+  streamingReveal,
+  readActive,
+  webSearchAnchors,
+  inlineMentions,
+}: {
+  webSearchAnchors?: readonly WebSearchAnchor[];
+  inlineMentions?: readonly InlinePromptMention[];
+  text: string;
+  prepared?: PreparedDesktopMarkdown;
+  streaming: boolean | undefined;
+  streamingReveal: boolean;
+  readActive: boolean;
+}) {
+  const prefix = `md-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}-`;
+  const committed = useRef<{ text: string; streaming?: boolean } | undefined>(undefined);
+  const previous = committed.current;
+  const revealAfter =
+    previous?.streaming &&
+    streaming !== undefined &&
+    streamingReveal &&
+    readActive &&
+    text.startsWith(previous.text)
+      ? previous.text.length
+      : undefined;
+  useLayoutEffect(() => {
+    // Routine IPC history scans temporarily revoke reads without deactivating
+    // the visible stream. Only the current admission gates its next append.
+    committed.current = { text, streaming };
+    return () => {
+      committed.current = undefined;
+    };
+  }, [text, streaming]);
+  return (
+    <div className="typeset typeset-chat">
+      <MarkdownDocument
+        webSearchAnchors={webSearchAnchors}
+        inlineMentions={inlineMentions}
+        text={text}
+        prepared={prepared}
+        prefix={prefix}
+        revealAfter={revealAfter}
+      />
+    </div>
+  );
+});
+
+const MarkdownDocument = memo(
+  function MarkdownDocument({
+    text,
+    prepared,
+    prefix,
+    revealAfter,
+    webSearchAnchors,
+    inlineMentions,
+  }: {
+    webSearchAnchors?: readonly WebSearchAnchor[];
+    inlineMentions?: readonly InlinePromptMention[];
+    text: string;
+    prepared?: PreparedDesktopMarkdown;
+    prefix: string;
+    revealAfter?: number;
+  }) {
+    return (
+      <Markdown
+        remarkPlugins={[
+          remarkGfm,
+          remarkCjkFriendly,
+          remarkMath,
+          [reuseDesktopMarkdownParse, prepared],
+          retainListParagraphs,
+        ]}
+        remarkRehypeOptions={{ footnoteLabel: '脚注', footnoteBackLabel: '返回正文' }}
+        rehypePlugins={[
+          wrapMarkdownMath,
+          [rehypeKatex, desktopKatexOptions],
+          [desktopMarkdownSemantics, { prefix }],
+          [decorateWebSearchAnchors, { source: text, anchors: webSearchAnchors }],
+          [decorateInlineCapabilities, inlineMentions, text],
+          [segmentLongTextNodes, { source: text }],
+          [incrementalMarkdown, { source: text, revealAfter }],
+        ]}
+        skipHtml
+        urlTransform={(url, key) =>
+          key === 'href' &&
+          (absoluteMarkdownPath(url) || markdownFileLineReference(decodeMarkdownHref(url)))
+            ? url
+            : defaultUrlTransform(url)
+        }
+        components={{
+          ...incrementalMarkdownComponents,
+          a: MarkdownLink,
+          p: MarkdownParagraph,
+          pre: MarkdownCodeBlock,
+          table: MarkdownTable,
+          // Message bodies must not fetch remote images or interpret local paths as web assets.
+          img: ({ alt }) => (
+            <span className="image-description">{alt ? `图片：${alt}` : '图片'}</span>
+          ),
+        }}
+      >
+        {text}
+      </Markdown>
+    );
+  },
+  (previous, next) =>
+    previous.text === next.text &&
+    previous.prepared === next.prepared &&
+    previous.prefix === next.prefix &&
+    previous.webSearchAnchors === next.webSearchAnchors,
+);

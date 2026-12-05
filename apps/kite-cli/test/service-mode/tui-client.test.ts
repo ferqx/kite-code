@@ -12,6 +12,63 @@ import type { RuntimeProtocolMessage } from '@kite-ai/runtime-protocol';
 import type { SessionPresentationAction } from '../../src/adapters/tui/session-adapter';
 import { createNativeTuiRuntimeClient } from '../../src/service-mode';
 
+test('accepted main Run waiting for input outlives the former client execution deadline', async () => {
+  const remote = new FakeRuntimeConnection();
+  remote.requestApprovalOnNextTurn();
+  const facade = facadeFor(remote);
+  const sessionId = facade.createSession('/tmp/tui-client-workspace');
+  await facade.waitForSessionReady(sessionId);
+  const originalSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+    const [callback, delay, ...rest] = args;
+    // Advance the former 30-minute execution timer without shortening RPC,
+    // presentation or cancellation deadlines.
+    return originalSetTimeout(callback, delay === 30 * 60_000 ? 1 : delay, ...rest);
+  }) as typeof setTimeout;
+  let settled = false;
+  const session = facade.getRuntime(sessionId)!;
+  const run = session.runTask('wait for a user decision', { dispatch: () => {} });
+  void run.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  try {
+    await Bun.sleep(20);
+    expect(remote.commands).toContain('start_turn');
+    expect(session.agentLoopActive).toBe(true);
+    expect(settled).toBe(false);
+    await facade.submitUserAction({
+      type: 'approve',
+      interactionId: 'approval-native-receipt',
+      generation: 0,
+      grant: 'approve_once',
+    });
+    await run;
+    expect(settled).toBe(true);
+    expect(session.agentLoopActive).toBe(false);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    await facade.dispose();
+  }
+});
+
+test('detached admission rejection stays handled until the caller awaits readiness', async () => {
+  const remote = new FakeRuntimeConnection();
+  remote.rejectNextCreate();
+  const facade = facadeFor(remote);
+  const sessionId = facade.createSession('/tmp/tui-client-workspace');
+  // The TUI creates its prompt Session before a component waits for readiness.
+  await Bun.sleep(10);
+  await expect(facade.waitForSessionReady(sessionId)).rejects.toThrow(
+    'Runtime command rejected: storage_unavailable',
+  );
+  await facade.dispose();
+});
+
 test('Native TUI facade uses Runtime commands/events and close only tears down the client connection', async () => {
   const remote = new FakeRuntimeConnection();
   const runtime: RuntimeClient = new RuntimeClient({
@@ -118,6 +175,12 @@ test('Native TUI facade uses Runtime commands/events and close only tears down t
     fileOutcome: { restored: ['safe.txt'], deleted: [], failed: [], conflicts: [] },
   });
   expect(remote.commands).toContain('rewind_session');
+
+  const background = await facade.listBackgroundExecutions(sessionId);
+  expect(background.executions).toHaveLength(1);
+  const stopReceipt = await facade.stopBackgroundExecution(background.executions[0]!);
+  expect(stopReceipt.status).toBe('applied');
+  expect(remote.commands).toContain('stop_background_execution');
 
   await facade.dispose();
   expect(closeCalls).toBe(1);
@@ -433,6 +496,42 @@ test('Native TUI facade waits for a restored active turn before admitting the ne
   await facade.dispose();
 });
 
+test('Native TUI facade steers the stable active run instead of starting a successor turn', async () => {
+  const remote = new FakeRuntimeConnection();
+  remote.restoreActiveTurnOnSubscribe();
+  const facade = facadeFor(remote);
+  const sessionId = facade.createSession('/tmp/tui-client-workspace');
+  await facade.waitForSessionReady(sessionId);
+  const session = facade.getRuntime(sessionId)!;
+  expect(session.agentLoopActive).toBe(true);
+
+  let accepted:
+    | {
+        readonly inputId: string;
+        readonly runId: string;
+        readonly turnId: string;
+        readonly sequence: number;
+      }
+    | undefined;
+  await session.steerTask('please also inspect the TUI', (identity) => {
+    accepted = identity;
+  });
+
+  expect(remote.commands).toContain('steer_turn');
+  expect(remote.commands).not.toContain('start_turn');
+  expect(remote.steerTargets).toEqual([
+    { runId: 'run-1', turnId: 'turn-1', input: 'please also inspect the TUI' },
+  ]);
+  expect(accepted).toEqual({
+    inputId: 'input-steer-1',
+    runId: 'run-1',
+    turnId: 'turn-1',
+    sequence: 1,
+  });
+  expect(session.agentLoopActive).toBe(true);
+  await facade.dispose();
+});
+
 test('Native TUI facade retries a queued turn after an exact revision conflict', async () => {
   const remote = new FakeRuntimeConnection();
   remote.conflictNextStartTurnAt(7);
@@ -677,6 +776,7 @@ test('App Server TUI keeps historical open observer-only and resumes on the firs
 
 class FakeRuntimeConnection implements RuntimeClientConnection {
   readonly commands: string[] = [];
+  readonly steerTargets: Array<{ runId: string; turnId: string; input: string }> = [];
   readonly interactionExpectedRevisions: number[] = [];
   readonly interactionPayloadRevisions: number[] = [];
   readonly interactionCommandIds: string[] = [];
@@ -686,6 +786,7 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
   readonly idleQueryRevisions: number[] = [];
   closeCalls = 0;
   recoveryOnRunQuery = false;
+  #rejectNextCreate = false;
   #items: unknown[] = [];
   #waiters: Array<(result: IteratorResult<unknown>) => void> = [];
   #sessionId = '';
@@ -712,6 +813,7 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
   #currentRunCreatedRevision = 0;
   #currentRunTerminalRevision: number | undefined;
   #pendingInteraction: RuntimeClientInteraction | undefined;
+
   #interactionConflictsRemaining = 1;
   #cancelSessionUnavailableRemaining = 0;
   readonly #subscriptionBySession = new Map<string, string>();
@@ -740,6 +842,10 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
 
   requestApprovalOnNextTurn(): void {
     this.#approvalOnNextTurn = true;
+  }
+
+  rejectNextCreate(): void {
+    this.#rejectNextCreate = true;
   }
 
   acceptNextInteractionWithoutConflict(): void {
@@ -887,6 +993,52 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
       }
       if (message.method === 'runtime/query') {
         const query = message.params.query;
+        if (query.type === 'list_background_executions') {
+          this.push(
+            result(message.id, {
+              status: 'ok',
+              queryType: query.type,
+              backgroundSnapshot: {
+                sessionId: query.sessionId,
+                sessionRevision: this.#authoritativeRevision,
+                aggregateGeneration: 'aggregate-1',
+                watermark: 4,
+                executions: [
+                  {
+                    executionId: 'service-1',
+                    sessionId: query.sessionId,
+                    sessionRevision: this.#authoritativeRevision,
+                    kind: 'service',
+                    status: 'running',
+                    ownerGeneration: 'shell-owner-1',
+                    revision: 4,
+                    cleanupConfirmed: false,
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        if (query.type === 'get_background_execution') {
+          this.push(
+            result(message.id, {
+              status: 'ok',
+              queryType: query.type,
+              backgroundExecution: {
+                executionId: query.executionId,
+                sessionId: query.sessionId,
+                sessionRevision: this.#authoritativeRevision,
+                kind: 'service',
+                status: 'stopping',
+                ownerGeneration: 'shell-owner-1',
+                revision: 5,
+                cleanupConfirmed: false,
+              },
+            }),
+          );
+          return;
+        }
         if (query.type === 'get_run') {
           const revision = this.#currentRunTerminalRevision ?? this.#authoritativeRevision;
           this.idleQueryRevisions.push(revision);
@@ -978,6 +1130,18 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
       const command = message.params.command;
       this.commands.push(command.type);
       if (command.type === 'create_session') {
+        if (this.#rejectNextCreate) {
+          this.#rejectNextCreate = false;
+          this.push(
+            result(message.id, {
+              status: 'rejected',
+              commandId: command.commandId,
+              code: 'storage_unavailable',
+              currentRevision: 0,
+            }),
+          );
+          return;
+        }
         this.#sessionId = command.bootstrapSessionId ?? '';
         this.#authoritativeRevision = 1;
         this.push(
@@ -1051,6 +1215,21 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
                 conflicts: [],
               },
             },
+          }),
+        );
+        return;
+      }
+      if (command.type === 'stop_background_execution') {
+        expect(command.expectedRevision).toBe(this.#authoritativeRevision);
+        expect(command.expectedOwnerGeneration).toBe('shell-owner-1');
+        expect(command.expectedExecutionRevision).toBe(4);
+        this.#authoritativeRevision += 1;
+        this.push(
+          result(message.id, {
+            status: 'applied',
+            commandId: command.commandId,
+            sessionId: command.sessionId,
+            revision: this.#authoritativeRevision,
           }),
         );
         return;
@@ -1153,6 +1332,29 @@ class FakeRuntimeConnection implements RuntimeClientConnection {
               turnId: command.turnId,
               status: 'cancelled',
               cause: 'user',
+            },
+          }),
+        );
+        return;
+      }
+      if (command.type === 'steer_turn') {
+        this.steerTargets.push({
+          runId: command.expectedRunId,
+          turnId: command.expectedTurnId,
+          input: command.input,
+        });
+        this.#authoritativeRevision += 1;
+        this.push(
+          result(message.id, {
+            status: 'applied',
+            commandId: command.commandId,
+            sessionId: command.sessionId,
+            revision: this.#authoritativeRevision,
+            input: {
+              inputId: `input-steer-${this.steerTargets.length}`,
+              runId: command.expectedRunId,
+              turnId: command.expectedTurnId,
+              sequence: this.steerTargets.length,
             },
           }),
         );
@@ -1575,6 +1777,7 @@ function initializeResult(instanceId: string): object {
         'server/ping',
       ],
       subscriptions: ['session', 'sessions'],
+      features: { steer: true, backgroundQuery: true, backgroundControl: true },
     },
     limits: {
       maxMessageBytes: 1024,

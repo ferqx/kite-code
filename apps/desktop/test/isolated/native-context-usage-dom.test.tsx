@@ -1,0 +1,718 @@
+import { expect, test } from 'bun:test';
+import type { Message } from '@kite-ai/client';
+import { JSDOM } from 'jsdom';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Composer } from '../../../../packages/ui/src/desktop/Composer';
+import { SessionSummaryOverview } from '../../../../packages/ui/src/desktop/SessionSummaryOverview';
+import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
+import { useNativeContextUsage } from '../../src/native-context-usage';
+import { modelUsageMessageKey, type NativeContextUsagePage } from '../../src/tool-messages-bridge';
+import { prepareDesktopDom } from '../native-page-dom.fixture';
+
+const selected = (id = 's', viewSelection = 2) =>
+  ({
+    storeId: 'store',
+    session: { id, workspaceId: 'w', contextSelectionId: `context-${id}` },
+    viewSelection,
+  }) as NativeSelection;
+const message = (id = 's', seq = '1'): Message => ({
+  id: `message-${id}`,
+  sessionId: id,
+  seq,
+  runId: `run-${id}`,
+  role: 'assistant',
+  status: 'complete',
+  content: `answer-${id}`,
+  sourceIds: [`model-${id}`],
+});
+type Request = Extract<NativeRequest, { method: 'toolMessages.contextUsage' }>;
+const page = (
+  request: Request,
+  id: string,
+  totalInputTokens = 340,
+  contextWindowTokens: number | undefined = 500,
+): NativeContextUsagePage => ({
+  kind: 'toolMessages.contextUsage',
+  readId: request.readId,
+  scope: {
+    generation: request.generation,
+    storeId: 'store',
+    sessionId: id,
+    workspaceId: 'w',
+    viewSelection: request.viewSelection,
+    historyEpoch: request.historyEpoch,
+  },
+  context: {
+    modelId: 'route',
+    contextSelectionId: `context-${id}`,
+    totalInputTokens,
+    ...(contextWindowTokens === undefined ? {} : { contextWindowTokens }),
+  },
+});
+
+function Harness({
+  bridge,
+  selection = selected(),
+  messages = [message()],
+  complete = true,
+  generation = 1,
+  historyEpoch = 0,
+  modelId,
+  modelRevision,
+  cached = 99,
+  observeLoading = false,
+  showSummary = false,
+}: {
+  bridge: NativeBridge;
+  selection?: NativeSelection;
+  messages?: readonly Message[];
+  complete?: boolean;
+  generation?: number;
+  historyEpoch?: number;
+  modelId?: string;
+  modelRevision?: number;
+  cached?: number;
+  observeLoading?: boolean;
+  showSummary?: boolean;
+}) {
+  const facts = useNativeContextUsage({
+    bridge,
+    selection,
+    generation,
+    historyEpoch,
+    messages,
+    historyComplete: complete,
+    modelId,
+    modelRevision,
+  });
+  return (
+    <div className="kite-client">
+      {showSummary && (
+        <SessionSummaryOverview context={facts.metrics} contextPending={facts.pending} />
+      )}
+      <Composer
+        draft=""
+        onChange={() => {}}
+        active={false}
+        stopping={false}
+        disabled={false}
+        cacheMetrics={{ cacheHitTokens: cached, cacheMissTokens: 100 - cached }}
+        contextUsage={facts.metrics}
+        contextUsageLoading={observeLoading && facts.pending}
+      />
+    </div>
+  );
+}
+
+function fixture() {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: 'http://localhost',
+    pretendToBeVisual: true,
+  });
+  const layout = prepareDesktopDom(dom);
+  const previous = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const host = dom.window.document.getElementById('root')!,
+    root = createRoot(host);
+  return {
+    dom,
+    host,
+    root,
+    close: async () => {
+      await act(async () => root.unmount());
+      dom.window.close();
+      layout();
+      Object.assign(globalThis, previous);
+    },
+  };
+}
+
+test('the context ring uses current input over the full window, independently of the cache hit percentage', async () => {
+  const f = fixture(),
+    requests: NativeRequest[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      requests.push(request);
+      return request.method === 'toolMessages.contextUsage' ? page(request, 's') : null;
+    },
+  } as NativeBridge;
+  const render = (cached = 99, messages: readonly Message[] = [message()]) =>
+    act(async () => f.root.render(<Harness bridge={bridge} cached={cached} messages={messages} />));
+  try {
+    await render();
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('缓存命中率 99%');
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(ring.querySelector('[stroke-dasharray]')?.getAttribute('stroke-dasharray')).toBe(
+      '68 100',
+    );
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    await render(10, [{ ...message() }]);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('缓存命中率 10%');
+    expect(ring.querySelector('[stroke-dasharray]')?.getAttribute('stroke-dasharray')).toBe(
+      '68 100',
+    );
+    expect(
+      requests.filter((request) => request.method === 'toolMessages.contextUsage'),
+    ).toHaveLength(1);
+    await render(10, [message(), { ...message(), id: 'tool', seq: '2', role: 'tool' }]);
+    expect(
+      requests.filter((request) => request.method === 'toolMessages.contextUsage'),
+    ).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a new session fills the existing summary rows after its first saved reply', async () => {
+  const f = fixture();
+  const first = message();
+  const reading = Promise.withResolvers<NativeContextUsagePage>();
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return reading.promise;
+    },
+  } as NativeBridge;
+  const render = (messages: readonly Message[], complete: boolean) =>
+    act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} messages={messages} complete={complete} showSummary />,
+      ),
+    );
+  const summary = () => f.host.querySelector('.session-summary-overview')!;
+  const messageCount = () => summary().querySelector('[data-kind="messages"] > dd');
+  const promptCount = () => summary().querySelector('[data-kind="systemPrompt"] > dd');
+  try {
+    await render([], false);
+    const total = summary().querySelector('.summary-context-total');
+    const track = summary().querySelector('.summary-context-meter');
+    const breakdown = summary().querySelector('.summary-context-tokens');
+    const initialCount = messageCount();
+    const initialPrompt = promptCount();
+    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(5);
+    expect(initialCount?.textContent).toBe('—');
+    expect(initialPrompt?.textContent).toBe('—');
+    expect(track?.querySelector('meter')).toBeNull();
+
+    await render([{ ...first, status: 'incomplete', content: 'first fragment' }], true);
+    expect(requests).toHaveLength(0);
+    expect(summary().querySelector('.summary-context-total')).toBe(total);
+    expect(summary().querySelector('.summary-context-meter')).toBe(track);
+    expect(messageCount()).toBe(initialCount);
+
+    await render([first], true);
+    expect(requests.map((request) => request.messageIds)).toEqual([[first.id]]);
+    expect(initialCount?.textContent).toBe('—');
+    const result = page(requests[0]!, 's');
+    await act(async () =>
+      reading.resolve({
+        ...result,
+        context: {
+          ...result.context!,
+          breakdown: {
+            mcpTools: 12,
+            systemTools: 40,
+            systemPrompt: 53,
+            skills: 0,
+            messages: 211,
+            projectFiles: 20,
+            other: 4,
+            mcpToolCount: 1,
+            mcpToolNames: ['lookup'],
+            projectFileCount: 1,
+            projectFileNames: ['AGENTS.md'],
+          },
+        },
+      }),
+    );
+    expect(summary().querySelector('.summary-context-total')).toBe(total);
+    expect(summary().querySelector('.summary-context-meter')).toBe(track);
+    expect(summary().querySelector('.summary-context-tokens')).toBe(breakdown);
+    expect(summary().querySelectorAll('.summary-context-tokens > div')).toHaveLength(5);
+    expect(breakdown?.querySelector('[data-kind="projectFiles"]')).toBeNull();
+    expect(breakdown?.querySelector('[data-kind="other"]')).toBeNull();
+    expect(breakdown?.textContent).not.toContain('项目指令文件');
+    expect(breakdown?.textContent).not.toContain('其他上下文');
+    expect(promptCount()).toBe(initialPrompt);
+    expect(initialPrompt?.textContent).toBe('73');
+    expect(messageCount()).toBe(initialCount);
+    expect(initialCount?.textContent).toBe('211');
+    expect(track?.querySelector('meter')?.getAttribute('value')).toBe('340');
+    expect(breakdown?.querySelector('[data-kind="mcpTools"] summary')?.textContent).toContain(
+      'MCP 工具',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a verified recent reply populates context before a long history finishes without estimating twice', async () => {
+  const f = fixture();
+  const original = message('s', '400');
+  const selection: NativeSelection = {
+    ...selected(),
+    session: { ...selected().session, nextSeq: '400' },
+    canReadHistoryPreviews: true,
+    historyCursor: '42',
+  };
+  const requests: Request[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      requests.push(request);
+      return request.messageIds.length === 0
+        ? {
+            ...page(request, 's', 39_731, 271_974),
+            latest: {
+              messageKey: modelUsageMessageKey(original),
+              upperSeq: '400',
+              snapshotCursor: '42',
+            },
+          }
+        : page(request, 's', 400);
+    },
+  } as NativeBridge;
+  const render = (complete: boolean, current = selection, messages: readonly Message[] = []) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          selection={current}
+          complete={complete}
+          messages={messages}
+          showSummary
+        />,
+      ),
+    );
+  const meter = () => f.host.querySelector('.session-summary-overview meter');
+  try {
+    await render(false);
+    expect(requests.map(({ messageIds }) => messageIds)).toEqual([[]]);
+    expect(meter()?.getAttribute('value')).toBe('39731');
+    expect(meter()?.getAttribute('aria-valuetext')).toBe('约 14.6%');
+    expect(f.host.querySelector('.summary-context-total strong')?.textContent).toBe('约 14.6%');
+    expect(f.host.querySelector('.summary-context-total span')?.textContent).toBe(
+      '估算 38.8K / 总量 265.6K tokens',
+    );
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 14.6%',
+    );
+    await render(true, selection, [original]);
+    expect(meter()?.getAttribute('value')).toBe('39731');
+    expect(requests).toHaveLength(1);
+
+    const next = {
+      ...selection,
+      session: { ...selection.session, nextSeq: '401' },
+      historyTargetCursor: '43',
+    };
+    await render(false, next, [original]);
+    expect(meter()?.getAttribute('value')).toBe('39731');
+    const newer = { ...original, id: 'later-reply', seq: '401' };
+    await render(true, next, [original, newer]);
+    expect(requests.map(({ messageIds }) => messageIds)).toEqual([[], ['later-reply']]);
+    expect(meter()?.getAttribute('value')).toBe('400');
+  } finally {
+    await f.close();
+  }
+});
+
+test('context reads and retained ratios remain bound to their Session, model, epoch and exact original message', async () => {
+  const f = fixture();
+  let hold = false,
+    release: (() => void) | undefined;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const id = request.messageIds[0]!.slice('message-'.length);
+      if (hold && id === 's')
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return id === 's' ? page(request, id) : page(request, id, 50, 250);
+    },
+  } as NativeBridge;
+  const render = (
+    id = 's',
+    view = 2,
+    complete = true,
+    modelId?: string,
+    epoch = 0,
+    messages = [message(id)],
+  ) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          selection={selected(id, view)}
+          messages={messages}
+          complete={complete}
+          modelId={modelId}
+          historyEpoch={epoch}
+        />,
+      ),
+    );
+  try {
+    await render();
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 68%',
+    );
+    await render('b', 3);
+    expect(
+      f.host.querySelector('.composer-context-usage')?.getAttribute('aria-description'),
+    ).toContain('上下文估算 50 / 250 tokens');
+    await render('s', 4, false);
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 68%',
+    );
+    hold = true;
+    await render('s', 4);
+    expect(release).toBeDefined();
+    await render('b', 5);
+    await act(async () => release!());
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 20%',
+    );
+    await render('b', 5, false, 'different-route');
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
+    expect(ring.querySelector('[stroke-dasharray]')).toBeNull();
+    await render('b', 5, false, undefined, 1);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
+    await render('b', 5, false, undefined, 1, []);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
+  } finally {
+    await f.close();
+  }
+});
+
+test('unknown capacity stays unknown, real zero stays zero and over-capacity labels do not wrap the ring', async () => {
+  const f = fixture();
+  let tokens = 0,
+    capacity: number | undefined = 500;
+  const bridge = {
+    request: async (request: NativeRequest) =>
+      request.method === 'toolMessages.contextUsage'
+        ? {
+            ...page(request, 's', tokens),
+            context: {
+              modelId: 'route',
+              contextSelectionId: 'context-s',
+              totalInputTokens: tokens,
+              ...(capacity === undefined ? {} : { contextWindowTokens: capacity }),
+            },
+          }
+        : null,
+  } as NativeBridge;
+  const render = (view: number) =>
+    act(async () => f.root.render(<Harness bridge={bridge} selection={selected('s', view)} />));
+  try {
+    await render(2);
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 0%',
+    );
+    expect(f.host.querySelector('[stroke-dasharray]')).toBeNull();
+    tokens = 200;
+    capacity = undefined;
+    await render(3);
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用未知',
+    );
+    expect(f.host.querySelector('[stroke-dasharray]')).toBeNull();
+    capacity = 100;
+    await render(4);
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 200%',
+    );
+    expect(f.host.querySelector('[stroke-dasharray]')?.getAttribute('stroke-dasharray')).toBe(
+      '100 100',
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('image evidence waits for a new completed model receipt while keeping the original window', async () => {
+  const f = fixture();
+  const reads: string[] = [];
+  const first = message();
+  const image: Message = { ...first, id: 'image', seq: '2', role: 'tool' };
+  const nextTool: Message = { ...image, id: 'another-tool', seq: '3' };
+  const next: Message = { ...first, id: 'next-assistant', seq: '4', sourceIds: ['next-model'] };
+  let imageAvailable = false;
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const id = request.messageIds[0]!;
+      reads.push(id);
+      if (!imageAvailable) return page(request, 's');
+      if (id === next.id) return page(request, 's', 420);
+      return {
+        ...page(request, 's'),
+        context: { modelId: 'route', contextSelectionId: 'context-s', contextWindowTokens: 500 },
+      };
+    },
+  } as NativeBridge;
+  const render = (messages: readonly Message[], viewLoading = false) =>
+    act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} selection={{ ...selected(), viewLoading }} messages={messages} />,
+      ),
+    );
+  try {
+    await render([first]);
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    imageAvailable = true;
+    await render([first, image]);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用未知');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 500 tokens');
+    expect(ring.getAttribute('aria-description')).toContain('缓存命中率 99%');
+
+    const running: Message = { ...next, content: 'more', status: 'incomplete' };
+    await render([first, image, nextTool], true);
+    await render([first, image, nextTool, running]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 650)));
+    expect(reads).toEqual([first.id, first.id]);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 500 tokens');
+
+    await render([first, image, nextTool, next]);
+    expect(reads).toEqual([first.id, first.id, next.id]);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 420 / 500 tokens');
+  } finally {
+    await f.close();
+  }
+});
+
+test('same-scope context refresh keeps the visible estimate and disclosure while stale replies are discarded', async () => {
+  const f = fixture();
+  const reads: Request[] = [];
+  const closed: string[] = [];
+  const inflight = new Map<string, (result: NativeContextUsagePage) => void>();
+  const estimate = (
+    request: Request,
+    count = 340,
+    window = 500,
+    skills = 40,
+    projectFiles = 12,
+  ): NativeContextUsagePage => {
+    const reading = page(request, 's', count, window);
+    return {
+      ...reading,
+      context: {
+        ...reading.context!,
+        breakdown: {
+          mcpTools: 10,
+          systemTools: 10,
+          systemPrompt: 10,
+          skills,
+          messages: count,
+          projectFiles,
+          other: 0,
+          mcpToolCount: 1,
+          mcpToolNames: ['example-tool'],
+          projectFileCount: 1,
+          projectFileNames: ['AGENTS.md'],
+        },
+      },
+    };
+  };
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method === 'toolMessages.close') closed.push(request.readId);
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      reads.push(request);
+      if (reads.length === 1) return estimate(request);
+      return new Promise<NativeContextUsagePage>((resolve) =>
+        inflight.set(request.readId, resolve),
+      );
+    },
+  } as NativeBridge;
+  const first = message();
+  const next: Message = { ...message('s', '7'), id: 'new-answer', sourceIds: ['next-model'] };
+  const tool = (seq: number): Message => ({
+    ...first,
+    id: `tool-${seq}`,
+    seq: String(seq),
+    role: 'tool',
+  });
+  const render = (
+    messages: readonly Message[],
+    selection: NativeSelection = selected(),
+    modelRevision = 0,
+  ) =>
+    act(async () =>
+      f.root.render(
+        <Harness
+          bridge={bridge}
+          messages={messages}
+          selection={selection}
+          modelRevision={modelRevision}
+          observeLoading
+          showSummary
+        />,
+      ),
+    );
+  const complete = (request: Request, count: number, window = 500, skills = 200) =>
+    act(async () => inflight.get(request.readId)!(estimate(request, count, window, skills, 29)));
+  try {
+    await render([first]);
+    const ring = f.host.querySelector('.composer-context-usage')!;
+    const meter = () => f.host.querySelector('.session-summary-overview meter');
+    const breakdown = () => f.host.querySelector('.summary-context-tokens');
+    const skillTokens = () => breakdown()?.querySelector('[data-kind="skills"] dd');
+    const promptTokens = () => breakdown()?.querySelector('[data-kind="systemPrompt"] dd');
+    const disclosure = () => f.host.querySelector<HTMLDetailsElement>('.summary-context-items');
+    const initialMeter = meter();
+    const initialBreakdown = breakdown();
+    const initialSkillTokens = skillTokens();
+    const initialPromptTokens = promptTokens();
+    const initialDisclosure = disclosure()!;
+    await act(async () => initialDisclosure.querySelector('summary')!.click());
+    expect(initialDisclosure.open).toBe(true);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(initialSkillTokens?.textContent).toBe('40');
+    expect(initialPromptTokens?.textContent).toBe('22');
+    await render([first, tool(2)]);
+    const originalRead = reads[1]!;
+    const refreshing = { ...selected(), permissionUnavailable: true, viewLoading: true };
+    for (let seq = 3; seq <= 6; seq++) await render([first, tool(seq)], refreshing);
+    await render([first, next], refreshing);
+    await render([first, next, tool(8)], refreshing);
+    expect(reads).toHaveLength(2);
+    expect(closed).toEqual([]);
+    expect(f.host.querySelector('.composer-context-usage')).toBe(ring);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 68%');
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(meter()).toBe(initialMeter);
+    expect(meter()?.getAttribute('value')).toBe('340');
+    expect(breakdown()).toBe(initialBreakdown);
+    expect(skillTokens()?.textContent).toBe('40');
+    expect(promptTokens()?.textContent).toBe('22');
+    expect(disclosure()).toBe(initialDisclosure);
+    expect(initialDisclosure.open).toBe(true);
+    expect(ring.getAttribute('aria-description')).toContain('缓存命中率 99%');
+    expect(ring.getAttribute('tabindex')).toBe('0');
+
+    await complete(originalRead, 10, 10, 1);
+    expect(reads).toHaveLength(2);
+    expect(closed).toEqual([]);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    expect(skillTokens()?.textContent).toBe('40');
+    expect(promptTokens()?.textContent).toBe('22');
+    await render([first, next, tool(8)]);
+    expect(reads).toHaveLength(3);
+    expect(reads[2]?.messageIds).toEqual([next.id]);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 340 / 500 tokens');
+    await complete(reads[2]!, 420);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
+    expect(meter()).toBe(initialMeter);
+    expect(meter()?.getAttribute('value')).toBe('420');
+    expect(breakdown()).toBe(initialBreakdown);
+    expect(skillTokens()).toBe(initialSkillTokens);
+    expect(skillTokens()?.textContent).toBe('200');
+    expect(promptTokens()).toBe(initialPromptTokens);
+    expect(promptTokens()?.textContent).toBe('39');
+    expect(disclosure()).toBe(initialDisclosure);
+    expect(initialDisclosure.open).toBe(true);
+
+    await render([first, next, tool(9)]);
+    const revokedRead = reads[3]!;
+    await render([first, next, tool(9)], { ...selected(), permissionUnavailable: true });
+    expect(closed).toEqual([revokedRead.readId]);
+    await complete(revokedRead, 200);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
+
+    await render([first, next, tool(9)]);
+    await complete(reads[4]!, 420);
+    expect(ring.getAttribute('aria-label')).toBe('上下文占用约 84%');
+    expect(skillTokens()?.textContent).toBe('200');
+    await render([first, next, tool(9)], selected(), 1);
+    expect(ring.getAttribute('aria-description')).toContain('上下文估算 未知 / 未知 tokens');
+  } finally {
+    await f.close();
+  }
+});
+
+for (const failure of ['error', 'empty', 'timeout'] as const)
+  test(`a transient context estimate ${failure} recovers without a new message or selection`, async () => {
+    const f = fixture();
+    let attempts = 0;
+    const closed: string[] = [];
+    const bridge = {
+      request: async (request: NativeRequest) => {
+        if (request.method === 'toolMessages.close') closed.push(request.readId);
+        if (request.method !== 'toolMessages.contextUsage') return null;
+        if (++attempts === 1) {
+          if (failure === 'error') throw Error('context_estimate_changed');
+          if (failure === 'timeout') throw Error('native_read_timeout');
+          const initial = page(request, 's');
+          delete initial.context;
+          return initial;
+        }
+        return page(request, 's');
+      },
+    } as NativeBridge;
+    try {
+      await act(async () => f.root.render(<Harness bridge={bridge} />));
+      expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+        '上下文占用未知',
+      );
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 650)));
+      expect(attempts).toBe(2);
+      expect(closed).toHaveLength(failure === 'timeout' ? 1 : 0);
+      expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+        '上下文占用约 68%',
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+test('leaving a failed context scope cancels its scheduled retry without replacing the target metrics', async () => {
+  const f = fixture();
+  const reads: string[] = [];
+  const bridge = {
+    request: async (request: NativeRequest) => {
+      if (request.method !== 'toolMessages.contextUsage') return null;
+      const id = request.messageIds[0]!.slice('message-'.length);
+      reads.push(id);
+      if (id === 's') throw Error('context_estimate_changed');
+      return page(request, id, 100);
+    },
+  } as NativeBridge;
+  try {
+    await act(async () => f.root.render(<Harness bridge={bridge} />));
+    await act(async () =>
+      f.root.render(
+        <Harness bridge={bridge} selection={selected('b', 3)} messages={[message('b')]} />,
+      ),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 650)));
+    expect(reads).toEqual(['s', 'b']);
+    expect(f.host.querySelector('.composer-context-usage')?.getAttribute('aria-label')).toBe(
+      '上下文占用约 20%',
+    );
+  } finally {
+    await f.close();
+  }
+});

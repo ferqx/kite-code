@@ -4,15 +4,20 @@
  * Launches the real TUI composition root with NODE_ENV=production and uses
  * the default V2 feature profile. The outbound HTTP request is the
  * evidence boundary for prompt roles, project instructions, runtime state and
- * phase-stable tool disclosure plus Runtime-owned phase policy.
+ * stable tool disclosure across Runtime-owned plan approval.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { currentPlanWorkResponses } from '../harness/current-plan';
 import { cleanupTuiSystemFixtures } from '../harness/fixture-lifecycle';
 import { createMockModelServer, parseDraftSavedPlan } from '../harness/fixtures';
 import { submitUserMessage } from '../harness/input-helpers';
 import { type PtyProcess, spawnReadyTui } from '../harness/pty-process';
-import { screenContains, waitForText } from '../harness/terminal-screen';
-import { createTestWorkspace } from '../harness/test-workspace';
+import { screenContains, waitForCondition, waitForText } from '../harness/terminal-screen';
+import {
+  createTestWorkspace,
+  observePersistedTurnEvents,
+  requirePersistedRuntimeReady,
+} from '../harness/test-workspace';
 
 const TIMEOUT = 30_000;
 const PROJECT_MARKER = 'V2 production PTY project instruction marker.';
@@ -35,6 +40,14 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
     server.setResponses([
       {
         message: {
+          tool_calls: [{ id: 'v2-project-read', name: 'read_file', args: { path: 'AGENTS.md' } }],
+        },
+      },
+      {
+        expectedRequest: {
+          toolResults: [{ toolCallId: 'v2-project-read', contentIncludes: [PROJECT_MARKER] }],
+        },
+        message: {
           tool_calls: [
             {
               id: 'v2-plan-save',
@@ -43,8 +56,8 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
                 action: 'save',
                 title: 'Inspect project rules',
                 body_markdown:
-                  'Inspect the project instructions and validate the planning workflow.',
-                steps: [{ id: 'inspect', title: 'Inspect project instructions' }],
+                  'Record the inspection of the project instructions in the fixture workspace.',
+                steps: [{ id: 'record', title: 'Record the project instruction inspection' }],
               },
             },
           ],
@@ -58,7 +71,12 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
           const { plan_id, version, structural_digest } = parseDraftSavedPlan(result?.content);
           return {
             expectedRequest: {
-              toolResults: [{ toolCallId: 'v2-plan-save', contentIncludes: ['draft_saved'] }],
+              toolResults: [
+                {
+                  toolCallId: 'v2-plan-save',
+                  contentIncludes: ['"planId"', '"version"', '"digest"'],
+                },
+              ],
             },
             message: {
               tool_calls: [
@@ -72,40 +90,11 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
           };
         },
       },
-      {
-        response(request) {
-          const result = request.messages.find(
-            (message) => message.role === 'tool' && message.tool_call_id === 'v2-plan-submit',
-          );
-          const plan = parseDraftSavedPlan(result?.content);
-          return {
-            expectedRequest: {
-              toolResults: [
-                { toolCallId: 'v2-plan-submit', contentIncludes: ['"status":"approved"'] },
-              ],
-            },
-            message: {
-              tool_calls: [
-                {
-                  id: 'v2-plan-complete',
-                  name: 'update_plan',
-                  args: {
-                    plan_id: plan.plan_id,
-                    version: plan.version,
-                    structural_digest: plan.structural_digest,
-                    updates: [{ step_id: 'inspect', status: 'completed' }],
-                    complete_plan: true,
-                  },
-                },
-              ],
-            },
-          };
-        },
-      },
+      ...currentPlanWorkResponses('v2-plan-submit', ['record']),
       {
         expectedRequest: {
           toolResults: [
-            { toolCallId: 'v2-plan-complete', contentIncludes: ['"plan_completed":true'] },
+            { toolCallId: 'v2-plan-submit-progress-0', contentIncludes: ['"completePlan":true'] },
           ],
         },
         message: { content: 'Production V2 request completed.' },
@@ -119,47 +108,102 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
   });
 
   test(
-    'projects V2 layers and a phase-stable tool surface through the real TUI',
+    'projects V2 layers and stable tools across plan approval through the real TUI',
     async () => {
       tui.write('\x1b[Z');
       await waitForText(() => tui.viewport(), 'Shift+Tab 退出计划模式', 5_000);
 
-      const userPrompt = 'Inspect the project rules and propose a plan.';
+      const userPrompt = 'Inspect the project rules and propose a plan to record your review.';
       await submitUserMessage(tui, server, userPrompt, { timeout: 15_000 });
-      await waitForText(() => tui.viewport(), '方案审核', 15_000);
+      await waitForText(() => tui.viewport(), '批准此计划', 15_000);
+      tui.write('\x1b[B');
+      await waitForText(() => tui.viewport(), '❯ 1. 批准此计划', 5_000);
       tui.write('\r');
       await waitForText(() => tui.viewport(), 'Production V2 request completed.', 15_000);
       expect(screenContains(tui.viewport(), 'Production V2 request completed.')).toBe(true);
 
-      const request = server.getRequests()[0];
+      await waitForCondition(
+        () => {
+          const observed = observePersistedTurnEvents(workspace, userPrompt);
+          return (
+            observed.status === 'ready' &&
+            observed.value?.events.some(
+              (event) => event.type === 'run.finished' && event.status === 'completed',
+            ) === true
+          );
+        },
+        'actual production planning Run completed',
+        10_000,
+      );
+      const actual = requirePersistedRuntimeReady(
+        observePersistedTurnEvents(workspace, userPrompt),
+      );
+      expect(actual).toBeDefined();
+      expect(actual!.events.filter((event) => event.type === 'run.finished')).toEqual([
+        expect.objectContaining({ type: 'run.finished', status: 'completed' }),
+      ]);
+      expect(server.getWorkRequestCount()).toBe(7);
+      const request = server.getWorkRequests()[0];
       expect(request).toBeDefined();
       const messages = request!.messages.map((message) => ({
         role: message.role,
         content: typeof message.content === 'string' ? message.content : '',
       }));
       const systemMessages = messages.filter((message) => message.role === 'system');
-      expect(systemMessages).toHaveLength(1);
-      expect(systemMessages[0]!.content).toContain('# Instruction order');
-      expect(systemMessages[0]!.content).toContain('Cacheable runtime context:');
+      const sharedInstructions = systemMessages.filter((message) =>
+        message.content.startsWith('# Task execution and evidence'),
+      );
+      expect(sharedInstructions).toHaveLength(1);
+      expect(sharedInstructions[0]!.content).toContain('# Authority');
+      expect(sharedInstructions[0]!.content).toContain(
+        'Obtain explicit user approval before changing model-facing system instructions',
+      );
+      expect(sharedInstructions[0]!.content).toContain('# Working environment\nWorkspace root:');
+      expect(systemMessages.some((message) => message.content.includes(PROJECT_MARKER))).toBe(
+        false,
+      );
 
       const projectIndex = messages.findIndex((message) =>
         message.content.includes(PROJECT_MARKER),
       );
       const userIndex = messages.findIndex((message) => message.content === userPrompt);
       expect(projectIndex).toBeGreaterThan(systemMessages.length - 1);
-      expect(projectIndex).toBeGreaterThan(userIndex);
       expect(messages[projectIndex]!.role).toBe('user');
       expect(messages[projectIndex]!.content).toContain(
         '<project-instructions role="workspace-context">',
       );
 
-      const runtimeMessages = messages.filter((message) =>
-        message.content.includes('<runtime-state source="runtime.kernel">'),
+      const runtimeIndex = messages.findIndex((message) =>
+        message.content.startsWith('<runtime-state source="runtime.kernel">'),
       );
-      expect(runtimeMessages).toHaveLength(1);
-      expect(runtimeMessages[0]!.role).toBe('user');
-      expect(runtimeMessages[0]!.content).toContain('phase: planning');
-      expect(messages.at(-1)?.content).toBe(runtimeMessages[0]!.content);
+      expect(runtimeIndex).toBeGreaterThan(projectIndex);
+      expect(userIndex).toBeGreaterThan(runtimeIndex);
+      expect(messages[runtimeIndex]).toMatchObject({
+        role: 'user',
+        content: expect.stringContaining('plan_requirement: {"status":"pending"}'),
+      });
+      const approved = server.getWorkRequests()[3]!;
+      expect(approved.body.tools).toEqual(request!.body.tools);
+      expect(approved.messages.filter((message) => message.role === 'system')).toEqual(
+        request!.messages.filter((message) => message.role === 'system'),
+      );
+      const approvedRuntime = approved.messages.find(
+        (message) =>
+          message.role === 'user' &&
+          String(message.content).startsWith('<runtime-state source="runtime.kernel">'),
+      );
+      expect(String(approvedRuntime?.content)).toMatch(/plan_requirement: \{.*"status":"approved"/);
+      expect(
+        server
+          .getWorkRequests()
+          .flatMap((item) => item.messages)
+          .some(
+            (message) =>
+              message.role === 'tool' &&
+              message.tool_call_id === 'v2-project-read' &&
+              String(message.content).includes(PROJECT_MARKER),
+          ),
+      ).toBe(true);
 
       const tools = Array.isArray(request!.body.tools)
         ? (request!.body.tools as Array<{
@@ -168,7 +212,7 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
               description?: string;
               parameters?: {
                 properties?: {
-                  subagent_type?: { description?: string; enum?: string[] };
+                  preset?: { description?: string; enum?: string[] };
                 };
               };
             };
@@ -180,23 +224,14 @@ describe('TUI PTY System — production Prompt Contract V2', () => {
       expect(toolNames).toContain('edit_file');
       expect(toolNames).toContain('write_file');
       expect(toolNames).toContain('shell_execute');
-      expect(
-        tools.find((tool) => tool.function?.name === 'read_file')?.function?.description,
-      ).toContain('Returns text:');
-      const task = tools.find((tool) => tool.function?.name === 'task')?.function;
-      expect(task?.description).toContain('benefits from an isolated sub-agent');
-      expect(task?.description).toContain('code only when the user task calls for implementation');
-      expect(task?.description).toContain('plan for read-only architecture or design planning');
-      expect(task?.description).toContain('multiple independent sibling task calls');
-      expect(task?.description).toContain('execute them concurrently');
-      expect(task?.parameters?.properties?.subagent_type?.enum).toEqual([
-        'explore',
-        'plan',
-        'code',
-        'review',
-      ]);
-      expect(task?.parameters?.properties?.subagent_type?.description).toContain(
-        'Type of sub-agent',
+      const readFile = tools.find((tool) => tool.function?.name === 'read_file')?.function;
+      expect(readFile?.description).toContain('start_line');
+      expect(readFile?.description).toContain('next_line');
+      const task = tools.find((tool) => tool.function?.name === 'spawn_agent')?.function;
+      expect(task?.description).toContain('Delegate a concrete scoped prompt');
+      expect(task?.parameters?.properties?.preset?.enum).toEqual(['general', 'explore']);
+      expect(task?.parameters?.properties?.preset?.description).toContain(
+        'Optional trusted preset',
       );
     },
     TIMEOUT,

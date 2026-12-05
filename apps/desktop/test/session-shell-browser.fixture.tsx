@@ -1,0 +1,510 @@
+import {
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+  Textarea,
+} from '@kite-ai/ui/desktop';
+import { createRoot } from 'react-dom/client';
+import { NativeDesktop } from '../src/native';
+import type { NativeWindowMenuAction, NativeWindowMenuBridge } from '../src/native-menu-bridge';
+import type {
+  NativeSessionSearchAction,
+  NativeSessionSearchPresentation,
+} from '../src/native-session-search-bridge';
+import { mcpSettingsBridgeFixture } from './mcp-settings-bridge.fixture';
+import { sessionSwitchBridge } from './session-switch-bridge.fixture';
+import '../src/native-tailwind.css';
+import '@kite-ai/ui/desktop/style.css';
+
+const platform = new URL(location.href).searchParams.get('page-navigation');
+const pageNavigation = platform === 'windows' || platform === 'macos';
+if (pageNavigation) {
+  document.documentElement.dataset.nativeWindow = 'true';
+  document.documentElement.dataset.platform = platform;
+  let search: NativeSessionSearchPresentation | undefined;
+  let onSearchAction: ((action: NativeSessionSearchAction) => void) | undefined;
+  window.kiteNativeSessionSearch = {
+    present(state) {
+      search = state;
+    },
+    close(requestId) {
+      if (search?.requestId === requestId) search = undefined;
+    },
+    watchActions(listener) {
+      onSearchAction = listener;
+      return () => {
+        onSearchAction = undefined;
+      };
+    },
+  };
+  window.dismissFixtureSearch = () => {
+    if (search) onSearchAction?.({ type: 'close', requestId: search.requestId });
+  };
+}
+export const control = sessionSwitchBridge({
+  unselectedModel: new URL(location.href).searchParams.has('unselected-model'),
+  withoutPermissions: new URL(location.href).searchParams.has('without-permissions'),
+  modelEfforts: new URL(location.href).searchParams.has('distinct-efforts')
+    ? { a: 'high', b: 'low' }
+    : undefined,
+  holdDraft: new URL(location.href).searchParams.has('model-navigation'),
+  protocol: 'chat-completions',
+  modelNames: { b: 'Model B Extended Reasoning Route' },
+  replyParagraphs:
+    pageNavigation ||
+    new URL(location.href).searchParams.has('long') ||
+    new URL(location.href).searchParams.has('long-history')
+      ? 40
+      : new URL(location.href).searchParams.has('model-navigation')
+        ? 20
+        : 0,
+  initialSelection: !new URL(location.href).searchParams.has('long'),
+  worktreeNavigation: new URL(location.href).searchParams.has('worktree-navigation'),
+  shellDetails: new URL(location.href).searchParams.has('shell-details'),
+  manageSessions: new URL(location.href).searchParams.has('manage-sessions'),
+  turnNotifications:
+    new URL(location.href).searchParams.has('turn-notifications') ||
+    new URL(location.href).searchParams.has('worktree-indicator'),
+  cacheMetrics: !['none', 'context'].includes(
+    new URL(location.href).searchParams.get('metrics') ?? '',
+  ),
+  contextUsage: ['both', 'context'].includes(
+    new URL(location.href).searchParams.get('metrics') ?? '',
+  ),
+});
+declare global {
+  interface Window {
+    sessionShellFixture: typeof control;
+    remountSessionShellFixture: () => void;
+    dismissFixtureSearch?: () => void;
+    fixtureWindowMenu?: { opened: number; dispatch(action: NativeWindowMenuAction): void };
+  }
+}
+if (platform === 'windows') {
+  let onAction: ((action: NativeWindowMenuAction) => void) | undefined;
+  const menu = {
+    opened: 0,
+    dispatch(action: NativeWindowMenuAction) {
+      onAction?.(action);
+    },
+  };
+  Object.assign(control.bridge, {
+    async showWindowMenu() {
+      menu.opened++;
+    },
+    watchWindowMenuAction(listener) {
+      onAction = listener;
+      return () => {
+        onAction = undefined;
+      };
+    },
+  } satisfies NativeWindowMenuBridge);
+  window.fixtureWindowMenu = menu;
+}
+Object.defineProperty(window, 'kiteNative', { value: control.bridge });
+window.sessionShellFixture = control;
+if (new URL(location.href).searchParams.has('utility-layout')) {
+  const request = control.bridge.request.bind(control.bridge);
+  control.bridge.request = async (input) => {
+    if (input.method === 'outputs.library') {
+      await request(input);
+      return {
+        kind: 'outputs.library',
+        page: {
+          storeId: input.storeId,
+          items: Array.from({ length: 32 }, (_, index) => ({
+            storeId: input.storeId,
+            sessionId: 'a',
+            rootSessionId: 'a',
+            sessionTitle: 'Session A',
+            fileId: index.toString(16).padStart(64, '0'),
+            locator: { kind: 'delivery', key: `delivery/00000000000000000001/job/file-${index}` },
+            ownerRunId: 'run-a',
+            name: `报告-${index + 1}.md`,
+            mediaType: 'text/markdown',
+            size: '10',
+            publishedAt: '2026-12-01T00:00:00Z',
+          })),
+        },
+      };
+    }
+    if (input.method === 'settings.plugins.list') {
+      return {
+        kind: 'settings.plugins.list',
+        plugins: [
+          {
+            pluginId: 'summary-notes',
+            marketplaceEntryId: 'registry:io.example/summary-notes',
+            enabled: true,
+            source: 'https://example.test/summary-notes',
+            revision: 'fixture',
+            manifest: { name: 'summary-notes', version: '1.0.0' },
+            skills: [],
+            mcp: [],
+            diagnostics: [],
+          },
+        ],
+      };
+    }
+    if (input.method === 'settings.plugins.marketplace.list') {
+      const entries =
+        input.sourceId === 'clawhub'
+          ? []
+          : [
+              {
+                id: 'registry:io.example/summary-notes',
+                sourceId: 'registry',
+                name: 'summary-notes-for-weekly-reports',
+                description:
+                  'Collect and organize weekly notes into a single running log with references to previous reports, decisions, follow-up items, and key dates.',
+              },
+              {
+                id: 'registry:io.example/file-catalogue',
+                sourceId: 'registry',
+                name: 'file-catalogue',
+                description: 'Browse saved reports and templates.',
+                componentTypes: ['mcp'] as const,
+              },
+            ];
+      return {
+        kind: 'settings.plugins.marketplace',
+        sources: [
+          { id: 'registry', name: 'MCP Registry', builtin: true, enabled: true },
+          { id: 'clawhub', name: 'ClawHub', builtin: true, enabled: true },
+        ],
+        entries,
+        failures: [],
+        total: entries.length,
+      };
+    }
+    if (input.method === 'scheduled.list') {
+      return {
+        kind: 'scheduled.tasks',
+        tasks: [
+          {
+            id: 'weekly-report',
+            name: '每周报告',
+            prompt: '整理每周进展',
+            workspaceId: 'w',
+            modelId: 'a',
+            storeId: 'store',
+            enabled: false,
+            nextRunAt: null,
+            createdAt: 1,
+            updatedAt: 1,
+            schedule: { frequency: 'weekdays', time: '09:00', timeZone: 'UTC' },
+          },
+        ],
+        runs: [],
+      };
+    }
+    return request(input);
+  };
+}
+if (new URL(location.href).searchParams.has('rename-workspaces')) {
+  const request = control.bridge.request.bind(control.bridge);
+  const key = (storeId: string, id: string) =>
+    `fixture.workspace-name.${JSON.stringify([storeId, id])}`;
+  const withNames = (directory: import('../src/native-bridge').NativeDirectory) => ({
+    ...directory,
+    canRenameWorkspaces: true,
+    workspaces: directory.workspaces.map((workspace) => ({
+      ...workspace,
+      name: localStorage.getItem(key(directory.storeId, workspace.id)) ?? workspace.name,
+    })),
+  });
+  control.bridge.request = async (input) => {
+    if (input.method === 'draft.read' && input.sessionId === 'new-conversation')
+      return {
+        id: 'preparation',
+        storeId: 'store',
+        workspaceId: input.sessionId,
+        rootSessionId: input.sessionId,
+        revision: 0,
+        content: '',
+      };
+    if (input.method === 'workspace.rename') {
+      localStorage.setItem(key(input.expectedStoreId, input.workspaceId), input.name);
+      return control.bridge.request({ method: 'directory', generation: input.generation });
+    }
+    const value = await request(input);
+    if (value && 'workspaces' in value) return withNames(value);
+    if (value && 'directory' in value && value.directory)
+      return { ...value, directory: withNames(value.directory) };
+    return value;
+  };
+}
+const settingsGeometry = new URL(location.href).searchParams.has('settings-geometry');
+if (settingsGeometry) {
+  const mcpRequest = mcpSettingsBridgeFixture(
+    new URL(location.href).searchParams.has('mcp-errors') ? 'errors' : 'normal',
+  );
+  document.documentElement.dataset.platform = 'windows';
+  document.documentElement.dataset.nativeWindow = 'true';
+  document.documentElement.dataset.windowMaterial = 'mica';
+  const request = control.bridge.request.bind(control.bridge);
+  control.bridge.request = async (input) => {
+    if (input.method === 'scheduled.list') return { kind: 'scheduled.tasks', tasks: [], runs: [] };
+    if (input.method === 'settings.general.shell.read')
+      return {
+        kind: 'settings.general.shell',
+        storeId: 'store',
+        preference: 'git-bash',
+        automatic: 'git-bash',
+        gitBashAvailable: true,
+        powerShellAvailable: true,
+        powerShellVersion: '5.1.26100.10068',
+        powerShell7Version: null,
+      };
+    if (input.method === 'settings.models.read')
+      return {
+        kind: 'settings.models',
+        storeId: 'store',
+        scope: 'user',
+        observationId: 1,
+        canWrite: true,
+        errors: [],
+        defaultModelId: null,
+        models: [
+          {
+            id: 'demo-a',
+            provider: 'compatible',
+            model: 'Demo A',
+            enabled: false,
+            configured: true,
+            diagnostics: [],
+          },
+          {
+            id: 'demo-b',
+            provider: 'compatible',
+            model: 'Demo B',
+            enabled: true,
+            configured: true,
+            diagnostics: [],
+          },
+        ],
+      };
+    if (input.method.startsWith('settings.userMcp.'))
+      return (
+        (await mcpRequest(input as import('../src/mcp-bridge').NativeUserMcpRequest)) ??
+        request(input)
+      );
+    if (input.method === 'settings.skills.open')
+      return {
+        kind: 'settings.skills.page',
+        readId: input.readId,
+        scope: { generation: input.generation, storeId: 'store' },
+        page: {
+          version: 1,
+          storeId: 'store',
+          scope: 'user',
+          revision: 'b'.repeat(64),
+          availability: 'available',
+          reason: null,
+          entries: [
+            {
+              id: 'sample-skill',
+              name: '示例 Skill',
+              description: '布局验证',
+              source: { scope: 'user', origin: '.agents' },
+              version: 'a'.repeat(64),
+              enabled: true,
+              state: 'available',
+              reason: null,
+              requiredCapabilities: [],
+              missingCapabilities: [],
+            },
+          ],
+          nextAfterId: null,
+          complete: true,
+        },
+      };
+    if (input.method === 'settings.providers.read')
+      return {
+        kind: 'settings.providers',
+        storeId: 'store',
+        observationId: 1,
+        canWrite: true,
+        errors: [],
+        providers: [
+          {
+            id: 'openai',
+            label: 'OpenAI',
+            requiresCredential: true,
+            defaultBaseURL: 'https://api.openai.com/v1',
+            connections: [],
+          },
+          {
+            id: 'compatible',
+            label: '自定义服务商',
+            requiresCredential: false,
+            defaultBaseURL: '',
+            connections: [
+              {
+                id: 'demo',
+                name: 'Demo Service',
+                baseURL: 'https://example.com/v1',
+                protocol: 'chat-completions',
+                hasCredential: false,
+                modelNames: ['Demo A', 'Demo B'],
+                modelIds: ['demo-a', 'demo-b'],
+                defaultModelIds: [],
+                canWrite: true,
+              },
+              {
+                id: 'long-name',
+                name: '长名称提供商 / A service with a longer connection name',
+                baseURL: 'https://example.com/v1',
+                protocol: 'responses',
+                hasCredential: false,
+                modelNames: [],
+                modelIds: [],
+                defaultModelIds: [],
+                canWrite: false,
+              },
+            ],
+          },
+          {
+            id: 'codex',
+            label: 'ChatGPT / Codex',
+            requiresCredential: false,
+            defaultBaseURL: '',
+            connections: [
+              {
+                id: 'local',
+                name: 'ChatGPT / Codex（本机）',
+                baseURL: '',
+                protocol: 'responses',
+                hasCredential: false,
+                modelNames: [],
+                modelIds: [],
+                defaultModelIds: [],
+                canWrite: false,
+              },
+            ],
+          },
+        ],
+      };
+    return request(input);
+  };
+}
+const formControls = new URL(location.href).searchParams.has('form-controls');
+if (formControls)
+  document.documentElement.dataset.theme =
+    new URL(location.href).searchParams.get('theme') ?? 'light';
+let root = createRoot(document.getElementById('root')!);
+window.remountSessionShellFixture = () => {
+  root.unmount();
+  root = createRoot(document.getElementById('root')!);
+  root.render(<NativeDesktop nativeWindow={settingsGeometry || pageNavigation} />);
+};
+root.render(
+  formControls ? (
+    <section className="kite-client" aria-label="公共表单组件" style={{ padding: 24 }}>
+      {['normal', 'invalid', 'disabled'].map((state) => (
+        <fieldset
+          key={state}
+          data-control-state={state}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 12,
+            marginBottom: 24,
+          }}
+        >
+          <legend>{state}</legend>
+          <Input
+            aria-label={`${state}-input`}
+            defaultValue="输入内容"
+            aria-invalid={state === 'invalid'}
+            disabled={state === 'disabled'}
+          />
+          <Select defaultValue="a" disabled={state === 'disabled'}>
+            <SelectTrigger aria-label={`${state}-select`} aria-invalid={state === 'invalid'}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="a">选项 A</SelectItem>
+              <SelectItem value="b">选项 B</SelectItem>
+            </SelectContent>
+          </Select>
+          <Textarea
+            aria-label={`${state}-textarea`}
+            defaultValue="多行内容"
+            aria-invalid={state === 'invalid'}
+            disabled={state === 'disabled'}
+          />
+        </fieldset>
+      ))}
+      <fieldset aria-label="公共开关组件" style={{ display: 'flex', gap: 24, padding: 16 }}>
+        <legend>Switch</legend>
+        <Switch aria-label="switch-off" />
+        <Switch aria-label="switch-on" defaultChecked />
+        <Switch aria-label="switch-disabled" defaultChecked disabled />
+      </fieldset>
+    </section>
+  ) : (
+    <>
+      <NativeDesktop nativeWindow={settingsGeometry || pageNavigation} />
+      {new URL(location.href).searchParams.has('turn-notifications') && (
+        <section
+          aria-label="完成提醒测试夹具"
+          style={{ position: 'fixed', right: 8, top: 8, zIndex: 9999 }}
+        >
+          <button type="button" onClick={() => control.setTurn('b', 'completed')}>
+            结束 B
+          </button>
+          <button type="button" onClick={() => control.setTurn('b', 'running', 'next-b')}>
+            运行 B
+          </button>
+          <button type="button" onClick={() => control.setTurn('b', 'failed', 'next-b')}>
+            B 新一轮失败
+          </button>
+          <button type="button" onClick={() => control.setTurn('a', 'completed')}>
+            结束 A
+          </button>
+          <button type="button" onClick={() => control.setTurn('a', 'running', 'next-a')}>
+            运行 A
+          </button>
+          <button type="button" onClick={() => control.setTurn('a', 'failed', 'next-a')}>
+            A 新一轮失败
+          </button>
+          <button type="button" onClick={() => control.hold()}>
+            暂停读取
+          </button>
+          <button type="button" onClick={() => control.release('selection')}>
+            释放选择
+          </button>
+          <button type="button" onClick={() => control.release('models')}>
+            释放模型
+          </button>
+          <button type="button" onClick={() => control.release('history')}>
+            释放历史
+          </button>
+          <button type="button" onClick={() => control.release('receipt')}>
+            释放已读保存
+          </button>
+          <button type="button" onClick={() => control.resume()}>
+            恢复读取
+          </button>
+          <button type="button" onClick={() => control.fail(true)}>
+            读取失败
+          </button>
+          <button type="button" onClick={() => control.fail(false)}>
+            读取恢复
+          </button>
+          <button type="button" onClick={() => control.failReceipt(true)}>
+            已读保存失败
+          </button>
+          <button type="button" onClick={() => control.failReceipt(false)}>
+            已读保存恢复
+          </button>
+        </section>
+      )}
+    </>
+  ),
+);

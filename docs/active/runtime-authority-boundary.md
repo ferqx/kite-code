@@ -4,9 +4,11 @@
 
 读取时机：修改 Runtime authority、Client/Protocol/Server carrier、identity、Grant/Receipt、持久化、子进程协议、Model/MCP transport、Credential broker 或 Runtime State/SQLite Store 时。
 
-验证：`bun test packages/runtime-host/test/control-frame.test.ts packages/runtime-host/test/persistent-command-crash-windows.test.ts packages/runtime-host/test/mcp-stdio-process.test.ts packages/runtime-storage-sqlite/test/store-conformance.test.ts packages/kite-local-runtime/test/manager apps/kite-service/test/isolated/carrier/native-loopback-carrier.test.ts apps/kite-service/test/isolated/runtime-command-restart.test.ts apps/kite-service/test/isolated/runtime-server-multi-client.test.ts apps/kite-service/test/isolated/runtime-transport-conformance.test.ts apps/kite-service/test/isolated/execution/posix-supervisor.test.ts tests/qualification/sandbox/windows-restricted-token.test.ts apps/kite-cli/test/keyless-runtime-startup.test.ts`、`bun run typecheck`、`bun run check:runtime-packages`、`bun run check:docs-impact`、`bun run check:docs`。
+验证：`bun test packages/runtime-host/test/control-frame.test.ts packages/runtime-host/test/persistent-command-crash-windows.test.ts packages/runtime-host/test/mcp-stdio-process.test.ts packages/runtime-storage-sqlite/test/store-conformance.test.ts packages/kite-local-runtime/test/manager apps/kite-service/test/isolated/carrier/native-loopback-carrier.test.ts apps/kite-service/test/isolated/exclusive/runtime-command-restart.test.ts apps/kite-service/test/isolated/runtime-server-multi-client.test.ts apps/kite-service/test/isolated/exclusive/runtime-transport-conformance.test.ts apps/kite-service/test/isolated/exclusive/execution/posix-supervisor.test.ts tests/qualification/sandbox/windows-restricted-token.test.ts apps/kite-cli/test/keyless-runtime-startup.test.ts`、`bun run typecheck`、`bun run check:runtime-packages`、`bun run check:docs-impact`、`bun run check:docs`。
 
-相关：ADR-0053、ADR-0123/0124/0125、ADR-0127、ADR-0142、ADR-0143、ADR-0152、ADR-0153、ADR-0164、ADR-0165、ADR-0166。
+相关：[Agent Note 0053](../../.agents/notes/implemented/architecture/2026-07-30-local-single-user-first-topology.md)、[Agent Note 0123](../../.agents/notes/implemented/simplification/2026-08-22-runtime-modularization-authority-cutover.md)、[Agent Note 0127](../../.agents/notes/implemented/simplification/2026-08-23-remove-rav1-speculative-authority.md)、[Agent Note 0142](../../.agents/notes/implemented/feature/2026-08-26-runtime-server-client-protocol-boundary.md)、[Agent Note 0143](../../.agents/notes/implemented/bug-fix/2026-08-26-local-runtime-presentation-fidelity.md)、[Agent Note 0166](../../.agents/notes/implemented/simplification/2026-09-02-decouple-app-server-process-from-durable-session-authority.md)。
+
+2026-10-26 已按用户要求删除除 `apps/kite-cli` 外的旧架构模块。当前实现由[现行 workspace 边界](unified-agent-boundary.md)及各现行 owner 定义；本文指向删除前固定 revision 的源码、旧模块机制和旧测试仅供历史追溯，不再是可运行入口。仍适用的授权、未知结果、恢复、数据保护与发布资格约束继续生效，删除源码不表示这些门禁已经通过。
 
 ## KASD-01 authority substrate
 
@@ -15,6 +17,7 @@
 client binding，不能单独renew或提交。read不落盘也不取得lease；acquire/renew/detach/release才写authority record。active/detached lease失效且
 cleanup无法证明时，下一次acquire会先持久化`recovery_required`并拒绝接管；只有显式cleanup reconciliation恢复idle后才能取得更大的
 `controllerGeneration`。旧Host晚到请求因generation或revision不匹配被拒绝。
+Store 13→14 的私有候选转换仅在独占维护和旧写入者准入后，将持久的 `active`／`detached` owner 提升 generation 与 revision、清除旧 host/client/lease，并标为 `recovery_required` 且 `cleanupConfirmed=false`；原 Store 和既有已确认清理的恢复标记不变。此步骤只解除旧进程身份对格式转换的阻断，不授予新执行权，也不推定外部效果已清理。候选须再通过完整连续性校验才发布。
 fresh Session的generation 1不经过第二个transaction：Session事实插入后只能调用already-held writer中的initial acquire seam，后续callback/fault会
 同时回滚Session与authority。checkpoint fork同样先以source generation进入唯一mutation transaction，再让target facts、recovery identity、
 Run/receipt与target generation 1共同提交；copy fault不会留下target Session或authority。
@@ -62,6 +65,8 @@ daemon build ID不参与compatibility，Store generation/revision仍是唯一wri
 
 ## 当前可信域
 
+冷会话的 `set_interaction_mode` 不申请 execution generation，也不恢复 Runtime。Service 只允许权限决定进入现有 Store 的无执行者事务：在 BEGIN IMMEDIATE 内检查 idle／recovery_required 与 expected Session revision，原子持久化事件、State、回执；不写 Run、Effect、cleanup 或 authority。active／detached 仍拒绝，本进程活动 coordinator 则沿已有 generation fence 更新同一 State。该例外不扩展通用 mutation、read 或 effect dispatch 的权限，详见[Store 事务](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/transactions-and-state.md)。
+
 Agent Kernel、Runtime Host、Builtin Runtime、Protocol/Server/Client 与 App composition 可以位于同一可信进程。Package/export、对象 checksum 或 HMAC 不能隔离同一进程中的恶意代码，因此同进程 typed seam 不使用 secret-key authenticity。Client input、Protocol message、磁盘 bytes、子进程输出、远端 endpoint 和 OS resource identity仍在各自真实边界重新验证。
 
 当前不建立持久 Project authority。Project identity 是 Runtime Host 从 native canonical Workspace realpath
@@ -78,6 +83,10 @@ case-folded path 再次哈希成第二个 Project identity。二者仍指向同�
 ## Runtime Server / Client authority boundary
 
 `RuntimeAccess` 是唯一 execution backend seam，Host 是其唯一 owner：拥有 Session mailbox、lifecycle、revision fence、recovery、notification routing 与 persistent receipt lookup/commit。`runtime-server` 只接收 `RuntimeAccess` 加 App-owned admission port；它拥有 connection resources 与 bounded delivery，绝不拥有 domain waiter、Session reducer、Host、Store、Kernel、Builtin module、SQLite reader 或 history authority。`runtime-client` 是 transport-neutral 的，只拥有 correlation、explicit reconnect/resubscribe 与 generation/snapshot state，不拥有 execution authority。
+
+内部子 Session 的详情订阅须携带已授权父 Session 与子 Session 的准确 ID。Service 以持久父子血缘及连接 Workspace 核验后，Server 才将其映射为子 Session 通知流；普通子 ID 的 query、History 和 Session 订阅仍拒绝。独立子 coordinator 提交后的通知可进入 Host 的观察 projector 供此流读取，观察发布不取得或更换子 Session writer generation，也不让父客户端取得子命令权限。
+
+续轮 Task 的私有读取使用来源 Session 当前 execution scope 与持久的直接父子、grant、accepted policy 和准确 Run／submission 证明；它不取得或续租目标 authority。历史终态与正文按准确 Run 范围读取，取消只操作仍匹配该任务的本地控制器；无法确认清理保持 unknown。完整读取边界见 [Store 查询 owner](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/packages/runtime-storage-sqlite/docs/queries-and-artifacts.md)，集成验证见 [独立续轮 Task](https://github.com/ferqx/kite-code/blob/d5407cfe4319c5a84d530f63b1d0a0123218ad34/apps/kite-service/test/isolated/cross-session-followup-new-turn.test.ts)。
 
 Effect lease在Model dispatch前仍绑定exact global revision：旧Surface的prepare/attempt-start不得跨revision执行。Provider已经取得durable attempt acknowledgement后，同一active Turn内的`interaction_mode.changed`等无关user control事实不撤销该exact invocation；Host只允许仍为prepared/dispatching的同一invocation继续投影stream，并提交封闭的retry或terminal批次，逐项限制为Model response、由该response排队的Tool及该invocation reservation终结。Turn aborted/completed、invocation已terminal、identity不匹配或批次混入其他事件时继续fail closed。该窄并发准入不移动lease、不建立第二套revision authority，也不允许stale attempt-start。
 
@@ -116,7 +125,7 @@ Trust identity除canonical Workspace三元组外还绑定Service发现的exact e
 向TUI/CLI投影canonical paths，decision经revision/scope CAS后才允许Sandbox只读挂载。scope drift重新阻断connection，
 generic Shell、carrier或client均不能按命令名、`.git`文本或旧trust record自行提升这一authority。
 
-本地 presentation DTO 与 observability 是不同边界。按 ADR-0143，closed `RuntimeClientEvent` 可以保留有界
+本地 presentation DTO 与 observability 是不同边界。按 [Agent Note 0143](../../.agents/notes/implemented/bug-fix/2026-08-26-local-runtime-presentation-fidelity.md)，closed `RuntimeClientEvent` 可以保留有界
 reasoning segment、动态 tool label、普通 path/pattern/command/arguments、stdout/stderr/result 与 user-cancel
 cause，使 live 与 replay 由同一 TUI reducer 组装；明显 credential/authority material 仍过滤，raw RuntimeEvent、
 State、Store handle 和 settlement callback 仍禁止。该本地内容不进入 metric、diagnostic 或远程 reporter，
@@ -193,7 +202,7 @@ Host query命中Store-authoritative Session projection时，经同一Notificatio
 registry/history和已等待subscriber；该动作不写Store。这样订阅先注册、query后加载且Session未出现在本进程notification history时仍能
 完成ready。
 
-Store 7/8 migration与旧Coordinator/Worker/Gateway control plane属于未发布历史机制。ADR-0154 clean cutover后，正式CLI/release不再组合
+Store 7/8 migration与旧Coordinator/Worker/Gateway control plane属于未发布历史机制。[Agent Note 0154](../../.agents/notes/implemented/simplification/2026-08-30-pre-release-store9-clean-cutover.md) clean cutover后，正式CLI/release不再组合
 这些entrypoint、barrier或descriptor recovery；current Runtime authority只从单Service与Store 9建立，普通startup也不扫描或删除旧source。
 
 App Server infrastructure不改变上述可信域。`kite-app-contract`只允许no-secret exact projection/action；Provider API key与MCP OAuth
@@ -274,9 +283,7 @@ digest fail closed。State/event/snapshot/revision decision与receipt在同一St
 retry返回原事实，绝不再次prepare或dispatch effect。parse/codec/auth/overload/transport failure不创建receipt。receipt retention是刻意的：
 close、Session delete、target delete保留receipt；fork绝不复制source receipt；不设TTL或capacity pruning；只有删除整个Store才会移除metadata。
 
-Session delete 同样是显式 Runtime command，不是 App/TUI 的 SQLite helper。Host 在 Session mailbox/lifecycle
-边界串行化删除，Store 在一个 `BEGIN IMMEDIATE` 中写入 scoped applied receipt 并删除该 Session 的 durable
-facts，但保留 receipt；Host 随后移除 registry projection，且不会再以 close snapshot 重建已删 Session。
+Session delete 是显式 Runtime command，空间移除是 Service owner 的批量数据删除。Host 取消真实活动实例，服务端继续管理资源收尾，数据删除不等待历史恢复或清理确认。Store 在一次事务中删除目标集合、关联数据及 authority，保留 tombstone；单会话同时保存原命令回执。空间批量删除共用一次附件引用扫描，不逐根调用业务恢复或删除流程。旧运行标签、恢复状态及执行租约不构成删除条件。Host 移除投影及订阅，迟到通知和旧 generation 写入不能重建已删数据。
 
 State 26 / Store 5 / `kite-runtime-modularization-v1-2026-08-19`与State 27 / Store 5 / `kite-runtime-saq-v1-2026-08-25`都是
 explicit source-only compatibility profile，不是writer。用户选中的exact session只能经no-follow isolated copy atomic import到显式legacy
@@ -303,3 +310,5 @@ Private Artifact 以 canonical bytes 的 SHA-256 内容寻址并返回 path-free
 ## 执行权丢失后的本地停止
 
 写入仍受当前generation与未过期lease约束；活跃写入可在原续租间隔内续租有效执行权，不能复活过期lease。失去执行权后，Host仍负责停止自己已启动的Provider工作并等待本地清理，但不能替现owner写取消、完成或清理确认。只读Run查询以当前执行权检查补充进程恢复记录，将不再可信的非终态执行投影为unknown/recovery_required；不因查询自动恢复或重放。
+
+定时续租遇到一次 Store 写失败时，仅在原租约未过期且重读确认相同 owner／generation 后保留本地执行到下一次续租；重读失败、失权或过期仍停止本地执行。父 Run 等待 required 独立子 Session 时同时观察子任务与执行权租约，`unknown` 或任务不存在使等待以需显式恢复的错误结束；不能将失权子任务当作完成，也不能仅因父 revision 未变化而无限等待。

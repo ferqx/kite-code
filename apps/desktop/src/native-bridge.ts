@@ -1,0 +1,1398 @@
+import type {
+  CallerCommandRequest,
+  ClearPermissionGrantsRequest,
+  Command,
+  Execution,
+  ExtensionCommandRequest,
+  FileCheckpointDetail,
+  FileCheckpointPage,
+  FileCheckpointRecoveryBoundary,
+  FileRestoreStatus,
+  Interaction,
+  InteractionAttachment,
+  Message,
+  ModelInputPage,
+  PermissionGrantPage,
+  PermissionMutation,
+  Run,
+  SelectContextRequest,
+  SelectedContextPage,
+  Session,
+  SessionDirectoryActivity,
+  SessionView,
+  StartCommandRequest,
+  Workspace,
+  WorkspaceRemoval,
+} from '@kite-ai/client';
+import type { FileRecoveryIntent } from '@kite-ai/client/file-recovery-intent';
+import type {
+  TrajectoryEvidenceChunk,
+  TrajectoryEvidenceCloseRequest,
+  TrajectoryEvidenceDescriptor,
+  TrajectoryEvidenceOpen,
+  TrajectoryEvidenceReadRequest,
+  TrajectoryPage,
+  TrajectoryReadRequest,
+  TrajectoryScope,
+  TrajectorySnapshot,
+} from '@kite-ai/trajectory';
+import type { NativeBackgroundRequest, NativeBackgroundResult } from './background-bridge';
+import type {
+  BrowserAnnotationReceiptRef,
+  BrowserDraftDocument,
+  BrowserSavedAnnotation,
+} from './browser-annotation-content';
+import type {
+  ContextSubmission,
+  DesktopPermissionFacts,
+  InteractionAnswerSubmission,
+  PermissionSubmission,
+} from './controller';
+import type { NativeExtensionsRequest, NativeExtensionsResult } from './extensions-bridge';
+import type {
+  NativeFileChangeDetail,
+  NativeFileChangePage,
+  NativeFileChangeRequest,
+  NativeFileTargetPage,
+} from './file-changes-bridge';
+import type { InputMetadata, InputRequest } from './input';
+import type { NativeInputFileResult, NativeInputImageRequest } from './input-images-bridge';
+import type { NativeInputQueueRequest, NativeInputQueueResult } from './input-queue-bridge';
+import type {
+  NativeInteractionHistoryPage,
+  NativeInteractionHistoryRequest,
+} from './interaction-history-bridge';
+import type { NativeJobOutputPage, NativeJobOutputRequest } from './job-output-bridge';
+import type {
+  NativeMcpRequest,
+  NativeMcpResult,
+  NativeMcpSubmission,
+  NativeUserMcpRequest,
+  NativeUserMcpResult,
+  NativeUserMcpSubmission,
+} from './mcp-bridge';
+import type { NativeBrowserBridge } from './native-browser-bridge';
+import type { NativeWindowMenuBridge } from './native-menu-bridge';
+import type { NativeModelPreferenceBridge } from './native-model-preference-bridge';
+import type {
+  NativePlanProgressRequest,
+  NativePlanProgressResult,
+} from './native-plan-progress-bridge';
+import type {
+  NativePreviewLayoutIdentity,
+  NativePreviewLayoutRequest,
+} from './native-preview-layout-bridge';
+import type { NativeTraceRequest, NativeTraceResult } from './native-trace-bridge';
+import type { NativeTrajectoryFileBridge } from './native-trajectory-file-bridge';
+import type { NativeSearchRequest, NativeSearchResult } from './native-web-search-bridge';
+import type {
+  NativeOutputRequest,
+  NativeOutputResult,
+  OutputDraftFile,
+} from './output-files-bridge';
+import {
+  decodePluginProgress,
+  type NativePluginProgress,
+  type NativePluginRequest,
+  type NativePluginResult,
+} from './plugin-bridge';
+import type {
+  NativeDraftReferencesRequest,
+  NativeDraftReferencesResult,
+  NativePromptReferencesRequest,
+  NativePromptReferencesResult,
+} from './prompt-references-bridge';
+import type { NativeScheduledRequest, NativeScheduledResult } from './scheduled-bridge';
+import type {
+  NativeSkillMarketplaceRequest,
+  NativeSkillMarketplaceResult,
+} from './skill-marketplace-contract';
+import type {
+  NativeSkillDocument,
+  NativeSkillEnablementRequest,
+  NativeSkillsPage,
+  NativeSkillsRequest,
+} from './skills-bridge';
+import type {
+  NativeContextUsagePage,
+  NativeModelUsagePage,
+  NativeToolExecution,
+  NativeToolMessagePage,
+  NativeToolMessageRequest,
+  NativeToolRunPage,
+} from './tool-messages-bridge';
+import type {
+  NativeWorkspaceChangeDetail,
+  NativeWorkspaceChangeEvent,
+  NativeWorkspaceChangeLineStats,
+  NativeWorkspaceChangePage,
+  NativeWorkspaceChangeRequest,
+} from './workspace-changes-bridge';
+
+export type * from './background-bridge';
+export type * from './file-changes-bridge';
+export type * from './input-images-bridge';
+export type * from './input-queue-bridge';
+export type * from './interaction-history-bridge';
+export type * from './job-output-bridge';
+export type * from './mcp-bridge';
+export type * from './skills-bridge';
+export type * from './workspace-changes-bridge';
+
+export type NativeAnswerMetadata = {
+  scope: {
+    storeId: string;
+    sessionId: string;
+    workspaceId: string;
+    contextSelectionId: string;
+  };
+  subjectId: string;
+  interaction: Pick<Interaction, 'id' | 'revision' | 'kind'>;
+  request: {
+    expectedStoreId: string;
+    commandId: string;
+    expectedRevision: string;
+  };
+  bodyDigest: string;
+  requestDigest: string;
+  phase: 'submitting' | 'unknown' | 'accepted' | 'failed';
+  association: 'current' | 'unavailable';
+};
+
+export const nativeChannel = 'kite:native:request';
+export const nativeEventChannel = 'kite:native:changed';
+export const nativeThemeChannel = 'kite:native:theme';
+export const nativeClipboardChannel = 'kite:native:clipboard';
+export const nativeWindowMaximizeChannel = 'kite:native:window-maximize';
+export const nativeWindowAppearanceChannel = 'kite:native:window-appearance';
+export const nativeFullPermissionConfirmationChannel = 'kite:native:full-permission-confirmation';
+export const nativeFullPermissionConfirmationCancelChannel =
+  'kite:native:full-permission-confirmation-cancel';
+export const nativeStartupStatusChannel = 'kite:native:startup-status';
+export const nativeStartupDiagnosticSaveChannel = 'kite:native:startup-diagnostic-save';
+export type NativeStartupStatus = { readonly diagnosticAvailable: boolean };
+export type NativeStartupReply =
+  | { ok: true; value: NativeStartupStatus | boolean }
+  | { ok: false; code: string };
+export interface NativeStartupBridge {
+  startupStatus(): Promise<NativeStartupStatus>;
+  saveStartupDiagnostic(): Promise<boolean>;
+}
+export type NativeThemePreference = 'dark' | 'light' | 'system';
+/** Window appearance is a host port, independent of the Service observation. */
+export interface NativeThemeBridge {
+  setTheme(preference: NativeThemePreference): Promise<void>;
+}
+export interface NativeWindowBridge {
+  getPageZoomFactor?(): number;
+  writeClipboardText(text: string): Promise<void>;
+  toggleWindowMaximize(): Promise<void>;
+  getWindowAppearance(): Promise<NativeWindowAppearance>;
+  confirmFullPermission(input: NativeFullPermissionConfirmationRequest): Promise<boolean>;
+  cancelFullPermissionConfirmation(requestId: string): void;
+}
+export type NativeFullPermissionConfirmationRequest = {
+  requestId: string;
+  language: 'zh' | 'en';
+};
+export type NativeFullPermissionConfirmationReply =
+  | { ok: true; value: boolean }
+  | { ok: false; code: string };
+export type NativeWindowAppearance = {
+  readonly backgroundMaterial: 'mica' | 'acrylic' | 'vibrancy' | 'none';
+};
+export type NativeWindowAppearanceReply =
+  | { ok: true; value: NativeWindowAppearance }
+  | { ok: false; code: string };
+export type NativeCallerCommandRequest = CallerCommandRequest | ExtensionCommandRequest;
+export type NativeCallerIntent = {
+  scope: { storeId: string; sessionId: string; workspaceId: string };
+  subjectId: string;
+  request: NativeCallerCommandRequest;
+  target: {
+    kind: 'session' | 'run' | 'after_run' | 'command' | 'execution';
+    id: string | null;
+    contextSelectionId?: string;
+  };
+  bodyDigest: string;
+  requestDigest: string;
+  draft?: {
+    id: string;
+    revision: string;
+    textDigest: string;
+    browserAnnotations?: readonly BrowserAnnotationReceiptRef[];
+    promptTextDigest?: string;
+  };
+};
+export type NativeCallerRecord = {
+  intent: NativeCallerIntent;
+  phase: 'submitting' | 'unknown' | 'accepted' | 'applied' | 'rejected';
+};
+export type NativeCallerMetadata = Omit<NativeCallerIntent, 'request'> & {
+  attachmentRecovery?: import('./input-images-bridge').NativeAttachmentRecovery;
+  attachmentDraft?: { sessionId: string; workspaceId: string; revision: number; ids: string[] };
+  request: Pick<NativeCallerCommandRequest, 'kind' | 'commandId' | 'expectedStoreId'> & {
+    queuedInputCommandId?: string;
+  };
+  phase: NativeCallerRecord['phase'];
+  /** Set only after Main checks a rejected queue input's original public receipt. */
+  withdrawn?: boolean;
+};
+export type NativeCallerBody = {
+  kind: 'caller.body';
+  commandId: string;
+  readId: string;
+  bodyDigest: string;
+  offset: number;
+  nextOffset: number;
+  eof: boolean;
+  data: string;
+  bodyBytes: number;
+};
+/** Readonly execution projection. It cannot authorize input, answers, or cancellation. */
+export type NativeExecutionObservation = {
+  readonly generation: number;
+  readonly storeId: string;
+  readonly sessionId: string;
+  readonly workspaceId: string;
+  readonly viewSelection: number;
+  readonly historyEpoch: number;
+  readonly observedCursor: string;
+  readonly phase: 'fresh' | 'refreshing' | 'unavailable';
+  readonly session: Session;
+  readonly runs: readonly Run[];
+  readonly executions: readonly NativeToolExecution[];
+  /** Scoped wake hints, not Job result evidence. */
+  readonly finishedShellJobs?: readonly (readonly [executionId: string, eventCursor: string])[];
+  readonly compressionProgress?: SessionView['compressionProgress'];
+};
+export type NativeSelection = {
+  readonly workspaceGit?: import('./workspace-changes-bridge').NativeWorkspaceGitStatus;
+  readonly canReadInputQueue?: boolean;
+  readonly canReadExtensions?: boolean;
+  readonly canInvokeExtensions?: boolean;
+  readonly canReadSkills?: boolean;
+  readonly canReadContext?: boolean;
+  readonly canReadModelOutput: boolean;
+  readonly canReadWebSearchEvidence?: boolean;
+  readonly canReadHistoryPreviews?: boolean;
+  readonly canReadModelInput?: boolean;
+  readonly canReadTrajectory?: boolean;
+  readonly canReadPermissionGrants?: boolean;
+  readonly permissionUnavailable?: boolean;
+  readonly workspaceUnavailable?: boolean;
+  readonly viewLoading?: boolean;
+  readonly viewGeneration: number;
+  readonly viewSelection?: number;
+  /** Same-View durable history watermark, only when the Service supports message_changes. */
+  readonly historyCursor?: string;
+  /** Wakeup head may lead the metadata View; it is never a baseline or an SSE ACK. */
+  readonly historyTargetCursor?: string;
+  readonly storeId: string;
+  readonly session: Session;
+  readonly runs: readonly Run[];
+  readonly activeCommand?: Command;
+  readonly compressionProgress?: SessionView['compressionProgress'];
+  /** Same-View compression metadata, without summary bytes, while history catches up. */
+  readonly compressionMessages?: readonly Message[];
+  readonly executions: readonly Execution[];
+  readonly interactions: readonly Interaction[];
+  readonly interactionsAfterId: string | null;
+  readonly permissions?: DesktopPermissionFacts;
+};
+/** Current settings forms only need the selected session identity. */
+export type NativeSettingsSelection = Pick<NativeSelection, 'storeId' | 'viewSelection'> & {
+  session: Pick<NativeSelection['session'], 'id'>;
+};
+export type NativeDraft = {
+  outputFiles?: readonly OutputDraftFile[];
+  id: string;
+  storeId: string;
+  workspaceId: string;
+  rootSessionId: string;
+  revision: number;
+  content: string;
+  browserAnnotations?: readonly BrowserSavedAnnotation[];
+  annotationImageOffset?: number;
+  /** Current-process proof of the committed receipt that cleared this exact revision. */
+  consumedFrom?: { commandId: string; revision: number };
+  association?: 'current' | 'unavailable';
+};
+export type NativeCreation = {
+  input: {
+    expectedStoreId: string;
+    workspaceId: string;
+    commandId: string;
+    sessionId: string;
+    title: string;
+    firstInputCommandId?: string;
+  };
+  phase: 'pending' | 'unknown' | 'created' | 'rejected';
+  code?: string;
+};
+export type NativeBranchFacts = {
+  kind: 'conversation.branch';
+  storeId: string;
+  workspaceId: string;
+  repository: boolean;
+  worktreeAvailable?: boolean;
+  current?: string;
+  branches: readonly string[];
+  label: string;
+};
+export type NativeConversationResult = {
+  kind: 'conversation';
+  commandId: string;
+  phase: 'sending' | 'accepted' | 'failed' | 'unknown';
+  stage: 'create' | 'permission' | 'input';
+  creation?: NativeCreation;
+  input?: InputMetadata;
+  permissionCommandId?: string;
+  worktree?: {
+    branch: string;
+    status: 'creating' | 'cancelling' | 'cleaning' | 'created' | 'cancelled' | 'failed';
+  };
+  code?: string;
+};
+export type NativeGrantFacts = { observationId: number; page: PermissionGrantPage };
+export type NativeRecommendedModel = { modelId: string; reasoningEffort?: NativeReasoningEffort };
+export type NativeShellPreference = 'auto' | 'git-bash' | 'powershell' | 'powershell-7';
+export type NativeShellSettingsFacts = {
+  kind: 'settings.general.shell';
+  storeId: string;
+  preference: NativeShellPreference;
+  automatic: 'git-bash' | 'powershell' | null;
+  gitBashAvailable: boolean;
+  powerShellAvailable: boolean;
+  powerShellVersion: string | null;
+  powerShell7Version: string | null;
+};
+
+export type NativeModelSettingsFacts = {
+  kind: 'settings.models';
+  observationId: number;
+  storeId: string;
+  scope: 'user' | 'workspace';
+  workspaceId?: string;
+  canWrite: boolean;
+  errors: string[];
+  defaultModelId: string | null;
+  selectedModelId?: string;
+  recommendedModel?: NativeRecommendedModel;
+  models: {
+    id: string;
+    provider?: string;
+    protocol?: 'chat-completions' | 'responses';
+    model?: string;
+    enabled: boolean;
+    configured: boolean;
+    reasoningEffort?: NativeReasoningEffort | null;
+    reasoningEffortChoices?: NativeReasoningEffort[];
+    diagnostics: string[];
+  }[];
+};
+export type NativeReasoningEffort =
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max'
+  | 'ultar';
+export type NativeProvider = 'openai' | 'deepseek' | 'compatible' | 'ollama' | 'codex';
+export type NativeProviderOperation = {
+  kind?: 'upsert' | 'remove';
+  name?: string;
+  provider: NativeProvider;
+  protocol?: 'chat-completions' | 'responses';
+  connectionId: string | null;
+  baseURL: string;
+  modelNames: string[];
+  credential: 'keep' | 'replace' | 'none';
+};
+export type NativeProviderDiscoveryOperation = Omit<
+  NativeProviderOperation,
+  'kind' | 'name' | 'modelNames'
+>;
+export type NativeProviderDirectory = {
+  kind: 'settings.providers.directory';
+  modelNames: string[];
+};
+export type NativeProviderSettingsFacts = {
+  kind: 'settings.providers';
+  observationId: number;
+  storeId: string;
+  canWrite: boolean;
+  errors: string[];
+  providers: {
+    id: NativeProvider;
+    label: string;
+    defaultBaseURL: string;
+    requiresCredential: boolean;
+    connections: {
+      id: string;
+      name?: string;
+      modelIds?: string[];
+      defaultModelIds?: string[];
+      scheduledTaskNames?: string[];
+      protocol?: 'chat-completions' | 'responses';
+      baseURL: string;
+      hasCredential: boolean;
+      modelNames: string[];
+      canWrite: boolean;
+    }[];
+  }[];
+};
+export type NativeProviderSubmission = {
+  kind: 'settings.providers.submission';
+  commandId: string;
+  storeId: string;
+  observationId: number;
+  operation: NativeProviderOperation;
+  phase: 'submitting' | 'unknown' | 'applied' | 'failed';
+  credentialState?: 'unchanged' | 'stored' | 'outcome_unknown';
+  configurationState?: 'not_attempted' | 'published' | 'outcome_unknown';
+  error?: string;
+};
+export type NativeModelSettingsSubmission = {
+  kind: 'settings.models.submission';
+  commandId: string;
+  storeId: string;
+  scope: 'user' | 'workspace';
+  workspaceId?: string;
+  observationId: number;
+  operation:
+    | { kind: 'enabled'; modelId: string; enabled: boolean }
+    | { kind: 'default'; modelId: string };
+  phase: 'submitting' | 'unknown' | 'applied' | 'failed';
+  error?: string;
+};
+export type NativeContextResults = {
+  startIndex: number;
+  nextIndex: number | null;
+  total: number;
+  executions: readonly Execution[];
+};
+export type NativeContextResultFacts = {
+  observationId: number;
+  historicalResults: NativeContextResults;
+};
+export type NativeContextFacts = NativeContextResultFacts & {
+  page: SelectedContextPage;
+};
+export type NativeCompressionSubmission = {
+  kind: 'compress' | 'reset';
+  sessionId: string;
+  rootSessionId: string;
+  phase: 'saved' | 'submitting' | 'unknown' | 'accepted' | 'applied' | 'failed';
+  intent: {
+    expectedStoreId: string;
+    commandId: string;
+    expectedContextSelectionId: string;
+    expectedCompressionId: string | null;
+    focusBytes: number;
+    focusHash: string;
+  };
+  command?: Command;
+  run?: Run;
+  error?: string;
+};
+export type NativeSessionFacts = { observationId: number; session: Session };
+export type NativeSessionSubmission = {
+  kind: 'fork' | 'rename' | 'delete';
+  source?: 'directory';
+  label?: string;
+  phase: 'saved' | 'submitting' | 'unknown' | 'applied' | 'failed';
+  sessionId: string;
+  workspaceId: string;
+  intent: {
+    expectedStoreId: string;
+    commandId: string;
+    ifRevision: string;
+    expectedContextSelectionId: string;
+    title?: string;
+    newSessionId?: string;
+  };
+  error?: string;
+  newSessionId?: string;
+  omittedExtensionState?: boolean;
+  stopConfirmed?: false;
+  session?: Session;
+};
+export type NativeGrantSubmission = {
+  sessionId: string;
+  workspaceId: string;
+  observationId: number;
+  intent: ClearPermissionGrantsRequest;
+  phase: 'saved' | 'submitting' | 'unknown' | 'applied' | 'failed';
+  error?: string;
+  receipt?: PermissionMutation;
+};
+export type NativeRecoveryFacts = {
+  observationId: number;
+  storeId: string;
+  sessionId: string;
+  kind: 'run' | 'report' | 'interrupt';
+  targetId?: string;
+  originalCommandId?: string;
+};
+export type NativeRecoverySubmission = NativeRecoveryFacts & {
+  commandId: string;
+  phase:
+    | 'submitting'
+    | 'accepted'
+    | 'resumed'
+    | 'interrupted'
+    | 'suppressed'
+    | 'deferred'
+    | 'failed'
+    | 'outcome_unknown';
+  command?: Command;
+  run?: Run;
+  error?: string;
+};
+export type NativeRecoveryIntent = Omit<NativeRecoverySubmission, 'command' | 'run'>;
+export type NativeFileRecoveryObservation = {
+  kind: 'fileRecovery.observation';
+  observationId: number;
+  inputRevision: number;
+  detail: FileCheckpointDetail;
+  boundary: FileCheckpointRecoveryBoundary;
+};
+export type NativeDirectory = {
+  storeId: string;
+  canManageSessions?: boolean;
+  canRenameWorkspaces?: boolean;
+  canReadWebSearchSettings?: boolean;
+  /** Main's persisted local read receipts, independent of the renderer origin. */
+  readTurns?: readonly (readonly [string, string])[];
+  workspaces: Workspace[];
+  sessions: (Session & {
+    activity?: SessionDirectoryActivity;
+    /** Historical create provenance, only for returning to a visible source conversation. */
+    worktreeSource?: { sessionId: string; workspaceId: string };
+  })[];
+  unavailable?: boolean;
+};
+export type NativeWorkspaceRemoval = {
+  kind: 'workspace.removal';
+  storeId: string;
+  workspaceId: string;
+  label: string;
+  commandId?: string;
+  phase: 'cancelled' | 'submitting' | 'unknown' | 'applied' | 'failed';
+  receipt?: WorkspaceRemoval;
+  error?: string;
+};
+export type NativeWorktreePreparation = {
+  result: NativeConversationResult;
+  creation: NativeCreation['input'];
+  worktree: { branch?: string };
+  workspaceId: string;
+  attachmentRevision?: number;
+  attachmentSessionId?: string;
+  hasAttachments?: boolean;
+};
+export type NativeState = {
+  readonly conversationWorktrees?: readonly (NonNullable<NativeConversationResult['worktree']> & {
+    commandId: string;
+    sessionId: string;
+    workspaceId: string;
+    reason?: string;
+  })[];
+  readonly worktreePreparation?: NativeWorktreePreparation & { draft: NativeDraft };
+  readonly worktreePreparations?: readonly NativeWorktreePreparation[];
+  /** Start of the current Electron Main lifetime, including renderer or Service reconnects. */
+  readonly clientStartedAt?: number;
+  readonly pendingAttachmentDrafts?: boolean;
+  /** Main-owned paired Service shares this computer; not a permission grant. */
+  readonly localFileReferences?: boolean;
+  readonly workspaceRemovalSubmissions?: readonly NativeWorkspaceRemoval[];
+  readonly workspaceRemovalUnavailable?: boolean;
+  readonly environmentRevision?: number;
+  readonly promptReferenceRevision?: number;
+  /** Invalidations within the selected root, independent of unrelated background sessions. */
+  readonly selectedEnvironmentRevision?: number;
+  readonly outputFilesRevision?: number;
+  readonly outputLibraryRevision?: number;
+  readonly outputFilesDisplay?: import('./output-files-bridge').NativeOutputDisplayState;
+  /** Read admission remains available while same-selection metadata is merely refreshing. */
+  readonly environmentReadUnavailable?: boolean;
+  readonly directory?: NativeDirectory;
+  readonly backgroundUnavailable?: boolean;
+  readonly generation: number;
+  readonly fileRecoverySubmissions?: readonly FileRecoveryIntent[];
+  readonly recoverySubmissions?: readonly NativeRecoverySubmission[];
+  readonly historyEpoch?: number;
+  readonly selection?: NativeSelection;
+  /** Latest selection closed by a confirmed deletion in this generation. */
+  readonly removedSelection?: { storeId: string; sessionId: string; workspaceId: string };
+  readonly executionObservation?: NativeExecutionObservation;
+  readonly creationSubmissions: readonly NativeCreation[];
+  readonly inputSubmissions: readonly InputMetadata[];
+  readonly callerSubmissions?: readonly NativeCallerMetadata[];
+  readonly callerUnavailable?: boolean;
+  readonly grantSubmissions?: readonly NativeGrantSubmission[];
+  readonly contextSubmissions?: readonly ContextSubmission[];
+  readonly compressionSubmissions?: readonly NativeCompressionSubmission[];
+  readonly sessionSubmissions?: readonly NativeSessionSubmission[];
+  readonly modelSettingsSubmissions?: readonly NativeModelSettingsSubmission[];
+  readonly providerSettingsSubmissions?: readonly NativeProviderSubmission[];
+  readonly mcpSubmissions?: readonly NativeMcpSubmission[];
+  readonly userMcpSubmissions?: readonly NativeUserMcpSubmission[];
+  readonly mcpUnavailable?: boolean;
+  readonly permissionSubmissions: readonly PermissionSubmission[];
+  readonly interactionSubmissions: readonly InteractionAnswerSubmission[];
+  readonly answerSubmissions?: readonly NativeAnswerMetadata[];
+  readonly answerUnavailable?: boolean;
+};
+export type NativeHistoryChange = {
+  readonly kind: 'messages.changed';
+  readonly generation: number;
+  readonly storeId: string;
+  readonly sessionId: string;
+  readonly viewSelection: number;
+  readonly historyEpoch: number;
+  readonly cursor: string;
+};
+
+export type NativeEvent =
+  | NativeWorkspaceChangeEvent
+  | NativePluginProgress
+  | NativeHistoryChange
+  | { readonly generation: number; readonly kind: 'changed' }
+  | { readonly kind: 'lifecycle'; readonly phase: 'quitting' | 'active' };
+
+export function decodeNativeEvent(value: unknown): NativeEvent | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  if ('kind' in value && value.kind === 'settings.plugins.progress')
+    return decodePluginProgress(value);
+  if ('kind' in value && value.kind === 'messages.changed') {
+    const event = value as Partial<NativeHistoryChange>;
+    if (
+      Object.keys(event).length !== 7 ||
+      !Number.isSafeInteger(event.generation) ||
+      event.generation! < 1 ||
+      !Number.isSafeInteger(event.viewSelection) ||
+      event.viewSelection! < 1 ||
+      !Number.isSafeInteger(event.historyEpoch) ||
+      event.historyEpoch! < 0 ||
+      typeof event.storeId !== 'string' ||
+      !event.storeId ||
+      typeof event.sessionId !== 'string' ||
+      !event.sessionId ||
+      typeof event.cursor !== 'string' ||
+      !/^[1-9][0-9]{0,18}$/.test(event.cursor) ||
+      BigInt(event.cursor) > 9223372036854775807n
+    )
+      return;
+    return event as NativeHistoryChange;
+  }
+  if ('kind' in value && value.kind === 'workspaceChanges.changed') {
+    const event = value as Partial<NativeWorkspaceChangeEvent>;
+    const scope = event.scope;
+    if (
+      !scope ||
+      typeof scope !== 'object' ||
+      Array.isArray(scope) ||
+      !Number.isSafeInteger(event.generation) ||
+      event.generation! < 0 ||
+      scope.generation !== event.generation ||
+      !Number.isSafeInteger(scope.viewSelection) ||
+      scope.viewSelection < 1 ||
+      typeof event.readId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(event.readId) ||
+      !['storeId', 'sessionId', 'workspaceId'].every(
+        (key) =>
+          typeof scope[key as keyof typeof scope] === 'string' &&
+          (scope[key as keyof typeof scope] as string).length > 0,
+      ) ||
+      (event.reset !== undefined && event.reset !== true) ||
+      Object.keys(event).length !== (event.reset === true ? 5 : 4) ||
+      Object.keys(scope).length !== 5
+    )
+      return;
+    return {
+      kind: 'workspaceChanges.changed',
+      ...(event.reset ? { reset: true } : {}),
+      generation: event.generation!,
+      readId: event.readId,
+      scope: {
+        generation: scope.generation,
+        viewSelection: scope.viewSelection,
+        storeId: scope.storeId,
+        sessionId: scope.sessionId,
+        workspaceId: scope.workspaceId,
+      },
+    };
+  }
+  if (
+    'kind' in value &&
+    value.kind === 'changed' &&
+    'generation' in value &&
+    typeof value.generation === 'number' &&
+    Number.isSafeInteger(value.generation) &&
+    value.generation >= 0
+  )
+    return { kind: 'changed', generation: value.generation };
+  if (
+    'kind' in value &&
+    value.kind === 'lifecycle' &&
+    'phase' in value &&
+    (value.phase === 'quitting' || value.phase === 'active') &&
+    Object.keys(value).length === 2 &&
+    Object.keys(value).every((key) => key === 'kind' || key === 'phase')
+  )
+    return { kind: 'lifecycle', phase: value.phase };
+  return undefined;
+}
+export type NativeModelBodyOpen<K extends 'modelOutput' | 'modelInput'> = {
+  kind: `${K}.opened`;
+  readId: string;
+  viewGeneration: number;
+  viewSelection: number;
+  storeId: string;
+  sessionId: string;
+  executionId: string;
+  wireBytes: string;
+  bodyHash: string;
+  bodyBytes: string;
+};
+export type NativeModelBodyChunk<K extends 'modelOutput' | 'modelInput'> = {
+  kind: `${K}.chunk`;
+  readId: string;
+  offset: number;
+  nextOffset: number;
+  eof: boolean;
+  data: string;
+};
+export type NativeModelOutputOpen = NativeModelBodyOpen<'modelOutput'>;
+export type NativeModelOutputChunk = NativeModelBodyChunk<'modelOutput'>;
+export type NativeAttachmentOpen = {
+  kind: 'interactionAttachment.opened';
+  readId: string;
+  viewGeneration: number;
+  viewSelection: number;
+  identity: string;
+  reference: InteractionAttachment['reference'] & { hash: string };
+};
+export type NativeAttachmentChunk = {
+  kind: 'interactionAttachment.chunk';
+  readId: string;
+  offset: number;
+  nextOffset: number;
+  eof: boolean;
+  data: string;
+};
+export type NativeModelInputOpen = NativeModelBodyOpen<'modelInput'>;
+export type NativeModelInputChunk = NativeModelBodyChunk<'modelInput'>;
+export type NativeRequest =
+  | NativePromptReferencesRequest
+  | NativeDraftReferencesRequest
+  | NativeSearchRequest
+  | NativeOutputRequest
+  | NativeTraceRequest
+  | { method: 'trajectory.open'; generation: number; request: TrajectoryScope }
+  | {
+      method: 'trajectory.events';
+      generation: number;
+      request: TrajectoryReadRequest;
+    }
+  | {
+      method: 'trajectory.evidence.open';
+      generation: number;
+      request: TrajectoryEvidenceOpen;
+    }
+  | {
+      method: 'trajectory.evidence.read';
+      generation: number;
+      request: TrajectoryEvidenceReadRequest;
+    }
+  | {
+      method: 'trajectory.evidence.close';
+      generation: number;
+      request: TrajectoryEvidenceCloseRequest;
+    }
+  | { method: 'trajectory.cancel'; generation: number }
+  | {
+      method: 'session.markRead';
+      generation: number;
+      expectedStoreId: string;
+      sessionId: string;
+      runId: string;
+      status: 'completed' | 'failed' | 'cancelled' | 'interrupted';
+    }
+  | NativeInputQueueRequest
+  | NativeInputImageRequest
+  | NativeScheduledRequest
+  | NativeExtensionsRequest
+  | NativePlanProgressRequest
+  | NativeInteractionHistoryRequest
+  | NativeToolMessageRequest
+  | NativeWorkspaceChangeRequest
+  | NativeFileChangeRequest
+  | NativeBackgroundRequest
+  | NativeSkillsRequest
+  | NativeSkillEnablementRequest
+  | NativePluginRequest
+  | NativeSkillMarketplaceRequest
+  | NativeJobOutputRequest
+  | NativeUserMcpRequest
+  | NativeMcpRequest
+  | {
+      method: 'interactions.next';
+      generation: number;
+      viewGeneration: number;
+      afterId: string;
+    }
+  | { method: 'interactions.close'; generation: number; viewGeneration: number }
+  | { method: 'settings.general.shell.read'; generation: number }
+  | {
+      method: 'settings.general.shell.save';
+      generation: number;
+      preference: NativeShellPreference;
+    }
+  | { method: 'settings.models.read'; generation: number; scope: 'user'; afterCommandId?: string }
+  | { method: 'input.models.read' | 'conversation.models.read'; generation: number }
+  | { method: 'conversation.branch'; generation: number; workspaceId: string }
+  | {
+      method: 'conversation.send';
+      preparationRevision?: number;
+      attachmentRevision?: number;
+      attachmentSessionId?: string;
+      generation: number;
+      creation: NativeCreation['input'];
+      intent: StartCommandRequest;
+      /** Private preparation only; appended to intent.content when retaining the original draft. */
+      draftLineEndings?: string;
+      draftDocument?: {
+        content: string;
+        browserAnnotations?: readonly BrowserSavedAnnotation[];
+        annotationImageOffset?: number;
+      };
+      permissionMode?: 'accept_edits' | 'auto' | 'full';
+      imageIds?: readonly string[];
+      fileIds?: readonly string[];
+      targetBranch?: string;
+      worktree?: { branch?: string };
+    }
+  | { method: 'conversation.lookup'; generation: number; commandId: string }
+  | { method: 'conversation.cancel'; generation: number; commandId: string }
+  | { method: 'settings.providers.read'; generation: number }
+  | { method: 'settings.providers.close'; generation: number }
+  | {
+      method: 'settings.providers.remove.confirm';
+      generation: number;
+      observationId: number;
+      provider: NativeProvider;
+      connectionId: string;
+    }
+  | {
+      method: 'settings.providers.discover';
+      generation: number;
+      observationId: number;
+      readId: string;
+      operation: NativeProviderDiscoveryOperation;
+      secret?: string;
+    }
+  | { method: 'settings.providers.discover.cancel'; generation: number; readId: string }
+  | {
+      method: 'settings.providers.save';
+      generation: number;
+      observationId: number;
+      operation: NativeProviderOperation;
+      secret?: string;
+    }
+  | {
+      method: 'settings.providers.lookup';
+      generation: number;
+      commandId: string;
+    }
+  | { method: 'settings.models.close'; generation: number }
+  | {
+      method: 'settings.models.enabled';
+      generation: number;
+      observationId: number;
+      modelId: string;
+      enabled: boolean;
+    }
+  | {
+      method: 'settings.models.default';
+      generation: number;
+      observationId: number;
+      modelId: string;
+    }
+  | { method: 'settings.models.lookup'; generation: number; commandId: string }
+  | {
+      method: 'recovery.prepare';
+      generation: number;
+      kind: 'run' | 'report' | 'interrupt';
+      targetId?: string;
+      readId: string;
+    }
+  | {
+      method: 'recovery.submit';
+      generation: number;
+      observationId: number;
+      confirm: boolean;
+    }
+  | {
+      method: 'recovery.lookup';
+      generation: number;
+      commandId: string;
+      readId: string;
+    }
+  | { method: 'recovery.close'; generation: number; readId: string }
+  | {
+      method: 'fileRecovery.list';
+      generation: number;
+      readId: string;
+      afterKey?: string;
+    }
+  | {
+      method: 'fileRecovery.detail';
+      generation: number;
+      readId: string;
+      pointId: string;
+      inputRevision: number;
+    }
+  | {
+      method: 'fileRecovery.status';
+      generation: number;
+      readId: string;
+      pointId: string;
+      restoreId: string;
+    }
+  | {
+      method: 'fileRecovery.begin';
+      generation: number;
+      observationId: number;
+      scope: 'session' | 'code' | 'both';
+      title: string;
+      inputRevision: number;
+    }
+  | { method: 'fileRecovery.continue'; generation: number; intentId: string }
+  | {
+      method: 'fileRecovery.lookup';
+      generation: number;
+      intentId: string;
+      readId: string;
+    }
+  | { method: 'fileRecovery.listSaved'; generation: number }
+  | { method: 'fileRecovery.close'; generation: number; readId: string }
+  | { method: 'session.observe'; generation: number; sessionId: string }
+  | { method: 'session.directory.observe'; generation: number; sessionId: string }
+  | {
+      method: 'session.directory.submit';
+      generation: number;
+      observationId: number;
+      mutation: { kind: 'rename'; title: string } | { kind: 'delete' };
+    }
+  | {
+      method: 'session.fork' | 'session.rename';
+      generation: number;
+      observationId: number;
+      title: string;
+    }
+  | { method: 'session.delete'; generation: number; observationId: number }
+  | { method: 'lookupSessionMutation'; generation: number; commandId: string }
+  | {
+      method: 'context.read' | 'context.next';
+      generation: number;
+      sessionId: string;
+      readId: string;
+    }
+  | { method: 'context.close'; generation: number; readId: string }
+  | {
+      method: 'context.results.next';
+      generation: number;
+      observationId: number;
+    }
+  | {
+      method: 'context.rewind';
+      generation: number;
+      observationId: number;
+      boundary: SelectContextRequest['boundary'];
+    }
+  | {
+      method: 'context.include';
+      generation: number;
+      observationId: number;
+      executionId: string;
+      resultRevision: string;
+      scope: {
+        storeId: string;
+        sessionId: string;
+        contextSelectionId: string;
+        targetRunId?: string;
+      };
+    }
+  | { method: 'lookupContext'; generation: number; commandId: string }
+  | {
+      method: 'context.compress';
+      generation: number;
+      observationId: number;
+      focus?: string;
+    }
+  | {
+      method: 'context.resetCompression';
+      generation: number;
+      observationId: number;
+    }
+  | { method: 'lookupCompression'; generation: number; commandId: string }
+  | {
+      method: 'grants.read';
+      generation: number;
+      sessionId: string;
+      afterSeq?: string;
+      upperSeq?: string;
+      revision?: string;
+    }
+  | { method: 'grants.clear'; generation: number; observationId: number }
+  | { method: 'lookupGrant'; generation: number; commandId: string }
+  | {
+      method: 'modelInputs.list';
+      generation: number;
+      readId: string;
+      expectedStoreId: string;
+      sessionId: string;
+      afterSeq?: string;
+      upperSeq?: string;
+      limit?: number;
+    }
+  | { method: 'modelInputs.close'; generation: number; readId: string }
+  | {
+      method: 'modelInput.open';
+      generation: number;
+      readId: string;
+      expectedStoreId: string;
+      sessionId: string;
+      executionId: string;
+    }
+  | {
+      method: 'modelInput.read';
+      generation: number;
+      readId: string;
+      offset: number;
+      limit: number;
+    }
+  | { method: 'modelInput.close'; generation: number; readId: string }
+  | {
+      method: 'modelOutput.open';
+      generation: number;
+      readId: string;
+      expectedStoreId: string;
+      sessionId: string;
+      executionId: string;
+      messageId?: string;
+    }
+  | {
+      method: 'modelOutput.read';
+      generation: number;
+      readId: string;
+      offset: number;
+      limit: number;
+    }
+  | { method: 'modelOutput.close'; generation: number; readId: string }
+  | {
+      method: 'interactionAttachment.open';
+      generation: number;
+      readId: string;
+      key: string;
+    }
+  | {
+      method: 'interactionAttachment.read';
+      generation: number;
+      readId: string;
+      offset: number;
+      limit: number;
+    }
+  | {
+      method: 'interactionAttachment.close';
+      generation: number;
+      readId: string;
+    }
+  | { method: 'attach' }
+  | {
+      method: 'state' | 'directory' | 'detach' | 'workspace.pick';
+      generation: number;
+    }
+  | { method: 'workspace.remove'; generation: number; workspaceId: string }
+  | {
+      method: 'workspace.openFolder';
+      generation: number;
+      viewSelection: number;
+      executionRootRevision?: string;
+    }
+  | {
+      method: 'workspace.rename';
+      generation: number;
+      expectedStoreId: string;
+      workspaceId: string;
+      name: string;
+    }
+  | {
+      method: 'workspace.removal.lookup';
+      generation: number;
+      commandId: string;
+    }
+  | {
+      method: 'select';
+      generation: number;
+      sessionId: string;
+      activationId?: number;
+    }
+  | {
+      method: 'createSession';
+      generation: number;
+      workspaceId: string;
+      commandId: string;
+      sessionId: string;
+      title: string;
+      expectedStoreId: string;
+    }
+  | {
+      method: 'messages';
+      generation: number;
+      expectedStoreId?: string;
+      readId?: string;
+      sessionId: string;
+      afterSeq?: string;
+      upperSeq?: string;
+      limit?: number;
+      previews?: true;
+      /** First page may reconcile a cached reading against the newly admitted View. */
+      resume?: { afterCursor: string; upperCursor: string };
+      changes?: { afterCursor: string; upperCursor: string };
+    }
+  | { method: 'messages.close'; generation: number; readId: string }
+  | {
+      method: 'messages.text';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      messageId: string;
+      offset: string;
+    }
+  | {
+      method: 'execution.result';
+      generation: number;
+      viewSelection: number;
+      historyEpoch: number;
+      executionId: string;
+      resultRevision: string;
+    }
+  | {
+      method: 'submit';
+      attachmentRevision?: number;
+      officeDocument?: BrowserDraftDocument;
+      generation: number;
+      sessionId: string;
+      intent: InputRequest;
+      draft?: NativeCallerIntent['draft'];
+      imageIds?: readonly string[];
+      fileIds?: readonly string[];
+    }
+  | {
+      method: 'caller.prepare';
+      generation: number;
+      sessionId: string;
+      intent: CallerCommandRequest;
+      draft?: NativeCallerIntent['draft'];
+    }
+  | {
+      method: 'caller.submit' | 'caller.lookup' | 'caller.clear';
+      generation: number;
+      commandId: string;
+    }
+  | { method: 'caller.list'; generation: number }
+  | {
+      method: 'caller.body';
+      generation: number;
+      commandId: string;
+      readId: string;
+      offset: number;
+      limit: number;
+    }
+  | { method: 'caller.close'; generation: number; readId: string }
+  | {
+      method: 'lookupInput' | 'cancelInput' | 'lookupPermission' | 'lookupInteraction';
+      generation: number;
+      commandId: string;
+    }
+  | { method: 'draft.list'; generation: number; afterId?: string }
+  | { method: 'draft.original'; generation: number; draftId: string }
+  | { method: 'lookupCreation'; generation: number; commandId: string }
+  | { method: 'draft.read'; generation: number; sessionId: string; workspaceId?: string }
+  | {
+      method: 'draft.write';
+      workspaceId?: string;
+      outputFiles?: readonly OutputDraftFile[];
+      generation: number;
+      sessionId: string;
+      revision: number;
+      content: string;
+      browserAnnotations?: readonly BrowserSavedAnnotation[];
+      annotationImageOffset?: number;
+    }
+  | {
+      method: 'permission.mode';
+      generation: number;
+      observationId: number;
+      mode: 'accept_edits' | 'auto' | 'full';
+      makeDefault: boolean;
+    }
+  | {
+      method: 'permission.trust';
+      generation: number;
+      observationId: number;
+      trusted: boolean;
+    }
+  | { method: 'permission.refresh'; generation: number }
+  | {
+      method: 'interaction.answer';
+      generation: number;
+      interactionId: string;
+      revision: string;
+      answer: import('@kite-ai/client').AnswerInteractionRequest['answer'];
+    };
+export type NativeResult =
+  | NativePromptReferencesResult
+  | NativeDraftReferencesResult
+  | NativeSearchResult
+  | NativeOutputResult
+  | NativeTraceResult
+  | { kind: 'execution.result'; result: unknown }
+  | { kind: 'trajectory.snapshot'; trajectory: TrajectorySnapshot }
+  | { kind: 'trajectory.page'; trajectory: TrajectoryPage }
+  | {
+      kind: 'trajectory.evidence.opened';
+      trajectory: TrajectoryEvidenceDescriptor;
+    }
+  | { kind: 'trajectory.evidence.chunk'; trajectory: TrajectoryEvidenceChunk }
+  | NativeInputQueueResult
+  | NativeInputFileResult
+  | NativeScheduledResult
+  | NativeExtensionsResult
+  | NativePlanProgressResult
+  | NativeInteractionHistoryPage
+  | NativeToolMessagePage
+  | NativeToolRunPage
+  | NativeModelUsagePage
+  | NativeContextUsagePage
+  | NativeFileTargetPage
+  | NativeWorkspaceChangePage
+  | NativeWorkspaceChangeLineStats
+  | NativeWorkspaceChangeDetail
+  | NativeFileChangePage
+  | NativeFileChangeDetail
+  | NativeWorkspaceRemoval
+  | NativeBranchFacts
+  | NativeConversationResult
+  | { kind: 'workspace.picked'; workspaceId: string }
+  | NativeBackgroundResult
+  | NativeSkillsPage
+  | NativeSkillDocument
+  | NativeSkillMarketplaceResult
+  | NativePluginResult
+  | NativeJobOutputPage
+  | NativeUserMcpResult
+  | NativeMcpResult
+  | FileCheckpointPage
+  | FileCheckpointDetail
+  | FileCheckpointRecoveryBoundary
+  | FileRestoreStatus
+  | NativeFileRecoveryObservation
+  | FileRecoveryIntent
+  | FileRecoveryIntent[]
+  | NativeRecoveryFacts
+  | NativeRecoverySubmission
+  | NativeModelSettingsFacts
+  | NativeShellSettingsFacts
+  | NativeProviderSettingsFacts
+  | { kind: 'settings.providers.remove.confirmed' }
+  | NativeProviderDirectory
+  | NativeProviderSubmission
+  | NativeModelSettingsSubmission
+  | NativeSessionFacts
+  | { kind: 'session.directory.result'; submission: NativeSessionSubmission }
+  | NativeContextFacts
+  | NativeContextResultFacts
+  | NativeGrantFacts
+  | NativeState
+  | ModelInputPage
+  | NativeModelInputOpen
+  | NativeModelInputChunk
+  | NativeModelOutputOpen
+  | NativeModelOutputChunk
+  | NativeAttachmentOpen
+  | NativeAttachmentChunk
+  | NativeDirectory
+  | ({ kind: 'messages.text' } & import('@kite-ai/client').MessageTextChunk)
+  | {
+      messages: Message[];
+      nextAfterSeq: string | null;
+      highWaterSeq: string;
+      changes?: {
+        afterCursor: string;
+        upperCursor: string;
+        nextCursor: string;
+        removedIds: string[];
+      };
+    }
+  | NativeDraft
+  | NativeCreation
+  | { drafts: Omit<NativeDraft, 'content'>[]; nextId: string | null }
+  | InputMetadata
+  | NativeCallerMetadata
+  | { kind: 'caller.directory'; records: NativeCallerMetadata[] }
+  | NativeCallerBody
+  | PermissionMutation
+  | Command
+  | Session
+  | null;
+export type NativeReply = { ok: true; value: NativeResult } | { ok: false; code: string };
+export interface NativeBridge {
+  registerDraftFlush?(
+    listener: () => Promise<void>,
+    onStateChange?: (active: boolean) => void,
+  ): () => void;
+  presentPreviewLayout?(input: NativePreviewLayoutRequest): void;
+  presentPreviewLayoutAsync?(
+    input: NativePreviewLayoutRequest,
+  ): Promise<NativePreviewLayoutIdentity>;
+  subscribePreviewPresentation?(
+    listener: (interrupted?: NativePreviewLayoutIdentity) => void,
+  ): () => void;
+  subscribeOfficePreviewFrameClosed?(
+    listener: (event: import('./native-preview-layout-bridge').OfficePreviewFrameClosed) => void,
+  ): () => void;
+  readonly trajectoryFiles?: NativeTrajectoryFileBridge;
+  fileReferences?(files: readonly File[]): readonly { name: string; uri: string }[];
+  request(input: NativeRequest): Promise<NativeResult>;
+  watch(listener: (event: NativeEvent) => void): () => void;
+}
+/** The settings presentation does not need the full native application bridge. */
+export type NativeSettingsRequestPort = Pick<NativeBridge, 'request'> &
+  Partial<Pick<NativeBridge, 'watch'>>;
+export type NativeSettingsEditorControl = {
+  close: () => void;
+  hasUnsavedChanges?: () => boolean;
+  blocksNavigation?: () => boolean;
+};
+declare global {
+  interface Window {
+    readonly kiteNative?: Readonly<
+      NativeBridge &
+        Partial<
+          NativeThemeBridge &
+            NativeModelPreferenceBridge &
+            NativeWindowBridge &
+            NativeWindowMenuBridge &
+            NativeStartupBridge &
+            NativeBrowserBridge
+        >
+    >;
+  }
+}

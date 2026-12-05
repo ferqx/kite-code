@@ -1,62 +1,75 @@
 # MCP 凭据与 HTTP OAuth
 
 状态：active
-读取时机：修改 MCP auth schema、Credential Store、HTTP header 注入、OAuth provider/coordinator、loopback callback、browser opener、认证状态投影或独立认证提示时。
-验证：`bun test packages/builtin-runtime/test apps/kite-service/test/mcp.test.ts tests/integration/mcp-manager.test.ts tests/qualification/mcp-keyring-platform-smoke.test.ts`、`bun run typecheck`、`bun run check:core-boundary`。`.github/workflows/mcp-native-keyring-smoke.yml` 在 macOS、Windows、Ubuntu 三个平台运行同一原生 smoke；其 path filter 与执行命令必须共同指向 `tests/qualification/mcp-keyring-platform-smoke.test.ts`，backend、原生依赖或测试归属变化必须维持三个 job 通过。
-相关：ADR-0013、ADR-0018、[`mcp-control-plane.md`](mcp-control-plane.md)、[`mcp-config-management.md`](mcp-config-management.md)、`packages/builtin-runtime/src/mcp/credential-store.ts`、`packages/builtin-runtime/src/mcp/oauth-provider.ts`、`packages/builtin-runtime/src/mcp/auth-coordinator.ts`、`apps/kite-cli/src/tui/mcp/McpOverlay.tsx`。
+读取时机：修改 MCP auth schema、共享 CredentialVault、owned OAuth 身份、HTTP header 注入、OAuth Session、callback/browser、认证原结果或来源删除清理时。
+验证：`bun run test`、`bun run typecheck`、`bun run check:unified-agent-boundary`。协议、默认装配和取消由 [Session](../../apps/service/test/isolated/mcp-oauth-session.test.ts)、[Actions](../../apps/service/test/isolated/mcp-oauth-actions.test.ts)、[HTTP ownership](../../apps/service/test/isolated/mcp-http-oauth-ownership.test.ts) 和 [Source 集成](../../apps/service/test/isolated/mcp-source-oauth-integration.test.ts)负责；真实平台资格按[进度](../plans/unified-agent-refactor-v1-progress.md)核对。
+相关：[当前决定](../../.agents/notes/implemented/architecture/2026-10-05-owned-mcp-oauth-and-original-auth-actions.md)、[原生存储历史理由](../../.agents/notes/implemented/feature/2026-07-16-mcp-credential-store-and-oauth-session.md)、[控制面](mcp-control-plane.md)、[来源配置](mcp-config-management.md)、[Agent MCP](../../packages/agent/src/mcp/README.md)、[Service](../../apps/service/README.md)。
 
-## 凭据持久化
+## 一个 Vault 与准确 owned 域
 
-生产只在一个 `BuiltinCredentialBroker` composition 内构造 `NativeMcpCredentialStore`；Manager、AuthCoordinator 与 OAuth provider 都必须接收同一个 broker，不得各自创建 store。Native store 只调用 `@napi-rs/keyring` 原生 API，不执行 keychain CLI，不保存明文/加密 JSON fallback。backend 状态为 `available`、`locked` 或 `unavailable`；后两者必须 fail closed。测试与 CI 可显式注入 `MemoryMcpCredentialStore`，生产默认构造不得使用 fake。
+Native 全局设置是独立的用户请求路径：[user-mcp-management](../../apps/service/src/user-mcp-management.ts)以真实 Store／认证 subject／HostMutation 管理认证与设置连接，零 Session／Workspace。其[用户凭据域](../../apps/service/src/user-mcp-credentials.ts)从 Profile、Store、准确用户来源 identity／raw／transport／server／auth-profile 派生，不含当前 Workspace；后续真实任务只在匹配的 user source 下复用它。手工引用的用户批准有独立 closed kind 和 HostMutation proof；consumer 再核准确原操作与绑定摘要。旧 Workspace binding 和项目来源不能自动转成此全局域，用户设置 ready 也不能授予 Tool 权限。以下 Session Action 合同仍适用于实际 Run、TUI 和历史请求。
 
-Credential key 由 canonical workspace key、配置 source、Server 名称和 auth profile 组成，并经过 domain-separated SHA-256 后作为 OS vault account。跨 operation 只传 project/provider/profile/purpose/expiry/revocation 绑定的 opaque `CredentialHandle`；material 可包含静态 secret 或 OAuth tokens、dynamic client information、PKCE verifier、discovery state 与更新时间，但只在 broker-local header materialization 中短暂读取。Runtime control/TUI 只投影是否存在，不投影 material。原生读取返回的缓冲在解析后清零；普通配置、Runtime Event、session log 和诊断不得包含 material。
+Run 中的 Login 仍是同一个普通 Action：Agent 的 nested Action 端口在 Store 事务核父 Tool、Actor、root work 与活动 Run，并记录父取消边；Service 只装配 HTTP／OAuth port。保存准入不表示认证完成，冷记录缺原热 binding 时仅可观察，不能按当前默认配置重新派发。[真实 nested 验证](../../packages/agent/test/isolated/extensions/nested-actions.test.ts)与[原完整认证终端场景](../../tests/tui-system/scenarios/mcp-authentication.test.ts)覆盖该调用者路径。
 
-`disable`、source shadow、reconfigure 或直接 Repository mutation 不删除 credential。TUI Remove 通过 Supervisor 在删除配置后对仍注册的 OAuth target 执行本地 logout/clear；不默认 remote revoke。credential cleanup 失败时配置删除仍已生效，TUI 必须报告部分完成，不能宣称凭据也已清理。其他调用方仍需显式 logout/clear；remote revoke 只有在授权服务器提供 revocation endpoint 且调用方明确请求时执行。
+生产沿默认 Service 的同一个 [CredentialVault](../../packages/agent/src/config/credentials.ts) 与 [native backend](../../packages/agent/src/config/os-credentials.ts)，只用 `@napi-rs/keyring`，没有 CLI、明文文件或自建加密 fallback。backend 的 available、locked、unavailable 来自实际操作；不可用时 OAuth 依赖局部拒绝，不阻断无关普通任务和 SQL 历史读取。factory/import 不读取保险库。
 
-## 配置引用
+手工 secret 继续使用 `credential:<uuid>`。OAuth 使用同 Vault 的闭合 `mcp.oauth` owned scope，account 是 domain-separated SHA-256；普通 UUID 接口不能访问它。Service 从真实 Profile access key、原 Store、Workspace/physical identity、Source identity、Server、raw/transport digest 和 auth profile 导出 owned 身份。同 Workspace 后续 Session 可复用准确材料，Session/Execution/当前权限仍独立核验；新 Store、同路径换根或 Source 漂移不自动承接旧材料。
 
-普通 JSONC 的 `auth` 只适用于 HTTP transport。production 允许 `credential` 与 `oauth` profile reference：
+[OAuth provider](../../packages/agent/src/mcp/oauth-provider.ts) 只把 tokens、dynamic client information、discovery state、时间及 tokenRevision 写入 owned account。PKCE verifier 和随机 state 仅在当前 flow 内存中。完整材料最多 64KiB；保存与读取共同验证实际 HTTP 可消费的 Bearer token，沿已有 Broker 的 8000 字符上限。原生 put 已开始后的取消或错误保持 publication unknown，不能据取消推断零写入。
 
-```jsonc
-{
-  "type": "credential",
-  "header": "Authorization",
-  "credentialRef": "work-account",
-  "scheme": "Bearer"
-}
-```
+Windows owned 材料在同一 OS 后端内使用有界分段，解决单项 UTF-16 的2560字节限制；格式、固定槽清理与完整性核对归[配置 owner](../../packages/agent/src/config/README.md#同-vault-的-owned-oauth-材料)。中断／混合写入仍拒绝读取并保持原未知语义，不形成文件回退、第二套Vault或跨项原子性承诺。
 
-```jsonc
-{
-  "type": "oauth",
-  "credentialRef": "work-oauth",
-  "scopes": ["mcp:tools"],
-  "clientId": "optional-pre-registered-client",
-  "clientSecretRef": "optional-client-secret"
-}
-```
+同一个 [Broker](../../packages/agent/src/mcp/credentials.ts) 发放短期 opaque handle；header materialization 再读准确 scope 和原 tokenRevision。清理后重新登录得到新 revision，旧连接不能借用新 Token。删除失败会阻断本 Vault 当前 authority；其他 Vault 可能仍看到实际残留，不宣称跨进程删除成功。秘密不进 Command、Event、SSE、普通结果、JSONC 或 UI。
 
-当前 `auth` schema 只接受 `none`、`credential` 与 `oauth`；其他 spelling 在配置解析时直接无效，
-不存在旧 auth 名称的 codec、Manager 分支或 ambient `process.env` credential 路径。credential/client
-secret 配置只保存 profile reference；inline `clientSecret` 被 schema 拒绝。TUI 不收集或写入这些字段。
-未配置 `auth` 的 HTTP Server 可在真实 401 后走 OAuth discovery；显式 `oauth` metadata 只用于
-scope、client id 和 profile 覆盖。显式 `none` 或 `credential` 不会被认证恢复流程自动升级为 OAuth。
+## 配置与自动资格
 
-## OAuth 生命周期
+用户级自定义 MCP 可保存 `bearerTokenEnv` 和 `headersFromEnv` 的明确变量名；归一化后的私人 auth 为 `environment`，只表示外部变量引用，不查询 Vault、不报告已登录，也不取得 OAuth 自动资格。用户 Source 的原完整摘要／HostMutation 与连接准入通过后，私有 HTTP port 才逐请求读取这些名字并复核 freshness，协议保留头与重复头拒绝；实际值不进配置、SQL、journal、registry或普通结果。敏感 literal 键仍拒绝，缺失值局部失败且零对应 RPC，401不转为浏览器授权。普通来源批准不能授予项目条目读取宿主环境；项目中的这些字段明确拒绝，既有 owned OAuth 与手工 Bearer 绑定不变。STDIO 的显式变量传递与最小系统环境归[Service owner](../../apps/service/README.md#自定义-mcp-表单与启动配置)。
 
-Auth 与 connection health 分离：`not_required`、`login_required`、`authorizing`、`authenticated`、`refreshing`、`reauth_required`、`revoked`、`error` 不能代替 connecting/ready/degraded 等 health。
+受管 Marketplace Registry 支持固定 HTTPS 端点的 Bearer、受支持的 API Key 及有限的多标头凭据组。配对 Desktop 通过私有 Service 端口管理独立的 `mcp.registry` Vault 记录。多项凭据完整保存、轮换和清除，归属绑定完整标头集合及准确端点。授权连接在发送前复核来源、端点和材料版本。401 提示检查已保存凭据。具体范围、验证与平台限制见 [Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)。
 
-- 启动时有 token：Coordinator 在不启动 callback listener、不打开浏览器的前提下尝试恢复；成功后重新 discovery，失败进入 `reauth_required`。
-- 启动时无 token：Manager 正常连接；401 只产生 `login_required`。
-- 显式 Login：先确认 Store 可用，再绑定 `127.0.0.1` 随机端口；SDK discovery/registration 产生 authorization URL 后才调用 platform browser opener。
-- Callback：只接受当前 flow 的 `/oauth/callback`、非空 code 和 constant-time 匹配的 state；完成后调用 `finishAuth()` 并以当前 auth generation reconnect/discovery。
-- Cancel/timeout：关闭 listener，清除 verifier，不自动重试或打开浏览器。
-- Refresh/revoke：SDK 使用持久 token refresh；refresh 失败不能形成浏览器循环。revoke 请求把 token 放在 POST body，不进入 URL。
+受管插件以已核验的安装记录提供当前配置内的默认来源许可。明确的工作区拒绝及项目配置来源的批准仍按准确来源绑定。实际连接使用所属工作区的权限，并在解析凭据前核对当前安装、端点和配置。见[安装来源许可的取舍](../../.agents/notes/implemented/architecture/2026-12-03-installed-mcp-source-permission.md)。
 
-认证恢复只改变未来 capability snapshot。旧 binding 不更新，旧 Tool Call 不重放；Agent 只能在新 model turn 获得新 binding。
+本地 Registry 环境变量使用同一命名空间下按安装实例和准确版本内容隔离的凭据组。候选组写入独立槽并完整读回后，当前来源才切换材料版本。旧批准不能用于新的派发。应用环境在来源及连接获准后解析，依赖下载工具使用独立环境。设置读回名称和存在状态。已运行的第三方进程仍须沿所属连接的生命周期停止。[Service 负责文档](../../apps/service/README.md#agent-plugins-受管来源)
 
-## TUI 边界
+HTTP raw auth 接受 none、有限手工 Bearer credential 或 oauth。OAuth 只保存 profile label `credentialRef`、可选 scopes/clientId 和 opaque `clientSecretRef:credential:<uuid>`；拒绝 inline clientSecret。metadata 私人保留，不成为批准、Vault 或浏览器许可。stdio 不接受 auth。
 
-`/mcp` 的 Server Detail 在 login/reauth required 或 auth error 时提供“认证”。认证 route 默认选择“打开浏览器”；只有 Enter 确认后才调用 Login，`l` 等字符无业务含义。authorizing 时只提供“取消认证”，Esc 同样取消 callback 并返回 Detail；success/failure 原地刷新。页面不显示 token、authorization code、PKCE、scope、完整 authorization URL/query 或 credential material。
+显式 oauth 的 enabled/admitted Source 可经新的普通 Login Action 请求认证。省略 auth 的 HTTP 是 auto 候选，只有当前进程、同一 owned 域的实际 401 才允许 Login，并可使用响应中经校验的 resource metadata URL/scopes；资格不持久化。显式 none 或 manual credential 不升级。普通 401 只记录有限 login/reauth required，零 browser、callback、DCR 或原 RPC 重发。
 
-Phase 3 已完成：TUI PTY 的 Login、Cancel、opener failure 和输入恢复场景通过；macOS Keychain、Windows Credential Manager 与 Linux Secret Service 的原生 write/read/delete smoke 均通过。完成证据见 [`../space/execution/completed/2026-07-16-mcp-auth-phase3.md`](https://github.com/ferqx/kite-code/blob/8aa02d4ca07350f37d3805c17ac9f10bf828e6a9/docs/space/execution/completed/2026-07-16-mcp-auth-phase3.md)。
+用户设置的其他 HTTP 失败只发布有限错误类别供客户端解释原因，不携 SDK message、远端响应体或响应头；404、403、限流与服务端错误不取得 Login 资格，也不自动打开浏览器、重新认证或重发原 RPC。认证资格继续只取决于上述 policy 和实际401观察。
+
+## 普通认证 Action 与历史
+
+`builtin.mcp.sources` 注册 `mcp.auth.login/refresh/clear/revoke@1`，输入恰 `{serverId,expectedReadSet}`。每次核真实 Command、subject、Store、Session、原 runless Execution、完整 input digest、当前 Source 和 Workspace；普通执行许可与来源批准分别检查。四动作与后台恢复/刷新共享实际 Service 的 WorkspaceSerialLocks，lease 保持到原 owned 操作结算。
+
+- Login 先确认 Vault 可用，再在 127.0.0.1 随机端口创建 callback。低层 SDK discovery、可选 Login-only DCR 与 PKCE 后，才以固定 argv 调用系统 opener。callback 只接受精确 GET/host/path、两个唯一 code/state、当前 constant-time state 及仍有效 Source。成功只证明 tokens 已保存。
+- TLS保持原URL身份与证书验证；IP literal不发送IP-valued SNI，域名保原SNI。单张公开测试证书只在可信host显式loopback选项下接纳，不进入source配置/环境或系统证书库；该测试网络必须在制品构建前固定并计入摘要。
+- 连接凭据恢复只读取已有材料；临近过期才主动 refresh。无 callback、browser 或 DCR fallback，失效 refresh 返回有限 reauth required。显式 Refresh 不升级为 Login。
+- Clear 只删除准确本地 owned account。Revoke 仅在明确请求且 AS 有 revocation endpoint 时以 POST body 撤销，再本地清理；不支持时保留 tokens/client information 并报告 not supported。
+- timeout/cancel 清当前 verifier、listener、owned network sockets 和 opener helper，不重试。native put/remove、远端 revoke 请求已开始，或 helper/lock/network 清理未确认时保留原 outcome unknown；取消不能反推零效果。
+
+认证完成、连接 ready 和 Tool 权限分别证明。认证不自动 reconnect/discovery，不重放旧 Tool 或 Task；新连接由现有普通 connect/reconnect 入口独立申请。普通 connect 首次失败留下的隔离，仅在原 parent/Job 全身份、真实终态及同一 owned transport 已停止后允许新的普通申请；reconnect 的未知 stop/publication fence 不因此解除。失败建立的原结果保存当次冻结 configDigest，原 Query 仅由闭合父结果及准确新建 Job 的持久停止证明分类 failed，不借当前来源或 live 状态。owned 观察沿原 closed codec 核原 binding，失败 replacement 使用新摘要；观察不可用不代替实际停止。旧失败缺摘要、终态未提交或停止未知保持 unknown，查回不重放原连接或远端效果；实现与验收归 [MCP owner](../../packages/agent/src/mcp/README.md#原连接申请的有限事实)。
+
+`mcp.auth.status@1` 读当前安全 policy、backend status 和 presence，零 OAuth network/browser。`mcp.auth.result@1 {commandId}` 只读原 SQL Command/Execution/Session 与完整最终回执，保原 binding、authStatus、effectAttempted 和有限 reason；零当前 Source、physical Workspace、Vault、transport、Model 或补写。Command applied 单独不足以证明认证成功。原 Login 可在这份原最终结果中携 `ownedLauncher`：closed v1 固定完整 Auth binding、实际 owner／launcher PPID／Darwin birth，以及原 Bun `exited`／signal／reap 和 kernel 状态；覆盖 `oauth-launcher-only`，浏览器本体是 external。只有真实所属 child 的 exit 生成 reap，不把 null／error／listener close 当作退出。无 launcher 的原结果保持旧六字段，严格新字段继续进入完整 finalization digest；公开 Auth Query 九字段 payload 保持，完整 proof 沿原 Execution GET 读取；查询只读历史、不重新观察内核、不执行登录或恢复。URL／state／code／PKCE／token／argv／env 不进入这份有限事实，观察不可用不改变已发生认证效果。实际实现归[Service owner](../../apps/service/README.md)。
+
+## 来源删除与客户端
+
+Remove 对准确 owned 域先检查后端可用性，声明发布后才本地清理。文件发布与删除凭据不是事务：`mcp.source.mutation.result` 的 saved 只证明声明发布，独立 credentialCleanup 区分未尝试、无需清理、completed、failed 和 outcome unknown。清理失败保留已删声明与原证明，不回滚文件、不默认 remote revoke。manual shared Bearer 保留；disable、shadow、手工改配置不删除凭据，已有请求和已解析 header 无法撤回。
+
+全局用户 Remove 沿同一原则清理准确 user owned 域，与真实 Run 共用认证串行锁；原 HostMutation 的 `configuration:published` 与操作 `outcome_unknown` 分别保留文件成功和凭据清理未确认事实。旧 ID 只查询原结果，不重做清理；具体用户选择与合成回归归 [Service owner](../../apps/service/README.md#http-oauth-与原认证结果)。
+
+共享 TUI 的 HTTP Source 详情提供 Authentication；四动作先 Review，再独立 Enter Confirm。只显示安全状态和原 IDs，成功提示另行申请重连。原申请复用 `ui/caller-intents.json`，冷列表和选择零 GET，明确 Check 才查原 Caller 与有限结果；未知先核原申请，不重 POST。关闭、Esc、Ctrl+C 和切 Session 仅结束 Reader，取消业务需准确原 execution.cancel 独立申请。
+
+Native MCP 设置通过有限 Main manager封存完整非秘密原申请；四Auth先Review/Confirm再走独立普通Job Ask，原结果沿正式Query核C/E/binding，连接另行申请。冷列表零GET/POST、明确Check只查原ID；未知在当前Store阻止另一次写入。Native来源发表已确认但cleanup失败/未知时保原声明证据和总体unknown。[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)负责实际窗口资格，DB7/manifest15原字节备份恢复由独立maintenance codec验证。
+
+现有 Caller 资产实际含 Auth 请求时选择 closed backup v13，没有新增认证 journal。旧 v2–v12 请求语法和物理白名单保持；恢复保原字节、Store/subject/Session/phase，不能授予新 POST、审批或 Vault 权限。[维护 owner](../../packages/agent/src/maintenance/README.md)负责准确格式。
+
+## 资格范围
+
+本机[源码外 Auth PTY](../../apps/cli/test/isolated/tui-mcp-auth-pty.test.ts)已核真实键盘五次 Review/Confirm、受控 AS 的实际 OAuth wire，以及移除 Source/physical Workspace 后的冷原结果读取；普通 Ask 由 observer SDK 回答。完整范围归[CLI owner](../../apps/cli/README.md#tui-mcp-http-认证与原申请)。受控 AS、fetch callback opener、临时 Vault 与 Ink/Host 不建立真实外部 AS、系统浏览器、原生 OAuth Vault 组合、异常 PTY 清理或三平台资格。实际 macOS synthetic native owned CRUD 与 fresh-Vault 删除确认有独立进度证据；Windows/Linux owned 路径仍需实际验证。
+
+现行 [workflow](../../.github/workflows/mcp-native-keyring-smoke.yml)以 CI-only [native credential test](../../tests/isolated/unified-agent/native-credential-platform.test.ts)检查新正式候选的普通凭据，不能从其存在推导本轮 OAuth 资格。旧 Phase 3 的[历史证据](https://github.com/ferqx/kite-code/blob/8aa02d4ca07350f37d3805c17ac9f10bf828e6a9/docs/space/execution/completed/2026-07-16-mcp-auth-phase3.md)只属旧 Manager/Store/TUI，不承接为当前实现证明。
+
+
+[Native人工系统浏览器入口](../../apps/desktop/scripts/qualify-native-mcp-browser.ts)已取得本机macOS默认Chrome与默认OS vault组合资格：四项Auth、准确原Login取消、真实document导航/PKCE、fresh Service复用、冷原GET零POST和清理后fresh absence全部通过最终passed及原wire/report。自有HTTPS准备页到达后才启动原Login的默认opener与120秒callback；若出现浏览器证书提示仍由用户处理，没有fetch callback替代或系统信任修改。本机固定loopback/测试证书不代表生产默认网络、外部AS/账号或其他平台；完整边界归[Desktop owner](../../apps/desktop/README.md#native-mcp-完整设置)，准确运行证据归[进度](../plans/unified-agent-refactor-v1-progress.md#2026-10-07native-mcp-chrome-与默认-vault-验收)。
+
+目录自动观察通过严格可选 onlyLoginEligible=true 消费既有目标登录资格；不具资格的未 challenge auto HTTP 返回有限 eligible:false，而不是凭据缺失或失败结论，保持零 Vault 读取。显式安全状态、Remove 清理和原 ID 结果查询保原输入及行为。CLI 完整 envelope 与 Source／目标 Scope 校验继续有效；过滤只归 Service 接口装配，不产生 Agent 权限策略。

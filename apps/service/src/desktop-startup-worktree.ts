@@ -1,0 +1,76 @@
+import { z } from 'zod';
+import { schemas } from './http/schema';
+
+export const desktopStartupWorktreePath = '/internal/desktop/startup-worktree';
+const id = schemas.CreateSessionRequest.shape.expectedStoreId;
+const scope = { expectedStoreId: id };
+const command = { commandId: id };
+const failureCode = z.string().regex(/^[a-z][a-z0-9_]{1,80}$/);
+export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
+  z.strictObject({
+    operation: z.literal('reserve'),
+    ...scope,
+    ...command,
+    workspaceId: id,
+    sessionId: id,
+    creationCommandId: id,
+    title: schemas.CreateSessionRequest.shape.title.optional(),
+    content: schemas.StartCommandRequest.shape.content.optional(),
+    startBranch: z.string().min(1).max(1024).optional(),
+  }),
+  z.strictObject({
+    operation: z.literal('submit'),
+    ...scope,
+    ...command,
+    request: schemas.StartCommandRequest.omit({ expectedStoreId: true, commandId: true }),
+  }),
+  z.strictObject({
+    operation: z.literal('lookup'),
+    ...scope,
+    commandId: id.optional(),
+    sessionId: id.optional(),
+  }),
+  z.strictObject({ operation: z.literal('cancel'), ...scope, ...command }),
+  z.strictObject({
+    operation: z.literal('failPreparation'),
+    ...scope,
+    ...command,
+    reason: failureCode,
+  }),
+]);
+export const startupWorktreeReceiptSchema = z.strictObject({
+  attempts: z
+    .array(
+      z.strictObject({
+        storeId: id,
+        workspaceId: id,
+        sessionId: id,
+        creationCommandId: id,
+        commandId: id,
+        startBranch: z.string().min(1).max(1024).optional(),
+        branch: z.string().min(1).max(1024).optional(),
+        phase: z.enum([
+          'reserved',
+          'creating',
+          'cancelling',
+          'cleaning',
+          'accepted',
+          'failed',
+          'cancelled',
+        ]),
+        revision: z
+          .string()
+          .regex(/^(0|[1-9][0-9]*)$/)
+          .max(19),
+        code: failureCode.optional(),
+      }),
+    )
+    .max(512),
+});
+
+export type StartupWorktreeRequest = z.infer<typeof startupWorktreeRequestSchema>;
+export type StartupWorktreeReceipt = z.infer<typeof startupWorktreeReceiptSchema>;
+export type StartupWorktreeAttemptView = StartupWorktreeReceipt['attempts'][number];
+export type StartupWorktreePort = (
+  input: StartupWorktreeRequest,
+) => Promise<StartupWorktreeReceipt>;

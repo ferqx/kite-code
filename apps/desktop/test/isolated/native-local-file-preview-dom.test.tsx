@@ -1,0 +1,327 @@
+import { expect, test } from 'bun:test';
+import { JSDOM } from 'jsdom';
+import { act } from 'react';
+import type { NativeBridge, NativeRequest, NativeResult } from '../../src/native-bridge';
+
+test('local preview keeps the Open menu on unsupported files; hide retires the view', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const keys = [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'HTMLFormElement',
+    'DocumentFragment',
+    'NodeFilter',
+    'HTMLInputElement',
+    'getComputedStyle',
+    'DOMRect',
+    'MutationObserver',
+    'ResizeObserver',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const;
+  const old = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const key of keys)
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      value:
+        key === 'IS_REACT_ACT_ENVIRONMENT'
+          ? true
+          : key === 'ResizeObserver'
+            ? class {
+                observe() {}
+                disconnect() {}
+              }
+            : Reflect.get(dom.window, key),
+    });
+  const { createRoot } = await import('react-dom/client');
+  const { NativeLocalFilePreview } = await import('../../src/native-local-file-preview');
+  const root = createRoot(document.getElementById('root')!);
+  const requests: NativeRequest[] = [];
+  let failure: string | undefined;
+  let hold = false;
+  let checkFailed = false;
+  let resolve: ((value: NativeResult) => void) | undefined;
+  const bridge = {
+    request: async (request: NativeRequest): Promise<NativeResult> => {
+      requests.push(request);
+      if (request.method === 'localPreview.check' && checkFailed)
+        throw Error('local_preview_changed');
+      if (request.method === 'localPreview.open') {
+        if (hold)
+          return new Promise((done) => {
+            resolve = done;
+          });
+        if (failure) throw Object.assign(Error(failure), { code: failure });
+        return { kind: 'outputs.preview', status: 'ready' };
+      }
+      if (request.method === 'localPreview.interaction')
+        return {
+          kind: 'localPreview.interaction',
+          interaction: {
+            previewId: request.previewId,
+            generation: request.generation,
+            handleId: request.handleId,
+            sourceHash: 'source',
+            selection: null,
+            zoom: 1.12,
+          },
+        };
+      return null;
+    },
+  } as NativeBridge;
+  const target = {
+    kind: 'local-preview' as const,
+    storeId: 'store',
+    sessionId: 'session',
+    handleId: 'handle',
+    name: 'document.pdf',
+    mediaType: 'application/pdf',
+  };
+  const show = async (withPdfEdit = false) =>
+    act(async () =>
+      root.render(
+        <NativeLocalFilePreview
+          bridge={bridge}
+          generation={1}
+          target={target}
+          onRequestEdit={withPdfEdit ? async () => ({ status: 'accepted' }) : undefined}
+        />,
+      ),
+    );
+  try {
+    await show();
+    const toolbar = () => document.querySelector('.native-preview-toolbar');
+    expect(toolbar()?.getAttribute('title')).toBe('本地文件，原路径引用。PDF 只读预览。');
+    expect(toolbar()?.getAttribute('aria-description')).toBe('PDF 只读预览。');
+    expect(document.querySelector('[aria-label="预览缩放"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="请求修改"]')).toBeNull();
+    expect(document.querySelector('[aria-label="修改 Skill"]')).toBeNull();
+    expect(document.querySelector('[aria-label="另存为"]')).toBeNull();
+    expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
+    expect(requests.filter((r) => r.method === 'localPreview.open')).toHaveLength(1);
+    await act(async () => root.render(null));
+    expect(requests.filter((r) => r.method === 'outputs.preview.close')).toHaveLength(1);
+    expect(requests.some((r) => r.method === 'localPreview.release')).toBe(false);
+    await act(async () =>
+      root.render(
+        <NativeLocalFilePreview
+          bridge={bridge}
+          generation={1}
+          target={{ ...target, handleId: 'uploaded', uploaded: true }}
+        />,
+      ),
+    );
+    expect(toolbar()?.getAttribute('title')).toBe('上传文件。PDF 只读预览。');
+    expect(toolbar()?.getAttribute('aria-description')).toBe('PDF 只读预览。');
+    await act(async () => root.render(null));
+    checkFailed = true;
+    await show();
+    const opens = requests.filter((r) => r.method === 'localPreview.open').length;
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 1100));
+    });
+    expect(document.body.textContent).toContain('请关闭后重新打开');
+    expect(requests.filter((r) => r.method === 'localPreview.open')).toHaveLength(opens);
+    await act(async () => root.render(null));
+    checkFailed = false;
+    failure = 'preview_format_unavailable';
+    await show();
+    expect(document.body.textContent).toContain('暂不支持预览二进制文件');
+    expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
+    await act(async () => root.render(null));
+    failure = 'preview_text_encoding_unavailable';
+    await show();
+    expect(document.body.textContent).toContain('暂不支持此文本编码');
+    expect(document.body.textContent).not.toContain('二进制');
+    expect(document.querySelector('.native-file-preview-error button')).toBeNull();
+    await act(async () => root.render(null));
+    failure = 'preview_office_source_budget';
+    await show();
+    expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe(
+      '文件超出预览大小限制',
+    );
+    expect(document.querySelector('.native-file-preview-error button')).toBeNull();
+    await act(async () => root.render(null));
+    failure = 'pdf_font_invalid';
+    await show();
+    expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe(
+      'PDF 字体无法读取，请使用嵌入可用字体的版本',
+    );
+    expect(document.querySelector('.native-file-preview-error button')).toBeNull();
+    await act(async () => root.render(null));
+    failure = 'file_read_failed';
+    await show(true);
+    expect(document.querySelector('[aria-label="请求修改"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('继续修改整个文件');
+    expect(document.querySelector('.native-file-preview-error p')?.textContent).toBe('预览失败');
+    expect(document.querySelector('.native-file-preview-error button')?.textContent).toBe('重试');
+    await act(async () => root.render(null));
+    failure = undefined;
+    hold = true;
+    await show(true);
+    expect(document.querySelector('[aria-label="请求修改"]')).toBeNull();
+    expect(
+      document.querySelectorAll(
+        '[data-slot="spinner"][role="status"][aria-label="文件预览加载中"]',
+      ),
+    ).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('正在读取文件');
+    await act(async () => root.render(null));
+    await act(async () => resolve?.({ kind: 'outputs.preview', status: 'ready' }));
+    expect(document.body.textContent).toBe('');
+    hold = false;
+    await act(async () =>
+      root.render(
+        <NativeLocalFilePreview
+          bridge={bridge}
+          generation={1}
+          target={{
+            ...target,
+            handleId: 'local-xlsx',
+            name: 'budget.xlsx',
+            mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          }}
+        />,
+      ),
+    );
+    expect(document.querySelector('[aria-label="预览缩放"]')).not.toBeNull();
+    expect(document.querySelector('.native-excel-readonly,textarea')).toBeNull();
+    expect(document.querySelector('[aria-label="打开文件"]')).not.toBeNull();
+    await act(async () => new Promise((done) => setTimeout(done, 300)));
+    expect(document.querySelector('[aria-label="预览缩放"]')?.textContent).toBe('112%');
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        method: 'localPreview.interaction',
+        handleId: 'local-xlsx',
+        consumeRequest: false,
+      }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of old)
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+  }
+});
+
+test('local PDF Enter dispatches each frozen request once while only receipts retry', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const keys = [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'HTMLFormElement',
+    'DocumentFragment',
+    'NodeFilter',
+    'HTMLInputElement',
+    'getComputedStyle',
+    'DOMRect',
+    'MutationObserver',
+    'ResizeObserver',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const;
+  const old = keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const key of keys)
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      value:
+        key === 'IS_REACT_ACT_ENVIRONMENT'
+          ? true
+          : key === 'ResizeObserver'
+            ? class {
+                observe() {}
+                disconnect() {}
+              }
+            : Reflect.get(dom.window, key),
+    });
+  const { createRoot } = await import('react-dom/client');
+  const { NativeLocalFilePreview } = await import('../../src/native-local-file-preview');
+  const root = createRoot(document.getElementById('root')!);
+  let edits = 0;
+  let receipts = 0;
+  const bridge = {
+    request: async (request: NativeRequest): Promise<NativeResult> => {
+      if (request.method === 'localPreview.open')
+        return { kind: 'outputs.preview', status: 'ready' };
+      if (request.method === 'localPreview.interaction')
+        return {
+          kind: 'localPreview.interaction',
+          interaction: {
+            generation: 1,
+            previewId: request.previewId,
+            handleId: 'handle',
+            selection: null,
+            requestOpen: true,
+            sourceHash: 'a'.repeat(64),
+            inlineRequest: {
+              requestId: 'request',
+              prompt: '解释这段',
+              context: {
+                sourceHash: 'a'.repeat(64),
+                selection: {
+                  kind: 'pdf',
+                  page: 1,
+                  pageBasis: 'pdf-rendered',
+                  scope: 'page',
+                  rects: [],
+                },
+              },
+            },
+          },
+        };
+      if (request.method === 'localPreview.request.result') {
+        receipts++;
+        throw Error('receipt_lost');
+      }
+      return null;
+    },
+  } as NativeBridge;
+  const target = {
+    kind: 'local-preview' as const,
+    storeId: 'store',
+    sessionId: 'session',
+    handleId: 'handle',
+    name: 'document.pdf',
+    mediaType: 'application/pdf',
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <NativeLocalFilePreview
+          bridge={bridge}
+          generation={1}
+          target={target}
+          onRequestEdit={async () => {
+            edits++;
+            return { status: 'unknown' };
+          }}
+        />,
+      ),
+    );
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 1150));
+    });
+    expect(edits).toBe(1);
+    expect(receipts).toBe(3);
+    expect(document.querySelector('[aria-label="请求修改"]')).toBeNull();
+    expect(document.querySelector<HTMLButtonElement>('[aria-label="预览缩放"]')!.disabled).toBe(
+      true,
+    );
+    expect(document.body.textContent).toContain('不会重复发送');
+    await act(async () => root.render(null));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 300));
+    });
+    expect(edits).toBe(1);
+    expect(receipts).toBe(3);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, descriptor] of old)
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+  }
+});

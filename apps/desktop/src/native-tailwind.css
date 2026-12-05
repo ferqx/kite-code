@@ -1,0 +1,1570 @@
+/* Base form defaults must stay below utility typography. */
+@layer theme, base;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "shadcn/tailwind.css";
+@import "./native-typeset.css";
+@import "./native-content-theme.css";
+@import "./native-navigation-material.css";
+@import "./native-provider-settings.css";
+@source "../../../packages/ui/src";
+
+@custom-variant focus-visible (&:focus-visible:where(:root:not([data-input-modality="pointer"]) *));
+
+/* Covers native controls and portalled content without dropping their actual focus. */
+html[data-input-modality="pointer"] :focus {
+  /* biome-ignore lint/complexity/noImportantStyles: Pointer input suppresses outlines from every native and portalled component. */
+  outline: none !important;
+}
+
+:where(html:not([data-input-modality="pointer"])) [data-slot="button"]:focus-visible {
+  outline: 2px solid var(--foreground, CanvasText);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+:where(html:not([data-input-modality="pointer"]))
+  [data-slot="button"]:focus-visible:where([data-variant="destructive"]) {
+  outline-color: var(--error-foreground, CanvasText);
+}
+
+@media (forced-colors: active) {
+  :where(html:not([data-input-modality="pointer"])) [data-slot="button"]:focus-visible {
+    outline-color: CanvasText;
+  }
+}
+
+.kite-client details > summary.plugin-disclosure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-block-size: 32px;
+  list-style: none;
+  font: inherit;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.kite-client .plugin-disclosure-row:hover,
+.kite-client details[open] > .plugin-disclosure-row {
+  color: var(--foreground);
+}
+
+.kite-client .plugin-disclosure-row::-webkit-details-marker {
+  display: none;
+}
+
+.kite-client .plugin-disclosure-row > svg {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+  rotate: -90deg;
+}
+
+.kite-client details[open] > .plugin-disclosure-row > svg {
+  rotate: 0deg;
+}
+
+html,
+body,
+#root {
+  background: var(--background, #fafafa);
+}
+
+.typeset-chat {
+  --typeset-font-body: var(--font-ui);
+  --typeset-font-heading: var(--font-ui);
+  --typeset-font-mono: var(--font-mono);
+  --typeset-size: var(--ui-text-size);
+  --typeset-leading: 1.6;
+  --typeset-flow: 1em;
+}
+
+html[data-platform="macos"] .kite-client.shell {
+  --app-header-height: 48px;
+  --sidebar: #f5f5f5;
+}
+
+html[data-platform="macos"][data-theme="dark"] .kite-client.shell {
+  --sidebar: #242424;
+}
+
+@theme inline {
+  --font-sans: var(--font-ui);
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-muted: var(--accent);
+  --color-foreground: var(--foreground);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  /* Menu focus and open states share the same surface-aware neutral layer. */
+  --color-accent: var(--control-hover);
+  --color-accent-foreground: var(--foreground);
+  --color-ring: var(--ring, var(--input));
+  --color-destructive: var(--destructive);
+  --color-secondary: var(--accent);
+  --color-secondary-foreground: var(--foreground);
+}
+
+.native-window-menu-button {
+  display: grid;
+  place-items: center;
+  width: var(--native-navigation-button-width);
+  height: var(--icon-button-size-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--button-radius, 8px);
+  background: transparent;
+  color: var(--muted-foreground);
+  -webkit-app-region: no-drag;
+}
+
+.native-window-menu-button svg {
+  width: var(--native-navigation-icon-size);
+  height: var(--native-navigation-icon-size);
+}
+
+.native-window-menu-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+  color: var(--foreground);
+}
+.native-window-menu-button[aria-expanded="true"],
+.native-window-menu-button[aria-expanded="true"]:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.native-window-menu-button:active:not(:disabled),
+.native-window-menu-button[aria-expanded="true"]:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--foreground));
+}
+
+.native-window-menu-button:focus-visible {
+  background: var(--accent);
+  outline: 1px solid var(--foreground);
+  outline-offset: -2px;
+}
+
+.native-window-menu-error {
+  color: var(--foreground);
+  font-size: 12px;
+  -webkit-app-region: no-drag;
+}
+
+.kite-client .desktop-settings .settings-editor-panel:empty {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, var(--sidebar-motion-duration);
+}
+.kite-client .desktop-settings .settings-editor-panel {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--page-background);
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--sidebar-motion-duration) var(--sidebar-motion-easing),
+    visibility 0s;
+}
+.kite-client .desktop-settings .settings-editor-panel > :where(.right-sidebar) {
+  min-width: min(var(--right-sidebar-form-width), 100cqi);
+}
+.kite-client .desktop-settings .settings-editor-panel .right-sidebar-heading {
+  min-height: var(--app-header-height, 48px);
+  padding-top: 6px;
+  -webkit-app-region: no-drag;
+}
+.kite-client .desktop-settings .settings-editor-panel .right-sidebar-close {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.kite-client .desktop-settings .settings-content {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  container: settings-content / inline-size;
+  padding: 48px 32px;
+  scrollbar-gutter: stable;
+  overflow: auto;
+}
+.kite-client .desktop-settings .settings-content > section {
+  max-width: 880px;
+  min-width: 0;
+  margin: 0 auto;
+}
+.kite-client .desktop-settings .settings-page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-bottom: 28px;
+}
+.kite-client .desktop-settings .settings-page-heading h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
+}
+.kite-client .desktop-settings .settings-page-heading h2:not(:last-child) {
+  margin-block-end: 8px;
+}
+.kite-client .desktop-settings .settings-page-heading p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .settings-page-heading > div {
+  min-width: 0;
+}
+.kite-client .desktop-settings .settings-content p {
+  font-size: var(--ui-text-size);
+  line-height: 1.5;
+}
+.kite-client .desktop-settings .settings-content form label {
+  font-size: 14px;
+}
+.kite-client .desktop-settings .settings-content > section > h2,
+.kite-client .desktop-settings .extension-settings .settings-section-heading h2 {
+  margin: 0 0 44px;
+  font-size: 24px;
+  font-weight: 500;
+}
+.kite-client .desktop-settings .extension-settings .settings-section-heading {
+  align-items: flex-start;
+}
+.kite-client .desktop-settings .settings-content h3 {
+  margin: 0 0 18px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.kite-client .desktop-settings .right-sidebar-heading h2 {
+  font-weight: 500;
+}
+@container settings-content (max-width: 540px) {
+  .kite-client .desktop-settings .settings-page-heading {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.kite-client .settings-card {
+  padding: 0 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.kite-client .desktop-settings .settings-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 72px;
+  gap: 20px;
+  border-bottom: 1px solid var(--border);
+  margin: 0;
+}
+.kite-client .desktop-settings .settings-row:last-child {
+  border-bottom: 0;
+}
+.kite-client .settings-row > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.kite-client .settings-row > span:first-child > label {
+  margin: 0;
+}
+.kite-client .settings-row strong {
+  font-size: 14px;
+  font-weight: 400;
+}
+.kite-client .settings-row small,
+.kite-client .settings-hint {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .settings-row [data-slot="select-trigger"] {
+  min-width: 130px;
+}
+.kite-client .settings-hint {
+  margin-top: 18px;
+}
+.kite-client .desktop-settings .settings-content fieldset,
+.kite-client .desktop-settings .extension-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: 18px 20px;
+  margin: 16px 0;
+}
+.kite-client .desktop-settings .settings-content legend {
+  padding: 0 6px;
+  font-weight: 400;
+}
+/* Model configuration uses compact horizontal rows, independent of form labels. */
+.kite-client .desktop-settings .settings-models > h2 {
+  margin-bottom: 8px;
+}
+.kite-client .desktop-settings .settings-models-description {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .settings-provider-list {
+  margin-top: 28px;
+}
+.kite-client .desktop-settings .settings-models-title,
+.kite-client .desktop-settings .settings-model-provider-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.kite-client .desktop-settings .settings-provider-list .settings-row {
+  min-height: 88px;
+}
+.kite-client .desktop-settings .settings-provider-action {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+.kite-client .desktop-settings .settings-provider-action small {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .desktop-settings .settings-provider-action button,
+.kite-client .desktop-settings .settings-models-title > button {
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--button-radius);
+  font-size: var(--ui-text-size);
+  font-weight: 400;
+  flex-shrink: 0;
+}
+.kite-client .desktop-settings .settings-models-title {
+  margin-bottom: 28px;
+}
+.kite-client .desktop-settings .settings-models-title h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
+}
+.kite-client .desktop-settings .settings-model-current {
+  padding: 20px 24px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--card));
+}
+.kite-client .desktop-settings .settings-model-current .settings-row {
+  min-height: 48px;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+}
+.kite-client .desktop-settings .settings-model-current :where(.settings-row) > span {
+  flex: 1 1 240px;
+  gap: 6px;
+}
+.kite-client .desktop-settings .settings-model-current .settings-model-trigger {
+  flex: 1 1 220px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+  font-size: var(--ui-text-size);
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: var(--button-radius);
+}
+.kite-client .desktop-settings .settings-model-trigger > span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .desktop-settings .settings-model-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.kite-client .desktop-settings .settings-model-menu {
+  --selection-menu-min-width: 0px;
+  width: var(--radix-dropdown-menu-trigger-width);
+}
+.kite-client .desktop-settings .settings-model-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  margin: 32px 0 14px;
+}
+.kite-client .desktop-settings .settings-model-section-heading h3 {
+  margin: 0;
+}
+.kite-client .desktop-settings .settings-model-section-heading > span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-client .desktop-settings .settings-model-provider {
+  overflow: hidden;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.kite-client .desktop-settings .settings-model-provider-heading {
+  min-height: 70px;
+  padding: 14px 20px;
+  background: color-mix(in srgb, var(--background) 65%, var(--card));
+}
+.kite-client .desktop-settings .settings-model-provider-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .settings-model-provider-heading strong {
+  font-size: 14px;
+  font-weight: 400;
+}
+.kite-client .desktop-settings .settings-model-provider-identity > span {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .desktop-settings .settings-model-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.kite-client .desktop-settings .settings-model-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.kite-client .desktop-settings .settings-model-status[data-readiness="ready"] {
+  color: var(--success-foreground, var(--foreground));
+}
+.kite-client .desktop-settings .settings-model-options {
+  border-top: 1px solid var(--border);
+  padding: 0 20px;
+}
+.kite-client .desktop-settings .settings-model-option {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 58px;
+  margin: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--ui-text-size);
+  cursor: pointer;
+}
+.kite-client .desktop-settings .settings-model-option:last-child {
+  border-bottom: 0;
+}
+.kite-client .desktop-settings .settings-model-option > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kite-client .desktop-settings .settings-model-option strong {
+  font-weight: 400;
+}
+.kite-client .desktop-settings .settings-model-option[data-enabled="false"] strong {
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .settings-model-empty,
+.kite-client .desktop-settings .settings-model-diagnostic {
+  margin: 0;
+  padding: 20px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .settings-model-diagnostic {
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 760px) {
+  .kite-client .desktop-settings .settings-models-title {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .kite-client .desktop-settings .settings-model-current {
+    padding: 18px;
+  }
+  .kite-client .desktop-settings .settings-model-provider-heading {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+.kite-client .desktop-settings .settings-provider-intro {
+  margin: 0 0 14px;
+  color: var(--muted-foreground);
+}
+.kite-client .desktop-settings .settings-editor-panel .settings-provider-form {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.kite-client .desktop-settings .settings-editor-panel .settings-provider-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 18px 0;
+  font-size: var(--ui-text-size);
+}
+.kite-client .desktop-settings .settings-editor-panel .settings-provider-form input {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--input-radius);
+  background: var(--card);
+  color: var(--foreground);
+}
+.kite-client
+  .desktop-settings
+  .settings-editor-panel
+  .settings-provider-form
+  input[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.kite-client
+  .desktop-settings
+  .settings-editor-panel
+  .settings-provider-form
+  label
+  small[role="alert"] {
+  color: var(--destructive);
+  font-size: 12px;
+}
+.kite-client .desktop-settings .settings-editor-panel .settings-provider-form > p {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.kite-client
+  .desktop-settings
+  .settings-editor-panel
+  .settings-provider-form
+  button[type="submit"] {
+  margin-top: 16px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--button-radius);
+  background: var(--card);
+  color: var(--foreground);
+}
+@media (max-width: 600px) {
+  .kite-client .desktop-settings .settings-content {
+    padding: 48px 20px;
+  }
+  .kite-client .desktop-settings .settings-row {
+    flex-wrap: wrap;
+    padding: 14px 0;
+  }
+}
+
+html[data-native-window] {
+  --native-titlebar-height: 32px;
+  --native-panel-inset: 0px;
+}
+
+.native-window-frame {
+  --window-dialog-z-index: 110;
+  --native-navigation-button-width: 32px;
+  --native-navigation-icon-size: 18px;
+  --native-navigation-gap: 6px;
+  --native-window-action-gap: 8px;
+  --native-window-separator-width: 1px;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.native-window-frame:has(> [data-window-modal]) {
+  position: relative;
+  z-index: 20;
+}
+
+html[data-native-window]:is([data-platform="macos"], [data-platform="windows"])
+  .native-window-frame {
+  --native-navigation-button-width: var(--icon-button-size-sm);
+  --native-navigation-icon-size: var(--ui-icon-size);
+}
+
+.native-window-titlebar {
+  position: relative;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: var(--native-navigation-gap);
+  flex: 0 0 var(--native-titlebar-height);
+  padding-inline: 16px;
+  background: var(--background);
+  -webkit-app-region: drag;
+}
+
+.native-window-navigation {
+  display: flex;
+  align-items: center;
+  gap: var(--native-navigation-gap);
+}
+
+.native-window-frame :is(.native-window-navigation, .native-window-search) {
+  button {
+    display: grid;
+    place-items: center;
+    width: var(--native-navigation-button-width);
+    height: var(--icon-button-size-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--button-radius);
+    background: transparent;
+    color: var(--muted-foreground);
+    -webkit-app-region: no-drag;
+
+    svg {
+      width: var(--native-navigation-icon-size);
+      height: var(--native-navigation-icon-size);
+    }
+
+    &[aria-disabled="true"] {
+      cursor: default;
+      opacity: 0.45;
+    }
+
+    &:hover:not(:disabled, [aria-disabled="true"]) {
+      background: var(--control-hover);
+      color: var(--foreground);
+    }
+
+    &:active:not(:disabled, [aria-disabled="true"]) {
+      background: var(--control-pressed);
+    }
+
+    &:focus-visible {
+      outline: 1px solid var(--foreground);
+      outline-offset: -2px;
+    }
+  }
+}
+
+.native-window-content {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+html[data-native-window] .native-window-content > .kite-client.shell {
+  height: 100%;
+}
+
+.native-window-content > .desktop-startup {
+  height: 100%;
+}
+
+/* macOS window controls share the first row with the navigation and session headers. */
+html[data-native-window][data-platform="macos"] {
+  --native-titlebar-height: 0px;
+  --native-macos-header-height: 48px;
+  --native-window-controls-width: 80px;
+  --native-panel-inset: 0px;
+}
+
+html[data-native-window][data-platform="macos"] .native-window-frame[data-window-navigation] {
+  --native-navigation-start: var(--native-window-controls-width);
+  /* Leave the same gap before the sidebar edge and the collapsed separator. */
+  --native-navigation-gap: 0px;
+  --native-navigation-end: calc(
+    var(--native-navigation-start) +
+    4 *
+    var(--native-navigation-button-width) +
+    3 *
+    var(--native-navigation-gap)
+  );
+  --native-macos-title-start: calc(
+    var(--native-navigation-end) +
+    2 *
+    var(--native-window-action-gap) +
+    var(--native-window-separator-width)
+  );
+}
+
+html[data-native-window][data-platform="macos"] .native-window-titlebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--native-window-controls-width);
+  height: var(--native-macos-header-height);
+  padding: 0;
+  background: transparent;
+}
+
+html[data-native-window][data-platform="macos"] [data-window-navigation] .native-window-titlebar {
+  box-sizing: border-box;
+  width: var(--native-navigation-end);
+  padding-left: var(--native-navigation-start);
+}
+
+.native-window-navigation-hit-areas {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: var(--native-navigation-start);
+  display: flex;
+  align-items: center;
+  gap: var(--native-navigation-gap);
+  height: var(--native-macos-header-height);
+  pointer-events: none;
+}
+
+.native-window-navigation-hit-areas > span {
+  width: var(--native-navigation-button-width);
+  height: var(--icon-button-size-sm);
+  -webkit-app-region: no-drag;
+}
+
+html[data-native-window][data-platform="macos"]
+  .native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"])::after {
+  position: absolute;
+  left: calc(100% + var(--native-window-action-gap));
+  pointer-events: none;
+  content: "";
+}
+
+html[data-native-window][data-platform="macos"] .kite-client.shell {
+  --app-header-height: var(--native-macos-header-height);
+  --session-dock-heading-height: var(--native-macos-header-height);
+}
+
+html[data-native-window][data-platform="macos"] .kite-client .sidebar-header {
+  justify-content: flex-end;
+  padding-left: var(--native-window-controls-width);
+}
+
+html[data-native-window][data-platform="macos"] .kite-client .sidebar-header .brand {
+  display: none;
+}
+
+html[data-native-window]
+  .kite-client
+  :where(.client-panels[data-animate-width="true"])
+  .session-header {
+  transition: padding-left var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+
+html[data-native-window]
+  .kite-client
+  :where(.client-panels[data-animate-width="true"])
+  .client-content-frame {
+  transition:
+    margin-left var(--sidebar-motion-duration) var(--sidebar-motion-easing),
+    width var(--sidebar-motion-duration) var(--sidebar-motion-easing);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-native-window]
+    .kite-client
+    :where(.client-panels[data-animate-width="true"])
+    :is(.session-header, .client-content-frame) {
+    transition: none;
+  }
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client.shell:not(.sidebar-visible)
+  .session-header {
+  padding-left: calc(var(--native-window-controls-width) + 8px);
+}
+
+html[data-native-window][data-platform="macos"] [data-window-navigation] .kite-client #workspace {
+  container-type: inline-size;
+}
+
+html[data-native-window][data-platform="macos"]
+  [data-window-navigation]
+  .kite-client.shell
+  .session-header {
+  column-gap: var(--native-window-action-gap);
+  /* Share one title position at the default sidebar width and when collapsed. */
+  padding-left: max(
+    var(--native-window-action-gap),
+    calc(var(--native-macos-title-start) - (100vw - 100cqw))
+  );
+  padding-right: var(--native-window-action-gap);
+  box-shadow: inset 0 -1px var(--border);
+  transition: none;
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.output-library-page, .plugins-page) {
+  position: relative;
+  padding-block-start: var(--native-macos-header-height);
+
+  &::before {
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--native-macos-header-height);
+    -webkit-app-region: drag;
+    content: "";
+  }
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.sidebar-header, .session-header, .right-sidebar-heading, .session-dock-heading) {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.sidebar-header, .session-header, .right-sidebar-heading, .session-dock-heading)
+  :is(
+    button,
+    a,
+    input,
+    select,
+    textarea,
+    label,
+    summary,
+    [role="button"],
+    [role="tab"],
+    [role="tablist"]
+  ) {
+  -webkit-app-region: no-drag;
+}
+
+/* Windows layout follows the platform even when its backdrop falls back to a solid fill. */
+html[data-native-window][data-platform="windows"] .native-window-titlebar {
+  --native-titlebar-height: env(titlebar-area-height, 40px);
+  --native-navigation-gap: 11px;
+  /* The system caption buttons are sized in window units, independently of page zoom. */
+  zoom: calc(1 / var(--native-titlebar-page-zoom, 1));
+  padding-left: calc(env(titlebar-area-x, 0px) + 8px);
+  padding-right: calc(
+    100% -
+    env(titlebar-area-x, 0px) -
+    env(titlebar-area-width, calc(100% - 144px)) +
+    2 *
+    var(--native-window-action-gap) +
+    var(--native-window-separator-width)
+  );
+  background: var(--native-content-dark-background, var(--page-background));
+}
+
+.native-window-titlebar > .native-window-session {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+}
+
+.native-window-session:has(.session-header > button)::after {
+  position: absolute;
+  right: calc(-1 * (var(--native-window-action-gap) + var(--native-window-separator-width)));
+  pointer-events: none;
+  content: "";
+}
+
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    > .native-window-content :is(.scheduled-tasks-page, .output-library-page, .plugins-page)
+  ) {
+  --native-titlebar-bottom-border-width: 0px;
+}
+
+.native-window-titlebar:has(> .native-window-session)::before {
+  position: absolute;
+  inset: auto 0 0 var(--native-titlebar-border-left, 0px);
+  border-bottom: var(--native-titlebar-bottom-border-width, 1px) solid
+    var(--native-content-dark-border, var(--border));
+  pointer-events: none;
+  content: "";
+}
+
+/* Match the sidebar divider's position and highlight through the titlebar. */
+html[data-native-window][data-platform="windows"]
+.native-window-frame:has(
+  #navigation-resize:is(
+      :active,
+      [data-separator="active"],
+      :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+    )
+) {
+  --native-titlebar-resize-line-width: var(--resize-handle-highlight-width);
+}
+
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    #navigation-resize[data-open="true"]:not([aria-disabled="true"], [aria-valuenow="0"]):is(
+        :hover,
+        :active,
+        [data-separator="hover"],
+        [data-separator="active"],
+        :focus-visible:where(:root:not([data-input-modality="pointer"]) *)
+      )
+  ) {
+  --native-titlebar-resize-line-content: "";
+  --native-titlebar-resize-line-color: var(--resize-handle-highlight);
+}
+
+html[data-native-window][data-platform="windows"]
+  .native-window-frame:has(
+    #navigation-resize[data-open="true"]:not([aria-disabled="true"], [aria-valuenow="0"])
+  )
+  > .native-window-titlebar:has(> .native-window-session) {
+  &::after {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    left: calc(
+      var(--native-titlebar-navigation-edge) -
+      (
+        var(--native-titlebar-resize-line-width, var(--resize-handle-width)) -
+        var(--resize-handle-width)
+      ) *
+      var(--native-titlebar-page-zoom, 1)
+    );
+    width: calc(
+      var(--native-titlebar-resize-line-width, var(--resize-handle-width)) *
+      var(--native-titlebar-page-zoom, 1)
+    );
+    background: var(
+      --native-titlebar-resize-line-color,
+      var(--native-titlebar-idle-line-color, var(--native-content-dark-border, var(--border)))
+    );
+    forced-color-adjust: none;
+    pointer-events: none;
+    content: var(--native-titlebar-resize-line-content, none);
+  }
+
+  &:has(> .native-window-session:empty)::after {
+    content: "";
+  }
+}
+
+@supports (left: anchor(--native-workspace-navigation right, 0px)) {
+  /* Paint through the top row from the same panels' edge, even during width animation. */
+  html[data-native-window][data-platform="windows"]
+  .native-window-frame:where(:has(> .native-window-titlebar > .native-window-session)) {
+    position: relative;
+    isolation: isolate;
+
+    #navigation {
+      anchor-name: --native-workspace-navigation;
+    }
+
+    &::before,
+    &::after {
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      pointer-events: none;
+      content: "";
+    }
+
+    &::before {
+      left: anchor(--native-workspace-navigation right, 0px);
+      background: var(--native-content-dark-background, var(--page-background));
+    }
+
+    &::after {
+      right: anchor(--native-workspace-navigation right, 100%);
+      background: var(--native-navigation-surface);
+      backdrop-filter: var(--native-navigation-filter);
+    }
+
+    > .native-window-titlebar,
+    > .native-window-content :is(.kite-client.shell, .client-sidebar-panel) {
+      background: transparent;
+    }
+
+    > .native-window-content .client-sidebar-panel {
+      backdrop-filter: none;
+    }
+
+    .client-content-frame {
+      anchor-name: --native-workspace-content;
+    }
+
+    > .native-window-titlebar {
+      anchor-name: --native-workspace-titlebar;
+
+      &::before {
+        content: none;
+      }
+    }
+
+    > .native-window-content::after {
+      position: fixed;
+      z-index: 100;
+      zoom: calc(1 / var(--native-titlebar-page-zoom, 1));
+      inset: auto 0 anchor(--native-workspace-titlebar bottom)
+        anchor(--native-workspace-content left);
+      border-bottom: var(--native-titlebar-bottom-border-width, 1px) solid
+        var(--native-content-dark-border, var(--border));
+      pointer-events: none;
+      content: "";
+    }
+  }
+}
+
+html[data-native-window] .native-window-session > .session-header {
+  height: 100%;
+  min-height: 0;
+  gap: var(--native-window-action-gap);
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.native-window-session .session-header-heading {
+  --native-titlebar-heading-start: min(
+    var(--native-titlebar-heading-inset, 0px),
+    max(0px, 100% - 1em)
+  );
+  position: relative;
+  height: 100%;
+}
+
+.native-window-session .session-header-heading::before {
+  position: absolute;
+  inset: 0 auto 0
+    min(
+      var(--native-titlebar-divider-offset, 0px),
+      calc(var(--native-titlebar-heading-start) - 16px)
+    );
+  width: var(--native-titlebar-divider-width, 0px);
+  background: var(--native-content-dark-border, var(--border));
+  pointer-events: none;
+  content: "";
+}
+
+.native-window-session:has(.session-header > button)::after,
+.native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"]) .session-header-heading::before,
+html[data-native-window][data-platform="macos"]
+  .native-window-titlebar:has(.sidebar-toggle[aria-expanded="false"])::after {
+  inset-block: 0;
+  width: var(--native-window-separator-width);
+  height: 18px;
+  margin-block: auto;
+  border-left: var(--native-window-separator-width) solid
+    var(--native-content-dark-border, var(--border));
+  background: none;
+}
+
+.native-window-session .breadcrumb {
+  position: absolute;
+  inset: 0 0 0 var(--native-titlebar-heading-start);
+}
+
+.native-window-session :is(button, a) {
+  -webkit-app-region: no-drag;
+}
+
+html[data-native-window][data-platform="windows"] .native-window-content:has(> .desktop-startup) {
+  padding: 6px;
+}
+
+html[data-native-window]:is(
+  [data-window-material="mica"],
+  [data-window-material="acrylic"],
+  [data-window-material="vibrancy"]
+),
+html[data-native-window]:is(
+    [data-window-material="mica"],
+    [data-window-material="acrylic"],
+    [data-window-material="vibrancy"]
+  )
+  #root,
+html[data-native-window]:is(
+    [data-window-material="mica"],
+    [data-window-material="acrylic"],
+    [data-window-material="vibrancy"]
+  )
+  :where(body, .native-window-titlebar, .kite-client.shell, .client-sidebar-panel) {
+  background: transparent;
+}
+
+html[data-native-window]:is(
+    [data-window-material="mica"],
+    [data-window-material="acrylic"],
+    [data-window-material="vibrancy"]
+  )
+  .client-sidebar-panel
+  :where(.sidebar-header, .sidebar) {
+  background: transparent;
+}
+
+/* Balance the outer edge of the macOS navigation against its resize handle. */
+html[data-native-window][data-platform="macos"][data-window-material="vibrancy"] .kite-client
+  #navigation
+  .client-sidebar-panel {
+  padding-left: calc(var(--native-panel-inset) + var(--resize-handle-width));
+}
+
+/* Keep Windows navigation compact and let the profile divider span the panel. */
+html[data-native-window][data-platform="windows"] .kite-client #navigation .client-sidebar-panel {
+  padding-inline: 0;
+}
+
+html[data-platform="windows"] .kite-client :is(.sidebar, .native-settings-rail) {
+  --sidebar-inline-padding: 6px;
+}
+
+html[data-native-window][data-platform="windows"] .kite-client.shell {
+  --sidebar-header-end-padding: 10px;
+}
+
+html[data-native-window][data-platform="windows"] .kite-client .sidebar-header {
+  min-height: 0;
+  padding-block: 10px 0;
+  padding-inline: 16px var(--sidebar-header-end-padding);
+}
+
+html[data-native-window]:is([data-platform="windows"], [data-window-material="vibrancy"])
+  .kite-client.shell {
+  --sidebar-toggle-closed-offset: calc(
+    var(--session-header-start-padding) +
+    var(--native-panel-inset)
+  );
+  --sidebar-toggle-top: calc(8px + var(--native-panel-inset));
+}
+
+html[data-native-window][data-platform="macos"] .kite-client.shell {
+  --sidebar-toggle-closed-offset: calc(var(--native-window-controls-width) + 8px);
+}
+
+/* Keep navigation controls level with the inset conversation header. */
+html[data-native-window]:is(
+    [data-platform="windows"],
+    [data-window-material="vibrancy"]
+  ) .kite-client
+  .sidebar-header {
+  margin-top: var(--native-panel-inset);
+}
+
+html[data-native-window] .kite-client .client-content-frame {
+  box-shadow: none;
+}
+
+html[data-native-window] .kite-client #navigation-resize {
+  --resize-handle-idle-color: var(--native-content-dark-border, var(--border));
+}
+
+@media (forced-colors: active) {
+  html[data-native-window][data-platform="windows"] .native-window-titlebar {
+    --native-titlebar-idle-line-color: GrayText;
+  }
+  html[data-native-window] .kite-client #navigation-resize {
+    --resize-handle-idle-color: GrayText;
+  }
+}
+
+/* The right rail owns the idle seam without changing the allocated panel width. */
+html[data-native-window] .kite-client .right-sidebar {
+  border: 0;
+  border-left: 1px solid var(--border);
+}
+
+@media (forced-colors: none) {
+  html[data-native-window] .kite-client .session-dock-separator {
+    --resize-handle-idle-color: var(--border);
+  }
+}
+
+/* Overlay mode keeps the rail's seam, without a second border on its panel. */
+html[data-native-window] .kite-client .client-content-panels > #details {
+  border-left: 0;
+}
+
+html[data-native-window] .kite-client #details-resize::before {
+  background: var(--resize-handle-line-color, transparent);
+}
+
+html[data-native-window]:is([data-platform="windows"], [data-window-material="vibrancy"])
+  .kite-client
+  .client-content-frame {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+}
+
+/* Keep the animated panels clipped to their shared workspace. */
+html[data-native-window]:is(
+    [data-platform="windows"],
+    [data-window-material="vibrancy"]
+  ) .kite-client
+  .client-panels {
+  position: relative;
+  overflow: hidden;
+}
+
+/* The right pane is a section of the shared surface, without its own exterior or inset. */
+html[data-native-window] .kite-client .client-content-frame .right-sidebar {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Direct resizing reaches zero before release; button changes keep the shared transition. */
+html[data-native-window][data-platform="windows"] .kite-client
+  .client-panels:not([data-animate-width="true"])
+  #navigation-resize[aria-valuenow="0"] {
+  width: 0;
+  transition: none;
+}
+
+html[data-native-window]:is(
+    [data-window-material="mica"],
+    [data-window-material="acrylic"],
+    [data-window-material="vibrancy"]
+  )
+  .kite-client
+  .desktop-settings
+  .settings-content {
+  background: var(--background);
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.client-main-panel, .desktop-settings .settings-content, .right-sidebar) {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+}
+
+html[data-native-window][data-platform="macos"]
+  .kite-client
+  :is(.client-content-frame, .client-panels) {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.native-browser-page {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  container: native-browser / inline-size;
+}
+.native-browser-annotations {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--background);
+  border-top: 1px solid var(--border);
+}
+.native-browser-annotations[hidden] {
+  display: none;
+}
+.native-browser-annotations > .agent-browser-panel {
+  flex: 1;
+  height: auto;
+}
+.native-browser-toolbar {
+  display: grid;
+  grid-template-columns: 28px 28px 28px minmax(0, 1fr) max-content;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 8px;
+}
+.kite-client .native-browser-toolbar .button[data-size="icon-sm"] {
+  flex: none;
+  width: 28px;
+  height: 30px;
+  min-height: 30px;
+  padding: 5px;
+}
+.native-browser-tools,
+.native-browser-annotation-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: none;
+  white-space: nowrap;
+}
+.native-browser-annotation-tools[hidden] {
+  display: none;
+}
+.kite-client .native-browser-control-trigger {
+  width: 56px;
+  min-width: 56px;
+  max-width: 56px;
+  height: 30px;
+  padding-inline: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.native-browser-tools-popover,
+.agent-browser-annotation-tools {
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  outline: none;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  font: 400 13px / 20px var(--font-ui);
+}
+.native-browser-tools-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(288px, calc(100vw - 24px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.native-browser-tools-popover :where(p) {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted-foreground);
+  font: inherit;
+}
+.native-browser-tools-popover .button {
+  box-sizing: border-box;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+}
+.agent-browser-annotation-tools .button {
+  color: inherit;
+}
+.native-browser-tools-popover .button:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+.native-browser-tools-popover .button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.native-browser-page-options {
+  width: min(220px, calc(100vw - 24px));
+  padding: 4px;
+  gap: 2px;
+}
+.native-browser-navigation-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.native-browser-toolbar [data-status="error"] {
+  color: var(--destructive);
+}
+.native-browser-toolbar:has(.native-browser-address-error) {
+  height: auto;
+  max-height: none;
+}
+.native-browser-address-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0 2px;
+  color: var(--error-foreground);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@container native-browser (max-width: 359px) {
+  .native-browser-toolbar {
+    grid-template-columns: 28px minmax(0, 1fr) max-content;
+  }
+  .kite-client .native-browser-toolbar .native-browser-nav-history {
+    display: none;
+  }
+}
+@container native-browser (max-width: 279px) {
+  .native-browser-toolbar {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .kite-client .native-browser-toolbar .native-browser-nav-reload {
+    display: none;
+  }
+}
+.kite-client .native-browser-toolbar .native-browser-address {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--control-hover);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+}
+.kite-client .native-browser-toolbar .native-browser-address::placeholder {
+  color: var(--muted-foreground);
+}
+.kite-client
+  .native-browser-toolbar
+  .native-browser-address:focus-visible:where(:root:not([data-input-modality="pointer"]) *) {
+  outline: none;
+  border-color: var(--input);
+}
+.kite-client .native-browser-toolbar .native-browser-address[aria-invalid="true"] {
+  border-color: var(--error-foreground);
+}
+.native-browser-surface {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 0 1px 1px;
+}
+.native-browser-start {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: auto;
+  padding: 24px 20px;
+}
+.native-browser-loading {
+  display: grid;
+  height: 100%;
+  place-items: center;
+}
+.native-browser-error {
+  box-sizing: border-box;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: auto;
+  padding: 24px clamp(20px, 5cqw, 64px);
+  background: var(--page-background);
+  color: var(--muted-foreground);
+  font: 400 14px / 1.65 var(--font-ui);
+}
+.native-browser-error-body {
+  width: 100%;
+  max-width: 600px;
+  margin: clamp(24px, 16vh, 140px) auto 24px;
+}
+.native-browser-error-icon {
+  display: block;
+  margin-bottom: 24px;
+  color: var(--info-foreground);
+}
+.native-browser-error-icon :where(svg) {
+  width: 36px;
+  height: 36px;
+}
+.native-browser-error :where(h2) {
+  margin: 0 0 12px;
+  font-size: 22px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.4;
+}
+.native-browser-error :where(p) {
+  margin: 0;
+}
+.native-browser-error-target {
+  overflow-wrap: anywhere;
+}
+.native-browser-error-advice {
+  margin-top: 24px;
+}
+.native-browser-error-advice ul {
+  margin: 4px 0 0;
+  padding-left: 24px;
+}
+.native-browser-error .native-browser-error-code {
+  margin-top: 28px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.native-browser-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+.native-browser-error-actions :where(p) {
+  font-size: 12px;
+}
+.native-browser-viewport {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--page-background);
+}
+
+/* Keep the dragged divider in the native page's geometry commit on Windows.
+ * The real DOM separator still owns pointer capture, keyboard input and semantics. */
+html[data-native-window][data-platform="windows"] .kite-client
+  .client-content-panels:has(> #details [data-native-browser-frame="true"])
+  > #details
+  .right-sidebar {
+  border-image: linear-gradient(transparent, transparent) 1;
+}
+html[data-native-window][data-platform="windows"]
+  .kite-client
+  .client-content-panels:has(> #details [data-native-browser-frame="true"])
+  > #details-resize[data-separator="active"]::before {
+  visibility: hidden;
+}

@@ -1,0 +1,386 @@
+import type { Message } from '@kite-ai/client';
+import type { Message as DesktopMessage, WorkspaceSummary } from '@kite-ai/ui/desktop';
+import type { NativeDirectory, NativeSelection } from './native-bridge';
+
+type SessionSummary = WorkspaceSummary['sessions'][number];
+
+function desktopSessionSummary(
+  directory: NativeDirectory,
+  session: NativeDirectory['sessions'][number],
+  selection?: NativeSelection,
+): SessionSummary {
+  if (session.activity) {
+    const { run, queued, pendingInteractions, updatedAt } = session.activity;
+    const unconfirmed =
+      session.activity.executionOwner === 'unheld' || session.activity.executionOwner === 'unknown';
+    return {
+      sessionId: session.id,
+      displayName: session.title || '新对话',
+      ...(session.activity.hasCreatedWorktree ? { hasCreatedWorktree: true } : {}),
+      status: directory.unavailable
+        ? '上次确认状态'
+        : unconfirmed
+          ? '执行状态待核实'
+          : run?.isActive
+            ? run.status === 'waiting_interaction'
+              ? 'waiting'
+              : run.status === 'waiting_execution'
+                ? 'waiting_execution'
+                : run.status === 'cancelling'
+                  ? '正在停止'
+                  : run.status
+            : queued
+              ? 'queued'
+              : (run?.status ?? 'idle'),
+      ...(updatedAt !== null ? { updatedAt: new Date(updatedAt).toISOString() } : {}),
+      ...(!directory.unavailable && !unconfirmed ? { pendingInteractions } : {}),
+    };
+  }
+  const observed = selection?.storeId === directory.storeId && selection.session.id === session.id;
+  const active = observed ? selection.runs.find((run) => run.isActive) : undefined;
+  return {
+    sessionId: session.id,
+    displayName: session.title || '新对话',
+    status: !observed
+      ? '状态待读取'
+      : directory.unavailable || (selection.permissionUnavailable && !selection.viewLoading)
+        ? '上次确认状态'
+        : active?.status === 'waiting_interaction'
+          ? 'waiting'
+          : active?.status === 'waiting_execution'
+            ? 'waiting_execution'
+            : active?.status === 'cancelling'
+              ? '正在停止'
+              : (active?.status ?? 'idle'),
+    ...(observed
+      ? {
+          pendingInteractions: selection.interactions.filter((card) => card.state === 'pending')
+            .length,
+        }
+      : {}),
+  };
+}
+
+/** Adapt public facts to the retained desktop view model; missing facts stay missing. */
+export function desktopDirectory(
+  directory: NativeDirectory,
+  selection?: NativeSelection,
+): WorkspaceSummary[] {
+  const groups = new Map<string, SessionSummary[]>();
+  for (const session of directory.sessions) {
+    if (session.deletedAt) continue;
+    const items = groups.get(session.workspaceId) ?? [];
+    items.push(desktopSessionSummary(directory, session, selection));
+    groups.set(session.workspaceId, items);
+  }
+  const workspaces: WorkspaceSummary[] = directory.workspaces.map((workspace) => {
+    const items = groups.get(workspace.id) ?? [];
+    groups.delete(workspace.id);
+    return {
+      id: workspace.id,
+      label: workspace.name,
+      rootUri: workspace.rootUri,
+      sessions: items,
+      sessionCount: items.length,
+      state: 'loaded',
+    };
+  });
+  // The two complete reads can straddle a newly registered Workspace. Keep its original Session visible.
+  for (const [id, sessions] of groups)
+    workspaces.push({
+      id,
+      label: '项目待读取的会话',
+      sessions,
+      sessionCount: sessions.length,
+      state: 'unavailable',
+    });
+  return workspaces;
+}
+
+function sameSessionSummary(left: SessionSummary | undefined, right: SessionSummary | undefined) {
+  return (
+    left === right ||
+    (!!left &&
+      !!right &&
+      left.sessionId === right.sessionId &&
+      left.displayName === right.displayName &&
+      left.status === right.status &&
+      left.updatedAt === right.updatedAt &&
+      left.awaitingFirstMessage === right.awaitingFirstMessage &&
+      left.awaitingFirstMessageOrder === right.awaitingFirstMessageOrder &&
+      left.hasCreatedWorktree === right.hasCreatedWorktree &&
+      left.pendingInteractions === right.pendingInteractions)
+  );
+}
+
+function sameItems<T>(left: readonly T[], right: readonly T[]) {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+/** One window's current immutable directory projection, without retaining old Stores or snapshots. */
+export class NativeDirectoryProjection {
+  private directory?: NativeDirectory;
+  private sources = new Map<string, NativeDirectory['sessions'][number]>();
+  private summaries = new Map<string, SessionSummary>();
+  private workspaces: WorkspaceSummary[] = [];
+  private observed?: SessionSummary;
+  private nextPendingOrder = 0;
+
+  private selectionSummary(directory: NativeDirectory, selection?: NativeSelection) {
+    const source =
+      selection?.storeId === directory.storeId ? this.sources.get(selection.session.id) : undefined;
+    return source && !source.activity
+      ? desktopSessionSummary(directory, source, selection)
+      : undefined;
+  }
+
+  project(directory: NativeDirectory, selection?: NativeSelection): WorkspaceSummary[] {
+    if (directory !== this.directory) {
+      if (directory.storeId !== this.directory?.storeId) {
+        this.summaries.clear();
+        this.nextPendingOrder = 0;
+        this.workspaces = [];
+      }
+      const summaries = new Map<string, SessionSummary>();
+      const previousWorkspaces = new Map(
+        this.workspaces.map((workspace) => [workspace.id, workspace]),
+      );
+      const projected = desktopDirectory(directory, selection).map((workspace) => {
+        const previous = previousWorkspaces.get(workspace.id);
+        const items = workspace.sessions.map((summary) => {
+          const retained = this.summaries.get(summary.sessionId);
+          // A newly published empty session must not visit the bottom before its
+          // first message is committed. Cold history keeps its unknown time.
+          if (
+            this.directory?.storeId === directory.storeId &&
+            !summary.updatedAt &&
+            (!this.sources.has(summary.sessionId) || retained?.awaitingFirstMessage)
+          )
+            summary = {
+              ...summary,
+              awaitingFirstMessage: true,
+              awaitingFirstMessageOrder:
+                retained?.awaitingFirstMessageOrder ?? ++this.nextPendingOrder,
+            };
+          const value = sameSessionSummary(retained, summary) ? retained! : summary;
+          summaries.set(value.sessionId, value);
+          return value;
+        });
+        const sessions =
+          previous && sameItems(previous.sessions, items) ? previous.sessions : items;
+        return previous &&
+          previous.label === workspace.label &&
+          previous.rootUri === workspace.rootUri &&
+          previous.state === workspace.state &&
+          previous.sessionCount === workspace.sessionCount &&
+          sessions === previous.sessions
+          ? previous
+          : { ...workspace, sessions };
+      });
+      this.sources = new Map(
+        directory.sessions
+          .filter((session) => !session.deletedAt)
+          .map((session) => [session.id, session]),
+      );
+      this.summaries = summaries;
+      this.directory = directory;
+      if (!sameItems(this.workspaces, projected)) this.workspaces = projected;
+      this.observed = this.selectionSummary(directory, selection);
+      return this.workspaces;
+    }
+    const observed = this.selectionSummary(directory, selection);
+    if (sameSessionSummary(this.observed, observed)) return this.workspaces;
+    const changedWorkspaces = new Set<string>();
+    for (const id of new Set([this.observed?.sessionId, observed?.sessionId])) {
+      const source = id ? this.sources.get(id) : undefined;
+      if (!source || source.activity) continue;
+      let summary = desktopSessionSummary(directory, source, selection);
+      const retained = this.summaries.get(source.id);
+      if (retained?.awaitingFirstMessage)
+        summary = {
+          ...summary,
+          awaitingFirstMessage: true,
+          awaitingFirstMessageOrder: retained.awaitingFirstMessageOrder,
+        };
+      if (sameSessionSummary(this.summaries.get(source.id), summary)) continue;
+      this.summaries.set(source.id, summary);
+      changedWorkspaces.add(source.workspaceId);
+    }
+    this.observed = observed;
+    if (changedWorkspaces.size)
+      this.workspaces = this.workspaces.map((workspace) =>
+        changedWorkspaces.has(workspace.id)
+          ? {
+              ...workspace,
+              sessions: workspace.sessions.map((session) => this.summaries.get(session.sessionId)!),
+            }
+          : workspace,
+      );
+    return this.workspaces;
+  }
+}
+
+/** Keep one complete business message at the original input's position in this reading. */
+export function desktopConversationMessages(messages: readonly Message[]): Message[] {
+  if (!messages.some((message) => message.humanInput?.duplicateOfMessageId))
+    return messages.slice();
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const replacements = new Map<string, Message>();
+  const relocated = new Set<string>();
+  for (const message of messages) {
+    const input = message.humanInput;
+    if (
+      message.role !== 'user' ||
+      !input?.duplicateOfMessageId ||
+      input.duplicateOfMessageId === message.id
+    )
+      continue;
+    const replacement = byId.get(input.duplicateOfMessageId);
+    if (
+      replacement?.role === 'user' &&
+      replacement.sessionId === message.sessionId &&
+      replacement.originMessage?.storeId === message.originMessage?.storeId &&
+      replacement.originMessage?.sessionId === message.originMessage?.sessionId &&
+      replacement.humanInput?.inputCommandId === input.inputCommandId &&
+      replacement.humanInput.publicCommandId === input.publicCommandId &&
+      !replacement.humanInput.duplicateOfMessageId
+    ) {
+      replacements.set(message.id, replacement);
+      relocated.add(replacement.id);
+    }
+  }
+  const emitted = new Set<string>();
+  return messages.flatMap((message) => {
+    const replacement = replacements.get(message.id);
+    if (!replacement) return relocated.has(message.id) ? [] : [message];
+    if (emitted.has(replacement.id)) return [];
+    emitted.add(replacement.id);
+    // Keep the business identity, Run, seq and attachments. Display position and
+    // creation time belong to the original human input, including an unknown time.
+    return [
+      message.createdAt === replacement.createdAt
+        ? replacement
+        : { ...replacement, createdAt: message.createdAt },
+    ];
+  });
+}
+
+export function nativeReasoningSource(message: Message): string | undefined {
+  if (
+    message.role !== 'assistant' ||
+    message.compression ||
+    message.agentMessage ||
+    message.agentResult ||
+    message.contentFormat === 'unsupported' ||
+    message.outputBody?.readAvailability === 'unsupported' ||
+    message.sourceIds?.length !== 1
+  )
+    return;
+  if (message.outputBody)
+    return message.outputBody.reasoningBytes !== '0' &&
+      message.outputBody.executionId === message.sourceIds[0]
+      ? message.sourceIds[0]
+      : undefined;
+  return message.firstOutput === 'reasoning' ? message.sourceIds[0] : undefined;
+}
+
+export const COMPRESSION_RUNNING_TITLE = '压缩上下文中';
+
+export function desktopMessages(
+  messages: readonly Message[],
+  includeRunningCompression = false,
+): DesktopMessage[] {
+  const visible = includeRunningCompression
+    ? messages
+    : messages.filter((message) => message.compression?.status !== 'running');
+  return visible.map((message) => {
+    const agentMessage = message.agentMessage;
+    if (agentMessage)
+      return {
+        id: message.id,
+        ...(message.createdAt === undefined ? {} : { createdAtMs: message.createdAt }),
+        role: 'system',
+        systemKind: 'agent_message',
+        agentMessage,
+        text: message.content,
+        settled: true,
+      };
+    const agentResult = message.agentResult;
+    if (agentResult)
+      return {
+        id: message.id,
+        ...(message.createdAt === undefined ? {} : { createdAtMs: message.createdAt }),
+        role: 'system',
+        systemKind: 'agent_result',
+        agentResult,
+        text: message.content,
+        settled: true,
+        ...(agentResult.contentComplete &&
+        message.status === 'complete' &&
+        message.contentFormat !== 'unsupported' &&
+        !message.deferredText
+          ? { copyText: message.content }
+          : {}),
+      };
+    // firstOutput identifies the first channel, not the current phase. A
+    // reasoning-first response starts rendering as soon as it has actual text.
+    const thinking =
+      message.role === 'assistant' &&
+      message.status === 'incomplete' &&
+      message.contentFormat !== 'unsupported' &&
+      message.outputBody?.readAvailability !== 'unsupported' &&
+      message.content.length === 0 &&
+      (!message.outputBody || message.outputBody.contentBytes === '0') &&
+      (message.firstOutput === 'reasoning' ||
+        (message.firstOutput === undefined &&
+          message.outputBody !== undefined &&
+          message.outputBody.reasoningBytes !== '0' &&
+          message.outputBody.toolCallCount === 0));
+    // A streamed tool declaration can remain incomplete in history after its
+    // tools are already visible in the View. It has no readable body and must
+    // not split that activity until the history reader catches up. An empty
+    // preview with nonzero body bytes still needs its original body reader.
+    const toolDeclaration =
+      message.role === 'assistant' &&
+      !message.compression &&
+      message.firstOutput === 'tool_calls' &&
+      message.content.length === 0 &&
+      (!message.outputBody || message.outputBody.contentBytes === '0') &&
+      message.contentFormat !== 'unsupported' &&
+      message.outputBody?.readAvailability !== 'unsupported' &&
+      !message.files?.length &&
+      !message.images?.length;
+    return {
+      id: message.id,
+      ...(message.createdAt === undefined ? {} : { createdAtMs: message.createdAt }),
+      role: message.compression ? 'system' : thinking ? 'thinking' : message.role,
+      ...(toolDeclaration ? { presentation: 'hidden' as const } : {}),
+      ...(message.compression
+        ? {
+            systemKind: 'compaction' as const,
+            title:
+              message.compression.status === 'completed'
+                ? '已压缩上下文'
+                : message.compression.status === 'failed'
+                  ? '上下文压缩失败'
+                  : message.compression.status === 'cancelled'
+                    ? '上下文压缩已取消'
+                    : message.compression.status === 'running'
+                      ? COMPRESSION_RUNNING_TITLE
+                      : '上下文压缩未发布',
+            status:
+              message.compression.status === 'unpublished' ||
+              message.compression.status === 'running'
+                ? ('unknown' as const)
+                : message.compression.status,
+          }
+        : {}),
+      text: message.compression || thinking ? '' : message.content,
+      ...((message.files?.length ?? 0) + (message.images?.length ?? 0) > 0
+        ? { hasAttachments: true }
+        : {}),
+      settled: message.compression ? true : message.status === 'complete',
+      // Public Message completion does not establish a final Run reply or legacy tool presentation.
+    };
+  });
+}

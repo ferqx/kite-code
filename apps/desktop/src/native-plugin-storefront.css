@@ -1,0 +1,307 @@
+.kite-storefront-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.kite-plugin-storefront {
+  padding-block-end: 42px;
+  color: var(--foreground);
+}
+.kite-plugin-storefront.utility-page-content {
+  container-name: utility-page kite-storefront;
+}
+.kite-storefront-shelf header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+.kite-storefront-read-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+  color: var(--muted-foreground);
+}
+.kite-storefront-shelf {
+  margin-bottom: 28px;
+}
+.kite-storefront-shelf header {
+  /* Match the small button's height when the shelf has no overflow. */
+  min-block-size: calc(var(--spacing, 0.25rem) * 8);
+}
+.kite-storefront-shelf h2 {
+  font-size: 16px;
+  font-weight: 650;
+  margin: 0;
+}
+.kite-storefront-rows {
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 26px;
+}
+.kite-storefront-row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  border-radius: 9px;
+}
+.kite-storefront-row > button:not(.kite-storefront-entry) {
+  flex: none;
+  margin-inline-end: 4px;
+}
+.kite-storefront-row:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, var(--background));
+}
+.kite-storefront-entry {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  padding: 8px 4px;
+  border-radius: 8px;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.kite-storefront-entry-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.kite-storefront-entry-copy > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-storefront-entry-copy > span,
+.kite-storefront-entry-copy small,
+.kite-storefront-empty {
+  color: var(--muted-foreground);
+}
+.kite-storefront-entry-copy > span {
+  font-size: 12px;
+}
+.kite-storefront-entry-copy > .kite-storefront-row-error {
+  color: var(--destructive);
+  white-space: normal;
+}
+.kite-storefront-entry-copy small {
+  font-weight: 400;
+  margin-inline-start: 4px;
+}
+.kite-storefront-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--muted-foreground);
+  background: var(--card);
+}
+.kite-storefront-icon[data-kind="mcp"] {
+  --storefront-type-mask: url("./marketplace/icons/mcp-official.svg");
+  color: var(--info-foreground);
+  background: var(--info-background);
+}
+.kite-storefront-icon[data-kind="skill"] {
+  --storefront-type-mask: url("./marketplace/icons/agent-skills-official.svg");
+  color: var(--prompt-skill-foreground);
+  background: var(--prompt-skill-background);
+}
+.kite-storefront-icon:is([data-kind="mcp"], [data-kind="skill"])::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  mask: var(--storefront-type-mask) center / contain no-repeat;
+}
+@media (forced-colors: active) {
+  .kite-storefront-icon:is([data-kind="mcp"], [data-kind="skill"])::before {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+}
+.kite-storefront-empty {
+  padding: 18px 6px;
+}
+.kite-storefront-dialog {
+  border-color: var(--border);
+  max-width: min(510px, calc(100vw - 26px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  gap: 10px;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.kite-storefront-dialog.kite-storefront-detail {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  max-inline-size: 36rem;
+  padding: 0;
+  overflow: hidden;
+}
+.kite-storefront-detail-header {
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-block-end: 1px solid var(--border);
+}
+.kite-storefront-detail-header h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.kite-storefront-detail-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding: 18px 20px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+.kite-storefront-detail-body > p {
+  margin: 0;
+  line-height: 1.6;
+}
+.kite-storefront-detail-metadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 7px 14px;
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-storefront-detail-metadata:empty {
+  display: none;
+}
+.kite-storefront-detail-metadata dd {
+  margin: 0;
+  color: var(--foreground);
+}
+.kite-storefront-dialog > p {
+  margin: 0;
+  line-height: 1.5;
+}
+.kite-storefront-components h3 {
+  padding-block: 8px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 650;
+}
+.kite-storefront-components ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kite-storefront-components li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 9px;
+}
+.kite-storefront-components li > div {
+  min-width: 0;
+}
+.kite-storefront-components li p {
+  margin: 2px 0 0;
+}
+.kite-storefront-dialog .kite-storefront-metadata {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.kite-storefront-dialog .kite-storefront-source {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--muted-foreground);
+  text-underline-offset: 3px;
+  justify-self: start;
+}
+.kite-storefront-dialog .kite-storefront-source:hover {
+  text-decoration-color: currentColor;
+}
+.kite-storefront-dialog footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+.kite-storefront-dialog footer:empty {
+  display: none;
+}
+.kite-storefront-detail .kite-storefront-detail-footer {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0;
+  padding: 12px 20px;
+  border-block-start: 1px solid var(--border);
+}
+.kite-storefront-detail-footer > button {
+  min-inline-size: 7rem;
+}
+.kite-storefront-detail-footer button[aria-busy="true"] {
+  cursor: wait;
+  opacity: 0.65;
+}
+.kite-storefront-detail-feedback p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.kite-storefront-detail-feedback [role="alert"] {
+  color: var(--destructive);
+}
+.kite-storefront-detail-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 460px) {
+  .kite-storefront-detail-header,
+  .kite-storefront-detail-body,
+  .kite-storefront-detail .kite-storefront-detail-footer {
+    padding-inline: 14px;
+  }
+  .kite-storefront-detail .kite-storefront-detail-footer {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: stretch;
+  }
+  .kite-storefront-detail-feedback:empty {
+    display: none;
+  }
+  .kite-storefront-detail-footer > button {
+    justify-self: end;
+  }
+}
+/* Use marketplace content width, after the app sidebar and page gutters. */
+@container kite-storefront (max-width: 575px) {
+  .kite-storefront-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

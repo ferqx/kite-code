@@ -1,0 +1,284 @@
+import { expect, test } from 'bun:test';
+import {
+  access,
+  link,
+  mkdtemp,
+  open,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { savePreviewOriginal } from '../electron/file-preview-actions';
+import { LocalFilePreview } from '../electron/local-file-preview';
+
+async function fixture(run: (root: string, path: string) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), 'kite-local-handle-test-'));
+  const path = join(root, 'source.md');
+  try {
+    await writeFile(path, 'original');
+    await run(root, path);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+test('local handle reauthorizes reads, materializes only snapshot, and release revokes', async () =>
+  fixture(async (root, path) => {
+    let calls = 0;
+    const handle = await LocalFilePreview.create(
+      async (consume) => {
+        calls++;
+        await consume(path);
+      },
+      () => {},
+    );
+    const result = await handle.materialize(join(root, 'snapshot'));
+    expect(result.name).toBe('source.md');
+    expect(await readFile(join(root, 'snapshot'), 'utf8')).toBe('original');
+    expect(calls).toBe(3);
+    expect('target' in result).toBe(false);
+    expect('fileId' in result).toBe(false);
+    handle.release();
+    await expect(handle.read()).rejects.toThrow('local_preview_released');
+  }));
+test('local image snapshots identify the encoded format independently of the file extension', async () =>
+  fixture(async (root) => {
+    const path = join(root, '打印版.jpg');
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQYlWMwaDhCEDGMKgIAdFiLgYhdPEUAAAAASUVORK5CYII=',
+      'base64',
+    );
+    await writeFile(path, png);
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    const snapshot = join(root, 'snapshot');
+    expect(await handle.materialize(snapshot)).toMatchObject({
+      name: '打印版.jpg',
+      mediaType: 'image/png',
+    });
+    expect(await readFile(snapshot)).toEqual(png);
+    expect(await readFile(path)).toEqual(png);
+  }));
+test('scope loss and permission revocation reject before source is delivered', async () =>
+  fixture(async (_root, path) => {
+    let scope = true,
+      allowed = true;
+    const handle = await LocalFilePreview.create(
+      async (consume) => {
+        if (!allowed) throw Error('permission_revoked');
+        await consume(path);
+      },
+      () => {
+        if (!scope) throw Error('scope_changed');
+      },
+    );
+    allowed = false;
+    await expect(handle.read()).rejects.toThrow('permission_revoked');
+    await expect(handle.verifyAccess()).rejects.toThrow('permission_revoked');
+    allowed = true;
+    scope = false;
+    await expect(handle.read()).rejects.toThrow('scope_changed');
+  }));
+test('file replacement, mutation, and substituted authorized path invalidate handle', async () =>
+  fixture(async (root, path) => {
+    let authorized = path;
+    const create = () =>
+      LocalFilePreview.create(
+        async (consume) => consume(authorized),
+        () => {},
+      );
+    const original = await create();
+    await rename(path, join(root, 'old'));
+    await writeFile(path, 'original');
+    await expect(original.read()).rejects.toThrow('local_preview_changed');
+    const changed = await create();
+    await writeFile(path, 'modified');
+    await expect(changed.read()).rejects.toThrow('local_preview_changed');
+    const redirected = await create();
+    authorized = join(root, 'old');
+    await expect(redirected.read()).rejects.toThrow('local_preview_changed');
+  }));
+test('symlink replacement and release during authorization cannot deliver bytes', async () =>
+  fixture(async (root, path) => {
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    await rename(path, join(root, 'old'));
+    await symlink(join(root, 'old'), path);
+    await expect(handle.read()).rejects.toThrow();
+    let revoke: (() => void) | undefined;
+    const late = await LocalFilePreview.create(
+      async (consume) => {
+        revoke?.();
+        await consume(join(root, 'old'));
+      },
+      () => {},
+    );
+    revoke = () => late.release();
+    await expect(late.read()).rejects.toThrow('local_preview_released');
+  }));
+
+test('PDF receives only authorized bytes and rechecks revoked access after rendering', async () =>
+  fixture(async (_root, path) => {
+    let allowed = true;
+    const handle = await LocalFilePreview.create(
+      async (consume) => {
+        if (!allowed) throw Error('permission_revoked');
+        await consume(path);
+      },
+      () => {},
+    );
+    await expect(
+      handle.renderPdf(1, new AbortController().signal, async (bytes, hash, page) => {
+        expect(Buffer.from(bytes).toString()).toBe('original');
+        expect(hash).toHaveLength(64);
+        expect(page).toBe(1);
+        allowed = false;
+        return { data: 'PNG', totalPages: 1 };
+      }),
+    ).rejects.toThrow('permission_revoked');
+  }));
+
+test('Main-only original reference verifies source hash and never creates output identity', async () =>
+  fixture(async (_root, path) => {
+    const { createHash } = await import('node:crypto');
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    const hash = createHash('sha256').update('original').digest('hex');
+    expect(await handle.reference(hash)).toEqual({ path, name: 'source.md', sourceHash: hash });
+    await expect(handle.reference('0'.repeat(64))).rejects.toThrow('local_preview_changed');
+    handle.release();
+    await expect(handle.reference(hash)).rejects.toThrow('local_preview_released');
+  }));
+
+test('large image snapshots stream beyond the old local limit without granting other files that budget', async () =>
+  fixture(async (root) => {
+    const path = join(root, 'large.unrecognized');
+    const file = await open(path, 'wx');
+    await file.write(Buffer.from('89504e470d0a1a0a', 'hex'));
+    await file.truncate(65 * 1024 * 1024);
+    await file.close();
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    const output = join(root, 'large-snapshot');
+    const result = await handle.materialize(output);
+    expect(result.size).toBe(String(65 * 1024 * 1024));
+    const { createHash } = await import('node:crypto');
+    const { createReadStream } = await import('node:fs');
+    const hashFile = async (name: string) => {
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(name)) hash.update(chunk);
+      return hash.digest('hex');
+    };
+    expect(await hashFile(output)).toBe(await hashFile(path));
+    expect(result.sourceHash).toBe(await hashFile(path));
+    await expect(handle.read()).rejects.toThrow('local_preview_unavailable');
+    const textPath = join(root, 'large.png');
+    const text = await open(textPath, 'wx');
+    await text.truncate(65 * 1024 * 1024);
+    await text.close();
+    const textHandle = await LocalFilePreview.create(
+      async (consume) => consume(textPath),
+      () => {},
+    );
+    const textPreview = join(root, 'text-preview');
+    await expect(textHandle.materialize(textPreview)).rejects.toThrow(
+      'preview_office_source_budget',
+    );
+    await expect(access(textPreview)).rejects.toThrow();
+    const saved = join(root, 'saved.txt');
+    await savePreviewOriginal(
+      textHandle,
+      async () => saved,
+      () => {},
+    );
+    expect(await hashFile(saved)).toBe(await hashFile(textPath));
+  }));
+
+test('Save As leaves the original intact and aborts on cancel or revoked access', async () =>
+  fixture(async (root, path) => {
+    const alias = join(root, 'alias.md');
+    await link(path, alias);
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {},
+    );
+    await expect(
+      savePreviewOriginal(
+        handle,
+        async () => path,
+        () => {},
+      ),
+    ).rejects.toThrow('preview_save_original');
+    await expect(
+      savePreviewOriginal(
+        handle,
+        async () => alias,
+        () => {},
+      ),
+    ).rejects.toThrow('preview_save_original');
+    await savePreviewOriginal(
+      handle,
+      async () => undefined,
+      () => {},
+    );
+    const destination = join(root, 'export.md');
+    await expect(
+      savePreviewOriginal(
+        handle,
+        async () => {
+          handle.release();
+          return destination;
+        },
+        () => {},
+      ),
+    ).rejects.toThrow('local_preview_released');
+    await expect(access(destination)).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe('original');
+  }));
+
+test('streaming cancellation and post-copy permission revocation remove only owned snapshots', async () =>
+  fixture(async (root, path) => {
+    await writeFile(path, Buffer.alloc(192 * 1024));
+    const abort = new AbortController();
+    let reads = 0;
+    let copying = false;
+    const handle = await LocalFilePreview.create(
+      async (consume) => consume(path),
+      () => {
+        if (copying && ++reads === 4) abort.abort();
+      },
+    );
+    copying = true;
+    const canceled = join(root, 'canceled');
+    await expect(handle.materialize(canceled, abort.signal)).rejects.toThrow();
+    await expect(access(canceled)).rejects.toThrow();
+    let allowed = true;
+    let revokeAfterRead = false;
+    const revoked = await LocalFilePreview.create(
+      async (consume) => {
+        if (!allowed) throw Error('permission_revoked');
+        await consume(path);
+        if (revokeAfterRead) allowed = false;
+      },
+      () => {},
+    );
+    revokeAfterRead = true;
+    const rejected = join(root, 'revoked');
+    await expect(revoked.materialize(rejected)).rejects.toThrow('permission_revoked');
+    await expect(access(rejected)).rejects.toThrow();
+    const existing = join(root, 'existing');
+    await writeFile(existing, 'preserve');
+    await expect(handle.materialize(existing)).rejects.toThrow();
+    expect(await readFile(existing, 'utf8')).toBe('preserve');
+  }));
