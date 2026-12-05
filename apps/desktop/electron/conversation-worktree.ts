@@ -1,0 +1,562 @@
+import { type AgentClient, ClientError, type StartCommandRequest } from '@kite-ai/client';
+import type {
+  StartupWorktreeAttemptView,
+  StartupWorktreeReceipt,
+  StartupWorktreeRequest,
+} from '@kite-ai/service/paired';
+import type { NativeConversationResult, NativeRequest, NativeState } from '../src/native-bridge';
+import { callerDigest, type NativeCallerJournal } from './caller-journal';
+import { inputFileImportId, worktreeAttachmentId } from './input-files';
+import type { NativeWorktreeStart, PrivateData } from './private-data';
+
+type Send = Extract<NativeRequest, { method: 'conversation.send' }>;
+type WorktreeRow = NonNullable<NativeState['conversationWorktrees']>[number];
+export type StartupWorktreePort = (
+  request: StartupWorktreeRequest,
+  options?: { signal?: AbortSignal },
+) => Promise<StartupWorktreeReceipt>;
+
+// The bridge preserves undefined optional fields, while SQLite and HTTP carry JSON.
+function worktreeJSON<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function definitive(error: unknown) {
+  if (error instanceof ClientError && error.status !== undefined)
+    return error.status >= 400 && error.status < 500 && ![408, 425, 429].includes(error.status);
+  return ![
+    'startup_worktree_outcome_unknown',
+    'startup_worktree_unavailable',
+    'network_outcome_unknown',
+    'service_draining',
+    'data_unavailable',
+    'connection_superseded',
+    'native_generation_changed',
+    'permission_intent_pending',
+    'permission_outcome_unknown',
+  ].includes(errorCode(error));
+}
+
+function errorCode(error: unknown) {
+  const code = error instanceof ClientError ? error.code : (error as Error)?.message;
+  return code && /^[a-z][a-z0-9_]{1,80}$/u.test(code)
+    ? code
+    : 'conversation_environment_unavailable';
+}
+
+function pendingFileImports(entry: NativeWorktreeStart) {
+  return !!entry.request.fileIds?.length && !entry.fileImportsReleased;
+}
+
+function originalAttempt(entry: NativeWorktreeStart, row: StartupWorktreeAttemptView) {
+  const { creation, intent } = entry.request;
+  return (
+    row.commandId === intent.commandId &&
+    row.storeId === creation.expectedStoreId &&
+    row.workspaceId === creation.workspaceId &&
+    row.sessionId === creation.sessionId &&
+    row.creationCommandId === creation.commandId
+  );
+}
+
+/** Owns the Main-side staging journal. After submission the paired Service owns all writes. */
+export class NativeConversationWorktrees {
+  private readonly records = new Map<string, NativeWorktreeStart>();
+  private readonly results = new Map<string, NativeConversationResult>();
+  private readonly observed = new Map<string, StartupWorktreeAttemptView>();
+  private polling?: Promise<void>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private closed = false;
+  private loaded = false;
+  private readonly client: AgentClient;
+  private readonly port: StartupWorktreePort;
+  private readonly data: () => PrivateData;
+  private readonly journal: () => NativeCallerJournal;
+  private readonly prepare: (value: NativeWorktreeStart) => Promise<StartCommandRequest>;
+  private readonly notify: () => void;
+  private readonly abort = new AbortController();
+
+  constructor(
+    client: AgentClient,
+    port: StartupWorktreePort,
+    data: () => PrivateData,
+    journal: () => NativeCallerJournal,
+    prepare: (value: NativeWorktreeStart) => Promise<StartCommandRequest>,
+    notify: () => void,
+  ) {
+    this.client = client;
+    this.port = (input) => port(input, { signal: this.abort.signal });
+    this.data = data;
+    this.journal = journal;
+    this.prepare = prepare;
+    this.notify = notify;
+  }
+
+  private get storeId() {
+    return this.client.serverInfo?.storeId;
+  }
+
+  private load() {
+    if (this.loaded) return;
+    const storeId = this.storeId;
+    if (!storeId) return;
+    for (const entry of this.data().worktreeStarts?.() ?? []) {
+      if (entry.request.intent.expectedStoreId === storeId) {
+        const id = entry.request.intent.commandId;
+        this.records.set(id, entry);
+        if (!entry.settled || entry.terminal) this.publish(entry);
+      }
+    }
+    this.loaded = true;
+  }
+
+  private save(value: NativeWorktreeStart) {
+    const data = this.data();
+    if (!data.saveWorktreeStart) throw new ClientError('draft_storage_unavailable');
+    data.saveWorktreeStart(value);
+    this.records.set(value.request.intent.commandId, value);
+  }
+
+  get busy() {
+    return [...this.records.values()].some((entry) => !entry.settled);
+  }
+
+  private status(
+    row: StartupWorktreeAttemptView | undefined,
+    entry?: NativeWorktreeStart,
+  ): WorktreeRow['status'] {
+    if (row?.phase === 'accepted') return 'created';
+    if (
+      (row?.phase === 'failed' || row?.phase === 'cancelled') &&
+      entry &&
+      !entry.settled &&
+      pendingFileImports(entry)
+    )
+      return 'cleaning';
+    if (row?.phase === 'failed' || entry?.terminal === 'failed') return 'failed';
+    if (row?.phase === 'cancelled' || entry?.terminal === 'cancelled') return 'cancelled';
+    if (row?.phase === 'cleaning') return 'cleaning';
+    if (row?.phase === 'cancelling' || entry?.cancel) return 'cancelling';
+    return 'creating';
+  }
+
+  private publish(entry: NativeWorktreeStart, receipt?: NativeConversationResult['input']) {
+    const id = entry.request.intent.commandId;
+    const row = this.observed.get(id);
+    const status = this.status(row, entry);
+    const worktree = {
+      status,
+      branch: row?.branch ?? row?.startBranch ?? entry.request.worktree?.branch ?? 'HEAD',
+    };
+    const failed = status === 'failed' || status === 'cancelled' || receipt?.phase === 'rejected';
+    const result: NativeConversationResult = {
+      kind: 'conversation',
+      commandId: id,
+      stage: status === 'created' ? 'input' : 'create',
+      phase: failed ? 'failed' : receipt ? 'accepted' : 'sending',
+      worktree,
+      ...(row
+        ? {
+            creation: {
+              phase: 'created' as const,
+              input: { ...entry.request.creation, firstInputCommandId: id },
+            },
+          }
+        : {}),
+      ...(receipt ? { input: receipt } : {}),
+      code:
+        entry.failure ??
+        row?.code ??
+        (status === 'cancelled' ? 'conversation_worktree_cancelled' : receipt?.error),
+    };
+    this.results.set(id, result);
+    return result;
+  }
+
+  state(): Pick<NativeState, 'conversationWorktrees' | 'worktreePreparation'> {
+    const rows: WorktreeRow[] = [...this.observed.values()].map((value) => ({
+      commandId: value.commandId,
+      sessionId: value.sessionId,
+      workspaceId: value.workspaceId,
+      branch: value.branch ?? value.startBranch ?? 'HEAD',
+      status: this.status(value, this.records.get(value.commandId)),
+      reason: this.results.get(value.commandId)?.code ?? value.code,
+    }));
+    const records = [...this.records.values()];
+    for (const [index, entry] of records.entries()) {
+      const { creation, intent } = entry.request;
+      if (this.observed.has(intent.commandId)) continue;
+      const result = this.results.get(intent.commandId);
+      if (!result?.worktree) continue;
+      const successor = records
+        .slice(index + 1)
+        .find(
+          (value) =>
+            value.request.creation.sessionId === creation.sessionId &&
+            this.observed.has(value.request.intent.commandId),
+        );
+      const before = rows.findIndex((row) => row.commandId === successor?.request.intent.commandId);
+      rows.splice(before === -1 ? rows.length : before, 0, {
+        ...result.worktree,
+        commandId: intent.commandId,
+        sessionId: creation.sessionId,
+        workspaceId: creation.workspaceId,
+        reason: result.code,
+      });
+    }
+    const last = records.at(-1);
+    const result = last && this.results.get(last.request.intent.commandId);
+    return {
+      conversationWorktrees: rows,
+      ...(last && result && result.input?.command?.status !== 'applied'
+        ? {
+            worktreePreparation: {
+              result,
+              draft: last.draft,
+              creation: last.request.creation,
+              worktree: last.request.worktree ?? {},
+              workspaceId: last.request.creation.workspaceId,
+              attachmentRevision: last.request.attachmentRevision,
+              hasAttachments: !!(
+                last.request.imageIds?.length ||
+                last.request.fileIds?.length ||
+                last.request.intent.images?.length ||
+                last.request.intent.files?.length
+              ),
+            },
+          }
+        : {}),
+    };
+  }
+
+  send(input: Send): NativeConversationResult {
+    this.load();
+    const request = worktreeJSON(input);
+    const { creation, intent, preparationRevision } = request;
+    const previous = this.records.get(intent.commandId);
+    if (previous) {
+      if (callerDigest(previous.request) !== callerDigest(request))
+        throw new ClientError('caller_intent_conflict');
+      return this.results.get(intent.commandId) ?? this.publish(previous);
+    }
+    if (this.busy || preparationRevision === undefined || !request.worktree || request.targetBranch)
+      throw new ClientError('conversation_submission_pending');
+    if (
+      request.attachmentRevision === undefined &&
+      (request.imageIds?.length || request.fileIds?.length)
+    )
+      throw new ClientError('attachment_revision_conflict');
+    const data = this.data();
+    const original = data.read({
+      storeId: intent.expectedStoreId,
+      workspaceId: 'new-conversation',
+      rootSessionId: 'new-conversation',
+    });
+    const text = intent.content + (request.draftLineEndings ?? '');
+    if (
+      original.revision !== preparationRevision ||
+      original.content !== text ||
+      original.browserAnnotations?.length ||
+      original.outputFiles?.length
+    )
+      throw new ClientError('draft_revision_conflict');
+    const scope = {
+      storeId: intent.expectedStoreId,
+      workspaceId: creation.workspaceId,
+      rootSessionId: creation.sessionId,
+    };
+    const draft = worktreeJSON(data.save(scope, data.read(scope).revision, text));
+    const entry: NativeWorktreeStart = { request, draft };
+    this.save(entry);
+    const result = this.publish(entry);
+    this.refresh();
+    return result;
+  }
+
+  lookup(commandId: string) {
+    this.load();
+    const result = this.results.get(commandId);
+    if (result) this.refresh();
+    return result;
+  }
+
+  cancel(commandId: string): NativeConversationResult {
+    this.load();
+    const entry = this.records.get(commandId);
+    if (!entry) throw new ClientError('caller_intent_missing');
+    if (entry.terminal || entry.cancel) return this.results.get(commandId) ?? this.publish(entry);
+    const updated = { ...entry, cancel: true };
+    this.save(updated);
+    const result = this.publish(updated, this.results.get(commandId)?.input);
+    this.refresh();
+    return result;
+  }
+
+  refresh() {
+    if (this.closed) return;
+    if (this.polling) return this.polling;
+    clearTimeout(this.timer);
+    this.polling = this.poll()
+      .catch(() => {
+        // A failed read reveals nothing about the already saved attempt.
+      })
+      .finally(() => {
+        this.polling = undefined;
+        if (
+          !this.closed &&
+          [...this.records.values()].some(
+            (entry) =>
+              !entry.settled ||
+              (entry.terminal && pendingFileImports(entry)) ||
+              (entry.cancel && !entry.cancelSent && !entry.terminal),
+          )
+        ) {
+          this.timer = setTimeout(() => this.refresh(), 750);
+          this.timer.unref();
+        }
+      });
+    return this.polling;
+  }
+
+  async readHistory(sessionId: string) {
+    const storeId = this.storeId;
+    if (this.closed || !storeId) return;
+    try {
+      const { attempts } = await this.port({
+        operation: 'lookup',
+        expectedStoreId: storeId,
+        sessionId,
+      });
+      if (this.closed || this.storeId !== storeId) return;
+      for (const row of attempts) {
+        if (row.storeId === storeId && row.sessionId === sessionId) this.observe(row);
+      }
+      if (attempts.length) this.notify();
+    } catch {
+      // A read failure preserves the last verified history.
+    }
+  }
+
+  private async poll() {
+    this.load();
+    const storeId = this.storeId;
+    if (!storeId) return;
+    const previous = JSON.stringify(this.state());
+    const { attempts } = await this.port({ operation: 'lookup', expectedStoreId: storeId });
+    if (this.closed || this.storeId !== storeId) return;
+    for (const row of attempts) {
+      if (row.storeId !== storeId) throw new ClientError('store_identity_mismatch');
+      this.observe(row);
+    }
+    for (const [id, entry] of this.records) {
+      if (this.closed || this.storeId !== storeId) return;
+      if (!entry.settled) await this.advance(id).catch(() => {});
+      else if (entry.terminal && pendingFileImports(entry))
+        await this.repairFileImports(entry).catch(() => {});
+      else if (entry.cancel && !entry.cancelSent && !entry.terminal)
+        await this.forwardCancel(entry).catch(() => {});
+    }
+    if (!this.closed && previous !== JSON.stringify(this.state())) this.notify();
+  }
+
+  private observe(row: StartupWorktreeAttemptView) {
+    const old = this.observed.get(row.commandId);
+    if (!old || BigInt(old.revision) <= BigInt(row.revision)) this.observed.set(row.commandId, row);
+  }
+
+  private async forwardCancel(entry: NativeWorktreeStart) {
+    const { expectedStoreId, commandId } = entry.request.intent;
+    const { attempts } = await this.port({ operation: 'cancel', expectedStoreId, commandId });
+    if (this.closed || expectedStoreId !== this.storeId) return;
+    const row = attempts.find((attempt) => attempt.commandId === commandId);
+    if (
+      !row ||
+      row.sessionId !== entry.request.creation.sessionId ||
+      row.storeId !== expectedStoreId
+    )
+      return;
+    this.observe(row);
+    this.save({ ...this.records.get(commandId)!, cancelSent: true });
+  }
+
+  private async releaseFileImports(entry: NativeWorktreeStart) {
+    const { fileIds, creation, intent } = entry.request;
+    const { sessionId, expectedStoreId } = creation;
+    const signal = this.abort.signal;
+    for (const draftId of fileIds ?? []) {
+      signal.throwIfAborted();
+      if (this.storeId !== expectedStoreId) throw new ClientError('store_identity_mismatch');
+      const id = inputFileImportId(
+        expectedStoreId,
+        sessionId,
+        worktreeAttachmentId(intent.commandId, draftId),
+      );
+      const file = await this.client
+        .getInputFileImport(sessionId, id, { signal })
+        .catch((error) => {
+          if (
+            error instanceof ClientError &&
+            error.code === 'input_file_not_found' &&
+            error.status === 404
+          )
+            return undefined;
+          throw error;
+        });
+      signal.throwIfAborted();
+      if (this.storeId !== expectedStoreId || (file && file.originStoreId !== expectedStoreId))
+        throw new ClientError('store_identity_mismatch');
+      if (file?.state === 'prepared')
+        await this.client.releaseInputFileImport(sessionId, id, { signal });
+    }
+  }
+
+  private async repairFileImports(entry: NativeWorktreeStart) {
+    const { commandId, expectedStoreId } = entry.request.intent;
+    const known = this.observed.get(commandId);
+    const row =
+      known ??
+      (await this.port({ operation: 'lookup', expectedStoreId, commandId })).attempts.find(
+        (attempt) => attempt.commandId === commandId,
+      );
+    if (this.closed || this.storeId !== expectedStoreId) return;
+    if (row && !originalAttempt(entry, row))
+      throw new ClientError('conversation_original_unresolved');
+    if (row?.phase === 'failed' || row?.phase === 'cancelled') await this.releaseFileImports(entry);
+    else if (row || entry.prepared) return;
+    if (!this.closed && this.storeId === expectedStoreId) {
+      this.save({ ...entry, fileImportsReleased: true });
+    }
+  }
+
+  private async advance(id: string) {
+    let entry = this.records.get(id)!;
+    const { request } = entry;
+    const creation = request.creation;
+    const scope = { expectedStoreId: creation.expectedStoreId, commandId: id };
+    let row = this.observed.get(id);
+    if (!row) {
+      try {
+        const known = await this.port({ operation: 'lookup', ...scope });
+        row = known.attempts.find((attempt) => attempt.commandId === id);
+        if (!row) {
+          const result = await this.port({
+            operation: 'reserve',
+            ...scope,
+            workspaceId: creation.workspaceId,
+            sessionId: creation.sessionId,
+            creationCommandId: creation.commandId,
+            title: creation.title,
+            content: request.intent.content,
+            startBranch: request.worktree?.branch,
+          });
+          row = result.attempts.find((attempt) => attempt.commandId === id);
+        }
+      } catch (error) {
+        if (!definitive(error)) return;
+        if (this.closed) return;
+        entry = {
+          ...this.records.get(id)!,
+          failure: errorCode(error),
+          settled: true,
+          terminal: 'failed',
+          fileImportsReleased: true,
+        };
+        this.save(entry);
+        this.publish(entry);
+        return;
+      }
+      if (!row) return;
+    }
+    if (this.closed || this.storeId !== scope.expectedStoreId) return;
+    if (!originalAttempt(entry, row)) throw new ClientError('conversation_original_unresolved');
+    this.observe(row);
+    entry = this.records.get(id)!;
+    if (!this.results.get(id)?.creation) {
+      this.publish(entry);
+      this.notify();
+    }
+    if (row.phase === 'cancelled' || row.phase === 'failed') {
+      if (pendingFileImports(entry)) {
+        this.publish(entry);
+        await this.releaseFileImports(entry);
+        if (this.closed || this.storeId !== scope.expectedStoreId) return;
+      }
+      entry = {
+        ...entry,
+        settled: true,
+        terminal: entry.failure ? 'failed' : row.phase,
+        fileImportsReleased: true,
+      };
+      if (entry.prepared && this.data().caller(id)) {
+        this.data().finishCaller(id, 'rejected');
+        this.data().clearCaller(id);
+      }
+      this.save(entry);
+      this.publish(entry);
+      return;
+    }
+    if (entry.cancel && !entry.cancelSent) {
+      await this.forwardCancel(entry);
+      entry = this.records.get(id)!;
+    }
+    if (row.phase === 'accepted') {
+      const command = await this.journal().lookup(id);
+      const input: NativeConversationResult['input'] = {
+        sessionId: creation.sessionId,
+        intent: { kind: 'run.start', ...scope },
+        phase:
+          command.status === 'applied'
+            ? 'applied'
+            : command.status === 'rejected'
+              ? 'rejected'
+              : 'accepted',
+        command,
+      };
+      if (input.phase === 'applied' || input.phase === 'rejected') {
+        const data = this.data();
+        if (input.phase === 'applied' && request.preparationRevision !== undefined) {
+          try {
+            data.consumePreparation?.(request.preparationRevision, entry.draft, id);
+          } catch {
+            // A newer draft cannot change an applied command's outcome.
+          }
+        }
+        entry = { ...entry, settled: true };
+        this.save(entry);
+      }
+      this.publish(entry, input);
+      return;
+    }
+    if (!entry.cancel && row.phase === 'reserved') {
+      try {
+        const prepared = entry.prepared ?? worktreeJSON(await this.prepare(entry));
+        if (this.closed) return;
+        entry = { ...this.records.get(id)!, prepared };
+        this.save(entry);
+        if (!entry.cancel && !this.closed) {
+          await this.journal().prepareWorktree(creation.sessionId, prepared);
+          this.journal().releaseFirst(id);
+          entry = this.records.get(id)!;
+          if (!entry.cancel && !this.closed) {
+            const { expectedStoreId: _storeId, commandId: _id, ...body } = prepared;
+            const result = await this.port({ operation: 'submit', ...scope, request: body });
+            for (const attempt of result.attempts) this.observe(attempt);
+          }
+        }
+      } catch (error) {
+        if (!this.closed && definitive(error)) {
+          entry = { ...this.records.get(id)!, cancel: true, failure: errorCode(error) };
+          this.save(entry);
+        }
+      }
+    }
+    this.publish(entry);
+  }
+
+  async close() {
+    this.closed = true;
+    this.abort.abort();
+    clearTimeout(this.timer);
+    await this.polling;
+  }
+}

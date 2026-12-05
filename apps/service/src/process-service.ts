@@ -26,6 +26,10 @@ import {
 } from '@kite-ai/agent/mcp';
 import { managedPluginMcpServerId } from '@kite-ai/agent/mcp-entry';
 import { nodeFfiAsset } from '@kite-ai/agent/native-ffi';
+import {
+  createDesktopStartupWorktreeWorker,
+  desktopStartupWorktreeHostAvailable,
+} from '@kite-ai/agent/permissions/shell';
 import { electronFrameworks, findExecutable } from '@kite-ai/agent/platform-runtime';
 import { type ProfileSelection, selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
@@ -46,6 +50,7 @@ import {
 } from './bootstrap';
 import { createDefaultProcessConfiguration, type ShellConfigurationOptions } from './configuration';
 import { createDesktopShellEnvironments } from './desktop-shell';
+import { createDesktopStartupWorktreeCoordinator } from './desktop-startup-worktree-coordinator';
 import { startService } from './index';
 import type { McpEnvironmentReader } from './mcp-launch-configuration';
 import { assertMcpSourceStdioAssetsClosed } from './mcp-source-configuration';
@@ -242,6 +247,7 @@ export async function assembleProcessService(
   let registryRuntime: RegistryRuntime | undefined;
   let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let desktopShell: ReturnType<typeof createDesktopShellEnvironments> | undefined;
+  let shell: ShellConfigurationOptions | undefined;
   const windowsDesktop =
     !configure && startup.windowsDesktop && process.platform === 'win32' && process.arch === 'x64';
   try {
@@ -261,7 +267,7 @@ export async function assembleProcessService(
             options.registryRuntime?.applicationLauncher ?? packagedRegistryLauncher(),
         },
       );
-    const shell = configure
+    shell = configure
       ? undefined
       : await measureServiceStartup('shell_runtime', () =>
           packagedShellAssets(
@@ -331,6 +337,7 @@ export async function assembleProcessService(
     ...runtimeConfiguration
   } = configuration;
   let runtime: ReturnType<typeof createRuntime> | undefined;
+  let startupWorktree: ReturnType<typeof createDesktopStartupWorktreeCoordinator> | undefined;
   let artifacts: ReturnType<typeof createArtifactStore> | undefined;
   let workspaceSerialLocks: ReturnType<typeof createWorkspaceSerialLocks> | undefined;
   let trace: ProfileTraceRuntime | undefined;
@@ -422,6 +429,20 @@ export async function assembleProcessService(
       }
     }
     const desktopPair = runtime && isDesktopPairedStartup(startup);
+    const permissions = permissionManagement?.(runtime);
+    const desktopShellSettings = runtime && store && desktopShell?.settings(store);
+    if (desktopPair && runtime && permissions && desktopStartupWorktreeHostAvailable(shell)) {
+      const qualifiedShell = shell!;
+      startupWorktree = createDesktopStartupWorktreeCoordinator({
+        runtime,
+        subjectId,
+        controlDirectory: selected.coordinationPath,
+        permissions,
+        shellSelection: desktopShellSettings ? desktopShellSettings.selection : undefined,
+        worker: (input) =>
+          createDesktopStartupWorktreeWorker({ ...input, options: qualifiedShell }),
+      });
+    }
     const marketplaceStore = desktopPair ? createAgentPluginStore(selected.profilePath) : undefined;
     const service = await measureServiceStartup('http', () =>
       startService({
@@ -431,6 +452,7 @@ export async function assembleProcessService(
           ? createOutputPreviews(runtime, selected.profilePath, subjectId)
           : undefined,
         beforeResourceClose: async () => {
+          await startupWorktree?.close();
           await registryRuntime?.close();
           await trace?.close();
           assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
@@ -443,7 +465,8 @@ export async function assembleProcessService(
         },
         configurationManagement: configurationManagement?.(runtime),
         webSearchTest: runtime ? webSearchTest?.(runtime) : undefined,
-        permissionManagement: permissionManagement?.(runtime),
+        permissionManagement: permissions,
+        startupWorktree: startupWorktree?.port,
         diagnosticSource,
         readyPluginMcp,
         skillCatalogue,
@@ -575,7 +598,7 @@ export async function assembleProcessService(
               },
             }
           : {}),
-        ...(runtime && store && desktopShell ? { desktopShell: desktopShell.settings(store) } : {}),
+        ...(desktopShellSettings ? { desktopShell: desktopShellSettings } : {}),
         sessionLogs: store
           ? (query, observer) => readSessionLogs(store!, query, observer)
           : undefined,
@@ -593,11 +616,13 @@ export async function assembleProcessService(
       }),
     );
     if (isDesktopPairedStartup(startup)) runtime?.startDesktopRecovery(subjectId);
+    startupWorktree?.start();
     return service;
   } catch (error) {
     try {
       assertMcpSourceStdioAssetsClosed(selected.profileAccessKey);
       await trace?.close();
+      await startupWorktree?.close();
       await runtime?.close();
       await workspaceSerialLocks?.close();
       runtimeAssetAccess?.release();

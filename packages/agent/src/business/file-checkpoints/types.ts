@@ -51,6 +51,8 @@ export interface FileCheckpointOptions {
   protectedPaths: readonly string[];
   /** Trusted host opt-in: ordinary read/list/search/glob and mutations share the protected scope. */
   protectReads?: boolean;
+  /** Private-data workspace exception also requires owner-exclusive, non-hardlinked reads. */
+  strictReads?: boolean;
   /** Actual Store/Session/Workspace/Run/selected complete Message proof, never user JSON. */
   readBoundary?: (
     context: ToolContext,

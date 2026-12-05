@@ -335,6 +335,7 @@ export type NativeBranchFacts = {
   storeId: string;
   workspaceId: string;
   repository: boolean;
+  worktreeAvailable?: boolean;
   current?: string;
   branches: readonly string[];
   label: string;
@@ -347,6 +348,10 @@ export type NativeConversationResult = {
   creation?: NativeCreation;
   input?: InputMetadata;
   permissionCommandId?: string;
+  worktree?: {
+    branch: string;
+    status: 'creating' | 'cancelling' | 'cleaning' | 'created' | 'cancelled' | 'failed';
+  };
   code?: string;
 };
 export type NativeGrantFacts = { observationId: number; page: PermissionGrantPage };
@@ -581,6 +586,21 @@ export type NativeWorkspaceRemoval = {
   error?: string;
 };
 export type NativeState = {
+  readonly conversationWorktrees?: readonly (NonNullable<NativeConversationResult['worktree']> & {
+    commandId: string;
+    sessionId: string;
+    workspaceId: string;
+    reason?: string;
+  })[];
+  readonly worktreePreparation?: {
+    result: NativeConversationResult;
+    creation: NativeCreation['input'];
+    worktree: { branch?: string };
+    workspaceId: string;
+    draft: NativeDraft;
+    attachmentRevision?: number;
+    hasAttachments?: boolean;
+  };
   /** Start of the current Electron Main lifetime, including renderer or Service reconnects. */
   readonly clientStartedAt?: number;
   readonly pendingAttachmentDrafts?: boolean;
@@ -851,8 +871,10 @@ export type NativeRequest =
       imageIds?: readonly string[];
       fileIds?: readonly string[];
       targetBranch?: string;
+      worktree?: { branch?: string };
     }
   | { method: 'conversation.lookup'; generation: number; commandId: string }
+  | { method: 'conversation.cancel'; generation: number; commandId: string }
   | { method: 'settings.providers.read'; generation: number }
   | { method: 'settings.providers.close'; generation: number }
   | {

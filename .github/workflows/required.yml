@@ -224,6 +224,18 @@ jobs:
         name: Check native Office file history and permissions in Electron
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-host.log "{0}"
         run: bun test --parallel=1 --max-concurrency=1 apps/desktop/test/isolated/windows-office-editor.test.ts
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'Windows' }}
+        name: Verify Windows Job ownership and worktree directory identity
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-worktree-ownership.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 --test-name-pattern "^Windows " packages/agent/test/isolated/jobs/windows-owned-child.test.ts packages/agent/test/isolated/tools/git-worktree/paths.test.ts
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'Windows' }}
+        name: Check Windows startup worktree cancellation and recovery with Git
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-worktree-service.log "{0}"
+        run: bun test --parallel=1 --max-concurrency=1 apps/service/test/isolated/desktop-startup-worktree.test.ts
+      - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'Windows' }}
+        name: Exercise startup worktree cancellation and retry in Electron
+        shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-worktree-window.log "{0}"
+        run: bun apps/desktop/test/native-startup-worktree-electron-runner.fixture.ts
       - if: ${{ !cancelled() && steps.desktop-build.outcome == 'success' && runner.os == 'macOS' }}
         name: Check Electron preload, service refresh and shutdown
         shell: bun run scripts/ci/logged-shell.ts --log=dist/unified-evidence/desktop-host.log "{0}"

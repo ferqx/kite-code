@@ -902,6 +902,64 @@ native(
 );
 
 native(
+  'A registered linked workspace resolves its original Session from a persisted model create intent',
+  async () => {
+    const f = await fixture();
+    let bodyError: unknown;
+    try {
+      const created = await f.run('auto-create', 'auto');
+      const tool = created.executions.find((row) => row.definitionId === 'git.worktree')!;
+      expect(tool.input).toMatchObject({ action: 'create', path: f.target });
+      expect(tool.input).not.toHaveProperty('key');
+      expect(tool.input).not.toHaveProperty('permissions');
+      expect(tool.result).toMatchObject({ outcome: 'succeeded' });
+      const expectedStoreId = (await f.store.getMetadata()).storeId;
+      const workspaceId = 'registered-target';
+      await f.runtime.createWorkspace({
+        expectedStoreId,
+        id: workspaceId,
+        rootUri: pathToFileURL(f.target).href,
+        name: 'registered target',
+      });
+      for (const subjectId of ['owner', 'other']) {
+        await f.runtime.createSession({
+          expectedStoreId,
+          workspaceId,
+          subjectId,
+          sessionId: `linked-${subjectId}`,
+          commandId: `create-linked-${subjectId}`,
+          title: `linked ${subjectId}`,
+        });
+      }
+      const owner = await f.runtime.listSessionDirectory({
+        expectedStoreId,
+        workspaceId,
+        subjectId: 'owner',
+      });
+      expect(owner.items).toMatchObject([
+        {
+          session: { id: 'linked-owner' },
+          worktreeSource: { sessionId: 'auto-create', workspaceId: 'source' },
+        },
+      ]);
+      const other = await f.runtime.listSessionDirectory({
+        expectedStoreId,
+        workspaceId,
+        subjectId: 'other',
+      });
+      expect(other.items.map((entry) => entry.session.id)).toEqual(['linked-other']);
+      expect(other.items[0]).not.toHaveProperty('worktreeSource');
+    } catch (error) {
+      bodyError = error;
+      throw error;
+    } finally {
+      await f.close(bodyError);
+    }
+  },
+  90000,
+);
+
+native(
   'Auto exemption retains dirty, registered workspace, overlap and requested write-scope protections',
   async () => {
     const f = await fixture();

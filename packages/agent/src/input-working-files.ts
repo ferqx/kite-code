@@ -8,6 +8,12 @@ export interface WorkingInputScope {
   subjectId: string;
   commandId: string;
   importId: string;
+  /** Trusted preparation owner only while the new worktree is provisional. */
+  startupWorktreeOwnerId?: string;
+}
+export interface WorkingInputRoot {
+  rootUri: string;
+  identity: WorkingInputRecord['rootIdentity'] | null;
 }
 export interface WorkingInputRecord {
   commandId: string;
@@ -126,6 +132,41 @@ export interface WorkingInputAttachment {
   contextSelectionId: string;
 }
 
+export interface StartupWorkingInput {
+  record: WorkingInputRecord | null;
+  staged: StartupWorkingInputStaging | null;
+  relativePath: string;
+  reference: ArtifactReference;
+}
+
+export interface StartupWorkingInputStaging {
+  temporaryName: string;
+  fileIdentity: WorkingInputRecord['fileIdentity'];
+  rootIdentity: WorkingInputRecord['rootIdentity'];
+  containerIdentity: WorkingInputRecord['rootIdentity'];
+  directoryIdentity: WorkingInputRecord['rootIdentity'];
+  containerCreated: boolean;
+  directoryCreated: boolean;
+}
+
+export function isStartupWorkingInputStaging(value: unknown): value is StartupWorkingInputStaging {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const staged = value as Partial<StartupWorkingInputStaging>;
+  return (
+    Object.keys(staged).length === 7 &&
+    typeof staged.temporaryName === 'string' &&
+    /^\.kite-input-[a-f0-9-]{36}$/.test(staged.temporaryName) &&
+    typeof staged.containerCreated === 'boolean' &&
+    typeof staged.directoryCreated === 'boolean' &&
+    [
+      staged.fileIdentity,
+      staged.rootIdentity,
+      staged.containerIdentity,
+      staged.directoryIdentity,
+    ].every(isFileIdentity)
+  );
+}
+
 export interface BoundInputFile {
   imported: InputFileImport;
   working: WorkingInputRecord | null;
@@ -144,9 +185,16 @@ export interface WorkingInputFilesPort {
     relativePath: string;
     reference: ArtifactReference;
     existing: WorkingInputRecord | null;
+    expectedRootIdentity?: WorkingInputRecord['rootIdentity'];
+    stageStartupTemporary?(staged: StartupWorkingInputStaging): Promise<void>;
     content(): AsyncIterable<Uint8Array>;
     signal?: AbortSignal;
   }): Promise<Pick<WorkingInputRecord, 'rootIdentity' | 'fileIdentity'>>;
+  cleanupStartup?(input: {
+    rootUri: string;
+    rootIdentity: WorkingInputRecord['rootIdentity'];
+    inputs: StartupWorkingInput[];
+  }): Promise<void>;
 }
 export interface PrepareWorkingInputsRequest {
   expectedStoreId: string;

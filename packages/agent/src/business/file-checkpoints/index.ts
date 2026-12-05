@@ -387,6 +387,7 @@ export function createFileCheckpointing(options: FileCheckpointOptions) {
     expectedRootIdentity: selected.expectedIdentity,
     protectedPaths: [...options.protectedPaths],
     ...(options.protectReads !== undefined ? { protectReads: options.protectReads } : {}),
+    ...(options.strictReads !== undefined ? { strictReads: options.strictReads } : {}),
   });
   const initial = selected.expectedIdentity ?? lstatSync(selected.root, { bigint: true });
   const workspace = { device: String(initial.dev), inode: String(initial.ino) };

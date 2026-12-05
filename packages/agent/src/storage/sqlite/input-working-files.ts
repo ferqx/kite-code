@@ -5,16 +5,22 @@ import {
   workingInputNamespace as namespace,
   workingInputRecordKey as recordKey,
   type WorkingInputRecord,
+  type WorkingInputRoot,
   type WorkingInputScope,
   workingInputPath,
 } from '../../input-working-files';
 import { canonicalJson } from '../../json';
 import { AgentError, type Json } from '../types';
 import type { SqliteOperations } from './operations';
+import { getSessionExecutionRoot } from './session-execution-root';
 
-function scope(ops: SqliteOperations, input: WorkingInputScope) {
+function root(
+  ops: SqliteOperations,
+  input: Omit<WorkingInputScope, 'importId'>,
+  registering: boolean,
+): WorkingInputRoot {
   ops.identity(input.expectedStoreId);
-  if (![input.commandId, input.importId].every((id) => /^[A-Za-z0-9_-]{1,100}$/.test(id)))
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(input.commandId))
     throw new AgentError('input_preparation_invalid');
   const row = ops.row(
     `SELECT s.delete_requested, c.subject_id, w.root_uri
@@ -24,6 +30,60 @@ function scope(ops: SqliteOperations, input: WorkingInputScope) {
   );
   if (!row || row.subject_id !== input.subjectId || row.delete_requested)
     throw new AgentError('input_file_scope_denied');
+  if (ops.hasStartupWorktrees) {
+    const attempt = ops.row(
+      `SELECT command_id,origin_store_id,owner_id,state,target_uri,target_identity_json
+       FROM startup_worktree WHERE session_id=? ORDER BY seq DESC LIMIT 1`,
+      input.sessionId,
+    );
+    if (attempt?.state === 'accepted' && input.startupWorktreeOwnerId === undefined) {
+      const bound = getSessionExecutionRoot(ops, { sessionId: input.sessionId });
+      return {
+        rootUri: bound.effectiveRootUri,
+        identity: bound.identity && { device: bound.identity.dev, inode: bound.identity.ino },
+      };
+    }
+    if (attempt) {
+      if (
+        !input.startupWorktreeOwnerId ||
+        attempt.command_id !== input.commandId ||
+        attempt.origin_store_id !== input.expectedStoreId ||
+        attempt.owner_id !== input.startupWorktreeOwnerId ||
+        !(attempt.state === 'ready' || (registering && attempt.state === 'cleaning')) ||
+        !attempt.target_uri ||
+        !attempt.target_identity_json
+      )
+        throw new AgentError('input_preparation_scope_denied');
+      const identity = JSON.parse(String(attempt.target_identity_json));
+      return {
+        rootUri: String(attempt.target_uri),
+        identity: { device: identity.dev, inode: identity.ino },
+      };
+    }
+  }
+  if (input.startupWorktreeOwnerId !== undefined)
+    throw new AgentError('input_preparation_scope_denied');
+  return { rootUri: String(row.root_uri), identity: null };
+}
+
+export function getWorkingInputRoot(
+  ops: SqliteOperations,
+  input: Omit<WorkingInputScope, 'importId'>,
+): WorkingInputRoot {
+  ops.db.run('BEGIN');
+  try {
+    const result = root(ops, input, false);
+    ops.db.run('COMMIT');
+    return result;
+  } catch (error) {
+    return ops.rollback(error);
+  }
+}
+
+function scope(ops: SqliteOperations, input: WorkingInputScope, registering = false) {
+  const workingRoot = root(ops, input, registering);
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(input.importId))
+    throw new AgentError('input_preparation_invalid');
   const imported = ops.row(
     'SELECT * FROM input_file_import WHERE id=? AND session_id=? AND subject_id=?',
     input.importId,
@@ -41,7 +101,7 @@ function scope(ops: SqliteOperations, input: WorkingInputScope) {
   const command = ops.row('SELECT session_id,subject_id FROM command WHERE id=?', input.commandId);
   if (command && (command.session_id !== input.sessionId || command.subject_id !== input.subjectId))
     throw new AgentError('input_preparation_conflict');
-  return { rootUri: String(row.root_uri), imported, command };
+  return { ...workingRoot, imported, command };
 }
 /** Internal exact-row reader for callers that already proved the original scope in this transaction. */
 export function readWorkingInputInTransaction(
@@ -93,10 +153,13 @@ export function getWorkingInput(
 }
 export function registerWorkingInput(
   ops: SqliteOperations,
-  input: WorkingInputScope & { record: WorkingInputRecord },
+  input: WorkingInputScope & {
+    record: WorkingInputRecord;
+    executionRootIdentity?: WorkingInputRecord['rootIdentity'];
+  },
 ): WorkingInputRecord {
   return ops.tx(() => {
-    const actual = scope(ops, input),
+    const actual = scope(ops, input, true),
       record = input.record,
       old = readWorkingInputInTransaction(ops, input);
     if (
@@ -105,6 +168,9 @@ export function registerWorkingInput(
       record.inputRefId !== `input-file-${input.importId}` ||
       record.workingRelativePath !== workingInputPath(input, String(actual.imported.name)) ||
       record.workspaceRootUri !== actual.rootUri ||
+      (actual.identity &&
+        (actual.identity.device !== input.executionRootIdentity?.device ||
+          actual.identity.inode !== input.executionRootIdentity?.inode)) ||
       record.state !== 'ready' ||
       ![record.rootIdentity, record.fileIdentity].every(
         (identity) => identity && /^\d+$/.test(identity.device) && /^\d+$/.test(identity.inode),

@@ -1,0 +1,486 @@
+import { Database } from 'bun:sqlite';
+import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { temporaryDirectory } from '../../../../../tests/fixtures/test-filesystem';
+import { canonicalJson, semanticDigest } from '../../../src/json';
+import { openSqliteStore } from '../../../src/sqlite';
+import type { Json, StartupRunRequest } from '../../../src/storage';
+
+const request: StartupRunRequest = {
+  kind: 'run.start',
+  content: 'original draft',
+  selectedSkills: [],
+};
+const ownerId = 'startup-owner';
+
+async function fixture() {
+  const directory = temporaryDirectory('kite-startup-worktree-');
+  const source = {
+    rootUri: pathToFileURL(join(directory, 'source')).href,
+    identity: { dev: '1', ino: '10' },
+  };
+  const options = { dataRoot: directory, profile: 'test' };
+  const store = await openSqliteStore(options);
+  const expectedStoreId = (await store.getMetadata()).storeId;
+  const scope = { expectedStoreId, subjectId: 'user', sessionId: 'session' };
+  const attempt = {
+    ...scope,
+    commandId: 'first',
+    workspaceId: 'workspace',
+    creationCommandId: 'create',
+    title: '',
+    startBranch: 'main',
+  };
+  await store.createWorkspace({
+    expectedStoreId,
+    id: attempt.workspaceId,
+    rootUri: source.rootUri,
+    name: 'source',
+  });
+  const trust = {
+    expectedStoreId,
+    subjectId: scope.subjectId,
+    kind: 'workspace.trust' as const,
+    scope: `workspace:${attempt.workspaceId}`,
+  };
+  async function setTrust(commandId: string, trusted: boolean) {
+    const safeRequest = {
+      scope: 'workspace',
+      workspaceId: attempt.workspaceId,
+      trusted,
+      ifRevision: (await store.readHostControl(trust)).revision,
+      canonicalIdentity: 'a'.repeat(64),
+      externalReadScopeDigest: 'b'.repeat(64),
+    };
+    const mutation = { ...trust, commandId, requestDigest: await semanticDigest(safeRequest) };
+    await store.beginHostMutation({ ...mutation, safeRequest });
+    await store.finishHostMutation({
+      ...mutation,
+      state: 'applied',
+      receipt: { status: 'applied' },
+    });
+    return (await store.readHostControl(trust)).revision;
+  }
+  const trustRevision = await setTrust('allow-workspace', true);
+  function submit(commandId: string) {
+    return {
+      ...scope,
+      commandId,
+      request,
+      source,
+      targetUri: pathToFileURL(join(directory, 'managed', commandId)).href,
+      baseOid: 'a'.repeat(40),
+      trustRevision,
+      evidence: { repository: 'proof' },
+    };
+  }
+  async function ready(commandId: string) {
+    const queued = await store.admitStartupWorktree(submit(commandId));
+    const creating = await store.advanceStartupWorktree({
+      ...scope,
+      commandId,
+      expectedRevision: queued.revision,
+      change: { kind: 'creating', ownerId },
+    });
+    const identity = { dev: '1', ino: commandId === 'first' ? '20' : '30' };
+    return store.advanceStartupWorktree({
+      ...scope,
+      commandId,
+      expectedRevision: creating.revision,
+      change: { kind: 'ready', ownerId, identity },
+    });
+  }
+  return {
+    options,
+    store,
+    scope,
+    attempt,
+    submit,
+    ready,
+    setTrust,
+    source,
+    databasePath: join(directory, 'test', 'core.db'),
+    async close() {
+      await store.close();
+      rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+test('authored startup messages belong to the published session before Git and enter context only at Run startup', async () => {
+  const f = await fixture();
+  const { store, scope, attempt } = f;
+  const original = { ...attempt, content: request.content };
+  try {
+    const reserved = await store.reserveStartupWorktree(original);
+    expect(await store.reserveStartupWorktree(original)).toEqual(reserved);
+    expect(
+      await store
+        .reserveStartupWorktree({ ...original, content: 'changed' })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'command_conflict' });
+    const directorySessions = async () =>
+      (
+        await store.listSessionDirectory({
+          expectedStoreId: scope.expectedStoreId,
+          subjectId: scope.subjectId,
+        })
+      ).items.map(({ session }) => session.id);
+    expect(await directorySessions()).toEqual([scope.sessionId]);
+    expect(await store.getCommand(attempt.creationCommandId)).toMatchObject({ status: 'applied' });
+    const [first, ...duplicates] = await store.listMessages(scope.sessionId);
+    expect(duplicates).toEqual([]);
+    expect(first).toMatchObject({
+      role: 'user',
+      runId: null,
+      status: 'complete',
+      content: request.content,
+      originCommandId: attempt.commandId,
+    });
+    expect(await store.getMessageOrigin({ ...scope, messageId: first!.id })).toMatchObject({
+      message: first,
+      originStoreId: scope.expectedStoreId,
+    });
+    expect((await store.getModelContext(scope)).messages).toEqual([]);
+    expect(
+      await store.acceptCommand({ ...scope, commandId: 'bypass', request }).catch((error) => error),
+    ).toMatchObject({ code: 'session_not_found' });
+    expect(
+      await store
+        .admitStartupWorktree({
+          ...f.submit(attempt.commandId),
+          request: { ...request, content: 'changed' },
+        })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'command_conflict' });
+
+    const beforeCancel = await store.getMetadata();
+    const cleaning = await store.cancelStartupWorktree({
+      ...attempt,
+      cancellationCommandId: 'cancel-first',
+    });
+    expect(await store.listMessages(scope.sessionId)).toEqual([]);
+    expect(await store.getMessageOrigin({ ...scope, messageId: first!.id })).toMatchObject({
+      message: { content: '', id: first!.id, originCommandId: attempt.commandId },
+      originStoreId: scope.expectedStoreId,
+    });
+    expect(await directorySessions()).toEqual([scope.sessionId]);
+    expect(
+      await store.listMessageChanges({
+        ...scope,
+        afterCursor: beforeCancel.lastChangeCursor,
+        upperCursor: (await store.getMetadata()).lastChangeCursor,
+      }),
+    ).toMatchObject({ removedIds: [first!.id], messages: [] });
+    const claimed = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: cleaning.revision,
+      change: { kind: 'claimCleanup', ownerId },
+    });
+    await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: claimed.revision,
+      change: { kind: 'settled', ownerId },
+    });
+
+    const retry = { ...original, commandId: 'second' };
+    await store.reserveStartupWorktree(retry);
+    const [retryMessage] = await store.listMessages(scope.sessionId);
+    expect(retryMessage!.id).not.toBe(first!.id);
+    const ready = await f.ready(retry.commandId);
+    await store.commitStartupWorktree({ ...retry, expectedRevision: ready.revision, ownerId });
+    expect(
+      await store.claimAutomaticSessionTitle({ ...scope, sourceCommandId: retry.commandId }),
+    ).toMatchObject({
+      command: { kind: 'session.rename', status: 'applied' },
+      record: { value: { sourceCommandId: retry.commandId } },
+    });
+    const beforeRun = await store.getModelContext(scope);
+    expect(beforeRun.messages).toEqual([]);
+    const owner = (await store.acquireSessionOwner(scope.sessionId, 'runtime-owner'))!;
+    const run = await store.startRun({ ...retry, owner, configuration: {} });
+    expect(await store.listMessages(scope.sessionId)).toEqual([
+      expect.objectContaining({
+        id: retryMessage!.id,
+        createdAt: retryMessage!.createdAt,
+        runId: run.id,
+        originCommandId: retry.commandId,
+        content: request.content,
+      }),
+    ]);
+    expect(
+      (await store.getModelContext({ ...scope, upperSeq: beforeRun.highWaterSeq })).messages,
+    ).toEqual([]);
+    const activeContext = await store.getModelContext(scope);
+    expect(activeContext.verifiedInputMessageIds).toEqual([retryMessage!.id]);
+    expect(activeContext.messages.map(({ id }) => id)).toEqual([retryMessage!.id]);
+    using db = new Database(f.databasePath, { readonly: true });
+    const facts = db
+      .query<{ trajectory_fact_json: string | null }, [string]>(
+        "SELECT trajectory_fact_json FROM change_event WHERE object_id=? AND type='message.updated' ORDER BY cursor",
+      )
+      .all(retryMessage!.id)
+      .map(({ trajectory_fact_json }) => JSON.parse(trajectory_fact_json ?? '{}').event);
+    expect(facts.filter((event) => event?.kind === 'message')).toEqual([
+      expect.objectContaining({ messageOriginStoreId: scope.expectedStoreId, runId: run.id }),
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('legacy reservations remain recoverable and permit another attempt after cancellation', async () => {
+  const f = await fixture();
+  const peer = await openSqliteStore(f.options);
+  const { store, scope, attempt, source } = f;
+  try {
+    const reserved = await store.reserveStartupWorktree(attempt);
+    expect(await peer.reserveStartupWorktree(attempt)).toEqual(reserved);
+    expect(await peer.getStartupWorktree({ ...attempt, subjectId: 'someone-else' })).toBeNull();
+    expect(await store.listSessions()).toEqual([]);
+    expect(
+      await store.acceptCommand({ ...attempt, request }).catch((error) => error),
+    ).toMatchObject({ code: 'command_conflict' });
+    expect(
+      await store.acceptCommand({ ...scope, commandId: 'bypass', request }).catch((error) => error),
+    ).toMatchObject({ code: 'session_not_found' });
+    const ready = await f.ready(attempt.commandId);
+    expect(ready).toMatchObject({ state: 'ready', evidence: { repository: 'proof' }, request });
+    expect(await peer.admitStartupWorktree(f.submit(attempt.commandId))).toEqual(ready);
+    expect(
+      await peer
+        .admitStartupWorktree({
+          ...f.submit(attempt.commandId),
+          request: { kind: 'run.start', content: 'changed draft' },
+        })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'command_conflict' });
+    expect(await store.getSessionExecutionRoot({ sessionId: scope.sessionId })).toMatchObject({
+      epoch: '0',
+      effectiveRootUri: source.rootUri,
+    });
+    expect(
+      (await store.listSessionExecutionRoots({ expectedStoreId: scope.expectedStoreId })).roots,
+    ).toContainEqual({
+      sessionId: scope.sessionId,
+      workspaceId: attempt.workspaceId,
+      epoch: '1',
+      effectiveRootUri: ready.targetUri!,
+      identity: ready.identity,
+    });
+    const cleaning = await peer.cancelStartupWorktree({
+      ...attempt,
+      cancellationCommandId: 'cancel-first',
+    });
+    expect(cleaning).toMatchObject({
+      state: 'cleaning',
+      ownerId,
+      cancellationCommandId: 'cancel-first',
+    });
+    expect(
+      await store
+        .commitStartupWorktree({ ...attempt, ownerId, expectedRevision: ready.revision })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'startup_worktree_changed' });
+    expect(await store.getCommand(attempt.commandId)).toBeNull();
+    expect(
+      await store
+        .reserveStartupWorktree({ ...attempt, commandId: 'too-soon' })
+        .catch((error) => error),
+    ).toMatchObject({ code: 'startup_worktree_changed' });
+    const settled = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: cleaning.revision,
+      change: { kind: 'settled', ownerId },
+    });
+    expect(settled).toMatchObject({ state: 'cancelled', ownerId: null });
+    expect(
+      (await store.listSessionExecutionRoots({ expectedStoreId: scope.expectedStoreId })).roots,
+    ).toHaveLength(1);
+    expect(
+      await peer.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'cancel-first' }),
+    ).toEqual(settled);
+
+    const retry = { ...attempt, commandId: 'second' };
+    const proposed = await store.reserveStartupWorktree(retry);
+    expect(proposed.creationCommandId).toBe(attempt.creationCommandId);
+    expect(await store.getCommand(attempt.creationCommandId)).toMatchObject({
+      request: { firstInputCommandId: attempt.commandId },
+    });
+    const prepared = await f.ready(retry.commandId);
+    const input = { ...retry, expectedRevision: prepared.revision, ownerId };
+    const committed = await peer.commitStartupWorktree(input);
+    expect(await store.commitStartupWorktree(input)).toEqual(committed);
+    expect(await store.getCommand(retry.commandId)).toMatchObject({
+      status: 'accepted',
+      request,
+      requestDigest: createHash('sha256')
+        .update(canonicalJson(request as unknown as Json))
+        .digest('hex'),
+    });
+    expect(await store.getSessionExecutionRoot({ sessionId: scope.sessionId })).toMatchObject({
+      epoch: '1',
+      effectiveRootUri: prepared.targetUri,
+      identity: prepared.identity,
+    });
+    expect(
+      await store.getSessionExecutionRoot({ sessionId: scope.sessionId, epoch: '0' }),
+    ).toMatchObject({ effectiveRootUri: source.rootUri, identity: source.identity });
+    expect(await store.listSessions()).toEqual([]);
+    expect(
+      await store.listStartupRecoveryTargets({ ...scope, afterId: '', limit: 20 }),
+    ).toContainEqual({ sessionId: scope.sessionId, ownerGeneration: '0', runId: null });
+    const owner = (await store.acquireSessionOwner(scope.sessionId, 'runtime-owner'))!;
+    await store.startRun({
+      expectedStoreId: scope.expectedStoreId,
+      commandId: retry.commandId,
+      owner,
+      configuration: {},
+    });
+    expect((await store.listSessions()).map(({ id }) => id)).toEqual([scope.sessionId]);
+    expect(
+      (
+        await store.listSessionDirectory({
+          expectedStoreId: scope.expectedStoreId,
+          subjectId: scope.subjectId,
+        })
+      ).items.map(({ session }) => session.id),
+    ).toEqual([scope.sessionId]);
+    expect((await store.listStartupWorktrees(scope)).map(({ state }) => state)).toEqual([
+      'cancelled',
+      'accepted',
+    ]);
+  } finally {
+    await peer.close();
+    await f.close();
+  }
+});
+
+test('a failed input insertion rolls back the new root, ownership transfer, and change cursor', async () => {
+  const f = await fixture();
+  const { store, attempt } = f;
+  const physical = new Database(f.databasePath);
+  try {
+    await store.reserveStartupWorktree(attempt);
+    const ready = await f.ready(attempt.commandId);
+    const commit = { ...attempt, ownerId, expectedRevision: ready.revision };
+    physical.run(`CREATE TRIGGER fail_startup_input BEFORE INSERT ON command WHEN new.id='first'
+      BEGIN SELECT RAISE(ABORT,'injected_startup_input'); END`);
+    const cursor = (await store.getMetadata()).lastChangeCursor;
+    const failure = await store.commitStartupWorktree(commit).catch((error) => error);
+    expect(failure.message).toContain('injected_startup_input');
+    expect(await store.getStartupWorktree(attempt)).toEqual(ready);
+    expect(await store.getCommand(attempt.commandId)).toBeNull();
+    expect(await store.getSessionExecutionRoot({ sessionId: attempt.sessionId })).toMatchObject({
+      epoch: '0',
+    });
+    expect((await store.getMetadata()).lastChangeCursor).toBe(cursor);
+    physical.run('DROP TRIGGER fail_startup_input');
+    await f.setTrust('revoke-workspace', false);
+    const denied = await store.commitStartupWorktree(commit).catch((error) => error);
+    expect(denied).toMatchObject({
+      code: 'workspace_trust_changed',
+    });
+    expect(await store.getStartupWorktree(attempt)).toEqual(ready);
+    expect(await store.getSessionExecutionRoot({ sessionId: attempt.sessionId })).toMatchObject({
+      epoch: '0',
+    });
+  } finally {
+    physical.close();
+    await f.close();
+  }
+});
+
+test('a racing stop affects only the original accepted input and never rolls back root handoff', async () => {
+  const f = await fixture();
+  const peer = await openSqliteStore(f.options);
+  try {
+    const { store, attempt, scope } = f;
+    await store.reserveStartupWorktree(attempt);
+    const ready = await f.ready(attempt.commandId);
+    const committed = await store.commitStartupWorktree({
+      ...attempt,
+      expectedRevision: ready.revision,
+      ownerId,
+    });
+    expect(committed.state).toBe('accepted');
+    const stopped = await peer.cancelStartupWorktree({
+      ...attempt,
+      cancellationCommandId: 'cancel-accepted',
+    });
+    expect(stopped).toMatchObject({
+      state: 'accepted',
+      ownerId: null,
+      cancellationCommandId: 'cancel-accepted',
+    });
+    expect(await store.getCommand(attempt.commandId)).toMatchObject({
+      status: 'rejected',
+      receipt: { outcome: 'cancelled_before_apply' },
+    });
+    expect(await store.getCommand('cancel-accepted')).toMatchObject({
+      kind: 'command.cancel',
+      request: { kind: 'command.cancel', targetCommandId: attempt.commandId },
+    });
+    expect(await store.getSessionExecutionRoot({ sessionId: scope.sessionId })).toMatchObject({
+      epoch: '1',
+      effectiveRootUri: ready.targetUri,
+    });
+    expect(await store.listSessions()).toEqual([]);
+    const nextInput = { ...scope, commandId: 'next-ordinary', request };
+    expect(await store.acceptCommand(nextInput)).toMatchObject({ status: 'accepted' });
+    const owner = (await store.acquireSessionOwner(scope.sessionId, 'runtime-owner'))!;
+    await store.startRun({
+      expectedStoreId: scope.expectedStoreId,
+      commandId: nextInput.commandId,
+      owner,
+      configuration: {},
+    });
+    expect((await store.listSessions()).map(({ id }) => id)).toEqual([scope.sessionId]);
+    expect(await store.getSessionExecutionRoot({ sessionId: scope.sessionId })).toMatchObject({
+      epoch: '1',
+      effectiveRootUri: ready.targetUri,
+    });
+  } finally {
+    await peer.close();
+    await f.close();
+  }
+});
+
+test('an owned preflight failure stays durable, with no provisional input or worker dispatch', async () => {
+  const f = await fixture();
+  try {
+    const { store, attempt, scope } = f;
+    const reserved = await store.reserveStartupWorktree(attempt);
+    const cleaning = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: reserved.revision,
+      change: { kind: 'cleaning', ownerId, reason: 'worktree_branch_unavailable' },
+    });
+    expect(await store.getStartupWorktreeWorkingInputs({ ...attempt, ownerId })).toEqual([]);
+    const failed = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: cleaning.revision,
+      change: { kind: 'settled', ownerId },
+    });
+    expect(failed).toMatchObject({
+      state: 'failed',
+      ownerId: null,
+      code: 'worktree_branch_unavailable',
+      request: null,
+    });
+    const cold = await openSqliteStore({ ...f.options, mode: 'readonly' });
+    try {
+      expect(await cold.getStartupWorktree(attempt)).toEqual(failed);
+      expect(await cold.listStartupWorktrees({ ...scope, pendingOnly: true })).toEqual([]);
+      expect(await cold.getCommand(attempt.commandId)).toBeNull();
+      expect(await cold.listSessions()).toEqual([]);
+    } finally {
+      await cold.close();
+    }
+  } finally {
+    await f.close();
+  }
+});

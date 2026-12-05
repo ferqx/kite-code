@@ -153,6 +153,30 @@ function latestControl(
     input.scope,
   );
 }
+
+/** A startup-worktree handoff rechecks the same trust record used by the paired Service. */
+export function assertWorkspaceTrustRevision(
+  db: SqliteOperations,
+  input: {
+    expectedStoreId: string;
+    subjectId: string;
+    workspaceId: string;
+    revision: string | null;
+  },
+): void {
+  const current = latestControl(db, {
+    ...input,
+    kind: 'workspace.trust',
+    scope: `workspace:${input.workspaceId}`,
+  });
+  if (
+    !current ||
+    String(current.control_revision) !== input.revision ||
+    JSON.parse(String(current.safe_request_json)).trusted !== true
+  )
+    throw new AgentError('workspace_trust_changed');
+}
+
 function controlRevision(
   db: SqliteOperations,
   input: Parameters<Store['readHostControl']>[0],

@@ -559,7 +559,7 @@ export function buildPowerShellWorkerCommand(
   return `& ${args.map((value) => `'${value.replaceAll("'", "''")}'`).join(' ')}`;
 }
 
-function workerArguments(configuration: GitWorktreeConfiguration, request: WorktreeRequest) {
+export function workerArguments(configuration: GitWorktreeConfiguration, request: WorktreeRequest) {
   if (
     !validateRequest(request) ||
     request.configurationId !== configuration.configurationId ||

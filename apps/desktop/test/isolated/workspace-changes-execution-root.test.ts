@@ -3,10 +3,14 @@ import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { watch } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Workspace } from '@kite-ai/client';
+import {
+  persistentWorktreeDirectory,
+  worktreeFixtureHome,
+} from '../../../../tests/fixtures/worktree-filesystem';
 import { NativeProcessOwner } from '../../electron/native-processes';
 import { NativeWorkspaceChanges } from '../../electron/workspace-changes';
 import type {
@@ -22,11 +26,20 @@ afterEach(async () => {
 async function fixture(
   onGit?: (cwd: string, args: readonly string[], child: ChildProcess) => void,
   watchOptions: ConstructorParameters<typeof NativeWorkspaceChanges>[5] = {},
+  startupFixture?: string,
 ) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-current-root-')));
-  cleanup.push(() => rm(root, { recursive: true, force: true }));
-  const source = join(root, 'source'),
-    target = join(root, 'target');
+  const root =
+    startupFixture ?? (await realpath(await mkdtemp(join(tmpdir(), 'kite-current-root-'))));
+  if (!startupFixture) cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const protectedRoot = startupFixture && join(homedir(), '.kite-code');
+  const startupRoot =
+    protectedRoot &&
+    join(protectedRoot, 'worktrees', ...(process.platform === 'win32' ? ['new-conversation'] : []));
+  const source = join(root, 'source');
+  const target = startupRoot
+    ? join(startupRoot, `worktree-${'a'.repeat(64)}`)
+    : join(root, 'target');
+  if (startupRoot) await mkdir(startupRoot, { recursive: true });
   await mkdir(source);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: source, stdio: 'pipe' });
   git('init');
@@ -60,7 +73,7 @@ async function fixture(
   const owner = new NativeWorkspaceChanges(
     () => (hasSelection ? { ...scope } : undefined),
     () => ({ rootUri: pathToFileURL(source).href }) as Workspace,
-    [],
+    protectedRoot ? [protectedRoot] : [],
     processes,
     (event) => events.push(event),
     watchOptions,
@@ -79,6 +92,7 @@ async function fixture(
     scope,
     source,
     target,
+    startupRoot,
     head: () => git('rev-parse', 'HEAD').toString().trim(),
     current: () => selected,
     statusReads: () => statusReads,
@@ -325,6 +339,108 @@ test('Git branch publishes before status and a visible list supplies the project
     lineTotals: { added: 2, removed: 1 },
   });
 }, 30000);
+
+const startupRootSummary =
+  'startup worktree keeps Git summary and details on its exact private checkout';
+test(startupRootSummary, async () => {
+  const isolated = process.env.KITE_TEST_STARTUP_SUMMARY_ROOT;
+  if (!isolated) {
+    const root = persistentWorktreeDirectory('desktop-startup-worktree-summary-');
+    const { env } = worktreeFixtureHome(root);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        'test',
+        import.meta.path,
+        '--test-name-pattern',
+        `^${startupRootSummary}$`,
+      ],
+      {
+        env: { ...env, KITE_TEST_STARTUP_SUMMARY_ROOT: root },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect(status, `${stdout}\n${stderr}`).toBe(0);
+    expect(stderr).toMatch(/\b1 pass\b/);
+    return;
+  }
+
+  expect(await realpath(homedir())).toBe(join(isolated, 'home'));
+  const f = await fixture(undefined, {}, isolated);
+  const sourceUri = pathToFileURL(f.source).href;
+  const targetUri = pathToFileURL(f.target).href;
+  await writeFile(join(f.target, 'worktree-only.txt'), 'target note\ntarget line two\n');
+  f.select(f.target, '1');
+  f.owner.initializeProjects([{ id: f.scope.workspaceId, rootUri: sourceUri }]);
+  await f.owner.prepareSelectedBranch();
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 3);
+  expect(f.owner.selectedOverview()).toMatchObject({
+    executionRootUri: targetUri,
+    executionRootRevision: '1',
+    repository: true,
+    detached: true,
+    count: 2,
+    lineTotals: { added: 3, removed: 1 },
+  });
+  await writeFile(join(f.target, 'later.txt'), 'later edit\n');
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 4);
+  expect(f.owner.selectedOverview()?.count).toBe(3);
+
+  const page = await f.list('startup');
+  expect(page.executionRootUri).toBe(targetUri);
+  expect(page.entries.map(({ path }) => path).sort()).toEqual([
+    'later.txt',
+    'same.txt',
+    'worktree-only.txt',
+  ]);
+  const entry = page.entries.find(({ path }) => path === 'same.txt')!;
+  const diff = await f.owner.detail('startup-detail', entry.changeId, 'startup');
+  expect(diff.text).toContain('+target content');
+  expect(diff.text).not.toContain('source content');
+
+  f.select(f.source, '2');
+  await expect(f.owner.detail('expired-startup-detail', entry.changeId, 'startup')).rejects.toThrow(
+    'workspace_changes_stale',
+  );
+  const sourcePage = await f.list('source');
+  await until(() => f.owner.selectedOverview()?.lineTotals?.added === 1);
+  expect(f.owner.selectedOverview()).toMatchObject({
+    executionRootUri: sourceUri,
+    executionRootRevision: '2',
+    repository: true,
+    count: 1,
+    lineTotals: { added: 1, removed: 1 },
+  });
+  expect(f.owner.selectedOverview()?.detached).toBeUndefined();
+  expect(sourcePage.entries.map(({ path }) => path)).toEqual(['same.txt']);
+
+  // An ordinary Git repository with a matching directory name has no managed checkout access.
+  const privateRepo = join(f.startupRoot!, `worktree-${'b'.repeat(64)}`);
+  await mkdir(privateRepo);
+  execFileSync('git', ['init'], { cwd: privateRepo, stdio: 'pipe' });
+  f.select(privateRepo, '3');
+  await expect(f.list('private-repo')).rejects.toThrow(/workspace_changes_(protected|unsafe)_root/);
+
+  const foreignSource = join(isolated, 'foreign-source');
+  const foreignWorktree = join(f.startupRoot!, `worktree-${'c'.repeat(64)}`);
+  execFileSync('git', ['clone', '--local', '--no-hardlinks', f.source, foreignSource], {
+    stdio: 'pipe',
+  });
+  execFileSync('git', ['worktree', 'add', '--detach', foreignWorktree, 'HEAD'], {
+    cwd: foreignSource,
+    stdio: 'pipe',
+  });
+  f.select(foreignWorktree, '4');
+  await expect(f.list('foreign-checkout')).rejects.toThrow(
+    /workspace_changes_(protected|unsafe)_root/,
+  );
+}, 45000);
 
 test('session use and exit read the selected worktree while workspace membership stays fixed', async () => {
   const f = await fixture();

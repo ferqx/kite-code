@@ -510,8 +510,9 @@ function SessionPageContent({
   const [sessionViewElement, setSessionViewElement] = useState<HTMLDivElement | null>(null);
   const environmentInformation = props.outputLibraryPage ? undefined : props.environmentInformation;
   const hasSummary = !!environmentInformation;
+  const preparingConversation = !!props.newConversation && !props.newConversation.sessionBound;
   const welcoming = !!(
-    props.newConversation &&
+    preparingConversation &&
     props.composer &&
     !messages.length &&
     !props.hideEmptyWelcome
@@ -1436,7 +1437,7 @@ function SessionPageContent({
           sessionSearch={props.covered ? undefined : props.sessionSearch}
           searchTriggerHost={props.windowNavigationHosts?.search}
           selectedWorkspace={
-            conversationPage && !props.sidebarSelected
+            conversationPage && !props.newConversation?.sessionBound && !props.sidebarSelected
               ? props.workspaces.find(
                   (workspace) => workspace.id === props.newConversation?.workspace,
                 )?.id
@@ -1444,7 +1445,7 @@ function SessionPageContent({
           }
           selected={
             conversationPage
-              ? (props.sidebarSelected ?? (props.newConversation ? undefined : props.selected))
+              ? (props.sidebarSelected ?? (preparingConversation ? undefined : props.selected))
               : undefined
           }
           busy={props.busy}
@@ -1460,7 +1461,7 @@ function SessionPageContent({
                   ? 'scheduledTasks'
                   : props.workbench
                     ? 'workbench'
-                    : props.newConversation && !props.sidebarSelected
+                    : preparingConversation && !props.sidebarSelected
                       ? 'newConversation'
                       : 'conversation'
           }
@@ -1716,7 +1717,7 @@ function SessionPageContent({
             <strong>插件</strong>
           ) : props.scheduledTasks ? null : props.workbench ? (
             <strong>工作台</strong>
-          ) : props.newConversation ? (
+          ) : preparingConversation ? (
             <strong>新对话</strong>
           ) : headerSessionLabel === props.sessionLabel ? (
             <strong>{props.sessionLabel}</strong>
@@ -1955,7 +1956,7 @@ function SessionPageContent({
                     : sessionHeader}
                   <main
                     className={
-                      props.newConversation
+                      preparingConversation
                         ? 'new-conversation-page'
                         : props.scheduledTasks
                           ? 'scheduled-tasks-page'

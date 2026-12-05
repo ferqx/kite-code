@@ -14,11 +14,15 @@ import type {
 } from '../src/native-bridge';
 import { promptTextForSend } from '../src/prompt-text';
 import { callerDigest, type NativeCallerJournal, nativeDraftProof } from './caller-journal';
+import { NativeConversationWorktrees, type StartupWorktreePort } from './conversation-worktree';
 import type { NativeGitThread } from './git-thread';
-import type { PrivateData } from './private-data';
+import type { NativeWorktreeStart, PrivateData } from './private-data';
 import { canonicalProtectedPath } from './protected-path';
 
 type Send = Extract<NativeRequest, { method: 'conversation.send' }>;
+type PublishWorktreeAttachments = (
+  request: Send,
+) => Promise<Pick<Send['intent'], 'images' | 'files'>>;
 type Scope = { generation: number; storeId: string };
 type Entry = {
   request: Send;
@@ -36,6 +40,8 @@ const failureCode = (error: unknown) => {
 
 /** Reuses original creation, permission and input callers without changing the reading selection. */
 export class NativeConversation {
+  readonly worktrees?: NativeConversationWorktrees;
+  private readonly publishWorktreeAttachments?: PublishWorktreeAttachments;
   private readonly entries = new Map<string, Entry>();
   private readonly controller: DesktopController;
   private sending?: Promise<NativeConversationResult>;
@@ -85,7 +91,10 @@ export class NativeConversation {
       sessionId: string,
       ids: readonly string[],
     ) => Promise<import('@kite-ai/client').InputFileReference[]>,
+    startupWorktree?: StartupWorktreePort,
+    publishWorktreeAttachments?: PublishWorktreeAttachments,
   ) {
+    this.publishWorktreeAttachments = publishWorktreeAttachments;
     this.publishFiles =
       publishFiles ??
       (async (_sessionId, ids) => {
@@ -116,6 +125,16 @@ export class NativeConversation {
       onSnapshot: () => {},
       onPermissionSubmission: notify,
     });
+    if (startupWorktree) {
+      this.worktrees = new NativeConversationWorktrees(
+        client,
+        startupWorktree,
+        data,
+        journal,
+        (entry) => this.prepareWorktreeInput(entry),
+        notify,
+      );
+    }
   }
   get permissionSubmissions() {
     return this.controller.permissionSubmissions;
@@ -127,6 +146,26 @@ export class NativeConversation {
     const now = this.current();
     if (this.closed || !now || now.generation !== scope.generation || now.storeId !== scope.storeId)
       throw new ClientError('native_generation_changed');
+  }
+
+  private async validateModel(intent: Send['intent'], scope: Scope) {
+    const models = await this.client.getModelSettings('user', { storeId: scope.storeId });
+    this.check(scope);
+    if (
+      models.storeId !== scope.storeId ||
+      models.scope !== 'user' ||
+      models.workspaceId !== undefined
+    )
+      throw new ClientError('configuration_scope_mismatch');
+    const model = models.models.find(
+      (model) => model.id === (intent.modelId ?? models.defaultModelId),
+    );
+    if (!model?.enabled || !model.configured) throw new ClientError('model_selection_unavailable');
+    if (
+      intent.reasoningEffort !== undefined &&
+      !model.reasoningEffortChoices?.includes(intent.reasoningEffort)
+    )
+      throw new ClientError('model_reasoning_effort_unsupported');
   }
   private async path(workspaceId: string) {
     const workspace = this.workspace(workspaceId);
@@ -163,10 +202,13 @@ export class NativeConversation {
       storeId: scope.storeId,
       workspaceId,
       repository: branch?.repository === true,
+      worktreeAvailable: !!this.worktrees && branch?.repository === true && !!branch.head,
       ...(branch?.current ? { current: branch.current } : {}),
       branches: branch?.branches ?? [],
       label: branch?.repository
-        ? (branch.current ?? (branch.head ? '分离 HEAD' : '尚无提交'))
+        ? branch.head
+          ? (branch.current ?? '分离 HEAD')
+          : '尚无提交'
         : '本地目录',
     };
   }
@@ -189,6 +231,21 @@ export class NativeConversation {
         Buffer.byteLength(request.intent.content + request.draftLineEndings) > 1048576)
     )
       throw new ClientError('invalid_native_request');
+    if (request.worktree) {
+      const scope = this.current();
+      if (
+        !scope ||
+        request.generation !== scope.generation ||
+        request.creation.expectedStoreId !== scope.storeId ||
+        request.intent.expectedStoreId !== scope.storeId ||
+        request.intent.commandId === request.creation.commandId
+      )
+        throw new ClientError('native_generation_changed');
+      if (!this.worktrees) throw new ClientError('conversation_worktree_unavailable');
+      if (this.sending) throw new ClientError('conversation_submission_pending');
+      return Promise.resolve(this.worktrees.send(request));
+    }
+    if (this.worktrees?.busy) throw new ClientError('conversation_submission_pending');
     const previous = this.entries.get(request.intent.commandId);
     if (previous) {
       if (callerDigest(previous.request) !== callerDigest(request))
@@ -342,26 +399,7 @@ export class NativeConversation {
           this.check(scope);
         }
       }
-      const models = await this.client.getModelSettings('user', {
-        storeId: scope.storeId,
-      });
-      this.check(scope);
-      if (
-        models.storeId !== scope.storeId ||
-        models.scope !== 'user' ||
-        models.workspaceId !== undefined
-      )
-        throw new ClientError('configuration_scope_mismatch');
-      const model = models.models.find(
-        (model) => model.id === (request.intent.modelId ?? models.defaultModelId),
-      );
-      if (!model?.enabled || !model.configured)
-        throw new ClientError('model_selection_unavailable');
-      if (
-        request.intent.reasoningEffort !== undefined &&
-        !model.reasoningEffortChoices?.includes(request.intent.reasoningEffort)
-      )
-        throw new ClientError('model_reasoning_effort_unsupported');
+      await this.validateModel(request.intent, scope);
       const draftScope = {
         storeId: scope.storeId,
         workspaceId: request.creation.workspaceId,
@@ -541,7 +579,60 @@ export class NativeConversation {
       // An optional draft clear cannot change an applied first-input outcome.
     }
   }
+  private async prepareWorktreeInput(entry: NativeWorktreeStart): Promise<Send['intent']> {
+    const { request } = entry;
+    const { sessionId, workspaceId, expectedStoreId } = request.creation;
+    const scope = this.current();
+    if (!scope || scope.storeId !== expectedStoreId)
+      throw new ClientError('native_generation_changed');
+    await this.validateModel(request.intent, scope);
+    for (const submission of this.controller.permissionSubmissions) {
+      if (
+        submission.intent.expectedStoreId !== expectedStoreId ||
+        submission.workspaceId !== workspaceId ||
+        !['saved', 'submitting', 'unknown'].includes(submission.phase)
+      )
+        continue;
+      const mutation = await this.controller.lookupPermissionMutation(submission.intent.commandId);
+      this.check(scope);
+      if (mutation.state === 'outcome_unknown') throw new ClientError('permission_outcome_unknown');
+      if (mutation.state === 'failed')
+        throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
+    }
+    await this.controller.selectSession(sessionId);
+    this.check(scope);
+    const snapshot = this.controller.snapshot;
+    if (
+      snapshot?.view.session.id !== sessionId ||
+      snapshot.view.storeId !== expectedStoreId ||
+      snapshot.view.session.workspaceId !== workspaceId ||
+      !snapshot.permissions
+    )
+      throw new ClientError('permission_facts_unavailable');
+    const facts = await this.controller.prepareWorkspaceAccess(snapshot.permissions.observationId);
+    this.check(scope);
+    if (request.permissionMode && facts.mode.mode !== request.permissionMode) {
+      const mutation = await this.controller.setPermissionMode(
+        request.permissionMode,
+        false,
+        facts.observationId,
+      );
+      this.check(scope);
+      if (mutation.state === 'outcome_unknown') throw new ClientError('permission_outcome_unknown');
+      if (mutation.state === 'failed')
+        throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
+    }
+    const { images, files } = (await this.publishWorktreeAttachments?.(request)) ?? {};
+    this.check(scope);
+    return {
+      ...request.intent,
+      ...(images?.length ? { images } : {}),
+      ...(files?.length ? { files: [...(request.intent.files ?? []), ...files] } : {}),
+    };
+  }
   async lookup(commandId: string) {
+    const worktree = this.worktrees?.lookup(commandId);
+    if (worktree) return worktree;
     const entry = this.entries.get(commandId);
     if (!entry) throw new ClientError('caller_intent_missing');
     if (entry.promise) return entry.promise;
@@ -594,6 +685,7 @@ export class NativeConversation {
   async close() {
     this.closed = true;
     try {
+      await this.worktrees?.close();
       await this.sending;
       this.controller.disposeNetwork();
     } finally {

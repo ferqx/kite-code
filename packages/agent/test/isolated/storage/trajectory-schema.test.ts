@@ -77,6 +77,7 @@ test('readonly old schema stays byte-identical; writer upgrades once at the exac
       '0002-trajectory-facts',
       '0003-model-body-parts',
       '0004-session-state-indexes',
+      '0005-startup-worktrees',
     ]);
     expect(
       db
@@ -147,6 +148,7 @@ test('new Store starts with zero history boundary and exact checked-in migration
       '0002-trajectory-facts.sql',
       '0003-model-body-parts.sql',
       '0004-session-state-indexes.sql',
+      '0005-startup-worktrees.sql',
     ]);
   } finally {
     rmSync(directory, { recursive: true, force: true });

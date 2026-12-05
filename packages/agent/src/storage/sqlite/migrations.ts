@@ -25,6 +25,7 @@ export function supportedSchemas(
       '0002-trajectory-facts',
       '0003-model-body-parts',
       '0004-session-state-indexes',
+      '0005-startup-worktrees',
     ]) {
       const sql = readFileSync(new URL(`./${id}.sql`, baseline), 'utf8');
       const checksum = createHash('sha256').update(sql).digest('hex');

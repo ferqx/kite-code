@@ -51,10 +51,26 @@ export function assertFirstInputAdmission(
   beforeRun?: BeforeRunActionOrigin,
 ): void {
   const value = input.request;
+  const reserved =
+    db.hasStartupWorktrees &&
+    db.row(
+      'SELECT session_id,subject_id,origin_store_id,state FROM startup_worktree WHERE command_id=?',
+      input.commandId,
+    );
+  if (
+    reserved &&
+    (reserved.session_id !== input.sessionId ||
+      reserved.subject_id !== input.subjectId ||
+      reserved.origin_store_id !== input.expectedStoreId ||
+      reserved.state !== 'accepted' ||
+      value.kind !== 'run.start')
+  )
+    throw new AgentError('command_conflict');
+  // A conversation and its authored message can be readable before startup admits any Run.
   const unpublished = db.row(
     `SELECT c.subject_id, c.origin_store_id, json_extract(c.request_json,'$.firstInputCommandId') AS first_id
       FROM session s JOIN command c ON c.session_id=s.id AND c.kind='session.create'
-      WHERE s.id=? AND NOT ${publishedSessionCreation}`,
+      WHERE s.id=? AND NOT ${publishedSessionCreation(db, false)}`,
     input.sessionId,
   );
   if (!unpublished) return;
@@ -63,11 +79,22 @@ export function assertFirstInputAdmission(
     unpublished.origin_store_id !== input.expectedStoreId
   )
     throw new AgentError('session_not_found');
-  if (value.kind === 'run.start' && input.commandId === unpublished.first_id) return;
+  const startup =
+    db.hasStartupWorktrees &&
+    db.row(
+      `SELECT a.command_id,a.state,first_input.status AS input_status FROM startup_worktree a
+     LEFT JOIN command first_input ON first_input.id=a.command_id
+     WHERE a.session_id=? ORDER BY a.seq DESC LIMIT 1`,
+      input.sessionId,
+    );
+  if (startup && startup.state !== 'accepted') throw new AgentError('session_not_found');
+  const firstCommandId = startup ? startup.command_id : unpublished.first_id;
+  const firstRejected = startup && startup.input_status === 'rejected';
+  if (value.kind === 'run.start' && (input.commandId === firstCommandId || firstRejected)) return;
   if (
     value.kind !== 'extension.invoke' ||
     !beforeRun ||
-    beforeRun.commandId !== unpublished.first_id ||
+    (beforeRun.commandId !== firstCommandId && !firstRejected) ||
     input.commandId !==
       lifecycleActionCommandId('beforeRun', beforeRun.commandId, value.extensionId)
   )
@@ -91,6 +118,15 @@ export function validateInputAdmission(
   beforeRun?: BeforeRunActionOrigin,
 ) {
   assertFirstInputAdmission(db, input, beforeRun);
+  return validateInputRequest(db, input, trustedChild);
+}
+
+/** The original request can be validated before the private attempt earns admission. */
+export function validateInputRequest(
+  db: SqliteOperations,
+  input: AcceptCommandInput,
+  trustedChild: boolean,
+) {
   const value = input.request;
   if (
     ['run.start', 'input.steer', 'input.follow_up'].includes(value.kind) &&

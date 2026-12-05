@@ -1,5 +1,6 @@
 import { canonicalJson } from '../../json';
 import type { FinishExecutionInput, Store } from '../port';
+import type { StartupWorktreeRoot } from '../startup-worktree';
 import {
   AgentError,
   type Json,
@@ -171,6 +172,26 @@ export function listSessionExecutionRoots(
     roots.push(root);
   };
   for (const row of sessions) include(getSessionExecutionRoot(db, { sessionId: String(row.id) }));
+  if (db.hasStartupWorktrees) {
+    const reservations = db.rows(
+      `SELECT a.session_id, a.workspace_id, a.target_uri, a.target_identity_json
+       FROM startup_worktree a WHERE a.origin_store_id=? AND a.target_identity_json IS NOT NULL
+       AND a.state IN ('ready','cleaning') ORDER BY a.seq LIMIT 10001`,
+      input.expectedStoreId,
+    );
+    if (reservations.length > 10000) fail('execution_root_inventory_limit');
+    for (const reservation of reservations) {
+      const targetIdentity = JSON.parse(String(reservation.target_identity_json));
+      if (!identity(targetIdentity) || !uri(reservation.target_uri)) fail();
+      include({
+        sessionId: String(reservation.session_id),
+        workspaceId: String(reservation.workspace_id),
+        effectiveRootUri: reservation.target_uri,
+        epoch: '1',
+        identity: targetIdentity,
+      });
+    }
+  }
   const executions = db.rows(
     `SELECT id,session_id,json_type(decision_source_json,'$.executionRoot') AS root_type,
       substr(json_extract(decision_source_json,'$.executionRoot'),1,32769) AS root_json
@@ -204,6 +225,51 @@ export function listSessionExecutionRoots(
     roots,
     snapshotCursor: db.metadata().lastChangeCursor,
   };
+}
+
+/** Root reservations serialize against previously planned destructive Tools. */
+export function assertNoExecutionRootRemoval(db: SqliteOperations): void {
+  if (
+    db.row(`SELECT id FROM execution WHERE kind='tool' AND adapter_id='git.worktree'
+      AND definition_version='1' AND state IN ('planned','dispatching','running','outcome_unknown')
+      AND json_extract(intent_json,'$.action')='remove' LIMIT 1`)
+  )
+    fail('execution_root_remove_pending');
+}
+
+/** Private pre-Run handoff, called in the same transaction as first-input admission. */
+export function bindStartupWorktreeExecutionRoot(
+  db: SqliteOperations,
+  input: {
+    sessionId: string;
+    commandId: string;
+    source: StartupWorktreeRoot;
+    target: StartupWorktreeRoot;
+  },
+): void {
+  const previous = getSessionExecutionRoot(db, { sessionId: input.sessionId });
+  if (
+    previous.epoch !== '0' ||
+    previous.effectiveRootUri !== input.source.rootUri ||
+    (previous.identity !== null && !equal(previous.identity, input.source.identity)) ||
+    !identity(input.source.identity) ||
+    !identity(input.target.identity) ||
+    !uri(input.target.rootUri)
+  )
+    fail();
+  assertNoExecutionRootRemoval(db);
+  const next = {
+    sessionId: previous.sessionId,
+    workspaceId: previous.workspaceId,
+    effectiveRootUri: input.target.rootUri,
+    epoch: '1',
+    identity: input.target.identity,
+  };
+  if (read(db, input.sessionId, 'epoch:0') === undefined)
+    write(db, input.sessionId, 'epoch:0', { ...previous, identity: input.source.identity });
+  write(db, input.sessionId, 'epoch:1', next);
+  write(db, input.sessionId, 'current', next);
+  db.event(input.sessionId, input.commandId, 'session.execution_root.changed');
 }
 function candidate(
   db: SqliteOperations,
@@ -417,12 +483,7 @@ export function prepareSessionExecutionRoot(
     }
     // Serialize the admission of root reservations against already planned destructive Tools.
     // The opposite order is guarded by occupancy including this private reservation.
-    if (
-      db.row(`SELECT id FROM execution WHERE kind='tool' AND adapter_id='git.worktree'
-      AND definition_version='1' AND state IN ('planned','dispatching','running','outcome_unknown')
-      AND json_extract(intent_json,'$.action')='remove' LIMIT 1`)
-    )
-      fail('execution_root_remove_pending');
+    assertNoExecutionRootRemoval(db);
     write(db, input.sessionId, `prepare:${input.executionId}`, value);
     db.event(input.sessionId, input.executionId, 'session.execution_root.prepared');
     return next;

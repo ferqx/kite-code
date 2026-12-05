@@ -10,6 +10,7 @@ import type { Store } from '../port';
 import { AgentError, type Json } from '../types';
 import type { SqliteOperations } from './operations';
 import { readTitleClaim, titleHash } from './session-title-proof';
+import { startupWorktreeMessageId } from './startup-worktree';
 
 /** Shared write inside the caller's metadata transaction; events retain their caller's order. */
 export function writeAutomaticTitleMetadata(
@@ -109,7 +110,14 @@ export function claimAutomaticSessionTitle(
       !['accepted', 'applied'].includes(String(source.status)) ||
       session.title !== '' ||
       db.row('SELECT id FROM run WHERE session_id=? LIMIT 1', input.sessionId) ||
-      db.row('SELECT id FROM message WHERE session_id=? LIMIT 1', input.sessionId) ||
+      db.row(
+        `SELECT id FROM message WHERE session_id=? AND NOT (
+           role='user' AND run_id IS NULL AND
+           (status='startup_withdrawn' OR (status='startup_pending' AND id=?))
+         ) LIMIT 1`,
+        input.sessionId,
+        startupWorktreeMessageId(input.sourceCommandId),
+      ) ||
       db.row(
         "SELECT key FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key='automatic-title'",
         automaticTitleRecord.extensionId,

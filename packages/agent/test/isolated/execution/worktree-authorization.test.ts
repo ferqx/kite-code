@@ -413,11 +413,11 @@ async function fixture(
       {
         type: 'tool_call',
         id: 'worktree-call',
-        name: options.ordinaryShell ? 'shell_execute' : 'git_worktree',
+        name: options.ordinaryShell ? 'exec_command' : 'git_worktree',
         arguments: JSON.stringify(
           options.ordinaryShell
             ? {
-                command: buildWorkerCommand(config, {
+                cmd: buildWorkerCommand(config, {
                   schemaVersion: 1,
                   configurationId: config.configurationId,
                   operationToken: 'b'.repeat(64),
@@ -483,8 +483,9 @@ async function fixture(
               id: 'delegate',
               name: 'spawn_agent',
               arguments: JSON.stringify({
-                preset: 'general',
-                prompt: 'Perform the exact inert worktree operation.',
+                agent_type: 'general',
+                task_name: 'Inert worktree operation',
+                message: 'Perform the exact inert worktree operation.',
               }),
             },
             { ...finish, reason: 'tool_calls' },

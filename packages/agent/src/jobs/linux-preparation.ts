@@ -21,6 +21,8 @@ import {
 export interface LinuxPaths {
   readonly cwd: string;
   readonly workspaceRoot?: string;
+  /** Additional identity-bound writable roots for a trusted closed worker. */
+  readonly additionalWritableRoots?: readonly string[];
   readonly controlBase?: string;
   readonly readOnlySourceRoot?: string;
   readonly bubblewrapPath: string;
@@ -95,6 +97,7 @@ export function captureLinuxLaunch(
     [
       options.protectedRoots,
       options.protectedFiles ?? [],
+      options.additionalWritableRoots ?? [],
       options.readonlyAssets ?? [],
       options.runtimeReadOnlyRoots ?? [],
       binaries,
@@ -103,6 +106,10 @@ export function captureLinuxLaunch(
     throw Error('linux_shell_paths_invalid');
   const cwd = launchIdentity(options.cwd);
   const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
+  const writable = [
+    workspace,
+    ...(options.additionalWritableRoots ?? []).map((path) => launchIdentity(path)),
+  ];
   if (options.mode === 'confined' && cwd.canonical !== workspace.canonical)
     throw Error('linux_shell_cwd_outside_workspace');
   const tempBase = launchIdentity(options.temporaryRoot ?? tmpdir());
@@ -181,11 +188,11 @@ export function captureLinuxLaunch(
           .map((path) => launchIdentity(path))
       : [];
   if (
-    workspace.canonical === '/' ||
+    writable.some((root) => root.canonical === '/') ||
     protectedRoots.some(
       (root) =>
         root.canonical === '/' ||
-        within(root.canonical, workspace.canonical) ||
+        writable.some((directory) => within(root.canonical, directory.canonical)) ||
         (!projection && within(root.canonical, cwd.canonical)) ||
         within(root.canonical, tempBase.canonical),
     )
@@ -199,7 +206,7 @@ export function captureLinuxLaunch(
     throw Error('linux_shell_asset_protected');
   const parentPaths = [
     ...new Set(
-      [workspace, tempBase, ...protectedRoots, ...readonly, ...assets].flatMap((fact) =>
+      [...writable, tempBase, ...protectedRoots, ...readonly, ...assets].flatMap((fact) =>
         ancestors(fact.canonical),
       ),
     ),
@@ -213,7 +220,7 @@ export function captureLinuxLaunch(
   );
   const bindings = [
     cwd,
-    workspace,
+    ...writable,
     tempBase,
     ...(control && !protectedRoots.some((root) => root.canonical === control.canonical)
       ? [control]
@@ -230,6 +237,7 @@ export function captureLinuxLaunch(
     ...options,
     cwd: cwd.path,
     workspaceRoot: workspace.path,
+    additionalWritableRoots: writable.slice(1).map((fact) => fact.path),
     bubblewrapPath: launcher.path,
     protectedRoots: protectedRoots.map((fact) => fact.path),
     protectedFiles: [],
@@ -267,7 +275,7 @@ export function captureLinuxLaunch(
       const publicPaths = [
         ...homes,
         ...(!projection ? [cwd.canonical] : []),
-        workspace.canonical,
+        ...writable.map((fact) => fact.canonical),
         tempBase.canonical,
         ...readonly.map((fact) => fact.canonical),
         ...assets.map((fact) => fact.canonical),
@@ -404,11 +412,13 @@ export function captureLinuxLaunch(
         // Separate mountpoints prevent deleting/renaming protected ancestors without making sibling trees readonly in Full.
         for (const fact of [
           ...new Map(
-            [...visibleParents, workspace, tempBase].map((fact) => [fact.canonical, fact]),
+            [...visibleParents, ...writable, tempBase].map((fact) => [fact.canonical, fact]),
           ).values(),
         ].sort((a, b) => depth(a.canonical) - depth(b.canonical)))
           args.push(
-            mode === 'full' || within(workspace.canonical, fact.canonical) ? '--bind' : '--ro-bind',
+            mode === 'full' || writable.some((root) => within(root.canonical, fact.canonical))
+              ? '--bind'
+              : '--ro-bind',
             fact.canonical,
             fact.canonical,
           );

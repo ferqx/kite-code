@@ -1252,6 +1252,34 @@ test('prepared cold sessions using the same model still publish their own ready 
   }
 });
 
+test('the local summary waits for the selected execution directory before displaying a path', async () => {
+  const f = fixture({ active: false, workspaceGit: true, openFolder: async () => {} });
+  const request = f.bridge.request.bind(f.bridge);
+  let rootResolved = false;
+  f.bridge.request = async (input) => {
+    const result = await request(input);
+    if (!rootResolved && result && 'selection' in result && result.selection)
+      return { ...result, selection: { ...result.selection, workspaceGit: undefined } };
+    return result;
+  };
+  try {
+    await f.render();
+    const open = f.query<HTMLButtonElement>('[aria-label="显示会话摘要"]');
+    if (open) await act(async () => open.click());
+    expect(f.query('.summary-folder-label')).not.toBeNull();
+    expect(f.query('.summary-folder-label .summary-secondary')).toBeNull();
+    expect(f.query('.summary-folder-row')).toBeNull();
+
+    rootResolved = true;
+    await act(async () => f.publish());
+    await f.until(
+      () => f.query('.summary-folder-row')?.textContent?.includes('/checkout-a') ?? false,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('the summary keeps its panel and shows only the selected session during a switch', async () => {
   const opened: NativeRequest[] = [];
   let failOpen = true;

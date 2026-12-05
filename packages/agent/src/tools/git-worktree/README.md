@@ -42,6 +42,8 @@ use 对缺失或未登记目标返回 `not_linked_worktree`，对其他仓库返
 
 ## 记录与恢复
 
+桌面首发由[配套 Service](../../../../../apps/service/README.md#会话执行工作树)单独持有归属和补偿。它复用本地 Git worker 的仓库校验，另外用[进程门闩](startup-gate.ts)和分配身份核对未移交工作树及原进程。该入口沿用下述工具与 worker 的现有协议版本。
+
 普通 Native 会话列表通过[Store 目录](../../storage/README.md#目录分页)的 `activity.hasCreatedWorktree` 展示原 Session 曾成功创建工作树的历史标记，来源为下述原生成功 create 稳定记录。无需新工作树数据库、目录探测或工具版本升级；remove 不清除历史，Fork 沿原 omit 规则不继承，子会话创建不回填父会话。图标不表示目标当前存在，不改变 cwd 或访问授权。
 
 [工具编排](../git-worktree.ts)在原 Session 的 `git-worktree/` namespace 用 CAS 首次写入 `executable:true`，记录 Fork 为 omit。冻结来源、意图、权限、原 owner Execution、绝对期限、prepare/mutation 的完整 Job input 与 key。每次 ensure 之前先保存冻结步骤；已保存 ref 时始终 get/wait/readOutput 原 Job。

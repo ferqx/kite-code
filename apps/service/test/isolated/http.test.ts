@@ -281,6 +281,7 @@ test('real HTTP exposes projected facts, distinguishes initialization writes and
         { id: '0002-trajectory-facts' },
         { id: '0003-model-body-parts' },
         { id: '0004-session-state-indexes' },
+        { id: '0005-startup-worktrees' },
       ]);
       expect(db.query('SELECT COUNT(*) AS count FROM command').get()).toEqual({ count: 0 });
     } finally {

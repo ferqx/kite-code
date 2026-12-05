@@ -76,7 +76,7 @@ import { NativeFileChanges } from './file-changes';
 import { openPreviewFile, type PreviewFileHost } from './file-preview-actions';
 import { NativeFileRecovery } from './file-recovery';
 import { NativeGitThread } from './git-thread';
-import { NativeInputFiles } from './input-files';
+import { NativeInputFiles, worktreeAttachmentId } from './input-files';
 import { NativeInputImageReads } from './input-image-reads';
 import { NativeInputImages } from './input-images';
 import { NativeInteractionAttachmentReads } from './interaction-attachment-reads';
@@ -333,6 +333,7 @@ export class NativeCaller {
     clientStartedAt?: number,
     gitWorkerPath?: string,
     setUserSkillEnabled?: NativeCaller['setUserSkillEnabled'],
+    startupWorktree?: import('./conversation-worktree').StartupWorktreePort,
   ) {
     this.setUserSkillEnabled = setUserSkillEnabled;
     this.clientStartedAt = clientStartedAt;
@@ -546,6 +547,49 @@ export class NativeCaller {
           ids,
           (target) => this.admitOutputTarget(this.generation, target),
         ),
+      startupWorktree,
+      async (request) => {
+        if (!request.imageIds?.length && !request.fileIds?.length) return {};
+        const { expectedStoreId, sessionId } = request.creation;
+        const { commandId } = request.intent;
+        const saved = this.requireAttachments().worktreeAttachments(commandId);
+        const originalId = (id: string) => worktreeAttachmentId(commandId, id);
+        const images = new NativeInputImages();
+        const files = new NativeInputFiles();
+        try {
+          for (const item of saved) {
+            if (item.kind === 'reference' || !item.chunks) continue;
+            const owner = item.kind === 'image' ? images : files;
+            owner.restore(
+              {
+                id: originalId(item.id),
+                name: item.name,
+                size: item.size!,
+                hash: item.hash!,
+                mediaType: item.mediaType!,
+              },
+              item.chunks,
+            );
+          }
+          const [publishedImages, publishedFiles] = await Promise.all([
+            images.publish(
+              this.client,
+              expectedStoreId,
+              sessionId,
+              request.imageIds?.map(originalId) ?? [],
+            ),
+            files.publish(
+              this.client,
+              expectedStoreId,
+              sessionId,
+              request.fileIds?.map(originalId) ?? [],
+            ),
+          ]);
+          return { images: publishedImages, files: publishedFiles };
+        } finally {
+          await Promise.all([images.close(), files.close()]);
+        }
+      },
     );
     const current = () =>
       !this.closed && this.selected
@@ -991,8 +1035,7 @@ export class NativeCaller {
         request.executionRootRevision !== status?.executionRootRevision)
     )
       throw new ClientError('workspace_folder_unavailable');
-    const uri =
-      request.executionRootRevision === undefined ? workspace.rootUri : status?.executionRootUri;
+    const uri = status?.executionRootUri ?? workspace.rootUri;
     if (!uri?.startsWith('file:')) throw new ClientError('workspace_folder_unavailable');
     return fileURLToPath(uri);
   }
@@ -2150,6 +2193,7 @@ export class NativeCaller {
     return {
       generation: this.generation,
       clientStartedAt: this.clientStartedAt,
+      ...this.conversation.worktrees?.state(),
       localFileReferences: this.localFileReferences,
       pendingAttachmentDrafts: !!this.privateData?.attachments,
       environmentRevision: this.environmentRevision,
@@ -2605,6 +2649,7 @@ export class NativeCaller {
       this.activation = undefined;
       await this.startObservation();
       this.assertGeneration(generation);
+      this.conversation.worktrees?.refresh();
       const initialSelectionHint = this.initialSelectionHint;
       this.initialSelectionHint = undefined;
       const selectionHint = previousSelection ?? initialSelectionHint;
@@ -3817,6 +3862,11 @@ export class NativeCaller {
       case 'conversation.lookup':
         result = await this.conversation.lookup(request.commandId);
         break;
+      case 'conversation.cancel':
+        if (!this.conversation.worktrees)
+          throw new ClientError('conversation_worktree_unavailable');
+        result = this.conversation.worktrees.cancel(request.commandId);
+        break;
       case 'settings.providers.read':
         result = await this.providers.read();
         break;
@@ -3967,6 +4017,7 @@ export class NativeCaller {
         this.contextWorkspace = undefined;
         this.selection++;
         this.selected = request.sessionId;
+        void this.conversation.worktrees?.readHistory(request.sessionId);
         this.activation =
           request.activationId === undefined
             ? undefined

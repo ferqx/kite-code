@@ -629,7 +629,6 @@ export function createDefaultProcessConfiguration(options: {
     const image = imageAssets();
     const compilers = [mcpSchemaWorkerAssets()];
     return [
-      dirname(userConfiguration.path),
       ...(codexProtectionPath === undefined ? [] : [codexProtectionPath]),
       process.execPath,
       fileURLToPath(import.meta.url),
@@ -666,6 +665,7 @@ export function createDefaultProcessConfiguration(options: {
   };
   const files = createDefaultFileCheckpointConfiguration({
     profile: options.profile,
+    userConfigurationRoot: dirname(userConfiguration.path),
     runtimeAssets,
     runtime: () => {
       if (!policyRuntime) throw new AgentError('execution_scope_unavailable');

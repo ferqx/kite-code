@@ -10,6 +10,7 @@ import { applyNamespacePlan, validateNamespacePlan } from './fork-namespaces';
 import { readBoundInputFileInTransaction } from './input-file-imports';
 import type { SqliteOperations } from './operations';
 import { forkSessionExecutionRoot } from './session-execution-root';
+import { startupWorktreeMessageId } from './startup-worktree';
 
 type Row = Record<string, string | number | bigint | null>;
 const hash = (value: Json) => createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -331,7 +332,7 @@ export function getMessageOrigin(
       throw new AgentError('fork_content_unsupported');
     const original = db.messageRecords([actual])[0]!;
     // Read only immutable provenance. A source Run's later state is not a sealed-copy fact.
-    const provenance = original.originCommandId
+    let provenance = original.originCommandId
       ? db.row(
           'SELECT origin_store_id FROM command WHERE id=? AND session_id=?',
           original.originCommandId,
@@ -344,6 +345,24 @@ export function getMessageOrigin(
             original.sessionId,
           )
         : undefined;
+    if (
+      !provenance &&
+      db.hasStartupWorktrees &&
+      actual.role === 'user' &&
+      ['startup_pending', 'startup_withdrawn'].includes(String(actual.status)) &&
+      actual.run_id === null &&
+      original.originCommandId &&
+      actual.id === startupWorktreeMessageId(original.originCommandId)
+    )
+      provenance = db.row(
+        `SELECT a.origin_store_id FROM startup_worktree a JOIN command c ON c.id=a.creation_command_id
+         WHERE a.command_id=? AND a.session_id=? AND a.subject_id=?
+           AND c.kind='session.create' AND c.session_id=a.session_id
+           AND c.origin_store_id=a.origin_store_id AND c.subject_id=a.subject_id`,
+        original.originCommandId,
+        original.sessionId,
+        input.subjectId,
+      );
     if ((original.originCommandId || original.runId) && !provenance)
       throw new AgentError('fork_origin_unverifiable');
     let boundInputFiles: (import('../../input-working-files').BoundInputFile | null)[] | undefined;

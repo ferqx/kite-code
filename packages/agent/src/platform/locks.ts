@@ -74,6 +74,18 @@ export function acquireFileLock(
   );
   return acquirePosixFd(path, fd, mode);
 }
+/** Internal POSIX mutation guard. Inherited child copies keep the lock after the worker exits. */
+export function acquireExistingProcessLock(path: string): FileLock & { readonly fd: number } {
+  if (process.platform !== 'darwin' && process.platform !== 'linux')
+    throw new Error('Unsupported process lock platform.');
+  const fd = openSync(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+  return acquirePosixFd(path, fd, 'exclusive');
+}
+/** The Windows startup worker and its guardian share existing private gate files. */
+export function acquireExistingWindowsProcessLock(path: string): FileLock {
+  if (process.platform !== 'win32') throw new Error('Unsupported process lock platform.');
+  return acquireWindowsLock(path, 'exclusive', defaultWindowsPathSecurity(), false);
+}
 /** Trusted one-shot helper owns only this inherited descriptor copy. Never unlock the shared description. */
 export function acquireInheritedSharedFileLock(path: string, fd: number): FileLock {
   if (!Number.isSafeInteger(fd) || fd < 0) throw new Error('Invalid inherited lock descriptor.');
@@ -100,16 +112,17 @@ function acquirePosixFd(
   fd: number,
   mode: FileLock['mode'],
   observation = false,
-): FileLock {
+): FileLock & { readonly fd: number } {
   try {
     verify(path, fd);
     if (posixFlock(fd, (mode === 'shared' ? 1 : 2) | 4, observation) !== 0)
       throw new LockBusyError('Lock is busy.');
     verify(path, fd);
     let released = false;
-    const lock: FileLock = Object.freeze({
+    const lock = Object.freeze({
       path,
       mode,
+      fd,
       release() {
         if (released) return;
         beforeRelease(lock);

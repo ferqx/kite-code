@@ -1876,6 +1876,24 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 ## Native 新对话准备与首次发送
 
+新对话工作树通过[Main 首发工作树协调](electron/conversation-worktree.ts)独立编排。Main 在首次调用配套 Service 前保存准确 `run.start` 意图、正文和附件字节快照。附件通过原受管导入入口发布，工作副本由 Service 在候选根中准备。发送后继续编辑只影响后续草稿；同 Store 重连或重开从原尝试和原 Command 查回。首条输入应用后仅核销所提交的修订，失败或取消后释放本次附件快照。
+
+配套 Service 在工作树开始创建前保存并发表真实会话和用户消息。Main 取得准确创建回执后立即通知 Renderer，随后准备附件并递交工作树申请。Renderer 打开该真实会话，沿原发送命令接管气泡，并在其后展示[工作树工具行](../../packages/ui/src/desktop/WorktreePreparationActivity.tsx)。首轮启动时沿用消息 ID。输入区的「停止任务」以本次命令为唯一目标。首轮已经受理时，配套 Service 按原命令停止该输入或轮次。移交前撤回的消息恢复为草稿，清理时保留后续草稿编辑，清理结算后以新 Command 在同一会话重试。工具行历史按同一 Store／Session 查回。
+
+Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次命令派生的原导入身份查回并释放仍处于暂存状态的文件。网络回执不完整时沿原记录自动复核。草稿仍持有原附件内容，重发时以新的命令重新暂存。原已绑定输入沿已有会话记录保留。[Main 回归](test/native-conversation-worktree.test.ts)
+
+普通窗口重载时，用离开前正在显示的 Store 和首发 Command 恢复原会话及工作树准备过程。两者须与 Main 返回的准备记录完全相符。已有会话的正常重载继续沿原选择逻辑。当前分支由准备页先展示，待 Service 返回已核实分支后接管，避免早期回执临时显示 `HEAD`。有 Git 仓库但没有提交时，入口显示尚无可用提交。
+
+2026-12-05，[macOS arm64 普通开发窗口验证](test/native-startup-worktree-electron-runner.fixture.ts)使用隔离 Profile、真实 Git 项目与本机模拟模型服务。切换到另一分支、发送、行内取消、清理、重载 Renderer 恢复草稿、同会话重发和持久消息接管逐段验证。取消后只剩来源 Git 登记且模型请求数为零。重发后只有一条用户消息，旧取消记录与新成功记录均保留，标题及首轮请求均发生在指定提交的工作树登记完成以后。实测来源分支和未提交文件内容保持原状。[Main 回归](test/native-conversation-worktree.test.ts)另覆盖丢失回执、停止和受理竞争，[私有库回归](test/isolated/native-pending-attachment-store.test.ts)覆盖准确附件快照跨编辑和重开恢复。
+
+同日，macOS arm64 普通 Electron 开发窗口用隔离 Profile、合成仓库和真实 Codex `gpt-6-luna`（中）验证关闭开关、当前分支、指定分支、分离 HEAD、无提交和普通目录、仅附件首发、Files 读写与持久检查点、行内取消后重载重发、Git 预检失败后重发、接纳后停止和应用冷开。取消与预检失败均核对后台释放原暂存文件、草稿原附件保留、同一准备会话用新 Command 接纳并读取附件。已存档证据核对实际模型请求、选定提交、文件字面值、分支旁停止、单条用户消息接管及冷开零重放。实际 `git_worktree use` 和 `exit` 后，标题栏及文字返回入口在原会话资料上复验通过，三次导航零新增模型调用。完整过程和截图位于 `dist/acceptance/worktree-fixtures/`。
+
+输入区停止入口调整后，以同一 macOS 配置和真实 Codex 模型复验。带附件的首发创建期间，工具行仅显示进度，输入区停止始终对应本次尝试。取消前没有模型请求，后台释放旧暂存附件并恢复草稿，重载后在同一会话重发成功。 [工作树窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)也覆盖输入区焦点恢复。
+
+会话和首条消息提前保存后，macOS 普通 Electron 窗口以隔离 Profile 和真实 Git 复验。暂缓 Git 派发时，侧栏已经选中实际会话，正文读取已保存的消息及紧随其后的创建工具行。重载保留消息 ID，取消恢复草稿和焦点，同会话重发保留旧工具结果。绑定后原消息无闪失或重复，首轮结束恢复普通输入区。真实 Codex `gpt-6-luna`（中）另验证带附件重载、清理后重发，以及绑定后调用自动命名和首轮模型。 [窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)
+
+同一普通 Electron 入口也覆盖 Windows x64。Windows 回归使用隔离的 Profile、用户目录和本机 Git，核对默认关闭、输入区取消、草稿重载、同会话重发与工具行历史。该回归和原生 Git 补偿回归已纳入[Windows Desktop CI](../../.github/workflows/required.yml)，本轮尚未在 Windows 主机执行。
+
 已有会话的提示词由 [NativeDesktop](src/native.tsx)按Store／Session保存窗口内草稿；编辑事件同步更新缓存，主动清空也形成一份明确的空草稿。`draft.read`只在没有较新本地内容时恢复已保存正文，离开会话不以尚未提交到React的旧值覆盖缓存。提交冻结本次草稿对象；准确的accepted／applied／terminal回执仅清除仍指向该对象的原会话草稿，即使已切到其他会话也清除，后续编辑和其他会话保持。后续Main状态与原查询返回的input／caller受理元数据也按原Command／Store／Session定位提交对象，覆盖直接响应未知或迟到的情况。submitting、unknown、failed和rejected不清正文。首次提交、重试和原lookup沿同一对象核对，准备页另按本地编辑修订保护主动清空。[实际DOM回归](test/isolated/native-new-conversation-dom.test.tsx)覆盖迟到冷读、空草稿、切走／切回后的回执、未知转受理，以及后续输入与主动清空的保留；共享Composer／Lexical仍只接收Markdown值与onChange。
 
 [Main私有库](electron/private-data.ts)在保存准确accepted／applied原回执的同一个FULL事务内清除对应已保存提示词；必须同时匹配草稿ID、修订、Store／Workspace／Session、原正文及摘要，清空后递增修订，后续保存的相同文本也不会被旧回执消费。`read`恢复旧版本遗留草稿时只核本地已确认原记录并修复准确匹配项；结果未知、拒绝、无关联凭据或较新修订保留。读取历史不会为此查询或重发Command，数据库schema、原Command和IPC请求格式保持。选中草稿的读取回复可附带本进程已提交消费的原Command／修订凭据；凭据仅在事务成功提交后记录，最多保留128项，只适用于当前准确的空正文后继修订。任何成功保存均使其失效，不进入列表、按ID读取或保存回复，也不持久化；冷重开沿普通读取取得实际修订。[真实Node私有库回归](test/isolated/native-prompt-draft-store.test.ts)核受理／应用后冷读为空、未知／拒绝保留、遗留记录修复一次、新修订保留与事务失败整体回滚；新数据库及同窗口延迟确认回归在修复前均失败，修复后通过。此前只清窗口缓存的验证未覆盖发送已保存草稿后的冷启动，不能作为本地库清除的证据。
@@ -1979,6 +1997,10 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 [Main 生命周期隔离测试](test/isolated/native-main-scheduling-lifecycle.test.ts)运行真实 Main 模块与调度器、有限宿主端口和 SQLite，核 opening／重载交叠及创建回执排空次序；它不代证真实 Electron 或原生进程退出。[存储与时区测试](test/isolated/scheduled-tasks.test.ts)、[实际固定模型 Service 与审批测试](test/scheduled-task-runner.test.ts)、[IPC](test/native-scheduled-ipc.test.ts)、[页面导航](test/isolated/native-scheduled-tasks-dom.test.tsx)、[hook](test/isolated/native-scheduled-hook-dom.test.tsx)和[共享 DOM](../../packages/ui/test/isolated/scheduled-tasks.test.tsx)覆盖对应断言；[DB10实际备份恢复](../../packages/agent/test/isolated/maintenance/desktop-schedules-profile.test.ts)核旧字节、恢复 Store 与零重放。实现决策见[Note](../../.agents/notes/implemented/architecture/2026-10-15-desktop-local-scheduled-tasks.md)。这些证据不授予 macOS／Windows 发布或安装资格。
 
 ## Native 当前会话环境信息与子详情
+
+会话摘要在 Git 状态就绪前即可读取已核实的当前执行目录。文件管理器使用同一个会话执行目录。Git Worker 对已绑定的默认工作树按该目录读取分离 HEAD、文件状态及增删行数。读取范围限该 Git 检出，其他私有目录和 Git 管理目录仍按原边界处理。
+
+2026-12-05，在 macOS 普通 Electron 窗口冷开此前的合成工作树会话，摘要显示准确路径和分离 HEAD。外部新增、移除一个文件后，摘要从一个变更文件更新为两个，再恢复为一个。变更列表使用同一工作树，返回会话后摘要恢复，采样未发现来源目录闪现，全程零新增模型请求。[真实 Git 回归](test/isolated/workspace-changes-execution-root.test.ts)另核详情范围和退出后旧读取失效。
 
 摘要的目录行在当前本机会话核实后提供「在文件管理器中打开」，行尾以常显图标提示整行可点击。[Native IPC](electron/native-ipc.ts) 接收当前会话选择代次及可用的执行根修订。Main 从本机项目登记或当前已核实的执行工作树解析路径，核对目录和选择后，通过 Electron 的 `shell.openPath` 交给系统文件管理器。切换会话期间保留的摘要只提供目录文字。打开失败使用原操作 Toast。[主进程回归](test/native-caller.test.ts)覆盖目录绑定、修订过期和路径被替换。[界面回归](test/isolated/native-session-shell-dom.test.tsx)覆盖同一会话刷新、切换及失败后重试。macOS Electron 44.3.0 的隔离窗口中，核对键盘焦点、目录缺失时的提示与草稿保留、重试和切换后的鼠标操作，两次有效操作均由系统接收了显示的目录。
 

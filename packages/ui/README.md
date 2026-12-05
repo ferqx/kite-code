@@ -330,6 +330,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 
 ## 原桌面展示层
 
+[新对话](src/desktop/NewConversation.tsx)的「更多设置」接收宿主提供的工作树资格和起始分支选项。[SessionPage](src/desktop/SessionPage.tsx) 在宿主证实实际会话已创建时，使用真实会话的侧栏和标题，同时保留工作树准备所需的输入区操作。[首发工作树工具行](src/desktop/WorktreePreparationActivity.tsx)显示该次尝试的进度或结果。[Composer](src/desktop/Composer.tsx) 的「停止任务」交由宿主取消当前尝试。首轮接管使用同一消息与工具行的展示身份。工作树创建和取消由[Desktop owner](../../apps/desktop/README.md#native-新对话准备与首次发送)负责。
+
 [Conversation](src/desktop/Conversation.tsx) 在首次显示大段历史时将整段构建放入可中断的 React 更新。完整消息节点保留原身份和顺序，原生 `content-visibility` 推迟离屏条目的布局。用户气泡根据浏览器报告的正文尺寸决定是否提供展开按钮。连续滚动、全选、流式更新与中断恢复的实际窗口验证见 [Desktop owner](../../apps/desktop/README.md#大会话首次构建)。
 
 [SessionPage](src/desktop/SessionPage.tsx) 在标题栏放置变更和执行轨迹图标。两个工具各自使用独立面板，与标签栏共用右侧分栏。
@@ -422,7 +424,7 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 
 2026-10-25，Windows x64／Bun1.4.3：原Native新对话整文件82项／1666断言、UI／Desktop类型检查和定向Biome通过。实际NativeDesktop／Composer与编译CSS在隔离浏览器逐步核对浅色打开→取消→深色重开→390px换行→确认：风险保持原生两项列表、文案完整，图标与标题计算色在浅色均为 `rgb(34,34,34)`、深色均为 `rgb(237,237,237)`；底部边框0px，内边距24px，窄窗弹窗358px且两侧16px，无横向溢出或页面错误。取消保留原审批方式，明确确认后更新原控件；原Full范围隔离、取消和门禁断言保持通过。模式图标调整后，同一整文件82项／1666断言与UI类型检查再次通过；浏览器补验深浅主题菜单、Full确认、确认后入口及重复选择，举手／终端盾牌／警告盾牌清晰，浅色图标、名称、说明均为 `rgb(180,83,9)`，深色入口图标与文字均为 `rgb(251,146,60)`；修正普通触发器样式覆盖后复验静态颜色，不重复弹出已选Full的确认。终端盾牌补验菜单与底部入口路径一致，重新打开菜单及重复选择保持原审批方式，页面无错误。此为隔离模拟Bridge下的实际生产组件及样式验证，未重验完整Electron安装版。
 
-共享 [Composer](src/desktop/Composer.tsx)把业务可用性与读取资格分开：`disabled`／动作禁用值表达真实业务状态，`readOnly` 与 `readGate` 表达范围交接及各动作尚未完成的读取。[ReadGate](src/desktop/ReadGate.tsx)由公共 Button 与 PromptEditor 消费，实际原生禁用／编辑器只读仍拦截交互，视觉只随业务状态变化；嵌套门禁只能收紧资格。Composer 不再缓存最近控件外观，也不靠逐控件 CSS 覆盖透明度。空草稿、提交中、停止中与真实失败照常显示禁用；Enter、表单提交、附件及权限回调同样核当前门禁。切换范围、确认范围失效或权限读取未就绪时关闭旧菜单和 Full 确认，模型浮层也在读取门禁下关闭。`sessionLoading` 只描述普通读取状态，不授予资格。
+共享 [Composer](src/desktop/Composer.tsx)把业务可用性与读取资格分开：`disabled`／动作禁用值表达真实业务状态，`readOnly` 与 `readGate` 表达范围交接及各动作尚未完成的读取。[ReadGate](src/desktop/ReadGate.tsx)由公共 Button 与 PromptEditor 消费，实际原生禁用和编辑器只读负责限制交互，视觉随业务状态变化。首发工作树创建时，宿主可让编辑器保持只读，并由进入 Composer 前的读取门禁和停止动作自身的资格共同决定能否停止。Composer 不再缓存最近控件外观，也不靠逐控件 CSS 覆盖透明度。空草稿、提交中、停止中与真实失败照常显示禁用；Enter、表单提交、附件及权限回调同样核当前门禁。切换范围、确认范围失效或权限读取未就绪时关闭旧菜单和 Full 确认，模型浮层也在读取门禁下关闭。`sessionLoading` 只描述普通读取状态，不授予资格。
 
 目录、[定时任务](src/desktop/ScheduledTasks.tsx)、[文件操作](src/desktop/FileChanges.tsx)及共享[模型输入](src/model-input.tsx)／[输出](src/model-output.tsx)读取不显示临时加载文案，忙碌由区域的 `aria-busy` 和原控件状态表达。定时任务与文件操作只在读取完成后展示空状态，已有内容仍可保留；附件准备期间保持原文件名和预览占位，不插入准备提示；普通文件的在途准备仅保留忙碌图标、无障碍名称与“取消添加”，发送门禁和取消信号保持，失败仍可见。会话原转圈及其无障碍名称保留。[Composer](src/desktop/Composer.tsx)可由宿主传入 `sendLoading` 控制发送按钮转圈、忙碌语义和默认标签，缺省沿用 `sending`。编辑、提交和停止控件继续根据原有操作状态判断。
 

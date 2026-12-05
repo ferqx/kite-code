@@ -6383,14 +6383,14 @@ test('the summary opens the bound local folder and refuses stale or replaced tar
       ok: false,
       code: 'workspace_folder_unavailable',
     });
-    expect(opened).toEqual([project, worktree]);
+    expect(opened).toEqual([worktree, worktree]);
     openError = 'system refused the launch';
     expect(await send(linked)).toEqual({ ok: false, code: 'workspace_folder_open_failed' });
     await rmdir(worktree);
     expect(await send(linked)).toEqual({ ok: false, code: 'workspace_folder_unavailable' });
     await writeFile(worktree, 'directory replaced by a file');
     expect(await send(linked)).toEqual({ ok: false, code: 'workspace_folder_unavailable' });
-    expect(opened).toEqual([project, worktree, worktree]);
+    expect(opened).toEqual([worktree, worktree, worktree]);
   } finally {
     stop();
     await caller.close();

@@ -559,6 +559,7 @@ console.log(JSON.stringify({storeId:meta.storeId,pending:pending.status,backupSt
           '0002-trajectory-facts.sql',
           '0003-model-body-parts.sql',
           '0004-session-state-indexes.sql',
+          '0005-startup-worktrees.sql',
         ],
       });
     } finally {

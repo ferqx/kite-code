@@ -7,6 +7,13 @@ export type WebFetchBatchPage =
       readonly httpStatus?: number;
     };
 
+export interface WorktreePreparation {
+  readonly commandId: string;
+  readonly branch: string;
+  readonly status: 'creating' | 'cancelling' | 'cleaning' | 'created' | 'cancelled' | 'failed';
+  readonly reason?: string;
+}
+
 export interface Message {
   /** Host-confirmed attachments keep an otherwise empty user message visible. */
   readonly hasAttachments?: boolean;
@@ -50,6 +57,7 @@ export interface Message {
   readonly delivery?: 'sending' | 'failed' | 'unknown';
   /** Local input echo that has not been replaced by its saved message yet. */
   readonly pendingSave?: boolean;
+  readonly preparationWorktree?: WorktreePreparation;
   readonly systemKind?:
     | 'compaction'
     | 'ask'

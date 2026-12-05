@@ -38,6 +38,15 @@ export interface NativePendingAttachmentData {
     entries: readonly StoredPendingAttachment[],
   ): NativePendingAttachments;
   readBytes(scope: DraftScope, id: string): Uint8Array[];
+  freezeWorktree(
+    commandId: string,
+    scope: DraftScope,
+    revision: number,
+    imageIds: readonly string[],
+    fileIds: readonly string[],
+    references: readonly { name: string; uri: string }[],
+  ): void;
+  worktreeAttachments(commandId: string): StoredPendingAttachment[];
   move(
     source: DraftScope,
     revision: number,
@@ -205,15 +214,25 @@ export function createPendingAttachments(
     return { id: String(saved.id), revision: Number(saved.revision), items };
   }
   function bytes(scope: DraftScope, id: string): Uint8Array[] {
-    const saved = entries(scope),
-      item = saved.items.find((entry) => entry.id === id);
+    const saved = entries(scope);
+    return attachmentBytes(
+      'pending_attachment_chunks',
+      saved.id,
+      saved.items.find((item) => item.id === id),
+    );
+  }
+  function attachmentBytes(
+    table: 'pending_attachment_chunks' | 'worktree_attachment_chunks',
+    draftId: string,
+    item: NativePendingAttachment | undefined,
+  ): Uint8Array[] {
     if (item?.state !== 'ready' || item.kind === 'reference')
       throw Error('attachment_bytes_unavailable');
     const storedSizes = database()
       .prepare(
-        'SELECT count(*) AS count,coalesce(sum(length(bytes)),0) AS size,coalesce(max(length(bytes)),0) AS maximum FROM pending_attachment_chunks WHERE draft_id=? AND attachment_id=?',
+        `SELECT count(*) AS count,coalesce(sum(length(bytes)),0) AS size,coalesce(max(length(bytes)),0) AS maximum FROM ${table} WHERE draft_id=? AND attachment_id=?`,
       )
-      .get(saved.id, id)!;
+      .get(draftId, item.id)!;
     if (item.size! > 0 && Number(storedSizes.count) === 0)
       throw Error(pendingAttachmentBytesMissing);
     if (
@@ -227,9 +246,9 @@ export function createPendingAttachments(
     let offset = 0;
     for (const chunk of database()
       .prepare(
-        'SELECT offset,bytes FROM pending_attachment_chunks WHERE draft_id=? AND attachment_id=? ORDER BY offset',
+        `SELECT offset,bytes FROM ${table} WHERE draft_id=? AND attachment_id=? ORDER BY offset`,
       )
-      .iterate(saved.id, id)) {
+      .iterate(draftId, item.id)) {
       if (
         chunk.offset !== offset ||
         !(chunk.bytes instanceof Uint8Array) ||
@@ -270,9 +289,103 @@ export function createPendingAttachments(
       }),
     };
   }
+  function captureBinding(
+    scope: DraftScope,
+    revision: number,
+    imageIds: readonly string[],
+    fileIds: readonly string[],
+    references: readonly { name: string; uri: string }[],
+  ) {
+    const saved = entries(scope);
+    const submitted = saved.items.filter((item) =>
+      item.kind === 'image'
+        ? imageIds.includes(item.id)
+        : item.kind === 'file'
+          ? fileIds.includes(item.id)
+          : references.some((ref) => ref.uri === item.uri && ref.name === item.name),
+    );
+    if (saved.revision !== revision || submitted.some((item) => item.state !== 'ready'))
+      throw Error('attachment_revision_conflict');
+    return { saved, submitted };
+  }
+  function writeBinding(
+    commandId: string,
+    scope: DraftScope,
+    revision: number,
+    binding: ReturnType<typeof captureBinding>,
+  ) {
+    const { saved, submitted } = binding;
+    const ids = JSON.stringify(submitted.map((item) => item.id));
+    const boundEntries = JSON.stringify(submitted);
+    entries(scope); // An intervening deletion revokes even the frozen batch.
+    const previous = database()
+      .prepare('SELECT * FROM pending_attachment_commands WHERE command_id=?')
+      .get(commandId);
+    if (previous) {
+      if (
+        previous.draft_id !== saved.id ||
+        previous.revision !== revision ||
+        previous.ids !== ids ||
+        previous.entries !== boundEntries
+      )
+        throw Error('attachment_revision_conflict');
+      return;
+    }
+    if (
+      Number(
+        database().prepare('SELECT count(*) AS count FROM pending_attachment_commands').get()!
+          .count,
+      ) >= 256
+    )
+      throw Error('attachment_capacity_exceeded');
+    database()
+      .prepare('INSERT INTO pending_attachment_commands VALUES(?,?,?,?,?,?,?)')
+      .run(
+        commandId,
+        saved.id,
+        revision,
+        scope.rootSessionId,
+        scope.workspaceId,
+        ids,
+        boundEntries,
+      );
+  }
   const api: NativePendingAttachmentData = {
     read,
     readBytes: bytes,
+    freezeWorktree(commandId, scope, revision, imageIds, fileIds, references) {
+      // Called inside the private Store transaction that first saves this attempt.
+      const binding = captureBinding(scope, revision, imageIds, fileIds, references);
+      if (
+        [...imageIds, ...fileIds].some(
+          (id) => !binding.submitted.some((item) => item.id === id && item.kind !== 'reference'),
+        )
+      )
+        throw Error('attachment_revision_conflict');
+      const total = Number(
+        database()
+          .prepare('SELECT coalesce(sum(length(bytes)),0) AS total FROM worktree_attachment_chunks')
+          .get()!.total,
+      );
+      if (total + binding.submitted.reduce((size, item) => size + (item.size ?? 0), 0) > limit)
+        throw Error('attachment_capacity_exceeded');
+      writeBinding(commandId, scope, revision, binding);
+      const copy = database().prepare(`INSERT INTO worktree_attachment_chunks
+        SELECT ?,attachment_id,offset,bytes FROM pending_attachment_chunks WHERE draft_id=? AND attachment_id=?`);
+      for (const item of binding.submitted) {
+        if (item.kind !== 'reference') copy.run(commandId, binding.saved.id, item.id);
+      }
+    },
+    worktreeAttachments(commandId) {
+      const binding = stateFor(commandId);
+      if (!binding) throw Error('attachment_revision_conflict');
+      return bindingState(binding.entries).items.map((item) => ({
+        ...item,
+        ...(item.kind === 'reference'
+          ? {}
+          : { chunks: attachmentBytes('worktree_attachment_chunks', commandId, item) }),
+      }));
+    },
     save(scope, revision, input) {
       const items = input.map(metadata);
       if (
@@ -489,54 +602,12 @@ export function createPendingAttachments(
       api.capture(scope, revision, imageIds, fileIds, references)(commandId);
     },
     capture(scope, revision, imageIds, fileIds, references = []) {
-      const saved = entries(scope);
-      const submitted = saved.items.filter((item) =>
-        item.kind === 'image'
-          ? imageIds.includes(item.id)
-          : item.kind === 'file'
-            ? fileIds.includes(item.id)
-            : references.some((ref) => ref.uri === item.uri && ref.name === item.name),
-      );
-      if (saved.revision !== revision || submitted.some((item) => item.state !== 'ready'))
-        throw Error('attachment_revision_conflict');
-      const ids = JSON.stringify(submitted.map((item) => item.id));
-      const boundEntries = JSON.stringify(submitted);
+      const binding = captureBinding(scope, revision, imageIds, fileIds, references);
       // Capture before asynchronous publication. Later edits own a new revision, not this send.
       return (commandId) =>
         atomic(() => {
           ensure();
-          entries(scope); // An intervening deletion revokes even the frozen batch.
-          const previous = database()
-            .prepare('SELECT * FROM pending_attachment_commands WHERE command_id=?')
-            .get(commandId);
-          if (previous) {
-            if (
-              previous.draft_id !== saved.id ||
-              previous.revision !== revision ||
-              previous.ids !== ids ||
-              previous.entries !== boundEntries
-            )
-              throw Error('attachment_revision_conflict');
-            return;
-          }
-          if (
-            Number(
-              database().prepare('SELECT count(*) AS count FROM pending_attachment_commands').get()!
-                .count,
-            ) >= 256
-          )
-            throw Error('attachment_capacity_exceeded');
-          database()
-            .prepare('INSERT INTO pending_attachment_commands VALUES(?,?,?,?,?,?,?)')
-            .run(
-              commandId,
-              saved.id,
-              revision,
-              scope.rootSessionId,
-              scope.workspaceId,
-              ids,
-              boundEntries,
-            );
+          writeBinding(commandId, scope, revision, binding);
         });
     },
     proof(commandId) {

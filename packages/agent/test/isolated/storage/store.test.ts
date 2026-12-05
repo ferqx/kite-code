@@ -261,6 +261,7 @@ describe('real unified SQLite Store', () => {
         'session',
         'session_reconciliation',
         'sqlite_sequence',
+        'startup_worktree',
         'storage_meta',
         'workspace',
       ]);

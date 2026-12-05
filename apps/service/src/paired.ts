@@ -16,6 +16,12 @@ import {
   startupLimitBytes,
 } from './bootstrap';
 import { desktopShellSettingsPath, desktopShellSettingsSchema } from './desktop-shell';
+import {
+  desktopStartupWorktreePath,
+  type StartupWorktreeRequest,
+  startupWorktreeReceiptSchema,
+  startupWorktreeRequestSchema,
+} from './desktop-startup-worktree';
 import { schemas } from './http/schema';
 import {
   type UserSkillEnablement,
@@ -49,6 +55,11 @@ import { parseServiceStartupDiagnostic, type ServiceStartupDiagnostic } from './
 import { parseServiceStartupTiming, type ServiceStartupTiming } from './startup-timing';
 import type { retainWindowsPairedArtifact } from './windows-paired-artifact';
 
+export type {
+  StartupWorktreeAttemptView,
+  StartupWorktreeReceipt,
+  StartupWorktreeRequest,
+} from './desktop-startup-worktree';
 export { formatServiceStartupReport, type ServiceStartupDiagnostic } from './startup-diagnostic';
 export type { ServiceStartupTiming } from './startup-timing';
 
@@ -505,6 +516,50 @@ export async function launchPairedService(options: PairedServiceOptions) {
           return result;
         }
       : undefined;
+    const startupWorktree =
+      isDesktopPairedStartup(startup) &&
+      bootstrap.storeId &&
+      client.serverInfo?.capabilities.includes('desktop_startup_worktree')
+        ? async (input: StartupWorktreeRequest, options: { signal?: AbortSignal } = {}) => {
+            if (closing) throw new PairedServiceError('service_draining');
+            if (input.expectedStoreId !== bootstrap.storeId)
+              throw new PairedServiceError('store_identity_mismatch');
+            const checked = startupWorktreeRequestSchema.parse(input);
+            const deadline = AbortSignal.timeout(20000);
+            options.signal?.throwIfAborted();
+            try {
+              const response = await fetch(new URL(desktopStartupWorktreePath, endpoint), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(checked),
+                redirect: 'error',
+                signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+              });
+              const body = await response.json();
+              if (!response.ok) {
+                const code = body && typeof body === 'object' && 'code' in body ? body.code : null;
+                if (
+                  response.status < 500 &&
+                  typeof code === 'string' &&
+                  /^[a-z][a-z0-9_]{1,80}$/.test(code)
+                )
+                  throw new PairedServiceError(code);
+              } else {
+                const result = startupWorktreeReceiptSchema.parse(body);
+                if (result.attempts.some((attempt) => attempt.storeId !== bootstrap.storeId))
+                  throw new PairedServiceError('store_identity_mismatch');
+                return result;
+              }
+            } catch (error) {
+              if (error instanceof PairedServiceError) throw error;
+            }
+            throw new PairedServiceError(
+              checked.operation === 'lookup'
+                ? 'startup_worktree_unavailable'
+                : 'startup_worktree_outcome_unknown',
+            );
+          }
+        : undefined;
     const registryMcpCredential =
       isDesktopPairedStartup(startup) && bootstrap.storeId
         ? async (input: RegistryMcpCredentialRequest, options: { signal?: AbortSignal } = {}) => {
@@ -690,6 +745,7 @@ export async function launchPairedService(options: PairedServiceOptions) {
       client,
       bootstrap,
       desktopShell,
+      startupWorktree,
       registryMcpCredential,
       registryPackageConfiguration,
       registryPython,

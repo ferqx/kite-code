@@ -268,4 +268,5 @@ export type {
 export { Button } from './ui';
 export { useDockSectionMotion } from './useDockSectionMotion';
 export { WebSearchSources } from './WebSearchSources';
+export { WorktreePreparationActivity } from './WorktreePreparationActivity';
 export * from './web-search-citations';

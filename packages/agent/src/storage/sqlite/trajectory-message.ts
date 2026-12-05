@@ -4,6 +4,7 @@ import { isImageObservation } from '../../execution/image-window';
 import { canonicalJson } from '../../json';
 import type { Json } from '../types';
 import type { SqliteOperations } from './operations';
+import { startupWorktreeMessageId } from './startup-worktree';
 
 type Row = Record<string, string | number | bigint | null>;
 const object = (value: unknown): Record<string, Json> | null =>
@@ -391,6 +392,22 @@ export function trajectoryMessage(
     parts.every((part) => String(part.revision) === '0')
   )
     messageOriginStoreId = currentStoreId;
+  else if (
+    // Earlier updates exposed the authored row in history without a Run or trajectory proof.
+    db.hasStartupWorktrees &&
+    command?.kind === 'run.start' &&
+    command.origin_store_id === run.origin_store_id &&
+    message.id === startupWorktreeMessageId(String(command.id)) &&
+    db.row(
+      `SELECT 1 FROM startup_worktree WHERE command_id=? AND session_id=?
+       AND origin_store_id=? AND subject_id=? AND state='accepted'`,
+      command.id!,
+      sessionId,
+      command.origin_store_id!,
+      command.subject_id!,
+    )
+  )
+    messageOriginStoreId = String(command.origin_store_id);
   return {
     message,
     model,

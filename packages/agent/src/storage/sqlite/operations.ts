@@ -148,7 +148,7 @@ import {
   listPendingInputs,
   validateInputAdmission,
 } from './input-operations';
-import { getWorkingInput, registerWorkingInput } from './input-working-files';
+import { getWorkingInput, getWorkingInputRoot, registerWorkingInput } from './input-working-files';
 import {
   callInteraction,
   closeUndispatchedApprovalAfterPermissionChange,
@@ -235,6 +235,19 @@ import {
   publishAutomaticSessionTitle,
   readAutomaticSessionTitlePublication,
 } from './session-title-publication';
+import {
+  admitStartupWorktree,
+  adoptStartupWorktreeMessage,
+  advanceStartupWorktree,
+  cancelStartupWorktree,
+  commitStartupWorktree,
+  getStartupWorktree,
+  getStartupWorktreeWorkingInputs,
+  isAcceptedStartupWorktreeRoot,
+  listStartupWorktrees,
+  recordStartupWorkingInputStaging,
+  reserveStartupWorktree,
+} from './startup-worktree';
 import { recordTrajectoryFact, type VerificationTrajectoryFact } from './trajectory-facts';
 import { openTrajectory, readTrajectoryBinding, readTrajectoryEvents } from './trajectory-reader';
 import {
@@ -367,9 +380,13 @@ export class SqliteOperations {
   private readonly statements = new Set<Statement>();
   readonly recoveryAudit: RecoveryAudit;
   readonly outputFileIndex: OutputFileIndex;
+  readonly hasStartupWorktrees: boolean;
   constructor(db: Database, readOnly: boolean) {
     this.db = this.timedDatabase(db);
     this.readonly = readOnly;
+    this.hasStartupWorktrees = !!this.row(
+      "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='startup_worktree'",
+    );
     this.recoveryAudit = new RecoveryAudit(this);
     this.outputFileIndex = new OutputFileIndex(this);
     if (!readOnly && this.recoveryAudit.available) this.tx(() => {});
@@ -1236,7 +1253,10 @@ export class SqliteOperations {
       sessionId: String(row.session_id),
       runId: row.run_id === null ? null : String(row.run_id),
       seq: String(row.seq),
-      status: row.status as MessageRecord['status'],
+      status:
+        row.status === 'startup_pending' || row.status === 'startup_withdrawn'
+          ? 'complete'
+          : (row.status as MessageRecord['status']),
       role: row.role as MessageRecord['role'],
       content,
       ...(row.role === 'assistant' &&
@@ -1541,6 +1561,8 @@ export class SqliteOperations {
         );
       case 'getWorkingInput':
         return getWorkingInput(this, args[0] as Parameters<Store['getWorkingInput']>[0]);
+      case 'getWorkingInputRoot':
+        return getWorkingInputRoot(this, input);
       case 'registerWorkingInput':
         return registerWorkingInput(this, args[0] as Parameters<Store['registerWorkingInput']>[0]);
       case 'allocateOutputCollection':
@@ -1613,53 +1635,58 @@ export class SqliteOperations {
           return { id: input.id, rootUri: input.rootUri, name: input.name };
         });
       case 'createSession':
-        return this.tx(() => {
-          const storeId = this.identity(input.expectedStoreId);
-          if (input.firstInputCommandId === input.commandId)
-            throw new AgentError('invalid_input_request');
-          const request = {
-            kind: 'session.create',
-            workspaceId: input.workspaceId,
-            title: input.title,
-            ...(input.firstInputCommandId !== undefined
-              ? { firstInputCommandId: input.firstInputCommandId }
-              : {}),
-          };
-          const digest = hash(request);
-          const prior = this.row('SELECT * FROM command WHERE id=?', input.commandId);
-          if (prior) {
-            if (
-              prior.request_digest !== digest ||
-              prior.session_id !== input.sessionId ||
-              prior.subject_id !== input.subjectId
-            )
-              throw new AgentError('command_conflict');
-            return this.session(this.row('SELECT * FROM session WHERE id=?', input.sessionId)!);
-          }
-          const workspace = this.row(
-            'SELECT metadata_json FROM workspace WHERE id=?',
-            input.workspaceId,
-          );
-          if (!workspace) throw new AgentError('workspace_not_found');
-          if (workspaceRemoval(workspace.metadata_json)) throw new AgentError('workspace_removed');
-          this.run(
-            'INSERT INTO session(id,workspace_id,root_id,title,context_selection_id) VALUES(?,?,?,?,?)',
-            input.sessionId,
-            input.workspaceId,
-            input.sessionId,
-            input.title,
-            randomUUID(),
-          );
-          bindDesktopShell(
+        return this.tx(() =>
+          this.createSessionInTransaction(input, args[1] as Parameters<Store['createSession']>[1]),
+        );
+      case 'reserveStartupWorktree':
+        return reserveStartupWorktree(
+          this,
+          ...(args as Parameters<Store['reserveStartupWorktree']>),
+        );
+      case 'getStartupWorktree':
+        return getStartupWorktree(this, input);
+      case 'listStartupWorktrees':
+        return listStartupWorktrees(this, input);
+      case 'isAcceptedStartupWorktreeRoot': {
+        this.db.run('BEGIN');
+        try {
+          const result = isAcceptedStartupWorktreeRoot(
             this,
-            storeId,
-            input.sessionId,
-            args[1] as Parameters<Store['createSession']>[1],
+            args[0] as Parameters<Store['isAcceptedStartupWorktreeRoot']>[0],
           );
-          this.insertCommand(input, request, digest, 'applied', { sessionId: input.sessionId });
-          this.event(input.sessionId, input.sessionId, 'session.created');
-          return this.session(this.row('SELECT * FROM session WHERE id=?', input.sessionId)!);
-        });
+          this.db.run('COMMIT');
+          return result;
+        } catch (error) {
+          return this.rollback(error);
+        }
+      }
+      case 'admitStartupWorktree':
+        return admitStartupWorktree(this, args[0] as Parameters<Store['admitStartupWorktree']>[0]);
+      case 'advanceStartupWorktree':
+        return advanceStartupWorktree(
+          this,
+          args[0] as Parameters<Store['advanceStartupWorktree']>[0],
+        );
+      case 'commitStartupWorktree':
+        return commitStartupWorktree(
+          this,
+          args[0] as Parameters<Store['commitStartupWorktree']>[0],
+        );
+      case 'cancelStartupWorktree':
+        return cancelStartupWorktree(
+          this,
+          args[0] as Parameters<Store['cancelStartupWorktree']>[0],
+        );
+      case 'getStartupWorktreeWorkingInputs':
+        return getStartupWorktreeWorkingInputs(
+          this,
+          args[0] as Parameters<Store['getStartupWorktreeWorkingInputs']>[0],
+        );
+      case 'recordStartupWorkingInputStaging':
+        return recordStartupWorkingInputStaging(
+          this,
+          args[0] as Parameters<Store['recordStartupWorkingInputStaging']>[0],
+        );
       case 'readDesktopShellPreference':
         return readDesktopShellPreference(this, String(args[0]));
       case 'getSessionExecutionRoot':
@@ -1708,7 +1735,7 @@ export class SqliteOperations {
         return this.rows(
           `SELECT s.* FROM session s WHERE s.id>? AND s.delete_requested=0 AND s.parent_id IS NULL
             AND NOT EXISTS(SELECT 1 FROM command c
-              WHERE c.session_id=s.id AND c.kind='session.create' AND NOT ${publishedSessionCreation})
+              WHERE c.session_id=s.id AND c.kind='session.create' AND NOT ${publishedSessionCreation(this)})
             ORDER BY s.id LIMIT ?`,
           input?.afterId ?? '',
           limit(input?.limit),
@@ -1749,7 +1776,18 @@ export class SqliteOperations {
            FROM targets t JOIN session s ON s.id=t.session_id
            JOIN command c ON c.session_id=s.id AND c.kind='session.create'
            WHERE s.id>? AND s.parent_id IS NULL AND s.root_id=s.id AND s.delete_requested=0
-             AND c.subject_id=? AND c.origin_store_id=? AND ${publishedSessionCreation}
+             AND c.subject_id=? AND c.origin_store_id=? AND (${publishedSessionCreation(this)}
+               ${
+                 this.hasStartupWorktrees
+                   ? `OR EXISTS (
+                 SELECT 1 FROM startup_worktree a JOIN command queued_input ON queued_input.session_id=a.session_id
+                 WHERE a.session_id=s.id AND a.creation_command_id=c.id AND a.state='accepted'
+                   AND a.origin_store_id=c.origin_store_id AND a.subject_id=c.subject_id
+                   AND queued_input.origin_store_id=a.origin_store_id AND queued_input.subject_id=a.subject_id
+                   AND queued_input.kind='run.start' AND queued_input.status='accepted'
+               )`
+                   : ''
+})
            ORDER BY s.id LIMIT ?`,
           expectedStoreId,
           expectedStoreId,
@@ -1829,85 +1867,9 @@ export class SqliteOperations {
         }
       }
       case 'acceptCommand':
-        return this.tx(() => {
-          this.identity(input.expectedStoreId);
-          const beforeRun = args[1] as Parameters<Store['acceptCommand']>[1];
-          const digest = hash(input.request as unknown as Json);
-          const prior = this.row('SELECT * FROM command WHERE id=?', input.commandId);
-          if (prior) {
-            assertFirstInputAdmission(this, input, beforeRun);
-            if (
-              prior.request_digest !== digest ||
-              prior.session_id !== input.sessionId ||
-              prior.subject_id !== input.subjectId
-            )
-              throw new AgentError('command_conflict');
-            if (prior.status === 'accepted') closeReconciledHistory(this, input);
-            return this.command(prior);
-          }
-          const session = this.row('SELECT * FROM session WHERE id=?', input.sessionId);
-          if (!session || session.delete_requested) throw new AgentError('session_not_found');
-          const inputBinding = validateInputAdmission(this, input, false, beforeRun);
-          if (input.request.kind === 'input.steer' && input.request.queuedInputCommandId) {
-            const targetId = input.request.queuedInputCommandId;
-            const target = this.row('SELECT * FROM command WHERE id=?', targetId)!;
-            this.run(
-              "UPDATE command SET status='rejected',cancelled=1,cancel_requested_at=?,receipt_json=? WHERE id=?",
-              Date.now(),
-              canonicalJson({ outcome: 'steered_before_apply', steerCommandId: input.commandId }),
-              targetId,
-            );
-            recordHumanCommandRejection(this, target, 'steered_before_apply', false);
-            this.event(input.sessionId, targetId, 'input.withdrawn');
-          }
-          closeReconciledHistory(this, input);
-          this.insertCommand(input, input.request as unknown as Json, digest, 'accepted', {
-            commandId: input.commandId,
-          });
-          if (!inputBinding)
-            this.run(
-              'UPDATE command SET input_context_selection_id=? WHERE id=?',
-              session.context_selection_id,
-              input.commandId,
-            );
-          if (inputBinding)
-            this.run(
-              'UPDATE command SET input_target_run_id=?,input_context_selection_id=?,after_run_id=?,root_work_command_id=COALESCE(?,root_work_command_id),root_work_seq=COALESCE(?,root_work_seq) WHERE id=?',
-              inputBinding.targetRunId,
-              inputBinding.contextSelectionId,
-              inputBinding.afterRunId,
-              inputBinding.rootWorkCommandId,
-              inputBinding.rootWorkSeq,
-              input.commandId,
-            );
-          if (session.parent_id !== null) {
-            const actual = this.childCarrier(
-              this.row('SELECT * FROM command WHERE id=?', input.commandId)!,
-            );
-            const carrier =
-              actual &&
-              this.row(
-                'SELECT e.*,c.subject_id FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE e.id=?',
-                actual.id!,
-              );
-            if (
-              !carrier ||
-              carrier.subject_id !== input.subjectId ||
-              carrier.origin_store_id !== input.expectedStoreId ||
-              carrier.cancel_requested ||
-              !['dispatching', 'running'].includes(String(carrier.state))
-            )
-              throw new AgentError('child_not_active');
-            this.run(
-              'UPDATE command SET root_work_command_id=?,root_work_seq=? WHERE id=?',
-              carrier.root_work_command_id,
-              carrier.root_work_seq,
-              input.commandId,
-            );
-          }
-          this.event(input.sessionId, input.commandId, 'command.accepted');
-          return this.command(this.row('SELECT * FROM command WHERE id=?', input.commandId)!);
-        });
+        return this.tx(() =>
+          this.acceptCommandInTransaction(input, args[1] as Parameters<Store['acceptCommand']>[1]),
+        );
       case 'registerHumanInput':
         return registerHumanInput(this, args[0] as Parameters<Store['registerHumanInput']>[0]);
       case 'registerHumanCommand':
@@ -2059,19 +2021,18 @@ export class SqliteOperations {
             input.commandId,
           );
           const request = parse(command.request_json) as Record<string, Json>;
-          if (!['context.compress', 'context.compression.reset'].includes(String(command.kind)))
-            this.appendMessage(
-              String(command.session_id),
-              id,
-              {
-                content: request.content ?? '',
-                ...(request.images ? { images: request.images } : {}),
-                ...(request.files ? { files: request.files } : {}),
-                sourceIds: [input.commandId],
-                originCommandId: input.commandId,
-              },
-              'user',
-            );
+          if (!['context.compress', 'context.compression.reset'].includes(String(command.kind))) {
+            const sessionId = String(command.session_id);
+            const userMessage = {
+              content: request.content ?? '',
+              ...(request.images ? { images: request.images } : {}),
+              ...(request.files ? { files: request.files } : {}),
+              sourceIds: [input.commandId],
+              originCommandId: input.commandId,
+            };
+            if (!adoptStartupWorktreeMessage(this, sessionId, input.commandId, id, userMessage))
+              this.appendMessage(sessionId, id, userMessage, 'user');
+          }
           this.event(String(command.session_id), id, 'run.started');
           return this.runRecord(this.row('SELECT * FROM run WHERE id=?', id)!);
         });
@@ -3611,6 +3572,131 @@ export class SqliteOperations {
     this.event(String(run.session_id), String(input.runId), 'run.finished');
     return this.runRecord(this.row('SELECT * FROM run WHERE id=?', input.runId)!);
   }
+  /** Shared by ordinary and provisional creation. Callers own the write transaction. */
+  createSessionInTransaction(
+    input: Parameters<Store['createSession']>[0],
+    desktopShell?: Parameters<Store['createSession']>[1],
+  ) {
+    const storeId = this.identity(input.expectedStoreId);
+    if (input.firstInputCommandId === input.commandId)
+      throw new AgentError('invalid_input_request');
+    const request = {
+      kind: 'session.create',
+      workspaceId: input.workspaceId,
+      title: input.title,
+      ...(input.firstInputCommandId !== undefined
+        ? { firstInputCommandId: input.firstInputCommandId }
+        : {}),
+    };
+    const digest = hash(request);
+    const prior = this.row('SELECT * FROM command WHERE id=?', input.commandId);
+    if (prior) {
+      if (
+        prior.request_digest !== digest ||
+        prior.session_id !== input.sessionId ||
+        prior.subject_id !== input.subjectId
+      )
+        throw new AgentError('command_conflict');
+      return this.session(this.row('SELECT * FROM session WHERE id=?', input.sessionId)!);
+    }
+    const workspace = this.row('SELECT metadata_json FROM workspace WHERE id=?', input.workspaceId);
+    if (!workspace) throw new AgentError('workspace_not_found');
+    if (workspaceRemoval(workspace.metadata_json)) throw new AgentError('workspace_removed');
+    this.run(
+      'INSERT INTO session(id,workspace_id,root_id,title,context_selection_id) VALUES(?,?,?,?,?)',
+      input.sessionId,
+      input.workspaceId,
+      input.sessionId,
+      input.title,
+      randomUUID(),
+    );
+    bindDesktopShell(this, storeId, input.sessionId, desktopShell);
+    this.insertCommand(input, request, digest, 'applied', { sessionId: input.sessionId });
+    this.event(input.sessionId, input.sessionId, 'session.created');
+    return this.session(this.row('SELECT * FROM session WHERE id=?', input.sessionId)!);
+  }
+  /** Admission and startup handoff share the caller's write transaction. */
+  acceptCommandInTransaction(
+    input: AcceptCommandInput,
+    beforeRun?: Parameters<Store['acceptCommand']>[1],
+  ) {
+    this.identity(input.expectedStoreId);
+    const digest = hash(input.request as unknown as Json);
+    const prior = this.row('SELECT * FROM command WHERE id=?', input.commandId);
+    if (prior) {
+      assertFirstInputAdmission(this, input, beforeRun);
+      if (
+        prior.request_digest !== digest ||
+        prior.session_id !== input.sessionId ||
+        prior.subject_id !== input.subjectId
+      )
+        throw new AgentError('command_conflict');
+      if (prior.status === 'accepted') closeReconciledHistory(this, input);
+      return this.command(prior);
+    }
+    const session = this.row('SELECT * FROM session WHERE id=?', input.sessionId);
+    if (!session || session.delete_requested) throw new AgentError('session_not_found');
+    const inputBinding = validateInputAdmission(this, input, false, beforeRun);
+    if (input.request.kind === 'input.steer' && input.request.queuedInputCommandId) {
+      const targetId = input.request.queuedInputCommandId;
+      const target = this.row('SELECT * FROM command WHERE id=?', targetId)!;
+      this.run(
+        "UPDATE command SET status='rejected',cancelled=1,cancel_requested_at=?,receipt_json=? WHERE id=?",
+        Date.now(),
+        canonicalJson({ outcome: 'steered_before_apply', steerCommandId: input.commandId }),
+        targetId,
+      );
+      recordHumanCommandRejection(this, target, 'steered_before_apply', false);
+      this.event(input.sessionId, targetId, 'input.withdrawn');
+    }
+    closeReconciledHistory(this, input);
+    this.insertCommand(input, input.request as unknown as Json, digest, 'accepted', {
+      commandId: input.commandId,
+    });
+    if (!inputBinding)
+      this.run(
+        'UPDATE command SET input_context_selection_id=? WHERE id=?',
+        session.context_selection_id,
+        input.commandId,
+      );
+    if (inputBinding)
+      this.run(
+        'UPDATE command SET input_target_run_id=?,input_context_selection_id=?,after_run_id=?,root_work_command_id=COALESCE(?,root_work_command_id),root_work_seq=COALESCE(?,root_work_seq) WHERE id=?',
+        inputBinding.targetRunId,
+        inputBinding.contextSelectionId,
+        inputBinding.afterRunId,
+        inputBinding.rootWorkCommandId,
+        inputBinding.rootWorkSeq,
+        input.commandId,
+      );
+    if (session.parent_id !== null) {
+      const actual = this.childCarrier(
+        this.row('SELECT * FROM command WHERE id=?', input.commandId)!,
+      );
+      const carrier =
+        actual &&
+        this.row(
+          'SELECT e.*,c.subject_id FROM execution e JOIN command c ON c.id=e.origin_command_id WHERE e.id=?',
+          actual.id!,
+        );
+      if (
+        !carrier ||
+        carrier.subject_id !== input.subjectId ||
+        carrier.origin_store_id !== input.expectedStoreId ||
+        carrier.cancel_requested ||
+        !['dispatching', 'running'].includes(String(carrier.state))
+      )
+        throw new AgentError('child_not_active');
+      this.run(
+        'UPDATE command SET root_work_command_id=?,root_work_seq=? WHERE id=?',
+        carrier.root_work_command_id,
+        carrier.root_work_seq,
+        input.commandId,
+      );
+    }
+    this.event(input.sessionId, input.commandId, 'command.accepted');
+    return this.command(this.row('SELECT * FROM command WHERE id=?', input.commandId)!);
+  }
   allocateSessionSequence(id: string): void {
     if (
       BigInt(this.row('SELECT next_seq FROM session WHERE id=?', id)!.next_seq!) >=
@@ -3626,6 +3712,21 @@ export class SqliteOperations {
     status: string,
     receipt: Json,
   ): void {
+    if (this.hasStartupWorktrees) {
+      const startup = this.row(
+        'SELECT session_id,subject_id,origin_store_id,state FROM startup_worktree WHERE command_id=?',
+        input.commandId,
+      );
+      if (
+        startup &&
+        ((request as { kind?: string }).kind !== 'run.start' ||
+          startup.state !== 'accepted' ||
+          startup.session_id !== input.sessionId ||
+          startup.subject_id !== input.subjectId ||
+          startup.origin_store_id !== input.expectedStoreId)
+      )
+        throw new AgentError('command_conflict');
+    }
     this.allocateSessionSequence(input.sessionId);
     const session = this.row('SELECT * FROM session WHERE id=?', input.sessionId);
     if (!session) throw new AgentError('session_not_found');

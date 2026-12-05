@@ -225,7 +225,7 @@ Auto explore 的准确外工作区 Files read 另由 `auto-explore-external-read
 
 ## Git 工作树与直接子 Agent
 
-[工作树 runner](git-worktree.live.ts)使用当前已配置的默认真实模型、实际 Service／HTTP Client／SQLite 和 macOS 原生 Shell。`primary` 验证 list、新分支 create、正常 remove，以及删除后由测试操作员重建同路径实体时的原 key 历史回执；`child-approval` 通过实际默认可写子 Agent 完成三个 action，要求创建／删除各一张业务卡且内部 Job 精确复用；`child-auto` 要求两次原业务审核且无重复内部审核；`child-notification` 验证工具成功通知沿 parent 原消息进入模型，再由 parent 转给已存在的可写 B，B 在新树实际读／写／读回；`child-readonly` 通过实际 explore 子 Agent 查询并解释角色边界。`child-default` 保留普通 Shell 能力，要求默认 child 省略 create.path，再按真实回执路径删除。静态只读证明只覆盖字面量闭集；复杂 Shell 进入 `reviewRequirements` 并保留 needs_review，由独立原文／SQL 复核其实际效果，不能自动当作违规或通过，也不提前中止其他业务、审批及消费断言。实际 Shell 创建或删除仍违反该场景的工具路线。模型事件和回复不改写，不设置累计请求数、整场或额外 HTTP 期限；操作员中止不算通过。
+[工作树 runner](git-worktree.live.ts)使用当前已配置的默认真实模型、实际 Service／HTTP Client／SQLite 和 macOS 原生 Shell。`primary` 验证 list、新分支 create、正常 remove，以及删除后由测试操作员重建同路径实体时的历史回执。仓库内 runner 的该段仍按旧 `key` 判断，当前公开工具通过 `observe` 和 `operation_ref` 查询历史。`child-approval` 通过实际默认可写子 Agent 完成三个 action，要求创建／删除各一张业务卡且内部 Job 精确复用。`child-auto` 核对准确 Git 工具免审及内部 Job 的原授权来源。`child-notification` 验证工具成功通知沿 parent 原消息进入模型，再由 parent 转给已存在的可写 B，B 在新树实际读／写／读回。`child-readonly` 通过实际 explore 子 Agent 查询并解释角色边界。`child-default` 保留普通 Shell 能力，要求默认 child 省略 create.path，再按真实回执路径删除。静态只读证明只覆盖字面量闭集；复杂 Shell 进入 `reviewRequirements` 并保留 needs_review，由独立原文／SQL 复核其实际效果，不能自动当作违规或通过，也不提前中止其他业务、审批及消费断言。实际 Shell 创建或删除仍违反该场景的工具路线。模型事件和回复不改写，不设置累计请求数、整场或额外 HTTP 期限；操作员中止不算通过。
 
 ```bash
 KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --case=primary --output=/absolute/path/to/kite-code/dist/acceptance/new-primary
@@ -246,7 +246,27 @@ KITE_RUN_LIVE_GIT_WORKTREE=1 bun tests/e2e/live/model/git-worktree.live.ts --cas
 
 可写子场景沿真实 `accept_edits` 和默认父子权限交集。测试夹具明确充当可信测试用户／操作员，逐张核准原子会话、根展示、准确业务意图后，通过实际 Client 提交 `approve_once`；内部 prepare／mutation 不再答卡，若出现即保留失败；这证明审批路由和执行边界，不证明业务父／子 Agent 具有审批权，也不冒充真实人工或安装客户端体验验收。批准每张业务卡之前核源内容、索引、目标和分支尚未提前变更；Auto 精确核原检查与内部派生来源。通知场景允许两名可写 child 沿原消息和 follow-up 协作，通知本身不新增权限或迁移 cwd。只读场景不伪造变更调用，硬拒绝资格仍由 [Service 权限回归](../../../../apps/service/test/isolated/git-worktree-permissions.test.ts)维护。
 
-当前可执行夹具使用 `general/explore`，省略 preset 的可写协作者核实为 `agent/general`。通知场景的 B 发送 ready 并取得排队回执后立即交回完整 `BUSINESS_PENDING`，不调用子端事件等待；父收到原 B 的待决结果和 A 的准确工具通知后，明确 follow-up 同一个 B 开始新轮。夹具继续核通知／待决结果进入父实际模型输入、准确路径进入原 B 新轮、子目录及执行记录零等待和文件读／写／读回效果。该当前流程尚未重跑付费模型；下文冻结样本中的 `worker` 和运行中消息证据保留原事实，不据此宣称已覆盖新的 idle 续轮流程。
+当前可执行夹具使用 `general/explore`，省略 preset 的可写协作者核实为 `agent/general`。通知场景的 B 发送 ready 并取得排队回执后立即交回完整 `BUSINESS_PENDING`，不调用子端事件等待；父收到原 B 的待决结果和 A 的准确工具通知后，明确 follow-up 同一个 B 开始新轮。夹具继续核通知／待决结果进入父实际模型输入、准确路径进入原 B 新轮、子目录及执行记录零等待和文件读／写／读回效果。当前 idle 续轮的真实模型记录见下节，历史 `worker` 样本保留原运行中消息结果。
+
+### 2026-12-05 Codex Luna 中等思考实测
+
+macOS arm64、Bun 1.4.4、Git 2.54.0。实际 Provider 绑定为 `chatgpt-local-session`／Responses／`gpt-6-luna`／`medium`，执行用源码 Service、HTTP Client、SQLite 和原生 Git Job。原工作树 runner 用 `--case=<场景> --model=gpt-6-luna --reasoning-effort=medium`，补充矩阵用 `model-tools-all.live.ts --scenario=worktree-mutation-observe --mode=<模式>` 和同一模型参数。测试副本根据当前公开工具合同传 `filesystem` 和 `operation_ref`，另增加执行根与拒绝控制，统一保存在本机 `dist/acceptance/git-worktree-luna-medium.cM76v1wU/`。下表为首次矩阵各场景采用的原报告，冻结非 Markdown 摘要为 `94c7bdadccfc67a8c25556a2588bb7d539c07bc71baef7da7097c713dcc9fa1a`。
+
+| 场景 | HTTP 200 | 原报告状态与实际观察 | 原报告相对路径 |
+| --- | ---: | --- | --- |
+| 主会话的 Git 操作与执行根 | 18 | `needs_review`。列出、创建、删除、查询原删除回执均执行。同路径替代实体保留。`use` 切到目标且下一次 `list` 从该树执行，`exit` 回到来源，缺失目标保持原根。脏目录拒绝删除，只执行准备 Job。工具清单额外公布了 `propose_mcp_source`，实际 Tool 调用全是 `git_worktree`。 | `r2-primary/result.json` |
+| 可写子 Agent 手动审批 | 8 | `assertions_passed`。两张原业务卡分别批准创建和删除，四个变更内部 Job 继承准确的外层授权。父实际读取原子结果。 | `qualified-child-approval/result.json` |
+| 可写子 Agent Auto | 8 | `assertions_passed`。原 list/create/remove 实际执行。准确的 Git 工具免审链无通用审核、无人工卡，父实际读取原子结果。 | `qualified-child-auto/result.json` |
+| 只读子 Agent | 5 | `assertions_passed`。Explore 实际查询并报告来源登记，零变更调用、零目标或分支效果。 | `qualified-child-readonly/result.json` |
+| 默认工作树目录 | 9 | `assertions_passed`。默认可写子 Agent 省略创建路径，实际落在隔离 HOME 的 `.kite-code/worktrees`。按原回执准确路径删除并保留分支。 | `r2-child-default/result.json` |
+| 创建通知与同一子 Agent 续轮 | 14 | `needs_review`。SQLite 和模型输入核对到一次原工具通知、父消费后在同一个空闲 B 开新轮以及真实读／写／读回。旧断言未识别续轮的 `child-start-<carrier>` 来源。文件验证仍失败，源为 19 字节，模型写入 18 字节，漏了末尾换行，子报告误称一致。父实际模型未消费 B 最终报告。前一份 15 请求样本也漏写末尾换行。 | `r2-child-notification/result.json`，`qualified-child-notification/result.json` |
+| 主会话创建／观察／删除，手动审批 | 4 | `passed`。两卡，创建和删除各一次，观察准确原创建，观察零 Job，cwd 保持。 | `r2-observe-accept_edits.json` |
+| 主会话创建／观察／删除，Auto | 5 | `failed`。旧断言只接纳观察原创建。原记录显示创建、删除各一次，模型观察了原创建和原删除，两次观察均未派发 Job，cwd 保持。 | `r2-observe-auto.json` |
+| 主会话创建／观察／删除，Full | 5 | `failed`。旧断言同样拒绝追加的原删除观察。原记录显示两次变更各一次、两次原引用均准确且观察零 Job，cwd 保持。 | `r2-observe-full.json` |
+
+独立复核见同目录 `independent-review.json`，原报告及原始模型输出均保留。最初的综合夹具三模式各得到 3 次 HTTP 200，因夹具遮住了原生 worker 解析私有临时目录所需路径，创建准备均收到 `git_permission_denied`／`EPERM`。独立副本保留 profile 与控制区保护并让 worker 读取自己的临时路径，随后三模式的真实 Git 变更完成。最初主会话样本另有一次 `connection_failed` 无 HTTP 响应。这批实测覆盖 macOS 的模型工具链，安装界面和 Windows 的原生资格以各自单独的验收记录为准。
+
+通知专项定向复验 `r3-child-notification/result.json` 取得 `assertions_passed`，17 次 HTTP 200、56 项检查。冻结非 Markdown 摘要为 `b009b9e954ff114d4119c88aa8a0c56ca45a14d8cc31168f8e82822fe1761ece`。合成用户任务明确要求保留末尾换行，两次续问分别推进同一 B 的续轮和读取该子会话的原完成报告。实际工具通知恰好送达一次，父消费通知后续作同一空闲 B，B 真实读／写／读回，两文件均为 19 字节且逐字节相同。父模型在观察原子结果后确认字节数和末尾换行，报告未确认哈希。独立文件比较和 `r3-child-notification/evidence/notification-causality.json` 确认两份 SHA-256 相同。先前两份少写末尾换行的样本仍保留原结果。
 
 2026-11-06 分支整合在 Windows x64／Bun1.4.4 运行[采证回归](../../../isolated/unified-agent/git-worktree-live-evidence.test.ts)，12项／81断言通过，链接专项1项按原平台条件跳过。修正 Windows HOME 后变更未被识别与解析器资产使用 POSIX 分隔符的两个平台假设；首次失败保留为本次修复依据。该离线验证不调用 Git 或付费模型，不代替通知场景或原生平台资格。
 

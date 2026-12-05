@@ -67,9 +67,12 @@ test('actual Node pending attachments survive restart and preserve receipt and r
       error = await stderr;
     if (exit !== 0) console.error(error);
     expect(exit).toBe(0);
-    expect(JSON.parse(output).checked).toHaveLength(23);
+    expect(JSON.parse(output).checked).toHaveLength(24);
     expect(JSON.parse(output).checked).toContain(
       'withdrawal-of-unacknowledged-input-consumes-exact-draft-and-attachments-only',
+    );
+    expect(JSON.parse(output).checked).toContain(
+      'worktree-staging-survives-edits-and-cold-reopen-until-cancelled',
     );
     await Bun.write(join(root, 'result.json'), output);
   } finally {

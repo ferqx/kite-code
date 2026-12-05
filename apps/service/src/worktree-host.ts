@@ -148,7 +148,10 @@ export async function readOnlyWorktreeBoundary(
 }
 
 /** Reads existing authority only. No worktree inventory or occupation lease is created. */
-export function createWorktreeHost(readRuntime: () => AgentRuntime | undefined) {
+export function createWorktreeHost(
+  readRuntime: () => AgentRuntime | undefined,
+  startupReservation?: { sessionId: string; targetUri: string },
+) {
   return {
     async describeExecutionRoot(
       request: { action: 'use'; path: string } | { action: 'exit' },
@@ -180,6 +183,13 @@ export function createWorktreeHost(readRuntime: () => AgentRuntime | undefined) 
       const active = await runtime.listSessionExecutionRoots({ expectedStoreId: storeId });
       const executionRoots: string[] = [];
       for (const binding of active.roots) {
+        if (
+          startupReservation &&
+          binding.sessionId === startupReservation.sessionId &&
+          binding.epoch === '1' &&
+          binding.effectiveRootUri === startupReservation.targetUri
+        )
+          continue;
         // The snapshot includes committed roots and uncommitted activation
         // reservations. A reservation's next epoch intentionally is not current.
         const checked = await inspectExecutionRoot(binding.effectiveRootUri);

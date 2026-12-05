@@ -19,6 +19,10 @@ import { dlopen, ptr } from '../../platform/native-ffi';
 import { defaultWindowsPathSecurity } from '../../platform/windows-path-security';
 import { normalizeWorktreeError, WorktreeError } from './errors';
 import { limits } from './protocol';
+import {
+  removeWindowsWorktreeEntry,
+  renameWindowsWorktreeDirectoryExclusive,
+} from './windows-paths';
 
 export { WorktreeError } from './errors';
 
@@ -382,41 +386,114 @@ export function scanTrackedTree(
   return evidence;
 }
 
-export function acquireLock(commonDir: string, operationToken: string): { release(): void } {
-  inspectPath(commonDir, true);
-  const path = join(commonDir, 'kite-worktree-operation.lock');
-  try {
-    mkdirSync(path, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    let owner: unknown;
+/** Publish an owned directory without ever replacing an existing unrelated name. */
+export function renameWorktreeDirectoryExclusive(
+  source: string,
+  target: string,
+  expected = identity(source),
+) {
+  if (process.platform === 'win32') {
+    renameWindowsWorktreeDirectoryExclusive(source, target, () =>
+      sameIdentity(expected, identity(source), false),
+    );
+    return;
+  }
+  const from = Buffer.from(`${source}\0`);
+  const to = Buffer.from(`${target}\0`);
+  if (process.platform === 'darwin') {
+    const api = dlopen('/usr/lib/libSystem.B.dylib', {
+      renamex_np: { args: ['ptr', 'ptr', 'u32'], returns: 'i32' },
+    });
     try {
-      inspectPath(path, true);
-      owner = JSON.parse(utf8(readOrdinaryFile(join(path, 'owner.json'), 4096)));
-      if (
-        !owner ||
-        typeof owner !== 'object' ||
-        Array.isArray(owner) ||
-        Object.keys(owner).sort().join() !== 'nonce,operationToken' ||
-        !/^[a-f0-9]{64}$/.test(String((owner as Record<string, unknown>).operationToken)) ||
-        !/^[a-f0-9-]{36}$/.test(String((owner as Record<string, unknown>).nonce))
-      )
-        throw Error('invalid_lock_owner');
-    } catch {
-      fail(
-        'lock_state_unknown',
-        'An existing repository lock cannot be verified; inspect the original managed operation.',
-      );
+      if (api.symbols.renamex_np(ptr(from), ptr(to), 4) !== 0)
+        throw Error('worktree_directory_publication_failed');
+    } finally {
+      api.close();
     }
-    return fail(
-      'worktree_busy',
-      'Another repository operation owns the lock; observe that operation without removing its lock.',
-      { owner },
+  } else if (process.platform === 'linux') {
+    const api = dlopen('libc.so.6', {
+      renameat2: { args: ['i32', 'ptr', 'i32', 'ptr', 'u32'], returns: 'i32' },
+    });
+    try {
+      if (api.symbols.renameat2(-100, ptr(from), -100, ptr(to), 1) !== 0)
+        throw Error('worktree_directory_publication_failed');
+    } finally {
+      api.close();
+    }
+  } else {
+    throw Error('worktree_directory_publication_unavailable');
+  }
+}
+
+/** Remove only an exact owned directory that the filesystem confirms is empty. */
+export function removeOwnedEmptyWorktreeDirectory(path: string, expected: PathIdentity): void {
+  const matches = () => sameIdentity(expected, identity(path), false);
+  if (process.platform === 'win32') {
+    removeWindowsWorktreeEntry(path, true, matches);
+    return;
+  }
+  inspectPath(path, true);
+  if (!matches()) throw Error('worktree_target_changed');
+  rmdirSync(path);
+}
+
+export interface RepositoryLockIdentity {
+  directory: PathIdentity;
+  owner: PathIdentity;
+  value: string;
+  stagedToken?: string;
+}
+
+function existingRepositoryLock(path: string): never {
+  let owner: unknown;
+  try {
+    inspectPath(path, true);
+    owner = JSON.parse(utf8(readOrdinaryFile(join(path, 'owner.json'), 4096)));
+    if (
+      !owner ||
+      typeof owner !== 'object' ||
+      Array.isArray(owner) ||
+      Object.keys(owner).sort().join() !== 'nonce,operationToken' ||
+      !/^[a-f0-9]{64}$/.test(String((owner as Record<string, unknown>).operationToken)) ||
+      !/^[a-f0-9-]{36}$/.test(String((owner as Record<string, unknown>).nonce))
+    )
+      throw Error('invalid_lock_owner');
+  } catch {
+    fail(
+      'lock_state_unknown',
+      'An existing repository lock cannot be verified; inspect the original managed operation.',
     );
   }
-  const nonce = randomUUID(),
-    ownerPath = join(path, 'owner.json');
-  const value = JSON.stringify({ operationToken, nonce });
+  return fail(
+    'worktree_busy',
+    'Another repository operation owns the lock; observe that operation without removing its lock.',
+    { owner },
+  );
+}
+
+const lockName = 'kite-worktree-operation.lock';
+function stagedRepositoryLock(commonDir: string, token: string) {
+  if (!/^[a-f0-9]{64}$/.test(token)) throw Error('worktree_protocol_error');
+  return join(commonDir, `.kite-worktree-operation-${token}.pending`);
+}
+
+export function acquireLock(
+  commonDir: string,
+  operationToken: string,
+  record?: (ownership: RepositoryLockIdentity) => void,
+) {
+  inspectPath(commonDir, true);
+  const path = join(commonDir, lockName);
+  const staging = record ? stagedRepositoryLock(commonDir, operationToken) : path;
+  if (record && exists(path)) existingRepositoryLock(path);
+  try {
+    mkdirSync(staging, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || record) throw error;
+    return existingRepositoryLock(path);
+  }
+  const ownerPath = join(staging, 'owner.json');
+  const value = JSON.stringify({ operationToken, nonce: randomUUID() });
   try {
     writeFileSync(ownerPath, value, { flag: 'wx', mode: 0o600 });
   } catch {
@@ -425,31 +502,89 @@ export function acquireLock(commonDir: string, operationToken: string): { releas
       'This operation could not finish its lock owner record; preserve the lock and inspect the original operation.',
     );
   }
-  const lockIdentity = identity(path),
-    ownerIdentity = identity(ownerPath);
+  const ownerIdentity = identity(ownerPath);
+  if (record) {
+    const proof = {
+      directory: identity(staging),
+      owner: ownerIdentity,
+      value,
+      stagedToken: operationToken,
+    };
+    record(proof);
+    try {
+      renameWorktreeDirectoryExclusive(staging, path, proof.directory);
+    } catch (error) {
+      releaseRepositoryLockDirectory(staging, proof, false);
+      if (exists(path)) return existingRepositoryLock(path);
+      throw error;
+    }
+  }
+  const lockIdentity = identity(path);
   return {
+    ownership: { directory: lockIdentity, owner: ownerIdentity, value },
     release() {
-      try {
-        inspectPath(path, true);
-        if (
-          !sameIdentity(lockIdentity, identity(path)) ||
-          !sameIdentity(ownerIdentity, identity(ownerPath)) ||
-          utf8(readOrdinaryFile(ownerPath, 4096)) !== value ||
-          readdirSync(path).join() !== 'owner.json'
-        )
-          fail(
-            'worktree_lock_cleanup_failed',
-            'The repository lock no longer belongs exclusively to this operation.',
-          );
-        unlinkSync(ownerPath);
-        rmdirSync(path);
-      } catch (error) {
-        if (error instanceof WorktreeError) throw error;
-        fail(
-          'worktree_lock_cleanup_failed',
-          'The mutation ended but its repository lock could not be safely removed.',
-        );
-      }
+      releaseRecordedWorktreeLock(
+        commonDir,
+        { directory: lockIdentity, owner: ownerIdentity, value },
+        true,
+      );
     },
   };
+}
+
+/** Startup recovery calls this only with a fenced mutation's durable lock evidence. */
+export function releaseRecordedWorktreeLock(
+  commonDir: string,
+  ownership: RepositoryLockIdentity,
+  requireOwner = false,
+) {
+  releaseRepositoryLockDirectory(join(commonDir, lockName), ownership, requireOwner);
+  if (ownership.stagedToken)
+    releaseRepositoryLockDirectory(
+      stagedRepositoryLock(commonDir, ownership.stagedToken),
+      ownership,
+      false,
+    );
+}
+
+function releaseRepositoryLockDirectory(
+  path: string,
+  ownership: RepositoryLockIdentity,
+  requireOwner: boolean,
+) {
+  const ownerPath = join(path, 'owner.json');
+  if (!exists(path) && !requireOwner) return;
+  try {
+    inspectPath(path, true);
+    const sameDirectory = sameIdentity(ownership.directory, identity(path), requireOwner);
+    if (!sameDirectory && !requireOwner) return;
+    const names = readdirSync(path);
+    if (!names.length && !requireOwner) {
+      removeOwnedEmptyWorktreeDirectory(path, ownership.directory);
+      return;
+    }
+    if (
+      !sameDirectory ||
+      names.length !== 1 ||
+      names[0] !== 'owner.json' ||
+      !sameIdentity(ownership.owner, identity(ownerPath)) ||
+      utf8(readOrdinaryFile(ownerPath, 4096)) !== ownership.value
+    )
+      fail(
+        'worktree_lock_cleanup_failed',
+        'The repository lock no longer belongs exclusively to this operation.',
+      );
+    if (process.platform === 'win32') {
+      removeWindowsWorktreeEntry(ownerPath, false, () =>
+        sameIdentity(ownership.owner, identity(ownerPath)),
+      );
+    } else unlinkSync(ownerPath);
+    removeOwnedEmptyWorktreeDirectory(path, ownership.directory);
+  } catch (error) {
+    if (error instanceof WorktreeError) throw error;
+    fail(
+      'worktree_lock_cleanup_failed',
+      'The mutation ended but its repository lock could not be safely removed.',
+    );
+  }
 }

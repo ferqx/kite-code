@@ -1,0 +1,629 @@
+import { expect, test } from 'bun:test';
+import {
+  existsSync,
+  linkSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRuntime } from '@kite-ai/agent';
+import type { ToolContext } from '@kite-ai/agent/extensions';
+import { createDesktopStartupWorktreeWorker } from '@kite-ai/agent/permissions/shell';
+import { selectProfile } from '@kite-ai/agent/profile';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { createFixedModel } from '@kite-ai/ai';
+import {
+  startWindowsOwnedChild,
+  WindowsOwnedChildStartError,
+} from '../../../../packages/agent/src/platform/process/windows-owned-child';
+import {
+  fenceStartupWorktreeGate,
+  openWindowsStartupWorktreeGuardian,
+  type StartupWorktreeGate,
+} from '../../../../packages/agent/src/tools/git-worktree/startup-gate';
+import { windowsShellFixture } from '../../../../packages/agent/test/fixtures/windows-shell-runtime';
+import { privateDirectory } from '../../../../tests/fixtures/test-filesystem';
+import {
+  persistentWorktreeDirectory,
+  worktreeFixtureGitEnvironment,
+  worktreeFixtureHome,
+} from '../../../../tests/fixtures/worktree-filesystem';
+import type { StartupWorktreeAttemptView } from '../../src/desktop-startup-worktree';
+import { createDesktopStartupWorktreeCoordinator } from '../../src/desktop-startup-worktree-coordinator';
+import { createDefaultFileCheckpointConfiguration } from '../../src/file-checkpoint-configuration';
+import { messageResponses } from '../../src/message-response';
+import { createPermissionManagement } from '../../src/permission-management';
+
+const name =
+  'native startup pins a Git checkout, compensates late cancel, and recovers after restart';
+const windows = process.platform === 'win32' && process.arch === 'x64';
+const fixtureTimeout = windows ? 40_000 : 20_000;
+
+async function holdWindowsRemoval(
+  gate: StartupWorktreeGate,
+  directory: string,
+  env: Record<string, string>,
+) {
+  const guardian = openWindowsStartupWorktreeGuardian(gate);
+  try {
+    guardian.start();
+    const child = startWindowsOwnedChild({
+      executable: realpathSync.native(process.execPath),
+      argv: ['--no-env-file', '-e', 'setInterval(() => {}, 1000)'],
+      cwd: directory,
+      env,
+      stdin: 'ignore',
+      atomicJobAssignment: true,
+    });
+    return {
+      gate,
+      child,
+      async finish() {
+        const stopped = await child.stop({ graceMs: 100 });
+        expect(stopped.root.waitConfirmed).toBe(true);
+        expect(stopped.job).toMatchObject({ activeProcesses: 0, treeStopped: true });
+        await child.close();
+        expect(child.readEvidence()).toMatchObject({ closed: true, closeUnknown: false });
+        guardian.finish();
+        guardian.release();
+      },
+    };
+  } catch (error) {
+    if (error instanceof WindowsOwnedChildStartError) await error.cleanup;
+    guardian.release();
+    throw error;
+  }
+}
+
+(process.platform === 'darwin' || windows ? test : test.skip)(
+  name,
+  async () => {
+    const parent = process.env.KITE_STARTUP_WORKTREE_TEST_ROOT;
+    if (!parent) {
+      const root = persistentWorktreeDirectory('desktop-startup-worktree-');
+      const { env } = worktreeFixtureHome(root);
+      const child = Bun.spawn(
+        [process.execPath, 'test', import.meta.path, '--test-name-pattern', `^${name}$`],
+        {
+          env: { ...env, KITE_STARTUP_WORKTREE_TEST_ROOT: root },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      );
+      const [status, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(status, `${stdout}\n${stderr}`).toBe(0);
+      expect(stderr).toMatch(/\b1 pass\b/);
+      return;
+    }
+
+    const home = join(parent, 'home');
+    expect(realpathSync.native(homedir())).toBe(home);
+    const source = join(parent, 'source');
+    const dataRoot = join(home, '.kite-code');
+    const control = join(parent, 'control');
+    const windowsShellRoot = join(parent, 'windows-startup-worktree-shell');
+    const worktreeRoot = join(
+      home,
+      '.kite-code',
+      'worktrees',
+      ...(windows ? ['new-conversation'] : []),
+    );
+    const gates = join(worktreeRoot, '.kite-startup');
+    for (const path of [source, dataRoot, control]) privateDirectory(path);
+    const assets = windows ? await windowsShellFixture() : undefined;
+    const gitEnvironment = worktreeFixtureGitEnvironment(home);
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync([assets?.fullGit ?? '/usr/bin/git', ...args], {
+        cwd: source,
+        env: {
+          ...gitEnvironment,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
+          GIT_TERMINAL_PROMPT: '0',
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      if (result.exitCode !== 0) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    };
+    git('init', '-qb', 'main');
+    git('config', 'user.name', 'Startup Worktree Fixture');
+    git('config', 'user.email', 'worktree@example.invalid');
+    git('config', 'core.autocrlf', 'false');
+    writeFileSync(join(source, 'tracked.txt'), 'base\n');
+    git('add', 'tracked.txt');
+    git('commit', '-qm', 'base');
+    const sourceHead = git('rev-parse', 'HEAD');
+    git('switch', '-qc', 'alternate');
+    writeFileSync(join(source, 'tracked.txt'), 'alternate\n');
+    git('commit', '-qam', 'alternate');
+    const alternate = git('rev-parse', 'HEAD');
+    git('switch', '-q', 'main');
+    writeFileSync(join(source, 'tracked.txt'), 'source-local\n');
+
+    const profile = selectProfile({ dataRoot, profile: 'fixture' });
+    const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
+    const model = createFixedModel(
+      ['first reply', 'retried reply'].map((text) => [
+        { type: 'text_delta', text },
+        { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
+      ]),
+    );
+    const modelRoots = new Map<string, string>();
+    const modelExecutions = new Map<string, string>();
+    const runtime = createRuntime({
+      store,
+      model,
+      permissions: {
+        async authorize(request) {
+          const root = await store.getSessionExecutionRoot({ sessionId: request.sessionId });
+          if (request.kind === 'model') {
+            modelRoots.set(request.sessionId, root.effectiveRootUri);
+            modelExecutions.set(request.sessionId, request.executionId);
+          }
+          return {
+            allowed: request.kind === 'model',
+            revision: '1',
+            controlReads: [
+              {
+                kind: 'session.execution_root',
+                scope: `session:${request.sessionId}`,
+                revision: root.epoch,
+              },
+            ],
+          };
+        },
+      },
+    });
+    const expectedStoreId = (await runtime.getMetadata()).storeId;
+    const subjectId = 'actor';
+    const workspaceId = 'w';
+    const scope = { expectedStoreId, workspaceId, subjectId };
+    await runtime.createWorkspace({
+      expectedStoreId,
+      id: workspaceId,
+      rootUri: pathToFileURL(source).href,
+      name: 'source',
+    });
+    const permissions = createPermissionManagement({ runtime, profile });
+    const files = createDefaultFileCheckpointConfiguration({
+      profile,
+      runtime: () => runtime,
+      userConfigurationRoot: dataRoot,
+      runtimeAssets: () => [],
+    });
+    const readFile = files.tools.find((tool) => tool.id === 'files.read')!;
+    const describeRead = async (sessionId: string, path: string) => {
+      const executionId = modelExecutions.get(sessionId)!;
+      const execution = (await runtime.getExecution(executionId))!;
+      return files.describeRequest({
+        kind: 'tool',
+        sessionId,
+        runId: execution.runId,
+        executionId,
+        definitionId: readFile.id,
+        definitionVersion: readFile.version,
+        input: { path },
+        signal: new AbortController().signal,
+      });
+    };
+    async function readCheckout(sessionId: string, path: string) {
+      const executionId = modelExecutions.get(sessionId)!;
+      const execution = (await runtime.getExecution(executionId))!;
+      const context = {
+        sessionId,
+        runId: execution.runId,
+        executionId,
+        signal: new AbortController().signal,
+        readExecutionGroupSafety: () =>
+          store.readExecutionGroupSafety({ expectedStoreId, subjectId, sessionId }),
+      } as unknown as ToolContext;
+      return readFile.execute({ path }, context);
+    }
+    async function setSourceTrust(commandId: string, trusted: boolean) {
+      const trust = await permissions.readTrust(scope);
+      await permissions.setTrust({
+        ...scope,
+        commandId,
+        trusted,
+        ifRevision: trust.revision,
+        canonicalIdentity: trust.canonicalIdentity,
+        externalReadScopeDigest: trust.externalReadScopeDigest,
+      });
+    }
+    await setSourceTrust('trust-source', true);
+    let onMutation: undefined | ((target: string) => Promise<void>);
+    let holdNextRemoval = false;
+    let heldRemoval: Awaited<ReturnType<typeof holdWindowsRemoval>> | undefined;
+    let fixtureFailure: unknown;
+    let moveAfterPin = true;
+    const workerFailures: string[] = [];
+    const coordinatorOptions: Parameters<typeof createDesktopStartupWorktreeCoordinator>[0] = {
+      runtime,
+      subjectId,
+      controlDirectory: control,
+      permissions,
+      async worker(input) {
+        const supervisorPath =
+          assets?.runner ??
+          fileURLToPath(
+            new URL(
+              '../../../../packages/agent/dist/platform/process/shell-supervisor.js',
+              import.meta.url,
+            ),
+          );
+        const worker = await createDesktopStartupWorktreeWorker({
+          ...input,
+          options: {
+            platform: windows ? 'win32' : 'darwin',
+            configurationId: 'startup-fixture',
+            supervisorPath,
+            env: gitEnvironment,
+            bunExecutable: process.execPath,
+            shellExecutable: assets?.shell ?? '/bin/sh',
+            ...(assets
+              ? {
+                  windows: {
+                    kind: 'bash' as const,
+                    fullShellExecutable: assets.fullShell,
+                    stateRoot: windowsShellRoot,
+                  },
+                }
+              : {}),
+            host: {
+              controlBase: control,
+              protectedRoots: [],
+              readonlyAssets: [],
+              runtimeReadOnlyRoots: [],
+            },
+          },
+        });
+        return {
+          ...worker,
+          async execute(command, context) {
+            if (holdNextRemoval && command.phase === 'remove' && context.gate) {
+              holdNextRemoval = false;
+              try {
+                heldRemoval = await holdWindowsRemoval(context.gate, control, gitEnvironment);
+              } catch (error) {
+                fixtureFailure = error;
+                throw error;
+              }
+              throw Error('lost_remove_transport_while_guardian_is_alive');
+            }
+            const response = await worker.execute(command, context).catch((error) => {
+              workerFailures.push(`${command.phase}: ${String(error)}`);
+              throw error;
+            });
+            if (
+              moveAfterPin &&
+              command.phase === 'prepare_create' &&
+              command.input?.action === 'create' &&
+              command.input.baseRef === 'refs/heads/alternate'
+            ) {
+              moveAfterPin = false;
+              git('update-ref', 'refs/heads/alternate', sourceHead);
+            }
+            if (
+              command.phase === 'create' &&
+              onMutation &&
+              command.plan &&
+              response.businessOutcome === 'succeeded'
+            ) {
+              try {
+                await onMutation(command.plan.targetPath);
+              } catch (error) {
+                fixtureFailure = error;
+                throw error;
+              }
+              throw Error('lost_transport_after_git');
+            }
+            return response;
+          },
+        };
+      },
+    };
+    let coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+    const reserve = (commandId: string, sessionId: string, startBranch?: string) =>
+      coordinator.port({
+        operation: 'reserve',
+        expectedStoreId,
+        workspaceId,
+        sessionId,
+        commandId,
+        creationCommandId: `create-${sessionId}`,
+        title: 'worktree',
+        content: 'hello',
+        startBranch,
+      });
+    const submit = (commandId: string) =>
+      coordinator.port({
+        operation: 'submit',
+        expectedStoreId,
+        commandId,
+        request: { kind: 'run.start', content: 'hello' },
+      });
+    const start = async (commandId: string, sessionId: string, startBranch?: string) => {
+      await reserve(commandId, sessionId, startBranch);
+      return submit(commandId);
+    };
+    const readResult = async (commandId: string, phase: StartupWorktreeAttemptView['phase']) => {
+      const deadline = Date.now() + fixtureTimeout;
+      let last: StartupWorktreeAttemptView | undefined;
+      while (Date.now() < deadline) {
+        if (fixtureFailure) throw fixtureFailure;
+        [last] = (
+          await coordinator.port({ operation: 'lookup', expectedStoreId, commandId })
+        ).attempts;
+        if (last?.phase === phase) return last;
+        if (last?.phase === 'failed') break;
+        await Bun.sleep(50);
+      }
+      throw Error(JSON.stringify({ last, workerFailures }));
+    };
+    const attempt = (commandId: string) =>
+      runtime.getStartupWorktree({ expectedStoreId, subjectId, commandId });
+    const registeredRoots = () =>
+      git('worktree', 'list', '--porcelain', '-z')
+        .split('\0')
+        .filter((entry) => entry.startsWith('worktree '))
+        .map((entry) => realpathSync.native(entry.slice('worktree '.length)));
+    const assertCleaned = (target: string) => {
+      expect(existsSync(target)).toBe(false);
+      expect(registeredRoots()).not.toContain(target);
+      expect(existsSync(join(source, '.git', 'kite-worktree-operation.lock'))).toBe(false);
+      expect(readdirSync(gates)).toEqual([]);
+      if (windows) expect(readdirSync(windowsShellRoot)).toEqual([]);
+    };
+    const modelCalls = async (count: number) => {
+      for (let i = 0; i < 100 && model.requests.length < count; i++) await Bun.sleep(50);
+      expect(model.requests).toHaveLength(count);
+    };
+    const visibleSessionIds = async () =>
+      (await runtime.listSessionDirectory({ expectedStoreId, subjectId })).items.map(
+        ({ session }) => session.id,
+      );
+    try {
+      expect((await reserve('first-input', 'first', 'alternate')).attempts[0]).toMatchObject({
+        sessionId: 'first',
+        phase: 'reserved',
+      });
+      expect(await visibleSessionIds()).toContain('first');
+      const savedMessages = await runtime.listMessages('first');
+      expect(savedMessages).toEqual([
+        expect.objectContaining({ content: 'hello', role: 'user', runId: null }),
+      ]);
+      expect(await messageResponses(runtime, savedMessages, expectedStoreId, subjectId)).toEqual(
+        savedMessages,
+      );
+      expect(await runtime.getCommand('first-input')).toBeNull();
+      expect(model.requests).toHaveLength(0);
+      const original = await submit('first-input');
+      expect(original.attempts[0], JSON.stringify({ original, workerFailures })).toMatchObject({
+        phase: 'creating',
+      });
+      const created = await readResult('first-input', 'accepted');
+      expect(created.branch).toBe('alternate');
+      const active = (await attempt('first-input'))!;
+      const acceptedTarget = fileURLToPath(active.targetUri!);
+      expect(readFileSync(join(acceptedTarget, 'tracked.txt'), 'utf8')).toBe('alternate\n');
+      expect(git('-C', acceptedTarget, 'rev-parse', 'HEAD')).toBe(alternate);
+      expect(await runtime.getSessionExecutionRoot({ sessionId: 'first' })).toMatchObject({
+        effectiveRootUri: active.targetUri,
+        epoch: '1',
+      });
+      expect(await runtime.getCommand('first-input')).toBeTruthy();
+      const first = await runtime.waitForCommand('first-input', { timeoutMs: 10_000 });
+      expect(first.status, JSON.stringify(first)).toBe('applied');
+      await modelCalls(1);
+      expect(modelRoots.get('first')).toBe(active.targetUri!);
+      expect((await readCheckout('first', 'tracked.txt')).content).toContain('alternate');
+      const firstRoot = await runtime.getSessionExecutionRoot({ sessionId: 'first' });
+      expect(
+        await runtime.isAcceptedStartupWorktreeRoot({ expectedStoreId, root: firstRoot }),
+      ).toBe(true);
+      expect(
+        await runtime.isAcceptedStartupWorktreeRoot({
+          expectedStoreId,
+          root: { ...firstRoot, epoch: '0' },
+        }),
+      ).toBe(false);
+      expect(
+        await runtime.isAcceptedStartupWorktreeRoot({
+          expectedStoreId,
+          root: { ...firstRoot, identity: { ...firstRoot.identity!, ino: '0' } },
+        }),
+      ).toBe(false);
+      const firstExecution = (await runtime.getExecution(modelExecutions.get('first')!))!;
+      expect((await runtime.listMessages('first')).filter(({ role }) => role === 'user')).toEqual([
+        expect.objectContaining({ id: savedMessages[0]!.id, runId: firstExecution.runId }),
+      ]);
+      for (let i = 0; i < 100 && (await runtime.getRun(firstExecution.runId!))?.isActive; i++)
+        await Bun.sleep(30);
+      expect((await runtime.getRun(firstExecution.runId!))?.status).toBe('completed');
+      const firstSession = (await runtime.getSession('first'))!;
+      await store.forkSession({
+        expectedStoreId,
+        subjectId,
+        commandId: 'fork-from-startup',
+        sourceSessionId: firstSession.id,
+        expectedContextSelectionId: firstSession.contextSelectionId,
+        newSessionId: 'forked',
+        title: 'Fork from startup worktree',
+        boundary: null,
+      });
+      const inherited = await runtime.getSessionExecutionRoot({ sessionId: 'forked' });
+      expect(inherited).toEqual({ ...firstRoot, sessionId: 'forked', epoch: '0' });
+      expect(
+        await runtime.isAcceptedStartupWorktreeRoot({ expectedStoreId, root: inherited }),
+      ).toBe(true);
+      await runtime.createWorkspace({
+        expectedStoreId,
+        id: 'foreign-workspace',
+        rootUri: firstRoot.effectiveRootUri,
+        name: 'Direct workspace alias',
+      });
+      await runtime.createSession({
+        expectedStoreId,
+        subjectId,
+        workspaceId: 'foreign-workspace',
+        commandId: 'create-foreign-session',
+        sessionId: 'foreign-session',
+        title: 'Direct workspace alias',
+      });
+      const foreign = await runtime.getSessionExecutionRoot({ sessionId: 'foreign-session' });
+      expect(foreign.effectiveRootUri).toBe(firstRoot.effectiveRootUri);
+      expect(
+        await runtime.isAcceptedStartupWorktreeRoot({
+          expectedStoreId,
+          root: { ...foreign, identity: firstRoot.identity },
+        }),
+      ).toBe(false);
+      const protectedFile = join(dataRoot, 'private-fixture.txt');
+      writeFileSync(protectedFile, 'not visible from checkout\n');
+      expect(await describeRead('first', protectedFile)).toMatchObject({
+        hardAllowed: false,
+        denialReason: 'file_path_protected',
+      });
+      expect((await readCheckout('first', '.git')).outcome).toBe('failed');
+      if (!windows) {
+        const alias = join(acceptedTarget, 'linked-private-fixture.txt');
+        linkSync(protectedFile, alias);
+        try {
+          expect((await readCheckout('first', 'linked-private-fixture.txt')).content).toContain(
+            'file_owner_invalid',
+          );
+        } finally {
+          unlinkSync(alias);
+        }
+      }
+
+      let failedCheckout: string | undefined;
+      onMutation = async (target) => {
+        if (!existsSync(target) || !registeredRoots().includes(target))
+          throw Error('fixture_expected_materialized_worktree');
+        failedCheckout = target;
+        await setSourceTrust('revoke-source-before-handoff', false);
+      };
+      await start('failed-input', 'second');
+      expect(await readResult('failed-input', 'failed')).toMatchObject({
+        code: 'workspace_untrusted',
+      });
+      expect(failedCheckout).toBeDefined();
+      assertCleaned(failedCheckout!);
+      expect(await runtime.getCommand('failed-input')).toBeNull();
+      expect(await runtime.listMessages('second')).toEqual([]);
+      expect(await visibleSessionIds()).toContain('second');
+      await modelCalls(1);
+      await setSourceTrust('restore-source-for-explicit-retry', true);
+
+      holdNextRemoval = windows;
+      onMutation = async () => {
+        await coordinator.port({ operation: 'cancel', expectedStoreId, commandId: 'second-input' });
+      };
+      await start('second-input', 'second');
+      if (windows) {
+        const deadline = Date.now() + fixtureTimeout;
+        while (!heldRemoval && Date.now() < deadline) {
+          if (fixtureFailure) throw fixtureFailure;
+          await Bun.sleep(50);
+        }
+        expect(heldRemoval).toBeDefined();
+        const held = heldRemoval!;
+        await coordinator.close();
+        coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+        coordinator.start();
+        const pending = await readResult('second-input', 'cleaning');
+        const target = fileURLToPath((await attempt(pending.commandId))!.targetUri!);
+        await Bun.sleep(1200);
+        expect((await readResult('second-input', 'cleaning')).revision).toBe(pending.revision);
+        expect(held.child.readEvidence().job.activeProcesses).toBeGreaterThan(0);
+        expect(fenceStartupWorktreeGate(held.gate)).toEqual({ state: 'busy' });
+        expect(existsSync(target)).toBe(true);
+        expect(registeredRoots()).toContain(target);
+        expect(
+          await reserve('premature-cold-retry', 'second').catch((error) => error),
+        ).toMatchObject({
+          code: 'startup_worktree_changed',
+        });
+        await held.finish();
+        heldRemoval = undefined;
+      }
+      expect((await readResult('second-input', 'cancelled')).branch).toBe('main');
+      const cancelled = (await attempt('second-input'))!;
+      const cancelledTarget = fileURLToPath(cancelled.targetUri!);
+      expect(await runtime.getCommand('second-input')).toBeNull();
+      expect(cancelledTarget).not.toBe(failedCheckout!);
+      assertCleaned(cancelledTarget);
+      expect(await runtime.listMessages('second')).toEqual([]);
+      expect(await visibleSessionIds()).toContain('second');
+      await modelCalls(1);
+      expect(modelRoots.has('second')).toBe(false);
+
+      let stopping: Promise<void> | undefined;
+      onMutation = async () => {
+        stopping = coordinator.close();
+      };
+      await start('retry-input', 'second');
+      const deadline = Date.now() + fixtureTimeout;
+      while (!stopping && Date.now() < deadline) await Bun.sleep(50);
+      expect(stopping).toBeDefined();
+      await stopping;
+      const interrupted = (await attempt('retry-input'))!;
+      expect(interrupted.state).toBe('creating');
+      expect(await runtime.getCommand('retry-input')).toBeNull();
+      const interruptedMessages = await runtime.listMessages('second');
+      expect(interruptedMessages).toEqual([
+        expect.objectContaining({ content: 'hello', role: 'user', runId: null }),
+      ]);
+      expect(interrupted.targetUri).not.toBe(cancelled.targetUri);
+      expect(existsSync(fileURLToPath(interrupted.targetUri!))).toBe(true);
+
+      onMutation = undefined;
+      coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+      coordinator.start();
+      await readResult('retry-input', 'accepted');
+      const retry = await runtime.waitForCommand('retry-input', { timeoutMs: 10_000 });
+      expect(retry.status, JSON.stringify(retry)).toBe('applied');
+      await modelCalls(2);
+      expect((await runtime.listMessages('second')).filter(({ role }) => role === 'user')).toEqual([
+        expect.objectContaining({ id: interruptedMessages[0]!.id, runId: expect.any(String) }),
+      ]);
+      expect(modelRoots.get('second')).toBe(interrupted.targetUri!);
+      expect((await readCheckout('second', 'tracked.txt')).content).toContain('base');
+      expect(await describeRead('second', join(acceptedTarget, 'tracked.txt'))).toMatchObject({
+        hardAllowed: false,
+        denialReason: 'file_path_protected',
+      });
+      expect(await runtime.getSessionExecutionRoot({ sessionId: 'second' })).toMatchObject({
+        effectiveRootUri: interrupted.targetUri,
+        epoch: '1',
+      });
+      expect(readdirSync(gates)).toEqual([]);
+      if (windows) expect(readdirSync(windowsShellRoot)).toEqual([]);
+      expect(registeredRoots().sort()).toEqual(
+        [source, acceptedTarget, fileURLToPath(interrupted.targetUri!)].sort(),
+      );
+      expect(git('rev-parse', 'HEAD')).toBe(sourceHead);
+      expect(readFileSync(join(source, 'tracked.txt'), 'utf8')).toBe('source-local\n');
+    } finally {
+      try {
+        await heldRemoval?.finish();
+      } finally {
+        await coordinator.close();
+        await runtime.close();
+      }
+    }
+  },
+  windows ? 175_000 : 85_000,
+);

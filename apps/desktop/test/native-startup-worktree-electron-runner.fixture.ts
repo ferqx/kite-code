@@ -1,0 +1,419 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { tryAcquireStartupWorktreeLease, worktreeDigest } from '@kite-ai/agent/permissions/shell';
+import { selectProfile } from '@kite-ai/agent/profile';
+import { openSqliteStore } from '@kite-ai/agent/sqlite';
+import { type Browser, chromium, type Page } from 'playwright';
+import { sessionTitleInstructions } from '../../../packages/agent/src/business/session-title/title';
+import { runDevelopmentDesktop } from '../../../scripts/development/unified-desktop';
+import { loopbackModelEnvironment } from '../../../tests/fixtures/loopback-model-environment';
+import { privateDirectory } from '../../../tests/fixtures/test-filesystem';
+import {
+  persistentWorktreeDirectory,
+  worktreeFixtureGitEnvironment,
+  worktreeFixtureHome,
+} from '../../../tests/fixtures/worktree-filesystem';
+import { userConfigurationPath } from '../../service/test/fixtures/user-configuration-fixture';
+import { selectNativeFixtureModel } from './native-model-selection.fixture';
+
+const projectName = 'First Worktree';
+const prompt = 'Send this after checkout';
+const reply = 'Reply after checkout';
+const cancelledLabel = '已取消创建工作树';
+const createdLabel = '已创建工作树';
+const subjectId = 'local-user';
+const windows = process.platform === 'win32' && process.arch === 'x64';
+const operationTimeout = windows ? 40_000 : 30_000;
+
+async function waitFor<T>(read: () => Promise<T | undefined>, label: string): Promise<T> {
+  const deadline = Date.now() + operationTimeout;
+  do {
+    const value = await read();
+    if (value !== undefined) return value;
+    await Bun.sleep(100);
+  } while (Date.now() < deadline);
+  throw Error(`Timed out waiting for ${label}`);
+}
+
+async function nativeWindow(userData: string): Promise<{ browser: Browser; page: Page }> {
+  const deadline = Date.now() + operationTimeout;
+  let browser: Browser | undefined;
+  try {
+    while (Date.now() < deadline) {
+      if (!browser) {
+        try {
+          const port = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+          browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1200 });
+        } catch {
+          await Bun.sleep(100);
+          continue;
+        }
+      }
+      for (const page of browser.contexts()[0]?.pages() ?? []) {
+        if (await page.getByText(projectName, { exact: true }).first().isVisible())
+          return { browser, page };
+      }
+      await Bun.sleep(100);
+    }
+    throw Error('isolated_native_window_unavailable');
+  } catch (error) {
+    await browser?.close();
+    throw error;
+  }
+}
+
+async function verifyWindow(root: string) {
+  const fixtureHome = join(root, 'home');
+  assert.equal(realpathSync.native(homedir()), fixtureHome);
+  const project = join(root, 'project');
+  privateDirectory(project);
+  const gitExecutable = windows ? Bun.which('git.exe') : '/usr/bin/git';
+  assert.ok(gitExecutable, 'fixture_git_executable_required');
+  const gitEnvironment = {
+    ...worktreeFixtureGitEnvironment(fixtureHome),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+  };
+  const git = (path: string, ...args: string[]) =>
+    execFileSync(gitExecutable, ['-C', path, ...args], {
+      env: gitEnvironment,
+      encoding: 'utf8',
+    }).trim();
+  git(project, 'init', '-q', '-b', 'main');
+  git(project, 'config', 'user.name', 'Kite Test');
+  git(project, 'config', 'user.email', 'kite@example.invalid');
+  git(project, 'config', 'core.autocrlf', 'false');
+  writeFileSync(join(project, 'test.txt'), 'source\n');
+  git(project, 'add', '.');
+  git(project, 'commit', '-qm', 'source');
+  git(project, 'switch', '-qc', 'topic');
+  writeFileSync(join(project, 'test.txt'), 'topic\n');
+  git(project, 'commit', '-qam', 'topic');
+  git(project, 'switch', '-q', 'main');
+  writeFileSync(join(project, 'test.txt'), 'local edit\n');
+  const topic = git(project, 'rev-parse', 'topic');
+  const worktrees = () =>
+    git(project, 'worktree', 'list', '--porcelain', '-z')
+      .split('\0')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => realpathSync.native(line.slice('worktree '.length)));
+
+  const profile = selectProfile({
+    dataRoot: join(fixtureHome, '.kite-code'),
+    profile: 'development',
+  });
+  const store = await openSqliteStore(profile);
+  let storeId: string;
+  try {
+    ({ storeId } = await store.getMetadata());
+    await store.createWorkspace({
+      expectedStoreId: storeId,
+      id: 'w',
+      name: projectName,
+      rootUri: pathToFileURL(project).href,
+    });
+  } finally {
+    await store.close();
+  }
+
+  const calls: { title: boolean; roots: string[] }[] = [];
+  const provider = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as { messages: { content: unknown }[] };
+      const title = body.messages.some((message) => message.content === sessionTitleInstructions);
+      calls.push({ title, roots: worktrees() });
+      const event = (delta: object, finish_reason: string | null) =>
+        `data: ${JSON.stringify({
+          id: 'worktree-smoke',
+          object: 'chat.completion.chunk',
+          model: 'fixed',
+          choices: [{ index: 0, delta, finish_reason }],
+        })}\n\n`;
+      return new Response(
+        event({ content: title ? 'Worktree' : reply }, null) +
+          event({}, 'stop') +
+          'data: [DONE]\n\n',
+        {
+          headers: { 'content-type': 'text/event-stream' },
+        },
+      );
+    },
+  });
+  writeFileSync(
+    userConfigurationPath(fixtureHome),
+    JSON.stringify({
+      modelId: 'fixed',
+      models: [
+        { id: 'fixed', provider: 'compatible', model: 'fixed', baseURL: `${provider.url.href}v1` },
+      ],
+    }),
+  );
+  Object.assign(process.env, loopbackModelEnvironment(provider.url));
+  // Hold only the recovery/dispatch lease in this disposable profile. Desktop can still
+  // reserve, admit, read and cancel the original attempt through its ordinary ports.
+  let lease = tryAcquireStartupWorktreeLease(
+    profile.coordinationPath,
+    worktreeDigest([storeId, subjectId]),
+  );
+  assert.ok(lease, 'fixture_startup_worktree_lease_unavailable');
+  const userData = join(fixtureHome, 'electron-data');
+  const launched = Promise.withResolvers<Bun.Subprocess<'pipe', 'pipe', 'inherit'>>();
+  const desktop = runDevelopmentDesktop({
+    argv: [],
+    spawnElectron(executable, outdir, env) {
+      const child = Bun.spawn(
+        [executable, outdir, '--remote-debugging-port=0', `--user-data-dir=${userData}`],
+        { env, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
+      );
+      launched.resolve(child);
+      void new Response(child.stdout).text().catch(() => {});
+      return child;
+    },
+  });
+  let child: Awaited<typeof launched.promise> | undefined;
+  let window: Awaited<ReturnType<typeof nativeWindow>> | undefined;
+  let reader: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
+  try {
+    child = await Promise.race([
+      launched.promise,
+      desktop.then(() => {
+        throw Error('isolated_native_startup_failed');
+      }),
+    ]);
+    window = await nativeWindow(userData);
+    const { page } = window;
+    page.setDefaultTimeout(operationTimeout);
+    const history = await openSqliteStore({ ...profile, mode: 'readonly' });
+    reader = history;
+    const attempts = () => history.listStartupWorktrees({ expectedStoreId: storeId, subjectId });
+    const draft = page.getByRole('textbox', { name: '新对话草稿' });
+    if (!(await draft.isVisible()))
+      await page.getByRole('button', { name: '新对话', exact: true }).click();
+    await page.getByRole('button', { name: '更多设置', exact: true }).click();
+    const enabled = page.getByRole('switch', { name: '新建工作树' });
+    assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+    await enabled.click();
+    await page.getByRole('combobox', { name: '起始分支', exact: true }).selectOption('topic');
+    await page.keyboard.press('Escape');
+    await draft.fill(prompt);
+    await selectNativeFixtureModel(page, 'fixed');
+    const send = page.getByRole('button', { name: '发送首条消息' });
+    await send.click();
+    const original = await waitFor(async () => {
+      const [attempt] = await attempts();
+      return attempt;
+    }, 'the original attempt to be reserved');
+    const creation = await history.getCommand(original.creationCommandId);
+    assert.equal(creation?.kind, 'session.create');
+    assert.equal(creation.sessionId, original.sessionId);
+    assert.equal(creation.status, 'applied');
+    const [staged] = await history.listMessages(original.sessionId);
+    assert.equal(staged?.content, prompt, 'the authored message is already in session history');
+    assert.equal(staged.role, 'user');
+    assert.equal(staged.status, 'complete');
+    assert.equal(staged.originCommandId, original.commandId);
+    assert.equal(staged.runId, null);
+    assert.deepEqual((await history.getView(original.sessionId)).runs, []);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(worktrees(), [project]);
+
+    const selectedSession = page.locator('.session-row[aria-current="page"]');
+    const message = page.locator(`article.message.user[data-message-id="${staged.id}"]`);
+    const activity = page.locator('.worktree-preparation');
+    const stop = page
+      .locator('.composer-actions')
+      .getByRole('button', { name: '停止任务', exact: true });
+    async function verifyPendingHistory() {
+      await selectedSession.waitFor();
+      await message.getByText(prompt, { exact: true }).waitFor();
+      await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
+      await stop.waitFor();
+      assert.equal(await page.locator('article.message.user').count(), 1);
+      assert.equal(await message.locator('.delivery-status').count(), 0);
+      assert.equal(await activity.getByRole('button').count(), 0);
+      assert.equal(await page.getByRole('button', { name: '停止任务', exact: true }).count(), 1);
+      assert.ok(await stop.isEnabled());
+      assert.ok(
+        await message.evaluate((node) => {
+          const tool = document.querySelector('.worktree-preparation');
+          return (
+            tool && (node.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+          );
+        }),
+      );
+    }
+    await verifyPendingHistory();
+    await page.screenshot({ path: join(root, 'before-worktree.png') });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await verifyPendingHistory();
+    await page.screenshot({ path: join(root, 'reopened-before-worktree.png') });
+    await waitFor(async () => {
+      const [attempt] = await attempts();
+      return attempt?.state === 'queued' ? attempt : undefined;
+    }, 'the original attempt to be queued while dispatch is held');
+    assert.equal((await history.listMessages(original.sessionId))[0]?.id, staged.id);
+
+    const sessionDraft = page.getByRole('textbox', { name: '当前会话私有草稿' });
+    await page.bringToFront();
+    await stop.focus();
+    await stop.click();
+    await waitFor(async () => {
+      const [attempt] = await attempts();
+      return attempt?.cancellationCommandId ? attempt : undefined;
+    }, 'the cancellation request to be recorded');
+    lease.release();
+    lease = undefined;
+    const cancelled = page.getByText(cancelledLabel, { exact: true });
+    await cancelled.waitFor();
+    await message.waitFor({ state: 'detached' });
+    assert.equal(calls.length, 0);
+    assert.deepEqual(worktrees(), [project]);
+    assert.deepEqual(
+      (await history.listMessages(original.sessionId)).filter(({ role }) => role === 'user'),
+      [],
+    );
+    assert.equal(await sessionDraft.inputValue(), prompt);
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('aria-label') === '当前会话私有草稿',
+    );
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await cancelled.waitFor();
+    assert.equal(await sessionDraft.inputValue(), prompt);
+    await page.screenshot({ path: join(root, 'cancelled-before-retry.png') });
+    await page.evaluate(() => {
+      const frames: (string | null)[][] = [];
+      Reflect.set(globalThis.window, 'kitetestWorktreeInputFrames', frames);
+      const sample = () => {
+        const ids = [...document.querySelectorAll('article.message.user')].map((row) =>
+          row.getAttribute('data-message-id'),
+        );
+        const previous = frames.at(-1);
+        if (!previous || ids.length !== previous.length || ids.some((id, i) => id !== previous[i]))
+          frames.push(ids);
+      };
+      sample();
+      new MutationObserver(sample).observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-message-id'],
+        childList: true,
+        subtree: true,
+      });
+    });
+    await send.click();
+    await page.getByText(createdLabel, { exact: true }).waitFor();
+    await page.getByText(reply, { exact: true }).waitFor();
+    await page.locator('.new-conversation-worktree-summary').waitFor({ state: 'detached' });
+    const followup = page.getByRole('button', { name: '发送明确的新轮次', exact: true });
+    await followup.waitFor();
+    await sessionDraft.fill('Ordinary follow-up draft');
+    await waitFor(async () => ((await followup.isEnabled()) ? true : undefined), 'follow-up send');
+    await sessionDraft.fill('');
+    await page.locator('.session-row[aria-current="page"][aria-label="Worktree"]').waitFor();
+    await cancelled.scrollIntoViewIfNeeded();
+    const rows = await activity.allTextContents();
+    assert.equal(rows.length, 2);
+    assert.ok(rows[0]?.includes(cancelledLabel) && rows[1]?.includes(createdLabel));
+    assert.equal(await activity.getByRole('button').count(), 0);
+    assert.equal(await page.getByText(prompt, { exact: true }).count(), 1);
+    const [cancelledAttempt, retry] = await attempts();
+    assert.equal(cancelledAttempt?.state, 'cancelled');
+    assert.equal(retry?.state, 'accepted');
+    assert.equal(retry.sessionId, original.sessionId);
+    assert.equal(retry.creationCommandId, original.creationCommandId);
+    assert.notEqual(retry.commandId, original.commandId);
+    const completed = await history.getView(original.sessionId);
+    assert.equal(completed.runs.length, 1);
+    const submitted = completed.messages.filter(({ role }) => role === 'user');
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0]?.content, prompt);
+    assert.equal(submitted[0]?.originCommandId, retry.commandId);
+    assert.equal(submitted[0]?.runId, completed.runs[0]?.id);
+    const frames = await page.evaluate(
+      () => Reflect.get(globalThis.window, 'kitetestWorktreeInputFrames') as (string | null)[][],
+    );
+    const canonicalFrame = frames.findIndex(([id]) => id === submitted[0]?.id);
+    assert.ok(canonicalFrame >= 0);
+    assert.ok(
+      frames.every((ids) => ids.length <= 1),
+      'retry must never show duplicate messages',
+    );
+    assert.ok(
+      frames.slice(canonicalFrame).every(([id]) => id === submitted[0]?.id),
+      'the stored user message must stay visible through the first reply',
+    );
+    const { events } = await history.getChanges({ after: '0', sessionIds: [original.sessionId] });
+    const createdAt = events.findIndex(({ type }) => type === 'session.created');
+    const submittedAt = events.findIndex(
+      ({ type, objectId }) => type === 'message.updated' && objectId === submitted[0]?.id,
+    );
+    const bindingAt = events.findIndex(({ type }) => type === 'session.execution_root.changed');
+    const runAt = events.findIndex(({ type }) => type === 'run.started');
+    assert.ok(
+      createdAt >= 0 && createdAt < submittedAt && submittedAt < bindingAt && bindingAt < runAt,
+    );
+    assert.deepEqual(calls.map(({ title }) => title).sort(), [false, true]);
+    for (const { roots } of calls) {
+      assert.equal(roots.length, 2);
+      const target = roots.find((path) => path !== project);
+      assert.ok(target);
+      assert.equal(git(target, 'rev-parse', 'HEAD'), topic);
+      assert.equal(readFileSync(join(target, 'test.txt'), 'utf8'), 'topic\n');
+    }
+    assert.equal(git(project, 'branch', '--show-current'), 'main');
+    assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
+    await page.screenshot({ path: join(root, 'after-worktree-retry.png') });
+    console.log(
+      'Native startup worktree passed durable first message, reload, cancellation and retry.',
+    );
+  } catch (error) {
+    if (window) {
+      const { page } = window;
+      await page
+        .screenshot({ path: join(root, 'failed-window.png'), timeout: 2000 })
+        .catch(() => {});
+      const screen = await page
+        .evaluate(() => ({
+          text: document.body.innerText,
+          userMessages: [...document.querySelectorAll('article.message.user')].map((item) =>
+            item.getAttribute('data-message-id'),
+          ),
+        }))
+        .catch(() => undefined);
+      console.error('Native startup worktree failed window', screen);
+    }
+    throw error;
+  } finally {
+    lease?.release();
+    child?.kill();
+    await window?.browser.close().catch(() => {});
+    await reader?.close();
+    await desktop.catch(() => {});
+    provider.stop(true);
+  }
+}
+
+if (import.meta.main) {
+  assert.ok(process.platform === 'darwin' || windows, 'native_worktree_fixture_host_unsupported');
+  const root = process.env.KITE_NATIVE_WORKTREE_FIXTURE;
+  if (root) {
+    await verifyWindow(root);
+  } else {
+    const isolated = persistentWorktreeDirectory('native-startup-worktree-');
+    const { env } = worktreeFixtureHome(isolated);
+    console.log('Native startup worktree evidence', isolated);
+    const child = Bun.spawn([process.execPath, import.meta.path], {
+      env: { ...env, KITE_NATIVE_WORKTREE_FIXTURE: isolated },
+      stdin: 'ignore',
+      stdout: 'inherit',
+      stderr: 'inherit',
+    });
+    process.exitCode = await child.exited;
+  }
+}

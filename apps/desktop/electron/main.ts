@@ -494,6 +494,7 @@ async function openCaller(): Promise<NativeCaller> {
       clientStartedAt,
       join(app.getAppPath(), 'git-worker.cjs'),
       admittedService.setUserSkillEnabled,
+      admittedService.startupWorktree,
     );
     scheduledTasks = new ScheduledTaskRunner(paired.client, privateData);
     caller.setScheduledTasks(scheduledTasks);

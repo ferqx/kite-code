@@ -252,9 +252,12 @@ for (const fault of ['none', 'before_queue', 'after_queue', 'root'] as const)
             ? call('git_worktree', { stage: 'create' })
             : [finish]
           : index === 1
-            ? call('spawn_agent', { prompt: 'Exercise owned notification fixture' })
+            ? call('spawn_agent', {
+                task_name: 'Child worker',
+                message: 'Exercise owned notification fixture',
+              })
             : index === 2
-              ? call('wait_agent_events', { wait_ms: 5000 })
+              ? call('wait_agent', { timeout_ms: 5000 })
               : [finish])
           yield event;
       },
@@ -335,7 +338,19 @@ for (const fault of ['none', 'before_queue', 'after_queue', 'root'] as const)
         expect(message[0]!.sourceIds).toEqual([entry.id]);
         const content = message[0]!.content;
         const envelope = JSON.parse(content.slice(content.indexOf('\n') + 1));
-        expect(envelope.sender).toEqual({ relation: 'child', name: 'Child worker', ordinal: 1 });
+        const agents = await store.listStableAgents({
+          ...base,
+          sessionId: 'root',
+          extensionId: 'builtin.task',
+        });
+        expect(agents.items).toHaveLength(1);
+        expect(agents.items[0]!.agentId).toBe(sourceSessionId);
+        expect(envelope.sender).toEqual({
+          relation: 'child',
+          name: 'Child worker',
+          ordinal: 1,
+          target: `a${agents.items[0]!.seq}`,
+        });
         const notice = JSON.parse(envelope.content.split('\n').slice(1).join('\n'));
         expect(notice).toMatchObject({
           kind: 'git_worktree_created',
@@ -347,12 +362,6 @@ for (const fault of ['none', 'before_queue', 'after_queue', 'root'] as const)
         expect(envelope.content).not.toContain('private lost acknowledgement');
         expect(queueCalls).toBe(fault === 'before_queue' ? 2 : 1);
         expect((await store.getSession(sourceSessionId))!.workspaceId).toBe('w');
-        const agents = await store.listStableAgents({
-          ...base,
-          sessionId: 'root',
-          extensionId: 'builtin.task',
-        });
-        expect(agents.items).toHaveLength(1);
         expect(childCalls).toBe(3);
         expect(
           (await store.getRun((await store.getExecution(sourceExecutionId))!.runId!))!.isActive,

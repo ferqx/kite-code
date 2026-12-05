@@ -251,6 +251,39 @@ test('long user prose expands without replacing Markdown and pauses its controls
   }
 });
 
+test('an explicitly enabled stop can outlive the editor lock but respects outer and action read gates', async () => {
+  let stops = 0;
+  const view = (allowStop: boolean, parentBlocked = false, stopBlocked = false) => (
+    <ReadGate blocked={parentBlocked}>
+      <Composer
+        draft="原草稿"
+        onChange={() => {}}
+        active
+        preferStop
+        stopping={false}
+        disabled={false}
+        readOnly
+        cancelInReadOnly={allowStop}
+        readGate={{ cancel: stopBlocked }}
+        onCancel={() => stops++}
+      />
+    </ReadGate>
+  );
+  await render(view(false));
+  const stop = document.querySelector<HTMLButtonElement>('.composer .stop-action')!;
+  const editor = document.querySelector<HTMLTextAreaElement>('[role="textbox"]')!;
+  expect(stop.disabled).toBe(true);
+  await render(view(true));
+  expect(stop.disabled).toBe(false);
+  expect(editor.readOnly).toBe(true);
+  await act(async () => stop.click());
+  expect(stops).toBe(1);
+  await render(view(true, true));
+  expect(stop.disabled).toBe(true);
+  await render(view(true, false, true));
+  expect(stop.disabled).toBe(true);
+});
+
 test('sending keeps the prompt editable and focused while every submission path remains blocked', async () => {
   let changes = '',
     sends = 0;

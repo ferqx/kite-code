@@ -73,7 +73,7 @@ import {
 } from './prompt-references';
 import type { PromptShortcut } from './prompt-shortcuts';
 import { QueuedMessages, type QueuedMessagesProps } from './QueuedMessages';
-import { ReadGate } from './ReadGate';
+import { ReadGate, useReadGate } from './ReadGate';
 import { formatTokenQuantity } from './token-quantity';
 import { Button } from './ui';
 
@@ -217,6 +217,7 @@ export interface ComposerProps {
   /** Keep the active Run's stop action in the slot while main input cannot send. */
   preferStop?: boolean;
   cancelDisabled?: boolean;
+  cancelInReadOnly?: boolean;
   disabled: boolean;
   model?: { readonly provider: string; readonly name: string };
   models?: readonly ModelOption[];
@@ -852,6 +853,7 @@ export function Composer(incoming: ComposerProps) {
       !!props.files?.length ||
       !!props.contextHasInput);
   const canSubmit = canSend && !props.readOnly && !props.readGate?.send;
+  const parentReadGate = useReadGate();
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
     !props.sending &&
@@ -1387,17 +1389,22 @@ export function Composer(incoming: ComposerProps) {
             ) : null}
             <div className="composer-actions">
               {showStop ? (
-                <Button
-                  className="primary composer-action stop-action"
-                  size="icon"
-                  aria-label={props.stopping ? '正在停止…' : '停止任务'}
-                  title={props.stopping ? '正在停止…' : '停止任务'}
-                  onClick={props.onCancel}
-                  disabled={props.stopping || props.cancelDisabled}
-                  readOnly={props.readGate?.cancel}
+                <ReadGate
+                  inherit={false}
+                  blocked={parentReadGate || (props.readOnly && !props.cancelInReadOnly)}
                 >
-                  <HugeiconsIcon icon={StopIcon} fill="currentColor" strokeWidth={0} />
-                </Button>
+                  <Button
+                    className="primary composer-action stop-action"
+                    size="icon"
+                    aria-label={props.stopping ? '正在停止…' : '停止任务'}
+                    title={props.stopping ? '正在停止…' : '停止任务'}
+                    onClick={props.onCancel}
+                    disabled={props.stopping || props.cancelDisabled}
+                    readOnly={props.readGate?.cancel}
+                  >
+                    <HugeiconsIcon icon={StopIcon} fill="currentColor" strokeWidth={0} />
+                  </Button>
+                </ReadGate>
               ) : (
                 <Button
                   className="primary composer-action"

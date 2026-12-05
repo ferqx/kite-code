@@ -8,6 +8,16 @@ import type {
   TrajectorySnapshot,
 } from '@kite-ai/trajectory';
 import type {
+  AdmitStartupWorktree,
+  AdvanceStartupWorktree,
+  CancelStartupWorktree,
+  CommitStartupWorktree,
+  ListStartupWorktrees,
+  ReserveStartupWorktree,
+  StartupWorktreeAttempt,
+  StartupWorktreeScope,
+} from './startup-worktree';
+import type {
   ArtifactReference,
   ArtifactScope,
   ChangeEvent,
@@ -729,6 +739,29 @@ export interface Store {
     },
     desktopShell?: import('./types').DesktopShellSelection,
   ): Promise<SessionRecord>;
+  reserveStartupWorktree(
+    input: ReserveStartupWorktree,
+    desktopShell?: import('./types').DesktopShellSelection,
+  ): Promise<StartupWorktreeAttempt>;
+  getStartupWorktree(input: StartupWorktreeScope): Promise<StartupWorktreeAttempt | null>;
+  listStartupWorktrees(input: ListStartupWorktrees): Promise<StartupWorktreeAttempt[]>;
+  /** Private Files qualification for the exact current root, including inherited bindings. */
+  isAcceptedStartupWorktreeRoot(
+    input: WriteContext & { root: import('./types').SessionExecutionRoot },
+  ): Promise<boolean>;
+  admitStartupWorktree(input: AdmitStartupWorktree): Promise<StartupWorktreeAttempt>;
+  advanceStartupWorktree(input: AdvanceStartupWorktree): Promise<StartupWorktreeAttempt>;
+  commitStartupWorktree(input: CommitStartupWorktree): Promise<StartupWorktreeAttempt>;
+  cancelStartupWorktree(input: CancelStartupWorktree): Promise<StartupWorktreeAttempt>;
+  getStartupWorktreeWorkingInputs(
+    input: StartupWorktreeScope & { ownerId: string },
+  ): Promise<import('../input-working-files').StartupWorkingInput[]>;
+  recordStartupWorkingInputStaging(
+    input: import('../input-working-files').WorkingInputScope & {
+      startupWorktreeOwnerId: string;
+      staged: import('../input-working-files').StartupWorkingInputStaging;
+    },
+  ): Promise<void>;
   readDesktopShellPreference(
     expectedStoreId: string,
   ): Promise<import('./types').DesktopShellPreference>;
@@ -1130,9 +1163,13 @@ export interface Store {
   getWorkingInput(
     input: import('../input-working-files').WorkingInputScope,
   ): Promise<import('../input-working-files').WorkingInputRecord | null>;
+  getWorkingInputRoot(
+    input: Omit<import('../input-working-files').WorkingInputScope, 'importId'>,
+  ): Promise<import('../input-working-files').WorkingInputRoot>;
   registerWorkingInput(
     input: import('../input-working-files').WorkingInputScope & {
       record: import('../input-working-files').WorkingInputRecord;
+      executionRootIdentity?: import('../input-working-files').WorkingInputRecord['rootIdentity'];
     },
   ): Promise<import('../input-working-files').WorkingInputRecord>;
   allocateOutputCollection(

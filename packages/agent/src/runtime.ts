@@ -1127,6 +1127,21 @@ export class AgentRuntime {
     this.getInputFileImport = this.accountEntry(this.getInputFileImport, 'observation');
     this.prepareInputFromOutput = this.accountEntry(this.prepareInputFromOutput, 'admission');
     this.prepareWorkingInputs = this.accountEntry(this.prepareWorkingInputs, 'admission');
+    this.reserveStartupWorktree = this.accountEntry(this.reserveStartupWorktree, 'admission');
+    this.admitStartupWorktree = this.accountEntry(this.admitStartupWorktree, 'admission');
+    this.commitStartupWorktree = this.accountEntry(this.commitStartupWorktree, 'admission');
+    this.advanceStartupWorktree = this.accountEntry(this.advanceStartupWorktree, 'control');
+    this.cancelStartupWorktree = this.accountEntry(this.cancelStartupWorktree, 'control');
+    this.cleanupStartupWorktreeWorkingInputs = this.accountEntry(
+      this.cleanupStartupWorktreeWorkingInputs,
+      'control',
+    );
+    this.getStartupWorktree = this.accountEntry(this.getStartupWorktree, 'observation');
+    this.listStartupWorktrees = this.accountEntry(this.listStartupWorktrees, 'observation');
+    this.isAcceptedStartupWorktreeRoot = this.accountEntry(
+      this.isAcceptedStartupWorktreeRoot,
+      'observation',
+    );
     this.resolveInputFile = this.accountEntry(this.resolveInputFile, 'observation');
     this.getMetadata = this.accountEntry(this.getMetadata, 'observation');
     this.queryOutputFiles = this.accountEntry(this.queryOutputFiles, 'observation');
@@ -4321,13 +4336,31 @@ export class AgentRuntime {
       signal: input.signal,
     });
   }
-  async prepareWorkingInputs(input: PrepareWorkingInputsRequest) {
+  async prepareWorkingInputs(
+    input: PrepareWorkingInputsRequest,
+    startup?: { startupWorktreeCommandId: string; ownerId: string },
+  ) {
     if (!this.options.workingInputFiles) throw new AgentError('input_preparation_unavailable');
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(input.commandId))
       throw new AgentError('input_preparation_invalid');
-    const session = await this.options.store.getSession(input.targetSessionId);
-    const workspace = session && (await this.options.store.getWorkspace(session.workspaceId));
-    if (!session || !workspace) throw new AgentError('input_file_scope_denied');
+    const command = {
+      expectedStoreId: input.expectedStoreId,
+      sessionId: input.targetSessionId,
+      subjectId: input.subjectId,
+      commandId: input.commandId,
+      ...(startup && { startupWorktreeOwnerId: startup.ownerId }),
+    };
+    if (startup) {
+      const attempt = await this.options.store.getStartupWorktree(command);
+      if (
+        !attempt ||
+        attempt.commandId !== startup.startupWorktreeCommandId ||
+        canonicalJson((attempt.request?.files ?? []) as unknown as Json) !==
+          canonicalJson(input.files as unknown as Json)
+      )
+        throw new AgentError('input_preparation_scope_denied');
+    }
+    const root = await this.options.store.getWorkingInputRoot(command);
     for (const file of inputFileReferences(input.files)) {
       if (!file.reference) throw new AgentError('input_file_invalid');
       const scope = {
@@ -4346,20 +4379,26 @@ export class AgentRuntime {
       )
         throw new AgentError('input_file_scope_denied');
       const preparation = {
-        expectedStoreId: input.expectedStoreId,
-        sessionId: input.targetSessionId,
-        subjectId: input.subjectId,
-        commandId: input.commandId,
+        ...command,
         importId: imported.id,
       };
       const existing = await this.options.store.getWorkingInput(preparation);
       const relativePath = workingInputPath(preparation, imported.name);
       const runtime = this;
       const identities = await this.options.workingInputFiles.materialize({
-        rootUri: workspace.rootUri,
+        rootUri: root.rootUri,
         relativePath,
         reference: imported.reference,
         existing,
+        ...(root.identity && { expectedRootIdentity: root.identity }),
+        ...(startup && {
+          stageStartupTemporary: (staged) =>
+            this.options.store.recordStartupWorkingInputStaging({
+              ...preparation,
+              startupWorktreeOwnerId: startup.ownerId,
+              staged,
+            }),
+        }),
         signal: input.signal,
         async *content() {
           const stream = await runtime.readArtifactStream({
@@ -4375,12 +4414,13 @@ export class AgentRuntime {
       });
       await this.options.store.registerWorkingInput({
         ...preparation,
+        ...(root.identity && { executionRootIdentity: root.identity }),
         record: {
           commandId: input.commandId,
           importId: imported.id,
           inputRefId: imported.reference.id,
           workingRelativePath: relativePath,
-          workspaceRootUri: workspace.rootUri,
+          workspaceRootUri: root.rootUri,
           state: 'ready',
           ...identities,
         },
@@ -5126,6 +5166,62 @@ export class AgentRuntime {
     return writeWithSessionShell(desktopShell, (shell) =>
       this.options.store.createSession(input, shell),
     );
+  }
+  reserveStartupWorktree(
+    input: Parameters<Store['reserveStartupWorktree']>[0],
+    desktopShell?: SessionShell,
+  ) {
+    return writeWithSessionShell(desktopShell, (shell) =>
+      this.options.store.reserveStartupWorktree(input, shell),
+    );
+  }
+  getStartupWorktree(input: Parameters<Store['getStartupWorktree']>[0]) {
+    return this.options.store.getStartupWorktree(input);
+  }
+  listStartupWorktrees(input: Parameters<Store['listStartupWorktrees']>[0]) {
+    return this.options.store.listStartupWorktrees(input);
+  }
+  isAcceptedStartupWorktreeRoot(input: Parameters<Store['isAcceptedStartupWorktreeRoot']>[0]) {
+    return this.options.store.isAcceptedStartupWorktreeRoot(input);
+  }
+  admitStartupWorktree(input: Parameters<Store['admitStartupWorktree']>[0]) {
+    return this.options.store.admitStartupWorktree(input);
+  }
+  advanceStartupWorktree(input: Parameters<Store['advanceStartupWorktree']>[0]) {
+    return this.options.store.advanceStartupWorktree(input);
+  }
+  async commitStartupWorktree(input: Parameters<Store['commitStartupWorktree']>[0]) {
+    if (this.closing) throw new AgentError('runtime_draining');
+    const attempt = await this.options.store.commitStartupWorktree(input);
+    const command = await this.options.store.getCommand(attempt.commandId);
+    if (command) await this.scheduleAcceptedCommand(command);
+    return attempt;
+  }
+  async cancelStartupWorktree(input: Parameters<Store['cancelStartupWorktree']>[0]) {
+    const attempt = await this.options.store.cancelStartupWorktree(input);
+    if (attempt.state === 'accepted') await this.observeOwnedCancellation();
+    return attempt;
+  }
+  async cleanupStartupWorktreeWorkingInputs(
+    input: Parameters<Store['getStartupWorktreeWorkingInputs']>[0],
+  ) {
+    const inputs = await this.options.store.getStartupWorktreeWorkingInputs(input);
+    if (!inputs.length) return;
+    const attempt = await this.options.store.getStartupWorktree(input);
+    const io = this.options.workingInputFiles;
+    if (
+      attempt?.state !== 'cleaning' ||
+      attempt.ownerId !== input.ownerId ||
+      !attempt.identity ||
+      !attempt.targetUri ||
+      !io?.cleanupStartup
+    )
+      throw new AgentError('input_preparation_scope_denied');
+    await io.cleanupStartup({
+      rootUri: attempt.targetUri,
+      rootIdentity: { device: attempt.identity.dev, inode: attempt.identity.ino },
+      inputs,
+    });
   }
   listBackgroundExecutions(input: Parameters<Store['listBackgroundExecutions']>[0]) {
     return this.options.store.listBackgroundExecutions(input);
@@ -7344,7 +7440,9 @@ export class AgentRuntime {
         }
       }
     }
-    const command = await this.options.store.acceptCommand(input);
+    return this.scheduleAcceptedCommand(await this.options.store.acceptCommand(input));
+  }
+  private async scheduleAcceptedCommand(command: CommandRecord): Promise<CommandRecord> {
     // Acceptance may already be durable when sealing happens. It grants no local
     // execution ownership: a surviving legitimate owner may still advance it.
     if (this.closing) return command;

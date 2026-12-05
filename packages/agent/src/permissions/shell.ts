@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { access, lstat, open, readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   bundledRipgrepAsset,
   createLinuxHostShellJob,
@@ -38,7 +38,12 @@ import {
   type WindowsPowerShell,
 } from '../jobs/windows-powershell';
 import { type WindowsShellBackend, windowsUserLocale } from '../jobs/windows-shell';
+import {
+  runWindowsStartupWorktreeGuardian,
+  windowsStartupWorktreeGuardianPath,
+} from '../jobs/windows-startup-worktree';
 import type { WorkingEnvironment } from '../model-context';
+import { nodeFfiAsset } from '../platform/native-ffi';
 import { runtimeEnvironment } from '../platform/runtime';
 import { parseShellCommandInput } from '../shell-input';
 import { AgentError } from '../storage/types';
@@ -47,12 +52,24 @@ import { parseWorktreeRootRequest } from '../tools/git-worktree/execution-root';
 import { removePathsWithinWorkspace } from '../tools/git-worktree/paths';
 import {
   buildPowerShellWorkerCommand,
+  buildWorkerCommand,
   digest,
   type GitWorktreeConfiguration,
   parseGitWorktreeRequest,
   parseWorkerCommand,
+  validateFrame,
+  type WorktreePhase,
+  type WorktreeRequest,
+  workerArguments,
+  limits as worktreeLimits,
   worktreeRuntimeArguments,
 } from '../tools/git-worktree/protocol';
+import {
+  desktopStartupWorktreeCleanupEnvironment,
+  desktopStartupWorktreeGateEnvironment,
+  type StartupWorktreeCleanup,
+  type StartupWorktreeGate,
+} from '../tools/git-worktree/startup-gate';
 import { shellToolCapability as describe } from './capabilities';
 import { dispatchScopeLeaves } from './dispatch-scope';
 import type { CapabilityDescription, PermissionPolicySnapshot } from './index';
@@ -406,14 +423,22 @@ async function worktreeAssets(
   bun: ShellAsset,
   windowsGitPath: string | undefined,
   signal?: AbortSignal,
-  nativeWorker?: WindowsPowerShell,
+  launcher?: { kind: 'powershell'; powerShell: WindowsPowerShell } | { kind: 'desktop-startup' },
 ) {
   const root = gitWorktreeAssetDirectory();
+  const nativeWorker = launcher?.kind === 'powershell' ? launcher.powerShell : undefined;
+  const startupWindows = options.platform === 'win32' && launcher?.kind === 'desktop-startup';
+  const defaultRoot = join(
+    homedir(),
+    '.kite-code',
+    'worktrees',
+    ...(startupWindows ? ['new-conversation'] : []),
+  );
   const unavailable = (code: string) => ({
     configuration: {
       configurationId: options.configurationId,
       sourceCwd: cwd,
-      defaultRoot: join(homedir(), '.kite-code', 'worktrees'),
+      defaultRoot,
       bunPath: bun.path,
       workerPath: join(root, 'worker.js'),
       configPath: join(root, 'empty-bunfig.toml'),
@@ -433,7 +458,7 @@ async function worktreeAssets(
       !['sh', 'bash', 'dash'].includes(basename(await realpath(options.shellExecutable)))
     )
       return unavailable('unsupported_shell_configuration');
-    if (options.windows?.kind === 'native-git-bash' && !nativeWorker)
+    if (options.windows?.kind === 'native-git-bash' && !nativeWorker && !startupWindows)
       return unavailable('worktree_worker_unavailable');
     const manifestPath = join(root, 'manifest.json');
     const manifestAsset = await asset(manifestPath, false, signal);
@@ -484,7 +509,7 @@ async function worktreeAssets(
     const env = runtimeEnvironment(bun.path, workerEnvironment(options, git.path, bun.path));
     const configuration: GitWorktreeConfiguration = {
       configurationId: options.configurationId,
-      defaultRoot: join(homedir(), '.kite-code', 'worktrees'),
+      defaultRoot,
       sourceCwd: cwd,
       bunPath: bun.path,
       workerPath: worker.path,
@@ -558,6 +583,270 @@ async function worktreeAssets(
     return unavailable(error instanceof AgentError ? error.code : 'worktree_asset_changed');
   }
 }
+
+export {
+  inspectWorktreeSource,
+  sameWorktreeRepositoryAnchor,
+} from '../tools/git-worktree/execution-root';
+export {
+  identity as worktreePathIdentity,
+  releaseRecordedWorktreeLock,
+  removeOwnedEmptyWorktreeDirectory,
+  sameIdentity as sameWorktreePathIdentity,
+} from '../tools/git-worktree/paths';
+export {
+  digest as worktreeDigest,
+  type GitWorktreeInput,
+  parseGitWorktreeInput,
+  resolveDefaultWorktreeTarget,
+  validateFrame as validateWorktreeFrame,
+  validatePlan as validateWorktreePlan,
+  type WorktreeFrame,
+  type WorktreePlan,
+} from '../tools/git-worktree/protocol';
+export {
+  disposeStartupWorktreeGate,
+  fenceStartupWorktreeGate,
+  initializeStartupWorktreeGate,
+  requestStartupWorktreeStop,
+  type StartupWorktreeCleanup,
+  type StartupWorktreeGate,
+  tryAcquireStartupWorktreeLease,
+} from '../tools/git-worktree/startup-gate';
+
+/** Private Service adapter for a fixed Git worker, independent of model tool authorization. */
+export function desktopStartupWorktreeHostAvailable(options?: ShellConfigurationOptions) {
+  return (
+    !!options?.host &&
+    options.platform === process.platform &&
+    (options.platform === 'darwin' ||
+      (options.platform === 'linux' && !!options.linux) ||
+      (options.platform === 'win32' &&
+        process.arch === 'x64' &&
+        !!options.windows &&
+        existsSync(windowsStartupWorktreeGuardianPath(gitWorktreeAssetDirectory()))))
+  );
+}
+
+export async function createDesktopStartupWorktreeWorker(input: {
+  options: ShellConfigurationOptions;
+  source: string;
+  sessionId: string;
+  signal: AbortSignal;
+}) {
+  const { options, source, sessionId, signal } = input;
+  if (!desktopStartupWorktreeHostAvailable(options))
+    throw new AgentError('worktree_worker_unavailable');
+  assertShellConfiguration(options);
+  const windows = options.windows;
+  const [supervisor, bun, shell, bubblewrap] = windows
+    ? [undefined, await asset(options.bunExecutable, true, signal)]
+    : await inspectShellAssets(options, signal);
+  if (!bun || (!windows && (!supervisor || !shell)))
+    throw new AgentError('worktree_worker_unavailable');
+  const installedGit =
+    windows?.kind === 'powershell' ? windows.gitExecutable : windows?.fullShellExecutable;
+  const git = installedGit && windowsGitProgram(installedGit);
+  const worktree = await worktreeAssets(
+    options,
+    source,
+    bun,
+    git && /^git\.exe$/iu.test(basename(git)) ? git : undefined,
+    signal,
+    { kind: 'desktop-startup' },
+  );
+  const { configuration, profile } = worktree;
+  if (!profile || !configuration.defaultRoot)
+    throw new AgentError(configuration.unavailable ?? 'worktree_worker_unavailable');
+  const host = options.host!;
+  const windowsLaunch =
+    windows &&
+    (await (async () => {
+      const guardian = windowsStartupWorktreeGuardianPath(dirname(configuration.workerPath));
+      const [entry, executable, worker] = await Promise.all([
+        launchIdentityAsync(guardian, true, signal),
+        launchIdentityAsync(bun.path, true, signal),
+        launchIdentityAsync(configuration.workerPath, true, signal),
+      ]);
+      if (executable.digest !== bun.digest || worker.digest !== worktree.assets[0]?.digest)
+        throw new AgentError('worktree_asset_changed');
+      return { stateRoot: windows.stateRoot, guardian: entry, executable, worker };
+    })());
+  return {
+    defaultRoot: configuration.defaultRoot,
+    async execute(
+      command: Omit<
+        WorktreeRequest,
+        'schemaVersion' | 'configurationId' | 'sourceCwd' | 'git' | 'hooksPath'
+      >,
+      context: {
+        signal: AbortSignal;
+        gate?: StartupWorktreeGate;
+        cleanup?: StartupWorktreeCleanup;
+        writableRoot?: string;
+        repositoryWriteRoot?: string;
+      },
+    ) {
+      const { cleanup, gate, writableRoot, repositoryWriteRoot } = context;
+      const mutation = (['create', 'remove'] satisfies WorktreePhase[]).some(
+        (phase) => phase === command.phase,
+      );
+      if (
+        mutation !== !!gate ||
+        (gate &&
+          (gate.token !== command.operationToken || !writableRoot || !repositoryWriteRoot)) ||
+        (cleanup && command.phase !== 'prepare_remove' && command.phase !== 'remove')
+      )
+        throw new AgentError('worktree_protocol_error');
+      const operationSignal = AbortSignal.any([
+        context.signal,
+        AbortSignal.timeout(mutation ? 120_000 : 30_000),
+      ]);
+      await worktree.verify(operationSignal);
+      const request: WorktreeRequest = {
+        ...command,
+        schemaVersion: 1,
+        configurationId: configuration.configurationId,
+        sourceCwd: configuration.sourceCwd,
+        git: configuration.git,
+        hooksPath: configuration.hooksPath,
+      };
+      let output: string;
+      if (windowsLaunch) {
+        if (gate) {
+          const plan = command.plan;
+          const inside = (root: string, path: string) => {
+            const remainder = relative(root, path);
+            return (
+              !isAbsolute(remainder) && remainder !== '..' && !remainder.startsWith(`..${sep}`)
+            );
+          };
+          if (
+            !plan ||
+            relative(plan.commonDir, repositoryWriteRoot!) !== '' ||
+            relative(dirname(plan.targetPath), writableRoot!) !== '' ||
+            relative(configuration.defaultRoot!, writableRoot!) !== '' ||
+            host.protectedRoots.some((root) =>
+              [source, plan.commonDir, plan.targetPath].some(
+                (path) => inside(root, path) || inside(path, root),
+              ),
+            )
+          )
+            throw new AgentError('worktree_target_changed');
+        }
+        const { guardian, stateRoot, executable, worker } = windowsLaunch;
+        await verifyLaunchIdentitiesAsync([guardian, executable, worker], operationSignal);
+        output = await runWindowsStartupWorktreeGuardian(
+          guardian.canonical,
+          worktreeRuntimeArguments(configuration),
+          {
+            executable,
+            worker,
+            argv: workerArguments(configuration, request).slice(1),
+            stateRoot,
+            gate,
+            env: {
+              ...Object.fromEntries(
+                Object.entries(profile.env).map(([key, value]) => [key.toUpperCase(), value]),
+              ),
+              ...(gate ? { [desktopStartupWorktreeGateEnvironment]: gate.directory } : {}),
+              ...(cleanup
+                ? { [desktopStartupWorktreeCleanupEnvironment]: JSON.stringify(cleanup) }
+                : {}),
+            },
+          },
+          operationSignal,
+        );
+      } else {
+        const workerCommand = buildWorkerCommand(configuration, request);
+        const readonlyAssets = [
+          ...new Set([
+            ...host.readonlyAssets,
+            ...worktree.assets.map(({ path }) => path),
+            ...(!process.versions.bun && gate ? [nodeFfiAsset()] : []),
+          ]),
+        ];
+        const jobOptions = {
+          ...host,
+          readonlyAssets,
+          cwd: source,
+          env: profile.env,
+          supervisorPath: supervisor!.path,
+          bunExecutable: bun.path,
+          shellExecutable: shell!.path,
+          maxQueuedBytes: worktreeLimits.frameBytes * 2,
+          ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+          filesystemScope: 'workspace_write' as const,
+          additionalWritableRoots: repositoryWriteRoot ? [repositoryWriteRoot] : [],
+          trustedWorkerLaunch: (actual: string) =>
+            actual === workerCommand
+              ? {
+                  ...profile,
+                  env: {
+                    ...profile.env,
+                    ...(gate ? { [desktopStartupWorktreeGateEnvironment]: gate.directory } : {}),
+                    ...(cleanup
+                      ? { [desktopStartupWorktreeCleanupEnvironment]: JSON.stringify(cleanup) }
+                      : {}),
+                  },
+                }
+              : undefined,
+        };
+        const job =
+          options.platform === 'darwin'
+            ? createMacosHostShellJob({
+                ...jobOptions,
+                workspaceRoot: writableRoot ?? source,
+              })
+            : createLinuxHostShellJob({
+                ...jobOptions,
+                workspaceRoot: writableRoot ?? source,
+                linux: { bubblewrapPath: bubblewrap!.path, initExecutable: supervisor!.path },
+                bubblewrapPath: bubblewrap!.path,
+              });
+        let handle: JobHandle;
+        try {
+          handle = await job.start(
+            { command: workerCommand },
+            { sessionId, executionId: command.operationToken, signal: operationSignal },
+          );
+        } catch (error) {
+          if (!(error instanceof JobStartError) || !error.handle) throw error;
+          await job.dispose(error.handle);
+          throw error;
+        }
+        output = '';
+        let complete = false;
+        try {
+          for await (const event of job.observe(handle)) {
+            if (event.type === 'output' && event.stream === 'stdout') {
+              output += event.content;
+              if (Buffer.byteLength(output) > worktreeLimits.frameBytes + 1) break;
+            }
+            if (event.type === 'terminal') complete = event.supervision === 'ended';
+            if (event.type === 'output_dropped' && event.stream === 'stdout') break;
+          }
+        } finally {
+          await job.dispose(handle);
+        }
+        if (!complete) throw new AgentError('worktree_supervision_unavailable');
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(output);
+      } catch {
+        throw new AgentError('worktree_worker_unavailable');
+      }
+      if (!validateFrame(parsed, request)) throw new AgentError('worktree_protocol_error');
+      return parsed;
+    },
+  };
+}
+
+export type DesktopStartupWorktreeWorker = Awaited<
+  ReturnType<typeof createDesktopStartupWorktreeWorker>
+>;
+
 export async function createShellConfiguration(input: {
   workspaceRoot: string;
   toolIds: readonly string[];
@@ -650,7 +939,7 @@ export async function createShellConfiguration(input: {
           bun,
           bashRuntime?.fullGit ?? git?.path,
           input.signal,
-          nativeWorker,
+          nativeWorker ? { kind: 'powershell', powerShell: nativeWorker } : undefined,
         )
       : undefined;
     const worktreeRequest = (request: AuthorizationRequest) => {

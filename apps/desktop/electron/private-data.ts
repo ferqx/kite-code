@@ -88,6 +88,17 @@ import {
 } from './workspace-removal';
 
 export type DraftScope = { storeId: string; workspaceId: string; rootSessionId: string };
+export type NativeWorktreeStart = {
+  request: Extract<NativeRequest, { method: 'conversation.send' }>;
+  draft: NativeDraft;
+  prepared?: Extract<NativeRequest, { method: 'conversation.send' }>['intent'];
+  cancel?: boolean;
+  cancelSent?: boolean;
+  failure?: string;
+  settled?: boolean;
+  terminal?: 'failed' | 'cancelled';
+  fileImportsReleased?: true;
+};
 export type PrivateData = NativeScheduledTaskData &
   NativeQueueData &
   WorkspaceRemovalData &
@@ -136,10 +147,16 @@ export type PrivateData = NativeScheduledTaskData &
       withdrawn?: boolean,
     ): NativeCallerRecord;
     clearCaller(commandId: string): void;
+    worktreeStarts?(): NativeWorktreeStart[];
+    saveWorktreeStart?(value: NativeWorktreeStart): void;
     close(): void;
   } & NativeConfigurationData &
   NativeUserMcpData;
 const require = createRequire(import.meta.url);
+const worktreeStartSchemas = [
+  'CREATE TABLE worktree_starts(command_id TEXT PRIMARY KEY,state TEXT NOT NULL)',
+  'CREATE TABLE worktree_attachment_chunks(draft_id TEXT NOT NULL,attachment_id TEXT NOT NULL,offset INTEGER NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(draft_id,attachment_id,offset))',
+] as const;
 // Applied ordinary inputs remain queryable by identity without occupying an admission slot.
 const appliedOrdinary = `CASE WHEN json_valid(state) THEN COALESCE(
   json_extract(state,'$.phase')='applied'
@@ -248,7 +265,8 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       version !== 10 &&
       version !== 11 &&
       version !== 12 &&
-      version !== 13
+      version !== 13 &&
+      version !== 14
     )
       failure();
     if (
@@ -317,6 +335,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
         ...(version >= 10 ? ['scheduled_task_runs', 'scheduled_tasks'] : []),
         ...(version >= 12 ? ['session_read_turns'] : []),
         ...(version >= 8 ? ['workspace_removal_intents'] : []),
+        ...(version >= 14 ? ['worktree_attachment_chunks', 'worktree_starts'] : []),
       ])
     )
       failure();
@@ -384,6 +403,12 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
           db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(name)
             ?.sql !== schema
         )
+          failure();
+      }
+    if (version >= 14)
+      for (const schema of worktreeStartSchemas) {
+        const name = schema.split(' ')[2]!.split('(')[0]!;
+        if (db.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name)?.sql !== schema)
           failure();
       }
     db.prepare('SELECT command_id,state FROM recovery_intents LIMIT 0').all();
@@ -901,7 +926,7 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
     rememberConsumption(consumed);
     return withConsumption(result);
   };
-  const attachments = createPendingAttachments(database, transaction, () => {
+  function ensureAttachmentSchema() {
     const version = Number(database().prepare('PRAGMA user_version').get()!.user_version);
     if (version >= 13) return;
     if (version < 8)
@@ -919,9 +944,92 @@ export function openPrivateData(profilePath: string, access: DesktopProfileAcces
       );
     for (const schema of pendingAttachmentSchemas) database().exec(schema);
     database().exec('PRAGMA user_version=13');
-  });
+  }
+  const attachments = createPendingAttachments(database, transaction, ensureAttachmentSchema);
   const port: PrivateData = {
     attachments,
+    worktreeStarts() {
+      if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) return [];
+      return database()
+        .prepare('SELECT command_id,state FROM worktree_starts ORDER BY rowid')
+        .all()
+        .map((row) => {
+          const value: NativeWorktreeStart = JSON.parse(String(row.state));
+          if (
+            value?.request?.method !== 'conversation.send' ||
+            !value.request.worktree ||
+            value.request.intent?.kind !== 'run.start' ||
+            value.request.intent.commandId !== row.command_id ||
+            value.request.intent.expectedStoreId !== value.draft?.storeId ||
+            value.request.creation?.sessionId !== value.draft.rootSessionId ||
+            value.request.creation.workspaceId !== value.draft.workspaceId ||
+            (value.prepared && value.prepared.commandId !== row.command_id)
+          )
+            failure();
+          return value;
+        });
+    },
+    saveWorktreeStart(value) {
+      transaction(() => {
+        ensureAttachmentSchema();
+        if (Number(database().prepare('PRAGMA user_version').get()!.user_version) < 14) {
+          for (const schema of worktreeStartSchemas) database().exec(schema);
+          database().exec('PRAGMA user_version=14');
+        }
+        const table = database();
+        table
+          .prepare(`DELETE FROM worktree_starts WHERE command_id IN (
+          SELECT command_id FROM worktree_starts WHERE json_extract(state,'$.settled')=1
+          AND (coalesce(json_extract(state,'$.cancel'),0)=0 OR json_extract(state,'$.cancelSent')=1 OR json_extract(state,'$.terminal') IS NOT NULL)
+          AND (json_extract(state,'$.terminal') IS NULL OR json_extract(state,'$.fileImportsReleased')=1
+            OR coalesce(json_array_length(state,'$.request.fileIds'),0)=0)
+          ORDER BY rowid DESC LIMIT -1 OFFSET 63)`)
+          .run();
+        const commandId = value.request.intent.commandId;
+        const previous = table
+          .prepare('SELECT state FROM worktree_starts WHERE command_id=?')
+          .get(commandId);
+        if (previous) {
+          const original: NativeWorktreeStart = JSON.parse(String(previous.state));
+          if (
+            callerCanonical(original.request) !== callerCanonical(value.request) ||
+            callerCanonical(original.draft) !== callerCanonical(value.draft) ||
+            (original.prepared &&
+              callerCanonical(original.prepared) !== callerCanonical(value.prepared))
+          )
+            throw Error('caller_intent_conflict');
+        } else {
+          if (
+            Number(table.prepare('SELECT count(*) AS count FROM worktree_starts').get()!.count) >=
+            128
+          )
+            throw Error('conversation_submission_pending');
+          const { request } = value;
+          if (request.attachmentRevision !== undefined) {
+            attachments.freezeWorktree(
+              commandId,
+              {
+                storeId: request.creation.expectedStoreId,
+                workspaceId: request.creation.workspaceId,
+                rootSessionId: 'new-conversation',
+              },
+              request.attachmentRevision,
+              request.imageIds ?? [],
+              request.fileIds ?? [],
+              request.intent.files ?? [],
+            );
+          }
+        }
+        if (value.settled) {
+          table.prepare('DELETE FROM worktree_attachment_chunks WHERE draft_id=?').run(commandId);
+          if (value.terminal) attachments.clearCommand(commandId);
+        }
+        table
+          .prepare(`INSERT INTO worktree_starts VALUES (?,?)
+          ON CONFLICT(command_id) DO UPDATE SET state=excluded.state`)
+          .run(commandId, JSON.stringify(value));
+      });
+    },
     officeEditorStorage() {
       database();
       return process.platform === 'win32' ? windowsOfficeStorage(access) : undefined;

@@ -4660,6 +4660,26 @@ body {
   gap: 8px;
   min-width: 0;
 }
+.kite-client .worktree-preparation-summary {
+  gap: 8px;
+  overflow: visible;
+}
+.kite-client .worktree-preparation-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+  font-size: var(--font-size-xs, 12px);
+}
+.kite-client .worktree-preparation [data-slot="spinner"] {
+  --loading-ring-size: 13px;
+}
+.kite-client .worktree-preparation-reason {
+  margin: 0;
+  padding-inline-start: calc(var(--ui-icon-size) + 6px);
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
 .kite-client .tool-activity-heading-row > .tool-activity-summary {
   min-width: 0;
 }
@@ -5956,6 +5976,117 @@ body {
   color: var(--foreground);
   font-size: var(--select-font-size);
   line-height: var(--select-line-height);
+}
+.kite-client .new-conversation-worktree-summary {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 240px;
+  gap: 5px;
+  padding-inline: 7px;
+}
+.kite-client .new-conversation-worktree-summary svg,
+.new-conversation-settings-popover
+  :is(.new-conversation-settings-label, .new-conversation-branch-picker)
+  svg {
+  flex: none;
+  inline-size: var(--ui-icon-size, 14px);
+  block-size: var(--ui-icon-size, 14px);
+}
+.kite-client .new-conversation-worktree-summary > span,
+.new-conversation-branch-picker select {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kite-client .context-more-settings {
+  flex: none;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.new-conversation-settings-popover {
+  width: min(280px, calc(100vi - 32px));
+  padding: 6px;
+}
+.new-conversation-settings-row,
+.new-conversation-settings-label,
+.new-conversation-branch-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.new-conversation-settings-row {
+  min-height: 38px;
+  justify-content: space-between;
+  padding-inline: 8px;
+  border-radius: 7px;
+}
+.new-conversation-settings-popover .new-conversation-settings-row:hover {
+  background: var(--control-hover);
+}
+.new-conversation-settings-label {
+  white-space: nowrap;
+}
+.new-conversation-settings-popover [data-slot="switch"] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: none;
+  inline-size: 34px;
+  block-size: 19px;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--muted-foreground);
+}
+.new-conversation-settings-popover [data-slot="switch"][data-state="checked"] {
+  background: var(--foreground);
+}
+.new-conversation-settings-popover [data-slot="switch-thumb"] {
+  display: block;
+  flex: none;
+  inline-size: 13px;
+  block-size: 13px;
+  border-radius: 50%;
+  background: var(--card);
+}
+.new-conversation-settings-popover [data-slot="switch"]:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.new-conversation-branch-picker {
+  position: relative;
+  max-width: 66%;
+  color: var(--muted-foreground);
+}
+.new-conversation-settings-popover .new-conversation-branch-picker svg {
+  position: absolute;
+  inset-inline-end: 6px;
+  pointer-events: none;
+}
+.new-conversation-branch-picker select {
+  appearance: none;
+  max-width: 100%;
+  height: 28px;
+  padding-inline: 7px 24px;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: var(--accent);
+  color: inherit;
+  font: inherit;
+  text-align: end;
+}
+.new-conversation-branch-picker select:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.new-conversation-branch-picker select option {
+  color: var(--foreground);
+  background: var(--card);
+}
+.new-conversation-settings-note {
+  margin: 2px 8px 6px;
+  color: var(--muted-foreground);
 }
 .kite-client .context-selector {
   position: relative;

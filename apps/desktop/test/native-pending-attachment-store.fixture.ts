@@ -19,7 +19,7 @@ import {
   NativeCallerJournal,
   nativeDraftProof,
 } from '../electron/caller-journal';
-import { openPrivateData } from '../electron/private-data';
+import { type NativeWorktreeStart, openPrivateData } from '../electron/private-data';
 import { acquireDesktopProfileAccess } from '../electron/profile-access';
 import type { NativeCallerRecord } from '../src/native-bridge';
 
@@ -791,6 +791,70 @@ try {
     assert.equal(sends, 1);
   }
   checked.push('withdrawal-of-unacknowledged-input-consumes-exact-draft-and-attachments-only');
+
+  const newAttachments = scope('new-conversation');
+  const staged = data.attachments!.save(
+    newAttachments,
+    data.attachments!.read(newAttachments).revision,
+    [file],
+  );
+  const worktreeScope = scope('worktree-session');
+  const worktreeDraft = data.save(
+    worktreeScope,
+    data.read(worktreeScope).revision,
+    'original prompt',
+  );
+  const start: NativeWorktreeStart = {
+    draft: worktreeDraft,
+    request: {
+      method: 'conversation.send',
+      generation: 1,
+      preparationRevision: 1,
+      creation: {
+        expectedStoreId: 'store',
+        commandId: 'worktree-creation',
+        workspaceId: 'workspace',
+        sessionId: 'worktree-session',
+        title: '',
+      },
+      intent: {
+        kind: 'run.start',
+        expectedStoreId: 'store',
+        commandId: 'worktree-first',
+        content: 'original prompt',
+      },
+      fileIds: [file.id],
+      attachmentRevision: staged.revision,
+      worktree: {},
+    },
+  };
+  data.saveWorktreeStart!(start);
+  const edited = Buffer.from('new contents at same attachment ID');
+  const editedFile = {
+    ...file,
+    hash: createHash('sha256').update(edited).digest('hex'),
+    size: edited.length,
+    chunks: [edited],
+  };
+  data.attachments!.save(newAttachments, staged.revision, [editedFile]);
+  data.save(worktreeScope, worktreeDraft.revision, 'new draft');
+  close();
+  data = await open();
+  const restoredStart = data.worktreeStarts!().find(
+    (value) => value.request.intent.commandId === 'worktree-first',
+  );
+  assert.deepEqual(restoredStart, start);
+  assert.deepEqual(
+    Buffer.concat(data.attachments!.worktreeAttachments('worktree-first')[0]!.chunks!),
+    bytes,
+  );
+  assert.deepEqual(Buffer.concat(data.attachments!.readBytes(newAttachments, file.id)), edited);
+  assert.equal(data.read(worktreeScope).content, 'new draft');
+  data.saveWorktreeStart!({ ...start, settled: true, terminal: 'cancelled' });
+  assert.throws(() => data.attachments!.worktreeAttachments('worktree-first'));
+  assert.equal(data.attachments!.proof('worktree-first'), undefined);
+  assert.deepEqual(Buffer.concat(data.attachments!.readBytes(newAttachments, file.id)), edited);
+  checked.push('worktree-staging-survives-edits-and-cold-reopen-until-cancelled');
 
   console.log(JSON.stringify({ checked }));
 } finally {

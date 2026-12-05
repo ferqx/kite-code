@@ -46,6 +46,11 @@ import {
   type WorktreePlan,
   type WorktreeRequest,
 } from './protocol';
+import {
+  openWorkerStartupGate,
+  readStartupWorktreeCleanup,
+  type StartupWorktreeCleanup,
+} from './startup-gate';
 
 interface Evidence {
   repository: Repository;
@@ -282,6 +287,7 @@ async function checkFiles(
   git: Git,
   repository: Repository,
   target: string,
+  partialBase?: string,
 ): Promise<CheckedContent> {
   const targetRepository = await git.repository(target),
     config = await git.checkSupported(targetRepository);
@@ -292,7 +298,7 @@ async function checkFiles(
     ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching'],
     { config },
   );
-  if (status.stdout.length) {
+  if (status.stdout.length && !partialBase) {
     nulRecords(status.stdout); // Establish complete UTF-8 before reporting local data.
     fail('worktree_dirty', 'Tracked, untracked, or ignored local changes prevent removal.');
   }
@@ -308,12 +314,27 @@ async function checkFiles(
       );
   }
   const staged = nulRecords(
-      (await git.run(target, ['ls-files', '--stage', '-z'], { config })).stdout,
-    ),
-    files = new Set<string>(),
+    (await git.run(target, ['ls-files', '--stage', '-z'], { config })).stdout,
+  );
+  const committed = partialBase
+    ? nulRecords(
+        (await git.run(target, ['ls-tree', '--full-tree', '-r', '-z', partialBase], { config }))
+          .stdout,
+      ).map((entry) => {
+        const match = /^(\d{6}) (blob|commit) ([a-f0-9]{40}|[a-f0-9]{64})\t([\s\S]+)$/.exec(entry);
+        if (!match) fail('worktree_protocol_error', 'The committed file listing is malformed.');
+        return `${match[1]} ${match[3]} 0\t${match[4]}`;
+      })
+    : staged;
+  if (partialBase) {
+    const entries = new Set(committed);
+    if (staged.some((entry) => !entries.has(entry)))
+      fail('worktree_dirty', 'The startup worktree index contains local changes.');
+  }
+  const files = new Set<string>(),
     checked: CheckedFile[] = [],
     blobs = new Set<string>();
-  for (const entry of staged) {
+  for (const entry of committed) {
     const match = /^(\d{6}) ([a-f0-9]{40}|[a-f0-9]{64}) ([0-3])\t([\s\S]+)$/.exec(entry);
     if (!match) fail('worktree_protocol_error', 'The index entry listing is malformed.');
     if (match[1] === '160000')
@@ -330,6 +351,7 @@ async function checkFiles(
     files.add(file);
     const path = join(target, file),
       blob = match[2]!;
+    if (partialBase && !exists(path)) continue;
     inspectPath(path, false);
     const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
@@ -423,6 +445,7 @@ async function dependsOnRemovedAdmin(
 interface ProtectionEvidence {
   packedRefsPath: string;
   packedRefs?: { identity: PathIdentity; digest: string };
+  sourceHead?: string;
 }
 function packedRefsEvidence(path: string): ProtectionEvidence {
   if (!exists(path)) return { packedRefsPath: path };
@@ -435,8 +458,17 @@ function packedRefsEvidence(path: string): ProtectionEvidence {
     );
   return { packedRefsPath: path, packedRefs: { identity: before, digest: sha256(bytes) } };
 }
-function verifyProtectionEvidence(evidence: ProtectionEvidence): void {
-  if (digest(packedRefsEvidence(evidence.packedRefsPath)) !== digest(evidence))
+async function verifyProtectionEvidence(
+  evidence: ProtectionEvidence,
+  git: Git,
+  repository: Repository,
+): Promise<void> {
+  const { sourceHead, ...packed } = evidence;
+  if (
+    digest(packedRefsEvidence(packed.packedRefsPath)) !== digest(packed) ||
+    (sourceHead &&
+      (await git.text(repository.root, ['rev-parse', '--verify', 'HEAD^{commit}'])) !== sourceHead)
+  )
     fail(
       'worktree_verification_failed',
       'The shared packed reference backing changed during inspection.',
@@ -448,6 +480,7 @@ async function protectedCommits(
   target: string,
   head: string,
   removedAdmin: string,
+  startupBase?: string,
 ): Promise<ProtectionEvidence> {
   // A packed branch is independent protection only while its actual shared
   // backing is ordinary metadata, rather than an alias into disposable admin data.
@@ -497,6 +530,13 @@ async function protectedCommits(
   for (const commit of commits)
     if ((await git.text(target, ['cat-file', '-t', commit])) !== 'commit')
       fail('unsupported_reflog', 'A HEAD reflog object is not an available commit.');
+  if (
+    startupBase &&
+    commits.size === 1 &&
+    commits.has(startupBase) &&
+    (await git.text(repository.root, ['rev-parse', '--verify', 'HEAD^{commit}'])) === startupBase
+  )
+    return { ...protection, sourceHead: startupBase };
   const referenceResult = await git.run(repository.root, [
     'for-each-ref',
     '--format=%(refname)',
@@ -549,13 +589,14 @@ async function protectedCommits(
       'HEAD or its old/new reflog history has commits not retained by a local branch or tag. Preserve those commits first.',
     );
   }
-  verifyProtectionEvidence(protection);
+  await verifyProtectionEvidence(protection, git, repository);
   return protection;
 }
 async function prepareRemove(
   request: WorktreeRequest,
   git: Git,
   repository: Repository,
+  startupCleanup?: StartupWorktreeCleanup,
 ): Promise<WorktreePlan> {
   if (request.input?.action !== 'remove')
     fail('worktree_protocol_error', 'Remove preparation requires its normalized input.');
@@ -563,19 +604,26 @@ async function prepareRemove(
   const target = targetPath(request.input.path),
     worktrees = await git.list(repository);
   const targetEvidence = await linkedTarget(git, repository, target, worktrees);
-  const checked = await checkFiles(git, repository, target);
+  const base = ownedStartupBase(targetEvidence, startupCleanup);
+  const checked = await checkFiles(
+    git,
+    repository,
+    target,
+    startupCleanup?.partial ? base : undefined,
+  );
   const protection = await protectedCommits(
     git,
     repository,
     target,
     targetEvidence.head,
     targetEvidence.adminGitDir,
+    base,
   );
   const refreshed = await linkedTarget(git, repository, target, await git.list(repository));
   if (digest(refreshed) !== digest(targetEvidence))
     fail('target_identity_changed', 'The target changed during preparation.');
   verifyCheckedContent(checked);
-  verifyProtectionEvidence(protection);
+  await verifyProtectionEvidence(protection, git, repository);
   return {
     action: 'remove',
     sourceCwd: request.sourceCwd,
@@ -588,6 +636,19 @@ async function prepareRemove(
       target: targetEvidence,
     } as unknown as Json,
   };
+}
+function ownedStartupBase(
+  current: NonNullable<Evidence['target']>,
+  startupCleanup?: StartupWorktreeCleanup,
+) {
+  if (!startupCleanup) return;
+  if (
+    current.branch !== null ||
+    current.head !== startupCleanup.baseOid ||
+    !sameIdentity(startupCleanup.allocation, current.identity, false)
+  )
+    fail('target_identity_changed', 'The startup worktree differs from the original allocation.');
+  return startupCleanup.baseOid;
 }
 async function observe(
   git: Git,
@@ -620,6 +681,8 @@ async function create(
   repository: Repository,
   plan: WorktreePlan,
   setMutation: (state: 'partial' | 'completed') => void,
+  startupAllocation?: (path: string) => void,
+  stopped?: () => boolean,
 ): Promise<Record<string, Json>> {
   const saved = evidence(plan);
   git.assertRepository(saved.repository, repository);
@@ -663,7 +726,9 @@ async function create(
   inspectPath(parentPath, true);
   if (!sameIdentity(parentIdentity, identity(parentPath)))
     fail('target_identity_changed', 'The target parent changed before allocation.');
-  mkdirSync(plan.targetPath, { recursive: false });
+  if (stopped?.()) fail('startup_worktree_cancelled', 'The startup worktree creation was stopped.');
+  if (startupAllocation) startupAllocation(plan.targetPath);
+  else mkdirSync(plan.targetPath, { recursive: false });
   setMutation('partial');
   inspectPath(plan.targetPath, true);
   if (!sameIdentity(parentIdentity, identity(parentPath), false))
@@ -737,6 +802,7 @@ async function remove(
   repository: Repository,
   plan: WorktreePlan,
   setMutation: (state: 'partial' | 'completed') => void,
+  startupCleanup?: StartupWorktreeCleanup,
 ): Promise<Record<string, Json>> {
   const saved = evidence(plan);
   git.assertRepository(saved.repository, repository);
@@ -750,13 +816,16 @@ async function remove(
       'target_identity_changed',
       'The target generation changed since preparation; preserve the replacement.',
     );
-  const checked = await checkFiles(git, repository, plan.targetPath);
+  const startupBase = ownedStartupBase(current, startupCleanup);
+  const partialBase = startupCleanup?.partial ? startupBase : undefined;
+  const checked = await checkFiles(git, repository, plan.targetPath, partialBase);
   const protection = await protectedCommits(
     git,
     repository,
     plan.targetPath,
     current.head,
     current.adminGitDir,
+    startupBase,
   );
   const finalInspection = await linkedTarget(
     git,
@@ -768,8 +837,38 @@ async function remove(
     fail('target_identity_changed', 'The target changed during final inspection.');
   const targetConfiguration = await git.checkSupported(await git.repository(plan.targetPath));
   verifyCheckedContent(checked);
-  verifyProtectionEvidence(protection);
+  await verifyProtectionEvidence(protection, git, repository);
   setMutation('partial');
+  if (partialBase) {
+    const status = await git.run(
+      plan.targetPath,
+      ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching'],
+      { config: targetConfiguration },
+    );
+    if (status.stdout.length) {
+      verifyCheckedContent(checked);
+      await git.run(plan.targetPath, ['reset', '--hard', '--no-recurse-submodules', partialBase], {
+        config: targetConfiguration,
+        location: { gitDir: current.adminGitDir, workTree: plan.targetPath },
+      });
+    }
+    verifyCheckedContent(await checkFiles(git, repository, plan.targetPath));
+    const refreshed = await linkedTarget(
+      git,
+      repository,
+      plan.targetPath,
+      await git.list(repository),
+    );
+    if (
+      !sameIdentity(current.identity, refreshed.identity, false) ||
+      !sameIdentity(current.adminIdentity, refreshed.adminIdentity, false) ||
+      current.pointerDigest !== refreshed.pointerDigest ||
+      refreshed.head !== current.head ||
+      refreshed.branch !== current.branch
+    )
+      fail('target_identity_changed', 'The startup worktree registration changed during recovery.');
+    await verifyProtectionEvidence(protection, git, repository);
+  }
   await git.run(repository.root, ['worktree', 'remove', '--', plan.targetPath], {
     config: targetConfiguration,
   });
@@ -790,8 +889,13 @@ async function remove(
   };
 }
 
-export async function executeWorktreeRequest(request: WorktreeRequest): Promise<WorktreeFrame> {
-  if (!validateRequest(request)) throw new Error('worktree_protocol_error');
+export async function executeWorktreeRequest(
+  request: WorktreeRequest,
+  startupGate?: ReturnType<typeof openWorkerStartupGate>,
+  startupCleanup?: StartupWorktreeCleanup,
+): Promise<WorktreeFrame> {
+  if (!validateRequest(request) || (startupCleanup && request.phase === 'remove' && !startupGate))
+    throw new Error('worktree_protocol_error');
   let mutation: 'not_started' | 'partial' | 'completed' = 'not_started',
     repository: Repository | undefined,
     git: Git | undefined;
@@ -811,7 +915,13 @@ export async function executeWorktreeRequest(request: WorktreeRequest): Promise<
     inspectPath(request.hooksPath, true);
     if (readdirSync(request.hooksPath).length)
       fail('worktree_asset_changed', 'The trusted hooks directory is no longer empty.');
-    git = new Git(request.git.path, request.git.sha256, request.hooksPath);
+    git = new Git(
+      request.git.path,
+      request.git.sha256,
+      request.hooksPath,
+      undefined,
+      startupGate?.fd,
+    );
     repository = await git.repository(request.sourceCwd);
     if (request.phase === 'list') {
       const worktrees = await git.list(repository);
@@ -837,7 +947,7 @@ export async function executeWorktreeRequest(request: WorktreeRequest): Promise<
       const plan =
         request.phase === 'prepare_create'
           ? await prepareCreate(request, git, repository)
-          : await prepareRemove(request, git, repository);
+          : await prepareRemove(request, git, repository, startupCleanup);
       return {
         protocolVersion: 1,
         operationToken: request.operationToken,
@@ -854,15 +964,31 @@ export async function executeWorktreeRequest(request: WorktreeRequest): Promise<
       !samePath(plan.commonDir, repository.commonDir)
     )
       fail('target_identity_changed', 'The repository differs from the prepared plan.');
-    lock = acquireLock(repository.commonDir, request.operationToken);
+    if (startupGate?.stopped())
+      fail('startup_worktree_cancelled', 'The startup worktree creation was stopped.');
+    startupGate?.beforeRepositoryLock();
+    lock = acquireLock(repository.commonDir, request.operationToken, startupGate?.repositoryLock);
     result =
       request.phase === 'create'
-        ? await create(git, repository, plan, (state) => {
-            mutation = state;
-          })
-        : await remove(git, repository, plan, (state) => {
-            mutation = state;
-          });
+        ? await create(
+            git,
+            repository,
+            plan,
+            (state) => {
+              mutation = state;
+            },
+            startupGate?.allocate,
+            startupGate?.stopped,
+          )
+        : await remove(
+            git,
+            repository,
+            plan,
+            (state) => {
+              mutation = state;
+            },
+            startupCleanup,
+          );
   } catch (error) {
     failure = error;
   }
@@ -906,10 +1032,21 @@ export async function executeWorktreeRequest(request: WorktreeRequest): Promise<
 if (import.meta.main) {
   try {
     if (process.argv.length !== 3) throw new Error('worktree_protocol_error');
-    const frame = await executeWorktreeRequest(decodeWorkerRequest(process.argv[2]!));
-    const output = JSON.stringify(frame);
-    if (Buffer.byteLength(output) > limits.frameBytes) throw new Error('inspection_limit');
-    process.stdout.write(`${output}\n`);
+    const request = decodeWorkerRequest(process.argv[2]!);
+    const startupGate = openWorkerStartupGate(request);
+    try {
+      const frame = await executeWorktreeRequest(
+        request,
+        startupGate,
+        readStartupWorktreeCleanup(request),
+      );
+      const output = JSON.stringify(frame);
+      if (Buffer.byteLength(output) > limits.frameBytes) throw new Error('inspection_limit');
+      startupGate?.frame(frame);
+      process.stdout.write(`${output}\n`);
+    } finally {
+      startupGate?.release();
+    }
   } catch {
     process.stderr.write('worktree_worker_protocol_failure\n');
     process.exitCode = 1;

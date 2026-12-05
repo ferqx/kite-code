@@ -17,6 +17,8 @@ import {
 export interface MacosHostPaths {
   readonly cwd: string;
   readonly workspaceRoot?: string;
+  /** Fixed trusted worker grant, identity-bound before launch. */
+  readonly additionalWritableRoots?: readonly string[];
   /** Exact original Profile Skill tree selected by the trusted verifier after source revalidation. */
   readonly readOnlySourceRoot?: string;
   readonly controlBase: string;
@@ -53,6 +55,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   if (
     [
       options.protectedRoots,
+      options.additionalWritableRoots ?? [],
       options.protectedFiles ?? [],
       options.readonlyAssets ?? [],
       options.runtimeReadOnlyRoots ?? [],
@@ -61,6 +64,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
     throw Error('host_shell_paths_invalid');
   const cwd = launchIdentity(options.cwd);
   const workspace = launchIdentity(options.workspaceRoot ?? options.cwd);
+  const writable = (options.additionalWritableRoots ?? []).map((path) => launchIdentity(path));
   const control = launchIdentity(options.controlBase);
   const protectedRoots = [...new Set(options.protectedRoots)].map((path) => launchIdentity(path));
   const tempBase = launchIdentity(options.temporaryRoot ?? tmpdir());
@@ -75,7 +79,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   if (
     protectedRoots.some(
       (root) =>
-        within(root.canonical, workspace.canonical) ||
+        [workspace, ...writable].some((directory) => within(root.canonical, directory.canonical)) ||
         (within(root.canonical, cwd.canonical) && !sourceProjection),
     )
   )
@@ -93,6 +97,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
   const bindings = [
     cwd,
     workspace,
+    ...writable,
     control,
     tempBase,
     ...protectedRoots,
@@ -188,7 +193,7 @@ export function captureMacosHostLaunch(options: MacosHostPaths, binaries: readon
           : `(allow file-map-executable ${[workspace.canonical, ...system, ...readonly.map((root) => root.canonical)].map(subpath).join(' ')} ${assetFilters.join(' ')})`,
         filesystem === 'full_access'
           ? '(allow file-write* file-write-create file-write-unlink file-ioctl)'
-          : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, temp].map(subpath).join(' ')})`,
+          : `(allow file-write* file-write-create file-write-unlink file-ioctl ${[workspace.canonical, ...writable.map((root) => root.canonical), temp].map(subpath).join(' ')})`,
         ...(readonlyFilters.length
           ? [
               `(deny file-write* file-write-create file-write-unlink file-ioctl ${readonlyFilters.join(' ')})`,

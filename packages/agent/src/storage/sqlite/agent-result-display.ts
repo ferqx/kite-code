@@ -259,7 +259,7 @@ function publicMessagePositions(
         AND ${acceptedReportSource()}
         AND ${groupedReceiptReady()}
     ) SELECT id,seq,run_id,'message' AS display_kind,NULL AS result_created_at,NULL AS parent_run_id,NULL AS conversation_turn_id FROM message
-      WHERE session_id=? AND seq>? AND seq<=?${ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : ''}
+      WHERE session_id=? AND seq>? AND seq<=? AND status<>'startup_withdrawn'${ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : ''}
     UNION ALL SELECT id,seq,NULL AS run_id,'agent_result' AS display_kind,result_created_at,parent_run_id,conversation_turn_id FROM accepted WHERE seq>? AND seq<=?${ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : ''}
     ORDER BY seq ${newestFirst ? 'DESC' : 'ASC'} LIMIT ?`,
     sessionId,

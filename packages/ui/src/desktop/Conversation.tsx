@@ -1454,14 +1454,20 @@ export function Conversation({
         : undefined;
     const inputTurns = new Set([...visible].map(inputTurn).filter(Boolean));
     const anchoredTurns = new Set<string>();
+    const preparationFor = (row: Message | undefined, input: Message | undefined) =>
+      input?.role === 'user' &&
+      row?.preparationWorktree?.commandId === (input.presentationKey ?? input.id);
     // A hidden-only Turn still needs its status in chronological position. Keep
     // one structural anchor only when no readable message already owns that Turn;
     // hidden reasoning must not split otherwise contiguous exploration tools.
     const shown: Message[] = [];
-    for (const message of messages) {
+    for (const [index, message] of messages.entries()) {
       if (visible.has(message)) {
         shown.push(message);
-        const turn = inputTurn(message);
+        const previous = messages[index - 1];
+        const turn = preparationFor(messages[index + 1], message)
+          ? undefined
+          : inputTurn(previous && preparationFor(message, previous) ? previous : message);
         const anchor = turn && anchors.get(turn);
         if (
           turn &&
@@ -1593,8 +1599,9 @@ export function Conversation({
     };
     for (const group of groups) {
       const message = group[0]!;
-      // Legacy unlinked receipts and documents remain standalone.
+      // Keep preparation activities, unlinked receipts and documents separate from Run traces.
       if (
+        message.preparationWorktree ||
         (message.systemKind === 'agent_result' &&
           !(
             traceTurns &&

@@ -2,11 +2,11 @@
 
 2026-11-06，本机 macOS arm64／Bun1.4.4 使用当前配置 DeepSeek `deepseek-v4-flash`、同连接及现有凭据完成[授权性能对照](../../tests/e2e/live/model/README.md#授权复用与审核性能)。准确 scope 的两轮 high 后续调用由每轮2次审核／2张卡降为1次／1张卡，critical 均准确拒绝；14个检查完整完成、零 timeout。已完成检查 total P50/P95：受控旧 medium／10秒为1481/2144ms（n8），新 low／3秒为1502/2127ms（n6）；本批未证明单次模型判定 P50 更快，主要收益来自减少调用。早先 default offline 合成样本的256-token输出不足原失败，以及 sandbox／夹具失败均保留在该测试 owner；危险命令只进入隔离记录适配器，未实际执行，不代表客户端全过程或长期模型／平台资格。
 
-桌面首发可在创建请求中绑定 `firstInputCommandId`。原创建记录允许 Main 按原身份准备权限和附件。Store 在同会话、同 Store、同主体的首条运行请求应用后将会话纳入目录。应用前，已登记的启动前 Action 由 Runtime 按当前 owner 和原输入身份提交，用于自动命名等内部处理。外部命令仍受首发条件约束。普通会话创建沿原合同。
+普通桌面首发可在创建请求中绑定 `firstInputCommandId`。原创建记录允许 Main 按原身份准备权限和附件。Store 在同会话、同 Store、同主体的首条运行请求应用后将会话纳入目录。应用前，已登记的启动前 Action 由 Runtime 按当前 owner 和原输入身份提交，用于自动命名等内部处理。工作树首发的目录发表和执行资格见[会话执行工作树](#会话执行工作树)。
 
 公开 Session 目录的 `activity.hasCreatedWorktree` 是可选只读历史标记，沿[同源 schema](src/http/schema/index.ts)进入生成 Client／OpenAPI；Service 不检查 Git 或目录，不补写 Session。来源与快照语义由[Store owner](../../packages/agent/src/storage/README.md#目录分页)负责，普通 Native 图标由[Desktop owner](../desktop/README.md#native-项目会话目录)消费；工具／协议版本及目录能力声明保持。
 
-同一目录条目的可选 `worktreeSource:{sessionId,workspaceId}` 只传递 Store 核实的唯一创建来源，供 Native 返回来源会话，不授予执行或删除权限。缺项保持缺项，不从项目名称、路径前缀或消息补造。准确工作树工具的 Auto 免审批和内部 Job 派发证据归[权限 owner](../../packages/agent/src/permissions/README.md#git-worktree-的准确权限)，手动、父子范围及删除保护继续沿原链核验。
+同一目录条目的可选 `worktreeSource:{sessionId,workspaceId}` 只传递 Store 核实的唯一创建来源，供 Native 返回来源会话。Store 从准确的原成功 Tool 执行解码当前公开参数或历史内部参数，再与封存的工作树请求比较。返回中只公布已核实的归属，入口只切换界面。准确工作树工具的 Auto 免审批和内部 Job 派发证据归[权限 owner](../../packages/agent/src/permissions/README.md#git-worktree-的准确权限)，手动、父子范围及删除保护继续沿原链核验。[实际 Git 来源回归](test/isolated/git-worktree-permissions.test.ts)
 
 2026-10-26，本轮失败修复已通过21份受影响 Service 完整测试文件。夹具按持久权限控制保存 Full／工作区信任，并保持 Native Shell 的准确读取范围；普通输入沿原 Command 核 Run／Model 来源，显式 steering 与排队 follow-up 分别验证。Files 测试消费当前模型可见的文本回执及完整 baseline，不把呈现当作持久 JSON；原版本绑定、零重放、取消与清理断言保留。真实联验含257次文件读取、4／16槽混合 Shell 压测及公开 HTTP／SDK 读取；上下文预测只在提供准确捕获的呈现定义时取得资格，缺失定义的冷态读取仍明确不可用。Core复用原模型请求中已经封存的工具正文，并核对既有Store／Session／Run、调用、消息来源及不可变终态结果；不新增metadata字段，不改变统计数据结构，不重新执行工具或调用现在的格式器。主／子Agent及Run／step工具共用该通用路径，新增工具无需登记。相同事实在运行中、结束后和重启后保持同一统计口径；确实缺少原请求或来源冲突时才不可估算。机制与限制归[上下文owner](../../packages/agent/src/context-estimate.README.md)。该结果不代表全仓全量测试或其他平台资格。
 
@@ -18,6 +18,16 @@
 新建 Terminal 将 Electron、Node 版本及 SQLite 动态库封存在同一清单。配套 Service 和共享 daemon 启动时核对当前进程与候选的绑定。Native 的 Service 使用外层清单锁定的 Electron，独立 Terminal 的 Service 使用自身的 Electron。Windows 新候选已接入 Electron Node 安装前门，Windows x64 原机验收仍待完成。 [发布控制](../../docs/active/release-control.md)
 
 ## 会话执行工作树
+
+支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
+
+首发移交前的取消和失败撤回本次用户消息，已创建的会话继续可读。Service 按原作业及库内事实收束并允许用户在同一会话重新发送。恢复先核进程门闩、Git 登记、目录身份和占用，按同一尝试继续或清理。仓库锁与受管进程由可信宿主管理，未完成核实的效果留给配套 Service 后续核实。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)
+
+位于客户端私有目录内的首发工作树使用已有 Files 和文件检查点。Service 核对当前执行根、同一 Store 中已接纳的准确首发记录、原根的物理身份以及来源仓库的双向 Git 登记，只在该检出目录内启用工作区文件访问。普通私有路径沿原保护拒绝，工作树内的文件读取执行单链接检查。[工作树首发回归](test/isolated/desktop-startup-worktree.test.ts)
+
+Windows x64 将首发目标放在默认工作树根的 `new-conversation` 子目录，使用私有目录 ACL 和原目录身份核验。固定守护进程先将 worker 纳入 Windows Job，再允许它启动。守护进程在配套 Service 意外退出后仍负责收束原 Job，并保存停止证据。后台结合原作业的停止证据、系统启动身份、Git 登记和文件物理身份结算清理。若守护进程本身在一次可能的仓库变更中意外退出，且缺少停止证据，后台保留现场，在核实系统已重新启动后继续处理。[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects) · [Win32 对象生命周期](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/life-cycle-of-an-object)
+
+[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)在 macOS 验证 Git 派发前可读取已发布的会话和用户消息，此时模型尚未调用。它还核对固定提交、首轮沿用原消息 ID、失败和取消后保留会话、清理 Git 登记与锁，以及重启接管。Windows x64 的原生 Git 和普通 Electron 回归已接入[现有 Desktop CI](../../.github/workflows/required.yml)，本轮仍待实际 Windows 主机运行。Linux 配套宿主已接入，实机尚未验收。
 
 [执行根解析](src/session-execution-root.ts)以 Store 的 Session／epoch 与实际目录 dev/ino 为可信根，不改共享 Workspace。使用工作树只切执行目录，会话仍属于原空间并保留在原空间会话列表中，Session ID 与父子身份不变；exit 返回原空间的原始目录，不迁移会话。明确 `git_worktree use/exit` 由[Host](src/worktree-host.ts)绑定原 Tool；目标审批前核同仓库 linked 指针，执行前重验。Tool 成功与根变更在同一持久事务提交，下一 step 重装 Files、Shell、项目指令、权限及检查点。创建通知、Shell workdir、客户端阅读导航没有这种 authority。
 

@@ -11,6 +11,12 @@ import {
   desktopShellSettingsPath,
   desktopShellSettingsSchema,
 } from './desktop-shell';
+import {
+  desktopStartupWorktreePath,
+  type StartupWorktreePort,
+  startupWorktreeReceiptSchema,
+  startupWorktreeRequestSchema,
+} from './desktop-startup-worktree';
 import { createEventWatermark } from './event-watermark';
 import { listenFetch } from './fetch-listener';
 import { type HostStatusSource, unavailableHostStatus } from './host-status';
@@ -106,6 +112,8 @@ export interface ServiceOptions {
   configurationManagement?: ConfigurationManagementPort;
   /** The original Windows Desktop paired caller; no public settings or configuration endpoint. */
   desktopShell?: DesktopShellSettingsPort;
+  /** Operator-initiated first sends are available only on the paired Desktop host. */
+  startupWorktree?: StartupWorktreePort;
   /** Paired Desktop only. Registry secrets do not enter public configuration or actions. */
   registryMcpCredential?: RegistryMcpCredentialPort;
   registryPackageConfiguration?: RegistryPackageConfigurationPort;
@@ -402,8 +410,10 @@ export async function startService(options: ServiceOptions) {
         'pending_input_queue',
         'session_logs',
         'file_recovery',
+        'desktop_startup_worktree',
       ].includes(capability),
   );
+  if (options.startupWorktree) capabilities.push('desktop_startup_worktree');
   if (options.runtime && typeof options.runtime.resumeJobReport === 'function')
     capabilities.push('job_report_resume');
   if (options.runtime && typeof options.runtime.reconcileJob === 'function')
@@ -692,6 +702,8 @@ export async function startService(options: ServiceOptions) {
                             'store_mismatch',
                             'store_identity_mismatch',
                             'command_conflict',
+                            'startup_worktree_changed',
+                            'startup_worktree_intent_conflict',
                             'output_retry_unavailable',
                             'output_collector_unsettled',
                             'output_collection_inherited',
@@ -1917,6 +1929,21 @@ export async function startService(options: ServiceOptions) {
           throw new HttpFailure(code, 409);
         throw new HttpFailure('mcp_registry_python_unavailable', 503);
       }
+    });
+  }
+  if (options.startupWorktree) {
+    const startupWorktree = options.startupWorktree;
+    app.post(desktopStartupWorktreePath, async (context) => {
+      context.header('cache-control', 'no-store');
+      context.header('x-content-type-options', 'nosniff');
+      if (context.req.header('origin') !== undefined) throw new HttpFailure('invalid_origin', 403);
+      if (Object.keys(context.req.queries()).length) throw new HttpFailure('invalid_request', 400);
+      const input = await readBusinessBody(
+        context.req.raw,
+        startupWorktreeRequestSchema,
+        options.maxBodyBytes ?? 8 * 1024 * 1024,
+      );
+      return context.json(startupWorktreeReceiptSchema.parse(await startupWorktree(input)));
     });
   }
   if (options.registryMcpCredential) {

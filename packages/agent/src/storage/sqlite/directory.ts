@@ -6,6 +6,7 @@ import {
   digest,
   jsonObject,
   parseGitWorktreeInput,
+  parseGitWorktreeRequest,
   resolveDefaultWorktreeTarget,
   validateFrame,
   validatePlan,
@@ -16,7 +17,7 @@ import { AgentError, type Json, type SessionDirectoryActivity } from '../types';
 import type { SqliteOperations } from './operations';
 
 // These aliases refer to the root session and its creation command.
-export const publishedSessionCreation = `(
+export const publishedSessionCreation = (db: SqliteOperations, includePreparing = true) => `(
   json_type(c.request_json,'$.firstInputCommandId') IS NULL OR EXISTS (
     SELECT 1 FROM command first_input
     WHERE first_input.id=json_extract(c.request_json,'$.firstInputCommandId')
@@ -24,6 +25,28 @@ export const publishedSessionCreation = `(
       AND first_input.subject_id=c.subject_id AND first_input.kind='run.start'
       AND first_input.status='applied'
   )
+  ${
+    db.hasStartupWorktrees
+      ? `OR EXISTS (
+    SELECT 1 FROM startup_worktree a JOIN command first_input ON first_input.session_id=a.session_id
+    WHERE a.session_id=s.id AND a.creation_command_id=c.id AND a.state='accepted'
+      AND a.subject_id=c.subject_id AND a.origin_store_id=c.origin_store_id
+      AND first_input.origin_store_id=a.origin_store_id AND first_input.subject_id=a.subject_id
+      AND first_input.kind='run.start' AND first_input.status='applied'
+  )`
+      : ''
+  }
+  ${
+    db.hasStartupWorktrees && includePreparing
+      ? `OR EXISTS (
+    SELECT 1 FROM startup_worktree a JOIN message m ON m.session_id=a.session_id
+      AND m.status IN ('startup_pending','startup_withdrawn')
+      AND json_extract(m.source_json,'$.originCommandId')=a.command_id
+    WHERE a.session_id=s.id AND a.creation_command_id=c.id
+      AND a.subject_id=c.subject_id AND a.origin_store_id=c.origin_store_id
+  )`
+      : ''
+  }
 )`;
 
 function sequence(value: unknown, fallback: string): string {
@@ -213,7 +236,10 @@ function worktreeSources(
         jobResult.outcome !== 'succeeded'
       )
         continue;
-      const originalInput = parseGitWorktreeInput(JSON.parse(String(row.owner_input)));
+      const originalInput = parseGitWorktreeRequest(
+        JSON.parse(String(row.owner_input)),
+        value.ownerExecutionId,
+      );
       const originalResult: unknown = JSON.parse(String(row.owner_result));
       if (
         !originalInput ||
@@ -347,7 +373,7 @@ export function readDirectory(
               WHERE s.rowid>? AND s.rowid<=? AND s.parent_id IS NULL AND s.delete_requested=0
               AND (? IS NULL OR s.workspace_id=?)
               AND EXISTS(SELECT 1 FROM command c WHERE c.session_id=s.id AND c.kind='session.create' AND c.subject_id=?
-                AND ${publishedSessionCreation})
+                AND ${publishedSessionCreation(db)})
               ORDER BY s.rowid LIMIT ?
             ), latest_message_change AS (
               SELECT e.scope_session_id,MAX(e.cursor) AS cursor FROM change_event e

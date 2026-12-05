@@ -215,7 +215,7 @@ export async function windowsShellAssets(
 }
 
 /** Refuse to inherit an elevated Service token, even when a caller has administrator membership. */
-function requireUnelevatedWindowsUser() {
+export function requireUnelevatedWindowsUser() {
   const kernel = dlopen('kernel32.dll', {
     GetCurrentProcess: { args: [], returns: 'u64' },
     CloseHandle: { args: ['u64'], returns: 'bool' },

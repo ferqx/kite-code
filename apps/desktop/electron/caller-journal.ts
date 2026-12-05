@@ -243,6 +243,27 @@ export class NativeCallerJournal {
   ) {
     return this.prepareIntent(sessionId, raw, draft, undefined, beforePersist);
   }
+
+  prepareWorktree(sessionId: string, raw: NativeCallerCommandRequest) {
+    const original = this.data
+      .worktreeStarts?.()
+      .find((value) => value.request.intent.commandId === raw.commandId);
+    if (
+      !original?.prepared ||
+      original.request.creation.sessionId !== sessionId ||
+      callerDigest(original.prepared) !== callerDigest(raw)
+    )
+      throw new ClientError('caller_intent_missing');
+    return this.prepareIntent(
+      sessionId,
+      raw,
+      nativeDraftProof(original.draft),
+      undefined,
+      undefined,
+      undefined,
+      original.draft,
+    );
+  }
   /** Main supplies an authenticated original directory item; renderer cannot name a child Session. */
   async prepareBackgroundStop(
     item: BackgroundExecutionItem,
@@ -292,6 +313,7 @@ export class NativeCallerJournal {
     backgroundRoot?: string,
     beforePersist?: () => Promise<void> | void,
     beforeDispatch?: () => void,
+    originalDraft?: NativeDraft,
   ) {
     const canonical = canonicalNativeCallerRequest(raw),
       request = JSON.parse(JSON.stringify(raw)) as NativeCallerCommandRequest;
@@ -360,7 +382,7 @@ export class NativeCallerJournal {
         throw Error('caller_scope_unavailable');
     }
     if (draft) {
-      const original = this.data.readId(draft.id);
+      const original = originalDraft ?? this.data.readId(draft.id);
       if (
         original.storeId !== scope.storeId ||
         original.workspaceId !== scope.workspaceId ||

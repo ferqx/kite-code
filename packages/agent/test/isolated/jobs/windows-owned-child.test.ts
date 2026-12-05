@@ -32,7 +32,7 @@ assert.equal(typeof require('bun:ffi').dlopen,'function');
 Object.defineProperty(process,'platform',{value:'win32'});
 Object.defineProperty(process,'arch',{value:'x64'});
 let error=0, next=1n, address=4096, loads=0, assigned=false, resumed=false;
-let failClose, failAssign=false, blockedWrite=false, failMembership=false, currentRoot;
+let failClose, failAssign=false, blockedWrite=false, failMembership=false, currentRoot, atomicJob;
 const handles=new Map(), memory=new Map(), calls=[], writes=[];
 const ptr=value=>{const key=address;address+=65536;memory.set(key,value);return key;};
 const bytes=value=>memory.get(Number(value));
@@ -41,13 +41,13 @@ const sd=()=>{const slot=ptr(Buffer.alloc(32));return BigInt(slot);};
 const processes=new Map([[42,{pid:42,birth:134123456789012345n,wait:258}]]);
 const kernel={
  GetLastError:()=>error,
- CreateJobObjectW(sa,name){assert.equal(sa,null);assert.equal(name,null);assigned=false;resumed=false;calls.push('job');return Number(take({kind:'job',active:0}));},
+ CreateJobObjectW(sa,name){assert.equal(sa,null);assert.equal(name,null);assigned=false;resumed=false;atomicJob=undefined;calls.push('job');return Number(take({kind:'job',active:0}));},
  SetInformationJobObject(h,kind,value,size){assert.equal(kind,9);assert.equal(size,144);assert.equal(bytes(value).readUInt32LE(16),0x2000);calls.push('limits');return true;},
  QueryInformationJobObject(h,kind,value,size,length){if(kind===3){const p=bytes(value);p.writeUInt32LE(1,0);p.writeUInt32LE(1,4);p.writeBigUInt64LE(123n,8);bytes(length)[0]=16;return true;}assert.equal(kind,1);assert.equal(size,48);bytes(value).writeUInt32LE(handles.get(h).active,40);return true;},
  AssignProcessToJobObject(job,process){calls.push('assign');assert.equal(resumed,false);if(failAssign){error=5;return false;}assigned=true;handles.get(job).active=1;handles.get(process).job=job;return true;},
  TerminateJobObject(job){calls.push('terminate');handles.get(job).active=0;currentRoot.wait=0;return true;},
- InitializeProcThreadAttributeList(list,count,flags,size){assert.equal(count,1);bytes(size)[0]=64n;return list!==null;},
- UpdateProcThreadAttribute(list,flags,attribute,values,size){assert.equal(attribute,0x20002n);assert.equal(size,24n);const hs=bytes(values);assert.equal(hs.length,3);for(const h of hs)assert.ok(handles.get(h).inherit);handles.get(hs[0]).childStdin=true;return true;},
+ InitializeProcThreadAttributeList(list,count,flags,size){assert.ok(count===1||count===2);bytes(size)[0]=64n;return list!==null;},
+ UpdateProcThreadAttribute(list,flags,attribute,values,size){if(attribute===0x2000dn){assert.equal(size,8n);atomicJob=bytes(values)[0];assert.equal(handles.get(atomicJob).kind,'job');calls.push('job_list');return true;}assert.equal(attribute,0x20002n);assert.equal(size,24n);const hs=bytes(values);assert.equal(hs.length,3);for(const h of hs)assert.ok(handles.get(h).inherit);handles.get(hs[0]).childStdin=true;return true;},
  DeleteProcThreadAttributeList(){calls.push('delete_attributes');},
  CreateProcessW(exe,command,pa,ta,inherit,flags,env,cwd,start,info){
   assert.equal(flags,0x08080404);assert.equal(inherit,true);assert.equal(bytes(start).readUInt32LE(0),112);assert.equal(bytes(start).readUInt32LE(60),0x101);assert.equal(bytes(start).readUInt16LE(64),0);
@@ -56,6 +56,7 @@ const kernel={
   assert.equal(bytes(env).toString('utf16le'),'EMPTY=\\0SELECTED=original\\0\\0');
   assert.equal(bytes(cwd).toString('utf16le'),'C:\\\\work\\0');
   calls.push('create_suspended');currentRoot={pid:123,birth:134123456789012999n,wait:258,code:23};
+  if(atomicJob){handles.get(atomicJob).active=1;currentRoot.job=atomicJob;assigned=true;}
   processes.set(123,currentRoot);const root=take(currentRoot),thread=take({kind:'thread'});const p=bytes(info);p.writeBigUInt64LE(root,0);p.writeBigUInt64LE(thread,8);p.writeUInt32LE(123,16);return true;
  },
  ResumeThread(){assert.equal(assigned,true);resumed=true;calls.push('resume');return 1;},
@@ -124,6 +125,14 @@ const first=processes.get(42);processes.set(42,{pid:42,birth:134123456789012346n
 const unavailable=retainWindowsOwnedProcessObservation(99);assert.equal(unavailable.creationTime,undefined);assert.equal(unavailable.inspect(),'uncertain');unavailable.close();
 failAssign=true;const before=calls.filter(x=>x==='resume').length;
 let startError;try{startWindowsOwnedChild(input);}catch(error){startError=error;}assert.ok(startError instanceof WindowsOwnedChildStartError);assert.match(startError.cause.message,/assign/);await startError.cleanup;assert.equal(calls.filter(x=>x==='resume').length,before);assert.equal(handles.size,0);
+let offset=calls.length;
+const atomicallyAssigned=startWindowsOwnedChild({...input,atomicJobAssignment:true});
+assert.deepEqual(calls.slice(offset).filter(x=>typeof x==='string').slice(0,5),['job','limits','job_list','create_suspended','resume']);
+const atomicProof=await atomicallyAssigned.stop({graceMs:0});assert.equal(atomicProof.job.activeProcesses,0);await atomicallyAssigned.close();assert.equal(handles.size,0);
+failMembership=true;offset=calls.length;
+let membershipError;try{startWindowsOwnedChild({...input,atomicJobAssignment:true});}catch(error){membershipError=error;}
+assert.ok(membershipError instanceof WindowsOwnedChildStartError);assert.match(membershipError.cause.message,/membership_unknown/);await membershipError.cleanup;
+assert.ok(!calls.slice(offset).includes('assign')&&!calls.slice(offset).includes('resume'));assert.equal(handles.size,0);
 console.log('windows_owned_child_contract_passed');
 `;
   const result = spawnSync(process.execPath, ['-e', code], {

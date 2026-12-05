@@ -131,6 +131,8 @@ Extension 的业务 Context 贡献只接收 scoped read projections，Core 检�
 
 文件变更阅读继续沿原 Message 的唯一 source Execution 和准确原 Run/Store/结果 revision，不以 tool call 名称或模型参数关联。普通 Files 可保存有版本的中立 `details.fileChange`，由实际已验证 preimage 与确认 postimage 生成；只限展示预算，不改完整文件或 Model 内容合同。Main 只给当前已读 scope 的成功 File receipt 建立有限观察，缺预览明确不可读；恢复检查点和当前磁盘不是历史 diff 的替代来源。编辑器跳转另核当前登记项目的物理根、目标普通文件和原 frame，不从历史来源继承另一 Workspace 的文件范围。当前实现与证据见 [Files owner](../../packages/agent/src/tools/files/README.md#逐操作文件变更预览)和 [Native owner](../../apps/desktop/README.md#原文件变更面板与编辑器)。Core、生成 HTTP schema 与私有 UI 数据格式均保持。 当前 Native 另外提供只读 Git 工作区观察：Main 经认证的无 Origin 请求读取当前会话执行根，Service 核 Store／Session／Workspace、持久 epoch 与物理目录身份；Client 核响应身份和连接代次。该查询不改变会话归属或执行目录。本机登记项目的变更计数与分支在目录初始化后由 Main 异步读取并按目录复用，只有与 Service 确认的执行根匹配时才进入会话摘要。本机 Native 会话选择在返回首屏状态前有界等待执行根与分支准备，读取复用登记目录的观察。分支先于隔离状态扫描，右侧刚核实的未提交状态可更新摘要文件数。变更页的分支和提交范围沿同一执行根租约准入。分支须在 Main 枚举的本地 ref 中，提交须在当前 HEAD 的已加载历史中。Main 将比较基准固定到对象 ID，并用独立文件观察 ID 读取有限正文。查看比较结果不写 Git，也不触发网络取回。预读沿用受保护目录和私有 Git 环境检查。重开右侧变更页时按原会话和已核实的执行根版本保留已读文件树，正文仍须用新读取 ID。右侧详情由 Main 核实实际仓库根和有限文件 ID，读取前后核根版本，执行根变更事件使旧列表与正文立即失效；失败不回退来源 Workspace。此观察独立于上述成功操作历史，不将工作区改动归因 Agent。扩大到仓库根前检查受保护目录；状态与按需正文有独立容量、取消和期限，不开放 renderer 任意路径或 Git mutation。检查 Windows 系统级 LFS 的实际适用路径时，同样使用不载入源 Git 过滤器命令的私有环境。实现与限制由同一 Native owner 维护。
 
+Native 摘要的目录沿当前会话已核实的执行根发布，Git 状态另行读取。默认首发工作树位于客户端私有目录下时，Git 读取限于当前绑定的物理检出和它的 Git 指针。Git 索引、对象及共享管理目录继续沿原保护检查。打开文件夹使用摘要的已核实目录。 [Native owner](../../apps/desktop/README.md#native-当前会话环境信息与子详情)
+
 会话文件编辑的 Native 私有文件元数据可附已验证的预览增删行数。该统计从成功回执的有界预览提取，差异正文继续使用原按需读取。统计不改变公开 HTTP schema、原 Tool 版本或编辑器准入。
 
 Native Files 恢复读取将当前 Store 准入与原 Run/Execution 出处分开：plain 原 Message 沿准确原 Run 核 Execution，sealed Fork 严格沿封存原 Session/Run/Store，不从当前 Run 补空来源。GET 原 Run 只核固定身份，不用其后来状态限制已有成功 Files；观察封存原定义、revision 和完整结果的固定摘要，detail/open 再核，同 revision 换绑也拒绝。普通 Markdown 只命名当前文件，有原 Run 时核出处，无 Run 的原用户消息仍沿当前准入的源 View 同项目和物理目标；不能据此取得文件贡献或执行权。完整原结果摘要不额外持久保存正文，实际恢复/冷读与安全范围归上述 Native owner。
@@ -308,6 +310,12 @@ Web 后台目录复用现有 `BackgroundExecutionQuery/Page`，仅增加 Cookie 
 定时任务页复用公共表单，由Desktop Main持久化并按本地服务宿主时钟调度，具体运行边界见下文“Desktop 本地定时任务”。UI不自行调度、调用模型或提供未实现的通知入口。页面导航与原 Session 的读取/写入意图分别管理，晚创建回执不能抢占后来页面；返回原会话不以持久草稿覆盖未保存原文。负责实现与当前验收归 [Native owner](../../apps/desktop/README.md#native-定时任务)，不增加 Service 能力或执行权限。
 
 Native [新对话 Main](../../apps/desktop/electron/conversation.ts)只编排现有创建、私有草稿、permission controller、caller journal 与 input caller。全局准备模型只读观察独立于选中 Session，不授予 Settings 写权限；准备页选择 Workspace 只查询同代次／Store 已观察规范目录的 Git，有限结果不含路径或控制句柄。显式首次分支切换核实际根／HEAD／脏文件、全部活动工作和 trusted Main 的 Profile／制品保护根，不重启 Service。热首次链的原创建身份与新输入 Command 分别固定，权限 controller 不接管阅读选择；额外宿主 read scopes 仍需明确确认。私有原草稿在创建 POST 前保存，输入 journal 在输入 POST 前保存；未知创建／权限／输入仅原 GET，冷行不授予续写资格。UI 的等待消息按实际原 Command，或 sourceIds 加准确原 Run 证明接管，不从文本推导来源。公开 API、私有 SQLite 格式与运行授权保持。已保存草稿的消费与原回执同事务提交；选中草稿读取可带本进程有界、非持久的准确消费凭据，仅用于诊断保存的修订核对，不把其他写入者的空正文视作本次消费，也不授予命令执行权。负责行为和限定验证见 [Native owner](../../apps/desktop/README.md#native-新对话准备与首次发送)。
+
+Native 首发工作树在 [Main](../../apps/desktop/electron/conversation-worktree.ts)保全明确发送意图，由具备对应私有能力的[配套 Service](../../apps/service/src/desktop-startup-worktree-coordinator.ts)监管 Git 和补偿。Store 在 Git 开始前发表会话目录与已发送的用户消息。移交前的候选根只限本次首发准备，模型上下文等待实际 Run。Store 原子提交当前执行根、准确首条输入受理与尝试所有权移交，提交后由原 Runtime 启动首轮并接管同一消息。取消和冷恢复均核原尝试与主体。普通工具、公开命令和模型协议沿原版本。[Store 执行根与事务](../../packages/agent/src/storage/README.md#当前会话执行根)
+
+Files 进入私有数据目录中的首发工作树时，沿当前根选择核准确 Store、Workspace、epoch 和物理身份，再核已接纳的原首发记录及来源仓库的双向登记。准入范围限本次已验证的物理检出。私有目录的外部路径及其其他内容沿原保护处理。 [配套 Service](../../apps/service/README.md#会话执行工作树)
+
+Windows x64 首发 worker 由固定守护进程通过 Windows Job 监管。进程启动前固定作业归属，宿主断开后守护进程仍持有原作业并保存停止证据。清理前复核原启动记录、Git 登记与实际目录身份，未登记的空目录也只按原分配身份删除。[配套 Service](../../apps/service/README.md#会话执行工作树)
 
 只读浏览器通过 [Service gateway](../../apps/service/src/development-web.ts)、独立 Cookie [BrowserClient](../../packages/client/src/browser.ts)与[Web](../../apps/web/README.md)连接。Native token、配置和文件路径停留在可信宿主；browser finite GET 不获得执行权限。page 还封存有限资产的完整 hash；page/instance/build/Store 变化拒绝原读取，Cookie 续期/关闭不改变 Runtime 生命周期。逐请求 `verifyConnection` 只核实原身份，不重置共享 Native 读取或 SSE。校验函数从唯一 HTTP schema 在构建时生成，浏览器保留禁止动态代码生成的 CSP。Web 当前按固定上界穷尽历史后核对一致 view，仅可见且实际 isActive 的选择会话轮询；最后快照与错误/过期状态分开，跨选择迟到响应不发布。按需 Context/output 使用原 selection 或准确 Session/Job 范围，不等于实际 Model 请求和完整 Runtime events。根开发 `web:dev` 已使用独立新 profile 与配对子进程；正式入口和完整 Web 页面资格仍按进度记录。
 

@@ -274,10 +274,12 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
     'draftDocument',
     'permissionMode',
     'targetBranch',
+    'worktree',
     'imageIds',
     'fileIds',
   ],
   'conversation.lookup': ['commandId'],
+  'conversation.cancel': ['commandId'],
   'settings.providers.read': [],
   'settings.providers.close': [],
   'settings.providers.remove.confirm': ['observationId', 'provider', 'connectionId'],
@@ -1591,6 +1593,19 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
   if (method === 'permission.trust' && typeof input.trusted !== 'boolean')
     throw Error('invalid_native_request');
   if (method === 'conversation.send') {
+    if (input.worktree !== undefined) {
+      const selection = record(input.worktree);
+      exact(selection, ['branch']);
+      if (
+        input.targetBranch !== undefined ||
+        input.preparationRevision === undefined ||
+        (selection.branch !== undefined &&
+          (typeof selection.branch !== 'string' ||
+            !selection.branch.length ||
+            Buffer.byteLength(selection.branch) > 1024))
+      )
+        throw Error('invalid_native_request');
+    }
     if (
       input.preparationRevision !== undefined &&
       (!Number.isSafeInteger(input.preparationRevision) ||

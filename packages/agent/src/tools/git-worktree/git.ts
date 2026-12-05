@@ -149,12 +149,20 @@ export function parseWorktrees(bytes: Buffer, sourceRoot: string): ListedWorktre
 export class Git {
   private readonly env: NodeJS.ProcessEnv;
   private readonly signal?: AbortSignal;
+  private readonly mutationLockFd?: number;
   private readonly repositoryAnchors = new Map<string, ReturnType<typeof inspectWorktreeSource>>();
   readonly path: string;
   readonly hooksPath: string;
-  constructor(path: string, expectedSha: string, hooksPath: string, signal?: AbortSignal) {
+  constructor(
+    path: string,
+    expectedSha: string,
+    hooksPath: string,
+    signal?: AbortSignal,
+    mutationLockFd?: number,
+  ) {
     signal?.throwIfAborted();
     this.signal = signal;
+    this.mutationLockFd = mutationLockFd;
     this.path = path;
     this.hooksPath = hooksPath;
     if (!exists(path))
@@ -266,7 +274,12 @@ export class Git {
               cwd,
               env,
               detached: false,
-              stdio: [options.inputFd ?? 'pipe', 'pipe', 'pipe'],
+              stdio: [
+                options.inputFd ?? 'pipe',
+                'pipe',
+                'pipe',
+                ...(this.mutationLockFd === undefined ? [] : [this.mutationLockFd]),
+              ],
               windowsHide: true,
             });
           } catch (error) {

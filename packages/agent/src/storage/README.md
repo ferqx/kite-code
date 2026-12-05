@@ -6,6 +6,10 @@ Shell交付的原子终态、私有索引、collector恢复与Fork只读来源�
 
 ## 当前会话执行根
 
+[桌面首发工作树](sqlite/startup-worktree.ts)由独立的[受支持迁移](migrations/0005-startup-worktrees.sql)保存尝试、目标根、启动意图和终态，Store major 仍为 1。预留事务保存实际 Session、准确尝试和无 Run 的用户消息，目录与公开历史随事务提交即可读取。受理事务核原 Store／主体、候选根与 epoch、取消和会话占用，原子写当前执行根、`run.start` 受理和移交回执。候选根的工作副本按准确尝试准备，移交前纳入删除占用保护。
+
+会话可读资格与首轮执行资格独立。Runtime 启动 Run 时在同一事务接管原消息 ID 和创建时间，并分配新的上下文序号，保证启动前固定的模型上下文上界不会读到该消息。创建失败或在移交前取消时，清理事务撤回公开消息、清除该行的正文和附件引用，并通过原消息游标发布移除。其会话和工作树结果仍可读。清理结算后，新的发送在同一会话保存新的消息和首条 Command。缺少已保存正文的旧尝试继续沿原运行与目录发表时序。[Store 回归](../../test/isolated/storage/startup-worktree.test.ts)
+
 [执行根 owner](sqlite/session-execution-root.ts)保留 Session 的逻辑 `workspaceId`、父子关系与共享 Workspace 不变，在私有 `extension_record` 的 `host.session-execution-root`／`scope_kind=host` 保存每个 Session 的 current、历史 epoch、原 Tool preparation 与 activation receipt。普通 Extension 的 session records 无权写该 scope。没有新增表、baseline 修改、迁移或 Store 格式升级；没有记录的旧 Session 只读解释为 Workspace 根、epoch `0`、未钉住的物理身份，读取不写历史或推进游标。
 
 `git.worktree` 的明确 `use`／`exit` 由 Host 核实际目录和 Git 关系后准备候选，创建工作树不触发绑定。prepare 核准确 Store、root owner generation、原 Tool／Model／Run／root work、Core 封存的单 Tool 批次及完整 Model 输出计数、当前 epoch、原请求路径和 dispatch control reads。它既不改 current，也不发布成功。`finishExecution` 在同一事务再次核取消、epoch 和并发前沿，确认原成功结果准确引用候选后，原子发布 current、历史、幂等 receipt、`session.execution_root.changed` 与 Tool 终态。SQL 故障整体回滚；失败、取消和 unknown 不激活。已有原 receipt 不重复推进 epoch；prepared 与 committed 冷读明确区分，准备记录本身不是恢复执行许可。

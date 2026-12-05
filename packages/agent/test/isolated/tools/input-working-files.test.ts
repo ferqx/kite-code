@@ -1,10 +1,29 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type WorkingInputRecord, workingInputPath } from '../../../src/input-working-files';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
+import {
+  type StartupWorkingInputStaging,
+  type WorkingInputRecord,
+  workingInputPath,
+} from '../../../src/input-working-files';
 import type { ArtifactReference } from '../../../src/storage/types';
 import { createWorkingInputFiles } from '../../../src/tools/input-working-files';
 
@@ -82,6 +101,50 @@ test('native preparation copies bytes, bounds Unicode filename and preserves bou
     expect(await readFile(join(root, relativePath), 'utf8')).toBe('user changes');
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('startup compensation recovers a published but unregistered copy from staged identity', async () => {
+  const root = temporaryDirectory('kite-input-working-startup-');
+  try {
+    const rootUri = pathToFileURL(root).href;
+    const relativePath = workingInputPath(scope, 'report.txt');
+    const port = createWorkingInputFiles();
+    const rootStat = await lstat(root, { bigint: true });
+    const rootIdentity = { device: String(rootStat.dev), inode: String(rootStat.ino) };
+    let staged: StartupWorkingInputStaging | null = null;
+    await port.materialize({
+      rootUri,
+      relativePath,
+      reference,
+      existing: null,
+      expectedRootIdentity: rootIdentity,
+      content,
+      async stageStartupTemporary(value) {
+        staged = value;
+      },
+    });
+    expect(staged).not.toBeNull();
+    const original = join(root, relativePath);
+    const moved = join(root, 'original.txt');
+    const cleanup = () =>
+      port.cleanupStartup!({
+        rootUri,
+        rootIdentity,
+        inputs: [{ record: null, staged, relativePath, reference }],
+      });
+    await rename(original, moved);
+    await writeFile(original, bytes);
+    await expect(cleanup()).rejects.toMatchObject({ code: 'input_preparation_changed' });
+    expect(await readFile(original)).toEqual(Buffer.from(bytes));
+    await rename(moved, original);
+    await writeFile(join(root, 'unrelated.txt'), 'outside the attempt');
+    await cleanup();
+    expect(await readdir(root)).toEqual(['unrelated.txt']);
+    await cleanup();
+    expect(await readFile(join(root, 'unrelated.txt'), 'utf8')).toBe('outside the attempt');
+  } finally {
+    removeTemporaryDirectory(root);
   }
 });
 

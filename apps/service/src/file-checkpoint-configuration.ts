@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   AgentError,
   type AgentRuntime,
@@ -35,6 +36,7 @@ import {
 } from '@kite-ai/agent/files';
 import type { PermissionPolicySnapshot } from '@kite-ai/agent/permissions';
 import type { ProfileSelection } from '@kite-ai/agent/profile';
+import { inspectWorktreeExecutionRoot } from '@kite-ai/agent/shell';
 import type {
   CommandRecord,
   ContextSelection,
@@ -42,6 +44,7 @@ import type {
   Json,
   MessageRecord,
   RunRecord,
+  SessionExecutionRoot,
 } from '@kite-ai/agent/storage';
 import { createPermissionManagement } from './permission-management';
 import { resolveSessionExecutionRoot } from './session-execution-root';
@@ -104,33 +107,92 @@ async function canonicalProtection(path: string): Promise<string> {
     return join(await canonicalProtection(parent), basename(path));
   }
 }
-async function protectedPaths(root: string, profile: ProfileSelection, assets: readonly string[]) {
-  const paths = ['.git'];
-  if (assets.length > 128 || assets.some((path) => !isAbsolute(path) || path.length > 4096))
-    fail('checkpoint_runtime_assets_invalid');
-  for (const path of [profile.dataRoot, profile.profilePath, profile.coordinationPath, ...assets]) {
-    const actual = await canonicalProtection(resolve(path));
-    const within = relative(root, actual);
-    const parent = relative(actual, root);
-    if (
-      within === '' ||
-      parent === '' ||
-      (!isAbsolute(parent) && !parent.split(/[\\/]/).includes('..'))
-    )
-      fail('checkpoint_workspace_protected');
-    if (!isAbsolute(within) && !within.split(/[\\/]/).includes('..'))
-      paths.push(within.split(/[\\/]/).join('/'));
-  }
-  return [...new Set(paths)];
-}
+const isRelativeDescendant = (path: string) =>
+  path !== '' && !isAbsolute(path) && !path.split(/[\\/]/).includes('..');
 
 /** Trusted default assembly; public IDs and the current view cannot prove a consumed Model input. */
 export function createDefaultFileCheckpointConfiguration(options: {
   profile: ProfileSelection;
+  userConfigurationRoot?: string;
   runtime(): AgentRuntime;
   /** Actual trusted loader selections, never Model, JSONC or a public query. Called only in scope. */
   runtimeAssets(): readonly string[];
 }) {
+  const { profile, userConfigurationRoot } = options;
+  const privateContainers = [
+    profile.dataRoot,
+    ...(userConfigurationRoot === undefined ? [] : [userConfigurationRoot]),
+  ];
+  const externalProtectedRoots = () => [
+    ...privateContainers,
+    profile.coordinationPath,
+    ...options.runtimeAssets(),
+  ];
+
+  async function workspaceFileOptions(
+    runtime: AgentRuntime,
+    root: string,
+    binding: SessionExecutionRoot,
+  ) {
+    const assets = options.runtimeAssets();
+    const trustedRoots =
+      userConfigurationRoot === undefined ? assets : [userConfigurationRoot, ...assets];
+    if (
+      trustedRoots.length > 128 ||
+      trustedRoots.some((path) => !isAbsolute(path) || path.length > 4096)
+    )
+      fail('checkpoint_runtime_assets_invalid');
+
+    const paths = new Set(['.git']);
+    let acceptedWorktree = false;
+    async function protect(path: string, allowAcceptedDescendant: boolean) {
+      const actual = await canonicalProtection(resolve(path));
+      const within = relative(root, actual);
+      if (within === '') fail('checkpoint_workspace_protected');
+      if (isRelativeDescendant(relative(actual, root))) {
+        if (!allowAcceptedDescendant) fail('checkpoint_workspace_protected');
+        if (!acceptedWorktree) {
+          const [{ storeId }, workspace] = await Promise.all([
+            runtime.getMetadata(),
+            runtime.getWorkspace(binding.workspaceId),
+          ]);
+          if (
+            !workspace ||
+            !binding.identity ||
+            !(await runtime.isAcceptedStartupWorktreeRoot({
+              expectedStoreId: storeId,
+              root: binding,
+            }))
+          )
+            fail('checkpoint_workspace_protected');
+          try {
+            const verified = inspectWorktreeExecutionRoot(fileURLToPath(workspace.rootUri), root);
+            if (
+              relative(verified.path, root) !== '' ||
+              !equalRootIdentity(verified.identity, binding.identity)
+            )
+              fail('checkpoint_workspace_protected');
+          } catch {
+            fail('checkpoint_workspace_protected');
+          }
+          acceptedWorktree = true;
+        }
+      }
+      if (isRelativeDescendant(within)) paths.add(within.split(/[\\/]/).join('/'));
+    }
+    for (const path of privateContainers) await protect(path, true);
+    for (const path of [profile.profilePath, profile.coordinationPath, ...assets]) {
+      await protect(path, false);
+    }
+    return {
+      root,
+      expectedRootIdentity: binding.identity!,
+      protectReads: true,
+      protectedPaths: [...paths],
+      strictReads: acceptedWorktree,
+    };
+  }
+
   async function scope(context: ReadContext) {
     const runtime = options.runtime();
     if (!context.readExecutionGroupSafety) fail('checkpoint_scope_unavailable');
@@ -614,6 +676,11 @@ export function createDefaultFileCheckpointConfiguration(options: {
   const extension = createScopedFileCheckpointing(
     async (context) => {
       const bound = await scope(context);
+      const fileOptions = await workspaceFileOptions(
+        bound.runtime,
+        bound.root,
+        bound.executionRoot,
+      );
       return createFileCheckpointing({
         workspace: {
           id: bound.workspace.id,
@@ -621,8 +688,9 @@ export function createDefaultFileCheckpointConfiguration(options: {
           expectedIdentity: bound.executionRoot.identity!,
         },
         maxBytes,
-        protectedPaths: await protectedPaths(bound.root, options.profile, options.runtimeAssets()),
-        protectReads: true,
+        protectedPaths: fileOptions.protectedPaths,
+        protectReads: fileOptions.protectReads,
+        strictReads: fileOptions.strictReads,
         async readBoundary(context: ToolContext, actual: Readonly<PublicExecution>) {
           if (actual.id !== context.executionId) fail('checkpoint_scope_conflict');
           const tool = await bound.runtime.getExecution(actual.id);
@@ -682,11 +750,7 @@ export function createDefaultFileCheckpointConfiguration(options: {
     { includeTools: true },
   );
   const fileScope = {
-    protectedRoots: () => [
-      options.profile.dataRoot,
-      options.profile.coordinationPath,
-      ...options.runtimeAssets(),
-    ],
+    protectedRoots: externalProtectedRoots,
     async workspaceScope(
       request: Pick<
         import('@kite-ai/agent/extensions').AuthorizationRequest,
@@ -925,27 +989,24 @@ export function createDefaultFileCheckpointConfiguration(options: {
   });
   const images = createImageFileReads({
     profilePath: options.profile.profilePath,
-    protectedRoots: () => [
-      options.profile.dataRoot,
-      options.profile.coordinationPath,
-      ...options.runtimeAssets(),
-    ],
+    protectedRoots: externalProtectedRoots,
     async workspaceRoot(request) {
       return (await resolveSessionExecutionRoot(options.runtime(), request)).root;
     },
     async readWorkspace(path, context, signal) {
       const bound = await scope(context);
-      const files = createWorkspaceFiles({
-        root: bound.root,
-        protectReads: true,
-        protectedPaths: await protectedPaths(bound.root, options.profile, options.runtimeAssets()),
-      });
+      const fileOptions = await workspaceFileOptions(
+        bound.runtime,
+        bound.root,
+        bound.executionRoot,
+      );
+      const files = createWorkspaceFiles(fileOptions);
       try {
         signal.throwIfAborted();
         const value = await files.readBytes(files.relativePath(path), {
           maxBytes,
           signal,
-          sharedRead: true,
+          sharedRead: !fileOptions.strictReads,
         });
         signal.throwIfAborted();
         return { path, bytes: value.bytes, hash: value.baseline.hash };
@@ -1100,10 +1161,10 @@ export function createDefaultFileCheckpointConfiguration(options: {
     async bindSkillRead(context: ToolContext) {
       const bound = await scope(context);
       if (!bound.executionRoot.identity) fail('checkpoint_scope_unavailable');
-      const protectedRoots = await protectedPaths(
+      const { protectedPaths: protectedRoots } = await workspaceFileOptions(
+        bound.runtime,
         bound.root,
-        options.profile,
-        options.runtimeAssets(),
+        bound.executionRoot,
       );
       const assertCurrent = async () => {
         context.signal.throwIfAborted();
@@ -1169,19 +1230,11 @@ export function createDefaultFileCheckpointConfiguration(options: {
             (await fullAccessFiles.describeReadRequest(request))
           )
             return null;
-          const { binding, root } = await resolveSessionExecutionRoot(options.runtime(), request);
-          const protectedRoots = await protectedPaths(
-            root,
-            options.profile,
-            options.runtimeAssets(),
-          );
+          const runtime = options.runtime();
+          const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
+          const fileOptions = await workspaceFileOptions(runtime, root, binding);
           request.signal.throwIfAborted();
-          const native = createWorkspaceFiles({
-            root,
-            expectedRootIdentity: binding.identity!,
-            protectReads: true,
-            protectedPaths: protectedRoots,
-          });
+          const native = createWorkspaceFiles(fileOptions);
           try {
             const path = native.relativePath(input.path);
             if (!path || path.toLowerCase().split('/').includes('.kite-inputs')) return null;
@@ -1234,12 +1287,8 @@ export function createDefaultFileCheckpointConfiguration(options: {
             return null;
           const external = await fullAccessFiles.fileEditBatchTarget(request, context, batch);
           if (external !== undefined) return external;
-          const { root } = await resolveSessionExecutionRoot(options.runtime(), request);
-          const files = createWorkspaceFiles({
-            root,
-            protectReads: true,
-            protectedPaths: await protectedPaths(root, options.profile, options.runtimeAssets()),
-          });
+          const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
+          const files = createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding));
           try {
             return await fileEditBatchTarget(request.input, context, files, root, batch);
           } finally {
@@ -1259,15 +1308,11 @@ export function createDefaultFileCheckpointConfiguration(options: {
             fail('file_scope_unavailable');
           const external = await fullAccessFiles.openExternalGrantLocation(request);
           if (external) return { workspaceId: workspace.id, ...external };
-          const { root } = await resolveSessionExecutionRoot(runtime, request);
+          const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
           return {
             workspaceId: workspace.id,
             root,
-            files: createWorkspaceFiles({
-              root,
-              protectReads: true,
-              protectedPaths: await protectedPaths(root, options.profile, options.runtimeAssets()),
-            }),
+            files: createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding)),
           };
         },
       }),
@@ -1290,12 +1335,8 @@ export function createDefaultFileCheckpointConfiguration(options: {
         const session = await runtime.getSession(request.sessionId);
         const workspace = session && (await runtime.getWorkspace(session.workspaceId));
         if (!session || session.deletedAt !== null || !workspace) return null;
-        const { root } = await resolveSessionExecutionRoot(runtime, request);
-        native = createWorkspaceFiles({
-          root,
-          protectReads: true,
-          protectedPaths: await protectedPaths(root, options.profile, options.runtimeAssets()),
-        });
+        const { binding, root } = await resolveSessionExecutionRoot(runtime, request);
+        native = createWorkspaceFiles(await workspaceFileOptions(runtime, root, binding));
         const relativePath = native.relativePath(input.path);
         const identity = await native.inspectIdentity(relativePath);
         const rootIdentity = await native.inspectRootIdentity?.();

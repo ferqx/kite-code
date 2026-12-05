@@ -231,6 +231,8 @@ export function startWindowsOwnedChild(input: {
   /** Optional limits for a trusted, fixed one-shot helper. Ordinary consumers keep their limits. */
   maxMemoryBytes?: number;
   maxProcesses?: number;
+  /** A recoverable mutation needs an OS-owned Job even if the launcher dies during CreateProcess. */
+  atomicJobAssignment?: true;
 }): WindowsOwnedChild {
   const absolute = (path: string) =>
     win32.isAbsolute(path) && (/^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\]+\\[^\\]+\\/.test(path));
@@ -239,6 +241,7 @@ export function startWindowsOwnedChild(input: {
     !absolute(input.cwd) ||
     input.argv.length > 256 ||
     !['pipe', 'ignore'].includes(input.stdin) ||
+    (input.atomicJobAssignment !== undefined && input.atomicJobAssignment !== true) ||
     (input.maxMemoryBytes !== undefined &&
       (!Number.isSafeInteger(input.maxMemoryBytes) || input.maxMemoryBytes < 64 * 1024 * 1024)) ||
     (input.maxProcesses !== undefined &&
@@ -819,19 +822,28 @@ export function startWindowsOwnedChild(input: {
       owner.memory.splice(owner.memory.indexOf(adv), 1);
     }
     const inherited = BigUint64Array.from([childStdin, out.writer, err.writer]);
+    const jobs = input.atomicJobAssignment ? BigUint64Array.from([job]) : undefined;
+    const attributeCount = jobs ? 2 : 1;
     const bytes = new BigUint64Array(1);
-    api.InitializeProcThreadAttributeList(null, 1, 0, ptr(bytes));
+    api.InitializeProcThreadAttributeList(null, attributeCount, 0, ptr(bytes));
     if (bytes[0] === 0n || bytes[0]! > 65536n) throw failure('attribute_size');
     attribute = Buffer.alloc(Number(bytes[0]));
     check(
       'attribute_init',
-      api.InitializeProcThreadAttributeList(ptr(attribute), 1, 0, ptr(bytes)),
+      api.InitializeProcThreadAttributeList(ptr(attribute), attributeCount, 0, ptr(bytes)),
     );
     attributeReady = true;
     check(
       'attribute_handles',
       api.UpdateProcThreadAttribute(ptr(attribute), 0, 0x20002n, ptr(inherited), 24n, null, null),
     );
+    if (jobs) {
+      check(
+        'attribute_job',
+        api.UpdateProcThreadAttribute(ptr(attribute), 0, 0x2000dn, ptr(jobs), 8n, null, null),
+      );
+      owner.memory.push(jobs);
+    }
     const startup = Buffer.alloc(112),
       info = Buffer.alloc(24);
     startup.writeUInt32LE(112, 0);
@@ -888,7 +900,13 @@ export function startWindowsOwnedChild(input: {
     pid = info.readUInt32LE(16);
     if (!validPid(pid)) throw failure('identity_unknown');
     born = creation(system, processHandle, pid);
-    check('assign', api.AssignProcessToJobObject(job, processHandle));
+    if (jobs) {
+      const member = new Int32Array(1);
+      check('membership_unknown', api.IsProcessInJob(processHandle, job, ptr(member)));
+      check('membership_unknown', member[0] === 1);
+    } else {
+      check('assign', api.AssignProcessToJobObject(job, processHandle));
+    }
     closeHandle(childStdin);
     closeHandle(out.writer);
     closeHandle(err.writer);

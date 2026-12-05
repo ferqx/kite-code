@@ -555,6 +555,10 @@ function fixture(
     },
     host,
     drafts,
+    setDraftFacts: (sessionId: string, content: string, revision: number) => {
+      drafts.set(sessionId, content);
+      draftRevisions.set(sessionId, revision);
+    },
     flushDrafts: () => draftFlush!(),
     draftFlushState: (active: boolean) => draftFlushState?.(active),
     remount: async () => {
@@ -629,7 +633,7 @@ function fixture(
     refreshWhileSelecting: () => act(async () => watcher?.({ kind: 'changed', generation: 1 })),
     releaseModels: () => act(async () => releaseModels?.()),
     selected: () => selected,
-    publishFirstCreation: async (confirmed = false) => {
+    publishFirstCreation: async (confirmed = false, publishProvisional = false) => {
       const send = [...calls]
         .reverse()
         .find((call) => call.method === 'conversation.send') as Extract<
@@ -637,7 +641,7 @@ function fixture(
         { method: 'conversation.send' }
       >;
       if (
-        !options.provisionalFirst &&
+        (!options.provisionalFirst || publishProvisional) &&
         !sessions.some((item) => item.id === send.creation.sessionId)
       )
         sessions.push(session(send.creation.sessionId));
@@ -732,7 +736,7 @@ function fixture(
           finishedAt: 2,
           reason: null,
         } as Run);
-        messages.push({
+        const userMessage: Message = {
           id: `message-${send.intent.commandId}`,
           sessionId: send.creation.sessionId,
           runId,
@@ -762,7 +766,17 @@ function fixture(
                 },
               }
             : {}),
-        });
+        };
+        const staged = messages.findIndex(
+          (message) =>
+            message.id === userMessage.id &&
+            message.sessionId === userMessage.sessionId &&
+            message.role === 'user' &&
+            message.originCommandId === send.intent.commandId &&
+            message.runId === null,
+        );
+        if (staged >= 0) messages[staged] = { ...messages[staged], ...userMessage };
+        else messages.push(userMessage);
         sessions.find((session) => session.id === send.creation.sessionId)!.nextSeq = '1';
       }
       await act(async () =>
@@ -1268,6 +1282,11 @@ for (const content of [
     try {
       await act(async () => f.root.render(<NativeDesktop />));
       await f.click('Other B');
+      await f.until(() => {
+        const editor = f.input('当前会话私有草稿');
+        const send = f.host.querySelector<HTMLButtonElement>('[aria-label="发送明确的新轮次"]');
+        return promptValue(editor) === 'saved B' && send?.disabled === false;
+      });
       await f.edit(content, '当前会话私有草稿');
       await f.click('发送明确的新轮次');
       await f.until(() => f.calls.some((call) => call.method === 'submit'));
@@ -6697,6 +6716,358 @@ test('the first Native send includes the displayed medium default without touchi
   }
 });
 
+for (const outcome of ['cancelled', 'failed'] as const)
+  test(`new-conversation worktree ${outcome} keeps the tool row and retries in the same session`, async () => {
+    const f = fixture(true, true, 'accept_edits', {
+      withoutSelection: true,
+      provisionalFirst: true,
+    });
+    const bridge = f.dom.window.kiteNative! as NativeBridge;
+    const request = bridge.request;
+    type Send = Extract<NativeRequest, { method: 'conversation.send' }>;
+    let attempt: Send | undefined;
+    let retry: Send | undefined;
+    let receipt: NativeConversationResult | undefined;
+    let previous: NonNullable<NativeState['conversationWorktrees']>[number] | undefined;
+    const staged = (send: Send): Message => ({
+      id: `message-${send.intent.commandId}`,
+      sessionId: send.creation.sessionId,
+      runId: null,
+      seq: '1',
+      status: 'complete',
+      role: 'user',
+      content: send.intent.content,
+      originCommandId: send.intent.commandId,
+      sourceIds: [send.intent.commandId],
+    });
+    const publish = async (
+      status: NonNullable<NativeConversationResult['worktree']>['status'],
+      send = attempt!,
+    ) => {
+      receipt = {
+        kind: 'conversation',
+        commandId: send.intent.commandId,
+        stage: 'create',
+        phase: status === 'cancelled' || status === 'failed' ? 'failed' : 'sending',
+        worktree: { branch: 'dev', status },
+        creation: { phase: 'created', input: send.creation },
+        code: status === 'failed' ? 'invalid_base_ref' : undefined,
+      };
+      await f.refreshFacts();
+    };
+    bridge.request = async (input) => {
+      if (input.method === 'conversation.send') {
+        if (!attempt) {
+          f.calls.push(input);
+          attempt = input;
+          receipt = {
+            kind: 'conversation',
+            commandId: input.intent.commandId,
+            phase: 'sending',
+            stage: 'create',
+            worktree: { branch: 'dev', status: 'creating' },
+          };
+          return receipt;
+        }
+        retry = input;
+        const result = await request(input);
+        if (result && 'kind' in result && result.kind === 'conversation')
+          return { ...result, worktree: { status: 'created', branch: 'dev' } };
+        return result;
+      }
+      if (input.method === 'conversation.cancel') {
+        f.calls.push(input);
+        expect(input.commandId).toBe(attempt!.intent.commandId);
+        receipt = { ...receipt!, worktree: { branch: 'dev', status: 'cancelling' } };
+        return receipt;
+      }
+      if (input.method === 'conversation.lookup' && input.commandId === receipt?.commandId)
+        return receipt;
+      const result = await request(input);
+      if (input.method === 'conversation.branch' && result && 'repository' in result)
+        return { ...result, worktreeAvailable: result.repository };
+      if (
+        (input.method === 'attach' || input.method === 'state') &&
+        result &&
+        'generation' in result
+      ) {
+        const first = receipt?.commandId === retry?.intent.commandId ? retry : attempt;
+        const worktree = receipt?.worktree;
+        return {
+          ...result,
+          ...(first && worktree
+            ? {
+                worktreePreparation: {
+                  result: receipt!,
+                  creation: first.creation,
+                  worktree: first.worktree!,
+                  workspaceId: first.creation.workspaceId,
+                  draft: {
+                    storeId: first.creation.expectedStoreId,
+                    workspaceId: 'new-conversation',
+                    rootSessionId: 'new-conversation',
+                    revision: first.preparationRevision!,
+                    id: 'new-conversation',
+                    content: first.intent.content,
+                  },
+                },
+              }
+            : {}),
+          conversationWorktrees: [
+            ...(previous ? [previous] : []),
+            ...(first && worktree && first.intent.commandId !== previous?.commandId
+              ? [
+                  {
+                    ...worktree,
+                    commandId: first.intent.commandId,
+                    sessionId: first.creation.sessionId,
+                    workspaceId: first.creation.workspaceId,
+                    reason: receipt?.code,
+                  },
+                ]
+              : []),
+          ],
+        };
+      }
+      return result;
+    };
+    try {
+      await act(async () => f.root.render(<NativeDesktop />));
+      await f.chooseModel();
+      await f.edit('Original worktree input');
+      await f.click('更多设置');
+      const toggle = f.host.querySelector<HTMLButtonElement>(
+        '[role="switch"][aria-label="新建工作树"]',
+      )!;
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      await act(async () => toggle.click());
+      const branch = f.host.querySelector<HTMLSelectElement>('select[aria-label="起始分支"]')!;
+      await act(async () => {
+        branch.value = 'dev';
+        branch.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
+      });
+      expect(f.host.querySelector('.new-conversation-worktree-summary')?.textContent).toBe(
+        '工作树 · dev',
+      );
+      await act(async () => toggle.click());
+      expect(f.host.querySelector('select[aria-label="分支"] option:checked')?.textContent).toBe(
+        'main',
+      );
+      await act(async () => toggle.click());
+      expect(
+        f.host.querySelector('select[aria-label="起始分支"] option:checked')?.textContent,
+      ).toBe('dev');
+      await act(async () =>
+        branch.dispatchEvent(
+          new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+        ),
+      );
+      await f.click('发送首条消息');
+      await f.until(() => !!receipt);
+      expect(attempt!.worktree).toEqual({ branch: 'dev' });
+      expect(attempt!.targetBranch).toBeUndefined();
+      expect(f.host.querySelector('.worktree-preparation')).toBeNull();
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBeNull();
+      expect(f.host.querySelector('.message.user')?.textContent).toContain(
+        'Original worktree input',
+      );
+      f.setDraftFacts(attempt!.creation.sessionId, attempt!.intent.content, 1);
+      await publish('creating');
+      await f.publishFirstCreation(false, true);
+      const stagedFirst = staged(attempt!);
+      await f.publishMessages([stagedFirst], []);
+      await f.until(
+        () =>
+          f.host.querySelector('.message.user')?.getAttribute('data-message-id') === stagedFirst.id,
+      );
+      await f.until(() => !!f.host.querySelector('.session-row[aria-current="page"]'));
+      let selectedRow = f.host.querySelector<HTMLButtonElement>(
+        '.session-row[aria-current="page"]',
+      )!;
+      expect(f.selected()).toBe(attempt!.creation.sessionId);
+      expect(f.host.querySelector('.new-conversation-page')).toBeNull();
+      const composerInput = () => f.input('当前会话私有草稿')!;
+      let row = f.host.querySelector('.worktree-preparation')!;
+      const bubble = f.host.querySelector('.message.user')!;
+      expect(bubble.textContent).toContain('Original worktree input');
+      expect(bubble.querySelector('.delivery-status')).toBeNull();
+      expect(
+        bubble.compareDocumentPosition(row) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(row.querySelector('.worktree-preparation-branch')?.textContent).toBe('dev');
+      expect(row.querySelector('button')).toBeNull();
+      const stopButton = () =>
+        f.host.querySelector<HTMLButtonElement>('.composer-actions button[aria-label="停止任务"]');
+      expect(f.host.querySelectorAll('button[aria-label="停止任务"]')).toHaveLength(1);
+      expect(stopButton()?.disabled).toBe(false);
+      expect((composerInput() as HTMLTextAreaElement).readOnly).toBe(true);
+      if (outcome === 'cancelled') {
+        await f.click('Other B');
+        await f.until(() => f.selected() === 'b' && !!composerInput());
+        expect(stopButton()).toBeNull();
+        await act(async () => selectedRow.click());
+        await f.until(
+          () =>
+            f.selected() === attempt!.creation.sessionId &&
+            !stopButton()?.disabled &&
+            !!stopButton(),
+        );
+        await f.until(
+          () =>
+            f.host.querySelector('.message.user')?.getAttribute('data-message-id') ===
+            stagedFirst.id,
+        );
+        selectedRow = f.host.querySelector<HTMLButtonElement>('.session-row[aria-current="page"]')!;
+        row = f.host.querySelector('.worktree-preparation')!;
+        const stop = stopButton()!;
+        await act(async () => {
+          stop.focus();
+          stop.click();
+        });
+        expect(f.calls.filter((call) => call.method === 'conversation.cancel')).toHaveLength(1);
+        await f.until(() => !!row.textContent?.includes('正在取消创建工作树'));
+        const stopping = f.host.querySelector<HTMLButtonElement>(
+          '.composer-actions button[aria-label="正在停止…"]',
+        )!;
+        expect(stopping.disabled).toBe(true);
+        await act(async () => stopping.click());
+        expect(f.calls.filter((call) => call.method === 'conversation.cancel')).toHaveLength(1);
+        expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+      }
+      await publish('cleaning');
+      expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
+      expect(row.textContent).toContain('正在清理工作树');
+      expect(row.querySelector('button')).toBeNull();
+      expect(f.host.querySelector('.message.user')).toBeNull();
+      expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(selectedRow);
+      expect(promptValue(composerInput())).toBe('Original worktree input');
+      expect((composerInput() as HTMLTextAreaElement).readOnly).toBe(false);
+      if (outcome === 'cancelled') expect(f.host.activeElement).toBe(composerInput());
+      await f.publishMessages([], []);
+      const revised = `Revised after ${outcome}`;
+      await f.edit(revised, '当前会话私有草稿');
+      const cleaningAction = f.host.querySelector<HTMLButtonElement>('.composer-actions button')!;
+      expect(cleaningAction.getAttribute('aria-label')).toBe('正在停止…');
+      expect(cleaningAction.disabled).toBe(true);
+      if (outcome === 'failed') {
+        await act(async () => f.flushDrafts());
+        await f.remount();
+        await f.until(
+          () =>
+            !!f.host
+              .querySelector('.worktree-preparation')
+              ?.textContent?.includes('正在清理工作树'),
+        );
+        row = f.host.querySelector('.worktree-preparation')!;
+        expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+        expect(promptValue(composerInput())).toBe(revised);
+        await f.chooseModel();
+      }
+      await publish(outcome);
+      expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
+      expect(row.textContent).toContain(
+        outcome === 'cancelled' ? '已取消创建工作树' : '工作树创建失败',
+      );
+      if (outcome === 'failed') expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+      expect(promptValue(composerInput())).toBe(revised);
+      expect(
+        f.host.querySelector<HTMLButtonElement>('.composer-actions [aria-label="发送首条消息"]')
+          ?.disabled,
+      ).toBe(false);
+      previous = {
+        ...receipt!.worktree!,
+        commandId: attempt!.intent.commandId,
+        sessionId: attempt!.creation.sessionId,
+        workspaceId: 'w',
+      };
+      await f.refreshFacts();
+      await f.click('发送首条消息');
+      const retries = f.calls.filter((call) => call.method === 'conversation.send');
+      expect(retries).toHaveLength(2);
+      expect(retries[1]!.creation.sessionId).toBe(attempt!.creation.sessionId);
+      expect(retries[1]!.worktree).toEqual({ branch: 'dev' });
+      expect(retries[1]!.intent.commandId).not.toBe(attempt!.intent.commandId);
+      expect(retries[1]!.intent.content).toBe(revised);
+      f.setDraftFacts(attempt!.creation.sessionId, revised, 2);
+      await publish('creating', retries[1]);
+      const stagedRetry = staged(retries[1]!);
+      await f.publishMessages([stagedRetry], []);
+      await f.until(
+        () =>
+          f.host.querySelector('.message.user')?.getAttribute('data-message-id') === stagedRetry.id,
+      );
+      const active = f.host.querySelectorAll('.worktree-preparation')[1]!;
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+      expect(
+        row.compareDocumentPosition(f.host.querySelector('.message.user')!) &
+          f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      f.setDraftFacts(attempt!.creation.sessionId, '', 3);
+      await f.resolve('accepted');
+      await f.until(() => !!active.textContent?.includes('已创建工作树'));
+      await f.until(
+        () => !!f.host.querySelector('.composer-actions [aria-label="发送明确的新轮次"]'),
+      );
+      expect(promptValue(composerInput())).toBe('');
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+      expect(f.host.querySelector('.message.user')?.getAttribute('data-message-id')).toBe(
+        stagedRetry.id,
+      );
+      expect(f.host.querySelectorAll('.worktree-preparation')[1] === active).toBe(true);
+      expect(active.textContent).toContain('已创建工作树');
+      expect(active.querySelector('button')).toBeNull();
+      expect(f.host.body.textContent).not.toContain('待确认');
+    } finally {
+      await f.close();
+    }
+  });
+
+test('an unadmitted worktree send resolves its exact receipt automatically and restores the draft', async () => {
+  const f = fixture(true, true, 'accept_edits', { withoutSelection: true });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  bridge.request = async (input) => {
+    if (input.method === 'conversation.send') {
+      f.calls.push(input);
+      throw Error('fixture_response_loss');
+    }
+    if (input.method === 'conversation.lookup') {
+      f.calls.push(input);
+      throw Error('caller_intent_missing');
+    }
+    const result = await request(input);
+    return input.method === 'conversation.branch' && result && 'repository' in result
+      ? { ...result, worktreeAvailable: true }
+      : result;
+  };
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    await f.chooseModel();
+    await f.edit('Draft with lost worktree send');
+    await f.click('更多设置');
+    await act(async () => {
+      const toggle = f.host.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      toggle.click();
+      toggle.dispatchEvent(
+        new f.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
+    await f.click('发送首条消息');
+    await f.until(() => !!f.host.body.textContent?.includes('未能启动工作树创建，草稿已保留。'));
+    const [send] = f.calls.filter((call) => call.method === 'conversation.send');
+    expect(send?.worktree).toEqual({ branch: undefined });
+    expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
+    expect(f.calls.find((call) => call.method === 'conversation.lookup')?.commandId).toBe(
+      send!.intent.commandId,
+    );
+    expect(f.host.querySelector('.message.user')).toBeNull();
+    expect(f.host.querySelector('.worktree-preparation')).toBeNull();
+    expect(promptValue(f.input())).toBe('Draft with lost worktree send');
+  } finally {
+    await f.close();
+  }
+});
+
 test('Native restores an animated image as a labeled first-frame derivative without rewriting its saved source', async () => {
   const f = fixture(true);
   const previousBlob = globalThis.Blob;
@@ -6790,6 +7161,7 @@ test('Native restores an animated image as a labeled first-frame derivative with
       hash,
       mediaType: 'image/gif',
     });
+
     expect([...bytes]).toEqual([71, 73, 70, 56, 57, 97, 1, 2, 3]);
   } finally {
     await f.close();

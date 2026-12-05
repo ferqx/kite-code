@@ -3,7 +3,10 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  identity,
   mountTargets,
+  removeOwnedEmptyWorktreeDirectory,
+  renameWorktreeDirectoryExclusive,
   scanTrackedTree,
   verifyTrackedTree,
 } from '../../../../src/tools/git-worktree/paths';
@@ -11,6 +14,54 @@ import {
 function root() {
   return fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'kite-worktree-paths-')));
 }
+
+test.skipIf(process.platform !== 'win32')(
+  'Windows publication and cleanup act only on exact empty allocation identities',
+  () => {
+    const directory = root();
+    const staged = join(directory, 'staged');
+    const target = join(directory, 'target');
+    const retained = join(directory, 'retained');
+    const content = join(target, 'keep.txt');
+    try {
+      fs.mkdirSync(staged);
+      fs.mkdirSync(target);
+      const issued = identity(staged);
+      const existing = identity(target);
+      expect(() => renameWorktreeDirectoryExclusive(staged, target, issued)).toThrow();
+      expect(identity(staged).ino).toBe(issued.ino);
+      expect(identity(target).ino).toBe(existing.ino);
+      removeOwnedEmptyWorktreeDirectory(target, existing);
+
+      renameWorktreeDirectoryExclusive(staged, target, issued);
+      expect(fs.existsSync(staged)).toBe(false);
+      expect(identity(target).ino).toBe(issued.ino);
+      fs.writeFileSync(content, 'preserve');
+      expect(() => removeOwnedEmptyWorktreeDirectory(target, issued)).toThrow();
+      expect(fs.readFileSync(content, 'utf8')).toBe('preserve');
+      fs.unlinkSync(content);
+
+      fs.renameSync(target, retained);
+      fs.mkdirSync(target);
+      expect(() => removeOwnedEmptyWorktreeDirectory(target, issued)).toThrow();
+      expect(fs.existsSync(target)).toBe(true);
+      fs.rmdirSync(target);
+      fs.symlinkSync(retained, target, 'junction');
+      expect(() => removeOwnedEmptyWorktreeDirectory(target, issued)).toThrow();
+      expect(identity(retained).ino).toBe(issued.ino);
+      fs.unlinkSync(target);
+      removeOwnedEmptyWorktreeDirectory(retained, issued);
+      expect(fs.existsSync(retained)).toBe(false);
+    } finally {
+      for (const child of [content, staged, target, retained]) {
+        const type = fs.lstatSync(child, { throwIfNoEntry: false });
+        if (type?.isSymbolicLink() || type?.isFile()) fs.unlinkSync(child);
+        else if (type?.isDirectory()) fs.rmdirSync(child);
+      }
+      fs.rmdirSync(directory);
+    }
+  },
+);
 function mockMounts(paths: string[], changed = false) {
   if (process.platform === 'darwin') {
     const ffi = require('bun:ffi') as typeof import('bun:ffi');

@@ -19,6 +19,19 @@ type Draft = {
   inFlight: number;
   released: boolean;
 };
+
+export function worktreeAttachmentId(commandId: string, draftId: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([commandId, draftId]))
+    .digest('hex');
+}
+
+export function inputFileImportId(storeId: string, sessionId: string, draftId: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([storeId, sessionId, draftId]))
+    .digest('hex');
+}
+
 /** Window-owned byte preparation before a Session exists. Bounded chunks never become a
  * Base64 document or a renderer-selected filesystem read; published originals live in Artifact. */
 export class NativeInputFiles {
@@ -185,9 +198,7 @@ export class NativeInputFiles {
         const key = JSON.stringify([storeId, sessionId]);
         let pending = output.publications.get(key);
         if (!pending) {
-          const importId = createHash('sha256')
-            .update(JSON.stringify([storeId, sessionId, id]))
-            .digest('hex');
+          const importId = inputFileImportId(storeId, sessionId, id);
           pending = output.local
             ? output.local.publish(client, storeId, sessionId, importId)
             : client.prepareInputFromOutput({
@@ -222,9 +233,7 @@ export class NativeInputFiles {
         draft.inFlight++;
         // Hold the original chunk set through ACK/unknown resolution even if the UI releases its draft.
         const chunks = draft.chunks;
-        const importId = createHash('sha256')
-          .update(JSON.stringify([storeId, sessionId, id]))
-          .digest('hex');
+        const importId = inputFileImportId(storeId, sessionId, id);
         pending = (async () => {
           // Query the same original identity before retrying an upload whose ACK may be lost.
           try {

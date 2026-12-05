@@ -303,7 +303,8 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
   const result = await Bun.build({
     entrypoints: [entry],
     target: 'bun',
-    packages: 'external',
+    packages: 'bundle',
+    external: ['koffi'],
     outdir: join(packageRoot, 'dist'),
   });
   expect(result.success).toBe(true);
@@ -332,6 +333,10 @@ test('public bundled sqlite leaf outside source tree reads its packaged migratio
   copyFileSync(
     new URL('../../../src/storage/migrations/0004-session-state-indexes.sql', import.meta.url),
     join(packageRoot, 'dist/storage/migrations/0004-session-state-indexes.sql'),
+  );
+  copyFileSync(
+    new URL('../../../src/storage/migrations/0005-startup-worktrees.sql', import.meta.url),
+    join(packageRoot, 'dist/storage/migrations/0005-startup-worktrees.sql'),
   );
   writeFileSync(
     join(packageRoot, 'package.json'),
