@@ -1187,6 +1187,17 @@ export function Conversation({
         return conversation && !conversation.closest(hidden) ? conversation : undefined;
       };
       const selection = document.getSelection();
+      const terminal = [target, document.activeElement, selection?.anchorNode]
+        .map((node) => {
+          const parent = node?.nodeType === 1 ? (node as Element) : node?.parentElement;
+          return parent?.closest('.shell-output, .native-shell-detail, .native-job-output-records');
+        })
+        .find((node) => node && !node.closest(hidden));
+      if (terminal && selection) {
+        event.preventDefault();
+        selection.selectAllChildren(terminal);
+        return;
+      }
       const owner =
         visibleConversation(target) ??
         visibleConversation(document.activeElement) ??

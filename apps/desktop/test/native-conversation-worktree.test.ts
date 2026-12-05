@@ -276,10 +276,41 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
     expect(host.blocksSend('another-session')).toBe(false);
     expect(f.consumedPreparations).toEqual(['first-input']);
     expect(f.releasedFiles).toEqual([firstId]);
-    expect(host.state().conversationWorktrees?.map((row) => row.status)).toEqual([
-      'cancelled',
-      'creating',
+    expect(host.state().conversationWorktrees).toMatchObject([
+      { status: 'cancelled' },
+      { status: 'creating', requestSubmitted: true },
     ]);
+    const retry = f.attempts.get('retry-input')!;
+    const current = {
+      ...retry,
+      gitProgressRevision: 2,
+      gitCommands: {
+        add: ['worktree', 'add'],
+        checkout: ['reset'],
+        verified: false,
+        results: {
+          add: {
+            exitCode: null,
+            stdout: '',
+            stderr: 'Preparing',
+            truncated: false,
+            running: true as const,
+          },
+        },
+      },
+    };
+    f.attempts.set('retry-input', current);
+    await host.refresh();
+    expect(
+      host.state().conversationWorktrees?.find(({ commandId }) => commandId === 'retry-input')
+        ?.gitCommands,
+    ).toEqual(current.gitCommands);
+    f.attempts.set('retry-input', { ...retry, gitProgressRevision: 1 });
+    await host.refresh();
+    expect(
+      host.state().conversationWorktrees?.find(({ commandId }) => commandId === 'retry-input')
+        ?.gitCommands,
+    ).toEqual(current.gitCommands);
   } finally {
     ready.resolve();
     await host.close();

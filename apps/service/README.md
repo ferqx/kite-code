@@ -21,6 +21,8 @@
 
 支持受管 Git 进程生命周期的 Native 配套 Service 暴露私有 `desktop_startup_worktree` 能力。收到首次发送时，预留事务创建并发布会话，同时保存该会话的用户消息。提交原输入会补齐附件引用、冻结起始提交并预留独占目标。Service 从已登记、可信的来源项目创建分离 HEAD 工作树，核对实际 Git 登记与物理目录，再将候选根交给附件准备和首轮受理。SQLite 在同一写事务裁决取消、执行根移交与首条 `run.start` 受理。Runtime 创建首轮时沿用原用户消息 ID 并将消息绑定到该轮。工作树移交后，已受理的输入或轮次沿普通停止路径处理。[首发协调器](src/desktop-startup-worktree-coordinator.ts)
 
+首发私有回执的 `gitCommands` 读取同一尝试已冻结的提交和目标路径。登记和检出参数与 [Git worker](../../packages/agent/src/tools/git-worktree/git.ts) 共用构造逻辑。已有核验目录身份时才设置 `verified`，该字段独立于会话绑定结果。原工作进程活跃时，配套 Service 只读观察原门闩中的有界输出快照，连同快照修订通过同一主体的私有回执返回。在处置原进程门闩前，配套 Service 将该次创建的输出和实际退出码保存到原尝试。[真实 Git 回归](test/isolated/desktop-startup-worktree.test.ts)
+
 首发移交前失败时，Service 保留用户消息及其已核验的附件引用。移交前明确取消时，Service 撤回该次消息。失败或取消写入 Store 后，原会话即可接受新消息。新的 Command 分配独立工作树目标和附件工作副本，移交后只把新的输入送入首轮。旧尝试继续按自身进程门闩、Git 登记、目录身份和占用回收。Main 的准备失败仅能结束仍处于预留阶段的准确尝试，并沿原失败结果回收资源。旧尝试正在停止或清理时，后续首发可在独立调度位置继续。仓库锁串行保护同一仓库的实际 Git 写入。[Store 执行根及首发尝试](../../packages/agent/src/storage/README.md#当前会话执行根)
 
 桌面首发的 Git 创建和移除要求支持私有进程门闩的受管 worker。创建先持久记录目标目录的物理归属，再执行 Git 写入。旧尝试的原创建门闩封存后，若仍有候选目录或 Git 登记且缺少原始归属记录，Service 持久结算原失败或取消并记录保留原因。重启后沿用同一终态和保留记录。新的发送可以按原会话发起独立尝试。[受管 Git 工作进程](../../packages/agent/src/tools/git-worktree/README.md)

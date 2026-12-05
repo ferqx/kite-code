@@ -1884,6 +1884,12 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次命令派生的原导入身份查回并释放仍处于暂存状态的文件。网络回执不完整时沿原记录自动复核。草稿仍持有原附件内容，重发时以新的命令重新暂存。原已绑定输入沿已有会话记录保留。[Main 回归](test/native-conversation-worktree.test.ts)
 
+[目录投影](src/native-presentation.ts)按当前 Store、项目与会话归属显示 Main 已观察到的工作树创建和取消进度，独立于正文选择。创建确认、失败或取消后撤下准备状态。首轮的运行状态沿用原会话目录。连接不可用时暂停创建指示，恢复后按当时的准备记录显示。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
+
+[工作树详情投影](src/native-worktree-preparation.ts)在同一 Command 的工具行内更新创建状态和 Git 日志。Main 沿原回执刷新读取实时快照和已保存输出。同一尝试修订内，较旧的输出快照不覆盖较新的日志。Renderer 展示同一块可滚动纯文本日志，停在末尾时跟随更新，向上阅读时保持位置。详情默认展开，可手动收起，原行更新保留展开状态。[客户端 DOM 回归](test/isolated/native-new-conversation-dom.test.tsx)
+
+工作树日志、内联 Shell、[后台 Shell 详情](src/native-shell-detail.tsx)和[已保存任务输出](src/native-job-output-panel.tsx)都允许选取并复制文本。实时日志读取照常进行，取消文本选择后呈现已收到的最新内容。
+
 普通窗口重载时，用离开前正在显示的 Store 和首发 Command 恢复原会话及工作树准备过程。两者须与 Main 返回的准备记录完全相符。已有会话的正常重载继续沿原选择逻辑。当前分支由准备页先展示，待 Service 返回已核实分支后接管，避免早期回执临时显示 `HEAD`。「更多设置」以当前 Store 和项目的 Git 探测结果为准。普通目录隐藏入口并重置工作树选择。有 Git 仓库但没有提交时，入口显示尚无可用提交。
 
 2026-12-05，[macOS arm64 普通开发窗口验证](test/native-startup-worktree-electron-runner.fixture.ts)使用隔离 Profile、真实 Git 项目与本机模拟模型服务。切换到另一分支、发送、行内取消、清理、重载 Renderer 恢复草稿、同会话重发和持久消息接管逐段验证。取消后只剩来源 Git 登记且模型请求数为零。重发后只有一条用户消息，旧取消记录与新成功记录均保留，标题及首轮请求均发生在指定提交的工作树登记完成以后。实测来源分支和未提交文件内容保持原状。[Main 回归](test/native-conversation-worktree.test.ts)另覆盖丢失回执、停止和受理竞争，[私有库回归](test/isolated/native-pending-attachment-store.test.ts)覆盖准确附件快照跨编辑和重开恢复。

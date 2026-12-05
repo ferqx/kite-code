@@ -6850,6 +6850,22 @@ for (const outcome of ['cancelled', 'failed'] as const)
     let retry: Send | undefined;
     let receipt: NativeConversationResult | undefined;
     let previous: NonNullable<NativeState['conversationWorktrees']>[number] | undefined;
+    let requestSubmitted = false;
+    let liveStderr = '';
+    const gitCommands = {
+      add: ['worktree', 'add', '--no-checkout', '--detach', '--', '/worktrees/dev', 'a'.repeat(40)],
+      checkout: ['reset', '--hard', '--no-recurse-submodules', 'a'.repeat(40)],
+    };
+    const gitError = 'fatal: invalid reference <missing>\n';
+    const successfulGitResults = {
+      add: { exitCode: 0, stdout: '', stderr: 'Preparing worktree\n', truncated: false },
+      checkout: { exitCode: 0, stdout: 'HEAD is now at aaaaaaa\n', stderr: '', truncated: false },
+    };
+    const failedGitCommands = {
+      ...gitCommands,
+      verified: false,
+      results: { add: { exitCode: 128, stdout: '', stderr: gitError, truncated: true } },
+    };
     let consumedFrom: NativeDraft['consumedFrom'];
     let releaseAcceptedDraftRead: (() => void) | undefined;
     let firstAcceptanceObservation: NativeRequest['method'] | undefined;
@@ -7044,6 +7060,33 @@ for (const outcome of ['cancelled', 'failed'] as const)
               ? [
                   {
                     ...worktree,
+                    ...(worktree.status === 'creating' && requestSubmitted && { requestSubmitted }),
+                    ...((worktree.status === 'creating' && requestSubmitted) ||
+                    worktree.status === 'created'
+                      ? {
+                          gitCommands: {
+                            ...gitCommands,
+                            verified: worktree.status === 'created',
+                            ...(worktree.status === 'created' && {
+                              results: successfulGitResults,
+                            }),
+                            ...(worktree.status === 'creating' &&
+                              liveStderr && {
+                                results: {
+                                  add: {
+                                    exitCode: null,
+                                    stdout: '',
+                                    stderr: liveStderr,
+                                    truncated: false,
+                                    running: true as const,
+                                  },
+                                },
+                              }),
+                          },
+                        }
+                      : worktree.status === 'failed'
+                        ? { gitCommands: failedGitCommands }
+                        : {}),
                     commandId: first.intent.commandId,
                     sessionId: first.creation.sessionId,
                     workspaceId: first.creation.workspaceId,
@@ -7117,6 +7160,9 @@ for (const outcome of ['cancelled', 'failed'] as const)
       let selectedRow = f.host.querySelector<HTMLButtonElement>(
         '.session-row[aria-current="page"]',
       )!;
+      const spinner = (row: Element | null) => row?.querySelector('[data-slot="spinner"]');
+      expect(spinner(selectedRow)?.getAttribute('aria-label')).toBe('正在创建工作树');
+      expect(selectedRow.getAttribute('aria-description')).toBe('正在创建工作树');
       expect(f.selected()).toBe(attempt!.creation.sessionId);
       expect(f.host.querySelector('.new-conversation-page')).toBeNull();
       expect(preparationOptions()).toBeNull();
@@ -7128,8 +7174,70 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(
         bubble.compareDocumentPosition(row) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
-      expect(row.querySelector('.worktree-preparation-branch')?.textContent).toBe('dev');
-      expect(row.querySelector('button')).toBeNull();
+      const details = () => row.querySelector('.worktree-preparation-details');
+      const disclosure = () => row.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+      expect(disclosure().textContent).toBe('正在创建工作树');
+      expect(disclosure().getAttribute('aria-expanded')).toBe('true');
+      expect(row.querySelectorAll('.shell-output')).toHaveLength(1);
+      expect(details()?.querySelector('[aria-label="Git 执行日志"]')).not.toBeNull();
+      expect(details()?.textContent).toContain('正在准备创建请求。');
+      expect(details()?.querySelector('[data-worktree-command]')).toBeNull();
+      await act(async () => disclosure().click());
+      expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+      requestSubmitted = true;
+      await f.refreshFacts();
+      expect(disclosure().getAttribute('aria-expanded')).toBe('false');
+      await act(async () => disclosure().click());
+      expect(disclosure().getAttribute('aria-expanded')).toBe('true');
+      expect(details()?.textContent).toContain('执行待核实');
+      expect(
+        [...details()!.querySelectorAll('[data-worktree-command]')].map(
+          (command) => command.textContent,
+        ),
+      ).toEqual([gitCommands.add, gitCommands.checkout].map((args) => ['git', ...args].join(' ')));
+      liveStderr = 'Preparing worktree\n';
+      const log = details();
+      await f.refreshFacts();
+      expect(details()).toBe(log);
+      expect(details()?.textContent).toContain(liveStderr);
+      expect(details()?.textContent).toContain('执行中');
+      expect(details()?.textContent).not.toContain('退出码');
+      if (outcome === 'failed') {
+        const terminal = log!.querySelector<HTMLElement>('[aria-label="Git 执行日志"]')!;
+        const document = terminal.ownerDocument;
+        const window = document.defaultView!;
+        const selection = document.getSelection()!;
+        await act(async () => {
+          terminal.focus();
+          terminal.dispatchEvent(
+            new window.KeyboardEvent('keydown', {
+              key: 'a',
+              ctrlKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        });
+        expect(selection.toString()).toContain('git worktree add');
+        expect(selection.toString()).toContain('Preparing worktree');
+        expect(selection.toString()).not.toContain(stagedFirst.content);
+        const output = [...terminal.querySelectorAll('.worktree-log-line')].find((line) =>
+          line.textContent?.includes('Preparing worktree'),
+        )!;
+        const range = document.createRange();
+        range.selectNodeContents(output);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        liveStderr += 'Receiving content\n';
+        await f.refreshFacts();
+        expect(selection.toString()).toContain('Preparing worktree');
+        expect(terminal.textContent).not.toContain('Receiving content');
+        await act(async () => {
+          selection.removeAllRanges();
+          document.dispatchEvent(new window.Event('selectionchange'));
+        });
+        expect(terminal.textContent).toContain('Receiving content');
+      }
       const stopButton = () =>
         f.host.querySelector<HTMLButtonElement>('.composer-actions button[aria-label="停止任务"]');
       expect(f.host.querySelectorAll('button[aria-label="停止任务"]')).toHaveLength(1);
@@ -7138,6 +7246,8 @@ for (const outcome of ['cancelled', 'failed'] as const)
       if (outcome === 'cancelled') {
         await f.click('Other B');
         await f.until(() => f.selected() === 'b' && !!composerInput());
+        expect(spinner(selectedRow)?.getAttribute('aria-label')).toBe('正在创建工作树');
+        expect(spinner(f.host.querySelector('.session-row[aria-current="page"]'))).toBeNull();
         expect(stopButton()).toBeNull();
         await act(async () => selectedRow.click());
         await f.until(
@@ -7161,6 +7271,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
         });
         expect(f.calls.filter((call) => call.method === 'conversation.cancel')).toHaveLength(1);
         await f.until(() => !!row.textContent?.includes('正在取消创建工作树'));
+        expect(spinner(selectedRow)?.getAttribute('aria-label')).toBe('正在取消创建工作树');
         const stopping = f.host.querySelector<HTMLButtonElement>(
           '.composer-actions button[aria-label="正在停止…"]',
         )!;
@@ -7170,11 +7281,19 @@ for (const outcome of ['cancelled', 'failed'] as const)
         expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
       }
       await publish('cleaning');
+      expect(spinner(selectedRow)).toBeNull();
       expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
       expect(row.textContent).toContain(outcomeLabel);
-      if (outcome === 'failed') expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+      if (outcome === 'failed') {
+        expect(row.querySelector('pre')?.textContent).toContain(gitError);
+        expect(row.textContent).toContain('退出码 128');
+        expect(row.textContent).toContain('输出已截断');
+        expect(row.textContent).toContain('检出命令未执行');
+        expect(row.querySelectorAll('[data-worktree-command]')).toHaveLength(1);
+      }
       expect(row.textContent).not.toContain('正在清理工作树');
-      expect(row.querySelector('button')).toBeNull();
+      expect(row.querySelectorAll('button')).toHaveLength(1);
+      expect(disclosure().textContent).toBe(outcomeLabel);
       const originalBubble = () =>
         f.host.querySelector(`.message.user[data-message-id="${stagedFirst.id}"]`);
       if (outcome === 'failed') {
@@ -7228,7 +7347,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
       expect(row.textContent).toContain(outcomeLabel);
       if (outcome === 'failed') {
-        expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+        expect(row.textContent).toContain(gitError);
         expect(originalBubble()?.textContent).toContain('Original worktree input');
       }
       expect(preparationOptions()).toBeNull();
@@ -7239,6 +7358,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
       ).toBe(false);
       previous = {
         ...receipt!.worktree!,
+        ...(outcome === 'failed' && { gitCommands: failedGitCommands }),
         commandId: attempt!.intent.commandId,
         sessionId: attempt!.creation.sessionId,
         workspaceId: 'w',
@@ -7325,8 +7445,20 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(f.host.querySelectorAll('.message.user')).toHaveLength(outcome === 'failed' ? 2 : 1);
       expect(retryBubble()?.textContent).toContain(revised);
       expect(
-        f.host.querySelectorAll('.worktree-preparation')[1]?.querySelector('button'),
-      ).toBeNull();
+        f.host.querySelectorAll('.worktree-preparation')[1]?.querySelector('button')?.textContent,
+      ).toBe('已创建工作树');
+      const retryLog = f.host.querySelectorAll('.worktree-preparation-details')[1]!;
+      expect(retryLog.textContent).not.toContain('工作树已绑定到当前会话。');
+      expect(retryLog.querySelectorAll('[data-worktree-command]')).toHaveLength(2);
+      expect(retryLog.querySelectorAll('pre')).toHaveLength(1);
+      expect(retryLog.textContent).toContain('Preparing worktree\n');
+      expect(retryLog.textContent).toContain('HEAD is now at aaaaaaa\n');
+      if (outcome === 'failed') {
+        expect(f.host.querySelector('.worktree-preparation pre')?.textContent).toContain(gitError);
+      }
+      expect(f.host.querySelectorAll('.worktree-preparation')[1]?.textContent).not.toContain(
+        '执行待核实',
+      );
       expect(f.host.body.textContent).not.toContain('待确认');
       const later = outcome === 'failed' ? revised : `Later draft after ${outcome}`;
       await f.edit(later, '当前会话私有草稿');

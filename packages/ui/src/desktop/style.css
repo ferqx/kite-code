@@ -4723,25 +4723,22 @@ body {
   gap: 8px;
   min-width: 0;
 }
-.kite-client .worktree-preparation-summary {
-  gap: 8px;
-  overflow: visible;
-}
-.kite-client .worktree-preparation-branch {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted-foreground);
-  font-size: var(--font-size-xs, 12px);
-}
 .kite-client .worktree-preparation [data-slot="spinner"] {
   --loading-ring-size: 13px;
 }
-.kite-client .worktree-preparation-reason {
-  margin: 0;
-  padding-inline-start: calc(var(--ui-icon-size) + 6px);
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
+.kite-client .worktree-log-step,
+.kite-client .worktree-log-command,
+.kite-client .worktree-log-line {
+  display: block;
+}
+.kite-client .worktree-log-step + .worktree-log-step {
+  margin-block-start: 8px;
+}
+.kite-client .worktree-log-command {
+  color: var(--foreground);
+}
+.kite-client .worktree-log-line[data-git-failed] {
+  color: var(--destructive);
 }
 .kite-client .tool-activity-heading-row > .tool-activity-summary {
   min-width: 0;
@@ -5032,6 +5029,12 @@ body {
   .kite-client .collapsible-motion-content[data-state="open"] > .collapsible-motion-reveal {
     grid-template-rows: 0fr;
   }
+  .kite-client
+    .worktree-preparation
+    > .collapsible-motion-content[data-state="open"]
+    > .collapsible-motion-reveal {
+    grid-template-rows: 1fr;
+  }
 }
 .kite-client
   :is(
@@ -5320,6 +5323,10 @@ body {
   border-radius: var(--radius);
   color: var(--muted-foreground);
 }
+.kite-client :is(.shell-output, .native-shell-detail, .native-job-output-records) {
+  -webkit-user-select: text;
+  user-select: text;
+}
 .kite-client .shell-output-header {
   min-height: 32px;
   align-items: flex-start;
@@ -5360,6 +5367,10 @@ body {
   overflow-wrap: anywhere;
   font: 13px / 22px var(--font-mono, monospace);
   color: var(--muted-foreground);
+}
+.kite-client .worktree-preparation-details pre {
+  padding-block: 8px;
+  line-height: 20px;
 }
 .kite-client .shell-command-preview-label {
   font: 12px / 18px var(--font-ui);
@@ -7720,7 +7731,6 @@ body {
   min-block-size: 0;
   min-inline-size: 0;
   --shell-preview-padding: 14px;
-  user-select: text;
 }
 .kite-client .native-shell-heading {
   display: flex;

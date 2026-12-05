@@ -1,3 +1,4 @@
+import { startupWorktreeGitOutputLimit } from '@kite-ai/agent/permissions/shell';
 import { z } from 'zod';
 import { schemas } from './http/schema';
 
@@ -6,6 +7,17 @@ const id = schemas.CreateSessionRequest.shape.expectedStoreId;
 const scope = { expectedStoreId: id };
 const command = { commandId: id };
 const failureCode = z.string().regex(/^[a-z][a-z0-9_]{1,80}$/);
+const gitResult = z.strictObject({
+  exitCode: z.number().int().nullable(),
+  stdout: z.string().max(startupWorktreeGitOutputLimit),
+  stderr: z.string().max(startupWorktreeGitOutputLimit),
+  truncated: z.boolean(),
+  running: z.literal(true).optional(),
+});
+export const startupWorktreeGitResultsSchema = z.strictObject({
+  add: gitResult.optional(),
+  checkout: gitResult.optional(),
+});
 export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     operation: z.literal('reserve'),
@@ -49,6 +61,15 @@ export const startupWorktreeReceiptSchema = z.strictObject({
         commandId: id,
         startBranch: z.string().min(1).max(1024).optional(),
         branch: z.string().min(1).max(1024).optional(),
+        gitProgressRevision: z.number().int().positive().optional(),
+        gitCommands: z
+          .strictObject({
+            add: z.array(z.string().min(1)).min(1).max(9),
+            checkout: z.array(z.string().min(1)).min(1).max(9),
+            verified: z.boolean(),
+            results: startupWorktreeGitResultsSchema.optional(),
+          })
+          .optional(),
         phase: z.enum([
           'reserved',
           'creating',

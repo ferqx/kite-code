@@ -21,6 +21,7 @@ import {
 } from '../../platform/locks';
 import { dlopen, ptr } from '../../platform/native-ffi';
 import { defaultWindowsPathSecurity } from '../../platform/windows-path-security';
+import type { GitResult } from './git';
 import {
   canonicalDirectory,
   exists,
@@ -50,6 +51,20 @@ export interface StartupWorktreeCleanup {
   partial: boolean;
 }
 
+export const startupWorktreeGitOutputLimit = 2048;
+
+export interface StartupWorktreeGitResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  running?: true;
+}
+
+export type StartupWorktreeGitResults = Partial<
+  Record<'add' | 'checkout', StartupWorktreeGitResult>
+>;
+
 interface WorktreeMutationJournal {
   token: string;
   fenced?: true;
@@ -57,6 +72,7 @@ interface WorktreeMutationJournal {
   repositoryLockStarted?: true;
   repositoryLock?: RepositoryLockIdentity;
   frame?: WorktreeFrame;
+  gitResults?: StartupWorktreeGitResults;
   windows?: { bootId: string; stopped?: true };
 }
 
@@ -129,9 +145,40 @@ function read(gate: StartupWorktreeGate): WorktreeMutationJournal {
   return journal;
 }
 
-function publish(gate: StartupWorktreeGate, journal: WorktreeMutationJournal) {
+/** Read a separate preview so a poll never holds the authoritative receipt open. */
+export function readStartupWorktreeGitProgress(gate: StartupWorktreeGate) {
+  try {
+    check(gate);
+    const path = join(gate.directory, 'git-progress.json');
+    const windows = defaultWindowsPathSecurity();
+    const bytes = windows
+      ? windows.readScopeFile(path, limits.frameBytes, true)
+      : readOrdinaryFile(path, limits.frameBytes);
+    if (!bytes) return undefined;
+    const { token, results, revision } = JSON.parse(Buffer.from(bytes).toString('utf8'));
+    if (
+      token === gate.token &&
+      results &&
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision > 0
+    )
+      return { results: results as StartupWorktreeGitResults, revision };
+  } catch {
+    // The worker's next atomic replacement or committed receipt may become available later.
+  }
+  return undefined;
+}
+
+function publish(
+  gate: StartupWorktreeGate,
+  journal:
+    | WorktreeMutationJournal
+    | { token: string; results: StartupWorktreeGitResults; revision: number },
+  name: 'receipt.json' | 'git-progress.json' = 'receipt.json',
+) {
   const temporary = join(gate.directory, `receipt-${randomUUID()}.tmp`);
-  const destination = join(gate.directory, 'receipt.json');
+  const destination = join(gate.directory, name);
   const bytes = Buffer.from(JSON.stringify(journal));
   const windows = defaultWindowsPathSecurity();
   if (windows) {
@@ -153,6 +200,16 @@ function publish(gate: StartupWorktreeGate, journal: WorktreeMutationJournal) {
   } finally {
     closeSync(directory);
   }
+}
+
+function fenceJournal(gate: StartupWorktreeGate, journal: WorktreeMutationJournal) {
+  if (journal.fenced) return journal;
+  const gitResults =
+    journal.gitResults ??
+    (!journal.frame ? readStartupWorktreeGitProgress(gate)?.results : undefined);
+  const stopped = { ...journal, gitResults, fenced: true } as const;
+  publish(gate, stopped);
+  return stopped;
 }
 
 function allocate(
@@ -216,9 +273,7 @@ export function fenceStartupWorktreeGate(
   }
   try {
     if (!exists(receiptPath)) return { state: 'fenced' };
-    const journal = read(gate);
-    if (!journal.fenced) publish(gate, { ...journal, fenced: true });
-    return { state: 'fenced', journal };
+    return { state: 'fenced', journal: fenceJournal(gate, read(gate)) };
   } finally {
     lock.release();
   }
@@ -279,8 +334,7 @@ function fenceWindows(
       journal.windows.bootId === windowsBootId()
     )
       return { state: 'busy' };
-    if (!journal.fenced) publish(gate, { ...journal, fenced: true });
-    return { state: 'fenced', journal };
+    return { state: 'fenced', journal: fenceJournal(gate, journal) };
   } catch (error) {
     if (error instanceof LockBusyError) return { state: 'busy' };
     throw error;
@@ -343,7 +397,7 @@ export function disposeStartupWorktreeGate(gate: StartupWorktreeGate): void {
   if (outcome.state === 'busy') throw Error('startup_worktree_gate_busy');
   if (!exists(gate.directory)) return;
   const names = readdirSync(gate.directory);
-  const metadata = ['stop', 'receipt.json', 'process.lock', 'launcher.lock'];
+  const metadata = ['stop', 'git-progress.json', 'receipt.json', 'process.lock', 'launcher.lock'];
   const temporary = (name: string) => /^receipt-[a-f0-9-]{36}\.tmp$/.test(name);
   if (names.some((name) => name !== 'allocation' && !metadata.includes(name) && !temporary(name)))
     throw Error('startup_worktree_gate_unavailable');
@@ -396,6 +450,83 @@ export function openWorkerStartupGate(request: WorktreeRequest, desktopStartup: 
       journal = { ...journal, ...update, token: gate.token };
       publish(gate, journal);
     }
+    let finishGitProgress: (() => void) | undefined;
+    let gitProgressRevision = 0;
+    function observeGitCommand(command: keyof StartupWorktreeGitResults) {
+      let stdout = Buffer.alloc(0);
+      let stderr = Buffer.alloc(0);
+      let truncated = false;
+      let started = false;
+      let closed = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = startupWorktreeGitOutputLimit;
+      const save = (running: boolean, result?: GitResult) => {
+        const stdoutBytes = result?.stdout ?? stdout;
+        const stderrBytes = result?.stderr ?? stderr;
+        const decode = (bytes: Buffer) =>
+          new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes, { stream: running });
+        const results: StartupWorktreeGitResults = {
+          ...journal.gitResults,
+          [command]: {
+            exitCode: !result || result.exitCode === -1 ? null : result.exitCode,
+            stdout: decode(stdoutBytes.subarray(0, limit)),
+            stderr: decode(stderrBytes.subarray(-limit)),
+            truncated: truncated || stdoutBytes.length > limit || stderrBytes.length > limit,
+            ...(running && { running: true }),
+          },
+        };
+        journal.gitResults = results;
+        try {
+          publish(
+            gate,
+            { token: gate.token, results, revision: ++gitProgressRevision },
+            'git-progress.json',
+          );
+        } catch {
+          // A missing display receipt must not change the original Git operation's outcome.
+        }
+      };
+      const finish = (result?: GitResult) => {
+        closed = true;
+        clearTimeout(timer);
+        finishGitProgress = undefined;
+        if (started || result) save(false, result);
+      };
+      finishGitProgress = finish;
+      return {
+        progress: {
+          started() {
+            if (closed) return;
+            started = true;
+            save(true);
+          },
+          output(stream: 'stdout' | 'stderr', chunk: Buffer) {
+            if (closed) return;
+            started = true;
+            if (stream === 'stdout') {
+              if (stdout.length === limit && truncated) return;
+              truncated ||= stdout.length + chunk.length > limit;
+              stdout = Buffer.concat([stdout, chunk.subarray(0, limit - stdout.length)]);
+            } else {
+              truncated ||= stderr.length + chunk.length > limit;
+              const tail = chunk.subarray(-limit);
+              stderr = Buffer.concat([
+                stderr.subarray(Math.max(0, stderr.length + tail.length - limit)),
+                tail,
+              ]);
+            }
+            if (!timer) {
+              timer = setTimeout(() => {
+                timer = undefined;
+                save(true);
+              }, 150);
+              timer.unref();
+            }
+          },
+        },
+        observeResult: finish,
+      };
+    }
     return {
       fd: posix?.fd,
       allocate: (target: string) => allocate(gate, target, (allocation) => record({ allocation })),
@@ -404,11 +535,16 @@ export function openWorkerStartupGate(request: WorktreeRequest, desktopStartup: 
         if (!posix) record({ repositoryLockStarted: true });
       },
       repositoryLock: (value: RepositoryLockIdentity) => record({ repositoryLock: value }),
+      observeGitCommand,
       frame: (frame: WorktreeFrame) => {
+        finishGitProgress?.();
         if (!validateFrame(frame, request)) throw Error('worktree_protocol_error');
         record({ frame });
       },
-      release: () => lock.release(),
+      release: () => {
+        finishGitProgress?.();
+        lock.release();
+      },
     };
   } catch (error) {
     lock.release();

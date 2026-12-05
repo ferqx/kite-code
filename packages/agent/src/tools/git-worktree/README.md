@@ -44,6 +44,10 @@ use 对缺失或未登记目标返回 `not_linked_worktree`，对其他仓库返
 
 桌面首发由[配套 Service](../../../../../apps/service/README.md#会话执行工作树)单独持有归属和补偿。它复用本地 Git worker 的仓库校验，另外用[进程门闩](startup-gate.ts)和分配身份核对未移交工作树及原进程。该入口沿用下述工具与 worker 的现有协议版本。
 
+登记工作树与检出文件的 Git 参数由 [worker 和桌面首发回执共用](git.ts)。回执沿原尝试的冻结提交和目录身份展示这些参数及核验状态。
+
+桌面首发创建的登记和检出命令启动后，worker 在[原进程门闩](startup-gate.ts)合并更新 `git-progress.json`，供发起会话的桌面私有详情读取。独立的快照文件让轮询避开 Windows 正式回执的原子替换。worker 保留每条命令的实际退出码，随正式回执保存输出。每个输出流限 2048 字节，标准输出保留首段、错误输出保留末段并记录截断。普通工具帧和模型回执仍沿既有诊断范围。
+
 普通 Native 会话列表通过[Store 目录](../../storage/README.md#目录分页)的 `activity.hasCreatedWorktree` 展示原 Session 曾成功创建工作树的历史标记，来源为下述原生成功 create 稳定记录。无需新工作树数据库、目录探测或工具版本升级；remove 不清除历史，Fork 沿原 omit 规则不继承，子会话创建不回填父会话。图标不表示目标当前存在，不改变 cwd 或访问授权。
 
 [工具编排](../git-worktree.ts)在原 Session 的 `git-worktree/` namespace 用 CAS 首次写入 `executable:true`，记录 Fork 为 omit。冻结来源、意图、权限、原 owner Execution、绝对期限、prepare/mutation 的完整 Job input 与 key。每次 ensure 之前先保存冻结步骤；已保存 ref 时始终 get/wait/readOutput 原 Job。

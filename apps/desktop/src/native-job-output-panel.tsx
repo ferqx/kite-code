@@ -155,7 +155,7 @@ export function NativeJobOutputPanel(
 function NativeJobOutputRecords({ items }: { items: ExecutionOutputPage['items'] }) {
   if (!items.length) return <p>此 Job 尚无已保存输出。</p>;
   return (
-    <ol aria-label="已保存输出记录">
+    <ol aria-label="已保存输出记录" className="native-job-output-records">
       {items.map((item) => {
         const gap = item.droppedBytes !== '0' || item.seq !== item.throughSeq;
         return (

@@ -3,6 +3,7 @@ import {
   type BackgroundExecutionSummary,
   backgroundExecutionStatusLabel,
   ScrollArea,
+  useTerminalText,
 } from '@kite-ai/ui/desktop';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { NativeJobOutputScope } from './job-output-bridge';
@@ -30,6 +31,7 @@ export function NativeShellDetail({
   const [commandSettled, setCommandSettled] = useState(false);
   const [view, setView] = useState<{ facts?: ExecutionOutputPage; failed?: true }>({});
   const snapshot = useRef<ExecutionOutputPage | undefined>(undefined);
+  const terminal = useRef<HTMLElement>(null);
   const active =
     status === 'queued' || status === 'starting' || status === 'running' || status === 'stopping';
   const busy = available && !view.facts && !view.failed;
@@ -72,6 +74,10 @@ export function NativeShellDetail({
     };
   }, [bridge, available, active]);
   const displayedCommand = originalCommand ?? command;
+  const visible = useTerminalText(
+    terminal,
+    useMemo(() => ({ command: displayedCommand, output }), [displayedCommand, output]),
+  );
   useEffect(() => {
     if (!available || displayedCommand) return;
     const controller = new AbortController();
@@ -103,7 +109,7 @@ export function NativeShellDetail({
     if (displayedCommand) publishTitle(displayedCommand.split(/\r?\n/, 1)[0]!);
   }, [displayedCommand]);
   return (
-    <section aria-label="Shell 详情" className="native-shell-detail">
+    <section ref={terminal} aria-label="Shell 详情" className="native-shell-detail">
       <header className="native-shell-heading">
         {status && (
           <span className="native-shell-status" data-status={status} role="status">
@@ -112,8 +118,8 @@ export function NativeShellDetail({
         )}
       </header>
       <pre className="native-shell-command-text">
-        {displayedCommand ? (
-          <code>{displayedCommand}</code>
+        {visible.command ? (
+          <code>{visible.command}</code>
         ) : (
           (!available || commandSettled) && '暂无可核实的命令。'
         )}
@@ -134,9 +140,9 @@ export function NativeShellDetail({
           'aria-busy': busy || undefined,
         }}
       >
-        {output?.length ? (
+        {visible.output?.length ? (
           <pre className="native-shell-output-text">
-            {output.map(({ start, text, style }) =>
+            {visible.output.map(({ start, text, style }) =>
               style ? (
                 <span
                   key={start}

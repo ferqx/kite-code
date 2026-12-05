@@ -1,14 +1,23 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage, WorkspaceSummary } from '@kite-ai/ui/desktop';
-import type { NativeDirectory, NativeSelection } from './native-bridge';
+import type { NativeDirectory, NativeSelection, NativeState } from './native-bridge';
 
 type SessionSummary = WorkspaceSummary['sessions'][number];
+type WorktreeRows = NonNullable<NativeState['conversationWorktrees']>;
+type WorktreeActivity = Map<string, Pick<WorktreeRows[number], 'workspaceId' | 'status'>>;
 
 function desktopSessionSummary(
   directory: NativeDirectory,
   session: NativeDirectory['sessions'][number],
   selection?: NativeSelection,
+  worktrees?: WorktreeActivity,
 ): SessionSummary {
+  const worktree = worktrees?.get(session.id);
+  const worktreePreparation: SessionSummary['worktreePreparation'] =
+    worktree?.workspaceId === session.workspaceId &&
+    (worktree.status === 'creating' || worktree.status === 'cancelling')
+      ? worktree.status
+      : undefined;
   if (session.activity) {
     const { run, queued, pendingInteractions, updatedAt } = session.activity;
     const unconfirmed =
@@ -16,6 +25,7 @@ function desktopSessionSummary(
     return {
       sessionId: session.id,
       displayName: session.title || '新对话',
+      ...(worktreePreparation && { worktreePreparation }),
       ...(session.activity.hasCreatedWorktree ? { hasCreatedWorktree: true } : {}),
       status: directory.unavailable
         ? '上次确认状态'
@@ -41,6 +51,7 @@ function desktopSessionSummary(
   return {
     sessionId: session.id,
     displayName: session.title || '新对话',
+    ...(worktreePreparation && { worktreePreparation }),
     status: !observed
       ? '状态待读取'
       : directory.unavailable || (selection.permissionUnavailable && !selection.viewLoading)
@@ -65,12 +76,13 @@ function desktopSessionSummary(
 export function desktopDirectory(
   directory: NativeDirectory,
   selection?: NativeSelection,
+  worktrees?: WorktreeActivity,
 ): WorkspaceSummary[] {
   const groups = new Map<string, SessionSummary[]>();
   for (const session of directory.sessions) {
     if (session.deletedAt) continue;
     const items = groups.get(session.workspaceId) ?? [];
-    items.push(desktopSessionSummary(directory, session, selection));
+    items.push(desktopSessionSummary(directory, session, selection, worktrees));
     groups.set(session.workspaceId, items);
   }
   const workspaces: WorkspaceSummary[] = directory.workspaces.map((workspace) => {
@@ -108,6 +120,7 @@ function sameSessionSummary(left: SessionSummary | undefined, right: SessionSumm
       left.updatedAt === right.updatedAt &&
       left.awaitingFirstMessage === right.awaitingFirstMessage &&
       left.awaitingFirstMessageOrder === right.awaitingFirstMessageOrder &&
+      left.worktreePreparation === right.worktreePreparation &&
       left.hasCreatedWorktree === right.hasCreatedWorktree &&
       left.pendingInteractions === right.pendingInteractions)
   );
@@ -120,6 +133,7 @@ function sameItems<T>(left: readonly T[], right: readonly T[]) {
 /** One window's current immutable directory projection, without retaining old Stores or snapshots. */
 export class NativeDirectoryProjection {
   private directory?: NativeDirectory;
+  private worktrees: WorktreeActivity = new Map();
   private sources = new Map<string, NativeDirectory['sessions'][number]>();
   private summaries = new Map<string, SessionSummary>();
   private workspaces: WorkspaceSummary[] = [];
@@ -130,12 +144,28 @@ export class NativeDirectoryProjection {
     const source =
       selection?.storeId === directory.storeId ? this.sources.get(selection.session.id) : undefined;
     return source && !source.activity
-      ? desktopSessionSummary(directory, source, selection)
+      ? desktopSessionSummary(directory, source, selection, this.worktrees)
       : undefined;
   }
 
-  project(directory: NativeDirectory, selection?: NativeSelection): WorkspaceSummary[] {
-    if (directory !== this.directory) {
+  project(
+    directory: NativeDirectory,
+    selection?: NativeSelection,
+    worktreeRows?: WorktreeRows,
+  ): WorkspaceSummary[] {
+    const worktrees: WorktreeActivity = new Map();
+    if (!directory.unavailable)
+      for (const row of worktreeRows ?? [])
+        if (row.status === 'creating' || row.status === 'cancelling')
+          worktrees.set(row.sessionId, row);
+    const worktreeChanged =
+      worktrees.size !== this.worktrees.size ||
+      [...worktrees].some(([id, row]) => {
+        const previous = this.worktrees.get(id);
+        return previous?.workspaceId !== row.workspaceId || previous.status !== row.status;
+      });
+    if (directory !== this.directory || worktreeChanged) {
+      this.worktrees = worktrees;
       if (directory.storeId !== this.directory?.storeId) {
         this.summaries.clear();
         this.nextPendingOrder = 0;
@@ -145,7 +175,7 @@ export class NativeDirectoryProjection {
       const previousWorkspaces = new Map(
         this.workspaces.map((workspace) => [workspace.id, workspace]),
       );
-      const projected = desktopDirectory(directory, selection).map((workspace) => {
+      const projected = desktopDirectory(directory, selection, worktrees).map((workspace) => {
         const previous = previousWorkspaces.get(workspace.id);
         const items = workspace.sessions.map((summary) => {
           const retained = this.summaries.get(summary.sessionId);
@@ -194,7 +224,7 @@ export class NativeDirectoryProjection {
     for (const id of new Set([this.observed?.sessionId, observed?.sessionId])) {
       const source = id ? this.sources.get(id) : undefined;
       if (!source || source.activity) continue;
-      let summary = desktopSessionSummary(directory, source, selection);
+      let summary = desktopSessionSummary(directory, source, selection, this.worktrees);
       const retained = this.summaries.get(source.id);
       if (retained?.awaitingFirstMessage)
         summary = {

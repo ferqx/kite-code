@@ -8316,7 +8316,15 @@ function NativeDesktopContent({
     bridge,
     state?.generation ?? generation.current,
     directory,
-    directory ? directoryProjection.project(directory, selection) : [],
+    directory
+      ? directoryProjection.project(
+          directory,
+          selection,
+          state?.directory?.storeId === directory.storeId && !state.backgroundUnavailable
+            ? state.conversationWorktrees
+            : undefined,
+        )
+      : [],
     !preparing &&
       !utilityView &&
       !settingsOpen &&

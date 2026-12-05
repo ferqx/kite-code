@@ -267,6 +267,7 @@ export type {
 } from './types';
 export { Button } from './ui';
 export { useDockSectionMotion } from './useDockSectionMotion';
+export { useTerminalText } from './useTerminalText';
 export { WebSearchSources } from './WebSearchSources';
 export { WorktreePreparationActivity } from './WorktreePreparationActivity';
 export * from './web-search-citations';

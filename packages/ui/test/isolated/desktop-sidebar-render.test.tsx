@@ -210,10 +210,15 @@ test('confirmed worktree history appears once and persists beside running, input
     await f.render();
     const originalRow = f.row('a0');
     expect(f.host.querySelector(marker)).toBeNull();
-    f.changeSession('a0', { hasCreatedWorktree: false, status: 'running' });
+    f.changeSession('a0', { worktreePreparation: 'creating' });
     await f.render();
+    const spinner = originalRow.querySelector('[data-slot="spinner"]');
+    expect(spinner?.getAttribute('aria-label')).toBe('正在创建工作树');
+    f.changeSession('a0', { worktreePreparation: undefined, status: 'running' });
+    await f.render();
+    expect(originalRow.querySelector('[data-slot="spinner"]')).toBe(spinner);
+    expect(spinner?.getAttribute('aria-label')).toBe('会话运行中');
     expect(originalRow.querySelector(marker)).toBeNull();
-    expect(originalRow.querySelector('[role="status"]')).not.toBeNull();
 
     f.changeSession('a0', { hasCreatedWorktree: true });
     await f.render();

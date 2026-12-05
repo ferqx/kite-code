@@ -76,7 +76,7 @@ export function insertWorktreePreparation(
   if (!history.length) return messages;
   const remaining: Message[] = [];
   for (const row of history) {
-    const { branch, commandId, reason } = row;
+    const { branch, commandId, gitCommands, reason, requestSubmitted } = row;
     // The Store keeps the creation failure code or clears it for a confirmed cancellation.
     const status = worktreeDisplayStatus(row.status, reason);
     const activity: Message = {
@@ -88,6 +88,8 @@ export function insertWorktreePreparation(
         commandId,
         branch,
         status,
+        ...(requestSubmitted && { requestSubmitted }),
+        ...(gitCommands && { gitCommands }),
         ...(status === 'failed' ? { reason: failureReason(reason) } : {}),
       },
     };

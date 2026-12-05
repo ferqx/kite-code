@@ -599,6 +599,24 @@ export type NativeState = {
     commandId: string;
     sessionId: string;
     workspaceId: string;
+    requestSubmitted?: boolean;
+    gitCommands?: {
+      readonly add: readonly string[];
+      readonly checkout: readonly string[];
+      readonly verified: boolean;
+      readonly results?: Partial<
+        Record<
+          'add' | 'checkout',
+          {
+            readonly exitCode: number | null;
+            readonly stdout: string;
+            readonly stderr: string;
+            readonly truncated: boolean;
+            readonly running?: true;
+          }
+        >
+      >;
+    };
     reason?: string;
   })[];
   readonly worktreePreparation?: NativeWorktreePreparation & { draft: NativeDraft };

@@ -428,6 +428,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.deepEqual(worktrees(), [project]);
 
     const selectedSession = page.locator('.session-row[aria-current="page"]');
+    const sessionSpinner = '[data-slot="spinner"]';
     const message = page.locator(`article.message.user[data-message-id="${staged.id}"]`);
     const activity = page.locator('.worktree-preparation');
     const historyOrder = () =>
@@ -476,13 +477,18 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     async function verifyPendingHistory() {
       await selectedSession.waitFor();
       await message.getByText(prompt, { exact: true }).waitFor();
-      await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
+      const disclosure = activity.getByRole('button', { name: '正在创建工作树', exact: true });
+      await disclosure.waitFor();
+      assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+      await activity.getByRole('region', { name: 'Git 执行日志' }).waitFor();
+      await selectedSession.locator(`${sessionSpinner}[aria-label="正在创建工作树"]`).waitFor();
+      assert.equal(await selectedSession.locator(sessionSpinner).count(), 1);
       await stop.waitFor();
       assert.equal(await preparationOptions.count(), 0);
       assert.equal(await page.getByText('新对话草稿尚未确认读取。', { exact: false }).count(), 0);
       assert.equal(await page.locator('article.message.user').count(), 1);
       assert.equal(await message.locator('.delivery-status').count(), 0);
-      assert.equal(await activity.getByRole('button').count(), 0);
+      assert.equal(await activity.getByRole('button').count(), 1);
       assert.equal(await page.getByRole('button', { name: '停止任务', exact: true }).count(), 1);
       assert.ok(await stop.isEnabled());
       assert.ok(
@@ -515,6 +521,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(await draft.inputValue(), '');
     assert.equal(await activity.count(), 0);
     assert.equal(await message.count(), 0);
+    assert.ok(await originalSession.$(`${sessionSpinner}[aria-label="正在创建工作树"]`));
     await settings.waitFor();
     await draft.fill(independentPrompt);
     await page.screenshot({ path: join(root, 'independent-draft-during-worktree.png') });
@@ -531,6 +538,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     }, 'the original cancellation to enter held cleanup');
     const cancelled = page.getByText(cancelledLabel, { exact: true });
     await cancelled.waitFor();
+    await selectedSession.locator(sessionSpinner).waitFor({ state: 'detached' });
     await message.waitFor({ state: 'detached' });
     assert.equal(await preparationOptions.count(), 0);
     assert.equal(calls.length, 0);
@@ -672,6 +680,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     const failureResult = activity.getByText(failedLabel, { exact: true });
     await failedBubble.getByText(failurePrompt, { exact: true }).waitFor();
     await failureResult.waitFor();
+    await selectedSession.locator(sessionSpinner).waitFor({ state: 'detached' });
     assert.deepEqual(await historyOrder(), [failedInput.id, failedLabel]);
     assert.equal(await failedBubble.locator('.delivery-status').count(), 0);
     assert.equal(await stop.count(), 0);
@@ -731,12 +740,12 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       `article.message.user[data-message-id="${queuedCancelInput.id}"]`,
     );
     await cancelRetryBubble.getByText(cancelRetryPrompt, { exact: true }).waitFor();
-    await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
+    await activity.getByText('正在创建工作树', { exact: true }).waitFor();
     await stop.waitFor();
     assert.deepEqual(await historyOrder(), [
       cancelledLabel,
       queuedCancelInput.id,
-      '正在创建工作树…',
+      '正在创建工作树',
     ]);
     const stillCleaning = (await attempts()).find(
       ({ commandId }) => commandId === original.commandId,
@@ -759,7 +768,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     );
     await cancelledSession.click();
     await cancelRetryBubble.waitFor();
-    await activity.getByText('正在创建工作树…', { exact: true }).waitFor();
+    await activity.getByText('正在创建工作树', { exact: true }).waitFor();
     await stop.waitFor();
     assert.equal(await sessionDraft.inputValue(), '');
     assert.equal(calls.length, 2);
@@ -791,7 +800,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.locator('.session-row[aria-current="page"][aria-label="Worktree"]').waitFor();
     await cancelled.scrollIntoViewIfNeeded();
     assert.deepEqual(await historyOrder(), [cancelledLabel, queuedCancelInput.id, createdLabel]);
-    assert.equal(await activity.getByRole('button').count(), 0);
+    assert.equal(await activity.getByRole('button').count(), 2);
     assert.equal(await page.getByText(prompt, { exact: true }).count(), 0);
     assert.equal(await cancelRetryBubble.count(), 1);
     const [cancelledAttempt, retry] = (await attempts()).filter(
@@ -876,6 +885,8 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       async () => calls.some(({ title, failureRetry }) => !title && failureRetry) || undefined,
       'the retried first run to request the held model reply',
     );
+    await selectedSession.locator(`${sessionSpinner}[aria-label="会话运行中"]`).waitFor();
+    assert.equal(await selectedSession.locator(sessionSpinner).count(), 1);
     await waitFor(
       async () =>
         ((await sessionDraft.isEditable()) && (await sessionDraft.inputValue()) === '') ||
@@ -894,6 +905,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     }, 'the retried reply to be stored while its session is in the background');
     await page.getByRole('button', { name: failedSessionTitle, exact: true }).click();
     await page.getByText(failureRetryReply, { exact: true }).waitFor();
+    await selectedSession.locator(sessionSpinner).waitFor({ state: 'detached' });
     const [failureHistory, failureRetry] = (await attempts()).filter(
       ({ sessionId }) => sessionId === failure.sessionId,
     );

@@ -770,6 +770,33 @@ test('a confirmed worktree creation updates only its original session and surviv
   expect(anotherStore[1]!.sessions[0]).not.toHaveProperty('hasCreatedWorktree');
 });
 
+test('worktree progress updates the owning row and resumes from a verified directory after disconnect', () => {
+  const { directory } = projectionFixture();
+  const projection = new NativeDirectoryProjection();
+  const before = projection.project(directory);
+  const attempt = {
+    commandId: 'input-b',
+    sessionId: 'b',
+    workspaceId: directory.sessions.find(({ id }) => id === 'b')!.workspaceId,
+    branch: 'main',
+    status: 'creating' as const,
+  };
+  const creating = projection.project(directory, undefined, [attempt]);
+  expect(creating[1]!.sessions[0]!.worktreePreparation).toBe('creating');
+  expect(creating[0]).toBe(before[0]);
+  expect(creating[2]).toBe(before[2]);
+  expect(projection.project(directory, undefined, [{ ...attempt }])).toBe(creating);
+
+  const disconnected = projection.project({ ...directory, unavailable: true }, undefined, [
+    attempt,
+  ]);
+  expect(disconnected[1]!.sessions[0]).not.toHaveProperty('worktreePreparation');
+  const resumed = projection.project(directory, undefined, [attempt]);
+  expect(resumed[1]!.sessions[0]!.worktreePreparation).toBe('creating');
+  const settled = projection.project(directory, undefined, [{ ...attempt, status: 'created' }]);
+  expect(settled[1]!.sessions[0]).not.toHaveProperty('worktreePreparation');
+});
+
 test('Sidebar leaves unrelated workspace rows untouched while selection and callbacks stay current', async () => {
   const dom = new JSDOM('<div id="root"></div>', {
     url: 'http://localhost',

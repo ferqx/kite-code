@@ -588,6 +588,7 @@ export {
   inspectWorktreeSource,
   sameWorktreeRepositoryAnchor,
 } from '../tools/git-worktree/execution-root';
+export { worktreeCreateGitArguments } from '../tools/git-worktree/git';
 export {
   identity as worktreePathIdentity,
   releaseRecordedWorktreeLock,
@@ -608,9 +609,12 @@ export {
   disposeStartupWorktreeGate,
   fenceStartupWorktreeGate,
   initializeStartupWorktreeGate,
+  readStartupWorktreeGitProgress,
   requestStartupWorktreeStop,
   type StartupWorktreeCleanup,
   type StartupWorktreeGate,
+  type StartupWorktreeGitResults,
+  startupWorktreeGitOutputLimit,
   tryAcquireStartupWorktreeLease,
 } from '../tools/git-worktree/startup-gate';
 

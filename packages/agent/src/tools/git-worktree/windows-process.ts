@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processEventFailure, processStartFailure } from './errors';
-import type { GitResult } from './git';
+import type { GitProcessProgress, GitResult } from './git';
 import {
   canonicalDirectory,
   identity,
@@ -38,6 +38,7 @@ export async function runWindowsGitProcess(
     inputFd?: number;
     outputHash?: { algorithm: 'sha1' | 'sha256'; prefix: string; bytes: bigint };
     signal?: AbortSignal;
+    progress?: GitProcessProgress;
   },
 ): Promise<GitResult> {
   options.signal?.throwIfAborted();
@@ -92,6 +93,7 @@ export async function runWindowsGitProcess(
     const streams = [
       {
         ...output,
+        name: 'stdout' as const,
         bytes: 0n,
         chunks: [] as Buffer[],
         limit: options.outputHash?.bytes ?? BigInt(limits.gitStdoutBytes),
@@ -99,6 +101,7 @@ export async function runWindowsGitProcess(
       },
       {
         ...error,
+        name: 'stderr' as const,
         bytes: 0n,
         chunks: [] as Buffer[],
         limit: BigInt(limits.gitStderrBytes),
@@ -127,7 +130,10 @@ export async function runWindowsGitProcess(
           if (!count) throw Error('worktree_output_incomplete');
           const bytes = scratch.subarray(0, count);
           if (stream.hash) stream.hash.update(bytes);
-          else stream.chunks.push(Buffer.from(bytes));
+          else {
+            stream.chunks.push(Buffer.from(bytes));
+            options.progress?.output(stream.name, bytes);
+          }
           stream.bytes += BigInt(count);
         }
         if (final) {
@@ -161,6 +167,7 @@ export async function runWindowsGitProcess(
         return;
       }
       let failure: unknown;
+      if (options.progress) child.once('spawn', options.progress.started);
       const abort = () => {
         failure ??= options.signal?.reason ?? new Error('worktree_inspection_cancelled');
         child.kill('SIGKILL');

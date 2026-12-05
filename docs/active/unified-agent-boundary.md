@@ -315,6 +315,8 @@ Native [新对话 Main](../../apps/desktop/electron/conversation.ts)只编排现
 
 Native 首发工作树在 [Main](../../apps/desktop/electron/conversation-worktree.ts)保全明确发送意图，由具备对应私有能力的[配套 Service](../../apps/service/src/desktop-startup-worktree-coordinator.ts)监管 Git 和补偿。Store 在 Git 开始前发表会话目录与已发送的用户消息。移交前的候选根只限本次首发准备，模型上下文等待实际 Run。Store 原子提交当前执行根、准确首条输入受理与尝试所有权移交，提交后由原 Runtime 启动首轮并接管同一消息。取消和冷恢复均核原尝试与主体。普通工具、公开命令和模型协议沿原版本。[Store 执行根与事务](../../packages/agent/src/storage/README.md#当前会话执行根)
 
+桌面首发的 Git 命令详情沿原尝试的私有回执读取。展示使用同一工作进程的命令参数构造及原目录核验事实。配套 Service 在执行中只读观察原门闩的有界快照，为同一主体的桌面界面提供输出。配套 Service 在核实原进程状态后保存输出和实际退出码；快照更新不参与归属或结果裁决。[会话执行工作树](../../apps/service/README.md#会话执行工作树)
+
 首发工作树失败时，已发表的用户消息及其已核验的附件保留在会话历史中。失败消息的内部状态只提供历史读取资格。它不会被新 Run 接管，也不进入重发的模型上下文。移交前的主动取消仍撤回原消息。Main 报告的准备失败只作用于原预留尝试，Store 按原修订核对。[配套 Service](../../apps/service/README.md#会话执行工作树)
 
 首发起始会话确认后，私有草稿归实际 Session。附件移转核准确原工作树命令，只转移仍匹配该次冻结记录的附件。新对话导航和另一会话的首发独立于旧尝试的回执和资源回收。工作树后台驱动按原命令归属，真实 Git 写入仍由仓库锁保护。不同会话的停止请求各自绑定原命令。重发沿原 Store／Workspace／Session 校验上一尝试的已确认结果及当前草稿修订。旧尝试在失败或取消确认后继续在后台停止和回收，新命令立即保存自己的用户消息并分配独立目标。详见 [Native owner](../../apps/desktop/README.md#native-新对话准备与首次发送)。

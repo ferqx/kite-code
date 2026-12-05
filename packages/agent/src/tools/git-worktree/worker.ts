@@ -16,7 +16,13 @@ import {
   inspectTemporaryWorktreeTarget,
 } from '../../permissions/worktree-path-policy';
 import { normalizeWorktreeError } from './errors';
-import { Git, type ListedWorktree, nulRecords, type Repository } from './git';
+import {
+  Git,
+  type ListedWorktree,
+  nulRecords,
+  type Repository,
+  worktreeCreateGitArguments,
+} from './git';
 import {
   acquireLock,
   canonicalDirectory,
@@ -681,8 +687,7 @@ async function create(
   repository: Repository,
   plan: WorktreePlan,
   setMutation: (state: 'partial' | 'completed') => void,
-  startupAllocation?: (path: string) => void,
-  stopped?: () => boolean,
+  startupGate?: ReturnType<typeof openWorkerStartupGate>,
 ): Promise<Record<string, Json>> {
   const saved = evidence(plan);
   git.assertRepository(saved.repository, repository);
@@ -726,23 +731,17 @@ async function create(
   inspectPath(parentPath, true);
   if (!sameIdentity(parentIdentity, identity(parentPath)))
     fail('target_identity_changed', 'The target parent changed before allocation.');
-  if (stopped?.()) fail('startup_worktree_cancelled', 'The startup worktree creation was stopped.');
-  if (startupAllocation) startupAllocation(plan.targetPath);
+  if (startupGate?.stopped())
+    fail('startup_worktree_cancelled', 'The startup worktree creation was stopped.');
+  if (startupGate) startupGate.allocate(plan.targetPath);
   else mkdirSync(plan.targetPath, { recursive: false });
   setMutation('partial');
   inspectPath(plan.targetPath, true);
   if (!sameIdentity(parentIdentity, identity(parentPath), false))
     fail('target_identity_changed', 'The target parent was replaced during allocation.');
   const allocation = identity(plan.targetPath);
-  await git.run(repository.root, [
-    'worktree',
-    'add',
-    '--no-checkout',
-    ...(plan.newBranch ? ['--no-track', '-b', plan.newBranch] : ['--detach']),
-    '--',
-    plan.targetPath,
-    plan.baseOid!,
-  ]);
+  const commands = worktreeCreateGitArguments(plan.targetPath, plan.baseOid!, plan.newBranch);
+  await git.run(repository.root, commands.add, startupGate?.observeGitCommand('add'));
   if (!sameIdentity(allocation, identity(plan.targetPath), false))
     fail('target_identity_changed', 'The newly reserved target was replaced.');
   const target = await linkedTarget(git, repository, plan.targetPath, await git.list(repository));
@@ -768,9 +767,10 @@ async function create(
       'target_identity_changed',
       'Foreign content appeared before checkout; it was left intact.',
     );
-  await git.run(plan.targetPath, ['reset', '--hard', '--no-recurse-submodules', plan.baseOid!], {
+  await git.run(plan.targetPath, commands.checkout, {
     location,
     config,
+    ...startupGate?.observeGitCommand('checkout'),
   });
   const final = await linkedTarget(git, repository, plan.targetPath, await git.list(repository));
   if (
@@ -977,8 +977,7 @@ export async function executeWorktreeRequest(
             (state) => {
               mutation = state;
             },
-            startupGate?.allocate,
-            startupGate?.stopped,
+            startupGate,
           )
         : await remove(
             git,

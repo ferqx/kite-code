@@ -18,7 +18,7 @@ import {
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChildAgentIcon, useChildAgentAppearance } from './ApprovalHeader';
 import {
   CodeBlock,
@@ -49,6 +49,7 @@ import { mcpLoginToolLabel } from './mcp-login-presentation';
 import { statusLabel } from './status';
 import type { Message } from './types';
 import { Button } from './ui';
+import { useTerminalText } from './useTerminalText';
 import { webFetchBatchDisplay, webFetchPageLabel } from './web-fetch-batch-display';
 
 const TOOL_LABELS: Record<string, string> = {
@@ -871,6 +872,7 @@ function ShellOutput({
   metadataPending?: boolean;
 }) {
   const diagnostics = useDesktopDiagnostics();
+  const terminal = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const result = message.toolResult;
@@ -933,30 +935,69 @@ function ShellOutput({
         : executionUnconfirmed(message)
           ? undefined
           : message.status;
+  const outputText =
+    output ||
+    (shell?.output === undefined &&
+    !failure &&
+    !command &&
+    !preview &&
+    !message.settled &&
+    (message.status === 'running' || message.status === 'queued') &&
+    !executionUnconfirmed(message)
+      ? '等待输出…'
+      : '');
+  const visible = useTerminalText(
+    terminal,
+    useMemo(
+      () => ({
+        command,
+        preview,
+        outputText,
+        originalContent,
+        metadataPending,
+        failure,
+        resultSummary,
+        label,
+      }),
+      [
+        command,
+        preview,
+        outputText,
+        originalContent,
+        metadataPending,
+        failure,
+        resultSummary,
+        label,
+      ],
+    ),
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: transcript commits change the scroll height.
   useLayoutEffect(() => {
     if (follow.current && viewport.current)
       viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [command, preview, output]);
+  }, [visible.command, visible.preview, visible.outputText]);
   return (
-    <CodeBlock className="shell-output" data-status={displayStatus}>
+    <CodeBlock ref={terminal} className="shell-output" data-status={displayStatus}>
       <CodeBlockHeader className="shell-output-header">
         <CodeBlockTitle className="shell-output-title">
-          {command || preview ? (
-            <span className="shell-command-block" data-preview={preview ? 'true' : undefined}>
-              {preview && <span className="shell-command-preview-label">命令摘要 </span>}
+          {visible.command || visible.preview ? (
+            <span
+              className="shell-command-block"
+              data-preview={visible.preview ? 'true' : undefined}
+            >
+              {visible.preview && <span className="shell-command-preview-label">命令摘要 </span>}
               <span className="shell-prompt" aria-hidden="true">
                 ${' '}
               </span>
-              <code className="shell-command-text">{command ?? preview}</code>
+              <code className="shell-command-text">{visible.command ?? visible.preview}</code>
             </span>
           ) : (
             'Shell'
           )}
         </CodeBlockTitle>
-        {command && (
+        {visible.command && (
           <CodeBlockActions>
-            <CodeBlockCopyButton value={command} />
+            <CodeBlockCopyButton value={visible.command} />
           </CodeBlockActions>
         )}
       </CodeBlockHeader>
@@ -977,35 +1018,28 @@ function ShellOutput({
           },
         }}
       >
-        {metadataPending || originalContent ? (
-          <div className="shell-original-record">{!metadataPending && originalContent}</div>
+        {visible.metadataPending || visible.originalContent ? (
+          <div className="shell-original-record">
+            {!visible.metadataPending && visible.originalContent}
+          </div>
         ) : (
           <CodeBlockContent tabIndex={-1}>
-            <span className="shell-console-output">
-              {output ||
-                (shell?.output === undefined &&
-                !failure &&
-                !command &&
-                !preview &&
-                !message.settled &&
-                (message.status === 'running' || message.status === 'queued') &&
-                !executionUnconfirmed(message)
-                  ? '等待输出…'
-                  : '')}
-            </span>
+            <span className="shell-console-output">{visible.outputText}</span>
           </CodeBlockContent>
         )}
       </ScrollArea>
-      {!metadataPending && failure && failure !== 'Tool execution cancelled.' && (
-        <p className="shell-failure-reason">{failure}</p>
-      )}
-      {resultSummary && (
+      {!visible.metadataPending &&
+        visible.failure &&
+        visible.failure !== 'Tool execution cancelled.' && (
+          <p className="shell-failure-reason">{visible.failure}</p>
+        )}
+      {visible.resultSummary && (
         <CodeBlockFooter className="shell-output-footer">
           <span className="shell-result" role="status">
-            {label === '成功' && (
+            {visible.label === '成功' && (
               <HugeiconsIcon className="shell-result-icon" icon={Tick02Icon} aria-hidden="true" />
             )}
-            {resultSummary}
+            {visible.resultSummary}
           </span>
         </CodeBlockFooter>
       )}

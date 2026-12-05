@@ -249,7 +249,14 @@ const SessionRow = memo(function SessionRow({
   const openingDialog = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const awaitingInteraction = Boolean(session.pendingInteractions);
-  const statusLabel = sessionStatusLabel(session.status);
+  const runBusy = session.status === 'running' || session.status === 'waiting_execution';
+  const worktreeLabel =
+    session.worktreePreparation === 'creating'
+      ? '正在创建工作树'
+      : session.worktreePreparation === 'cancelling'
+        ? '正在取消创建工作树'
+        : undefined;
+  const statusLabel = (!runBusy && worktreeLabel) || sessionStatusLabel(session.status);
   const menuLabel = `${session.displayName} 更多操作`;
   return (
     <Tooltip open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen}>
@@ -293,8 +300,8 @@ const SessionRow = memo(function SessionRow({
             )}
             {awaitingInteraction ? (
               <Badge>待用户输入</Badge>
-            ) : session.status === 'running' || session.status === 'waiting_execution' ? (
-              <Spinner aria-label="会话运行中" />
+            ) : runBusy || worktreeLabel ? (
+              <Spinner aria-label={runBusy ? '会话运行中' : worktreeLabel} />
             ) : null}
             {session.hasUnreadTurn && (
               <span className="session-unread-dot" role="img" aria-label="有新结束的回复" />

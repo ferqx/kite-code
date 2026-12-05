@@ -52,6 +52,30 @@ export interface GitResult {
   stdoutHash?: string;
   failure?: WorktreeFailure;
 }
+
+export interface GitProcessProgress {
+  started(): void;
+  output(stream: 'stdout' | 'stderr', chunk: Buffer): void;
+}
+
+export function worktreeCreateGitArguments(
+  targetPath: string,
+  baseOid: string,
+  newBranch?: string,
+) {
+  return {
+    add: [
+      'worktree',
+      'add',
+      '--no-checkout',
+      ...(newBranch ? ['--no-track', '-b', newBranch] : ['--detach']),
+      '--',
+      targetPath,
+      baseOid,
+    ],
+    checkout: ['reset', '--hard', '--no-recurse-submodules', baseOid],
+  };
+}
 export function nulRecords(bytes: Buffer): string[] {
   if (!bytes.length) return [];
   if (bytes[bytes.length - 1] !== 0)
@@ -214,6 +238,8 @@ export class Git {
       inputFd?: number;
       outputHash?: { algorithm: 'sha1' | 'sha256'; prefix: string; bytes: bigint };
       allowFailure?: boolean;
+      progress?: GitProcessProgress;
+      observeResult?: (result: GitResult) => void;
       location?: { gitDir: string; workTree: string };
     } = {},
   ): Promise<GitResult> {
@@ -288,6 +314,7 @@ export class Git {
           }
           const stdout: Buffer[] = [],
             stderr: Buffer[] = [];
+          if (options.progress) child.once('spawn', options.progress.started);
           const hash = options.outputHash
             ? createHash(options.outputHash.algorithm).update(options.outputHash.prefix)
             : undefined;
@@ -311,14 +338,20 @@ export class Git {
             if (outSize > limits.gitStdoutBytes) {
               overflow = true;
               child.kill();
-            } else stdout.push(data);
+            } else {
+              stdout.push(data);
+              options.progress?.output('stdout', data);
+            }
           });
           child.stderr!.on('data', (data: Buffer) => {
             errSize += data.length;
             if (errSize > limits.gitStderrBytes) {
               overflow = true;
               child.kill();
-            } else stderr.push(data);
+            } else {
+              stderr.push(data);
+              options.progress?.output('stderr', data);
+            }
           });
           child.on('error', (error) => reject(processEventFailure(error, child.pid !== undefined)));
           child.on('close', (code) => {
@@ -346,7 +379,8 @@ export class Git {
         return fail('inspection_limit', 'Git output exceeded the complete inspection limit.');
       throw error;
     });
-    // Validate complete diagnostics without publishing untrusted paths, URLs or credentials.
+    options.observeResult?.(result);
+    // Validate complete diagnostics without publishing untrusted paths, URLs or credentials in tool frames.
     utf8(result.stderr);
     if (result.exitCode !== 0) {
       const failure = gitCommandFailure(result.exitCode);

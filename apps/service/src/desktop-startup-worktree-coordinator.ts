@@ -12,18 +12,21 @@ import {
   initializeStartupWorktreeGate,
   inspectWorktreeSource,
   parseGitWorktreeInput,
+  readStartupWorktreeGitProgress,
   releaseRecordedWorktreeLock,
   removeOwnedEmptyWorktreeDirectory,
   requestStartupWorktreeStop,
   resolveDefaultWorktreeTarget,
   type StartupWorktreeCleanup,
   type StartupWorktreeGate,
+  type StartupWorktreeGitResults,
   sameWorktreePathIdentity,
   sameWorktreeRepositoryAnchor,
   tryAcquireStartupWorktreeLease,
   validateWorktreePlan,
   type WorktreeFrame,
   type WorktreePlan,
+  worktreeCreateGitArguments,
   worktreeDigest,
   worktreePathIdentity,
 } from '@kite-ai/agent/permissions/shell';
@@ -35,7 +38,11 @@ import type {
   StartupWorktreeScope,
 } from '@kite-ai/agent/storage';
 import { defaultWindowsPathSecurity } from '@kite-ai/agent/windows-path-security';
-import type { StartupWorktreeAttemptView, StartupWorktreePort } from './desktop-startup-worktree';
+import {
+  type StartupWorktreeAttemptView,
+  type StartupWorktreePort,
+  startupWorktreeGitResultsSchema,
+} from './desktop-startup-worktree';
 import type { PermissionManagementPort } from './permission-management';
 import { inspectExecutionRoot } from './session-execution-root';
 import { createWorktreeHost } from './worktree-host';
@@ -52,6 +59,7 @@ interface Evidence {
   create?: Mutation;
   remove?: Mutation;
   allocation?: StartupWorktreeCleanup['allocation'];
+  gitResults?: StartupWorktreeGitResults;
   cleanup?: { outcome: 'retained'; reason: 'worktree_allocation_unverified' };
 }
 interface CoordinatorOptions {
@@ -216,7 +224,17 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     return latest;
   };
   function receipt(record: StartupWorktreeAttempt): StartupWorktreeAttemptView {
-    const branch = facts(record).branch ?? record.startBranch;
+    const evidence = facts(record);
+    const progress =
+      !evidence.gitResults &&
+      evidence.create &&
+      jobs.has(record.commandId) &&
+      validateWorktreePlan(evidence.create.plan)
+        ? readStartupWorktreeGitProgress(gateFor(evidence.create))
+        : undefined;
+    const live = progress && startupWorktreeGitResultsSchema.safeParse(progress.results);
+    const gitResults = evidence.gitResults ?? (live?.success ? live.data : undefined);
+    const branch = evidence.branch ?? record.startBranch;
     const phase =
       record.state === 'queued' || record.state === 'ready'
         ? 'creating'
@@ -233,6 +251,19 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       phase,
       ...(record.startBranch ? { startBranch: record.startBranch } : {}),
       ...(branch ? { branch } : {}),
+      ...(live?.success && progress && { gitProgressRevision: progress.revision }),
+      ...(record.targetUri && record.baseOid
+        ? {
+            gitCommands: {
+              ...worktreeCreateGitArguments(
+                evidence.create?.plan.targetPath ?? fileURLToPath(record.targetUri),
+                record.baseOid,
+              ),
+              verified: !!record.identity,
+              ...(gitResults && { results: gitResults }),
+            },
+          }
+        : {}),
       ...(record.code ? { code: record.code } : {}),
     };
   }
@@ -405,6 +436,21 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     return journal;
   }
 
+  async function retainGitResults(
+    record: StartupWorktreeAttempt,
+    gitResults: StartupWorktreeGitResults | undefined,
+  ) {
+    const saved = facts(record);
+    if (!gitResults || saved.gitResults) return record;
+    const parsed = startupWorktreeGitResultsSchema.safeParse(gitResults);
+    if (!parsed.success) return record;
+    for (const result of Object.values(parsed.data)) if (result) delete result.running;
+    return change(record, {
+      kind: 'record',
+      evidence: evidence({ ...saved, gitResults: parsed.data }),
+    });
+  }
+
   async function runMutation(
     worker: DesktopStartupWorktreeWorker,
     phase: 'create' | 'remove',
@@ -525,8 +571,9 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
   }
 
   async function cleanup(record: StartupWorktreeAttempt) {
+    const create = releaseLock(record, facts(record).create);
+    record = await retainGitResults(record, create?.gitResults);
     const old = facts(record);
-    const create = releaseLock(record, old.create);
     releaseLock(record, old.remove);
     if (old.create && record.targetUri) {
       const signal = service.signal;
@@ -670,6 +717,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
           await change(record, { kind: 'record', evidence: evidence(withoutDispatch) });
           throw new AgentError('startup_worktree_process_busy');
         }
+        record = await retainGitResults(record, result?.gitResults);
         if (result?.frame?.businessOutcome !== 'succeeded' || !result.allocation)
           throw new AgentError(code(result?.frame?.details, 'worktree_creation_failed'));
         await trust(record);

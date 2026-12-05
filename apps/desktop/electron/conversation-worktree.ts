@@ -216,6 +216,8 @@ export class NativeConversationWorktrees {
       workspaceId: value.workspaceId,
       branch: value.branch ?? value.startBranch ?? 'HEAD',
       status: this.status(value, this.records.get(value.commandId)),
+      ...(value.phase === 'creating' && { requestSubmitted: true }),
+      ...(value.gitCommands && { gitCommands: value.gitCommands }),
       reason: this.results.get(value.commandId)?.code ?? value.code,
     }));
     const records = [...this.records.values()];
@@ -467,6 +469,11 @@ export class NativeConversationWorktrees {
     if (old && BigInt(old.revision) > BigInt(row.revision)) return;
     const entry = this.records.get(row.commandId);
     if (entry && !originalAttempt(entry, row)) return;
+    if (
+      old?.revision === row.revision &&
+      (old.gitProgressRevision ?? 0) > (row.gitProgressRevision ?? 0)
+    )
+      row = { ...row, gitCommands: old.gitCommands, gitProgressRevision: old.gitProgressRevision };
     this.observed.set(row.commandId, row);
     if (entry && (worktreeOutcome(row) || (entry.settled && entry.terminal))) {
       if (!this.results.get(row.commandId)?.creation) this.consumeInitialPreparation(entry);

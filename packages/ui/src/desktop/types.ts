@@ -7,10 +7,25 @@ export type WebFetchBatchPage =
       readonly httpStatus?: number;
     };
 
+export interface WorktreeGitResult {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly truncated: boolean;
+  readonly running?: true;
+}
+
 export interface WorktreePreparation {
   readonly commandId: string;
   readonly branch: string;
   readonly status: 'creating' | 'cancelling' | 'created' | 'cancelled' | 'failed';
+  readonly requestSubmitted?: boolean;
+  readonly gitCommands?: {
+    readonly add: readonly string[];
+    readonly checkout: readonly string[];
+    readonly verified: boolean;
+    readonly results?: Partial<Record<'add' | 'checkout', WorktreeGitResult>>;
+  };
   readonly reason?: string;
 }
 
@@ -323,6 +338,7 @@ export interface SessionSummary {
   readonly awaitingFirstMessage?: boolean;
   /** Window-local observation order among pending rows; larger means newer, not a time. */
   readonly awaitingFirstMessageOrder?: number;
+  readonly worktreePreparation?: 'creating' | 'cancelling';
   /** Host-confirmed successful worktree creation history; not a live path check. */
   readonly hasCreatedWorktree?: boolean;
   /** Host-confirmed latest terminal turn has not been read in this client. */

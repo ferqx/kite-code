@@ -500,10 +500,12 @@ async function holdWindowsRemoval(
         ({ session }) => session.id,
       );
     try {
-      expect((await reserve('first-input', 'first', 'alternate')).attempts[0]).toMatchObject({
+      const reserved = (await reserve('first-input', 'first', 'alternate')).attempts[0];
+      expect(reserved).toMatchObject({
         sessionId: 'first',
         phase: 'reserved',
       });
+      expect(reserved?.gitCommands).toBeUndefined();
       expect(await visibleSessionIds()).toContain('first');
       const savedMessages = await runtime.listMessages('first');
       expect(savedMessages).toEqual([
@@ -514,14 +516,40 @@ async function holdWindowsRemoval(
       );
       expect(await runtime.getCommand('first-input')).toBeNull();
       expect(model.requests).toHaveLength(0);
+      onMutation = async (_target, sessionId) => {
+        if (sessionId !== 'first') return;
+        const [live] = (
+          await coordinator.port({
+            operation: 'lookup',
+            expectedStoreId,
+            commandId: 'first-input',
+          })
+        ).attempts;
+        expect(live?.phase).toBe('creating');
+        expect(live?.gitProgressRevision).toBeGreaterThan(0);
+        expect(live?.gitCommands?.results).toMatchObject({
+          add: { exitCode: 0, stderr: expect.stringContaining('Preparing worktree') },
+        });
+      };
       const original = await submit('first-input');
       expect(original.attempts[0], JSON.stringify({ original, workerFailures })).toMatchObject({
         phase: 'creating',
+        gitCommands: { verified: false },
       });
       const created = await readResult('first-input', 'accepted');
+      onMutation = undefined;
       expect(created.branch).toBe('alternate');
       const active = (await attempt('first-input'))!;
       const acceptedTarget = fileURLToPath(active.targetUri!);
+      expect(created.gitCommands).toMatchObject({
+        add: ['worktree', 'add', '--no-checkout', '--detach', '--', acceptedTarget, alternate],
+        checkout: ['reset', '--hard', '--no-recurse-submodules', alternate],
+        verified: true,
+        results: {
+          add: { exitCode: 0, stderr: expect.stringContaining('Preparing worktree') },
+          checkout: { exitCode: 0, stdout: expect.stringContaining('HEAD is now at') },
+        },
+      });
       expect(readFileSync(join(acceptedTarget, 'tracked.txt'), 'utf8')).toBe('alternate\n');
       expect(git('-C', acceptedTarget, 'rev-parse', 'HEAD')).toBe(alternate);
       expect(await runtime.getSessionExecutionRoot({ sessionId: 'first' })).toMatchObject({
@@ -640,6 +668,7 @@ async function holdWindowsRemoval(
       });
       expect(await readResult('failed-input', 'failed')).toMatchObject({
         code: 'workspace_untrusted',
+        gitCommands: { results: { add: { exitCode: 0 }, checkout: { exitCode: 0 } } },
       });
       expect(failedCheckout).toBeDefined();
       assertCleaned(failedCheckout!);
@@ -721,7 +750,16 @@ async function holdWindowsRemoval(
         const target = fileURLToPath((await attempt(pending.commandId))!.targetUri!);
         await Bun.sleep(1200);
         expect((await readResult('second-input', 'cleaning')).revision).toBe(pending.revision);
-        expect(held.child.readEvidence().job.activeProcesses).toBeGreaterThan(0);
+        const members = held.child.retainMembers();
+        try {
+          const original = members.find(
+            ({ pid, creationTime }) =>
+              pid === held.child.pid && creationTime === held.child.rootCreationTime,
+          );
+          expect(original?.inspect()).toBe('alive');
+        } finally {
+          for (const member of members) member.close();
+        }
         expect(fenceStartupWorktreeGate(held.gate)).toEqual({ state: 'busy' });
         expect(existsSync(target)).toBe(true);
         expect(registeredRoots()).toContain(target);
@@ -1035,5 +1073,6 @@ async function holdWindowsRemoval(
       }
     }
   },
-  windows ? 175_000 : 85_000,
+  // The Windows run serially creates and cleans up several real checkouts across restarts.
+  windows ? 300_000 : 85_000,
 );

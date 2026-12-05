@@ -157,6 +157,41 @@ function mockLateMountSnapshot(late: () => boolean, unavailable: boolean) {
 }
 
 describe('trusted worktree worker: real Git', () => {
+  test('observes the real Git exit code, stdout and stderr before reporting a nonzero exit', async () => {
+    const f = fixture();
+    const { git } = f.request('list');
+    const runner = new Git(git.path, git.sha256, f.hooks);
+    const results: { exitCode: number; stdout: Buffer; stderr: Buffer }[] = [];
+    const events: string[] = [];
+    const progress = {
+      started: () => events.push('started'),
+      output: (stream: 'stdout' | 'stderr') => events.push(stream),
+    };
+    const observeResult = (value: (typeof results)[number]) => {
+      results.push(value);
+      events.push('exit');
+    };
+    await runner.run(f.source, ['rev-parse', 'HEAD'], { observeResult, progress });
+    expect(events[0]).toBe('started');
+    expect(events.slice(1, -1)).toContain('stdout');
+    expect(events.at(-1)).toBe('exit');
+    events.length = 0;
+    await expect(
+      runner.run(f.source, ['rev-parse', '--verify', 'refs/heads/missing^{commit}'], {
+        observeResult,
+        progress,
+      }),
+    ).rejects.toMatchObject({ code: 'git_operation_failed' });
+    expect(events[0]).toBe('started');
+    expect(events.slice(1, -1)).toContain('stderr');
+    expect(events.at(-1)).toBe('exit');
+    expect(results.map(({ exitCode }) => exitCode)).toEqual([0, 128]);
+    expect(results[0]!.stdout.toString().trim()).toBe(f.run(['rev-parse', 'HEAD']).trim());
+    expect(results[0]!.stderr).toHaveLength(0);
+    expect(results[1]!.stdout).toHaveLength(0);
+    expect(results[1]!.stderr.toString()).toContain('fatal:');
+  });
+
   test('desktop startup worker refuses create and remove when the gate environment is missing', async () => {
     const f = fixture();
     const path = join(f.root, 'desktop-startup-worktree');
