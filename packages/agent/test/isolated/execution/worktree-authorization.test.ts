@@ -483,8 +483,9 @@ async function fixture(
               id: 'delegate',
               name: 'spawn_agent',
               arguments: JSON.stringify({
-                preset: 'general',
-                prompt: 'Perform the exact inert worktree operation.',
+                agent_type: 'general',
+                task_name: 'Inert worktree worker',
+                message: 'Perform the exact inert worktree operation.',
               }),
             },
             { ...finish, reason: 'tool_calls' },
