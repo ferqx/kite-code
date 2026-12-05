@@ -1,3 +1,6 @@
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+#include <cstdio>
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define NAPI_VERSION 8
