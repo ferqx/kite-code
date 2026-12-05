@@ -253,6 +253,8 @@ export class NativeCaller {
   private selectedEnvironmentRevision = 0;
   private outputFilesRevision = 0;
   private outputLibraryRevision = 0;
+  private outputLibraryRefreshTimer?: ReturnType<typeof setTimeout>;
+  private outputLibraryRefreshDeadline?: number;
   private readonly outputLibraryThumbnails = new OutputLibraryThumbnails();
   private readonly outputDisplayVersions = new NativeOutputDisplayVersions();
   private observedMessages = new Map<string, Message>();
@@ -1638,6 +1640,7 @@ export class NativeCaller {
               this.selectedEnvironmentRevision++;
               this.outputFilesRevision++;
               this.outputLibraryRevision++;
+              this.clearOutputLibraryRefresh();
               this.outputLibraryThumbnails.reset();
               this.outputSources.reset();
               this.outputDisplayVersions.reset();
@@ -1803,8 +1806,9 @@ export class NativeCaller {
                 change.type === 'session.created' ||
                 this.environment.includesSession(changedSession);
               const outputRecord = nativeOutputRecord(change);
-              if (
-                outputRecord?.kind === 'delivery' ||
+              if (outputRecord?.kind === 'delivery') {
+                this.scheduleOutputLibraryRefresh();
+              } else if (
                 outputRecord?.kind === 'output' ||
                 change.type === 'session.forked' ||
                 change.type === 'session.renamed' ||
@@ -2854,14 +2858,14 @@ export class NativeCaller {
         const revision = this.outputLibraryRevision;
         const thumbnails = this.outputLibraryThumbnails.beginPage(
           JSON.stringify([storeId, search, category]),
-          before === undefined,
+          before,
         );
         const page = await this.client.listOutputLibrary({ storeId, search, category, before });
         this.assertGeneration(generation);
         if (this.observationUnavailable || this.client.serverInfo?.storeId !== page.storeId)
           throw new ClientError('output_library_unavailable');
         if (revision === this.outputLibraryRevision)
-          this.outputLibraryThumbnails.remember(thumbnails, page.items);
+          this.outputLibraryThumbnails.remember(thumbnails, page);
         result = { kind: 'outputs.library', page };
         break;
       }
@@ -5413,9 +5417,30 @@ export class NativeCaller {
     return { ...resolved.summary, sourceHash: resolved.reference.hash };
   }
   private invalidateOutputLibrary() {
+    this.clearOutputLibraryRefresh();
     this.outputLibraryRevision++;
     this.outputLibraryThumbnails.reset();
     this.changed();
+  }
+  private scheduleOutputLibraryRefresh() {
+    // A collection publishes immutable delivery rows individually. Keep the
+    // current admission through the burst. Hides, deletes and resets stay immediate.
+    clearTimeout(this.outputLibraryRefreshTimer);
+    const now = Date.now();
+    this.outputLibraryRefreshDeadline ??= now + 1500;
+    this.outputLibraryRefreshTimer = setTimeout(
+      () => {
+        this.clearOutputLibraryRefresh();
+        this.outputLibraryRevision++;
+        this.changed();
+      },
+      Math.max(0, Math.min(350, this.outputLibraryRefreshDeadline - now)),
+    );
+  }
+  private clearOutputLibraryRefresh() {
+    clearTimeout(this.outputLibraryRefreshTimer);
+    this.outputLibraryRefreshTimer = undefined;
+    this.outputLibraryRefreshDeadline = undefined;
   }
   private checkLibraryOutput(generation: number, target: OutputFileTarget) {
     this.assertGeneration(generation);
@@ -5515,6 +5540,7 @@ export class NativeCaller {
     return this.workspaceChanges.githubUrl(path);
   }
   detach() {
+    this.clearOutputLibraryRefresh();
     this.outputLibraryThumbnails.reset();
     if (this.selected && this.client.serverInfo?.storeId)
       this.detachedSelection = {

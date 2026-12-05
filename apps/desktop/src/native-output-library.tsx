@@ -1,4 +1,4 @@
-import type { OutputLibraryPage } from '@kite-ai/client';
+import type { OutputFileTarget, OutputLibraryPage } from '@kite-ai/client';
 import {
   Button,
   OutputLibrary,
@@ -9,6 +9,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge } from './native-bridge';
 import { outputLibraryImageMediaType } from './output-files-bridge';
+import { OutputLibraryThumbnailCache } from './output-library-thumbnail-cache';
 import './native-output-library.css';
 
 export type LibraryView = {
@@ -23,61 +24,89 @@ type LibraryContents = {
 };
 
 const thumbnailQueue = new WeakMap<NativeBridge, Promise<void>>();
-const thumbnailCacheSize = 32;
+const thumbnailKey = (file: OutputLibraryItem) =>
+  JSON.stringify([
+    outputLibraryFileKey(file),
+    outputLibraryImageMediaType(file),
+    file.size,
+    file.contentHash,
+  ]);
 
 function LibraryThumbnail({
   bridge,
   generation,
   file,
   cache,
+  readable,
 }: {
   bridge: NativeBridge;
   generation: number;
   file: OutputLibraryItem;
-  cache: Map<string, string>;
+  cache: OutputLibraryThumbnailCache;
+  readable: boolean;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const key = outputLibraryFileKey(file);
-  const [src, setSrc] = useState(() => cache.get(key));
+  const key = thumbnailKey(file);
+  const { storeId, sessionId, fileId, locator } = file;
+  const kind = locator.kind;
+  const locatorId = locator.kind === 'legacy-operation' ? locator.executionId : locator.key;
+  const [src, setSrc] = useState(() => cache.peek(key));
   useEffect(() => {
-    if (!anchor.current || src) return;
+    const element = anchor.current;
+    if (!element) return;
+    if (src) {
+      cache.get(key);
+      return;
+    }
+    if (!readable) return;
     let active = true;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return;
-      observer.disconnect();
-      const previous = thumbnailQueue.get(bridge) ?? Promise.resolve();
-      const next = previous
-        .then(async () => {
-          if (!active) return;
-          const cached = cache.get(key);
-          if (cached) {
-            setSrc(cached);
-            return;
-          }
-          const { storeId, sessionId, fileId, locator } = file;
-          const result = await bridge.request({
-            method: 'outputs.library.thumbnail',
-            generation,
-            target: { storeId, sessionId, fileId, locator },
-          });
-          if (result && 'src' in result && /^data:image\/(png|webp);base64,/.test(result.src)) {
-            cache.set(key, result.src);
-            if (cache.size > thumbnailCacheSize) cache.delete(cache.keys().next().value!);
-            if (active) setSrc(result.src);
-          }
-        })
-        .catch(() => {});
-      thumbnailQueue.set(bridge, next);
-    });
-    observer.observe(anchor.current);
+    const version = cache.version;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        observer.disconnect();
+        const previous = thumbnailQueue.get(bridge) ?? Promise.resolve();
+        const next = previous
+          .then(async () => {
+            if (!active || cache.version !== version) return;
+            const cached = cache.get(key);
+            if (cached) {
+              setSrc(cached);
+              return;
+            }
+            const locator: OutputFileTarget['locator'] =
+              kind === 'legacy-operation'
+                ? { kind, executionId: locatorId }
+                : { kind, key: locatorId };
+            const result = await bridge.request({
+              method: 'outputs.library.thumbnail',
+              generation,
+              target: { storeId, sessionId, fileId, locator },
+            });
+            if (
+              cache.version === version &&
+              result &&
+              'src' in result &&
+              /^data:image\/(png|webp);base64,/.test(result.src)
+            ) {
+              cache.set(key, result.src);
+              if (active) setSrc(result.src);
+            }
+          })
+          .catch(() => {});
+        thumbnailQueue.set(bridge, next);
+      },
+      { root: element.closest('.output-library-scroll'), rootMargin: '96px 0px' },
+    );
+    observer.observe(element);
     return () => {
       active = false;
       observer.disconnect();
     };
-  }, [bridge, generation, file, cache, key, src]);
+  }, [bridge, generation, storeId, sessionId, fileId, kind, locatorId, cache, key, src, readable]);
   return (
     <span className="output-library-thumbnail" ref={anchor} aria-hidden="true">
-      {src && <img src={src} alt="" />}
+      {src && <img src={src} alt="" decoding="async" />}
     </span>
   );
 }
@@ -101,7 +130,8 @@ export function NativeOutputLibrary(props: {
   const query = JSON.stringify([generation, storeId, category, search]);
   const scope = JSON.stringify([generation, storeId]);
   const scrollport = useRef<HTMLDivElement>(null);
-  const thumbnailCache = useMemo(() => ({ scope, images: new Map<string, string>() }), [scope]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Cache belongs to this bridge, generation and Store.
+  const thumbnailCache = useMemo(() => new OutputLibraryThumbnailCache(), [bridge, scope]);
   const currentScope = useRef<string | undefined>(undefined);
   const actions = useRef(new Set<string>());
   const [pendingActions, setPendingActions] = useState<ReadonlySet<string>>(new Set());
@@ -118,6 +148,11 @@ export function NativeOutputLibrary(props: {
   const failed = failure?.query === query && failure.revision === revision;
   const retrying = failed && failure.attempt !== retry;
   const busy = available && (retrying || (!failed && visible?.revision !== revision));
+
+  useEffect(() => {
+    if (!available) thumbnailCache.clear();
+    return () => thumbnailCache.clear();
+  }, [available, thumbnailCache]);
 
   useEffect(() => {
     if (!available || !storeId) {
@@ -165,14 +200,14 @@ export function NativeOutputLibrary(props: {
       setContents({ query, revision, items });
       setFailure(undefined);
     };
-    const timer = setTimeout(
-      () => {
-        void read().catch(() => {
-          if (active) setFailure({ query, revision, attempt: retry });
-        });
-      },
-      search && loadedQuery.current !== query ? 160 : 0,
-    );
+    // A collection can publish several files in succession. Let the existing
+    // list stay visible while a single refresh admits the updated items.
+    const delay = loadedQuery.current === query ? 120 : search ? 160 : 0;
+    const timer = setTimeout(() => {
+      void read().catch(() => {
+        if (active) setFailure({ query, revision, attempt: retry });
+      });
+    }, delay);
     return () => {
       active = false;
       clearTimeout(timer);
@@ -213,6 +248,7 @@ export function NativeOutputLibrary(props: {
       )
         throw Error('output_library_action_failed');
       if (!result.removed) return;
+      thumbnailCache.delete(thumbnailKey(file));
       const row = document.activeElement?.closest<HTMLElement>('[data-output-library-file]');
       if (row?.dataset.outputLibraryFile === key) {
         const next = row.nextElementSibling ?? row.previousElementSibling;
@@ -298,11 +334,12 @@ export function NativeOutputLibrary(props: {
         outputLibraryImageMediaType(file) &&
         visible && (
           <LibraryThumbnail
-            key={thumbnailCache.scope}
+            key={JSON.stringify([scope, thumbnailKey(file)])}
             bridge={bridge}
             generation={generation}
             file={file}
-            cache={thumbnailCache.images}
+            cache={thumbnailCache}
+            readable={!busy && !failed}
           />
         )
       }

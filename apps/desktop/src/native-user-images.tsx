@@ -239,8 +239,9 @@ function NativeUserImage({
   image,
   index,
   onPreview,
+  scopeKey,
   ...props
-}: Props & { image: ImageDescriptor; index: number; onPreview: () => void }) {
+}: Props & { image: ImageDescriptor; index: number; onPreview: () => void; scopeKey: string }) {
   const readActive = useConversationReadActive();
   const retention = useConversationResourceRetention();
   const readAvailable = props.readAvailable && readActive;
@@ -248,21 +249,15 @@ function NativeUserImage({
   const [url, setUrl] = useState(''),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(''),
-    [nearby, setNearby] = useState(false),
+    [nearby, setNearby] = useState<boolean>(),
     [visible, setVisible] = useState(typeof document === 'undefined' || !document.hidden);
   const card = useRef<HTMLDivElement>(null);
-  const readScope = JSON.stringify([
-    props.generation,
-    props.viewSelection,
-    props.historyEpoch,
-    props.childHandle,
-  ]);
-  const current = useRef({ props, image, index, readAvailable, readScope });
+  const current = useRef({ props, image, index, readAvailable, scopeKey });
   useLayoutEffect(() => {
-    current.current = { props, image, index, readAvailable, readScope };
+    current.current = { props, image, index, readAvailable, scopeKey };
   });
   const read = useRef<AbortController | undefined>(undefined),
-    ownedUrl = useRef(''),
+    releasePreview = useRef<(() => void) | undefined>(undefined),
     unregister = useRef<(() => void) | undefined>(undefined);
   const stopRead = useCallback(() => {
     read.current?.abort();
@@ -273,10 +268,23 @@ function NativeUserImage({
     stopRead();
     unregister.current?.();
     unregister.current = undefined;
-    if (ownedUrl.current) URL.revokeObjectURL(ownedUrl.current);
-    ownedUrl.current = '';
+    releasePreview.current?.();
+    releasePreview.current = undefined;
     setUrl('');
   }, [stopRead]);
+  const showPreview = useCallback(
+    (preview: NonNullable<ReturnType<NativeImagePreviews['getDisplayPreview']>>) => {
+      releasePreview.current = preview.release;
+      unregister.current = retention?.retain({
+        bytes: preview.cost,
+        release: clear,
+        releaseOnWindowHide: true,
+      });
+      setFirstFrame(preview.firstFrame);
+      setUrl(preview.url);
+    },
+    [retention, clear],
+  );
   useEffect(() => {
     const element = card.current;
     if (!element) return;
@@ -286,7 +294,27 @@ function NativeUserImage({
       return;
     }
     const observer = new Observer(
-      (entries) => setNearby(entries.some((entry) => entry.isIntersecting)),
+      (entries) => {
+        const openingTool = element.closest(
+          '.tool-image-activity > .tool-activity-content[data-state="open"]',
+        );
+        setNearby(
+          entries.some(({ isIntersecting, boundingClientRect: card, rootBounds: viewport }) => {
+            if (isIntersecting) return true;
+            // A card can be inside the viewport while the opening disclosure clips it to zero.
+            return (
+              !!openingTool &&
+              !!viewport &&
+              card.width > 0 &&
+              card.height > 0 &&
+              card.left < viewport.right &&
+              card.right > viewport.left &&
+              card.top < viewport.bottom &&
+              card.bottom > viewport.top
+            );
+          }),
+        );
+      },
       { root: element.closest('.conversation-viewport'), rootMargin: '160px' },
     );
     observer.observe(element);
@@ -296,11 +324,7 @@ function NativeUserImage({
     const document = card.current!.ownerDocument;
     const hide = () => {
       setVisible(!document.hidden);
-      if (document.hidden) {
-        clear();
-        setUrl('');
-        setLoading(false);
-      }
+      if (document.hidden) clear();
     };
     setVisible(!document.hidden);
     document.addEventListener('visibilitychange', hide);
@@ -311,13 +335,15 @@ function NativeUserImage({
     };
   }, [clear, stopRead, retention]);
   const open = useCallback(
-    async (scope = current.current.readScope) => {
+    async (scope = current.current.scopeKey) => {
+      const owner = card.current?.ownerDocument;
       if (
         read.current ||
-        ownedUrl.current ||
+        releasePreview.current ||
         !current.current.readAvailable ||
-        scope !== current.current.readScope ||
-        card.current?.ownerDocument.hidden
+        scope !== current.current.scopeKey ||
+        !owner ||
+        owner.hidden
       )
         return;
       const abort = new AbortController();
@@ -332,20 +358,17 @@ function NativeUserImage({
           image,
           abort.signal,
           () =>
-            current.current.readAvailable &&
-            current.current.readScope === scope &&
-            !card.current?.ownerDocument.hidden,
+            current.current.readAvailable && current.current.scopeKey === scope && !owner.hidden,
         );
-        if (read.current !== abort || abort.signal.aborted) return;
-        const next = URL.createObjectURL(preview.blob);
-        ownedUrl.current = next;
-        unregister.current = retention?.retain({
-          bytes: preview.cost,
-          release: clear,
-          releaseOnWindowHide: true,
-        });
-        setFirstFrame(preview.frame === 'first');
-        setUrl(next);
+        if (
+          read.current !== abort ||
+          abort.signal.aborted ||
+          !current.current.readAvailable ||
+          current.current.scopeKey !== scope ||
+          owner.hidden
+        )
+          return;
+        showPreview(props.previews.rememberDisplayPreview(scope, index, preview, owner));
       } catch {
         if (!abort.signal.aborted) setError('图片预览失败，请重试。');
       } finally {
@@ -355,18 +378,40 @@ function NativeUserImage({
         }
       }
     },
-    [retention, clear],
+    [showPreview],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Clipping during the tool disclosure's exit animation is not a scroll-away.
     // Keep already verified pixels until Radix unmounts the closing body; pending
     // reads still stop below, and window hiding / normal offscreen release stay intact.
     const closing = card.current?.closest('.tool-activity-content[data-state="closed"]');
-    if (!visible || (!nearby && !closing)) clear();
-    else if (nearby && readAvailable) void open(readScope);
+    if (!visible || (nearby === false && !closing)) clear();
+    else if (
+      !closing &&
+      readAvailable &&
+      !releasePreview.current &&
+      !card.current?.ownerDocument.hidden
+    ) {
+      const cached = props.previews.getDisplayPreview(scopeKey, index);
+      if (cached) {
+        setError('');
+        showPreview(cached);
+      } else if (nearby) void open(scopeKey);
+    }
     // Scope changes and Activity deactivation stop pending bytes, retaining verified media.
     return stopRead;
-  }, [nearby, visible, readAvailable, readScope, clear, open, stopRead]);
+  }, [
+    nearby,
+    visible,
+    readAvailable,
+    scopeKey,
+    index,
+    props.previews,
+    clear,
+    open,
+    showPreview,
+    stopRead,
+  ]);
   return (
     <Attachment ref={card} orientation="vertical" className="composer-attachment native-user-image">
       <AttachmentMedia
@@ -425,12 +470,16 @@ export function NativeUserImages(props: Props) {
     () => (original.current?.key === scopeKey ? original.current.scope : undefined),
     [scopeKey],
   );
-  const onOriginalScopeRejected = useCallback((scope: NativeImageOriginalScope | undefined) => {
-    if (!scope || original.current?.scope !== scope) return;
-    // Keep the retired identity for a later fresh-open refusal in this same
-    // observation; it stays ineligible for both cache lookup and refill.
-    setSelectedId(null);
-  }, []);
+  const onOriginalScopeRejected = useCallback(
+    (scope: NativeImageOriginalScope | undefined) => {
+      if (!scope || original.current?.scope !== scope) return;
+      props.previews.forgetDisplayPreviews(scopeKey);
+      // Keep the retired identity for a later fresh-open refusal in this same
+      // observation; it stays ineligible for both cache lookup and refill.
+      setSelectedId(null);
+    },
+    [props.previews, scopeKey],
+  );
   useLayoutEffect(() => {
     const owner = document;
     const retire = () => {
@@ -504,6 +553,7 @@ export function NativeUserImages(props: Props) {
             {...props}
             originalScope={originalScope}
             onOriginalScopeRejected={onOriginalScopeRejected}
+            scopeKey={scopeKey}
             image={image}
             index={index}
             onPreview={() => setSelectedId(String(index))}

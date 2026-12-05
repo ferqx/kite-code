@@ -149,6 +149,36 @@ test('scope clearing rejects queued consumers, retires the worker, and failures 
     f.previews.clear();
   }
 });
+test('display URLs use the exact scope and bounded LRU, and eviction does not blank a mounted card', async () => {
+  const { previews } = fixture();
+  const owner = new EventTarget() as Document;
+  const rendered = new Blob(['small'], { type: 'image/webp' });
+  const thumbnail = {
+    blob: rendered,
+    width: 512,
+    height: 512,
+    cost: rendered.size + 512 * 512 * 4,
+  };
+  try {
+    const mounted = previews.rememberDisplayPreview('first', 0, thumbnail, owner);
+    expect(previews.getDisplayPreview('another selection', 0)).toBeUndefined();
+    expect(previews.getDisplayPreview('first', 1)).toBeUndefined();
+    for (let index = 1; index <= 32; index++)
+      previews.rememberDisplayPreview('first', index, thumbnail, owner).release();
+    expect(previews.getDisplayPreview('first', 0)).toBeUndefined();
+    expect(await (await fetch(mounted.url)).text()).toBe('small');
+    mounted.release();
+    await expect(fetch(mounted.url)).rejects.toThrow();
+    const recent = previews.getDisplayPreview('first', 32)!;
+    const url = recent.url;
+    recent.release();
+    previews.forgetDisplayPreviews('first');
+    expect(previews.getDisplayPreview('first', 32)).toBeUndefined();
+    await expect(fetch(url)).rejects.toThrow();
+  } finally {
+    previews.clear();
+  }
+});
 test('pending original payloads and queue count have bounded admission and cancelled queued jobs never enter the worker', async () => {
   const f = fixture();
   try {

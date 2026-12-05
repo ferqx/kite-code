@@ -14,9 +14,14 @@ import {
 } from '../../electron/image-display-service';
 import { buildImageDisplay } from '../../scripts/build-image-display';
 import {
+  isNativeImageDisplayRequest,
   type NativeImageDisplayMediaType,
   nativeImageDisplaySourceByteLimit,
 } from '../../src/native-image-display-bridge';
+import {
+  OutputLibraryThumbnailCache,
+  outputLibraryThumbnailEdge,
+} from '../../src/output-library-thumbnail-cache';
 
 let directory: string, assets: ImageDisplayAssets, png: Buffer;
 const signal = () => new AbortController().signal;
@@ -61,6 +66,44 @@ function gone(pid: number) {
     return true;
   }
 }
+
+test('library thumbnail has an internal compact size and the regular renderer IPC keeps its original sizes', async () => {
+  const codec = service();
+  try {
+    const source = await sharp(png).resize(800, 400).png().toBuffer();
+    const input = { bytes: source, id: 'list-thumbnail', mediaType: 'image/png' as const };
+    const edge = outputLibraryThumbnailEdge;
+    expect(isNativeImageDisplayRequest({ ...input, edge })).toBe(false);
+    const thumb = await codec.render({
+      source: { bytes: source },
+      mediaType: input.mediaType,
+      edge,
+      signal: signal(),
+    });
+    expect(thumb).toMatchObject({ width: 160, height: 80, sourceWidth: 800, sourceHeight: 400 });
+    expect(imageDisplayContainer(thumb.bytes)).toBe('webp');
+  } finally {
+    await codec.dispose();
+  }
+});
+
+test('library thumbnails survive a long scroll, favor recently viewed images and retire on clear', () => {
+  const cache = new OutputLibraryThumbnailCache();
+  for (let index = 0; index < 256; index++) cache.set(String(index), `thumbnail ${index}`);
+  expect(cache.get('0')).toBe('thumbnail 0');
+  cache.set('256', 'thumbnail 256');
+  expect(cache.peek('1')).toBeUndefined();
+  expect(cache.peek('0')).toBe('thumbnail 0');
+  cache.delete('0');
+  expect(cache.peek('0')).toBeUndefined();
+  const version = cache.version;
+  cache.clear();
+  expect(cache.version).toBeGreaterThan(version);
+  expect(cache.peek('256')).toBeUndefined();
+  for (let index = 0; index < 32; index++) cache.set(String(index), 'x'.repeat(1024 * 1024));
+  expect(cache.peek('0')).toBeUndefined();
+  expect(cache.peek('31')).toHaveLength(1024 * 1024);
+});
 
 test('self-contained emitted codec decodes PNG JPEG WebP GIF without source-tree modules and leaves originals unchanged', async () => {
   const codec = service();

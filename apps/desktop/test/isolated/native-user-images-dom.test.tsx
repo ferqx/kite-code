@@ -331,7 +331,7 @@ async function fixture(nativeHost = false) {
   };
 }
 
-test('visible history images share one read queue, retain verified previews during calibration and release out-of-view and hidden resources', async () => {
+test('history images share a read queue and reuse verified thumbnails when scrolling within the same selection', async () => {
   const f = await fixture();
   try {
     await f.render(6);
@@ -355,13 +355,13 @@ test('visible history images share one read queue, retain verified previews duri
     expect(f.revoked).toHaveLength(0);
     await f.intersect(false);
     expect(f.host.querySelectorAll('img')).toHaveLength(0);
-    expect(f.revoked).toEqual(f.urls);
+    expect(f.revoked).toHaveLength(0);
     await f.intersect(true);
-    await f.until(
-      () => f.calls.filter((request) => request.method === 'input.image.open').length === 7,
+    expect([...f.host.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(
+      f.urls,
     );
-    await f.release();
-    await f.until(() => f.host.querySelectorAll('img').length === 1);
+    expect(f.calls.filter((request) => request.method === 'input.image.open')).toHaveLength(6);
+    expect(f.urls).toHaveLength(6);
     await f.visibility(false);
     expect(f.host.querySelectorAll('img')).toHaveLength(0);
     expect(f.revoked).toEqual(f.urls);
@@ -416,7 +416,7 @@ test('image metadata failures provide a retry without repeated reads and do not 
   }
 });
 
-test('cached image identity survives a new read selection without reopening and cached eviction releases its URL', async () => {
+test('cached image identity survives a new read selection and eviction releases its mounted card', async () => {
   const f = await fixture();
   try {
     await f.render(1, true, 1, 'a');
@@ -440,6 +440,11 @@ test('cached image identity survives a new read selection without reopening and 
       await f.render(1, true, index + 4, id);
       await f.measured();
     }
+    await f.render(1, false, 20, 'a');
+    expect(f.host.querySelector('img')).toBeNull();
+    expect(image.isConnected).toBe(false);
+    expect(f.revoked).toHaveLength(0);
+    await f.visibility(false);
     expect(f.revoked).toEqual([url!]);
   } finally {
     await f.close();
@@ -454,10 +459,9 @@ test('removing an active image and hiding the window release media even for paus
     await f.release();
     await f.until(() => f.host.querySelectorAll('img').length === 1);
     await f.render(0, true, 1, 'a');
-    expect(f.revoked).toEqual(f.urls);
+    expect(f.host.querySelector('img')).toBeNull();
     await f.render(1, true, 1, 'a');
     await f.intersect(true);
-    await f.release();
     await f.until(() => f.host.querySelectorAll('img').length === 1);
     await f.render(1, true, 2, 'b');
     await f.visibility(false);
@@ -496,7 +500,7 @@ test('pausing a still mounted image read aborts its lease and ignores late bytes
   }
 });
 
-test('closing tool clipping retains verified pixels only until exit unmount and never restarts reads', async () => {
+test('tool exit keeps verified pixels through clipping and reopening reuses the same thumbnail URL', async () => {
   const f = await fixture();
   try {
     await f.render();
@@ -513,7 +517,12 @@ test('closing tool clipping retains verified pixels only until exit unmount and 
     expect(f.calls).toHaveLength(calls);
     await f.render(0);
     expect(f.host.querySelector('img')).toBeNull();
-    expect(f.revoked).toEqual(f.urls);
+    expect(f.revoked).toHaveLength(0);
+    body.setAttribute('data-state', 'open');
+    await f.render();
+    expect(f.host.querySelector('img')?.getAttribute('src')).toBe(f.urls[0]!);
+    expect(f.urls).toHaveLength(1);
+    expect(f.calls).toHaveLength(calls);
   } finally {
     await f.close();
   }

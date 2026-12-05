@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { ToolActivity } from '../../../packages/ui/src/desktop/ToolActivity';
 import { nativeToolImages } from '../electron/tool-images';
 import type { NativeBridge, NativeResult } from '../src/native-bridge';
+import type { NativeImageDisplayBridge } from '../src/native-image-display-bridge';
 import { NativeImagePreviews } from '../src/native-image-previews';
 import { NativeUserImages } from '../src/native-user-images';
 import '../src/native-tailwind.css';
@@ -31,6 +32,43 @@ let corrupt = false;
 const pending: (() => void)[] = [],
   leases = new Set<string>(),
   events: string[] = [];
+// The isolated page uses Chromium to create real preview pixels at the same bridge boundary.
+const imageDisplay: NativeImageDisplayBridge = {
+  async render({ bytes, mediaType, edge }) {
+    events.push('convert');
+    const bitmap = await createImageBitmap(
+      new Blob([bytes as Uint8Array<ArrayBuffer>], {
+        type: mediaType,
+      }),
+    );
+    const { width: sourceWidth, height: sourceHeight } = bitmap;
+    const scale = Math.min(1, edge / Math.max(sourceWidth, sourceHeight));
+    const width = Math.round(sourceWidth * scale);
+    const height = Math.round(sourceHeight * scale);
+    const target = new OffscreenCanvas(width, height);
+    try {
+      target.getContext('2d')!.drawImage(bitmap, 0, 0, width, height);
+      const result = await target.convertToBlob({ type: 'image/webp' });
+      return {
+        ok: true,
+        value: {
+          bytes: new Uint8Array(await result.arrayBuffer()),
+          mimeType: 'image/webp',
+          width,
+          height,
+          sourceWidth,
+          sourceHeight,
+          animated: false,
+          frame: 'static',
+        },
+      };
+    } finally {
+      bitmap.close();
+    }
+  },
+  cancel() {},
+};
+window.kiteNativeImageDisplay = imageDisplay;
 const bridge: NativeBridge = {
   watch: () => () => {},
   async request(request): Promise<NativeResult> {
@@ -117,6 +155,18 @@ function App() {
       modelImages: references,
     },
   } as unknown as Execution;
+  const messageImages = (original: Message, images?: ReturnType<typeof nativeToolImages>) => (
+    <NativeUserImages
+      bridge={bridge}
+      previews={previews}
+      generation={1}
+      viewSelection={selection}
+      historyEpoch={0}
+      message={original}
+      readAvailable
+      images={images}
+    />
+  );
   Object.assign(window, {
     toolImageFixture: {
       show(value = 'succeeded') {
@@ -144,7 +194,33 @@ function App() {
       <h2>view_images · 隔离 Native 预览组件</h2>
       <p>工具状态：{stage}</p>
       <div className="conversation-viewport" style={{ height: 360, overflow: 'auto' }}>
-        {stage !== 'other-session' ? (
+        {stage === 'user' ? (
+          <>
+            <article className="message user">
+              {messageImages({
+                ...currentMessage,
+                role: 'user',
+                images: [
+                  {
+                    name: 'uploaded.png',
+                    reference: {
+                      id: 'upload',
+                      hash,
+                      mediaType: 'image/png',
+                      size: String(bytes.length),
+                      sessionId: 's',
+                      storeId: 'store',
+                      subjectId: 'subject',
+                      scope: { kind: 'session', id: 's' },
+                    },
+                  },
+                ],
+              })}
+              <p>原用户消息</p>
+            </article>
+            <div style={{ height: 900 }} />
+          </>
+        ) : stage !== 'other-session' ? (
           <ToolActivity
             messages={[
               {
@@ -161,18 +237,7 @@ function App() {
             onToggle={setExpanded}
             renderChildren={() => null}
             renderImages={() =>
-              complete ? (
-                <NativeUserImages
-                  bridge={bridge}
-                  previews={previews}
-                  generation={1}
-                  viewSelection={selection}
-                  historyEpoch={0}
-                  message={currentMessage}
-                  readAvailable
-                  images={nativeToolImages(currentExecution)}
-                />
-              ) : null
+              complete ? messageImages(currentMessage, nativeToolImages(currentExecution)) : null
             }
           />
         ) : null}

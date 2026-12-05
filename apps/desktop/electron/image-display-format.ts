@@ -1,4 +1,13 @@
-import { nativeImageDisplaySourceByteLimit } from '../src/native-image-display-bridge';
+import {
+  isNativeImageDisplayEdge,
+  type NativeImageDisplayEdge,
+  nativeImageDisplaySourceByteLimit,
+} from '../src/native-image-display-bridge';
+import { outputLibraryThumbnailEdge } from '../src/output-library-thumbnail-cache';
+
+export type ImageDisplayCodecEdge = NativeImageDisplayEdge | typeof outputLibraryThumbnailEdge;
+export const isImageDisplayCodecEdge = (value: unknown): value is ImageDisplayCodecEdge =>
+  value === outputLibraryThumbnailEdge || isNativeImageDisplayEdge(value);
 
 const invalid = (): never => {
   throw Error('native_image_display_invalid');

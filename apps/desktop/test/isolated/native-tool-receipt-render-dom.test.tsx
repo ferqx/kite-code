@@ -1080,12 +1080,21 @@ for (const count of [1, 10] as const)
       await f.until(() => f.host.querySelectorAll('.tool-image-thumbnails img').length === count);
       expect(f.host.textContent).toContain(`已查看 ${count} 张图像`);
       expect(f.host.textContent).not.toContain(sentinel);
-      expect(f.host.querySelectorAll('.tool-image-thumbnails img')).toHaveLength(count);
+      const card = f.host.querySelector('.tool-image-activity')!;
+      expect(card.closest('.conversation-trace, .conversation-trace-process')).toBeNull();
+      const urls = () =>
+        [...card.querySelectorAll('img')].map((element) => element.getAttribute('src'));
+      const before = urls();
+      expect(before).toHaveLength(count);
+      const reads = () => f.requests.filter((request) => request.method === 'input.image.open');
+      const readCount = reads().length;
       await f.toggle();
       await f.until(() => !f.host.querySelector('.tool-image-thumbnails img'));
       expect(f.host.textContent).toContain(`已查看 ${count} 张图像`);
       await f.toggle();
       await f.until(() => f.host.querySelectorAll('.tool-image-thumbnails img').length === count);
+      expect(urls()).toEqual(before);
+      expect(reads()).toHaveLength(readCount);
       await f.selectOther();
       expect(f.host.querySelector('.tool-image-thumbnails img')).toBeNull();
     } finally {
