@@ -205,7 +205,7 @@ export function NativeChildDetail({
   const toolPresentation = useRef(new NativeToolPresentation());
   const reasoningBodies = useRef(new NativeDisplayCache<NativeReasoningBody>());
   const operationDiffs = useRef(new NativeDisplayCache<NativeFileChangeDetail>());
-  const renderImages = (id: string, images?: NativeToolMessageFact['images']) => {
+  const renderImages = (id: string, images?: NativeToolMessageFact['images'], readOpen = true) => {
     const message = originals.get(id);
     const handle = facts?.presentation?.imageHandles?.find(
       (entry) => entry.messageId === id,
@@ -221,7 +221,7 @@ export function NativeChildDetail({
         childHandle={handle}
         message={message}
         images={handle ? images : []}
-        readAvailable={activity.readActive && !!handle}
+        readAvailable={readOpen && activity.readActive && !!handle}
       />
     ) : null;
   };
@@ -414,8 +414,8 @@ export function NativeChildDetail({
       observationUnavailable: !!detail?.error,
       diagnostics,
       renderOriginal: renderMessage,
-      renderImages: (model, fact) =>
-        fact?.images?.length ? renderImages(model.id, fact.images) : null,
+      renderImages: (model, fact, readOpen) =>
+        fact?.images?.length ? renderImages(model.id, fact.images, readOpen) : null,
       hasDeferredText: (model) => !!originals.get(model.id)?.deferredText,
     });
   const readError = detail?.error ? (

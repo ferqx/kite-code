@@ -1136,6 +1136,7 @@ function displaySavedAskSummary(summary: string, answers: unknown): string {
 export function ToolActivity({
   messages,
   expanded,
+  defaultImageOpen = false,
   onToggle,
   openFile,
   openFileForMessage,
@@ -1175,6 +1176,7 @@ export function ToolActivity({
   onToggleItem?: (id: string, open: boolean) => void;
   messages: readonly Message[];
   expanded?: boolean;
+  defaultImageOpen?: boolean;
   onToggle: (open: boolean) => void;
   openFile?: (path: string) => void;
   openFileForMessage?: (message: Message) => ((path: string) => void) | undefined;
@@ -1186,7 +1188,7 @@ export function ToolActivity({
   /** Keep a host's original per-item reader inside the aggregate's disclosure. */
   renderItem?: (message: Message) => ReactNode | undefined;
   /** Verified image receipts use the host's existing scoped image reader. */
-  renderImages?: (message: Message) => ReactNode;
+  renderImages?: (message: Message, readOpen: boolean) => ReactNode;
   /** A confirmed receipt can disclose a scoped, lazy diff without preloading its body. */
   renderFileChange?: (
     message: Message,
@@ -1240,9 +1242,9 @@ export function ToolActivity({
   const askMultiple = !!ask && ask.questions.length > 1;
   const grouped = aggregate || messages.length > 1;
   const imageOnly = !unverified && messages.every((item) => item.toolName === 'view_images');
-  const [imageDefaultOpen, setImageDefaultOpen] = useState(imageOnly);
-  // Appending a sibling must not fold an image the user is already reading.
-  if (imageOnly && !imageDefaultOpen) setImageDefaultOpen(true);
+  const [imageDefaultOpen, setImageDefaultOpen] = useState(imageOnly && defaultImageOpen);
+  // Keep the live default while the displayed receipt settles or joins an activity.
+  if (imageOnly && defaultImageOpen && !imageDefaultOpen) setImageDefaultOpen(true);
   const imageCount = messages.reduce(
     (count, item) =>
       count +
@@ -1293,12 +1295,14 @@ export function ToolActivity({
   const detailLabel = itemIssue ? '工具异常详情' : '工具详情';
   // A failed original Tool receipt always keeps its own failure presentation.
   const agent = !grouped && !itemIssue && message.status !== 'cancelled' ? childAgent : undefined;
-  const open = directTraceDetails || (expanded ?? (!inTrace && (imageOnly || imageDefaultOpen)));
+  const open = directTraceDetails || (expanded ?? (!inTrace && imageDefaultOpen));
   const imageThumbnails = () =>
     renderImages && (
       <div className="tool-image-thumbnails">
         {messages.map((item) => (
-          <Fragment key={item.presentationKey ?? item.id}>{renderImages(item)}</Fragment>
+          <Fragment key={item.presentationKey ?? item.id}>
+            {renderImages(item, open && parentDisclosureOpen)}
+          </Fragment>
         ))}
       </div>
     );
@@ -1678,6 +1682,7 @@ export function ToolActivity({
                                 <ToolActivity
                                   messages={[item]}
                                   expanded={expandedItems?.[item.presentationKey ?? item.id]}
+                                  defaultImageOpen={imageDefaultOpen}
                                   onToggle={(next) =>
                                     onToggleItem?.(item.presentationKey ?? item.id, next)
                                   }

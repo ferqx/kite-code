@@ -68,6 +68,7 @@ test('image receipts show verified counts, retain thumbnails beside their disclo
       renderToStaticMarkup(
         <ToolActivity
           messages={messages}
+          defaultImageOpen
           onToggle={() => {}}
           renderChildren={() => null}
           renderImages={(message) =>
@@ -234,6 +235,7 @@ test('an image stays visible when an ordinary sibling arrives in the same activi
           {...state}
           messages={messages}
           aggregate
+          defaultImageOpen
           renderChildren={() => null}
           renderImages={(message) =>
             message.toolName === 'view_images' ? (

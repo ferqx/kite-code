@@ -155,7 +155,11 @@ function App() {
       modelImages: references,
     },
   } as unknown as Execution;
-  const messageImages = (original: Message, images?: ReturnType<typeof nativeToolImages>) => (
+  const messageImages = (
+    original: Message,
+    images?: ReturnType<typeof nativeToolImages>,
+    readAvailable = true,
+  ) => (
     <NativeUserImages
       bridge={bridge}
       previews={previews}
@@ -163,7 +167,7 @@ function App() {
       viewSelection={selection}
       historyEpoch={0}
       message={original}
-      readAvailable
+      readAvailable={readAvailable}
       images={images}
     />
   );
@@ -222,6 +226,7 @@ function App() {
           </>
         ) : stage !== 'other-session' ? (
           <ToolActivity
+            defaultImageOpen
             messages={[
               {
                 id: currentMessage.id,
@@ -236,8 +241,10 @@ function App() {
             expanded={expanded}
             onToggle={setExpanded}
             renderChildren={() => null}
-            renderImages={() =>
-              complete ? messageImages(currentMessage, nativeToolImages(currentExecution)) : null
+            renderImages={(_, readOpen) =>
+              complete
+                ? messageImages(currentMessage, nativeToolImages(currentExecution), readOpen)
+                : null
             }
           />
         ) : null}

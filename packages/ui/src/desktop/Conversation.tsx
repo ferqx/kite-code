@@ -96,6 +96,7 @@ export interface ToolActivityState {
   traceSummaryTitle?: string;
   parentDisclosureOpen?: boolean;
   expanded?: boolean;
+  defaultImageOpen?: boolean;
   activityId: string;
   restoredExpanded: ReadonlySet<string>;
   expandedItems: Readonly<Record<string, boolean>>;
@@ -1825,11 +1826,13 @@ export function Conversation({
       {
         traceSummaryTitle,
         parentDisclosureOpen = true,
+        defaultImageOpen,
         showReplyMetadata = true,
         turnOutputs,
       }: {
         traceSummaryTitle?: string;
         parentDisclosureOpen?: boolean;
+        defaultImageOpen?: boolean;
         showReplyMetadata?: boolean;
         turnOutputs?: ReactNode;
       } = {},
@@ -1892,6 +1895,7 @@ export function Conversation({
               directTraceDetails: false,
               traceSummaryTitle,
               parentDisclosureOpen,
+              defaultImageOpen,
               activityId: activityKey,
               restoredExpanded: restoredExpanded.current,
               expandedItems: expanded,
@@ -1908,6 +1912,7 @@ export function Conversation({
           inTrace={inTrace}
           traceSummaryTitle={traceSummaryTitle}
           parentDisclosureOpen={parentDisclosureOpen}
+          defaultImageOpen={defaultImageOpen}
           suppressGenericFailure={
             message.toolName === 'task' &&
             (children.get(message.id.slice(5)) ?? []).some(
@@ -2137,7 +2142,7 @@ export function Conversation({
         }
         const segments: { start: number; blocks: Message[][]; collapsible: boolean }[] = [];
         for (const [index, block] of blocks.entries()) {
-          const collapsible = block[0]!.role !== 'assistant' && !isImageViewTool(block[0]!);
+          const collapsible = block[0]!.role !== 'assistant';
           const previous = segments.at(-1);
           if (collapsible && previous?.collapsible) previous.blocks.push(block);
           else segments.push({ start: index, blocks: [block], collapsible });
@@ -2223,12 +2228,15 @@ export function Conversation({
           (!activity || activity.status === 'running' || activity.status === 'waiting');
         const renderBody = (group: Message[], showReply = false) => {
           const message = group[0]!;
+          const imageTool = isImageViewTool(message);
           return (
             <div
               key={message.presentationKey ?? message.id}
               className={cn('agent-turn-body', message.finalReply && 'agent-turn-final')}
             >
               {renderGroup(group, showReply || message.finalReply ? 'result' : 'process', {
+                defaultImageOpen: imageTool && ongoing && turnActive,
+                parentDisclosureOpen: !imageTool || !hasProcess || open,
                 showReplyMetadata:
                   !entry.intermediateReply &&
                   (!agentSummaryContinuation ||

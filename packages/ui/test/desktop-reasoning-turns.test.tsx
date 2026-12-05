@@ -2961,7 +2961,14 @@ test('view_images keeps its own row through live results and the surrounding Tur
             saveReading={() => {}}
             turnActivity={{ turnId: 'run', status }}
             renderToolActivity={(tools, controls) => (
-              <ToolActivity {...controls} messages={tools} renderChildren={() => null} />
+              <ToolActivity
+                {...controls}
+                messages={tools}
+                renderChildren={() => null}
+                renderImages={(_tool, readOpen) => (
+                  <img src="data:image/png;base64,AA==" alt="图片" data-read-open={readOpen} />
+                )}
+              />
             )}
           />,
         );
@@ -2969,7 +2976,11 @@ test('view_images keeps its own row through live results and the surrounding Tur
     const thought: Message = { ...thinking('run'), settled: true };
     await render([thought, view], 'running');
     const image = host.querySelector('.tool-image-activity')!;
+    const imageButton = image.querySelector<HTMLButtonElement>('button.tool-activity-summary')!;
     expect(image.textContent).toContain('查看图像');
+    expect(imageButton.getAttribute('aria-expanded')).toBe('true');
+    expect(image.closest('.conversation-trace-process')).not.toBeNull();
+    expect(image.closest('.conversation-trace')).toBeNull();
     const saved = {
       ...view,
       id: 'image-saved',
@@ -2985,13 +2996,66 @@ test('view_images keeps its own row through live results and the surrounding Tur
     expect(image.compareDocumentPosition(trace[1]!) & following).toBeTruthy();
     expect(host.querySelector('.tool-image-activity')).toBe(image);
     expect(image.textContent).toContain('已查看 2 张图像');
+    expect(imageButton.getAttribute('aria-expanded')).toBe('true');
     const process = host.querySelector<HTMLButtonElement>('button.agent-turn-summary')!;
     await act(async () => process.click());
     expect(process.getAttribute('aria-expanded')).toBe('false');
-    expect(host.querySelector('.tool-image-activity')).toBe(image);
-    expect(image.closest('.conversation-trace, .conversation-trace-process')).toBeNull();
+    expect(image.closest('.agent-turn-content')?.getAttribute('data-state')).toBe('closed');
+    expect(image.querySelector('img')?.getAttribute('data-read-open')).toBe('false');
     expect(host.textContent).toContain(reply.text);
   });
+});
+
+test('cold image-only turns own a process disclosure and restore only explicit tool choices', () => {
+  const image: Message = {
+    id: 'saved-image',
+    turnId: 'run',
+    role: 'tool',
+    toolName: 'view_images',
+    text: '',
+    status: 'completed',
+    settled: true,
+    toolImageCount: 1,
+  };
+  for (const expanded of [undefined, false, true]) {
+    const dom = new JSDOM(
+      renderToStaticMarkup(
+        <Conversation
+          traceTurns
+          selected
+          connected
+          loading={false}
+          messages={[image]}
+          saveReading={() => {}}
+          turnActivity={{ turnId: 'run', status: 'completed' }}
+          initialReading={{
+            top: 0,
+            follow: false,
+            expanded: {
+              'turn:run:complete': true,
+              ...(expanded !== undefined && { 'activity:saved-image': expanded }),
+            },
+          }}
+          renderToolActivity={(tools, controls) => (
+            <ToolActivity
+              {...controls}
+              messages={tools}
+              renderChildren={() => null}
+              renderImages={() => <img src="data:image/png;base64,AA==" alt="图片" />}
+            />
+          )}
+        />,
+      ),
+    );
+    const doc = dom.window.document;
+    const card = doc.querySelector('.conversation-trace-process .tool-image-activity')!;
+    expect(card.closest('.conversation-trace')).toBeNull();
+    expect(card.querySelector('button')?.getAttribute('aria-expanded')).toBe(
+      String(expanded ?? false),
+    );
+    expect(card.querySelectorAll('img')).toHaveLength(expanded ? 1 : 0);
+    dom.window.close();
+  }
 });
 
 test('one visible stop tool has its own row beside a standalone child creation', () => {

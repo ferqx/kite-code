@@ -8023,7 +8023,7 @@ function NativeDesktopContent({
               : undefined,
         };
       },
-      renderImages: (model, fact) => {
+      renderImages: (model, fact, readOpen) => {
         const message = messagesById.get(model.id);
         const images = fact?.images;
         return message && images?.length && selection && state ? (
@@ -8037,6 +8037,7 @@ function NativeDesktopContent({
             message={message}
             images={images}
             readAvailable={
+              readOpen &&
               !selection.viewLoading &&
               historyState.phase === 'complete' &&
               !directory?.unavailable &&

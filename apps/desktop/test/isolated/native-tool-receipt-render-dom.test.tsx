@@ -73,8 +73,13 @@ function fixture(mode: Mode, testDiagnostics = false) {
   const webSearch = mode.startsWith('web-search');
   const isDiff = mode.endsWith('-diff');
   const groupedDiff = mode === 'group-diff';
+  const isImage = mode === 'image' || mode === 'image-batch';
   const inTurn =
-    mode === 'web-search-trace' || groupedDiff || mode === 'edit-diff' || mode === 'mixed';
+    mode === 'web-search-trace' ||
+    groupedDiff ||
+    mode === 'edit-diff' ||
+    mode === 'mixed' ||
+    isImage;
   const diffIds = groupedDiff ? ['receipt', 'receipt-edit'] : ['receipt'];
   const confirmedDiff = isDiff && !['failed-diff', 'unknown-diff'].includes(mode);
   const isMail = mode.startsWith('mail');
@@ -119,7 +124,6 @@ function fixture(mode: Mode, testDiagnostics = false) {
     : isMail
       ? '{"accepted":true,"delivery":"queued"}'
       : original;
-  const isImage = mode === 'image' || mode === 'image-batch';
   const imageCount = mode === 'image-batch' ? 10 : 1;
   const imageData =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6VQAAAABJRU5ErkJggg==';
@@ -855,8 +859,12 @@ for (const mode of ['known', 'mixed', 'image'] as const)
     try {
       await f.render();
       await f.flush();
-      if (mode === 'image')
+      if (mode === 'image') {
+        await f.openTurn();
+        await f.until(() => !!f.host.querySelector('.tool-image-activity button'));
+        await f.toggle();
         await f.until(() => !!f.host.querySelector('.tool-image-thumbnails img'));
+      }
       if (mode === 'mixed') {
         await f.openTurn();
         const trace = f.host.querySelector<HTMLButtonElement>('.conversation-trace-trigger')!;
@@ -1077,11 +1085,18 @@ for (const count of [1, 10] as const)
     try {
       await f.render();
       await f.flush();
+      await f.openTurn();
+      await f.until(() => !!f.host.querySelector('.tool-image-activity button'));
+      const card = f.host.querySelector('.tool-image-activity')!;
+      expect(card.closest('.conversation-trace-process')).not.toBeNull();
+      expect(card.closest('.conversation-trace')).toBeNull();
+      expect(card.querySelector('button')?.getAttribute('aria-expanded')).toBe('false');
+      expect(card.querySelector('img')).toBeNull();
+      expect(f.requests.filter((request) => request.method === 'input.image.open')).toHaveLength(0);
+      await f.toggle();
       await f.until(() => f.host.querySelectorAll('.tool-image-thumbnails img').length === count);
       expect(f.host.textContent).toContain(`已查看 ${count} 张图像`);
       expect(f.host.textContent).not.toContain(sentinel);
-      const card = f.host.querySelector('.tool-image-activity')!;
-      expect(card.closest('.conversation-trace, .conversation-trace-process')).toBeNull();
       const urls = () =>
         [...card.querySelectorAll('img')].map((element) => element.getAttribute('src'));
       const before = urls();

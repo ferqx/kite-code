@@ -45,7 +45,11 @@ type Options = {
   ) => Pick<ComponentProps<typeof ToolActivity>, 'childAgent' | 'childDetail'> & {
     childDispatchId?: string;
   };
-  renderImages?: (message: DesktopMessage, fact: NativeToolMessageFact | undefined) => ReactNode;
+  renderImages?: (
+    message: DesktopMessage,
+    fact: NativeToolMessageFact | undefined,
+    readOpen: boolean,
+  ) => ReactNode;
   renderFileChange?: (
     entry: NativeFileChange,
     open: boolean,
@@ -522,7 +526,8 @@ export function renderNativeToolGroup(
   );
   if (!aggregate && group.length === 1 && unverified.has(group[0]!.id))
     return originalTool(group[0]!, controls.expanded, controls.onToggle);
-  const renderToolImages = (model: DesktopMessage) => options.renderImages?.(model, factFor(model));
+  const renderToolImages = (model: DesktopMessage, readOpen = true) =>
+    options.renderImages?.(model, factFor(model), readOpen);
   const models = group.map((model) => {
     if (unverified.has(model.id)) return { ...model, title: model.title ?? '工具结果', text: '' };
     const fact = factFor(model);
