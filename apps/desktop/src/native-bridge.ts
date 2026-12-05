@@ -585,6 +585,15 @@ export type NativeWorkspaceRemoval = {
   receipt?: WorkspaceRemoval;
   error?: string;
 };
+export type NativeWorktreePreparation = {
+  result: NativeConversationResult;
+  creation: NativeCreation['input'];
+  worktree: { branch?: string };
+  workspaceId: string;
+  attachmentRevision?: number;
+  attachmentSessionId?: string;
+  hasAttachments?: boolean;
+};
 export type NativeState = {
   readonly conversationWorktrees?: readonly (NonNullable<NativeConversationResult['worktree']> & {
     commandId: string;
@@ -592,16 +601,8 @@ export type NativeState = {
     workspaceId: string;
     reason?: string;
   })[];
-  readonly worktreePreparation?: {
-    result: NativeConversationResult;
-    creation: NativeCreation['input'];
-    worktree: { branch?: string };
-    workspaceId: string;
-    draft: NativeDraft;
-    attachmentRevision?: number;
-    attachmentSessionId?: string;
-    hasAttachments?: boolean;
-  };
+  readonly worktreePreparation?: NativeWorktreePreparation & { draft: NativeDraft };
+  readonly worktreePreparations?: readonly NativeWorktreePreparation[];
   /** Start of the current Electron Main lifetime, including renderer or Service reconnects. */
   readonly clientStartedAt?: number;
   readonly pendingAttachmentDrafts?: boolean;

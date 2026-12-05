@@ -236,6 +236,7 @@ import {
   resolveNativeWorktreeExit,
 } from './native-worktree-navigation';
 import {
+  findWorktreePreparation,
   insertWorktreePreparation,
   worktreeProgress,
   worktreeWithdrawsInput,
@@ -596,7 +597,8 @@ function NativeDesktopContent({
   const [targetBranch, setTargetBranch] = useState<string>();
   const [newWorktree, setNewWorktree] = useState(false);
   const [targetWorktreeBranch, setTargetWorktreeBranch] = useState<string>();
-  const [worktreeCancelCommand, setWorktreeCancelCommand] = useState<string>();
+  const [worktreeCancelCommands, setWorktreeCancelCommands] = useState(new Set<string>());
+  const worktreeCancelRequests = useRef(new Set<string>());
   const worktreeStopFocus = useRef<
     { commandId: string; page?: number; button: Element } | undefined
   >(undefined);
@@ -794,6 +796,7 @@ function NativeDesktopContent({
     preparing &&
     firstOpenPage.current === pageIntent.current &&
     firstSubmission?.worktreeSessionCreated &&
+    (!reopenWorktree.current || reopenWorktree.current === firstSubmission.commandId) &&
     firstSubmission.creation.expectedStoreId === directory?.storeId &&
     firstSubmission.creation.workspaceId === newWorkspace
       ? firstSubmission.creation
@@ -1066,6 +1069,7 @@ function NativeDesktopContent({
   const firstWorktreeOwnsPreparation =
     !!firstSubmission?.worktree &&
     firstOpenPage.current === pageIntent.current &&
+    (!reopenWorktree.current || reopenWorktree.current === firstSubmission.commandId) &&
     firstSubmission.creation.expectedStoreId === directory?.storeId &&
     firstSubmission.creation.workspaceId === newWorkspace;
   const firstWorktreeStatus = firstSubmission?.result?.worktree?.status;
@@ -1112,6 +1116,7 @@ function NativeDesktopContent({
   ]);
   const firstInputAwaitingApplication =
     firstOpenPage.current === pageIntent.current &&
+    (!reopenWorktree.current || reopenWorktree.current === firstSubmission?.commandId) &&
     firstSubmission?.result?.phase === 'accepted' &&
     !firstConversationPublished(firstSubmission.result);
   const latestInputCommands = useRef(new Map<string, string>());
@@ -2217,7 +2222,7 @@ function NativeDesktopContent({
         throw Error('native_initialization_unavailable');
       generation.current = value.generation;
       apply(value);
-      const previousWorktree = value.worktreePreparation;
+      let previousWorktree: ReturnType<typeof findWorktreePreparation>;
       let resumeWorktreePreparation = false;
       let rememberedNewWorkspace: string | undefined;
       try {
@@ -2232,17 +2237,25 @@ function NativeDesktopContent({
           typeof route[2] === 'string'
         )
           rememberedNewWorkspace = route[2];
-        resumeWorktreePreparation =
-          !!previousWorktree &&
-          ((Array.isArray(route) &&
-            route[0] === previousWorktree.creation.expectedStoreId &&
-            route[1] === previousWorktree.result.commandId) ||
-            (rememberedNewWorkspace === undefined &&
-              value.selection?.storeId === previousWorktree.creation.expectedStoreId &&
-              value.selection.session.id === previousWorktree.creation.sessionId));
+        if (Array.isArray(route) && typeof route[1] === 'string')
+          previousWorktree = findWorktreePreparation(
+            value,
+            ({ creation, result }) =>
+              route[0] === creation.expectedStoreId && route[1] === result.commandId,
+          );
       } catch {}
-      if (resumeWorktreePreparation && previousWorktree)
+      if (!previousWorktree && rememberedNewWorkspace === undefined && value.selection)
+        previousWorktree = findWorktreePreparation(
+          value,
+          ({ creation }) =>
+            value.selection?.storeId === creation.expectedStoreId &&
+            value.selection.session.id === creation.sessionId,
+        );
+      resumeWorktreePreparation = !!previousWorktree && pageIntent.current === page;
+      if (resumeWorktreePreparation && previousWorktree) {
+        firstOpenPage.current = page;
         reopenWorktree.current = previousWorktree.result.commandId;
+      }
       let restoredSelection =
         !keepPreparation &&
         !resumeWorktreePreparation &&
@@ -3443,8 +3456,14 @@ function NativeDesktopContent({
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: Match the latest page and exact command before consuming this Main snapshot.
   useLayoutEffect(() => {
-    const preparation = state?.worktreePreparation;
-    if (!preparation || state.generation !== generation.current) return;
+    const current = firstRef.current;
+    const requested =
+      firstOpenPage.current === pageIntent.current ? reopenWorktree.current : undefined;
+    const preparation = findWorktreePreparation(
+      state,
+      ({ result }) => result.commandId === (requested ?? current?.commandId),
+    );
+    if (!preparation || !state || state.generation !== generation.current) return;
     const {
       result,
       creation,
@@ -3455,7 +3474,6 @@ function NativeDesktopContent({
       hasAttachments,
     } = preparation;
     if (creation.expectedStoreId !== directory?.storeId) return;
-    const current = firstRef.current;
     if (current?.commandId === result.commandId) {
       void acceptFirstResult(result, current, state.generation, firstOpenPage.current);
       return;
@@ -3473,8 +3491,8 @@ function NativeDesktopContent({
     const recovered = {
       creation,
       commandId: result.commandId,
-      text: promptTextForSend(savedDraft.content),
-      draft: { content: savedDraft.content },
+      text: promptTextForSend(savedDraft?.content ?? ''),
+      draft: { content: savedDraft?.content ?? '' },
       preparationRevision: newDraftRevision.current,
       // Private draft reads own the editable text after a reload.
       choice: {},
@@ -3497,6 +3515,7 @@ function NativeDesktopContent({
     void acceptFirstResult(result, recovered, state.generation, handoffPage);
   }, [
     state?.worktreePreparation,
+    state?.worktreePreparations,
     state?.generation,
     directory?.storeId,
     preparing,
@@ -4394,7 +4413,13 @@ function NativeDesktopContent({
       firstRef.current?.worktree &&
       firstRef.current.creation.sessionId === sessionId &&
       firstRef.current;
-    const pendingWorktree = currentWorktree || state?.worktreePreparation;
+    const pendingWorktree =
+      currentWorktree ||
+      findWorktreePreparation(
+        state,
+        ({ creation }) =>
+          creation.sessionId === sessionId && creation.expectedStoreId === directory?.storeId,
+      );
     if (
       pendingWorktree?.worktree &&
       pendingWorktree.result &&
@@ -4944,14 +4969,20 @@ function NativeDesktopContent({
   }
   async function cancelWorktree(commandId: string) {
     const original = firstRef.current;
-    if (!bridge || !original?.worktree || original.commandId !== commandId || worktreeCancelCommand)
+    if (
+      !bridge ||
+      !original?.worktree ||
+      original.commandId !== commandId ||
+      worktreeCancelRequests.current.has(commandId)
+    )
       return;
     const current = generation.current;
     const page = firstOpenPage.current;
     const button = document.activeElement;
     if (button?.matches('.composer .stop-action'))
       worktreeStopFocus.current = { commandId, page, button };
-    setWorktreeCancelCommand(commandId);
+    worktreeCancelRequests.current.add(commandId);
+    setWorktreeCancelCommands(new Set(worktreeCancelRequests.current));
     try {
       const result = await bridge.request({
         method: 'conversation.cancel',
@@ -4970,9 +5001,8 @@ function NativeDesktopContent({
         showOperationMessage('无法保存停止请求，请重试。');
     } finally {
       if (current === generation.current) void refresh().catch(() => {});
-      setWorktreeCancelCommand((pendingCommand) =>
-        pendingCommand === commandId ? undefined : pendingCommand,
-      );
+      worktreeCancelRequests.current.delete(commandId);
+      setWorktreeCancelCommands(new Set(worktreeCancelRequests.current));
     }
   }
   function markFirstCreation(commandId: string) {
@@ -5109,6 +5139,7 @@ function NativeDesktopContent({
           throw Error('draft_changed_before_send');
         // Publish the delivery and clear the composer only at the actual dispatch
         // boundary. Later edits now belong to the first Session, as before.
+        reopenWorktree.current = undefined;
         firstRef.current = original;
         latestInputCommands.current.set(
           imageScope(original.creation.expectedStoreId, original.creation.sessionId),
@@ -6228,6 +6259,7 @@ function NativeDesktopContent({
     directory?.storeId === firstSubmission.creation.expectedStoreId &&
     (preparing
       ? firstOpenPage.current === pageIntent.current &&
+        (!reopenWorktree.current || reopenWorktree.current === firstSubmission.commandId) &&
         (!firstSubmission.worktree || firstWorktreeOwnsPreparation)
       : (selected.current === undefined ||
           selected.current === firstSubmission.creation.sessionId) &&
@@ -10063,7 +10095,7 @@ function NativeDesktopContent({
                 cancelInReadOnly: !!worktreeStopCommand,
                 stopping:
                   !!worktreeStopCommand &&
-                  (worktreeCancelCommand === worktreeStopCommand ||
+                  (worktreeCancelCommands.has(worktreeStopCommand) ||
                     displayedFirstWorktreeStatus === 'cancelling'),
                 disabled: pending,
                 readOnly:

@@ -187,6 +187,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
   const ownerId = randomUUID();
   const service = new AbortController();
   const jobs = new Map<string, AbortController>();
+  const drives = new Map<string, { lane: 'preparation' | 'cleanup'; task: Promise<void> }>();
   const retry = new Map<string, { due: number; delay: number }>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<void> | undefined;
@@ -603,6 +604,20 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         if (record.state !== 'creating') return;
         const create = facts(record).create;
         const result = releaseLock(record, create);
+        if (
+          create &&
+          result?.frame?.businessOutcome === 'failed' &&
+          result.frame.details.code === 'worktree_busy' &&
+          result.frame.details.mutation === 'not_started' &&
+          !result.allocation
+        ) {
+          // The repository writer is separate from this attempt. A fenced worker
+          // with no allocation can prepare again after the other writer releases it.
+          disposeStartupWorktreeGate(gateFor(create));
+          const { create: _old, ...withoutDispatch } = facts(record);
+          await change(record, { kind: 'record', evidence: evidence(withoutDispatch) });
+          throw new AgentError('startup_worktree_process_busy');
+        }
         if (result?.frame?.businessOutcome !== 'succeeded' || !result.allocation)
           throw new AgentError(code(result?.frame?.details, 'worktree_creation_failed'));
         await trust(record);
@@ -690,17 +705,36 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     const pending = await attempts(storeId, undefined, true);
     const current = new Set(pending.map((record) => record.commandId));
     for (const id of retry.keys()) if (!current.has(id)) retry.delete(id);
+    // A held compensation leaves one slot for preparations. The repository's
+    // writer lock still serializes concurrent Git mutations within that repo.
+    const occupied = new Set([...drives.values()].map(({ lane }) => lane));
     for (const record of pending) {
       if (service.signal.aborted) return;
-      if (record.state === 'reserved' || (retry.get(record.commandId)?.due ?? 0) > Date.now())
+      const { commandId, state } = record;
+      const lane = state === 'cleaning' ? 'cleanup' : 'preparation';
+      if (
+        state === 'reserved' ||
+        occupied.has(lane) ||
+        drives.has(commandId) ||
+        (retry.get(commandId)?.due ?? 0) > Date.now()
+      )
         continue;
-      try {
-        await drive(record);
-        retry.delete(record.commandId);
-      } catch {
-        const delay = Math.min((retry.get(record.commandId)?.delay ?? 250) * 2, 30_000);
-        retry.set(record.commandId, { due: Date.now() + delay, delay });
-      }
+      occupied.add(lane);
+      const task = drive(record)
+        .then(
+          () => {
+            retry.delete(commandId);
+          },
+          () => {
+            const delay = Math.min((retry.get(commandId)?.delay ?? 250) * 2, 30_000);
+            retry.set(commandId, { due: Date.now() + delay, delay });
+          },
+        )
+        .finally(() => {
+          drives.delete(commandId);
+          schedule();
+        });
+      drives.set(commandId, { lane, task });
     }
   }
 
@@ -759,7 +793,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         ...identity,
         cancellationCommandId: `cancel-${worktreeDigest([expectedStoreId, subjectId, input.commandId])}`,
       });
-      if (record.state === 'cleaning') {
+      if (record.state === 'cleaning' && record.cancellationCommandId) {
         const create = facts(record).create;
         if (!create || !requestStartupWorktreeStop(gateFor(create)))
           jobs.get(record.commandId)?.abort();
@@ -833,6 +867,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       service.abort();
       clearTimeout(timer);
       await running;
+      await Promise.all([...drives.values()].map(({ task }) => task));
       lease?.release();
       lease = undefined;
     },

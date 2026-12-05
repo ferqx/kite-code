@@ -232,6 +232,38 @@ test('authored startup messages belong to the published session before Git and e
   }
 });
 
+test('a late stop preserves the worktree failure already in cleanup', async () => {
+  const f = await fixture();
+  const { store, attempt, scope } = f;
+  try {
+    await store.reserveStartupWorktree({ ...attempt, content: request.content });
+    const ready = await f.ready(attempt.commandId);
+    const failure = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: ready.revision,
+      change: { kind: 'cleaning', ownerId, reason: 'worktree_target_changed' },
+    });
+    expect(await store.listMessages(scope.sessionId)).toEqual([]);
+    expect(
+      await store.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'late-stop' }),
+    ).toEqual(failure);
+    expect(await store.getCommand('late-stop')).toBeNull();
+    expect(
+      await store.advanceStartupWorktree({
+        ...attempt,
+        expectedRevision: failure.revision,
+        change: { kind: 'settled', ownerId },
+      }),
+    ).toMatchObject({
+      state: 'failed',
+      code: 'worktree_target_changed',
+      cancellationCommandId: null,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('legacy reservations remain recoverable and permit another attempt after cancellation', async () => {
   const f = await fixture();
   const peer = await openSqliteStore(f.options);
@@ -280,6 +312,9 @@ test('legacy reservations remain recoverable and permit another attempt after ca
       ownerId,
       cancellationCommandId: 'cancel-first',
     });
+    expect(
+      await store.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'cancel-first' }),
+    ).toEqual(cleaning);
     expect(
       await store
         .commitStartupWorktree({ ...attempt, ownerId, expectedRevision: ready.revision })

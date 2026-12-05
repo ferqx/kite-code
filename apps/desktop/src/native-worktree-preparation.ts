@@ -1,5 +1,10 @@
 import type { Message } from '@kite-ai/ui/desktop';
-import type { NativeConversationResult, NativeState } from './native-bridge';
+import type {
+  NativeConversationResult,
+  NativeDraft,
+  NativeState,
+  NativeWorktreePreparation,
+} from './native-bridge';
 
 type WorktreeHistory = NonNullable<NativeState['conversationWorktrees']>[number];
 type WorktreeStatus = NonNullable<NativeConversationResult['worktree']>['status'];
@@ -19,6 +24,14 @@ export function worktreeProgress(status: WorktreeStatus | undefined) {
 
 export function worktreeWithdrawsInput(status: WorktreeStatus | undefined) {
   return status === 'cleaning' || status === 'cancelled' || status === 'failed';
+}
+
+export function findWorktreePreparation(
+  state: NativeState | undefined,
+  matches: (preparation: NativeWorktreePreparation) => boolean,
+): (NativeWorktreePreparation & { draft?: NativeDraft }) | undefined {
+  const latest = state?.worktreePreparation;
+  return latest && matches(latest) ? latest : state?.worktreePreparations?.find(matches);
 }
 
 function failureReason(code: string | undefined) {

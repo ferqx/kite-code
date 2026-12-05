@@ -594,7 +594,10 @@ export function commitStartupWorktree(db: SqliteOperations, input: CommitStartup
 export function cancelStartupWorktree(db: SqliteOperations, input: CancelStartupWorktree) {
   return db.tx(() => {
     const attempt = original(db, input);
-    if (attempt.cancellationCommandId || ['failed', 'cancelled'].includes(attempt.state))
+    if (
+      attempt.cancellationCommandId ||
+      ['cleaning', 'failed', 'cancelled'].includes(attempt.state)
+    )
       return attempt;
     if (!id(input.cancellationCommandId)) invalid();
     if (

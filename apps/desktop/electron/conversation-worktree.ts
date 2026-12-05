@@ -11,6 +11,7 @@ import type { NativeWorktreeStart, PrivateData } from './private-data';
 
 type Send = Extract<NativeRequest, { method: 'conversation.send' }>;
 type WorktreeRow = NonNullable<NativeState['conversationWorktrees']>[number];
+type Preparation = NonNullable<NativeState['worktreePreparation']>;
 export type StartupWorktreePort = (
   request: StartupWorktreeRequest,
   options?: { signal?: AbortSignal },
@@ -64,6 +65,7 @@ export class NativeConversationWorktrees {
   private readonly records = new Map<string, NativeWorktreeStart>();
   private readonly results = new Map<string, NativeConversationResult>();
   private readonly observed = new Map<string, StartupWorktreeAttemptView>();
+  private readonly advancing = new Map<string, Promise<void>>();
   private polling?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
@@ -121,16 +123,16 @@ export class NativeConversationWorktrees {
     return [...this.records.values()].some((entry) => !entry.settled);
   }
 
-  blocksOrdinarySend(sessionId: string) {
+  blocksSend(sessionId: string, preparationRevision?: number) {
     this.load();
-    return [...this.records.values()].some((entry) => {
-      const phase = this.observed.get(entry.request.intent.commandId)?.phase;
-      // Reserved preflight shares Main's permission controller with ordinary sends.
-      return (
+    return [...this.records.values()].some(
+      (entry) =>
         !entry.settled &&
-        (entry.request.creation.sessionId === sessionId || !phase || phase === 'reserved')
-      );
-    });
+        (entry.request.creation.sessionId === sessionId ||
+          (preparationRevision !== undefined &&
+            entry.request.attachmentSessionId === undefined &&
+            entry.request.preparationRevision === preparationRevision)),
+    );
   }
 
   private status(
@@ -185,7 +187,31 @@ export class NativeConversationWorktrees {
     return result;
   }
 
-  state(): Pick<NativeState, 'conversationWorktrees' | 'worktreePreparation'> {
+  private preparation(entry: NativeWorktreeStart): Preparation | undefined {
+    const { request, draft } = entry;
+    const result = this.results.get(request.intent.commandId);
+    if (!result || result.input?.command?.status === 'applied') return;
+    return {
+      result,
+      draft,
+      creation: request.creation,
+      worktree: request.worktree ?? {},
+      attachmentSessionId: request.attachmentSessionId,
+      workspaceId: request.creation.workspaceId,
+      attachmentRevision: request.attachmentRevision,
+      hasAttachments: !!(
+        request.imageIds?.length ||
+        request.fileIds?.length ||
+        request.intent.images?.length ||
+        request.intent.files?.length
+      ),
+    };
+  }
+
+  state(): Pick<
+    NativeState,
+    'conversationWorktrees' | 'worktreePreparation' | 'worktreePreparations'
+  > {
     const rows: WorktreeRow[] = [...this.observed.values()].map((value) => ({
       commandId: value.commandId,
       sessionId: value.sessionId,
@@ -217,28 +243,26 @@ export class NativeConversationWorktrees {
       });
     }
     const last = records.at(-1);
-    const result = last && this.results.get(last.request.intent.commandId);
+    const worktreePreparation = last && this.preparation(last);
+    const worktreePreparations: Omit<Preparation, 'draft'>[] = [];
+    const latestBySession = new Map(
+      records.map((entry) => [entry.request.creation.sessionId, entry]),
+    );
+    for (const entry of latestBySession.values()) {
+      const preparation = this.preparation(entry);
+      if (!preparation || preparation.result.creation?.phase !== 'created') continue;
+      if (
+        preparation.result.worktree?.status === 'created' &&
+        preparation.result.input?.phase === 'rejected'
+      )
+        continue;
+      const { draft: _draft, ...metadata } = preparation;
+      worktreePreparations.push(metadata);
+    }
     return {
       conversationWorktrees: rows,
-      ...(last && result && result.input?.command?.status !== 'applied'
-        ? {
-            worktreePreparation: {
-              result,
-              draft: last.draft,
-              creation: last.request.creation,
-              worktree: last.request.worktree ?? {},
-              attachmentSessionId: last.request.attachmentSessionId,
-              workspaceId: last.request.creation.workspaceId,
-              attachmentRevision: last.request.attachmentRevision,
-              hasAttachments: !!(
-                last.request.imageIds?.length ||
-                last.request.fileIds?.length ||
-                last.request.intent.images?.length ||
-                last.request.intent.files?.length
-              ),
-            },
-          }
-        : {}),
+      ...(worktreePreparation ? { worktreePreparation } : {}),
+      worktreePreparations,
     };
   }
 
@@ -252,9 +276,14 @@ export class NativeConversationWorktrees {
         throw new ClientError('caller_intent_conflict');
       return this.results.get(intent.commandId) ?? this.publish(previous);
     }
-    if (this.busy || preparationRevision === undefined || !request.worktree || request.targetBranch)
-      throw new ClientError('conversation_submission_pending');
     const bound = request.attachmentSessionId !== undefined;
+    if (
+      preparationRevision === undefined ||
+      !request.worktree ||
+      request.targetBranch ||
+      this.blocksSend(creation.sessionId, bound ? undefined : preparationRevision)
+    )
+      throw new ClientError('conversation_submission_pending');
     if (bound) {
       const prior = [...this.records.values()]
         .reverse()
@@ -320,38 +349,86 @@ export class NativeConversationWorktrees {
     this.load();
     const entry = this.records.get(commandId);
     if (!entry) throw new ClientError('caller_intent_missing');
-    if (entry.terminal || entry.cancel) return this.results.get(commandId) ?? this.publish(entry);
+    const phase = this.observed.get(commandId)?.phase;
+    const input = this.results.get(commandId)?.input;
+    if (
+      entry.terminal ||
+      entry.cancel ||
+      phase === 'cleaning' ||
+      phase === 'cancelling' ||
+      phase === 'failed' ||
+      phase === 'cancelled'
+    )
+      return this.publish(entry, input);
     const updated = { ...entry, cancel: true };
     this.save(updated);
-    const result = this.publish(updated, this.results.get(commandId)?.input);
+    const result = this.publish(updated, input);
     this.refresh();
     return result;
   }
 
   refresh() {
     if (this.closed) return;
-    if (this.polling) return this.polling;
-    clearTimeout(this.timer);
-    this.polling = this.poll()
-      .catch(() => {
-        // A failed read reveals nothing about the already saved attempt.
+    if (!this.polling) {
+      clearTimeout(this.timer);
+      this.polling = this.poll()
+        .catch(() => {
+          // A failed read reveals nothing about the already saved attempt.
+        })
+        .finally(() => {
+          this.polling = undefined;
+          if (
+            !this.closed &&
+            [...this.records.values()].some((entry) => this.needsAdvance(entry))
+          ) {
+            this.timer = setTimeout(() => this.refresh(), 750);
+            this.timer.unref();
+          }
+        });
+    }
+    // A record can be releasing staged files long after another record is ready
+    // to reserve a session or forward a stop. Only the observation is shared.
+    return this.polling.then(async () => {
+      if (this.closed) return;
+      await Promise.all(
+        [...this.records.values()]
+          .filter((entry) => this.needsAdvance(entry))
+          .map((entry) => this.advanceOnce(entry)),
+      );
+    });
+  }
+
+  private needsAdvance(entry: NativeWorktreeStart) {
+    return (
+      !entry.settled ||
+      (entry.terminal && pendingFileImports(entry)) ||
+      (entry.cancel && !entry.cancelSent && !entry.terminal)
+    );
+  }
+
+  private advanceOnce(entry: NativeWorktreeStart) {
+    const id = entry.request.intent.commandId;
+    const pending = this.advancing.get(id);
+    if (pending) return pending;
+    const previous = this.results.get(id);
+    const update = Promise.resolve()
+      .then(async () => {
+        if (this.closed || this.storeId !== entry.request.intent.expectedStoreId) return;
+        const current = this.records.get(id)!;
+        if (!current.settled) await this.advance(id);
+        else if (current.terminal && pendingFileImports(current))
+          await this.repairFileImports(current);
+        else if (current.cancel && !current.cancelSent && !current.terminal)
+          await this.forwardCancel(current);
       })
+      .catch(() => {})
       .finally(() => {
-        this.polling = undefined;
-        if (
-          !this.closed &&
-          [...this.records.values()].some(
-            (entry) =>
-              !entry.settled ||
-              (entry.terminal && pendingFileImports(entry)) ||
-              (entry.cancel && !entry.cancelSent && !entry.terminal),
-          )
-        ) {
-          this.timer = setTimeout(() => this.refresh(), 750);
-          this.timer.unref();
-        }
+        this.advancing.delete(id);
+        if (!this.closed && JSON.stringify(previous) !== JSON.stringify(this.results.get(id)))
+          this.notify();
       });
-    return this.polling;
+    this.advancing.set(id, update);
+    return update;
   }
 
   async readHistory(sessionId: string) {
@@ -383,14 +460,6 @@ export class NativeConversationWorktrees {
     for (const row of attempts) {
       if (row.storeId !== storeId) throw new ClientError('store_identity_mismatch');
       this.observe(row);
-    }
-    for (const [id, entry] of this.records) {
-      if (this.closed || this.storeId !== storeId) return;
-      if (!entry.settled) await this.advance(id).catch(() => {});
-      else if (entry.terminal && pendingFileImports(entry))
-        await this.repairFileImports(entry).catch(() => {});
-      else if (entry.cancel && !entry.cancelSent && !entry.terminal)
-        await this.forwardCancel(entry).catch(() => {});
     }
     if (!this.closed && previous !== JSON.stringify(this.state())) this.notify();
   }
@@ -554,7 +623,12 @@ export class NativeConversationWorktrees {
       this.publish(entry);
       return;
     }
-    if (entry.cancel && !entry.cancelSent) {
+    if (
+      entry.cancel &&
+      !entry.cancelSent &&
+      row.phase !== 'cleaning' &&
+      row.phase !== 'cancelling'
+    ) {
       await this.forwardCancel(entry);
       entry = this.records.get(id)!;
     }
@@ -610,5 +684,6 @@ export class NativeConversationWorktrees {
     this.abort.abort();
     clearTimeout(this.timer);
     await this.polling;
+    await Promise.allSettled(this.advancing.values());
   }
 }

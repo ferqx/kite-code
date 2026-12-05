@@ -44,6 +44,7 @@ export class NativeConversation {
   private readonly publishWorktreeAttachments?: PublishWorktreeAttachments;
   private readonly entries = new Map<string, Entry>();
   private readonly controller: DesktopController;
+  private permissionWork = Promise.resolve();
   private sending?: Promise<NativeConversationResult>;
   private readonly branchReads = new Set<Promise<NativeBranchFacts>>();
   private closed = false;
@@ -146,6 +147,15 @@ export class NativeConversation {
     const now = this.current();
     if (this.closed || !now || now.generation !== scope.generation || now.storeId !== scope.storeId)
       throw new ClientError('native_generation_changed');
+  }
+
+  private withPermissionController<T>(operation: () => Promise<T>): Promise<T> {
+    const task = this.permissionWork.then(operation);
+    this.permissionWork = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
   }
 
   private async validateModel(intent: Send['intent'], scope: Scope) {
@@ -252,7 +262,7 @@ export class NativeConversation {
         throw new ClientError('caller_intent_conflict');
       return previous.promise ?? Promise.resolve(structuredClone(previous.result));
     }
-    if (this.worktrees?.blocksOrdinarySend(request.creation.sessionId))
+    if (this.worktrees?.blocksSend(request.creation.sessionId, request.preparationRevision))
       throw new ClientError('conversation_submission_pending');
     const prior = [...this.entries.values()].find(
       (entry) => entry.request.creation.commandId === request.creation.commandId,
@@ -447,45 +457,48 @@ export class NativeConversation {
       if (creation.input.firstInputCommandId) entry.preparationDraft = draft;
       entry.result = { ...entry.result, stage: 'permission' };
       this.notify();
-      await this.controller.selectSession(creation.input.sessionId);
-      this.check(scope);
-      const snapshot = this.controller.snapshot;
-      if (
-        snapshot?.view.storeId !== scope.storeId ||
-        snapshot.view.session.id !== creation.input.sessionId ||
-        snapshot.view.session.workspaceId !== creation.input.workspaceId ||
-        snapshot.view.session.parentSessionId !== null ||
-        snapshot.view.session.deletedAt !== null ||
-        snapshot.view.runs.some((run) => run.isActive) ||
-        snapshot.interactions.some((card) => card.state === 'pending')
-      )
-        throw new ClientError('conversation_session_unavailable');
-      let facts = snapshot.permissions;
-      if (!facts) throw new ClientError('permission_facts_unavailable');
-      const beforeAccess = this.controller.permissionSubmissions.length;
-      try {
-        facts = await this.controller.prepareWorkspaceAccess(facts.observationId);
-      } finally {
-        const submission = this.controller.permissionSubmissions[beforeAccess];
-        if (submission)
-          entry.result = { ...entry.result, permissionCommandId: submission.intent.commandId };
-      }
-      if (request.permissionMode !== undefined && facts.mode.mode !== request.permissionMode) {
-        const before = this.controller.permissionSubmissions.length;
+      await this.withPermissionController(async () => {
+        this.check(scope);
+        await this.controller.selectSession(creation.input.sessionId);
+        this.check(scope);
+        const snapshot = this.controller.snapshot;
+        if (
+          snapshot?.view.storeId !== scope.storeId ||
+          snapshot.view.session.id !== creation.input.sessionId ||
+          snapshot.view.session.workspaceId !== creation.input.workspaceId ||
+          snapshot.view.session.parentSessionId !== null ||
+          snapshot.view.session.deletedAt !== null ||
+          snapshot.view.runs.some((run) => run.isActive) ||
+          snapshot.interactions.some((card) => card.state === 'pending')
+        )
+          throw new ClientError('conversation_session_unavailable');
+        let facts = snapshot.permissions;
+        if (!facts) throw new ClientError('permission_facts_unavailable');
+        const beforeAccess = this.controller.permissionSubmissions.length;
         try {
-          const mutation = await this.controller.setPermissionMode(
-            request.permissionMode,
-            false,
-            facts.observationId,
-          );
-          entry.result = { ...entry.result, permissionCommandId: mutation.commandId };
-          if (mutation.state !== 'applied') throw new ClientError('permission_outcome_unknown');
+          facts = await this.controller.prepareWorkspaceAccess(facts.observationId);
         } finally {
-          const submission = this.controller.permissionSubmissions[before];
+          const submission = this.controller.permissionSubmissions[beforeAccess];
           if (submission)
             entry.result = { ...entry.result, permissionCommandId: submission.intent.commandId };
         }
-      }
+        if (request.permissionMode !== undefined && facts.mode.mode !== request.permissionMode) {
+          const before = this.controller.permissionSubmissions.length;
+          try {
+            const mutation = await this.controller.setPermissionMode(
+              request.permissionMode,
+              false,
+              facts.observationId,
+            );
+            entry.result = { ...entry.result, permissionCommandId: mutation.commandId };
+            if (mutation.state !== 'applied') throw new ClientError('permission_outcome_unknown');
+          } finally {
+            const submission = this.controller.permissionSubmissions[before];
+            if (submission)
+              entry.result = { ...entry.result, permissionCommandId: submission.intent.commandId };
+          }
+        }
+      });
       this.check(scope);
       entry.result = { ...entry.result, stage: 'input' };
       const images = request.imageIds?.length
@@ -589,42 +602,51 @@ export class NativeConversation {
     if (!scope || scope.storeId !== expectedStoreId)
       throw new ClientError('native_generation_changed');
     await this.validateModel(request.intent, scope);
-    for (const submission of this.controller.permissionSubmissions) {
-      if (
-        submission.intent.expectedStoreId !== expectedStoreId ||
-        submission.workspaceId !== workspaceId ||
-        !['saved', 'submitting', 'unknown'].includes(submission.phase)
-      )
-        continue;
-      const mutation = await this.controller.lookupPermissionMutation(submission.intent.commandId);
+    await this.withPermissionController(async () => {
       this.check(scope);
-      if (mutation.state === 'outcome_unknown') throw new ClientError('permission_outcome_unknown');
-      if (mutation.state === 'failed')
-        throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
-    }
-    await this.controller.selectSession(sessionId);
-    this.check(scope);
-    const snapshot = this.controller.snapshot;
-    if (
-      snapshot?.view.session.id !== sessionId ||
-      snapshot.view.storeId !== expectedStoreId ||
-      snapshot.view.session.workspaceId !== workspaceId ||
-      !snapshot.permissions
-    )
-      throw new ClientError('permission_facts_unavailable');
-    const facts = await this.controller.prepareWorkspaceAccess(snapshot.permissions.observationId);
-    this.check(scope);
-    if (request.permissionMode && facts.mode.mode !== request.permissionMode) {
-      const mutation = await this.controller.setPermissionMode(
-        request.permissionMode,
-        false,
-        facts.observationId,
+      for (const submission of this.controller.permissionSubmissions) {
+        if (
+          submission.intent.expectedStoreId !== expectedStoreId ||
+          submission.workspaceId !== workspaceId ||
+          !['saved', 'submitting', 'unknown'].includes(submission.phase)
+        )
+          continue;
+        const mutation = await this.controller.lookupPermissionMutation(
+          submission.intent.commandId,
+        );
+        this.check(scope);
+        if (mutation.state === 'outcome_unknown')
+          throw new ClientError('permission_outcome_unknown');
+        if (mutation.state === 'failed')
+          throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
+      }
+      await this.controller.selectSession(sessionId);
+      this.check(scope);
+      const snapshot = this.controller.snapshot;
+      if (
+        snapshot?.view.session.id !== sessionId ||
+        snapshot.view.storeId !== expectedStoreId ||
+        snapshot.view.session.workspaceId !== workspaceId ||
+        !snapshot.permissions
+      )
+        throw new ClientError('permission_facts_unavailable');
+      const facts = await this.controller.prepareWorkspaceAccess(
+        snapshot.permissions.observationId,
       );
       this.check(scope);
-      if (mutation.state === 'outcome_unknown') throw new ClientError('permission_outcome_unknown');
-      if (mutation.state === 'failed')
-        throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
-    }
+      if (request.permissionMode && facts.mode.mode !== request.permissionMode) {
+        const mutation = await this.controller.setPermissionMode(
+          request.permissionMode,
+          false,
+          facts.observationId,
+        );
+        this.check(scope);
+        if (mutation.state === 'outcome_unknown')
+          throw new ClientError('permission_outcome_unknown');
+        if (mutation.state === 'failed')
+          throw new ClientError(mutation.receipt.code ?? 'workspace_access_unavailable');
+      }
+    });
     const { images, files } = (await this.publishWorktreeAttachments?.(request)) ?? {};
     this.check(scope);
     return {

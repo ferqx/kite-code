@@ -6798,15 +6798,19 @@ for (const outcome of ['cancelled', 'failed'] as const)
       ) {
         const first = receipt?.commandId === retry?.intent.commandId ? retry : attempt;
         const worktree = receipt?.worktree;
+        const preparation = first &&
+          worktree && {
+            result: receipt!,
+            creation: first.creation,
+            worktree: first.worktree!,
+            workspaceId: first.creation.workspaceId,
+          };
         return {
           ...result,
-          ...(first && worktree
+          ...(preparation && first && outcome === 'cancelled'
             ? {
                 worktreePreparation: {
-                  result: receipt!,
-                  creation: first.creation,
-                  worktree: first.worktree!,
-                  workspaceId: first.creation.workspaceId,
+                  ...preparation,
                   draft: {
                     storeId: first.creation.expectedStoreId,
                     workspaceId: first.creation.workspaceId,
@@ -6818,6 +6822,7 @@ for (const outcome of ['cancelled', 'failed'] as const)
                 },
               }
             : {}),
+          worktreePreparations: preparation ? [preparation] : [],
           conversationWorktrees: [
             ...(previous ? [previous] : []),
             ...(first && worktree && first.intent.commandId !== previous?.commandId

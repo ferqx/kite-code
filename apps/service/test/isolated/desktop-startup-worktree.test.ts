@@ -21,6 +21,7 @@ import {
   startWindowsOwnedChild,
   WindowsOwnedChildStartError,
 } from '../../../../packages/agent/src/platform/process/windows-owned-child';
+import { acquireLock } from '../../../../packages/agent/src/tools/git-worktree/paths';
 import {
   fenceStartupWorktreeGate,
   openWindowsStartupWorktreeGuardian,
@@ -154,7 +155,7 @@ async function holdWindowsRemoval(
     const profile = selectProfile({ dataRoot, profile: 'fixture' });
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
     const model = createFixedModel(
-      ['first reply', 'retried reply'].map((text) => [
+      ['first reply', 'independent reply', 'retried reply'].map((text) => [
         { type: 'text_delta', text },
         { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
       ]),
@@ -242,7 +243,12 @@ async function holdWindowsRemoval(
       });
     }
     await setSourceTrust('trust-source', true);
-    let onMutation: undefined | ((target: string) => Promise<void>);
+    let onMutation: undefined | ((target: string, sessionId: string) => Promise<void>);
+    let serviceRemovalBarrier:
+      | { entered: boolean; release: ReturnType<typeof Promise.withResolvers<void>> }
+      | undefined;
+    let heldRepositoryLock: ReturnType<typeof acquireLock> | undefined;
+    let independentObservedWriter = false;
     let holdNextRemoval = false;
     let heldRemoval: Awaited<ReturnType<typeof holdWindowsRemoval>> | undefined;
     let fixtureFailure: unknown;
@@ -291,6 +297,14 @@ async function holdWindowsRemoval(
         return {
           ...worker,
           async execute(command, context) {
+            if (
+              serviceRemovalBarrier &&
+              input.sessionId === 'second' &&
+              command.phase === 'prepare_remove'
+            ) {
+              serviceRemovalBarrier.entered = true;
+              await serviceRemovalBarrier.release.promise;
+            }
             if (holdNextRemoval && command.phase === 'remove' && context.gate) {
               holdNextRemoval = false;
               try {
@@ -305,6 +319,12 @@ async function holdWindowsRemoval(
               workerFailures.push(`${command.phase}: ${String(error)}`);
               throw error;
             });
+            if (
+              input.sessionId === 'independent' &&
+              command.phase === 'create' &&
+              response.details.code === 'worktree_busy'
+            )
+              independentObservedWriter = true;
             if (
               moveAfterPin &&
               command.phase === 'prepare_create' &&
@@ -321,7 +341,7 @@ async function holdWindowsRemoval(
               response.businessOutcome === 'succeeded'
             ) {
               try {
-                await onMutation(command.plan.targetPath);
+                await onMutation(command.plan.targetPath, input.sessionId);
               } catch (error) {
                 fixtureFailure = error;
                 throw error;
@@ -528,10 +548,49 @@ async function holdWindowsRemoval(
       await setSourceTrust('restore-source-for-explicit-retry', true);
 
       holdNextRemoval = windows;
-      onMutation = async () => {
-        await coordinator.port({ operation: 'cancel', expectedStoreId, commandId: 'second-input' });
+      onMutation = async (_target, sessionId) => {
+        if (sessionId === 'second')
+          await coordinator.port({
+            operation: 'cancel',
+            expectedStoreId,
+            commandId: 'second-input',
+          });
       };
+      const barrier = { entered: false, release: Promise.withResolvers<void>() };
+      serviceRemovalBarrier = barrier;
       await start('second-input', 'second');
+      await readResult('second-input', 'cleaning');
+      const removalDeadline = Date.now() + fixtureTimeout;
+      while (!barrier.entered && Date.now() < removalDeadline) await Bun.sleep(50);
+      expect(barrier.entered).toBe(true);
+      expect(await reserve('premature-warm-retry', 'second').catch((error) => error)).toMatchObject(
+        {
+          code: 'startup_worktree_changed',
+        },
+      );
+      heldRepositoryLock = acquireLock(join(source, '.git'), 'a'.repeat(64));
+      expect((await start('independent-input', 'independent')).attempts[0]).toMatchObject({
+        sessionId: 'independent',
+        phase: 'creating',
+      });
+      const writerDeadline = Date.now() + fixtureTimeout;
+      while (!independentObservedWriter && Date.now() < writerDeadline) await Bun.sleep(50);
+      expect(independentObservedWriter).toBe(true);
+      expect((await attempt('independent-input'))?.state).toBe('creating');
+      heldRepositoryLock.release();
+      heldRepositoryLock = undefined;
+      await readResult('independent-input', 'accepted');
+      expect((await attempt('second-input'))?.state).toBe('cleaning');
+      expect(await runtime.getCommand('second-input')).toBeNull();
+      expect(
+        await runtime.waitForCommand('independent-input', { timeoutMs: 10_000 }),
+      ).toMatchObject({
+        status: 'applied',
+      });
+      await modelCalls(2);
+      const independentTarget = fileURLToPath((await attempt('independent-input'))!.targetUri!);
+      barrier.release.resolve();
+      serviceRemovalBarrier = undefined;
       if (windows) {
         const deadline = Date.now() + fixtureTimeout;
         while (!heldRemoval && Date.now() < deadline) {
@@ -567,7 +626,7 @@ async function holdWindowsRemoval(
       assertCleaned(cancelledTarget);
       expect(await runtime.listMessages('second')).toEqual([]);
       expect(await visibleSessionIds()).toContain('second');
-      await modelCalls(1);
+      await modelCalls(2);
       expect(modelRoots.has('second')).toBe(false);
 
       let stopping: Promise<void> | undefined;
@@ -595,7 +654,7 @@ async function holdWindowsRemoval(
       await readResult('retry-input', 'accepted');
       const retry = await runtime.waitForCommand('retry-input', { timeoutMs: 10_000 });
       expect(retry.status, JSON.stringify(retry)).toBe('applied');
-      await modelCalls(2);
+      await modelCalls(3);
       expect((await runtime.listMessages('second')).filter(({ role }) => role === 'user')).toEqual([
         expect.objectContaining({ id: interruptedMessages[0]!.id, runId: expect.any(String) }),
       ]);
@@ -612,12 +671,14 @@ async function holdWindowsRemoval(
       expect(readdirSync(gates)).toEqual([]);
       if (windows) expect(readdirSync(windowsShellRoot)).toEqual([]);
       expect(registeredRoots().sort()).toEqual(
-        [source, acceptedTarget, fileURLToPath(interrupted.targetUri!)].sort(),
+        [source, acceptedTarget, independentTarget, fileURLToPath(interrupted.targetUri!)].sort(),
       );
       expect(git('rev-parse', 'HEAD')).toBe(sourceHead);
       expect(readFileSync(join(source, 'tracked.txt'), 'utf8')).toBe('source-local\n');
     } finally {
+      serviceRemovalBarrier?.release.resolve();
       try {
+        heldRepositoryLock?.release();
         await heldRemoval?.finish();
       } finally {
         await coordinator.close();

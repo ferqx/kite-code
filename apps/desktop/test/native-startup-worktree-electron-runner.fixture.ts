@@ -31,6 +31,9 @@ const currentBranch = 'feature/keep-long-branch-names-on-one-line';
 const currentBranchOption = new RegExp(`^${currentBranch}\\s*（当前分支）$`);
 const prompt = 'Send this after checkout';
 const reply = 'Reply after checkout';
+const independentPrompt = 'Independent new conversation draft';
+const independentReply = 'Reply while worktree cleanup is pending';
+const independentWorktreePrompt = 'Cancel this separate checkout';
 const cancelledLabel = '已取消创建工作树';
 const createdLabel = '已创建工作树';
 const subjectId = 'local-user';
@@ -144,14 +147,15 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await store.close();
   }
 
-  const calls: { title: boolean; roots: string[] }[] = [];
+  const calls: { title: boolean; ordinary: boolean; roots: string[] }[] = [];
   const provider = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     async fetch(request) {
       const body = (await request.json()) as { messages: { content: unknown }[] };
       const title = body.messages.some((message) => message.content === sessionTitleInstructions);
-      calls.push({ title, roots: worktrees() });
+      const ordinary = JSON.stringify(body.messages).includes(independentPrompt);
+      calls.push({ title, ordinary, roots: worktrees() });
       const event = (delta: object, finish_reason: string | null) =>
         `data: ${JSON.stringify({
           id: 'worktree-smoke',
@@ -160,7 +164,18 @@ async function verifyWindow(root: string, ordinaryProject: string) {
           choices: [{ index: 0, delta, finish_reason }],
         })}\n\n`;
       return new Response(
-        event({ content: title ? 'Worktree' : reply }, null) +
+        event(
+          {
+            content: ordinary
+              ? title
+                ? 'Ordinary'
+                : independentReply
+              : title
+                ? 'Worktree'
+                : reply,
+          },
+          null,
+        ) +
           event({}, 'stop') +
           'data: [DONE]\n\n',
         {
@@ -415,19 +430,19 @@ async function verifyWindow(root: string, ordinaryProject: string) {
       return attempt?.state === 'queued' ? attempt : undefined;
     }, 'the original attempt to be queued while dispatch is held');
     assert.equal((await history.listMessages(original.sessionId))[0]?.id, staged.id);
-    const originalName = await selectedSession.getAttribute('aria-label');
-    assert.ok(originalName);
-    const originalSession = page
-      .locator('.session-row')
-      .and(page.getByRole('button', { name: originalName, exact: true }));
-    await page.locator('.space-row').getByText(projectName, { exact: true }).hover();
-    await page.getByRole('button', { name: `在 ${projectName} 中新建对话`, exact: true }).click();
-    await draft.waitFor();
+    const originalSession = await selectedSession.elementHandle();
+    assert.ok(originalSession);
+    async function openProjectDraft() {
+      await page.locator('.space-row').getByText(projectName, { exact: true }).hover();
+      await page.getByRole('button', { name: `在 ${projectName} 中新建对话`, exact: true }).click();
+      await draft.waitFor();
+    }
+    await openProjectDraft();
     assert.equal(await draft.inputValue(), '');
     assert.equal(await activity.count(), 0);
     assert.equal(await message.count(), 0);
     await settings.waitFor();
-    await draft.fill('Independent new conversation draft');
+    await draft.fill(independentPrompt);
     await page.screenshot({ path: join(root, 'independent-draft-during-worktree.png') });
     await originalSession.click();
     await verifyPendingHistory();
@@ -436,12 +451,10 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.bringToFront();
     await stop.focus();
     await stop.click();
-    await waitFor(async () => {
-      const [attempt] = await attempts();
-      return attempt?.cancellationCommandId ? attempt : undefined;
-    }, 'the cancellation request to be recorded');
-    lease.release();
-    lease = undefined;
+    const originalCleaning = await waitFor(async () => {
+      const attempt = (await attempts()).find(({ commandId }) => commandId === original.commandId);
+      return attempt?.state === 'cleaning' && attempt.cancellationCommandId ? attempt : undefined;
+    }, 'the original cancellation to enter held cleanup');
     const cancelled = page.getByText(cancelledLabel, { exact: true });
     await cancelled.waitFor();
     await message.waitFor({ state: 'detached' });
@@ -456,6 +469,92 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     await page.waitForFunction(
       () => document.activeElement?.getAttribute('aria-label') === '当前会话私有草稿',
     );
+
+    await openProjectDraft();
+    await waitFor(
+      async () => (await draft.inputValue()) === independentPrompt || undefined,
+      'the separate draft',
+    );
+    await selectNativeFixtureModel(page, 'fixed');
+    await send.click();
+    await page.getByText(independentReply, { exact: true }).waitFor();
+    await page.locator('.session-row[aria-current="page"][aria-label="Ordinary"]').waitFor();
+    const otherSession = (await history.listSessions({ limit: 10 })).find(
+      ({ id, workspaceId }) => id !== original.sessionId && workspaceId === original.workspaceId,
+    );
+    assert.ok(otherSession);
+    const ordinaryHistory = await history.getView(otherSession.id);
+    assert.equal(ordinaryHistory.runs.length, 1);
+    assert.deepEqual(
+      ordinaryHistory.messages.filter(({ role }) => role === 'user').map(({ content }) => content),
+      [independentPrompt],
+    );
+    assert.deepEqual(calls.map(({ title }) => title).sort(), [false, true]);
+    assert.ok(calls.every(({ ordinary, roots }) => ordinary && roots.length === 1));
+    assert.equal(
+      (await attempts()).find(({ commandId }) => commandId === original.commandId)?.state,
+      'cleaning',
+    );
+    await page.screenshot({ path: join(root, 'ordinary-session-during-worktree-cleanup.png') });
+
+    await openProjectDraft();
+    await selectNativeFixtureModel(page, 'fixed');
+    await draft.fill(independentWorktreePrompt);
+    await settings.click();
+    assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+    await enabled.click();
+    await chooseBranch(startBranch, startBranchMenu, 'topic');
+    await page.keyboard.press('Escape');
+    await send.click();
+    const parallel = await waitFor(async () => {
+      const attempt = (await attempts()).find(({ commandId }) => commandId !== original.commandId);
+      return attempt?.state === 'queued' ? attempt : undefined;
+    }, 'a second worktree to be queued while original cleanup remains held');
+    assert.notEqual(parallel.sessionId, original.sessionId);
+    assert.notEqual(parallel.sessionId, otherSession.id);
+    const [parallelMessage] = await history.listMessages(parallel.sessionId);
+    assert.equal(parallelMessage?.content, independentWorktreePrompt);
+    assert.equal(parallelMessage.originCommandId, parallel.commandId);
+    await page
+      .locator(`article.message.user[data-message-id="${parallelMessage.id}"]`)
+      .getByText(independentWorktreePrompt, { exact: true })
+      .waitFor();
+    await selectedSession.waitFor();
+    assert.equal(await message.count(), 0);
+    await stop.click();
+    const parallelCleaning = await waitFor(async () => {
+      const attempt = (await attempts()).find(({ commandId }) => commandId === parallel.commandId);
+      return attempt?.state === 'cleaning' && attempt.cancellationCommandId ? attempt : undefined;
+    }, 'the second worktree to cancel independently');
+    assert.notEqual(parallelCleaning.cancellationCommandId, originalCleaning.cancellationCommandId);
+    assert.equal(
+      (await attempts()).find(({ commandId }) => commandId === original.commandId)
+        ?.cancellationCommandId,
+      originalCleaning.cancellationCommandId,
+    );
+    await cancelled.waitFor();
+    await waitFor(
+      async () => (await sessionDraft.inputValue()) === independentWorktreePrompt || undefined,
+      'the second private draft',
+    );
+    await originalSession.click();
+    await cancelled.waitFor();
+    await waitFor(
+      async () => (await sessionDraft.inputValue()) === prompt || undefined,
+      'the original private draft',
+    );
+    lease.release();
+    lease = undefined;
+    await waitFor(async () => {
+      const rows = await attempts();
+      return (rows.length === 2 && rows.every(({ state }) => state === 'cancelled')) || undefined;
+    }, 'both attempts to finish their respective cleanup');
+    assert.deepEqual(
+      (await history.listMessages(parallel.sessionId)).filter(({ role }) => role === 'user'),
+      [],
+    );
+    assert.equal((await history.getView(parallel.sessionId)).runs.length, 0);
+
     await page.reload({ waitUntil: 'domcontentloaded' });
     await cancelled.waitFor();
     assert.equal(await preparationOptions.count(), 0);
@@ -496,7 +595,9 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(rows[0]?.includes(cancelledLabel) && rows[1]?.includes(createdLabel));
     assert.equal(await activity.getByRole('button').count(), 0);
     assert.equal(await page.getByText(prompt, { exact: true }).count(), 1);
-    const [cancelledAttempt, retry] = await attempts();
+    const [cancelledAttempt, retry] = (await attempts()).filter(
+      ({ sessionId }) => sessionId === original.sessionId,
+    );
     assert.equal(cancelledAttempt?.state, 'cancelled');
     assert.equal(retry?.state, 'accepted');
     assert.equal(retry.sessionId, original.sessionId);
@@ -532,8 +633,9 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.ok(
       createdAt >= 0 && createdAt < submittedAt && submittedAt < bindingAt && bindingAt < runAt,
     );
-    assert.deepEqual(calls.map(({ title }) => title).sort(), [false, true]);
-    for (const { roots } of calls) {
+    const worktreeCalls = calls.filter(({ ordinary }) => !ordinary);
+    assert.deepEqual(worktreeCalls.map(({ title }) => title).sort(), [false, true]);
+    for (const { roots } of worktreeCalls) {
       assert.equal(roots.length, 2);
       const target = roots.find((path) => path !== project);
       assert.ok(target);
@@ -544,7 +646,7 @@ async function verifyWindow(root: string, ordinaryProject: string) {
     assert.equal(readFileSync(join(project, 'test.txt'), 'utf8'), 'local edit\n');
     await page.screenshot({ path: join(root, 'after-worktree-retry.png') });
     console.log(
-      'Native startup worktree passed durable first message, reload, cancellation and retry.',
+      'Native startup worktree passed durable first message, independent sends during cleanup, cancellation and retry.',
     );
   } catch (error) {
     if (window) {

@@ -29,7 +29,10 @@ function request(
   };
 }
 
-function fixture() {
+function fixture(events?: {
+  submitted(commandId: string): void;
+  cancelled(commandId: string): void;
+}) {
   const prepared: string[] = [];
   const submitted: string[] = [];
   const stoppedAfterHandoff: string[] = [];
@@ -44,6 +47,7 @@ function fixture() {
   let reserves = 0;
   let loseReserveReceipt = false;
   let loseReleaseReceipt = false;
+  let releaseHold: { started: () => void; resume: Promise<void> } | undefined;
   const client = {
     serverInfo: { storeId: 'store' },
     async getInputFileImport(sessionId: string, id: string) {
@@ -57,6 +61,8 @@ function fixture() {
       expect(sessionId).toBe('session');
       expect(files.get(id)).toBe('prepared');
       releasedFiles.push(id);
+      releaseHold?.started();
+      await releaseHold?.resume;
       files.set(id, 'released');
       if (loseReleaseReceipt) throw new ClientError('network_outcome_unknown');
       return { id, sessionId, originStoreId: 'store', state: 'released' };
@@ -125,6 +131,8 @@ function fixture() {
       revision: String(Number(row.revision) + 1),
     };
     attempts.set(updated.commandId, updated);
+    if (input.operation === 'submit') events?.submitted(input.commandId);
+    else events?.cancelled(input.commandId);
     return { attempts: [updated] };
   };
   const open = (
@@ -160,6 +168,12 @@ function fixture() {
     },
     loseRelease: () => {
       loseReleaseReceipt = true;
+    },
+    holdRelease: () => {
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      releaseHold = { started: started.resolve, resume: resume.promise };
+      return { started: started.promise, resume: resume.resolve };
     },
     reserveCount: () => reserves,
   };
@@ -215,7 +229,8 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
   try {
     host.send({ ...request(), fileIds: ['draft-file'], attachmentRevision: 1 });
     await started.promise;
-    expect(host.blocksOrdinarySend('another-session')).toBe(true);
+    expect(host.blocksSend('another-session')).toBe(false);
+    expect(host.blocksSend('another-session', 1)).toBe(true);
     expect(f.reservedContents).toEqual(['draft']);
     expect(publishedSessions).toEqual(['session']);
     expect(f.submitted).toEqual([]);
@@ -242,7 +257,7 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
     expect(f.submitted).toEqual(['retry-input']);
     expect(f.attempts.get('retry-input')?.sessionId).toBe('session');
     expect(f.files.get(retryId)).toBe('prepared');
-    expect(host.blocksOrdinarySend('another-session')).toBe(false);
+    expect(host.blocksSend('another-session')).toBe(false);
     expect(f.consumedPreparations).toEqual(['first-input']);
     expect(f.releasedFiles).toEqual([firstId]);
     expect(host.state().conversationWorktrees?.map((row) => row.status)).toEqual([
@@ -255,6 +270,69 @@ test('cancel during attachment preparation prevents submit and allows a fresh at
   }
 });
 
+test('an independent worktree can reserve, submit and stop while an older one releases an attachment', async () => {
+  const submitted = Promise.withResolvers<void>();
+  const cancelled = Promise.withResolvers<void>();
+  const stops: string[] = [];
+  const f = fixture({
+    submitted(commandId) {
+      if (commandId === 'other-input') submitted.resolve();
+    },
+    cancelled(commandId) {
+      stops.push(commandId);
+      if (commandId === 'other-input') cancelled.resolve();
+    },
+  });
+  const release = f.holdRelease();
+  const host = f.open();
+  try {
+    const fileId = importFor('first-input', 'draft-file');
+    f.files.set(fileId, 'prepared');
+    host.send({ ...request(), fileIds: ['draft-file'], attachmentRevision: 1 });
+    await host.refresh();
+    const first = f.attempts.get('first-input')!;
+    f.attempts.set('first-input', {
+      ...first,
+      phase: 'failed',
+      revision: '8',
+      code: 'git_permission_denied',
+    });
+    void host.refresh();
+    await release.started;
+    expect(host.cancel('first-input')).toMatchObject({
+      code: 'git_permission_denied',
+      worktree: { status: 'cleaning' },
+    });
+    expect(host.blocksSend('session')).toBe(true);
+    expect(host.blocksSend('other-session', 1)).toBe(true);
+    expect(host.blocksSend('other-session', 3)).toBe(false);
+
+    const second = request('other-input');
+    second.creation = {
+      ...second.creation,
+      commandId: 'other-creation',
+      sessionId: 'other-session',
+    };
+    second.intent = { ...second.intent, content: 'independent draft' };
+    f.drafts.set('new-conversation', { revision: 3, content: second.intent.content });
+    host.send({ ...second, preparationRevision: 3 });
+    await submitted.promise;
+    expect(f.reservedContents).toEqual(['draft', 'independent draft']);
+    expect(host.state().worktreePreparations).toMatchObject([
+      { creation: { sessionId: 'session' }, result: { commandId: 'first-input' } },
+      { creation: { sessionId: 'other-session' }, result: { commandId: 'other-input' } },
+    ]);
+    expect(host.state().worktreePreparations?.some((entry) => 'draft' in entry)).toBe(false);
+    expect(host.cancel('other-input').worktree?.status).toBe('cancelling');
+    await cancelled.promise;
+    expect(stops).toEqual(['other-input']);
+    expect(f.files.get(fileId)).toBe('prepared');
+  } finally {
+    release.resume();
+    await host.close();
+  }
+});
+
 test('bound retry validates the session draft and preserves a newer new-conversation draft', async () => {
   const f = fixture();
   const host = f.open();
@@ -262,11 +340,11 @@ test('bound retry validates the session draft and preserves a newer new-conversa
     host.send(request());
     await host.refresh();
     const first = f.attempts.get('first-input')!;
-    expect(host.blocksOrdinarySend('another-session')).toBe(false);
+    expect(host.blocksSend('another-session')).toBe(false);
     f.attempts.set('first-input', { ...first, phase: 'cleaning', revision: '8' });
     await host.refresh();
-    expect(host.blocksOrdinarySend('another-session')).toBe(false);
-    expect(host.blocksOrdinarySend('session')).toBe(true);
+    expect(host.blocksSend('another-session')).toBe(false);
+    expect(host.blocksSend('session')).toBe(true);
     expect(host.busy).toBe(true);
     f.attempts.set('first-input', { ...first, phase: 'failed', revision: '9' });
     await host.refresh();
