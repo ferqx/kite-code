@@ -14,8 +14,9 @@ test.skipIf(process.platform !== 'win32')(
   'actual Electron reads retained Office versions with immutable pins, live ACLs and no restoration',
   async () => {
     initializeDesktopBuildEnvironment();
-    const root = join(tmpdir(), `kite-windows-office-${crypto.randomUUID()}`);
-    privateDirectory(root);
+    const requested = join(tmpdir(), `kite-windows-office-${crypto.randomUUID()}`);
+    privateDirectory(requested);
+    const root = realpathSync.native(requested);
     let passed = false;
     try {
       const native = join(root, 'native');

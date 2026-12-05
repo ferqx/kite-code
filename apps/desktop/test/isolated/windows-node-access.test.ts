@@ -193,8 +193,9 @@ test('fixed Windows Node-API headers retain reviewed identity and inert imports 
 test.skipIf(process.platform !== 'win32')(
   'actual Electron Node private Profile handles support long local paths while device input stays rejected',
   async () => {
-    const root = join(tmpdir(), `kite-node-long-path-${crypto.randomUUID()}`);
-    privateDirectory(root);
+    const requested = join(tmpdir(), `kite-node-long-path-${crypto.randomUUID()}`);
+    privateDirectory(requested);
+    const root = realpathSync.native(requested);
     try {
       const nativeRoot = join(root, 'native');
       privateDirectory(nativeRoot);
