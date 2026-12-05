@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -122,6 +124,28 @@ test('an installed plugin exposes its declared shared files from the original ve
       ] as const)
         expect(await read(path)).toMatchObject({ outcome: 'failed', content: code });
       const snapshot = binding.pluginResourceSnapshot!;
+      const manifest = readFileSync(snapshot.manifestPath);
+      // JSON whitespace preserves the file list and digest; only the byte budget should reject it.
+      appendFileSync(snapshot.manifestPath, Buffer.alloc(16 * 1024 * 1024 - manifest.length, 0x20));
+      expect(await read(shared)).toMatchObject({
+        outcome: 'succeeded',
+        content: 'Shared first step.',
+      });
+      appendFileSync(snapshot.manifestPath, ' ');
+      expect(await load.execute({ id }, context)).toMatchObject({
+        outcome: 'succeeded',
+        content: body,
+        details: { resources: [] },
+      });
+      expect(await read(shared)).toMatchObject({
+        outcome: 'failed',
+        content: 'skill_resource_snapshot_unavailable',
+      });
+      writeFileSync(snapshot.manifestPath, manifest);
+      expect(await read(shared)).toMatchObject({
+        outcome: 'succeeded',
+        content: 'Shared first step.',
+      });
       const target = join(snapshot.root, 'references', 'pre-flight.md');
       writeFileSync(target, 'Modified after installation.');
       expect(await read(shared)).toMatchObject({

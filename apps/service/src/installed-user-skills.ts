@@ -12,6 +12,7 @@ import {
 } from '@kite-ai/agent/skills';
 
 const prefix = 'user-skill.';
+const pluginResourceManifestMaxBytes = 16 * 1024 * 1024;
 export const isManagedPluginSkillId = (id: string) => /^plugin-skill-[a-f0-9]{64}$/.test(id);
 export type SealedPluginSkill = {
   readonly id: string;
@@ -61,6 +62,7 @@ export async function installedPluginResourceManifest(
     if (
       !before.isFile() ||
       before.nlink !== 1 ||
+      before.size > pluginResourceManifestMaxBytes ||
       relative(manifestPath, await realpath(manifestPath))
     )
       throw new SkillError('skill_resource_snapshot_unavailable');
@@ -73,10 +75,20 @@ export async function installedPluginResourceManifest(
           !stat.isFile() ||
           stat.dev !== before.dev ||
           stat.ino !== before.ino ||
-          stat.nlink !== 1
+          stat.nlink !== 1 ||
+          stat.size !== before.size
         )
           throw new SkillError('skill_resource_snapshot_unavailable');
-        return JSON.parse(await handle.readFile('utf8')) as {
+        // Read only the observed bytes plus one to detect growth without following it.
+        const bytes = Buffer.allocUnsafe(stat.size + 1);
+        let offset = 0;
+        while (offset < bytes.length) {
+          const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+        }
+        if (offset !== stat.size) throw new SkillError('skill_resource_snapshot_unavailable');
+        return JSON.parse(bytes.toString('utf8', 0, offset)) as {
           format?: number;
           content?: string;
           files?: unknown;
