@@ -397,6 +397,12 @@ export function discoverInstalledWindowsGitBash() {
   return { shell, fullShell: shell };
 }
 
+const installedGitBashCaptures = new WeakMap<object, string>();
+
+export function isInstalledWindowsGitBashRuntimeForShell(runtime: object, shell: string) {
+  return installedGitBashCaptures.get(runtime) === shell;
+}
+
 /** Freeze the same original installation closure against which a fresh command is authorized. */
 export async function captureInstalledWindowsGitBashRuntime(shell: string, signal?: AbortSignal) {
   const selected = discoverGitInstallation(shell);
@@ -434,7 +440,7 @@ export async function captureInstalledWindowsGitBashRuntime(shell: string, signa
     signal,
   );
   const identity = createHash('sha256').update(JSON.stringify(facts)).digest('hex');
-  return {
+  const runtime = Object.freeze({
     git,
     fullGit: git,
     identity,
@@ -447,5 +453,11 @@ export async function captureInstalledWindowsGitBashRuntime(shell: string, signa
       for (let i = 0; i < facts.length; i += 100)
         await verifyLaunchIdentitiesAsync(facts.slice(i, i + 100), signal);
     },
-  };
+  });
+  installedGitBashCaptures.set(runtime, shell);
+  return runtime;
 }
+
+export type InstalledWindowsGitBashRuntime = Awaited<
+  ReturnType<typeof captureInstalledWindowsGitBashRuntime>
+>;

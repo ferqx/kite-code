@@ -248,6 +248,8 @@ Core 保存原 Session 的 `authorization.check` Command 和无 Run Model，复�
 
 模型请求使用当前选择的完整消息与结果来源，按两个独立游标穷尽固定上界，不从屏幕历史或通知推断输入。每次准备模型请求前，原 owner 按真实完成游标分页消费合法 pending Job；消费引用、delivery 与内部回执同事务保存。完成游标保存在执行事实中，裁剪通知后仍可查；已派发模型不被后来结果改写，idle 结果不触发模型。child 同 Loop 消费自己的内部结果，根上下文只消费 carrier 的公开终态。结果以低信任 `user` 数据和准确、唯一的 source ID 呈现，保留原 execution/revision/Store。
 
+准备模型请求时，SQLite 在同一只读快照返回待处理输入和 Job 结果的首批候选。Runtime 依次应用待处理输入、旧报告、邮箱，再在原 Job 消费位置复核 Store 水位。水位相同时复用首批候选，水位变化时在复核的同一快照重读首批候选和上下文选择。Job 仍按完成游标分页，消费与模型派发各自使用原事务复核。 [SQLite 上下文](src/storage/sqlite/context/README.md) · [竞态回归](test/isolated/context/result-checkpoints.test.ts)
+
 空闲根 Session 的 Rewind 核实整个执行组及完整消息/工具配对，保留原历史并原子抑制旧 pending；当前选择只保留所选旧前缀及后续新消息，重复回退不会恢复已排除分支。已消费且保留在选择范围内的结果继续使用原 source ID。显式 include 保存新的选入意图及原结果出处，不重跑工具、不恢复 suppressed delivery、不启动模型；活动 Run 的新 include 当前返回 `input_busy`。完整 Fork、压缩、自动续轮及活动输入整合继续按进度表推进。
 
 无模型 Action 使用 `runId=null` 的受控 Job，子工具仍经过同一个 UnifiedExecution。普通子 Tool 的未结算事实阻止父 Action 成功；已创建的 Job 由独立执行身份继续监督，父 Action 可以保存启动调用的真实结果。可执行扩展记录首次保存时由宿主记录原 Store 来源；同 operation key 的绑定包含定义、参数、主体和父取消关系。恢复来源缺失或不可核实时拒绝新增执行。Query 只得到只读投影，查询不会调用模型或启动恢复。 Action 在实际派发 scope 捕获宿主已注册的不可变 tools/jobs/extensions 与原权限、必要条件及审查绑定；后代沿原 scope 使用同一集合，并通过 Runtime 资源租约保持到所属监督终止。真正无祖先 Run 的 child 可使用可信角色，但仍须满足这组父能力，不能从每 Run 配置增加 Action 未注册的工具。

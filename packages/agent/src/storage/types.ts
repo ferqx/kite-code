@@ -933,6 +933,11 @@ export interface SelectedContextPage {
   snapshotCursor: string;
 }
 
+export interface PendingRunIntake {
+  inputs: PendingInputQueuePage;
+  jobResults: { contextSelectionId: string; page: PendingJobResultPage };
+}
+
 export interface PendingJobResultPage {
   jobs: {
     executionId: string;

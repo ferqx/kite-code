@@ -7,6 +7,7 @@ import {
   privateStartupSchema,
   startupLimitBytes,
 } from './bootstrap';
+import { startBackgroundContextProjection } from './context-projection-worker';
 import { retainFailedProcess } from './process-failure';
 import {
   assembleProcessService,
@@ -83,6 +84,7 @@ async function startupChannel(signal: AbortSignal): Promise<{
 export async function runServiceProcess(options: ProcessServiceOptions = {}): Promise<void> {
   let service: Awaited<ReturnType<typeof assembleProcessService>> | undefined;
   let parentWatch: Awaited<ReturnType<typeof startupChannel>> | undefined;
+  let closeContextProjection: (() => Promise<void>) | undefined;
   const stop = new AbortController();
   const stopReason = new Error('service_stop_requested');
   let requestStop!: () => void;
@@ -106,6 +108,18 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
       if (Buffer.byteLength(bootstrap) > bootstrapLimitBytes)
         throw new Error('bootstrap_too_large');
       process.stdout.write(bootstrap);
+      if (
+        process.platform === 'win32' &&
+        !process.versions.bun &&
+        isDesktopPairedStartup(startup) &&
+        service.bootstrap.dataAvailability === 'available'
+      ) {
+        try {
+          closeContextProjection = startBackgroundContextProjection();
+        } catch {
+          // The ordinary on-demand estimate keeps its original error path.
+        }
+      }
     }
     const parentLost = await Promise.race([
       parentEnded.then(() => true),
@@ -128,10 +142,14 @@ export async function runServiceProcess(options: ProcessServiceOptions = {}): Pr
     // A failed assembly still owns the original stdin read. Leaving it open
     // keeps the failed child alive while its parent is waiting for bootstrap.
     try {
-      await parentWatch?.stopParentWatch();
+      await closeContextProjection?.();
     } finally {
-      process.removeListener('SIGINT', requestStop);
-      process.removeListener('SIGTERM', requestStop);
+      try {
+        await parentWatch?.stopParentWatch();
+      } finally {
+        process.removeListener('SIGINT', requestStop);
+        process.removeListener('SIGTERM', requestStop);
+      }
     }
   }
 }

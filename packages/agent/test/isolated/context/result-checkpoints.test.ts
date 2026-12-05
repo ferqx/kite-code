@@ -322,15 +322,15 @@ test('idle pending Jobs do not call Model; frozen completion cursor leaves later
     (store) =>
       new Proxy(store, {
         get(target, key) {
-          if (key === 'listPendingJobResults')
-            return async (...args: Parameters<Store['listPendingJobResults']>) => {
-              const page = await target.listPendingJobResults(...args);
-              if (!frozen && page.jobs.length) {
+          if (key === 'consumeJobResult')
+            return async (...args: Parameters<Store['consumeJobResult']>) => {
+              // The checkpoint already holds its first page and frozen upper cursor.
+              if (!frozen) {
                 frozen = true;
                 frozenPage.release();
                 await bounded(releasePage.waiting);
               }
-              return page;
+              return target.consumeJobResult(...args);
             };
           const value = Reflect.get(target, key);
           return typeof value === 'function' ? value.bind(target) : value;
@@ -424,6 +424,67 @@ test('idle pending Jobs do not call Model; frozen completion cursor leaves later
     expect(readFileSync(f.ledger, 'utf8').trim().split('\n')).toHaveLength(4);
   } finally {
     releasePage.release();
+    await f.close();
+  }
+}, 10000);
+
+test.each([
+  'combined intake',
+  'mailbox snapshot',
+] as const)('a Job result committed after the %s is picked up before the next Model', async (checkpoint) => {
+  const read = barrier();
+  const resume = barrier();
+  let hold = false;
+  const f = await fixture(
+    [call('launch', 'fixture.launch', { keys: ['late'] }), [finish], [finish]],
+    undefined,
+    (store) =>
+      new Proxy(store, {
+        get(target, key) {
+          if (key === 'readPendingRunIntake' && checkpoint === 'combined intake')
+            return async (input: Parameters<Store['readPendingRunIntake']>[0]) => {
+              const intake = await target.readPendingRunIntake(input);
+              if (hold) {
+                hold = false;
+                expect(intake.inputs.snapshotCursor).toBe(intake.jobResults.page.snapshotCursor);
+                expect(intake.jobResults.page.jobs).toEqual([]);
+                read.release();
+                await bounded(resume.waiting);
+              }
+              return intake;
+            };
+          if (key === 'listAgentMessages' && checkpoint === 'mailbox snapshot')
+            return async (input: Parameters<Store['listAgentMessages']>[0]) => {
+              const page = await target.listAgentMessages(input);
+              if (hold && input.pendingOnly && input.runId) {
+                hold = false;
+                read.release();
+                await bounded(resume.waiting);
+              }
+              return page;
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }),
+  );
+  try {
+    await f.submit();
+    await f.runtime.waitForCommand('work');
+    hold = true;
+    await f.submit('next-after-intake', 'Follow up');
+    await bounded(read.waiting);
+    f.gates.get('late')!.release();
+    const late = await f.terminal('late');
+    resume.release();
+    await f.runtime.waitForCommand('next-after-intake');
+    const source = (await f.context()).resultSources.find(
+      ({ executionId }) => executionId === late.id,
+    )!;
+    expect(sourceMessage(f.requests[2]!, source.id)?.sourceIds).toEqual([source.id]);
+    expect((await f.store.getExecution(late.id))?.delivery).toBe('consumed');
+  } finally {
+    resume.release();
     await f.close();
   }
 }, 10000);

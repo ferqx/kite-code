@@ -38,6 +38,8 @@ import {
   captureInstalledWindowsGitBashRuntime,
   captureWindowsGitBashRuntime,
   discoverInstalledWindowsGitBash,
+  type InstalledWindowsGitBashRuntime,
+  isInstalledWindowsGitBashRuntimeForShell,
   WindowsGitBashUnavailable,
 } from './windows-git-bash';
 import {
@@ -308,8 +310,10 @@ export type WindowsShellOptions = WindowsShellBackend & {
 export async function createWindowsShellJob(
   input: WindowsShellOptions,
   signal?: AbortSignal,
+  /** The trusted capture from this Shell configuration. start still verifies the installation. */
+  installedRuntime?: InstalledWindowsGitBashRuntime,
 ): Promise<JobDefinition> {
-  const regular = await createWindowsShellJobBackend(input, signal);
+  const regular = await createWindowsShellJobBackend(input, signal, installedRuntime);
   if (input.kind !== 'native-git-bash' || !input.trustedWorkerLaunch) return regular;
   const owners = new WeakMap<JobHandle, JobDefinition>();
   // Only the typed, host-owned git.worktree phase uses the existing confined PowerShell
@@ -360,6 +364,7 @@ export async function createWindowsShellJob(
 async function createWindowsShellJobBackend(
   input: WindowsShellOptions,
   signal?: AbortSignal,
+  installedRuntime?: InstalledWindowsGitBashRuntime,
 ): Promise<JobDefinition> {
   const options = { ...input, env: { ...input.env } };
   const workspaceRoot = options.workspaceRoot ?? options.cwd;
@@ -399,7 +404,8 @@ async function createWindowsShellJobBackend(
     options.kind === 'powershell'
       ? undefined
       : options.kind === 'native-git-bash'
-        ? await captureInstalledWindowsGitBashRuntime(options.shellExecutable, signal)
+        ? (installedRuntime ??
+          (await captureInstalledWindowsGitBashRuntime(options.shellExecutable, signal)))
         : await captureWindowsGitBashRuntime(
             options.shellExecutable,
             options.fullShellExecutable,
@@ -409,6 +415,7 @@ async function createWindowsShellJobBackend(
     options.kind === 'native-git-bash' &&
     (!bashRuntime ||
       !('identity' in bashRuntime) ||
+      !isInstalledWindowsGitBashRuntimeForShell(bashRuntime, options.shellExecutable) ||
       options.expectedNativeRuntimeIdentity !== bashRuntime.identity)
   )
     throw Error('windows_git_bash_identity_required');

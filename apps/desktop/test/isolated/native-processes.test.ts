@@ -3,6 +3,7 @@ import { ChildProcess } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BranchListing } from '../../electron/git';
 import { NativeProcessOwner } from '../../electron/native-processes';
 
 class GatedChild extends ChildProcess {
@@ -123,6 +124,8 @@ test('actual Node Main owner closes its original child and both output streams',
         dirty: boolean;
         canSwitch: boolean;
       };
+      listing: BranchListing;
+      listingCalls: number;
       calls: { command: string; args: string[]; timeoutMs: number }[];
       helpersAbsent: boolean;
       editorStopped: boolean;
@@ -151,7 +154,27 @@ test('actual Node Main owner closes its original child and both output streams',
       dirty: false,
       canSwitch: true,
     });
-    expect(facts.calls.filter((call) => call.command === 'git')).toHaveLength(5);
+    expect(facts.listing).toEqual({
+      repository: true,
+      current: 'main',
+      head: 'a'.repeat(40),
+      branches: ['main'],
+    });
+    const listingCalls = facts.calls
+      .slice(0, facts.listingCalls)
+      .filter((call) => call.command === 'git');
+    expect(listingCalls).toHaveLength(4);
+    expect(listingCalls.some((call) => call.args[4] === 'status')).toBe(false);
+    const switchChecks = facts.calls
+      .slice(facts.listingCalls)
+      .filter((call) => call.command === 'git');
+    expect(switchChecks).toHaveLength(5);
+    expect(switchChecks.at(-1)?.args.slice(4)).toEqual([
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+    ]);
     expect(
       facts.calls
         .filter((call) => call.command === 'git')

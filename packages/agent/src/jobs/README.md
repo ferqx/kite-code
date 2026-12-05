@@ -50,6 +50,8 @@ Ordinary builtin Shell publishes its stable prefix live and buffers a bounded su
 
 Windows Git Shell 绑定从 PATH 中 Git 安装定位的原装 usr/bin/bash.exe。原装进程要求 full_access / internet 并拒绝提升权限的宿主。Auto 下，默认工作区范围的调用经实际 Job 授权后，按绑定安装和已核验兼容库准备私有运行时，复核原始资产与副本后以受限令牌派发。普通命令使用工作区写入范围，可核实的读取固定到副本中的程序并使用只读文件范围。沿用原 V7 READY/GO、进程监督、取消和结果语义。准备失败不转原装运行。发现选项不执行 Bash，也不准备副本。
 
+同一轮 Shell 配置捕获一次原装 Git Bash 文件身份，原装 Job 复用该捕获。Job 核对捕获所属的解释器与原配置摘要，实际派发前重新核验原安装文件身份、摘要及本次工作目录。按显式工作目录重建 Job 时沿用同一捕获，并在派发时复核新目录。每次新装配重新捕获当时的安装。 [捕获实现](windows-git-bash.ts) · [原装 Job 回归](../../test/isolated/jobs/windows-native-bash.test.ts)
+
 `createWindowsShellJob`、`captureWindowsGitBashRuntime` 的初始捕获和每次派发复核均异步等待。完整文件校验共用进程内8个读取名额，每个原 FD 独占至多1MiB缓冲，读到实际 EOF 并核前后身份、大小与时间，最后复核原路径；不缓存内容证明。SHA 分块之间按8ms／64步预算主动交还事件循环，避免已完成 I/O 的连续微任务继续阻塞其他会话。排队与读取检查点接受原取消信号；失败停止领取新文件、取消兄弟读取，等待已开始 I/O 和原 FD 关闭后才返回。关闭无法确认时保原 FileHandle 及名额，不把它当已释放；进程池和 Shell 状态复用均未引入。[异步校验回归](../../test/isolated/jobs/launch-identity-async.test.ts)核短读、空文件、尾部变更、增长／截断／替换、读取失败、排队／读取中取消、失败批次收尾、关闭未知的全局上限，以及连续完成的读取确实交还事件循环。
 
 Windows 在原 Job 停止、runner 回执和原 HANDLE 关闭均确认后，等待 `removeRuntimeTempAsync` 清理。清理最多4条并行，每条顺序等待原 FS 操作；核原根身份、逐层核目录后序删除，不遍历目录联接，Windows 只读文件只在原身份复核后恢复删除所需属性。清理不因用户取消提前返回；目录未清除或失败仍保原 Job 引用、资源／binding 与 unknown，不自动重试或重建 owner。其他平台的同步清理入口保持。[真实清理回归](../../test/isolated/jobs/runtime-temp-async.test.ts)核只读文件、外部 canary／联接、原根替换拒绝、4路上限和失败收尾，并在实际 Native Job 中保持清理未完成，核取消等待及失败 unknown。

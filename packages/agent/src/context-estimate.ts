@@ -14,6 +14,34 @@ function countTokenChunk(text: string) {
   return tokenizer(text);
 }
 
+/** Prime the process-local vocabulary with a fixed string; request counts stay lazy. */
+export function prewarmModelTokenizer(): void {
+  if (!tokenizer) countTokenChunk('ready');
+}
+
+type ProjectionInput = Parameters<typeof projectModelContext>;
+
+type BackgroundProjection = (input: ProjectionInput) => Promise<ContextTokenProjection | undefined>;
+let backgroundProjection: BackgroundProjection | undefined;
+
+/** A paired host can supply an async transport for the same pure estimate. */
+export function registerBackgroundContextProjection(project: BackgroundProjection): () => void {
+  backgroundProjection = project;
+  return () => {
+    if (backgroundProjection === project) backgroundProjection = undefined;
+  };
+}
+
+/** Use the exact same calculation on demand when no background estimator is available. */
+export async function projectModelContextAsync(
+  request: ProjectionInput[0],
+  baseline?: ContextTokenBaseline,
+): Promise<ContextTokenProjection> {
+  return (
+    (await backgroundProjection?.([request, baseline])) ?? projectModelContext(request, baseline)
+  );
+}
+
 /** A bounded Runtime-local cache of numeric counts, keyed without retaining input text. */
 export function createContextObservationCounter(): CountTokenChunk {
   const counts = new Map<string, number>();

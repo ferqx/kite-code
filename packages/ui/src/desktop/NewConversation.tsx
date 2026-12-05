@@ -36,6 +36,7 @@ export interface NewConversationProps {
     onBranch: (branch: string | undefined) => void;
   };
   busy: boolean;
+  branchBusy?: boolean;
   onProject: (path: string) => void;
   onAddProject: () => void;
   onBranch: (branch: string) => void;
@@ -212,6 +213,7 @@ function BranchSelector({
 
 function NewConversationSettings({
   branch,
+  branchBusy,
   busy,
   onBranch,
   worktree,
@@ -251,7 +253,7 @@ function NewConversationSettings({
             id={switchId}
             aria-label="新建工作树"
             checked={worktree.enabled}
-            disabled={busy || (!worktree.available && !worktree.enabled)}
+            disabled={busy || branchBusy || (!worktree.available && !worktree.enabled)}
             onCheckedChange={worktree.onEnabledChange}
           />
         </label>
@@ -263,7 +265,7 @@ function NewConversationSettings({
             </span>
             <BranchSelector
               branch={branch}
-              busy={busy}
+              busy={busy || !!branchBusy}
               inSettings
               onBranch={onBranch}
               worktree={worktree.enabled ? worktree : undefined}
@@ -302,7 +304,7 @@ export function NewConversationContext(props: NewConversationProps) {
           ) : props.workspace && props.branch?.repository === true ? (
             <BranchSelector
               branch={props.branch}
-              busy={props.busy}
+              busy={props.busy || !!props.branchBusy}
               onBranch={props.onBranch}
               onRefresh={props.onRefreshBranch}
             />

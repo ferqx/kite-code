@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentClient, ServerInfo } from '@kite-ai/client';
-import { queryBranch } from '../electron/git';
+import { listBranches, queryBranch } from '../electron/git';
 import { NativeCaller } from '../electron/native-caller';
 import { NativeProcessOwner } from '../electron/native-processes';
 
@@ -186,6 +186,8 @@ try {
         return child;
       }),
   );
+  const listing = await listBranches(workspace, helpers);
+  const listingCalls = calls.length;
   const branch = await queryBranch(workspace, helpers);
   checkActive();
   let networkDisposed = 0;
@@ -259,6 +261,8 @@ try {
       absent,
       admissionDenied,
       branch,
+      listing,
+      listingCalls,
       calls,
       helpersAbsent,
       editorStopped,

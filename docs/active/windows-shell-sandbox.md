@@ -18,6 +18,8 @@ Probe，或 Windows Full/fallback UI 状态时。
 
 Windows Git Shell 在 Auto 下由实际 Shell Job 审核默认工作区范围的调用。普通风险直接执行，高风险等待人工决定，严重风险拒绝。受限运行时来自本次绑定的 Git 安装，默认允许工作区写入并使用离线环境，可核实的只读调用使用只读文件范围。原装解释器和普通用户令牌仍须满足其独立授权。受限准备失败不回退到原装执行，打开设置不运行 Bash。
 
+原装 Git Bash 在同一轮装配中共用安装捕获。实际 Job 启动仍沿该捕获复核安装与本次目录。启用工作树工具时，并行探测其使用的 PowerShell，关闭结果待确认时保留装配失败。 [Windows Job](../../packages/agent/src/jobs/README.md#默认-windows-git-bash)
+
 2026-11-28，Windows x64 的真实 Service／SQLite 以受控审核器验证 `date +%A` 只审核一次、零人工审批、实际输出星期、退出 0 并确认清理。带重定向的日期命令判为高风险，等待原卡期间文件没有变化，拒绝后仍无写入。严重风险零卡并拒绝，原装进程批准、任务取消及冷读也经过同一夹具。[原装 Git Shell 回归](../../apps/service/test/isolated/windows-original-bash-consent.test.ts)
 
 同日本机隔离 Desktop 以受控模型和真实 Shell 观察了提交只读查询、等待高风险确认、拒绝及再次查询。三条用户消息和对应回复各出现一次，只有高风险调用显示一张审批卡，拒绝后卡片消失且目标文件未创建。冷重开显示三轮历史、零待答审批，原 9 次模型执行没有增加。

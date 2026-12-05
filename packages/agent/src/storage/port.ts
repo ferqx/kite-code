@@ -53,6 +53,7 @@ import type {
   PendingInputPage,
   PendingInputQueuePage,
   PendingJobResultPage,
+  PendingRunIntake,
   RecoveryReport,
   RequirementEvaluation,
   RequirementRef,
@@ -1335,6 +1336,14 @@ export interface Store {
       targetRunId?: string;
     },
   ): Promise<PendingInputQueuePage>;
+  /** Initial input and Job-result pages from the same read-only owner checkpoint. */
+  readPendingRunIntake(
+    input: WriteContext & { sessionId: string; runId: string; owner: OwnerRef },
+  ): Promise<PendingRunIntake>;
+  /** Reuse the prefetched first Job page only if it still matches the current snapshot. */
+  refreshPendingRunJobResults(
+    input: WriteContext & { sessionId: string; prefetchCursor: string },
+  ): Promise<PendingRunIntake['jobResults'] | null>;
   withdrawPendingInput(
     input: WriteContext & {
       sessionId: string;

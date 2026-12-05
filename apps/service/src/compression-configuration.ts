@@ -8,6 +8,7 @@ import {
   estimateModelContext,
   modelInputCapacity,
   projectModelContext,
+  projectModelContextAsync,
 } from '@kite-ai/agent/context-estimate';
 import type { ModelTool } from '@kite-ai/ai';
 
@@ -104,7 +105,7 @@ export function createSummaryCompressor(
               messages: input.messages,
               tools: input.tools ?? options.automatic!.tools ?? [],
             };
-            const projection = projectModelContext(request, input.tokenBaseline);
+            const projection = await projectModelContextAsync(request, input.tokenBaseline);
             if (!input.recoveringOverflow && projection.totalInputTokens < threshold) return false;
             const fixed = fixedContext(input);
             const retained = new Set((input.retainedMessages ?? []).map(retainedMessageKey));

@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import type { NativeWorkspaceChangeScope } from '../src/workspace-changes-bridge';
-import { githubFileUrl, queryBranch, switchBranch } from './git';
+import { githubFileUrl, listBranches, queryBranch, switchBranch } from './git';
 import type {
   ExecutionRoot,
   GitWorkerInput,
@@ -80,6 +80,8 @@ async function run({ command, scope: current }: Extract<GitWorkerInput, { kind: 
     case 'workspaceChanges.close':
       changes.close(command.readId);
       return;
+    case 'branch.list':
+      return listBranches(command.path, processes);
     case 'branch.query':
       return queryBranch(command.path, processes);
     case 'branch.switch':

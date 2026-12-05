@@ -593,7 +593,7 @@ function NativeDesktopContent({
   const [newDraftReadAttempt, setNewDraftReadAttempt] = useState(0);
   const [preparationHandoff, setPreparationHandoff] = useState(false);
   const dirtyDrafts = useRef(new Set<string>());
-  const [newWorkspace, setNewWorkspace] = useState('');
+  const [workspaceChoice, setWorkspaceChoice] = useState<{ storeId: string; id: string }>();
   const [newBranch, setNewBranch] = useState<NativeBranchFacts>();
   const [targetBranch, setTargetBranch] = useState<string>();
   const [newWorktree, setNewWorktree] = useState(false);
@@ -693,6 +693,8 @@ function NativeDesktopContent({
     value: NativeDirectory;
   }>();
   const directory = directoryObservation?.value;
+  const newWorkspace =
+    workspaceChoice?.storeId === directory?.storeId ? (workspaceChoice?.id ?? '') : '';
   const [workspaceNameTarget, setWorkspaceNameTarget] = useState<{
     generation: number;
     storeId: string;
@@ -1178,6 +1180,8 @@ function NativeDesktopContent({
       (state?.selection?.session.id === boundWorktreeDraft.sessionId &&
         state.selection.storeId === boundWorktreeDraft.expectedStoreId &&
         !state.selection.viewLoading));
+  const preparationWorkspaceRegistered =
+    !!newWorkspace && !!directory?.workspaces.some((workspace) => workspace.id === newWorkspace);
   // Restoring a draft is read-only; no restart path invokes submit.
   // biome-ignore lint/correctness/useExhaustiveDependencies: Keys, not changing hook closures, own hydration.
   useEffect(() => {
@@ -2351,8 +2355,10 @@ function NativeDesktopContent({
         !initialDirectory?.unavailable &&
         initialDirectory?.workspaces[0]
       )
-        await chooseWorkspace(
-          keepPreparation && initialDirectory.workspaces.some((row) => row.id === newWorkspace)
+        void chooseWorkspace(
+          keepPreparation &&
+            workspaceChoice?.storeId === initialDirectory.storeId &&
+            initialDirectory.workspaces.some((row) => row.id === newWorkspace)
             ? newWorkspace
             : (
                 initialDirectory.workspaces.find(
@@ -4271,6 +4277,21 @@ function NativeDesktopContent({
     const nonce = ++contextIntent.current,
       current = generation.current,
       storeId = observedDirectory.storeId;
+    if (workspaceId !== newWorkspace) {
+      void persistPreparationDraft.current().catch(() => {});
+      const preparation = firstRef.current;
+      if (
+        !preparation?.worktree ||
+        preparation.creation.workspaceId !== workspaceId ||
+        preparation.creation.expectedStoreId !== storeId
+      )
+        setTargetWorktreeBranch(undefined);
+    }
+    setWorkspaceChoice({ id: workspaceId, storeId });
+    setNewBranch((previous) =>
+      previous?.storeId === storeId && previous.workspaceId === workspaceId ? previous : undefined,
+    );
+    setTargetBranch(undefined);
     setContextBusy(true);
     try {
       const value = await bridge.request({
@@ -4288,23 +4309,11 @@ function NativeDesktopContent({
         value.workspaceId !== workspaceId
       )
         throw Error('workspace_observation_unavailable');
-      if (workspaceId !== newWorkspace) {
-        void persistPreparationDraft.current().catch(() => {});
-        const preparation = firstRef.current;
-        if (
-          !preparation?.worktree ||
-          preparation.creation.workspaceId !== workspaceId ||
-          preparation.creation.expectedStoreId !== storeId
-        )
-          setTargetWorktreeBranch(undefined);
-      }
       if (!value.repository && !boundWorktreeDraft) {
         setNewWorktree(false);
         setTargetWorktreeBranch(undefined);
       }
-      setNewWorkspace(workspaceId);
       setNewBranch(value);
-      setTargetBranch(undefined);
     } catch (cause) {
       if (nonce === contextIntent.current && generation.current === current)
         setNewBranch(undefined);
@@ -4388,16 +4397,13 @@ function NativeDesktopContent({
       if (imageDrafts.restoreError(targetScope))
         void imageDrafts.restore(targetScope, 'new-conversation', target);
     }
-    // The directory already identifies the target. Branch reads qualify sending,
-    // rather than temporarily clearing the project shown by the page and sidebar.
-    setNewWorkspace(target ?? '');
-    if (target !== newWorkspace || newBranch?.storeId !== directory?.storeId)
-      setNewBranch(undefined);
-    setTargetBranch(undefined);
-    // Optional branch discovery stays quiet; an invalid project observation still gates sending.
+    // Selection comes from the directory. The optional branch read only updates its picker.
     if (target) void chooseWorkspace(target).catch(() => {});
     else {
       contextIntent.current++;
+      setWorkspaceChoice(undefined);
+      setNewBranch(undefined);
+      setTargetBranch(undefined);
       setContextBusy(false);
     }
   }
@@ -4524,9 +4530,8 @@ function NativeDesktopContent({
       setPrimaryUtility(undefined);
       setPreparing(true);
       setNewWorktree(true);
-      setTargetWorktreeBranch(pendingWorktree.worktree.branch);
-      setNewWorkspace(pendingWorktree.creation.workspaceId);
       void chooseWorkspace(pendingWorktree.creation.workspaceId).catch(() => {});
+      setTargetWorktreeBranch(pendingWorktree.worktree.branch);
       return;
     }
     showConversationPage();
@@ -4601,11 +4606,12 @@ function NativeDesktopContent({
       setPrimaryUtility(undefined);
       setToolsOpen(false);
       setAgentBrowserOpen(false);
-      setNewWorkspace('');
+      setWorkspaceChoice(undefined);
       setNewBranch(undefined);
       setTargetBranch(undefined);
       setNewWorktree(false);
       setTargetWorktreeBranch(undefined);
+      setContextBusy(false);
       if (firstRef.current?.creation.workspaceId === value.workspaceId)
         setFirstSubmission(undefined);
     }
@@ -4839,10 +4845,7 @@ function NativeDesktopContent({
         setToolsOpen(false);
         setAgentBrowserOpen(false);
         // Registration has succeeded; optional branch reads must not report that add as failed.
-        setNewWorkspace(picked.workspaceId);
-        setNewBranch(undefined);
-        setTargetBranch(undefined);
-        await chooseWorkspace(picked.workspaceId, observedDirectory).catch(() => {});
+        void chooseWorkspace(picked.workspaceId, observedDirectory).catch(() => {});
       },
       false,
       '添加项目',
@@ -5137,13 +5140,11 @@ function NativeDesktopContent({
     const { images, files } = visibleComposerAttachments(newImageScope);
     if (
       writing.current ||
-      contextBusy ||
       !bridge ||
       !directory ||
       !preparationReadsReady ||
       state?.callerUnavailable ||
-      !newWorkspace ||
-      !preparationBranch ||
+      !preparationWorkspaceRegistered ||
       newDraftReady !== newTextScope ||
       !newModelReady.ready ||
       !newModelReady.choice?.modelId ||
@@ -9910,10 +9911,12 @@ function NativeDesktopContent({
                     onBranch: setTargetWorktreeBranch,
                   }
                 : undefined,
-              busy: contextBusy || pending || firstWorktreePending,
+              busy: pending || firstWorktreePending,
+              branchBusy: contextBusy,
               onProject: (id) => void chooseWorkspace(id).catch(() => {}),
               onAddProject: () => void addWorkspace(),
-              onBranch: setTargetBranch,
+              onBranch: (branch) =>
+                setTargetBranch(branch === newBranch?.current ? undefined : branch),
               onRefreshBranch: () => void chooseWorkspace(newWorkspace).catch(() => {}),
             }
           : undefined
@@ -10270,10 +10273,7 @@ function NativeDesktopContent({
                 sendLoading,
 
                 sendDisabled:
-                  !newWorkspace ||
-                  newBranch?.workspaceId !== newWorkspace ||
-                  newBranch.storeId !== directory.storeId ||
-                  contextBusy ||
+                  !preparationWorkspaceRegistered ||
                   !newModelReady.choice?.modelId ||
                   worktreeSendBlocked ||
                   firstWorktreePending ||

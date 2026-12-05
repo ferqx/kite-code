@@ -61,51 +61,51 @@ export function getPendingInputQueue(
   db: SqliteOperations,
   input: Parameters<Store['getPendingInputQueue']>[0],
 ) {
-  db.db.run('BEGIN');
-  try {
-    if (input.owner) {
-      db.identity(input.expectedStoreId);
-      db.owner(input.owner, input.sessionId);
-    } else scope(db, input);
-    const after = input.afterOrder ?? '0',
-      limit = input.limit ?? 50;
-    if (
-      !/^(0|[1-9][0-9]*)$/.test(after) ||
-      BigInt(after) > 9223372036854775807n ||
-      !Number.isSafeInteger(limit) ||
-      limit < 1 ||
-      limit > 200 ||
-      (input.kind !== undefined && !['input.steer', 'input.follow_up'].includes(input.kind)) ||
-      (input.expectedRevision !== undefined && !/^[a-f0-9]{64}$/.test(input.expectedRevision))
-    )
-      throw new AgentError('invalid_input_cursor');
-    const all = members(db, input),
-      current = revision(db, input.sessionId, all);
-    if (input.expectedRevision !== undefined && input.expectedRevision !== current)
-      throw new AgentError('input_queue_changed');
-    const rows = all.filter(
-      (row) =>
-        BigInt(String(row.pending_order ?? row.seq)) > BigInt(after) &&
-        (!input.kind ||
-          (input.kind === 'input.steer'
-            ? ['input.steer', 'result.include'].includes(String(row.kind))
-            : row.kind === input.kind)) &&
-        (!input.targetRunId || row.input_target_run_id === input.targetRunId),
-    );
-    const page = rows.slice(0, limit);
-    const result = {
-      commands: page.map((row) => db.command(db.row('SELECT * FROM command WHERE id=?', row.id!)!)),
-      orders: page.map((row) => String(row.pending_order ?? row.seq)),
-      nextAfterOrder:
-        rows.length > limit ? String(page.at(-1)!.pending_order ?? page.at(-1)!.seq) : null,
-      revision: current,
-      snapshotCursor: db.metadata().lastChangeCursor,
-    };
-    db.db.run('COMMIT');
-    return result;
-  } catch (error) {
-    return db.rollback(error);
-  }
+  return db.db.transaction(() => readPendingInputQueue(db, input))();
+}
+
+export function readPendingInputQueue(
+  db: SqliteOperations,
+  input: Parameters<Store['getPendingInputQueue']>[0],
+) {
+  if (input.owner) {
+    db.identity(input.expectedStoreId);
+    db.owner(input.owner, input.sessionId);
+  } else scope(db, input);
+  const after = input.afterOrder ?? '0',
+    limit = input.limit ?? 50;
+  if (
+    !/^(0|[1-9][0-9]*)$/.test(after) ||
+    BigInt(after) > 9223372036854775807n ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 200 ||
+    (input.kind !== undefined && !['input.steer', 'input.follow_up'].includes(input.kind)) ||
+    (input.expectedRevision !== undefined && !/^[a-f0-9]{64}$/.test(input.expectedRevision))
+  )
+    throw new AgentError('invalid_input_cursor');
+  const all = members(db, input),
+    current = revision(db, input.sessionId, all);
+  if (input.expectedRevision !== undefined && input.expectedRevision !== current)
+    throw new AgentError('input_queue_changed');
+  const rows = all.filter(
+    (row) =>
+      BigInt(String(row.pending_order ?? row.seq)) > BigInt(after) &&
+      (!input.kind ||
+        (input.kind === 'input.steer'
+          ? ['input.steer', 'result.include'].includes(String(row.kind))
+          : row.kind === input.kind)) &&
+      (!input.targetRunId || row.input_target_run_id === input.targetRunId),
+  );
+  const page = rows.slice(0, limit);
+  return {
+    commands: page.map((row) => db.command(db.row('SELECT * FROM command WHERE id=?', row.id!)!)),
+    orders: page.map((row) => String(row.pending_order ?? row.seq)),
+    nextAfterOrder:
+      rows.length > limit ? String(page.at(-1)!.pending_order ?? page.at(-1)!.seq) : null,
+    revision: current,
+    snapshotCursor: db.metadata().lastChangeCursor,
+  };
 }
 export function mutatePendingInputQueue(
   db: SqliteOperations,

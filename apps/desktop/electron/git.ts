@@ -12,6 +12,8 @@ export interface BranchSnapshot {
   canSwitch: boolean;
 }
 
+export type BranchListing = Pick<BranchSnapshot, 'repository' | 'current' | 'head' | 'branches'>;
+
 const GIT_OUTPUT_LIMIT = 1_048_576;
 const GIT_TIMEOUT_MS = 15_000;
 
@@ -124,10 +126,10 @@ export async function githubFileUrl(path: string, processes: NativeProcessOwner)
   return `https://github.com/${repository[1]}/${name}/blob/${commit}/${gitPath.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-export async function queryBranch(
+async function readBranchFacts(
   path: string,
   processes: NativeProcessOwner,
-): Promise<BranchSnapshot> {
+): Promise<Omit<BranchSnapshot, 'dirty'>> {
   let canonical: string;
   try {
     canonical = realpathSync.native(path);
@@ -147,23 +149,12 @@ export async function queryBranch(
   }
   if (!repository) return ordinaryDirectory(path);
   const root = rootOutput.trimEnd();
-  const [hasBranch, branch] = await runGit(
-    path,
-    ['symbolic-ref', '--quiet', '--short', 'HEAD'],
-    processes,
-  );
-  const [hasHead, head] = await runGit(path, ['rev-parse', '--verify', 'HEAD'], processes);
-  const [refsOk, refs] = await runGit(
-    path,
-    ['for-each-ref', '--format=%(refname:short)', 'refs/heads'],
-    processes,
-  );
-  const [statusOk, status] = await runGit(
-    path,
-    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
-    processes,
-  );
-  if (!refsOk || !statusOk) throw new Error('无法确认 Git 分支或工作区改动。');
+  const [[hasBranch, branch], [hasHead, head], [refsOk, refs]] = await Promise.all([
+    runGit(path, ['symbolic-ref', '--quiet', '--short', 'HEAD'], processes),
+    runGit(path, ['rev-parse', '--verify', 'HEAD'], processes),
+    runGit(path, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], processes),
+  ]);
+  if (!refsOk) throw new Error('无法确认 Git 分支或工作区改动。');
   let canonicalRoot: string | undefined;
   try {
     canonicalRoot = realpathSync.native(root);
@@ -177,9 +168,31 @@ export async function queryBranch(
     current: hasBranch ? branch.trimEnd() : null,
     head: hasHead ? head.trimEnd() : null,
     branches: refs.split('\n').filter(Boolean),
-    dirty: status.length > 0,
     canSwitch: canonicalRoot === path,
   };
+}
+
+export async function listBranches(
+  path: string,
+  processes: NativeProcessOwner,
+): Promise<BranchListing> {
+  const { repository, current, head, branches } = await readBranchFacts(path, processes);
+  return { repository, current, head, branches };
+}
+
+export async function queryBranch(
+  path: string,
+  processes: NativeProcessOwner,
+): Promise<BranchSnapshot> {
+  const branch = await readBranchFacts(path, processes);
+  if (!branch.repository) return { ...branch, dirty: false };
+  const [statusOk, status] = await runGit(
+    path,
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+    processes,
+  );
+  if (!statusOk) throw new Error('无法确认 Git 分支或工作区改动。');
+  return { ...branch, dirty: status.length > 0 };
 }
 
 export async function switchBranch(
@@ -207,7 +220,7 @@ export async function switchBranch(
   return actual;
 }
 
-function ordinaryDirectory(workspace: string): BranchSnapshot {
+function ordinaryDirectory(workspace: string): Omit<BranchSnapshot, 'dirty'> {
   return {
     workspace,
     repository: false,
@@ -215,7 +228,6 @@ function ordinaryDirectory(workspace: string): BranchSnapshot {
     current: null,
     head: null,
     branches: [],
-    dirty: false,
     canSwitch: false,
   };
 }

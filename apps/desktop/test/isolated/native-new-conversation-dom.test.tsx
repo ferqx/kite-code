@@ -596,8 +596,7 @@ function fixture(
       });
       await act(async () => {
         const choice = host.querySelector<HTMLButtonElement>('[aria-label^="选择模型，当前 "]');
-        expect(choice).not.toBeNull();
-        choice!.click();
+        choice?.click();
       });
       await act(async () => {
         const model = host.querySelector<HTMLElement>('[aria-label="选择模型 model"]');
@@ -609,10 +608,13 @@ function fixture(
       );
       await act(async () =>
         host
-          .querySelector('[aria-label="模型与思考程度"]')!
-          .dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+          .querySelector('[aria-label="模型与思考程度"]')
+          ?.dispatchEvent(
+            new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+          ),
       );
       expect(host.querySelector('[aria-label="模型与思考程度"]')).toBeNull();
+      expect(host.querySelector('[role="dialog"][aria-label="模型"]')).toBeNull();
     },
     edit,
     input,
@@ -4132,7 +4134,7 @@ test('preparation displays its target throughout branch reads and preserves same
     f.holdBranch();
     await f.click('新对话');
     expect(project().textContent).toBe('Workspace');
-    expect(project().disabled).toBe(true);
+    expect(project().disabled).toBe(false);
     expect(current()).toEqual(['Workspace']);
     await f.releaseBranch();
     await f.edit('stable draft');
@@ -4147,7 +4149,8 @@ test('preparation displays its target throughout branch reads and preserves same
       expect(project().textContent).toBe('Workspace');
       expect(branch()?.textContent).toBe('main');
       expect(current()).toEqual(['Workspace']);
-      expect(project().disabled).toBe(true);
+      expect(project().disabled).toBe(false);
+      expect(branch()?.disabled).toBe(true);
       expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
         true,
       );
@@ -4185,7 +4188,7 @@ test('initial optional project discovery stays silent even in the diagnostic fix
   }
 });
 
-test('project and branch metadata failures stay silent without qualifying a first send', async () => {
+test('optional branch read failures stay silent and leave the selected project ready to send', async () => {
   const f = fixture();
   try {
     await act(async () => f.root.render(<NativeDesktop />));
@@ -4194,15 +4197,16 @@ test('project and branch metadata failures stay silent without qualifying a firs
     await f.chooseModel();
     f.rejectBranch();
     await f.click('新对话');
+    await f.chooseModel();
     expect(f.dom.window.document.querySelector('.native-toast') === null).toBe(true);
     expect(f.host.querySelector('[aria-label="项目"]')?.textContent).toBe('Workspace');
     expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
-      true,
+      false,
     );
-    await f.click('发送首条消息');
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(0);
     expect(promptValue(f.input())).toBe('unsent draft');
     await f.click('新对话');
+    await f.chooseModel();
     expect(f.host.querySelector<HTMLButtonElement>('[aria-label="发送首条消息"]')?.disabled).toBe(
       false,
     );
@@ -4225,13 +4229,23 @@ test('project and branch metadata failures stay silent without qualifying a firs
       );
     });
     f.rejectBranch();
-    await f.click('Ordinary directory');
+    await act(async () => {
+      const option = [...f.host.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+        (item) => item.textContent === 'Ordinary directory',
+      );
+      expect(option).toBeDefined();
+      option!.click();
+    });
+    expect(f.host.querySelector('[aria-label="项目"]')?.textContent).toBe('Ordinary directory');
     expect(f.dom.window.document.querySelector('.native-toast') === null).toBe(true);
     expect(promptValue(f.input())).toBe('unsent draft');
-    await f.click('打开设置');
-    expect(f.dom.window.document.querySelector('.settings-content .notice.error') === null).toBe(
-      true,
-    );
+    await f.click('发送首条消息');
+    const sends = f.calls.filter((call) => call.method === 'conversation.send');
+    expect(sends).toHaveLength(1);
+    expect(sends[0]?.creation.workspaceId).toBe('empty');
+    expect(sends[0]?.intent.content).toBe('unsent draft');
+    expect(sends[0]?.targetBranch).toBeUndefined();
+    await f.resolve('accepted');
   } finally {
     await f.close();
   }
@@ -4313,7 +4327,7 @@ test('a successful workspace registration is not relabelled by its subsequent di
   }
 });
 
-test('a pending default first space cannot override a later project entry and the default owns the first send', async () => {
+test('a pending branch read cannot replace the later project or delay its first send', async () => {
   const f = fixture();
   const project = () => f.host.querySelector('[aria-label="项目"]')?.textContent;
   try {
@@ -4332,6 +4346,7 @@ test('a pending default first space cannot override a later project entry and th
     await f.releaseBranch();
     expect(project()).toBe('Ordinary directory');
     expect(promptValue(f.input())).toBe('the original draft');
+    f.holdBranch();
     await f.click('新对话');
     expect(project()).toBe('Workspace');
     await f.chooseModel();
@@ -4339,7 +4354,9 @@ test('a pending default first space cannot override a later project entry and th
     const send = f.calls.find((call) => call.method === 'conversation.send');
     expect(send?.creation.workspaceId).toBe('w');
     expect(send?.intent.content).toBe('the original draft');
+    expect(send?.targetBranch).toBeUndefined();
     await f.resolve('accepted');
+    await f.releaseBranch();
     expect(f.calls.filter((call) => call.method === 'conversation.send')).toHaveLength(1);
   } finally {
     await f.releaseBranch();

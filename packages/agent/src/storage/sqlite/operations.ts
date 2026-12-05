@@ -2248,6 +2248,8 @@ export class SqliteOperations {
       case 'getSelectedContext':
       case 'readOriginalRunSelection':
       case 'listPendingJobResults':
+      case 'readPendingRunIntake':
+      case 'refreshPendingRunJobResults':
         return callContextSelection(this, method, args);
       case 'getCompressionOrigin':
         return getCompressionOrigin(this, args[0] as Parameters<Store['getCompressionOrigin']>[0]);

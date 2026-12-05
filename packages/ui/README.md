@@ -450,7 +450,7 @@ Conversation 的 `systemKind:agent_result` 消费宿主已核实的报告来源�
 高度按内容和最小高度共同决定，不以固定高度裁剪；换行选项自然增高，胶囊入口保持单行省略。菜单项圆角仍消费公共 `--button-radius`，弹层圆角消费 `--radius`。菜单宽度、列宽与容器留白由各菜单布局负责；Composer 原有普通文字入口保留6px水平内边距，审批菜单含辅助说明的多行条目保留组件库默认内边距，辅助说明字号独立。这些差异不作为紧凑单行选项的默认值。
 
 
-新对话项目菜单由 [NewConversationContext](src/desktop/NewConversation.tsx) 统一只显示项目名称与选中标记，不把 `path` 选择值作为副标题；原值仍用于选中、React key 和 `onProject` 回调。没有项目时只挂载“添加项目…”操作，不生成空选项组或分隔线；有选项时再显示选项列表与分隔线。
+新对话项目菜单由 [NewConversationContext](src/desktop/NewConversation.tsx) 显示项目名称与选中标记。`path` 用于选中、React key 和 `onProject` 回调。没有项目时只显示「添加项目…」操作，有项目时显示选项列表与分隔线。读取分支期间，分支控件可保留上次的显示并暂停选择，项目控件仍可操作。
 
 `ProjectSelector` 供新对话与定时任务共用。项目和分支菜单采用共享 `.context-menu` 的 13px 文字和 18px 行高。单行选项最小高度 28px，上下内边距 4px，右侧为选中标记预留 32px。菜单随内容调整，常规窗口限制在 160–240px，窄窗口随浮层可用宽度缩小。项目名和分支名均按单行显示，溢出时省略，悬停可查看完整名称。当前分支标记留在同一行。
 

@@ -64,8 +64,8 @@ async function cancelExplicitWorkdirRecheck(
   }).authorize(request);
   expect(accepted.allowed).toBe(true);
 
-  // The outer dispatch checks Bash and its DLL. Only the new workdir backend
-  // opens this Git executable when recapturing the installed runtime closure.
+  // The outer dispatch checks Bash and its DLL. The new workdir backend
+  // opens this Git executable during pre-launch verification of the shared capture.
   const opened = Promise.withResolvers<fs.FileHandle>();
   const release = Promise.withResolvers<void>();
   const open = fs.open;
@@ -228,10 +228,41 @@ test.skipIf(process.platform !== 'win32' || process.arch !== 'x64')(
     ).rejects.toThrow('windows_native_shell_authority_missing');
     expect(existsSync(join(cwd, 'denied.txt'))).toBe(false);
     expect(readdirSync(control)).toEqual([]);
-    const native = await createWindowsShellJob({
+    const nativeOptions = {
       ...opts,
-      executionScope: () => ({ filesystem: 'full_access', network: 'internet' }),
+      executionScope: () => ({ filesystem: 'full_access', network: 'internet' }) as const,
+    };
+    await expect(createWindowsShellJob(nativeOptions, undefined, { ...installed })).rejects.toThrow(
+      'windows_git_bash_identity_required',
+    );
+    const opened = spyOn(fs, 'open');
+    const native = await (async () => {
+      try {
+        const job = await createWindowsShellJob(nativeOptions, undefined, installed);
+        expect(opened.mock.calls.some(([path]) => path === installed.git)).toBe(false);
+        return job;
+      } finally {
+        opened.mockRestore();
+      }
+    })();
+    const open = fs.open;
+    const missingGit = spyOn(fs, 'open').mockImplementation((path, ...args) => {
+      if (path === installed.git) return Promise.reject(new Error('fixture_installation_changed'));
+      return open(path, ...args);
     });
+    try {
+      await expect(
+        native.start({ command: 'printf forbidden > changed.txt' }, context('changed')),
+      ).rejects.toMatchObject({
+        name: 'JobStartError',
+        message: 'fixture_installation_changed',
+        handle: undefined,
+      });
+      expect(existsSync(join(cwd, 'changed.txt'))).toBe(false);
+      expect(readdirSync(control)).toEqual([]);
+    } finally {
+      missingGit.mockRestore();
+    }
     const first = await native.start(
       {
         command:

@@ -217,6 +217,8 @@ export const storeMethods: readonly (keyof Store)[] = [
   'applyInput',
   'listPendingInputs',
   'getPendingInputQueue',
+  'readPendingRunIntake',
+  'refreshPendingRunJobResults',
   'withdrawPendingInput',
   'reorderPendingInputs',
   'selectContext',

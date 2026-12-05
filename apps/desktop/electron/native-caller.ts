@@ -233,6 +233,7 @@ export class NativeCaller {
   private readonly agentPlugins?: NativeAgentPlugins;
   private pluginDraftSelection = 0;
   private pluginDraftWorkspaceId?: string;
+  private pluginDraftWorkspaceCheck?: Promise<void>;
   private readonly skillMarketplace?: ReturnType<typeof createSkillMarketplace>;
   private skillSearch?: AbortController;
   private skillMutation?: {
@@ -532,6 +533,7 @@ export class NativeCaller {
       () => this.changed(),
       protectedRoots,
       {
+        listBranches: (path) => this.workspaceChanges.listBranches(path),
         queryBranch: (path) => this.workspaceChanges.queryBranch(path),
         switchBranch: (path, branch, expected) =>
           this.workspaceChanges.switchBranch(path, branch, expected),
@@ -1150,6 +1152,7 @@ export class NativeCaller {
       this.skills.release();
       this.agentPlugins?.release();
       this.pluginDraftWorkspaceId = undefined;
+      this.pluginDraftWorkspaceCheck = undefined;
       this.pluginDraftSelection++;
       this.skillSearch?.abort();
       this.skillSearch = undefined;
@@ -2303,12 +2306,13 @@ export class NativeCaller {
     this.creating.set(input.commandId, work);
     return work;
   }
-  private promptReferenceScope(
+  private async promptReferenceScope(
     request: NativePromptReferencesRequest | NativeDraftReferencesRequest,
   ) {
     const { generation, expectedStoreId: storeId, workspaceId, sessionId } = request;
     const preparing = sessionId === 'new-conversation';
     const selection = preparing ? this.pluginDraftSelection : this.controller.snapshot;
+    if (preparing) await this.pluginDraftWorkspaceCheck;
     const assertScope = () => {
       this.assertGeneration(generation);
       if (this.client.serverInfo?.storeId !== storeId || this.observationUnavailable)
@@ -2337,7 +2341,7 @@ export class NativeCaller {
   private async readDraftReferences(
     request: NativeDraftReferencesRequest,
   ): Promise<NativeDraftReferencesResult> {
-    const assertScope = this.promptReferenceScope(request);
+    const assertScope = await this.promptReferenceScope(request);
     assertScope();
     // Distinguish a missing identity in a verified catalogue from an unavailable catalogue.
     const readSkills = async () => {
@@ -2380,7 +2384,7 @@ export class NativeCaller {
   ): Promise<NativePromptReferencesResult> {
     const { generation, expectedStoreId: storeId, workspaceId, sessionId, query } = request;
     const preparing = sessionId === 'new-conversation';
-    const assertScope = this.promptReferenceScope(request);
+    const assertScope = await this.promptReferenceScope(request);
     assertScope();
     this.referenceRead?.abort();
     const abort = new AbortController();
@@ -3846,14 +3850,23 @@ export class NativeCaller {
         break;
       case 'conversation.branch': {
         const branchSelection = ++this.pluginDraftSelection;
+        const storeId = this.client.serverInfo?.storeId;
+        const workspaceCheck = Promise.withResolvers<void>();
         this.pluginDraftWorkspaceId = undefined;
-        result = await this.conversation.branch(request.workspaceId);
-        if (
-          branchSelection === this.pluginDraftSelection &&
-          generation === this.generation &&
-          result.storeId === this.client.serverInfo?.storeId
-        )
-          this.pluginDraftWorkspaceId = result.workspaceId;
+        this.pluginDraftWorkspaceCheck = workspaceCheck.promise;
+        try {
+          result = await this.conversation.branch(request.workspaceId, () => {
+            if (
+              branchSelection === this.pluginDraftSelection &&
+              generation === this.generation &&
+              storeId === this.client.serverInfo?.storeId
+            )
+              this.pluginDraftWorkspaceId = request.workspaceId;
+            workspaceCheck.resolve();
+          });
+        } finally {
+          workspaceCheck.resolve();
+        }
         break;
       }
       case 'conversation.send':

@@ -47,6 +47,7 @@ import {
   frozenTokenModel,
   modelInputCapacity,
   projectModelContext,
+  projectModelContextAsync,
 } from './context-estimate';
 import {
   latestSkillReceipts,
@@ -228,6 +229,7 @@ import {
   type ModelInputIdentity,
   type ModelInputPage,
   type OwnerRef,
+  type PendingRunIntake,
   type RequirementRef,
   type RunRecord,
   type SessionRecord,
@@ -9311,21 +9313,34 @@ export class AgentRuntime {
       let inboxVersion = 0;
       let capturedInboxVersion = 0;
       let toolBatchActive = false;
-      let inputTask: Promise<number> | undefined;
-      const receivePendingInputs = () => {
+      let inputTask:
+        | Promise<{ applied: number; jobResults?: PendingRunIntake['jobResults'] }>
+        | undefined;
+      const receivePendingInputs = (readJobs = false) => {
         if (inputTask) return inputTask;
         inputTask = (async () => {
+          const intake =
+            readJobs && typeof this.options.store.readPendingRunIntake === 'function'
+              ? await this.options.store.readPendingRunIntake({
+                  owner,
+                  expectedStoreId: run.originStoreId,
+                  sessionId: run.sessionId,
+                  runId: run.id,
+                })
+              : undefined;
           let applied = 0;
           // One owner serializes safe checkpoints; the final dispatch/finish transaction closes races.
           for (let batch = 0; batch < 4; batch++) {
-            const page = await this.options.store.getPendingInputQueue({
-              owner,
-              expectedStoreId: run.originStoreId,
-              sessionId: run.sessionId,
-              kind: 'input.steer',
-              targetRunId: run.id,
-              limit: 50,
-            });
+            const page =
+              (batch === 0 ? intake?.inputs : undefined) ??
+              (await this.options.store.getPendingInputQueue({
+                owner,
+                expectedStoreId: run.originStoreId,
+                sessionId: run.sessionId,
+                kind: 'input.steer',
+                targetRunId: run.id,
+                limit: 50,
+              }));
             for (const input of page.commands) {
               if (toolBatchActive && input.kind === 'input.steer') break;
               try {
@@ -9366,7 +9381,10 @@ export class AgentRuntime {
           // the historical report reader; it cannot observe new result mail.
           const legacy = await this.receiveLegacyReports(run, owner, controller.signal);
           if (legacy) inboxVersion++;
-          return applied + (await receiveMail()) + legacy;
+          return {
+            applied: applied + (await receiveMail()) + legacy,
+            jobResults: intake?.jobResults,
+          };
         })().finally(() => {
           inputTask = undefined;
         });
@@ -9861,7 +9879,7 @@ export class AgentRuntime {
           command.subjectId,
           controller.signal,
         );
-        const inputProjection = projectModelContext(presented, tokenBaseline);
+        const inputProjection = await projectModelContextAsync(presented, tokenBaseline);
         const conversation = modelHistory(captured, originalMessages);
         const useBoundedCoverage = windowBudget && !archiveDirectoryHandoff;
         const recentHistoryTokens = windowBudget?.recentHistoryTokens ?? 0;
@@ -10330,8 +10348,8 @@ export class AgentRuntime {
       ): Promise<ModelMessage[]> => {
         localImages.clear();
         imageGuidance.latest = undefined;
-        await receivePendingInputs();
-        await this.consumeJobResults(run, owner, controller.signal);
+        const intake = await receivePendingInputs(true);
+        await this.consumeJobResults(run, owner, controller.signal, intake.jobResults);
         await selectCapabilities();
         capturedInputVersion = inputVersion;
         capturedInboxVersion = inboxVersion;
@@ -11727,7 +11745,7 @@ export class AgentRuntime {
         });
         await defaultLoop(loopContext);
         if (
-          (await receivePendingInputs()) > 0 ||
+          (await receivePendingInputs()).applied > 0 ||
           inputVersion !== capturedInputVersion ||
           inboxVersion !== capturedInboxVersion
         )
@@ -11747,7 +11765,7 @@ export class AgentRuntime {
           // Admit its exact result before treating that fresh terminal state as a failure.
 
           if (
-            (await receivePendingInputs()) > 0 ||
+            (await receivePendingInputs()).applied > 0 ||
             inputVersion !== capturedInputVersion ||
             inboxVersion !== capturedInboxVersion
           )
@@ -11778,7 +11796,7 @@ export class AgentRuntime {
                 // this settle boundary; the rejected transaction performed no effect.
                 continue;
               if (!(error instanceof AgentError) || error.code !== 'input_pending') throw error;
-              if ((await receivePendingInputs()) > 0) continue complete;
+              if ((await receivePendingInputs()).applied > 0) continue complete;
               continue;
             }
           }
@@ -11788,7 +11806,7 @@ export class AgentRuntime {
           for (const extension of scope.bindings.extensions) {
             if (!extension.completionGovernance) continue;
             if (
-              (await receivePendingInputs()) > 0 ||
+              (await receivePendingInputs()).applied > 0 ||
               inputVersion !== capturedInputVersion ||
               inboxVersion !== capturedInboxVersion
             )
@@ -11830,7 +11848,7 @@ export class AgentRuntime {
               },
             });
             if (
-              (await receivePendingInputs()) > 0 ||
+              (await receivePendingInputs()).applied > 0 ||
               inputVersion !== preparationInputVersion ||
               inboxVersion !== preparationInboxVersion
             )
@@ -12024,7 +12042,7 @@ export class AgentRuntime {
             controller.signal,
             Math.max(0, Math.min(30000, (run.deadlineAt ?? Number.MAX_SAFE_INTEGER) - Date.now())),
           );
-          if ((await receivePendingInputs()) > 0) continue complete;
+          if ((await receivePendingInputs()).applied > 0) continue complete;
           for (const event of events) {
             if (
               seenInteractions.has(event.objectId) ||
@@ -12457,14 +12475,27 @@ export class AgentRuntime {
     run: RunRecord,
     owner: OwnerRef,
     signal: AbortSignal,
+    prefetched?: PendingRunIntake['jobResults'],
   ): Promise<void> {
-    const session = await this.options.store.getSession(run.sessionId);
-    if (!session) throw new AgentError('session_not_found');
+    signal.throwIfAborted();
+    const intake =
+      prefetched && typeof this.options.store.refreshPendingRunJobResults === 'function'
+        ? ((await this.options.store.refreshPendingRunJobResults({
+            expectedStoreId: run.originStoreId,
+            sessionId: run.sessionId,
+            prefetchCursor: prefetched.page.snapshotCursor,
+          })) ?? prefetched)
+        : undefined;
+    const selectionId =
+      intake?.contextSelectionId ??
+      (await this.options.store.getSession(run.sessionId))?.contextSelectionId;
+    if (selectionId === undefined) throw new AgentError('session_not_found');
     let afterCursor = '0';
     let upperCursor: string | undefined;
+    let page = intake?.page;
     while (true) {
       signal.throwIfAborted();
-      const page = await this.options.store.listPendingJobResults({
+      page ??= await this.options.store.listPendingJobResults({
         expectedStoreId: run.originStoreId,
         sessionId: run.sessionId,
         afterCursor,
@@ -12475,10 +12506,7 @@ export class AgentRuntime {
       for (const result of page.jobs) {
         signal.throwIfAborted();
         // Imported or rewound facts remain historical; observation cannot grant a new delivery.
-        if (
-          result.originStoreId !== run.originStoreId ||
-          result.contextSelectionId !== session.contextSelectionId
-        )
+        if (result.originStoreId !== run.originStoreId || result.contextSelectionId !== selectionId)
           continue;
         try {
           await this.options.store.consumeJobResult({
@@ -12514,6 +12542,7 @@ export class AgentRuntime {
       if (BigInt(page.nextAfterCursor) <= BigInt(afterCursor))
         throw new AgentError('invalid_context_cursor');
       afterCursor = page.nextAfterCursor;
+      page = undefined;
     }
   }
   private async readBody(

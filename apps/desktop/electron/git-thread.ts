@@ -9,7 +9,7 @@ import type {
   NativeWorkspaceChangeScope,
   NativeWorkspaceGitStatus,
 } from '../src/workspace-changes-bridge';
-import type { BranchSnapshot } from './git';
+import type { BranchListing, BranchSnapshot } from './git';
 import {
   type ExecutionRoot,
   type GitCommand,
@@ -250,6 +250,9 @@ export class NativeGitThread {
   }
   closeRead(generation: number, readId: string) {
     this.notify({ method: 'workspaceChanges.close', generation, readId });
+  }
+  listBranches(path: string) {
+    return this.request<BranchListing>({ method: 'branch.list', path });
   }
   queryBranch(path: string) {
     return this.request<BranchSnapshot>({ method: 'branch.query', path });

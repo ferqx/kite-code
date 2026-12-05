@@ -847,6 +847,26 @@ export type DesktopStartupWorktreeWorker = Awaited<
   ReturnType<typeof createDesktopStartupWorktreeWorker>
 >;
 
+async function prepareNativeGitBash(shell: string, needsWorktree: boolean, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const [runtime, worker] = await Promise.allSettled([
+    captureInstalledWindowsGitBashRuntime(shell, signal),
+    needsWorktree ? discoverPreferredWindowsPowerShell() : undefined,
+  ]);
+  signal?.throwIfAborted();
+  if (
+    worker.status === 'rejected' &&
+    worker.reason instanceof Error &&
+    worker.reason.message === 'windows_powershell_inspection_close_unknown'
+  )
+    throw worker.reason;
+  if (runtime.status === 'rejected') throw runtime.reason;
+  return {
+    runtime: runtime.value,
+    worker: worker.status === 'fulfilled' ? worker.value : undefined,
+  };
+}
+
 export async function createShellConfiguration(input: {
   workspaceRoot: string;
   toolIds: readonly string[];
@@ -889,10 +909,12 @@ export async function createShellConfiguration(input: {
     // PowerShell may have a standalone Git installation. Git Bash uses the
     // real binary inside the same staged closure as its interpreter.
     const windows = options.windows;
-    const native =
+    const installed =
       windows?.kind === 'native-git-bash'
-        ? await captureInstalledWindowsGitBashRuntime(shell.path, input.signal)
+        ? await prepareNativeGitBash(shell.path, selected.includes('git.worktree'), input.signal)
         : undefined;
+    const native = installed?.runtime;
+    const nativeWorker = installed?.worker;
     const nativeScope = { filesystem: 'full_access', network: 'internet' } as const;
     const confinedBashCompatibility =
       windows?.kind === 'native-git-bash' ? windows.confinedBashCompatibility : undefined;
@@ -919,19 +941,6 @@ export async function createShellConfiguration(input: {
     });
     const ripgrep = bundledRipgrepAsset();
     const searchAsset = await asset(ripgrep.executable, true, input.signal);
-    let nativeWorker: WindowsPowerShell | undefined;
-    if (native && selected.includes('git.worktree')) {
-      try {
-        nativeWorker = await discoverPreferredWindowsPowerShell();
-      } catch (error) {
-        input.signal?.throwIfAborted();
-        if (
-          error instanceof Error &&
-          error.message === 'windows_powershell_inspection_close_unknown'
-        )
-          throw error;
-      }
-    }
     const worktree = selected.includes('git.worktree')
       ? await worktreeAssets(
           options,
@@ -1211,6 +1220,7 @@ export async function createShellConfiguration(input: {
             jobSignal && input.signal
               ? AbortSignal.any([input.signal, jobSignal])
               : (jobSignal ?? input.signal),
+            staged ? undefined : native,
           )
         : options.platform === 'linux' && bubblewrap && host
           ? createLinuxHostShellJob({

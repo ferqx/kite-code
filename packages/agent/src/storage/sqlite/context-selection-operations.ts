@@ -2,11 +2,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { canonicalJson } from '../../json';
 import type { Store } from '../port';
-import { AgentError, type ContextSelection, type Json, type ResultContextSource } from '../types';
+import {
+  AgentError,
+  type ContextSelection,
+  type Json,
+  type PendingRunIntake,
+  type ResultContextSource,
+} from '../types';
 import { originalCompressionInput } from './compression-inputs';
 import { activeCompression, historyOnlyCompression } from './compression-operations';
 import { continuationReportProof } from './job-report-continuation';
 import type { SqliteOperations } from './operations';
+import { readPendingInputQueue } from './pending-input-queue';
 import { drizzle } from './queries';
 import { contextSnapshots } from './schema';
 import { retireReconciliationForRewind } from './session-reconciliation';
@@ -498,6 +505,49 @@ function originalRunSelection(
   return { selection, highWaterSeq: upper };
 }
 
+function pendingJobPage(
+  db: SqliteOperations,
+  input: Omit<Parameters<Store['listPendingJobResults']>[0], 'expectedStoreId'>,
+  snapshotCursor: string,
+) {
+  const after = input.afterCursor ?? '0',
+    upper = input.upperCursor ?? snapshotCursor;
+  decimal(after);
+  decimal(upper);
+  if (BigInt(upper) > BigInt(snapshotCursor) || BigInt(after) > BigInt(upper))
+    throw new AgentError('cursor_ahead');
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+    throw new AgentError('invalid_context_cursor');
+  const rows = db.rows(
+    `SELECT e.id,e.result_revision,e.origin_store_id,e.context_selection_id,e.completed_cursor AS cursor FROM execution e WHERE e.kind='job' AND e.after_turn_json IS NULL AND e.delivery='pending' AND e.delivery_target_session_id=? AND e.state IN ('succeeded','failed','cancelled','outcome_unknown') AND e.completed_cursor>? AND e.completed_cursor<=? ORDER BY e.completed_cursor LIMIT ?`,
+    input.sessionId,
+    after,
+    upper,
+    limit + 1,
+  );
+  const page = rows.slice(0, limit);
+  return {
+    jobs: page.map((row) => ({
+      executionId: String(row.id),
+      resultRevision: String(row.result_revision),
+      originStoreId: String(row.origin_store_id),
+      contextSelectionId: String(row.context_selection_id),
+      completedCursor: String(row.cursor),
+    })),
+    nextAfterCursor: rows.length > limit ? String(page[page.length - 1]!.cursor) : null,
+    highWaterCursor: upper,
+    snapshotCursor,
+  };
+}
+
+function pendingRunJobResults(db: SqliteOperations, sessionId: string, snapshotCursor: string) {
+  return {
+    contextSelectionId: String(session(db, sessionId).context_selection_id),
+    page: pendingJobPage(db, { sessionId, limit: 100 }, snapshotCursor),
+  };
+}
+
 export function callContextSelection(
   db: SqliteOperations,
   method: string,
@@ -519,45 +569,42 @@ export function callContextSelection(
   }
   if (method === 'listPendingJobResults') {
     const input = args[0] as Parameters<Store['listPendingJobResults']>[0];
-    db.db.run('BEGIN');
-    try {
+    return db.db.transaction(() => {
       db.identity(input.expectedStoreId);
       session(db, input.sessionId);
-      const snapshotCursor = db.metadata().lastChangeCursor;
-      const after = input.afterCursor ?? '0',
-        upper = input.upperCursor ?? snapshotCursor;
-      decimal(after);
-      decimal(upper);
-      if (BigInt(upper) > BigInt(snapshotCursor) || BigInt(after) > BigInt(upper))
-        throw new AgentError('cursor_ahead');
-      const limit = input.limit ?? 50;
-      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
-        throw new AgentError('invalid_context_cursor');
-      const rows = db.rows(
-        `SELECT e.id,e.result_revision,e.origin_store_id,e.context_selection_id,e.completed_cursor AS cursor FROM execution e WHERE e.kind='job' AND e.after_turn_json IS NULL AND e.delivery='pending' AND e.delivery_target_session_id=? AND e.state IN ('succeeded','failed','cancelled','outcome_unknown') AND e.completed_cursor>? AND e.completed_cursor<=? ORDER BY e.completed_cursor LIMIT ?`,
-        input.sessionId,
-        after,
-        upper,
-        limit + 1,
-      );
-      const page = rows.slice(0, limit);
-      const result = {
-        jobs: page.map((row) => ({
-          executionId: String(row.id),
-          resultRevision: String(row.result_revision),
-          originStoreId: String(row.origin_store_id),
-          contextSelectionId: String(row.context_selection_id),
-          completedCursor: String(row.cursor),
-        })),
-        nextAfterCursor: rows.length > limit ? String(page[page.length - 1]!.cursor) : null,
-        highWaterCursor: upper,
-        snapshotCursor,
+      return pendingJobPage(db, input, db.metadata().lastChangeCursor);
+    })();
+  }
+  if (method === 'readPendingRunIntake') {
+    const { expectedStoreId, sessionId, owner, runId } = args[0] as Parameters<
+      Store['readPendingRunIntake']
+    >[0];
+    return db.db.transaction((): PendingRunIntake => {
+      const inputs = readPendingInputQueue(db, {
+        expectedStoreId,
+        sessionId,
+        owner,
+        targetRunId: runId,
+        kind: 'input.steer',
+        limit: 50,
+      });
+      return {
+        inputs,
+        jobResults: pendingRunJobResults(db, sessionId, inputs.snapshotCursor),
       };
-      db.db.run('COMMIT');
-      return result;
-    } catch (error) {
-      return db.rollback(error);
-    }
+    })();
+  }
+  if (method === 'refreshPendingRunJobResults') {
+    const { expectedStoreId, sessionId, prefetchCursor } = args[0] as Parameters<
+      Store['refreshPendingRunJobResults']
+    >[0];
+    return db.db.transaction(() => {
+      db.identity(expectedStoreId);
+      const snapshotCursor = db.metadata().lastChangeCursor;
+      return snapshotCursor === prefetchCursor
+        ? null
+        : pendingRunJobResults(db, sessionId, snapshotCursor);
+    })();
   }
   if (method === 'readRunSkillReceipts') {
     const input = args[0] as Parameters<Store['readRunSkillReceipts']>[0];

@@ -8,7 +8,7 @@ import type {
   NativeWorkspaceChangeScope,
   NativeWorkspaceGitStatus,
 } from '../src/workspace-changes-bridge';
-import type { BranchSnapshot } from './git';
+import type { BranchListing, BranchSnapshot } from './git';
 
 export type GitWorkspace = Pick<Workspace, 'id' | 'rootUri'>;
 export type ExecutionRoot = { rootUri: string; revision: string };
@@ -17,14 +17,14 @@ export type GitCommand =
   | { method: 'projects'; workspaces: readonly GitWorkspace[]; warm: boolean }
   | { method: 'selection.release'; keepWatch: boolean }
   | { method: 'selection.invalidate' | 'selection.prepare' | 'selection.observe' | 'shutdown' }
-  | { method: 'branch.query' | 'github.url'; path: string }
+  | { method: 'branch.list' | 'branch.query' | 'github.url'; path: string }
   | { method: 'branch.switch'; path: string; target: string; expected: BranchSnapshot };
 
 export type GitResult =
   | NativeWorkspaceChangePage
   | NativeWorkspaceChangeLineStats
   | NativeWorkspaceChangeDetail
-  | BranchSnapshot
+  | BranchListing
   | string
   | undefined;
 

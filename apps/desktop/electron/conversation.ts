@@ -62,7 +62,7 @@ export class NativeConversation {
   private readonly hasActiveWork: () => Promise<boolean>;
   private readonly notify: () => void;
   private readonly protectedRoots: readonly string[];
-  private readonly git: Pick<NativeGitThread, 'queryBranch' | 'switchBranch'>;
+  private readonly git: Pick<NativeGitThread, 'listBranches' | 'queryBranch' | 'switchBranch'>;
   private readonly publishImages: (
     sessionId: string,
     ids: readonly string[],
@@ -83,7 +83,7 @@ export class NativeConversation {
     hasActiveWork: () => Promise<boolean>,
     notify: () => void,
     protectedRoots: readonly string[],
-    git: Pick<NativeGitThread, 'queryBranch' | 'switchBranch'>,
+    git: Pick<NativeGitThread, 'listBranches' | 'queryBranch' | 'switchBranch'>,
     publishImages?: (
       sessionId: string,
       ids: readonly string[],
@@ -190,8 +190,8 @@ export class NativeConversation {
       throw new ClientError('workspace_directory_unavailable');
     }
   }
-  branch(workspaceId: string): Promise<NativeBranchFacts> {
-    const pending = this.readBranch(workspaceId);
+  branch(workspaceId: string, onWorkspaceObserved: () => void): Promise<NativeBranchFacts> {
+    const pending = this.readBranch(workspaceId, onWorkspaceObserved);
     this.branchReads.add(pending);
     void pending.then(
       () => this.branchReads.delete(pending),
@@ -199,13 +199,17 @@ export class NativeConversation {
     );
     return pending;
   }
-  private async readBranch(workspaceId: string): Promise<NativeBranchFacts> {
+  private async readBranch(
+    workspaceId: string,
+    onWorkspaceObserved: () => void,
+  ): Promise<NativeBranchFacts> {
     const scope = this.current();
     if (this.closed || !scope) throw new ClientError('native_generation_changed');
     const path = await this.path(workspaceId);
     this.check(scope);
+    onWorkspaceObserved();
     // Git is optional. A failed probe must not prevent an ordinary directory conversation.
-    const branch = await this.git.queryBranch(path).catch(() => undefined);
+    const branch = await this.git.listBranches(path).catch(() => undefined);
     this.check(scope);
     return {
       kind: 'conversation.branch',
