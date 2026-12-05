@@ -75,7 +75,7 @@ export function claimAutomaticSessionTitle(
     if (typeof request.content !== 'string' || titleHash(request) !== source.request_digest)
       throw new AgentError('session_title_source_invalid');
     const creator = db.row(
-      "SELECT subject_id FROM command WHERE session_id=? AND kind='session.create'",
+      "SELECT id,subject_id FROM command WHERE session_id=? AND kind='session.create'",
       input.sessionId,
     );
     if (creator?.subject_id !== input.subjectId) throw new AgentError('permission_denied');
@@ -104,6 +104,14 @@ export function claimAutomaticSessionTitle(
     }
     if (db.row('SELECT id FROM command WHERE id=?', identity.fallbackCommandId))
       throw new AgentError('command_conflict');
+    const priorStartupFailure = db.hasStartupWorktrees
+      ? `OR EXISTS (
+           SELECT 1 FROM startup_worktree a
+           WHERE a.session_id=m.session_id AND a.state='failed'
+             AND a.command_id=json_extract(m.source_json,'$.originCommandId')
+             AND a.origin_store_id=? AND a.subject_id=? AND a.creation_command_id=?
+         )`
+      : '';
     // No adoption of legacy history, an existing Run, a later input or an explicit name.
     if (
       source.cancelled ||
@@ -111,12 +119,16 @@ export function claimAutomaticSessionTitle(
       session.title !== '' ||
       db.row('SELECT id FROM run WHERE session_id=? LIMIT 1', input.sessionId) ||
       db.row(
-        `SELECT id FROM message WHERE session_id=? AND NOT (
-           role='user' AND run_id IS NULL AND
-           (status='startup_withdrawn' OR (status='startup_pending' AND id=?))
+        `SELECT m.id FROM message m WHERE m.session_id=? AND NOT (
+           m.role='user' AND m.run_id IS NULL AND (
+             m.status='startup_withdrawn' OR (m.status='startup_pending' AND (
+               m.id=? ${priorStartupFailure}
+             ))
+           )
          ) LIMIT 1`,
         input.sessionId,
         startupWorktreeMessageId(input.sourceCommandId),
+        ...(db.hasStartupWorktrees ? [input.expectedStoreId, input.subjectId, creator.id!] : []),
       ) ||
       db.row(
         "SELECT key FROM extension_record WHERE extension_id=? AND scope_kind='session' AND scope_id=? AND key='automatic-title'",

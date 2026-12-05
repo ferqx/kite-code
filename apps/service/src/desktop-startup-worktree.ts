@@ -5,6 +5,7 @@ export const desktopStartupWorktreePath = '/internal/desktop/startup-worktree';
 const id = schemas.CreateSessionRequest.shape.expectedStoreId;
 const scope = { expectedStoreId: id };
 const command = { commandId: id };
+const failureCode = z.string().regex(/^[a-z][a-z0-9_]{1,80}$/);
 export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     operation: z.literal('reserve'),
@@ -30,6 +31,12 @@ export const startupWorktreeRequestSchema = z.discriminatedUnion('operation', [
     sessionId: id.optional(),
   }),
   z.strictObject({ operation: z.literal('cancel'), ...scope, ...command }),
+  z.strictObject({
+    operation: z.literal('failPreparation'),
+    ...scope,
+    ...command,
+    reason: failureCode,
+  }),
 ]);
 export const startupWorktreeReceiptSchema = z.strictObject({
   attempts: z
@@ -55,10 +62,7 @@ export const startupWorktreeReceiptSchema = z.strictObject({
           .string()
           .regex(/^(0|[1-9][0-9]*)$/)
           .max(19),
-        code: z
-          .string()
-          .regex(/^[a-z][a-z0-9_]{1,80}$/)
-          .optional(),
+        code: failureCode.optional(),
       }),
     )
     .max(512),

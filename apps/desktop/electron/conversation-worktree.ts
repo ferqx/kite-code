@@ -354,6 +354,7 @@ export class NativeConversationWorktrees {
     if (
       entry.terminal ||
       entry.cancel ||
+      entry.failure ||
       phase === 'cleaning' ||
       phase === 'cancelling' ||
       phase === 'failed' ||
@@ -419,7 +420,7 @@ export class NativeConversationWorktrees {
         else if (current.terminal && pendingFileImports(current))
           await this.repairFileImports(current);
         else if (current.cancel && !current.cancelSent && !current.terminal)
-          await this.forwardCancel(current);
+          await this.forwardStop(current);
       })
       .catch(() => {})
       .finally(() => {
@@ -491,17 +492,16 @@ export class NativeConversationWorktrees {
     }
   }
 
-  private async forwardCancel(entry: NativeWorktreeStart) {
+  private async forwardStop(entry: NativeWorktreeStart) {
     const { expectedStoreId, commandId } = entry.request.intent;
-    const { attempts } = await this.port({ operation: 'cancel', expectedStoreId, commandId });
+    const { attempts } = await this.port(
+      entry.failure
+        ? { operation: 'failPreparation', expectedStoreId, commandId, reason: entry.failure }
+        : { operation: 'cancel', expectedStoreId, commandId },
+    );
     if (this.closed || expectedStoreId !== this.storeId) return;
     const row = attempts.find((attempt) => attempt.commandId === commandId);
-    if (
-      !row ||
-      row.sessionId !== entry.request.creation.sessionId ||
-      row.storeId !== expectedStoreId
-    )
-      return;
+    if (!row || !originalAttempt(entry, row)) return;
     this.observe(row);
     this.save({ ...this.records.get(commandId)!, cancelSent: true });
   }
@@ -603,6 +603,16 @@ export class NativeConversationWorktrees {
       this.publish(entry);
       this.notify();
     }
+    if (
+      (entry.cancel || entry.failure) &&
+      !entry.cancelSent &&
+      (row.phase === 'reserved' || row.phase === 'creating' || row.phase === 'accepted')
+    ) {
+      await this.forwardStop(entry);
+      if (this.closed || this.storeId !== scope.expectedStoreId) return;
+      entry = this.records.get(id)!;
+      row = this.observed.get(id) ?? row;
+    }
     if (row.phase === 'cancelled' || row.phase === 'failed') {
       if (pendingFileImports(entry)) {
         this.publish(entry);
@@ -622,15 +632,6 @@ export class NativeConversationWorktrees {
       this.save(entry);
       this.publish(entry);
       return;
-    }
-    if (
-      entry.cancel &&
-      !entry.cancelSent &&
-      row.phase !== 'cleaning' &&
-      row.phase !== 'cancelling'
-    ) {
-      await this.forwardCancel(entry);
-      entry = this.records.get(id)!;
     }
     if (row.phase === 'accepted') {
       const command = await this.journal().lookup(id);
@@ -653,7 +654,7 @@ export class NativeConversationWorktrees {
       this.publish(entry, input);
       return;
     }
-    if (!entry.cancel && row.phase === 'reserved') {
+    if (!entry.cancel && !entry.failure && row.phase === 'reserved') {
       try {
         const prepared = entry.prepared ?? worktreeJSON(await this.prepare(entry));
         if (this.closed) return;
@@ -671,8 +672,11 @@ export class NativeConversationWorktrees {
         }
       } catch (error) {
         if (!this.closed && definitive(error)) {
-          entry = { ...this.records.get(id)!, cancel: true, failure: errorCode(error) };
-          this.save(entry);
+          entry = this.records.get(id)!;
+          if (!entry.cancel) {
+            entry = { ...entry, failure: errorCode(error) };
+            this.save(entry);
+          }
         }
       }
     }

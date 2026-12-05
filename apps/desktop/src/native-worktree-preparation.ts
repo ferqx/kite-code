@@ -22,8 +22,20 @@ export function worktreeProgress(status: WorktreeStatus | undefined) {
   return status ? progress[status] : -1;
 }
 
-export function worktreeWithdrawsInput(status: WorktreeStatus | undefined) {
+export function worktreePreparationEnded(status: WorktreeStatus | undefined) {
   return status === 'cleaning' || status === 'cancelled' || status === 'failed';
+}
+
+function worktreeDisplayStatus(
+  status: WorktreeStatus,
+  reason?: string,
+): Exclude<WorktreeStatus, 'cleaning'> {
+  if (status !== 'cleaning') return status;
+  return reason && reason !== 'conversation_worktree_cancelled' ? 'failed' : 'cancelled';
+}
+
+export function worktreeWithdrawsInput(status: WorktreeStatus | undefined, reason?: string) {
+  return status !== undefined && worktreeDisplayStatus(status, reason) === 'cancelled';
 }
 
 export function findWorktreePreparation(
@@ -67,12 +79,7 @@ export function insertWorktreePreparation(
     const { branch, commandId, reason } = row;
     // The Store keeps the creation failure code or clears it for a confirmed cancellation.
     // The original status still governs recovery and when a replacement attempt can start.
-    const status =
-      row.status === 'cleaning'
-        ? reason && reason !== 'conversation_worktree_cancelled'
-          ? 'failed'
-          : 'cancelled'
-        : row.status;
+    const status = worktreeDisplayStatus(row.status, reason);
     const activity: Message = {
       id: `worktree-preparation:${commandId}`,
       role: 'tool',
@@ -92,7 +99,9 @@ export function insertWorktreePreparation(
       continue;
     }
     const owner = messages[index]!;
-    if ((owner.presentationKey ?? owner.id) !== commandId)
+    if (status === 'failed' && !owner.text && !owner.hasAttachments) {
+      messages[index] = { ...owner, presentationKey: commandId, text: '附件消息', copyText: null };
+    } else if ((owner.presentationKey ?? owner.id) !== commandId)
       messages[index] = { ...owner, presentationKey: commandId };
     messages.splice(index + 1, 0, activity);
     messages.splice(index, 0, ...remaining.splice(0));

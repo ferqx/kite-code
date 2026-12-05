@@ -19,6 +19,7 @@ import type {
 } from '../../src/native-bridge';
 import type { NativeModelPreferenceBridge } from '../../src/native-model-preference-bridge';
 import { desktopConversationMessages } from '../../src/native-presentation';
+import { insertWorktreePreparation } from '../../src/native-worktree-preparation';
 import { installImagePreviewWorker } from '../image-preview-worker.fixture';
 import {
   captureQueuedPromptChange,
@@ -6716,6 +6717,105 @@ test('the first Native send includes the displayed medium default without touchi
   }
 });
 
+test('a failed attachment-only worktree input stays visible when no attachment could be prepared', () => {
+  const [user, tool] = insertWorktreePreparation(
+    [{ id: 'original-message', role: 'user', text: '', settled: true }],
+    [
+      {
+        commandId: 'first-input',
+        sessionId: 'a',
+        workspaceId: 'w',
+        branch: 'dev',
+        status: 'failed',
+      },
+    ],
+    () => 'original-message',
+  );
+  expect(user).toMatchObject({ id: 'original-message', text: '附件消息', copyText: null });
+  expect(tool?.preparationWorktree?.status).toBe('failed');
+});
+
+test('switching directly between failed worktree sessions in one project restores the selected message', async () => {
+  const messages: Message[] = ['a', 'b'].map((sessionId) => ({
+    id: `input-${sessionId}`,
+    sessionId,
+    runId: null,
+    seq: '1',
+    status: 'complete',
+    role: 'user',
+    content: `Failed input ${sessionId}`,
+    originCommandId: `start-${sessionId}`,
+    sourceIds: [`start-${sessionId}`],
+  }));
+  const f = fixture(true, true, 'accept_edits', { messages, withoutSelection: true });
+  const bridge = f.dom.window.kiteNative! as NativeBridge;
+  const request = bridge.request;
+  const worktreePreparations = messages.map(({ sessionId }) => {
+    const worktree = { branch: 'dev', status: 'failed' } as const;
+    const creation = {
+      expectedStoreId: 'store',
+      commandId: `create-${sessionId}`,
+      sessionId,
+      workspaceId: 'w',
+      title: '',
+    };
+    return {
+      creation,
+      worktree,
+      workspaceId: creation.workspaceId,
+      result: {
+        kind: 'conversation',
+        stage: 'create',
+        phase: 'failed',
+        commandId: `start-${sessionId}`,
+        worktree,
+        creation: { phase: 'created', input: creation },
+        code: 'invalid_base_ref',
+      } satisfies NativeConversationResult,
+    };
+  });
+  const conversationWorktrees = worktreePreparations.map(({ creation, result, worktree }) => ({
+    workspaceId: creation.workspaceId,
+    sessionId: creation.sessionId,
+    commandId: result.commandId,
+    reason: result.code,
+    ...worktree,
+  }));
+  bridge.request = async (input) => {
+    const result = await request(input);
+    if (
+      (input.method === 'attach' || input.method === 'state' || input.method === 'select') &&
+      result &&
+      'generation' in result
+    )
+      return { ...result, worktreePreparations, conversationWorktrees };
+    return result;
+  };
+  try {
+    await act(async () => f.root.render(<NativeDesktop />));
+    for (const [label, id] of [
+      ['Original A', 'a'],
+      ['Other B', 'b'],
+      ['Original A', 'a'],
+    ] as const) {
+      await f.click(label);
+      const user = () => f.host.querySelector('.message.user');
+      await f.until(
+        () =>
+          user()?.getAttribute('data-message-id') === `input-${id}` &&
+          f.host.querySelector('.worktree-preparation')?.textContent?.includes('工作树创建失败') ===
+            true,
+      );
+      expect(user()?.textContent).toContain(`Failed input ${id}`);
+      expect(f.host.querySelector('.worktree-preparation')?.textContent).toContain(
+        '工作树创建失败',
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 for (const outcome of ['cancelled', 'failed'] as const)
   test(`new-conversation worktree ${outcome} keeps the tool row and retries in the same session`, async () => {
     const f = fixture(true, true, 'accept_edits', {
@@ -6960,12 +7060,20 @@ for (const outcome of ['cancelled', 'failed'] as const)
       if (outcome === 'failed') expect(row.textContent).toContain('所选起始分支或提交已不可用。');
       expect(row.textContent).not.toContain('正在清理工作树');
       expect(row.querySelector('button')).toBeNull();
-      expect(f.host.querySelector('.message.user')).toBeNull();
+      const originalBubble = () =>
+        f.host.querySelector(`.message.user[data-message-id="${stagedFirst.id}"]`);
+      if (outcome === 'failed') {
+        expect(originalBubble()).toBe(bubble);
+        expect(bubble.querySelector('.delivery-status')).toBeNull();
+        expect(
+          bubble.compareDocumentPosition(row) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      } else expect(originalBubble()).toBeNull();
       expect(f.host.querySelector('.session-row[aria-current="page"]')).toBe(selectedRow);
       expect(promptValue(composerInput())).toBe('Original worktree input');
       expect((composerInput() as HTMLTextAreaElement).readOnly).toBe(false);
       if (outcome === 'cancelled') expect(f.host.activeElement).toBe(composerInput());
-      await f.publishMessages([], []);
+      await f.publishMessages(outcome === 'failed' ? [stagedFirst] : [], []);
       const revised = `Revised after ${outcome}`;
       await f.edit(revised, '当前会话私有草稿');
       const cleaningAction = f.host.querySelector<HTMLButtonElement>('.composer-actions button')!;
@@ -6994,7 +7102,8 @@ for (const outcome of ['cancelled', 'failed'] as const)
         await f.remount();
         await f.until(
           () =>
-            !!f.host.querySelector('.worktree-preparation')?.textContent?.includes(outcomeLabel),
+            !!f.host.querySelector('.worktree-preparation')?.textContent?.includes(outcomeLabel) &&
+            originalBubble()?.textContent?.includes('Original worktree input') === true,
         );
         row = f.host.querySelector('.worktree-preparation')!;
         expect(preparationOptions()).toBeNull();
@@ -7005,7 +7114,10 @@ for (const outcome of ['cancelled', 'failed'] as const)
       }
       expect(f.host.querySelector('.worktree-preparation') === row).toBe(true);
       expect(row.textContent).toContain(outcomeLabel);
-      if (outcome === 'failed') expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+      if (outcome === 'failed') {
+        expect(row.textContent).toContain('所选起始分支或提交已不可用。');
+        expect(originalBubble()?.textContent).toContain('Original worktree input');
+      }
       expect(preparationOptions()).toBeNull();
       expect(promptValue(composerInput())).toBe(revised);
       expect(
@@ -7029,18 +7141,19 @@ for (const outcome of ['cancelled', 'failed'] as const)
       expect(retries[1]!.intent.content).toBe(revised);
       f.setDraftFacts(attempt!.creation.sessionId, revised, 2);
       await publish('creating', retries[1]);
-      const stagedRetry = staged(retries[1]!);
-      await f.publishMessages([stagedRetry], []);
-      await f.until(
-        () =>
-          f.host.querySelector('.message.user')?.getAttribute('data-message-id') === stagedRetry.id,
+      const stagedRetry = { ...staged(retries[1]!), seq: '2' };
+      await f.publishMessages(
+        outcome === 'failed' ? [stagedFirst, stagedRetry] : [stagedRetry],
+        [],
       );
+      const retryBubble = () =>
+        f.host.querySelector(`.message.user[data-message-id="${stagedRetry.id}"]`);
+      await f.until(() => retryBubble()?.textContent?.includes(revised) === true);
       const active = f.host.querySelectorAll('.worktree-preparation')[1]!;
       expect(preparationOptions()).toBeNull();
-      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(outcome === 'failed' ? 2 : 1);
       expect(
-        row.compareDocumentPosition(f.host.querySelector('.message.user')!) &
-          f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+        row.compareDocumentPosition(retryBubble()!) & f.dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       f.setDraftFacts(attempt!.creation.sessionId, '', 3);
       await f.resolve('accepted');
@@ -7048,11 +7161,21 @@ for (const outcome of ['cancelled', 'failed'] as const)
       await f.until(
         () => !!f.host.querySelector('.composer-actions [aria-label="发送明确的新轮次"]'),
       );
+      const afterApplication = f.calls.length;
+      await act(async () => f.flushDrafts());
       expect(promptValue(composerInput())).toBe('');
-      expect(f.host.querySelectorAll('.message.user')).toHaveLength(1);
-      expect(f.host.querySelector('.message.user')?.getAttribute('data-message-id')).toBe(
-        stagedRetry.id,
-      );
+      expect(
+        f.calls
+          .slice(afterApplication)
+          .some(
+            (call) =>
+              call.method === 'draft.write' &&
+              call.sessionId === attempt!.creation.sessionId &&
+              call.content === revised,
+          ),
+      ).toBe(false);
+      expect(f.host.querySelectorAll('.message.user')).toHaveLength(outcome === 'failed' ? 2 : 1);
+      expect(retryBubble()?.textContent).toContain(revised);
       expect(f.host.querySelectorAll('.worktree-preparation')[1] === active).toBe(true);
       expect(active.textContent).toContain('已创建工作树');
       expect(active.querySelector('button')).toBeNull();

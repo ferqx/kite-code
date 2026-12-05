@@ -17,6 +17,7 @@ import type {
   CommitStartupWorktree,
   ListStartupWorktrees,
   ReserveStartupWorktree,
+  StartupRunRequest,
   StartupWorktreeAttempt,
   StartupWorktreeIdentity,
   StartupWorktreeScope,
@@ -135,6 +136,22 @@ function admission(attempt: StartupWorktreeAttempt, request: AcceptCommandInput[
   };
 }
 
+function validateStartupInput(
+  db: SqliteOperations,
+  attempt: StartupWorktreeAttempt,
+  request: StartupRunRequest,
+) {
+  validateInputRequest(db, admission(attempt, request), false);
+  if (inputFileReferences(request.files ?? []).some((file) => !file.reference))
+    throw new AgentError('input_file_invalid');
+}
+
+function startupAttachments({ images, files }: StartupRunRequest) {
+  return images?.length || files?.length
+    ? { ...(images ? { images } : {}), ...(files ? { files } : {}) }
+    : undefined;
+}
+
 function assertTrust(
   db: SqliteOperations,
   attempt: StartupWorktreeAttempt,
@@ -222,7 +239,15 @@ export function adoptStartupWorktreeMessage(
   const message = pendingMessage(db, sessionId, commandId);
   if (!message) return false;
   const original = parse<Record<string, Json>>(message.source_json)!;
-  if (original.content !== content.content) throw new AgentError('command_conflict');
+  if (
+    original.content !== content.content ||
+    !db.row(
+      "SELECT 1 FROM startup_worktree WHERE command_id=? AND session_id=? AND state='accepted'",
+      commandId,
+      sessionId,
+    )
+  )
+    throw new AgentError('command_conflict');
   // Allocate context visibility at activation without changing the message identity.
   updateStartupMessage(
     db,
@@ -244,6 +269,28 @@ function withdrawStartupMessage(db: SqliteOperations, attempt: StartupWorktreeAt
     { originCommandId: attempt.commandId, createdAt: original.createdAt! },
     'startup_withdrawn',
   );
+}
+
+function retainPreparedStartupAttachments(
+  db: SqliteOperations,
+  attempt: StartupWorktreeAttempt,
+  preparedInput: StartupRunRequest,
+) {
+  if (attempt.state !== 'reserved' || preparedInput.kind !== 'run.start') return;
+  const message = pendingMessage(db, attempt.sessionId, attempt.commandId);
+  if (!message) return;
+  const original = parse<Record<string, Json>>(message.source_json)!;
+  if (original.content !== preparedInput.content) return;
+  try {
+    validateStartupInput(db, attempt, preparedInput);
+  } catch (error) {
+    // Invalid attachment metadata cannot replace the already saved input or block failure.
+    if (!(error instanceof AgentError)) throw error;
+    return;
+  }
+  const attachments = startupAttachments(preparedInput);
+  if (attachments)
+    updateStartupMessage(db, message, { ...original, ...attachments }, 'startup_pending');
 }
 
 export function getStartupWorktree(db: SqliteOperations, input: StartupWorktreeScope) {
@@ -447,21 +494,14 @@ export function admitStartupWorktree(db: SqliteOperations, input: AdmitStartupWo
     if (within(source, target) || within(target, source)) invalid();
     if (db.row('SELECT command_id FROM startup_worktree WHERE target_uri=?', input.targetUri))
       throw new AgentError('startup_worktree_target_conflict');
-    validateInputRequest(db, admission(attempt, input.request), false);
-    if (inputFileReferences(input.request.files ?? []).some((file) => !file.reference))
-      throw new AgentError('input_file_invalid');
+    validateStartupInput(db, attempt, input.request);
     const message = pendingMessage(db, attempt.sessionId, attempt.commandId);
     if (message) {
       const original = parse<Record<string, Json>>(message.source_json)!;
       if (original.content !== input.request.content) throw new AgentError('command_conflict');
-      const { images, files } = input.request;
-      if (images?.length || files?.length)
-        updateStartupMessage(
-          db,
-          message,
-          { ...original, ...(images ? { images } : {}), ...(files ? { files } : {}) },
-          'startup_pending',
-        );
+      const attachments = startupAttachments(input.request);
+      if (attachments)
+        updateStartupMessage(db, message, { ...original, ...attachments }, 'startup_pending');
     }
     db.run(
       `UPDATE startup_worktree SET state='queued',revision=revision+1,request_json=?,
@@ -527,9 +567,13 @@ export function advanceStartupWorktree(db: SqliteOperations, input: AdvanceStart
         )
           changed();
         if (change.reason !== undefined && !/^[a-z][a-z0-9_]{1,80}$/.test(change.reason)) invalid();
-        code = attempt.cancellationCommandId ? null : (code ?? change.reason ?? null);
+        code = attempt.cancellationCommandId
+          ? null
+          : (code ?? change.reason ?? 'worktree_create_failed');
         state = 'cleaning';
-        withdrawStartupMessage(db, attempt);
+        if (attempt.cancellationCommandId) withdrawStartupMessage(db, attempt);
+        else if (change.preparedInput)
+          retainPreparedStartupAttachments(db, attempt, change.preparedInput);
         break;
       case 'settled':
         if (state !== 'cleaning' || attempt.ownerId !== ownerId) changed();

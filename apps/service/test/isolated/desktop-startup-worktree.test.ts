@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
+import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import type { ToolContext } from '@kite-ai/agent/extensions';
 import { createDesktopStartupWorktreeWorker } from '@kite-ai/agent/permissions/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
@@ -34,7 +35,10 @@ import {
   worktreeFixtureGitEnvironment,
   worktreeFixtureHome,
 } from '../../../../tests/fixtures/worktree-filesystem';
-import type { StartupWorktreeAttemptView } from '../../src/desktop-startup-worktree';
+import type {
+  StartupWorktreeAttemptView,
+  StartupWorktreeRequest,
+} from '../../src/desktop-startup-worktree';
 import { createDesktopStartupWorktreeCoordinator } from '../../src/desktop-startup-worktree-coordinator';
 import { createDefaultFileCheckpointConfiguration } from '../../src/file-checkpoint-configuration';
 import { messageResponses } from '../../src/message-response';
@@ -44,6 +48,7 @@ const name =
   'native startup pins a Git checkout, compensates late cancel, and recovers after restart';
 const windows = process.platform === 'win32' && process.arch === 'x64';
 const fixtureTimeout = windows ? 40_000 : 20_000;
+type StartupSubmit = Extract<StartupWorktreeRequest, { operation: 'submit' }>;
 
 async function holdWindowsRemoval(
   gate: StartupWorktreeGate,
@@ -154,6 +159,7 @@ async function holdWindowsRemoval(
 
     const profile = selectProfile({ dataRoot, profile: 'fixture' });
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
+    const artifacts = createArtifactStore({ profile, store });
     const model = createFixedModel(
       ['first reply', 'independent reply', 'retried reply', 'legacy retry reply'].map((text) => [
         { type: 'text_delta', text },
@@ -165,6 +171,7 @@ async function holdWindowsRemoval(
     const runtime = createRuntime({
       store,
       model,
+      artifacts,
       permissions: {
         async authorize(request) {
           const root = await store.getSessionExecutionRoot({ sessionId: request.sessionId });
@@ -373,7 +380,12 @@ async function holdWindowsRemoval(
       },
     };
     let coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
-    const reserve = (commandId: string, sessionId: string, startBranch?: string) =>
+    const reserve = (
+      commandId: string,
+      sessionId: string,
+      startBranch?: string,
+      content = 'hello',
+    ) =>
       coordinator.port({
         operation: 'reserve',
         expectedStoreId,
@@ -382,15 +394,18 @@ async function holdWindowsRemoval(
         commandId,
         creationCommandId: `create-${sessionId}`,
         title: 'worktree',
-        content: 'hello',
+        content,
         startBranch,
       });
-    const submit = (commandId: string) =>
+    const submit = (
+      commandId: string,
+      request: StartupSubmit['request'] = { kind: 'run.start', content: 'hello' },
+    ) =>
       coordinator.port({
         operation: 'submit',
         expectedStoreId,
         commandId,
-        request: { kind: 'run.start', content: 'hello' },
+        request,
       });
     const start = async (commandId: string, sessionId: string, startBranch?: string) => {
       await reserve(commandId, sessionId, startBranch);
@@ -554,14 +569,42 @@ async function holdWindowsRemoval(
         failedCheckout = target;
         await setSourceTrust('revoke-source-before-handoff', false);
       };
-      await start('failed-input', 'second');
+      const failedContent = 'Original message from the failed checkout';
+      const failedAttachment = 'The attachment belongs to the failed message.\n';
+      const failedScope = { expectedStoreId, subjectId, sessionId: 'second' };
+      await reserve('failed-input', 'second', undefined, failedContent);
+      const [failedUser] = await runtime.listMessages('second');
+      const failedFile = await runtime.uploadInputFile({
+        ...failedScope,
+        id: 'failed-attachment',
+        name: 'failed-attachment.txt',
+        mediaType: 'text/plain',
+        content: [Buffer.from(failedAttachment)],
+      });
+      await submit('failed-input', {
+        kind: 'run.start',
+        content: failedContent,
+        files: [failedFile],
+      });
       expect(await readResult('failed-input', 'failed')).toMatchObject({
         code: 'workspace_untrusted',
       });
       expect(failedCheckout).toBeDefined();
       assertCleaned(failedCheckout!);
       expect(await runtime.getCommand('failed-input')).toBeNull();
-      expect(await runtime.listMessages('second')).toEqual([]);
+      const failedMessages = [{ ...failedUser!, files: [failedFile] }];
+      expect(await runtime.listMessages('second')).toEqual(failedMessages);
+      expect(await messageResponses(runtime, failedMessages, expectedStoreId, subjectId)).toEqual(
+        failedMessages,
+      );
+      await runtime.releaseInputFileImport({ ...failedScope, id: 'failed-attachment' });
+      const savedAttachment = await runtime.readArtifact({
+        ...failedScope,
+        refId: failedFile.reference!.id,
+        scope: failedFile.reference!.scope,
+      });
+      expect(new TextDecoder().decode(savedAttachment.content)).toBe(failedAttachment);
+      expect((await store.getModelContext(failedScope)).messages).toEqual([]);
       expect(await visibleSessionIds()).toContain('second');
       await modelCalls(1);
       await setSourceTrust('restore-source-for-explicit-retry', true);
@@ -643,7 +686,7 @@ async function holdWindowsRemoval(
       expect(await runtime.getCommand('second-input')).toBeNull();
       expect(cancelledTarget).not.toBe(failedCheckout!);
       assertCleaned(cancelledTarget);
-      expect(await runtime.listMessages('second')).toEqual([]);
+      expect(await runtime.listMessages('second')).toEqual(failedMessages);
       expect(await visibleSessionIds()).toContain('second');
       await modelCalls(2);
       expect(modelRoots.has('second')).toBe(false);
@@ -652,7 +695,9 @@ async function holdWindowsRemoval(
       onMutation = async () => {
         stopping = coordinator.close();
       };
-      await start('retry-input', 'second');
+      const retryContent = 'Retry request after the failed worktree';
+      await reserve('retry-input', 'second', undefined, retryContent);
+      await submit('retry-input', { kind: 'run.start', content: retryContent });
       const deadline = Date.now() + fixtureTimeout;
       while (!stopping && Date.now() < deadline) await Bun.sleep(50);
       expect(stopping).toBeDefined();
@@ -662,7 +707,8 @@ async function holdWindowsRemoval(
       expect(await runtime.getCommand('retry-input')).toBeNull();
       const interruptedMessages = await runtime.listMessages('second');
       expect(interruptedMessages).toEqual([
-        expect.objectContaining({ content: 'hello', role: 'user', runId: null }),
+        ...failedMessages,
+        expect.objectContaining({ content: retryContent, role: 'user', runId: null }),
       ]);
       expect(interrupted.targetUri).not.toBe(cancelled.targetUri);
       expect(existsSync(fileURLToPath(interrupted.targetUri!))).toBe(true);
@@ -675,7 +721,11 @@ async function holdWindowsRemoval(
       expect(retry.status, JSON.stringify(retry)).toBe('applied');
       await modelCalls(3);
       expect((await runtime.listMessages('second')).filter(({ role }) => role === 'user')).toEqual([
-        expect.objectContaining({ id: interruptedMessages[0]!.id, runId: expect.any(String) }),
+        ...failedMessages,
+        expect.objectContaining({ id: interruptedMessages[1]!.id, runId: expect.any(String) }),
+      ]);
+      expect(model.requests[2]!.messages.filter(({ role }) => role === 'user')).toEqual([
+        expect.objectContaining({ content: retryContent }),
       ]);
       expect(modelRoots.get('second')).toBe(interrupted.targetUri!);
       expect((await readCheckout('second', 'tracked.txt')).content).toContain('base');
@@ -701,6 +751,7 @@ async function holdWindowsRemoval(
       expect(stoppingAfterLegacyCreate).toBeDefined();
       await stoppingAfterLegacyCreate;
       expect((await attempt('legacy-input'))?.state).toBe('creating');
+      const legacyMessages = await runtime.listMessages('legacy');
       coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
       coordinator.start();
       const legacyPending = await readResult('legacy-input', 'cleaning');
@@ -732,7 +783,7 @@ async function holdWindowsRemoval(
         await store.listStartupWorktrees({ ...scope, sessionId: 'legacy', pendingOnly: true }),
       ).toEqual([]);
       expect(await runtime.getCommand('legacy-input')).toBeNull();
-      expect(await runtime.listMessages('legacy')).toEqual([]);
+      expect(await runtime.listMessages('legacy')).toEqual(legacyMessages);
       expect(registeredRoots()).toContain(legacyTarget!);
       expect(readFileSync(join(legacyTarget!, 'tracked.txt'), 'utf8')).toBe('base\n');
 
@@ -744,6 +795,51 @@ async function holdWindowsRemoval(
       expect(modelRoots.get('legacy')).toBe(pathToFileURL(newLegacyTarget).href);
       expect(await attempt('legacy-input')).toEqual(settledLegacy);
       expect(registeredRoots()).toContain(legacyTarget!);
+
+      await reserve('local-failure', 'failed-preparation');
+      const localFailure = {
+        operation: 'failPreparation' as const,
+        expectedStoreId,
+        commandId: 'local-failure',
+        reason: 'input_file_not_found',
+      };
+      expect((await coordinator.port(localFailure)).attempts[0]).toMatchObject({
+        code: localFailure.reason,
+      });
+      const failedPreparation = await readResult('local-failure', 'failed');
+      expect(failedPreparation.code).toBe(localFailure.reason);
+      expect(
+        (await coordinator.port({ ...localFailure, reason: 'late_local_failure' })).attempts[0],
+      ).toEqual(failedPreparation);
+      expect(await runtime.listMessages('failed-preparation')).toEqual([
+        expect.objectContaining({
+          content: 'hello',
+          runId: null,
+          originCommandId: 'local-failure',
+        }),
+      ]);
+      expect(await runtime.getCommand('local-failure')).toBeNull();
+
+      const missingBranch = 'fixture-does-not-have-this-branch';
+      await reserve('preflight-file', 'preflight-file', missingBranch, '');
+      const preflightScope = { expectedStoreId, subjectId, sessionId: 'preflight-file' };
+      const preflightFile = await runtime.uploadInputFile({
+        ...preflightScope,
+        id: 'only-attachment',
+        name: 'only-attachment.txt',
+        mediaType: 'text/plain',
+        content: [Buffer.from('Sent before the Git preflight failed.')],
+      });
+      await submit('preflight-file', { kind: 'run.start', content: '', files: [preflightFile] });
+      expect(await readResult('preflight-file', 'failed')).toMatchObject({
+        code: 'invalid_base_ref',
+      });
+      expect(await runtime.listMessages('preflight-file')).toEqual([
+        expect.objectContaining({ content: '', runId: null, files: [preflightFile] }),
+      ]);
+      expect(await attempt('preflight-file')).toMatchObject({ targetUri: null, request: null });
+      expect((await store.getModelContext(preflightScope)).messages).toEqual([]);
+      await modelCalls(4);
     } finally {
       serviceRemovalBarrier?.release.resolve();
       try {

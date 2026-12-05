@@ -35,6 +35,7 @@ function fixture(events?: {
 }) {
   const prepared: string[] = [];
   const submitted: string[] = [];
+  const preparationFailures: Array<{ commandId: string; reason: string }> = [];
   const stoppedAfterHandoff: string[] = [];
   const saved = new Map<string, NativeWorktreeStart>();
   const attempts = new Map<string, StartupWorktreeAttemptView>();
@@ -120,6 +121,18 @@ function fixture(events?: {
       return { attempts: [row] };
     }
     const row = attempts.get(input.commandId)!;
+    if (input.operation === 'failPreparation') {
+      preparationFailures.push({ commandId: input.commandId, reason: input.reason });
+      if (row.phase !== 'reserved') return { attempts: [row] };
+      const failed: StartupWorktreeAttemptView = {
+        ...row,
+        phase: 'failed',
+        code: input.reason,
+        revision: String(Number(row.revision) + 1),
+      };
+      attempts.set(failed.commandId, failed);
+      return { attempts: [failed] };
+    }
     if (input.operation === 'cancel' && row.phase === 'accepted') {
       stoppedAfterHandoff.push(input.commandId);
       return { attempts: [row] };
@@ -153,6 +166,7 @@ function fixture(events?: {
   return {
     open,
     submitted,
+    preparationFailures,
     attempts,
     prepared,
     reservedContents,
@@ -371,6 +385,58 @@ test('bound retry validates the session draft and preserves a newer new-conversa
       content: 'another conversation',
     });
     expect(f.consumedPreparations).toEqual(['first-input']);
+  } finally {
+    await host.close();
+  }
+});
+
+test('a definitive failure while preparing a reserved worktree is reported as a failure', async () => {
+  const f = fixture();
+  const host = f.open(async () => {
+    throw new ClientError('input_file_invalid', undefined, 400);
+  });
+  try {
+    host.send(request());
+    await host.refresh();
+    await host.refresh();
+    await host.refresh();
+    expect(f.preparationFailures).toEqual([
+      { commandId: 'first-input', reason: 'input_file_invalid' },
+    ]);
+    expect(f.submitted).toEqual([]);
+    expect(host.state().worktreePreparation).toMatchObject({
+      result: {
+        creation: { phase: 'created' },
+        worktree: { status: 'failed' },
+        code: 'input_file_invalid',
+      },
+      draft: { content: 'draft' },
+    });
+    expect(f.saved.get('first-input')).toMatchObject({ settled: true, terminal: 'failed' });
+  } finally {
+    await host.close();
+  }
+});
+
+test('an explicit stop while preparing a worktree takes precedence over a late local failure', async () => {
+  const f = fixture();
+  const started = Promise.withResolvers<void>();
+  const fail = Promise.withResolvers<StartCommandRequest>();
+  const host = f.open(async () => {
+    started.resolve();
+    return fail.promise;
+  });
+  try {
+    host.send(request());
+    await started.promise;
+    host.cancel('first-input');
+    fail.reject(new ClientError('input_file_invalid', undefined, 400));
+    await host.refresh();
+    await host.refresh();
+    expect(f.preparationFailures).toEqual([]);
+    expect(f.submitted).toEqual([]);
+    expect(f.attempts.get('first-input')).toMatchObject({ phase: 'cancelled' });
+    expect(f.saved.get('first-input')).toMatchObject({ settled: true, terminal: 'cancelled' });
   } finally {
     await host.close();
   }

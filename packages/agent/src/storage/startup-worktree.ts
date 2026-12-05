@@ -79,7 +79,8 @@ export interface AdvanceStartupWorktree extends StartupWorktreeScope {
     | { kind: 'reclaim'; priorOwnerId: string }
     | { kind: 'record'; evidence: Json }
     | { kind: 'ready'; identity: StartupWorktreeIdentity }
-    | { kind: 'cleaning'; reason?: string }
+    // The exact submit request can carry saved attachment references when Git preflight fails.
+    | { kind: 'cleaning'; reason?: string; preparedInput?: StartupRunRequest }
     | { kind: 'settled' }
   );
 }

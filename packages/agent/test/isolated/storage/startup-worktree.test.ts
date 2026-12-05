@@ -65,11 +65,11 @@ async function fixture() {
     return (await store.readHostControl(trust)).revision;
   }
   const trustRevision = await setTrust('allow-workspace', true);
-  function submit(commandId: string) {
+  function submit(commandId: string, input: StartupRunRequest = request) {
     return {
       ...scope,
       commandId,
-      request,
+      request: input,
       source,
       targetUri: pathToFileURL(join(directory, 'managed', commandId)).href,
       baseOid: 'a'.repeat(40),
@@ -77,8 +77,8 @@ async function fixture() {
       evidence: { repository: 'proof' },
     };
   }
-  async function ready(commandId: string) {
-    const queued = await store.admitStartupWorktree(submit(commandId));
+  async function ready(commandId: string, input?: StartupRunRequest) {
+    const queued = await store.admitStartupWorktree(submit(commandId, input));
     const creating = await store.advanceStartupWorktree({
       ...scope,
       commandId,
@@ -232,18 +232,36 @@ test('authored startup messages belong to the published session before Git and e
   }
 });
 
-test('a late stop preserves the worktree failure already in cleanup', async () => {
+test('a failed worktree keeps the authored message through cleanup, a late stop and a retry', async () => {
   const f = await fixture();
   const { store, attempt, scope } = f;
   try {
     await store.reserveStartupWorktree({ ...attempt, content: request.content });
     const ready = await f.ready(attempt.commandId);
+    const published = await store.listMessages(scope.sessionId);
+    expect(published).toEqual([
+      expect.objectContaining({
+        role: 'user',
+        content: request.content,
+        status: 'complete',
+        runId: null,
+        originCommandId: attempt.commandId,
+      }),
+    ]);
+    const beforeFailure = await store.getMetadata();
     const failure = await store.advanceStartupWorktree({
       ...attempt,
       expectedRevision: ready.revision,
       change: { kind: 'cleaning', ownerId, reason: 'worktree_target_changed' },
     });
-    expect(await store.listMessages(scope.sessionId)).toEqual([]);
+    expect(await store.listMessages(scope.sessionId)).toEqual(published);
+    expect(
+      await store.listMessageChanges({
+        ...scope,
+        afterCursor: beforeFailure.lastChangeCursor,
+        upperCursor: (await store.getMetadata()).lastChangeCursor,
+      }),
+    ).toMatchObject({ removedIds: [], messages: published });
     expect(
       await store.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'late-stop' }),
     ).toEqual(failure);
@@ -264,6 +282,72 @@ test('a late stop preserves the worktree failure already in cleanup', async () =
       evidence,
     });
     expect(await store.getStartupWorktree(attempt)).toEqual(settled);
+    const reopened = await openSqliteStore({ ...f.options, mode: 'readonly' });
+    try {
+      expect(await reopened.listMessages(scope.sessionId)).toEqual(published);
+      expect(await reopened.getMessageOrigin({ ...scope, messageId: published[0]!.id })).toEqual({
+        message: published[0]!,
+        originStoreId: scope.expectedStoreId,
+        subjectId: scope.subjectId,
+      });
+      expect((await reopened.getModelContext(scope)).messages).toEqual([]);
+    } finally {
+      await reopened.close();
+    }
+    expect(await store.getCommand(attempt.commandId)).toBeNull();
+
+    const input = { ...request, content: 'retry with a different request' };
+    const retry = { ...attempt, commandId: 'retry', content: input.content };
+    await store.reserveStartupWorktree(retry);
+    const [original, replacement] = await store.listMessages(scope.sessionId);
+    expect(original).toEqual(published[0]);
+    expect(replacement?.id).not.toBe(original?.id);
+    const retryReady = await f.ready(retry.commandId, input);
+    await store.commitStartupWorktree({ ...retry, expectedRevision: retryReady.revision, ownerId });
+    expect(
+      await store.claimAutomaticSessionTitle({ ...scope, sourceCommandId: retry.commandId }),
+    ).toMatchObject({ record: { value: { sourceCommandId: retry.commandId } } });
+    const owner = (await store.acquireSessionOwner(scope.sessionId, 'runtime-owner'))!;
+    const run = await store.startRun({ ...retry, owner, configuration: {} });
+    expect(await store.listMessages(scope.sessionId)).toEqual([
+      original,
+      expect.objectContaining({ id: replacement!.id, content: input.content, runId: run.id }),
+    ]);
+    const context = await store.getModelContext(scope);
+    expect(context.messages.map(({ id }) => id)).toEqual([replacement!.id]);
+    expect(context.verifiedInputMessageIds).toEqual([replacement!.id]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('invalid attachment refs cannot erase the saved message or block a reserved failure', async () => {
+  const f = await fixture();
+  const { store, scope, attempt } = f;
+  try {
+    const reserved = await store.reserveStartupWorktree({ ...attempt, content: request.content });
+    const published = await store.listMessages(scope.sessionId);
+    const cleaning = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: reserved.revision,
+      change: {
+        kind: 'cleaning',
+        ownerId,
+        preparedInput: {
+          ...request,
+          files: [{ name: 'missing-verified-reference.txt', uri: 'file:///unverified.txt' }],
+        },
+      },
+    });
+    expect(cleaning).toMatchObject({ state: 'cleaning', code: 'worktree_create_failed' });
+    const settled = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: cleaning.revision,
+      change: { kind: 'settled', ownerId },
+    });
+    expect(settled).toMatchObject({ state: 'failed', request: null, targetUri: null });
+    expect(await store.listMessages(scope.sessionId)).toEqual(published);
+    expect((await store.getModelContext(scope)).messages).toEqual([]);
   } finally {
     await f.close();
   }

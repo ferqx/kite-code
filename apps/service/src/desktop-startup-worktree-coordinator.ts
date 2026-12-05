@@ -809,6 +809,21 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       });
   }
 
+  async function failReservation(
+    record: StartupWorktreeAttempt,
+    reason: string,
+    preparedInput?: Extract<OwnedChange, { kind: 'cleaning' }>['preparedInput'],
+  ) {
+    try {
+      // A failure for a reservation must not revoke an already admitted input.
+      await change(record, { kind: 'cleaning', reason, preparedInput });
+    } catch (error) {
+      if (code(error, '') !== 'startup_worktree_changed') throw error;
+    }
+    schedule();
+    return { attempts: [receipt(await read(record))] };
+  }
+
   const port: StartupWorktreePort = async (input) => {
     if (service.signal.aborted) throw new AgentError('service_draining');
     const { expectedStoreId } = input;
@@ -857,6 +872,10 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     const record = await runtime.getStartupWorktree(identity);
     if (!record || record.storeId !== expectedStoreId)
       throw new AgentError('startup_worktree_not_found');
+    if (input.operation === 'failPreparation') {
+      if (record.state !== 'reserved') return { attempts: [receipt(record)] };
+      return failReservation(record, input.reason);
+    }
     if (record.state !== 'reserved') {
       if (record.request && worktreeDigest(record.request) !== worktreeDigest(input.request))
         throw new AgentError('startup_worktree_intent_conflict');
@@ -868,14 +887,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       prepared = await preflight(record);
     } catch (error) {
       if (service.signal.aborted) throw new AgentError('service_draining');
-      try {
-        // A losing duplicate preflight must not revoke an already admitted original input.
-        await change(record, { kind: 'cleaning', reason: code(error, 'worktree_creation_failed') });
-      } catch (failure) {
-        if (code(failure, '') !== 'startup_worktree_changed') throw failure;
-      }
-      schedule();
-      return { attempts: [receipt(await read(record))] };
+      return failReservation(record, code(error, 'worktree_creation_failed'), input.request);
     }
     try {
       const admitted = await runtime.admitStartupWorktree({
@@ -902,13 +914,7 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         ].includes(code(error, ''))
       )
         throw error;
-      try {
-        await change(record, { kind: 'cleaning', reason: code(error, 'worktree_creation_failed') });
-      } catch (failure) {
-        if (code(failure, '') !== 'startup_worktree_changed') throw failure;
-      }
-      schedule();
-      return { attempts: [receipt(await read(record))] };
+      return failReservation(record, code(error, 'worktree_creation_failed'));
     }
   };
 
