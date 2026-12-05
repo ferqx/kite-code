@@ -1336,26 +1336,27 @@ function NativeDesktopContent({
     }
   }
   function finishRemovedSelection(value: NativeState) {
-    const leaving = selected.current;
-    if (!leaving || !value.directory || value.selection?.session.id === leaving) return;
-    const removed = value.sessionSubmissions?.find(
-      (entry) =>
-        entry.source === 'directory' &&
-        entry.kind === 'delete' &&
-        entry.phase === 'applied' &&
-        entry.sessionId === leaving &&
-        entry.intent.expectedStoreId === value.directory?.storeId,
-    );
-    if (!removed) return;
-    if (!preparing && !utilityView) prepareConversation(removed.workspaceId);
-    else rememberDraft();
+    const removed = value.removedSelection;
+    if (
+      !removed ||
+      selected.current !== removed.sessionId ||
+      (value.directory && value.directory.storeId !== removed.storeId)
+    )
+      return;
+    rememberDraft();
     selected.current = undefined;
     viewIntent.current++;
     selectionRead.current = undefined;
     history.current?.close();
     setMessages([]);
-    setPreparedModels(undefined);
+    setFrame((previous) => ({
+      ...previous,
+      models: undefined,
+      pendingSessionId: undefined,
+      preview: undefined,
+    }));
     setDraft('');
+    if (!preparationPage && !utilityView) prepareConversation(removed.workspaceId);
   }
   function apply(
     result: NativeResult,
@@ -1916,6 +1917,7 @@ function NativeDesktopContent({
       }
       if (!preparedView) throw Error('native_selection_unavailable');
       apply(value, preparedView);
+      if (!isCurrentRead(current, epoch, nonce)) return;
       if (
         value &&
         'generation' in value &&
@@ -2310,6 +2312,10 @@ function NativeDesktopContent({
                 initialDirectory.workspaces.find(
                   ({ id }) =>
                     id === rememberedNewWorkspace ||
+                    (rememberedNewWorkspace === undefined &&
+                      !resumeWorktreePreparation &&
+                      value.removedSelection?.storeId === initialDirectory.storeId &&
+                      id === value.removedSelection.workspaceId) ||
                     (resumeWorktreePreparation &&
                       initialDirectory.storeId === previousWorktree?.creation.expectedStoreId &&
                       id === previousWorktree.workspaceId),

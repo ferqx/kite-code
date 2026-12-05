@@ -1123,7 +1123,7 @@ for (const boundary of [
     }
   });
 for (const boundary of ['deleted', 'child'] as const)
-  test(`browser scope preserves the original presentation/input distinction for ${boundary}`, async () => {
+  test(`browser presentation and input scopes reject ${boundary} sessions`, async () => {
     const connection = client(),
       getView = connection.getView.bind(connection);
     connection.getView = async (id) => {
@@ -1140,29 +1140,23 @@ for (const boundary of ['deleted', 'child'] as const)
     const caller = new NativeCaller(connection, () => {});
     try {
       await caller.invoke({ method: 'attach' });
-      await caller.invoke({ method: 'select', generation: 1, sessionId: 'root' });
+      const select = caller.invoke({ method: 'select', generation: 1, sessionId: 'root' });
+      if (boundary === 'deleted') {
+        await expect(select).rejects.toMatchObject({ code: 'native_selection_changed' });
+        expect(caller.state().selection).toBeUndefined();
+      } else await select;
       expect(caller.browserScope('presentation')).toBeUndefined();
-      if (boundary === 'child') expect(caller.browserScope('input')).toBeUndefined();
-      else expect(caller.browserScope('input')).toMatchObject({ sessionId: 'root' });
+      expect(caller.browserScope('input')).toBeUndefined();
       expectLegacyBrowserScope(caller);
     } finally {
       await caller.close();
     }
   });
-test('browser scope records fresh observed facts without full state and retains them during the next refresh', async () => {
+test('a fresh deleted session view closes the selection even when its deletion event was missed', async () => {
   const connection = client(),
     getView = connection.getView.bind(connection);
-  let observer!: Parameters<AgentClient['observe']>[0],
-    deleted = false,
-    hold = false,
-    entered!: () => void,
-    release!: () => void;
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  let observer!: Parameters<AgentClient['observe']>[0];
+  let deleted = false;
   connection.observe = async (options) => {
     observer = options;
     await new Promise<void>((resolve) =>
@@ -1170,10 +1164,6 @@ test('browser scope records fresh observed facts without full state and retains 
     );
   };
   connection.getView = async (id) => {
-    if (hold) {
-      entered();
-      await gate;
-    }
     const view = await getView(id);
     return {
       ...view,
@@ -1187,20 +1177,17 @@ test('browser scope records fresh observed facts without full state and retains 
     expect(caller.browserScope('presentation')).toBeDefined();
     deleted = true;
     await observer.onChange?.(sessionChange('root'));
-    const deadline = Date.now() + 1000;
-    while (!caller.browserScope('input')) {
-      if (Date.now() >= deadline) throw Error('browser_scope_refresh_deadline');
-      await Bun.sleep(1);
-    }
-    expect(caller.browserScope('presentation')).toBeUndefined();
-    hold = true;
-    await observer.onChange?.(sessionChange('root'));
-    await started;
-    // No full state read observed the deleted fresh View before this refresh.
+    await waitForCallerState(caller, (state) => !!state.removedSelection);
+    expect(caller.state().removedSelection).toEqual({
+      storeId: 'store',
+      sessionId: 'root',
+      workspaceId: 'w',
+    });
+    expect(caller.state().selection).toBeUndefined();
     expect(caller.browserScope('presentation')).toBeUndefined();
     expect(caller.browserScope('input')).toBeUndefined();
+    expect(connection.writes).toBe(0);
   } finally {
-    release();
     await caller.close();
   }
 });
@@ -3470,7 +3457,7 @@ for (const type of ['session.updated', 'run.started'] as const) {
   });
 }
 
-test('selected root composer draft is retired when another client deletes the session', async () => {
+test('deletion from another client retires the selected view before a held refresh can return', async () => {
   const port = client();
   const data = memoryPrivateData();
   const originalView = port.getView.bind(port);
@@ -3479,6 +3466,10 @@ test('selected root composer draft is retired when another client deletes the se
   let observation!: Parameters<AgentClient['observe']>[0];
   let holdNext = false;
   let deleted = false;
+  port.listAllSessions = async () =>
+    Promise.all(
+      (deleted ? ['other'] : ['s', 'other']).map(async (id) => (await originalView(id)).session),
+    );
   port.observe = async (options) => {
     observation = options;
     await new Promise<void>((resolve) =>
@@ -3499,6 +3490,7 @@ test('selected root composer draft is retired when another client deletes the se
   try {
     const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
     const request = { generation, sessionId: 's' };
+    await caller.invoke({ method: 'directory', generation });
     await caller.invoke({ method: 'select', ...request });
     const before = data.save(
       { storeId: 'store', workspaceId: 'w', rootSessionId: 's' },
@@ -3510,6 +3502,10 @@ test('selected root composer draft is retired when another client deletes the se
     await entered.promise;
     deleted = true;
     await observation.onChange?.({ ...sessionChange('s', '2'), type: 'session.delete_requested' });
+    const removedSelection = { storeId: 'store', sessionId: 's', workspaceId: 'w' };
+    expect(caller.state().removedSelection).toEqual(removedSelection);
+    expect(caller.state().selection).toBeUndefined();
+    expect(caller.state().directory?.sessions.map(({ id }) => id)).toEqual(['other']);
 
     await expect(caller.invoke({ method: 'draft.read', ...request })).rejects.toMatchObject({
       code: 'draft_association_unavailable',
@@ -3519,11 +3515,6 @@ test('selected root composer draft is retired when another client deletes the se
     ).rejects.toMatchObject({ code: 'draft_association_unavailable' });
 
     release.resolve();
-    await waitForCallerState(
-      caller,
-      (state) => state.selection?.viewLoading === false && !state.selection.permissionUnavailable,
-    );
-    expect(caller.state().selection?.session.deletedAt).toBeNull();
     await expect(caller.invoke({ method: 'draft.read', ...request })).rejects.toMatchObject({
       code: 'draft_association_unavailable',
     });
@@ -3537,6 +3528,9 @@ test('selected root composer draft is retired when another client deletes the se
       association: 'unavailable',
     });
     await caller.invoke({ method: 'select', generation, sessionId: 'other' });
+    expect(caller.state().selection?.session.id).toBe('other');
+    await observation.onChange?.({ ...sessionChange('s', '3'), type: 'session.delete_requested' });
+    expect(caller.state().selection?.session.id).toBe('other');
     expect(
       await caller.invoke({
         method: 'draft.write',
@@ -3696,27 +3690,32 @@ test('replacement Callers sharing one Main cannot reuse an old Renderer generati
   }
 });
 
-test('reattachment drops a confirmed missing conversation and keeps other fresh-read failures unavailable', async () => {
-  for (const failure of ['session_not_found', 'controlled_view_unavailable']) {
+test('reattachment drops deleted or missing conversations and preserves other read failures', async () => {
+  for (const result of ['deleted', 'session_not_found', 'controlled_view_unavailable']) {
     const port = client(),
       caller = new NativeCaller(port, () => {});
     try {
       const first = (await caller.invoke({ method: 'attach' })) as NativeState;
       await caller.invoke({ method: 'select', generation: first.generation, sessionId: 's' });
       caller.detach();
-      port.getView = async () => {
-        throw new ClientError(failure);
+      const getView = port.getView.bind(port);
+      port.getView = async (id) => {
+        if (result !== 'deleted') throw new ClientError(result);
+        const view = await getView(id);
+        return { ...view, session: { ...view.session, deletedAt: 1 } };
       };
-      if (failure === 'session_not_found') {
+      if (result === 'controlled_view_unavailable') {
+        expect(await code(caller.invoke({ method: 'attach' }))).toBe(result);
+        expect(caller.state().selection).toBeUndefined();
+      } else {
         const next = (await caller.invoke({ method: 'attach' })) as NativeState;
         expect(next.selection).toBeUndefined();
-        // The absent candidate is not retried indefinitely on later attachments.
-        expect((await caller.invoke({ method: 'attach' })) as NativeState).toMatchObject({
-          selection: undefined,
-        });
-      } else {
-        expect(await code(caller.invoke({ method: 'attach' }))).toBe(failure);
-        expect(caller.state().selection).toBeUndefined();
+        expect(next.removedSelection).toEqual(
+          result === 'deleted' ? { storeId: 'store', sessionId: 's', workspaceId: 'w' } : undefined,
+        );
+        const later = (await caller.invoke({ method: 'attach' })) as NativeState;
+        expect(later.selection).toBeUndefined();
+        expect(later.removedSelection).toBeUndefined();
       }
       expect(port.writes).toBe(0);
     } finally {

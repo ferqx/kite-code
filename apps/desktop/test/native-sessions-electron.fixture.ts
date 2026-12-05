@@ -178,10 +178,13 @@ try {
     .getByRole('checkbox', { name: '我确认删除此会话；服务请求取消并继续收尾，工作区文件不受影响' })
     .check();
   await panel.getByRole('button', { name: '删除当前会话' }).press('Enter');
+  await page.locator('.new-conversation-page').waitFor();
+  assert.equal(await page.getByText('MODEL OUTPUT COMPLETE TAIL', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Native B', exact: true }).click();
+  await openSessionTools(page);
   await panel.getByText(/delete：unknown/).waitFor();
   phase('delete_unknown');
   assert.equal(await app.evaluate('globalThis.__deletePosts'), 1);
-  await page.getByRole('button', { name: 'Native B', exact: true }).click();
   await panel.getByRole('button', { name: '查询原会话操作' }).press('Enter');
   await panel.getByText('已请求删除；尚未确认所有执行资源停止。', { exact: true }).waitFor();
   phase('delete_confirmed');

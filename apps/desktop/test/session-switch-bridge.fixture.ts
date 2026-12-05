@@ -74,6 +74,7 @@ export function sessionSwitchBridge(
   let releaseDirectory: (() => void) | undefined;
   let sessionObservation = { id: 0, sessionId: '' };
   let unknownSessionMutation = false;
+  let removedSelection: NativeState['removedSelection'];
   const sessionSubmissions: NativeSessionSubmission[] = [];
   const savedDrafts = new Map<string, NativeDraft>();
   const send = () => {
@@ -94,6 +95,11 @@ export function sessionSwitchBridge(
           pending.set(phase, queue);
         });
   const session = () => sessions.find((value) => value.id === selected)!;
+  const retireSelection = (sessionId: string, workspaceId: string) => {
+    if (sessionId !== selected) return;
+    hasSelection = false;
+    removedSelection = { storeId: 'store', sessionId, workspaceId };
+  };
   const turns = new Map<
     string,
     {
@@ -180,6 +186,7 @@ export function sessionSwitchBridge(
       ? { directory: directory() }
       : {}),
     ...(options.manageSessions ? { sessionSubmissions: structuredClone(sessionSubmissions) } : {}),
+    ...(removedSelection ? { removedSelection } : {}),
     selection:
       selecting || withdrawn || !hasSelection
         ? undefined
@@ -296,7 +303,8 @@ export function sessionSwitchBridge(
             row.controlRevision = String(BigInt(row.controlRevision) + 1n);
             entry.phase = unknownSessionMutation ? 'unknown' : 'applied';
             unknownSessionMutation = false;
-            if (row.id === selected && row.deletedAt) hasSelection = false;
+            if (mutation.kind === 'delete' && entry.phase === 'applied')
+              retireSelection(row.id, entry.workspaceId);
             send();
             return { kind: 'session.directory.result', submission: { ...entry } };
           });
@@ -308,6 +316,7 @@ export function sessionSwitchBridge(
           if (!entry) throw Error('session_intent_missing');
           return wait('session-lookup', () => {
             entry.phase = 'applied';
+            if (entry.kind === 'delete') retireSelection(entry.sessionId, entry.workspaceId);
             send();
             return { kind: 'session.directory.result', submission: { ...entry } };
           });
@@ -354,14 +363,26 @@ export function sessionSwitchBridge(
           return state();
         }
         case 'draft.read': {
-          const draft = savedDrafts.get(request.sessionId) ?? {
-            id: selected,
-            storeId: 'store',
-            workspaceId: options.worktreeNavigation && selected === 'b' ? 'worktree' : 'w',
-            rootSessionId: selected,
-            revision: 1,
-            content: options.drafts?.[selected] ?? `Draft ${selected.toUpperCase()}`,
-          };
+          const preparation = request.sessionId === 'new-conversation' && options.manageSessions;
+          const draft =
+            savedDrafts.get(request.sessionId) ??
+            (preparation
+              ? {
+                  id: request.sessionId,
+                  storeId: 'store',
+                  workspaceId: 'new-conversation',
+                  rootSessionId: request.sessionId,
+                  revision: 1,
+                  content: '',
+                }
+              : {
+                  id: selected,
+                  storeId: 'store',
+                  workspaceId: options.worktreeNavigation && selected === 'b' ? 'worktree' : 'w',
+                  rootSessionId: selected,
+                  revision: 1,
+                  content: options.drafts?.[selected] ?? `Draft ${selected.toUpperCase()}`,
+                });
           return options.holdDraft ? wait('draft', () => draft) : draft;
         }
         case 'draft.write': {
@@ -421,7 +442,7 @@ export function sessionSwitchBridge(
           return {
             kind: 'conversation.branch',
             storeId: 'store',
-            workspaceId: 'w',
+            workspaceId: request.workspaceId,
             repository: false,
             branches: [],
             label: '本地目录',
@@ -662,6 +683,14 @@ export function sessionSwitchBridge(
     },
     loseNextSessionReceipt() {
       unknownSessionMutation = true;
+    },
+    deleteSessionFromService(sessionId: string) {
+      const row = sessions.find(({ id }) => id === sessionId);
+      const visible = directory().sessions.find(({ id }) => id === sessionId);
+      if (!row || !visible) throw Error('missing fixture session');
+      row.deletedAt = 1;
+      retireSelection(sessionId, visible.workspaceId);
+      send();
     },
     restoreConnection() {
       withdrawn = false;

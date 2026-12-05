@@ -139,8 +139,7 @@ export class NativeCaller {
   private readonly outputSources: NativeOutputSources;
   private generation = 0;
   private selection = 0;
-  // A held View may predate a committed deletion of this exact selection.
-  private deletedDraftSelection: number | undefined;
+  private removedSelection: NativeState['removedSelection'];
   private activation: { id: number; sessionId: string; selection: number } | undefined;
   private selectionActivation?: {
     key: string;
@@ -1092,8 +1091,13 @@ export class NativeCaller {
     return snapshot;
   }
   private assertDraftAssociationLive(sessionId: string) {
-    if (this.selected === sessionId && this.deletedDraftSelection === this.selection)
-      throw new ClientError('draft_association_unavailable');
+    if (this.wasSelectionDeleted(sessionId)) throw new ClientError('draft_association_unavailable');
+  }
+  private wasSelectionDeleted(sessionId: string) {
+    return (
+      this.removedSelection?.sessionId === sessionId &&
+      this.removedSelection.storeId === this.client.serverInfo?.storeId
+    );
   }
   private retainedLocalDraftView(sessionId: string) {
     const previous = this.lastView;
@@ -1360,6 +1364,10 @@ export class NativeCaller {
   private observeExecution(view: SessionView) {
     if (view.session.id !== this.selected || view.storeId !== this.client.serverInfo?.storeId)
       return;
+    if (view.session.deletedAt != null) {
+      this.acceptSessionDeletion(view.storeId, view.session.id, view.session.workspaceId);
+      return;
+    }
     const previous = this.executionObservation;
     if (
       previous &&
@@ -1480,12 +1488,7 @@ export class NativeCaller {
     });
   }
   private environmentSnapshot(retainDuringRefresh = true): DesktopSnapshot | undefined {
-    if (
-      this.observationUnavailable ||
-      this.permissionUnavailable ||
-      this.deletedDraftSelection === this.selection
-    )
-      return undefined;
+    if (this.observationUnavailable || this.permissionUnavailable) return undefined;
     const snapshot =
       this.controller.snapshot ??
       (retainDuringRefresh &&
@@ -1899,19 +1902,9 @@ export class NativeCaller {
               )
                 this.outputFilesRevision++;
               if (change.type === 'session.delete_requested') {
-                if (change.sessionId && change.sessionId === this.selected) {
-                  this.deletedDraftSelection = this.selection;
-                  this.environment.release();
-                  this.jobOutput.release();
-                  this.changed();
-                }
-                if (change.sessionId)
-                  this.privateData?.attachments?.deleteSession(
-                    this.client.serverInfo!.storeId!,
-                    change.sessionId,
-                  );
                 this.outputSources.reset();
                 this.outputFilesRevision++;
+                if (changedSession) this.acceptSessionDeletion(originalStore, changedSession);
               }
               const historyOnly =
                 !!this.selected &&
@@ -2218,6 +2211,7 @@ export class NativeCaller {
       directory: this.directoryState(),
       backgroundUnavailable: this.observationUnavailable,
       selection,
+      removedSelection: this.removedSelection,
       executionObservation:
         executionObservation && finishedShellJobs?.length
           ? { ...executionObservation, finishedShellJobs }
@@ -2646,6 +2640,7 @@ export class NativeCaller {
       const generation = this.nextGeneration();
       this.generation = generation;
       this.selected = undefined;
+      this.removedSelection = undefined;
       this.activation = undefined;
       await this.startObservation();
       this.assertGeneration(generation);
@@ -2667,7 +2662,11 @@ export class NativeCaller {
           });
         } catch (error) {
           this.assertGeneration(generation);
-          if (!(error instanceof ClientError) || error.code !== 'session_not_found') throw error;
+          if (
+            !this.wasSelectionDeleted(restoreSelection) &&
+            (!(error instanceof ClientError) || error.code !== 'session_not_found')
+          )
+            throw error;
           this.selected = undefined;
           this.detachedSelection = undefined;
         }
@@ -5611,6 +5610,7 @@ export class NativeCaller {
     this.images.reset();
     this.inputFiles.reset();
     this.selected = undefined;
+    this.removedSelection = undefined;
   }
   async disposeNetwork() {
     this.initialAdmission = undefined;
@@ -5763,38 +5763,55 @@ export class NativeCaller {
     )
       return;
     const receipt = result.session;
-    if (result.kind === 'delete')
-      this.privateData?.attachments?.deleteSession(result.intent.expectedStoreId, result.sessionId);
+    if (result.kind === 'delete') {
+      this.acceptSessionDeletion(result.intent.expectedStoreId, receipt.id, receipt.workspaceId);
+      return;
+    }
     const directory = this.directory;
     if (directory?.storeId === result.intent.expectedStoreId) {
       const row = directory.sessions.find(({ id }) => id === receipt.id);
       if (row && BigInt(row.controlRevision) <= BigInt(receipt.controlRevision)) {
-        // Retire directory reads that might still return the pre-mutation row.
-        this.directoryEpoch++;
-        this.directoryRead?.abort.abort();
-        this.directoryRead = undefined;
+        this.retireDirectoryRead();
         this.directory = {
           ...directory,
-          sessions:
-            result.kind === 'delete'
-              ? directory.sessions.filter(({ id }) => id !== receipt.id)
-              : directory.sessions.map((item) =>
-                  item === row
-                    ? { ...item, title: receipt.title, controlRevision: receipt.controlRevision }
-                    : item,
-                ),
+          sessions: directory.sessions.map((item) =>
+            item === row
+              ? { ...item, title: receipt.title, controlRevision: receipt.controlRevision }
+              : item,
+          ),
         };
-        if (result.kind === 'delete') {
-          this.directorySessionIndexes = new Map(
-            this.directory.sessions.map((session, index) => [session.id, index]),
-          );
-          this.directoryMessageActivity.delete(receipt.id);
-          this.directoryNewSessions.delete(receipt.id);
-        }
       }
     }
-    const selectionRemoved = result.kind === 'delete' && result.sessionId === this.selected;
-    if (selectionRemoved) {
+    this.scheduleDirectoryRefresh();
+    if (this.selected === result.sessionId && this.observer)
+      this.scheduleSelectionRefresh(this.observer.signal);
+    this.changed();
+  }
+  private acceptSessionDeletion(storeId: string, sessionId: string, workspaceId?: string) {
+    if (storeId !== this.client.serverInfo?.storeId) return;
+    const directory = this.directory?.storeId === storeId ? this.directory : undefined;
+    const row = directory?.sessions.find(({ id }) => id === sessionId);
+    if (row || this.directoryRead) this.retireDirectoryRead();
+    if (directory && row) {
+      const sessions = directory.sessions.filter(({ id }) => id !== sessionId);
+      this.directory = { ...directory, sessions };
+      this.directorySessionIndexes = new Map(sessions.map((session, index) => [session.id, index]));
+    }
+    this.directoryMessageActivity.delete(sessionId);
+    this.directoryNewSessions.delete(sessionId);
+    if (
+      this.detachedSelection?.storeId === storeId &&
+      this.detachedSelection.sessionId === sessionId
+    )
+      this.detachedSelection = undefined;
+    const view = this.messageReadSnapshot()?.view ?? this.controller.permissionView;
+    const removedWorkspace =
+      workspaceId ??
+      (view?.storeId === storeId && view.session.id === sessionId
+        ? view.session.workspaceId
+        : row?.workspaceId);
+    if (this.selected === sessionId && removedWorkspace) {
+      this.removedSelection = { storeId, sessionId, workspaceId: removedWorkspace };
       this.releaseReads(false);
       this.controller.resetObservation();
       this.selected = undefined;
@@ -5803,11 +5820,18 @@ export class NativeCaller {
       this.permissionUnavailable = true;
       this.selection++;
     }
-    this.scheduleDirectoryRefresh();
-    // Keep title refresh independent of history and of the mutation response.
-    if (result.kind === 'rename' && this.selected === result.sessionId && this.observer)
-      this.scheduleSelectionRefresh(this.observer.signal);
-    this.changed();
+    try {
+      this.privateData?.attachments?.deleteSession(storeId, sessionId);
+    } finally {
+      this.scheduleDirectoryRefresh();
+      this.changed();
+    }
+  }
+  private retireDirectoryRead() {
+    // An in-flight observation may still contain the pre-mutation row.
+    this.directoryEpoch++;
+    this.directoryRead?.abort.abort();
+    this.directoryRead = undefined;
   }
   providerRemovalSummary(
     request: Extract<NativeRequest, { method: 'settings.providers.remove.confirm' }>,

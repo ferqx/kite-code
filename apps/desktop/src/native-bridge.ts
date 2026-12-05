@@ -626,6 +626,8 @@ export type NativeState = {
   readonly recoverySubmissions?: readonly NativeRecoverySubmission[];
   readonly historyEpoch?: number;
   readonly selection?: NativeSelection;
+  /** Latest selection closed by a confirmed deletion in this generation. */
+  readonly removedSelection?: { storeId: string; sessionId: string; workspaceId: string };
   readonly executionObservation?: NativeExecutionObservation;
   readonly creationSubmissions: readonly NativeCreation[];
   readonly inputSubmissions: readonly InputMetadata[];

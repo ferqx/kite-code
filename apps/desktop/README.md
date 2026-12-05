@@ -2659,7 +2659,9 @@ renderer 按已核实有限 wire size 接收完整 EOF，严格 UTF-8/JSON 后�
 
 改名和删除弹框首帧使用目录已显示的名称，等待后台核对时保持提交按钮禁用。标题、正文和按钮位置在同名核对前后保持稳定，用户已输入的名称继续保留。实际断线或核对失败时显示原因及可用的重试操作。
 
-目录回执确证后，[Main](electron/native-caller.ts)按准确 Session 与修订更新目录、使在途旧目录读取失效，并安排常规刷新。删除当前根会话同时释放其读取，renderer 跳回同一空间的新对话。其他会话的读取与输入继续保留。丢失回执时空间栏提供原命令查询，行可先随真实目录观察消失。受控浏览器验证沿[侧栏回归](test/sidebar-actions-browser.fixture.ts)的 `--session-actions` 入口，覆盖菜单、键盘、逐帧弹框位置、在途反馈、取消、未知查询和当前页交接。
+目录回执确证后，[Main](electron/native-caller.ts)按准确 Session 更新目录并撤销在途旧目录读取。同一 Store 的删除通知和重新读取时确认的删除状态也进入这条删除处理路径。删除当前根会话时，Main 释放所属读取，并把已关闭的会话及项目身份交给 [renderer](src/native.tsx)。正在查看该会话的窗口直接打开原项目的新对话页。查看其他会话时保留阅读位置和草稿。丢失回执时仍可从项目栏查询原命令。
+
+[Main 回归](test/native-caller.test.ts)覆盖删除通知先于旧读取返回、重新读取时确认删除，以及删除其他会话时保留当前选择。[侧栏 Chrome 夹具](test/sidebar-actions-browser.fixture.ts)的 `--session-actions` 入口覆盖弹框、在途反馈、取消和原命令查询，并逐帧核对删除前的原会话、关闭后的新对话和窗口导航历史。[本机 Electron 回归](test/isolated/native-sessions-electron.test.ts)模拟删除 HTTP 回执丢失，核对窗口先根据服务通知打开新对话，再查询原命令。
 
 2026-11-13，Windows x64／Chrome 157，关闭诊断的隔离 renderer 在深浅主题下检查会话按钮默认隐藏、逐行悬停、浮层打开时保持和移出后关闭即隐藏。暂扣观察与写入回执、模拟断线恢复、取消删除、只查询原命令和当前会话退出均走同一页面。另有真实 HTTP／SQLite 回归核对原命令与删除收尾。此范围为本机开发验证，未运行安装版 Electron。
 

@@ -868,6 +868,7 @@ async function assertStableDialogOpening(
 }
 
 export async function verifySessionRowActions(browser: Browser, url: string, artifact: string) {
+  const deletionNavigation = [];
   for (const colorScheme of ['light', 'dark'] as const) {
     const page = await browser.newPage({ viewport: { width: 1100, height: 740 }, colorScheme });
     const errors: string[] = [];
@@ -1143,7 +1144,13 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
       await open('Renamed A', '删除');
       await remove.getByRole('button', { name: '删除', exact: true }).waitFor();
       await page.screenshot({ path: path.join(artifact, `session-delete-${colorScheme}.png`) });
+      await page.evaluate(() => window.sessionShellFixture.hold());
       await remove.getByRole('button', { name: '删除', exact: true }).click();
+      await pending('session-mutation');
+      await expect(remove.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
+      await expect(editor).toHaveValue('Keep this draft');
+      await expect(page.getByText('Reply a', { exact: true })).toBeVisible();
+      await page.evaluate(() => window.sessionShellFixture.resume());
       await frame.getByText('新对话', { exact: true }).waitFor();
       await page.locator('.new-conversation-page').waitFor();
       await row('Renamed A').waitFor({ state: 'hidden' });
@@ -1152,8 +1159,87 @@ export async function verifySessionRowActions(browser: Browser, url: string, art
     } finally {
       await page.close();
     }
+    deletionNavigation.push(await verifyObservedSessionDeletion(browser, url, colorScheme));
   }
-  return { sessionRowActions: ['light', 'dark'] };
+  return { sessionRowActions: ['light', 'dark'], deletionNavigation };
+}
+
+async function verifyObservedSessionDeletion(
+  browser: Browser,
+  url: string,
+  colorScheme: 'light' | 'dark',
+) {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 740 }, colorScheme });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(`${url}?manage-sessions=1&worktree-navigation=1&page-navigation=macos`);
+    await expect(page.locator('article.message[data-message-id="m-a"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Session B', exact: true }).click();
+    await expect(page.locator('article.message[data-message-id="m-b"]')).toBeVisible();
+    const editor = page.locator('.composer textarea');
+    await editor.fill('Draft owned by Session B');
+    const newPage = page.locator('.new-conversation-page');
+    const back = page.getByRole('button', { name: '后退', exact: true });
+    await expect(back).toBeEnabled();
+    await page.evaluate(() => window.sessionShellFixture.deleteSessionFromService('a'));
+    await expect(page.locator('.session-row[aria-label="Session A"]')).toHaveCount(0);
+    await expect(page.locator('.session-row[aria-label="Session B"]')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(editor).toHaveValue('Draft owned by Session B');
+    await expect(newPage).toHaveCount(0);
+    await expect(back).toBeDisabled();
+
+    const frames = await page.evaluate(async () => {
+      const samples: { page: string; oldReply: boolean }[] = [];
+      while (samples.length < 30) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const oldReply = !!document.querySelector('article.message[data-message-id="m-b"]');
+        const newConversation = !!document.querySelector('.new-conversation-page');
+        samples.push({ page: newConversation ? 'new' : oldReply ? 'session' : 'empty', oldReply });
+        if (samples.length === 5) window.sessionShellFixture.deleteSessionFromService('b');
+      }
+      return samples;
+    });
+    const phases = [...new Set(frames.map((sample) => sample.page))];
+    assert.deepEqual(phases, ['session', 'new']);
+    assert.ok(frames.every((sample) => sample.oldReply === (sample.page === 'session')));
+    assert.ok(
+      frames
+        .slice(frames.findIndex((sample) => sample.page === 'new'))
+        .every((sample) => sample.page === 'new'),
+    );
+    await expect(newPage).toBeVisible();
+    await expect(newPage.getByRole('button', { name: '项目', exact: true })).toHaveText(
+      'Worktree project',
+    );
+    await expect(page.locator('.session-row[aria-label="Session B"]')).toHaveCount(0);
+    await expect(back).toBeDisabled();
+    const newDraft = page.getByRole('textbox', { name: '新对话草稿' });
+    await expect(newDraft).toBeEditable();
+    await expect(newDraft).toHaveValue('');
+    await expect(page.locator('.native-toast-card')).toHaveCount(0);
+    await page.evaluate(() => window.remountSessionShellFixture());
+    await expect(newPage.getByRole('button', { name: '项目', exact: true })).toHaveText(
+      'Worktree project',
+    );
+    await expect(newDraft).toBeEditable();
+    await expect(page.locator('article.message[data-message-id="m-b"]')).toHaveCount(0);
+    assert.equal(
+      await page.evaluate(() =>
+        window.sessionShellFixture.requests.some(({ method }) =>
+          ['session.directory.submit', 'conversation.create', 'submit'].includes(method),
+        ),
+      ),
+      false,
+    );
+    assert.deepEqual(errors, []);
+    return { colorScheme, frames: frames.length, phases, project: 'Worktree project' };
+  } finally {
+    await page.close();
+  }
 }
 
 async function rowActionColors(action: Locator) {
