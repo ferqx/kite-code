@@ -14,8 +14,8 @@ export async function largeInteractionFixture() {
   const selected = selectProfile({ dataRoot: join(root, 'data'), profile: 'new' });
   const store = await openSqliteStore({ dataRoot: selected.dataRoot, profile: selected.profile });
   const artifacts = createArtifactStore({ profile: selected, store });
-  let corrupt = false,
-    effects = 0;
+  let corruptRefId: string | undefined;
+  let effects = 0;
   const body = `begin\n${'x'.repeat(17 * 1024 * 1024)}\nend`;
   const finish: ModelEvent = {
     type: 'finish',
@@ -39,14 +39,19 @@ export async function largeInteractionFixture() {
     store,
     artifacts: {
       ...artifacts,
-      async read(input) {
-        const bytes = await artifacts.read(input);
-        if (corrupt && bytes.length > 17 * 1024 * 1024) {
-          const changed = new Uint8Array(bytes);
-          changed[0] = changed[0]! ^ 1;
-          return changed;
+      // The Service prefers the streaming port; leave reference metadata and length intact.
+      async *readStream(input) {
+        let corrupt = input.refId === corruptRefId;
+        for await (const bytes of artifacts.readStream(input)) {
+          if (corrupt && bytes.length > 0) {
+            const changed = new Uint8Array(bytes);
+            changed[0] = changed[0]! ^ 1;
+            corrupt = false;
+            yield changed;
+          } else {
+            yield bytes;
+          }
         }
-        return bytes;
       },
     },
     model,
@@ -164,11 +169,11 @@ export async function largeInteractionFixture() {
     model,
     reviewer,
     effects: () => effects,
-    setCorrupt(value: boolean) {
-      corrupt = value;
+    corruptAttachment(refId: string) {
+      corruptRefId = refId;
     },
     async close() {
-      corrupt = false;
+      corruptRefId = undefined;
       client.disposeNetwork();
       await service.close();
       rmSync(root, { recursive: true, force: true });
