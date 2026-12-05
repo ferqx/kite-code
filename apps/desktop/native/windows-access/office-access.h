@@ -59,6 +59,7 @@ static napi_value officeFactory(napi_env env, napi_callback_info callback) {
 #ifdef KITE_OFFICE_TEST_DIAGNOSTICS
   const bool trace = GetEnvironmentVariableW(L"KITE_OFFICE_TEST_TRACE", nullptr, 0) != 0;
   const char* stage = "profile";
+  OfficePinTrace pinTrace;
 #endif
   try {
     napi_value self, args[2]; size_t argc = 2; void* action;
@@ -131,7 +132,12 @@ static napi_value officeFactory(napi_env env, napi_callback_info callback) {
       stage = requested.file == L"current.json" ? "current-index" : "revision-file";
 #endif
       path += L"\\" + requested.file;
-      existing(path); held.pinFile(path, true);
+        existing(path);
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+      held.pinFile(path, true, trace ? &pinTrace : nullptr);
+#else
+      held.pinFile(path, true);
+#endif
     }
 #ifdef KITE_OFFICE_TEST_DIAGNOSTICS
     stage = "verify";
@@ -156,7 +162,9 @@ static napi_value officeFactory(napi_env env, napi_callback_info callback) {
       return nullptr;
     }
 #ifdef KITE_OFFICE_TEST_DIAGNOSTICS
-    if (trace) std::fprintf(stderr, "office_native_probe stage=%s result=guard-failed\n", stage);
+    if (trace) std::fprintf(stderr,
+      "office_native_probe stage=%s result=guard-failed file-pin=%s file-open-win32=%lu\n",
+      stage, pinTrace.step, static_cast<unsigned long>(pinTrace.openError));
 #endif
     return failure(env, error);
   } catch (...) {
