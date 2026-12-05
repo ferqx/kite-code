@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
   lstat,
   mkdir,
@@ -12,12 +13,17 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import * as shell from '@kite-ai/agent/shell';
 import type { AuthorizationRequest, JobEvent, JobHandle } from '../../../../src/extensions';
 import { isReadOnlyTaskTool } from '../../../../src/extensions/task/roles';
 import * as launchIdentity from '../../../../src/jobs/launch-identity';
 import { createMacosHostShellJob, createShellJob } from '../../../../src/jobs/shell';
 import { hostReadOnlyTool, shellToolCapability } from '../../../../src/permissions/capabilities';
-import { createShellConfiguration } from '../../../../src/permissions/shell';
+import {
+  createDesktopStartupWorktreeWorker,
+  createShellConfiguration,
+} from '../../../../src/permissions/shell';
+import { buildGitWorktreeAssets } from '../../../../src/tools/git-worktree/build-assets';
 import { buildWorkerCommand } from '../../../../src/tools/git-worktree/protocol';
 
 // No worktree or unknown linkage is removed by test cleanup.
@@ -34,6 +40,81 @@ async function removeFixture(root: string) {
 const posix = process.platform === 'darwin' || process.platform === 'linux' ? test : test.skip;
 const macos = process.platform === 'darwin' ? test : test.skip;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+macos(
+  'desktop startup rejects an old worker before launch even when its asset hashes match',
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'kite-worktree-stale-')));
+    const assets = join(root, 'tools', 'git-worktree');
+    const control = join(root, 'control');
+    const marker = join(root, 'launched');
+    const supervisorPath = join(root, 'supervisor.js');
+    const selected = spyOn(shell, 'gitWorktreeAssetDirectory').mockReturnValue(assets);
+    try {
+      await mkdir(join(assets, 'empty-hooks'), { recursive: true });
+      await mkdir(control);
+      await writeFile(supervisorPath, `await Bun.write(${JSON.stringify(marker)}, 'supervisor');`);
+      const files = {
+        'worker.js': `await Bun.write(${JSON.stringify(marker)}, 'worker');`,
+        'empty-bunfig.toml': '# Trusted empty configuration\n',
+      };
+      const manifest = {
+        schemaVersion: 1,
+        files: Object.fromEntries(
+          Object.entries(files).map(([name, bytes]) => [
+            name,
+            createHash('sha256').update(bytes).digest('hex'),
+          ]),
+        ),
+        emptyHooks: 'empty-hooks',
+      };
+      for (const [name, bytes] of Object.entries(files)) await writeFile(join(assets, name), bytes);
+      await writeFile(join(assets, 'manifest.json'), JSON.stringify(manifest));
+
+      const options = {
+        platform: 'darwin' as const,
+        configurationId: 'desktop-startup-stale-fixture',
+        env: { PATH: '/usr/bin:/bin', HOME: root },
+        supervisorPath,
+        bunExecutable: process.execPath,
+        shellExecutable: '/bin/sh',
+      };
+      const input = {
+        source: root,
+        sessionId: 'desktop-startup-stale-fixture',
+        signal: new AbortController().signal,
+        options: {
+          ...options,
+          host: {
+            controlBase: control,
+            protectedRoots: [],
+            readonlyAssets: [],
+            runtimeReadOnlyRoots: [],
+          },
+        },
+      };
+      await expect(createDesktopStartupWorktreeWorker(input)).rejects.toMatchObject({
+        code: 'worktree_worker_unavailable',
+      });
+      await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readdir(control)).toEqual([]);
+
+      const ordinary = await createShellConfiguration({
+        workspaceRoot: root,
+        toolIds: ['git.worktree'],
+        options,
+      });
+      if (!('assets' in ordinary.snapshot)) throw Error('shell_configuration_unavailable');
+      expect(ordinary.snapshot.assets?.gitWorktree?.profile).toBeDefined();
+      await buildGitWorktreeAssets(root);
+      const current = await createDesktopStartupWorktreeWorker(input);
+      expect(current.defaultRoot).toBeTruthy();
+    } finally {
+      selected.mockRestore();
+      await removeFixture(root);
+    }
+  },
+);
 
 for (const backend of ['legacy', 'host'] as const)
   (backend === 'host' ? macos : posix)(

@@ -19,7 +19,10 @@ import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { privateDirectory } from '@kite-ai/agent/windows-path-security';
 import type { DevelopmentServiceReload } from '../../apps/desktop/electron/development';
+import { buildWindowsStartupWorktreeGuardian } from '../../packages/agent/src/jobs/build-windows-startup-worktree-guardian';
+import { buildStorageAssets } from '../../packages/agent/src/storage/worker/build-assets';
 import { agentBrowserRuntimeAssets } from '../../packages/agent/src/tools/browser/assets';
+import { buildGitWorktreeAssets } from '../../packages/agent/src/tools/git-worktree/build-assets';
 import { prepareDesktopSqliteEngine } from './desktop-sqlite';
 
 export {
@@ -161,7 +164,7 @@ const serviceWorkspaces = [
 export function developmentServiceSourceRoots(root: string): string[] {
   return serviceWorkspaces.map((workspace) => join(root, workspace, 'src'));
 }
-const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql)$/;
+const sourceFile = /\.(?:[cm]?[jt]sx?|json|sql|toml)$/;
 
 /** External workspace imports do not change the generated entry bytes. */
 export function developmentSourceSha256(root: string): string {
@@ -188,7 +191,7 @@ export function developmentSourceSha256(root: string): string {
   return hash.digest('hex');
 }
 
-/** A hot reload builds the current JS exports beside the same admitted build assets. */
+/** Build current JS exports and their workers beside the admitted native assets. */
 async function buildDevelopmentWorkspaceGeneration(
   root: string,
   directory: string,
@@ -201,10 +204,19 @@ async function buildDevelopmentWorkspaceGeneration(
       name: string;
       exports: Record<string, string>;
     };
+    const dist = join(packageRoot, 'dist');
     const destination = join(directory, 'code', manifest.name);
-    cpSync(join(packageRoot, 'dist'), destination, {
+    const agent = manifest.name === '@kite-ai/agent';
+    const generatedAssets = agent
+      ? new Set([
+          join(dist, 'tools/git-worktree'),
+          join(dist, 'platform/process/windows-startup-worktree-guardian.js'),
+        ])
+      : undefined;
+    cpSync(dist, destination, {
       recursive: true,
       mode: constants.COPYFILE_FICLONE,
+      ...(generatedAssets ? { filter: (source) => !generatedAssets.has(source) } : {}),
     });
     const built = await Bun.build({
       entrypoints: Object.values(manifest.exports).map((entry) => join(packageRoot, entry)),
@@ -216,20 +228,17 @@ async function buildDevelopmentWorkspaceGeneration(
       define: { __KITE_DEVELOPMENT_WORKSPACE_LOADER__: JSON.stringify(loader) },
     });
     if (!built.success) throw new AggregateError(built.logs, 'development_workspace_build_failed');
-    if (manifest.name === '@kite-ai/agent') {
+    if (agent) {
       await prepareDesktopSqliteEngine(destination, join(root, '.cache/desktop-sqlite'));
-      const { buildStorageAssets } = await import(
-        '../../packages/agent/src/storage/worker/build-assets'
-      );
-      const [, launcher] = await Promise.all([
-        buildStorageAssets(destination),
-        Bun.build({
-          entrypoints: [join(root, 'packages/agent/src/mcp/registry-local-launcher.ts')],
-          target: 'node',
-          outdir: join(destination, 'mcp'),
-          naming: '[name].js',
-        }),
-      ]);
+      await buildStorageAssets(destination);
+      await buildGitWorktreeAssets(destination);
+      if (process.platform === 'win32') await buildWindowsStartupWorktreeGuardian(destination);
+      const launcher = await Bun.build({
+        entrypoints: [join(packageRoot, 'src/mcp/registry-local-launcher.ts')],
+        target: 'node',
+        outdir: join(destination, 'mcp'),
+        naming: '[name].js',
+      });
       if (!launcher.success)
         throw new AggregateError(launcher.logs, 'development_registry_launcher_build_failed');
     }

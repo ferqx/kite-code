@@ -10,7 +10,7 @@ import {
 } from '../platform/process/windows-owned-child';
 import { isolatedNodeRuntimeArgument } from '../platform/runtime';
 import { privateDirectory } from '../platform/windows-path-security';
-import { decodeWorkerRequest, limits } from '../tools/git-worktree/protocol';
+import { decodeWorkerInvocation, limits } from '../tools/git-worktree/protocol';
 import {
   desktopStartupWorktreeCleanupEnvironment,
   desktopStartupWorktreeGateEnvironment,
@@ -108,14 +108,14 @@ function verifyInvocation(launch: WindowsStartupWorktreeLaunch) {
     ? [isolatedNodeRuntimeArgument]
     : ['--no-env-file', `--config=${join(dirname(packaged), 'empty-bunfig.toml')}`];
   if (
-    launch.argv.length !== flags.length + 2 ||
     flags.some((flag, index) => launch.argv[index] !== flag) ||
     launch.argv[flags.length] !== launch.worker.canonical
   )
     throw Error('worktree_guardian_input_invalid');
-  const request = decodeWorkerRequest(launch.argv.at(-1)!);
+  const { request, desktopStartup } = decodeWorkerInvocation(launch.argv.slice(flags.length + 1));
   if (
-    (request.phase === 'create' || request.phase === 'remove') !== !!launch.gate ||
+    (request.phase === 'create' || request.phase === 'remove') !== desktopStartup ||
+    desktopStartup !== !!launch.gate ||
     (launch.gate &&
       (launch.gate.token !== request.operationToken ||
         launch.env[desktopStartupWorktreeGateEnvironment] !== launch.gate.directory))

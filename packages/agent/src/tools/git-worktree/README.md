@@ -80,6 +80,8 @@ Windows 的 Git 子调用由[文件句柄捕获](windows-process.ts)替代 stdio
 
 [构建](build-assets.ts)发布独立 `worker.js`、无 preload 的 `empty-bunfig.toml`、空 `empty-hooks/` 及 SHA256 manifest。宿主固定所选运行时、Git、worker、cwd、配置身份和环境允许集合，派发前再次核对规范化的单一命令。当前 Electron Node 使用 `--no-global-search-paths` 和受控启动环境，macOS 仅允许读取同一 Electron 的实际 Frameworks。 [可信命令格式](protocol.ts)macOS在首次装配只读核验root所有且祖先不可被group/world写入的系统native Git，不把`/usr/bin/git`的Apple调度桩当作实际实现身份；不依赖其沙箱外xcrun缓存写入。原 Bun 1.4.4 分支实测使用 `--no-env-file --config=<absolute>`，分开的 config 参数会空执行，不能仅靠退出码断言成功。macOS 外层 supervisor 和 launchd 再启动、Linux 首次解释器以及 Windows 原生入口均应用该 profile；项目 .env/bunfig 和环境 preload 不得先执行。
 
+桌面新对话的 [Shell 适配器](../../permissions/shell.ts) 在启动前要求清单声明 `desktopStartupGate`，并核对清单和 worker 的哈希。普通 `git_worktree` 允许使用旧清单。启动适配器给创建、移除进程传入专用启动参数，worker 打开对应的归属回执后才执行 Git 变更。Windows guardian 还会核对启动参数、操作 token 和回执目录。
+
 正式 Service 的合格 Shell host 支持原 Git action 与明确执行根使用／退出；自定义 POSIX zsh 等可加载启动文件的 Shell 不取得 worktree 能力。没有 scope-aware host 的 legacy POSIX 装配只支持 list，不能借它执行变更。资产或 Git 缺失局部不可用，不阻断普通 Session 启动。Linux/Windows 原生运行和安装资格分别取得，不能由源码检查或 macOS测试代证。
 
 自动化入口：[测试目录](../../../test/isolated/tools/git-worktree/README.md)、[Service 全链路](../../../../../apps/service/test/isolated/git-worktree-configuration.test.ts)、[发行与搬迁](../../../../../tests/isolated/unified-agent/terminal-bundle.test.ts)、[真实模型与子 Agent](../../../../../tests/e2e/live/model/README.md#git-工作树与直接子-agent)。当前执行证据由 Shell/权限/Service owner 和 Terminal owner 维护。持久取舍见[设计决定](../../../../../.agents/notes/implemented/feature/2026-11-06-git-worktree-tool.md)。

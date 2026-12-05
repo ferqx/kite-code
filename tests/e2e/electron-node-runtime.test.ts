@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import {
+  constants,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -316,6 +319,81 @@ console.log(initializeSqliteEngine({ root, manifestSha256 }).sourceId);
     removeTemporaryDirectory(root);
   }
 }, 60000);
+
+test('a desktop development Service generation replaces stale worktree process assets', async () => {
+  const cache = join(repository, '.cache');
+  mkdirSync(cache, { recursive: true });
+  // Keep the fixture under the installed dependencies without modifying the checkout builds.
+  const root = mkdtempSync(join(cache, 'kite-electron-worktree-'));
+  try {
+    const workspaces = ['agent', 'ai', 'client', 'trajectory'].map((name) => `packages/${name}`);
+    for (const workspace of workspaces) {
+      mkdirSync(join(root, workspace), { recursive: true });
+      for (const file of ['package.json', 'src', 'dist'])
+        cpSync(join(repository, workspace, file), join(root, workspace, file), {
+          recursive: true,
+          mode: constants.COPYFILE_FICLONE,
+        });
+    }
+    mkdirSync(join(root, 'apps/service/src'), { recursive: true });
+    writeFileSync(
+      join(root, 'apps/service/src/main.ts'),
+      'export function runServiceProcess() {}\n',
+    );
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ type: 'module', workspaces }));
+    mkdirSync(join(root, 'dist/node-development'), { recursive: true });
+    copyFileSync(
+      join(entries, 'node-workspace-resolution.js'),
+      join(root, 'dist/node-development/node-workspace-resolution.js'),
+    );
+    const staleAgent = join(root, 'packages/agent/dist');
+    const staleAssets = join(staleAgent, 'tools/git-worktree');
+    const staleWorker = '/* valid old standalone build, with no startup gate */\n';
+    const staleBunfig = '# old standalone build\n';
+    const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+    const staleManifest = JSON.stringify({
+      schemaVersion: 1,
+      files: { 'worker.js': sha256(staleWorker), 'empty-bunfig.toml': sha256(staleBunfig) },
+      emptyHooks: 'empty-hooks',
+    });
+    mkdirSync(join(staleAssets, 'empty-hooks'), { recursive: true });
+    writeFileSync(join(staleAssets, 'worker.js'), staleWorker);
+    writeFileSync(join(staleAssets, 'empty-bunfig.toml'), staleBunfig);
+    writeFileSync(join(staleAssets, 'manifest.json'), staleManifest);
+    const guardian = 'platform/process/windows-startup-worktree-guardian.js';
+    if (process.platform === 'win32') writeFileSync(join(staleAgent, guardian), staleWorker);
+
+    const output = join(root, 'output');
+    const generation = await buildDevelopmentService(
+      root,
+      output,
+      developmentElectronExecutable(repository),
+    );
+    const agent = join(output, 'services', generation.id, 'code/@kite-ai/agent');
+    const assets = join(agent, 'tools/git-worktree');
+    const worker = readFileSync(join(assets, 'worker.js'), 'utf8');
+    const bunfig = readFileSync(join(assets, 'empty-bunfig.toml'), 'utf8');
+    expect(worker).toContain('KITE_DESKTOP_WORKTREE_GATE');
+    expect(bunfig).toBe(
+      readFileSync(
+        join(repository, 'packages/agent/src/tools/git-worktree/empty-bunfig.toml'),
+        'utf8',
+      ),
+    );
+    expect(JSON.parse(readFileSync(join(assets, 'manifest.json'), 'utf8'))).toMatchObject({
+      schemaVersion: 1,
+      files: { 'worker.js': sha256(worker), 'empty-bunfig.toml': sha256(bunfig) },
+      emptyHooks: 'empty-hooks',
+      desktopStartupGate: true,
+    });
+    expect(readdirSync(join(assets, 'empty-hooks'))).toEqual([]);
+    expect(readFileSync(join(staleAssets, 'manifest.json'), 'utf8')).toBe(staleManifest);
+    if (process.platform === 'win32')
+      expect(readFileSync(join(agent, guardian), 'utf8')).toContain('KITE_DESKTOP_WORKTREE_GATE');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 50000);
 
 test('a desktop development Service generation opens PDF text and renders pages in its own Worker', async () => {
   const root = temporaryDirectory('kite-electron-pdf-');

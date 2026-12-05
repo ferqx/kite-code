@@ -1892,6 +1892,8 @@ Main 确认未接纳的尝试已由 Service 取消或判定失败后，按该次
 
 会话和首条消息提前保存后，macOS 普通 Electron 窗口以隔离 Profile 和真实 Git 复验。暂缓 Git 派发时，侧栏已经选中实际会话，正文读取已保存的消息及紧随其后的创建工具行。重载保留消息 ID，取消恢复草稿和焦点，同会话重发保留旧工具结果。绑定后原消息无闪失或重复，首轮结束恢复普通输入区。真实 Codex `gpt-6-luna`（中）另验证带附件重载、清理后重发，以及绑定后调用自动命名和首轮模型。 [窗口回归](test/native-startup-worktree-electron-runner.fixture.ts)
 
+修正开发制品中的 Git 工作进程构建后，macOS 普通 Electron 窗口通过真实 Git 与本机模拟模型复验。创建期间可打开独立新草稿并返回原会话。取消后原会话恢复输入，可在资源回收期间发送其他会话，随后也可在原会话重新发送。旧工作树的无归属记录由配套 Service 保留现场并结算，工具行沿用原失败或取消结果。[窗口回归](test/native-startup-worktree-electron-runner.fixture.ts) · [后台回收](../service/README.md#会话执行工作树)
+
 同一普通 Electron 入口也覆盖 Windows x64。Windows 回归使用隔离的 Profile、用户目录和本机 Git，核对默认关闭、输入区取消、草稿重载、同会话重发与工具行历史。该回归和原生 Git 补偿回归已纳入[Windows Desktop CI](../../.github/workflows/required.yml)，本轮尚未在 Windows 主机执行。
 
 已有会话的提示词由 [NativeDesktop](src/native.tsx)按Store／Session保存窗口内草稿；编辑事件同步更新缓存，主动清空也形成一份明确的空草稿。`draft.read`只在没有较新本地内容时恢复已保存正文，离开会话不以尚未提交到React的旧值覆盖缓存。提交冻结本次草稿对象；准确的accepted／applied／terminal回执仅清除仍指向该对象的原会话草稿，即使已切到其他会话也清除，后续编辑和其他会话保持。后续Main状态与原查询返回的input／caller受理元数据也按原Command／Store／Session定位提交对象，覆盖直接响应未知或迟到的情况。submitting、unknown、failed和rejected不清正文。首次提交、重试和原lookup沿同一对象核对，准备页另按本地编辑修订保护主动清空。[实际DOM回归](test/isolated/native-new-conversation-dom.test.tsx)覆盖迟到冷读、空草稿、切走／切回后的回执、未知转受理，以及后续输入与主动清空的保留；共享Composer／Lexical仍只接收Markdown值与onChange。

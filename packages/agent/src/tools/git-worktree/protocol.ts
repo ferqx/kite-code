@@ -17,6 +17,7 @@ export const limits = Object.freeze({
   scanEntries: 100000,
   commits: 10000,
 });
+export const desktopStartupWorktreeArgument = '--desktop-startup';
 export type WorktreeAction = 'list' | 'create' | 'remove';
 export type WorktreePhase = 'list' | 'prepare_create' | 'create' | 'prepare_remove' | 'remove';
 export type Mutation = 'not_started' | 'completed' | 'partial' | 'unknown';
@@ -538,6 +539,11 @@ export function decodeWorkerRequest(payload: string): WorktreeRequest {
     throw new AgentError('worktree_protocol_error');
   return value;
 }
+export function decodeWorkerInvocation(args: readonly string[]) {
+  const desktopStartup = args.length === 2 && args[0] === desktopStartupWorktreeArgument;
+  if (args.length !== 1 && !desktopStartup) throw new AgentError('worktree_protocol_error');
+  return { request: decodeWorkerRequest(args.at(-1)!), desktopStartup };
+}
 export function shellQuote(value: string): string {
   if (!strictText(value, Math.max(limits.pathBytes, limits.payloadBytes * 2)))
     throw new AgentError('worktree_protocol_error');
@@ -546,8 +552,9 @@ export function shellQuote(value: string): string {
 export function buildWorkerCommand(
   configuration: GitWorktreeConfiguration,
   request: WorktreeRequest,
+  desktopStartup = false,
 ): string {
-  return workerArguments(configuration, request).map(shellQuote).join(' ');
+  return workerArguments(configuration, request, desktopStartup).map(shellQuote).join(' ');
 }
 
 /** The original internal operation remains Bash-quoted for durable matching. */
@@ -559,7 +566,11 @@ export function buildPowerShellWorkerCommand(
   return `& ${args.map((value) => `'${value.replaceAll("'", "''")}'`).join(' ')}`;
 }
 
-export function workerArguments(configuration: GitWorktreeConfiguration, request: WorktreeRequest) {
+export function workerArguments(
+  configuration: GitWorktreeConfiguration,
+  request: WorktreeRequest,
+  desktopStartup = false,
+) {
   if (
     !validateRequest(request) ||
     request.configurationId !== configuration.configurationId ||
@@ -578,6 +589,7 @@ export function workerArguments(configuration: GitWorktreeConfiguration, request
     configuration.bunPath,
     ...worktreeRuntimeArguments(configuration),
     configuration.workerPath,
+    ...(desktopStartup ? [desktopStartupWorktreeArgument] : []),
     Buffer.from(body).toString('base64url'),
   ];
 }

@@ -366,10 +366,10 @@ export function disposeStartupWorktreeGate(gate: StartupWorktreeGate): void {
   removeOwnedEmptyWorktreeDirectory(gate.directory, identity(gate.directory));
 }
 
-export function openWorkerStartupGate(request: WorktreeRequest) {
+export function openWorkerStartupGate(request: WorktreeRequest, desktopStartup: boolean) {
   const directory = process.env[desktopStartupWorktreeGateEnvironment];
-  if (directory === undefined) return;
-  if (request.phase !== 'create' && request.phase !== 'remove')
+  if (!desktopStartup && directory === undefined) return;
+  if (!desktopStartup || !directory || (request.phase !== 'create' && request.phase !== 'remove'))
     throw Error('startup_worktree_gate_unavailable');
   const root = startRoot();
   if (

@@ -52,6 +52,7 @@ interface Evidence {
   create?: Mutation;
   remove?: Mutation;
   allocation?: StartupWorktreeCleanup['allocation'];
+  cleanup?: { outcome: 'retained'; reason: 'worktree_allocation_unverified' };
 }
 interface CoordinatorOptions {
   runtime: AgentRuntime;
@@ -172,6 +173,16 @@ async function ensureDirectory(path: string, allowWindowsScope = false) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
   await secureDirectory(path);
+}
+
+async function targetEntryExists(path: string) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 function gateFor(mutation: Mutation): StartupWorktreeGate {
@@ -374,6 +385,15 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
     return state.journal;
   }
 
+  function hasMutationCheckpoint(journal: ReturnType<typeof fenced>) {
+    return !!(
+      journal?.allocation ||
+      journal?.repositoryLockStarted ||
+      journal?.repositoryLock ||
+      journal?.frame
+    );
+  }
+
   function releaseLock(record: StartupWorktreeAttempt, mutation?: Mutation) {
     const journal = fenced(mutation);
     if (journal?.repositoryLock) {
@@ -491,20 +511,45 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
       throw new AgentError('worktree_occupied');
   }
 
+  async function inspectCleanupTarget(record: StartupWorktreeAttempt) {
+    const signal = service.signal;
+    const { source } = await inspectSource(record);
+    const target = fileURLToPath(record.targetUri!);
+    const worker = await options.worker({
+      source: source.root,
+      sessionId: record.sessionId,
+      signal,
+    });
+    const registered = registration(await list(record, worker, signal), target);
+    return { target, worker, registered };
+  }
+
   async function cleanup(record: StartupWorktreeAttempt) {
     const old = facts(record);
     const create = releaseLock(record, old.create);
     releaseLock(record, old.remove);
     if (old.create && record.targetUri) {
       const signal = service.signal;
-      const { source } = await inspectSource(record);
-      const target = fileURLToPath(record.targetUri);
-      const worker = await options.worker({
-        source: source.root,
-        sessionId: record.sessionId,
-        signal,
-      });
-      const registered = registration(await list(record, worker, signal), target);
+      const { target, worker, registered } = await inspectCleanupTarget(record);
+      const allocation = old.allocation ?? create?.allocation;
+      if (
+        !allocation &&
+        !old.remove &&
+        create &&
+        !hasMutationCheckpoint(create) &&
+        (registered || (await targetEntryExists(target)))
+      ) {
+        // Legacy workers could leave a checkout without entering the gate. The fenced
+        // journal cannot prove ownership of any remaining directory or Git entry.
+        await change(await read(record), {
+          kind: 'settled',
+          evidence: evidence({
+            ...old,
+            cleanup: { outcome: 'retained', reason: 'worktree_allocation_unverified' },
+          }),
+        });
+        return;
+      }
       let current: ReturnType<typeof worktreePathIdentity> | undefined;
       try {
         current = worktreePathIdentity(target);
@@ -512,7 +557,6 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
       if (current || registered) {
-        const allocation = old.allocation ?? create?.allocation;
         if (!current || !allocation || !sameWorktreePathIdentity(allocation, current, false))
           throw new AgentError('worktree_target_changed');
         await noOccupancy(record, target);
@@ -576,17 +620,25 @@ export function createDesktopStartupWorktreeCoordinator(options: CoordinatorOpti
         requestStartupWorktreeStop(gateFor(old.create));
       const receipt = fenced(old.create);
       fenced(old.remove);
+      const resumableDispatch =
+        record.state === 'creating' &&
+        !old.allocation &&
+        !old.remove &&
+        !hasMutationCheckpoint(receipt)
+          ? old.create
+          : undefined;
+      const priorTarget = resumableDispatch && (await inspectCleanupTarget(record));
+      const targetRemains =
+        priorTarget && (priorTarget.registered || (await targetEntryExists(priorTarget.target)));
       record = await change(record, { kind: 'reclaim', priorOwnerId: initial.ownerId! });
       // Cold takeover may continue the same frozen intent only when the fenced original
-      // cannot have changed a target or produced a terminal result.
-      if (
-        record.state === 'creating' &&
-        old.create &&
-        !receipt?.allocation &&
-        !receipt?.frame &&
-        !receipt?.repositoryLock
-      ) {
-        disposeStartupWorktreeGate(gateFor(old.create));
+      // has no mutation checkpoint and there is no remaining directory or registration.
+      if (resumableDispatch) {
+        if (targetRemains) {
+          await change(record, { kind: 'cleaning', reason: 'worktree_creation_failed' });
+          return;
+        }
+        disposeStartupWorktreeGate(gateFor(resumableDispatch));
         const { create: _old, ...withoutDispatch } = old;
         record = await change(record, { kind: 'record', evidence: evidence(withoutDispatch) });
       }

@@ -38,7 +38,7 @@ import {
   WorktreeError,
 } from './paths';
 import {
-  decodeWorkerRequest,
+  decodeWorkerInvocation,
   digest,
   limits,
   validateRequest,
@@ -1031,9 +1031,8 @@ export async function executeWorktreeRequest(
 }
 if (import.meta.main) {
   try {
-    if (process.argv.length !== 3) throw new Error('worktree_protocol_error');
-    const request = decodeWorkerRequest(process.argv[2]!);
-    const startupGate = openWorkerStartupGate(request);
+    const { request, desktopStartup } = decodeWorkerInvocation(process.argv.slice(2));
+    const startupGate = openWorkerStartupGate(request, desktopStartup);
     try {
       const frame = await executeWorktreeRequest(
         request,

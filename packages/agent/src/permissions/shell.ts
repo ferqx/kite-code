@@ -48,6 +48,7 @@ import { runtimeEnvironment } from '../platform/runtime';
 import { parseShellCommandInput } from '../shell-input';
 import { AgentError } from '../storage/types';
 import type { GitWorktreeHost } from '../tools/git-worktree';
+import { parseWorktreeAssetManifest } from '../tools/git-worktree/asset-manifest';
 import { parseWorktreeRootRequest } from '../tools/git-worktree/execution-root';
 import { removePathsWithinWorkspace } from '../tools/git-worktree/paths';
 import {
@@ -463,16 +464,15 @@ async function worktreeAssets(
     const manifestPath = join(root, 'manifest.json');
     const manifestAsset = await asset(manifestPath, false, signal);
     const bytes = await readFile(manifestAsset.path);
-    if (bytes.length > 8192) throw new AgentError('worktree_asset_changed');
-    const manifest = JSON.parse(bytes.toString('utf8'));
     if (
-      manifest.schemaVersion !== 1 ||
-      manifest.emptyHooks !== 'empty-hooks' ||
-      Object.keys(manifest).sort().join(',') !== 'emptyHooks,files,schemaVersion' ||
-      !manifest.files ||
-      Object.keys(manifest.files).sort().join(',') !== 'empty-bunfig.toml,worker.js'
+      bytes.length > 8192 ||
+      createHash('sha256').update(bytes).digest('hex') !== manifestAsset.digest
     )
       throw new AgentError('worktree_asset_changed');
+    const manifest = parseWorktreeAssetManifest(JSON.parse(bytes.toString('utf8')));
+    if (!manifest) throw new AgentError('worktree_asset_changed');
+    if (launcher?.kind === 'desktop-startup' && !manifest.desktopStartupGate)
+      return unavailable('worktree_worker_unavailable');
     const worker = await asset(join(root, 'worker.js'), false, signal);
     const config = await asset(join(root, 'empty-bunfig.toml'), false, signal);
     if (
@@ -742,7 +742,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
           {
             executable,
             worker,
-            argv: workerArguments(configuration, request).slice(1),
+            argv: workerArguments(configuration, request, mutation).slice(1),
             stateRoot,
             gate,
             env: {
@@ -758,7 +758,7 @@ export async function createDesktopStartupWorktreeWorker(input: {
           operationSignal,
         );
       } else {
-        const workerCommand = buildWorkerCommand(configuration, request);
+        const workerCommand = buildWorkerCommand(configuration, request, mutation);
         const readonlyAssets = [
           ...new Set([
             ...host.readonlyAssets,

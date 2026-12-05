@@ -1,30 +1,23 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { buildWindowsStartupWorktreeGuardian } from './build-windows-startup-worktree-guardian';
 import { prepareShellTools } from './prepare-shell-tools';
 
-const destination = resolve(process.argv[2] ?? 'dist', 'platform/process');
+const outdir = process.argv[2] ?? 'dist';
+const desktop = process.argv.includes('--desktop');
+const destination = resolve(outdir, 'platform/process');
 mkdirSync(destination, { recursive: true });
 const result = await Bun.build({
   entrypoints: [resolve(import.meta.dir, '../platform/process/shell-supervisor.ts')],
   outdir: destination,
   target: 'node',
-  ...(process.argv.includes('--desktop') ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
+  ...(desktop ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
   external: ['koffi', 'bun:ffi'],
   naming: 'shell-supervisor.js',
 });
 if (!result.success) throw new Error('shell_supervisor_build_failed');
-if (process.platform === 'win32') {
-  const worktreeGuardian = await Bun.build({
-    entrypoints: [resolve(import.meta.dir, 'windows-startup-worktree-guardian.ts')],
-    outdir: destination,
-    target: 'node',
-    external: ['koffi', 'bun:ffi'],
-    ...(process.argv.includes('--desktop') ? { define: { __KITE_DESKTOP_ASSETS__: 'true' } } : {}),
-    naming: 'windows-startup-worktree-guardian.js',
-  });
-  if (!worktreeGuardian.success) throw new Error('windows_startup_worktree_guardian_build_failed');
-}
+if (process.platform === 'win32') await buildWindowsStartupWorktreeGuardian(outdir, desktop);
 await prepareShellTools(resolve(destination, 'tools'));
 
 if (process.platform === 'win32') {

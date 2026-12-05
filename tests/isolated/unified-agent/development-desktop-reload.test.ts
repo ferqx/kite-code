@@ -67,6 +67,7 @@ test('runtime workspace exports are checked before publishing a development Serv
     expect(developmentSourceSha256(root)).not.toBe(repaired.sourceSha256);
     for (const path of [
       'packages/agent/src/tools/files-tools.ts',
+      'packages/agent/src/tools/git-worktree/empty-bunfig.toml',
       'packages/ai/src/sdk.ts',
       'packages/client/src/generated/validators.js',
     ])

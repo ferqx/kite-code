@@ -248,17 +248,22 @@ test('a late stop preserves the worktree failure already in cleanup', async () =
       await store.cancelStartupWorktree({ ...attempt, cancellationCommandId: 'late-stop' }),
     ).toEqual(failure);
     expect(await store.getCommand('late-stop')).toBeNull();
-    expect(
-      await store.advanceStartupWorktree({
-        ...attempt,
-        expectedRevision: failure.revision,
-        change: { kind: 'settled', ownerId },
-      }),
-    ).toMatchObject({
+    const evidence = {
+      cleanup: { outcome: 'retained', reason: 'worktree_allocation_unverified' },
+    };
+    const settled = await store.advanceStartupWorktree({
+      ...attempt,
+      expectedRevision: failure.revision,
+      change: { kind: 'settled', ownerId, evidence },
+    });
+    expect(settled).toMatchObject({
       state: 'failed',
       code: 'worktree_target_changed',
       cancellationCommandId: null,
+      ownerId: null,
+      evidence,
     });
+    expect(await store.getStartupWorktree(attempt)).toEqual(settled);
   } finally {
     await f.close();
   }

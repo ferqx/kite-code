@@ -55,6 +55,10 @@ import {
   defaultWindowsPathSecurity,
   privateDirectory,
 } from '../../packages/agent/src/platform/windows-path-security';
+import {
+  parseWorktreeAssetManifest,
+  worktreeAssetFiles,
+} from '../../packages/agent/src/tools/git-worktree/asset-manifest';
 import { aiBundledDependencies } from '../../packages/ai/bundled-dependencies';
 import { desktopBundledDependencies } from '../../packages/ui/scripts/bundled-dependencies';
 import { tuiBundledDependencies } from '../../packages/ui/scripts/tui-bundled-dependencies';
@@ -484,16 +488,11 @@ export async function buildTerminalBundle(
       verifyBundledDependencies(item.destination, item.bundledDependencies);
       if (item.name === '@kite-ai/agent') {
         const directory = join(item.destination, 'tools/git-worktree');
-        const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
-        if (
-          manifest.schemaVersion !== 1 ||
-          manifest.emptyHooks !== 'empty-hooks' ||
-          Object.keys(manifest).sort().join(',') !== 'emptyHooks,files,schemaVersion' ||
-          !manifest.files ||
-          Object.keys(manifest.files).sort().join(',') !== 'empty-bunfig.toml,worker.js'
-        )
-          error('worktree_assets_invalid');
-        for (const name of ['worker.js', 'empty-bunfig.toml'])
+        const manifest = parseWorktreeAssetManifest(
+          JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8')),
+        );
+        if (!manifest?.desktopStartupGate) error('worktree_assets_invalid');
+        for (const name of worktreeAssetFiles)
           if (sha(readFileSync(join(directory, name))) !== manifest.files[name])
             error('worktree_assets_invalid');
         const hooks = join(directory, 'empty-hooks');

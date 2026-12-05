@@ -45,6 +45,8 @@ quality 仅缓存 `BUN_INSTALL_CACHE_DIR` 指定的下载目录，位于 runner 
 
 正式 Terminal 默认使用 `~/.kite-code/unified-agent/default`。CLI、TUI、Desktop 和 Web 开发入口的默认数据根为当前用户的 `~/.kite-code`，与 checkout 和启动工作目录无关；其 `development` profile 位于 `~/.kite-code/development`，数据库直接位于 `~/.kite-code/development/core.db`，会话、制品、草稿和偏好随 profile 保存。CLI/TUI/Web 可用 `--data-root <绝对路径>` 明确选择其他数据根，优先于默认值。原 checkout 的 `.kite-code/unified-development` 数据保持原位，不自动迁移；需要读取时显式选择该旧数据根。模型配置仍统一读取 `~/.kite-code/kite-code.jsonc`。测试必须使用所属临时 home/workspace/profile/endpoint，按 harness 清理。
 
+Desktop 开发启动和服务热重载均从当前源码重建配套 Service 使用的独立 Git 工作进程及其资产清单。Windows 同步重建桌面首发使用的守护进程入口。配套 Service 在同一份开发制品里使用这些新构建的资产。[Desktop 开发构建](../../scripts/development/desktop-reload.ts)
+
 日常开发可使用 npm 调用同一 Bun 脚本：
 
 ```sh

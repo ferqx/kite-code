@@ -155,7 +155,7 @@ async function holdWindowsRemoval(
     const profile = selectProfile({ dataRoot, profile: 'fixture' });
     const store = await openSqliteStore({ dataRoot, profile: 'fixture' });
     const model = createFixedModel(
-      ['first reply', 'independent reply', 'retried reply'].map((text) => [
+      ['first reply', 'independent reply', 'retried reply', 'legacy retry reply'].map((text) => [
         { type: 'text_delta', text },
         { type: 'finish', reason: 'stop', usage: { inputTokens: 1, outputTokens: 1 } },
       ]),
@@ -253,6 +253,9 @@ async function holdWindowsRemoval(
     let heldRemoval: Awaited<ReturnType<typeof holdWindowsRemoval>> | undefined;
     let fixtureFailure: unknown;
     let moveAfterPin = true;
+    let legacyTarget: string | undefined;
+    let stoppingAfterLegacyCreate: Promise<void> | undefined;
+    let legacyCleanupUnavailable = true;
     const workerFailures: string[] = [];
     const coordinatorOptions: Parameters<typeof createDesktopStartupWorktreeCoordinator>[0] = {
       runtime,
@@ -297,6 +300,22 @@ async function holdWindowsRemoval(
         return {
           ...worker,
           async execute(command, context) {
+            if (input.sessionId === 'legacy') {
+              if (!legacyTarget && command.phase === 'create' && command.plan?.baseOid) {
+                const { targetPath, baseOid } = command.plan;
+                git('worktree', 'add', '--quiet', '--detach', targetPath, baseOid);
+                legacyTarget = targetPath;
+                stoppingAfterLegacyCreate = coordinator.close();
+                throw Error('legacy_worker_did_not_write_the_gate');
+              }
+              if (
+                legacyTarget &&
+                legacyCleanupUnavailable &&
+                command.phase === 'list' &&
+                (await attempt('legacy-input'))?.state === 'cleaning'
+              )
+                throw Error('fixture_keep_legacy_cleanup_pending_before_restart');
+            }
             if (
               serviceRemovalBarrier &&
               input.sessionId === 'second' &&
@@ -675,6 +694,56 @@ async function holdWindowsRemoval(
       );
       expect(git('rev-parse', 'HEAD')).toBe(sourceHead);
       expect(readFileSync(join(source, 'tracked.txt'), 'utf8')).toBe('source-local\n');
+
+      await start('legacy-input', 'legacy');
+      const legacyDeadline = Date.now() + fixtureTimeout;
+      while (!stoppingAfterLegacyCreate && Date.now() < legacyDeadline) await Bun.sleep(50);
+      expect(stoppingAfterLegacyCreate).toBeDefined();
+      await stoppingAfterLegacyCreate;
+      expect((await attempt('legacy-input'))?.state).toBe('creating');
+      coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+      coordinator.start();
+      const legacyPending = await readResult('legacy-input', 'cleaning');
+      expect(legacyPending.code).toBe('worktree_creation_failed');
+      expect(legacyTarget).toBeDefined();
+      const [legacyGate] = readdirSync(gates);
+      expect(legacyGate).toBeDefined();
+      expect(JSON.parse(readFileSync(join(gates, legacyGate!, 'receipt.json'), 'utf8'))).toEqual({
+        token: legacyGate,
+        fenced: true,
+      });
+      expect(git('-C', legacyTarget!, 'rev-parse', 'HEAD')).toBe(sourceHead);
+      expect(git('-C', legacyTarget!, 'status', '--porcelain')).toBe('');
+
+      await coordinator.close();
+      legacyCleanupUnavailable = false;
+      coordinator = createDesktopStartupWorktreeCoordinator(coordinatorOptions);
+      coordinator.start();
+      expect(await readResult('legacy-input', 'failed')).toMatchObject({
+        code: legacyPending.code,
+      });
+      const settledLegacy = (await attempt('legacy-input'))!;
+      expect(settledLegacy).toMatchObject({
+        ownerId: null,
+        identity: null,
+        evidence: { cleanup: { outcome: 'retained', reason: 'worktree_allocation_unverified' } },
+      });
+      expect(
+        await store.listStartupWorktrees({ ...scope, sessionId: 'legacy', pendingOnly: true }),
+      ).toEqual([]);
+      expect(await runtime.getCommand('legacy-input')).toBeNull();
+      expect(await runtime.listMessages('legacy')).toEqual([]);
+      expect(registeredRoots()).toContain(legacyTarget!);
+      expect(readFileSync(join(legacyTarget!, 'tracked.txt'), 'utf8')).toBe('base\n');
+
+      await start('legacy-retry', 'legacy');
+      await readResult('legacy-retry', 'accepted');
+      await modelCalls(4);
+      const newLegacyTarget = fileURLToPath((await attempt('legacy-retry'))!.targetUri!);
+      expect(newLegacyTarget).not.toBe(legacyTarget);
+      expect(modelRoots.get('legacy')).toBe(pathToFileURL(newLegacyTarget).href);
+      expect(await attempt('legacy-input')).toEqual(settledLegacy);
+      expect(registeredRoots()).toContain(legacyTarget!);
     } finally {
       serviceRemovalBarrier?.release.resolve();
       try {

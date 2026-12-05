@@ -31,7 +31,13 @@ function assertWorktreeAssetClosure(directory: string) {
     expect(stat.isSymbolicLink()).toBe(false);
   }
   const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
-  expect(Object.keys(manifest).sort()).toEqual(['emptyHooks', 'files', 'schemaVersion']);
+  expect(Object.keys(manifest).sort()).toEqual([
+    'desktopStartupGate',
+    'emptyHooks',
+    'files',
+    'schemaVersion',
+  ]);
+  expect(manifest.desktopStartupGate).toBe(true);
   expect(manifest.schemaVersion).toBe(1);
   expect(manifest.emptyHooks).toBe('empty-hooks');
   expect(Object.keys(manifest.files).sort()).toEqual(['empty-bunfig.toml', 'worker.js']);
@@ -64,6 +70,7 @@ test('packaged Worktree assets reject altered bytes, manifest drift and nonempty
       ['empty-bunfig.toml', createHash('sha256').update(configBytes).digest('hex')],
     ]),
     emptyHooks: 'empty-hooks',
+    desktopStartupGate: true,
   };
   try {
     writeFileSync(worker, workerBytes);

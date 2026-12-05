@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { persistentWorktreeDirectory } from '../../../../../../tests/fixtures/worktree-filesystem';
+import { buildGitWorktreeAssets } from '../../../../src/tools/git-worktree/build-assets';
 import { Git, parseWorktrees } from '../../../../src/tools/git-worktree/git';
 import { mountTargets, sha256 } from '../../../../src/tools/git-worktree/paths';
 import {
@@ -26,7 +27,9 @@ import {
   type WorktreeFrame,
   type WorktreePlan,
   type WorktreeRequest,
+  workerArguments,
 } from '../../../../src/tools/git-worktree/protocol';
+import { desktopStartupWorktreeGateEnvironment } from '../../../../src/tools/git-worktree/startup-gate';
 import { executeWorktreeRequest } from '../../../../src/tools/git-worktree/worker';
 
 // Failed/protected fixtures deliberately remain in owned persistent acceptance directories: teardown never
@@ -154,6 +157,57 @@ function mockLateMountSnapshot(late: () => boolean, unavailable: boolean) {
 }
 
 describe('trusted worktree worker: real Git', () => {
+  test('desktop startup worker refuses create and remove when the gate environment is missing', async () => {
+    const f = fixture();
+    const path = join(f.root, 'desktop-startup-worktree');
+    await buildGitWorktreeAssets(f.root);
+    const prepared = await executeWorktreeRequest(
+      f.request('prepare_create', f.createInput({ path })),
+    );
+    expect(prepared.businessOutcome).toBe('prepared');
+    const assets = join(f.root, 'tools', 'git-worktree');
+    function run(request: WorktreeRequest, desktopStartup: boolean) {
+      const configuration = {
+        ...request,
+        bunPath: process.execPath,
+        workerPath: join(assets, 'worker.js'),
+        configPath: join(assets, 'empty-bunfig.toml'),
+      };
+      return Bun.spawnSync(workerArguments(configuration, request, desktopStartup), {
+        cwd: f.source,
+        env: { ...process.env, [desktopStartupWorktreeGateEnvironment]: undefined },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+    }
+    function expectRejected(request: WorktreeRequest) {
+      const result = run(request, true);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.toString()).toBe('');
+      expect(result.stderr.toString()).toBe('worktree_worker_protocol_failure\n');
+    }
+    function expectCompleted(request: WorktreeRequest) {
+      const result = run(request, false);
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      success(JSON.parse(result.stdout.toString()));
+    }
+
+    const create = f.request('create', undefined, prepared.plan);
+    expectRejected(create);
+    expect(filesystem.existsSync(path)).toBe(false);
+    expect(f.run(['worktree', 'list', '--porcelain'])).not.toContain(path);
+    expectCompleted(create);
+    const preparedRemoval = await executeWorktreeRequest(
+      f.request('prepare_remove', f.removeInput(path)),
+    );
+    expect(preparedRemoval.businessOutcome).toBe('prepared');
+    const remove = f.request('remove', undefined, preparedRemoval.plan);
+    expectRejected(remove);
+    expect(filesystem.existsSync(path)).toBe(true);
+    expect(f.run(['worktree', 'list', '--porcelain'])).toContain(path);
+    expectCompleted(remove);
+  });
+
   test('default-root preparation is read-only; original mutation creates missing parents and returns a removable real path', async () => {
     const f = fixture();
     const defaultRoot = join(f.root, 'home', '.kite-code', 'worktrees');
