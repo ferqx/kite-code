@@ -1,3 +1,6 @@
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+#include <cstdio>
+#endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define NAPI_VERSION 8
@@ -214,6 +217,12 @@ struct Probe {
     else handle.close();
   }
 };
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+struct OfficePinTrace {
+  const char* step = "not-entered";
+  DWORD openError = ERROR_SUCCESS;
+};
+#endif
 struct Lease {
   Policy policy;
   std::vector<Entry> entries;
@@ -307,14 +316,41 @@ struct Lease {
     entry.identity = info(entry.handle.value, true);
     if (checkAcl) policy.acl(entry.handle.value, true, privateObject);
   }
-  HANDLE pinFile(const std::wstring& path, bool privateObject) {
+  HANDLE pinFile(const std::wstring& path, bool privateObject
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    , OfficePinTrace* trace = nullptr
+#endif
+  ) {
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    if (trace) trace->step = "open";
+    const auto open = [&](const wchar_t* name) {
+      const auto raw = CreateFileW(name, GENERIC_READ | READ_CONTROL, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (trace && raw == INVALID_HANDLE_VALUE) trace->openError = GetLastError();
+      return raw;
+    };
+    const auto raw = open(nativePath(path).c_str());
+#else
     auto raw = CreateFileW(nativePath(path).c_str(), GENERIC_READ | READ_CONTROL, FILE_SHARE_READ,
       nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+#endif
     need(raw != INVALID_HANDLE_VALUE);
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    if (trace) trace->step = "record";
+#endif
     entries.push_back({path, Handle(raw), {}, privateObject, true, false});
     auto& entry = entries.back();
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    if (trace) trace->step = "canonical";
+#endif
     canonicalHandle(raw, path);
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    if (trace) trace->step = "file-info";
+#endif
     entry.identity = info(raw, false);
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    if (trace) trace->step = "acl";
+#endif
     policy.acl(raw, false, privateObject);
     return raw;
   }

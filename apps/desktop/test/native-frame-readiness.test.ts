@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { waitForNativeFrame } from '../electron/native-frame-readiness';
+import {
+  type NativeFrameObservation,
+  waitForNativeFrame,
+} from '../electron/native-frame-readiness';
 
 function fixture() {
   let callback: (image: {
@@ -11,6 +14,7 @@ function fixture() {
     invalidates = 0,
     current = true;
   const controller = new AbortController();
+  const observations: NativeFrameObservation[] = [];
   const promise = waitForNativeFrame({
     contents: {
       isDestroyed: () => false,
@@ -33,9 +37,11 @@ function fixture() {
       stop = value;
     },
     ownsStop: (value) => stop === value,
+    observe: (event) => observations.push(event),
   });
   return {
     promise,
+    observations,
     controller,
     stale: () => {
       current = false;
@@ -55,6 +61,12 @@ test('waits for full matching frame and unsubscribes once; late callbacks ignore
   f.emit();
   expect(f.ends()).toBe(1);
   expect(f.invalidates()).toBe(1);
+  expect(f.observations).toEqual([
+    { stage: 'subscribe' },
+    { stage: 'invalidate' },
+    { stage: 'frame', width: 50, height: 40, result: 'size' },
+    { stage: 'frame', width: 100, height: 80, result: 'accepted' },
+  ]);
 });
 test('abort cleans up once and cannot be revived by late frame', async () => {
   const f = fixture();
@@ -69,6 +81,10 @@ test('owner geometry/frame/permission replacement cancels without promotion', as
   f.emit();
   await expect(f.promise).rejects.toThrow('cancelled');
   expect(f.ends()).toBe(1);
+  expect(f.observations.slice(-2)).toEqual([
+    { stage: 'frame', result: 'stale' },
+    { stage: 'cancelled' },
+  ]);
 });
 
 function controlled(

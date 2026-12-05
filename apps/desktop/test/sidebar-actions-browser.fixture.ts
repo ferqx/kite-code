@@ -10,6 +10,7 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
   try {
     await page.goto(`${url}?page-navigation=windows&worktree-navigation&manage-sessions`);
     const title = page.locator('.session-header .breadcrumb strong');
+    const taskTitle = page.getByRole('heading', { name: '定时任务', exact: true });
     const project = (name: string | RegExp) => page.locator('.space-row').filter({ hasText: name });
     const worktree = project('Worktree project');
     const workspace = project(/^Workspace$/);
@@ -54,7 +55,9 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
       let frame = 0;
       const capture = () => {
         frames.push({
-          title: document.querySelector('.session-header .breadcrumb strong')?.textContent ?? '',
+          title:
+            document.querySelector('.scheduled-page h1, .session-header .breadcrumb strong')
+              ?.textContent ?? '',
           projects: Array.from(document.querySelectorAll('.space-row'), (row) =>
             row.getAttribute('aria-expanded'),
           ),
@@ -81,7 +84,8 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
 
     await worktree.click();
     await tasks.click();
-    await expect(title).toHaveText('定时任务');
+    await expect(taskTitle).toBeVisible();
+    await expect(title).toHaveCount(0);
     await expect(worktree).toHaveAttribute('aria-expanded', 'false', { timeout: 1500 });
     await expect(workspace).toHaveAttribute('aria-expanded', 'true');
     await observe();
@@ -182,7 +186,8 @@ export async function verifySidebarNavigationState(browser: Pick<Browser, 'newPa
     await expect(tabs).toHaveAttribute('aria-expanded', 'false');
     await expect(tabs).toBeFocused();
     await tasks.click();
-    await expect(title).toHaveText('定时任务');
+    await expect(taskTitle).toBeVisible();
+    await expect(title).toHaveCount(0);
     await back.click();
     await expect(title).toHaveText('Session A');
     await expect(tabs).toHaveAttribute('aria-expanded', 'false');
@@ -328,6 +333,7 @@ export async function verifyPageNavigation(
         });
       const draft = page.locator('.composer .prompt-editor');
       const title = page.locator('.breadcrumb strong');
+      const taskTitle = page.getByRole('heading', { name: '定时任务', exact: true });
       const content = (id: string) => page.getByText(`Question ${id}`, { exact: true });
       await expect(content('a')).toBeVisible();
       await expect(draft).toBeEditable();
@@ -497,7 +503,9 @@ export async function verifyPageNavigation(
           rows: string[];
         }[] = [];
         const tick = () => {
-          const title = document.querySelector('.breadcrumb strong');
+          const breadcrumb = document.querySelector('.session-header .breadcrumb');
+          const title = breadcrumb?.querySelector('strong');
+          const pageTitle = title ?? document.querySelector('.scheduled-page h1');
           const toggle = document.querySelector('.native-window-titlebar .sidebar-toggle');
           const sidebar = document.querySelector('#navigation');
           const windowFrame = document.querySelector('.native-window-frame');
@@ -507,7 +515,8 @@ export async function verifyPageNavigation(
           const windowContent = document.querySelector('.native-window-content');
           const searches = document.querySelectorAll('button[aria-label="搜索会话"]');
           if (
-            title &&
+            breadcrumb &&
+            pageTitle &&
             toggle &&
             sidebar &&
             windowFrame &&
@@ -523,7 +532,7 @@ export async function verifyPageNavigation(
               (node) => (node.textContent ?? '').match(/Question [ab]/g) ?? [],
             );
             frames.push({
-              title: title.textContent ?? '',
+              title: pageTitle.textContent ?? '',
               x: toggle.getBoundingClientRect().x,
               searchCount: searches.length,
               titlebarSearch: !!searches[0]?.closest('.native-window-titlebar'),
@@ -539,7 +548,7 @@ export async function verifyPageNavigation(
                 return [x, y];
               }),
               searchRight: searches[0]?.getBoundingClientRect().right ?? 0,
-              titleLeft: title.getBoundingClientRect().left,
+              titleLeft: (title ?? breadcrumb).getBoundingClientRect().left,
               contentLeft: content.getBoundingClientRect().left,
               underlineLeft: Number.parseFloat(underline.left),
               dividerLeft: heading.getBoundingClientRect().left + Number.parseFloat(divider.left),
@@ -658,7 +667,8 @@ export async function verifyPageNavigation(
       await expect(content('b')).toBeVisible();
       await expect(draft).toBeEditable();
       await page.getByRole('button', { name: '定时任务', exact: true }).click();
-      await expect(title).toHaveText('定时任务');
+      await expect(taskTitle).toBeVisible();
+      await expect(title).toHaveCount(0);
 
       await page.evaluate(() => window.sessionShellFixture.hold());
       await back.click();
@@ -681,7 +691,8 @@ export async function verifyPageNavigation(
       await expect(content('b')).toBeVisible();
       await expect(forward).toBeFocused();
       await forward.click();
-      await expect(title).toHaveText('定时任务');
+      await expect(taskTitle).toBeVisible();
+      await expect(title).toHaveCount(0);
       await expect(forward).toBeDisabled();
       const frames = (await page.evaluate(() => Reflect.get(window, 'navigationFrames')())) as {
         title: string;
@@ -1929,7 +1940,10 @@ export async function verifySidebarActions(browser: Browser, url: string, artifa
       await name.fill('定时任务草稿');
       await expect(name).toBeFocused();
       await expect(current).toHaveText('定时任务');
-      await expectNavigationBackground(tasks, highlightBackground);
+      await expectNavigationBackground(
+        page.locator('.scheduled-tasks-navigation'),
+        highlightBackground,
+      );
       await page.screenshot({ path: path.join(artifact, `sidebar-${theme}-scheduled-editor.png`) });
       await page.getByRole('button', { name: '取消', exact: true }).click();
       await expect(name).toBeHidden();

@@ -56,6 +56,11 @@ static napi_value officeOperation(napi_env env, napi_callback_info info) {
 }
 static napi_value officeFactory(napi_env env, napi_callback_info callback) {
   std::unique_ptr<OfficeLease> lease;
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+  const bool trace = GetEnvironmentVariableW(L"KITE_OFFICE_TEST_TRACE", nullptr, 0) != 0;
+  const char* stage = "profile";
+  OfficePinTrace pinTrace;
+#endif
   try {
     napi_value self, args[2]; size_t argc = 2; void* action;
     check(p_napi_get_cb_info(env, callback, &argc, args, &self, &action));
@@ -87,23 +92,56 @@ static napi_value officeFactory(napi_env env, napi_callback_info callback) {
     held.verify();
     need(same(held.lockIdentity, source->lockIdentity));
     auto path = source->profilePath + L"\\desktop-private\\office-editor";
-    const auto existing = [](const std::wstring& target) {
+    const auto existing = [&](const std::wstring& target) {
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+      DWORD immediate = ERROR_SUCCESS;
+      const auto attributes = [&](const wchar_t* name) {
+        const auto result = GetFileAttributesW(name);
+        if (result == INVALID_FILE_ATTRIBUTES) immediate = GetLastError();
+        return result;
+      }(nativePath(target).c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES) {
+#else
       if (GetFileAttributesW(nativePath(target).c_str()) == INVALID_FILE_ATTRIBUTES) {
+#endif
         const auto error = GetLastError();
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+        if (trace && (immediate != error ||
+            (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)))
+          std::fprintf(stderr, "office_native_probe stage=%s immediate=%lu classified=%lu\n",
+            stage, static_cast<unsigned long>(immediate), static_cast<unsigned long>(error));
+#endif
         if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
           throw std::runtime_error("office_editor_revision_unavailable");
         need(false);
       }
     };
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    stage = "office-directory";
+#endif
     existing(path); held.pin(path, true, true);
     for (const auto& part : requested.directories) {
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+      stage = "editor-directory";
+#endif
       path += L"\\" + part;
       existing(path); held.pin(path, true, true);
     }
     if (!requested.file.empty()) {
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+      stage = requested.file == L"current.json" ? "current-index" : "revision-file";
+#endif
       path += L"\\" + requested.file;
-      existing(path); held.pinFile(path, true);
+        existing(path);
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+      held.pinFile(path, true, trace ? &pinTrace : nullptr);
+#else
+      held.pinFile(path, true);
+#endif
     }
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    stage = "verify";
+#endif
     lease->verify(); source->verifyPrivateUi();
     napi_value object; check(p_napi_create_object(env, &object));
     for (const auto& method : {std::pair<const char*, void*>("verify", nullptr), {"release", reinterpret_cast<void*>(1)}}) {
@@ -123,6 +161,11 @@ static napi_value officeFactory(napi_env env, napi_callback_info callback) {
       p_napi_throw_error(env, "office_editor_revision_unavailable", "office_editor_revision_unavailable");
       return nullptr;
     }
+#ifdef KITE_OFFICE_TEST_DIAGNOSTICS
+    if (trace) std::fprintf(stderr,
+      "office_native_probe stage=%s result=guard-failed file-pin=%s file-open-win32=%lu\n",
+      stage, pinTrace.step, static_cast<unsigned long>(pinTrace.openError));
+#endif
     return failure(env, error);
   } catch (...) {
     if (lease) { try { lease->release(); } catch (...) {

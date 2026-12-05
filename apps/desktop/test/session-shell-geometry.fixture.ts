@@ -1879,71 +1879,41 @@ export async function verifySettingsGeometry(browser: Browser, url: string, arti
         await page.getByRole('button', { name: '返回应用', exact: true }).click();
         await page.getByRole('button', { name: '定时任务', exact: true }).click();
         await page.getByRole('button', { name: '新建', exact: true }).click();
-        await page.waitForTimeout(260);
-        const scheduledWidth = () =>
-          page.locator('.right-sidebar:has(.scheduled-editor)').evaluate((node) => {
-            const box = node.getBoundingClientRect();
-            return box.width;
-          });
-        const taskWidth = await scheduledWidth();
-        const taskFrameWidth = await page
-          .locator('.client-content-frame[data-scheduled-editor="true"]')
-          .evaluate((node) => node.getBoundingClientRect().width);
-        assert(
-          Math.abs(taskWidth - Math.min(420, taskFrameWidth)) < 1,
-          'scheduled form uses the same default, bounded by its available frame',
-        );
-        const scheduledBody = page.locator('.scheduled-editor-body');
-        assert(
-          await scheduledBody.evaluate((node) => node.scrollWidth <= node.clientWidth),
-          'narrow scheduled form does not clip its controls',
-        );
-        await page.getByRole('textbox', { name: '名称', exact: true }).fill('保留表单草稿');
-        await page.setViewportSize({ width: 800, height: 560 });
-        await page.waitForTimeout(240);
-        assert(Math.abs((await scheduledWidth()) - 420) < 1, 'overlay keeps the shared width');
-        await page.setViewportSize({ width: 1280, height: 560 });
-        await page.waitForTimeout(300);
-        assert(
-          Math.abs((await scheduledWidth()) - 420) < 1,
-          'returning to docked restores default',
-        );
-        assert.equal(
-          await page.getByRole('textbox', { name: '名称', exact: true }).inputValue(),
-          '保留表单草稿',
-        );
-        await page.setViewportSize({ width: 1440, height: 560 });
-        await page.waitForTimeout(260);
-        assert(Math.abs((await scheduledWidth()) - 420) < 1, 'wider windows keep the pixel width');
-        const handle = await page.locator('#details-resize').boundingBox();
-        assert(handle);
-        await page.mouse.move(handle.x + handle.width / 2, handle.y + 100);
-        await page.mouse.down();
-        await page.mouse.move(handle.x + handle.width / 2 + 60, handle.y + 100, { steps: 6 });
-        await page.mouse.up();
-        assert(
-          Math.abs((await scheduledWidth()) - 420) < 1,
-          'form dragging cannot change its width',
-        );
-        const draft = page.getByRole('textbox', { name: '名称', exact: true });
+        const scheduledDialog = page.getByRole('dialog', { name: '新建定时任务' });
+        await scheduledDialog.waitFor();
+        const frame = page.locator('.client-content-frame');
+        const bounds = async () => {
+          const [outer, inner] = await Promise.all([
+            frame.boundingBox(),
+            scheduledDialog.boundingBox(),
+          ]);
+          assert(outer && inner);
+          assert(Math.abs(inner.width - Math.min(520, outer.width - 32)) < 1);
+          assert(Math.abs(inner.x + inner.width / 2 - outer.x - outer.width / 2) < 1);
+          return inner;
+        };
+        const taskWidth = (await bounds()).width;
+        const draft = scheduledDialog.getByRole('textbox', { name: '名称', exact: true });
+        assert(await draft.evaluate((node) => node === document.activeElement));
+        await draft.fill('保留表单草稿');
         const originalDraft = await draft.elementHandle();
-        await page.getByRole('button', { name: '新建', exact: true }).click();
-        assert.equal(await draft.inputValue(), '保留表单草稿');
-        assert(
-          await draft.evaluate((node, original) => node === original, originalDraft),
-          'reopening keeps the mounted editor',
-        );
-        await draft.focus();
-        await page.locator('#details-resize').dispatchEvent('keydown', { key: 'ArrowLeft' });
-        assert(Math.abs((await scheduledWidth()) - 420) < 1, 'keyboard cannot resize a form');
-        await page.getByRole('button', { name: '取消', exact: true }).click();
-        await page.waitForTimeout(240);
-        await page.getByRole('button', { name: '新建', exact: true }).click();
-        await page.waitForTimeout(260);
-        assert(
-          Math.abs((await scheduledWidth()) - 420) < 1,
-          'a new form starts at the shared default',
-        );
+        for (const width of [800, 1280, 1440]) {
+          await page.setViewportSize({ width, height: 560 });
+          await bounds();
+          assert.equal(await draft.inputValue(), '保留表单草稿');
+          assert(await draft.evaluate((node, original) => node === original, originalDraft));
+          assert(
+            await scheduledDialog.getByRole('button', { name: '创建', exact: true }).isVisible(),
+          );
+        }
+        await scheduledDialog.getByRole('button', { name: '取消', exact: true }).click();
+        await scheduledDialog.waitFor({ state: 'hidden' });
+        const newTask = page.getByRole('button', { name: '新建', exact: true });
+        await page.waitForFunction(() => document.activeElement?.textContent === '新建');
+        await newTask.click();
+        await scheduledDialog.waitFor();
+        assert.equal(await draft.inputValue(), '');
+        await bounds();
         await page.screenshot({
           path: path.join(artifact, `scheduled-width-${theme}-${width}.png`),
         });

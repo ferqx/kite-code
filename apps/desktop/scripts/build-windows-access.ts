@@ -21,7 +21,11 @@ export function verifyNodeApiHeaders() {
   return root;
 }
 /** Builder-only compiler selection. Installed Main never discovers or compiles code. */
-export async function buildWindowsAccess(outdir: string, compiler = process.env.KITE_WINDOWS_MSVC) {
+export async function buildWindowsAccess(
+  outdir: string,
+  compiler = process.env.KITE_WINDOWS_MSVC,
+  testOfficeDiagnostics = false,
+) {
   if (process.platform !== 'win32' || process.arch !== 'x64')
     throw Error('windows_access_build_platform_unsupported');
   if (!compiler || !isAbsolute(compiler) || realpathSync(compiler) !== compiler)
@@ -42,6 +46,7 @@ export async function buildWindowsAccess(outdir: string, compiler = process.env.
       '/DUNICODE',
       '/D_UNICODE',
       '/D_WIN32_WINNT=0x0A00',
+      ...(testOfficeDiagnostics ? ['/DKITE_OFFICE_TEST_DIAGNOSTICS'] : []),
       `/I${join(root, 'include')}`,
       join(root, 'access.cc'),
       `/Fo${join(outdir, 'windows-access.obj')}`,

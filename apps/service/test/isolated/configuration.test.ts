@@ -530,7 +530,7 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
       }[]
     ).map((tool) => tool.function);
     const files = {
-      read_file: { fields: ['limit', 'offset', 'pages', 'path'], hint: 'Pass next_line as offset' },
+      read_file: { fields: ['limit', 'offset', 'path'], hint: 'pass next_line as offset' },
       write_file: { fields: ['content', 'path'], hint: 'read the same path first' },
       edit_file: {
         fields: ['new_string', 'old_string', 'path', 'replace_all'],
@@ -572,6 +572,8 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
       'read_file',
       'view_images',
       'reinspect_images',
+      'propose_mcp_source',
+
       'write_file',
       'edit_file',
       'spawn_agent',
@@ -582,6 +584,7 @@ test('ordinary paired Auto reads directly and reviews exact-baseline edits while
       ...browserNames,
     ];
     expect(names).not.toContain('read_execution_evidence');
+
     expect(names).toHaveLength(expectedNames.length);
     expect([...names].sort()).toEqual([...expectedNames].sort());
     expect(names.every((name) => /^[a-zA-Z0-9_-]{1,64}$/.test(name))).toBe(true);

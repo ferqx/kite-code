@@ -815,7 +815,7 @@ Native 的会话、工具、输入、设置及浮层共用共享 `--font-ui`。m
 
 2026-10-21，macOS arm64／Bun1.4.2，`a7f629960` 工作树加本次全客户端字号核对：17个相关UI／Native测试文件以 `bun test --parallel=1 --max-concurrency=1` 执行，167项／2701断言通过；UI与Desktop类型检查、四个变更源码文件的Biome、文档结构与影响检查通过。Chrome155.0.8059.86沿实际Native与共享组件、生产编译CSS及隔离只读bridge，在深浅主题、360／767／1000／1280px下完成292组计算字号检查，覆盖设置列表和表单、删除确认、工作台、任务表单、问卷、右栏、地址输入及容器外Portal；另核12px辅助容器内组件明确的14px字号仍生效，并检查宽窄截图。Markdown的8组深浅／宽窄编译样式检查保持14px正文及原相对层级。无脚本错误；保留既有嵌套 `@keyframes` 编译提示，未运行本轮完整安装版窗口。
 
-[Native 样式](src/native-tailwind.css)的窗口留白继续随左侧导航过渡。会话右栏由共享 SessionPage 直接切换宽度。设置不再读取 420px 右栏宽度或使用右侧滑入；它共享表单正文、底栏和滚动组件，在设置浮窗内占用同一内容列。定时任务仍保留原右栏规则。
+[Native 样式](src/native-tailwind.css)的窗口留白继续随左侧导航过渡。会话右栏由共享 SessionPage 直接切换宽度。设置不再读取 420px 右栏宽度或使用右侧滑入；它共享表单正文、底栏和滚动组件，在设置浮窗内占用同一内容列。定时任务新增和编辑由共享弹窗呈现。
 
 2026-11-01，Windows x64／Bun1.4.3／Electron44.3.0，右栏溢出修复：页面壳、Windows菜单、提供商、MCP、Skills、定时任务和SessionPage七个受影响完整文件206项／3298断言，UI／Desktop类型、12个变更源码与测试文件的Biome、文档结构／影响、测试归属及边界检查通过。[既有浏览器入口](test/session-shell-browser-runner.fixture.ts)扩充[几何检查](test/session-shell-geometry.fixture.ts)，仅在[隔离夹具](test/session-shell-browser.fixture.tsx)内启用Windows Mica标记；500／800／1280px、560px高、深浅主题六组共1039帧检查外框留白、标题／底栏边界、双击聚焦、滚动与重开，均通过。正文建立定位边界，将Radix隐藏表单控件留在内部滚动区，防止短窗口中聚焦带走整个栏体。实际Windows开发窗口逐步观察定时任务、提供商及MCP开合和Escape恢复；内嵌浏览器另观察窄窗下拉菜单、长表单末尾及Skills详情，标题和底栏保持可见，外层滚动量与溢出量均为零。同次入口的八组阅读区几何检查通过，但随后完整会话视觉段在`light: action opacity`断言失败（0.45与1）；以HEAD的Native、共享布局与样式源码对照构建后同样失败，未取得该完整入口通过结论，不将本轮设置证据扩展为完整会话或安装发布资格。本机原始证据已缺失。
 
@@ -1001,7 +1001,7 @@ Windows 分隔条在实时 `aria-valuenow=0` 时立即归零、关闭过渡的�
 
 同环境此前圆角与分界验证（统一圆角前）：亮／暗主题下四周留白均为6px，面板y=38、高738px（viewport782）；实际PNG的圆角切口、留白和未聚焦的调宽分隔均为alpha0，面板内部为255。实际Playwright键盘与鼠标调宽、聚焦把手的可见环、收展动画结束后的6px左留白均通过；500×720窄窗口面板为x=6、y=38、宽488、高676，无整页溢出。后续设置覆盖调整复用该次主面板与调宽证据；当前圆角值和本轮窗口验证见下文。此检查核renderer交互与绘制层，不提升未取得的安装或其他平台资格。
 
-共享 [RightSidebar](../../packages/ui/src/desktop/RightSidebar.tsx) 的外观由 [Native CSS](src/native-tailwind.css) 管理。会话工具、文件变更、宿主详情和定时任务编辑在同一 `.client-content-frame` 内与阅读区等高，右栏是共同内容面中的一个区域；开合只重新分配内部宽度，接缝保留单一左边框。Windows 左栏、阅读区和右栏共享固定的窗口边界。提供商／MCP／Skills 设置编辑栏继续沿原900px断点并排或覆盖，使用原独立宿主和外侧留白，覆盖时仍与设置内容等高。两类布局复用主题变量，关闭、滚动、焦点与读取生命周期保持。
+共享 [RightSidebar](../../packages/ui/src/desktop/RightSidebar.tsx) 的外观由 [Native CSS](src/native-tailwind.css) 管理。会话工具、文件变更和宿主详情在同一 `.client-content-frame` 内与阅读区等高，右栏是共同内容面中的一个区域；开合只重新分配内部宽度，接缝保留单一左边框。Windows 左栏、阅读区和右栏共享固定的窗口边界。提供商／MCP／Skills 设置编辑栏继续沿原900px断点并排或覆盖，使用原独立宿主和外侧留白，覆盖时仍与设置内容等高。两类布局复用主题变量，关闭、滚动、焦点与读取生命周期保持。
 
 [左栏背景](src/native-navigation-material.css)在 Main 报告 Mica、Acrylic 或 Vibrancy 时生效：Windows 会话窗口的连续导航背景与 macOS `.client-sidebar-panel`、设置 `.settings-sidebar` 各绘制一层主题灰色，深色为 55% 的 `#1f1f1f`，浅色为 60% 的 `#fafafa`，使用 24px 的 `backdrop-filter`；内部header和列表保持透明，避免重复叠色。左栏控件、字体和业务内容沿原样式；右栏的 `--page-background` 等颜色由上述共同外框提供，玻璃叠层不进入右栏。原生材质仍由系统合成，renderer不读取壁纸或创建额外窗口。无材质分支保持原实色；减少透明时左栏使用对应不透明灰，强制颜色时使用Canvas并关闭模糊。Windows 的三栏沿共同工作区裁切并铺到窗口边缘。浏览器协议和 Native View 均沿现有几何来源运行。
 
@@ -1906,7 +1906,7 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 ## Native 定时任务
 
-[会话页](../../packages/ui/src/desktop/SessionPage.tsx)按实际右栏布局识别窄区覆盖。覆盖开始时，将列表中的焦点转到编辑器并停用被覆盖的主区。切回并排时保留编辑草稿并重新启用列表。键盘按钮使用[Desktop 专用焦点环](src/native-tailwind.css)，Windows 强制配色使用系统颜色。
+[定时任务页面](../../packages/ui/src/desktop/ScheduledTasks.tsx)在内容区内打开新增和编辑弹窗。任务卡片进入同一内容区的详情页，返回恢复列表位置。模型读取失败同时传给弹窗内模型字段，仍沿原目录读和重试。
 
 2026-11-26，Windows x64／Electron 44.3.0 实窗中，800px 宽度下按 Enter 打开表单，焦点进入名称字段，21 次 Tab 没有进入覆盖区，取消回到原新建按钮，拉宽到 1380px 后保留草稿。截图像素采样中，「定时任务」的焦点环浅色为 14.59:1，深色为 13.26:1，Chromium 强制配色模拟为 21:1。鼠标点击没有显示键盘焦点环。
 
@@ -1920,7 +1920,7 @@ Main 对目录与所选会话分别保留一个在途读取和一个后继通知
 
 定时任务统一采用本地Service所在宿主的系统时间。[Main运行器](electron/scheduled-task-runner.ts)读取系统IANA时区，在列表、保存、启禁、立即运行和每次调度前同步当前Store的任务绑定；自动调度在异步观察及前一任务派发后重新同步，领取时读取最新任务，避免沿等待前的旧时区派发，已领取运行的冻结快照保持；旧绑定不同或宿主时区变化时，重算下一次未来发生，不追补转换前的时间。同一时区的重开／睡眠最新一次补跑保持。renderer的[保存DTO](src/scheduled-task-types.ts)只带频率、时分和可选星期，[IPC](electron/native-ipc.ts)拒绝调用者附带timeZone；宿主在保存时补充准确时区。DB10及manifest19保留原字段、严格格式和容量，冻结运行快照及其他Store任务不改字节。取舍见[本地时钟决定](../../.agents/notes/implemented/architecture/2026-11-01-desktop-schedule-local-clock.md)。
 
-右栏时间行直接使用共享shadcn TimePicker／Input编辑时分，保留标签；项目、模型及思考程度的原控件和分行标签保持。定时任务页移除顶栏返回按钮，左栏“新对话”在准备页提交进行中只恢复同一准备／提交观察，不重复发送；选择原会话恢复未保存输入。其他忙碌门禁保持。
+弹窗的时间行直接使用共享shadcn TimePicker／Input编辑时分，保留标签；项目、模型及思考程度的原控件和分行标签保持。定时任务页移除顶栏返回按钮，左栏“新对话”在准备页提交进行中只恢复同一准备／提交观察，不重复发送；选择原会话恢复未保存输入。其他忙碌门禁保持。
 
 同日按用户要求改为行内时间输入：共享定时任务与Native导航两个整文件23项243断言、UI／Desktop类型、定向Biome及文档检查通过。普通Native独立Profile实际观察直接输入、清空禁用及原文保留、键盘恢复10:01后回车创建、编辑回填并保存10:02，始终无时间浮层；实际任务ID保持，零模型请求，窗口正常退出0，5个所属进程全部结束。本次只改UI，宿主时钟、持久格式与调度资格沿前述验证范围。本机原始证据已缺失。
 
@@ -2920,7 +2920,7 @@ Windows x64／Bun 1.4.4／Electron 44.3.0，`cb2486cbe` 加工作树，通过 `r
 
 [Provider 面板](src/native-provider-settings.tsx)和[模型选择器](src/native-model-picker.tsx)是正式 Native renderer 消费者；Main 的[Provider manager](electron/provider-settings.ts)沿公共 Client/Service 管理接口固定原 Store/generation、用户观察 readSet 和五字段操作。renderer 只持安全连接/模型事实，不取得路径、credentialRef 或 opaque revoke authority。四类明确 family，手动名称直接保存、留空才显式发现；切换/关闭清未保存密钥与字段，局部必填/URL 错误聚焦，提交后密钥清空，等待/未知跨关闭保留。凭据与配置结果分别显示；已发布后的刷新失败保原结果，原 GET 的 applied 刷新输入选择器，不重绑定迟到面板。新模型 disabled，默认禁用门禁和开关失败恢复保留。
 
-提供商页的展示样式由 [专属 CSS](src/native-provider-settings.css)维护：连接列表显示名称、类型和配置状态，选中行保留高亮。按照[配置编辑交互约定](../../docs/handbook/clients/desktop/README.md#配置编辑交互)，[Native 设置壳层](src/native.tsx)在 `settings-content` 同级的应用最右端提供 `settings-editor-panel` 宿主；[Provider 面板](src/native-provider-settings.tsx)以 portal 复用定时任务使用的 [RightSidebar](../../packages/ui/src/desktop/RightSidebar.tsx)，而非主区内分栏或新弹窗。面板头与底部取消/保存固定，连接、凭据与模型字段独立滚动；窄窗贴右覆盖而不把表单排入列表，沿用亮暗主题变量。
+提供商页的展示样式由 [专属 CSS](src/native-provider-settings.css)维护：连接列表显示名称、类型和配置状态，选中行保留高亮。按照[配置编辑交互约定](../../docs/handbook/clients/desktop/README.md#配置编辑交互)，[Native 设置壳层](src/native.tsx)在 `settings-content` 同级的应用最右端提供 `settings-editor-panel` 宿主；[Provider 面板](src/native-provider-settings.tsx)以 portal 复用共享的 [RightSidebar](../../packages/ui/src/desktop/RightSidebar.tsx)，而非主区内分栏或新弹窗。面板头与底部取消/保存固定，连接、凭据与模型字段独立滚动；窄窗贴右覆盖而不把表单排入列表，沿用亮暗主题变量。
 
 新增直接打开表单并聚焦服务商预设下拉框，编辑聚焦名称。删除使用设置内的 AlertDialog，打开时聚焦取消。关闭、取消或 Escape 恢复原列表按钮焦点，删除成功后返回新增按钮。直接提交或原提交查询确认 applied 后共用刷新并收起原面板的流程；仅当前身份、编辑代次和原目标仍匹配时关闭，验证/保存/刷新错误保留表单；提交仍立即清密钥，未知提交跨面板关闭保留且只能查询原提交。新增表单内通过服务商预设下拉框选择模板；不另显示预设列表。列表和编辑栏均不展示历史提交结果、技术详情或内部 ID，成功后直接更新列表，不另加成功提示；失败及结果未知仍保留必要反馈。结果未知时显示精简提示与“查看结果”，跨提供商或数据源的未决更改仍可查询；原内部账本和写入锁不变。关闭时清理读等待状态；读取开始即废止旧写观察，取消读取后需重新刷新才可保存；编辑版本隔离迟到保存/刷新，不关闭或重绑定后来选择的编辑器。切换分类或 Store 卸载原面板并保留原提交语义。该轮不新增 Service、发现请求、凭据读取或协议降级；模型及常规设置的其余编辑布局仍待单独迁移。
 
@@ -2970,7 +2970,7 @@ Native局部 `NativeCallerCommandRequest` 增加公共 `ExtensionCommandRequest`
 
 ## Native MCP 完整设置
 
-[自定义 MCP 表单](src/native-mcp-add-form.tsx)按 STDIO／流式 HTTP 分开维护草稿，参数与变量／标头行共用增删组件，全部输入沿公共 Input、Button、Select。STDIO 提交独立 command／args／env／envPassthrough／cwd；HTTP 提交 url／bearerTokenEnv／headers／headersFromEnv，切换类型不混用 URL 和命令。已知敏感键只允许环境引用，重复键、协议保留标头和控制字符在提交前提示；Main 在 journal 写入前复核同一有限非秘密声明，冷重开保留完整原操作且不重放。布局继续使用透明420px固定侧栏，内容独立滚动、底部操作固定，错误保留在所属侧栏。定时任务使用静态分隔线，设置表单沿 Grid 固定宽度；不提供拖拽或键盘调宽。提供商和 MCP 重复新增保留现有编辑器、草稿和滚动位置；显式重开既有配置仍重新核对快照。浏览器14组深浅／宽窄窗口回归通过，。本机原始证据已缺失。
+[自定义 MCP 表单](src/native-mcp-add-form.tsx)按 STDIO／流式 HTTP 分开维护草稿，参数与变量／标头行共用增删组件，全部输入沿公共 Input、Button、Select。STDIO 提交独立 command／args／env／envPassthrough／cwd；HTTP 提交 url／bearerTokenEnv／headers／headersFromEnv，切换类型不混用 URL 和命令。已知敏感键只允许环境引用，重复键、协议保留标头和控制字符在提交前提示；Main 在 journal 写入前复核同一有限非秘密声明，冷重开保留完整原操作且不重放。布局继续使用透明420px固定侧栏，内容独立滚动、底部操作固定，错误保留在所属侧栏。设置表单沿 Grid 固定宽度；不提供拖拽或键盘调宽。提供商和 MCP 重复新增保留现有编辑器、草稿和滚动位置；显式重开既有配置仍重新核对快照。浏览器14组深浅／宽窄窗口回归通过，。本机原始证据已缺失。
 
 Main 的 MCP 输入校验只依赖 `@kite-ai/agent/mcp-entry` 独立纯校验入口，避免 config barrel 将 JSONC UMD 的动态相对 require 带入 Node CJS。2026-11-01 Windows／Node24.15.0 的[实际 Node 构建回归](test/isolated/native-mcp-input-node.test.ts)先复现 `Cannot find module './impl/format'`，改用独立入口后1项6断言通过。完整 Main／preload／renderer 另构建并在独立临时 Profile 以 Electron44.3.0 启动，实际观察新对话、设置、MCP 读取与新增表单，无启动错误弹窗；此证据不代表正式安装发布资格。本机原始证据已缺失。
 

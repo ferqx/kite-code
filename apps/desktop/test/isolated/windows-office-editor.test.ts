@@ -26,7 +26,7 @@ test.skipIf(process.platform !== 'win32')(
       privateDirectory(join(root, 'data/facade'));
       const history = historyFixture(join(root, 'data/office/desktop-private/office-editor'));
       privateDirectory(join(root, 'data/facade/desktop-private/office-editor'));
-      const addon = await buildWindowsAccess(native);
+      const addon = await buildWindowsAccess(native, undefined, true);
       const helper = await Bun.build({
         entrypoints: [resolve(import.meta.dir, '../../electron/profile-access-helper.ts')],
         target: 'bun',

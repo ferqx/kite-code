@@ -33,7 +33,7 @@ import { BrowserPagePreflightError, type NativeBrowserPageHost } from './browser
 import { createBrowserPaneFrame } from './browser-pane-frame';
 import { browserTypingCursorScript } from './browser-typing-cursor';
 import { nativeContentBounds, watchNativeContentWindow } from './native-content-layout';
-import { waitForNativeFrame } from './native-frame-readiness';
+import { type NativeFrameObservation, waitForNativeFrame } from './native-frame-readiness';
 import { assertNativeSender } from './native-ipc';
 import { addNativeWindowView } from './native-overlay-layer';
 import { type NativeRootWindow as BrowserWindow, onNativeRootWillShow } from './native-root-window';
@@ -136,6 +136,8 @@ export function registerNativeBrowserIpc(options: {
   readonly ipcMain: IpcMain;
   readonly window: BrowserWindow;
   readonly rendererUrl: string;
+  /** Observed only by the Electron compositor regression fixture. */
+  readonly observeFrame?: (contentsId: number, event: NativeFrameObservation) => void;
   readonly automation?: NativeBrowserPageHost;
   readonly selectedScope?: () =>
     | (BrowserPageScope & { generation?: number; viewSelection?: number })
@@ -1588,6 +1590,9 @@ export function registerNativeBrowserIpc(options: {
     };
     tab.paint = job;
     const cancelled = Error('browser_presentation_cancelled');
+    const observe = options.observeFrame
+      ? (event: NativeFrameObservation) => options.observeFrame?.(contents.id, event)
+      : undefined;
     const contextCurrent = () =>
       !disposed &&
       tab.paint === job &&
@@ -1659,6 +1664,7 @@ export function registerNativeBrowserIpc(options: {
           },
           ownsStop: (stop) => job.stopFrame === stop,
           cancel: () => job.controller.abort(cancelled),
+          observe,
         });
         if (!current()) throw Error('browser_presentation_cancelled');
         if (contents.mainFrame !== pageFrame || !coveredByRoot(tab)) {
@@ -1669,6 +1675,7 @@ export function registerNativeBrowserIpc(options: {
         tab.state = { ...tab.state, display: 'ready' };
         tab.paint = undefined;
         applyCurrentLayout(tab);
+        observe?.({ stage: 'promoted' });
         publish(tab);
       } catch (cause) {
         if (

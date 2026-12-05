@@ -197,7 +197,12 @@ try {
     const bytes = await readFile(missing);
     await rm(missing);
     const missingReader = createReader();
-    await assert.rejects(missingReader.open(open), /office_editor_revision_unavailable/);
+    process.env.KITE_OFFICE_TEST_TRACE = '1';
+    try {
+      await assert.rejects(missingReader.open(open), /office_editor_revision_unavailable/);
+    } finally {
+      delete process.env.KITE_OFFICE_TEST_TRACE;
+    }
     await missingReader.close();
     await assert.rejects(readFile(missing), /ENOENT/);
     await writeFile(missing, bytes);

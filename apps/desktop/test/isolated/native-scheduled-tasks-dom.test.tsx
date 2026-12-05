@@ -355,12 +355,11 @@ test('Native reuses the scheduled page and editor with real projects, model vali
     const editor = f.host.querySelector<HTMLFormElement>('.scheduled-editor')!;
     expect(editor).not.toBeNull();
     expect(f.host.querySelector('.scheduled-tasks-page')).not.toBeNull();
-    expect(editor.closest('aside')?.getAttribute('aria-label')).toBe('新建定时任务');
-    await f.edit(editor.querySelector<HTMLInputElement>('[aria-label="名称"]')!, '原页面草稿');
-    await f.edit(
-      editor.querySelector<HTMLTextAreaElement>('[aria-label="定时任务说明"]')!,
-      '检查提交\n🙂',
+    expect(editor.closest('[role="dialog"]')?.querySelector('h2')?.textContent).toBe(
+      '新建定时任务',
     );
+    await f.edit(editor.querySelector<HTMLInputElement>('[name="name"]')!, '原页面草稿');
+    await f.edit(editor.querySelector<HTMLTextAreaElement>('[name="prompt"]')!, '检查提交\n🙂');
     await act(async () =>
       editor
         .querySelector('[aria-label="项目"]')!
@@ -391,13 +390,15 @@ test('Native reuses the scheduled page and editor with real projects, model vali
         .find((item) => item.textContent === '每周')!
         .click(),
     );
-    expect(editor.querySelector<HTMLInputElement>('[aria-label="星期一"]')?.checked).toBe(true);
-    expect(editor.querySelector<HTMLInputElement>('[aria-label="名称"]')?.defaultValue).toBe(
+    expect(editor.querySelector('button[aria-label="运行星期：星期一"]')?.textContent).toBe(
+      '星期一',
+    );
+    expect(editor.querySelector<HTMLInputElement>('[name="name"]')?.defaultValue).toBe(
       '原页面草稿',
     );
-    expect(
-      editor.querySelector<HTMLTextAreaElement>('[aria-label="定时任务说明"]')?.defaultValue,
-    ).toBe('检查提交\n🙂');
+    expect(editor.querySelector<HTMLTextAreaElement>('[name="prompt"]')?.defaultValue).toBe(
+      '检查提交\n🙂',
+    );
     expect(f.button('创建')!.disabled).toBe(false);
     expect(editor.querySelector('[aria-label="时区"]')).toBeNull();
     expect(f.host.querySelector('.scheduled-page')!.textContent).not.toContain(
@@ -480,14 +481,14 @@ test('a missing scheduled result keeps the task page and exposes the navigation 
   try {
     await act(async () => f.root.render(<NativeDesktop />));
     await f.click('定时任务');
+    const entry = f.host.querySelector<HTMLButtonElement>('.scheduled-card-open')!;
+    await act(async () => entry.click());
     await f.click('打开会话');
     expect(f.host.querySelector('.scheduled-tasks-page')).not.toBeNull();
-    expect(f.host.querySelector('.native-toast')?.textContent).toContain(
+    expect(f.host.querySelector('.scheduled-history-row [role="alert"]')?.textContent).toContain(
       '暂时无法打开这次运行的会话，请重试。',
     );
     expect(f.host.querySelector('.scheduled-card [role="alert"]')).toBeNull();
-    await f.click('关闭提示');
-    expect(f.host.querySelector('.native-toast')).toBeNull();
     expect(f.button('打开会话')?.disabled).toBe(false);
     expect(
       f.calls.filter((call) => call.method === 'select' && call.sessionId === 'missing'),

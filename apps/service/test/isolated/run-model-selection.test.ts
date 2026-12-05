@@ -82,7 +82,7 @@ async function fixture(
       const chunk = (delta: unknown, finish_reason: string | null = null) =>
         `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
       const delegate = delegateChild && requests.length === 1;
-      const followUpAgentId = queuedFollowUp;
+      const followUpTarget = queuedFollowUp;
       queuedFollowUp = undefined;
       const selectedTool = (
         body.tools as
@@ -97,7 +97,7 @@ async function fixture(
       )?.find((tool) =>
         readUserConfiguration
           ? tool.function.name === 'read_file'
-          : tool.function.name === (followUpAgentId ? 'follow_up_agent' : 'spawn_agent'),
+          : tool.function.name === (followUpTarget ? 'follow_up_agent' : 'spawn_agent'),
       );
       const delta =
         readUserConfiguration && requests.length === 1
@@ -117,7 +117,7 @@ async function fixture(
                 },
               ],
             }
-          : followUpAgentId
+          : followUpTarget
             ? {
                 role: 'assistant',
                 tool_calls: [
@@ -128,8 +128,8 @@ async function fixture(
                     function: {
                       name: selectedTool!.function.name,
                       arguments: JSON.stringify({
-                        agent_id: followUpAgentId,
-                        content: 'Continue the same bounded assignment once.',
+                        target: followUpTarget,
+                        message: 'Continue the same bounded assignment once.',
                       }),
                     },
                   },
@@ -145,7 +145,7 @@ async function fixture(
                       type: 'function',
                       function: {
                         name: selectedTool!.function.name,
-                        arguments: JSON.stringify({ prompt: 'child' }),
+                        arguments: JSON.stringify({ task_name: 'Child', message: 'child' }),
                       },
                     },
                   ],
@@ -295,8 +295,8 @@ async function fixture(
     runtime,
     requests,
     base,
-    queueChildFollowUp(agentId: string) {
-      queuedFollowUp = agentId;
+    queueChildFollowUp(target: string) {
+      queuedFollowUp = target;
     },
     get credentialReads() {
       return credentialReads;
@@ -787,7 +787,15 @@ for (const configuredEffort of ['absent', 'high'] as const) {
       );
       expect(first.runs[0]!.status).toBe('completed');
       const originalConfiguration = first.runs[0]!.configuration;
-      f.queueChildFollowUp(childSessionId);
+      const spawn = (await f.store.listExecutions('s')).find(
+        (execution) =>
+          execution.runId === originalParent.commandRun.id &&
+          execution.definitionId === 'task.spawn' &&
+          execution.status === 'succeeded',
+      )!;
+      const { target } = JSON.parse((spawn.result as { content: string }).content);
+      expect(target).toMatch(/^a[1-9][0-9]*$/);
+      f.queueChildFollowUp(target);
       const nextParent = await f.submit('follow-child-effort', {
         kind: 'run.start',
         content: 'New task: continue the same collaborator once.',
