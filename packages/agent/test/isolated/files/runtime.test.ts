@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createFixedModel, type ModelEvent } from '@kite-ai/ai';
 import { createRuntime } from '../../../src';
 import { createFileTools, createWorkspaceFiles } from '../../../src/files';
+import { createNativeWorkspaceFileIo } from '../../../src/files-native-binding';
 import { openSqliteStore } from '../../../src/sqlite';
 
 const finish: Extract<ModelEvent, { type: 'finish' }> = {
@@ -19,9 +20,56 @@ function call(name: string, input: unknown): ModelEvent[] {
     { ...finish, reason: 'tool_calls' },
   ];
 }
+// The hosted runner can reject the fixture before any file-tool assertions run.
+// Log only path classes and the index of the first failing prefix, never the path.
+function diagnoseWindowsRoot(root: string) {
+  const pathClass = /^[a-z]:\\/i.test(root)
+    ? 'drive-absolute'
+    : root.startsWith('\\\\?\\')
+      ? 'extended'
+      : 'other';
+  if (pathClass !== 'drive-absolute') return { pathClass };
+  const drive = win32.parse(root).root;
+  const parts = root.slice(drive.length).split('\\').filter(Boolean);
+  if (parts.length > 16) return { pathClass, depth: parts.length };
+  for (let index = 0; index <= parts.length; index++) {
+    const prefix = win32.join(drive, ...parts.slice(0, index));
+    try {
+      createNativeWorkspaceFileIo(prefix, [], false).close();
+    } catch (error) {
+      let nativePathDiffers: boolean | null = null;
+      try {
+        nativePathDiffers = realpathSync.native(prefix).toLowerCase() !== prefix.toLowerCase();
+      } catch {
+        // Capture the original failure, even if Bun's native path query also fails.
+      }
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+      return {
+        pathClass,
+        depth: parts.length,
+        firstRejectedIndex: index,
+        nativePathDiffers,
+        code,
+      };
+    }
+  }
+  return { pathClass, depth: parts.length, firstRejectedIndex: null };
+}
+
 test('fixed model uses ordinary UnifiedExecution file tools; read returns the exact persisted baseline, unknown/denied tools have no file I/O', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-files-runtime-')));
-  const files = createWorkspaceFiles({ root });
+  let files: ReturnType<typeof createWorkspaceFiles>;
+  try {
+    files = createWorkspaceFiles({ root });
+  } catch (error) {
+    if (process.platform === 'win32') {
+      console.error(
+        'Windows Files runtime fixture root:',
+        JSON.stringify(diagnoseWindowsRoot(root)),
+      );
+    }
+    throw error;
+  }
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
   const model = createFixedModel([
     call('write_file', { path: 'actual.txt', content: 'hello' }),
