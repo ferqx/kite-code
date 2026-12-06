@@ -454,8 +454,9 @@ function NativeDesktopContent({
     [bridge],
   );
   const changeCurrentPermission = useNativePermissionChange(
-    (mode) => void write(() => switchPermissionMode(mode)),
+    (mode) => void switchPermissionMode(mode),
   );
+  const permissionWriting = useRef(false);
   const [permissionChoice, setPermissionChoice] = useState<{
     scope: string;
     mode: PermissionMode;
@@ -2581,6 +2582,16 @@ function NativeDesktopContent({
           submission.receipt.state === 'applied' &&
           BigInt(submission.receipt.receipt.revision) > BigInt(permissionFacts.mode.revision))),
   );
+  const permissionChanging =
+    !!pendingPermissionChoice ||
+    !!waitingForPermissionReadback ||
+    !!selection?.permissionModeRefreshing ||
+    (state?.permissionSubmissions ?? []).some(
+      (value) =>
+        value.kind === 'permission.mode' &&
+        value.sessionId === selection?.session.id &&
+        ['saved', 'submitting', 'unknown'].includes(value.phase),
+    );
   const choiceKey = JSON.stringify([
     selection?.storeId,
     selection?.session.workspaceId,
@@ -3834,14 +3845,23 @@ function NativeDesktopContent({
       !permissionScope ||
       !permissionFacts ||
       !selection ||
+      writing.current ||
+      permissionWriting.current ||
+      historyState.phase !== 'complete' ||
       selected.current !== selection.session.id ||
       mode === composerPermission ||
-      pendingPermissionChoice ||
+      permissionChanging ||
       hasUnresolvedPermission ||
-      waitingForPermissionReadback
+      permissionFailed
     )
       return;
     const choice = { scope: permissionScope, mode };
+    const nonce = viewIntent.current;
+    const ownsChoice = () =>
+      nonce === viewIntent.current &&
+      selection.session.id === selected.current &&
+      state?.generation === generation.current;
+    permissionWriting.current = true;
     setPermissionChoice(choice);
     showOperationMessage();
     try {
@@ -3850,6 +3870,7 @@ function NativeDesktopContent({
         setPermissionChoice((current) =>
           current === choice ? { ...choice, revision: result.receipt.revision } : current,
         );
+        if (ownsChoice()) await refresh().catch(() => {});
         return;
       }
       throw Error(
@@ -3859,6 +3880,7 @@ function NativeDesktopContent({
       );
     } catch (error) {
       setPermissionChoice((current) => (current === choice ? undefined : current));
+      if (!ownsChoice()) return;
       const code = (error as Error)?.message;
       showOperationMessage(
         [
@@ -3874,8 +3896,10 @@ function NativeDesktopContent({
             ? '权限已在其他位置更新，请按最新模式重新选择。'
             : '权限切换失败，请重试。',
       );
-      // Keep the write lock until Main's failed or unresolved submission is visible.
-      await refresh();
+      // Read Main's failure if the normal notification has not arrived yet.
+      await refresh().catch(() => {});
+    } finally {
+      permissionWriting.current = false;
     }
   }
   async function stopCurrentRun() {
@@ -10473,6 +10497,7 @@ function NativeDesktopContent({
                   readGate: {
                     send:
                       worktreeExitPending ||
+                      permissionChanging ||
                       imageDrafts.blocked(imageScope(selection.storeId, selection.session.id)) ||
                       (!nextModelReady && !localWorktreeExit) ||
                       historyState.phase !== 'complete' ||
@@ -10500,17 +10525,9 @@ function NativeDesktopContent({
                     pending ||
                     !!permissionFailed ||
                     !composerPermission ||
-                    !!pendingPermissionChoice ||
-                    !!waitingForPermissionReadback ||
+                    permissionChanging ||
                     hasUnresolvedPermission,
-                  permissionPending:
-                    !!pendingPermissionChoice ||
-                    !!waitingForPermissionReadback ||
-                    state.permissionSubmissions.some(
-                      (value) =>
-                        value.sessionId === selection.session.id &&
-                        ['saved', 'submitting', 'unknown'].includes(value.phase),
-                    ),
+                  permissionPending: permissionChanging,
                   onPermissionChange:
                     displayedPermission || (selection.viewLoading && !hasPermissionDisplay)
                       ? changeCurrentPermission

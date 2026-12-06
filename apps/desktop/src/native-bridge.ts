@@ -280,6 +280,7 @@ export type NativeSelection = {
   readonly canReadTrajectory?: boolean;
   readonly canReadPermissionGrants?: boolean;
   readonly permissionUnavailable?: boolean;
+  readonly permissionModeRefreshing?: boolean;
   readonly workspaceUnavailable?: boolean;
   readonly viewLoading?: boolean;
   readonly viewGeneration: number;

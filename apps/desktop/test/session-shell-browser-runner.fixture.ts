@@ -132,12 +132,17 @@ declare global {
       readback(): void;
       confirm(accepted: boolean): void;
       awaitingConfirmation(): boolean;
+      finishTrace(): ReturnType<Window['permissionSwitch']['sample']>[];
       sample(): {
         label: string | null;
         busy: boolean;
         locked: boolean;
         attempts: number;
         same: boolean;
+        focused: boolean;
+        summary: string | null;
+        ring: string | null;
+        unrelatedReads: string[];
         opacity: string;
         color: string;
         visible: string;
@@ -452,7 +457,7 @@ try {
         const errors: string[] = [];
         page.on('pageerror', (error) => errors.push(error.message));
         await page.goto(
-          `${server.url.toString()}?long-history&manage-sessions&metrics=${width === 500 ? 'cache' : 'both'}`,
+          `${server.url.toString()}?long-history&manage-sessions&workspace-git&metrics=both`,
         );
         const permission = page.locator('[data-permission-trigger]');
         await page.waitForFunction(
@@ -577,10 +582,20 @@ try {
           viewport.scrollTop = Math.floor((viewport.scrollHeight - viewport.clientHeight) / 2);
           await new Promise(requestAnimationFrame);
         });
+        await page.locator('.composer-context-usage[aria-label*="2.1%"]').waitFor();
+        if (width === 1440) {
+          await page.locator('.summary-context-meter meter').waitFor({ state: 'visible' });
+          await page.getByText('暂无变更', { exact: true }).waitFor();
+        }
         const beforePermission = await editor.evaluate((node) => {
           const style = getComputedStyle(node);
           const original = node;
           const viewport = document.querySelector('.conversation-viewport')!;
+          const trigger = document.querySelector('[data-permission-trigger]')!;
+          const summary = document.querySelector('.session-summary-overview');
+          const ring = document.querySelector('.composer-context-usage');
+          const model = document.querySelector('[data-model-trigger]');
+          const unrelatedReads: string[] = [];
           const fixture = window.sessionShellFixture;
           const request = fixture.bridge.request;
           let release!: (success: boolean) => void;
@@ -589,6 +604,7 @@ try {
           let projectedRevision = 0;
           let observation: number | undefined;
           let attempts = 0;
+          let modeRefreshing = false;
           let submission: NativeState['permissionSubmissions'][number] | undefined;
           Object.assign(fixture.bridge, {
             confirmFullPermission: () =>
@@ -620,10 +636,11 @@ try {
               const result = new Promise<boolean>((resolve) => {
                 release = resolve;
               });
-              fixture.refresh(false);
+              fixture.notifyPermissions();
               if (!(await result)) {
                 submission = { ...original, phase: 'failed', error: 'host_control_conflict' };
-                fixture.refresh(false);
+                modeRefreshing = true;
+                fixture.notifyPermissions();
                 throw Error('host_control_conflict');
               }
               const receipt = {
@@ -638,10 +655,23 @@ try {
                   defaultRevision: '1',
                 },
               } as const;
+              projectedMode = receipt.receipt.mode;
+              projectedRevision = Number(receipt.receipt.revision);
+              observation = observation! + 1;
               submission = { ...original, phase: 'applied', receipt };
-              fixture.refresh(false);
+              fixture.notifyPermissions();
               return receipt;
             }
+            if (
+              [
+                'select',
+                'directory',
+                'messages',
+                'toolMessages.contextUsage',
+                'background.open',
+              ].includes(input.method)
+            )
+              unrelatedReads.push(input.method);
             const result = await request(input);
             if (
               input.method === 'state' &&
@@ -656,6 +686,7 @@ try {
                 permissionSubmissions: submission ? [submission] : [],
                 selection: {
                   ...result.selection,
+                  permissionModeRefreshing: modeRefreshing,
                   permissions: {
                     ...facts,
                     observationId: observation ?? facts.observationId,
@@ -670,6 +701,12 @@ try {
             }
             return result;
           };
+          const frames: ReturnType<Window['permissionSwitch']['sample']>[] = [];
+          let frameRequest: number;
+          function traceFrame() {
+            frames.push(window.permissionSwitch.sample());
+            frameRequest = requestAnimationFrame(traceFrame);
+          }
           window.permissionSwitch = {
             release: (success) => release(success),
             readback: () => {
@@ -681,13 +718,18 @@ try {
                 projectedRevision = Number(submission.receipt.receipt.revision);
               }
               observation = observation! + 1;
-              fixture.refresh(false);
+              modeRefreshing = false;
+              fixture.notifyPermissions();
             },
             awaitingConfirmation: () => !!confirm,
             confirm: (accepted) => {
               const complete = confirm;
               confirm = undefined;
               complete?.(accepted);
+            },
+            finishTrace: () => {
+              cancelAnimationFrame(frameRequest);
+              return frames;
             },
             sample: () => {
               const current = document.querySelector<HTMLTextAreaElement>('.prompt-editor')!;
@@ -698,11 +740,19 @@ try {
               return {
                 label: button.textContent,
                 busy: button.getAttribute('aria-busy') === 'true',
-                locked: button.disabled,
+                locked: button.disabled || button.getAttribute('aria-disabled') === 'true',
                 attempts,
                 same:
                   current === original &&
-                  viewport === document.querySelector('.conversation-viewport'),
+                  viewport === document.querySelector('.conversation-viewport') &&
+                  trigger === button &&
+                  model === document.querySelector('[data-model-trigger]') &&
+                  summary === document.querySelector('.session-summary-overview') &&
+                  ring === document.querySelector('.composer-context-usage'),
+                focused: button === document.activeElement,
+                summary: summary?.textContent ?? null,
+                ring: ring?.getAttribute('aria-label') ?? null,
+                unrelatedReads,
                 opacity: style.opacity,
                 color: style.color,
                 visible: style.visibility,
@@ -719,14 +769,22 @@ try {
               };
             },
           };
+          frameRequest = requestAnimationFrame(traceFrame);
           return {
             opacity: style.opacity,
             color: style.color,
             scroll: viewport.scrollTop,
             messages: viewport.querySelectorAll('[data-message-id]').length,
+            summary: summary?.textContent ?? null,
+            ring: ring?.getAttribute('aria-label') ?? null,
           };
         });
         assert(beforePermission.scroll > 0);
+        if (width === 1440) {
+          assert(beforePermission.summary?.includes('上下文'));
+          assert(beforePermission.summary?.includes('变更'));
+          assert(beforePermission.ring?.includes('2.1%'));
+        }
         const permissionFrames: ReturnType<Window['permissionSwitch']['sample']>[] = [];
         async function checkPermission(
           label: string,
@@ -753,7 +811,7 @@ try {
             }
             return samples;
           });
-          for (const { buttonOpacities, ...frame } of frames) {
+          for (const { buttonOpacities, focused: _focused, ...frame } of frames) {
             assert(buttonOpacities.length > 0);
             assert(buttonOpacities.every((opacity) => opacity === '1'));
             assert.deepEqual(frame, {
@@ -763,23 +821,24 @@ try {
               visible: 'visible',
               value: '权限切换草稿 雪🙂',
               draftWarning: false,
+              unrelatedReads: [],
             });
           }
           permissionFrames.push(...frames);
         }
         await permission.click();
         await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
-        await checkPermission('工作区内修改', true, true, true, 1);
+        await checkPermission('工作区内修改', true, true, false, 1);
         await page.screenshot({
           path: path.join(artifact, `${theme}-${width}-permission-pending.png`),
         });
-        await page.evaluate(() => window.permissionSwitch.release(true));
-        await checkPermission('工作区内修改', true, true, false, 1);
-        const hit = (await permission.boundingBox())!;
-        await page.mouse.click(hit.x + hit.width / 2, hit.y + hit.height / 2);
+        assert.equal(await page.evaluate(() => window.permissionSwitch.sample().focused), true);
+        await page.keyboard.press('Enter');
         assert.equal(await page.getByRole('menu').count(), 0);
-        await page.evaluate(() => window.permissionSwitch.readback());
+        assert.equal(await page.evaluate(() => window.permissionSwitch.sample().attempts), 1);
+        await page.evaluate(() => window.permissionSwitch.release(true));
         await checkPermission('工作区内修改', false, false, false, 1);
+        assert.equal(await page.evaluate(() => window.permissionSwitch.sample().focused), true);
 
         await permission.click();
         await page.getByRole('menuitemradio', { name: /完全访问/ }).click();
@@ -792,7 +851,7 @@ try {
         await page.getByRole('menuitemradio', { name: /完全访问/ }).click();
         await page.waitForFunction(() => window.permissionSwitch.awaitingConfirmation());
         await page.evaluate(() => window.permissionSwitch.confirm(true));
-        await checkPermission('完全访问', true, true, true, 2);
+        await checkPermission('完全访问', true, true, false, 2);
         await page.evaluate(() => window.permissionSwitch.release(false));
         await checkPermission('工作区内修改', true, true, false, 2);
         await page
@@ -806,6 +865,18 @@ try {
         await permission.click();
         await page.getByRole('menuitemradio', { name: /工作区内修改/ }).click();
         await checkPermission('工作区内修改', false, false, false, 2);
+        const transitionFrames = await page.evaluate(() => window.permissionSwitch.finishTrace());
+        assert(transitionFrames.length >= permissionFrames.length);
+        for (const frame of transitionFrames) {
+          assert(frame.same && !frame.disabled && frame.visible === 'visible');
+          assert(frame.label && ['工作区内修改', '自动审核', '完全访问'].includes(frame.label));
+          assert.equal(frame.summary, beforePermission.summary);
+          assert.equal(frame.ring, beforePermission.ring);
+          assert.equal(frame.scroll, beforePermission.scroll);
+          assert.equal(frame.messages, beforePermission.messages);
+          assert.equal(frame.value, '权限切换草稿 雪🙂');
+          assert.deepEqual(frame.unrelatedReads, []);
+        }
         await editor.fill('');
         await page.locator('.composer-context-usage').hover();
         await page.getByRole('tooltip').waitFor();
@@ -815,10 +886,7 @@ try {
         );
         assert((await page.getByRole('tooltip').textContent())?.includes('缓存命中率'));
         assert((await page.getByRole('tooltip').textContent())?.includes('上下文占用'));
-        assert.equal(
-          await page.getByRole('tooltip').locator('.composer-context-meter').count(),
-          width === 500 ? 0 : 1,
-        );
+        assert.equal(await page.getByRole('tooltip').locator('.composer-context-meter').count(), 1);
         await page.screenshot({ path: path.join(artifact, `${theme}-${width}-context-hover.png`) });
         await page.mouse.move(Math.floor(width / 2), 400, { steps: 10 });
         await page.getByRole('tooltip').waitFor({ state: 'hidden' });
@@ -831,6 +899,7 @@ try {
           modelGap: spacing,
           modelAlign: 'top-center',
           permissionFrames,
+          transitionFrames,
           popoverRefreshFrames,
           errors,
         });

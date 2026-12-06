@@ -206,6 +206,7 @@ export function sessionSwitchBridge(
                     branch: `branch-${selected}`,
                     executionRootUri: `file:///checkout-${selected}`,
                     executionRootRevision: selected,
+                    count: 0,
                     truncated: false,
                   },
                 }
@@ -537,6 +538,19 @@ export function sessionSwitchBridge(
               contextSelectionId,
               totalInputTokens: id === 'a' ? 5700 : 12000,
               contextWindowTokens: 272000,
+              breakdown: {
+                mcpTools: 100,
+                systemTools: 2200,
+                systemPrompt: 1900,
+                skills: 700,
+                projectFiles: 300,
+                messages: id === 'a' ? 500 : 6800,
+                other: 0,
+                mcpToolCount: 1,
+                mcpToolNames: ['fixture-tool'],
+                projectFileCount: 1,
+                projectFileNames: ['AGENTS.md'],
+              },
             },
           }));
         }
@@ -706,6 +720,9 @@ export function sessionSwitchBridge(
     },
     publish() {
       revision++;
+      send();
+    },
+    notifyPermissions() {
       send();
     },
     publishMessages(sessionId: string, cursor: string, historyEpoch: number) {

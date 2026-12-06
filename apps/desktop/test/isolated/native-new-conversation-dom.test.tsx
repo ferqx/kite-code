@@ -3887,19 +3887,16 @@ test('a held permission change preserves the send icon while genuine input submi
     expect(f.calls.filter((call) => call.method === 'permission.mode')).toHaveLength(1);
     const heldPermission = f.host.querySelector<HTMLButtonElement>('[data-permission-trigger]')!;
     expect(heldPermission.getAttribute('aria-label')).toBe('Permission: Auto, changing');
-    expect(heldPermission.disabled).toBe(true);
+    expect(heldPermission.getAttribute('aria-disabled')).toBe('true');
+    expect(heldPermission.disabled).toBe(false);
     expect(send.disabled).toBe(true);
     expect(send.getAttribute('aria-busy')).toBeNull();
     expect(icon()).toEqual(initialIcon);
     expect(f.host.querySelector('.space-new-session')).toBe(edit);
     expect(f.host.querySelector('.space-more')).toBe(more);
-    expect(edit.disabled).toBe(true);
-    expect(more.disabled).toBe(true);
-    await act(async () => {
-      send.click();
-      edit.click();
-      more.click();
-    });
+    expect(edit.disabled).toBe(false);
+    expect(more.disabled).toBe(false);
+    await act(async () => send.click());
     expect(f.selected()).toBe('a');
     expect(f.calls.some((call) => call.method === 'submit')).toBe(false);
     expect(f.calls.some((call) => call.method === 'workspace.remove')).toBe(false);
@@ -3971,7 +3968,8 @@ test('ordinary permission mode progress stays in its trigger while unknown and f
       await f.refreshFacts();
       expect(notice()).toBeNull();
       const pending = ['saved', 'submitting', 'unknown'].includes(phase);
-      expect(trigger().disabled).toBe(pending);
+      expect(trigger().disabled).toBe(false);
+      expect(trigger().getAttribute('aria-disabled')).toBe(pending ? 'true' : null);
       expect(trigger().getAttribute('aria-busy')).toBe(pending ? 'true' : null);
       expect(f.input('当前会话私有草稿')).toBe(input);
       expect(promptValue(input)).toBe('stable permission draft 雪🙂');

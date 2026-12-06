@@ -1731,9 +1731,13 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 ## 原会话输入区权限与停止
 
-普通 [Native 页面](src/native.tsx)不再将 `permission.mode` 的 `saved/submitting` 状态插入 `beforeConversation`；原 [Composer](../../packages/ui/src/desktop/Composer.tsx)通过触发器的切换中标签、`aria-busy` 和禁用状态表达正常提交，避免状态段插入／移除时挤动消息区。`unknown/failed` 的原结果与准确查询入口、项目读取信任申请的原进度、显式测试诊断账本均保留，底层 Command、权限写入及重复提交门禁未改。
+普通 [Native 页面](src/native.tsx)将 `permission.mode` 的等待状态留在原 [Composer](../../packages/ui/src/desktop/Composer.tsx) 的权限触发器。触发器保留焦点，使用 `aria-busy`、`aria-disabled` 和原事件门禁防止重复选择。编辑、导航和阅读使用各自的控制，发送等到当前权限选择确认。`unknown/failed` 继续沿原结果和准确查询入口处理，项目读取信任申请与显式测试诊断沿原入口显示。
 
-已有会话确认权限选择后，Native 在原触发器立即显示该会话的目标模式。收到保存回执后，继续锁住切换，等到回读版本覆盖该回执，再由最新服务端状态接管显示。明确失败时撤回目标显示，通过 Toast 反馈，并由 [Main](electron/native-caller.ts)重新读取已消耗的权限观察，取得新观察后可重选。连接丢失、服务端返回结果未知或原修改仍在等待时，沿原命令查询。临时显示按会话和连接隔离，权限准入仍使用服务端事实。[交互过程验证](test/session-shell-browser-runner.fixture.ts) · [失败回读与原命令查询回归](test/native-permissions.test.ts)
+已有会话确认权限选择后，Native 在原触发器立即显示目标模式。[Main](electron/native-caller.ts)通过[控制器](src/controller.ts)将 SDK 核验的原命令保存回执直接合并进同一有效观察，并用新权限版本解锁。原命令的通知无论先到、后到或缺失，常规成功只需原写入，保留会话 View、摘要读取、Git 检查和既有阅读位置。其他位置的模式变更、冲突或回执不能补齐当前观察时，只读取当前会话的权限模式。读取短暂失败时随原会话后台退避，切换会话、信任变化或连接替换撤销该读取。明确写入失败时恢复已确认模式并用 Toast 反馈，回读后可重选。未知结果沿原命令查询。项目读取信任和工作区、连接、执行的变更仍沿各自准入处理。[交互过程验证](test/session-shell-browser-runner.fixture.ts) · [成功、冲突和原命令查询回归](test/native-permissions.test.ts)
+
+2026-12-06，Windows x64／Bun 1.4.4，以 `e2dd13b7d` 对照本次改动，使用实际 NativeCaller、Client、HTTP 与 SQLite。从 Main 提交到新模式可读，修复前连续 12 次的中位耗时为 107.6ms，修复后两组各 12 次的中位耗时分别为 6.8ms 和 7.4ms。每组的会话状态读取与权限组合读取各由 12 次降至 0 次，过程中没有模型执行。该测量覆盖本机服务与主进程。 [权限回归](test/native-permissions.test.ts) · [服务端回归](../service/test/isolated/permission-http.test.ts)
+
+同日在 Chrome 158 隔离桥的深浅主题及 500／1440px 四组窗口，共连续采集 783 帧。切换、Full 确认与取消、冲突、回读和恢复重选期间，原输入、阅读位置、模型按钮、摘要数值与分项均保持，权限触发器保留原节点，键盘未重复提交。监测到的会话选择、目录、消息、上下文、后台列表额外读取均为 0。浏览器与本机服务分别验证界面和读写链路，安装版 Electron 窗口另需各平台现有验收。 [浏览器回归](test/session-shell-browser-runner.fixture.ts)
 
 2026-11-28，在 Windows x64 的 Chrome 158 隔离构建通过 `--composer-menu` 验证深浅主题和 500／1440px 窗口，共 648 帧。分别核对提交等待、回执先到、回读接管、完全访问取消与确认、冲突回滚及恢复重选。原输入节点、草稿、消息数量和已上滚的阅读位置保持一致，等待时无重复写入。Main 回归另覆盖无 Store 事件的失败回读和未知结果仅查询原 ID。本轮窗口验证使用隔离桥，HTTP／SQLite 和运行中工具授权由各自回归验证。
 

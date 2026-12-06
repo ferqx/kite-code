@@ -185,10 +185,16 @@ for (const native of [false, true]) {
       await notify(controlChange(null, 'workspace.trust', 'workspace:foreign'));
       await Bun.sleep(130);
       expect(reads).toBe(initialReads);
+      const modeChangeTrustReads = trustReads;
+      const modeChangeEnvironment = caller?.state().selectedEnvironmentRevision;
       mode = 'full';
       await notify(controlChange('a', 'permission.mode', 'session:a'));
       await until(() => facts()?.mode.mode === 'full');
       expect(facts()!.mode.sessionId).toBe('child');
+      if (caller) {
+        expect(trustReads).toBe(modeChangeTrustReads);
+        expect(caller.state().selectedEnvironmentRevision).toBe(modeChangeEnvironment);
+      }
       const defaultReads = reads;
       mode = 'auto';
       await notify(controlChange('foreign', 'permission.mode', 'session:foreign', true));
@@ -410,10 +416,133 @@ test.each([
   }
 });
 
+for (const timing of ['before receipt', 'after receipt', 'without notification'] as const) {
+  test(`Native advances only permission facts for a local mode change ${timing}`, async () => {
+    const source = port();
+    let notify!: Parameters<AgentClient['observe']>[0]['onChange'];
+    source.client.observe = async (options) => {
+      notify = options.onChange;
+      await new Promise<void>((resolve) =>
+        options.signal!.addEventListener('abort', () => resolve(), { once: true }),
+      );
+    };
+    let viewReads = 0,
+      modeReads = 0,
+      trustReads = 0;
+    const getView = source.client.getView.bind(source.client);
+    const getMode = source.client.getPermissionMode.bind(source.client);
+    const getTrust = source.client.getWorkspaceTrust.bind(source.client);
+    source.client.getView = (...args) => {
+      viewReads++;
+      return getView(...args);
+    };
+    source.client.getPermissionMode = (...args) => {
+      modeReads++;
+      return getMode(...args);
+    };
+    source.client.getWorkspaceTrust = (...args) => {
+      trustReads++;
+      return getTrust(...args);
+    };
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let change: Change | undefined;
+    let previousRevision = '0';
+    source.client.setPermissionMode = async (sessionId, input) => {
+      expect(input.ifRevision).toBe(previousRevision);
+      const revision = String(BigInt(previousRevision) + 1n);
+      previousRevision = revision;
+      const receipt = {
+        status: 'applied' as const,
+        mode: input.mode,
+        makeDefault: false,
+        revision,
+        defaultRevision: '0',
+      };
+      change = {
+        ...controlChange(sessionId, 'permission.mode', `session:${sessionId}`),
+        objectId: input.commandId,
+        payload: { kind: 'permission.mode', scope: `session:${sessionId}`, receipt },
+      };
+      if (timing === 'before receipt') await notify(change);
+      entered.resolve();
+      await release.promise;
+      return { commandId: input.commandId, kind: 'permission.mode', state: 'applied', receipt };
+    };
+    let caller: NativeCaller;
+    const observations: NativeState[] = [];
+    caller = new NativeCaller(source.client, () => observations.push(caller.state()));
+    try {
+      const { generation } = (await caller.invoke({ method: 'attach' })) as NativeState;
+      const initial = (await caller.invoke({
+        method: 'select',
+        generation,
+        sessionId: 'a',
+      })) as NativeState;
+      const firstReads = [viewReads, modeReads, trustReads];
+      observations.length = 0;
+      const modeRequest = {
+        method: 'permission.mode' as const,
+        generation,
+        observationId: initial.selection!.permissions!.observationId,
+        mode: 'accept_edits' as const,
+        makeDefault: false,
+      };
+      const switching = caller.invoke(modeRequest);
+      void switching.catch(() => {});
+      await entered.promise;
+      expect(caller.state().selection?.permissions?.mode.mode).toBe('auto');
+      expect(await code(caller.invoke({ ...modeRequest, mode: 'full' }))).toBe(
+        'permission_intent_pending',
+      );
+      release.resolve();
+      await switching;
+      const firstChange = change!;
+      if (timing === 'after receipt') await notify(firstChange);
+      const updated = caller.state().selection?.permissions;
+      expect(updated?.mode).toMatchObject({ mode: 'accept_edits', revision: '1' });
+      expect(updated!.observationId).toBeGreaterThan(modeRequest.observationId);
+      await caller.invoke({ ...modeRequest, observationId: updated!.observationId, mode: 'auto' });
+      if (timing !== 'without notification') await notify(firstChange);
+      expect(caller.state().selection!.permissions!.mode).toMatchObject({
+        mode: 'auto',
+        revision: '2',
+      });
+      expect([viewReads, modeReads, trustReads]).toEqual(firstReads);
+      expect(observations.length).toBeGreaterThan(0);
+      for (const state of observations) {
+        expect(state.selection).toMatchObject({
+          viewGeneration: initial.selection!.viewGeneration,
+          viewLoading: false,
+          permissionUnavailable: false,
+        });
+        expect(state.environmentReadUnavailable).toBe(initial.environmentReadUnavailable);
+        expect(state.selectedEnvironmentRevision).toBe(initial.selectedEnvironmentRevision);
+        expect(state.historyEpoch).toBe(initial.historyEpoch);
+      }
+    } finally {
+      release.resolve();
+      await caller.close();
+    }
+  });
+}
+
 test('a failed mode change renews its consumed observation without a Store change', async () => {
   const source = port();
   const setMode = source.client.setPermissionMode.bind(source.client);
   let attempts = 0;
+  const getView = source.client.getView.bind(source.client);
+  let views = 0;
+  source.client.getView = (...args) => {
+    views++;
+    return getView(...args);
+  };
+  const getMode = source.client.getPermissionMode.bind(source.client);
+  let modeReads = 0;
+  source.client.getPermissionMode = (...args) => {
+    if (++modeReads === 2) throw new ClientError('network_unavailable');
+    return getMode(...args);
+  };
   source.client.setPermissionMode = async (...args) => {
     if (++attempts === 1) throw new ClientError('host_control_conflict');
     return setMode(...args);
@@ -438,9 +567,16 @@ test('a failed mode change renews its consumed observation without a Store chang
       phase: 'failed',
       observationId: request.observationId,
     });
+    expect(caller.state().selection).toMatchObject({
+      permissionUnavailable: false,
+      permissionModeRefreshing: true,
+      viewLoading: false,
+    });
     const facts = () => caller.state().selection?.permissions;
     await until(() => (facts()?.observationId ?? 0) > request.observationId);
     expect(facts()!.mode.mode).toBe('auto');
+    expect(views).toBe(1);
+    expect(modeReads).toBe(3);
     expect(await code(caller.invoke({ ...request, observationId: facts()!.observationId }))).toBe(
       'success',
     );

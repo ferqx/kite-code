@@ -373,16 +373,29 @@ export class NativeCaller {
       },
       onExecutionObservation: (view) => this.observeExecution(view),
       onPermissionSubmission: (submission) => {
-        // A failed write can consume the observation without emitting a Store
-        // change. Renew it so the user can make a fresh choice.
+        const facts = this.controller.snapshot?.permissions;
         if (
           submission.kind === 'permission.mode' &&
-          submission.phase === 'failed' &&
-          submission.sessionId === this.selected &&
-          submission.observationId === this.controller.snapshot?.permissions?.observationId &&
-          this.observer
-        )
-          this.scheduleSelectionRefresh(this.observer.signal);
+          facts &&
+          !this.observationUnavailable &&
+          !this.permissionUnavailable
+        ) {
+          const result = submission.receipt;
+          if (
+            result?.kind === 'permission.mode' &&
+            result.state === 'applied' &&
+            (submission.rootSessionId === facts.mode.scopeSessionId || result.receipt.makeDefault)
+          ) {
+            if (!this.controller.applySelectedPermissionMode(submission, result))
+              this.refreshSelectedPermissionMode();
+          } else if (
+            submission.phase === 'failed' &&
+            submission.observationId === facts.observationId
+          ) {
+            // A failed write consumes this observation even when no Store event follows.
+            this.refreshSelectedPermissionMode();
+          }
+        }
         this.changed();
       },
       onInteractionSubmission: () => this.changed(),
@@ -1004,6 +1017,11 @@ export class NativeCaller {
   }
   private changed() {
     if (!this.closed) this.emit({ generation: this.generation, kind: 'changed' });
+  }
+  private refreshSelectedPermissionMode() {
+    const reading = this.controller.refreshSelectedPermissionMode();
+    this.changed();
+    void reading.catch(() => {}).finally(() => this.changed());
   }
   assertGeneration(generation: number) {
     if (this.closed || generation !== this.generation)
@@ -1800,6 +1818,37 @@ export class NativeCaller {
               }
               const activity = change.payload;
               if (
+                change.type === 'host_control.changed' &&
+                activity &&
+                typeof activity === 'object' &&
+                !Array.isArray(activity) &&
+                activity.kind === 'permission.mode' &&
+                !this.workspaceAccessPreparations.size
+              ) {
+                const snapshot = this.controller.snapshot;
+                const affectsSelection = permissionChangeAffectsView(
+                  change,
+                  this.controller.permissionView,
+                  originalStore,
+                );
+                if (
+                  snapshot?.permissions &&
+                  !this.observationUnavailable &&
+                  !this.permissionUnavailable
+                ) {
+                  if (
+                    affectsSelection &&
+                    !(
+                      change.sessionId === snapshot.permissions.mode.scopeSessionId &&
+                      this.controller.ownsPermissionModeChange(change)
+                    )
+                  )
+                    this.refreshSelectedPermissionMode();
+                  return;
+                }
+                if (!affectsSelection && change.sessionId !== this.selected) return;
+              }
+              if (
                 messageUpdate &&
                 this.directorySnapshotCursor !== undefined &&
                 !this.directoryUnavailable &&
@@ -2161,6 +2210,7 @@ export class NativeCaller {
             interactions: snapshot.interactions,
             interactionsAfterId: snapshot.interactionsAfterId,
             permissions: unavailable ? undefined : snapshot.permissions,
+            permissionModeRefreshing: this.controller.permissionModeRefreshing,
             ...(snapshot.workspaceUnavailable ? { workspaceUnavailable: true } : {}),
             permissionUnavailable: unavailable,
             viewLoading,
@@ -4636,6 +4686,16 @@ export class NativeCaller {
           throw new ClientError('caller_clear_unconfirmed');
         const originalSelection = this.selection;
         const snapshot = this.availableWorkspaceScope(request.sessionId);
+        if (
+          this.controller.permissionModeRefreshing ||
+          this.controller.permissionSubmissions.some(
+            (row) =>
+              row.kind === 'permission.mode' &&
+              row.sessionId === request.sessionId &&
+              ['saved', 'submitting', 'unknown'].includes(row.phase),
+          )
+        )
+          throw new ClientError('permission_intent_pending');
         if (request.intent.expectedStoreId !== snapshot.view.storeId)
           throw new ClientError('store_identity_mismatch');
         const bindAttachments =
@@ -4939,7 +4999,8 @@ export class NativeCaller {
       case 'permission.mode':
       case 'permission.trust': {
         this.availableWorkspaceScope(this.selected ?? '');
-        if (this.permissionUnavailable) throw new ClientError('permission_facts_unavailable');
+        if (this.permissionUnavailable || this.controller.permissionModeRefreshing)
+          throw new ClientError('permission_facts_unavailable');
         if (
           this.conversation.permissionSubmissions.some((row) =>
             ['saved', 'submitting', 'unknown'].includes(row.phase),

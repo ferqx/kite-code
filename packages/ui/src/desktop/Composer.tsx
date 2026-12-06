@@ -880,6 +880,7 @@ export function Composer(incoming: ComposerProps) {
             !open ||
             (!fullConfirmation.current &&
               !current.current.permissionDisabled &&
+              !current.current.permissionPending &&
               !current.current.readOnly &&
               !current.current.readGate?.permission &&
               current.current.permission)
@@ -897,12 +898,17 @@ export function Composer(incoming: ComposerProps) {
             )}
             data-permission-trigger
             readOnly={props.readGate?.permission}
+            aria-disabled={props.permissionPending || undefined}
             aria-busy={
               confirmingFull || props.permissionPending || props.sessionLoading || undefined
             }
             aria-label={`${permissionText.name}${permissionLanguage === 'zh' ? '：' : ': '}${permissionLabel}${props.permissionPending ? (permissionLanguage === 'zh' ? '，切换中' : ', changing') : ''}`}
             title={permissionLabel}
-            disabled={confirmingFull || props.permissionDisabled || !props.permission}
+            disabled={
+              confirmingFull ||
+              !props.permission ||
+              (props.permissionDisabled && !props.permissionPending)
+            }
           >
             {permissionIcon ? (
               <HugeiconsIcon data-icon="inline-start" icon={permissionIcon} />
@@ -932,6 +938,7 @@ export function Composer(incoming: ComposerProps) {
               if (
                 fullConfirmation.current ||
                 current.current.permissionDisabled ||
+                current.current.permissionPending ||
                 current.current.readOnly ||
                 current.current.readGate?.permission ||
                 !current.current.permission ||
@@ -956,6 +963,7 @@ export function Composer(incoming: ComposerProps) {
                     value={mode.value}
                     disabled={
                       props.permissionDisabled ||
+                      props.permissionPending ||
                       props.readOnly ||
                       props.readGate?.permission ||
                       !props.permission

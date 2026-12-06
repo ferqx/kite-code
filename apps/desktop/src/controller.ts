@@ -162,6 +162,14 @@ export interface PermissionSubmission {
   readonly receipt?: PermissionMutation;
   readonly error?: string;
 }
+type AppliedPermissionMode = Extract<
+  PermissionMutation,
+  { kind: 'permission.mode'; state: 'applied' }
+>;
+type ObservedDesktopSnapshot = Omit<DesktopSnapshot, 'permissions'> & {
+  permissions?: DesktopPermissionFacts;
+};
+
 /** Portable main-adapter controller. Session activation reconciles orphaned work without dispatching it. */
 export class DesktopController {
   readonly client: AgentClient;
@@ -172,7 +180,8 @@ export class DesktopController {
   private cacheBytes = 0;
   private generation = 0;
   private selected: { sessionId: string; queries: readonly QuerySelection[] } | undefined;
-  private current: DesktopSnapshot | undefined;
+  private current: ObservedDesktopSnapshot | undefined;
+  private permissionModeRead: AbortController | undefined;
   private permissionScope: SessionView | undefined;
   private stream: Promise<void> | undefined;
   private observing: AbortController | undefined;
@@ -265,6 +274,7 @@ export class DesktopController {
     if (this.disposed) throw new Error('controller_disposed');
     this.executionRead?.abort();
     this.viewRead?.abort.abort();
+    this.permissionModeRead?.abort();
     this.cancelInteractionRead();
     this.clearAttachmentReads();
     const generation = ++this.generation;
@@ -316,6 +326,7 @@ export class DesktopController {
     )
       return this.selectSession(sessionId);
     const previous = this.interactionPage;
+    this.permissionModeRead?.abort();
     this.cancelInteractionRead();
     this.clearAttachmentReads(true);
     const generation = ++this.generation;
@@ -326,6 +337,7 @@ export class DesktopController {
   /** Revoke stale operation targets without waiting for a retired GET to settle. */
   invalidateSelection(): void {
     if (this.activatingSelection === this.selected) return;
+    this.permissionModeRead?.abort();
     this.current = undefined;
     ++this.generation;
     this.selectionRead?.abort();
@@ -1260,6 +1272,129 @@ export class DesktopController {
   get permissionSubmissions(): readonly PermissionSubmission[] {
     return [...this.permissionIntents.values()].map((entry) => structuredClone(entry.state));
   }
+
+  get permissionModeRefreshing(): boolean {
+    return !!this.permissionModeRead && !this.permissionModeRead.signal.aborted;
+  }
+
+  /** Keep the admitted View and its in-flight readers when only mode facts advance. */
+  private updatePermissionMode(
+    snapshot: ObservedDesktopSnapshot,
+    mode: PermissionModeState,
+    trust: WorkspaceTrustState,
+  ): void {
+    snapshot.permissions = Object.freeze({
+      observationId: ++this.permissionObservation,
+      mode: Object.freeze(mode),
+      trust,
+    });
+  }
+
+  applySelectedPermissionMode(
+    submission: PermissionSubmission,
+    result: AppliedPermissionMode,
+  ): boolean {
+    const snapshot = this.current;
+    const facts = snapshot?.permissions;
+    const intent = submission.intent;
+    const receipt = result.receipt;
+    if (
+      this.disposed ||
+      !snapshot ||
+      !facts ||
+      facts.mode.storeId !== this.client.serverInfo?.storeId ||
+      facts.mode.storeId !== intent.expectedStoreId ||
+      facts.mode.sessionId !== submission.sessionId ||
+      facts.mode.scopeSessionId !== submission.rootSessionId ||
+      facts.trust.workspaceId !== submission.workspaceId ||
+      !('mode' in intent) ||
+      receipt.mode !== intent.mode ||
+      receipt.makeDefault !== intent.makeDefault ||
+      BigInt(receipt.revision) <= BigInt(intent.ifRevision)
+    )
+      return false;
+    if (BigInt(facts.mode.revision) >= BigInt(receipt.revision)) return true;
+    // A later observation may belong to a fresh activation or a concurrently changed default.
+    // Only replace the exact observation submitted by this command.
+    if (
+      facts.observationId !== submission.observationId ||
+      (!receipt.makeDefault && receipt.defaultRevision !== facts.mode.defaultRevision)
+    )
+      return false;
+    this.updatePermissionMode(
+      snapshot,
+      {
+        ...facts.mode,
+        mode: receipt.mode,
+        revision: receipt.revision,
+        defaultMode: receipt.makeDefault ? receipt.mode : facts.mode.defaultMode,
+        defaultRevision: receipt.defaultRevision,
+      },
+      facts.trust,
+    );
+    return true;
+  }
+
+  async refreshSelectedPermissionMode(): Promise<void> {
+    const snapshot = this.current,
+      original = snapshot?.permissions;
+    if (this.disposed || !snapshot || !original) return;
+    this.permissionModeRead?.abort();
+    const reading = new AbortController();
+    this.permissionModeRead = reading;
+    try {
+      let delay = 100;
+      while (!reading.signal.aborted && snapshot.generation === this.generation) {
+        try {
+          const mode = await this.client.getPermissionMode(snapshot.sessionId, {
+            storeId: snapshot.view.storeId,
+            signal: this.readSignal(reading.signal),
+          });
+          const latest = this.current;
+          const current = latest?.permissions;
+          if (
+            reading.signal.aborted ||
+            !latest ||
+            !current ||
+            snapshot.generation !== this.generation ||
+            current.trust !== original.trust
+          )
+            return;
+          if (
+            mode.storeId !== original.mode.storeId ||
+            mode.sessionId !== original.mode.sessionId ||
+            mode.scopeSessionId !== original.mode.scopeSessionId
+          )
+            throw new ClientError('permission_observation_changed');
+          if (
+            BigInt(mode.revision) >= BigInt(current.mode.revision) &&
+            BigInt(mode.defaultRevision) >= BigInt(current.mode.defaultRevision)
+          )
+            this.updatePermissionMode(latest, mode, current.trust);
+          return;
+        } catch {
+          if (reading.signal.aborted) return;
+          const wait = AbortSignal.any([reading.signal, AbortSignal.timeout(delay)]);
+          await new Promise<void>((resolve) =>
+            wait.addEventListener('abort', () => resolve(), { once: true }),
+          );
+          delay = Math.min(delay * 2, 2_000);
+        }
+      }
+    } finally {
+      if (this.permissionModeRead === reading) this.permissionModeRead = undefined;
+    }
+  }
+
+  ownsPermissionModeChange(change: Change): boolean {
+    return [...this.permissionIntents.values()].some(
+      ({ state }) =>
+        state.kind === 'permission.mode' &&
+        state.intent.commandId === change.objectId &&
+        state.rootSessionId === change.sessionId &&
+        state.intent.expectedStoreId === this.client.serverInfo?.storeId,
+    );
+  }
   async refreshPermissions(): Promise<DesktopSnapshot | undefined> {
     if (this.disposed || !this.selected) throw new ClientError('session_not_selected');
     if (
@@ -1475,6 +1610,7 @@ export class DesktopController {
   disposeNetwork(): void {
     this.viewRead?.abort.abort();
     this.executionRead?.abort();
+    this.permissionModeRead?.abort();
     this.selectionRead?.abort();
     this.selectionRead = undefined;
     this.cancelInteractionRead();
