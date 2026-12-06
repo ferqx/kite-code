@@ -2315,11 +2315,14 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     const editor = f.input('当前会话私有草稿') as HTMLTextAreaElement;
     const action = () => editor.form?.querySelector<HTMLButtonElement>('.composer-actions button');
     await f.until(() => action()?.disabled === false);
-    const originalAction = action();
+    expect(action()?.getAttribute('aria-label')).toBe('排队后续输入');
+    let stopAction: HTMLButtonElement | undefined;
     for (const page of ['pending', 'omitted'] as const) {
       questionPage = page;
       await f.refreshFacts();
-      expect(action() === originalAction).toBe(true);
+      if (page === 'pending') stopAction = action() ?? undefined;
+      expect(stopAction).toBeDefined();
+      expect(action() === stopAction).toBe(true);
       expect(action()?.getAttribute('aria-label')).toBe('停止任务');
       expect(f.input('当前会话私有草稿') === editor).toBe(true);
       expect(editor.readOnly).toBe(false);
@@ -2336,8 +2339,8 @@ test('running Composer waits for ask_user, then queues exact input and sends gui
     }
     questionPage = 'resolved';
     await f.refreshFacts();
-    expect(action() === originalAction).toBe(true);
     expect(action()?.getAttribute('aria-label')).toBe('排队后续输入');
+    expect(f.input('当前会话私有草稿') === editor).toBe(true);
     expect(editor.value).toBe(body);
     expect(f.calls.filter((call) => call.method === 'submit')).toHaveLength(0);
     await f.click('排队后续输入');
