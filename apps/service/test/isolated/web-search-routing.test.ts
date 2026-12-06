@@ -402,7 +402,7 @@ test('derived routes bind without probing, and a changed credential or disabled 
   });
   expect(reopened.route).toEqual(originalRun.route);
   expect(reopened.nativeWebSearch).toBeUndefined();
-  const initialProbe = binding.test(first.user, first.model, scope);
+  const initialProbe = await binding.test(first.user, first.model, scope);
   const next = input(replacement.id);
   const rotated = await binding.bind(next);
   expect(rotated.route).toMatchObject({ kind: 'provider', providerId: 'alias' });
@@ -426,7 +426,7 @@ test('derived routes bind without probing, and a changed credential or disabled 
   await expect(initialProbe.search('fixture query', signal, 'old-test')).rejects.toThrow(
     'search_credential_unavailable',
   );
-  const nextProbe = binding.test(next.user, next.model, scope);
+  const nextProbe = await binding.test(next.user, next.model, scope);
   await expect(
     nextProbe.search('fixture query', AbortSignal.abort(), 'cancelled-test'),
   ).rejects.toThrow('search_cancelled');

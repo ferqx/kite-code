@@ -4,7 +4,7 @@ import type { Json } from '@kite-ai/agent/extensions';
 import { parseModelPreset } from './model-options';
 import type { SearchProviderConfig, WebSearchSettings } from './web-search-configuration';
 
-type ProviderAdapter = SearchProviderConfig['adapter'];
+type ProviderAdapter = SearchProviderConfig['adapter'] | 'codex-search' | 'responses-search';
 export type SearchRoute =
   | { kind: 'none'; reason: 'disabled' | 'policy' | 'unconfigured' | 'unavailable' | 'parent' }
   | { kind: 'native'; provider: 'openai'; accountDigest: string; bindingDigest: string }
@@ -15,6 +15,53 @@ const sha = (fields: readonly unknown[]) =>
 const digest = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const nativeSerializer = 'openai-4.0.19-websearch-backport-v1';
+
+export function codexSearchRoute(
+  model: ModelConfiguration,
+  profile: string,
+  subjectId: string,
+  identity: string,
+) {
+  return {
+    kind: 'provider' as const,
+    providerId: 'Codex',
+    adapter: 'codex-search' as const,
+    bindingDigest: sha([
+      'codex-search',
+      profile,
+      subjectId,
+      identity,
+      model.id,
+      model.model,
+      parseModelPreset(model.options).reasoningEffort ?? null,
+    ]),
+  };
+}
+
+export function responsesSearchRoute(
+  model: ModelConfiguration,
+  profile: string,
+  subjectId: string,
+  providerId: string,
+) {
+  return {
+    kind: 'provider' as const,
+    providerId,
+    adapter: 'responses-search' as const,
+    bindingDigest: sha([
+      'responses-search',
+      profile,
+      subjectId,
+      model.provider,
+      model.providerName,
+      model.baseURL,
+      model.credentialRef ?? null,
+      model.id,
+      model.model,
+      parseModelPreset(model.options),
+    ]),
+  };
+}
 
 export function nativeSearchIdentity(
   model: ModelConfiguration,
@@ -79,7 +126,9 @@ export function savedSearchRoute(raw: Json | undefined): SearchRoute | undefined
     typeof raw.providerId === 'string' &&
     (raw.adapter === 'deepseek-search' ||
       raw.adapter === 'perplexity-search' ||
-      raw.adapter === 'openai-search') &&
+      raw.adapter === 'openai-search' ||
+      raw.adapter === 'responses-search' ||
+      (raw.adapter === 'codex-search' && raw.providerId === 'Codex')) &&
     digest(raw.bindingDigest)
   )
     return {
@@ -133,8 +182,11 @@ export function selectSearchRoute(input: {
   )
     return input.native;
   if (
-    input.provider?.adapter === 'deepseek-search' &&
-    input.settings.providerId === input.provider.providerId &&
+    input.provider &&
+    (input.provider.adapter === 'codex-search' ||
+      input.provider.adapter === 'responses-search' ||
+      (input.provider.adapter === 'deepseek-search' &&
+        input.settings.providerId === input.provider.providerId)) &&
     (input.parent === undefined ||
       (input.parent.kind === 'provider' &&
         input.parent.bindingDigest === input.provider.bindingDigest))

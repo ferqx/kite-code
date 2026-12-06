@@ -86,6 +86,7 @@ test('passive settings follow reported selection, ambiguity, disablement and leg
       late({ ...view, derivedDeepSeek: { status: 'configured', label: 'STALE' } }),
     );
     expect(text()).toContain('默认备用提供商为「我的 DeepSeek」');
+    expect(text()).toContain('Responses 会话使用当前提供商支持的网页搜索。');
     expect(text()).toContain('本次明确选择的模型有可用的 DeepSeek 提供商时优先使用');
     expect(text()).toContain('已配置');
     expect(text()).toContain('优先');

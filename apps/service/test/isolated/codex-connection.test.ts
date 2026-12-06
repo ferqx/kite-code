@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
+import { createCredentialVault, createTemporaryCredentialBackend } from '@kite-ai/agent/config';
 import type { ShellConfigurationOptions } from '@kite-ai/agent/permissions/shell';
 import { selectProfile } from '@kite-ai/agent/profile';
 import { createWorkspaceSerialLocks } from '@kite-ai/agent/resources';
@@ -36,8 +37,8 @@ function token(account: string, revision: string) {
     fixture_revision: revision,
   })}.${encode('fixture-signature')}`;
 }
-async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
-  const deadline = Date.now() + 8000;
+async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (ready(value)) return value;
@@ -46,10 +47,11 @@ async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean) {
   }
 }
 async function fixture(
-  respond?: (body: Body, index: number) => WireTurn,
+  respond?: (body: Body, index: number) => WireTurn | Promise<WireTurn>,
   hostShell = false,
   existing?: { root: string; codexHome?: string },
   autoApproval = false,
+  searchMode?: 'accept_edits' | 'auto',
 ) {
   const root = existing?.root ?? temporaryDirectory('kite-codex-connection-');
   const codexHome = existing?.codexHome ?? join(root, 'codex');
@@ -101,7 +103,10 @@ async function fixture(
       records.push({ url, headers: new Headers(init?.headers), body });
       expect(url).toBe(`${CODEX_BASE_URL}/responses`);
       expect(init).toMatchObject({ method: 'POST', redirect: 'manual', credentials: 'omit' });
-      const turn = respond?.(body, index) ?? { id: `fixture-response-${index}`, text: ['done'] };
+      const turn = (await respond?.(body, index)) ?? {
+        id: `fixture-response-${index}`,
+        text: ['done'],
+      };
       return new Response(encodeFrames(responseFrames({ ...turn, model: body.model }, body)), {
         headers: { 'content-type': 'text/event-stream' },
       });
@@ -109,6 +114,19 @@ async function fixture(
     { preconnect: globalThis.fetch.preconnect },
   );
   const localCodex = createCodexLocalSource({ codexHome, fetch: fakeFetch });
+  const searchVault = searchMode ? createTemporaryCredentialBackend() : undefined;
+  const foreignSearchRequests: string[] = [];
+  if (searchVault) {
+    const fallback = await createCredentialVault({ backend: searchVault }).put(
+      'fixture-deepseek-key',
+    );
+    writeFileSync(
+      userFile,
+      JSON.stringify({
+        provider: { fallback: { type: 'deepseek', credentialRef: fallback.id } },
+      }),
+    );
+  }
   const profile = selectProfile({ dataRoot: join(root, 'data'), profile: 'owned' });
   privateDirectory(profile.profilePath);
   const supervisor =
@@ -179,6 +197,17 @@ async function fixture(
   const host = createDefaultProcessConfiguration({
     profile,
     localCodex,
+    ...(searchMode
+      ? {
+          webSearchFetch: Object.assign(
+            async (input: Parameters<typeof fetch>[0]) => {
+              foreignSearchRequests.push(input instanceof Request ? input.url : String(input));
+              return Response.json({ results: [] });
+            },
+            { preconnect: globalThis.fetch.preconnect },
+          ),
+        }
+      : {}),
     // This fixture explicitly selects the supported task-review contract.
     // Ordinary default Auto reviews Shell risk, not known Files operations.
     ...(autoApproval
@@ -206,7 +235,7 @@ async function fixture(
         ],
       },
     },
-    credentialBackend: {
+    credentialBackend: searchVault ?? {
       kind: 'temporary',
       async put() {
         credentialWrites++;
@@ -245,7 +274,12 @@ async function fixture(
     expected: {
       profile: service.bootstrap.profile,
       apiMajor: 1,
-      requiredCapabilities: ['configuration_management', 'commands', 'model_inputs'],
+      requiredCapabilities: [
+        'configuration_management',
+        'commands',
+        'model_inputs',
+        'web_search_evidence',
+      ],
     },
   });
   await client.connect();
@@ -294,8 +328,8 @@ async function fixture(
       const mode = await permissionManagement.readMode(permissionScope);
       await permissionManagement.setMode({
         ...permissionScope,
-        commandId: 'full-owned-session',
-        mode: 'full',
+        commandId: 'set-owned-session-mode',
+        mode: searchMode ?? 'full',
         makeDefault: false,
         ifRevision: mode.revision,
         ifDefaultRevision: mode.defaultRevision,
@@ -311,6 +345,7 @@ async function fixture(
     originalToken,
     writeAuth,
     records,
+    foreignSearchRequests,
     client,
     storeId,
     models,
@@ -325,7 +360,7 @@ async function fixture(
         operation,
       });
     },
-    async run(commandId: string, modelId: string) {
+    async run(commandId: string, modelId: string, timeoutMs?: number) {
       await client.startRun('s', {
         expectedStoreId: storeId,
         commandId,
@@ -346,6 +381,7 @@ async function fixture(
             view.runs.some((run) => run.id === receipt?.runId && !run.isActive)
           );
         },
+        timeoutMs,
       );
     },
     async close(remove = true) {
@@ -355,6 +391,175 @@ async function fixture(
     },
   };
 }
+
+test('Codex web search waits for approval, sends only the query on the original account, and persists its source', async () => {
+  const query = 'latest fixture agent releases';
+  const url = 'https://example.org/codex-search-result';
+  const gate = Promise.withResolvers<void>();
+  const f = await fixture(
+    async (body, index) => {
+      const id = `codex-search-${index}`;
+      const tools = body.tools as { type: string; name?: string }[];
+      if (tools.some((tool) => tool.type === 'web_search')) {
+        await gate.promise;
+        return { id, search: { query, url }, text: ['Verified Codex result'] };
+      }
+      if (body.input.some((item) => item.type === 'function_call_output'))
+        return { id, text: ['Final answer based on the result'] };
+      const tool = tools.find((tool) => tool.type === 'function' && tool.name === 'web_search');
+      return tool
+        ? {
+            id,
+            calls: [
+              { id: `search-${index}`, name: tool.name!, arguments: JSON.stringify({ query }) },
+            ],
+          }
+        : { id, text: ['Search disabled'] };
+    },
+    false,
+    undefined,
+    false,
+    'accept_edits',
+  );
+  try {
+    const modelId = (await f.models()).models.find((row) => row.model === secondModel)!.id;
+    const done = f.run('search-with-codex', modelId, 15000);
+    const pending = await Promise.race([
+      until(
+        async () =>
+          (await f.client.listInteractions('s', { storeId: f.storeId, state: 'pending' }))
+            .interactions[0],
+        Boolean,
+        15000,
+      ),
+      done.then(({ view }) => {
+        const run = view.runs.find((run) => run.rootWorkCommandId === 'search-with-codex');
+        throw new Error(`Expected pending approval, got Run ${run?.status}: ${run?.reason}`);
+      }),
+    ]);
+    expect(f.records).toHaveLength(1);
+    const rotatedToken = f.writeAuth('fixture-account-a', 'rotated-before-search');
+    await f.client.answerInteraction('s', pending!.id, {
+      expectedStoreId: f.storeId,
+      commandId: 'allow-codex-search',
+      expectedRevision: pending!.revision,
+      answer: { kind: 'approval', decision: 'approve', optionId: 'once' },
+    });
+    const [, dispatched] = await until(
+      () => Promise.resolve(f.records),
+      (records) => records.length === 2,
+      15000,
+    );
+    expect(dispatched!.headers.get('chatgpt-account-id')).toBe('fixture-account-a');
+    expect(dispatched!.headers.get('authorization')).toBe(`Bearer ${rotatedToken}`);
+    expect(dispatched!.body).toMatchObject({
+      model: secondModel,
+      input: [{ role: 'user', content: [{ type: 'input_text', text: query }] }],
+      tools: [{ type: 'web_search', external_web_access: true }],
+      tool_choice: 'auto',
+      store: false,
+    });
+    expect(dispatched!.body.input).toHaveLength(1);
+    expect(dispatched!.body.tools).toEqual([{ type: 'web_search', external_web_access: true }]);
+    expect(dispatched!.body).not.toHaveProperty('max_output_tokens');
+    expect(dispatched!.body).not.toHaveProperty('max_tool_calls');
+    const active = (await f.client.getView('s')).executions.find(
+      (row) => row.definitionId === 'web.search',
+    )!;
+    const readEvidence = () =>
+      f.client.getWebSearchEvidence(active.id, { storeId: f.storeId, sessionId: 's' });
+    expect((await readEvidence()).blocks).toMatchObject([
+      { provider: 'Codex', query, status: 'searching' },
+    ]);
+    gate.resolve();
+    const { view } = await done;
+    expect(view.runs.find((run) => run.rootWorkCommandId === 'search-with-codex')?.status).toBe(
+      'completed',
+    );
+    expect(view.executions.filter((row) => row.definitionId === 'web.search')).toMatchObject([
+      { id: active.id, status: 'succeeded' },
+    ]);
+    expect(f.records).toHaveLength(3);
+    const followup = f.records[2]!.body;
+    expect(followup.input.find((item) => item.type === 'function_call_output')?.output).toContain(
+      url,
+    );
+    expect((await readEvidence()).blocks).toMatchObject([
+      {
+        provider: 'Codex',
+        route: 'provider',
+        status: 'completed',
+        query,
+        sources: [{ url }],
+        usage: { providerRequests: 1 },
+      },
+    ]);
+    expect(f.foreignSearchRequests).toEqual([]);
+  } finally {
+    gate.resolve();
+    await f.close();
+  }
+}, 30000);
+
+test('Codex Auto reviews the query before dispatch and never falls back when the search is unconfirmed', async () => {
+  const query = 'fixture search without provider results';
+  const steps: string[] = [];
+  const f = await fixture(
+    (body, index) => {
+      const id = `codex-auto-search-${index}`;
+      const tools = (body.tools ?? []) as { type: string }[];
+      if (tools.some((tool) => tool.type === 'web_search')) {
+        steps.push('search');
+        return { id, text: ['Text without a search event'] };
+      }
+      if (body.instructions.includes('approve_once')) {
+        steps.push('review');
+        return { id, text: ['{"decision":"approve_once","reason":"Search is within the task."}'] };
+      }
+      if (body.input.some((item) => item.type === 'function_call_output')) {
+        steps.push('resume');
+        return { id, text: ['Search unavailable'] };
+      }
+      steps.push('initial');
+      return {
+        id,
+        calls: [
+          { id: 'auto-search-call', name: 'web_search', arguments: JSON.stringify({ query }) },
+        ],
+      };
+    },
+    false,
+    undefined,
+    false,
+    'auto',
+  );
+  try {
+    const modelId = (await f.models()).models.find((row) => row.model === secondModel)!.id;
+    const { view } = await f.run('auto-search-with-codex', modelId, 15000);
+    expect(
+      view.runs.find((run) => run.rootWorkCommandId === 'auto-search-with-codex')?.status,
+    ).toBe('completed');
+    expect(steps).toEqual(['initial', 'review', 'search', 'resume']);
+    const search = view.executions.find((row) => row.definitionId === 'web.search')!;
+    const evidence = await f.client.getWebSearchEvidence(search.id, {
+      storeId: f.storeId,
+      sessionId: 's',
+    });
+    expect(evidence.blocks).toMatchObject([
+      {
+        provider: 'Codex',
+        query,
+        status: 'outcome_unknown',
+        errorCode: 'web_search_not_performed',
+        sources: [],
+        usage: { providerRequests: 1 },
+      },
+    ]);
+    expect(f.foreignSearchRequests).toEqual([]);
+  } finally {
+    await f.close();
+  }
+}, 30000);
 
 (['darwin', 'linux'].includes(process.platform) ? test : test.skip)(
   'ordinary Codex Run starts with the actual default Host Shell without rewriting local authentication',

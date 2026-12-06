@@ -1,7 +1,11 @@
+import { CODEX_BASE_URL } from './codex-auth';
+import { providerModelNames, safeProviderEndpoint } from './model-providers';
+
 /** Service-only transports. The configuration owner verifies the chosen credential's service,
  * account and authentication kind, then supplies a resolver bound to that exact reference.
  * No process environment, current model, history, workspace or ambient account fallback. */
 export type SearchAdapter = 'deepseek-search' | 'perplexity-search' | 'openai-search';
+type PortAdapter = SearchAdapter | 'codex-search' | 'responses-search';
 
 type WebSource = {
   title?: string;
@@ -28,7 +32,7 @@ type SearchResult =
 type TokenUsage = { inputTokens: number | null; outputTokens: number | null; totalTokens?: number };
 export type WebSearchProviderUsage = {
   executionId: string;
-  adapter: SearchAdapter;
+  adapter: PortAdapter;
   /** One dispatch attempt, not a claim about billable use or the number of server-side searches. */
   requests: 1;
   searchModelTokens?: TokenUsage;
@@ -37,7 +41,7 @@ export type WebSearchProviderUsage = {
 type OpenAISearch = (input: {
   query: string;
   baseURL: string;
-  apiKey: string;
+  apiKey: string | undefined;
   modelId: string;
   signal: AbortSignal;
 }) => Promise<SearchAnswer & { usage?: TokenUsage }>;
@@ -45,7 +49,7 @@ type OpenAISearch = (input: {
 type SearchTransport = (url: string, init: RequestInit) => Promise<Response>;
 
 export type WebSearchProviderOptions = {
-  readonly adapter: SearchAdapter;
+  readonly adapter: PortAdapter;
   readonly baseURL: string;
   readonly maxResults?: number;
   readonly modelId?: string;
@@ -369,8 +373,21 @@ function openAIError(error: unknown): WebSearchProviderError {
 
 export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
   const { adapter, modelId, resolveApiKey, openaiSearch, onUsage } = options;
-  const baseURL = webSearchProviderBaseURL(adapter, options.baseURL);
-  const openAI = adapter === 'openai-search';
+  const codex = adapter === 'codex-search';
+  const responses = adapter === 'responses-search';
+  if (codex && options.baseURL !== CODEX_BASE_URL)
+    throw new WebSearchProviderError('search_provider_invalid');
+  const baseURL = responses
+    ? safeProviderEndpoint(options.baseURL)
+    : codex
+      ? CODEX_BASE_URL
+      : webSearchProviderBaseURL(adapter, options.baseURL);
+  const openAI = responses || codex || adapter === 'openai-search';
+  const validModel =
+    modelId &&
+    (responses || codex
+      ? providerModelNames([modelId])[0] === modelId
+      : /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(modelId));
   const maxResults = options.maxResults ?? 5;
   const defaultTimeout = openAI ? 60_000 : 30_000;
   const timeoutMs = options.timeoutMs ?? defaultTimeout;
@@ -382,7 +399,7 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
     !Number.isSafeInteger(timeoutMs) ||
     timeoutMs <= 0 ||
     timeoutMs > defaultTimeout ||
-    (openAI && (!openaiSearch || !modelId || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(modelId)))
+    (openAI && (!openaiSearch || !validModel))
   )
     throw new WebSearchProviderError('search_provider_invalid');
   return {
@@ -410,16 +427,18 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
         });
       });
       const run = async (): Promise<SearchResult> => {
-        let apiKey: unknown;
+        let secret: unknown;
         try {
-          apiKey = await resolveApiKey();
+          secret = await resolveApiKey();
         } catch {
           throw new WebSearchProviderError('search_credential_unavailable');
         }
         controller.signal.throwIfAborted();
-        if (!isWebSearchApiKey(apiKey))
+        const apiKey = isWebSearchApiKey(secret) ? secret : undefined;
+        if (apiKey === undefined && (!responses || secret !== undefined))
           throw new WebSearchProviderError('search_credential_unavailable');
-        if (query.includes(apiKey)) throw new WebSearchProviderError('search_query_invalid');
+        if (apiKey && query.includes(apiKey))
+          throw new WebSearchProviderError('search_query_invalid');
         dispatched = true;
         if (openAI) {
           let answer: Awaited<ReturnType<OpenAISearch>>;
@@ -444,8 +463,10 @@ export function createWebSearchProviderPort(options: WebSearchProviderOptions) {
               ...(totalTokens === null ? {} : { totalTokens }),
             };
           }
-          return withoutCredential(boundedAnswer(answer, query), apiKey);
+          const result = boundedAnswer(answer, query);
+          return apiKey === undefined ? result : withoutCredential(result, apiKey);
         }
+        if (apiKey === undefined) throw new WebSearchProviderError('search_credential_unavailable');
         const deepseek = adapter === 'deepseek-search';
         // First-party contracts: https://api-docs.deepseek.com/api/search/
         // and https://docs.perplexity.ai/api-reference/search-post. No redirect, retry or fallback.

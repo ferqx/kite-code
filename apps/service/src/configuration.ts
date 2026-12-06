@@ -906,6 +906,7 @@ export function createDefaultProcessConfiguration(options: {
     modelVault,
     profileAccessKey: options.profile.profileAccessKey,
     fetch: options.webSearchFetch,
+    localCodex: localCodex || undefined,
     allowNative: (scope) => permissionConfiguration.nativeSearchAllowed(scope),
     qualified: (scope) => searchTest.isNativeQualified(scope),
   });
@@ -1374,6 +1375,7 @@ export function createDefaultProcessConfiguration(options: {
             selection.allowChildNative === true),
         nativeAllowed:
           !requirePlan && !selection?.readOnlyTask && selection?.allowChildNative !== false,
+        modelFetch: modelTransport.fetch,
         ...(recovery ? { restore: { route: recovery.searchRoute } } : {}),
       });
       const toolIds = (effective.tools ?? [])
