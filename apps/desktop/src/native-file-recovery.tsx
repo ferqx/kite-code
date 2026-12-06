@@ -176,6 +176,7 @@ export function NativeFileRecoveryPanel({
           <label>
             恢复范围
             <select
+              data-slot="native-select"
               aria-label="恢复范围"
               value={scope}
               onChange={(event) => {
@@ -183,9 +184,11 @@ export function NativeFileRecoveryPanel({
                 setScope(event.target.value as FileRecoveryIntent['scope']);
               }}
             >
-              <option value="session">仅会话</option>
-              <option value="code">仅代码</option>
-              <option value="both">代码与会话</option>
+              <optgroup label="">
+                <option value="session">仅会话</option>
+                <option value="code">仅代码</option>
+                <option value="both">代码与会话</option>
+              </optgroup>
             </select>
           </label>
           <label>

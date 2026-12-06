@@ -2,6 +2,7 @@
 @import "./file-diff.css";
 @import "./spinner.css";
 @import "./selection-popup.css";
+@import "./native-select.css";
 @import "./fonts.css";
 @reference "shadcn/tailwind.css";
 
@@ -201,17 +202,26 @@ body {
   color: var(--success);
 }
 
+[data-slot="select-viewport"][data-radix-select-viewport] {
+  scrollbar-width: auto;
+}
+[data-slot="select-viewport"][data-radix-select-viewport]::-webkit-scrollbar {
+  display: block;
+}
+:is(.selection-popup, .selection-popup *)::-webkit-scrollbar,
 .kite-client::-webkit-scrollbar,
 .kite-client ::-webkit-scrollbar,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar {
   width: var(--ui-scrollbar-width);
   height: var(--ui-scrollbar-width);
 }
+:is(.selection-popup, .selection-popup *)::-webkit-scrollbar-track,
 .kite-client::-webkit-scrollbar-track,
 .kite-client ::-webkit-scrollbar-track,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar-track {
   background: transparent;
 }
+:is(.selection-popup, .selection-popup *)::-webkit-scrollbar-thumb,
 .kite-client::-webkit-scrollbar-thumb,
 .kite-client ::-webkit-scrollbar-thumb,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar-thumb {
@@ -220,6 +230,7 @@ body {
   background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
+:is(.selection-popup, .selection-popup *)::-webkit-scrollbar-thumb:hover,
 .kite-client::-webkit-scrollbar-thumb:hover,
 .kite-client ::-webkit-scrollbar-thumb:hover,
 [data-slot="scroll-area-viewport"][data-native-scrollbars]::-webkit-scrollbar-thumb:hover {

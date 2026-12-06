@@ -98,44 +98,46 @@ function ContextMenu(props: {
             portalled={false}
             aria-label={props.name}
           >
-            {props.options.length > 0 && (
-              <>
-                <DropdownMenuRadioGroup value={props.selected}>
-                  <DropdownMenuGroup>
-                    {props.options.map((option) => (
-                      <DropdownMenuRadioItem
-                        key={option.value}
-                        className="context-menu-item"
-                        value={option.value}
-                        disabled={option.disabled}
-                        title={props.singleLine ? option.label : undefined}
-                        indicatorPosition="end"
-                        onSelect={() => props.onSelect(option.value)}
-                      >
-                        <span className="context-menu-label">
-                          <span className="context-menu-option-name">{option.label}</span>
-                          {option.suffix && (
-                            <span className="context-menu-option-suffix">{option.suffix}</span>
-                          )}
-                          {option.detail && <small>{option.detail}</small>}
-                        </span>
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuGroup>
-                </DropdownMenuRadioGroup>
-                {props.action && <DropdownMenuSeparator />}
-              </>
-            )}
-            {props.action && (
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  className="context-menu-item context-menu-action"
-                  onSelect={props.action.run}
-                >
-                  <span>{props.action.label}</span>
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            )}
+            <div data-slot="selection-menu-viewport">
+              {props.options.length > 0 && (
+                <>
+                  <DropdownMenuRadioGroup value={props.selected}>
+                    <DropdownMenuGroup>
+                      {props.options.map((option) => (
+                        <DropdownMenuRadioItem
+                          key={option.value}
+                          className="context-menu-item"
+                          value={option.value}
+                          disabled={option.disabled}
+                          title={props.singleLine ? option.label : undefined}
+                          indicatorPosition="end"
+                          onSelect={() => props.onSelect(option.value)}
+                        >
+                          <span className="context-menu-label">
+                            <span className="context-menu-option-name">{option.label}</span>
+                            {option.suffix && (
+                              <span className="context-menu-option-suffix">{option.suffix}</span>
+                            )}
+                            {option.detail && <small>{option.detail}</small>}
+                          </span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  </DropdownMenuRadioGroup>
+                  {props.action && <DropdownMenuSeparator />}
+                </>
+              )}
+              {props.action && (
+                <DropdownMenuGroup>
+                  <DropdownMenuItem
+                    className="context-menu-item context-menu-action"
+                    onSelect={props.action.run}
+                  >
+                    <span>{props.action.label}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              )}
+            </div>
           </DropdownMenuContent>
         )}
       </DropdownMenu>

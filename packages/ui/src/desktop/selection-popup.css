@@ -38,6 +38,7 @@
 
   .selection-popup [data-slot="select-viewport"] {
     min-block-size: 0;
+    overscroll-behavior: contain;
   }
 
   .selection-popup:is(
@@ -52,6 +53,19 @@
       calc(100vi - 16px)
     );
     overflow: hidden auto;
+  }
+
+  .selection-popup:has(> [data-slot="selection-menu-viewport"]) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  [data-slot="selection-menu-viewport"] {
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
   }
 
   .selection-popup[data-slot="selection-popover"] {

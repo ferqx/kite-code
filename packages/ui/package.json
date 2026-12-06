@@ -15,6 +15,7 @@
     "./desktop/markdown": "./src/desktop/markdown-parser.ts",
     "./desktop/style.css": "./src/desktop/style.css",
     "./desktop/fonts.css": "./src/desktop/fonts.css",
+    "./desktop/native-select.css": "./src/desktop/native-select.css",
     "./desktop/spinner.css": "./src/desktop/spinner.css",
     "./tui/ink": "./src/tui/ink.ts"
   },

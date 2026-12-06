@@ -1,3 +1,4 @@
+import nativeSelectCss from '@kite-ai/ui/desktop/native-select.css' with { type: 'text' };
 import type { NativeImageDisplayEdge } from '../src/native-image-display-bridge';
 import { imageDisplayToolbarHeight, imageDisplayViewportScript } from './image-display-viewport';
 import { isolatedPreviewChromeCss } from './isolated-preview-chrome';
@@ -22,6 +23,7 @@ export function imageDisplayDocument(
 ) {
   return `<!doctype html><html lang="zh-CN" class="kite-file-preview-chrome${hosted ? ' hosted-image' : ''}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
 ${isolatedPreviewChromeCss}
+${nativeSelectCss}
 body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-background);overflow:auto}
 #image-toolbar{position:fixed;inset:0 0 auto;height:${imageDisplayToolbarHeight}px;display:flex;align-items:center;justify-content:safe center;gap:12px;padding:6px 8px;box-sizing:border-box;background:var(--office-background);z-index:2;overflow:auto}
 .image-controls{display:flex;flex:none;padding:1px 4px;border:1px solid color-mix(in srgb,var(--office-foreground) 8%,transparent);border-radius:999px;background:color-mix(in srgb,var(--office-foreground) var(--tool-fill),var(--office-background));--tool-fill:6%;--tool-hover:12%}
@@ -30,7 +32,7 @@ body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-backgroun
 .image-zoom-control:hover,.image-zoom-control:focus-within{background:color-mix(in srgb,var(--office-foreground) var(--tool-hover),var(--office-background))}
 .image-zoom-control:has(:focus-visible){outline:1px solid var(--office-foreground);outline-offset:-2px}
 .image-zoom-control svg{width:10px;height:10px}
-#image-zoom{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit}
+#image-zoom{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font:inherit;--border:var(--office-border);--card:var(--office-card);--foreground:var(--office-foreground);--scrollbar-thumb:color-mix(in srgb,var(--foreground) 10%,transparent);--scrollbar-thumb-hover:color-mix(in srgb,var(--foreground) 18%,transparent)}
 .image-messages{display:grid;min-width:0;font-size:12px;line-height:16px;color:var(--office-muted)}
 .image-messages:not(:has([role=note],[role=status]:not([hidden]))){display:none}
 #image-region-retry{border:0;border-radius:6px;padding:1px 4px;min-height:22px;background:transparent;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
@@ -46,9 +48,9 @@ body{margin:0;font:13px/1.4 var(--office-font);background:var(--office-backgroun
       ? ''
       : `<div class="image-controls" role="group" aria-label="阅读控制">
 <label class="image-zoom-control"><span id="image-zoom-label" aria-hidden="true">适应</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>
-<select id="image-zoom" aria-label="图片缩放"><option value="fit">适合宽度</option><option value="out">缩小</option><option value="in">放大</option>
+<select id="image-zoom" data-slot="native-select" aria-label="图片缩放"><optgroup label=""><option value="fit">适合宽度</option><option value="out">缩小</option><option value="in">放大</option>
 ${[0.5, 0.75, 1, 1.25, 1.5, 2].map((scale) => `<option value="${scale}">${scale === 1 ? '100% 原始大小' : `${scale * 100}%`}</option>`).join('')}
-<option value="current" hidden></option></select></label></div>`
+<option value="current" hidden></option></optgroup></select></label></div>`
   }<div class="image-messages">${image.animated ? '<span role="note">动画图片 · 首帧预览</span>' : ''}<span id="image-region-status" role="status" hidden>高清暂不可用 <button id="image-region-retry" type="button">重试</button></span></div></div>
 <div id="image-stage"><img id="image-overview" src="image" width="${image.width}" height="${image.height}" data-source-width="${image.sourceWidth}" data-source-height="${image.sourceHeight}" alt="图片预览"></div>${hosted ? '' : `<script>${imageDisplayViewportScript(image)}</script>`}</html>`;
 }

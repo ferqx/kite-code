@@ -84,6 +84,7 @@ export function NativeRecoveryView({
       <label>
         Recovery operation
         <select
+          data-slot="native-select"
           aria-label="Recovery operation"
           value={kind}
           disabled={busy}
@@ -93,9 +94,11 @@ export function NativeRecoveryView({
             setConfirm(false);
           }}
         >
-          <option value="run">Original Run</option>
-          <option value="report">Original report Command</option>
-          <option value="interrupt">Interrupt orphan group</option>
+          <optgroup label="">
+            <option value="run">Original Run</option>
+            <option value="report">Original report Command</option>
+            <option value="interrupt">Interrupt orphan group</option>
+          </optgroup>
         </select>
       </label>
       {kind !== 'interrupt' && (

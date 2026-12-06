@@ -31,7 +31,6 @@ import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
-  ScrollArea,
   SessionDockTitle,
   Spinner,
   useDockSectionMotion,
@@ -1495,7 +1494,7 @@ function WorkspaceComparisonMenu({
             )}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="workspace-change-submenu">
-            <ScrollArea type="auto" viewportClassName="workspace-change-submenu-viewport">
+            <div data-slot="selection-menu-viewport">
               <DropdownMenuLabel>选择比较分支</DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 aria-label="比较分支"
@@ -1511,7 +1510,7 @@ function WorkspaceComparisonMenu({
               {review?.branchesTruncated && (
                 <DropdownMenuLabel>仅显示已加载的分支</DropdownMenuLabel>
               )}
-            </ScrollArea>
+            </div>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       </DropdownMenuContent>

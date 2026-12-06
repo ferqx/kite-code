@@ -128,16 +128,8 @@
 }
 
 .workspace-change-submenu {
-  max-inline-size: min(320px, 90vw);
-  overflow: clip;
-}
-
-.workspace-change-submenu-viewport {
-  max-block-size: max(
-    0px,
-    calc(min(360px, var(--radix-dropdown-menu-content-available-height, 360px)) - 0.5rem - 2px)
-  );
-  scrollbar-width: thin;
+  max-inline-size: min(320px, 90vi, var(--selection-available-width));
+  max-block-size: min(360px, var(--selection-available-height));
 }
 
 .workspace-changes-body {

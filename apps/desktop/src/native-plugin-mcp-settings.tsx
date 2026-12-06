@@ -1089,15 +1089,18 @@ function RegistryPackageArgumentForm({
               </label>
               {choices ? (
                 <select
+                  data-slot="native-select"
                   className="h-8 min-w-0 rounded-md border border-input bg-background px-2 text-sm"
                   {...control}
                 >
-                  <option value="">请选择</option>
-                  {choices.map((choice) => (
-                    <option key={choice} value={choice}>
-                      {field.format === 'boolean' ? (choice === 'true' ? '是' : '否') : choice}
-                    </option>
-                  ))}
+                  <optgroup label="">
+                    <option value="">请选择</option>
+                    {choices.map((choice) => (
+                      <option key={choice} value={choice}>
+                        {field.format === 'boolean' ? (choice === 'true' ? '是' : '否') : choice}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               ) : (
                 <Input

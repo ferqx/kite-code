@@ -32,6 +32,8 @@ Composer 的普通文件和图片附件可接收宿主提供的 `error`，在保
 
 Select、DropdownMenu 和选择型 Popover 复用面板及基础选项样式。沿用桌面规范中的主题底色、边框、阴影、圆角和排版。Radix 提供锚点、可用尺寸和键盘语义。Select 的长列表在 Viewport 内滚动，弹层宽度根据触发器、选项和可用空间确定。菜单的勾选位按书写方向为文字留出空间。模型双栏分别滚动。页面侧可以指定所需的对齐、分组和宽度上限。 [共享样式](src/desktop/selection-popup.css) · [桌面规范](../../docs/handbook/clients/desktop/README.md#选择器浮层)
 
+项目、分支和起始分支的滚动区内收至面板留白。共享 Select 与模型列表使用桌面的 8px 主题滚动条。恢复、插件 MCP 参数和独立图片预览保留 HTML Select，由[原生选择器样式](src/desktop/native-select.css)约束弹层的位置和高度。同一选项组承载内部滚动，在 Chromium 中沿用 8px 轨道，强制颜色模式使用系统配色。
+
 Windows x64 的 Electron 隔离窗口核对了文件操作菜单和设置 Select 的主题及尺寸，并用键盘检查窄窗翻转、长列表滚动、跳过不可用项、取消和提交。Chromium 的 `session-shell-browser-runner.fixture.ts --composer-menu` 核对了 500 和 1440 px 下浅深主题中的模型、权限和附件面板，以及后台刷新过程中的可见性。使用设置模型夹具在 550 px 下打开含 60 个模型的管理面板，检查了深浅主题、搜索、列表滚动及 Escape 归焦后重开。 [窗口回归](../../apps/desktop/test/isolated/office-readonly-host.test.ts) · [会话浮层回归](../../apps/desktop/test/session-shell-browser-runner.fixture.ts) · [设置模型夹具](../../apps/desktop/test/native-live-tool-aggregation-browser-runner.fixture.ts)
 
 ## 输出文件展示

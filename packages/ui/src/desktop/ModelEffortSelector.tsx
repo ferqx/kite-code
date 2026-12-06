@@ -278,7 +278,12 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
           >
             <div className="flex min-h-0 min-w-0 flex-col gap-0.5 p-1">
               <span className="px-2 py-1.5 text-muted-foreground">提供商</span>
-              <ScrollArea type="auto" className="min-h-0 flex-1" data-provider-scroll>
+              <ScrollArea
+                nativeScrollbars
+                type="auto"
+                className="min-h-0 flex-1"
+                data-provider-scroll
+              >
                 <TabsList aria-label="模型提供商" className="model-effort-providers">
                   {providers.map((item) => (
                     <TabsTrigger key={item} value={item} className="model-effort-provider">
@@ -311,7 +316,12 @@ export function ModelEffortSelector(props: ModelEffortSelectorProps) {
                         : undefined
                     }
                   >
-                    <ScrollArea type="auto" className="min-h-0 flex-1" data-model-scroll>
+                    <ScrollArea
+                      nativeScrollbars
+                      type="auto"
+                      className="min-h-0 flex-1"
+                      data-model-scroll
+                    >
                       <CommandList label={`${item} 模型`} className="max-h-none overflow-visible">
                         <CommandGroup className="px-0 py-0.5">
                           {props.models

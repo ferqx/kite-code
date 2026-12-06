@@ -114,6 +114,7 @@ export function NativeConnectionModels({
               }}
             />
             <ScrollArea
+              nativeScrollbars
               className="connection-models-scroll"
               fade="y"
               viewportClassName="connection-models-viewport"
