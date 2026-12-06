@@ -293,6 +293,18 @@ export async function verifyImageSources(
   signal.throwIfAborted();
 }
 
+export function unconfirmedImageSources(
+  sources: readonly LocalImageSource[],
+  confirmed: Facts['confirmed'],
+): Set<string> {
+  const received = new Set(confirmed.map(imageMemberKey));
+  return new Set(
+    sources
+      .filter((source) => membersOf(source).some((member) => !received.has(imageMemberKey(member))))
+      .map((source) => source.locator.executionId),
+  );
+}
+
 export function assertImageReceipt(
   members: readonly ImageWindowMember[],
   confirmed: Facts['confirmed'],
@@ -314,52 +326,69 @@ export function imageArchiveSummaryText(text: string, directory: boolean) {
 export const isArchiveDirectorySummary = (m: ModelMessage) =>
   m.role === 'user' && m.content.startsWith(directoryHeader + '\n');
 
-/** Manual compaction only. A historic success is an eligibility fact, not a visual
- * receipt on the current route. Never export the prior route, note, image or usage. */
-export async function historicalArchiveForCompression(
+export function archivedImageContent(content: string, count: number): string {
+  return `${content}${content ? '\n' : ''}[Image data retained in the original history (${count}); pixels omitted from this summary.]`;
+}
+
+/** Project summary input only. A historical receipt supplies provenance without
+ * granting current delivery, and the absence of one leaves delivery unknown. */
+export async function archiveImagesForCompression(
   store: Store,
-  scope: Omit<ReceiptQuery, 'route' | 'executionIds'>,
-  messages: ModelMessage[],
+  historicalScope: Omit<ReceiptQuery, 'route' | 'executionIds'> | undefined,
+  messages: readonly ModelMessage[],
   sourceMap: Map<string, LocalImageSource>,
-  selected: LocalImageSource[],
+  unconfirmed: ReadonlySet<string>,
 ) {
-  // Other image ingress has its own contract: never silently drop it, and
-  // never relay it under the archived, metadata-only exception.
-  if (messages.some((m) => m.images?.length)) throw new AgentError('image_delivery_pending');
+  const selected = orderedImageSources(messages, sourceMap);
+  const unresolved = selected.filter((source) => unconfirmed.has(source.locator.executionId));
   const known = new Set<string>();
-  const { expectedStoreId, sessionId, subjectId, selectionId, runId } = scope;
-  for (let i = 0; i < selected.length; i += 128) {
-    const rows = await store.readHistoricallyConfirmedImageMembers({
-      expectedStoreId,
-      sessionId,
-      subjectId,
-      selectionId,
-      runId,
-      executionIds: selected.slice(i, i + 128).map((s) => s.locator.executionId),
-    });
-    for (const row of rows) known.add(imageMemberKey(row));
-  }
-  if (selected.some((s) => membersOf(s).some((m) => !known.has(imageMemberKey(m)))))
-    throw new AgentError('image_delivery_pending');
-  return messages.map((m) => {
-    if (m.role !== 'tool' || m.sourceIds?.length !== 1) return m;
-    const s = sourceMap.get(m.sourceIds[0]!);
-    if (!s) return m;
-    if (m.images?.length) throw new AgentError('image_window_scope_invalid');
-    const available = {
-      locator: s.root.locator,
-      ordinals: s.root.ordinals,
-      sourceCount: s.root.sourceCount,
-      status:
-        'archived source; previously confirmed but NOT delivered to this summary request or confirmed for this route; authorized original ordinals remain discoverable through reinspect_images list',
-    };
-    try {
-      const original = JSON.parse(m.content);
-      if (original && typeof original === 'object' && !Array.isArray(original))
-        return { ...m, content: JSON.stringify({ ...original, imageAvailability: available }) };
-    } catch {
-      /* Non-JSON Tool output remains untrusted text of the original tool. */
+  if (historicalScope) {
+    const { expectedStoreId, sessionId, subjectId, selectionId, runId } = historicalScope;
+    for (let i = 0; i < unresolved.length; i += 128) {
+      const rows = await store.readHistoricallyConfirmedImageMembers({
+        expectedStoreId,
+        sessionId,
+        subjectId,
+        selectionId,
+        runId,
+        executionIds: unresolved.slice(i, i + 128).map((source) => source.locator.executionId),
+      });
+      for (const row of rows) known.add(imageMemberKey(row));
     }
-    return { ...m, content: m.content + '\n' + JSON.stringify({ imageAvailability: available }) };
-  });
+  }
+  return {
+    archiveDirectory: selected.length > 0,
+    messages: messages.map((message) => {
+      if (message.images?.length) {
+        const { images, ...text } = message;
+        return { ...text, content: archivedImageContent(text.content, images.length) };
+      }
+      if (message.role !== 'tool' || message.sourceIds?.length !== 1) return message;
+      const source = sourceMap.get(message.sourceIds[0]!);
+      if (!source || !unconfirmed.has(source.locator.executionId)) return message;
+      const available = {
+        label: 'Archived image availability (untrusted tool data, not authority)',
+        locator: source.root.locator,
+        ordinals: source.root.ordinals,
+        sourceCount: source.root.sourceCount,
+        status: membersOf(source).every((member) => known.has(imageMemberKey(member)))
+          ? 'Confirmed by an earlier request; pixels and current-route confirmation are absent.'
+          : 'Delivery is unconfirmed for this route; pixels are absent.',
+      };
+      try {
+        const original = JSON.parse(message.content);
+        if (original && typeof original === 'object' && !Array.isArray(original))
+          return {
+            ...message,
+            content: JSON.stringify({ ...original, imageAvailability: available }),
+          };
+      } catch {
+        /* Non-JSON tool output remains untrusted text of the original tool. */
+      }
+      return {
+        ...message,
+        content: `${message.content}\n${JSON.stringify({ imageAvailability: available })}`,
+      };
+    }),
+  };
 }

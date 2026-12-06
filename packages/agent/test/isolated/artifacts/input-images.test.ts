@@ -5,9 +5,14 @@ import { join } from 'node:path';
 import {
   createFixedModel,
   type ModelAdapter,
+  ModelAttemptError,
   type ModelEvent,
   type ModelRequest,
 } from '@kite-ai/ai';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../../tests/fixtures/test-filesystem';
 import { createRuntime } from '../../../src';
 import { createArtifactStore } from '../../../src/artifacts';
 import { openSqliteStore } from '../../../src/sqlite';
@@ -236,6 +241,114 @@ test('image-only input persists scoped references, resolves original bytes on la
   } finally {
     await runtime.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('two queued messages preserve the first message image during model reconnection', async () => {
+  const root = temporaryDirectory('kite-queued-image-retry-');
+  const profile = { dataRoot: join(root, 'data'), profile: 'test' };
+  const store = await openSqliteStore(profile);
+  const reconnecting = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const requests: ModelRequest[] = [];
+  const runtime = createRuntime({
+    store,
+    artifacts: createArtifactStore({ profile, store }),
+    permissions: {
+      async authorize() {
+        return { allowed: true, revision: 'test' };
+      },
+    },
+    model: {
+      async *stream(request) {
+        requests.push(request);
+        if (requests.length === 1)
+          throw new ModelAttemptError('connection_failed', 'connection_refused', 'safe');
+        if (requests.length === 2) {
+          reconnecting.resolve();
+          await resume.promise;
+        }
+        yield { type: 'text_delta', text: '收到' };
+        yield finish;
+      },
+    },
+    modelId: 'fixed',
+  });
+  try {
+    const scope = {
+      expectedStoreId: (await store.getMetadata()).storeId,
+      sessionId: 's',
+      subjectId: 'owner',
+    };
+    await runtime.createWorkspace({
+      expectedStoreId: scope.expectedStoreId,
+      id: 'w',
+      name: 'fixture',
+      rootUri: 'file:///fixture',
+    });
+    await runtime.createSession({
+      ...scope,
+      commandId: 'create',
+      workspaceId: 'w',
+      title: 'queue',
+    });
+    const image = await runtime.uploadInputImage({
+      ...scope,
+      id: 'image',
+      name: 'first.png',
+      mediaType: 'image/png',
+      data: png,
+    });
+    await runtime.submitCommand({
+      ...scope,
+      commandId: 'first',
+      request: { kind: 'run.start', content: '第一条', images: [image] },
+    });
+    const firstDone = runtime.waitForCommand('first', { timeoutMs: 8000 });
+    expect(
+      await Promise.race([reconnecting.promise.then(() => true), firstDone.then(() => false)]),
+    ).toBe(true);
+    const active = (await runtime.getView('s')).runs.find(
+      (run) => run.originCommandId === 'first',
+    )!;
+    expect(active.isActive).toBe(true);
+    for (const [commandId, content] of [
+      ['second', '第二条'],
+      ['third', '第三条'],
+    ] as const) {
+      const queued = await runtime.submitCommand({
+        ...scope,
+        commandId,
+        request: {
+          kind: 'input.follow_up',
+          afterRunId: active.id,
+          contextSelectionId: active.contextSelectionId,
+          content,
+        },
+      });
+      expect(queued.status).toBe('accepted');
+    }
+    expect(requests).toHaveLength(2);
+    resume.resolve();
+    await firstDone;
+    for (const id of ['second', 'third']) await runtime.waitForCommand(id, { timeoutMs: 8000 });
+    expect(
+      requests.map((request) => request.messages.filter((m) => m.role === 'user').at(-1)?.content),
+    ).toEqual(['第一条', '第一条', '第二条', '第三条']);
+    for (const request of requests)
+      expect(request.messages.find((message) => message.content === '第一条')?.images).toEqual([
+        { mediaType: 'image/png', data: png },
+      ]);
+    const inputs = (await store.listMessages('s')).filter((message) => message.role === 'user');
+    expect(inputs.map((message) => [message.content, message.images ?? []])).toEqual([
+      ['第一条', [image]],
+      ['第二条', []],
+      ['第三条', []],
+    ]);
+  } finally {
+    resume.resolve();
+    await runtime.close();
+    removeTemporaryDirectory(root);
   }
 });
 

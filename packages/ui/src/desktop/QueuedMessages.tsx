@@ -17,12 +17,14 @@ export interface QueuedPrompt {
   /** Inputs with images or other context cannot be replaced by a text-only draft. */
   editable?: boolean;
   steerable?: boolean;
+  steerDeferred?: boolean;
 }
 export interface QueuedMessagesProps {
   items: readonly QueuedPrompt[];
   disabled?: boolean;
   disclosure?: { open: boolean; onOpenChange: (open: boolean) => void };
   pendingId?: string;
+  steerAfterTask?: boolean;
   onEdit: (id: string) => void | Promise<void>;
   onDelete: (id: string) => void | Promise<void>;
   onReorder: (ids: readonly string[]) => void | Promise<void>;
@@ -143,13 +145,20 @@ export function QueuedMessages(props: QueuedMessagesProps) {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    aria-label="引导发送排队消息"
+                    aria-label={
+                      item.steerDeferred ? '当前任务结束后发送排队消息' : '引导发送排队消息'
+                    }
+                    title={
+                      item.steerDeferred || (props.steerAfterTask && item.steerable)
+                        ? '当前任务结束后发送'
+                        : undefined
+                    }
                     disabled={blocked || !item.steerable}
                     onClick={() => {
                       if (!blocked && item.steerable) void props.onSteer?.(item.id);
                     }}
                   >
-                    引导发送
+                    {item.steerDeferred ? '稍后发送' : '引导发送'}
                   </Button>
                 )}
                 <Button

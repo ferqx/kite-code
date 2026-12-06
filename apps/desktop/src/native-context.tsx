@@ -8,6 +8,12 @@ import type {
   NativeContextFacts,
   NativeSelection,
 } from './native-bridge';
+import {
+  compressionFailureReason,
+  compressionInFlight,
+  manualCompressionAdmission,
+  manualCompressionFailure,
+} from './native-compression-status';
 import { NativeDiagnostic, useNativeDiagnostics } from './native-diagnostics';
 
 /** This view forwards the shared Include scope unchanged; it never chooses an active Run. */
@@ -31,9 +37,10 @@ export function NativeContextView({
   const diagnostics = useNativeDiagnostics();
   const failure = (cause: unknown) => {
     const value =
-      (cause as { code?: string; message?: string }).code ??
-      (cause as { message?: string }).message;
-    return value && /^[a-z][a-z0-9_]{0,80}$/.test(value) ? value : 'context_unavailable';
+      (cause as { code?: string; message?: string } | undefined)?.code ??
+      (cause as { message?: string } | undefined)?.message;
+    const code = value && /^[a-z][a-z0-9_]{0,80}$/.test(value) ? value : 'context_unavailable';
+    return `上下文不可写：${code}。原选择与命令仍按原身份保存。`;
   };
   const [facts, setFacts] = useState<NativeContextFacts>(),
     [focus, setFocus] = useState(''),
@@ -135,14 +142,15 @@ export function NativeContextView({
       if (original === current.current && sequence === readSequence.current) setReading(false);
     }
   }
-  async function mutate(action: () => Promise<unknown>) {
+  async function mutate(action: () => Promise<unknown>, describeFailure = failure) {
     if (mutation.current) return;
     mutation.current = true;
     const original = identity;
+    setError('');
     try {
       await action();
     } catch (cause) {
-      if (original === current.current) setError(failure(cause));
+      if (original === current.current) setError(describeFailure(cause));
     } finally {
       mutation.current = false;
       if (original === current.current) setFacts(undefined);
@@ -154,10 +162,18 @@ export function NativeContextView({
   );
   const writable =
     !unresolved && !selection.permissionUnavailable && !selection.workspaceUnavailable;
-  const compressionPending = compressionSubmissions.some((value) =>
-    ['saved', 'submitting', 'unknown', 'accepted'].includes(value.phase),
+  const scopedCompression = compressionSubmissions.filter(
+    (value) =>
+      value.sessionId === selection.session.id &&
+      value.intent.expectedStoreId === selection.storeId,
   );
+  const pendingCompression = scopedCompression.find(compressionInFlight);
+  const retryCompression =
+    pendingCompression?.kind === 'compress' &&
+    !pendingCompression.run?.isActive &&
+    (pendingCompression.phase === 'unknown' || pendingCompression.phase === 'accepted');
   const active = selection.runs.filter((run) => run.isActive);
+  const compressionBlocker = manualCompressionAdmission(selection).blocker;
   const busy =
     selection.runs.some((run) => run.isActive) ||
     selection.executions.some((execution) =>
@@ -172,7 +188,7 @@ export function NativeContextView({
       ) : (
         <p>上下文能力不可用；当前只读。</p>
       )}
-      {error && <p role="alert">上下文不可写：{error}。原选择与命令仍按原身份保存。</p>}
+      {error && <p role="alert">{error}</p>}
       {facts && (
         <section aria-label="手动上下文压缩">
           {facts.page.compression ? (
@@ -221,15 +237,17 @@ export function NativeContextView({
             <>
               <NativeButton
                 type="button"
-                disabled={busy || compressionPending}
+                disabled={!!compressionBlocker || (!!pendingCompression && !retryCompression)}
                 onClick={() =>
-                  void mutate(() =>
-                    bridge.request({
-                      method: 'context.compress',
-                      generation,
-                      observationId: facts.observationId,
-                      focus,
-                    }),
+                  void mutate(
+                    () =>
+                      bridge.request({
+                        method: 'context.compress',
+                        generation,
+                        observationId: facts.observationId,
+                        focus,
+                      }),
+                    (cause) => manualCompressionFailure(cause).message,
                   )
                 }
               >
@@ -237,7 +255,7 @@ export function NativeContextView({
               </NativeButton>
               <NativeButton
                 type="button"
-                disabled={busy || compressionPending}
+                disabled={busy || !!pendingCompression}
                 onClick={() =>
                   void mutate(() =>
                     bridge.request({
@@ -252,45 +270,59 @@ export function NativeContextView({
               </NativeButton>
             </>
           )}
-          {(busy || selection.session.parentSessionId !== null) && (
-            <p>当前工作仍活动或属于子会话，压缩管理只读。</p>
-          )}
+          {selection.session.parentSessionId !== null ? (
+            <p>子会话为只读，请回到主会话操作。</p>
+          ) : compressionBlocker ? (
+            <p>{manualCompressionFailure(compressionBlocker, true).message}</p>
+          ) : busy ? (
+            <p>仍有工具读取结果待核实，暂不能重置压缩点。</p>
+          ) : null}
         </section>
       )}
-      {compressionSubmissions.map((value) => (
-        <div key={value.intent.commandId}>
-          <p>
-            <NativeDiagnostic>
-              原压缩命令 {value.intent.commandId} · 原会话 {value.sessionId} ·{' '}
-            </NativeDiagnostic>
-            {value.kind === 'compress' ? '手动压缩' : '压缩重置'}：{value.phase} · 完整重点{' '}
-            {value.intent.focusBytes} 字节
-          </p>
-          {value.run && (
+      {scopedCompression.map((value) => {
+        const manual = value.kind === 'compress';
+        const runReason = manual ? compressionFailureReason(value.run?.reason) : value.run?.reason;
+        const feedback =
+          manual && value.phase === 'failed'
+            ? manualCompressionFailure(value.command?.receipt ?? value.error, true).message
+            : manual && value.command?.dispatchFailure
+              ? manualCompressionFailure(value.command.dispatchFailure).message
+              : value.error
+                ? `原操作未确认或失败：${value.error}。原历史与压缩点由服务保留。`
+                : undefined;
+        return (
+          <div key={value.intent.commandId}>
             <p>
-              压缩原轮次：{value.run.status}
-              {value.run.reason ? `（${value.run.reason}）` : ''}；这是实际执行事实。
+              <NativeDiagnostic>
+                原压缩命令 {value.intent.commandId} · 原会话 {value.sessionId} ·{' '}
+              </NativeDiagnostic>
+              {value.kind === 'compress' ? '手动压缩' : '压缩重置'}：{value.phase} · 完整重点{' '}
+              {value.intent.focusBytes} 字节
             </p>
-          )}
-          {value.error && (
-            <p role="alert">原操作未确认或失败：{value.error}。原历史与压缩点由服务保留。</p>
-          )}
-          <NativeButton
-            type="button"
-            onClick={() =>
-              void mutate(() =>
-                bridge.request({
-                  method: 'lookupCompression',
-                  generation,
-                  commandId: value.intent.commandId,
-                }),
-              )
-            }
-          >
-            查询原压缩命令与执行
-          </NativeButton>
-        </div>
-      ))}
+            {value.run && (
+              <p>
+                压缩原轮次：{value.run.status}
+                {runReason ? `（${runReason}）` : ''}；这是实际执行事实。
+              </p>
+            )}
+            {feedback && feedback !== error && <p role="alert">{feedback}</p>}
+            <NativeButton
+              type="button"
+              onClick={() =>
+                void mutate(() =>
+                  bridge.request({
+                    method: 'lookupCompression',
+                    generation,
+                    commandId: value.intent.commandId,
+                  }),
+                )
+              }
+            >
+              查询原压缩命令与执行
+            </NativeButton>
+          </div>
+        );
+      })}
       {facts && (
         <section aria-label="历史任务结果目录">
           <p>

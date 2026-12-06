@@ -4,7 +4,12 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ModelAdapter, ModelEvent, ModelRequest } from '@kite-ai/ai';
+import {
+  type ModelAdapter,
+  ModelAttemptError,
+  type ModelEvent,
+  type ModelRequest,
+} from '@kite-ai/ai';
 import { rewriteArtifact } from '../../../../../tests/fixtures/test-filesystem';
 import { createArtifactStore } from '../../../src/artifacts';
 import { artifactPath } from '../../../src/artifacts-files';
@@ -59,6 +64,7 @@ async function fixture(
     instructions?: string;
     holdPreparing?: boolean;
     accountingReport?: 'accepted' | 'rejected' | 'invalid';
+    summaryAttemptFailure?: ModelAttemptError['reason'];
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-compression-'))),
@@ -185,6 +191,7 @@ async function fixture(
     },
     ...(options.conflict ? { compression: compressor } : {}),
   };
+  let nextSummaryFailure = options.summaryAttemptFailure;
   const modelAdapter: ModelAdapter = {
     async *stream(request, { signal }) {
       requests.push(structuredClone(request));
@@ -200,6 +207,13 @@ async function fixture(
               if (signal.aborted) reject(signal.reason);
             }),
           ]);
+        if (nextSummaryFailure) {
+          const reason = nextSummaryFailure;
+          nextSummaryFailure = undefined;
+          if (reason === 'stream_incomplete')
+            yield { type: 'text_delta', text: 'actual incomplete summary' };
+          throw new ModelAttemptError(reason);
+        }
         if (options.fault === 'provider') {
           automaticFailed = true;
           throw new Error('actual fixed Provider failure');
@@ -402,6 +416,19 @@ for (const accountingReport of ['accepted', 'rejected', 'invalid'] as const)
           accounting: { basis: 'local-context-estimate-v1', beforeTokens: 333, afterTokens: 111 },
         });
       else expect(page.compression).toBeUndefined();
+      for (const messages of [
+        (await f.store.getView('s')).messages,
+        await f.store.listMessages('s'),
+      ]) {
+        const summary = messages.find((message) => message.compression?.trigger === 'manual');
+        if (accountingReport === 'accepted')
+          expect(summary?.compression).toMatchObject({
+            id: page.compression!.id,
+            status: 'completed',
+            accounting: { basis: 'local-context-estimate-v1', beforeTokens: 333, afterTokens: 111 },
+          });
+        else expect(summary?.compression?.accounting).toBeUndefined();
+      }
       const scope = { storeId: f.storeId, sessionId: 's', subjectId: 'owner' },
         upperCursor = (await f.store.getMetadata()).lastChangeCursor;
       let afterCursor = '0';
@@ -867,6 +894,43 @@ test('reset safely restores history without Provider, wrong point/unsafe window 
     }
   }
 });
+
+for (const [failure, reason] of [
+  ['stream_incomplete', 'model_response_incomplete'],
+  ['connection_failed', 'model_connection_failed'],
+  ['provider_unavailable', 'model_provider_unavailable'],
+] as const)
+  test(`manual compression records ${reason} and permits an explicit retry`, async () => {
+    const f = await fixture({ summaryAttemptFailure: failure });
+    try {
+      await f.work('original', 'original work');
+      const selection = (await f.store.getSession('s'))!.contextSelectionId;
+      const context = () =>
+        f.store.getSelectedContext({ expectedStoreId: f.storeId, sessionId: 's' });
+      const original = (await context()).messages;
+      for (const commandId of ['failed-compact', 'retry-compact']) {
+        await f.runtime.compressContext({
+          ...f.base,
+          commandId,
+          expectedContextSelectionId: selection,
+        });
+        await f.runtime.waitForCommand(commandId);
+        const page = await context();
+        if (commandId === 'failed-compact') {
+          expect(await f.businessRun(commandId)).toMatchObject({ status: 'failed', reason });
+          expect(page.compression).toBeUndefined();
+          expect(page.messages).toEqual(original);
+          expect(f.requests).toHaveLength(2);
+        } else {
+          expect((await f.businessRun(commandId)).status).toBe('completed');
+          expect(page.compression).toBeDefined();
+          expect(f.requests).toHaveLength(3);
+        }
+      }
+    } finally {
+      await f.close();
+    }
+  });
 
 test('unchanged selected history refuses another summary; final Run completion rollback cannot publish a summary', async () => {
   const f = await fixture();

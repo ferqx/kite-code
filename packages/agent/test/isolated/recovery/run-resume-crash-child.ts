@@ -49,6 +49,16 @@ const wrapped = new Proxy(store, {
         await store.retireUnsentModelForContextRefresh(input);
         await stop(input.executionId);
       };
+    if (key === 'planExecution' && recoveryPhase === 'before-business')
+      return async (input: Parameters<Store['planExecution']>[0]) => {
+        if (input.kind === 'model') {
+          if ((input.decisionSource as { compressionId?: string })?.compressionId)
+            throw Error('automatic summary was planned again');
+          const original = JSON.parse(readFileSync(join(directory, 'ready.json'), 'utf8'));
+          await stop(original.executionId);
+        }
+        return store.planExecution(input);
+      };
     if (key === 'planExecution' && recoveryPhase === 'replacement')
       return async (input: Parameters<Store['planExecution']>[0]) => {
         const execution = await store.planExecution(input);
@@ -175,7 +185,9 @@ const wrapped = new Proxy(store, {
               (!recoveryPhase || mode !== 'planned_context_change')) ||
             (['length_planned', 'retry_planned', 'continuation_planned'].includes(mode) &&
               dispatchedModels === 2) ||
-            (mode === 'length_history' && dispatchedModels === 3)
+            (mode === 'length_history' && dispatchedModels === 3) ||
+            (['compression_planned', 'compression_overflow_planned'].includes(mode) &&
+              (ex.decisionSource as { compressionId?: string })?.compressionId)
           )
             await stop(ex.id);
         } else if (ex?.kind === 'tool' && mode === 'retry_tool_planned') await stop(ex.id);

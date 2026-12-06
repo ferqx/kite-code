@@ -8,7 +8,7 @@ Main 为窗口保留 Chromium 沙箱和上下文隔离，关闭 renderer 的 Nod
 
 ## 图片交付失败反馈
 
-[图片失败投影](src/native-image-failure.ts)仅对白名单中的持久 Run reason 提供原轮次 `turn_failure` 文案，沿用[会话投影](src/native-transcript.ts)和现有错误块；不新增客户端操作或自动重试。旧 `image_context_too_large` 单列为此前累计超限：提示发送文字继续按需读取归档图片，不要求先缩图或重跑原工具；旧失败轮次与新成功轮次各自保留，归档缺失及当前权限／服务限制仍单独处理。未确认、明确请求限制、受管副本缺失、来源不可核验及压缩待交付分别说明下一步，未知代码仍使用原未知原因提示。展示不读取供应商正文、文件路径或 hash，也不从无响应推断 413；原已保存回复和工具记录不变。
+[图片失败投影](src/native-image-failure.ts)仅对白名单中的持久 Run reason 提供原轮次 `turn_failure` 文案，沿用[会话投影](src/native-transcript.ts)和现有错误块；不新增客户端操作或自动重试。旧 `image_context_too_large` 单列为此前累计超限：提示发送文字继续按需读取归档图片，不要求先缩图或重跑原工具；旧失败轮次与新成功轮次各自保留，归档缺失及当前权限／服务限制仍单独处理。未确认、明确请求限制、受管副本缺失、来源不可核验及压缩待交付分别说明下一步，未知代码仍使用原未知原因提示。展示不读取供应商正文、文件路径或 hash，也不从无响应推断 413；原已保存回复和工具记录不变。图片请求结果未确认且未启动重连时，只显示原轮次的失败说明。实际重连继续按原请求链显示状态和次数。
 
 2026-11-18，macOS arm64／Bun 1.4.4，`237b0983` 加本任务工作树：[Native DOM 回归](test/isolated/native-transcript-dom.test.tsx)整文件 34 项通过，共 840 断言；新增图片失败用例覆盖九种 reason、冷重投影、原轮次顺序、一个错误块及未知代码回退。Desktop 类型检查 1,685 文件与三个变更源码／测试文件的 Biome 检查通过。此为真实组件 DOM 验证，不代替原生窗口／供应商故障验收。
 
@@ -1713,7 +1713,7 @@ Chrome155.0.8059.85的最终四组800／1280px、深浅主题及减少动态效�
 
 ## 原运行中消息队列
 
-主 Composer 的 Enter／普通发送沿 [nativeTextIntent](src/native-input.ts)固定为 `input.follow_up`，带本次下一轮模型选择。每条队列项旁独立“引导发送”经 `input.queue.steer` 只传已观察的原 ID；Main 保完整原请求，重新核原活动 Run／selection，复用原 caller journal 保存 `input.steer` 与 `queuedInputCommandId` 后才 POST。Store 原子转换保证原后继任务不再执行；附件保持原引用，新计划／Skill 选择不转换，原活动模型不改变。unknown／丢响应只查准确原请求，不因队列仍可见重发。队列中的已受理后继输入不再同时显示会话占位；转换成功撤下原临时投递，Main metadata 保留新 steer 的准确原队列 ID，避免把有意撤下的旧申请显示为启动失败，冷重开仍按该原关系识别。
+主 Composer 的 Enter／普通发送沿 [nativeTextIntent](src/native-input.ts)固定为 `input.follow_up`，带本次下一轮模型选择。每条队列项旁独立“引导发送”经 `input.queue.steer` 只传已观察的原 ID；Main 保完整原请求，重新核原活动 Run／selection，复用原 caller journal 保存 `input.steer` 与 `queuedInputCommandId` 后才 POST。压缩期间可以点击引导。Main 复核原输入和压缩范围后确认原队列项稍后发送，保留已受理的后继输入，压缩和当前任务继续执行。Runtime 在接受带原队列 ID 的引导前拒绝同 Run 的活动压缩竞争，Main 将这一确定回执映射为稍后发送。当前任务结束后，队列自动派发原输入。其余可转换时机由 Store 原子转换保证原后继任务不再执行；附件保持原引用，新计划／Skill 选择不转换，原活动模型不改变。unknown／丢响应只查准确原请求，不因队列仍可见重发。队列中的已受理后继输入不再同时显示会话占位；转换成功撤下原临时投递，Main metadata 保留新 steer 的准确原队列 ID，避免把有意撤下的旧申请显示为启动失败，冷重开仍按该原关系识别。
 
 [主屏 DOM](test/isolated/native-new-conversation-dom.test.tsx)核普通发送只排队、显式引导和新草稿保持；[Main 队列](test/native-input-queue.test.ts)核完整正文／附件、闭合 IPC 与旧观察撤销；[真实 HTTP](../../tests/isolated/unified-agent/client-inputs.test.ts)核原子转换、原回执丢失／冷 journal 零重投、独立消息一次及前台工具完整收尾。更完整的真实模型继续工具和自动压缩交错归[模型验收](../../tests/e2e/live/model/README.md#运行中引导与自动压缩)。
 
@@ -2713,15 +2713,33 @@ Native 有独立分页 Context reader，因此仅此宿主以 `readContextOnSele
 
 本次管理、刷新与迁位后的完整 Native/共享权限组合实测 24 文件、45 项、308 条 Bun 断言全通过（约 70 秒）；新管理窗口的 18 条 Node 断言、一次 Provider 和所属 PID 消失包括在其中。Desktop 类型、局部 Biome、文档结构与测试归属检查通过；未运行共享 dist 或全 workspace 构建。相同窗口的暂时加载仅保留只读观察，真实刷新失败仍清除可写事实；此区分同时覆盖原授权目录和 Context 消费者。
 
-原生手动压缩和重置由 [main 压缩意图控制器](electron/compression.ts) 调用公开 Service API；[Context 面板](src/native-context.tsx) 只提交当前 observation ID 与完整重点，不能提供 Store、selection 或旧 compression ID 作为权威。main 写前独立读取实际 view 与 Context，核对原 Store、根会话、空闲、selection 和 compression ID；重点按原 UTF-8 全文提交。最多 128 项原意图，未知和 accepted 不丢弃、不重发；原 Command 的 accepted/applied 与原 Run 的 completed/failed 分别展示。历史压缩原 Store/Session、覆盖序号、原 ModelExecution 与触发来源原样读取，没有重标 BodyRef。
+原生手动压缩和重置由 [main 压缩意图控制器](electron/compression.ts) 调用公开 Service API；[Context 面板](src/native-context.tsx) 只提交当前 observation ID 与完整重点，不能提供 Store、selection 或旧 compression ID 作为权威。Main 写前独立读取会话状态，核对原 Store、根会话、空闲与 selection。Context 面板另外核对所观察的压缩点，重点按原 UTF-8 全文提交。窗口保留最多 128 项原意图，同一 Store／会话的在途申请串行。再次明确发起相同手动压缩时先查原 Command。服务明确找不到结果待核对的原申请或报告原申请派发失败时，重新预检后沿用原 ID 和完整请求。普通查询及完成事件只读取原结果。原 Command 的 accepted/applied 与原 Run 的 completed/failed 分别展示。历史压缩原 Store/Session、覆盖序号、原 ModelExecution 与触发来源原样读取，没有重标 BodyRef。
 
-正常会话的自动压缩使用同一轻量 compaction 行。`NativeCaller` 传递原 `compressionProgress` 的 Run／Store／可用 Model Execution 身份，transcript 按准确调用去重；完成／失败／取消／未发布来自公共 Message 的原 SQL 压缩身份。模型成功或热进度消失不推导发布成功。 仅持久记录为 running 且没有匹配实时进度时，不显示压缩行，也不显示“上次确认为进行中”；保留真实已发布、失败、取消和未发布结果。压缩摘要不显示为普通回答，`completeRunReplies` 也排除其最终与复制资格；普通无工具 Model 仅是候选，须实际 Run completed 才能显示最终回答。[真实 Core→HTTP→Client→Native 回归](test/isolated/native-transcript-dom.test.tsx)在摘要后继续工具及 Run 最终提交屏障验证这些边界，另保冷历史和新版分页 Tool 标签；该证据是本机固定模型／DOM，Electron 和安装版窗口保各自验证范围。
+手动压缩允许已结束轮次的 `shell.read@1` 结果待核实记录保持原状。Main 核原会话、Store 和 Run，View 未带出较早 Run 时只读查询准确原轮次。Core 独立核对内置 Shell 的原轮次绑定和恢复边界。仍在执行的轮次、未结清的其他工具操作，以及重置／回退等原空闲门禁继续受各自校验。受理前明确拒绝未产生服务命令，显式再提交时重核条件。桌面显示 IPC 错误、拒绝回执或实际 Run 的具体原因，未映射的规范错误码沿用真实值。Main 收到原会话的持久拒绝事件后查准确原 Command，同一申请在输入框操作提示中显示一次，撤下未执行的临时压缩行。再次明确提交时，Main 核实已受理的原 Run。原 Run 已失败、取消或中断时，即使窗口的后台回执仍显示活跃，也按新申请重新校验和派发。原回执未知时沿用原申请核对。 [Core 压缩](../../packages/agent/src/storage/sqlite/context/compression.README.md) · [Windows Native 与真实 Service 回归](test/isolated/native-compression-historical-shell.test.ts)
+
+[桌面输入快捷命令](src/native.tsx)通过 `context.compressCurrent` 绑定当前窗口世代、会话和已核实的选择版本。[Main Context](electron/context.ts)用一次轻量会话状态读取核验输入框发起的申请，必要时查询准确的历史 Run。Context 面板已打开的观察及历史分页仍可使用。输入框提交时，同一申请驱动消息行、侧栏旋转图标和操作位。轮次确认后原 Run 接手停止控件，匹配当前 Runtime 的压缩活动可以先于会话目录确认，缺少准确确认时停止不可用。草稿在提交时可编辑，受理后可排队。快捷命令由客户端消费，原请求可从 Context 查询。 [压缩意图与切换回归](test/native-compression.test.ts)
+
+Windows Chrome 的隔离 renderer 逐步核对了键盘和鼠标触发、延迟受理、目录落后时的侧栏和操作位交接、结果待核对、草稿及历史重开。各次触发只向所属会话发送压缩申请，执行状态接替时保留一条压缩记录。实际 Native Main／HTTP／SQLite 回归核对首次请求响应丢失，明确重复后沿用原 ID、一次摘要，以及完成事件自动更新原结果。 [桌面交互回归](test/isolated/conversation-interactions-browser.test.ts)
+
+2026-12-06 的 Windows x64 独立安装候选 `92d74e365963…` 从零参数前门打开预置三轮的隔离会话，以真实回车提交 `/compact`。按键阶段后约 0.5 秒的首个采样同时看到原位压缩行与侧栏旋转图标，约 2.4 秒观察到停止可用。摘要由本地受控模型只请求一次。保留摘要期间编辑的草稿，压缩行直接从一条进行态进入一条已发布结果。重开同一隔离 Profile 后读回完整草稿、同一 Run 和原压缩结果，持久消息与执行数量保持，未新增模型调用。首次退出确认 Main、Service 和前门结束，测试驱动清理剩余所属进程。冷重开后的退出由所属进程自然完成。此记录覆盖该 Windows 候选的手动压缩启动反馈、发布与冷重开。
+
+进行中状态调整前，2026-12-06 在 Windows x64 以 Electron 44.3.0 构建未签名候选 `f2c3fc64059a…`，经 `release:install` 装到独立前缀，使用零参数 `kite-desktop.exe`、隔离 Profile 和本地 SSE 测试模型。预置三轮历史后，在实际窗口输入 `/co` 并点选 `/compact`，观察一条「压缩上下文中」，且输入框可继续编辑。模型返回后该行变为「已压缩上下文」，尚未发送的草稿原样保留。使用 `Ctrl+Q` 退出并从稳定入口冷重开，输入框读回完整草稿，展开原轮次后仅有一条「已压缩上下文」。前后原压缩记录和 Run ID 一致，三条用户消息和原历史保留，模型总请求为一次。两次前门均返回 0，首次退出后测试驱动触发了所属 Job 清理，第二次所属 Job 自然退出。本机进程与存储证据位于 `.cache/compact-installed/live-evidence.json`。验证范围为此安装候选的压缩、状态与冷重开。
+
+调整前的同一 Windows 安装候选另测压缩期间的普通发送与引导。暂停本地模型的手动摘要时，通过输入框发送 M1、M2。两条队列项的「引导发送」均禁用，Core 未保存引导命令。此时模型只收到摘要请求，待摘要完成后按 M1、M2 的顺序各开启一个后继 Run。一次普通发送先显示投递占位，接管后只保留队列项，后继开始才保存原用户消息。
+
+自动压缩由测试模型返回 `context_length_exceeded` 触发。在 A0 原 Run 的摘要进行中发送 A1 和 A2，再对 A2 点击「引导发送」。SQLite 核对 A1 保留为原 Run 的后继输入，A2 原队列申请转为 `steered_before_apply`，准确 `input.steer` 关联 A0 的 Run。释放摘要响应后，界面先显示「上下文压缩未发布」和原轮 A2，再显示重做后的「已压缩上下文」。原轮续跑的模型输入包含 A2 一次且没有 A1，原轮回复后 A1 才开启新 Run。最终 A1 和 A2 各有一条持久用户消息及准确归属。两次均经桌面普通界面操作，模型和存储证据位于 `.cache/compact-installed/concurrent-evidence.json` 和 `.cache/compact-installed/concurrent-auto-evidence.json`。本次自动路径覆盖模型上下文超限后的恢复。
+
+引导按钮仍禁用的中间 Windows x64 安装候选 `905b68e017ca…` 通过隔离 Profile 和本地 SSE 模型复测。输入 `/co` 后按 Enter 执行手动压缩。自动压缩由模型窗口超限触发。暂停摘要时分别提交两条后继消息，核对队列接管、引导按钮禁用、原历史和草稿仍可读，消息区未出现压缩进度行或轮次进行中标题。释放后各显示一条「已压缩上下文」。手动压缩结算后依次处理 M1、M2，自动压缩的原轮先回复 A0，再依次处理 A1、A2。SQLite 与模型请求记录确认只有两次摘要请求，各次都已发布，自动压缩后的原轮模型输入仅收到 A0。`Ctrl+Q` 退出后从安装入口冷重开，两个会话均读回各自草稿，展开原轮各有一条完成记录。模型请求与持久事实见本机 `.cache/compact-installed/quiet-evidence.json`。
+
+输入框提交手动压缩后即显示独立的压缩状态行，按原命令 ID 接入真实 Run 和持久结果，沿用同一行。该行使用共享 Shimmer 高亮活动文字。已发布结果保留原位，按持久 Message 的原统计显示压缩前后的本地 token 估算。自动压缩结果仍随所属轮次显示。`NativeCaller` 传递原 `compressionProgress` 的 Run／Store／可用 Model Execution 身份，transcript 按准确调用去重；完成／失败／取消／未发布来自公共 Message 的原 SQL 压缩身份。模型成功或热进度消失不推导发布成功。 手动或自动压缩期间隐藏轮次的进行中标题。自动压缩的状态行在结果确认后显示。手动申请以同 Store／Session／Command 匹配快读发现的活动 Run，在压缩进度或完整命令尚未返回时也隐藏进行中标题。匹配当前摘要调用的未发布投影在验证期间暂不显示，提交后按原调用身份接管持久结果。真实已发布、失败、取消和未发布结果仍可阅读。压缩摘要不显示为普通回答，`completeRunReplies` 也排除其最终与复制资格；普通无工具 Model 仅是候选，须实际 Run completed 才能显示最终回答。[真实 Core→HTTP→Client→Native 回归](test/isolated/native-transcript-dom.test.tsx)在摘要后继续工具及 Run 最终提交屏障验证这些边界，另保冷历史和新版分页 Tool 标签；该证据是本机固定模型／DOM，Electron 和安装版窗口保各自验证范围。
+
+2026-12-06，Windows x64 隔离安装候选 `82ad01c06edf…` 使用真实 Codex `gpt-6-luna`、思考程度中，持有自动摘要响应时终止所属 Main 和 Service。用原模型配置重开同一 Profile 后，原 Run 只派发一个业务请求并显示一条最终回复。旧摘要结算为中断，未产生新压缩点或压缩条目，原用户消息仅一条。阶段观察覆盖摘要期间、冷启动后的业务请求和最终回复。草稿控件及桌面私有库里的草稿内容和修订号均复核一致。原任务完成后再次冷开，回复、草稿和压缩执行记录一致，没有新增模型调用。Core 冷恢复边界见 [Run 恢复协议](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 View 补入压缩状态时，仅对新增压缩事实按其物理序号定位；已有完整历史保持自己的投影顺序，不能再次全量按物理序号排序。旧已验证输入替代消息仍在原输入位置，原 identity／seq／附件不改写。压缩定位回归核原序、插入、终态更新和重复 View 去重；原 Native 新会话整例另保热接管与冷挂载的先输入后回复顺序。
 
 Native 的 [消息投影](src/native-presentation.ts)将准确 `firstOutput: reasoning`、未完成且当前无正文的 Message 映射为隐藏的 thinking 标记，只驱动顶部状态。长思考还要求原 `outputBody.contentBytes` 为零；旧记录缺首频道时，仅凭明确的 reasoning 字节与零 Tool calls 兼容。非空正文、空白正文或完整正文计数大于零立即保留 assistant；不支持的格式／读取仍保原提示，压缩状态优先。`firstOutput` 是首频道，不能作为永久隐藏回复的状态。共享 Conversation 在宿主 renderer 之前排除思考和结构标记，并保留准确轮次状态位置，不生成空的过程展开入口。[Native DOM](test/isolated/native-reasoning-dom.test.tsx)覆盖内联／Artifact／旧元数据及正文切换；[普通 Electron](test/isolated/native-reasoning-render-electron.test.ts)沿实际本机 Compatible SSE、Service、Core、SQLite 和 Native 窗口，经过带正文与纯工具调用的三次 Model，产生短思考、超过内联预算的长思考、正式阶段说明、同批及后续共三次真实文件读取及最终正文；测试持有真实 Tool Execution 元数据 GET 的响应，消息和模型继续推进；MutationObserver 和逐帧观察核对元数据未到及就绪后均无自动原结果 JSON、私有思考不进入消息 DOM、活动聚合默认收起且不随随后模型输出展开、终态交接不绘制已关闭的旧过程、手动折叠仍有动画。最终资格仍等待原 Run 完成，会话往返与页面重新打开只读原历史。该窗口使用普通关闭诊断的构建，不调用远程模型，不代证其他平台或全部 Provider 行为。
 
-“查询原压缩命令与执行”先读取保存意图的原 Command；有 Run receipt 时保留实际 View 的 Store／Session／root 准入，再沿公共 `getRun` 读取准确原 Run，并核 Run ID、originStoreId、sessionId、originCommandId。View 的近期 200 条终态 Run 不承担完整历史查询，原 Run 离开该范围后仍能核实。读取或身份校验失败保留已经确认的 submission，并另报本次查询失败；accepted 不制造 Run，查询不重发压缩或重置。[完整 main 用例](test/native-compression.test.ts)覆盖 compress/reset 与错误身份；[实际长历史 DOM 用例](test/isolated/native-compression-history.test.tsx)经正式按钮、decoded bridge 和真实 Main／HTTP／SQLite 产生 201 个后续 Run，核原准确结果和全 GET、原 Command／Run／Model／完整历史未改。新增 DOM 用例不经过真实 NativeCaller IPC 或 Electron；原窗口按其已有范围复验，准确红绿与当前验证见[本轮进度](../../docs/plans/unified-agent-refactor-v1-progress.md#2026-10-13native-长历史原压缩结果查询)。
+“查询原压缩命令与执行”先读取保存意图的原 Command。有 Run receipt 时保留实际 View 的 Store／Session／root 准入，再沿公共 `getRun` 读取准确原 Run，并核 Run ID、originStoreId、sessionId、originCommandId。原 Run 离开 View 的近期 200 条终态范围后仍能核实。读取或身份校验失败保留已确认的 submission，并另报本次查询失败。accepted 与实际 Run 状态分别展示，查询只读。Windows 上的长历史回归通过 IPC 解码、NativeCaller、实际 HTTP／SQLite 和固定模型提交快捷压缩。在 201 个后续 Run 后，通过 Context 按钮只读核实原 Command、Run、Model 和历史。Electron 安装版保留独立验证范围。 [Main 意图回归](test/native-compression.test.ts) · [长历史回归](test/isolated/native-compression-history.test.tsx)
 
 同 Session 的压缩原输入快捷入口区分当前 Store 准入和原压缩出处；A→B 恢复后仍把准确原 `modelExecutionId` 交给实际 [NativeDesktop](src/native.tsx) 父回调与共享 ModelInputs，不要求原 Store 等于当前 Store。同 Session 限制保留，跨 Session 封存压缩卡不借当前 Inspector 读取源会话。确认敏感读取后，[Native port](src/native-model-input.ts) 与 [Main reader](electron/model-output-reads.ts) 绑定当前 B／generation／viewSelection／Session／Execution；Core 独立核原 Execution／Run／Command／root-work 和主体，完整 EOF／bytes／SHA 后才显示保存请求和原元数据。关闭清正文，切换只释放所属读取，不改变压缩／重置写入门禁。
 

@@ -1,5 +1,9 @@
 import type { Store } from '../port';
 import type { MessageRecord, SessionHistoryEntry } from '../types';
+import {
+  manualCompressionFailureMessage,
+  manualCompressionFailurePositionsSql,
+} from './compression-display';
 import type { SqliteOperations } from './operations';
 import {
   agentCompletionWakeSql,
@@ -221,7 +225,7 @@ function groupedReceiptReady(): string {
     ))`;
 }
 
-/** Only an accepted result that created a continuation Run becomes a readable bubble. */
+/** Join stored messages with read-only history positions that have no Message row. */
 function publicMessagePositions(
   sessionId: string,
   afterSeq: string,
@@ -232,6 +236,7 @@ function publicMessagePositions(
 ) {
   const sourceRequest = safeJson('s.request_json');
   const reportReceipt = safeJson('report.receipt_json');
+  const byId = ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : '';
   return [
     `WITH accepted AS (
       SELECT DISTINCT s.id,s.seq,target.started_at AS result_created_at,
@@ -258,15 +263,25 @@ function publicMessagePositions(
       WHERE s.session_id=? AND s.kind='result_ref' AND s.inclusion='automatic'
         AND ${acceptedReportSource()}
         AND ${groupedReceiptReady()}
-    ) SELECT id,seq,run_id,'message' AS display_kind,NULL AS result_created_at,NULL AS parent_run_id,NULL AS conversation_turn_id FROM message
-      WHERE session_id=? AND seq>? AND seq<=? AND status<>'startup_withdrawn'${ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : ''}
-    UNION ALL SELECT id,seq,NULL AS run_id,'agent_result' AS display_kind,result_created_at,parent_run_id,conversation_turn_id FROM accepted WHERE seq>? AND seq<=?${ids ? ` AND id IN (${ids.map(() => '?').join(',') || 'NULL'})` : ''}
+    ) SELECT id,seq,run_id,'message' AS display_kind,NULL AS result_created_at,
+      NULL AS parent_run_id,NULL AS conversation_turn_id,session_id,NULL AS run_status,
+      NULL AS reason,NULL AS origin_command_id FROM message
+      WHERE session_id=? AND seq>? AND seq<=? AND status<>'startup_withdrawn'${byId}
+    UNION ALL SELECT id,seq,NULL,'agent_result',result_created_at,parent_run_id,conversation_turn_id,
+      NULL,NULL,NULL,NULL FROM accepted WHERE seq>? AND seq<=?${byId}
+    UNION ALL SELECT id,seq,run_id,'manual_compression',NULL,NULL,NULL,
+      session_id,run_status,reason,origin_command_id
+      FROM (${manualCompressionFailurePositionsSql}) WHERE 1=1${byId}
     ORDER BY seq ${newestFirst ? 'DESC' : 'ASC'} LIMIT ?`,
     sessionId,
     sessionId,
     afterSeq,
     upperSeq,
     ...(ids ?? []),
+    afterSeq,
+    upperSeq,
+    ...(ids ?? []),
+    sessionId,
     afterSeq,
     upperSeq,
     ...(ids ?? []),
@@ -411,6 +426,7 @@ export function readPublicMessages(
   );
   return rows.map((row) => {
     if (row.display_kind === 'message') return messages.get(String(row.id))!;
+    if (row.display_kind === 'manual_compression') return manualCompressionFailureMessage(row);
     // Read the same persisted source/carrier identities, never names claimed by result JSON.
     const source = db.row('SELECT * FROM context_snapshot WHERE id=?', row.id!)!;
     const execution = db.row('SELECT * FROM execution WHERE id=?', source.execution_id!)!;

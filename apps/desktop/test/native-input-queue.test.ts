@@ -62,6 +62,7 @@ function fixture() {
   let calls = 0,
     lookups = 0;
   let active = false;
+  let compressing = false;
   let commands = [pending('first'), pending('second')];
   const saved = new Map<string, Command>(),
     queries: unknown[] = [],
@@ -79,6 +80,9 @@ function fixture() {
         contextSelectionId: 'context',
       },
       runs: active ? [{ id: 'run', originCommandId: 'origin', isActive: true }] : [],
+      compressionProgress: compressing
+        ? { runId: 'run', originStoreId: 'store', phase: 'summarizing' }
+        : undefined,
     }),
     getPendingInputQueue: async (_sessionId: string, input: unknown) => {
       queries.push(input);
@@ -146,6 +150,9 @@ function fixture() {
     setActive: (value: boolean) => {
       active = value;
     },
+    setCompressing: (value: boolean) => {
+      compressing = value;
+    },
     get calls() {
       return calls;
     },
@@ -202,7 +209,16 @@ test('guidance uses Main-owned complete queued input, rejects stale scope and co
   expect(() => decodeNativeRequest({ ...request, content: 'forged' })).toThrow(
     'invalid_native_request',
   );
-  const prepared = await owner.prepareSteer(request);
+  f.setCompressing(true);
+  expect(await owner.prepareSteer(request)).toEqual({ deferred: true });
+  expect((await owner.read(read)).entries[0]).toMatchObject({ steerable: true });
+  f.setCompressing(false);
+  const resumed = await owner.read(read);
+  const defer = { ...request, observationId: resumed.observationId, defer: true as const };
+  expect(decodeNativeRequest(defer)).toEqual(defer);
+  expect(() => decodeNativeRequest({ ...defer, defer: false })).toThrow('invalid_native_request');
+  expect(await owner.prepareSteer(defer)).toEqual({ deferred: true });
+  const prepared = await owner.prepareSteer({ ...request, observationId: resumed.observationId });
   expect(prepared).toMatchObject({
     sessionId: 'session',
     intent: {

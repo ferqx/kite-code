@@ -984,6 +984,72 @@ test('image delivery failures remain source-free in their original Turn across c
   }
 });
 
+test('image failures show only reconnections that actually started', () => {
+  const initial: NativeToolExecution = {
+    id: 'model-first',
+    originStoreId: 'store',
+    sessionId: 's',
+    runId: 'r',
+    kind: 'model',
+    definitionId: 'model',
+    definitionVersion: '1',
+    status: 'failed',
+    resultRevision: '1',
+    cancelRequestedAt: null,
+    result: {
+      code: 'MODEL_ATTEMPT_RETRYABLE_FAILURE:provider_unavailable',
+      incomplete: true,
+      modelFailure: { detail: 'rate_limited' },
+    },
+  };
+  const blocked: NativeToolExecution = {
+    ...initial,
+    id: 'model-retry',
+    modelRetry: {
+      previousExecutionId: initial.id,
+      attempt: 2,
+      maxAttempts: 6,
+      reason: 'provider_unavailable',
+    },
+    result: { code: 'image_delivery_outcome_unknown', incomplete: true },
+  };
+  const project = (runState: NativeRunFact, executions: NativeToolExecution[]) =>
+    desktopTranscript({
+      messages: [message('input', 'user', '1', '你好')],
+      runs: [runState],
+      executions,
+      tools: [],
+      storeId: 'store',
+      sessionId: 's',
+    }).messages;
+  const failed = { ...run(), status: 'failed' as const, reason: 'image_delivery_outcome_unknown' };
+  const legacy = project(failed, [initial]);
+  expect(legacy.filter((row) => row.systemKind === 'model_connection')).toHaveLength(0);
+  expect(legacy.find((row) => row.systemKind === 'turn_failure')?.text).toContain('已停止自动重发');
+
+  const running = { ...run(), status: 'running' as const, isActive: true, reason: null };
+  const waiting = project(running, [initial]);
+  expect(waiting.find((row) => row.systemKind === 'model_connection')).toMatchObject({
+    title: '正在重新连接模型服务',
+    text: '第 1/5 次重连',
+  });
+  const resultUnknown = project(failed, [initial, blocked]);
+  expect(resultUnknown.filter((row) => row.systemKind === 'model_connection')).toHaveLength(1);
+  expect(resultUnknown.find((row) => row.systemKind === 'model_connection')).toMatchObject({
+    title: '重新连接未完成',
+    text: '第 1/5 次重连',
+  });
+  const recovered = project(run(), [
+    initial,
+    { ...blocked, status: 'succeeded', result: { content: '你好！' } },
+  ]);
+  expect(recovered.find((row) => row.systemKind === 'model_connection')).toMatchObject({
+    title: '已重新连接模型服务',
+    text: '第 1/5 次重连',
+  });
+  expect(recovered.some((row) => row.systemKind === 'turn_failure')).toBe(false);
+});
+
 test('legacy cumulative image failure stays failed while a new successful continuation survives cold projection', async () => {
   const f = fixture();
   const records: NativeRunFact[] = [
@@ -3943,7 +4009,7 @@ test('same reading identity retains terminal Conversation nodes and manual proce
   }
 });
 
-test('automatic compression is a live separator only for the matching active Run and disappears without inventing completion', async () => {
+test('automatic compression hides running status only for the matching active Run', async () => {
   const f = fixture();
   const input = {
     messages: [message('u-compress', 'user', '1', '了解项目')],
@@ -3965,6 +4031,7 @@ test('automatic compression is a live separator only for the matching active Run
           connected
           connectionLabel="local"
           actions={{}}
+          traceTurns
           messages={transcript.messages}
           turnActivity={transcript.turnActivity}
           renderMessageContent={(model) => <p>{model.text}</p>}
@@ -3976,12 +4043,18 @@ test('automatic compression is a live separator only for the matching active Run
   try {
     for (const phase of ['preparing', 'summarizing', 'validating'] as const) {
       const transcript = await render({ ...progress, phase });
-      expect(f.host.querySelector('.context-compacted')?.textContent).toBe('压缩上下文中');
+      expect(f.host.querySelector('.context-compacted')).toBeNull();
+      expect(transcript.turnActivity).toMatchObject({ hideRunningStatus: true });
+      expect(f.host.textContent).not.toContain('进行中');
       expect(transcript.messages.some((model) => model.finalReply)).toBe(false);
     }
-    await render({ ...progress, originStoreId: 'other-store' });
+    expect(
+      (await render({ ...progress, originStoreId: 'other-store' })).turnActivity?.hideRunningStatus,
+    ).toBeFalsy();
     expect(f.host.querySelector('.context-compacted')).toBeNull();
-    await render({ ...progress, runId: 'other-run' });
+    expect(
+      (await render({ ...progress, runId: 'other-run' })).turnActivity?.hideRunningStatus,
+    ).toBeFalsy();
     expect(f.host.querySelector('.context-compacted')).toBeNull();
     await render();
     expect(f.host.querySelector('.context-compacted')).toBeNull();
@@ -4000,7 +4073,12 @@ test('compression keeps its DOM row and order when the hot View hands over befor
   const summary: Message = {
     ...message('actual-summary-message', 'assistant', '3', 'PRIVATE SUMMARY'),
     sourceIds: ['summary-execution'],
-    compression: { id: 'compression', trigger: 'automatic', status: 'completed' },
+    compression: {
+      id: 'compression',
+      trigger: 'automatic',
+      status: 'completed',
+      accounting: { basis: 'local-context-estimate-v1', beforeTokens: 102400, afterTokens: 20480 },
+    },
   };
   const after = message('after-compress', 'assistant', '4', '压缩后继续处理');
   const progress = {
@@ -4037,30 +4115,26 @@ test('compression keeps its DOM row and order when the hot View hands over befor
     return transcript;
   };
   try {
-    await render({ compressionProgress: progress });
-    const row = f.host.querySelector('.context-compacted')!;
-    const line = row.querySelector('[data-slot="trace-line"][role="status"]');
-    const title = line?.querySelector('[data-slot="trace-title"]');
-    const icon = row.querySelector('[data-slot="trace-icon"][aria-hidden="true"] > svg');
-    const turn = row.closest('.agent-turn');
-    const statusLabel = turn?.querySelector('.agent-turn-status-label');
-    expect(statusLabel?.textContent).toBe('进行中');
-    expect(icon?.tagName).toBe('svg');
-    expect(line?.getAttribute('data-status')).toBe('running');
-    expect(title?.textContent).toBe('压缩上下文中');
-    for (const phase of ['summarizing', 'validating'] as const) {
+    for (const phase of ['preparing', 'summarizing', 'validating'] as const) {
       await render({ compressionProgress: { ...progress, phase } });
-      expect(f.host.querySelector('.context-compacted') === row).toBe(true);
+      expect(f.host.querySelector('.context-compacted')).toBeNull();
+      expect(f.host.textContent).toContain('先检查项目');
     }
     // The same View confirms publication, but the independent history GET is held.
     await render({ compressionMessages: [{ ...summary, content: '' }] });
-    expect(f.host.querySelector('.context-compacted') === row).toBe(true);
-    expect(title?.textContent).toBe('已压缩上下文');
+    const row = f.host.querySelector('.context-compacted')!;
+    const line = row.querySelector('[data-slot="trace-line"]');
+    const title = line?.querySelector('[data-slot="trace-title"]');
+    const icon = row.querySelector('[data-slot="trace-icon"][aria-hidden="true"] > svg');
+    expect(icon?.tagName).toBe('svg');
+    const result = title?.querySelector('.context-compression-result');
+    expect(result?.firstElementChild?.textContent).toBe('上下文已压缩至约 20K tokens');
+    expect(result?.lastElementChild?.textContent).toBe('压缩前约 100K');
+    expect(result?.querySelector('strong')?.textContent).toBe('20K');
+    expect(title?.getAttribute('title')).toBe(
+      '估算的上下文 token 数从 102400 变为 20480，减少约 80%',
+    );
     expect(line?.hasAttribute('data-status')).toBe(false);
-    expect(row.querySelector('[data-slot="trace-icon"] > svg')).toBe(icon);
-    expect(row.closest('.agent-turn') === turn).toBe(true);
-    expect(turn?.querySelector('.agent-turn-status-label')).toBe(statusLabel);
-    expect(turn?.querySelector('.response-status')).toBeNull();
     // A newer streamed message can arrive before that history GET as well.
     const pending = await render({
       messages: [initial, before, after],
@@ -4084,7 +4158,9 @@ test('compression keeps its DOM row and order when the hot View hands over befor
       compression: { ...summary.compression!, status: 'running' },
     };
     await render({ messages: [initial, before, summary, after], compressionMessages: [oldView] });
-    expect(row.textContent).toBe('已压缩上下文');
+    const savedResult = row.querySelector('.context-compression-result');
+    expect(savedResult?.firstElementChild?.textContent).toBe('上下文已压缩至约 20K tokens');
+    expect(savedResult?.lastElementChild?.textContent).toBe('压缩前约 100K');
     expect(f.host.querySelector('.context-compacted') === row).toBe(true);
   } finally {
     await f.close();
@@ -4206,9 +4282,9 @@ test('compression View facts are scope-bound, preserve history and distinguish a
     },
   });
   const rows = transcript.messages.filter((entry) => entry.systemKind === 'compaction');
-  expect(rows).toHaveLength(2);
+  expect(rows).toHaveLength(1);
   expect(rows[0]?.id).toBe(summary.id);
-  expect(rows[0]?.presentationKey).not.toBe(rows[1]?.presentationKey);
+  expect(transcript.turnActivity?.hideRunningStatus).toBe(true);
   expect(transcript.messages.some((entry) => entry.id === 'foreign-session')).toBe(false);
   expect(transcript.messages.some((entry) => entry.id === 'foreign-run')).toBe(false);
   expect(transcript.messages.some((entry) => entry.id === 'ordinary-message')).toBe(false);
@@ -4446,6 +4522,7 @@ test('cold compression outcomes stay separators without summary prose or final-c
   const project = (
     status: keyof typeof labels,
     progress?: NativeSelection['compressionProgress'],
+    trigger: 'automatic' | 'manual' = 'automatic',
   ) =>
     desktopTranscript({
       storeId: 'store',
@@ -4461,7 +4538,7 @@ test('cold compression outcomes stay separators without summary prose or final-c
         {
           ...message('summary-status', 'assistant', '1', 'Internal summary must stay hidden'),
           sourceIds: ['summary-execution'],
-          compression: { id: 'c', trigger: 'automatic', status },
+          compression: { id: 'c', trigger, status },
         },
       ],
       compressionProgress: progress,
@@ -4493,6 +4570,12 @@ test('cold compression outcomes stay separators without summary prose or final-c
       expect(f.host.textContent).not.toContain('Internal summary must stay hidden');
       expect(f.host.querySelector('[aria-label="复制本轮Agent回复"]')).toBeNull();
       expect(transcript.messages.some((entry) => entry.finalReply)).toBe(false);
+      if (status !== 'running') {
+        const [manual, ...extra] = project(status, undefined, 'manual').messages;
+        expect(extra).toHaveLength(0);
+        expect(manual).toMatchObject({ systemKind: 'compaction', title: labels[status] });
+        expect(manual?.turnId).toBeUndefined();
+      }
     }
     const live = project('running', {
       runId: 'r',
@@ -4500,12 +4583,7 @@ test('cold compression outcomes stay separators without summary prose or final-c
       phase: 'summarizing',
       executionId: 'summary-execution',
     });
-    expect(live.messages.filter((entry) => entry.systemKind === 'compaction')).toHaveLength(1);
-    expect(live.messages.find((entry) => entry.id === 'summary-status')).toMatchObject({
-      title: '压缩上下文中',
-      status: 'running',
-      settled: false,
-    });
+    expect(live.messages.some((entry) => entry.systemKind === 'compaction')).toBe(false);
     const foreign = project('running', {
       runId: 'r',
       originStoreId: 'foreign-store',
@@ -4519,14 +4597,7 @@ test('cold compression outcomes stay separators without summary prose or final-c
       phase: 'validating',
       executionId: 'summary-execution',
     });
-    expect(validating.messages.filter((entry) => entry.systemKind === 'compaction')).toHaveLength(
-      1,
-    );
-    expect(validating.messages.find((entry) => entry.id === 'summary-status')).toMatchObject({
-      status: 'running',
-      settled: false,
-      title: '压缩上下文中',
-    });
+    expect(validating.messages.some((entry) => entry.systemKind === 'compaction')).toBe(false);
     for (const status of ['completed', 'failed', 'cancelled'] as const) {
       const terminal = project(status, {
         runId: 'r',
@@ -4549,11 +4620,35 @@ test('cold compression outcomes stay separators without summary prose or final-c
       phase: 'preparing',
     });
     expect(nextAttempt.messages.filter((entry) => entry.systemKind === 'compaction')).toHaveLength(
-      2,
+      1,
     );
     expect(nextAttempt.messages.find((entry) => entry.id === 'summary-status')?.status).toBe(
       'unknown',
     );
+
+    const refused = desktopTranscript({
+      storeId: 'store',
+      sessionId: 's',
+      tools: [],
+      runs: [
+        {
+          ...run(),
+          originCommandId: 'manual',
+          status: 'failed',
+          reason: 'compression_content_unsupported',
+        },
+      ],
+      messages: [],
+      manualCompressionCommands: ['manual'],
+    });
+    expect(refused.messages).toMatchObject([
+      {
+        presentationKey: 'manual',
+        systemKind: 'compaction',
+        status: 'failed',
+        title: '上下文压缩失败 · 当前上下文包含压缩功能无法处理的历史内容',
+      },
+    ]);
   } finally {
     await f.close();
   }

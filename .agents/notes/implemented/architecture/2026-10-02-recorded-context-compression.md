@@ -22,6 +22,8 @@ Status: implemented
 
 仅真实 assistant 且其 source 指向压缩 Model Execution 时属于摘要 Model 历史，不能成为未提交的 selected 内容、Fork 配对或边界。普通 User 的 commandId/sourceId 即使与压缩 Model UUID 相同，也保真实 User 类型；不能只按字符串碰撞排除。手动发布和 Run completion/read-set 同事务；自动成功后原普通工作独立继续。已确认的 Provider/纯算法失败先核实际 Model identity/generation/终态，再保旧输入继续。单独取消自动摘要 Execution 时，仅在原 Store/Session/Run/generation/compressionId、实际 cancelled 终态、持久取消时间和准确 execution_cancel_requested 结果码全部成立后，沿旧上下文继续；伪造相同 Provider 错误码不取得资格。手动压缩、SQL/不明、整个 Run 取消或子 Run 到期不这样降级。一个最后失败的完整输入 fingerprint 避免同一未变化上下文立即重试，不制造累计额度或冷却。focus/自定义说明没有算法硬裁剪。
 
+进程退出后接续原 Run 时，自动压缩只采用已经发布的压缩点。尚未发布的自动摘要保留执行事实，跳过重新申请，避免因重开重复花费模型调用。原业务可以使用上一确认窗口继续，已知该窗口超限时以原超限结束。结算与接续边界由 [Run 恢复协议](../../../../packages/agent/src/storage/sqlite/run-resume.README.md)维护。
+
 窗口/有效缩减不能由 Core 字节常数伪造，可信 validateSummary/validateExpanded 分别核真实输出与reset展开输入。没有窗口预检不能强reset。Fork只复制SQL封存的原summary链接，body读取仍原Store/Session/Model/Artifact scope，不复制执行资格。新 selection 不暗继承旧点；Query/cold readonly 不发Provider。
 
 同Session压缩卡的原输入快捷入口区分当前准入Store和原Model出处；显式恢复A→B不隐藏合法原调用，也不重标压缩／BodyRef。实际Native父回调仅选择准确ModelExecution，敏感确认后沿既有Main／Client／Core核当前B和原Execution／Run／Command／root-work主体血缘、完整EOF／bytes／SHA；关闭和切换释放所属读取。保originSession等于所选Session，跨Session封存压缩卡不扩大当前Inspector的scope。现行产品依据为[Native手册](../../../../docs/handbook/clients/desktop/README.md)，完整实现与真实A→B／两冷DOM及原窗口范围归[Native owner](../../../../apps/desktop/README.md)和[恢复整例](../../../../apps/desktop/test/isolated/native-restored-compression-input.test.tsx)；阅读不放宽原压缩／重置或旧工作执行门禁。
@@ -30,9 +32,12 @@ Status: implemented
 
 同日样本 `d72a391e` 的摘要已正确记住“只读一次已完成、尚待发送”，后继模型仍因当前窗口没有原 Tool 回执而自行重读。这与摘要不能独立证明当前外部状态并不矛盾：checkpoint 仍需承接带来源的过去步骤，缺少原始交换不等于动作未发生，更不授予重复执行资格。静态 contract 据此明确压缩只改变窗口、不重置历史，原次数限制保持；更强核验与原限制冲突时说明证据缺口，不能用重放消除未知。摘要仍不是新的执行回执、当前状态或权限证明，必要完成策略也不放宽。此样本另有材料两个编号用途未标明导致核验码选择偏移，测试材料补明确字段标签；原完整读取、独立任务码与单次读取断言保留，不能将该选择偏移误记为来源丢失。
 
+2026-12-06 的修复将准入限定在只读取历史并派发摘要 Model 的手动压缩。已结束原轮次的内置 Shell 读取即使没有最终回执，也可以作为原样保留的历史。Core 与 Desktop 各自核实原轮次归属，现行恢复前沿及运行中的工作继续由 owner 检查。Desktop 将待核对申请限制在原会话。明确重复原申请时，先核对服务，再用同一 Command ID 消解尚未收到请求或派发失败的情况，避免同一操作重复计费。边界与证据归[压缩 owner](../../../../packages/agent/src/storage/sqlite/context/compression.README.md)。
+
 ## Alternatives considered
 
 - 压缩扩展直接调用 Provider：丢失原 Execution、权限和usage链，未采用。
+- 只放宽桌面忙碌判断会让申请继续卡在 Core 的 owner 检查。把所有旧未知记录视为结清则会扩大其他操作的派发资格。手动压缩只对经核实的内置 Shell 读取作独立准入。
 - 独立压缩 Loop/状态表：与同一Loop、原ledger和无第二引擎要求冲突，未采用。
 - 删除历史/改写旧消息：破坏Rewind、Fork和原body来源，未采用。
 - Core按字节或固定token认定缩减/窗口：不能证明真实模型能力，采用可信纯validator。

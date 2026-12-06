@@ -1786,6 +1786,14 @@ export class NativeCaller {
               }
             },
             onChange: async (change) => {
+              if (change.type === 'command.rejected' && change.sessionId)
+                void this.context
+                  .observeCompressionRejection(originalStore, change.sessionId, change.objectId)
+                  .catch(() => {});
+              if (change.type === 'run.finished' && change.sessionId)
+                void this.context
+                  .observeCompressionRunFinished(originalStore, change.sessionId, change.objectId)
+                  .catch(() => {});
               if (
                 change.type === 'session.created' &&
                 change.sessionId &&
@@ -2191,15 +2199,16 @@ export class NativeCaller {
                 : snapshot.view.compressionProgress,
             compressionMessages: snapshot.view.messages
               .filter((message) => message.compression && !message.originMessage)
-              .map(({ id, sessionId, runId, seq, sourceIds, status, compression }) => ({
-                id,
-                sessionId,
-                runId,
-                seq,
-                sourceIds,
-                status,
-                compression,
-                role: 'assistant' as const,
+              .map((message) => ({
+                id: message.id,
+                sessionId: message.sessionId,
+                runId: message.runId,
+                seq: message.seq,
+                sourceIds: message.sourceIds,
+                status: message.status,
+                compression: message.compression,
+                originCommandId: message.originCommandId,
+                role: message.role,
                 content: '',
               })),
             activeCommand: snapshot.activeCommand && {
@@ -2824,6 +2833,7 @@ export class NativeCaller {
         'context.rewind',
         'context.include',
         'context.compress',
+        'context.compressCurrent',
         'context.resetCompression',
       ].includes(request.method)
     )
@@ -2922,14 +2932,30 @@ export class NativeCaller {
             )
         )
           throw new ClientError('input_queue_observation_unavailable');
-        const { sessionId, intent } = await this.inputQueue.prepareSteer(request);
+        const prepared = await this.inputQueue.prepareSteer(request);
+        const deferred = {
+          kind: 'input.queue.deferred' as const,
+          targetCommandId: request.targetCommandId,
+        };
+        if ('deferred' in prepared) {
+          result = deferred;
+          break;
+        }
+        const { sessionId, intent } = prepared;
         this.writableScope(sessionId);
         const journal = this.requireCaller();
         await journal.prepare(sessionId, intent);
         this.changed();
         try {
           await journal.submit(intent.commandId);
-        } catch {
+        } catch (error) {
+          if (
+            error instanceof ClientError &&
+            error.code === 'input_queue_steer_compression_active'
+          ) {
+            result = deferred;
+            break;
+          }
           /* Durable original lookup only. */
         } finally {
           this.changed();
@@ -3866,6 +3892,24 @@ export class NativeCaller {
           'focus' in request ? request.focus : undefined,
         );
         break;
+      case 'context.compressCurrent': {
+        const snapshot = this.controller.snapshot;
+        if (
+          this.permissionUnavailable ||
+          !snapshot ||
+          snapshot.sessionId !== request.sessionId ||
+          request.sessionId !== this.selected ||
+          request.viewSelection !== this.selection
+        )
+          throw new ClientError('context_view_unavailable');
+        result = await this.context.compressCurrent(
+          request.sessionId,
+          request.viewSelection,
+          snapshot.view.session.contextSelectionId,
+          request.commandId,
+        );
+        break;
+      }
       case 'lookupCompression':
         result = await this.context.lookupCompression(request.commandId);
         break;

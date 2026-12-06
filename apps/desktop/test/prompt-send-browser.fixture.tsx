@@ -6,6 +6,7 @@ import type { NativePendingAttachments } from '../src/input-images-bridge';
 import { NativeDesktop } from '../src/native';
 import type {
   NativeBridge,
+  NativeCompressionSubmission,
   NativeConversationResult,
   NativeDraft,
   NativeRequest,
@@ -42,6 +43,12 @@ let firstPreparation: NativeState['creationSubmissions'][number] | undefined;
 let fileReadRevoked = false;
 const withAttachments = new URLSearchParams(location.search).has('attachments');
 const withReferences = new URLSearchParams(location.search).has('references');
+const withCompression = new URLSearchParams(location.search).has('compression');
+type FixtureCompressionResult = boolean | { code: string } | { error: string };
+let finishCompression: ((result: FixtureCompressionResult) => void) | undefined;
+let compressionProgress: NonNullable<NativeState['selection']>['compressionProgress'];
+let compressionSubmission: NativeCompressionSubmission | undefined;
+const deferredCompressionInputs: string[] = [];
 const referenceReads: { sessionId: string; query: string }[] = [];
 const heldReferenceReads = new Map<string, () => void>();
 let nextHeldReferenceQuery: string | undefined = '';
@@ -118,6 +125,50 @@ const runs = new Map<string, Run[]>(
     ['b', []],
   ],
 );
+if (withCompression && !persisted) {
+  const original = {
+    ...backgroundItem().run!,
+    id: 'original-turn',
+    sessionId: 'a',
+    status: 'completed' as const,
+    isActive: false,
+    createdAt: Date.now() - 1000,
+    finishedAt: Date.now(),
+    configuration: {
+      modelId: 'model-a',
+      snapshot: {
+        version: 1 as const,
+        digest: 'a'.repeat(64),
+        configuration: {
+          models: [{ id: 'model-a', provider: 'compatible', protocol: 'chat-completions' }],
+        },
+      },
+    },
+  };
+  runs.set('a', [original]);
+  histories.set('a', [
+    {
+      id: 'original-input',
+      sessionId: 'a',
+      runId: original.id,
+      role: 'user',
+      status: 'complete',
+      seq: '1',
+      content: '原始问题',
+      createdAt: original.createdAt,
+    },
+    {
+      id: 'original-reply',
+      sessionId: 'a',
+      runId: original.id,
+      role: 'assistant',
+      status: 'complete',
+      seq: '2',
+      content: '原始回复',
+      createdAt: original.finishedAt,
+    },
+  ]);
+}
 const historyIsolation = new URLSearchParams(location.search).has('history-isolation')
   ? historyIsolationFixture(histories, runs)
   : undefined;
@@ -151,6 +202,70 @@ function persist() {
 const bridge: NativeBridge = {
   ...transport.bridge,
   async request(request) {
+    if (withCompression && request.method === 'input.queue.read') {
+      const current = await transport.bridge.request({
+        method: 'state',
+        generation: request.generation,
+      });
+      if (!current || !('selection' in current) || !current.selection)
+        throw Error('missing_selection');
+      const { storeId, session } = current.selection;
+      return {
+        kind: 'input.queue.observation',
+        scope: {
+          generation: request.generation,
+          viewSelection: request.viewSelection,
+          historyEpoch: request.historyEpoch,
+          storeId,
+          sessionId: session.id,
+          workspaceId: session.workspaceId,
+        },
+        readId: request.readId,
+        observationId: 1,
+        revision: '1',
+        entries:
+          compressionProgress && session.id === 'a'
+            ? [
+                {
+                  id: 'queued-compression',
+                  text: '压缩后处理这条引导',
+                  editable: true,
+                  steerable: true,
+                },
+              ]
+            : [],
+        submissions: [],
+      };
+    }
+    if (withCompression && request.method === 'input.queue.close') return null;
+    if (withCompression && request.method === 'input.queue.steer') {
+      if (
+        !request.defer ||
+        !compressionProgress ||
+        request.targetCommandId !== 'queued-compression'
+      )
+        throw Error('fixture_expected_deferred_guidance');
+      deferredCompressionInputs.push(request.targetCommandId);
+      return { kind: 'input.queue.deferred', targetCommandId: request.targetCommandId };
+    }
+    if (withCompression && request.method === 'context.compressCurrent') {
+      posts.push(request);
+      persist();
+      const result = await new Promise<FixtureCompressionResult>((resolve) => {
+        finishCompression = resolve;
+      });
+      if (result === false) throw Error('network_outcome_unknown');
+      if (typeof result === 'object' && 'error' in result) throw Error(result.error);
+      return {
+        id: request.commandId ?? `compress-${request.sessionId}`,
+        sessionId: request.sessionId,
+        originStoreId: 'store',
+        kind: 'context.compress',
+        status: result === true ? 'accepted' : 'rejected',
+        receipt: result === true ? null : result,
+        cancelRequestedAt: null,
+      };
+    }
     if (request.method === 'settings.general.shell.read')
       return {
         kind: 'settings.general.shell',
@@ -313,22 +428,62 @@ const bridge: NativeBridge = {
     if (request.method === 'background.open') return null;
     const result = await transport.bridge.request(request);
     if (
+      withCompression &&
+      request.method === 'directory' &&
+      result &&
+      'workspaces' in result &&
+      'sessions' in result
+    ) {
+      return {
+        ...result,
+        sessions: result.sessions.map((session) => ({
+          ...session,
+          activity: { run: null, queued: false, pendingInteractions: 0, updatedAt: null },
+        })),
+      };
+    }
+    if (
       (request.method === 'attach' || request.method === 'state' || request.method === 'select') &&
       result &&
       'generation' in result &&
       result.selection
     ) {
       const id = result.selection.session.id;
+      const observedCompression =
+        withCompression && (compressionSubmission?.sessionId === id || !!compressionProgress);
       return {
         ...result,
         historyEpoch: historyIsolation ? 0 : epoch,
+        ...(observedCompression && {
+          executionObservation: {
+            generation: result.generation,
+            storeId: result.selection.storeId,
+            sessionId: id,
+            workspaceId: result.selection.session.workspaceId,
+            viewSelection: result.selection.viewSelection ?? result.selection.viewGeneration,
+            historyEpoch: epoch,
+            observedCursor: String(epoch),
+            phase: 'fresh',
+            session: result.selection.session,
+            runs: runs.get(id)!,
+            executions: [],
+            compressionProgress,
+          },
+        }),
         ...(withReferences && { promptReferenceRevision }),
+        ...(compressionSubmission && { compressionSubmissions: [compressionSubmission] }),
         ...(withAttachments && { pendingAttachmentDrafts: true }),
         ...(historyIsolation && { outputFilesDisplay: historyIsolation.display(id) }),
         inputSubmissions: [...submissions],
         creationSubmissions: firstPreparation ? [firstPreparation] : result.creationSubmissions,
         selection: {
           ...result.selection,
+          ...(withCompression && {
+            canReadContext: true,
+            canReadInputQueue: true,
+            compressionProgress: id === 'a' ? compressionProgress : undefined,
+            compressionMessages: histories.get(id)?.filter((message) => message.compression),
+          }),
           ...(historyIsolation && {
             viewSelection:
               (result.selection.viewSelection ?? result.selection.viewGeneration) +
@@ -369,6 +524,116 @@ const mount = () => root.render(<NativeDesktop nativeWindow />);
 const control = {
   sample,
   posts,
+  deferredCompressionInputs,
+  settleCompression(result: FixtureCompressionResult) {
+    const finish = finishCompression;
+    finishCompression = undefined;
+    finish?.(result);
+  },
+  rejectAcceptedCompression(reason: string) {
+    const request = posts.at(-1);
+    if (request?.method !== 'context.compressCurrent' || !request.commandId)
+      throw Error('missing_compression_intent');
+    const { commandId, sessionId } = request;
+    compressionSubmission = {
+      kind: 'compress',
+      sessionId,
+      rootSessionId: sessionId,
+      phase: 'failed',
+      intent: {
+        expectedStoreId: 'store',
+        commandId,
+        expectedContextSelectionId: 'context-a',
+        expectedCompressionId: 'compression-record',
+        focusBytes: 0,
+        focusHash: '',
+      },
+      command: {
+        id: commandId,
+        sessionId,
+        originStoreId: 'store',
+        kind: 'context.compress',
+        status: 'rejected',
+        receipt: { reason },
+        cancelRequestedAt: null,
+      },
+    };
+    transport.publish();
+  },
+  showCompression(
+    phase: 'starting' | 'preparing' | 'summarizing' | 'validating' | 'finishing' | 'completed',
+  ) {
+    const finished = phase === 'finishing' || phase === 'completed';
+    const current = posts.find(
+      (request) => request.method === 'context.compressCurrent' && request.sessionId === 'a',
+    );
+    if (current?.method !== 'context.compressCurrent' || !current.commandId)
+      throw Error('missing_compression_intent');
+    const run: Run = {
+      ...backgroundItem().run!,
+      id: 'compression-run',
+      sessionId: 'a',
+      originCommandId: current.commandId,
+      status: finished ? 'completed' : 'running',
+      isActive: !finished,
+      createdAt: runs.get('a')?.find(({ id }) => id === 'compression-run')?.createdAt ?? Date.now(),
+      finishedAt: finished ? Date.now() : null,
+    };
+    runs.set('a', [...runs.get('a')!.filter(({ id }) => id !== run.id), run]);
+    if (phase === 'starting') {
+      compressionProgress = undefined;
+      compressionSubmission = {
+        kind: 'compress',
+        sessionId: run.sessionId,
+        rootSessionId: run.sessionId,
+        phase: 'submitting',
+        intent: {
+          expectedStoreId: run.originStoreId,
+          commandId: run.originCommandId,
+          expectedContextSelectionId: 'context-a',
+          expectedCompressionId: null,
+          focusBytes: 0,
+          focusHash: '',
+        },
+      };
+    } else if (phase === 'finishing') {
+      compressionProgress = undefined;
+    } else if (phase === 'completed') {
+      compressionProgress = undefined;
+      compressionSubmission = undefined;
+      histories.get('a')!.push({
+        id: 'compression-result',
+        sessionId: 'a',
+        runId: run.id,
+        role: 'assistant',
+        status: 'complete',
+        seq: '3',
+        content: 'Stored compression summary',
+        sourceIds: ['compression-model'],
+        createdAt: Date.now(),
+        compression: {
+          id: 'compression-record',
+          trigger: 'manual',
+          status: 'completed',
+          accounting: {
+            basis: 'local-context-estimate-v1',
+            beforeTokens: 102400,
+            afterTokens: 20480,
+          },
+        },
+      });
+      epoch++;
+      persist();
+    } else {
+      compressionProgress = {
+        runId: run.id,
+        originStoreId: 'store',
+        executionId: 'compression-model',
+        phase,
+      };
+    }
+    transport.publish();
+  },
   referenceReads,
   holdSelection: transport.hold,
   selectionPending: () => transport.pending('selection') > 0,

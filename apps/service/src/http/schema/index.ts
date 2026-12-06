@@ -1,4 +1,5 @@
 import {
+  compressionAccountingSchema,
   compressionPresentationSchema,
   evidenceChunkSchema,
   evidenceCloseRequestSchema,
@@ -1306,6 +1307,11 @@ export const schemas = {
         id,
         trigger: z.enum(['manual', 'automatic']),
         status: z.enum(['running', 'completed', 'failed', 'cancelled', 'unpublished']),
+        reason: z
+          .string()
+          .regex(/^[a-z][a-z0-9_]{0,80}$/)
+          .optional(),
+        accounting: compressionAccountingSchema.optional(),
       })
       .optional(),
     agentMessage: z

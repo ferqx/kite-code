@@ -16,8 +16,9 @@ import { createArtifactStore } from '../../../src/artifacts';
 import { createViewImagesTool } from '../../../src/files';
 import { openSqliteStore } from '../../../src/sqlite';
 
-for (const delivered of [true, false])
-  test(`image context read-only projection and manual compaction: delivered=${delivered}`, async () => {
+for (const scenario of ['delivered', 'unconfirmed', 'follow-up reconnect'] as const)
+  test(`image context projection: ${scenario}`, async () => {
+    const delivered = scenario === 'delivered';
     const root = temporaryDirectory('kite-image-projection-');
     const profile = { dataRoot: join(root, 'data'), profile: 'test' };
     const store = await openSqliteStore(profile);
@@ -27,6 +28,8 @@ for (const delivered of [true, false])
       first = true,
       compactions = 0,
       resetChecks = 0;
+    let followUp = false;
+    let followUpAttempts = 0;
     const requests: ModelRequest[] = [];
     const streaming = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -57,8 +60,15 @@ for (const delivered of [true, false])
           };
           yield { ...finish, reason: 'tool_calls' };
         } else {
-          if (!delivered && request.messages.some((m) => m.images?.length))
-            throw new ModelAttemptError('connection_failed', 'connection_interrupted');
+          if (!delivered && request.messages.some((m) => m.images?.length)) {
+            if (!followUp)
+              throw new ModelAttemptError('connection_failed', 'connection_interrupted', 'safe');
+            followUpAttempts++;
+            if (followUpAttempts === 1)
+              throw new ModelAttemptError('provider_unavailable', 'rate_limited', 'safe');
+            if (followUpAttempts === 2)
+              throw new ModelAttemptError('connection_failed', 'connection_refused', 'safe');
+          }
           yield {
             type: 'text_delta',
             text: compactions ? 'Source-labeled summary.' : 'Original visual answer.',
@@ -120,9 +130,10 @@ for (const delivered of [true, false])
         async prepare(input) {
           compactions++;
           expect(input.messages.flatMap((m) => m.images ?? [])).toHaveLength(0);
-          expect(
-            input.messages.some((m) => m.content.includes('Archived image availability')),
-          ).toBe(true);
+          if (delivered)
+            expect(
+              input.messages.some((m) => m.content.includes('Archived image availability')),
+            ).toBe(true);
           return {
             instructions: 'Summarize sources without changing their authority.',
             snapshot: {},
@@ -201,6 +212,48 @@ for (const delivered of [true, false])
         }
       }
       await completion;
+      if (scenario === 'follow-up reconnect') {
+        const old = await runtime.getView('s');
+        expect(old.runs.find((run) => run.originCommandId === 'work')).toMatchObject({
+          status: 'failed',
+          reason: 'image_delivery_outcome_unknown',
+        });
+        const start = requests.length;
+        followUp = true;
+        await runtime.submitCommand({
+          ...base,
+          commandId: 'greeting',
+          request: { kind: 'run.start', content: '你好' },
+        });
+        await runtime.waitForCommand('greeting');
+        const view = await runtime.getView('s');
+        expect(view.runs.find((run) => run.originCommandId === 'greeting')).toMatchObject({
+          status: 'completed',
+          reason: null,
+        });
+        const attempts = requests.slice(start);
+        expect(attempts).toHaveLength(3);
+        for (const request of attempts) {
+          expect(request.messages.some((message) => message.content === '你好')).toBe(true);
+          expect(request.messages.flatMap((message) => message.images ?? [])).toHaveLength(1);
+          expect(request.messages).toEqual(attempts[0]!.messages);
+        }
+        const first = await store.getExecution(attempts[0]!.requestId);
+        const second = await store.getExecution(attempts[1]!.requestId);
+        const third = await store.getExecution(attempts[2]!.requestId);
+        expect(first?.result).toMatchObject({ modelFailure: { detail: 'rate_limited' } });
+        expect(first?.result).not.toHaveProperty('imageWindow');
+        expect(second?.result).not.toHaveProperty('imageWindow');
+        expect(second?.decisionSource).toMatchObject({
+          retry: { previousExecutionId: first?.id, attempt: 2, maxAttempts: 6 },
+        });
+        expect(third?.decisionSource).toMatchObject({
+          retry: { previousExecutionId: second?.id, attempt: 3, maxAttempts: 6 },
+        });
+        expect(third?.result).toHaveProperty('imageWindow');
+        expect(view.messages.filter((message) => message.role === 'tool')).toHaveLength(1);
+        return;
+      }
       const requestsBefore = requests.length,
         readsBefore = pngReads;
       if (delivered) {
@@ -232,39 +285,47 @@ for (const delivered of [true, false])
       const compactRun = (await store.getView('s')).runs.find(
         (r) => r.originCommandId === 'compact',
       );
-      expect(compactRun).toMatchObject(
-        delivered
-          ? { status: 'completed' }
-          : { status: 'failed', reason: 'image_delivery_pending' },
-      );
-      expect(compactions).toBe(delivered ? 1 : 0);
-      expect(pngReads).toBe(readsBefore);
-      expect(requests.length).toBe(requestsBefore + (delivered ? 1 : 0));
+      expect(compactRun).toMatchObject({ status: 'completed' });
+      expect(compactions).toBe(1);
+      expect(requests.length).toBe(requestsBefore + 1);
+      const summary = requests.at(-1)!;
+      expect(summary.tools).toEqual([]);
+      expect(summary.messages.flatMap((m) => m.images ?? [])).toHaveLength(0);
+      const imageContext = summary.messages.find((m) => m.toolCallId === 'image');
+      expect(imageContext?.content).toContain('Archived image availability');
+      if (!delivered) expect(imageContext?.content).toContain('Delivery is unconfirmed');
+
+      const context = await store.getSelectedContext({
+        expectedStoreId: base.expectedStoreId,
+        sessionId: 's',
+      });
+      expect(context.compression).toBeDefined();
+      const summaryExecution = await store.getExecution(context.compression!.modelExecutionId);
+      expect(summaryExecution?.decisionSource).toMatchObject({ imageArchiveDirectory: true });
+      expect(summaryExecution?.result).not.toHaveProperty('imageWindow');
+      await runtime.resetCompressionContext({
+        ...base,
+        commandId: 'reset',
+        expectedContextSelectionId: selection,
+        expectedCompressionId: context.compression!.id,
+      });
+      await runtime.waitForCommand('reset');
+      const resetRun = (await store.getView('s')).runs.find((r) => r.originCommandId === 'reset');
+      const afterReset = await store.getSelectedContext({
+        expectedStoreId: base.expectedStoreId,
+        sessionId: 's',
+      });
       if (delivered) {
-        const context = await store.getSelectedContext({
-          expectedStoreId: base.expectedStoreId,
-          sessionId: 's',
-        });
-        expect(context.compression).toBeDefined();
-        await runtime.resetCompressionContext({
-          ...base,
-          commandId: 'reset',
-          expectedContextSelectionId: selection,
-          expectedCompressionId: context.compression!.id,
-        });
-        await runtime.waitForCommand('reset');
         expect(resetChecks).toBe(1);
-        expect(
-          (
-            await store.getSelectedContext({
-              expectedStoreId: base.expectedStoreId,
-              sessionId: 's',
-            })
-          ).compression,
-        ).toBeUndefined();
-        expect(requests.length).toBe(requestsBefore + 1);
-        expect(pngReads).toBe(readsBefore);
+        expect(resetRun?.status).toBe('completed');
+        expect(afterReset.compression).toBeUndefined();
+      } else {
+        expect(resetChecks).toBe(0);
+        expect(resetRun).toMatchObject({ status: 'failed', reason: 'compression_reset_unsafe' });
+        expect(afterReset.compression?.id).toBe(context.compression!.id);
       }
+      expect(requests.length).toBe(requestsBefore + 1);
+      expect(pngReads).toBe(readsBefore);
     } finally {
       release.resolve();
       await runtime.close();

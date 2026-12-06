@@ -1,6 +1,7 @@
 import type { Store } from '../port';
 import { AgentError } from '../types';
 import { readPublicMessages } from './agent-result-display';
+import { manualCompressionFailurePositionsSql } from './compression-display';
 import type { SqliteOperations } from './operations';
 
 /** Called inside one read transaction. SSE is only a wakeup; this durable cursor owns coverage. */
@@ -64,11 +65,16 @@ export function readMessageChanges(
             : ''
         }
       )
-      ${derived ? "UNION ALL SELECT id,seq FROM context_snapshot WHERE session_id=? AND kind='result_ref'" : ''}
+      ${
+        derived
+          ? `UNION ALL SELECT id,seq FROM context_snapshot WHERE session_id=? AND kind='result_ref'
+             UNION ALL SELECT id,seq FROM (${manualCompressionFailurePositionsSql})`
+          : ''
+      }
     ) WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?`,
     input.sessionId,
     ...direct,
-    ...(derived ? [input.sessionId] : []),
+    ...(derived ? [input.sessionId, input.sessionId, input.afterSeq ?? '0', upperSeq] : []),
     input.afterSeq ?? '0',
     upperSeq,
     pageLimit,

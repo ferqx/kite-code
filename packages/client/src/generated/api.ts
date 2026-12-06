@@ -3768,6 +3768,8 @@ export type Message = {
     id: string;
     trigger: 'manual' | 'automatic';
     status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+    reason?: string;
+    accounting?: { basis: 'local-context-estimate-v1'; beforeTokens: number; afterTokens: number };
   };
   agentMessage?: {
     messageId: string;
@@ -4647,6 +4649,12 @@ export type SelectedContextPage = {
       id: string;
       trigger: 'manual' | 'automatic';
       status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+      reason?: string;
+      accounting?: {
+        basis: 'local-context-estimate-v1';
+        beforeTokens: number;
+        afterTokens: number;
+      };
     };
     agentMessage?: {
       messageId: string;
@@ -5080,6 +5088,8 @@ export type MessageList = Array<{
     id: string;
     trigger: 'manual' | 'automatic';
     status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+    reason?: string;
+    accounting?: { basis: 'local-context-estimate-v1'; beforeTokens: number; afterTokens: number };
   };
   agentMessage?: {
     messageId: string;
@@ -5221,6 +5231,12 @@ export type MessageChangesPage = {
       id: string;
       trigger: 'manual' | 'automatic';
       status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+      reason?: string;
+      accounting?: {
+        basis: 'local-context-estimate-v1';
+        beforeTokens: number;
+        afterTokens: number;
+      };
     };
     agentMessage?: {
       messageId: string;
@@ -5439,6 +5455,12 @@ export type SessionView = {
       id: string;
       trigger: 'manual' | 'automatic';
       status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+      reason?: string;
+      accounting?: {
+        basis: 'local-context-estimate-v1';
+        beforeTokens: number;
+        afterTokens: number;
+      };
     };
     agentMessage?: {
       messageId: string;

@@ -19002,6 +19002,31 @@
           "status": {
             "type": "string",
             "enum": ["running", "completed", "failed", "cancelled", "unpublished"]
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,80}$"
+          },
+          "accounting": {
+            "type": "object",
+            "properties": {
+              "basis": {
+                "type": "string",
+                "const": "local-context-estimate-v1"
+              },
+              "beforeTokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "afterTokens": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["basis", "beforeTokens", "afterTokens"],
+            "additionalProperties": false
           }
         },
         "required": ["id", "trigger", "status"],
@@ -23918,6 +23943,31 @@
                 "status": {
                   "type": "string",
                   "enum": ["running", "completed", "failed", "cancelled", "unpublished"]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,80}$"
+                },
+                "accounting": {
+                  "type": "object",
+                  "properties": {
+                    "basis": {
+                      "type": "string",
+                      "const": "local-context-estimate-v1"
+                    },
+                    "beforeTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "afterTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["basis", "beforeTokens", "afterTokens"],
+                  "additionalProperties": false
                 }
               },
               "required": ["id", "trigger", "status"],
@@ -26606,6 +26656,31 @@
             "status": {
               "type": "string",
               "enum": ["running", "completed", "failed", "cancelled", "unpublished"]
+            },
+            "reason": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,80}$"
+            },
+            "accounting": {
+              "type": "object",
+              "properties": {
+                "basis": {
+                  "type": "string",
+                  "const": "local-context-estimate-v1"
+                },
+                "beforeTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "afterTokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": ["basis", "beforeTokens", "afterTokens"],
+              "additionalProperties": false
             }
           },
           "required": ["id", "trigger", "status"],
@@ -27461,6 +27536,31 @@
                 "status": {
                   "type": "string",
                   "enum": ["running", "completed", "failed", "cancelled", "unpublished"]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,80}$"
+                },
+                "accounting": {
+                  "type": "object",
+                  "properties": {
+                    "basis": {
+                      "type": "string",
+                      "const": "local-context-estimate-v1"
+                    },
+                    "beforeTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "afterTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["basis", "beforeTokens", "afterTokens"],
+                  "additionalProperties": false
                 }
               },
               "required": ["id", "trigger", "status"],
@@ -28646,6 +28746,31 @@
                 "status": {
                   "type": "string",
                   "enum": ["running", "completed", "failed", "cancelled", "unpublished"]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,80}$"
+                },
+                "accounting": {
+                  "type": "object",
+                  "properties": {
+                    "basis": {
+                      "type": "string",
+                      "const": "local-context-estimate-v1"
+                    },
+                    "beforeTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "afterTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": ["basis", "beforeTokens", "afterTokens"],
+                  "additionalProperties": false
                 }
               },
               "required": ["id", "trigger", "status"],

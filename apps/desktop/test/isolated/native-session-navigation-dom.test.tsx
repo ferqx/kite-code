@@ -1292,31 +1292,29 @@ test('opening the selected parent preserves its child tab without selecting agai
   }
 });
 
-test('same-selection refresh retains the hot compression DOM and label; true permission loss revokes it', async () => {
+test('same-selection refresh and permission recovery keep hot compression quiet', async () => {
   const f = fixture(true, false, '', true);
   try {
     await f.render();
     await f.click('Original');
-    await until(() => !!f.host.querySelector('.context-compacted'));
-    const row = f.host.querySelector('.context-compacted')!;
-    const turn = row.closest('.agent-turn');
-    expect(row.textContent).toBe('压缩上下文中');
+    await until(() => f.host.textContent?.includes('Parent transcript') === true);
+    const assertQuiet = () => {
+      expect(f.host.querySelector('.context-compacted')).toBeNull();
+      expect(f.host.textContent).not.toContain('进行中');
+      expect(f.host.textContent).toContain('Parent transcript');
+    };
+    assertQuiet();
     for (let index = 0; index < 3; index++) {
       await f.refreshing(true);
-      expect(f.host.querySelector('.context-compacted') === row).toBe(true);
-      expect(row.textContent).toBe('压缩上下文中');
-      expect(row.classList.contains('running')).toBe(true);
+      assertQuiet();
       await f.refreshing(false);
-      expect(f.host.querySelector('.context-compacted') === row).toBe(true);
-      expect(row.closest('.agent-turn') === turn).toBe(true);
-      expect(f.host.querySelectorAll('.context-compacted')).toHaveLength(1);
+      assertQuiet();
     }
     await f.unavailable(true);
     expect(f.host.querySelector('.context-compacted')).toBeNull();
     expect(f.host.textContent).toContain('Parent transcript');
     await f.unavailable(false);
-    await until(() => !!f.host.querySelector('.context-compacted'));
-    expect(f.host.querySelector('.context-compacted')?.textContent).toBe('压缩上下文中');
+    assertQuiet();
   } finally {
     await f.close();
   }

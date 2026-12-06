@@ -6,6 +6,7 @@ export type PromptShortcut = {
   group?: 'file' | 'skill' | 'plugin';
   tag?: string;
   detail?: string;
+  standalone?: boolean;
   commit?: (draft: string) => boolean;
   insert?: string;
   action?: () => void;

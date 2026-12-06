@@ -1,14 +1,15 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createRuntime } from '@kite-ai/agent';
 import { openSqliteStore } from '@kite-ai/agent/sqlite';
 import { createClient } from '@kite-ai/client';
+import {
+  removeTemporaryDirectory,
+  temporaryDirectory,
+} from '../../../../tests/fixtures/test-filesystem';
 import { startService } from '../../src';
 
 test('real HTTP pending queue reorders original commands and withdraws without cancelling the active Run', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-http-input-queue-')));
+  const root = temporaryDirectory('kite-http-input-queue-');
   const store = await openSqliteStore({ dataRoot: root, profile: 'test' });
   const expectedStoreId = (await store.getMetadata()).storeId;
   const base = { expectedStoreId, sessionId: 's', subjectId: 'owner' };
@@ -135,6 +136,6 @@ test('real HTTP pending queue reorders original commands and withdraws without c
     await service.close();
     await runtime.close();
     await store.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTemporaryDirectory(root);
   }
 }, 10000);

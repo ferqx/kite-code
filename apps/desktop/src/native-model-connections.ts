@@ -1,5 +1,6 @@
 import type { Message } from '@kite-ai/client';
 import type { Message as DesktopMessage } from '@kite-ai/ui/desktop';
+import { imageRequestOutcomeUnknown } from './native-image-failure';
 import type { NativeRunFact, NativeToolExecution } from './tool-messages-bridge';
 
 const reasons = ['connection_failed', 'provider_unavailable', 'stream_incomplete'];
@@ -133,6 +134,15 @@ export function nativeModelConnections(
   const originals = new Map(messages.map((message) => [message.id, message]));
   for (const [root, execution] of chains) {
     const run = runs.get(execution.runId!)!;
+    const result = execution.result;
+    const imageOutcomeUnknown =
+      imageRequestOutcomeUnknown(run.reason) ||
+      (result !== null &&
+        typeof result === 'object' &&
+        !Array.isArray(result) &&
+        imageRequestOutcomeUnknown(result.code));
+    const attempts = execution.modelRetry?.attempt ?? 1;
+    if (imageOutcomeUnknown && attempts === 1) continue;
     const turnId = identity(run.id);
     const receiving = messages.some(
       (message) =>
@@ -142,10 +152,13 @@ export function nativeModelConnections(
         message.sourceIds?.includes(execution.id) &&
         (message.firstOutput || message.content),
     );
-    const connected = execution.status === 'succeeded' || (receiving && !retryable(execution));
+    const connected =
+      execution.status === 'succeeded' ||
+      (receiving &&
+        !retryable(execution) &&
+        !(imageOutcomeUnknown && execution.status === 'failed'));
     const cancelled = run.status === 'cancelled' || execution.status === 'cancelled';
     const maximumAttempts = execution.modelRetry?.maxAttempts ?? 6;
-    const attempts = execution.modelRetry?.attempt ?? 1;
     const canRetry = attempts < maximumAttempts;
     const exhausted =
       !run.isActive &&

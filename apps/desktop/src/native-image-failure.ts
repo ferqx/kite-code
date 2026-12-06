@@ -1,16 +1,22 @@
+export function imageRequestOutcomeUnknown(reason: unknown): boolean {
+  return (
+    reason === 'image_window_outcome_unknown' ||
+    reason === 'image_observation_outcome_unknown' ||
+    reason === 'image_delivery_outcome_unknown'
+  );
+}
+
 /** Only persisted, closed reason codes determine this copy. Never display provider text,
  * archived paths, hashes, or a speculative HTTP/network cause in the transcript. */
 export function nativeImageFailure(
   reason: string | null | undefined,
 ): { summary: string; text: string } | undefined {
+  if (imageRequestOutcomeUnknown(reason))
+    return {
+      summary: '图片处理结果未确认',
+      text: '未能确认本次图片请求是否完整完成，已停止自动重发。请先核对本轮已保存的回复与工具结果；确认模型连接可用后，可发送继续请求并说明需要查看的图片。',
+    };
   switch (reason) {
-    case 'image_window_outcome_unknown':
-    case 'image_observation_outcome_unknown':
-    case 'image_delivery_outcome_unknown':
-      return {
-        summary: '图片处理结果未确认',
-        text: '未能确认本次图片请求是否完整完成，已停止自动重发。请先核对本轮已保存的回复与工具结果；确认模型连接可用后，可发送继续请求并说明需要查看的图片。',
-      };
     case 'image_member_provider_limit':
       return {
         summary: '单张图片仍超出模型服务限制',

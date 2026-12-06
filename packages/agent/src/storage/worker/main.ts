@@ -11,7 +11,7 @@ import {
   closeAbandonedOwnerTitles,
   hasPendingOwnerCommands,
   hasUnsettledOwnerGroup,
-  ordinaryOwnerInput,
+  independentOwnerInput,
   pendingOutputCollectionCommand,
 } from '../sqlite/owner-dispatch';
 import { readRecoveryToolHistory, readStoppedModelHistory } from '../sqlite/recovery-history';
@@ -175,18 +175,18 @@ function execute(request: WorkerRequest): void {
         if (session.parent_id !== null) throw new AgentError('group_root_required');
         closeAbandonedOwnerTitles(operations!, sessionId);
         const storeId = operations!.metadata().storeId;
-        const ordinaryInput =
+        const ownerInput =
           args[2] === undefined
             ? undefined
             : operations!.row(
                 `SELECT c.id FROM command c WHERE c.id=? AND c.session_id=? AND c.origin_store_id=?
-                 AND c.status='accepted' AND ${ordinaryOwnerInput}`,
+                 AND c.status='accepted' AND ${independentOwnerInput}`,
                 String(args[2]),
                 sessionId,
                 storeId,
               );
         const candidate =
-          !ordinaryInput && args[2] !== undefined
+          !ownerInput && args[2] !== undefined
             ? operations!.row(
                 `SELECT c.* FROM command c JOIN session source ON source.id=c.session_id
                  WHERE c.id=? AND source.root_id=? AND source.delete_requested=0
@@ -208,7 +208,7 @@ function execute(request: WorkerRequest): void {
             operations!,
             sessionId,
             storeId,
-            ordinaryInput || archive ? 'live' : 'all',
+            ownerInput || archive ? 'live' : 'all',
           )
         )
           throw new AgentError('recovery_required');

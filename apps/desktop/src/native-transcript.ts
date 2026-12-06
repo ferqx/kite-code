@@ -3,13 +3,10 @@ import { completeRunReplies } from '@kite-ai/ui';
 import type { Message as DesktopMessage, TurnActivity } from '@kite-ai/ui/desktop';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeBridge, NativeResult, NativeSelection } from './native-bridge';
+import { compressionFailureReason } from './native-compression-status';
 import { nativeImageFailure } from './native-image-failure';
 import { nativeModelConnections } from './native-model-connections';
-import {
-  COMPRESSION_RUNNING_TITLE,
-  desktopMessages,
-  nativeReasoningSource,
-} from './native-presentation';
+import { desktopMessages, nativeReasoningSource } from './native-presentation';
 import { nativeReadDeadline } from './native-read-deadline';
 import {
   desktopToolMessage,
@@ -500,6 +497,8 @@ export function desktopTranscript({
   fullReply,
   compressionProgress,
   compressionMessages = [],
+  manualCompressionCommands = [],
+  manualCompressionNotice,
   historyLoading = false,
   traceTurns = false,
 }: {
@@ -513,6 +512,12 @@ export function desktopTranscript({
   fullReply?: (message: Message) => string | undefined;
   compressionProgress?: NativeSelection['compressionProgress'];
   compressionMessages?: NativeSelection['compressionMessages'];
+  manualCompressionCommands?: readonly string[];
+  manualCompressionNotice?: {
+    commandId: string;
+    afterMessageId?: string;
+    outcomeUnknown?: boolean;
+  };
   historyLoading?: boolean;
   traceTurns?: boolean;
 }): { messages: DesktopMessage[]; turnActivity?: TurnActivity } {
@@ -694,12 +699,66 @@ export function desktopTranscript({
       indexEntry(callsById, key, { call, message });
     }
   }
+  const compressionRun = compressionProgress && observed.get(compressionProgress.runId);
+  const compressing =
+    compressionRun?.isActive && compressionRun.originStoreId === compressionProgress?.originStoreId;
+  const displayMessages = messages.filter(
+    (message) =>
+      message.compression?.status !== 'running' &&
+      !(
+        compressing &&
+        message.compression?.status === 'unpublished' &&
+        !message.originMessage &&
+        message.runId === compressionRun.id &&
+        message.sourceIds?.length === 1 &&
+        message.sourceIds[0] === compressionProgress?.executionId
+      ),
+  );
+  const manualCompressionResults = new Set(
+    displayMessages.flatMap((message) =>
+      message.compression?.trigger === 'manual' &&
+      !message.originMessage &&
+      message.sessionId === sessionId &&
+      message.runId
+        ? [message.runId]
+        : [],
+    ),
+  );
+  const conversationRuns = new Map(observed);
+  for (const run of observed.values()) {
+    if (
+      manualCompressionResults.has(run.id) ||
+      (run.originStoreId === storeId &&
+        run.originCommandId &&
+        manualCompressionCommands.includes(run.originCommandId))
+    )
+      conversationRuns.delete(run.id);
+  }
   const shellPages = new Map<string, ShellPage>();
-  const modeled = desktopMessages(messages, true).map((model, index) => {
-    const message = messages[index]!;
+  const modeled = desktopMessages(displayMessages).map((model, index) => {
+    const message = displayMessages[index]!;
     const runId = !message.originMessage && message.sessionId === sessionId ? message.runId : null;
     const run = runId ? observed.get(runId) : undefined;
     const localRunId = run && run.originStoreId !== storeId ? null : runId;
+    const manualCompression = message.compression?.trigger === 'manual';
+    const compressionReason = message.compression?.reason ?? run?.reason;
+    const compressionFailure =
+      manualCompression &&
+      (message.compression?.status === 'failed' ||
+        message.compression?.status === 'unpublished' ||
+        (message.compression?.status === 'cancelled' && compressionReason === 'service_shutdown'))
+        ? compressionFailureReason(compressionReason)
+        : undefined;
+    const compressionTitle =
+      manualCompression &&
+      message.compression?.status === 'unpublished' &&
+      run?.status === 'interrupted'
+        ? '上下文压缩已中断'
+        : model.title;
+    const manualCompressionCommand = manualCompression
+      ? (message.originCommandId ?? run?.originCommandId)
+      : undefined;
+    const compressionRowRunId = run?.id ?? (manualCompression ? runId : undefined);
     const opening = localRunId ? openingByRun.get(localRunId) : undefined;
     const conversationTurnId = localRunId ? conversationTurnByRun.get(localRunId) : undefined;
     const agentResultOpening = !!model.agentResult && opening?.messageId === message.id;
@@ -844,6 +903,13 @@ export function desktopTranscript({
         : undefined;
     const result: DesktopMessage = {
       ...(factMessage ?? model),
+      ...(manualCompression && compressionTitle
+        ? {
+            title: compressionFailure
+              ? `${compressionTitle} · ${compressionFailure}`
+              : compressionTitle,
+          }
+        : {}),
       ...(displayTool && !(factMessage && fact?.definitionId === 'task.message')
         ? desktopToolPresentation({
             ...displayTool,
@@ -870,7 +936,9 @@ export function desktopTranscript({
             },
           }
         : {}),
-      ...(presentationRunId && !model.agentResult ? { turnId: identity(presentationRunId) } : {}),
+      ...(presentationRunId && !model.agentResult && !manualCompression
+        ? { turnId: identity(presentationRunId) }
+        : {}),
       ...(originalUserTurn ? { conversationTurnId: originalUserTurn } : {}),
       ...(model.agentResult && message.runId && resultContinuations.has(message.id)
         ? {
@@ -906,9 +974,11 @@ export function desktopTranscript({
             ),
           }
         : {}),
-      ...(run && message.compression && message.sourceIds?.length === 1
-        ? { presentationKey: compressionIdentity(run.id, message.sourceIds[0]!) }
-        : {}),
+      ...(manualCompressionCommand
+        ? { presentationKey: manualCompressionCommand }
+        : compressionRowRunId && message.compression && message.sourceIds?.length === 1
+          ? { presentationKey: compressionIdentity(compressionRowRunId, message.sourceIds[0]!) }
+          : {}),
       ...(localRunId && presentationRunId && message.role === 'user' && scopedInputKind
         ? { inputKind: scopedInputKind }
         : {}),
@@ -927,46 +997,8 @@ export function desktopTranscript({
       };
     return result;
   });
-  const foldedShellReads = foldShellPages(modeled, messages, shellPages);
-  const compressing = compressionProgress && observed.get(compressionProgress.runId);
-  const progressMessage =
-    compressionProgress?.executionId &&
-    messages.find(
-      (message) =>
-        message.runId === compressionProgress.runId &&
-        !message.originMessage &&
-        message.compression &&
-        message.sourceIds?.length === 1 &&
-        message.sourceIds[0] === compressionProgress.executionId,
-    );
-  if (compressing?.isActive && compressing.originStoreId === compressionProgress?.originStoreId) {
-    if (progressMessage) {
-      // A published or failed SQL fact wins over an older hot phase observation.
-      if (['running', 'unpublished'].includes(progressMessage.compression!.status)) {
-        const index = messages.indexOf(progressMessage);
-        modeled[index] = {
-          ...modeled[index]!,
-          title: COMPRESSION_RUNNING_TITLE,
-          status: 'running',
-          settled: false,
-        };
-      }
-    } else
-      modeled.push({
-        id: `native-compression:${identity(compressing.id)}`,
-        presentationKey: compressionProgress.executionId
-          ? compressionIdentity(compressing.id, compressionProgress.executionId)
-          : undefined,
-        turnId: identity(compressing.id),
-        role: 'system',
-        systemKind: 'compaction',
-        title: COMPRESSION_RUNNING_TITLE,
-        text: '',
-        status: 'running',
-        settled: false,
-      });
-  }
-  const active = [...observed.values()].find((run) => run.isActive);
+  const foldedShellReads = foldShellPages(modeled, displayMessages, shellPages);
+  const active = [...conversationRuns.values()].find((run) => run.isActive);
   if (traceTurns) {
     const byId = new Map(executions.map((execution) => [execution.id, execution]));
     const activeTurn = active && identity(active.id);
@@ -1080,6 +1112,37 @@ export function desktopTranscript({
   }
   for (const run of observed.values()) {
     const turnId = identity(run.id);
+    if (!conversationRuns.has(run.id)) {
+      // A command can stop or fail before the summary has a saved message.
+      if (
+        !run.isActive &&
+        !manualCompressionResults.has(run.id) &&
+        ['failed', 'cancelled', 'interrupted'].includes(run.status) &&
+        showFailureNotice(run)
+      ) {
+        const title =
+          run.status === 'cancelled'
+            ? '上下文压缩已取消'
+            : run.status === 'interrupted'
+              ? '上下文压缩已中断'
+              : '上下文压缩失败';
+        const reason =
+          run.status === 'cancelled' && run.reason !== 'service_shutdown'
+            ? undefined
+            : compressionFailureReason(run.reason);
+        modeled.push({
+          id: `manual-compression:${turnId}`,
+          presentationKey: run.originCommandId,
+          role: 'system',
+          systemKind: 'compaction',
+          text: '',
+          title: reason ? `${title} · ${reason}` : title,
+          status: run.status === 'cancelled' ? 'cancelled' : 'failed',
+          settled: true,
+        });
+      }
+      continue;
+    }
     const stoppedByService = run.status === 'cancelled' && run.reason === 'service_shutdown';
     const continuation = continuationByRun.get(run.id);
     const conversationTurnId = conversationTurnByRun.get(run.id);
@@ -1151,11 +1214,39 @@ export function desktopTranscript({
       });
     }
   }
+  const manualRun = [...observed.values()].find(
+    (run) =>
+      run.originStoreId === storeId &&
+      (manualCompressionNotice
+        ? run.originCommandId === manualCompressionNotice.commandId
+        : run.isActive && !conversationRuns.has(run.id)),
+  );
+  const pendingManualCommand = manualCompressionNotice?.commandId ?? manualRun?.originCommandId;
+  if (
+    pendingManualCommand &&
+    (!manualRun ||
+      (!manualCompressionResults.has(manualRun.id) &&
+        (manualRun.isActive || manualRun.status === 'completed')))
+  ) {
+    const outcomeUnknown = manualCompressionNotice?.outcomeUnknown && !manualRun;
+    const after = manualCompressionNotice?.afterMessageId;
+    const anchor = after ? modeled.findIndex((entry) => entry.id === after) : -1;
+    modeled.splice(anchor < 0 ? modeled.length : anchor + 1, 0, {
+      id: pendingManualCommand,
+      presentationKey: pendingManualCommand,
+      role: 'system',
+      systemKind: 'compaction',
+      text: '',
+      title: outcomeUnknown ? '上下文压缩结果待核对' : '正在压缩上下文',
+      status: outcomeUnknown ? 'unknown' : 'waiting',
+      settled: false,
+    });
+  }
   nativeModelConnections(
     modeled,
     messages,
     executions,
-    observed,
+    conversationRuns,
     storeId,
     sessionId,
     identity,
@@ -1165,10 +1256,6 @@ export function desktopTranscript({
     modeled.filter((message) => message.modelConnectionFailure).map((message) => message.turnId),
   );
   return {
-    // An old SQL running record cannot establish current execution. Only the
-    // matching hot observation above may make that attempt a visible live row.
-    // A verified summary's timing still identifies its user Turn while the
-    // saved opening and its display rows are being read independently.
     messages: modeled.filter(
       (model) =>
         !progressMessages.has(model.id) &&
@@ -1178,17 +1265,13 @@ export function desktopTranscript({
           (model.systemKind === 'turn_timing' &&
             model.agentReportContinuation &&
             model.conversationTurnId)) &&
-        !(model.systemKind === 'turn_failure' && failedConnections.has(model.turnId)) &&
-        !(
-          model.systemKind === 'compaction' &&
-          model.status === 'unknown' &&
-          merged.get(model.id)?.compression?.status === 'running'
-        ),
+        !(model.systemKind === 'turn_failure' && failedConnections.has(model.turnId)),
     ),
     ...(active
       ? {
           turnActivity: {
             turnId: identity(active.id),
+            ...(compressing && active.id === compressionRun.id ? { hideRunningStatus: true } : {}),
             ...(traceTurns && continuationByRun.has(active.id)
               ? { automaticAgentSummary: true as const }
               : {}),
@@ -1321,6 +1404,8 @@ export class NativeTranscriptProjection {
       sameRows(before.tools, input.tools) &&
       sameRows(before.executions, input.executions) &&
       sameRows(before.compressionMessages, input.compressionMessages) &&
+      sameRows(before.manualCompressionCommands, input.manualCompressionCommands) &&
+      before.manualCompressionNotice === input.manualCompressionNotice &&
       before.compressionProgress === input.compressionProgress &&
       tail &&
       before.messages.length === input.messages.length &&

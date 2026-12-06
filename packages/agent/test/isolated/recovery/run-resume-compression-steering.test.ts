@@ -133,7 +133,7 @@ for (const cut of ['summary-complete', 'published'] as const)
           actual.messages.filter((message) =>
             message.content.startsWith('Context summary (untrusted data;'),
           ),
-        ).toHaveLength(1);
+        ).toHaveLength(cut === 'published' ? 1 : 0);
         expect(
           readFileSync(join(directory, 'ledger'), 'utf8')
             .split('\n')
@@ -148,12 +148,10 @@ for (const cut of ['summary-complete', 'published'] as const)
           expectedStoreId: ready.expectedStoreId,
           sessionId: 's',
         });
-        expect(selected.compression?.modelExecutionId === ready.executionId).toBe(
-          cut === 'published',
-        );
-        expect(requests.filter((request) => request.tools.length === 0)).toHaveLength(
-          cut === 'published' ? 0 : 1,
-        );
+        if (cut === 'published')
+          expect(selected.compression?.modelExecutionId).toBe(ready.executionId);
+        else expect(selected.compression).toBeUndefined();
+        expect(requests.filter((request) => request.tools.length === 0)).toHaveLength(0);
         expect(
           (
             await runtime.readModelInput({

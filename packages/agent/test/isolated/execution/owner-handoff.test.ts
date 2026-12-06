@@ -242,6 +242,18 @@ for (const scenario of ['pending', 'unknown', 'cancel', 'other_session'] as cons
         expect(unknown.status).toBe('outcome_unknown');
         expect(unknown.resultRevision).toBe('1');
         expect(unknown.callId).toBe('unknown');
+        const compression = await runtime
+          .compressContext({
+            expectedStoreId,
+            sessionId: 's',
+            subjectId: 'owner',
+            commandId: 'refused-compression',
+            expectedContextSelectionId: (await store.getSession('s'))!.contextSelectionId,
+          })
+          .catch((error: unknown) => error);
+        expect(compression).toMatchObject({ code: 'compression_execution_outcome_unknown' });
+        expect(await store.getCommand('refused-compression')).toBeNull();
+        expect(await store.getExecution(unknown.id)).toEqual(unknown);
         const feedback = model.requests[1]!.messages.find(
           (message) => message.toolCallId === 'unknown',
         )!;

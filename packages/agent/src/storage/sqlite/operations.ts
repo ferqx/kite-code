@@ -88,7 +88,7 @@ import {
   readAgentTargets,
   readRunAgentWaitRefs,
 } from './child-query-operations';
-import { compressionDisplay } from './compression-display';
+import { compressionDisplay, readCompressionStateMessages } from './compression-display';
 import {
   beginCompression,
   commitCompression,
@@ -191,7 +191,9 @@ import {
 } from './output-collection';
 import { OutputFileIndex, outputChangeRunId } from './output-file-index';
 import {
+  assertManualCompressionHistoryReady,
   hasUnknownOwnerEffects,
+  independentOwnerInput,
   listPendingOutputCollectionCommands,
   ordinaryOwnerInput,
   outputCollectionCandidate,
@@ -1909,7 +1911,11 @@ export class SqliteOperations {
         const restricted =
           !!owner && hasUnknownOwnerEffects(this, owner.sessionId, this.metadata().storeId);
         const pendingFilter =
-          args[3] === true || restricted ? ordinaryOwnerInput : runnableCommandPredicate('c');
+          args[3] === true
+            ? ordinaryOwnerInput
+            : args[3] === 'owner-inputs' || restricted
+              ? independentOwnerInput
+              : runnableCommandPredicate('c');
         const accepted = this.rows(
           `SELECT c.* FROM command c WHERE c.session_id=? AND c.status='accepted'
             AND c.kind NOT IN('job.reconcile','run.resume') AND ${pendingFilter}
@@ -1917,7 +1923,7 @@ export class SqliteOperations {
           sessionId,
           maximum,
         );
-        if (owner && args[3] !== true && accepted.length < maximum) {
+        if (owner && !args[3] && accepted.length < maximum) {
           accepted.push(
             ...listPendingOutputCollectionCommands(
               this,
@@ -1982,6 +1988,12 @@ export class SqliteOperations {
           )
             throw new AgentError('command_not_startable');
           if (command.status !== 'accepted') throw new AgentError('command_not_accepted');
+          if (command.kind === 'context.compress')
+            assertManualCompressionHistoryReady(
+              this,
+              String(command.session_id),
+              input.expectedStoreId,
+            );
           assertCurrentChildPurpose(this, String(command.session_id));
           if (
             this.row(
@@ -3282,39 +3294,7 @@ export class SqliteOperations {
               })
               .reverse(),
             messages: lightweight
-              ? this.rows(
-                  `SELECT m.id,m.session_id,m.run_id,m.seq,m.role,m.status,
-                      e.id AS execution_id
-                    FROM execution e CROSS JOIN message m
-                    WHERE e.session_id=? AND e.kind='model'
-                      AND CASE WHEN json_valid(e.decision_source_json)
-                        THEN json_extract(e.decision_source_json,'$.compressionId') END IS NOT NULL
-                      AND m.session_id=e.session_id AND m.role='assistant'
-                      AND CAST(CASE WHEN json_valid(m.source_json)
-                        THEN json_extract(m.source_json,'$.sourceIds[0]') END AS TEXT)=e.id
-                    ORDER BY m.seq DESC LIMIT 32`,
-                  id,
-                )
-                  .reverse()
-                  .flatMap((row): MessageRecord[] => {
-                    const sourceIds = [String(row.execution_id)];
-                    const compression = compressionDisplay(this, row, { sourceIds });
-                    return compression
-                      ? [
-                          {
-                            id: String(row.id),
-                            sessionId: id,
-                            runId: String(row.run_id),
-                            seq: String(row.seq),
-                            role: 'assistant',
-                            status: row.status as MessageRecord['status'],
-                            content: '',
-                            sourceIds,
-                            compression,
-                          },
-                        ]
-                      : [];
-                  })
+              ? readCompressionStateMessages(this, id, String(session.next_seq))
               : readPublicMessages(this, id, '0', '9223372036854775807', 200),
             snapshotCursor: meta.lastChangeCursor,
             storeId: meta.storeId,

@@ -18,6 +18,7 @@ import {
 } from './human-work-control';
 import { admitInputFiles } from './input-file-imports';
 import type { SqliteOperations } from './operations';
+import { assertManualCompressionHistoryReady } from './owner-dispatch';
 import { revokePermissionGrant } from './permission-grants';
 
 type Row = Record<string, string | number | bigint | null>;
@@ -232,6 +233,8 @@ export function validateInputRequest(
         typeof value.focus !== 'string')
     )
       throw new AgentError('invalid_compression_request');
+    if (value.kind === 'context.compress')
+      assertManualCompressionHistoryReady(db, input.sessionId, input.expectedStoreId);
     return null;
   }
   if (value.kind === 'run.start') {

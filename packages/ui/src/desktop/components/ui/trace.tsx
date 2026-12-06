@@ -27,7 +27,7 @@ function TraceLine({
       data-trace-line=""
       data-status={status}
       className={cn(
-        'flex max-w-full min-w-0 items-center gap-2 text-muted-foreground data-[status=running]:*:data-[slot=trace-title]:shimmer',
+        'flex max-w-full min-w-0 items-center gap-2 text-muted-foreground motion-safe:data-[status=running]:*:data-[slot=trace-title]:shimmer',
         className,
       )}
       {...props}

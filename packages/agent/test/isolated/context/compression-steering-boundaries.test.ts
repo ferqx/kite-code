@@ -52,6 +52,7 @@ for (const outcome of [
   'cancelled',
   'run-cancel',
   'forged-cancel',
+  'queue-during-summary',
 ] as const)
   test(`public steer arriving in a dispatched automatic summary preserves exact corrections (${outcome})`, async () => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-steer-summary-boundary-')));
@@ -177,6 +178,54 @@ for (const outcome of [
       }
       expect(summaries).toHaveLength(1);
       expect(summaries[0]!.messages.some((message) => message.content === guide)).toBe(false);
+      if (outcome === 'queue-during-summary') {
+        await runtime.submitCommand({
+          ...base,
+          commandId: 'queued',
+          request: {
+            kind: 'input.follow_up',
+            afterRunId: run.id,
+            contextSelectionId: run.contextSelectionId,
+            content: guide,
+          },
+        });
+        const rejected = await runtime
+          .submitCommand({
+            ...base,
+            commandId: 'promote-queued',
+            request: {
+              kind: 'input.steer',
+              queuedInputCommandId: 'queued',
+              targetRunId: run.id,
+              contextSelectionId: run.contextSelectionId,
+              content: guide,
+            },
+          })
+          .catch((error: unknown) => error);
+        expect(rejected).toMatchObject({ code: 'input_queue_steer_compression_active' });
+        expect((await store.getCommand('queued'))?.status).toBe('accepted');
+        expect(await store.getCommand('promote-queued')).toBeNull();
+        releaseBusiness.release();
+        releaseSummary.release();
+        await runtime.waitForCommand('work', { timeoutMs: 8000 });
+        const queued = await runtime.waitForCommand('queued', { timeoutMs: 8000 });
+        const successor = (queued.receipt as { runId: string }).runId;
+        expect(successor).not.toBe(run.id);
+        expect((await store.getRun(run.id))?.status).toBe('completed');
+        await until(
+          async () => (await store.getRun(successor))?.status === 'completed' || undefined,
+        );
+        expect(
+          (await store.getModelContext({ expectedStoreId, sessionId: 's' })).compression,
+        ).toBeDefined();
+        expect(summaries).toHaveLength(1);
+        expect(requests).toHaveLength(3);
+        expect(requests[1]!.messages.some((message) => message.content === guide)).toBe(false);
+        expect(requests[2]!.messages.filter((message) => message.content === guide)).toHaveLength(
+          1,
+        );
+        return;
+      }
       if (outcome !== 'published-correction') {
         await runtime.submitCommand({
           ...base,

@@ -43,8 +43,8 @@ Desktop 配套 Service 启动后，按当前 Store 与主体分页核查仍活�
 | Model 从未派发，因已应用 steer 被准确取消替代 | 核原 Command／Message／应用回执与 superseded IDs，使用当前历史创建新请求，原取消尝试不重放 |
 | Model running/dispatching，或最后一次 failed/incomplete，且没有派生 Tool/Job | 保留 partial 和旧身份；原子结束未闭合尝试，下一请求创建新 Execution 与 retry lineage |
 | 完整 Model 与已结算 Tool | 使用完整输出和准确原结果，不重发模型段或已确认效果 |
-| 自动压缩 Model 中断、完整摘要尚未发布 | pending 不进入上下文；保留上个已发布点，按普通压缩边界创建新摘要尝试 |
-| 超限恢复摘要从未派发，或摘要已成功但尚未发布 | 保存未派发尝试的结算事实，按同一原拒绝重新准备摘要，保留一次减量业务派发资格 |
+| 自动压缩准备后中断、完整摘要尚未发布 | 从未派发的摘要结算为未派发，已尝试的摘要保留原结果。接续原轮次时跳过自动压缩，使用上个已发布点或原上下文 |
+| 业务 Model 已明确超限，超限恢复摘要已准备但尚未发布 | 保存原裁决与摘要执行事实，接续时以原超限报错结束，避免重复申请摘要或再次派发已知超限的业务窗口 |
 | 压缩已经发布 | 沿原 selected 点读取，不因恢复重复摘要 |
 | child queued / dispatching 但尚未激活 | 原 carrier 继续普通槽位和激活事务；不重复登记 child |
 | child 已激活 / 已结束但 carrier 未结算 | 原 Loop 继续 / 只承接原结果；原 Run 与 deadline 不变 |

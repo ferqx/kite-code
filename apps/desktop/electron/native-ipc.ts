@@ -129,7 +129,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'session.markRead': ['expectedStoreId', 'sessionId', 'runId', 'status'],
   'input.queue.read': ['readId', 'viewSelection', 'historyEpoch'],
   'input.queue.close': ['readId'],
-  'input.queue.steer': ['observationId', 'targetCommandId'],
+  'input.queue.steer': ['observationId', 'targetCommandId', 'defer'],
   'input.queue.withdraw': ['observationId', 'targetCommandId', 'purpose'],
   'input.queue.reorder': ['observationId', 'commandIds'],
   'input.queue.lookup': ['commandId'],
@@ -324,6 +324,7 @@ const fields: Record<NativeRequest['method'], readonly string[]> = {
   'context.include': ['observationId', 'executionId', 'resultRevision', 'scope'],
   lookupContext: ['commandId'],
   'context.compress': ['observationId', 'focus'],
+  'context.compressCurrent': ['sessionId', 'viewSelection', 'commandId'],
   'context.resetCompression': ['observationId'],
   lookupCompression: ['commandId'],
   'grants.read': ['sessionId', 'afterSeq', 'upperSeq', 'revision'],
@@ -810,6 +811,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
           Number(input.historyEpoch) < 0)) ||
       (method === 'input.queue.steer' &&
         (!id(input.targetCommandId) ||
+          (input.defer !== undefined && input.defer !== true) ||
           !Number.isSafeInteger(input.observationId) ||
           Number(input.observationId) < 1)) ||
       (method === 'input.queue.withdraw' &&
@@ -1193,6 +1195,7 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
         (key === 'readId' || key === 'expectedStoreId') &&
         input[key] === undefined
       ) &&
+      !(method === 'context.compressCurrent' && key === 'commandId' && input[key] === undefined) &&
       (typeof input[key] !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input[key] as string))
     )
       throw Error('invalid_native_request');
@@ -1483,6 +1486,13 @@ export function decodeNativeRequest(value: unknown): NativeRequest {
     method === 'fileChanges.detail' &&
     input.offset !== undefined &&
     (!Number.isSafeInteger(input.offset) || Number(input.offset) < 0)
+  )
+    throw Error('invalid_native_request');
+  if (
+    method === 'context.compressCurrent' &&
+    (!resourceId(input.sessionId) ||
+      !Number.isSafeInteger(input.viewSelection) ||
+      Number(input.viewSelection) < 1)
   )
     throw Error('invalid_native_request');
   if (

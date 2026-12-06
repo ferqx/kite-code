@@ -31,6 +31,7 @@ import type {
 import { JobStartError } from '../extensions';
 import { type FileEditBatchPlan, fileEditBatchPlans } from '../file-edit-batch-plan';
 import { canonicalJson, semanticDigest } from '../json';
+import { canRetryRejectedImageRequest } from '../model-attempt';
 import { bodyReference } from '../model-body';
 import { type ModelOutputReference, ModelOutputWriter } from '../model-output';
 import { captureModelRequestMetadata, modelMetadataJson } from '../model-snapshot';
@@ -1629,6 +1630,19 @@ export class UnifiedExecution {
             ? 'unknown'
             : attemptFailure.retrySafety;
       const unsafeSearch = nativeFailure !== 'safe';
+      const imageFailure =
+        windowScope &&
+        attemptFailure &&
+        !scope.signal.aborted &&
+        !cancelledByStoreAdmission &&
+        (firstOutput !== undefined ||
+          recordedUsage !== undefined ||
+          finish ||
+          !canRetryRejectedImageRequest(attemptFailure))
+          ? observation
+            ? 'image_observation_outcome_unknown'
+            : 'image_delivery_outcome_unknown'
+          : undefined;
       const providerMessage =
         scope.signal.aborted ||
         cancelledByStoreAdmission ||
@@ -1671,8 +1685,8 @@ export class UnifiedExecution {
                   ? 'model_context_overflow'
                   : ModelRequestLimitError.isInstance(error)
                     ? 'model_request_body_too_large'
-                    : observation && attemptFailure
-                      ? 'image_observation_outcome_unknown'
+                    : imageFailure
+                      ? imageFailure
                       : error instanceof AgentError || error instanceof ModelAccessError
                         ? error.code
                         : attemptFailure
@@ -1710,7 +1724,7 @@ export class UnifiedExecution {
         throw new AgentError(
           modelInvoked ? 'image_window_outcome_unknown' : 'image_window_not_dispatched',
         );
-      if (observation && attemptFailure) throw new AgentError('image_observation_outcome_unknown');
+      if (imageFailure) throw new AgentError(imageFailure);
       if (error instanceof ModelAccessError) throw new AgentError(error.code);
       throw error;
     } finally {

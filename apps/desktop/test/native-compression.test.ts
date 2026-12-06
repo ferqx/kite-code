@@ -3,6 +3,8 @@ import {
   type AgentClient,
   ClientError,
   type Command,
+  type Execution,
+  type Run,
   type SelectedContextPage,
 } from '@kite-ai/client';
 import { NativeContext } from '../electron/context';
@@ -16,6 +18,10 @@ function fixture() {
     compressionId: string | null = null;
   let posts = 0,
     lookups = 0;
+  let runs: Run[] = [],
+    executions: Execution[] = [],
+    archivedRun: Run | undefined;
+  const runReads: string[] = [];
   let input:
     | { commandId: string; focus?: string; expectedCompressionId?: string | null }
     | undefined;
@@ -54,9 +60,14 @@ function fixture() {
           contextSelectionId: 'selection',
           deletedAt: null,
         },
-        executions: [],
-        runs: active ? [{ isActive: true }] : [],
+        executions,
+        runs: active ? [...runs, { isActive: true }] : runs,
       };
+    },
+    async getRun(runId: string) {
+      runReads.push(runId);
+      if (!archivedRun) throw new ClientError('run_not_found', 'run_not_found', 404);
+      return archivedRun;
     },
     async compressContext(_id: string, value: typeof input) {
       posts++;
@@ -91,7 +102,7 @@ function fixture() {
   } as unknown as AgentClient;
   const host = new NativeContext(
     client,
-    () => scope,
+    () => ({ ...scope }),
     () => {},
   );
   return {
@@ -107,6 +118,16 @@ function fixture() {
     },
     get input() {
       return input;
+    },
+    runReads,
+    set runs(value: Run[]) {
+      runs = value;
+    },
+    set executions(value: Execution[]) {
+      executions = value;
+    },
+    set archivedRun(value: Run | undefined) {
+      archivedRun = value;
     },
     set child(value: boolean) {
       child = value;
@@ -130,6 +151,58 @@ async function code(promise: Promise<unknown>) {
     return (error as { code: string }).code;
   }
 }
+test('composer compression preserves the open Context observation and reconciles a lost reply without replay', async () => {
+  const f = fixture();
+  const request = {
+    method: 'context.compressCurrent',
+    generation: 1,
+    sessionId: 's',
+    viewSelection: 1,
+    commandId: 'composer-compression',
+  } as const;
+  expect(decodeNativeRequest(request)).toEqual(request);
+  expect(() => decodeNativeRequest({ ...request, focus: 'untrusted' })).toThrow(
+    'invalid_native_request',
+  );
+  expect(() => decodeNativeRequest({ ...request, viewSelection: 0 })).toThrow(
+    'invalid_native_request',
+  );
+  expect(() => decodeNativeRequest({ ...request, commandId: 'invalid/id' })).toThrow(
+    'invalid_native_request',
+  );
+  const facts = await f.host.read('s');
+  const submit = () =>
+    f.host.compressCurrent(
+      request.sessionId,
+      request.viewSelection,
+      'selection',
+      request.commandId,
+    );
+  expect(await code(submit())).toBe('network_outcome_unknown');
+  expect(await submit()).toMatchObject({ id: request.commandId, status: 'applied' });
+  expect([f.posts, f.lookups]).toEqual([1, 1]);
+  expect(await f.host.maintainCompression(facts.observationId, 'reset')).toMatchObject({
+    status: 'applied',
+  });
+  const intent = f.host.compressionSubmissions[0]!;
+  expect(intent.intent.focusBytes).toBe(0);
+  expect(intent.intent.commandId).toBe(request.commandId);
+  expect(await f.host.lookupCompression(intent.intent.commandId)).toMatchObject({
+    status: 'applied',
+  });
+  f.compressionId = 'different-compression-point';
+  expect(await submit()).toMatchObject({ id: request.commandId, status: 'applied' });
+  expect([f.posts, f.lookups]).toEqual([2, 2]);
+
+  const changed = fixture();
+  const preparing = changed.host.compressCurrent('s', 1, 'selection');
+  changed.scope.selection++;
+  expect(await code(preparing)).toBe('native_selection_changed');
+  expect(await code(changed.host.compressCurrent('s', 1, 'selection'))).toBe(
+    'native_selection_changed',
+  );
+  expect(changed.posts).toBe(0);
+});
 test('Native compression freezes full focus and original command; lost answer can only query that ID after view change', async () => {
   const f = fixture(),
     focus = `${'完整说明。'.repeat(3000)} FULL_FOCUS_TAIL`,
@@ -190,6 +263,138 @@ test('Native compression refuses child/active/failed refresh/stale compression l
     }),
   ).toThrow('invalid_native_request');
 });
+test('manual compression allows an uncertain historical Shell read only after verifying its finished Run', async () => {
+  const shellRead: Execution = {
+    id: 'old-shell-read',
+    sessionId: 's',
+    runId: 'old-run',
+    originStoreId: 'store',
+    kind: 'tool',
+    definitionId: 'shell.read',
+    definitionVersion: '1',
+    status: 'outcome_unknown',
+    result: null,
+    resultRevision: '1',
+    cancelRequestedAt: null,
+  };
+  const finished: Run = {
+    id: 'old-run',
+    sessionId: 's',
+    originStoreId: 'store',
+    originCommandId: 'old-input',
+    status: 'cancelled',
+    isActive: false,
+    createdAt: 100,
+    finishedAt: 200,
+    reason: 'service_shutdown',
+  };
+
+  for (const fromView of [true, false]) {
+    const f = fixture();
+    const facts = await f.host.read('s');
+    f.executions = [shellRead];
+    if (fromView) f.runs = [finished];
+    else f.archivedRun = finished;
+    const compress = fromView
+      ? f.host.maintainCompression(facts.observationId, 'compress')
+      : f.host.compressCurrent('s', 1, 'selection');
+    expect(await code(compress)).toBe('network_outcome_unknown');
+    expect(f.posts).toBe(1);
+    expect(f.runReads).toEqual(fromView ? [] : [finished.id]);
+    expect((await f.client.getView('s')).executions).toEqual([shellRead]);
+  }
+
+  for (const [execution, run, reason] of [
+    [
+      { ...shellRead, definitionId: 'shell.execute' },
+      finished,
+      'compression_execution_outcome_unknown',
+    ],
+    [{ ...shellRead, status: 'running' }, finished, 'compression_execution_active'],
+    [shellRead, { ...finished, isActive: true, status: 'running' }, 'compression_run_active'],
+    [shellRead, { ...finished, originStoreId: 'foreign' }, 'compression_shell_read_unverified'],
+    [shellRead, undefined, 'compression_shell_read_unverified'],
+  ] as const) {
+    const f = fixture();
+    f.executions = [execution];
+    if (run?.isActive) f.runs = [run];
+    else f.archivedRun = run;
+    expect(await code(f.host.compressCurrent('s', 1, 'selection'))).toBe(reason);
+    expect(f.posts).toBe(0);
+  }
+
+  const retry = fixture();
+  retry.active = true;
+  expect(await code(retry.host.compressCurrent('s', 1, 'selection', 'first-try'))).toBe(
+    'compression_run_active',
+  );
+  expect(retry.host.compressionSubmissions).toEqual([]);
+  retry.active = false;
+  expect(await code(retry.host.compressCurrent('s', 1, 'selection', 'second-try'))).toBe(
+    'network_outcome_unknown',
+  );
+  expect(retry.posts).toBe(1);
+
+  const reset = fixture();
+  reset.executions = [shellRead];
+  reset.runs = [finished];
+  const facts = await reset.host.read('s');
+  expect(await code(reset.host.maintainCompression(facts.observationId, 'reset'))).toBe(
+    'input_busy',
+  );
+  expect(reset.posts).toBe(0);
+});
+
+test('compression requests in another Session remain independent while an original receipt is unknown', async () => {
+  const f = fixture();
+  let reads = 0;
+  let fullReads = 0;
+  let contextPages = 0;
+  let posts = 0;
+  const getView = f.client.getView.bind(f.client);
+  const getContext = f.client.getContext.bind(f.client);
+  f.client.serverInfo!.capabilities.push('session_state');
+  Object.assign(f.client, {
+    getContext: async (...input: Parameters<typeof getContext>) => {
+      contextPages++;
+      return getContext(...input);
+    },
+    getView: async (...input: Parameters<typeof getView>) => {
+      fullReads++;
+      return getView(...input);
+    },
+    getSessionState: async (sessionId: string) => {
+      reads++;
+      const view = await getView(sessionId);
+      return { ...view, session: { ...view.session, id: sessionId, rootSessionId: sessionId } };
+    },
+    compressContext: async (sessionId: string, input: { commandId: string }): Promise<Command> => {
+      posts++;
+      if (sessionId === 's') throw new ClientError('network_outcome_unknown');
+      return {
+        id: input.commandId,
+        sessionId,
+        originStoreId: 'store',
+        kind: 'context.compress',
+        status: 'accepted',
+        receipt: null,
+        cancelRequestedAt: null,
+      };
+    },
+  });
+  expect(await code(f.host.compressCurrent('s', 1, 'selection', 'original'))).toBe(
+    'network_outcome_unknown',
+  );
+  f.scope.sessionId = 'other';
+  f.scope.selection++;
+  expect(await f.host.compressCurrent('other', 2, 'selection', 'unrelated')).toMatchObject({
+    id: 'unrelated',
+    status: 'accepted',
+  });
+  expect([posts, f.lookups, reads, fullReads, contextPages]).toEqual([2, 0, 2, 0, 0]);
+  expect(f.host.compressionSubmissions.map(({ phase }) => phase)).toEqual(['unknown', 'accepted']);
+});
+
 test('Native accepted compression never invents successful Run; original Run facts remain separate', async () => {
   const f = fixture();
   let command!: Command;
@@ -221,6 +426,57 @@ test('Native accepted compression never invents successful Run; original Run fac
   });
   await f.host.lookupCompression(command.id);
   expect(f.host.compressionSubmissions[0]?.phase).toBe('failed');
+});
+
+test('Native retries a settled manual compression even if its cached Run still looks active', async () => {
+  const f = fixture();
+  const posts: string[] = [];
+  let status: Run['status'] = 'running';
+  const original = {
+    id: 'first',
+    sessionId: 's',
+    originStoreId: 'store',
+    kind: 'context.compress',
+    status: 'applied',
+    receipt: { runId: 'run-first' },
+    cancelRequestedAt: null,
+  } as const;
+  Object.assign(f.client, {
+    async compressContext(_id: string, input: { commandId: string }) {
+      posts.push(input.commandId);
+      return input.commandId === 'first'
+        ? original
+        : { ...original, id: input.commandId, status: 'accepted', receipt: null };
+    },
+    async getCommand(id: string) {
+      expect(id).toBe('first');
+      return original;
+    },
+    async getRun(id: string) {
+      expect(id).toBe('run-first');
+      return {
+        id,
+        originStoreId: 'store',
+        sessionId: 's',
+        originCommandId: 'first',
+        isActive: status === 'running',
+        status,
+      };
+    },
+  });
+  const submit = (id: string) => f.host.compressCurrent('s', 1, 'selection', id);
+
+  await expect(submit('first')).resolves.toEqual(original);
+  await expect(submit('during')).resolves.toEqual(original);
+  expect(posts).toEqual(['first']);
+  status = 'cancelled';
+  expect(f.host.compressionSubmissions[0]?.run?.isActive).toBe(true);
+  await expect(submit('retry')).resolves.toMatchObject({ id: 'retry', status: 'accepted' });
+  expect(posts).toEqual(['first', 'retry']);
+  expect(f.host.compressionSubmissions[0]?.run).toMatchObject({
+    status: 'cancelled',
+    isActive: false,
+  });
 });
 
 test('Native original compression and reset query exact historical Runs beyond the current View without replay', async () => {

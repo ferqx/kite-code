@@ -1862,8 +1862,403 @@ async function verifyReferences(theme: 'light' | 'dark', width: number) {
   }
 }
 
+async function verifyCompression() {
+  const page = await browser.newPage({
+    viewport: { width: 800, height: 720 },
+    colorScheme: 'dark',
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(new URL('?compression', server.url).href);
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    const input = page.locator('textarea.prompt-editor:not([readonly])');
+    await input.waitFor();
+    const menu = page.getByRole('listbox', { name: '快捷命令' });
+    const compact = menu.getByRole('option', { name: /\/compact/ });
+    const row = page.locator('.context-compacted');
+    const title = row.locator('[data-slot="trace-title"]');
+    const animationName = () =>
+      title.evaluate((element) => getComputedStyle(element).animationName);
+    const compressionIcon = (statusRow: Locator) =>
+      statusRow.locator('[data-slot="trace-icon"] > svg');
+    const iconAppearance = (statusRow: Locator) =>
+      compressionIcon(statusRow).evaluate((icon) => {
+        const { x, y, width, height } = icon.getBoundingClientRect();
+        const container = icon.closest('.context-compacted')!;
+        const rowBounds = container.getBoundingClientRect();
+        return {
+          color: getComputedStyle(icon).color,
+          width,
+          height,
+          offsetX: x - rowBounds.x,
+          offsetY: y - rowBounds.y,
+          rowBorder: getComputedStyle(container).borderInlineStartWidth,
+        };
+      });
+    const assertManualResult = async () => {
+      const result = row.locator('.context-compression-result');
+      await result.getByText('上下文已压缩至约 20K tokens', { exact: true }).waitFor();
+      await result.getByText('压缩前约 100K', { exact: true }).waitFor();
+      const fontSizes = await result.locator('span, strong').evaluateAll((parts) => {
+        const title = parts[0]!.closest('[data-slot="trace-title"]')!;
+        return [title, ...parts].map((part) => getComputedStyle(part).fontSize);
+      });
+      assert.deepEqual([...new Set(fontSizes)], ['14px']);
+      assert.equal(await animationName(), 'none');
+      assert.equal(await row.count(), 1);
+      assert.equal(await row.evaluate((element) => element.closest('.agent-turn')), null);
+    };
+    const count = () => page.evaluate(() => window.promptSendFixture.posts.length);
+    const elapsed = page.locator('.agent-turn-status-label').filter({ hasText: '用时' });
+    await page.getByText('原始回复', { exact: true }).waitFor();
+    const existingElapsed = await elapsed.count();
+    await input.fill('原草稿\n/');
+    assert.equal(await compact.count(), 0);
+    await input.fill('/');
+    await compact.waitFor();
+    assert.equal(
+      await compact.evaluate((element) => getComputedStyle(element).borderRadius),
+      '8px',
+    );
+    await input.press('Escape');
+    await compact.waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), '/');
+    assert.equal(await count(), 0);
+    await input.fill('/co');
+    await compact.waitFor();
+    assert.equal(
+      await input.getAttribute('aria-activedescendant'),
+      await compact.getAttribute('id'),
+    );
+    await page.screenshot({ path: path.join(artifact, 'compression-menu.png') });
+    await input.press('Enter');
+    await page.waitForFunction(() => window.promptSendFixture.posts.length === 1);
+    await compact.waitFor({ state: 'hidden' });
+    assert.equal(await input.inputValue(), '');
+    assert.equal(await input.evaluate((element) => element === document.activeElement), true);
+    await row.getByText('正在压缩上下文', { exact: true }).waitFor();
+    assert.equal(await animationName(), 'tw-shimmer');
+    const originalIcon = await iconAppearance(row);
+    const originalGlyph = await compressionIcon(row).innerHTML();
+    assert.equal(originalIcon.rowBorder, '0px');
+    assert.equal(await row.locator('[data-slot="trace-description"]').count(), 0);
+    const activeColor = await title.evaluate((element) => getComputedStyle(element).color);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await animationName(), 'none');
+    const staticStyle = await title.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { color: style.color, fill: style.webkitTextFillColor };
+    });
+    assert.notEqual(activeColor, staticStyle.color);
+    assert.equal(staticStyle.fill, staticStyle.color);
+    await page.emulateMedia({ reducedMotion: 'no-preference', forcedColors: 'active' });
+    assert.equal(await animationName(), 'none');
+    assert.notEqual(
+      await title.evaluate((element) => getComputedStyle(element).webkitTextFillColor),
+      'rgba(0, 0, 0, 0)',
+    );
+    await page.emulateMedia({ forcedColors: 'none' });
+    assert.equal(await animationName(), 'tw-shimmer');
+    const sessionA = page.getByRole('button', { name: 'Session A', exact: true });
+    const sessionB = page.getByRole('button', { name: 'Session B', exact: true });
+    const sidebarBusy = sessionA.getByLabel('会话运行中');
+    await sidebarBusy.waitFor();
+    assert.equal(await sessionB.getByLabel('会话运行中').count(), 0);
+    const startingButton = page.getByRole('button', { name: '正在压缩上下文', exact: true });
+    await startingButton.waitFor();
+    assert.equal(await startingButton.getAttribute('aria-busy'), 'true');
+    assert.equal(await startingButton.isEnabled(), false);
+    assert.equal(await row.count(), 1);
+    assert.equal(await row.locator('[data-status="running"]').count(), 0);
+    const originalRow = await row.elementHandle();
+    const assertSameRow = async () => {
+      assert.equal(await row.count(), 1);
+      assert.equal(
+        await row.evaluate((element, original) => element === original, originalRow),
+        true,
+      );
+    };
+    await page.evaluate(() => window.promptSendFixture.showCompression('starting'));
+    const stop = page.getByRole('button', { name: '停止任务', exact: true });
+    await stop.waitFor();
+    assert.equal(await stop.isEnabled(), false);
+    await sidebarBusy.waitFor();
+    await assertSameRow();
+    assert.equal(await page.locator('.agent-turn-running').count(), 0);
+    await page.evaluate(() => window.promptSendFixture.settleCompression(true));
+    await page.evaluate(() => window.promptSendFixture.showCompression('preparing'));
+    await stop.waitFor();
+    assert.equal(await stop.isEnabled(), true);
+    await assertSameRow();
+    await input.fill('下一条草稿');
+    for (const phase of [
+      'preparing',
+      'summarizing',
+      'validating',
+      'finishing',
+      'completed',
+    ] as const) {
+      await page.evaluate((phase) => window.promptSendFixture.showCompression(phase), phase);
+      if (phase === 'completed') {
+        await assertManualResult();
+        assert.deepEqual(await iconAppearance(row), originalIcon);
+        assert.ok(
+          (await compressionIcon(row).innerHTML()) === originalGlyph,
+          'same compression glyph',
+        );
+        await sidebarBusy.waitFor({ state: 'hidden' });
+      } else {
+        if (phase === 'finishing')
+          await page
+            .getByRole('button', { name: '停止任务', exact: true })
+            .waitFor({ state: 'hidden' });
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+        await row.getByText('正在压缩上下文', { exact: true }).waitFor();
+        assert.equal(
+          await page.locator('.agent-turn-status-label').filter({ hasText: '进行中' }).count(),
+          0,
+        );
+        if (phase === 'summarizing') {
+          const guide = page.getByRole('button', { name: '引导发送排队消息', exact: true });
+          await guide.click();
+          const deferred = page.getByRole('button', {
+            name: '当前任务结束后发送排队消息',
+            exact: true,
+          });
+          await deferred.waitFor();
+          assert.equal(await deferred.isEnabled(), false);
+          assert.deepEqual(
+            await page.evaluate(() => window.promptSendFixture.deferredCompressionInputs),
+            ['queued-compression'],
+          );
+        }
+      }
+      await assertSameRow();
+      assert.equal(await elapsed.count(), existingElapsed);
+      assert.equal(await input.inputValue(), '下一条草稿');
+      assert.equal(await page.locator('.message.user').count(), 1);
+      assert.equal(await page.getByText('原始问题', { exact: true }).count(), 1);
+      assert.equal(await page.getByText('Stored compression summary').count(), 0);
+    }
+    await page.getByRole('button', { name: 'Session B', exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector<HTMLTextAreaElement>('textarea.prompt-editor')?.value ===
+        '另一会话草稿',
+    );
+    await input.fill('/');
+    await compact.click();
+    await page.waitForFunction(() => window.promptSendFixture.posts.length === 2);
+    await page.evaluate(() => window.promptSendFixture.settleCompression(false));
+    await page.getByText('压缩结果待核对，请从「会话工具」的 Context 查询原结果。').waitFor();
+    await row.getByText('上下文压缩结果待核对', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await page.getByText('原始回复', { exact: true }).waitFor();
+    await assertManualResult();
+    assert.equal(await input.inputValue(), '下一条草稿');
+    const requests = await page.evaluate(() => window.promptSendFixture.posts);
+    assert.deepEqual(
+      requests.map((request) => [request.method, 'sessionId' in request && request.sessionId]),
+      [
+        ['context.compressCurrent', 'a'],
+        ['context.compressCurrent', 'b'],
+      ],
+    );
+    await input.fill('/compact');
+    await input.press('Escape');
+    await page.getByRole('button', { name: '压缩当前会话上下文', exact: true }).click();
+    await page.waitForFunction(() => window.promptSendFixture.posts.length === 3);
+    const direct = await page.evaluate(() => window.promptSendFixture.posts.at(-1));
+    assert.ok(direct?.method === 'context.compressCurrent' && direct.sessionId === 'a');
+    await page.evaluate(() =>
+      window.promptSendFixture.settleCompression({ code: 'permission_denied' }),
+    );
+    await page.getByText('无法手动压缩。当前身份没有在此会话中发起压缩的权限。').waitFor();
+    await assertManualResult();
+
+    await input.fill('/compact');
+    await input.press('Enter');
+    await page.waitForFunction(() => window.promptSendFixture.posts.length === 4);
+    await page.evaluate(() =>
+      window.promptSendFixture.settleCompression({ error: 'workspace_identity_unavailable' }),
+    );
+    await page
+      .getByText('无法手动压缩。工作区路径当前不可确认，请检查工作区是否仍可访问。')
+      .waitFor();
+    await assertManualResult();
+
+    await input.fill('/compact');
+    await input.press('Enter');
+    await page.waitForFunction(() => window.promptSendFixture.posts.length === 5);
+    await page.evaluate(() => window.promptSendFixture.settleCompression(true));
+    await page.getByText('正在压缩上下文', { exact: true }).waitFor();
+    await input.fill('拒绝回执到达前编辑的草稿');
+    await page.evaluate(() =>
+      window.promptSendFixture.rejectAcceptedCompression('recovery_required'),
+    );
+    await page.getByText('无法手动压缩。会话有待恢复的执行记录，请先核对原任务。').waitFor();
+    await page.getByText('正在压缩上下文', { exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await promptText(input), '拒绝回执到达前编辑的草稿');
+    await assertManualResult();
+    await page.waitForFunction(() => {
+      const saved = JSON.parse(sessionStorage.getItem('prompt-fixture-history') ?? 'null') as {
+        drafts: [string, { content: string }][];
+      } | null;
+      return saved?.drafts.find(([id]) => id === 'a')?.[1].content === '拒绝回执到达前编辑的草稿';
+    });
+    const longHistory = await page.evaluate(() => {
+      const saved = JSON.parse(sessionStorage.getItem('prompt-fixture-history') ?? 'null') as {
+        epoch: number;
+        histories: [string, import('@kite-ai/client').Message[]][];
+        runs: [string, import('@kite-ai/client').Run[]][];
+      } | null;
+      const history = saved?.histories.find(([id]) => id === 'a')?.[1];
+      const runs = saved?.runs.find(([id]) => id === 'a')?.[1];
+      const prior = runs?.find(({ id }) => id === 'compression-run');
+      if (!saved || !history || !runs || !prior) throw Error('missing_cold_compression_fixture');
+      const commandId = 'failed-compression-command';
+      const runId = 'failed-compression-run';
+      const reason = 'image_delivery_pending';
+      runs.push({
+        ...prior,
+        id: runId,
+        originCommandId: commandId,
+        status: 'failed',
+        isActive: false,
+        createdAt: Date.now() - 121_000,
+        finishedAt: Date.now() - 120_000,
+        reason,
+      });
+      history.push({
+        id: 'manual-compression-' + runId,
+        sessionId: 'a',
+        runId,
+        seq: String(BigInt(history.at(-1)!.seq) + 1n),
+        role: 'system',
+        status: 'complete',
+        content: 'Context compression failed.',
+        originCommandId: commandId,
+        compression: {
+          id: 'manual-compression-' + runId,
+          trigger: 'manual',
+          status: 'failed',
+          reason,
+        },
+      });
+      history.push({
+        id: 'after-compression-input',
+        sessionId: 'a',
+        runId: null,
+        role: 'user',
+        status: 'complete',
+        seq: String(BigInt(history.at(-1)!.seq) + 1n),
+        content: '压缩后的问题',
+      });
+      saved.epoch++;
+      sessionStorage.setItem('prompt-fixture-history', JSON.stringify(saved));
+
+      const olderInputs = 32;
+      for (const message of history)
+        message.seq = String(BigInt(message.seq) + BigInt(olderInputs));
+      history.unshift(
+        ...Array.from({ length: olderInputs }, (_, index): import('@kite-ai/client').Message => ({
+          id: `older-input-${index}`,
+          sessionId: 'a',
+          runId: null,
+          role: 'user',
+          status: 'complete',
+          seq: String(index + 1),
+          content: '更早的消息',
+        })),
+      );
+      return JSON.stringify(saved);
+    });
+    await page.addInitScript(() => {
+      const flashes: string[] = [];
+      Object.defineProperty(window, 'coldCompressionFlashes', { value: flashes });
+      new MutationObserver(() => {
+        if (document.body?.textContent?.includes('本轮异常结束')) flashes.push('generic failure');
+        const rows = [...document.querySelectorAll('.context-compacted')].filter((element) =>
+          element.textContent?.includes('上下文压缩失败'),
+        );
+        if (rows.length > 1) flashes.push('duplicate failure');
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    const failure = row.filter({ hasText: '上下文压缩失败 · 会话中仍有未完成交付的图片' });
+    await failure.waitFor();
+    assert.equal(await row.count(), 2);
+    assert.deepEqual(await iconAppearance(failure), originalIcon);
+    assert.ok(
+      (await compressionIcon(failure).innerHTML()) === originalGlyph,
+      'same compression glyph',
+    );
+    assert.notEqual(
+      await failure
+        .locator('[data-slot="trace-title"]')
+        .evaluate((element) => getComputedStyle(element).color),
+      originalIcon.color,
+    );
+    assert.equal(await elapsed.count(), existingElapsed);
+    assert.equal(await failure.evaluate((element) => element.closest('.agent-turn')), null);
+    assert.equal(await promptText(input), '拒绝回执到达前编辑的草稿');
+    assert.equal(await count(), 5);
+    assert.deepEqual(
+      await page.evaluate(
+        () => (window as Window & { coldCompressionFlashes?: string[] }).coldCompressionFlashes,
+      ),
+      [],
+    );
+    const measureSpacing = async () => {
+      await page.getByText('压缩后的问题', { exact: true }).waitFor();
+      return page.locator('.reading-column').evaluate((column) => {
+        const metadata = column.querySelector('.agent-turn-final .message-meta')!;
+        const next = column.querySelector(
+          '[data-message-id="after-compression-input"] .user-message-body',
+        )!;
+        const rows = [...column.querySelectorAll('.context-compacted > .conversation-trace-line')];
+        return {
+          before: rows[0]!.getBoundingClientRect().top - metadata.getBoundingClientRect().bottom,
+          after: next.getBoundingClientRect().top - rows.at(-1)!.getBoundingClientRect().bottom,
+          measuredRows: column.hasAttribute('data-measure-rows'),
+        };
+      });
+    };
+    const shortSpacing = await measureSpacing();
+    await page.evaluate((history) => {
+      sessionStorage.setItem('prompt-fixture-history', history);
+    }, longHistory);
+    await page.reload();
+    await page.getByRole('button', { name: 'Session A', exact: true }).click();
+    await failure.waitFor();
+    const longSpacing = await measureSpacing();
+    await page.screenshot({ path: path.join(artifact, 'cold-compression-failure.png') });
+    assert.equal(shortSpacing.measuredRows, false);
+    assert.equal(longSpacing.measuredRows, true);
+    const layouts = [shortSpacing, longSpacing];
+    assert.ok(
+      layouts.every(({ before, after }) => before > 0 && Math.abs(before - after) < 0.1),
+      JSON.stringify(layouts),
+    );
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
-  if (process.argv.includes('--references')) {
+  if (process.argv.includes('--compression')) {
+    await verifyCompression();
+    console.log(JSON.stringify({ compressionCases: 1, artifact }));
+  } else if (process.argv.includes('--references')) {
     await verifyReferences('dark', 1280);
     await verifyReferences('light', 480);
     console.log(JSON.stringify({ referenceCases: 2, artifact }));

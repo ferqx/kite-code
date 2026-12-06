@@ -237,7 +237,12 @@ for (const rejectSummary of [false, true])
       expect((await client.getModelOutput('s', inputs[0]!.executionId)).output.content).toBe(
         summary,
       );
+      const history = await client.listMessages('s');
+      const summaryMessage = history.find((message) =>
+        message.sourceIds?.includes(inputs[0]!.executionId),
+      );
       if (rejectSummary) {
+        expect(summaryMessage?.compression?.accounting).toBeUndefined();
         expect(context.compression).toBeUndefined();
         expect(
           actual.request.messages.some((message) => message.content === 'Original actual answer'),
@@ -255,6 +260,13 @@ for (const rejectSummary of [false, true])
             id: 'standard-summary',
             snapshot: { automatic: true, summaryWindowPreflight: true },
           },
+        });
+        const accounting = context.compression!.compression?.accounting;
+        expect(accounting).toBeDefined();
+        expect(summaryMessage?.compression).toMatchObject({
+          id: context.compression!.id,
+          status: 'completed',
+          accounting,
         });
         expect(
           actual.request.messages.find((message) =>

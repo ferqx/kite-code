@@ -10,6 +10,7 @@ export function useNativeInputQueue({
   selection,
   historyEpoch,
   available,
+  compressionActive,
   steeringAvailable = true,
   onEditText,
   onSteered,
@@ -19,6 +20,7 @@ export function useNativeInputQueue({
   selection?: NativeSelection;
   historyEpoch: number;
   available: boolean;
+  compressionActive?: boolean;
   steeringAvailable?: boolean;
   onEditText: (text: string) => boolean;
   onSteered?: (originalCommandId: string) => void;
@@ -46,6 +48,7 @@ export function useNativeInputQueue({
     error?: string;
   }>({ scope, loading: false });
   const [operation, setOperation] = useState<{ scope: string; id: string }>();
+  const [deferred, setDeferred] = useState<{ scope: string; ids: readonly string[] }>();
   const lock = useRef(false);
   const delivered = useRef(new Set<string>());
   const observationRevision = selection?.viewGeneration;
@@ -105,11 +108,13 @@ export function useNativeInputQueue({
     workspaceId,
     viewSelection,
     observationRevision,
+    compressionActive,
     refresh,
   ]);
 
   const current = state.scope === scope ? state : undefined;
   const observation = current?.observation;
+  const deferredIds = deferred?.scope === scope ? deferred.ids : [];
   const busy = operation?.scope === scope;
   const unresolved = observation?.submissions ?? [];
   const refreshQueue = () => setRefresh((value) => value + 1);
@@ -173,14 +178,17 @@ export function useNativeInputQueue({
     ? {
         items: observation.entries.map((item) => ({
           ...item,
-          steerable: item.steerable && steeringAvailable,
+          steerable: item.steerable && steeringAvailable && !deferredIds.includes(item.id),
+          steerDeferred: deferredIds.includes(item.id),
         })),
         disabled: blocked,
+        steerAfterTask: compressionActive,
         pendingId: busy ? operation?.id : undefined,
         onSteer: async (targetCommandId) => {
           if (
             blocked ||
             !steeringAvailable ||
+            deferredIds.includes(targetCommandId) ||
             !observation.entries.some((item) => item.id === targetCommandId && item.steerable) ||
             lock.current
           )
@@ -193,7 +201,18 @@ export function useNativeInputQueue({
               generation,
               observationId: observation.observationId,
               targetCommandId,
+              ...(compressionActive ? { defer: true as const } : {}),
             });
+            if (result && 'kind' in result && result.kind === 'input.queue.deferred') {
+              if ((result as { targetCommandId?: string }).targetCommandId !== targetCommandId)
+                throw Error('input_queue_submission_mismatch');
+              if (latest.current.scope === scope)
+                setDeferred((previous) => ({
+                  scope,
+                  ids: [...(previous?.scope === scope ? previous.ids : []), targetCommandId],
+                }));
+              return;
+            }
             if (
               !result ||
               !('request' in result) ||

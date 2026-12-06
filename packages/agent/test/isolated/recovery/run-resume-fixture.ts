@@ -1,5 +1,10 @@
 import { appendFileSync, readFileSync } from 'node:fs';
-import { type ModelAdapter, ModelAttemptError, type ModelEvent } from '@kite-ai/ai';
+import {
+  type ModelAdapter,
+  ModelAttemptError,
+  ModelContextOverflowError,
+  type ModelEvent,
+} from '@kite-ai/ai';
 import type { Extension } from '../../../src/extensions';
 import { canonicalJson } from '../../../src/json';
 import { createProjectSources } from '../../../src/platform/project-sources';
@@ -64,6 +69,11 @@ export function binding(directory: string, mode: string): RunConfiguration {
         yield finish;
         return;
       }
+      if (
+        mode === 'compression_overflow_planned' &&
+        request.messages.some((message) => message.role === 'tool')
+      )
+        throw new ModelContextOverflowError();
       if (
         mode.startsWith('running_') &&
         readFileSync(`${directory}/ledger`, 'utf8')
@@ -177,6 +187,7 @@ export function binding(directory: string, mode: string): RunConfiguration {
             id: 'cold.fixture',
             version: '1',
             async shouldCompress(input) {
+              if (mode === 'compression_overflow_planned') return input.recoveringOverflow === true;
               return (
                 input.messages.some((message) => message.role === 'tool') &&
                 !input.messages.some((message) =>

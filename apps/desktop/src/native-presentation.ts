@@ -11,6 +11,7 @@ function desktopSessionSummary(
   session: NativeDirectory['sessions'][number],
   selection?: NativeSelection,
   worktrees?: WorktreeActivity,
+  compressionActive = false,
 ): SessionSummary {
   const worktree = worktrees?.get(session.id);
   const worktreePreparation: SessionSummary['worktreePreparation'] =
@@ -20,6 +21,7 @@ function desktopSessionSummary(
       : undefined;
   if (session.activity) {
     const { run, queued, pendingInteractions, updatedAt } = session.activity;
+    const idleStatus = compressionActive ? 'running' : queued ? 'queued' : (run?.status ?? 'idle');
     const unconfirmed =
       session.activity.executionOwner === 'unheld' || session.activity.executionOwner === 'unknown';
     return {
@@ -39,9 +41,7 @@ function desktopSessionSummary(
                 : run.status === 'cancelling'
                   ? '正在停止'
                   : run.status
-            : queued
-              ? 'queued'
-              : (run?.status ?? 'idle'),
+            : idleStatus,
       ...(updatedAt !== null ? { updatedAt: new Date(updatedAt).toISOString() } : {}),
       ...(!directory.unavailable && !unconfirmed ? { pendingInteractions } : {}),
     };
@@ -62,7 +62,7 @@ function desktopSessionSummary(
             ? 'waiting_execution'
             : active?.status === 'cancelling'
               ? '正在停止'
-              : (active?.status ?? 'idle'),
+              : (active?.status ?? (compressionActive ? 'running' : 'idle')),
     ...(observed
       ? {
           pendingInteractions: selection.interactions.filter((card) => card.state === 'pending')
@@ -77,12 +77,21 @@ export function desktopDirectory(
   directory: NativeDirectory,
   selection?: NativeSelection,
   worktrees?: WorktreeActivity,
+  compressionSessionId?: string,
 ): WorkspaceSummary[] {
   const groups = new Map<string, SessionSummary[]>();
   for (const session of directory.sessions) {
     if (session.deletedAt) continue;
     const items = groups.get(session.workspaceId) ?? [];
-    items.push(desktopSessionSummary(directory, session, selection, worktrees));
+    items.push(
+      desktopSessionSummary(
+        directory,
+        session,
+        selection,
+        worktrees,
+        session.id === compressionSessionId,
+      ),
+    );
     groups.set(session.workspaceId, items);
   }
   const workspaces: WorkspaceSummary[] = directory.workspaces.map((workspace) => {
@@ -140,11 +149,16 @@ export class NativeDirectoryProjection {
   private observed?: SessionSummary;
   private nextPendingOrder = 0;
 
-  private selectionSummary(directory: NativeDirectory, selection?: NativeSelection) {
+  private selectionSummary(
+    directory: NativeDirectory,
+    selection?: NativeSelection,
+    compressionSessionId?: string,
+  ) {
     const source =
       selection?.storeId === directory.storeId ? this.sources.get(selection.session.id) : undefined;
-    return source && !source.activity
-      ? desktopSessionSummary(directory, source, selection, this.worktrees)
+    const compressionActive = !!source && source.id === compressionSessionId;
+    return source && (!source.activity || compressionActive)
+      ? desktopSessionSummary(directory, source, selection, this.worktrees, compressionActive)
       : undefined;
   }
 
@@ -152,7 +166,10 @@ export class NativeDirectoryProjection {
     directory: NativeDirectory,
     selection?: NativeSelection,
     worktreeRows?: WorktreeRows,
+    compressionSessionId?: string,
   ): WorkspaceSummary[] {
+    if (selection?.storeId !== directory.storeId || selection.session.id !== compressionSessionId)
+      compressionSessionId = undefined;
     const worktrees: WorktreeActivity = new Map();
     if (!directory.unavailable)
       for (const row of worktreeRows ?? [])
@@ -175,38 +192,40 @@ export class NativeDirectoryProjection {
       const previousWorkspaces = new Map(
         this.workspaces.map((workspace) => [workspace.id, workspace]),
       );
-      const projected = desktopDirectory(directory, selection, worktrees).map((workspace) => {
-        const previous = previousWorkspaces.get(workspace.id);
-        const items = workspace.sessions.map((summary) => {
-          const retained = this.summaries.get(summary.sessionId);
-          // A newly published empty session must not visit the bottom before its
-          // first message is committed. Cold history keeps its unknown time.
-          if (
-            this.directory?.storeId === directory.storeId &&
-            !summary.updatedAt &&
-            (!this.sources.has(summary.sessionId) || retained?.awaitingFirstMessage)
-          )
-            summary = {
-              ...summary,
-              awaitingFirstMessage: true,
-              awaitingFirstMessageOrder:
-                retained?.awaitingFirstMessageOrder ?? ++this.nextPendingOrder,
-            };
-          const value = sameSessionSummary(retained, summary) ? retained! : summary;
-          summaries.set(value.sessionId, value);
-          return value;
-        });
-        const sessions =
-          previous && sameItems(previous.sessions, items) ? previous.sessions : items;
-        return previous &&
-          previous.label === workspace.label &&
-          previous.rootUri === workspace.rootUri &&
-          previous.state === workspace.state &&
-          previous.sessionCount === workspace.sessionCount &&
-          sessions === previous.sessions
-          ? previous
-          : { ...workspace, sessions };
-      });
+      const projected = desktopDirectory(directory, selection, worktrees, compressionSessionId).map(
+        (workspace) => {
+          const previous = previousWorkspaces.get(workspace.id);
+          const items = workspace.sessions.map((summary) => {
+            const retained = this.summaries.get(summary.sessionId);
+            // A newly published empty session must not visit the bottom before its
+            // first message is committed. Cold history keeps its unknown time.
+            if (
+              this.directory?.storeId === directory.storeId &&
+              !summary.updatedAt &&
+              (!this.sources.has(summary.sessionId) || retained?.awaitingFirstMessage)
+            )
+              summary = {
+                ...summary,
+                awaitingFirstMessage: true,
+                awaitingFirstMessageOrder:
+                  retained?.awaitingFirstMessageOrder ?? ++this.nextPendingOrder,
+              };
+            const value = sameSessionSummary(retained, summary) ? retained! : summary;
+            summaries.set(value.sessionId, value);
+            return value;
+          });
+          const sessions =
+            previous && sameItems(previous.sessions, items) ? previous.sessions : items;
+          return previous &&
+            previous.label === workspace.label &&
+            previous.rootUri === workspace.rootUri &&
+            previous.state === workspace.state &&
+            previous.sessionCount === workspace.sessionCount &&
+            sessions === previous.sessions
+            ? previous
+            : { ...workspace, sessions };
+        },
+      );
       this.sources = new Map(
         directory.sessions
           .filter((session) => !session.deletedAt)
@@ -215,16 +234,22 @@ export class NativeDirectoryProjection {
       this.summaries = summaries;
       this.directory = directory;
       if (!sameItems(this.workspaces, projected)) this.workspaces = projected;
-      this.observed = this.selectionSummary(directory, selection);
+      this.observed = this.selectionSummary(directory, selection, compressionSessionId);
       return this.workspaces;
     }
-    const observed = this.selectionSummary(directory, selection);
+    const observed = this.selectionSummary(directory, selection, compressionSessionId);
     if (sameSessionSummary(this.observed, observed)) return this.workspaces;
     const changedWorkspaces = new Set<string>();
     for (const id of new Set([this.observed?.sessionId, observed?.sessionId])) {
       const source = id ? this.sources.get(id) : undefined;
-      if (!source || source.activity) continue;
-      let summary = desktopSessionSummary(directory, source, selection, this.worktrees);
+      if (!source) continue;
+      let summary = desktopSessionSummary(
+        directory,
+        source,
+        selection,
+        this.worktrees,
+        source.id === compressionSessionId,
+      );
       const retained = this.summaries.get(source.id);
       if (retained?.awaitingFirstMessage)
         summary = {
@@ -314,15 +339,8 @@ export function nativeReasoningSource(message: Message): string | undefined {
   return message.firstOutput === 'reasoning' ? message.sourceIds[0] : undefined;
 }
 
-export const COMPRESSION_RUNNING_TITLE = '压缩上下文中';
-
-export function desktopMessages(
-  messages: readonly Message[],
-  includeRunningCompression = false,
-): DesktopMessage[] {
-  const visible = includeRunningCompression
-    ? messages
-    : messages.filter((message) => message.compression?.status !== 'running');
+export function desktopMessages(messages: readonly Message[]): DesktopMessage[] {
+  const visible = messages.filter((message) => message.compression?.status !== 'running');
   return visible.map((message) => {
     const agentMessage = message.agentMessage;
     if (agentMessage)
@@ -388,6 +406,9 @@ export function desktopMessages(
       ...(message.compression
         ? {
             systemKind: 'compaction' as const,
+            ...(message.compression.status === 'completed' && message.compression.accounting
+              ? { compressionAccounting: message.compression.accounting }
+              : {}),
             title:
               message.compression.status === 'completed'
                 ? '已压缩上下文'
@@ -395,9 +416,7 @@ export function desktopMessages(
                   ? '上下文压缩失败'
                   : message.compression.status === 'cancelled'
                     ? '上下文压缩已取消'
-                    : message.compression.status === 'running'
-                      ? COMPRESSION_RUNNING_TITLE
-                      : '上下文压缩未发布',
+                    : '上下文压缩未发布',
             status:
               message.compression.status === 'unpublished' ||
               message.compression.status === 'running'

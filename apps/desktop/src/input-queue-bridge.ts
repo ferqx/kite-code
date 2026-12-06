@@ -20,6 +20,7 @@ export type NativeInputQueueRequest =
       generation: number;
       observationId: number;
       targetCommandId: string;
+      defer?: true;
     }
   | {
       method: 'input.queue.withdraw';
@@ -55,4 +56,7 @@ export type NativeInputQueueObservation = {
   entries: { id: string; text: string; editable: boolean; steerable?: boolean }[];
   submissions: NativeInputQueueSubmission[];
 };
-export type NativeInputQueueResult = NativeInputQueueObservation | NativeInputQueueSubmission;
+export type NativeInputQueueResult =
+  | NativeInputQueueObservation
+  | NativeInputQueueSubmission
+  | { kind: 'input.queue.deferred'; targetCommandId: string };

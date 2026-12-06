@@ -1055,6 +1055,13 @@ export type NativeRequest =
       focus?: string;
     }
   | {
+      method: 'context.compressCurrent';
+      generation: number;
+      sessionId: string;
+      viewSelection: number;
+      commandId?: string;
+    }
+  | {
       method: 'context.resetCompression';
       generation: number;
       observationId: number;

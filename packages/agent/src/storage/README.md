@@ -230,6 +230,8 @@ Run 的可选 `carrierExecutionId` 只来自原 Command、准确 child/report �
 
 `inspectOwnerDispatch` 是可信宿主 Store 的有限观察：在同一短事务内核对原 Store、root owner 的 instance/generation 和准确目标 Session，返回该 Session 是否有普通 accepted Command、整个原执行组是否有 active Run 或未结算 Execution，以及下述主 Action 是否尚未提交结果。它不取得新 owner、不恢复工作，也不向扩展或 HTTP 暴露。acquire、release 与前两项观察共用 [owner-dispatch](sqlite/owner-dispatch.ts) 的阻塞条件，保留准确原 Job reconciliation 已核实结果的既有例外。
 
+手动压缩取得 owner 后，在创建 Run 的事务内核对当前 Store、根会话、原工作出处和已结束轮次的内置 Shell 读取绑定。只有该轮遗留的 `shell.read@1` 待核实记录可通过手动压缩专用检查。独立的派发列表允许准确的手动压缩申请取得同一 owner 并记录实际拒绝原因。已有恢复前沿、运行中的执行组、重置与普通操作仍遵循原准入。Desktop 冷开自动恢复沿用原普通输入列表。 [压缩 owner](sqlite/context/compression.README.md)
+
 正常空闲交接仅在原 accepted 列表为空、实际 release 返回 false 且没有原 hot work 时使用前两项观察。新命令在旧列表读取后、release 事务前提交，且原组没有未结算工作时，原 generation 继续循环处理准确 Session；新命令已取消时尝试有限 release 后退出。其他 Session 的命令保持自己的调度，真实 unknown/cold active 仍返回 `session_recovery_required`，不将正常交接扩大为自动接管。
 
 [交接测试](../../test/isolated/execution/owner-handoff.test.ts) 用真实 SQLite、实际 accepted Command 和所属 detached Job 的结算 barrier，稳定复现旧分支错误；验证 pending 精确执行一次、unknown/cancel 零新增执行，以及独立 Session 的隔离。现有原 owner 生命周期、恢复与 child 测试同时验证既有 release 和 fencing 条件；独立 Session 反例不代表专门覆盖了同 group 跨 Session 的运行交错。

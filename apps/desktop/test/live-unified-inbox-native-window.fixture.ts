@@ -159,7 +159,7 @@ async function installCompressionAudit() {
     const samples: unknown[] = [];
     let signature = '';
     let watch:
-      | { scope: 'parent' | 'child'; node: number; height: number; errors: Set<string> }
+      | { scope: 'parent' | 'child'; node?: number; height?: number; errors: Set<string> }
       | undefined;
     let agentWatch: { node: number; operation: string; errors: Set<string> } | undefined;
     const rows = () => [...document.querySelectorAll('.context-compacted')];
@@ -215,14 +215,14 @@ async function installCompressionAudit() {
       }));
       if (watch) {
         const current = rows().filter((element) => inScope(element, watch!.scope));
-        if (current.length !== 1) watch.errors.add(`compression_count_${current.length}`);
+        if (current.length > 1 || (watch.node !== undefined && current.length !== 1))
+          watch.errors.add(`compression_count_${current.length}`);
         if (current.length === 1) {
+          if (!current[0]!.classList.contains('completed'))
+            watch.errors.add('compression_visible_before_publication');
+          watch.node ??= id(current[0]!);
+          watch.height ??= rect(current[0]!).height;
           if (id(current[0]!) !== watch.node) watch.errors.add('compression_dom_node_replaced');
-          if (
-            current[0]!.classList.contains('unknown') ||
-            current[0]!.textContent?.includes('上次确认')
-          )
-            watch.errors.add('compression_reverted_to_cold_unknown');
           if (Math.abs(rect(current[0]!).height - watch.height) > 1)
             watch.errors.add('compression_row_height_changed');
         }
@@ -247,17 +247,13 @@ async function installCompressionAudit() {
       samples,
       begin: (scope) => {
         const current = rows().filter((element) => inScope(element, scope));
-        if (current.length !== 1) throw Error(`compression_audit_begin_count_${current.length}`);
-        watch = {
-          scope,
-          node: id(current[0]!),
-          height: rect(current[0]!).height,
-          errors: new Set(),
-        };
+        if (current.length !== 0) throw Error(`compression_audit_begin_count_${current.length}`);
+        watch = { scope, errors: new Set() };
         snapshot('begin');
       },
       finish: () => {
         snapshot('finish');
+        if (watch && watch.node === undefined) watch.errors.add('compression_publication_missing');
         const result = { errors: [...(watch?.errors ?? [])], samples: [...samples] };
         watch = undefined;
         return result;
@@ -335,6 +331,15 @@ async function compressionAudit(action: 'begin' | 'finish', scope: 'parent' | 'c
     assert.deepEqual(result.errors, [], `${scope}_compression_handoff_stable`);
     checks[`${scope}CompressionHandoffStable`] = true;
   }
+}
+async function assertQuietCompression(runId: string | null) {
+  await until(
+    async () => (await nativeState()).selection?.compressionProgress?.runId,
+    (observed) => Boolean(runId && observed === runId),
+    'native_compression_progress_observed',
+  );
+  assert.equal(await parentNodes('.context-compacted').count(), 0);
+  assert.equal(await parentNodes('.agent-turn-running').count(), 0);
 }
 async function agentOperationAudit(action: 'begin' | 'finish') {
   const result = await page!.evaluate((action) => {
@@ -841,10 +846,10 @@ async function assertFullSteerBody(card: Locator, body: string) {
   );
 }
 async function assertSteers(facts: Facts, applied: boolean) {
-  const expected = steeringBoundaries ? 3 : 2;
+  const expected = 2;
   assert.equal(facts.steers.length, expected);
-  assert.deepEqual(facts.rootRunIds, [facts.originalRunId]);
-  assert.equal(await parentNodes('.agent-turn').count(), 1);
+  assert.equal(facts.rootRunIds[0], facts.originalRunId);
+  assert.equal(await parentNodes('.agent-turn').count(), facts.rootRunIds.length);
   assert.equal(await bubbles().count(), 0);
   await until(
     () => steerCards().count(),
@@ -880,7 +885,8 @@ async function sendSteers() {
     await draft.fill(prompt);
     log(`active_steer_${index + 1}_sending`);
     await shot(`13${index}-steer-${index + 1}-draft`, await read());
-    const send = page!.getByRole('button', { name: '引导当前轮次', exact: true });
+    const send = page!.getByRole('button', { name: '引导发送排队消息', exact: true }).last();
+    await page!.getByRole('button', { name: '排队后续输入', exact: true }).click();
     await until(() => send.isEnabled(), Boolean, 'ordinary_steer_send_enabled');
     await send.click();
     await shot(`13${index}-steer-${index + 1}-submitting`);
@@ -913,10 +919,10 @@ async function sendSteers() {
 async function assertTerminalSteers(facts: Facts, prefix: string) {
   await until(
     () => parentNodes('.agent-turn[data-turn-status="completed"]').count(),
-    (count) => count === 1,
+    (count) => count === facts.rootRunIds.length,
     'steer_terminal_grouping',
   );
-  const summary = parentNodes('.agent-turn-summary[aria-expanded]');
+  const summary = parentNodes('.agent-turn').first().locator('.agent-turn-summary[aria-expanded]');
   assert.equal(await summary.count(), 1);
   assert.equal(
     await summary.getAttribute('aria-expanded'),
@@ -1085,7 +1091,8 @@ async function runFinalResultsOnly() {
       await draft.fill(body);
       log(`boundary_steer_${index + 1}_sending`);
       await shot(`boundary-${index + 1}-guide-draft`, await read());
-      await page!.getByRole('button', { name: '引导当前轮次', exact: true }).click();
+      await page!.getByRole('button', { name: '排队后续输入', exact: true }).click();
+      await page!.getByRole('button', { name: '引导发送排队消息', exact: true }).last().click();
       const facts = await until(
         read,
         (row) =>
@@ -1142,59 +1149,49 @@ async function runFinalResultsOnly() {
         row.parentReadCount === 1,
       'boundary_summary_after_stream_guide',
     );
-    await until(
-      () => parentNodes('.context-compacted.running').count(),
-      (count) => count === 1,
-      'boundary_summary_visible',
-    );
+    await assertQuietCompression(running.originalRunId);
     await compressionAudit('begin', 'parent');
     await shot('boundary-05-real-summary-before-new-guide', summarizing);
-    await sendBoundarySteer(2);
-    await compressionAudit('finish', 'parent');
+    const draft = page!.getByRole('textbox', { name: '当前会话私有草稿', exact: true });
+    await draft.fill(await (await response('/steer?index=2')).text());
+    await page!.getByRole('button', { name: '排队后续输入', exact: true }).click();
+    const guide = page!.getByRole('button', { name: '引导发送排队消息', exact: true }).last();
+    await guide.click();
+    const deferred = page!.getByRole('button', { name: '当前任务结束后发送排队消息', exact: true });
+    await deferred.waitFor();
+    assert.equal((await read()).steers.length, 2);
+    await shot('boundary-06-summary-time-queue-retained', await read());
     await release('active-compression-summary');
-    const next = await until(
+    const published = await until(
       read,
-      (row) =>
-        row.steers.length === 3 &&
-        row.steers.every((steer) => steer.status === 'applied') &&
-        (row.holds.includes('active-compression-retry') ||
-          row.holds.includes('active-after-summary-rejection') ||
-          row.holds.includes('active-postcompression')),
-      'boundary_stale_summary_refused_and_correction_applied',
+      (row) => row.holds.includes('active-postcompression') && !!row.compression,
+      'boundary_original_summary_published',
     );
-    assert.equal(next.compressionAttempts[0]?.published, false);
+    assert.equal(published.compressionAttempts.length, 1);
+    assert.equal(published.compressionAttempts[0]?.published, true);
     assert.equal(
-      next.compressionAttempts[0]?.modelExecutionId,
+      published.compressionAttempts[0]?.modelExecutionId,
       summarizing.compressionAttempts[0]?.modelExecutionId,
     );
-    if (next.holds.includes('active-compression-retry')) {
-      assert.notEqual(
-        next.compressionAttempts.at(-1)?.modelExecutionId,
-        next.compressionAttempts[0]?.modelExecutionId,
-      );
-      await shot('boundary-06-stale-summary-refused-new-summary', next);
-      await release('active-compression-retry');
-    }
+    await parentNodes('.context-compacted.completed').waitFor();
+    await compressionAudit('finish', 'parent');
+    assert.equal(await deferred.count(), 1);
+    await agentOperationAudit('finish');
+    await release('active-postcompression');
     const afterSummary = await until(
       read,
       (row) =>
-        (row.holds.includes('active-postcompression') ||
-          row.holds.includes('active-after-summary-rejection')) &&
-        row.steers.length === 3 &&
+        row.holds.includes('active-deferred-follow-up') &&
+        row.rootRunIds.length === 2 &&
+        row.steers.length === 2 &&
         row.steers.every((steer) => steer.status === 'applied'),
-      'boundary_summary_time_guide_applied',
+      'boundary_deferred_guide_starts_new_turn_after_original_task',
     );
-    await assertSteers(afterSummary, true);
     assert.equal(afterSummary.receiptMode, 'active');
     assert.equal(afterSummary.receivedRunId, running.originalRunId);
     assert.equal(afterSummary.footprint.controls, running.footprint.controls);
-    await agentOperationAudit('finish');
-    await shot('boundary-06-summary-time-correction-received', afterSummary);
-    await release(
-      afterSummary.holds.includes('active-postcompression')
-        ? 'active-postcompression'
-        : 'active-after-summary-rejection',
-    );
+    await shot('boundary-06-deferred-guide-received-in-new-turn', afterSummary);
+    await release('active-deferred-follow-up');
     scenarios.active = await until(
       read,
       (row) => row.rootCompleted && !row.rootActive && row.resultReceived === 1,
@@ -1213,9 +1210,9 @@ async function runFinalResultsOnly() {
       'boundary_real_final_latest_color_and_all_actual_facts',
     );
     await assertTerminalSteers(scenarios.active, 'boundary-07-terminal');
-    assert.equal(await parentNodes('.agent-turn').count(), 1);
+    assert.equal(await parentNodes('.agent-turn').count(), 2);
     assert.equal(await bubbles().count(), 0);
-    checks.realStreamingMixedAndSummaryTimeSteeringPresentation = true;
+    checks.realStreamingAndCompressionQueuePresentation = true;
   } else {
     await release('active-parent-checkpoint');
     const active = await until(
@@ -1323,7 +1320,7 @@ async function runFinalResultsOnly() {
       );
     else {
       assert.equal(await bubbles().count(), 0);
-      assert.equal(await parentNodes('.agent-turn').count(), 1);
+      assert.equal(await parentNodes('.agent-turn').count(), steeringBoundaries ? 2 : 1);
       await creationName();
       if (steeringBoundaries) {
         await assertSteers(after, true);
@@ -1609,17 +1606,8 @@ try {
       'actual_same_run_summary_request',
     );
     assert.deepEqual(compressing.rootRunIds, [running.originalRunId]);
-    await until(
-      () => parentNodes('.context-compacted.running').filter({ hasText: '压缩上下文中' }).count(),
-      (count) => count > 0,
-      'real_compression_progress_visible',
-    );
+    await assertQuietCompression(running.originalRunId);
     await assertSteers(compressing, true);
-    const parentCompression = parentNodes('.context-compacted').filter({
-      has: page!.getByText('压缩上下文中', { exact: true }),
-    });
-    assert.equal(await parentCompression.count(), 1);
-    await parentCompression.scrollIntoViewIfNeeded();
     await compressionAudit('begin', 'parent');
     await shot('18-real-automatic-compression-in-progress', compressing);
     await release('active-compression-summary');

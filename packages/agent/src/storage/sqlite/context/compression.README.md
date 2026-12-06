@@ -4,11 +4,17 @@
 
 `Runtime.compressContext` 受理原 Store、主体、root Session、selection 和 commandId。它创建普通有来源的 Run，在原 `defaultLoop`/`UnifiedExecution` 内调用实际记录的 Model，工具目录为空；完整请求、结果 Artifact 和独立 usage 沿已有 Model ledger 保存。自动触发在原 Run 的下一 Model 安全边界调用同一实现；不创建第二 Loop 或收费调度器。可信 Context 贡献先捕获，压缩后以低信任 `user` 摘要供原 Loop 使用，必要完成策略仍在普通候选完成边界生效。内部 checkpoint 说明仅用于生成本次摘要，不写成业务 Message 或变更原 Command；静态 contract 明确后继按原任务与原授权继续，摘要不能把维护期的“只作摘要／不调用工具”变成业务限制。压缩改变模型窗口，不重置执行历史；带来源的 checkpoint 承接过去步骤，不是新的回执、当前状态证明或权限。原 Tool 交换退出窗口不表示动作未发生，也不允许重放已完成、尤其原任务限定一次的操作；证据仍未知时保留未知，必要核验超出原限制时说明缺口。默认算法的具体维护提示与实际 SDK 回归归 [Service owner](../../../../../../apps/service/README.md)。
 
+手动压缩受理与创建 Run 前核对原执行组的恢复边界。只有当前 Store、同一根会话内、原轮次已结束且原配置绑定内置 Shell 的 `shell.read@1` 可保留待核实结果并继续压缩。原 Tool、Run 和结果记录仍保留，客户可按原身份核对。其他未知执行返回具体原因。已有会话恢复前沿、活跃工作及受保护操作仍沿各自核验。该派发资格仅用于明确申请的手动压缩。 [执行组 owner](../../README.md#正常-owner-空闲交接) · [真实 Native／HTTP 回归](../../../../../../apps/desktop/test/isolated/native-compression-historical-shell.test.ts)
+
+手动压缩失败保存对应 Run 原因。公开会话历史、轻量 View 和增量读取沿已受理的原 Command 与终态 Run 恢复状态。存在准确的摘要 Model 消息时，读取原压缩消息和已保存原因。摘要消息缺失时，在原 Command 序位投影一条只读状态行，冷重开仍可读取。状态行只用于展示，已发布压缩点按原事务决定，后续可显式申请重试。 [冷历史回归](../../../../../../apps/desktop/test/isolated/native-compression-history.test.tsx)
+
 [具名 SQL](../compression-operations.ts) 在原 `context_snapshot` 保存 pending 描述、已发布压缩点和 reset marker。压缩记录引用原 Store/Session、准确 Model Execution/Run、selection、摘要覆盖上界 `coveredThroughSeq`、输入冻结上界 `inputHighWaterSeq` 和前一个压缩点。覆盖区只通过前一个压缩点及同一 selection 的已覆盖前缀递进。旧记录缺少输入冻结上界时使用原覆盖上界。原消息、配对 Tool 结果及原 Artifact 都保留。仅真实 assistant 消息且其 source 指向压缩 Model Execution 时属于压缩历史；合法 User 的 sourceId/commandId 与 Model UUID 相同不能据字符串碰撞排除。pending/失败/取消压缩结果不能混入 selected 请求。没有新增所选消息或来源时拒绝再次收费，focus 不能绕过这个检查。未知 Part kind/version 保留历史，但压缩不能解释它。
 
 最终提交重新核对 owner/generation、原命令取消、group stop/delete、准确 selection、实际成功 Model/完整无 Tool 调用输出、原压缩点和实际 Message/result_ref 读集。共享 Session 序号也用于 Command 受理，准确排队且尚未应用的 follow-up 不改变原压缩输入，不能仅因其分配序号拒绝发布。输入冻结上界之后除准确同 Session/Run、assistant、原 Model 来源的完整摘要外，任何新增 Message 或已纳入 result_ref 仍导致冲突；pending input 不冒充已纳入来源。手动摘要发布与 Run completion（包括必要义务/read-set 最终复核）同事务；任一触发器失败完整回滚。自动成功压缩后的普通工作仍可独立失败，不能把后一业务失败改写为压缩未发生。压缩不增加 `contextSelectionId`。
 
 默认覆盖点留出同一当前 Run 尚待模型使用的最新 Tool 调用及配对结果，以及在最后一次业务回复后纳入的真实结果。已覆盖输入按经过核实的当前 Run 或显式前驱关系保留。同 Store、同会话已中断、取消或失败的原输入经独立来源校验后，仍以带终态和原归属的历史进入模型。子 Agent 的原输入真实性校验独立于是否保留在当前窗口。已完成的独立任务可从原历史查询。可选近期尾部按完整交互组计费，必要正文、后继来源和摘要预留接近容量时，可将普通近期历史与可选已覆盖 Skill 资源的共享额度降到零。选中的额度随原压缩点持久化，摘要校验、后续请求与冷恢复使用同一额度。旧压缩点缺少该字段时使用模型配置的原默认额度。历史结果摘录只用于生成摘要，业务窗口和恢复以实际封存的来源和结果为准。
+
+图片归档和压缩使用不同的判定。压缩只把历史文字、可用的观察资料和已核验的归档定位用于摘要。当前轮待用的图片和所配对整组工具消息留在自动压缩覆盖区之后，由普通模型输入组装继续交付。已发布的摘要与保留的消息组成后续上下文。原图片仍按原出处可读。 [图片投影 owner](../../../context-estimate.README.md#受管图片窗口的只读边界)
 
 供应商在无模型输出时明确返回上下文超限，Core 保存失败的原决策和一次缩短恢复的谱系。实际发出的下一业务请求须通过已知容量预检，并按同一完整本地估算小于被拒请求。容量预检与维护触发复用同一经过核实的投影口径。普通维护失败不占用本次超限恢复。摘要期间有新输入使原候选失效时，先应用更正，再重新组装摘要；只派发一次减量业务请求。冷恢复根据摘要发布和实际派发事实选择安全的续作边界。 [Provider 超限回归](../../../../../../apps/service/test/isolated/agent-context-window.test.ts)
 
@@ -42,7 +48,7 @@ Runtime 先放摘要，再按原序合并被覆盖的用户／父 Agent 任务�
 
 排队 Command 与实际输入的最终事务边界由稳定 commit barrier 验证：摘要完整后仅受理 follow-up，Messages 不变时压缩与后继 Run 都完成，后继 Provider 实际收到完整摘要；两个独立 SQL writer 对照分别添加真实 Message/result_ref，均拒绝发布、保原上下文且零下一 Provider。compression/source collision/restored-media 三文件本机 24 tests/298 assertions；实际 TUI 与其他平台仍需对应消费者证据。
 
-自动压缩冷恢复使用统一的[长任务恢复协议](../run-resume.README.md)：未闭合 Model 尝试保留 partial 并保存中断结果，完整但未提交摘要仍属 pending，不成为 selected 上下文；旧已发布点继续有效，普通安全边界允许新摘要尝试。压缩 Model 同样封存来源请求和工具失败 streak 的 continuation。连续两次压缩强杀后仍可由第三进程恢复同一 Run，原工具效果只发生一次，见[真实多次强杀](../../../../test/isolated/recovery/run-resume-repeated-runtime.test.ts)。这不重放任意半完成初始化或外部效果，也不把测试等同于数周运行资格。
+自动压缩冷恢复使用统一的[长任务恢复协议](../run-resume.README.md)：未闭合 Model 尝试保留 partial 并保存中断结果，完整但未提交摘要仍属 pending，不成为 selected 上下文；接续原轮次时跳过未发布的摘要，用旧已发布点或原上下文继续。已经核实原请求超限且减量摘要尚未发布时，原轮次以 `model_context_overflow` 结束。压缩 Model 同样封存来源请求和工具失败 streak 的 continuation。首次在摘要期间退出、再次在后继业务请求准备前退出后，第三进程仍可恢复同一 Run，跳过旧摘要，原工具效果只发生一次，见[真实多次强杀](../../../../test/isolated/recovery/run-resume-repeated-runtime.test.ts)。这不重放任意半完成初始化或外部效果，也不把测试等同于数周运行资格。
 
 [公开引导交错回归](../../../../test/isolated/context/compression-steering-boundaries.test.ts)从 `submitCommand(input.steer)` 贯通摘要成功、Provider 失败、校验拒绝、真实摘要取消与整 Run 取消，核旧摘要不因 pending 更正发布、后继原文一次及发布后的新相反纠正。引用式引导的原文保留不意味着资料全文永久保留；同例使用真实 Files 工具在原允许次数内找回摘要遗漏的随机事实，不以固定最终文本证明模型遵循。[真实压缩强杀与引导恢复](../../../../test/isolated/recovery/run-resume-compression-steering.test.ts)核摘要成功未发布、已发布未派发业务两个切点，冷读零调用，显式接续保原 Run／引导来源和已成功工具，unknown 对照仍拒绝。
 
@@ -53,4 +59,4 @@ Runtime 先放摘要，再按原序合并被覆盖的用户／父 Agent 任务�
 
 Runtime 在发布 preparing 热进度前分配本次 Model Execution ID，后续 `beginCompression` 沿用该身份。`getView` 在第一个 await 前克隆当时热进度，使较早 Store 快照跨越摘要发布与 public 投影时仍携带原观察，避免旧消息快照和已清除的热进度同时缺席。新快照中的真实 SQL 终态继续优先；热观察不持久化、不证明发布，也不扩大执行权。[真实交接回归](../../../../test/isolated/context/compression.test.ts)阻挡 preparing 与 Store View 返回，待压缩完成后再放行，核稳定 Execution 身份、旧观察完整与新发布事实分别成立。
 
-[只读显示投影](../compression-display.ts)从准确 assistant Message、同 Session/Run 的 Model Execution 和原压缩 snapshot 推导 `MessageRecord.compression`，不信任 Message 自报字段或 UUID 前缀。只有已发布 snapshot 显示 completed；Model succeeded 但未发布为 unpublished，失败／取消保原事实。User source 碰撞不获得压缩身份。没有新增 SQL 表、迁移或恢复权限；Fork 的公共消息沿原只读出处传递标记。Native 沿准确 Run/Model 进度显示维护状态，压缩摘要永不作为最终回复。实际[进度与冷历史回归](../../../../test/isolated/context/compression-progress.test.ts)覆盖原归属、已发布、未发布、失败、取消与零新 Model；公共传输和最终回复资格归 [Service](../../../../../../apps/service/README.md)与 [Native](../../../../../../apps/desktop/README.md)。
+[只读显示投影](../compression-display.ts)从准确 assistant Message、同 Session/Run 的 Model Execution 和原压缩 snapshot 推导 `MessageRecord.compression`，不信任 Message 自报字段或 UUID 前缀。只有已发布 snapshot 显示 completed。存在有效原统计时，同一投影附上发布时封存的 `accounting`，供 View 和历史显示前后估算。Model succeeded 但未发布为 unpublished，失败／取消保原事实。User source 碰撞不获得压缩身份。没有新增 SQL 表、迁移或恢复权限；Fork 的公共消息沿原只读出处传递标记。Native 用准确 Run／Model 进度门控从排队后继输入转换为当前轮引导，并在结束后显示原维护结果。Runtime 在受理带原队列 ID 的引导前复核目标 Run 的活动压缩，竞争时原队列保留为后继输入。公共直接引导仍遵循原冻结输入与过期摘要防护。压缩摘要永不作为最终回复。实际[进度与冷历史回归](../../../../test/isolated/context/compression-progress.test.ts)覆盖原归属、已发布、未发布、失败、取消与零新 Model；公共传输和最终回复资格归 [Service](../../../../../../apps/service/README.md)与 [Native](../../../../../../apps/desktop/README.md)。

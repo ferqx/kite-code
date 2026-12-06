@@ -33,6 +33,7 @@ export function selectCompressionCoverage(
   snapshot: CompressionHistory,
   runId: string,
   recentHistoryTokens: number,
+  retainFrom?: bigint,
 ): { coveredThroughSeq: string; inputHighWaterSeq: string } | null {
   const { inputHighWaterSeq, positions } = snapshot;
   if (inputHighWaterSeq === undefined || positions?.length !== history.length) return null;
@@ -64,7 +65,8 @@ export function selectCompressionCoverage(
       groups.push({ from, to, first, last });
     from = to;
   }
-  const requiredBoundary = pendingEvidence ?? BigInt(inputHighWaterSeq) + 1n;
+  let requiredBoundary = pendingEvidence ?? BigInt(inputHighWaterSeq) + 1n;
+  if (retainFrom !== undefined && retainFrom < requiredBoundary) requiredBoundary = retainFrom;
   let boundary = requiredBoundary;
   let remaining = recentHistoryTokens;
   for (let index = groups.length - 1; index > 0; index--) {

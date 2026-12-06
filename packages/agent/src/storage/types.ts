@@ -540,11 +540,14 @@ export interface MessageRecord extends MessageContent {
     publicCommandId?: string;
     duplicateOfMessageId?: string;
   };
-  /** Read-only SQL proof of a compression Model response; never trusted from message content. */
+  /** Read-only proof from the original compression attempt or terminal Run. */
   compression?: {
     id: string;
     trigger: 'manual' | 'automatic';
     status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unpublished';
+    reason?: string;
+    /** Before and after estimates copied from the published compression point. */
+    accounting?: import('@kite-ai/trajectory').CompressionAccounting;
   };
   id: string;
   sessionId: string;

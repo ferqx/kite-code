@@ -22,7 +22,7 @@ async function until(check: () => Promise<boolean>) {
     await Bun.sleep(5);
   }
 }
-test('two genuine SIGKILLs during automatic compression retain original Run and effects and retry a fresh summary', async () => {
+test('SIGKILL during automatic compression and again before the next business request leaves only the original summary attempt', async () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'kite-repeated-resume-')));
   const processes: ReturnType<typeof Bun.spawn>[] = [];
   const profile = { dataRoot: join(directory, 'data'), profile: 'test' };
@@ -30,7 +30,7 @@ test('two genuine SIGKILLs during automatic compression retain original Run and 
   let store: Awaited<ReturnType<typeof openSqliteStore>> | undefined;
   let runtime: ReturnType<typeof createRuntime> | undefined;
   try {
-    for (const phase of ['', '2']) {
+    for (const phase of ['', 'before-business']) {
       const child = Bun.spawn(
         [
           process.execPath,
@@ -49,9 +49,9 @@ test('two genuine SIGKILLs during automatic compression retain original Run and 
       await child.exited;
     }
     const first = JSON.parse(readFileSync(join(directory, 'ready.json'), 'utf8'));
-    const second = JSON.parse(readFileSync(join(directory, 'ready-2.json'), 'utf8'));
+    const second = JSON.parse(readFileSync(join(directory, 'ready-before-business.json'), 'utf8'));
     expect(second.runId).toBe(first.runId);
-    expect(second.executionId).not.toBe(first.executionId);
+    expect(second.executionId).toBe(first.executionId);
     store = await openSqliteStore(profile);
     runtime = createRuntime({
       store,
@@ -65,15 +65,18 @@ test('two genuine SIGKILLs during automatic compression retain original Run and 
     expect(await runtime.resumeRun(input)).toEqual(receipt);
     const view = await store.getView('s');
     expect(view.runs).toHaveLength(1);
-    for (const interrupted of [first, second])
-      expect(await store.getExecution(interrupted.executionId)).toMatchObject({
-        status: 'failed',
-        result: { incomplete: true },
-      });
+    expect(await store.getExecution(first.executionId)).toMatchObject({
+      status: 'failed',
+      result: { incomplete: true },
+    });
+    expect(
+      (await store.getModelContext({ expectedStoreId: first.expectedStoreId, sessionId: 's' }))
+        .compression,
+    ).toBeUndefined();
     expect(view.executions.filter((execution) => execution.kind === 'tool')).toHaveLength(1);
     const ledger = readFileSync(join(directory, 'ledger'), 'utf8').trim().split('\n');
     expect(ledger.filter((line) => line.startsWith('effect:'))).toHaveLength(1);
-    expect(ledger.filter((line) => line.startsWith('model:'))).toHaveLength(5);
+    expect(ledger.filter((line) => line.startsWith('model:'))).toHaveLength(3);
   } finally {
     for (const child of processes) {
       child.kill('SIGKILL');

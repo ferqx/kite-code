@@ -80,6 +80,7 @@ import {
   toolTraceTitle,
 } from './ToolActivity';
 import { TurnFailure } from './TurnFailure';
+import { formatTokenQuantity } from './token-quantity';
 import type { Message, TurnActivity } from './types';
 import { Button } from './ui';
 
@@ -734,7 +735,19 @@ const MessageItem = memo(function MessageItem({
         restoredExpanded={restoredExpanded?.has(message.id)}
       />
     );
-  if (message.systemKind === 'compaction')
+  if (message.systemKind === 'compaction') {
+    const accounting = message.status === 'completed' ? message.compressionAccounting : undefined;
+    const reductionPercent =
+      accounting && accounting.beforeTokens > accounting.afterTokens
+        ? Math.floor(
+            ((accounting.beforeTokens - accounting.afterTokens) / accounting.beforeTokens) * 100,
+          )
+        : 0;
+    const accountingLabel = accounting
+      ? `估算的上下文 token 数从 ${accounting.beforeTokens} 变为 ${accounting.afterTokens}${
+          reductionPercent > 0 ? `，减少约 ${reductionPercent}%` : ''
+        }`
+      : undefined;
     return (
       <article className={`message context-compacted ${message.status ?? ''}`}>
         <TraceLine
@@ -751,11 +764,34 @@ const MessageItem = memo(function MessageItem({
           <TraceIcon>
             <HugeiconsIcon icon={ReduceParagraphIcon} />
           </TraceIcon>
-          <TraceTitle>{message.title}</TraceTitle>
+          <TraceTitle
+            className={message.status === 'waiting' ? 'motion-safe:shimmer' : undefined}
+            title={accountingLabel}
+          >
+            {accounting ? (
+              <>
+                <span className="sr-only">已压缩上下文。{accountingLabel}</span>
+                <span className="context-compression-result" aria-hidden="true">
+                  <span>
+                    上下文已压缩至约{' '}
+                    <span className="whitespace-nowrap">
+                      <strong>{formatTokenQuantity(accounting.afterTokens)}</strong> tokens
+                    </span>
+                  </span>
+                  <span className="whitespace-nowrap">
+                    压缩前约 {formatTokenQuantity(accounting.beforeTokens)}
+                  </span>
+                </span>
+              </>
+            ) : (
+              message.title
+            )}
+          </TraceTitle>
         </TraceLine>
         {message.status === 'failed' && message.text && <p>{message.text}</p>}
       </article>
     );
+  }
   if (message.systemKind === 'ask')
     return (
       <ToolActivity
@@ -1803,6 +1839,7 @@ export function Conversation({
       if (!terminal && current && !current.executionUnconfirmed) {
         if (
           current.status === 'running' &&
+          !current.hideRunningStatus &&
           !current.waitingForAgents &&
           (!current.unavailable || timing?.turnStartedAtMs !== undefined)
         )
@@ -2138,6 +2175,7 @@ export function Conversation({
             !ended &&
             !agentWaitLabel &&
             activity?.status === 'running' &&
+            !activity.hideRunningStatus &&
             !activity.executionUnconfirmed &&
             (!activity.unavailable || timing?.turnStartedAtMs !== undefined));
         // Keep the trailing live body and its saved final reply under the same
@@ -2581,7 +2619,7 @@ export function Conversation({
             {!finalGroup && turnOutputs}
             {liveNote && (
               <small className="response-status" role="status">
-                <span className="inline-block shimmer shimmer-color-foreground shimmer-spread-[16px] shimmer-duration-1500">
+                <span className="inline-block motion-safe:shimmer shimmer-duration-1500">
                   {liveNote}
                 </span>
               </small>

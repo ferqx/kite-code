@@ -3,19 +3,20 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { type ContextCompressor, createRuntime } from '@kite-ai/agent';
+import { AgentError, type ContextCompressor, createRuntime } from '@kite-ai/agent';
 import { createArtifactStore } from '@kite-ai/agent/artifacts';
 import { openSqliteStore, resolveProfile } from '@kite-ai/agent/sqlite';
-import { createFixedModel } from '@kite-ai/ai';
+import { createFixedModel, ModelAttemptError } from '@kite-ai/ai';
 import { createClient, type Message } from '@kite-ai/client';
 import { startService } from '@kite-ai/service';
 import { JSDOM } from 'jsdom';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { NativeContext } from '../../electron/context';
+import { NativeCaller } from '../../electron/native-caller';
 import { decodeNativeRequest } from '../../electron/native-ipc';
 import type { NativeBridge, NativeRequest, NativeSelection } from '../../src/native-bridge';
 import { NativeContextView } from '../../src/native-context';
+import { desktopTranscript } from '../../src/native-transcript';
 
 async function settle(check: () => boolean) {
   const deadline = Date.now() + 5000;
@@ -27,7 +28,7 @@ async function settle(check: () => boolean) {
   }
 }
 
-test('Native original compression lookup reads its complete terminal Run beyond the actual 200-Run View without replay', async () => {
+test('Native composer compression and original lookup read the terminal Run beyond the actual 200-Run View without replay', async () => {
   const rootPath = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-compression-history-'))),
     selected = { dataRoot: join(rootPath, 'data'), profile: 'new' },
     store = await openSqliteStore(selected),
@@ -75,7 +76,7 @@ test('Native original compression lookup reads its complete terminal Run beyond 
     });
   let service: Awaited<ReturnType<typeof startService>> | undefined,
     client: ReturnType<typeof createClient> | undefined,
-    host: NativeContext | undefined,
+    host: NativeCaller | undefined,
     dom: JSDOM | undefined,
     rendered: ReturnType<typeof createRoot> | undefined;
   const originalFetch = globalThis.fetch,
@@ -121,24 +122,30 @@ test('Native original compression lookup reads its complete terminal Run beyond 
       content: '新任务：Original user content',
     });
     await runtime.waitForCommand('original', { timeoutMs: 5000 });
-    const scope = {
-      generation: 1,
-      selection: 1,
-      storeId,
+    const native = new NativeCaller(current, () => {});
+    host = native;
+    await native.invoke({ method: 'attach' });
+    const generation = native.state().generation;
+    await native.invoke({ method: 'select', generation, sessionId: 'session' });
+    const viewSelection = native.state().selection!.viewSelection!;
+    const submit = {
+      method: 'context.compressCurrent',
+      generation,
       sessionId: 'session',
-      workspaceId: 'workspace',
+      viewSelection,
     };
-    host = new NativeContext(
-      current,
-      () => scope,
-      () => {},
-    );
-    const contextHost = host;
-    const facts = await contextHost.read('session');
-    await contextHost.maintainCompression(facts.observationId, 'compress', 'Original focus 🙂');
-    const original = contextHost.compressionSubmissions[0]!;
+    await expect(
+      native.invoke(decodeNativeRequest({ ...submit, viewSelection: viewSelection - 1 })),
+    ).rejects.toThrow('context_view_unavailable');
+    await native.invoke({ method: 'permission.refresh', generation });
+    await native.invoke(decodeNativeRequest(submit));
+    const original = native.state().compressionSubmissions![0]!;
     await runtime.waitForCommand(original.intent.commandId, { timeoutMs: 5000 });
-    await contextHost.lookupCompression(original.intent.commandId);
+    await native.invoke({
+      method: 'lookupCompression',
+      generation,
+      commandId: original.intent.commandId,
+    });
     const context = await current.getContext('session', { storeId }),
       compression = context.compression!;
     expect(compression).toBeDefined();
@@ -214,7 +221,7 @@ test('Native original compression lookup reads its complete terminal Run beyond 
         switch (request.method) {
           case 'lookupCompression':
             try {
-              return await contextHost.lookupCompression(request.commandId);
+              return await native.invoke(request);
             } catch (error) {
               lookupErrors.push((error as { code?: string }).code ?? 'lookup_failed');
               throw error;
@@ -222,8 +229,7 @@ test('Native original compression lookup reads its complete terminal Run beyond 
               lookups++;
             }
           case 'context.close':
-            contextHost.close(request.readId);
-            return null;
+            return await native.invoke(request);
           default:
             throw Error('unexpected_history_request');
         }
@@ -246,9 +252,9 @@ test('Native original compression lookup reads its complete terminal Run beyond 
         rendered!.render(
           <NativeContextView
             bridge={bridge}
-            generation={1}
+            generation={generation}
             selection={selection}
-            compressionSubmissions={contextHost.compressionSubmissions}
+            compressionSubmissions={native.state().compressionSubmissions}
             onRefresh={async () => {}}
           />,
         ),
@@ -265,9 +271,9 @@ test('Native original compression lookup reads its complete terminal Run beyond 
     expect(lookupErrors).toEqual([]);
     expect(Boolean(dom.window.document.querySelector('[role="alert"]'))).toBe(false);
     expect(dom.window.document.body.textContent).toContain('压缩原轮次：completed');
-    expect(contextHost.compressionSubmissions[0]?.run).toEqual(originalRun);
+    expect(native.state().compressionSubmissions?.[0]?.run).toEqual(originalRun);
     expect(calls.filter((call) => call.method === 'lookupCompression')).toEqual([
-      { method: 'lookupCompression', generation: 1, commandId: original.intent.commandId },
+      { method: 'lookupCompression', generation, commandId: original.intent.commandId },
     ]);
     expect(wire.some((request) => request.path === `/v1/runs/${originalRun.id}`)).toBe(true);
     expect(wire.every((request) => request.method === 'GET')).toBe(true);
@@ -281,7 +287,7 @@ test('Native original compression lookup reads its complete terminal Run beyond 
   } finally {
     globalThis.fetch = originalFetch;
     if (rendered) await act(async () => rendered!.unmount());
-    host?.release();
+    await host?.close();
     dom?.window.close();
     Object.assign(globals, prior);
     client?.disposeNetwork();
@@ -294,3 +300,196 @@ test('Native original compression lookup reads its complete terminal Run beyond 
     }
   }
 }, 90000);
+
+test('Cold Native history restores the original manual compression refusal before a summary was saved', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kite-native-compression-failure-')));
+  const selected = { dataRoot: join(root, 'data'), profile: 'new' };
+  const sessionId = 'session';
+  let requests = 0;
+  async function open() {
+    const store = await openSqliteStore(selected);
+    const { storeId } = await store.getMetadata();
+    const profile = {
+      dataRoot: realpathSync(selected.dataRoot),
+      name: selected.profile,
+      accessKey: resolveProfile(selected).profileAccessKey,
+    };
+    const runtime = createRuntime({
+      store,
+      artifacts: createArtifactStore({ profile: selected, store }),
+      modelId: 'fixed',
+      model: {
+        async *stream(request) {
+          requests++;
+          if (request.messages.some(({ content }) => content === 'Summarize compact-provider')) {
+            throw new ModelAttemptError('provider_unavailable');
+          }
+          yield { type: 'text_delta', text: 'Recorded reply or summary' };
+          yield { type: 'finish', reason: 'stop', usage: { inputTokens: 7, outputTokens: 4 } };
+        },
+      },
+      compressor: {
+        id: 'fixture.compressor',
+        version: '1',
+        async prepare({ command }) {
+          if (command.id === 'compact-before-model') throw new AgentError('image_delivery_pending');
+          return { instructions: 'Summarize ' + command.id, snapshot: {} };
+        },
+        async validateSummary({ command }) {
+          return command.id !== 'compact-after-output';
+        },
+      },
+      permissions: {
+        async authorize() {
+          return { allowed: true, revision: 'fixture' };
+        },
+      },
+    });
+    const service = await startService({
+      runtime,
+      profile,
+      subjectId: 'owner',
+      buildId: 'failure',
+    });
+    const client = createClient({
+      endpoint: service.endpoint,
+      token: service.bootstrap.token,
+      bootstrap: service.bootstrap,
+      expected: { profile, apiMajor: 1, requiredCapabilities: ['context', 'commands', 'history'] },
+    });
+    await client.connect();
+    return {
+      client,
+      runtime,
+      storeId,
+      async close() {
+        client.disposeNetwork();
+        await service.close();
+        await store.close();
+      },
+    };
+  }
+  let current: Awaited<ReturnType<typeof open>> | undefined;
+  let caller: NativeCaller | undefined;
+  try {
+    const original = await open();
+    current = original;
+    const { client, runtime, storeId } = original;
+    await client.createWorkspace({
+      expectedStoreId: storeId,
+      id: 'workspace',
+      name: 'Workspace',
+      rootUri: pathToFileURL(root).href,
+    });
+    await client.createSession({
+      expectedStoreId: storeId,
+      commandId: 'create',
+      sessionId,
+      workspaceId: 'workspace',
+      title: 'Cold failure',
+    });
+    await client.startRun(sessionId, {
+      kind: 'run.start',
+      expectedStoreId: storeId,
+      commandId: 'task',
+      content: 'Complete the initial task.',
+    });
+    await runtime.waitForCommand('task');
+    const before = await client.getSessionState(sessionId);
+    const commandIds = ['compact-before-model', 'compact-provider', 'compact-after-output'];
+    for (const commandId of commandIds) {
+      await runtime.compressContext({
+        expectedStoreId: storeId,
+        sessionId,
+        subjectId: 'owner',
+        expectedContextSelectionId: before.session.contextSelectionId,
+        commandId,
+      });
+      await runtime.waitForCommand(commandId);
+    }
+    const saved = await client.getSessionState(sessionId);
+    const statuses = saved.messages.map((message) => message.compression?.status);
+    expect(statuses).toEqual(['failed', 'failed', 'unpublished']);
+    expect(saved.messages.map((message) => message.compression?.reason)).toEqual([
+      'image_delivery_pending',
+      'model_provider_unavailable',
+      'compression_not_reducible',
+    ]);
+    expect(saved.messages.slice(0, 2).map(({ originCommandId }) => originCommandId)).toEqual(
+      commandIds.slice(0, 2),
+    );
+    const delta = await client.listMessageChanges(sessionId, {
+      storeId,
+      afterCursor: before.snapshotCursor,
+      upperCursor: saved.snapshotCursor,
+      limit: 30,
+    });
+    expect(delta.messages.filter((message) => message.compression).map(({ id }) => id)).toEqual(
+      saved.messages.map(({ id }) => id),
+    );
+    expect((await client.getContext(sessionId, { storeId })).compression).toBeUndefined();
+    expect(requests).toBe(3);
+    await original.close();
+    current = undefined;
+
+    current = await open();
+    const restarted = current.client;
+    const native = new NativeCaller(restarted, () => {});
+    caller = native;
+    await native.invoke({ method: 'attach' });
+    await native.invoke({ method: 'select', generation: native.state().generation, sessionId });
+    const selection = native.state().selection!;
+    const rows: Message[] = [];
+    let afterSeq: string | undefined;
+    for (;;) {
+      const page = await restarted.listMessages(sessionId, { afterSeq, limit: 1 });
+      if (!page.length) break;
+      rows.push(...page);
+      afterSeq = page.at(-1)!.seq;
+    }
+    expect(rows.filter((message) => message.compression).map(({ id }) => id)).toEqual(
+      saved.messages.map(({ id }) => id),
+    );
+    const transcript = (messages: Message[], compressionMessages: readonly Message[] = []) =>
+      desktopTranscript({
+        messages,
+        runs: selection.runs,
+        tools: [],
+        storeId,
+        sessionId,
+        clientStartedAt: Date.now() + 1000,
+        compressionMessages,
+      }).messages.filter((message) => message.systemKind === 'compaction');
+    const cold = transcript(rows);
+    const hot = transcript(
+      rows.filter((message) => !message.compression),
+      selection.compressionMessages,
+    );
+    expect(hot.map(({ title, presentationKey }) => [title, presentationKey])).toEqual(
+      cold.map(({ title, presentationKey }) => [title, presentationKey]),
+    );
+    expect(cold.map(({ title }) => title)).toEqual([
+      '上下文压缩失败 · 会话中仍有未完成交付的图片，请先继续原任务',
+      '上下文压缩失败 · 模型服务暂时无法生成摘要',
+      '上下文压缩未发布 · 当前上下文可缩减的内容不足',
+    ]);
+    expect(cold.map(({ presentationKey }) => presentationKey)).toEqual(commandIds);
+    const pagedOnly = desktopTranscript({
+      messages: rows,
+      runs: [],
+      tools: [],
+      storeId,
+      sessionId,
+    });
+    expect(
+      pagedOnly.messages
+        .filter(({ systemKind }) => systemKind === 'compaction')
+        .map(({ title }) => title),
+    ).toEqual(cold.map(({ title }) => title));
+    expect(requests).toBe(3);
+  } finally {
+    await caller?.close();
+    await current?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 35000);

@@ -25,7 +25,7 @@ Web 初始 DNS 复用只在一个 Tool Execution 内将已验证候选从同源 
 
 模型绑定的连接池按实际请求延迟创建，并限定在原绑定内。普通 Run、标题 model-only 绑定和模型目录查询由各自 owner 关闭连接池。关闭封住该绑定的新请求并复用原清理结果。原 AbortSignal 继续负责活跃请求取消，连接池关闭不冒充业务取消、成功或完整进程退出。代理选择、摘要字节和恢复拒绝仍用原规则；不共享其他绑定的连接，不因连接失败改出口或重放。具体接线与真实本地网络回归归[Service owner](../../apps/service/README.md#模型连接池与原取消恢复边界)。
 
-默认 SDK 模型请求失败的重连判断复用[AI 边界](../../packages/ai/README.md)的分类。明确 HTTP 401／402／403 的认证、计费或权限拒绝直接结算。未知网络错误不因缺少系统code而退出重连路径。Runtime仍必须核原Model Execution失败、关闭及来源资格，并限制同串故障最多5次重连；此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
+默认 SDK 模型请求失败的重连判断复用[AI 边界](../../packages/ai/README.md)的分类。明确 HTTP 401／402／403 的认证、计费或权限拒绝直接结算。未知网络错误不因缺少系统code而退出重连路径。Runtime仍必须核原Model Execution失败、关闭及来源资格，并限制同串故障最多5次重连。含历史工具图像的模型请求也沿用这条链，但只在明确限流拒绝或连接未建立且尚无输出时重连，每次派发复核原窗口。此分类不赋予客户端重发权，不把取消、本地历史校验、未知效果或未确认关闭转换为可重试证明，协议与持久格式保持。
 
 Native异常提示沿已观察的原Run生成展示Alert，不写入聊天历史或补造Tool事实；具体原因不足时明确保留未知并给出检查建议。失败／异常中断且同Turn没有已核实最终回复时，过程默认展开且外层不设高度上限，用户阅读选择仍优先。Alert与折叠只是展示，不能覆盖原准确终态、签发重试或恢复权；执行／协议／持久格式保持，当前展示和验证归[UI owner](../../packages/ui/README.md)。
 
@@ -195,7 +195,7 @@ Shell 归档仅沿宿主持久确认的成功 producer、暂存目录登记和�
 
 长期执行不设主 Run 总期限、累计用量、来源数量或隐式 Shell 总超时。暂时性模型故障只在已确认关闭的原失败之后退避重连，同串故障最多5次，首次请求另计；新事实以`maxAttempts:6`和实际attempt／原失败前驱表达，第5次重连失败结束原Run，不新增请求。冷恢复保留原计数；旧历史的`maxAttempts:null`仍可读，不改写为新上限。AI只提供有限错误分类，Execution保存脱敏枚举，Desktop将其映射为原Turn内可展开的易读原因和建议，不发送原日志、地址或错误对象。子 Run 的 30 分钟期限从实际激活开始。完整纯文本的 Provider 长度分段继续同一 Run，截断工具批次不派发，截断摘要不发布。默认 Service 在原 Loop 安全边界进行可重复自动压缩，已知失败不永久关闭后续压缩；存储／来源／取消／unknown 不由重试机制放宽。实现与验证归[Agent](../../packages/agent/README.md)、[AI](../../packages/ai/README.md)和[Desktop](../../apps/desktop/README.md#普通客户端与测试诊断)。
 
-原 Run 的冷恢复将持久意图、可替换 Model 尝试、已确认结果与进程监督分开。纯 Model 无派生效果时可关闭旧 running/failed 尝试并重试；压缩 pending 重建摘要、已发布点保持。所选父子树在同一 root lease 下准备全部绑定并原子交接，只有提前封存的可信 Tool continuation 可接回原操作；普通外部未知效果仍需核实。原 ID、结果、审批、子期限与失败序列事实保持，失败序列不再作为 Run 取消条件。正常 Store 事务以闭合增量迁移维护恢复证明，首次冷读只核前沿/增量和必要来源；同格式恢复资产进入包内构建和 Service 文件保护。当前 Store 为 formatMajor 1，已有 Profile 的本轮 schemaChecksum 在打开 SQLite 前核验，数据库完整 schema/checksum 仍独立校验；历史 major 1 旧结构不能借相同编号通过，不迁移或清空原库；公开 HTTP 保持 `/v1`。协议、真实强杀与成本边界归[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
+原 Run 的冷恢复将持久意图、可替换 Model 尝试、已确认结果与进程监督分开。纯 Model 无派生效果时可关闭旧 running/failed 尝试并重试；自动压缩在发布前中断时，原 Run 接续跳过摘要重试，沿用上个已发布点或原窗口。已知原窗口超限且对应减量摘要未发布时以原超限结束。所选父子树在同一 root lease 下准备全部绑定并原子交接，只有提前封存的可信 Tool continuation 可接回原操作；普通外部未知效果仍需核实。原 ID、结果、审批、子期限与失败序列事实保持，失败序列不再作为 Run 取消条件。正常 Store 事务以闭合增量迁移维护恢复证明，首次冷读只核前沿/增量和必要来源；同格式恢复资产进入包内构建和 Service 文件保护。当前 Store 为 formatMajor 1，已有 Profile 的本轮 schemaChecksum 在打开 SQLite 前核验，数据库完整 schema/checksum 仍独立校验；历史 major 1 旧结构不能借相同编号通过，不迁移或清空原库；公开 HTTP 保持 `/v1`。协议、真实强杀与成本边界归[恢复 owner](../../packages/agent/src/storage/sqlite/run-resume.README.md)。
 
 扩展完成条件可沿原必要条件等待准确Job receipt的接纳，包括Job已终态、原显式纳入尚未被原Run消费的阶段。nested Tool登记与Runtime／Store等待均核实际有界父链、Store／Session／root work、namespace、不可变记录revision与当前selection，不猜当前active Run、不借终态抢先派发模型。自定义业务记录不进入Task默认operation_result自动消费；原change cursor／取消／期限继续负责等待。Browser实际人工继续复用此接缝，准确实现与受控边界归[Browser owner](../../packages/agent/src/tools/browser/README.md#异步人工交接候选未发布)，不新增工具或协议版本。
 
@@ -386,9 +386,13 @@ Session rename/delete 为原 root creator 的 Decimal64 控制 CAS。原命令�
 
 [原始 Session 导出](../../packages/agent/src/storage/sqlite/export/README.md)通过 begin/page/text/final verify 冻结同 Worker 的 root/主体/Store、全局 cursor、data_version 与 11 个 section 完整高水位/计数。每个短只读事务复核原 manifest；可观察提交、换 Worker、缺行、范围错误或取消均不发布完成标记，不持跨请求生产事务。未知内容与 provenance 保原文本；仅实际文本列 descriptor 提供准确 byte-range，不扫描 payload 推授权。SDK 核每页完整性与全文 EOF/hash，最后 Core proof 成功才发布 records/text completion；Artifact 仅保原 scope 引用，媒体核验、数据库备份和文件原子发布另由各自 owner 负责。
 
-Context 压缩为单选可信算法 slot，通过同一 Loop 的记录 Model Execution 保存完整输入、覆盖范围与摘要出处；提交前原上下文仍有效。后续输入使用带原 source ID 的低权限摘要，原历史、Model/Artifact 引用和 contextSelectionId 不因压缩改标。人工完成与摘要 publication 同一最终事务；自动失败保留旧选择，未变化的输入不立即无限重试。重置须由原 slot 对完整展开输入和当前工具定义明确预检，缺少或拒绝预检保留活动点并且零 Provider。普通 Service 以冻结模型显式配置的输入预算和本地估算作默认预检，独立于自动压缩水位。slot 的实际摘要校验、目录 fingerprint、来源新鲜度、取消与必要条件仍在发布前核对，不把结构完整当作已知模型窗口安全。HTTP/Client 只保存原受理意图，真实终态查原 Run；未知回执不重发。默认 pure 算法和实际 SDK 子场景见[Service owner](../../apps/service/README.md)。
+Context 压缩为单选可信算法 slot，通过同一 Loop 的记录 Model Execution 保存完整输入、覆盖范围与摘要出处；提交前原上下文仍有效。后续输入使用带原 source ID 的低权限摘要，原历史、Model/Artifact 引用和 contextSelectionId 不因压缩改标。人工完成与摘要 publication 同一最终事务。公开历史与 View 只从准确的已发布压缩点附上可选前后 token 估算。自动失败保留旧选择，未变化的输入不立即无限重试。重置须由原 slot 对完整展开输入和当前工具定义明确预检，缺少或拒绝预检保留活动点并且零 Provider。普通 Service 以冻结模型显式配置的输入预算和本地估算作默认预检，独立于自动压缩水位。slot 的实际摘要校验、目录 fingerprint、来源新鲜度、取消与必要条件仍在发布前核对，不把结构完整当作已知模型窗口安全。HTTP/Client 只保存原受理意图，真实终态查原 Run。查询未知回执时只读取原 Command。Desktop 在用户明确重复原手动压缩且服务核实原申请缺失或派发失败时，经当前选区核验，以原 ID 和原请求再次提交。默认 pure 算法和实际 SDK 子场景见[Service owner](../../apps/service/README.md)。
 
-公共 Message 的 `compression` 来自同 Session/Run 的实际 Model 与 snapshot，区分已发布、失败、取消和未发布。摘要 Model 正文只作为压缩证据，普通最终回复须等待 Run 完成。默认维护水位受本次已知可用输入限制；仍可用的原窗口允许继续。明确的供应商 token 超限使用单次缩短恢复，通常传输问题沿既有重连路径。
+公共 Message 的 `compression` 来自同 Session/Run 的实际 Model 与 snapshot，区分已发布、失败、取消和未发布。摘要 Model 正文只作为压缩证据，普通最终回复须等待 Run 完成。手动压缩在摘要消息保存之前失败时，公开历史沿准确原 Command 与终态 Run 派生失败行和原因。Desktop 在压缩时点击引导发送会确认原队列后继输入，空闲后自动开启新一轮。Runtime 拒绝将已排队输入转换成同一活动压缩 Run 的引导，Service 返回已确认冲突，Main 将这一回执显示为稍后发送。默认维护水位受本次已知可用输入限制；仍可用的原窗口允许继续。明确的供应商 token 超限使用单次缩短恢复，通常传输问题沿既有重连路径。
+
+Native 允许明确发起的手动压缩继续使用含有旧 Shell 读取待核实记录的上下文。Core 核同 Store、根会话、旧轮次终态和内置 `shell.read@1` 绑定，保留原事实与其核对流程。其他未知执行和会话恢复前沿仍按原门禁反馈。桌面收到实际拒绝原因后在原操作反馈中显示。手动摘要派发后的已识别模型故障保存在原 Run，桌面在该压缩行显示对应原因。 [压缩 owner](../../packages/agent/src/storage/sqlite/context/compression.README.md) · [Native owner](../../apps/desktop/README.md)
+
+历史图片的投递回执用于普通业务请求，压缩只依赖可核验的历史与来源投影。自动压缩保留当前轮仍需交付的图片及完整调用批次。摘要提交后有效窗口切换到摘要及其保留消息，旧图和实际交付状态沿原记录读取。 [图片投影 owner](../../packages/agent/src/context-estimate.README.md#受管图片窗口的只读边界)
 
 标准压缩分别保存摘要覆盖序号和输入冻结序号。实际发布前按冻结序号核对新 Message 与已纳入结果。Runtime 保留经 Command、应用回执或父子出处核实的当前任务原文和显式前驱原文。Tool 调用和配对结果共同处于覆盖区或尾部，尚待消费的已纳入结果留在尾部。较早独立任务由摘要和近期历史交接，模型先接收摘要和需保留的出处，再接收未覆盖尾部。用量预测使用同一投影。冻结序号与保留证明留在 Core，公共 SelectedContext 保持原合同。 [压缩 owner](../../packages/agent/src/storage/sqlite/context/compression.README.md)
 

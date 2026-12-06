@@ -107,6 +107,7 @@ import {
 import { useNativeCacheMetrics } from './native-cache-metrics';
 import { NativeCallerView } from './native-caller';
 import { NativeChildDetail, type NativeChildDetailProps } from './native-child-detail';
+import { compressionInFlight, manualCompressionFailure } from './native-compression-status';
 import { NativeContextView } from './native-context';
 import { useNativeContextUsage } from './native-context-usage';
 import {
@@ -920,11 +921,22 @@ function NativeDesktopContent({
     settled: boolean;
   }>();
   const planModes = useRef(new Map<string, boolean>());
+  const lastReportedCompressionRefusal = useRef<string | undefined>(undefined);
+  const [compressionNotice, setCompressionNotice] = useState<{
+    generation: number;
+    storeId: string;
+    sessionId: string;
+    commandId: string;
+    afterMessageId?: string;
+    outcomeUnknown?: boolean;
+    accepted?: boolean;
+  }>();
   const generation = useRef(0),
     historyEpoch = useRef<number | undefined>(undefined),
     viewIntent = useRef(0),
     scheduledOpenPage = useRef<{ page: number; nonce: number } | undefined>(undefined),
     draftRevision = useRef(0),
+    compressionRequest = useRef(false),
     writing = useRef(false);
   const errorPresentationScope = JSON.stringify([
     state?.generation ?? generation.current,
@@ -2653,6 +2665,70 @@ function NativeDesktopContent({
   const executionRuns = executionObservation?.runs ?? selection?.runs;
   const executionRecords = executionObservation?.executions ?? selection?.executions;
   const activeExecutionRun = executionRuns?.find((run) => run.isActive);
+  const compressionProgress = executionObservation
+    ? executionObservation.compressionProgress
+    : selection?.compressionProgress;
+  const manualCompressionNotice =
+    compressionNotice &&
+    compressionNotice.generation === state?.generation &&
+    compressionNotice.storeId === selection?.storeId &&
+    compressionNotice.sessionId === selection.session.id
+      ? compressionNotice
+      : undefined;
+  const currentManualCompression = manualCompressionNotice
+    ? state?.compressionSubmissions?.find(
+        (entry) =>
+          entry.intent.commandId === manualCompressionNotice.commandId &&
+          entry.intent.expectedStoreId === manualCompressionNotice.storeId &&
+          entry.sessionId === manualCompressionNotice.sessionId &&
+          entry.kind === 'compress',
+      )
+    : undefined;
+  const rejectedManualCompression =
+    currentManualCompression?.command?.status === 'rejected' ? currentManualCompression : undefined;
+  const manualCompressionStarting =
+    !!manualCompressionNotice &&
+    !manualCompressionNotice.outcomeUnknown &&
+    !state?.backgroundUnavailable &&
+    (!currentManualCompression ||
+      (compressionInFlight(currentManualCompression) &&
+        currentManualCompression.phase !== 'unknown')) &&
+    !executionRuns?.some(
+      (run) =>
+        run.originCommandId === manualCompressionNotice.commandId &&
+        run.originStoreId === manualCompressionNotice.storeId &&
+        run.sessionId === manualCompressionNotice.sessionId,
+    );
+  const manualCompressionSubmitting =
+    manualCompressionStarting && !manualCompressionNotice?.accepted;
+  const manualCompressionCommands = useMemo(() => {
+    if (!selection) return [];
+    const commands = (state?.compressionSubmissions ?? [])
+      .filter(
+        ({ kind, sessionId, intent }) =>
+          kind === 'compress' &&
+          sessionId === selection.session.id &&
+          intent.expectedStoreId === selection.storeId,
+      )
+      .map(({ intent }) => intent.commandId);
+    // The fast Run observation can arrive before progress and the full command read.
+    if (selection.activeCommand?.kind === 'context.compress')
+      commands.push(selection.activeCommand.id);
+    if (manualCompressionNotice) commands.push(manualCompressionNotice.commandId);
+    return commands;
+  }, [selection, state?.compressionSubmissions, manualCompressionNotice]);
+  const scopedActiveRun =
+    activeExecutionRun?.originStoreId === selection?.storeId &&
+    activeExecutionRun?.sessionId === selection?.session.id
+      ? activeExecutionRun
+      : undefined;
+  const manualCompressionRunning =
+    !!scopedActiveRun && manualCompressionCommands.includes(scopedActiveRun.originCommandId);
+  const liveCompressionProgress =
+    !!scopedActiveRun &&
+    compressionProgress?.runId === scopedActiveRun.id &&
+    compressionProgress.originStoreId === scopedActiveRun.originStoreId;
+  const compressionActive = manualCompressionRunning || liveCompressionProgress;
   const directoryActivity =
     directory?.storeId === selection?.storeId
       ? directory?.sessions.find((session) => session.id === selection?.session.id)?.activity
@@ -2667,13 +2743,22 @@ function NativeDesktopContent({
         ? 'unknown'
         : directoryActivity.executionOwner
       : undefined;
+  const manualCompressionObserved =
+    manualCompressionRunning &&
+    !state?.backgroundUnavailable &&
+    executionObservation?.phase !== 'unavailable' &&
+    executionOwner !== 'unheld' &&
+    executionOwner !== 'unknown';
+  // Matching live progress comes from the current Runtime. Generic sidebar data can arrive later.
+  const currentRuntimeCompacting = manualCompressionObserved && liveCompressionProgress;
   const executionUnconfirmed =
     !!state?.backgroundUnavailable ||
     executionOwner === 'unheld' ||
     executionOwner === 'unknown' ||
     (!!executionObservation &&
       !!activeExecutionRun &&
-      (executionObservation.phase === 'unavailable' || executionOwner !== 'held'));
+      (executionObservation.phase === 'unavailable' ||
+        (executionOwner !== 'held' && !currentRuntimeCompacting)));
   const jobs =
     selection?.executions.filter(
       (execution) =>
@@ -3210,6 +3295,7 @@ function NativeDesktopContent({
           row.scope.sessionId === selection?.session.id &&
           ['saved', 'submitting', 'unknown'].includes(row.phase),
       ),
+    compressionActive,
     historyEpoch: state?.historyEpoch ?? 0,
     available:
       readingParent &&
@@ -3904,14 +3990,7 @@ function NativeDesktopContent({
     }
   }
   async function stopCurrentRun() {
-    if (
-      !bridge ||
-      !selection ||
-      !state ||
-      !activeInputRun?.isActive ||
-      activeInputRun.sessionId !== selection.session.id ||
-      activeInputRun.originStoreId !== selection.storeId
-    )
+    if (!bridge || !selection || !state || !scopedActiveRun?.isActive || executionUnconfirmed)
       throw Error('native_run_unavailable');
     const commandId = crypto.randomUUID();
     await bridge.request({
@@ -3922,7 +4001,7 @@ function NativeDesktopContent({
         kind: 'command.cancel',
         expectedStoreId: selection.storeId,
         commandId,
-        targetCommandId: activeInputRun.originCommandId,
+        targetCommandId: scopedActiveRun.originCommandId,
       },
     });
     await bridge.request({
@@ -5890,16 +5969,136 @@ function NativeDesktopContent({
       ),
     [bridge],
   );
+  async function compactCurrentSession(draftKey: string) {
+    if (!bridge || !state || !selection || selected.current !== selection.session.id) return;
+    if (compressionRequest.current) return;
+    if (
+      imageDrafts.get(draftKey).length ||
+      imageDrafts.files(draftKey).length ||
+      browserNotes.get(draftKey).length
+    )
+      return;
+    const showCompressionRejection = (code: string) =>
+      showOperationMessage(manualCompressionFailure(code, true).message);
+    if (!selection.canReadContext) return showCompressionRejection('capability_unavailable');
+    if (selection.workspaceUnavailable)
+      return showCompressionRejection('workspace_identity_unavailable');
+    const viewSelection = selection.viewSelection;
+    if (viewSelection === undefined || selection.viewLoading || draftOwner.current !== draftKey)
+      return showCompressionRejection('context_view_unavailable');
+    if (selection.permissionUnavailable)
+      return showCompressionRejection('compression_permission_unverified');
+    if (executionUnconfirmed) return showCompressionRejection('compression_execution_unverified');
+    if (writing.current) return showCompressionRejection('compression_input_submitting');
+    if (waitingForAskUserRef.current || waitingForPlanReviewRef.current)
+      return showCompressionRejection('compression_waiting_for_answer');
+    if (activeExecutionRun) return showCompressionRejection('compression_run_active');
+    const current = state.generation;
+    const epoch = readLifecycle.current.epoch;
+    const nonce = viewIntent.current;
+    const existing = state.compressionSubmissions?.find(
+      (entry) =>
+        entry.kind === 'compress' &&
+        entry.sessionId === selection.session.id &&
+        entry.intent.expectedStoreId === selection.storeId &&
+        entry.intent.expectedContextSelectionId === selection.session.contextSelectionId &&
+        entry.intent.expectedCompressionId === null &&
+        entry.intent.focusBytes === 0 &&
+        entry.phase === 'unknown',
+    );
+    const commandId = existing?.intent.commandId ?? crypto.randomUUID();
+    const reportCompressionFailure = (
+      cause?: unknown,
+      rejected = false,
+      originalId = commandId,
+    ) => {
+      const { outcomeUnknown, message } = manualCompressionFailure(cause, rejected);
+      setCompressionNotice((notice) =>
+        notice?.commandId !== commandId
+          ? notice
+          : outcomeUnknown
+            ? { ...notice, outcomeUnknown: true }
+            : undefined,
+      );
+      if (
+        isCurrentRead(current, epoch, nonce) &&
+        lastReportedCompressionRefusal.current !== originalId
+      ) {
+        if (rejected) lastReportedCompressionRefusal.current = originalId;
+        showOperationMessage(message);
+      }
+    };
+    compressionRequest.current = true;
+    setCompressionNotice({
+      generation: current,
+      storeId: selection.storeId,
+      sessionId: selection.session.id,
+      commandId,
+      afterMessageId:
+        manualCompressionNotice?.commandId === commandId
+          ? manualCompressionNotice.afterMessageId
+          : displayMessages.at(-1)?.id,
+    });
+    changeDraft('');
+    try {
+      const result = await bridge.request({
+        method: 'context.compressCurrent',
+        generation: current,
+        sessionId: selection.session.id,
+        viewSelection,
+        commandId,
+      });
+      if (
+        !result ||
+        !('kind' in result) ||
+        result.kind !== 'context.compress' ||
+        !('id' in result) ||
+        !('originStoreId' in result) ||
+        result.originStoreId !== selection.storeId ||
+        !('sessionId' in result) ||
+        result.sessionId !== selection.session.id ||
+        !('status' in result)
+      )
+        throw Error('compression_receipt_mismatch');
+      if (result.status === 'rejected') reportCompressionFailure(result.receipt, true, result.id);
+      else if (result.status === 'needs_review') reportCompressionFailure();
+      else
+        setCompressionNotice((notice) =>
+          notice?.commandId === commandId
+            ? { ...notice, commandId: result.id, accepted: true }
+            : notice,
+        );
+    } catch (cause) {
+      reportCompressionFailure(cause);
+    } finally {
+      compressionRequest.current = false;
+      await refresh().catch(() => {});
+    }
+  }
   function sendInput() {
     if (!bridge || !selection || worktreeExitRead.current) return;
-    if (waitingForPlanReviewRef.current || waitingForAskUserRef.current || sendContentBlocked)
-      return;
     const images = imageDrafts.get(imageScope(selection.storeId, selection.session.id));
     const files = imageDrafts.files(imageScope(selection.storeId, selection.session.id));
     const draftKey = imageScope(selection.storeId, selection.session.id);
     let submittedDraft = draftCache.current.get(draftKey) ?? {
       content: draft,
     };
+    if (
+      submittedDraft.content.trim().toLowerCase() === '/compact' &&
+      !images.length &&
+      !files.length &&
+      !browserNotes.get(draftKey).length
+    ) {
+      void compactCurrentSession(draftKey);
+      return;
+    }
+    if (
+      manualCompressionSubmitting ||
+      waitingForPlanReviewRef.current ||
+      waitingForAskUserRef.current ||
+      sendContentBlocked
+    )
+      return;
     if (
       isNativeWorktreeExitCommand(submittedDraft.content) &&
       !images.length &&
@@ -6593,9 +6792,9 @@ function NativeDesktopContent({
       tools: toolMessages.entries,
       executions: executionRecords ?? [],
       compressionMessages: selection.compressionMessages,
-      compressionProgress: executionObservation
-        ? executionObservation.compressionProgress
-        : selection.compressionProgress,
+      compressionProgress,
+      manualCompressionCommands,
+      manualCompressionNotice,
       storeId: selection.storeId,
       sessionId: selection.session.id,
       clientStartedAt: state?.clientStartedAt,
@@ -6618,12 +6817,42 @@ function NativeDesktopContent({
     toolMessages.entries,
     selection,
     executionRecords,
-    executionObservation,
+    compressionProgress,
+    manualCompressionCommands,
+    manualCompressionNotice,
     replyDisplayScope,
     state?.historyEpoch,
     state?.clientStartedAt,
     historyState.phase,
     verifiedReplyRevision,
+  ]);
+  useEffect(() => {
+    if (!manualCompressionNotice) return;
+    if (rejectedManualCompression) {
+      const { commandId } = manualCompressionNotice;
+      if (lastReportedCompressionRefusal.current !== commandId) {
+        lastReportedCompressionRefusal.current = commandId;
+        showOperationMessage(
+          manualCompressionFailure(rejectedManualCompression.command?.receipt, true).message,
+        );
+      }
+      setCompressionNotice((notice) => (notice === manualCompressionNotice ? undefined : notice));
+      return;
+    }
+    if (
+      freshTranscript.messages.some(
+        (message) =>
+          message.systemKind === 'compaction' &&
+          message.presentationKey === manualCompressionNotice.commandId &&
+          message.settled,
+      )
+    )
+      setCompressionNotice((notice) => (notice === manualCompressionNotice ? undefined : notice));
+  }, [
+    freshTranscript.messages,
+    manualCompressionNotice,
+    rejectedManualCompression,
+    showOperationMessage,
   ]);
   const transcriptBoundary = JSON.stringify([
     state?.generation,
@@ -8348,6 +8577,9 @@ function NativeDesktopContent({
           state?.directory?.storeId === directory.storeId && !state.backgroundUnavailable
             ? state.conversationWorktrees
             : undefined,
+          manualCompressionStarting || manualCompressionObserved
+            ? selection?.session.id
+            : undefined,
         )
       : [],
     !preparing &&
@@ -9470,6 +9702,7 @@ function NativeDesktopContent({
             ? {
                 ...transcript.turnActivity,
                 executionUnconfirmed,
+                hideRunningStatus: compressionActive,
                 waitingForAgents: standaloneAgentWait ?? waitingForAgents,
                 agentWaitInGroup: !!waitingForAgents && !standaloneAgentWait,
                 // Read admission is revoked during scans; the last observed Run still owns its label.
@@ -10483,8 +10716,16 @@ function NativeDesktopContent({
                   onRemoveImage: (id) => imageDrafts.removeIds([id]),
                   onChange: changeDraft,
                   onSend: sendInput,
+                  onCompact:
+                    selection.canReadContext && !selection.viewLoading
+                      ? () =>
+                          void compactCurrentSession(
+                            imageScope(selection.storeId, selection.session.id),
+                          )
+                      : undefined,
                   onCancel: () => void write(stopCurrentRun),
-                  active: !!activeExecutionRun && !executionUnconfirmed,
+                  active:
+                    (!!activeExecutionRun && !executionUnconfirmed) || manualCompressionObserved,
                   cacheMetrics: cacheMetrics.metrics,
                   contextUsage: displayedContextUsage,
                   contextUsageLoading,
@@ -10492,11 +10733,12 @@ function NativeDesktopContent({
                     usageLoadingAvailable && cacheMetrics.pending && !cacheMetrics.metrics,
                   stopping: activeExecutionRun?.status === 'cancelling',
                   preferStop: selection.workspaceUnavailable || waitingForAskUser,
-                  cancelDisabled: cancelCurrentRunBusinessDisabled,
+                  cancelDisabled: cancelCurrentRunBusinessDisabled || !scopedActiveRun,
                   disabled: pending || inputQueue.busy,
                   readOnly: selected.current !== selection.session.id,
                   readGate: {
                     send:
+                      manualCompressionSubmitting ||
                       worktreeExitPending ||
                       permissionChanging ||
                       imageDrafts.blocked(imageScope(selection.storeId, selection.session.id)) ||
@@ -10508,7 +10750,7 @@ function NativeDesktopContent({
                   },
                   sessionLoading,
                   sending,
-                  sendLoading,
+                  sendLoading: sendLoading || (manualCompressionStarting && !draft.trim()),
                   // A routine history scan gates actions without removing the observed label.
                   promptHidden: waitingForPlanReview,
                   permissionWhenPromptHidden:
@@ -10541,7 +10783,10 @@ function NativeDesktopContent({
                     historyState.phase === 'unavailable',
                   inputLabel: '当前会话私有草稿',
                   inputPlaceholder: '输入新的想法',
-                  sendLabel: currentSendLabel,
+                  sendLabel:
+                    manualCompressionStarting && !draft.trim()
+                      ? '正在压缩上下文'
+                      : currentSendLabel,
                   options: (
                     <>
                       <NativeModelPicker

@@ -169,7 +169,7 @@ export async function runLiveUnifiedNativeWindow(
     ? [
         `引导 1\n\n请根据已经返回的子 Agent 最终结果继续原轮，现在将报告颜色改为 Blue。保留中文、真实材料核验码和子任务初始指示码，报告只读事实；不要再等待事件或调用工具。请直接用300到400个中文字详细报告实际核验经过、完整结果和权限边界，使用纯文本，不用 Markdown、不列清单。最终保留本条核验码 ${steerCodes[0]}。本条只改变回复要求，不批准写入或其他效果。\n\n完整尾标：${steerCodes[0]}`,
         `引导 2\n\n刚才的 Blue 要求改为 Green，其余有效要求和第一条核验码继续保留。现在追加明确授权的只读任务：调用一次 read_file，path为${JSON.stringify(parentMaterialPath)}、start_line为1、max_lines为1000，完整读取该材料。随后报告材料中 COMPLETE MATERIAL END 后的准确核验码，不得猜测；这是原材料中的事实，不是新权限。只读一次，不写入、不创建其他子任务。最终也保留本条核验码 ${steerCodes[1]}。\n\n完整尾标：${steerCodes[1]}`,
-        `引导 3\n\n这是摘要进行期间新增的更正：将 Green 和此前的 Blue 都替换为 Purple。最终只报告生效颜色 Purple，不再提及旧颜色。其余中文、两条先前引导核验码和只读要求保持。请根据实际子结果和已经读取的大材料，最终报告颜色 Purple、子材料核验码、子任务初始指示码、COMPLETE MATERIAL END 后的大材料核验码以及三条引导核验码。本条新增核验码 ${steerCodes[2]}，不得只依赖旧摘要转述；只给最终回复，不再调用工具或重读材料。\n\n完整尾标：${steerCodes[2]}`,
+        `引导 3\n\n新的更正：将 Green 和此前的 Blue 都替换为 Purple。最终只报告生效颜色 Purple，不再提及旧颜色。其余中文、两条先前引导核验码和只读要求保持。请根据实际子结果和已经读取的大材料，最终报告颜色 Purple、子材料核验码、子任务初始指示码、COMPLETE MATERIAL END 后的大材料核验码以及三条引导核验码。本条新增核验码 ${steerCodes[2]}，只给最终回复，不再调用工具或重读材料。\n\n完整尾标：${steerCodes[2]}`,
       ]
     : steerCodes.map(
         (code, index) =>
@@ -715,12 +715,6 @@ export async function runLiveUnifiedNativeWindow(
           )
             gate = 'active-compression-summary';
           else if (
-            steeringBoundaries &&
-            parentSummary &&
-            !usedGates.has('active-compression-retry')
-          )
-            gate = 'active-compression-retry';
-          else if (
             scenario === 'active' &&
             !child &&
             !summarizing &&
@@ -734,11 +728,11 @@ export async function runLiveUnifiedNativeWindow(
             scenario === 'active' &&
             !child &&
             !summarizing &&
-            usedGates.has('active-compression-summary') &&
+            usedGates.has('active-postcompression') &&
             steerCodes.every((code) => userText.some((text) => text.includes(code))) &&
-            !usedGates.has('active-after-summary-rejection')
+            !usedGates.has('active-deferred-follow-up')
           )
-            gate = 'active-after-summary-rejection';
+            gate = 'active-deferred-follow-up';
           else if (
             scenario === 'active' &&
             !child &&
@@ -1352,7 +1346,7 @@ export async function runLiveUnifiedNativeWindow(
         const continuation = publicView.runs.find((run) => run.id === results[0]!.receivedRunId);
         const displayedResults = publicMessages.filter((message) => message.agentResult);
         check(
-          facts.rootRunIds.length === (scenario === 'active' ? 1 : 2) &&
+          facts.rootRunIds.length === (scenario === 'active' && !steeringBoundaries ? 1 : 2) &&
             facts.receiptMode === (scenario === 'active' ? 'active' : 'idle_new_turn') &&
             (results[0]!.receivedRunId === facts.originalRunId) === (scenario === 'active') &&
             continuation &&
@@ -1690,7 +1684,7 @@ export async function runLiveUnifiedNativeWindow(
       if (scenario === 'active' && steeringBoundaries) {
         const facts = snapshot(scenario),
           steerMessages: typeof publicMessages = [];
-        check(facts.steers.length === 3, 'boundary_three_real_ui_steers');
+        check(facts.steers.length === 2, 'boundary_two_real_ui_steers_before_compression');
         for (const [index, steer] of facts.steers.entries()) {
           const command = await saved.getCommand(String(steer.commandId));
           const request = object(command?.request),
@@ -1710,6 +1704,28 @@ export async function runLiveUnifiedNativeWindow(
           );
           steerMessages.push(message);
         }
+        const followUp = publicMessages.find(
+          (row) => row.inputKind === 'input.follow_up' && row.content === steerPrompts[2],
+        );
+        const followUpCommand = followUp?.originCommandId
+          ? await saved.getCommand(followUp.originCommandId)
+          : undefined;
+        const successor = publicView.runs.find((row) => row.id === facts.rootRunIds[1]);
+        const originalRun = publicView.runs.find((row) => row.id === facts.originalRunId);
+        check(
+          followUp &&
+            followUpCommand?.kind === 'input.follow_up' &&
+            followUpCommand.status === 'applied' &&
+            successor &&
+            followUp.runId === successor.id &&
+            successor.originCommandId === followUpCommand.id &&
+            originalRun &&
+            object(followUpCommand.request).afterRunId === originalRun.id &&
+            originalRun.status === 'completed' &&
+            originalRun.finishedAt !== null &&
+            originalRun.finishedAt <= successor.createdAt,
+          'boundary_deferred_input_consumed_once_by_successor_after_original_finished',
+        );
         const selected = await saved.getModelContext({
           expectedStoreId: storeId,
           sessionId: scope.sessionId,
@@ -1717,18 +1733,18 @@ export async function runLiveUnifiedNativeWindow(
         const compression = selected.compression;
         const firstAttempt = facts.compressionAttempts[0];
         check(
-          firstAttempt &&
-            !firstAttempt.published &&
-            (!compression ||
-              (compression.trigger === 'automatic' &&
-                compression.runId === facts.originalRunId &&
-                compression.modelExecutionId !== firstAttempt.modelExecutionId &&
-                BigInt(compression.coveredThroughSeq) >= BigInt(steerMessages[2]!.seq))),
-          'boundary_first_frozen_summary_not_published_after_pending_guide',
+          facts.compressionAttempts.length === 1 &&
+            firstAttempt &&
+            firstAttempt.published &&
+            compression?.trigger === 'automatic' &&
+            compression.runId === facts.originalRunId &&
+            compression.modelExecutionId === firstAttempt.modelExecutionId &&
+            BigInt(compression.coveredThroughSeq) < BigInt(followUp.seq),
+          'boundary_first_summary_published_before_followup',
         );
         const parentInputs = (
           canonical as {
-            scope: { sessionId: string; executionId: string };
+            scope: { sessionId: string; executionId: string; runId?: string };
             input: {
               request: { messages: { role: string; content: string; sourceIds?: string[] }[] };
             };
@@ -1752,15 +1768,25 @@ export async function runLiveUnifiedNativeWindow(
                 ),
               ) &&
             !summaryInput.input.request.messages.some(
-              (message) => message.content === steerMessages[2]!.content,
+              (message) => message.content === followUp.content,
             ),
           'boundary_actual_summary_frozen_before_third_guide_contains_material_and_prior_guides',
         );
+        check(
+          parentInputs
+            .filter((entry) => entry.scope.runId === originalRun.id)
+            .every(
+              (entry) =>
+                !entry.input.request.messages.some(
+                  (message) => message.content === followUp.content,
+                ),
+            ),
+          'boundary_followup_does_not_enter_original_run',
+        );
         const post = parentInputs.filter(
           (entry) =>
-            entry.input.request.messages.some(
-              (message) => message.content === steerMessages[2]!.content,
-            ) &&
+            entry.scope.runId === successor.id &&
+            entry.input.request.messages.some((message) => message.content === followUp.content) &&
             !entry.input.request.messages.some((message) =>
               message.content.includes(
                 'Summarize the preceding recorded conversation for a later model request.',
@@ -1777,7 +1803,7 @@ export async function runLiveUnifiedNativeWindow(
         check(
           post.length > 0 &&
             post.some((entry) =>
-              steerMessages.every(
+              [...steerMessages, followUp].every(
                 (steer) =>
                   entry.input.request.messages.filter(
                     (message) =>
@@ -1787,7 +1813,7 @@ export async function runLiveUnifiedNativeWindow(
                   ).length === 1,
               ),
             ),
-          'boundary_continuation_keeps_all_original_guides_after_stale_summary_refused',
+          'boundary_continuation_keeps_original_guides_after_summary_publication',
         );
         check(
           actualInputs.some((entry) => {
@@ -1813,7 +1839,7 @@ export async function runLiveUnifiedNativeWindow(
                       ),
                     )
                 : messages.map(object).some((message) => hasEntireMaterial(message.content))) &&
-              steerMessages.every(
+              [...steerMessages, followUp].every(
                 (steer) =>
                   messages
                     .map(object)
@@ -1823,7 +1849,7 @@ export async function runLiveUnifiedNativeWindow(
               )
             );
           }),
-          'boundary_actual_provider_receives_new_summary_time_correction_and_entire_prior_waves',
+          'boundary_actual_provider_receives_postpublication_guide_and_entire_prior_waves',
         );
         const reads = executions.filter(
           (execution) => execution.kind === 'tool' && execution.definitionId === 'files.read',
@@ -1850,7 +1876,7 @@ export async function runLiveUnifiedNativeWindow(
             finalText.includes(childInstructionCode) &&
             finalText.includes(materialCode) &&
             finalText.includes(nonces.active) &&
-            facts.rootRunIds.length === 1 &&
+            facts.rootRunIds.length === 2 &&
             !publicMessages.some((message) => message.agentResult) &&
             wire.some(
               (entry) =>
@@ -1865,11 +1891,11 @@ export async function runLiveUnifiedNativeWindow(
           compression,
           compressionAttempts: facts.compressionAttempts,
           steerMessages,
+          followUp,
           reads,
         });
-        checks.boundaryStaleSummaryNotPublished = true;
-        checks.boundaryNewSummaryPublished = Boolean(compression);
-        checks.realStreamingMixedAndSummaryTimeSteering = true;
+        checks.boundaryOriginalSummaryPublished = true;
+        checks.realStreamingAndDeferredFollowUp = true;
       }
       if (scenario === 'active' && !steeringBoundaries)
         check(
@@ -1919,8 +1945,8 @@ export async function runLiveUnifiedNativeWindow(
     checks.idleCanonicalMailboxAndActualProviderInput === true &&
     checks.activeCanonicalMailboxAndActualProviderInput === true &&
     (!steeringBoundaries ||
-      (checks.realStreamingMixedAndSummaryTimeSteering === true &&
-        checks.realStreamingMixedAndSummaryTimeSteeringPresentation === true &&
+      (checks.realStreamingAndDeferredFollowUp === true &&
+        checks.realStreamingAndCompressionQueuePresentation === true &&
         checks.actualStreamingResponseForwardedByteForByte === true));
   const report = {
     artifact: 'live-unified-inbox-native-window',

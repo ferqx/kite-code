@@ -1,3 +1,4 @@
+import { AgentError } from '../types';
 import { verifiedJobProofPredicate } from './job-reconcile-operations';
 import { runnableCommandPredicate } from './job-report-operations';
 import type { SqliteOperations } from './operations';
@@ -5,14 +6,22 @@ import { outputCollectionCommandEffect, recoverOutputCollections } from './outpu
 import { closeAbandonedAutomaticTitle } from './session-title-publication';
 import { automaticTitleEffect } from './session-title-scope';
 
-/** Public input that can begin independent work, without consuming an old effect. */
-export const ordinaryOwnerInput = `c.kind IN ('run.start','input.follow_up')
-  AND c.origin_store_id=(SELECT store_id FROM storage_meta WHERE singleton=1)
+const unstartedOwnerInput = `c.origin_store_id=(SELECT store_id FROM storage_meta WHERE singleton=1)
   AND c.target_command_id IS NULL AND c.agent_source_execution_id IS NULL
   AND c.agent_carrier_execution_id IS NULL AND c.cancelled=0 AND c.cancel_requested_at IS NULL
   AND json_extract(c.receipt_json,'$.commandId')=c.id
   AND NOT EXISTS(SELECT 1 FROM run WHERE origin_command_id=c.id)
   AND NOT EXISTS(SELECT 1 FROM execution WHERE origin_command_id=c.id)`;
+
+/** Public input that can begin independent work, without consuming an old effect. */
+export const ordinaryOwnerInput = `c.kind IN ('run.start','input.follow_up') AND ${unstartedOwnerInput}`;
+
+/** Manual compression has an additional history check at admission and before starting its Run. */
+export const independentOwnerInput = `(c.kind IN ('run.start','input.follow_up') OR
+  (c.kind='context.compress' AND EXISTS(
+    SELECT 1 FROM session s WHERE s.id=c.session_id AND s.root_id=s.id AND s.parent_id IS NULL
+  )))
+  AND ${unstartedOwnerInput}`;
 
 export const outputCollectionCandidate =
   "c.kind='extension.invoke' AND c.id GLOB 'output-collect-*'";
@@ -64,7 +73,7 @@ export function hasPendingOwnerCommands(
 ): boolean {
   if (!outputCollectionsOnly) {
     const filter = hasUnknownOwnerEffects(db, rootId, storeId)
-      ? ordinaryOwnerInput
+      ? independentOwnerInput
       : runnableCommandPredicate('c');
     const scope = sessionId
       ? 'c.session_id=?'
@@ -118,16 +127,65 @@ export function hasUnknownOwnerEffects(db: SqliteOperations, rootId: string, sto
   return hasUnsettledOwnerExecution(db, rootId, storeId, 'unknown');
 }
 
+export function assertManualCompressionHistoryReady(
+  db: SqliteOperations,
+  sessionId: string,
+  storeId: string,
+): void {
+  if (
+    db.row('SELECT root_session_id FROM session_reconciliation WHERE root_session_id=?', sessionId)
+  )
+    throw new AgentError('recovery_required');
+  if (hasUnsettledOwnerExecution(db, sessionId, storeId, 'manual-compression'))
+    throw new AgentError('compression_execution_outcome_unknown');
+}
+
+function isFinishedShellRead(
+  db: SqliteOperations,
+  execution: Row,
+  rootId: string,
+  storeId: string,
+) {
+  return (
+    execution.kind === 'tool' &&
+    execution.dispatched === 1n &&
+    execution.adapter_id === 'shell.read' &&
+    execution.definition_version === '1' &&
+    execution.session_id === rootId &&
+    execution.origin_store_id === storeId &&
+    execution.run_id !== null &&
+    execution.parent_execution_id === null &&
+    !!db.row(
+      `SELECT r.id FROM run r
+       WHERE r.id=? AND r.session_id=? AND r.origin_store_id=?
+         AND r.origin_command_id=? AND r.root_work_command_id=? AND r.root_work_seq=?
+         AND r.is_active=0 AND r.status IN('completed','failed','cancelled','interrupted')
+         AND EXISTS (SELECT 1 FROM json_each(r.config_json,'$.tools') tool
+           WHERE CASE WHEN tool.type='object' THEN
+             json_extract(tool.value,'$.id')='shell.read' AND
+             json_extract(tool.value,'$.version')='1' AND
+             json_extract(tool.value,'$.extensionId')='builtin.shell' END)`,
+      execution.run_id!,
+      rootId,
+      storeId,
+      execution.origin_command_id!,
+      execution.root_work_command_id!,
+      execution.root_work_seq!,
+    )
+  );
+}
+
 function hasUnsettledOwnerExecution(
   db: SqliteOperations,
   rootId: string,
   storeId: string,
-  effects: 'all' | 'live' | 'unknown',
+  effects: 'all' | 'live' | 'unknown' | 'manual-compression',
 ) {
   const states = {
     all: "('planned','dispatching','running','outcome_unknown')",
     live: "('planned','dispatching','running')",
     unknown: "('outcome_unknown')",
+    'manual-compression': "('outcome_unknown')",
   };
   let after = '';
   for (;;) {
@@ -140,6 +198,8 @@ function hasUnsettledOwnerExecution(
       storeId,
     );
     for (const execution of executions) {
+      if (effects === 'manual-compression' && isFinishedShellRead(db, execution, rootId, storeId))
+        continue;
       const title = automaticTitleEffect(db, execution);
       if (!title || title.attempt.publication === 'pending') return true;
     }

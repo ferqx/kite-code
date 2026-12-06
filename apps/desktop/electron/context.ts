@@ -9,6 +9,7 @@ import {
 } from '@kite-ai/client';
 import type { ContextSubmission } from '../src/controller';
 import type { NativeContextFacts, NativeContextResultFacts } from '../src/native-bridge';
+import { finishedShellReadRun, manualCompressionAdmission } from '../src/native-compression-status';
 import { NativeCompression } from './compression';
 export type ContextViewScope = {
   generation: number;
@@ -64,38 +65,93 @@ export class NativeContext {
     return this.compression.submissions;
   }
   maintainCompression(observationId: number, kind: 'compress' | 'reset', focus?: string) {
-    const observed = this.observe(observationId),
-      compressionId = observed.facts.page.compression?.id ?? null;
+    const { scope, facts } = this.observe(observationId);
+    return this.submitCompression(
+      scope,
+      facts.page.selection.id,
+      facts.page.compression?.id ?? null,
+      kind,
+      focus,
+    );
+  }
+  async compressCurrent(
+    sessionId: string,
+    viewSelection: number,
+    selectionId: string,
+    commandId?: string,
+  ) {
+    const scope = this.current();
+    if (scope?.sessionId !== sessionId || scope.selection !== viewSelection)
+      throw new ClientError('native_selection_changed');
+    if (!this.client.serverInfo?.capabilities.includes('context'))
+      throw new ClientError('capability_unavailable');
+    return this.submitCompression(
+      scope,
+      selectionId,
+      null,
+      'compress',
+      undefined,
+      commandId,
+      false,
+    );
+  }
+  private async readCompressionId(scope: ContextViewScope, selectionId: string) {
+    const page = await this.client.getContext(scope.sessionId, {
+      storeId: scope.storeId,
+      contextSelectionId: selectionId,
+      messageLimit: 1,
+      sourceLimit: 1,
+    });
+    if (
+      !this.same(scope) ||
+      page.selection.id !== selectionId ||
+      page.selection.sessionId !== scope.sessionId
+    )
+      throw new ClientError('compression_selection_changed');
+    return page.compression?.id ?? null;
+  }
+  private submitCompression(
+    scope: ContextViewScope,
+    selectionId: string,
+    compressionId: string | null,
+    kind: 'compress' | 'reset',
+    focus?: string,
+    commandId?: string,
+    verifyPoint = true,
+  ) {
     return this.compression.submit(
       {
-        sessionId: observed.scope.sessionId,
-        rootSessionId: observed.scope.sessionId,
-        storeId: observed.scope.storeId,
-        selectionId: observed.facts.page.selection.id,
+        sessionId: scope.sessionId,
+        rootSessionId: scope.sessionId,
+        storeId: scope.storeId,
+        selectionId,
         compressionId,
         kind,
         focus,
+        commandId,
       },
       async () => {
-        const view = await this.verified(observed);
+        const view = await this.verified(scope, selectionId, {
+          manualCompression: kind === 'compress',
+        });
         if (
           view.session.parentSessionId !== null ||
-          (view.session.rootSessionId ?? view.session.id) !== observed.scope.sessionId
+          (view.session.rootSessionId ?? view.session.id) !== scope.sessionId
         )
           throw new ClientError('child_session_readonly');
-        const page = await this.client.getContext(observed.scope.sessionId, {
-          storeId: observed.scope.storeId,
-          contextSelectionId: observed.facts.page.selection.id,
-          messageLimit: 1,
-          sourceLimit: 1,
-        });
-        if (!this.same(observed.scope) || (page.compression?.id ?? null) !== compressionId)
+        if (verifyPoint && (await this.readCompressionId(scope, selectionId)) !== compressionId)
           throw new ClientError('compression_selection_changed');
       },
     );
   }
   lookupCompression(commandId: string) {
     return this.compression.lookup(commandId);
+  }
+  observeCompressionRejection(storeId: string, sessionId: string, commandId: string) {
+    return this.compression.observeRejection(storeId, sessionId, commandId);
+  }
+  observeCompressionRunFinished(storeId: string, sessionId: string, runId: string) {
+    return this.compression.observeRunFinished(storeId, sessionId, runId);
   }
   release() {
     this.reading?.abort.abort();
@@ -351,16 +407,23 @@ export class NativeContext {
     return value;
   }
   private async verified(
-    observation: NonNullable<NativeContext['observed']>,
-    scope?: IncludeScope,
+    observedScope: ContextViewScope,
+    selectionId: string,
+    {
+      include: scope,
+      manualCompression = false,
+    }: { include?: IncludeScope; manualCompression?: boolean } = {},
   ) {
-    const view = await this.client.getView(observation.scope.sessionId);
-    if (!this.same(observation.scope)) throw new ClientError('native_selection_changed');
+    const view =
+      manualCompression && this.client.serverInfo?.capabilities.includes('session_state')
+        ? await this.client.getSessionState(observedScope.sessionId)
+        : await this.client.getView(observedScope.sessionId);
+    if (!this.same(observedScope)) throw new ClientError('native_selection_changed');
     if (
-      view.storeId !== observation.scope.storeId ||
-      view.session.id !== observation.scope.sessionId ||
-      view.session.workspaceId !== observation.scope.workspaceId ||
-      view.session.contextSelectionId !== observation.facts.page.selection.id ||
+      view.storeId !== observedScope.storeId ||
+      view.session.id !== observedScope.sessionId ||
+      view.session.workspaceId !== observedScope.workspaceId ||
+      view.session.contextSelectionId !== selectionId ||
       view.session.deletedAt !== null
     )
       throw new ClientError('context_selection_changed');
@@ -371,6 +434,26 @@ export class NativeContext {
         scope.contextSelectionId !== view.session.contextSelectionId)
     )
       throw new ClientError('context_selection_changed');
+    if (manualCompression) {
+      const { blocker, historicalShellReads } = manualCompressionAdmission(view);
+      if (blocker) throw new ClientError(blocker);
+      // Active executions can outlive the bounded Run history returned in the View.
+      const checked = new Map<string, Awaited<ReturnType<AgentClient['getRun']>>>();
+      for (const read of historicalShellReads) {
+        const run =
+          checked.get(read.runId) ??
+          (await this.client.getRun(read.runId).catch((error) => {
+            if (error instanceof ClientError && error.status === 404)
+              throw new ClientError('compression_shell_read_unverified');
+            throw error;
+          }));
+        if (!this.same(observedScope)) throw new ClientError('native_selection_changed');
+        if (!finishedShellReadRun(run, observedScope.sessionId, read))
+          throw new ClientError('compression_shell_read_unverified');
+        checked.set(read.runId, run);
+      }
+      return view;
+    }
     const active = view.runs.filter((run) => run.isActive);
     if (scope?.targetRunId) {
       if (
@@ -405,7 +488,7 @@ export class NativeContext {
         },
       },
       async () => {
-        await this.verified(observed);
+        await this.verified(observed.scope, observed.facts.page.selection.id);
       },
     );
   }
@@ -444,7 +527,7 @@ export class NativeContext {
           !['succeeded', 'failed', 'cancelled'].includes(execution.status)
         )
           throw new ClientError('historical_result_unavailable');
-        await this.verified(observed, frozen);
+        await this.verified(observed.scope, observed.facts.page.selection.id, { include: frozen });
       },
     );
   }

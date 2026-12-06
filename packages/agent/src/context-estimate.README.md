@@ -36,8 +36,10 @@ Runtime 在普通 Loop 安全边界由最近已完成的 assistant 原 Execution
 
 所选 `view_images`／`reinspect_images` 历史在统计时只核原 Artifact metadata，不重新读取 PNG，不派发观察 Model，也不写投递回执。只读预测沿准确已封存请求的真实图片投影；后续历史出现尚无对应封存投影的图片时返回 `context_estimate_unavailable`，不把未知图像当成零输入。已记录的请求及其累计统计仍按原 Execution 读取，不把分片请求的用量相加后称为单次上下文。
 
-手工压缩不启动额外视觉调用。同一路由可使用已确认图片的来源定位与可见的低信任观察资料。如果当前传输没有这些回执，只有在 Service 重新解析并核实同一摘要目标、两项内建图片工具均可用、当前所选每个原序位都有本 Store／会话／主体／选择下完整成功的历史交付证明、且不会经此分支发送其他图像时，才允许纯文本摘要。此时只给出已选历史及受权归档定位，不传原像素、旧路由、私有观察笔记，也不写当前路由的视觉回执。归档目录的出处标记随已提交的压缩保留；即使模型的摘要没写定位，后续显式视觉问题仍可在当前权限下列目录，再按原序位单独复看。缺少任一成员的成功证明时仍以 `image_delivery_pending` 停止，不把未知交付变成已见。自动压缩在未交付图片时延后。摘要准备、派发和发布前重新核当前来源权限与选定范围。恢复压缩前历史也先纯投影并经原 validator 检查；不能证明成员已投递时保持原压缩，不擅自把缺少像素的投影当安全展开。子任务结果归集只需原消息及工具证据，不重读受管像素。
+手动和自动压缩将选定历史投影为文字和已核验的来源信息。同一路由仍可使用已确认的低信任观察资料。缺少当前路由回执时，摘要可使用已核验的归档定位，交付保持未确认。Service 已核对同一摘要目标与真实内建工具时，过去全部序位成功的证明可提供历史状态。摘要不携带原像素、旧路由或旧路由的私有观察笔记，也不写视觉回执。手动压缩的直接附件和其他工具图片只读取必要的历史资料，原图留在历史。自动压缩将当前轮尚待确认的图片与完整工具批次保留在覆盖区之后，普通模型调用沿原图片交付机制处理。摘要准备、派发和发布沿用来源和选区复核。
 
-[图片上下文回归](../test/isolated/artifacts/image-context-projection.test.ts)使用真实 Runtime／SQLite／Artifact 与受控模型，核统计、手工压缩、reset 的零额外图片读取和请求，以及未知投递不能经压缩变成已确认；不代表真实供应商或原生客户端资格。[跨传输纯文本压缩回归](../test/isolated/artifacts/cross-transport-text-compression.test.ts)另核没有授权或未确收序位时不发摘要、带直接附件不走例外，以及冷重开、二次摘要后仍可从目录取回唯一指定原件。
+归档目录标记随发布保留，后续显式视觉问题可沿当前权限列目录并复看原序位。展开压缩前历史仍需经原 validator 检查。不能证明展开窗口所需的交付条件时保留已发布的上下文。子任务结果归集只需原消息及工具证据。
 
-[新 Store 恢复回归](../test/isolated/artifacts/restored-image-window.test.ts)实际执行 backup／restore：当前 Store 仅用于访问准入，原消息、工具／模型决策和图片 Artifact 保留原 Store 出处及主体。原件可由当前明确任务重新交付，不重执行原工具。旧 Store 的投递回执不自动提升为新 Store 的当前已确认记录；在当前任务确认前，手工压缩保持 `image_delivery_pending`。归档缺少原 builtin tool 绑定时，即使当前存在同名工具也拒绝补造历史授权，保持 `image_source_unverified`，不派发模型。恢复历史的 Inspector 仍可查看已封存真实请求；不能从新的配置补出原快照缺失信息。
+[图片上下文回归](../test/isolated/artifacts/image-context-projection.test.ts)使用真实 Runtime、SQLite 和 Artifact 层核对统计、手动压缩和重置，确认摘要没有视觉派发或回执。[图片兼容回归](../test/isolated/artifacts/cross-transport-text-compression.test.ts)覆盖未确认的序位、不同传输、直接附件、自动压缩保留待用批次，以及冷重开和二次摘要后的原件复看。
+
+[新 Store 恢复回归](../test/isolated/artifacts/restored-image-window.test.ts)执行备份和恢复。可核验的旧图片以原来源参与摘要，旧回执保持原 Store 出处。当前任务可显式复看，沿原授权重新交付。原工具绑定无法核验时仍返回 `image_source_unverified`。恢复后的 Inspector 沿原快照读取历史。

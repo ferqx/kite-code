@@ -217,7 +217,7 @@ Native 提供 `retainedPresentation` 时，输入区的模型或审核标签可�
 
 同一组件的 `.response-status` 与 `.message-meta` 沿[共享 CSS](src/desktop/style.css)共用28px信息行高度并垂直居中。独立流式消息直接在原 `.message-meta` 中显示提示，完成后替换为原时间与具备资格的复制控件；回复期间不叠加第二行时间或额外占位。准确轮次的提示继续位于处理过程折叠区外；上方为展开过程的最后一条Agent正文时，与完成后的工具栏同样距正文2px，轮次底部保留8px，避免原24px轮次留白造成完成时下一条消息上移16px。上方为展开工具时仍使用原混合间距，收起过程或尚无正文时保留原正文块间距。显示提示时过程区不叠加底部padding。底部跟随继续由阅读内容高度驱动，复制资格、过程内无信息栏与活动状态的来源规则保持。
 
-思考和准备阶段的提示使用 `--conversation-text-size`（默认14px）和 `--muted-foreground`，并沿用 [shadcn shimmer utility](https://ui.shadcn.com/docs/utils/shimmer) 的16px和1.5秒参数。思维链、工具和模型重连行将运行状态交给共享 `TraceLine`。[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」图标。每 2.5 秒完成一轮，主星先转半圈并停住，右上和左下的星点依次亮起后再继续转动。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用灯泡。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。工具动作和描述共用一个 `TraceTitle`，由 shadcn 默认流光覆盖整段文字。启用减少动态效果时，进行中图标和标题静态显示。
+思考和准备阶段的提示使用 `--conversation-text-size`（默认14px）和 `--muted-foreground`，使用 [shadcn shimmer](https://ui.shadcn.com/docs/utils/shimmer) 的全局光带宽度和颜色，每 1.5 秒扫过一次。全局光带较宽，默认 1.6 秒扫过一次。深色主题在动画期间压低中性文字底色并提高亮峰，浅色主题加深峰值。峰值保留部分文字原色，重连文字沿用警示底色。强制颜色模式使用静态文本。思维链、工具和模型重连行将运行状态交给共享 `TraceLine`。[ConversationTrace](src/desktop/ConversationTrace.tsx) 在活动摘要或单条活动思考的 `TraceIcon` 槽显示 14px「思考火花」图标。每 2.5 秒完成一轮，主星先转半圈并停住，右上和左下的星点依次亮起后再继续转动。当前段在已核实运行的工具交接期维持图标，标题沿用原动作。静态摘要取第一条可见工具的图标，纯思考使用灯泡。工具图标使用 `TraceIcon` 的统一尺寸。思维链中的图标和开合箭头按当前字体度量做视觉对齐，文字沿用原来的行高和间距。折叠箭头保持布局占位，只旋转内部 SVG，并遵循系统的减少动态效果设置。工具动作和描述共用一个 `TraceTitle`，由 shadcn 默认流光覆盖整段文字。启用减少动态效果时，进行中图标和标题静态显示。
 
 `17dcef51f` 加当前工作树在 Windows Chromium 158 运行[会话交互浏览器回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)的工具过渡场景。深浅主题下逐帧检查工具回执交接、全部工具结算但轮次仍运行、轮次结束，以及 14px 图标槽与标题位置。浏览器还核对了半圈停止与小星点接力、结束时恢复原工具图标，以及减少动态效果下的静态星形。等待与执行权待核实由[思考轮次回归](test/desktop-reasoning-turns.test.tsx)覆盖。
 
@@ -309,6 +309,8 @@ Composer 的图片卡片保持固定预览区域，接受宿主交付的小尺�
 桌面会话页从现有「新对话」入口向 Composer 提供 `/new`，沿侧栏入口的可用条件和焦点回交处理。PromptEditor 复用原候选列表处理筛选与选取，仅为已关联的 `@` 引用绘制高亮层。技能名称旁的来源标签使用紧凑的中性色样式，窄列中标签保持完整，简介按可用宽度省略。Composer 按引用类型与 ID 去重，允许同名条目共存。再次键入已引用的名称时，当前输入位置仍保留候选菜单，选取后高亮新引用。引用边缘的文字沿原生编辑事务保留独立的引用边界。输入法组词期间，高亮层在原生文本框上方保留引用的主题文字色和底色，普通文字、组词下划线和光标由原生文本框绘制。取消组词后清理准备的分隔空格。 [输入回归](../../apps/desktop/test/isolated/conversation-interactions-browser.test.ts)
 
 [Composer](src/desktop/Composer.tsx)按宿主提供的会话作用域和筛选词复用内存快照。缓存按最近使用顺序保留最多 64 份查询结果。仅同一来源版本可立即复用。来源版本变化后立即撤下旧候选，在原菜单位置等待当前结果。部分成功只显示当次返回的候选且不缓存，读取失败不还原旧项。关闭菜单后重新打开同一查询，可接回当前在途读取。迟到结果只影响原作用域和版本。
+
+[PromptEditor](src/desktop/PromptEditor.tsx)仅在整个文本为单独命令时显示 `standalone` 候选，选择时重新核对原输入和光标。Native 提供 `/compact` 时使用该规则，Composer 同时核对草稿附件及引用。 [桌面压缩命令](../../apps/desktop/README.md)
 
 [PromptEditor](src/desktop/PromptEditor.tsx)用结果所属筛选词核对当前输入。结果未到时，引用菜单用静态占位行保留上次已展示的高度，首次读取预留三行。占位期间没有可选项，Enter 留在菜单，Esc 可以关闭。当前查询返回后就地显示候选或空状态。
 
@@ -785,7 +787,7 @@ TUI Markdown 根布局约束实际正文列宽，普通及流式回复的长段�
 
 共享 [completeRunReplies](src/run-reply-copy.ts)仅对准确 completed 且非 active 的 Run 建立最终回复资格，排除带原压缩身份的 assistant 消息；Native 最终复制与 Web 整轮复制均不包含压缩摘要。完整模型消息仍可能是候选或维护输出，不能先于真实 Run 完成显示为最终结果。回归见[最终回复复制](test/run-reply-copy.test.ts)与[Native 实际链路](../../apps/desktop/test/isolated/native-transcript-dom.test.tsx)。
 
-桌面 [Conversation](src/desktop/Conversation.tsx) 的压缩状态复用工具行的 `TraceLine`、`TraceIcon` 和 `TraceTitle`。段落压缩图标和工具图标共用尺寸与左边线。「压缩上下文中」转为「已压缩上下文」时沿用同一行和图标。进行中扫光由 `TraceLine` 的运行状态触发，失败行继续显示对应颜色和具体说明。
+桌面 [Conversation](src/desktop/Conversation.tsx) 的压缩状态复用工具行的 `TraceLine`、`TraceIcon` 和 `TraceTitle`。段落压缩图标和工具图标共用尺寸与左边线。「正在压缩上下文」转为「已压缩上下文」时沿用同一行和图标。等待受理及摘要期间，压缩文字使用共享 Shimmer 并遵循减少动态效果。已发布的前后 token 估算在同一个 `TraceTitle` 中静态显示。状态、数值、单位和压缩前用量继承相同会话字号，压缩后的数值用字重强调。可访问文案和悬停提示沿用原统计的完整数值。失败状态由 `TraceTitle` 用错误色显示具体原因。段落压缩图标继续继承普通状态行颜色和对齐。独立压缩行接在回复后时，消息行的边距提供两侧留白，省去前一轮和最终回复额外的尾部边距。[桌面浏览器回归](../../apps/desktop/test/prompt-send-browser-runner.fixture.ts)核对短、长会话中连续压缩记录两侧的实际间距。
 
 宿主可以为临时压缩行与对应持久消息提供相同 `presentationKey`，使原 MessageGroup 在状态接管时保留 DOM。它仅是渲染身份，真实消息、来源、正文读取和复制仍使用 `id`；每次压缩须独立标识，跨 Store／Session／Run 不复用。实际热进度与持久事实合并和回归归 [Native owner](../../apps/desktop/README.md#原轮次阅读聚合与问答回执)。
 

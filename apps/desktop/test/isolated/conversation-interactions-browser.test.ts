@@ -5,6 +5,13 @@ import { chromium } from 'playwright';
 
 for (const scenario of [
   {
+    name: 'the composer executes compression once and preserves the next draft through the original result',
+    runner: 'prompt-send-browser-runner.fixture.ts',
+    args: ['--compression'],
+    env: {},
+    completed: '"compressionCases":1',
+  },
+  {
     name: 'the sending message clears its draft on the first visible frame and preserves later edits',
     runner: 'prompt-send-browser-runner.fixture.ts',
     args: ['--sending-only'],

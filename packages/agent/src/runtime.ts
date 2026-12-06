@@ -3,6 +3,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type ModelAdapter,
+  ModelAttemptError,
   ModelContextOverflowError,
   type ModelMessage,
   type ModelRequest,
@@ -56,6 +57,7 @@ import {
   skillReceiptMessage,
 } from './context-skill-receipts';
 import {
+  type ExecutionScope,
   PendingUserCancellation,
   type ScopedBindings,
   type StandaloneScope,
@@ -142,16 +144,18 @@ import {
   type ModelRetrySource,
   modelMaxAttempts,
   modelRetryReason,
+  nextModelRetry,
   waitForModelRetry,
 } from './model-attempt';
 import { bodyReference, jsonBody, persistedModelRequest, utf8Body } from './model-body';
 import { semanticDigestBytes } from './model-body/digest';
 import {
+  archivedImageContent,
+  archiveImagesForCompression,
   assertImageReceipt,
   businessProjection,
   deliveryFacts,
   deliveryPlan,
-  historicalArchiveForCompression,
   imageArchiveSummaryText,
   imagePayload,
   isArchiveDirectorySummary,
@@ -159,6 +163,7 @@ import {
   managedImageResult,
   observationRequest,
   orderedImageSources,
+  unconfirmedImageSources,
   verifyImageSources,
 } from './model-body/image-delivery';
 import { archivedRequestImages } from './model-body/parts';
@@ -522,6 +527,7 @@ function sealSources(sources: ContextSources | undefined): ContextSources | unde
 }
 
 interface RunHistorySnapshot extends CompressionHistory {
+  archiveImages?: true;
   skillReads?: Awaited<ReturnType<typeof readSkillReceipts>>;
   skillProjection?: readonly { sourceId: string; executionId: string }[];
   skillReceiptCursor?: SkillReceiptCursor;
@@ -571,8 +577,8 @@ type RunExecutionCheckpoint = {
   overflow?: {
     recovery: ContextOverflowRecovery;
     stage: 'compress' | 'dispatch' | 'finished';
-    unsentSummaryExecutionId?: string;
   };
+  interruptedCompression?: { unsentSummaryExecutionId?: string };
   loop?: LoopContext['checkpoint'];
   toolFailureStreak?: ToolFailureStreak;
   plannedModel?: ExecutionRecord;
@@ -722,7 +728,7 @@ export class AgentRuntime {
   readonly supportsExtensionInputs: boolean;
   private readonly instanceId: string;
   private readonly tools = new Map<string, ToolDefinition>();
-  /** Hot readonly UI facts only; one actual compression per active Session, never retained on disk. */
+  /** One actual compression per active Session, available to admission and observation. */
   private readonly compressionProgress = new Map<
     string,
     {
@@ -6189,6 +6195,20 @@ export class AgentRuntime {
     }
     result.sourceRequests = [...requests.values()];
     result.toolFailureStreak = streak;
+    let publishedCompression = false;
+    if (source.compressionId) {
+      if (last.status === 'succeeded') {
+        const selected = await this.options.store.getModelContext({
+          ...scope,
+          messageLimit: 1,
+          sourceLimit: 1,
+        });
+        publishedCompression = selected.compression?.id === source.compressionId;
+      }
+      if (!publishedCompression)
+        result.interruptedCompression =
+          last.status === 'planned' ? { unsentSummaryExecutionId: last.id } : {};
+    }
     const savedOverflow = source.overflowRecovery as unknown as ContextOverflowRecovery | undefined;
     if (savedOverflow !== undefined && (source.compressionId || last.status !== 'succeeded')) {
       if (
@@ -6207,33 +6227,12 @@ export class AgentRuntime {
         rejected.originStoreId !== state.run.originStoreId
       )
         throw new AgentError('run_continuation_invalid');
-      const selected = source.compressionId
-        ? await this.options.store.getModelContext({ ...scope, messageLimit: 1, sourceLimit: 1 })
-        : undefined;
-      const summaryResult = last.result as Record<string, Json> | null;
-      const replaceableSummary =
-        source.compressionId &&
-        (last.status === 'planned' ||
-          last.status === 'succeeded' ||
-          (last.status === 'failed' &&
-            summaryResult?.code === 'compression_summary_not_dispatched' &&
-            summaryResult.dispatchCommitted === false &&
-            !summaryResult.firstOutput &&
-            summaryResult.content === ''));
       result.overflow = {
         recovery: savedOverflow,
         stage:
-          (last.status === 'planned' && !source.compressionId) ||
-          (selected?.compression &&
-            selected.compression.id === source.compressionId &&
-            last.status === 'succeeded')
+          (last.status === 'planned' && !source.compressionId) || publishedCompression
             ? 'dispatch'
-            : replaceableSummary
-              ? 'compress'
-              : 'finished',
-        ...(source.compressionId && last.status === 'planned'
-          ? { unsentSummaryExecutionId: last.id }
-          : {}),
+            : 'finished',
       };
     } else if (!source.compressionId && !source.imageWindow && rejectedContextOverflow(last)) {
       const rejected = await this.readOriginalModelInput({
@@ -7442,6 +7441,13 @@ export class AgentRuntime {
         }
       }
     }
+    if (
+      !existing &&
+      input.request.kind === 'input.steer' &&
+      input.request.queuedInputCommandId &&
+      this.compressionProgress.get(input.sessionId)?.runId === input.request.targetRunId
+    )
+      throw new AgentError('input_queue_steer_compression_active');
     return this.scheduleAcceptedCommand(await this.options.store.acceptCommand(input));
   }
   private async scheduleAcceptedCommand(command: CommandRecord): Promise<CommandRecord> {
@@ -8010,11 +8016,11 @@ export class AgentRuntime {
     if (!session) throw new AgentError('session_not_found');
     let dispatchCommandId: string | undefined;
     if (sessionId === session.rootSessionId) {
-      const [ordinaryInput] = outputCollectionsOnly
+      const [ownerInput] = outputCollectionsOnly
         ? []
-        : await this.options.store.listAcceptedCommands(sessionId, 1, undefined, true);
+        : await this.options.store.listAcceptedCommands(sessionId, 1, undefined, 'owner-inputs');
       dispatchCommandId =
-        ordinaryInput?.id ??
+        ownerInput?.id ??
         (
           await this.options.store.listAcceptedCommands(
             sessionId,
@@ -9829,7 +9835,6 @@ export class AgentRuntime {
         await prepareModelSources(includeChildNaming);
         return capture(capturedRequests.values());
       };
-      let archiveDirectoryHandoff = false;
       let lastAutomaticFailure: string | undefined;
       let retainedInputMessages: ModelMessage[] = [];
       let compressionSummaryMessages: ModelMessage[] = [];
@@ -9842,10 +9847,32 @@ export class AgentRuntime {
         trigger: 'manual' | 'automatic',
         overflow?: ContextOverflowRecovery,
       ) => {
-        if (!selectedCompressor || (trigger === 'automatic' && !selectedCompressor.shouldCompress))
+        if (
+          !selectedCompressor ||
+          (trigger === 'automatic' &&
+            (resumed?.interruptedCompression || !selectedCompressor.shouldCompress))
+        )
           return false;
         const imageSources = orderedImageSources(originalMessages, localImages);
         const imageScope = imageSources.length ? await windowQuery() : undefined;
+        const confirmed = imageScope
+          ? (await deliveryFacts(this.options.store, imageScope, imageSources)).confirmed
+          : [];
+        const unconfirmed = unconfirmedImageSources(imageSources, confirmed);
+        const delivered = new Map(
+          imageSources
+            .filter((source) => !unconfirmed.has(source.locator.executionId))
+            .map((source) => [source.locator.executionId, source]),
+        );
+        const projected = delivered.size
+          ? businessProjection(
+              { requestId: 'compress-preview', modelId, messages: originalMessages, tools: [] },
+              delivered,
+              [],
+              confirmed,
+              [],
+            ).messages
+          : originalMessages;
         const checkCompressionFreshness = async () => {
           await checkFreshness();
           if (imageScope) {
@@ -9867,7 +9894,7 @@ export class AgentRuntime {
           {
             modelId,
             requestId: 'context-estimate',
-            messages: originalMessages,
+            messages: projected,
             tools: modelTools(),
           },
           scope.bindings.tools,
@@ -9875,19 +9902,38 @@ export class AgentRuntime {
         const tokenBaseline = await this.readTokenBaseline(
           run,
           modelId,
-          originalMessages,
+          projected,
           command.subjectId,
           controller.signal,
         );
         const inputProjection = await projectModelContextAsync(presented, tokenBaseline);
-        const conversation = modelHistory(captured, originalMessages);
-        const useBoundedCoverage = windowBudget && !archiveDirectoryHandoff;
+        const conversation = modelHistory(captured, projected);
+        let retainImagesFrom: bigint | undefined;
+        if (trigger === 'automatic') {
+          for (const [index, position] of (historySnapshot.positions ?? []).entries()) {
+            const message = conversation[index];
+            if (position.runId !== run.id || message?.role !== 'tool') continue;
+            const hasPendingImage =
+              message.images?.length ||
+              (message.sourceIds?.length === 1 && unconfirmed.has(message.sourceIds[0]!));
+            if (!hasPendingImage) continue;
+            const seq = BigInt(position.seq);
+            if (retainImagesFrom === undefined || seq < retainImagesFrom) retainImagesFrom = seq;
+          }
+        }
+        const useBoundedCoverage = !!windowBudget || retainImagesFrom !== undefined;
         const recentHistoryTokens = windowBudget?.recentHistoryTokens ?? 0;
         const retainedInputs = new Set(retainedInputMessages);
         const isExactInput = (index: number) => retainedInputs.has(selectedHistory[index]!);
         const planWindow = async (recentTokens: number) => {
           const window = useBoundedCoverage
-            ? selectCompressionCoverage(conversation, historySnapshot, run.id, recentTokens)
+            ? selectCompressionCoverage(
+                conversation,
+                historySnapshot,
+                run.id,
+                recentTokens,
+                retainImagesFrom,
+              )
             : undefined;
           const boundary = window ? BigInt(window.coveredThroughSeq) : undefined;
           const inTail = (index: number) =>
@@ -10028,10 +10074,17 @@ export class AgentRuntime {
             (await selectedCompressor.shouldCompress?.(input)) !== true
           )
             return false;
-          if (useBoundedCoverage && !window)
+          if (useBoundedCoverage && !window) {
+            if (
+              trigger === 'automatic' &&
+              !overflow &&
+              inputProjection.totalInputTokens <= replacementLimit
+            )
+              return false;
             throw new AgentError(
               trigger === 'manual' ? 'compression_not_reducible' : 'compression_insufficient_space',
             );
+          }
           this.compressionProgress.set(session.id, progress);
           const prepared = await selectedCompressor.prepare(input);
           if (!prepared) {
@@ -10045,7 +10098,14 @@ export class AgentRuntime {
             Buffer.byteLength(canonicalJson(prepared.snapshot)) > 32768
           )
             throw new AgentError('compression_configuration_invalid');
-          const summaryHistory = conversation.filter((_, index) => !inTail(index));
+          const historyToSummarize = conversation.filter((_, index) => !inTail(index));
+          const { messages: summaryHistory, archiveDirectory } = await archiveImagesForCompression(
+            this.options.store,
+            binding.verifiedSessionCompressionTarget ? imageScope : undefined,
+            historyToSummarize,
+            localImages,
+            unconfirmed,
+          );
           const newerSkillResources = new Set(
             boundary === undefined
               ? []
@@ -10073,10 +10133,15 @@ export class AgentRuntime {
             windowBudget?.usableInputTokens ?? Number.POSITIVE_INFINITY,
             overflow ? overflow.inputTokens - 1 : Number.POSITIVE_INFINITY,
           );
-          const exactSummaryInputs = new Set(
+          const originalExactInputs = new Set(
             useBoundedCoverage
               ? conversation.filter((_, index) => isExactInput(index))
               : retainedInputMessages,
+          );
+          const exactSummaryInputs = new Set(
+            summaryHistory.filter((_, index) =>
+              originalExactInputs.has(historyToSummarize[index]!),
+            ),
           );
           let summaryMessages = assembleModelContext(
             summarySources,
@@ -10148,8 +10213,7 @@ export class AgentRuntime {
             executeModel: async (request, stepId) => {
               progress.phase = 'summarizing';
               const preserveDirectory =
-                archiveDirectoryHandoff ||
-                compressionSummaryMessages.some(isArchiveDirectorySummary);
+                archiveDirectory || compressionSummaryMessages.some(isArchiveDirectorySummary);
               const response = await this.execution.model(
                 {
                   ...scope,
@@ -10222,7 +10286,12 @@ export class AgentRuntime {
           lastAutomaticFailure = undefined;
           return true;
         } catch (error) {
-          if (trigger === 'manual') throw error;
+          if (trigger === 'manual') {
+            const reason = modelRetryReason(error);
+            if (reason === 'stream_incomplete') throw new AgentError('model_response_incomplete');
+            if (reason) throw new AgentError(`model_${reason}`);
+            throw error;
+          }
           controller.signal.throwIfAborted();
           const safeCode =
             error instanceof AgentError &&
@@ -10312,13 +10381,13 @@ export class AgentRuntime {
           ),
         };
       };
-      const protectedImages = true;
       const imageGuidance: ImageObservationGuidance = {};
       const readSelectedModelHistory = async (compressionOnly: boolean, upperSeq?: string) => {
         retainedInputMessages = [];
         compressionSummaryMessages = [];
         historySnapshot = {
           ...(windowBudget ? { boundInputs: true } : {}),
+          ...(command.kind === 'context.compress' ? { archiveImages: true } : {}),
           skillReceiptCursor,
           executionRoot: (scope.bindings.executionRoot ?? null) as unknown as Json,
           ...(!compressionOnly && upperSeq === undefined ? { agentInterrupts: new Map() } : {}),
@@ -10336,7 +10405,7 @@ export class AgentRuntime {
           scope.bindings.tools,
           undefined,
           frozenModelInputLimit(run.configuration, modelId),
-          protectedImages ? localImages : undefined,
+          localImages,
           session.parentSessionId === null ? imageGuidance : undefined,
           historySnapshot,
         );
@@ -10359,54 +10428,15 @@ export class AgentRuntime {
         const history = await readSelectedModelHistory(compressionOnly);
         captured = await captureModelSources(!compressionOnly);
         const assembled = assembleModelContext(captured, history, historySnapshot.skillProjection);
-        // Do not compress a newly captured, still-undelivered image out of the selected history.
-        // For confirmed history the compressor sees the same bounded, source-attributed notes.
-        let compressible = assembled;
-        if (localImages.size) {
-          const src = orderedImageSources(assembled, localImages);
-          const facts = await deliveryFacts(this.options.store, await windowQuery(), src);
-          const plan = deliveryPlan(src, facts);
-          if (plan.business.length || plan.observe.length) {
-            if (command.kind === 'context.compress') {
-              // No paid observation, no cross-route receipts/notes. The original
-              // selected archive directory is independent of the generated summary.
-              if (
-                !binding.verifiedSessionCompressionTarget ||
-                !scope.bindings.tools.has('files.reinspect_images') ||
-                !scope.bindings.tools.has('files.view_images')
-              )
-                throw new AgentError('image_delivery_pending');
-              const query = await windowQuery();
-              await verifyImageSources(this.options.store, query, src, controller.signal);
-              const metadataOnly = await historicalArchiveForCompression(
-                this.options.store,
-                query,
-                assembled,
-                localImages,
-                src,
-              );
-              archiveDirectoryHandoff = true;
-              return metadataOnly;
-            }
-            return assembled;
-          }
-          compressible = businessProjection(
-            { requestId: 'compress-preview', modelId, messages: assembled, tools: [] },
-            localImages,
-            [],
-            facts.confirmed,
-            [],
-          ).messages as ModelMessage[];
-        }
         if (compressionOnly || skipAutomatic || !selectedCompressor?.shouldCompress)
-          return compressible;
-        const compressed = await compress(compressible, 'automatic', overflow);
+          return assembled;
+        const compressed = await compress(assembled, 'automatic', overflow);
         // An admitted input invalidates the old summary, not the one reduced
         // business dispatch. Rebuild from the persisted correction.
         if (compressed === 'refresh') return messages(overflow);
         if (!compressed) {
           if (overflow) throw new AgentError('model_context_overflow');
-          return compressible;
+          return assembled;
         }
         localImages.clear();
         imageGuidance.latest = undefined;
@@ -10492,6 +10522,23 @@ export class AgentRuntime {
       let recoveredModelRetry = resumed?.modelRetry;
       let recoveredOverflow = resumed?.overflow;
       const recoveredResponse = resumed?.loop?.kind === 'response' ? resumed.loop : undefined;
+      const unsentSummary = resumed?.interruptedCompression?.unsentSummaryExecutionId;
+      if (unsentSummary) {
+        controller.signal.throwIfAborted();
+        await this.options.store.finishExecution({
+          expectedStoreId: run.originStoreId,
+          owner,
+          executionId: unsentSummary,
+          status: 'failed',
+          result: {
+            code: 'compression_summary_not_dispatched',
+            dispatchCommitted: false,
+            incomplete: true,
+            content: '',
+            reasoning: '',
+          },
+        });
+      }
       const isSkillRead = (definition: ToolDefinition | undefined, modelExecutionId: string) => {
         if (!definition || !isRegisteredSkillReadTool(definition)) return false;
         if (recoveredResponse?.response.executionId !== modelExecutionId) return true;
@@ -10518,20 +10565,6 @@ export class AgentRuntime {
           if (recoveredOverflow?.stage === 'finished')
             throw new AgentError('model_context_overflow');
           if (recoveredOverflow?.stage === 'compress') {
-            if (recoveredOverflow.unsentSummaryExecutionId)
-              await this.options.store.finishExecution({
-                expectedStoreId: run.originStoreId,
-                owner,
-                executionId: recoveredOverflow.unsentSummaryExecutionId,
-                status: 'failed',
-                result: {
-                  code: 'compression_summary_not_dispatched',
-                  dispatchCommitted: false,
-                  incomplete: true,
-                  content: '',
-                  reasoning: '',
-                },
-              });
             const rebuilt = await messages(recoveredOverflow.recovery);
             recoveredOverflow = { ...recoveredOverflow, stage: 'dispatch' };
             return rebuilt;
@@ -10743,7 +10776,6 @@ export class AgentRuntime {
           let attempt = 0;
           let modelRetry = recoveredModelRetry;
           recoveredModelRetry = undefined;
-          let providerAttempt = modelRetry?.attempt ?? 1;
           let overflowRecovery = recoveredOverflow?.recovery;
           recoveredOverflow = undefined;
           const rememberGuidanceDelivery = () => {
@@ -10817,6 +10849,66 @@ export class AgentRuntime {
                 );
               }
             };
+            const callModel = async (
+              dispatch: ExecutionScope,
+              modelRequest: ModelRequest,
+              executionStep: string,
+              planned?: ExecutionRecord,
+            ) => {
+              const window = dispatch.imageWindow;
+              let retry = planned && window ? undefined : dispatch.modelRetry;
+              const savedRetry = window
+                ? (planned?.decisionSource as Record<string, Json> | undefined)?.retry
+                : undefined;
+              const savedAttempt = (savedRetry as Record<string, Json> | undefined)?.attempt;
+              if (
+                savedRetry !== undefined &&
+                (typeof savedAttempt !== 'number' ||
+                  !Number.isSafeInteger(savedAttempt) ||
+                  savedAttempt < 2 ||
+                  savedAttempt > modelMaxAttempts)
+              )
+                throw new AgentError('run_continuation_invalid');
+              const initialAttempt = typeof savedAttempt === 'number' ? savedAttempt : 1;
+              let requestForAttempt = modelRequest;
+              let stepForAttempt = executionStep;
+              for (;;) {
+                actual = requestForAttempt;
+                try {
+                  return await this.execution.model(
+                    {
+                      ...dispatch,
+                      ...(retry ? { modelRetry: retry } : {}),
+                      continuation: await continuationState(),
+                    },
+                    model!,
+                    requestForAttempt,
+                    stepForAttempt,
+                    planned,
+                  );
+                } catch (error) {
+                  if (!window || overflowRecovery || !ModelAttemptError.isInstance(error))
+                    throw error;
+                  retry = await nextModelRetry(
+                    this.options.store,
+                    dispatch.run,
+                    requestForAttempt.requestId,
+                    retry?.attempt ?? initialAttempt,
+                    error,
+                    controller.signal,
+                  );
+                  // Keep the verified image members and request together across attempts.
+                  // The execution rechecks the route and sources at each dispatch.
+                  const requestId = crypto.randomUUID();
+                  requestForAttempt = { ...requestForAttempt, requestId };
+                  stepForAttempt =
+                    window.kind === 'observation'
+                      ? businessStep + ':image-observation:' + requestId
+                      : executionStep + ':image-retry:' + requestId;
+                  planned = undefined;
+                }
+              }
+            };
             try {
               if (attempt === 0 && savedProjection && !savedWindow) {
                 // This sealed business request contains notes rather than pixels.
@@ -10850,15 +10942,13 @@ export class AgentRuntime {
                   );
                 wireWindow = savedWindow;
                 if (savedWindow.kind === 'observation') {
-                  await this.execution.model(
+                  await callModel(
                     {
                       ...scope,
                       decisionSources: captured,
                       checkFreshness: freshImageScope,
                       imageWindow: savedWindow,
-                      continuation: await continuationState(),
                     },
-                    model!,
                     request,
                     stepId,
                     savedPlan,
@@ -10937,16 +11027,13 @@ export class AgentRuntime {
                     pixels,
                     guide,
                   );
-                  actual = rq;
-                  const observation = await this.execution.model(
+                  const observation = await callModel(
                     {
                       ...scope,
                       decisionSources: captured,
                       checkFreshness: freshImageScope,
                       imageWindow: wireWindow,
-                      continuation: await continuationState(),
                     },
-                    model!,
                     rq,
                     businessStep + ':image-observation:' + rq.requestId,
                   );
@@ -10995,7 +11082,7 @@ export class AgentRuntime {
                     throw new AgentError('compression_insufficient_space');
                 }
               }
-              const response = await this.execution.model(
+              const response = await callModel(
                 {
                   ...scope,
                   decisionSources: captured,
@@ -11012,9 +11099,7 @@ export class AgentRuntime {
                     ? { contextRefreshOf: recoveredContextRefreshOf }
                     : {}),
                   ...(overflowRecovery ? { overflowRecovery } : {}),
-                  continuation: await continuationState(),
                 },
-                model!,
                 actual,
                 attempt === 0 ? stepId : `${businessStep}:refresh:${attempt}`,
                 attempt === 0 && resumed?.plannedModel?.id === request.requestId
@@ -11082,39 +11167,23 @@ export class AgentRuntime {
               }
               if (ModelRequestLimitError.isInstance(error))
                 throw new AgentError('model_request_body_too_large');
-              const retryReason = modelRetryReason(error);
-              if (wireWindow && retryReason) throw new AgentError('image_delivery_outcome_unknown');
-              if (overflowRecovery && retryReason) throw error;
-              if (retryReason) {
-                controller.signal.throwIfAborted();
-                const previous = await this.options.store.getExecution(current.requestId);
-                controller.signal.throwIfAborted();
-                // A failed close/publication is not a confirmed retry boundary.
-                if (
-                  previous?.status !== 'failed' ||
-                  previous.kind !== 'model' ||
-                  previous.sessionId !== scope.run.sessionId ||
-                  previous.runId !== scope.run.id ||
-                  previous.originStoreId !== scope.run.originStoreId ||
-                  previous.originCommandId !== scope.run.originCommandId ||
-                  previous.rootWorkCommandId !== scope.run.rootWorkCommandId ||
-                  previous.rootWorkSeq !== scope.run.rootWorkSeq ||
-                  !previous.result ||
-                  typeof previous.result !== 'object' ||
-                  Array.isArray(previous.result) ||
-                  previous.result.incomplete !== true
-                )
-                  throw error;
-                if (providerAttempt >= modelMaxAttempts)
-                  throw new AgentError('model_reconnect_exhausted');
-                providerAttempt++;
-                modelRetry = {
-                  previousExecutionId: previous.id,
-                  attempt: providerAttempt,
-                  maxAttempts: modelMaxAttempts,
-                  reason: retryReason,
-                };
-                await waitForModelRetry(providerAttempt, controller.signal);
+              if (ModelAttemptError.isInstance(error)) {
+                if (overflowRecovery) throw error;
+                // An image failure escaping callModel has no confirmed retry boundary.
+                if (wireWindow)
+                  throw new AgentError(
+                    wireWindow.kind === 'observation'
+                      ? 'image_observation_outcome_unknown'
+                      : 'image_delivery_outcome_unknown',
+                  );
+                modelRetry = await nextModelRetry(
+                  this.options.store,
+                  scope.run,
+                  current.requestId,
+                  modelRetry?.attempt ?? 1,
+                  error,
+                  controller.signal,
+                );
                 current = {
                   ...current,
                   requestId: crypto.randomUUID(),
@@ -13797,15 +13866,20 @@ export class AgentRuntime {
           );
         }
         let images: import('@kite-ai/ai').ModelImage[] = [];
+        let archivedImages = 0;
         if (message.images !== undefined) {
           if (message.role !== 'user') throw new AgentError('input_image_invalid');
-          images = await this.resolveInputImages(
-            message.images,
-            message.sessionId,
-            subjectId,
-            storeId,
-            signal,
-          );
+          if (historySnapshot?.archiveImages) {
+            archivedImages = inputImages(message.images).length;
+          } else {
+            images = await this.resolveInputImages(
+              message.images,
+              message.sessionId,
+              subjectId,
+              storeId,
+              signal,
+            );
+          }
         }
         let toolCalls = message.toolCalls;
         let continuation: Json | undefined;
@@ -13980,6 +14054,10 @@ export class AgentRuntime {
                   throw new AgentError('tool_images_invalid');
                 if (managed && localImages) {
                   refs.push(original);
+                  continue;
+                }
+                if (historySnapshot?.archiveImages) {
+                  archivedImages++;
                   continue;
                 }
                 const bytes = await this.readBody(original, signal, storeId);
@@ -14207,7 +14285,7 @@ export class AgentRuntime {
           runId: selectedMessage.runId,
           message: {
             role: message.role,
-            content,
+            content: archivedImages ? archivedImageContent(content, archivedImages) : content,
             ...(toolCalls ? { toolCalls } : {}),
             ...(images.length ? { images } : {}),
             ...(continuation === undefined ? {} : { continuation }),

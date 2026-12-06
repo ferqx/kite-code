@@ -155,6 +155,7 @@ export interface ComposerProps {
   inputRef?: Ref<PromptEditorHandle>;
   scopeKey?: string;
   onNewConversation?: () => void;
+  onCompact?: () => void;
   promptReferences?: (query: string) => Promise<PromptReferenceSearchResult>;
   /** May outlive this Composer. Scope keys must include the host connection and workspace. */
   promptReferenceCache?: PromptReferenceCache;
@@ -593,6 +594,13 @@ export function Composer(incoming: ComposerProps) {
   const suggestedFileName = (entry: PromptReference) =>
     props.files?.find((file) => file.uri === entry.uri && isInlineFileId(file.id))?.name ??
     (entry.id.length <= 512 ? entry.id : entry.name);
+  const compact =
+    !props.contextHasInput &&
+    !props.files?.length &&
+    !props.images?.length &&
+    !promptDocument.references.length
+      ? props.onCompact
+      : undefined;
   const promptShortcuts: PromptShortcut[] = [
     ...(props.onNewConversation
       ? [
@@ -602,6 +610,19 @@ export function Composer(incoming: ComposerProps) {
             label: '/new',
             detail: '新对话',
             action: props.onNewConversation,
+          },
+        ]
+      : []),
+    ...(compact
+      ? [
+          {
+            id: 'compact',
+            trigger: '/' as const,
+            label: '/compact',
+            detail: '压缩当前会话上下文',
+            standalone: true,
+            insert: '/compact',
+            action: compact,
           },
         ]
       : []),
@@ -854,6 +875,10 @@ export function Composer(incoming: ComposerProps) {
       !!props.files?.length ||
       !!props.contextHasInput);
   const canSubmit = canSend && !props.readOnly && !props.readGate?.send;
+  const sendLabel =
+    compact && props.draft.trim().toLowerCase() === '/compact'
+      ? '压缩当前会话上下文'
+      : props.sendLabel;
   const parentReadGate = useReadGate();
   const sendLoading = props.sendLoading ?? props.sending;
   const showStop =
@@ -1420,7 +1445,7 @@ export function Composer(incoming: ComposerProps) {
                   size="icon"
                   type="submit"
                   aria-label={
-                    props.sendLabel ??
+                    sendLabel ??
                     (sendLoading
                       ? '正在发送消息'
                       : props.submitStatus
@@ -1430,7 +1455,7 @@ export function Composer(incoming: ComposerProps) {
                           : '发送消息')
                   }
                   title={
-                    props.sendLabel ??
+                    sendLabel ??
                     (sendLoading
                       ? '正在发送消息'
                       : props.submitStatus || (props.active ? '排队后续输入' : '发送消息'))

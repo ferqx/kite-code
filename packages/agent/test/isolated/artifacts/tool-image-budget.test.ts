@@ -20,7 +20,7 @@ import { createViewImagesTool } from '../../../src/files';
 import { openSqliteStore } from '../../../src/sqlite';
 import { processImage } from '../../../src/tools/images/processor';
 
-for (const scenario of ['window', 'provider-413', 'unknown'] as const)
+for (const scenario of ['window', 'provider-413', 'observer-reconnect', 'unknown'] as const)
   test('local-image history over 32 MiB: ' + scenario, async () => {
     const root = temporaryDirectory('kite-tool-image-budget-'),
       profile = { dataRoot: join(root, 'data'), profile: 'test' };
@@ -68,13 +68,17 @@ for (const scenario of ['window', 'provider-413', 'unknown'] as const)
           if (
             !injected &&
             scenario !== 'window' &&
+            (scenario !== 'observer-reconnect' || !request.tools.length) &&
             request.messages.flatMap((m) => m.images ?? []).length >=
               (scenario === 'provider-413' ? 2 : 1)
           ) {
             injected = true;
             failedRequests.add(request.requestId);
             if (scenario === 'provider-413') throw new ModelRequestLimitError();
-            throw new ModelAttemptError('connection_failed', 'connection_interrupted');
+            if (scenario === 'observer-reconnect')
+              throw new ModelAttemptError('provider_unavailable', 'rate_limited', 'safe');
+            yield { type: 'text_delta', text: 'Partial observation' };
+            throw new ModelAttemptError('connection_failed', 'connection_interrupted', 'safe');
           }
           yield {
             type: 'text_delta',
@@ -150,7 +154,14 @@ for (const scenario of ['window', 'provider-413', 'unknown'] as const)
         expect(requests).toHaveLength(2);
         expect(injected).toBe(true);
         const failed = await store.getExecution(requests[1]!.requestId);
-        expect(failed?.status).toBe('failed');
+        expect(failed).toMatchObject({
+          status: 'failed',
+          result: { code: 'image_observation_outcome_unknown', incomplete: true },
+        });
+        expect(failed?.result).not.toHaveProperty('imageWindow');
+        expect((await runtime.getView('s')).messages.map((m) => m.content).join('')).not.toContain(
+          'Partial observation',
+        );
         expect(
           (await store.listExecutions('s')).filter(
             (x) => x.kind === 'model' && x.status === 'succeeded',
@@ -191,6 +202,20 @@ for (const scenario of ['window', 'provider-413', 'unknown'] as const)
           ).toBe('observation');
       }
       if (scenario === 'provider-413') expect(failedRequests.size).toBe(1);
+      if (scenario === 'observer-reconnect') {
+        expect(failedRequests.size).toBe(1);
+        const failedIndex = requests.findIndex((request) => failedRequests.has(request.requestId));
+        const failed = await store.getExecution(requests[failedIndex]!.requestId);
+        const retried = await store.getExecution(requests[failedIndex + 1]!.requestId);
+        expect(failed?.result).toMatchObject({ modelFailure: { detail: 'rate_limited' } });
+        expect(failed?.result).not.toHaveProperty('imageWindow');
+        expect(retried?.decisionSource).toMatchObject({
+          retry: { previousExecutionId: failed?.id, attempt: 2, maxAttempts: 6 },
+          imageWindow: { kind: 'observation' },
+        });
+        expect(requests[failedIndex + 1]!.messages).toEqual(requests[failedIndex]!.messages);
+        expect(retried?.result).toHaveProperty('imageWindow');
+      }
       expect(
         executions.filter(
           (x) => x.definitionId === 'files.view_images' && x.status === 'succeeded',

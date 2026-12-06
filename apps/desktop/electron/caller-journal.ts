@@ -638,6 +638,7 @@ export class NativeCallerJournal {
                 'input_not_found',
                 'input_already_consumed',
                 'input_target_changed',
+                'input_queue_steer_compression_active',
                 'context_selection_changed',
               ].includes(error.code))) &&
           error.status !== undefined &&

@@ -40,9 +40,16 @@ const permissions = {
   },
 };
 
-for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
-  test('manual text-only compaction after authorized transport change: ' + condition, async () => {
+for (const condition of [
+  'complete',
+  'missing-fourth',
+  'mixed-direct',
+  'unverified-target',
+  'automatic-pending',
+] as const)
+  test(`text-only image history compaction: ${condition}`, async () => {
     const complete = condition !== 'missing-fourth';
+    const trusted = condition !== 'unverified-target';
     const root = temporaryDirectory('kite-text-transport-'),
       profile = { dataRoot: join(root, 'data'), profile: 'test' };
     let store = await openSqliteStore(profile),
@@ -65,7 +72,6 @@ for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
       opens = 0,
       pngReads = 0;
     let auto = false,
-      trusted = true,
       lookup: ImageSourceLocator | undefined,
       nextBefore: string | undefined,
       callNumber = 0;
@@ -82,8 +88,8 @@ for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
         preparations.push({ trigger: input.trigger, messages: input.messages });
         return { instructions: prepareMark, snapshot: {} };
       },
-      async shouldCompress() {
-        return auto;
+      async shouldCompress(input) {
+        return auto && input.messages.some((message) => message.toolCallId === 'original');
       },
       async validateSummary({ summary, renderedSummary }) {
         validated.push({ summary, renderedSummary });
@@ -120,7 +126,15 @@ for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
           yield { ...finish, reason: 'tool_calls' };
           return;
         }
-        if (route === 'A' && pixels(r).length) {
+        const directImageRequest = r.messages.some(
+          (message) => message.content === 'Direct image.' && message.images?.length,
+        );
+        if (
+          route === 'A' &&
+          pixels(r).length &&
+          condition !== 'automatic-pending' &&
+          !directImageRequest
+        ) {
           if (!originalPixels.length) originalPixels = pixels(r);
           // The receiver rejects all multi-image requests; real Runtime retries only
           // after definitive 413, producing singleton observer receipts.
@@ -237,6 +251,49 @@ for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
         commandId: 'init',
         title: 'transport',
       });
+      if (condition === 'automatic-pending') {
+        step = 'none';
+        expect((await run('previous', 'Previously completed text task.')).status).toBe('completed');
+        step = 'source';
+        auto = true;
+        const from = raw.length;
+        const active = await run('with-images', 'Inspect the initial images.');
+        expect(active.status).toBe('completed');
+        const requests = raw.slice(from).map(({ r }) => r);
+        expect(requests).toHaveLength(3);
+        const [initial, summaryRequest, business] = requests;
+        expect(initial?.tools.length).toBeGreaterThan(0);
+        expect(summaryRequest?.tools).toEqual([]);
+        expect(JSON.stringify(summaryRequest)).toContain('Previously completed text task.');
+        expect(summaryRequest?.messages.some((m) => m.toolCallId === 'original')).toBe(false);
+        expect(pixels(summaryRequest!)).toHaveLength(0);
+        expect(business?.messages.some((m) => m.content.includes(summary))).toBe(true);
+        expect(business?.messages.some((m) => m.content === 'Inspect the initial images.')).toBe(
+          true,
+        );
+        const call = business?.messages.findIndex((m) =>
+          m.toolCalls?.some(({ id }) => id === 'original'),
+        );
+        expect(call).toBeGreaterThanOrEqual(0);
+        expect(business?.messages[call! + 1]).toMatchObject({
+          role: 'tool',
+          toolCallId: 'original',
+        });
+        expect(business?.messages[call! + 1]?.images).toHaveLength(4);
+        expect(preparations.map(({ trigger }) => trigger)).toEqual(['automatic']);
+        expect(opens).toBe(4);
+        const selected = await store.getSelectedContext({
+          expectedStoreId: base.expectedStoreId,
+          sessionId: base.sessionId,
+        });
+        expect(selected.compression).toMatchObject({ trigger: 'automatic', runId: active.id });
+        const resultMessage = selected.messages.find(({ toolCallId }) => toolCallId === 'original');
+        expect(resultMessage).toBeDefined();
+        expect(BigInt(selected.compression!.coveredThroughSeq)).toBeLessThan(
+          BigInt(resultMessage!.seq),
+        );
+        return;
+      }
       expect((await run('seed', 'Inspect the initial images.')).status).toBe(
         complete ? 'completed' : 'failed',
       );
@@ -297,41 +354,19 @@ for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
       );
       if (condition !== 'mixed-direct') expect(pngReads).toBe(reads);
       expect(raw).toHaveLength(mark);
-      trusted = false;
-      const refused = await compact('without-confirmed-target');
-      expect(refused.reason).toBe('image_delivery_pending');
-      expect(raw).toHaveLength(mark);
-      if (condition !== 'mixed-direct') expect(pngReads).toBe(reads);
-      trusted = true;
+      const readsBeforeCompaction = pngReads;
       const result = await compact('manual');
-      if (condition === 'mixed-direct') {
-        expect(result).toMatchObject({ status: 'failed', reason: 'image_delivery_pending' });
-        expect(raw).toHaveLength(mark);
-        expect(preparations).toHaveLength(0);
-        return;
-      }
-      if (!complete) {
-        expect(result).toMatchObject({ status: 'failed', reason: 'image_delivery_pending' });
-        expect(raw).toHaveLength(mark);
-        expect(pngReads).toBe(reads);
-        expect(preparations).toHaveLength(0);
-        // An ordinary explicit Run may send its own business request; no separate
-        // automatic compression/observer should be scheduled to make it compressible.
-        auto = true;
-        await run('ordinary', 'New business question');
-        const after = raw.slice(mark);
-        expect(after).toHaveLength(1);
-        expect(after[0]!.r.tools.length).toBeGreaterThan(0);
-        expect(preparations).toHaveLength(0);
-        return;
-      }
-      expect(result.status).toBe('completed');
+      expect(result).toMatchObject({ status: 'completed' });
       const first = raw.slice(mark);
       expect(first).toHaveLength(1);
       const req = first[0]!.r;
       expect(pixels(req)).toHaveLength(0);
       expect(JSON.stringify(req)).not.toContain(note);
-      expect(pngReads).toBe(reads);
+      expect(pngReads).toBe(readsBeforeCompaction);
+      const imageContext = req.messages.find((message) => message.toolCallId === 'original');
+      expect(imageContext?.content).toContain(
+        trusted && complete ? 'Confirmed by an earlier request' : 'Delivery is unconfirmed',
+      );
       expect(preparations.map((x) => x.trigger)).toEqual(['manual']);
       expect(JSON.stringify(preparations)).not.toContain(note);
       const projected = await store.getExecution(req.requestId);
@@ -351,6 +386,28 @@ for (const condition of ['complete', 'missing-fourth', 'mixed-direct'] as const)
           executionIds: [origin.id],
         });
       expect((await facts()).confirmed).toEqual([]);
+      if (condition === 'mixed-direct' || !complete) {
+        if (condition === 'mixed-direct') {
+          expect(JSON.stringify(req)).toContain('Image data retained in the original history (1)');
+          expect(
+            (await store.getView('s')).messages.some((message) => message.images?.length),
+          ).toBe(true);
+        }
+        expect((await run('ordinary', 'A new text-only question.')).status).toBe('completed');
+        expect(raw).toHaveLength(mark + 2);
+        const next = raw.at(-1)!.r;
+        const imageMessages = next.messages.filter((message) => message.images?.length);
+        if (condition === 'mixed-direct') {
+          expect(imageMessages).toHaveLength(1);
+          expect(imageMessages[0]).toMatchObject({ role: 'user', sourceIds: ['attach'] });
+          expect(imageMessages[0]?.images).toHaveLength(1);
+        } else {
+          expect(imageMessages).toEqual([]);
+        }
+        expect(JSON.stringify(next)).toContain(summary);
+        expect(opens).toBe(4);
+        return;
+      }
       await runtime.close();
       store = await openSqliteStore(profile);
       runtime = open();

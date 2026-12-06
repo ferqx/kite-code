@@ -98,6 +98,7 @@ export function PromptEditor(props: PromptEditorProps) {
       ? (props.shortcuts ?? []).filter(
           (item) =>
             item.trigger === token.trigger &&
+            (!item.standalone || text.trim() === `${token.trigger}${token.query}`) &&
             (item.trigger === '/'
               ? item.id.toLowerCase().startsWith(query)
               : `${item.id} ${item.label} ${item.search ?? ''}`.toLowerCase().includes(query)),
@@ -304,7 +305,8 @@ export function PromptEditor(props: PromptEditorProps) {
       at.start !== token.start ||
       at.end !== token.end ||
       at.trigger !== token.trigger ||
-      at.query !== token.query
+      at.query !== token.query ||
+      (choice.standalone && element.value.trim() !== `${at.trigger}${at.query}`)
     )
       return;
     setOpened(undefined);

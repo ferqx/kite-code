@@ -206,9 +206,7 @@ export class NativeInputQueue {
               !!active &&
               input.afterRunId === active.id &&
               input.contextSelectionId === view.session.contextSelectionId &&
-              !['context.compress', 'context.compression.reset'].includes(
-                activeCommand?.kind ?? '',
-              ) &&
+              activeCommand?.kind !== 'context.compression.reset' &&
               !input.extensionInputs?.length &&
               !input.selectedSkills?.length,
           });
@@ -265,7 +263,7 @@ export class NativeInputQueue {
   }
   async prepareSteer(
     request: Extract<NativeInputQueueRequest, { method: 'input.queue.steer' }>,
-  ): Promise<{ sessionId: string; intent: SteerCommandRequest }> {
+  ): Promise<{ sessionId: string; intent: SteerCommandRequest } | { deferred: true }> {
     const { scope, facts, inputs } = this.observation(request.observationId);
     if (
       request.generation !== scope.generation ||
@@ -292,11 +290,13 @@ export class NativeInputQueue {
     )
       throw new ClientError('input_queue_target_unavailable');
     const origin = await this.client.getCommand(run.originCommandId);
+    if (!this.same(scope) || origin.kind === 'context.compression.reset') throw unavailable();
     if (
-      !this.same(scope) ||
-      ['context.compress', 'context.compression.reset'].includes(origin.kind)
+      request.defer ||
+      view.compressionProgress?.runId === run.id ||
+      origin.kind === 'context.compress'
     )
-      throw unavailable();
+      return { deferred: true };
     this.observed = undefined;
     return {
       sessionId: scope.sessionId,

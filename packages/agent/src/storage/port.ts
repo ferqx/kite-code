@@ -798,7 +798,7 @@ export interface Store {
     sessionId: string,
     limit?: number,
     outputCollectionOwner?: OwnerRef,
-    selection?: true | 'output-collections',
+    selection?: true | 'owner-inputs' | 'output-collections',
   ): Promise<CommandRecord[]>;
   rejectCommand(
     input: OwnedWrite & { commandId: string; reason: string; needsReview?: boolean },

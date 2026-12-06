@@ -34,9 +34,11 @@ for (const mode of [
   'retry_tool_planned',
   'running_model',
   'running_large',
+  'compression_planned',
   'compression_running',
   'compression_pending',
   'compression_published',
+  'compression_overflow_planned',
   'tool_result',
   'repeat_failure',
   'completion',
@@ -408,19 +410,18 @@ for (const mode of [
           ? 3
           : seedMode === 'retry_lineage'
             ? 5
-            : ['compression_running', 'compression_pending'].includes(seedMode)
-              ? 4
-              : seedMode === 'compression_published'
-                ? 3
-                : seedMode === 'length_history'
-                  ? 3
-                  : seedMode === 'repeat_failure'
-                    ? 9
-                    : ['steer', 'follow_up'].includes(mode)
-                      ? 2
-                      : seedMode === 'completion'
-                        ? 1
-                        : 2,
+            : [
+                  'compression_running',
+                  'compression_pending',
+                  'compression_published',
+                  'length_history',
+                ].includes(seedMode)
+              ? 3
+              : seedMode === 'repeat_failure'
+                ? 9
+                : seedMode === 'completion' && !['steer', 'follow_up'].includes(mode)
+                  ? 1
+                  : 2,
       );
       if (mode.startsWith('continuation_')) {
         expect(ledger.filter((value) => value.startsWith('continuation:'))).toHaveLength(
@@ -444,7 +445,11 @@ for (const mode of [
           expect(JSON.stringify(snapshot)).not.toContain('opaqueopaque');
         }
       }
-      expect((await store.getRun(ready.runId))!.status).toBe('completed');
+      expect(await store.getRun(ready.runId)).toMatchObject(
+        seedMode === 'compression_overflow_planned'
+          ? { status: 'failed', reason: 'model_context_overflow' }
+          : { status: 'completed' },
+      );
       const after = (await store.getView('s')).executions;
       if (mode === 'retry_tool_planned') {
         const [failedModel, successfulModel] = original.filter(({ kind }) => kind === 'model');
@@ -500,10 +505,21 @@ for (const mode of [
           expectedStoreId: ready.expectedStoreId,
           sessionId: 's',
         });
-        expect(selected.compression).not.toBeNull();
+        const summaries = after.filter(
+          (execution) =>
+            execution.kind === 'model' &&
+            (execution.decisionSource as { compressionId?: string })?.compressionId,
+        );
+        expect(summaries.map(({ id }) => id)).toEqual([ready.executionId]);
         if (seedMode === 'compression_published')
-          expect(selected.compression!.modelExecutionId).toBe(ready.executionId);
-        else expect(selected.compression!.modelExecutionId).not.toBe(ready.executionId);
+          expect(selected.compression?.modelExecutionId).toBe(ready.executionId);
+        else expect(selected.compression).toBeUndefined();
+        if (seedMode.endsWith('_planned'))
+          expect(summaries[0]).toMatchObject({
+            status: 'failed',
+            modelDispatched: false,
+            result: { code: 'compression_summary_not_dispatched', dispatchCommitted: false },
+          });
       }
       for (const ex of original.filter((e) => e.status === 'succeeded'))
         expect(after.find((e) => e.id === ex.id)).toEqual(ex);
