@@ -24,9 +24,9 @@ test('fixed model uses ordinary UnifiedExecution file tools; read returns the ex
   const files = createWorkspaceFiles({ root });
   const store = await openSqliteStore({ dataRoot: join(root, 'data'), profile: 'new' });
   const model = createFixedModel([
-    call('write_file', { path: 'actual', content: 'hello' }),
+    call('write_file', { path: 'actual.txt', content: 'hello' }),
     [finish],
-    call('read_file', { path: 'actual' }),
+    call('read_file', { path: 'actual.txt' }),
     [finish],
     call('files.unknown', { path: 'unknown', content: 'bad' }),
     [finish],
@@ -112,7 +112,7 @@ test('fixed model uses ordinary UnifiedExecution file tools; read returns the ex
         expect(tool).toMatchObject({ originCommandId: businessId, rootWorkCommandId: commandId });
     };
     await submit('write');
-    expect(readFileSync(join(root, 'actual'), 'utf8')).toBe('hello');
+    expect(readFileSync(join(root, 'actual.txt'), 'utf8')).toBe('hello');
     const written = (await store.listExecutions('s')).find((e) => e.definitionId === 'files.write');
     expect(written?.status).toBe('succeeded');
     await submit('read');
@@ -121,7 +121,7 @@ test('fixed model uses ordinary UnifiedExecution file tools; read returns the ex
     const result = read?.result as { content: string };
     const observed = JSON.parse(result.content) as { baseline: unknown; content: string };
     expect(observed.content).toBe('hello');
-    expect(observed.baseline).toEqual((await files.read('actual')).baseline);
+    expect(observed.baseline).toEqual((await files.read('actual.txt')).baseline);
     await submit('unknown');
     expect(existsSync(join(root, 'unknown'))).toBe(false);
     deny = true;
