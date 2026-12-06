@@ -164,6 +164,7 @@ export interface ExtensionHostOptions {
   artifacts?: ArtifactContentStore;
   forkSourceReaders?: TrustedForkSourceReaders;
   actionBindings?: StandaloneScope['bindings'];
+  reserveChildCapacity?: boolean;
   resolveAgent?(
     configurationId: string,
     scope: StandaloneScope,
@@ -2155,9 +2156,21 @@ export class ExtensionHost {
             }
           }
           try {
-            if (admission === 'fail_if_full') {
+            if (
+              admission === 'fail_if_full' ||
+              (this.options.reserveChildCapacity && options.request.kind === 'agent')
+            ) {
               if (!agent?.reserveForCreation) throw new AgentError('agent_admission_unavailable');
-              await agent.reserveForCreation();
+              try {
+                await agent.reserveForCreation();
+              } catch (error) {
+                const original = await readAgentOperation();
+                if (original) {
+                  await agent.disposeUnused();
+                  return confirmStart(original);
+                }
+                throw error;
+              }
             }
             const kind = options.request.kind === 'agent' ? 'job' : options.request.kind;
             const child =
@@ -2358,6 +2371,10 @@ export class ExtensionHost {
             try {
               if (!this.validator.compile(agent.definition.inputSchema)(prepared))
                 throw new AgentError('operation_definition_unavailable');
+              if (this.options.reserveChildCapacity) {
+                if (!agent.reserveForCreation) throw new AgentError('agent_admission_unavailable');
+                await agent.reserveForCreation();
+              }
 
               const next = await this.options.store.ensureAgentFollowUp({
                 expectedStoreId: scope.command.originStoreId,
@@ -2885,6 +2902,17 @@ export class ExtensionHost {
                     )
                   )
                     throw error;
+                }
+              }
+              if (agent && this.options.reserveChildCapacity) {
+                if (!agent.reserveForCreation) throw new AgentError('agent_admission_unavailable');
+                try {
+                  await agent.reserveForCreation();
+                } catch (error) {
+                  const original = await readAgentCommand();
+                  if (!original) throw error;
+                  await agent.disposeUnused();
+                  return confirmReceipt(original.receipt as unknown as AgentCommandReceipt);
                 }
               }
               let command: Awaited<ReturnType<Store['applyAgentCommand']>>;

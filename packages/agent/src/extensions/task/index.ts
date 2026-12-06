@@ -141,6 +141,9 @@ export function createTaskExtension(options: TaskOptions): Extension {
     agent_start_failed: ['dispatch_failed', 'inspect_original', false],
     invalid_request: ['invalid_request', 'correct_request', false],
     task_role_unavailable: ['invalid_request', 'correct_request', false],
+    child_capacity_full: ['child_capacity_full', 'retry_when_slot_available', false],
+    invalid_child_capacity: ['invalid_child_capacity', 'resolve_configuration', false],
+    child_capacity_unavailable: ['child_capacity_unavailable', 'resolve_configuration', false],
     invalid_cursor: ['invalid_cursor', 'restart_observation', false],
     cursor_expired: ['cursor_expired', 'restart_observation', false],
     cursor_ahead: ['invalid_cursor', 'restart_observation', false],
@@ -170,6 +173,10 @@ export function createTaskExtension(options: TaskOptions): Extension {
       'The requested Agent is unavailable in this parent scope. Use a target returned by list_agents. Do not create a replacement to recover an unknown result.',
     dispatch_failed:
       'The recorded assignment could not start a child turn. Check the original Agent state before sending another assignment.',
+    child_capacity_full:
+      'All child Agent concurrency slots are occupied. Wait for existing child work to finish before starting another assignment.',
+    invalid_child_capacity: 'The global maxSubagents setting must be a positive integer.',
+    child_capacity_unavailable: 'The global child Agent concurrency setting could not be read.',
     target_changed:
       'The selected Agent work changed or ended before this request could be accepted. Observe its current state before making a new request.',
     operation_conflict:

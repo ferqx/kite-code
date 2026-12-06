@@ -253,6 +253,8 @@ Windows 桌面创建和 Fork 先在原事务中尝试绑定已设置的 Shell �
 
 HTTP 身份和 schema 准入、当前持久权限与来源读取、真实 transport 可用性属于宿主。业务执行、权限决定、Workflow 能力投影和 Runtime 准入属于 Agent。Source 编译前后复核、完整文件消费证明和不同持久摘要格式有独立合同，保留原检查；本轮精简理由见[实施决定](../../.agents/notes/implemented/simplification/2026-10-11-service-agent-default-composition.md)。
 
+[默认装配](src/configuration.ts)从用户 JSONC 顶层读取 `maxSubagents`，由 Runtime 在启动新轮次时封存。字段缺省时用 Runtime 默认值 3。同一 Service 统一计算名额占用，派发使用原父轮的上限。普通 CLI／TUI／Native 使用同一装配。[实际 SDK 请求回归](test/isolated/task-configuration.test.ts)
+
 Run 绑定与配置管理共用纯[模型参数校验](src/model-options.ts)，后者不再反向依赖默认装配；公开 `/configuration` 仍导出原 `parseModelPreset`。Files 默认捕获、Fork、Browser、Native 和离线恢复测试共用同一[本地 Provider](test/fixtures/file-checkpoint-provider.ts)，保持实际 SDK／HTTP、四步工具执行和各场景独立断言；该有限夹具声明自己的模型窗口，自动压缩仍由压缩测试单独验证。同 owner 算法复用与独立证明的取舍见[新架构精简决定](../../.agents/notes/implemented/simplification/2026-10-16-owner-local-algorithm-reuse.md)。
 
 项目来源的专用答案 schema、可信 observer 和有限原决定 Query 已实施；当前证明与历史读取边界见[Source owner](#项目来源决定的有限历史事实)，本片取舍与已完成的有限验收见[Source 决定](../../.agents/notes/implemented/architecture/2026-10-05-original-mcp-source-approval-intent-assets.md)。

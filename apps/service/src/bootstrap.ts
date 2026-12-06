@@ -75,6 +75,7 @@ export interface ProcessHostConfiguration {
   authorizationCheck?: RuntimeOptions['authorizationCheck'];
   /** Trusted host construction only; startup JSON and Model configuration cannot set it. */
   maxConcurrentSubagents?: RuntimeOptions['maxConcurrentSubagents'];
+  readMaxConcurrentSubagents?: RuntimeOptions['readMaxConcurrentSubagents'];
   conditions?: RuntimeOptions['conditions'];
   initializeRunRequirements?: RuntimeOptions['initializeRunRequirements'];
   /** Trusted same-Session input metadata only; absent from startup JSON and Model configuration. */

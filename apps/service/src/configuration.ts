@@ -2447,6 +2447,12 @@ export function createDefaultProcessConfiguration(options: {
   });
   return {
     ...child,
+    readMaxConcurrentSubagents() {
+      const value = userConfiguration.readChildConcurrency();
+      if (value !== undefined && typeof value !== 'number')
+        throw new AgentError('invalid_child_capacity');
+      return value;
+    },
     outputCollections: {
       prepare(context, identity) {
         if (!policyRuntime) throw new AgentError('execution_scope_unavailable');

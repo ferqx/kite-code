@@ -508,6 +508,8 @@ export interface ChildAgentConfiguration extends RunConfiguration {
   readonly inputSchema?: JsonSchema;
 }
 
+type GlobalChildCapacity = number | 'invalid_child_capacity' | 'child_capacity_unavailable';
+
 function matchesRecoveryConfiguration(current: Json, saved: Json): boolean {
   return canonicalJson(current) === canonicalJson(saved);
 }
@@ -626,6 +628,8 @@ export interface RuntimeOptions {
   /** Only these host bindings may be named by an extension's kind:agent request. */
   childConfigurations?: readonly ChildAgentConfiguration[];
   maxConcurrentSubagents?: number;
+  /** Read the limit for a new Run using Runtime-wide child slots. */
+  readMaxConcurrentSubagents?: () => number | undefined;
   resolveChildRunConfiguration?: (input: {
     readonly configurationId: string;
     /** Original carrier, read and relationship-checked by Runtime for recovery or follow-up only. */
@@ -758,6 +762,7 @@ export class AgentRuntime {
   >();
   private readonly defaultChecker: AuthorizationCheckBinding | undefined;
   private readonly childSlots = new ChildSlots();
+  private globalChildSlotsUsed = 0;
   private readonly childAdmissions = new WeakMap<
     JobDefinition,
     (scope: StandaloneScope) => Promise<() => void>
@@ -1072,6 +1077,7 @@ export class AgentRuntime {
         readArtifact: (input) => this.readArtifact(input),
       },
       actionBindings,
+      reserveChildCapacity: options.readMaxConcurrentSubagents !== undefined,
       authorizeAfterTurn: (scope, id, configuration) =>
         this.authorizeAfterTurn(scope, id, configuration),
       onJobSettled: (scope, id) => this.onJobSettled(scope, id),
@@ -1372,6 +1378,64 @@ export class AgentRuntime {
     if (!Number.isSafeInteger(value) || value < 1) throw new AgentError('invalid_child_capacity');
     return value;
   }
+  private captureGlobalChildCapacity(): GlobalChildCapacity {
+    try {
+      return this.childLimit(this.options.readMaxConcurrentSubagents?.());
+    } catch (error) {
+      return error instanceof AgentError && error.code === 'invalid_child_capacity'
+        ? 'invalid_child_capacity'
+        : 'child_capacity_unavailable';
+    }
+  }
+  private sealedGlobalChildCapacity(configuration: Json): GlobalChildCapacity | undefined {
+    const capacity =
+      configuration && typeof configuration === 'object' && !Array.isArray(configuration)
+        ? configuration.globalChildCapacity
+        : undefined;
+    if (
+      capacity === undefined ||
+      capacity === 'invalid_child_capacity' ||
+      capacity === 'child_capacity_unavailable'
+    )
+      return capacity;
+    if (typeof capacity !== 'number') throw new AgentError('invalid_child_capacity');
+    return this.childLimit(capacity);
+  }
+  private childLimitFromRun(run: RunRecord | null) {
+    const configuration = run?.configuration;
+    return configuration && typeof configuration === 'object' && !Array.isArray(configuration)
+      ? this.childLimit(
+          Number(configuration.maxConcurrentSubagents ?? this.options.maxConcurrentSubagents ?? 3),
+        )
+      : this.childLimit();
+  }
+  private globalChildCapacity(run: RunRecord | null): GlobalChildCapacity {
+    return run
+      ? (this.sealedGlobalChildCapacity(run.configuration) ?? this.childLimitFromRun(run))
+      : this.captureGlobalChildCapacity();
+  }
+  private occupyGlobalChildSlot() {
+    this.globalChildSlotsUsed++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.globalChildSlotsUsed--;
+    };
+  }
+  private childCapacityMessage(run: RunRecord): ModelMessage {
+    const limit = this.globalChildCapacity(run);
+    const state =
+      typeof limit === 'number'
+        ? `Child Agent concurrency limit: ${limit}. Available slots: ${Math.max(0, limit - this.globalChildSlotsUsed)}. Starting a new child Run requires a slot.`
+        : limit === 'invalid_child_capacity'
+          ? 'Child Agent creation is unavailable because maxSubagents must be a positive integer.'
+          : 'Child Agent creation is unavailable because the global configuration could not be read.';
+    return {
+      role: 'user',
+      content: `<runtime-state source="runtime.kernel">\n${state}\n</runtime-state>`,
+    };
+  }
   private selectedTools(
     ids?: readonly string[],
     registered: ReadonlyMap<string, ToolDefinition> = this.tools,
@@ -1452,6 +1516,7 @@ export class AgentRuntime {
     permissions: Permissions | undefined = this.options.permissions,
     toolBehaviors: readonly TrustedToolBehavior[] = this.options.toolBehaviors ?? [],
     checker: AuthorizationCheckBinding | undefined = this.defaultChecker,
+    globalChildCapacity?: GlobalChildCapacity,
   ): Json {
     return {
       modelId,
@@ -1473,6 +1538,7 @@ export class AgentRuntime {
         : {}),
       ...(snapshot === null ? {} : { snapshot: structuredClone(snapshot) }),
       maxConcurrentSubagents: this.childLimit(limit),
+      ...(globalChildCapacity === undefined ? {} : { globalChildCapacity }),
       extensions: registeredExtensions.map(({ id, version }) => ({ id, version })),
       tools: [...definitions.values()].map((tool) => ({
         id: tool.id,
@@ -2663,6 +2729,7 @@ export class AgentRuntime {
     definition: JobDefinition;
     disposeUnused: () => Promise<void>;
     reserveForCreation?: () => Promise<void>;
+    reserveForResume: () => void;
     binding: RunBinding;
     restore: (
       child: import('./storage/types').RunResumeChild,
@@ -3103,16 +3170,7 @@ export class AgentRuntime {
     };
     const capacity = async (origin: ExecutionRecord) => {
       const { ancestor, run: parentRun } = await this.nearestParentRun(origin);
-      const configuration = parentRun?.configuration;
-      const limit =
-        configuration && typeof configuration === 'object' && !Array.isArray(configuration)
-          ? this.childLimit(
-              Number(
-                configuration.maxConcurrentSubagents ?? this.options.maxConcurrentSubagents ?? 3,
-              ),
-            )
-          : this.childLimit();
-      return { key: ancestor.runId ?? parent.command.id, limit };
+      return { key: ancestor.runId ?? parent.command.id, limit: this.childLimitFromRun(parentRun) };
     };
     this.childAdmissions.set(definition, async (scope) => {
       if (
@@ -3165,6 +3223,8 @@ export class AgentRuntime {
       let release = reservedRelease;
       reservedRelease = undefined;
       if (!release) {
+        if (this.options.readMaxConcurrentSubagents)
+          throw new AgentError('child_admission_required');
         const tool = {
           extensionId: await readExecutionToolOwner(this.options.store, origin),
           id: origin.definitionId,
@@ -3207,11 +3267,24 @@ export class AgentRuntime {
         if (reservedRelease) return;
         const origin = await this.options.store.getExecution(parentExecutionId);
         if (!origin) throw new AgentError('execution_not_found');
+        if (this.options.readMaxConcurrentSubagents) {
+          const { run } = await this.nearestParentRun(origin);
+          parent.signal.throwIfAborted();
+          const limit = this.globalChildCapacity(run);
+          if (typeof limit !== 'number') throw new AgentError(limit);
+          if (this.globalChildSlotsUsed >= limit) throw new AgentError('child_capacity_full');
+          reservedRelease = this.occupyGlobalChildSlot();
+          return;
+        }
         assertParentTools(configured.binding.definitions, configured.binding.extensions);
         const target = await capacity(origin);
         const release = this.childSlots.tryAcquire(target.key, target.limit, parent.signal);
         if (!release) throw new AgentError('child_capacity_full');
         reservedRelease = release;
+      },
+      reserveForResume: () => {
+        if (this.options.readMaxConcurrentSubagents && !reservedRelease)
+          reservedRelease = this.occupyGlobalChildSlot();
       },
       disposeUnused: async () => {
         if (!task) await releaseConfigured();
@@ -6509,6 +6582,7 @@ export class AgentRuntime {
           resolved?.permissions,
           catalogue.toolBehaviors,
           checker,
+          this.sealedGlobalChildCapacity(state.run.configuration),
         );
         if (!matchesRecoveryConfiguration(configuration, state.run.configuration))
           throw new AgentError('run_configuration_mismatch');
@@ -6648,6 +6722,7 @@ export class AgentRuntime {
             groupReady,
             agent.disposeUnused,
           );
+          agent.reserveForResume();
           operations.push(operationTask);
           void operationTask.catch((error) => this.stopDispatchPolling(input.sessionId, error));
         }
@@ -7184,6 +7259,7 @@ export class AgentRuntime {
           binding.permissions,
           catalogue.toolBehaviors,
           checker,
+          this.sealedGlobalChildCapacity(parent.configuration),
         );
         if (canonicalJson(configuration) !== canonicalJson(parent.configuration))
           throw new AgentError('report_configuration_mismatch');
@@ -8933,6 +9009,9 @@ export class AgentRuntime {
         permissions,
         bindings.toolBehaviors,
         authorizationCheck,
+        this.options.readMaxConcurrentSubagents
+          ? this.globalChildCapacity(continuationRun)
+          : undefined,
       );
       const write = {
         expectedStoreId: command.originStoreId,
@@ -10973,6 +11052,12 @@ export class AgentRuntime {
                   controller.signal,
                 );
                 if (refreshed !== actual.messages) actual = { ...actual, messages: refreshed };
+                if (childNaming && this.options.readMaxConcurrentSubagents) {
+                  actual = {
+                    ...actual,
+                    messages: [...actual.messages, this.childCapacityMessage(run)],
+                  };
+                }
               }
               const usableInput = wireWindow ? undefined : windowBudget?.usableInputTokens;
               if (overflowRecovery || usableInput !== undefined) {

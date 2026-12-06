@@ -223,6 +223,7 @@ const runtime = createRuntime({
   store: wrapped,
   artifacts: createArtifactStore({ profile, store: wrapped }),
   resolveRunConfiguration: async () => binding(directory, mode),
+  ...(mode === 'planned_model' ? { readMaxConcurrentSubagents: () => 2 } : {}),
   ...(recoveryPhase
     ? { resolveRecoveryRunConfiguration: async () => binding(directory, mode) }
     : {}),
